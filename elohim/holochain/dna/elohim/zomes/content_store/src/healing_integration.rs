@@ -14,15 +14,18 @@ use hdk::prelude::*;
 
 /// Enhanced get_content_by_id with healing fallback
 /// Call this instead of direct DHT query to enable healing
-pub fn get_content_by_id_with_healing(id: &str) -> ExternResult<Option<Content>> {
+///
+/// Returns the action the content was read from or healed by, so that no caller
+/// has to look it up again.
+pub fn get_content_by_id_with_healing(id: &str) -> ExternResult<Option<(ActionHash, Content)>> {
     // Try to get from v2 (current DNA)
     match get_content_by_id_v2(id) {
-        Ok(Some(mut entry)) => {
+        Ok(Some((action_hash, mut entry))) => {
             // Validate entry
             match entry.validate() {
                 Ok(_) => {
                     // Valid, return it
-                    return Ok(Some(entry));
+                    return Ok(Some((action_hash, entry)));
                 }
                 Err(validation_err) => {
                     // Validation failed, mark as degraded and try healing
@@ -44,7 +47,7 @@ pub fn get_content_by_id_with_healing(id: &str) -> ExternResult<Option<Content>>
                     }
 
                     // Still return the degraded entry so app doesn't crash
-                    return Ok(Some(entry));
+                    return Ok(Some((action_hash, entry)));
                 }
             }
         }
@@ -62,7 +65,7 @@ pub fn get_content_by_id_with_healing(id: &str) -> ExternResult<Option<Content>>
 }
 
 /// Get content from v2 only (no healing)
-fn get_content_by_id_v2(id: &str) -> ExternResult<Option<Content>> {
+fn get_content_by_id_v2(id: &str) -> ExternResult<Option<(ActionHash, Content)>> {
     let anchor = StringAnchor::new("content_id", id);
     let anchor_hash = hash_entry(&EntryTypes::StringAnchor(anchor))?;
 
@@ -76,7 +79,7 @@ fn get_content_by_id_v2(id: &str) -> ExternResult<Option<Content>> {
                 "Invalid action hash in link".to_string()
             ))
         })?;
-        get_content_from_hash(&action_hash)
+        Ok(get_content_from_hash(&action_hash)?.map(|content| (action_hash, content)))
     } else {
         Ok(None)
     }
@@ -103,7 +106,7 @@ fn get_content_from_hash(action_hash: &ActionHash) -> ExternResult<Option<Conten
 }
 
 /// Attempt to heal content from v1
-fn heal_content_from_v1(id: &str) -> ExternResult<Option<Content>> {
+fn heal_content_from_v1(id: &str) -> ExternResult<Option<(ActionHash, Content)>> {
     // Create orchestrator
     let orchestrator = healing_impl::create_healing_orchestrator();
 
@@ -132,6 +135,12 @@ fn heal_content_from_v1(id: &str) -> ExternResult<Option<Content>> {
     // Transform v1 to v2
     let mut healed = healing_impl::transform_content_v1_to_v2(v1_entry);
 
+    // Attestations are issued by `issue_attestation`, not healed.
+    if healed.content_type.starts_with("attestation:") {
+        warn!("heal_content_from_v1: {id} is an attestation; its issuer must issue it again");
+        return Ok(None);
+    }
+
     // Validate
     match healed.validate() {
         Ok(_) => {
@@ -157,7 +166,7 @@ fn heal_content_from_v1(id: &str) -> ExternResult<Option<Content>> {
                 error!("heal_content_from_v1: HealingSucceeded signal failed for {} — {:?}", id, e);
             }
 
-            Ok(Some(healed))
+            Ok(Some((action_hash, healed)))
         }
         Err(validation_err) => {
             // Healing failed validation — best-effort signal; the caller gets None

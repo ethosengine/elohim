@@ -88,9 +88,8 @@ pub const SWEEP_INTERVAL_SECS: u64 = 60;
 pub const MAX_CHANNELS_PER_SWEEP: usize = 8;
 
 /// Attestation threshold reads started per sweep. Each uses one local record read plus
-/// the existing `1 + N` attestation
-/// calls (T5 bounds `N` itself), so this is the second factor in the sweep's
-/// conductor budget and is deliberately tighter than the channel cap: the
+/// one attestation call whose network reads the coordinator bounds, so this is
+/// the second factor in the sweep's conductor budget and is deliberately tighter than the channel cap: the
 /// cheap arms refuse first, so only channels that got all the way to the
 /// threshold arm spend it.
 pub const MAX_THRESHOLD_READS_PER_SWEEP: usize = 4;

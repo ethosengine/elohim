@@ -1424,9 +1424,12 @@ pub fn verify_threshold(
         return Err(refuse(
             RefusalReason::ThresholdEvidenceDegraded,
             format!(
-                "attestation count is provably incomplete ({} provenance-mismatched, {} \
-                 unresolved) — a reason to sweep again, never to promote",
-                evidence.provenance_mismatched, evidence.unresolved
+                "{} qualifying attestation(s) of {} required, and some could not be counted ({} \
+                 provenance-mismatched, {} unresolved) — a reason to sweep again, never to promote",
+                evidence.qualifying,
+                evidence.threshold,
+                evidence.provenance_mismatched,
+                evidence.unresolved
             ),
         ));
     }
@@ -3552,15 +3555,15 @@ mod tests {
         );
 
         let degraded = QualifyingEvidence {
-            qualifying: 2,
+            qualifying: 1,
             threshold: 2,
-            total: 3,
+            total: 2,
             unresolved: 1,
             ..Default::default()
         };
         assert_eq!(
             verify_threshold(&manifest, Some(&degraded))
-                .expect_err("a provably incomplete count never promotes")
+                .expect_err("short, and possibly incomplete")
                 .reason_code(),
             RefusalReason::ThresholdEvidenceDegraded
         );
@@ -3572,6 +3575,14 @@ mod tests {
             ..Default::default()
         };
         verify_threshold(&manifest, Some(&met)).expect("met is met");
+
+        // An unproven link beside enough proven ones leaves the count met.
+        let met_beside_an_unproven_link = QualifyingEvidence {
+            total: 3,
+            unresolved: 1,
+            ..met
+        };
+        verify_threshold(&manifest, Some(&met_beside_an_unproven_link)).expect("met is still met");
 
         // An unresolved builder refuses the whole count (F6-k1, S9): never a
         // pass, even where the counted number would meet the threshold.
