@@ -18,6 +18,18 @@ use sha2::{Digest, Sha256};
 const ARK: &str = env!("CARGO_BIN_EXE_ark");
 const SHELL: &str = "/bin/sh";
 
+/// The bin store admits an ark only when this line names the commit the release claims.
+#[test]
+fn version_names_the_commit_the_binary_was_built_from() {
+    let output = Command::new(ARK).arg("--version").output().unwrap();
+    assert!(output.status.success());
+    let commit = option_env!("ARK_SOURCE_COMMIT").unwrap_or("unknown");
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        format!("ark {}\nsource HEAD: {commit}\n", env!("CARGO_PKG_VERSION"))
+    );
+}
+
 #[test]
 fn host_provides_is_a_local_diagnostic_without_records() {
     let root = tempfile::tempdir().unwrap();
@@ -444,8 +456,13 @@ fn bin_channel_runs_verified_device_current_and_passport_observes_it() {
         let value: Value = serde_json::from_slice(&bytes).ok()?;
         value["processes"][0]["ready"].as_bool()?.then_some(value)
     });
-    assert_eq!(passport["tools"][1]["tool"], "epr");
-    assert_eq!(passport["tools"][1]["appliedRelease"], release.cid);
+    let epr = passport["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|tool| tool["tool"] == "epr")
+        .unwrap();
+    assert_eq!(epr["appliedRelease"], release.cid);
     assert_eq!(passport["follows"][0]["appliedRelease"], release.cid);
     assert_eq!(passport["manifest"], cid);
     assert_eq!(
