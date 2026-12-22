@@ -4937,3 +4937,21 @@ Seen on Ethosengine at about 08:06Z on 2026-12-22, while its carry-watch ran `ep
 
 Closes when a session start during a carried gate leaves that gate running to its verdict, and when a
 hook cut off between the stop and the start still leaves a peer serving; each with a test.
+
+## Row 278 — with `GATE_READ_SELECT=add`, a push can go on without knowing which gates it left out
+
+Reported by the Shem session on 2026-12-22. The declared-read selector asks `cargo metadata` which
+tests a recipe runs. It gave cargo 5 seconds. On a loaded device that ran out, the selector added no
+gate, printed `incomplete: … (8 unavailable)` on stderr and ended normally with `read-select-end 0`.
+The hook reads that as a finished answer.
+
+**Reach today: none by default.** `GATE_READ_SELECT` is off unless set, and it can only add gates to
+the ordinary selection, so no push made with the defaults ran fewer gates than it should.
+
+**Done:** the limit is 30 s, inside the hook's 60 s for the whole selector, and the line names the
+cause. A cargo delayed by 7 s now still yields the `eprfs` addition.
+
+**Open:** what `add` should do when the inventory really is unavailable. Exiting non-zero is worse as
+the hook stands, because it then discards the additions that were verified. Choices: add every
+unverified candidate project (more gates, never fewer), or have the hook say in its own summary that
+the selection is incomplete. Settle this before `add` may become the default.

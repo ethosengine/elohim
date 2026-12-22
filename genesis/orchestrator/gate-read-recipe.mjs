@@ -87,13 +87,17 @@ export function recipeReader(root, read, hasModule) {
   const recipes = new Map();
   function metadata(cwd) {
     if (!workspaces.has(cwd)) {
+      // About 0.03 s on a quiet device; 5 s ran out on a loaded one. The hook bounds the whole
+      // selector at 60 s, so one stuck cargo still leaves time to report what is missing.
       const result = spawnSync('cargo', ['metadata', '--offline', '--no-deps', '--format-version', '1'], {
-        cwd: resolve(root, cwd), encoding: 'utf8', timeout: 5000, maxBuffer: 8 * 1024 * 1024,
+        cwd: resolve(root, cwd), encoding: 'utf8', timeout: 30_000, maxBuffer: 8 * 1024 * 1024,
       });
-      workspaces.set(cwd, result.status === 0 ? JSON.parse(result.stdout) : null);
+      workspaces.set(cwd, result.status === 0 ? { graph: JSON.parse(result.stdout) }
+        : { cause: result.error?.code || 'exit ' + (result.status ?? result.signal) });
     }
-    if (!workspaces.get(cwd)) throw new Error('Cargo target inventory unavailable for ' + cwd);
-    return workspaces.get(cwd);
+    const { graph, cause } = workspaces.get(cwd);
+    if (!graph) throw new Error('Cargo target inventory unavailable for ' + cwd + ' (' + cause + ')');
+    return graph;
   }
   return (project, crate, file, testWitness) => {
     if (!recipes.has(project.name)) recipes.set(project.name, cargoLegs(project, read));

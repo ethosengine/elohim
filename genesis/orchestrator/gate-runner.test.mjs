@@ -214,6 +214,17 @@ test('the policy registry selects the canon parity workspace and none of its fiv
   }
 });
 
+test('a failed cargo inventory is reported with its cause', t => {
+  const bin = mkdtempSync(resolve(tmpdir(), 'read-select-cargo-'));
+  t.after(() => rmSync(bin, { recursive: true, force: true }));
+  writeFileSync(resolve(bin, 'cargo'), '#!/bin/sh\nexit 3\n', { mode: 0o755 });
+  const r = spawnSync(process.execPath, [resolve(ROOT, 'genesis/orchestrator/gate-runner.mjs'), '--read-select-only'], {
+    cwd: ROOT, input: '.claude/epr-meta/policies.yaml', encoding: 'utf8',
+    env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, GATE_ROOT: ROOT, GATE_READ_SELECT: 'add' },
+  });
+  assert.match(r.stderr, /incomplete: .*Cargo target inventory unavailable for \S+ \(exit 3\)/);
+});
+
 // The review of a62eb76c7d asked for these together before GATE_READ_SELECT's default may move:
 // a failure inside read-selection gives back the unmodified selection (never fewer gates, never a
 // red), an attested gate the ordinary selection chose is kept, and `--order cost` orders the

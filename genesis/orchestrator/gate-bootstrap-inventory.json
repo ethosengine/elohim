@@ -250,7 +250,7 @@
     },
     "genesis/orchestrator/gate-read-recipe.mjs": {
       "mode": "100644",
-      "sha256": "88ac932ffae0af477db9ab0816c47165548b9a846042a0f81bf891982bce6ad0",
+      "sha256": "567cce2fd8bd02700d86462d9a95b1adbf35c717412342436aa29c4c85b69280",
       "site": "opt-in selector only: read working-tree recipes and Cargo metadata --offline --no-deps, absent from target execution"
     },
     "genesis/orchestrator/gate-tree-view.mjs": {
