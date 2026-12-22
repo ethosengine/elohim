@@ -4,6 +4,7 @@ Private v3: Shem challenge DIR, ThinkPad serve DIR NONCE, Shem fetch DIR HOST 1,
 then fetch DIR HOST 0 in a new process, receive DIR and finally reconcile DIR.
 Historical v2: advertise, send, receive. Only the admitted fold supplies incoming
 messages. Protect the local directories and keep failed trials for inspection.
+root/authority, written with the challenge, names who may take part. The live modes write LIVE.
 """
 import base64
 from concurrent.futures import ThreadPoolExecutor
@@ -29,6 +30,9 @@ import representative
 
 AUTHOR = '01a293d4-5976-7681-9478-c806123bb594'
 REFS = [f'refs/heads/fixture-{i:02}' for i in range(1, 11)]
+LIVE = dict(epr='epr', brit='brit', path=os.environ['PATH'],
+            receiver=dict(device=DEVICE, session=PEER), carrier=dict(device=SENDER, session=AUTHOR),
+            signers=[dict(device=SENDER, session=AUTHOR)])
 TTL = 7200
 CHUNK = 600
 
@@ -47,6 +51,12 @@ def unique(path, value):
         json.dump(value, out, sort_keys=True)
 
 
+def roles(root):
+    path = root / 'authority'
+    require(path.is_file(), 'no-authority')
+    return json.loads(path.read_text())
+
+
 def inbox(receiver):
     return json.loads(subprocess.check_output(
         ['berth', 'inbox', '--session', receiver, '--all', '--peek', '--json'], timeout=30))
@@ -58,9 +68,15 @@ def say(sender, receiver, body):
                    timeout=60, check=True)
 
 
-def observations(notes, device, sender, target, prefix):
-    return [n for n in notes if n.get('from_device') == device and n.get('session') == sender
-            and n.get('to') == target and n.get('cid') and n.get('text', '').startswith(prefix)]
+def reply(root, body):
+    who = roles(root)
+    say(who['receiver']['session'], who['carrier']['session'], body)
+
+
+def observations(notes, sender, target, prefix):
+    return [n for n in notes if n.get('from_device') == sender['device']
+            and n.get('session') == sender['session'] and n.get('to') == target['session']
+            and n.get('cid') and n.get('text', '').startswith(prefix)]
 
 
 def run(repo, *args, data=b'', check=True):
@@ -91,8 +107,9 @@ def seed(repo, nonce):
     return tree, base
 
 
-def advertise(root, private=False):
+def advertise(root, private=False, authority=LIVE):
     root.mkdir(mode=0o700)
+    unique(root / 'authority', authority)
     nonce = secrets.token_hex(16)
     repo = root / 'peer'
     _, base = seed(repo, nonce)
@@ -103,13 +120,13 @@ def advertise(root, private=False):
     if private:
         body = body.replace('head@2', 'head@3') + ' ' + private_pack.identity(root)
     unique(root / 'challenge', body)
-    say(PEER, AUTHOR, body)
+    reply(root, body)
     print(body)
 
 
-def offer(root, nonce, notes):
+def offer(root, nonce, notes, authority=LIVE):
     require(re.fullmatch('[0-9a-f]{32}', nonce), 'bad nonce')
-    heads = observations(notes, DEVICE, PEER, AUTHOR, f'F3-head@2 {nonce} ')
+    heads = observations(notes, authority['receiver'], authority['carrier'], f'F3-head@2 {nonce} ')
     require(len(heads) == 1, 'missing or ambiguous advertisement')
     head = heads[0]['text']
     _, _, scope, expected, expiry = head.split()
@@ -138,9 +155,9 @@ def offer(root, nonce, notes):
     return messages
 
 
-def private_offer(root, nonce, notes):
+def private_offer(root, nonce, notes, authority=LIVE):
     require(re.fullmatch('[0-9a-f]{32}', nonce), 'nonce')
-    heads = observations(notes, DEVICE, PEER, AUTHOR, f'F3-head@3 {nonce} ')
+    heads = observations(notes, authority['receiver'], authority['carrier'], f'F3-head@3 {nonce} ')
     require(len(heads) == 1, 'missing or ambiguous advertisement')
     head = heads[0]['text']
     _, expected, _, _ = private_pack.check_head(head, SCOPE)
@@ -151,18 +168,21 @@ def private_offer(root, nonce, notes):
     unique(root / 'head', heads[0])
     tips, pack = representative.make(repo, base, plumbing, run)
     (root / 'source.pack').write_bytes(pack)
-    return private_pack.serve(root, head, tips, pack, SENDER, DEVICE, SCOPE)
+    return private_pack.serve(root, head, tips, pack, authority['carrier']['device'],
+                              authority['receiver']['device'], SCOPE)
 
 
 def authorize(root, head, notes):
     nonce = head.split()[1]
+    who = roles(root)
     selected = []
     for kind in ['pack', 'records']:
-        rows = observations(notes, SENDER, AUTHOR, PEER, f'F3-{kind}@3 {nonce} ')
+        rows = observations(notes, who['carrier'], who['receiver'], f'F3-{kind}@3 {nonce} ')
         require(len(rows) == 1, 'ambiguous request')
         selected.append(rows[0])
     request, records = selected
-    signed = private_pack.authorize(head, request['text'], records['text'], SENDER, DEVICE, SCOPE)
+    signed = private_pack.authorize(head, request['text'], records['text'], who['carrier']['device'],
+                                    who['receiver']['device'], SCOPE)
     for name, value in [('authorization', selected), ('parts.json', signed[6])]:
         path = root / name
         if not path.exists():
@@ -182,13 +202,13 @@ def unpack(root, head, notes):
     if head.startswith('F3-head@3 '):
         request, signed = authorize(root, head, notes)
         return request, signed[0], private_pack.check_bytes(root, signed)
-    return decode(head, notes)
+    return decode(head, notes, roles(root))
 
 
-def decode(head, notes):
+def decode(head, notes, who):
     _, nonce, scope, base, expiry = head.split()
     require(scope == SCOPE and time.time() < int(expiry) <= time.time() + TTL, 'expired or wrong scope')
-    requests, parts = [observations(notes, SENDER, AUTHOR, PEER, f'F3-{kind}@2 {nonce} ')
+    requests, parts = [observations(notes, who['carrier'], who['receiver'], f'F3-{kind}@2 {nonce} ')
                        for kind in ('pack', 'part')]
     require(len(requests) == 1, 'missing or ambiguous request')
     request = requests[0]
@@ -251,6 +271,7 @@ def read_ref(repo, name):
 
 
 def guard(root, lines):
+    roles(root)
     state = json.loads((root / 'accepted').read_text())
     head = json.loads((root / 'challenge').read_text())
     request, tips, _ = unpack(root, head, state['notes'])
@@ -273,7 +294,8 @@ def clean(repo):
     require(not list((repo / 'objects').glob('tmp_objdir-incoming-*')), 'abandoned quarantine')
 
 
-def receive(root, notes):
+def accept(root, notes):
+    carrier = roles(root)['carrier']['device']
     head = json.loads((root / 'challenge').read_text())
     nonce = head.split()[1]
     request, tips, pack = unpack(root, head, notes)
@@ -288,7 +310,7 @@ def receive(root, notes):
         # Freeze only the signed observations used by this request. O_EXCL
         # consumes the challenge before any receiver mutation.
         selected = [n for n in notes if n.get('text', '').startswith(
-            (f'F3-pack@2 {nonce} ', f'F3-part@2 {nonce} ', f'F3-pack@3 {nonce} ', f'F3-records@3 {nonce} ')) and n.get('from_device') == SENDER]
+            (f'F3-pack@2 {nonce} ', f'F3-part@2 {nonce} ', f'F3-pack@3 {nonce} ', f'F3-records@3 {nonce} ')) and n.get('from_device') == carrier]
         unique(root / 'accepted', dict(notes=selected, receipt=request['cid'], before=sorted(before)))
         source.rename(root / 'source')
     source = root / 'source'
@@ -306,6 +328,13 @@ def receive(root, notes):
     clean(peer)
     run(peer, 'brit', 'fetch', '--remote', str(source),
         'refs/heads/left:refs/keep/left', 'refs/heads/right:refs/keep/right')
+
+
+def race(root):
+    head = json.loads((root / 'challenge').read_text())
+    state = json.loads((root / 'accepted').read_text())
+    _, (base, left, right, merge), _ = unpack(root, head, state['notes'])
+    peer, source, other = root / 'peer', root / 'source', root / 'other'
     races = {}
     with ThreadPoolExecutor(2) as pool:
         for ref in REFS:
@@ -330,12 +359,18 @@ def receive(root, notes):
         require(push(source, peer, ref, races[ref]['winner'], 'merge').returncode == 0
                 and read_ref(peer, ref) == merge, 'merge failed')
     clean(peer)
-    if head.startswith('F3-head@3 '):
+
+
+def receive(root, notes):
+    accept(root, notes)
+    race(root)
+    if json.loads((root / 'challenge').read_text()).startswith('F3-head@3 '):
         return None
     return reconcile(root)
 
 
 def reconcile(root):
+    roles(root)
     head = json.loads((root / 'challenge').read_text())
     state = json.loads((root / 'accepted').read_text())
     request, tips, pack = unpack(root, head, state['notes'])
@@ -397,11 +432,11 @@ if __name__ == '__main__':
             process.terminate()
             process.wait()
     elif mode == 'fetch':
-        fetch(path, inbox(PEER), extra[0], int(extra[1]))
+        fetch(path, inbox(roles(path)['receiver']['session']), extra[0], int(extra[1]))
     elif mode == 'reconcile':
         result = reconcile(path)
         print(result)
-        say(PEER, AUTHOR, result)
+        reply(path, result)
     elif mode == 'advertise':
         advertise(path)
     elif mode == 'send':
@@ -409,10 +444,10 @@ if __name__ == '__main__':
             say(AUTHOR, PEER, message)
             print(message[:48])
     elif mode == 'receive':
-        result = receive(path, inbox(PEER))
+        result = receive(path, inbox(roles(path)['receiver']['session']))
         if result:
             print(result)
-            say(PEER, AUTHOR, result)
+            reply(path, result)
     elif mode == 'guard':
         guard(path, sys.stdin.read().splitlines())
     else:
