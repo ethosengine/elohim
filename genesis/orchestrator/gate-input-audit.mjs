@@ -138,6 +138,66 @@ export function exhaustInputs({ exhaust, files = [], sources = [], reads = [], r
     globCovers(input, path) || matchesGlob(path, input) || readCovers(input.replace(/\/\*\*$/, ''), path))))];
 }
 
+/**
+ * Station Attest-narrow-cargo-reads, in shadow: the dependency crate whose whole tree the large cargo
+ * gates key on, and the two entries its proposed narrower read keeps. No key a decision reads uses it.
+ */
+export const NARROW_CRATE = 'elohim/eprfs/device-runtime';
+const NARROW_KEEP = Object.freeze(['src/**', 'Cargo.toml']);
+
+/** The narrowed read's globs for a crate: `<crate>/src/**` and `<crate>/Cargo.toml`. */
+export const narrowKeep = crate => NARROW_KEEP.map(entry => `${crate}/${entry}`);
+
+/** Does a gate project declare `crate` whole in `globs` without owning it (its own gate never narrows)? */
+export function narrowApplies(project, globs, crate = NARROW_CRATE) {
+  const owns = project.dir === '.' || crate === project.dir || crate.startsWith(`${project.dir}/`)
+    || project.dir.startsWith(`${crate}/`);
+  const audited = !SUITE_READ_LISTS[project.name] && !UNAUDITED_RECIPE_PROJECTS.includes(project.name);
+  return Boolean(project.run?.cargo) && audited && !owns && (globs || []).some(glob => globCovers(glob, `${crate}/probe`));
+}
+
+/**
+ * `globs` with `crate` narrowed to narrowKeep. A `<crate>/**` glob is replaced; a wider `<dir>/**` is
+ * written out as `dir`'s other entries at that commit (`files`, every tracked path), so everything beside
+ * the crate stays matched. Throws, narrowing nothing, for a glob it cannot split exactly.
+ */
+export function narrowGlobs(globs, { crate = NARROW_CRATE, files }) {
+  const keep = narrowKeep(crate);
+  const all = [...files];
+  const inCrate = all.filter(file => file.startsWith(`${crate}/`));
+  const out = new Set();
+  for (const glob of globs) {
+    if (!globCovers(glob, `${crate}/probe`)) {
+      const outside = !glob.startsWith('!') && inCrate.find(file =>
+        !keep.some(kept => globCovers(kept, file)) && matchesGlob(file, glob));
+      if (outside) throw new Error(`the glob ${glob} matches ${outside} and cannot be split`);
+      out.add(glob);
+      continue;
+    }
+    // Walk from the glob's own directory down to the crate, keeping every sibling on the way.
+    let dir = glob === '**' ? '' : glob.slice(0, -3);
+    while (dir !== crate) {
+      const prefix = dir ? `${dir}/` : '';
+      const next = crate.slice(prefix.length).split('/')[0];
+      for (const file of all) {
+        if (!file.startsWith(prefix)) continue;
+        const [entry, ...rest] = file.slice(prefix.length).split('/');
+        if (entry === next) continue;
+        if (/[*?[\]{}!\\]/.test(entry)) throw new Error(`the entry ${prefix}${entry} cannot be written as a glob`);
+        out.add(rest.length ? `${prefix}${entry}/**` : `${prefix}${entry}`);
+      }
+      dir = `${prefix}${next}`;
+    }
+    for (const kept of keep) out.add(kept);
+  }
+  return [...out];
+}
+
+/** Whether a recipe's text runs `cargo fmt --all`, which formats every local path dependency's targets. */
+export function formatsPathDependencies(text) {
+  return /\bcargo\s+fmt\b(?:(?!:::|\s--\s|[\n;|&]).)*\s--all(?=\s|$)/m.test(String(text ?? '').replace(/\\\n\s*/g, ' '));
+}
+
 export function repositoryFiles(root) {
   const result = spawnSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', '*.rs'], {
     cwd: root, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024,
@@ -744,7 +804,10 @@ function auditFile(root, file, text, crate, projectName = null, variant = {}, pa
     candidates.some(other => other.kind === 'read' && other.path === row.path) ||
     !candidates.some(other => other.origin === row.origin && other.kind === 'read' && other.how !== 'unresolved' && other.path.startsWith(`${row.path}/`)),
   ).flatMap(({ kind, origin, ...row }) => {
-    if (row.how !== 'unresolved') return [row];
+    // Under the narrowing shadow a row that names the whole crate is a join the audit could not follow,
+    // so it reads the statement's own declarations as an unresolved row does; with none it stays whole.
+    const wholeCrate = variant.declaredCrateRoot && row.path === variant.declaredCrateRoot;
+    if (row.how !== 'unresolved' && !(wholeCrate && declarationsAt(origin, row.line).length)) return [row];
     const declared = declarationsAt(origin, row.line);
     const mine = declared.filter(({ project }) => !project || !projectName || project === projectName);
     if (observedReads) {
@@ -834,6 +897,38 @@ export function scan({ root, sources, project = null, readFile = readFileSync, l
   return scanVariants({ root, sources, project, readFile, listFiles }, [{ name: 'only', variant }]).get('only');
 }
 
+/**
+ * The read set a gate would have if it read `crate` as narrowKeep, from the rows its real audit found
+ * (`rows`). Only the crate's own files are scanned again, with the two joins that name the whole crate
+ * followed: a `join(format!(…))` to its literal directory, and a join of a computed path to the reads
+ * its own `gate-reads` declaration names (a declaration scoped to another gate project says that
+ * project's recipe alone runs the statement). Every other row, the crate's tests' reads of other
+ * files included, stays as the real key has it: no dependency test is excluded.
+ *
+ * `narrow.blockers` names each read that still covers the whole crate (its row stays, so the key is not
+ * narrowed); `narrow.outside` each read of the crate outside narrowKeep, which stays in the read set too.
+ */
+export function narrowReadSet({ root, project, rows, files, readFile, crate = NARROW_CRATE }) {
+  const crateRows = scan({
+    root, project, readFile, listFiles: () => files, sources: [`${crate}/**`],
+    variant: { resolveFormatJoin: true, declaredCrateRoot: crate },
+  });
+  const all = [...rows.filter(row => !row.file.startsWith(`${crate}/`)), ...crateRows];
+  const named = all.filter(row => row.how !== 'unresolved');
+  const keep = narrowKeep(crate);
+  const blockers = all.filter(row => (row.how === 'unresolved') || (!isReadPattern(row.path) && readCovers(row.path, crate)));
+  const outside = named.filter(row => row.path.startsWith(`${crate}/`) && !keep.some(glob => globCovers(glob, row.path)));
+  return {
+    paths: [...new Set([...named.map(row => row.path), ...keep.map(glob => glob.replace(/\/\*\*$/, ''))])].sort(),
+    unresolved: all.filter(row => row.how === 'unresolved').map(({ file, line, path }) => ({ file, line, expr: path })),
+    narrow: {
+      crate,
+      blockers: blockers.map(({ file, line, path }) => ({ file, line, path })),
+      outside: [...new Set(outside.map(row => row.path))].sort(),
+    },
+  };
+}
+
 /** Every named repository read, including declared files and directory prefixes. */
 export function readSet(options) {
   const rows = scan(options);
@@ -864,7 +959,7 @@ export function readSetVariants(options, variants) {
     unresolved: found.filter(row => row.how === 'unresolved')
       .map(({ file, line, path }) => ({ file, line, expr: path })),
   }]));
-  return { sets, timing: { sharedMs: Math.max(0, totalMs - Object.values(variantMs).reduce((a, b) => a + b, 0)), variantMs } };
+  return { sets, rows, timing: { sharedMs: Math.max(0, totalMs - Object.values(variantMs).reduce((a, b) => a + b, 0)), variantMs } };
 }
 
 export function auditProject(options) {

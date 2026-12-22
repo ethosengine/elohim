@@ -488,7 +488,8 @@ HOOK_ON_EXIT="$HOOK_ON_EXIT gate_step_reading"
 
 # ── Read-shadow push ledger ─────────────────────────────────────
 # One append-only shadow budget ledger belongs to this push when the read-shadow or the grade
-# shadow (GATE_GRADE) is on; both draw on it. Every gate-runner child inherits the same path; an
+# shadow (GATE_GRADE) is on. The read-shadow and the Jenkins shadow draw on it; the grade has its
+# own budget per gate (GATE_GRADE_BUDGET_MS) and does not. Every gate-runner child inherits the same path; an
 # unavailable scratch path is left unreadable so runners fail closed instead of silently restoring
 # one budget per process. With both knobs off no ledger is made.
 if [ "${GATE_READ_SHADOW:-on}" != "off" ] || [ "${GATE_GRADE:-shadow}" != "off" ]; then
