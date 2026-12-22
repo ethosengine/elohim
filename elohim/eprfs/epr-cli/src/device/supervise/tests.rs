@@ -122,6 +122,7 @@ fn start_ark_says_it_replaces_a_scoped_ark_only_from_the_previous_record() {
             },
             previous.as_ref(),
         )
+        .unwrap()
         .unwrap();
         let said = String::from_utf8(said).unwrap();
         assert_eq!(
@@ -2223,6 +2224,19 @@ fn a_hand_restart_waits_only_for_the_children_ark_keeps_running() {
             why.starts_with("not ready: keeper (readiness budget") && !why.contains("once"),
             "{why}"
         );
+
+        // A release judged long after its start: a child in restart backoff has no pid at that
+        // moment, and gets the first-spawn wait from there.
+        write_passport_rows(&fixture.data_root, &[("keeper", None, false, 0)]);
+        let data_root = fixture.data_root.clone();
+        let respawned = thread::spawn(move || {
+            thread::sleep(Duration::from_secs(1));
+            write_passport_rows(&data_root, &[("keeper", Some(child), true, epoch_ms())]);
+        });
+        let named = ["keeper".to_owned()];
+        let late = wait_children(&fixture.data_root, &head, &started, Awaited::Named(&named));
+        respawned.join().unwrap();
+        late.unwrap_or_else(|(_, why)| panic!("{why}"));
     }));
     let _ = Command::new("kill").arg(started.pid.to_string()).status();
     if let Ok(text) = fs::read_to_string(fixture.data_root.join("child")) {
@@ -2838,6 +2852,7 @@ fn a_zombie_is_not_recorded_as_a_started_ark() {
         false,
         exits_first,
     )
+    .unwrap()
     .unwrap_err();
     let pid = PID.load(Ordering::SeqCst);
     assert_eq!(
@@ -2921,6 +2936,41 @@ fn the_recorded_ark_is_reused_only_while_it_is_executable() {
     );
     fs::remove_file(&ark).unwrap();
     assert!(recorded_ark(dir.path()).is_none(), "gone");
+}
+
+/// The mark of a stop crosses versions of epr both ways: a record without it reads as never
+/// asked, and an epr that does not know it reads the rest of the record.
+#[test]
+fn a_record_with_and_without_the_stop_mark_is_read_by_either_epr() {
+    let plain = Started {
+        pid: 7,
+        start_ticks: 9,
+        ..Started::default()
+    };
+    let written = serde_json::to_value(&plain).unwrap();
+    assert!(written.get("askedToStop").is_none());
+    let read: Started = serde_json::from_value(written).unwrap();
+    assert!(!read.was_asked_to_stop());
+
+    let asked = Started {
+        asked_to_stop: Some(Asked {
+            pid: 7,
+            start_ticks: 9,
+        }),
+        ..plain
+    };
+    assert!(asked.was_asked_to_stop());
+    // What an epr from before the mark knows of the record.
+    #[derive(serde::Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Before {
+        pid: u32,
+        start_ticks: u64,
+    }
+    let before: Before = serde_json::from_value(serde_json::to_value(&asked).unwrap()).unwrap();
+    assert_eq!((before.pid, before.start_ticks), (7, 9));
+    // The mark names one process; the record of another ark never carries it over.
+    assert!(!Started { pid: 8, ..asked }.was_asked_to_stop());
 }
 
 /// K: a recorded pid that is alive at its recorded start tick but does not run this data

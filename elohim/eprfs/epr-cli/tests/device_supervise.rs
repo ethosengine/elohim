@@ -5174,11 +5174,21 @@ fn the_wait_for_a_new_ark_holds_no_lock() {
         let ark = status["ark"].as_str()?.contains(&barren);
         (status["running"] == true && ark).then_some(status)
     });
-    thread::sleep(Duration::from_millis(1_000));
-    assert!(restarter.try_wait().unwrap().is_none(), "still waiting");
-    let free = locks_free(&[fx.data_root().join("restart.lock")]);
+    // The turn is given up once the ark is copied and written down, which a busy host stretches.
+    let begun = Instant::now();
+    let free = loop {
+        let free = locks_free(&[fx.data_root().join("restart.lock")]);
+        if free.is_ok() || begun.elapsed() > Duration::from_secs(15) {
+            break free;
+        }
+        thread::sleep(Duration::from_millis(100));
+    };
+    let waiting = restarter.try_wait().unwrap().is_none();
     restarter.wait().unwrap();
-    assert!(free.is_ok(), "{free:?}");
+    assert!(
+        free.is_ok() && waiting,
+        "{free:?}, still waiting: {waiting}"
+    );
 }
 
 /// The restart may end at any point of the wait (a closed terminal, a time limit). The release
@@ -5350,4 +5360,303 @@ fn the_ark_that_came_back_survives_a_collection_of_the_store() {
     supervise_with(fx, OsStr::new(""));
     let (ark, _) = ready_child(fx, "the resident after the collection");
     assert!(fs::read(format!("/proc/{ark}/exe")).unwrap() == own);
+}
+
+/// A second child beside the resident, on a stand-in tool, that takes `stop` to end when it is
+/// asked to. The resident has gone by then, and the ark is still stopping.
+fn slow_to_stop_side(fx: &Fixture, stop: &str) {
+    brit_is_bash(fx);
+    let script =
+        format!("trap '{stop}; exit 0' INT TERM; echo side is up; while :; do sleep 0.2; done");
+    fx.ok(&[
+        "device",
+        "run",
+        "brit",
+        "--name",
+        "side",
+        "--ready-line",
+        "side is up",
+        "--",
+        "-c",
+        &script,
+    ]);
+    assert!(fx.ok(&["device", "supervise"]).contains("reloading"));
+    both_ready(fx, "the resident and the side child");
+}
+
+/// The ark that runs both the resident and the side child, ready.
+fn both_ready(fx: &Fixture, what: &str) -> u64 {
+    wait_for(what, || {
+        let status = fx.status();
+        let rows = status["processes"].as_array()?;
+        (status["running"] == true && rows.len() == 2 && rows.iter().all(|p| p["ready"] == true))
+            .then(|| status["pid"].clone())
+    })
+    .as_u64()
+    .unwrap()
+}
+
+/// Kill a restart onto `release` while the ark it asked to stop waits for its last child.
+fn cut_off_during_the_stop(fx: &Fixture, release: &str) -> u64 {
+    let ark = fx.status()["pid"].as_u64().unwrap();
+    elect_ark(fx, release);
+    let mut restarter = spawn_epr(
+        fx,
+        &restart_after_args(fx, release),
+        &[("ARK_BIN", OsStr::new(""))],
+    );
+    wait_for("the resident to stop", || {
+        let status = fx.status();
+        let rows = status["processes"].as_array()?;
+        let peer = rows.iter().find(|p| p["name"] == "peer")?;
+        (peer["ready"] != true).then_some(Value::Null)
+    });
+    restarter.kill().unwrap();
+    restarter.wait().unwrap();
+    assert!(alive(ark), "cut off during the stop, not after it");
+    ark
+}
+
+fn wait_until_gone(ark: u64) {
+    wait_for("the ark to end", || (!alive(ark)).then_some(Value::Null));
+}
+
+fn supervise_record(fx: &Fixture) -> Value {
+    serde_json::from_slice(&fs::read(fx.data_root().join("supervise.json")).unwrap()).unwrap()
+}
+
+/// One arrival of this device, as its session hook runs it.
+fn arrive(fx: &Fixture) -> String {
+    let args = ["device", "arrive", "--worker", "--root"].map(str::to_owned);
+    let args: Vec<String> = args
+        .into_iter()
+        .chain([fx.repo.display().to_string()])
+        .collect();
+    let arrived = spawn_epr(fx, &args, &[("ARK_BIN", OsStr::new(""))]);
+    text(&arrived.wait_with_output().unwrap())
+}
+
+/// A start refused before any ark ran says nothing about the release it was to start. With the
+/// refusal's cause gone, the release runs.
+#[test]
+fn a_release_that_was_never_started_is_not_given_up_on() {
+    let lane = lane(None, None);
+    let fx = &lane.fx;
+    let (ark, child) = ready_child(fx, "the resident under the first ark");
+    let (_, release) = next_ark(fx, "next", &fx.ark);
+    elect_ark(fx, &release);
+    let kill = |pid: u64| {
+        let sent = Command::new("kill").args(["-9", &pid.to_string()]).status();
+        assert!(sent.unwrap().success());
+        wait_until_gone(pid);
+    };
+    kill(ark);
+    assert!(alive(child), "the child outlives an ark killed hard");
+
+    let refused = fx.epr_with(&["device", "supervise"], &[("ARK_BIN", OsStr::new(""))]);
+    let said = text(&refused);
+    assert!(!refused.status.success(), "{said}");
+    assert!(said.contains("from an earlier ark still runs"), "{said}");
+    kill(child);
+
+    supervise_with(fx, OsStr::new(""));
+    let (ark, _) = ready_child(fx, "the resident under the release");
+    assert_eq!(running_release(ark), release, "{said}");
+    assert_eq!(fx.status()["setAside"], Value::Null);
+}
+
+/// An ark that is stopping has cleared the children that already ended. A second restart that
+/// finds it so still judges the release by every child that ran before the first ask.
+#[test]
+fn a_restart_cut_off_during_the_stop_does_not_shorten_what_the_release_is_judged_by() {
+    let lane = lane(None, Some((4_000, 2_000)));
+    let fx = &lane.fx;
+    slow_to_stop_side(fx, "sleep 15");
+    let (_, barren) = next_ark(fx, "barren", &fx.ark);
+    // The resident never comes up under that release; the side child does.
+    under_ark(&lane, &barren, "sleep 60; exit 1");
+    cut_off_during_the_stop(fx, &barren);
+
+    let output = fx.epr_with(&["device", "supervise"], &[("ARK_BIN", OsStr::new(""))]);
+    let said = text(&output);
+    assert_eq!(output.status.code(), Some(1), "{said}");
+    let ark = both_ready(fx, "both children under the ark before");
+    assert!(runs_bytes_of(ark, &fx.ark), "{said}");
+    assert_eq!(fx.status()["setAside"]["release"], barren.as_str());
+}
+
+/// A restart that ends after the stop leaves no ark. Arrival finishes it, and so does a landing.
+/// After a person's stop neither starts anything.
+#[test]
+fn a_restart_cut_off_after_the_stop_is_finished_and_a_persons_stop_is_not() {
+    let lane = lane(None, None);
+    let fx = &lane.fx;
+    slow_to_stop_side(fx, "sleep 4");
+    let (_, first) = next_ark(fx, "first", &fx.ark);
+    wait_until_gone(cut_off_during_the_stop(fx, &first));
+    fx.ok(&["device", "supervise", "--stop"]);
+    let said = arrive(fx);
+    assert_eq!(fx.status()["running"], false, "{said}");
+    let said = follow_ark_quietly(fx, &first);
+    assert_eq!(fx.status()["running"], false, "{said}");
+    supervise_with(fx, OsStr::new(""));
+    let ark = both_ready(fx, "both children under the first release");
+    assert_eq!(running_release(ark), first);
+
+    let (_, second) = next_ark(fx, "second", &fx.ark);
+    wait_until_gone(cut_off_during_the_stop(fx, &second));
+    let said = arrive(fx);
+    assert_eq!(fx.status()["running"], true, "{said}");
+    let ark = both_ready(fx, "both children under the second release");
+    assert_eq!(running_release(ark), second, "{said}");
+
+    let (_, third) = next_ark(fx, "third", &fx.ark);
+    wait_until_gone(cut_off_during_the_stop(fx, &third));
+    let said = follow_ark_quietly(fx, &third);
+    assert_eq!(fx.status()["running"], true, "{said}");
+    let ark = both_ready(fx, "both children under the third release");
+    assert_eq!(running_release(ark), third, "{said}");
+}
+
+/// The restart a landing of `cid` asks for, which may have nothing of its own to report.
+fn follow_ark_quietly(fx: &Fixture, cid: &str) -> String {
+    let landed = spawn_epr(
+        fx,
+        &restart_after_args(fx, cid),
+        &[("ARK_BIN", OsStr::new(""))],
+    );
+    text(&landed.wait_with_output().unwrap())
+}
+
+/// The same when the restart ends while it goes back: the release is written down as failed and
+/// no ark runs. Arrival starts the ark before it.
+#[test]
+fn a_way_back_cut_off_after_the_stop_is_finished_by_arrival() {
+    let lane = lane(None, Some((4_000, 2_000)));
+    let fx = &lane.fx;
+    slow_to_stop_side(fx, "sleep 4");
+    let (_, barren) = next_ark(fx, "barren", &fx.ark);
+    under_ark(&lane, &barren, "sleep 60; exit 1");
+    elect_ark(fx, &barren);
+    let mut restarter = spawn_epr(
+        fx,
+        &restart_after_args(fx, &barren),
+        &[("ARK_BIN", OsStr::new(""))],
+    );
+    wait_for("the release to be given up on", || {
+        supervise_record(fx)["trial"]["failed"]
+            .is_string()
+            .then_some(Value::Null)
+    });
+    let ark = fx.status()["pid"].as_u64().unwrap();
+    restarter.kill().unwrap();
+    restarter.wait().unwrap();
+    // Cut off just before or just after it asked the failed ark to stop; it ends either way.
+    let _ = Command::new("kill")
+        .args(["-INT", &ark.to_string()])
+        .status();
+    wait_until_gone(ark);
+
+    let said = arrive(fx);
+    assert_eq!(fx.status()["running"], true, "{said}");
+    let ark = both_ready(fx, "both children under the ark before");
+    assert!(runs_bytes_of(ark, &fx.ark), "{said}");
+    assert_eq!(fx.status()["setAside"]["release"], barren.as_str());
+}
+
+/// A person's stop while a release is on trial says nothing about the release: the waiting
+/// restart starts nothing, and the next supervise tries the release again.
+#[test]
+fn a_persons_stop_during_a_trial_stays_a_stop() {
+    let lane = lane(None, Some((12_000, 4_000)));
+    let fx = &lane.fx;
+    let (_, slow) = next_ark(fx, "slow", &fx.ark);
+    under_ark(&lane, &slow, "sleep 60; exit 1");
+    elect_ark(fx, &slow);
+    let mut restarter = spawn_epr(
+        fx,
+        &restart_after_args(fx, &slow),
+        &[("ARK_BIN", OsStr::new(""))],
+    );
+    wait_for("the release to run", || {
+        let status = fx.status();
+        let ark = status["ark"].as_str()?.contains(&slow);
+        (status["running"] == true && ark).then_some(status)
+    });
+    fx.ok(&["device", "supervise", "--stop"]);
+    restarter.wait().unwrap();
+    let status = fx.status();
+    assert_eq!(
+        (&status["running"], &status["setAside"]),
+        (&json!(false), &Value::Null)
+    );
+    assert!(rows(fx).iter().all(|row| row["outcome"] != "fell-back"));
+
+    under_ark(&lane, &slow, "true");
+    supervise_with(fx, OsStr::new(""));
+    let (ark, _) = ready_child(fx, "the resident under the release");
+    assert_eq!(running_release(ark), slow);
+}
+
+/// Two restarts may wait for one release. When the other one accepted it, this one leaves it
+/// alone whatever it saw.
+#[test]
+fn a_release_accepted_by_another_run_is_not_stopped() {
+    let lane = lane(None, Some((4_000, 2_000)));
+    let fx = &lane.fx;
+    let (_, release) = next_ark(fx, "next", &fx.ark);
+    // The resident does not come up in this run's time.
+    under_ark(&lane, &release, "sleep 60; exit 1");
+    elect_ark(fx, &release);
+    let mut restarter = spawn_epr(
+        fx,
+        &restart_after_args(fx, &release),
+        &[("ARK_BIN", OsStr::new(""))],
+    );
+    let status = wait_for("the release to run", || {
+        let status = fx.status();
+        let kept = supervise_record(fx)["kept"].as_str()?.to_owned();
+        let ark = status["ark"].as_str()?.contains(&release);
+        (status["running"] == true && ark && !kept.is_empty()).then_some(status)
+    });
+    let ark = status["pid"].as_u64().unwrap();
+    let mut record = supervise_record(fx);
+    assert!(record["trial"]["failed"].is_null(), "{record}");
+    record.as_object_mut().unwrap().remove("trial").unwrap();
+    fs::write(fx.data_root().join("supervise.json"), record.to_string()).unwrap();
+
+    restarter.wait().unwrap();
+    assert_eq!(fx.status()["pid"].as_u64(), Some(ark));
+    assert!(alive(ark));
+    assert!(rows(fx).iter().all(|row| row["outcome"] != "fell-back"));
+}
+
+/// Without a copy of the ark that runs there is no way back, so another ark does not start and
+/// the one that runs is not stopped.
+#[test]
+fn an_ark_that_cannot_be_kept_is_not_stopped_for_another() {
+    let lane = lane(None, None);
+    let fx = &lane.fx;
+    let (ark, _) = ready_child(fx, "the resident under the first ark");
+    let mut record = supervise_record(fx);
+    record.as_object_mut().unwrap().remove("kept").unwrap();
+    fs::write(fx.data_root().join("supervise.json"), record.to_string()).unwrap();
+    let kept = fx.data_root().join("kept-arks");
+    fs::remove_dir_all(&kept).unwrap();
+    // No copy can be written below a file.
+    fs::write(&kept, "").unwrap();
+    let (_, release) = next_ark(fx, "next", &fx.ark);
+
+    let landed = follow_ark(fx, &release);
+    assert_eq!(landed["outcome"], "skipped", "{landed}");
+    assert!(
+        landed["said"]
+            .as_str()
+            .unwrap()
+            .contains("nothing was stopped"),
+        "{landed}"
+    );
+    let by_hand = fx.epr_with(&["device", "supervise"], &[("ARK_BIN", OsStr::new(""))]);
+    assert!(!by_hand.status.success(), "{}", text(&by_hand));
+    assert_eq!(fx.status()["pid"].as_u64(), Some(ark));
 }

@@ -163,6 +163,18 @@ struct Started {
     /// what is left of one that died in between is found by it ([`stray_start`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     starting: Option<PathBuf>,
+    /// A restart or a person asked this ark to stop. The first ask writes it, and `ready` stands
+    /// from then on; the next start replaces the record, and a person's stop clears it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    asked_to_stop: Option<Asked>,
+}
+
+/// The process a stop was asked of.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+struct Asked {
+    pid: u32,
+    start_ticks: u64,
 }
 
 /// A `bin:ark` release under judgement, and the ark to go back to.
@@ -243,6 +255,13 @@ impl Started {
         aside
             .and_then(|a| a.failed.as_deref())
             .or_else(|| trial.and_then(|t| t.failed.as_deref()))
+    }
+
+    /// Whether the ark of this record was asked to stop.
+    fn was_asked_to_stop(&self) -> bool {
+        self.asked_to_stop
+            .as_ref()
+            .is_some_and(|asked| (asked.pid, asked.start_ticks) == (self.pid, self.start_ticks))
     }
 
     /// The ark a new release falls back to: the one before an unfinished trial, else this one.
@@ -499,9 +518,16 @@ pub(super) fn run(args: &[String]) -> Outcome<ExitCode> {
             release_lease(berth.as_deref());
             return Err(refuse_foreign(&data_root, pid, &runs));
         }
+        // A restart under way ends first, so that it does not undo this stop.
+        let _turn = match recorded_start(&data_root) {
+            Some(_) => Some(RestartTurn::take(&data_root)?),
+            None => None,
+        };
         match running(&data_root)? {
             Some(started) => {
-                note_stop(&data_root, &head, &started);
+                if let Err(error) = note_stop(&data_root, &head, &started, None) {
+                    say!("device ark: {error}");
+                }
                 stop_ark(&data_root, &started, &mut StopRecord::default())?;
                 say!(
                     "device ark: stopped pid {} (manifest {})",
@@ -509,8 +535,12 @@ pub(super) fn run(args: &[String]) -> Outcome<ExitCode> {
                     started.manifest_cid
                 );
             }
-            None => say!("device ark: not running"),
+            None => {
+                clear_interrupted(&mut Said, &data_root, &head)?;
+                say!("device ark: not running");
+            }
         }
+        stay_stopped(&data_root)?;
         release_lease(berth.as_deref());
         return Ok(ExitCode::SUCCESS);
     }
@@ -974,6 +1004,7 @@ fn supervise(
     if head.processes.is_empty() {
         if let Some(started) = &started {
             stop_ark(data_root, started, stopped)?;
+            stay_stopped(data_root)?;
             release_lease(berth);
             say!(
                 "device ark: the head {head_cid} declares no process; stopped pid {}",
@@ -1028,7 +1059,7 @@ fn supervise(
                     started.manifest_cid
                 );
             }
-            note_stop(data_root, head, started);
+            note_stop(data_root, head, started, Some(&ark.path)).map_err(interrupted)?;
             stop_ark(data_root, started, stopped).map_err(interrupted)?;
         }
         let brought = start_chosen(
@@ -1685,8 +1716,8 @@ fn proc_uid(pid: u32) -> Option<u32> {
 /// device's ark runs, the head declares a process and `device_restart.on_landing` is not `off`,
 /// supervise once (see [`supervise_recorded`]) so a child still on the old bytes restarts onto
 /// the new ones. An ark nobody started stays unstarted; arrival never begins supervision on its
-/// own. Its authority is the hand command's (row 35, F6): an unresolvable session still
-/// supervises unleased.
+/// own, but it finishes a restart that was cut off after the stop ([`cut_off`]). Its authority
+/// is the hand command's (row 35, F6): an unresolvable session still supervises unleased.
 pub(crate) fn after_landing(checkout: &Path) -> Outcome<()> {
     let data_root = default_data_root(checkout);
     let head = super::declaration::store(None, None, None)?
@@ -1695,7 +1726,26 @@ pub(crate) fn after_landing(checkout: &Path) -> Outcome<()> {
     if head.processes.is_empty() {
         return Ok(());
     }
-    let Some(before) = running(&data_root)? else {
+    let before = running(&data_root)?;
+    let supervise_once = || {
+        supervise_recorded(
+            &data_root,
+            None,
+            &head,
+            lease_tool(checkout).as_deref(),
+            false,
+            None,
+            "arrival",
+            None,
+            &mut StopRecord::default(),
+        )
+        .map(|_| ())
+    };
+    let Some(before) = before else {
+        if cut_off(&data_root) {
+            say!("{CUT_OFF}");
+            return supervise_once();
+        }
         say!("device ark: not running; the landed binary waits for `epr device supervise`");
         return Ok(());
     };
@@ -1719,18 +1769,7 @@ pub(crate) fn after_landing(checkout: &Path) -> Outcome<()> {
         }
         return Ok(());
     }
-    supervise_recorded(
-        &data_root,
-        None,
-        &head,
-        lease_tool(checkout).as_deref(),
-        false,
-        None,
-        "arrival",
-        None,
-        &mut StopRecord::default(),
-    )
-    .map(|_| ())
+    supervise_once()
 }
 
 /// Supervise once, serialised with every other restart of this ark by `restart.lock`, and when
@@ -2013,8 +2052,34 @@ pub(crate) fn after_landed(
             "the head declares no process on {tool}'s channel; nothing to restart"
         ));
     }
+    let finish_cut_off = || {
+        say!("{CUT_OFF}");
+        let supervised = supervise_recorded(
+            &data_root,
+            None,
+            &head,
+            lease_tool(&device).as_deref(),
+            false,
+            None,
+            trigger,
+            None,
+            &mut StopRecord::default(),
+        );
+        match (supervised, running(&data_root)) {
+            (Ok(_), Ok(Some(now))) => untouched(format!(
+                "a restart had been cut off; ark pid {} was started again",
+                now.pid
+            )),
+            (supervised, _) => {
+                let error = supervised.err().unwrap_or_else(|| "no ark runs".into());
+                say!("device ark: {error}; the device is degraded; cure: epr device supervise");
+                untouched(error)
+            }
+        }
+    };
     let started = match running(&data_root) {
         Ok(Some(started)) => started,
+        Ok(None) if cut_off(&data_root) => return finish_cut_off(),
         Ok(None) => {
             match custom_root_ark(&data_root) {
                 Some(other) => say!(
@@ -2218,6 +2283,10 @@ pub(crate) fn after_landed(
     }
     let started = match running(&data_root) {
         Ok(Some(started)) => started,
+        Ok(None) if cut_off(&data_root) => {
+            drop(turn);
+            return finish_cut_off();
+        }
         _ => {
             return skip(
                 stale,
@@ -2288,6 +2357,11 @@ pub(crate) fn after_landed(
         stale.current,
         session_id().as_deref().unwrap_or("none")
     );
+    // The scope, probe included, is decided before the stop.
+    let plan = plan_start(&Host::here(), &data_root, Decline::default());
+    if let Err(error) = note_stop(&data_root, &head, &started, Some(&ark.path)) {
+        return skip(Some(&stale), error);
+    }
     // From the stop on, every failure leaves the device down or degraded; it is said once, with
     // the cure, and reported. The landing itself stands either way.
     let failed = |error: String| {
@@ -2302,11 +2376,8 @@ pub(crate) fn after_landed(
             Some("epr device supervise"),
         )
     };
-    // The scope, probe included, is decided before the stop.
-    let plan = plan_start(&Host::here(), &data_root, Decline::default());
     // AL 4: a landing writes `failed` from the stop on; the stop's own error names the pid it
     // signalled and that it still runs.
-    note_stop(&data_root, &head, &started);
     if let Err(error) = stop_ark(&data_root, &started, &mut StopRecord::default()) {
         return failed(error);
     }
@@ -3050,6 +3121,15 @@ fn wait_children(
     };
     let unseen = millis(FIRST_SPAWN_WAIT);
     let begun = Instant::now();
+    // A release may be judged long after its start, and a child in restart backoff has no pid at
+    // that moment: it gets the whole wait from here.
+    let (unseen_from, from) = match awaited {
+        Awaited::Named(_) => (
+            started.started_at_epoch_ms.max(epoch_ms()),
+            "the start of this wait",
+        ),
+        _ => (started.started_at_epoch_ms, "the ark's start"),
+    };
     let mut spawned: std::collections::BTreeMap<String, u64> = Default::default();
     loop {
         if !is_same_process(started.pid, started.start_ticks) {
@@ -3081,8 +3161,8 @@ fn wait_children(
                     format!("readiness budget {} ms from its spawn", budget(child)),
                 ),
                 None => (
-                    started.started_at_epoch_ms.saturating_add(unseen),
-                    format!("first-spawn wait {unseen} ms from the ark's start"),
+                    unseen_from.saturating_add(unseen),
+                    format!("first-spawn wait {unseen} ms from {from}"),
                 ),
             };
             if now >= deadline {
@@ -3184,7 +3264,8 @@ fn note_for(row: &receipt::Row, ark: Option<u32>) -> RestartNote {
 /// follow`, a landing's own ingest) still reaches the running child: found on shem at dev
 /// 34b2fdabe, where a followed epr left the supervised peer on the old bytes and the next
 /// arrival, having moved nothing itself, asked nothing. Anything unreadable answers `false`;
-/// arrival never disturbs supervision on a guess. An ark nobody finished judging counts too.
+/// arrival never disturbs supervision on a guess. An ark nobody finished judging counts too, and
+/// so does a restart that was cut off and left no ark ([`cut_off`]).
 pub(crate) fn child_behind(checkout: &Path) -> bool {
     let data_root = default_data_root(checkout);
     let Ok(head) = super::declaration::store(None, None, None)
@@ -3192,8 +3273,11 @@ pub(crate) fn child_behind(checkout: &Path) -> bool {
     else {
         return false;
     };
-    let (Ok(head_cid), Ok(Some(started))) = (head.cid(), running(&data_root)) else {
+    let (Ok(head_cid), Ok(started)) = (head.cid(), running(&data_root)) else {
         return false;
+    };
+    let Some(started) = started else {
+        return cut_off(&data_root);
     };
     started.manifest_cid == head_cid
         && (started.trial.is_some()
@@ -3203,9 +3287,42 @@ pub(crate) fn child_behind(checkout: &Path) -> bool {
             ))
 }
 
+/// What arrival and a landing say when they finish a restart that was cut off.
+const CUT_OFF: &str = "device ark: a restart was cut off and left no ark; finishing it";
+
+/// Whether the record of an ark that no longer runs says that it was to be replaced: it was asked
+/// to stop, the next one was about to start, or a release was on trial. A person's stop leaves
+/// none of these ([`stay_stopped`]).
+fn cut_off(data_root: &Path) -> bool {
+    recorded_start(data_root).is_some_and(|recorded| {
+        recorded.was_asked_to_stop() || recorded.starting.is_some() || recorded.trial.is_some()
+    })
+}
+
+/// A person stopped the ark: nothing starts it again by itself. A release that was on trial is
+/// not judged by that; the record names the ark before it again, so the next supervise tries the
+/// release anew, or, when it had failed, starts the ark before.
+fn stay_stopped(data_root: &Path) -> Outcome<()> {
+    let Some(mut recorded) = read_record(data_root)? else {
+        return Ok(());
+    };
+    recorded.asked_to_stop = None;
+    recorded.starting = None;
+    if let Some(trial) = recorded.trial.take() {
+        recorded.ark.clone_from(&trial.before);
+        recorded.kept = Some(trial.before);
+        recorded.ready = Some(trial.judged);
+        recorded.set_aside = trial.failed.map(|why| SetAside {
+            release: trial.release,
+            failed: Some(why),
+        });
+    }
+    write_record(data_root, &recorded)
+}
+
 /// Start ark with `decline` (this start's own; never read from the environment). When
 /// `previous` declined something this start does not, one line says the decline is not carried
-/// and how to decline again.
+/// and how to decline again. Fails as [`start_ark_by`] does.
 fn start_ark(
     out: &mut dyn Write,
     data_root: &Path,
@@ -3214,20 +3331,28 @@ fn start_ark(
     ark: &Path,
     plan: StartPlan,
     previous: Option<&Started>,
-) -> Outcome<Started> {
+) -> Outcome<Result<Started, String>> {
     if let Some(line) =
         previous.and_then(|previous| dropped_decline(previous.declined(), plan.decline))
     {
         tell(out, line);
     }
     let replaces_scoped = previous.is_some_and(|previous| previous.scoped);
-    start_ark_in(out, data_root, head, head_cid, ark, plan, replaces_scoped)
+    start_ark_by(
+        out,
+        data_root,
+        (head, head_cid),
+        ark,
+        plan,
+        replaces_scoped,
+        recordable_ticks,
+    )
 }
 
 /// Start the chosen ark, holding the restart turn. When that is the device's current `bin:ark`
 /// release and another ark ran here before, the start is a trial: its record names the ark to go
-/// back to from the first moment, and [`conclude`] judges it. A release that does not even start
-/// is given up on here.
+/// back to from the first moment, and [`conclude`] judges it. A release that does not stay up
+/// from its start is given up on here; one that was never started is not.
 ///
 /// An ark a person named with `ARK_BIN` has no fallback: its failure is theirs to see.
 fn start_chosen(
@@ -3271,7 +3396,7 @@ fn start_chosen(
     }
     plan.marks.trial.clone_from(&trial);
     match (
-        start_ark(out, data_root, head, head_cid, &ark.path, plan, previous),
+        start_ark(out, data_root, head, head_cid, &ark.path, plan, previous)?,
         trial,
     ) {
         (Ok(started), _) => Ok(Brought::plain(started)),
@@ -3309,12 +3434,28 @@ fn conclude(
         let recorded = read_record(data_root)?.filter(|r| {
             (r.pid, r.start_ticks) == (brought.started.pid, brought.started.start_ticks)
         });
+        const STOPPED: &str = "the ark on trial was stopped by another act; it is not judged";
         let Some(mut recorded) = recorded else {
             // Another restart took over; its ark is the device's now.
             tried = Some(trial.release);
-            brought = Brought::plain(now.ok_or("the ark on trial was stopped by another act")?);
+            brought = Brought::plain(now.ok_or(STOPPED)?);
             continue;
         };
+        // The record may have moved on during the wait: another run accepted the release or gave
+        // up on it, or a stop was asked for. Only the record's own trial is judged.
+        let Some(trial) = recorded.trial.clone() else {
+            now.ok_or(STOPPED)?;
+            brought = Brought {
+                started: recorded,
+                judged: Some(trial.judged),
+                fell_back: None,
+            };
+            continue;
+        };
+        let verdict = trial.failed.clone().map_or(verdict, Err);
+        if verdict.is_err() && now.is_none() && recorded.was_asked_to_stop() {
+            return Err(STOPPED.into());
+        }
         if let Err(why) = verdict {
             let ark = now.as_ref();
             let decline = recorded.declined();
@@ -3427,8 +3568,9 @@ fn go_back(
         release: release.clone(),
         failed: Some(why.clone()),
     });
-    let started =
-        start_ark(out, data_root, head, head_cid, &before, plan, None).map_err(|error| {
+    let started = start_ark(out, data_root, head, head_cid, &before, plan, None)
+        .and_then(|started| started)
+        .map_err(|error| {
             format!(
                 "bin:ark {release} did not come up ({why}), and the ark before it did not \
                  start: {error}; to start that one: ARK_BIN={} epr device supervise",
@@ -3556,9 +3698,18 @@ fn signal_same(pid: u32, ticks: u64, signal: i32) -> Outcome<()> {
 }
 
 /// Write down what the ark about to be stopped leaves for the one after it: its own bytes, when
-/// its start did not keep them, and the children that are ready under it. A failure is said and
-/// stops nothing; the start then judges and falls back by what the record held before.
-fn note_stop(data_root: &Path, head: &RuntimeManifest, started: &Started) {
+/// its start did not keep them, the children that are ready under it, and that it was asked to
+/// stop. Asked a second time it is already stopping its children, so what the first ask found
+/// ready stands.
+///
+/// A failure is the caller's to refuse on before the stop when another ark, `next`, is to start:
+/// without this there would be no way back. Otherwise it is only said.
+fn note_stop(
+    data_root: &Path,
+    head: &RuntimeManifest,
+    started: &Started,
+    next: Option<&Path>,
+) -> Outcome<()> {
     let noted = (|| {
         let Some(mut recorded) = read_record(data_root)?
             .filter(|r| (r.pid, r.start_ticks) == (started.pid, started.start_ticks))
@@ -3568,14 +3719,31 @@ fn note_stop(data_root: &Path, head: &RuntimeManifest, started: &Started) {
         if !recorded.kept.as_deref().is_some_and(executable) {
             recorded.kept = Some(keep_ark(data_root, started.pid)?);
         }
-        if let Some(passport) = load_passport(data_root)? {
-            recorded.ready = Some(ready_children(&passport, head, Some(started.pid)));
+        if !recorded.was_asked_to_stop() {
+            if let Some(passport) = load_passport(data_root)? {
+                recorded.ready = Some(ready_children(&passport, head, Some(started.pid)));
+            }
+            recorded.asked_to_stop = Some(Asked {
+                pid: started.pid,
+                start_ticks: started.start_ticks,
+            });
         }
         write_record(data_root, &recorded)
     })();
-    if let Err(error) = noted {
-        say!("device ark: the way back to this ark was not written down: {error}");
+    let Err(error) = noted else {
+        return Ok(());
+    };
+    let runs = file_cid(Path::new(&format!("/proc/{}/exe", started.pid)));
+    let another = next.is_some_and(|next| match (&runs, file_cid(next)) {
+        (Ok(runs), Ok(next)) => *runs != next,
+        _ => true,
+    });
+    let error = format!("the way back to this ark was not written down: {error}");
+    if another {
+        return Err(format!("REFUSED: {error}; nothing was stopped"));
     }
+    say!("device ark: {error}");
+    Ok(())
 }
 
 /// The permanent children `passport` calls ready, under the ark `under` when one is given.
@@ -3727,6 +3895,7 @@ fn dropped_decline(previous: Decline, now: Decline) -> Option<String> {
 /// [`start_ark`] with the scope already decided: `Ok` starts ark under it, `Err` says in one line
 /// why ark starts plainly. When `replaces_scoped` (the ark this start replaces ran in a scope of
 /// its own) and this one comes up without one, a second line says so and why.
+#[cfg(test)]
 fn start_ark_in(
     out: &mut dyn Write,
     data_root: &Path,
@@ -3744,10 +3913,12 @@ fn start_ark_in(
         plan,
         replaces_scoped,
         recordable_ticks,
-    )
+    )?
 }
 
-/// [`start_ark_in`] with the start tick read by `ticks` (so a test can see a refusal reap).
+/// [`start_ark_in`] with the start tick read by `ticks` (so a test can see a refusal reap). The
+/// outer error says that no ark ran, or that one runs and could not be recorded; the inner one is
+/// the ark's own: it could not be executed, or it exited at once.
 fn start_ark_by(
     out: &mut dyn Write,
     data_root: &Path,
@@ -3756,7 +3927,7 @@ fn start_ark_by(
     plan: StartPlan,
     replaces_scoped: bool,
     ticks: fn(u32) -> Outcome<u64>,
-) -> Outcome<Started> {
+) -> Outcome<Result<Started, String>> {
     let StartPlan {
         scope,
         decline,
@@ -3851,17 +4022,21 @@ fn start_ark_by(
                 scope = None;
                 continue;
             }
-            (Err(e), None) => return Err(format!("{}: {e}", ark.display())),
+            (Err(e), None) => return Ok(Err(format!("{}: {e}", ark.display()))),
         };
         let pid = child.id();
-        match watch_start(&mut child, systemd_run, ark, &log_path, log_from)? {
+        let watched = match watch_start(&mut child, systemd_run, ark, &log_path, log_from) {
+            Ok(watched) => watched,
+            Err(error) => return Ok(Err(error)),
+        };
+        match watched {
             Watched::Running => {
                 let start_ticks = match ticks(pid) {
                     Ok(ticks) => ticks,
                     Err(error) => {
                         // An exited ark is this process's child: reap it, never leave a zombie.
                         let _ = child.try_wait();
-                        return Err(error);
+                        return Ok(Err(error));
                     }
                 };
                 let exe = proven_exe(pid);
@@ -3877,6 +4052,7 @@ fn start_ark_by(
                     kept: None,
                     ready: None,
                     starting: None,
+                    asked_to_stop: None,
                     set_aside: marks.set_aside,
                     trial: marks.trial,
                     exe,
@@ -3903,7 +4079,7 @@ fn start_ark_by(
                         ),
                     );
                 }
-                return Ok(started);
+                return Ok(Ok(started));
             }
             Watched::ScopeFailed(why) => {
                 tell(
