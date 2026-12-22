@@ -4914,3 +4914,26 @@ changed lens file holds a bridge key and still moves the `eprfs` key.
 - What is the case: `admit-update` judges a ref's name and does not know whether the receiving repository holds that name as a symbolic ref. An admission for such a name could move the branch it points at, `dev` or `main` included. Someone needs write access to that repository's refs first. The module text of `elohim/eprfs/epr-cli/src/flow/carry/update.rs` says so.
 - Next: the first caller that moves a live ref resolves symbolic refs and refuses them before it asks, with a test. One guard also lacks a test of its own: a grant Cite whose words are malformed (missing words are tested).
 - Closed in the landing that adds this row: a view of the signer's channel that was half folded while the log was read. The daemon records a head before it folds it (test `a_head_that_cannot_be_recorded_starts_no_fold`), and `admit-update` reads the head table before and after the log and refuses when the signer's root moved (test `a_view_that_moved_while_the_log_was_read_is_not_complete`). The gap was read from source and never reproduced.
+
+## Row 277 — a session start can kill a carried gate and leave the peer down (OPEN; owner: unassigned; 2026-12-22)
+
+Seen on Ethosengine at about 08:06Z on 2026-12-22, while its carry-watch ran `eprfs` at `eff76c32e` for Shem.
+
+- **What happened.** A session's compaction fired the SessionStart hook, `.claude/hooks/device-arrive.sh`. It
+  runs `epr device arrive` under `timeout 20`. A newer `epr` had landed, so the supervisor printed
+  `stopping pid … to start current bytes` and stopped the ark. The watcher logged
+  `declined stopped: watcher received SIGINT`: about 14 minutes of gate, and no verdict.
+- **Why the peer stayed down.** carry-watch is declared with a 20 s shutdown grace, and the hook's whole
+  bound is 20 s. The hook was cut off after the stop and before the start. Nothing served the device until
+  `epr device supervise` was run by hand about two minutes later.
+- **Why nothing prevented it.** `supervise` (`elohim/eprfs/epr-cli/src/device/supervise.rs`) restarts on a
+  stale binary alone. No step before `stop_ark` asks whether carry-watch has a gate in progress. The
+  deferral for a follow run by the watcher itself (`defer_after_landed`) does not cover this caller.
+- **What it costs.** A declined miss is not proposed again under the same grant, so the lander must post it
+  anew or the carrier must run the gate outside the watcher.
+- **Missing nodes.** Between "a newer epr is current" and "the ark stops": a carried gate in progress defers
+  the restart, with a bound. Between "the ark stopped" and "the hook ends": the start survives the hook's
+  timeout.
+
+Closes when a session start during a carried gate leaves that gate running to its verdict, and when a
+hook cut off between the stop and the start still leaves a peer serving; each with a test.
