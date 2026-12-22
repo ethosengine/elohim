@@ -683,8 +683,9 @@ governance over process over the atoms".
 stations this plan showed as blocked on 2026-12-22 wait on a station the household holds as finished
 or accepted. The read should say "ready, by the household's record" beside the device's own state.
 
-**Columns and lanes.** Not started, claimed, finished and accepted are columns, and a station's card is in
-exactly one. *Kept* is not a fifth column: a station never becomes a habit. The habit is the **lane** the
+**One sketch: columns and lanes.** Not started, claimed, finished and accepted are columns, and a station's card is in
+exactly one. In this sketch *kept* is not a fifth column, because a station never becomes a habit: that much is a
+fact about the records and holds in any view. The habit is the **lane** the
 cards travel in, with its status at the end. A lane whose cards are all accepted and whose end is red
 is then visible without a word of explanation. Lanes may also be people, devices or plans, which is
 the same fold with another grouping. Moving a card asks for the real act (claim, fulfil, accept) and
@@ -713,9 +714,10 @@ Three layers, each made only from the one before:
 1. **Links and acts are recorded.** `After:` is *precedes*. *Enables* is the same link read from the
    other end, so it is derived and never stored twice.
 2. **A fold** reads them into one answer for one scope: this station is accepted, that one is ready.
-3. **A view** groups the fold for someone: a board, a list, a path, a burndown.
+3. **A view** draws the fold for someone, in any form. This document fixes none.
 
-The scope is a choice of where to stand in the graph, and not a different set of work:
+The scope is a choice of where to stand in the graph, and not a different set of work. Four examples of
+many:
 
 | Standing at | One card is | The act within reach |
 |---|---|---|
@@ -733,6 +735,95 @@ Links that exist: a station serves its habit, comes `After:` another, is told by
 above: a station to the backlog row it answers (`Satisfies:`, designed and not built), a station to the
 particular scenario that shows it (today by way of the habit's checks and `@concern:` tags), and the
 telling order of a plan or story, which is prose.
+
+#### The views are play; the primitives are the promise
+
+The steward, on an earlier draft that defined swimlanes as "the board grouped by who": "don't collapse to
+what you can visualize. High-dimensional data can be visualized in many different ways if we supply the
+right primitives on the eprs, a variety of UX should fall out the quality of the epr/epr-rea/ and viable
+system models, and we're visualizing as an exercise in vision to play with how we'll create beautiful
+experiences as it's own kind of feedback loop.. but keep that in mind not to constrain either with an
+inflexible spec constrained to any narrow visual conception".
+
+So every board, lane, column, card, path, map, health bar and burndown named in this document is a
+**sketch**. None is a requirement, a data shape or a limit on another view. "Column", "lane" and "card"
+are words for one drawing and do not belong in a record, a fold's output or an API.
+
+**What this layer promises** is that the work can be read along any of its dimensions, alone or
+together, including ones nobody has drawn yet:
+
+- *what* the act was about, by content address;
+- *who* did it, for whom, and who answers for it;
+- *which promise* it answers, and which purpose that serves;
+- *what it links to*, in either direction;
+- *when*, and by whose clock;
+- *how settled* it is, on whose word, and what is unknown;
+- *who may see it*.
+
+The list is open. A new dimension is a new fact on a record or a new link, and it needs no change to
+the views that do not use it.
+
+**Three tests of the primitives**, to use in place of a list of screens:
+
+1. A view nobody planned can be made without a new record type or a new field added for that view.
+2. Two quite different views of the same work agree, because they read the same acts.
+3. A view can say what it left out. Every picture of many dimensions drops some of them.
+
+**The loop runs both ways.** Playing with a picture is how a missing primitive is found: sketching a
+burndown is what showed that the acts have no reliable time. The finding goes back to the record as a
+general fact (an act has a time) and never as the picture's need (a burndown needs a date column). In
+the other direction, better primitives make room for experiences no one has imagined.
+
+A swimlane is one such sketch. A live session, seen as who took which lane, becomes a picture of who
+delivered what once it ends. The same acts could as well be a braid, a map, a score, a timeline or a
+story told aloud. See `genesis/data/timeline/backlog/work-records-carry-comparable-times.md` for the
+missing time.
+
+#### The steward, the elohim and the commons
+
+The steward: "another dimension that's important here is the steward (me) and the elohim (agents/ie
+y'all).. those roll-ups are going to be imporntant to track of the balance between my attention,
+stewardship as a human in this system and the commons".
+
+This is a dimension of every act: a person did it, an agent did it under a person's standing, or a device
+did it by itself. The participation design (2026-11-22, P2, P3, P11 to P13) already rules how the first two may
+be read, and those rulings hold here. **The balance is therefore not one ratio.** A person's attention
+and an agent's compute are different in kind, and adding them would price one in the other. Three
+readings stay side by side:
+
+| Reading | Asks | Warns when |
+|---|---|---|
+| The steward's attention | What was asked of this person, and was it theirs to decide? | asks repeat, arrive scattered, or could have been settled without them |
+| Stewardship | Where did their judgment shape the work: purposes, rulings, corrections, acceptances? | things pass under their name that they never saw, or judgment sinks into chores |
+| The commons | What did the work leave that others can use, tend or decide? | all of it still depends on one person |
+
+Either extreme is a failure. If everything needs the steward, they are a bottleneck and worn out. If
+nothing does, their name is a stamp. A fall in asks is good only while the judgments that are theirs still
+reach them.
+
+**What the records say today, and why no balance may be drawn from them yet.** On the ethosengine ledger,
+2026-12-22, 18,037 acts name the steward as the doer. At least 17,293 of them (96%) are automatic
+measurements, 11,390 of which are device coordination events such as a session mooring. A plain count by
+person would say the steward did more than the agents did. The reverse error is there as well: the
+steward's own words are mostly recorded by an agent (82 of the 124 rulings name an agent as the doer), so a
+count of rulings does not say who decided.
+
+Missing nodes, each a general fact and none a view's need:
+
+1. **Acted, or answers for.** The doer of an automatic act is the device or program; the person answers
+   for it through the `steward:` slot, which exists. Habit `acts-attributed-to-participants` (red) is the
+   home. Old records are not rewritten; a reader says which were automatic.
+2. **Decided by, or written down by.** A ruling names whose judgment it was apart from who recorded it,
+   with their words. Covenant clauses do this already (`party` and `quote`).
+3. **Asked of a person.** An ask with one identity and its outcome: answered, still open, or not
+   needed after all (P13). There is no such record today.
+4. **Left to the commons.** What others use or tend, by reach and by who else has taken it up.
+
+**Boundaries.** The attention reading belongs to the person it is about, stays on their device, and
+crosses to others only as its effect ("reachable now", "ready for tomorrow"), never the reason. It counts
+what the system asked and never how long the person looked, how fast they answered or when they were
+away. It is there to protect the person. It is never a target, and agents may not use it to win more of
+their attention. The same reading must work for any steward and for many at once.
 
 ## 13. Review and ruling
 

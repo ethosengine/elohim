@@ -4931,6 +4931,10 @@ Seen on Ethosengine at about 08:06Z on 2026-12-22, while its carry-watch ran `ep
   deferral for a follow run by the watcher itself (`defer_after_landed`) does not cover this caller.
 - **What it costs.** A declined miss is not proposed again under the same grant, so the lander must post it
   anew or the carrier must run the gate outside the watcher.
+- **Seen again** the same day at about 14:15Z. A compaction's session start stopped the ark for a newer
+  `epr` and was cut off at 20 s. The peer was down until `epr device supervise` was run by hand at 14:17Z.
+  `epr device arrive`, which the hook's message tells the reader to run, exited 0 and did not start it; it
+  only names `supervise` as the next step.
 - **Missing nodes.** Between "a newer epr is current" and "the ark stops": a carried gate in progress defers
   the restart, with a bound. Between "the ark stopped" and "the hook ends": the start survives the hook's
   timeout.
