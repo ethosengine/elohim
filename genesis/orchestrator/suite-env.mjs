@@ -355,12 +355,41 @@ export function pnpmCacheDir(base) {
 }
 
 /**
+ * The registry a pnpm started in `cwd` with `env` asks for its pinned release: the last `registry=` of the
+ * nearest .npmrc that sets one, from `cwd` up and then HOME's, else npm's own. Read for a refusal line
+ * alone, so it is the scheme, host and path: never credentials, a query, or any other line of the file.
+ */
+export function pnpmRegistry(env, cwd = process.cwd()) {
+  const dirs = [];
+  for (let dir = resolve(cwd); ; dir = dirname(dir)) { dirs.push(dir); if (dir === dirname(dir)) break; }
+  if (isAbsolute(env.HOME || '')) dirs.push(env.HOME);
+  for (const dir of dirs) {
+    let text;
+    try { text = readFileSync(join(dir, '.npmrc'), 'utf8'); } catch { continue; }
+    const named = [...text.matchAll(/^[ \t]*registry[ \t]*=[ \t]*["']?([^\s"']+)/gm)].pop()?.[1];
+    if (!named) continue;
+    try {
+      const url = new URL(named);
+      return `${url.protocol}//${url.host}${url.pathname}`;
+    } catch { return 'the registry that .npmrc names'; }
+  }
+  return 'https://registry.npmjs.org/';
+}
+
+/** What to do about a `<tool> --version` that printed nothing within its limit: no other version cures that. */
+function timeoutCure(name, env) {
+  if (name !== 'pnpm') return `it printed nothing in ${VERSION_PROBE_MS / 1000} s: run ${name} --version by hand to see what it waits for, then rerun: just gate orchestrator-tree`;
+  return `a pnpm that is not the release package.json pins looks that release up before it prints a version: in its cache ${env.pnpm_config_cache_dir || 'directory, which could not be named'}, ` +
+    `else from ${pnpmRegistry(env)}; check that the registry answers, run pnpm --version in this checkout once to fill that cache, then rerun: just gate orchestrator-tree`;
+}
+
+/**
  * The tree half's envelope over `base`. `stage` 'gate' is what gate-runner hands the launcher (and keys):
  * the declared variables, the runner's own `runner` names, and the tool directory's marker. 'tests' is
  * what suite-run hands the tests: the declared variables and the `launcher` names the gate's launcher
  * set. Returns `{ env, refused, toolDir }`; `refused` is the one line, or null.
  */
-export function treeEnvelope(base, decl, { stage = 'gate', execPath = process.execPath, tempBase = RUN_TEMP_BASE, cargoEnv = null } = {}) {
+export function treeEnvelope(base, decl, { stage = 'gate', execPath = process.execPath, tempBase = RUN_TEMP_BASE, cargoEnv = null, run = spawnSync } = {}) {
   const refuse = (items, env = {}) => ({ env, refused: `${REFUSAL_PREFIX}: ${items.join('; ')}`, toolDir: null });
   const problems = declarationProblems(decl);
   if (problems.length) return refuse([`the treeEnv declaration in suite-reads.json is malformed (${problems.join(', ')}) (correct it and rerun: just gate orchestrator-tree)`]);
@@ -432,9 +461,11 @@ export function treeEnvelope(base, decl, { stage = 'gate', execPath = process.ex
   if (stage === 'gate') {
     const cargoJson = cargoEnv ? JSON.stringify(cargoEnv) : base.GATE_CARGO_ENV;
     try {
-      declaredToolIdentities(decl, cargoJson ? { ...env, GATE_CARGO_ENV: cargoJson } : env);
+      declaredToolIdentities(decl, cargoJson ? { ...env, GATE_CARGO_ENV: cargoJson } : env, {
+        tool: (name, real, toolEnv, options) => toolIdentity(name, real, toolEnv, { ...options, run }),
+      });
     } catch (error) {
-      return refuse([`${String(error?.message || error).split('\n')[0]} (install one whose --version the pattern in suite-reads.json treeEnv.versions matches, or declare its pattern, then rerun: just gate orchestrator-tree)`]);
+      return refuse([`${String(error?.message || error).split('\n')[0]} (${error?.cure || 'install one whose --version the pattern in suite-reads.json treeEnv.versions matches, or declare its pattern, then rerun: just gate orchestrator-tree'})`]);
     }
   }
   return { env, refused: null, toolDir };
@@ -530,6 +561,8 @@ function launchedRelease(name, launcher) {
   throw new Error(`${name} runs through ${launcher}, and no current release in ${store} holds it`);
 }
 
+/** How long one `<tool> --version` may take. */
+const VERSION_PROBE_MS = 10_000;
 /** A version token: what a declared pattern may put in the key. No path, host or space fits it. */
 const VERSION_TOKEN = /^[0-9A-Za-z][0-9A-Za-z.+_-]{0,63}$/;
 
@@ -558,7 +591,10 @@ export function toolIdentity(name, real, env, { run = spawnSync, invoke = real, 
     if (typeof pattern !== 'string') throw new Error(`${name} is not from a bin store and declares no version pattern`);
     // Called by its own name (`invoke`, the run's link), since rustup's proxies dispatch on it, under the
     // cargo env the run gets, so cargo and rustc report the pinned toolchain.
-    const result = run(invoke, ['--version'], { env: { ...env, ...cargoEnv }, encoding: 'utf8', timeout: 10_000, maxBuffer: 1 << 20 });
+    const result = run(invoke, ['--version'], { env: { ...env, ...cargoEnv }, encoding: 'utf8', timeout: VERSION_PROBE_MS, maxBuffer: 1 << 20 });
+    if (result.error?.code === 'ETIMEDOUT') {
+      throw Object.assign(new Error(`${name} --version did not run (ETIMEDOUT)`), { cure: timeoutCure(name, env) });
+    }
     if (result.error || result.status !== 0) {
       throw new Error(`${name} --version ${result.error ? `did not run (${result.error.code || result.error.message})` : `exited ${result.status}`}`);
     }

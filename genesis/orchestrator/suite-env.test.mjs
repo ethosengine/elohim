@@ -10,7 +10,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   ENVELOPE_REFUSED_ENV, REFUSAL_PREFIX, RUN_TEMP_BASE, TREE_ENV_MARKER, declarationProblems, eprIdentity, envelopeRow,
-  fileSha256, namedEnv, processStart, processState, repositoryMarkerAbove, resolveTool, sweepRunTops, toolIdentity, treeEnvelope,
+  fileSha256, namedEnv, pnpmRegistry, processStart, processState, repositoryMarkerAbove, resolveTool, sweepRunTops, toolIdentity, treeEnvelope,
 } from './suite-env.mjs';
 import { nativeGateState } from './gate-source-state.mjs';
 
@@ -573,4 +573,37 @@ test('a pnpm that cannot answer, answers wrongly or is missing still refuses', t
   assert.match(as('echo "not a version"'), /pnpm --version printed no version its declared pattern matches/);
   rmSync(join(f.bin, 'pnpm'));
   assert.match(treeEnvelope({ ...f.base, PATH: f.bin }, decl, { execPath: join(f.bin, 'node') }).refused, /pnpm does not resolve on PATH/);
+});
+
+test('a --version that times out is told what it waited for, never to install another version', t => {
+  const f = fixture(t, { tools: ['just', 'pnpm'] });
+  const timesOut = slow => (bin, args, options) => (bin.endsWith(`/${slow}`)
+    ? { error: Object.assign(new Error('timed out'), { code: 'ETIMEDOUT' }), status: null, stdout: '' } : spawnSync(bin, args, options));
+  const cache = join(f.root, 'device-cache');
+  const pnpm = treeEnvelope({ ...f.base, XDG_CACHE_HOME: cache }, f.decl, { run: timesOut('pnpm') }).refused;
+  assert.match(pnpm, /pnpm --version did not run \(ETIMEDOUT\)/);
+  assert.ok(pnpm.includes(`in its cache ${join(cache, 'pnpm')}, else from ${pnpmRegistry(f.base)};`), pnpm);
+  assert.doesNotMatch(pnpm, /install|\n/);
+  // Its own fixture: a tool's identity is read once per file and process.
+  const g = fixture(t, { tools: ['just'] });
+  const other = treeEnvelope(g.base, g.decl, { run: timesOut('just') }).refused;
+  assert.match(other, /just --version did not run \(ETIMEDOUT\) \(it printed nothing in 10 s: run just --version by hand/);
+  assert.doesNotMatch(other, /install|registry/);
+  // Any other failure keeps its own cure.
+  const wrong = treeEnvelope({ ...f.base, HOME: f.root }, { ...f.decl, versions: { ...f.decl.versions, pnpm: '^never$' } }).refused;
+  assert.match(wrong, /printed no version .*install one whose --version/);
+});
+
+test('pnpmRegistry: the nearest .npmrc that names one, then HOME\'s, then npm\'s own, and never a credential', t => {
+  const f = fixture(t);
+  const inner = join(f.root, 'repo/a');
+  mkdirSync(inner, { recursive: true });
+  const env = { HOME: f.base.HOME };
+  assert.equal(pnpmRegistry(env, inner), 'https://registry.npmjs.org/');
+  writeFileSync(join(f.base.HOME, '.npmrc'), 'registry=https://home.example/npm/\n');
+  assert.equal(pnpmRegistry(env, inner), 'https://home.example/npm/');
+  writeFileSync(join(f.root, 'repo/.npmrc'), '# registry=https://commented.example/\n@scope:registry=https://scoped.example/\nregistry = "https://user:secret@repo.example:8443/npm/?token=secret"\n//repo.example/:_authToken=secret\n');
+  assert.equal(pnpmRegistry(env, inner), 'https://repo.example:8443/npm/');
+  writeFileSync(join(inner, '.npmrc'), 'registry=${SECRET}\n');
+  assert.equal(pnpmRegistry(env, inner), 'the registry that .npmrc names');
 });
