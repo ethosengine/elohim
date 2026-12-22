@@ -168,6 +168,22 @@ with these silent-degrade sites:
 - `.claude/hooks/pre-flight-check.py` `check_git_status`;
 - `.claude/scripts/_lib/epr_meta_git.py` `git`.
 
+## Seen with brit 0.4.4 (2026-12-22): commit and merge refuse in a linked worktree
+
+In a clean linked worktree of the monorepo, `brit commit -m …` and `brit merge --ff-only HEAD` each
+exit 1 with "refusing to ignore an untrusted core.hooksPath" and change nothing. `core.hooksPath` is
+set in the shared `.git/config`, in a git directory that belongs to another uid than the one running
+brit, while the worktree and its own git directory belong to the runner. brit reads the setting, does
+not trust its source, and refuses instead of committing with no hook
+(`gitoxide-core/src/repository/authoring/mod.rs`, `hooks_directory`). Refusing is the safe answer.
+`--no-verify` would skip the hooks and is not a cure. Agents there commit with git, hooks on, and name
+the fallback. The device status line `brit trust` reads ok in the same worktree: it speaks of the
+worktree and its git directory, not of the shared one.
+
+Not tried: the main checkout, and a worktree listed in trusted-checkouts.
+Closes when brit commits with its hooks run in such a worktree, or when its refusal and
+`brit trust` both name the untrusted directory and the cure.
+
 ## epr-cli spawn audit
 
 - `elohim/eprfs/epr-cli/src/artifact.rs` `brit()` spawns brit-build-ref (found by `brit_bin()`) with

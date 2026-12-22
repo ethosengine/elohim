@@ -4844,3 +4844,34 @@ What is still true:
 
 Closes when a note that did not cross is kept and sent later without the sender, or when a write
 is given the time it needs and the failure is shown gone under load.
+
+## Row 28, delta 2 (2026-12-22): the Python line of the table is keyed
+
+The sixth line of the table above is closed by `bda63ff60`. The audit now follows a Python program a
+gate names through its imports and the paths it builds from its own location
+(`genesis/orchestrator/gate-python-reads.mjs`), and `session_envelope.rs` declares what that fixture
+opens in ways the finder cannot follow. The finder states what it does not follow, so a new computed
+path still needs a declaration. This row's title, no key from an observed run, is unchanged.
+
+## Row 272 — revoking a carry grant is not seen by a sibling (OPEN; owner: unassigned; 2026-12-22)
+
+Checked in code at `7f0908b64`; not run between two devices.
+
+- **What happens.** Revoking stores one signed `revokesClause` in brit and returns (`covenant.rs`). Only
+  the `grantsCarry` kind goes on to write a flow record. Covenant notes stay on the device, so nothing
+  about the revocation crosses.
+- **What a sibling reads.** `epr flow carry admit-verdict` judges a folded grant by the grant Cite it
+  received. It does read a revocation time there (`env:revoked_at`, `flow/carry/admit.rs`) and refuses a
+  run that exited at or after it. Nothing writes that slot: outside `admit.rs` it appears only in the test
+  `tests/flow_carry_admit.rs`. On the recording device the revocation counts at once, from the clause.
+- **The bound.** A grant is refused at issue when it runs longer than 24 hours, so a sibling honours a
+  revoked grant for at most what is left of that. Until then the steward's "stop" holds on one device.
+- **Already known.** The carrier design says it in "Renewal needs new words" and "Revocation on a
+  sibling" (`genesis/docs/superpowers/specs/2026-11-27-carrier-acts-under-a-steward-grant-design.md`),
+  as a follow-up. No backlog row carried it.
+- **Missing node.** Between "the steward revokes" and "a sibling refuses": revoking also writes a grant
+  Cite with `env:revoked_at`, and it crosses. The design notes that a channel cursor may already have
+  passed a repeated record, so the test is a receipt on the second device and not the write.
+
+Closes when a grant revoked on one device makes `admit-verdict` on another admitted device refuse
+`grant-revoked` for a run that exited after it, before the grant's own expiry.
