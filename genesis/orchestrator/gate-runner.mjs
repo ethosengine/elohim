@@ -1054,10 +1054,21 @@ class ShadowBudgetExhausted extends Error {
   }
 }
 
-function shadowBudgetMs(value) {
+function shadowBudgetMs(value, fallback = 15_000) {
   const declared = String(value ?? '').trim();
   const configured = declared ? Number(declared) : Number.NaN;
-  return Number.isFinite(configured) && configured >= 0 ? Math.floor(configured) : 15_000;
+  return Number.isFinite(configured) && configured >= 0 ? Math.floor(configured) : fallback;
+}
+
+/**
+ * GATE_GRADE's own bound: one per graded gate, GATE_GRADE_BUDGET_MS (default 5000; a grade has cost
+ * 0.8 s at the median and 1.9 s at most). It is per gate and keeps no push ledger on purpose: a push
+ * of many reuses must not spend at its first gates what its last ones need, or a reuse prints no
+ * grade again. The cost of that is a bound per push of this figure times the gates graded.
+ */
+const GRADE_BUDGET_MS = 5_000;
+function gradeBudget(env, clock) {
+  return crateShadowBudget({ GATE_CRATE_SHADOW_BUDGET_MS: shadowBudgetMs(env.GATE_GRADE_BUDGET_MS, GRADE_BUDGET_MS) }, clock);
 }
 
 function crateShadowBudget(env, clock, initialSpent = 0) {
@@ -1125,15 +1136,16 @@ function readShadowLedgerSpent(path, budgetMs, readFile = readFileSync) {
 }
 
 /**
- * One budget for the observational shadows beside or after a gate (fence-scope, read-shadow and
- * GATE_GRADE and Jenkins), shared by this process and by a hook push when its ledger is set. With all four
- * knobs off there is no budget and no ledger I/O.
+ * One budget for the observational shadows beside or after a gate (read-shadow and Jenkins; the
+ * fence-scope passes its own settings and ledger), shared by this process and by a hook push when its
+ * ledger is set. With those three knobs off there is no budget and no ledger I/O. GATE_GRADE does not
+ * draw on it (gradeBudget): a read-shadow that spent it all left reuses with no grade.
  */
 export function readShadowPushBudget(env, clock, {
   readFile = readFileSync, appendFile = appendFileSync, removeFile = rmSync,
 } = {}) {
-  if (env.GATE_READ_SHADOW === 'off' && gradeMode(env) === 'off'
-      && fenceScopeMode(env) === 'off' && jenkinsShadowMode(env) === 'off') return null;
+  if (env.GATE_READ_SHADOW === 'off' && fenceScopeMode(env) === 'off'
+      && jenkinsShadowMode(env) === 'off') return null;
   const budgetMs = shadowBudgetMs(env.GATE_READ_SHADOW_BUDGET_MS);
   const hasLedger = Object.hasOwn(env, 'GATE_READ_SHADOW_LEDGER');
   const ledger = hasLedger ? String(env.GATE_READ_SHADOW_LEDGER) : null;
@@ -2353,7 +2365,7 @@ export function runProject(project, printOnly, namesOnly, {
   // `[gate] <project> admit (shadow[, own]): admit|refuse <reason> [<ms> ms]` inside the admit
   // shadow's OWN budget (own asks 1 s each, 2 s per gate process; the first sibling ask 12 s outside
   // that total; gate-grant.mjs ADMIT_SHADOW_BUDGET), never the budget the
-  // read-shadow, fence-scope and grade share (a spent budget, or an epr that predates the command, is
+  // read-shadow and Jenkins shadow share (a spent budget, or an epr that predates the command, is
   // one stop line per process and no more asks); its span is taken out of the gate's timed span, and the
   // decision is unchanged. An enforced ask (`on` and `on-own` on the sibling path, `on-own` on the own
   // path) has its own 20 s bound (CARRY_ADMIT_TIMEOUT_MS) and no budget: the green stands in only when the
@@ -2538,22 +2550,20 @@ export function runProject(project, printOnly, namesOnly, {
   };
   // GATE_GRADE=shadow (default; `off` adds no read, spawn or write; there is no `on`): after this
   // gate's seconds, evidence and cycle are recorded, say what evidence this device holds for the
-  // closure and how it would read under the PROPOSED graded table (gate-grade.mjs). It draws on the
-  // shadow budget shared with the read-shadow, every subprocess it starts receives the remaining
-  // bound, and an overrun or any failure is one line and no row. It is called only after
+  // closure and how it would read under the PROPOSED graded table (gate-grade.mjs). It has its own
+  // budget per gate (gradeBudget), so a spent read-shadow budget never leaves a reuse ungraded; every
+  // subprocess it starts receives the remaining bound, and an overrun or any failure is one line and no row. It is called only after
   // `complete`, so nothing it does reaches a decision, a record or the exit status.
   const runGrade = gradeOn ? (outcome, status, today) => {
     const gradeState = { dropped: false };
     let gradeStarted = false;
-    let spentBefore = 0;
+    const budget = gradeBudget(env, clock);
     try {
-      sharedReadShadowBudget ||= readShadowPushBudget(env, clock);
-      sharedReadShadowBudget.check('grade');
-      spentBefore = sharedReadShadowBudget.spentMs();
-      sharedReadShadowBudget.begin();
+      budget.check('grade');
+      budget.begin();
       gradeStarted = true;
-      const bounded = (command, args, options) => sharedReadShadowBudget.spawn(spawn, 'grade', command, args, options);
-      const check = () => sharedReadShadowBudget.check('grade');
+      const bounded = (command, args, options) => budget.spawn(spawn, 'grade', command, args, options);
+      const check = () => budget.check('grade');
       const unread = [];
       const range = withModes(pushRange({ root, gateCommit, spawn: bounded }), bounded);
       check();
@@ -2606,7 +2616,7 @@ export function runProject(project, printOnly, namesOnly, {
       });
       write(`${gradeLine(project.name, grade, today)}\n`);
       const at = wallClock();
-      const seconds = Math.max(0, (sharedReadShadowBudget.spentMs() - spentBefore) / 1000);
+      const seconds = Math.max(0, budget.spentMs() / 1000);
       // gate-step-reading@1 refuses unknown fields, so the grade is a sibling row kind, as the
       // crate and read shadows are: its class, count and reading ride in the step name.
       emitGateReading({
@@ -2620,8 +2630,7 @@ export function runProject(project, printOnly, namesOnly, {
     } finally {
       if (gradeStarted) {
         try {
-          sharedReadShadowBudget.end();
-          sharedReadShadowBudget.recordSpent(sharedReadShadowBudget.spentMs() - spentBefore);
+          budget.end();
         } catch { /* a shadow is never a red */ }
       }
     }
@@ -3101,7 +3110,7 @@ function usage() {
   console.error('  env: GATE_RECIPE_SELECT=shadow|add|on|off (default shadow): recipe-scopes a root justfile change; add enforces additions only, on also drops recipe-unchanged gates and awaits the steward ruling');
   console.error('  env: GATE_READ_SHADOW=off (default on) · GATE_READ_SHADOW_BUDGET_MS (default 15000 once per push with GATE_READ_SHADOW_LEDGER, otherwise per invocation): after recorded timing, compares closure movement under two read-audit fixes; it decides nothing, and enablement requires proof for #[path]-included tests/** support, format! joins with variable suffixes, absent paths, and eprfs running and blocking on the same push');
   console.error('  env: GATE_JENKINS_SHADOW=off|shadow (default shadow): compare harvested Jenkins evidence without admitting it for reuse');
-  console.error('  env: GATE_GRADE=off|shadow (default shadow; there is no on): after a gate is recorded, one line says what evidence this device holds for its closure (its own execution apart, signature-checked independent executions, sibling claims with the signature unchecked, a carrier\'s result apart, what was not counted, any disagreement) and what the PROPOSED graded table would say for the class of the change (yes, no, or unexamined: <what>); it shares the read-shadow budget and decides nothing');
+  console.error('  env: GATE_GRADE=off|shadow (default shadow; there is no on): after a gate is recorded, one line says what evidence this device holds for its closure (its own execution apart, signature-checked independent executions, sibling claims with the signature unchecked, a carrier\'s result apart, what was not counted, any disagreement) and what the PROPOSED graded table would say for the class of the change (yes, no, or unexamined: <what>); it has its own budget, GATE_GRADE_BUDGET_MS per gate (default 5000), and decides nothing');
   console.error('  env: GATE_READING=off (default on): suppress collection and the one bounded `epr flow reading append` call; the shadow reading never changes selection, reuse, keys or exit status');
   console.error('  env: GATE_RUN_KIND=carried: retain the live log, build note and verdict crossing; omit cycle findings, readings and enrichment');
   console.error('  env: GATE_RECORD=off (default on): execute without build notes, verdict/cycle/readings, carry/handover, live-run or ark derivation records');
