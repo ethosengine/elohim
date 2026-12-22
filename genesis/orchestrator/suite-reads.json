@@ -121,6 +121,7 @@
       {"file": "note-epoch-contract.test.mjs", "tree": "scans every tracked source under genesis, .claude, scripts and .husky (git ls-files) for a build-note reader with its own epoch rule"},
       {"file": "cargo-affected.test.mjs", "tree": "the hand-over trace saw static program, unseen by the read fence: /usr/local/bin/just; not yet retried in the view"},
       {"file": "crate-keys.test.mjs", "reads": []},
+      {"file": "gate-crate-attest.test.mjs", "reads": []},
       {"file": "gate-jenkins-shadow.test.mjs", "reads": []},
       {"file": "gate-grade.test.mjs", "reads": []},
       {"file": "gate-fence-scope.test.mjs", "reads": []},
