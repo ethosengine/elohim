@@ -292,6 +292,21 @@ class Unanswered(Refusals):
                     self.assertEqual(trial.read_ref(root / 'peer', ref), tip)
             self.assertEqual(trial.read_ref(root / 'peer', trial.REFS[0]), base)
 
+    def test_symbolic_ref_is_refused_before_asking(self):
+        """Every question asked here would be admitted, and the branch the name points at would move."""
+        with tempfile.TemporaryDirectory() as tmp:
+            body, log = self.answering(tmp)
+            root, notes, (base, *_) = self.receiver(tmp, body)
+            kept_without_asking(root, notes)
+            peer = root / 'peer'
+            trial.plumbing(peer, 'symbolic-ref', trial.REFS[0], trial.REFS[1])
+            self.not_pushed(root, trial.REFS[0], base, 'left', 'symbolic ref$')
+            self.assertEqual(trial.read_ref(peer, trial.REFS[1]), base)
+            self.assertFalse(log.exists(), 'asked about a symbolic ref')
+            # The branch itself is a plain ref, so the same edge is allowed there.
+            control = trial.push(root / 'source', peer, trial.REFS[1], base, 'left')
+            self.assertEqual(control.returncode, 0, control.stderr)
+
     def test_acceptance_asks_about_all_three_tips(self):
         with tempfile.TemporaryDirectory() as tmp:
             body, log = self.answering(tmp)

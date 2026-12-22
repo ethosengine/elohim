@@ -336,6 +336,12 @@ def read_ref(repo, name):
     return run(repo, 'brit', 'rev-parse', name).stdout.decode().strip()
 
 
+def plain(repo, ref):
+    """Refuse a name that points at another branch: admission judges the name, and the push would move the branch."""
+    found = run(repo, 'git', 'symbolic-ref', '--quiet', ref, check=False)
+    require(found.returncode == 1, 'symbolic ref' if found.returncode == 0 else 'unreadable ref')
+
+
 def required(who):
     """Every project that must admit. A list that names none, or is not plainly a list, refuses."""
     names = who.get('projects')
@@ -427,6 +433,7 @@ def guard(root, lines):
     old, new, ref = lines[0].split()
     require(ref in REFS and ((old == base and new in (left, right))
                              or (old in (left, right) and new == merge)), 'private edge refused')
+    plain(root / 'peer', ref)
     check_head_note(root, base, head)
     # A crash can keep the tips and not sign them. Neither may then be moved to, nor built on.
     for tip in (left, right):

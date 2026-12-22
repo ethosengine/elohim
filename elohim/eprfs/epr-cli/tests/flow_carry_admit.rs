@@ -4410,13 +4410,25 @@ fn a_disputed_green_is_not_outvoted_and_a_green_names_one_grant() {
 }
 
 #[test]
-fn a_grant_cite_that_names_no_words_is_not_verified() {
+fn a_grant_cite_whose_words_are_missing_malformed_or_two_is_not_verified() {
     let (_keys, a, b) = household();
     let (signer, grant) = (a.did(), grant_text());
     b.hears(&signer);
-    b.holds(vec![unstated(live_grant(&signer), "words"), green(&signer)]);
-    let answer = b.admit_update(&Ask::of(&signer, &grant));
-    assert_eq!(answer["reason"], "grant-not-verified", "{answer:#}");
+    let malformed = restated(live_grant(&signer), "words", "not-a-cid");
+    let two = with_slot(live_grant(&signer), format!("env:words={grant}"));
+    for (name, cite) in [
+        ("missing", unstated(live_grant(&signer), "words")),
+        ("malformed", malformed),
+        ("two", two),
+    ] {
+        b.holds(vec![cite, green(&signer)]);
+        let answer = b.admit_update(&Ask::of(&signer, &grant));
+        assert_eq!(answer["reason"], "grant-not-verified", "{name}: {answer:#}");
+        assert!(
+            checks(&answer).join("; ").contains("words clause is named"),
+            "{name}: {answer:#}"
+        );
+    }
 }
 
 /// Pinned limit: a carried green is held to its carrier's record, never to the grant it was carried
