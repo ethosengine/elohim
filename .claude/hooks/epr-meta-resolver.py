@@ -536,7 +536,10 @@ def _main():
     # its decision, its reasons.
     global _EVALUATOR, _ACTOR
     native = epr_client.govern(root, fp, content, is_new, is_new_subdir, session=session_id)
-    if not isinstance(native, dict):  # an answer that is not a payload is an absence, not a verdict
+    # An answer that names no decision, or names its rule by anything but text, is an absence and
+    # not a verdict: taken as the authority it would replace a refusal this host has decided.
+    if (not isinstance(native, dict) or native.get("decision") not in ("permit", "refer", "refuse")
+            or not isinstance(native.get("ruleId"), (str, type(None)))):
         native = None
     # The frame line (advisory): a values guard's native verdict names the content-addressed frame
     # that judged the write and its classification CID. Printed and witnessed; never decisive.
