@@ -14,29 +14,64 @@
 //!
 //! 1. this workspace stands on its roster, and the roster admits the signer;
 //! 2. the ref is a branch other than `dev` and `main`;
-//! 3. no void names the grant, and the signer's own folded grant `Cite` covers the project and the
-//!    ref now;
-//! 4. no verdict from this device or an admitted one says the commit is red for the project, under
-//!    any closure;
-//! 5. the signer itself recorded a green for exactly this project, closure and commit, and any
-//!    derivation that green carries holds and signs a full keyed pass for the same commit.
+//! 3. nothing this device has heard ends the grant: no void names it, no grant `Cite` recorded here
+//!    or folded from an admitted device says it is revoked by now, and, where this device holds the
+//!    grant's Commitment, no revocation clause here names its words;
+//! 4. the signer is another device, this device's view of it is complete (it refused and
+//!    quarantined nothing of the signer's and has folded the last head of the signer's that reached
+//!    it), and this device's clock has not gone back behind that fold;
+//! 5. the signer's own folded grant `Cite` covers the project and the ref now;
+//! 6. no verdict from this device or an admitted one is red for the commit under any project, or for
+//!    the project and closure under any commit or none;
+//! 7. the signer itself recorded a green for exactly this project, closure and commit; every such
+//!    green agrees with the signer's own carrier records for it, if there are any, and states a time
+//!    no later than the exit they saw; and any derivation it carries holds and signs a full keyed
+//!    pass for the same commit.
 //!
-//! An ambiguous record never admits: a verdict that names the project and commit without stating
-//! its success exactly once counts as red, and a green naming more than one folding device counts
-//! as nobody's.
+//! An ambiguous record never admits: a verdict within check 6 that does not state its success
+//! exactly once counts as red, a revocation time that does not parse refuses, and a green naming
+//! more than one folding device counts as nobody's. A later green never outvotes a red.
+//!
+//! A signer equal to the receiver is refused: the question is about a sibling, this device's own
+//! records name no folding device, and the head table has no entry for this device to be complete.
 //!
 //! What an admission does not say:
 //!
-//! - The grant `Cite` and an untyped green (`basis: channel`) are the signer's own statements,
-//!   authenticated only by the channel they were folded from.
-//! - A revocation counts only when the signer's own fold carries it. One recorded here or folded
-//!   from another device does not refuse; a void does, whichever device recorded it.
-//! - Carrier records are not read, so a green the signer's own carrier record disputes (a non-zero
-//!   exit, a stopped run, the candidate's own machinery) still admits; `admit-verdict` reads them.
-//! - The answer covers the records this device holds. A record it refused or quarantined, or has
-//!   not folded yet, may be a void, a revocation or a red, and nothing here reports that gap.
+//! - The grant `Cite` is the signer's own statement, authenticated only by the channel it was folded
+//!   from. A grant the signer states for itself, with no Commitment behind it, admits; no live ref
+//!   may rely on this answer while that holds.
+//! - Where this device does hold the Commitment, only its revocation clauses are read. A `Cite` that
+//!   states another runner, more projects or refs, or a later expiry than the Commitment grants is
+//!   believed over it.
+//! - An untyped green (`basis: channel`) is the signer's statement in the same way, and a typed green
+//!   whose typed slots were stripped reads as one. A valid derivation relabelled to another project
+//!   or closure still reads as `computed`: nothing here binds the signed result to either.
+//! - Recording a covenant revocation writes no `env:revoked_at`, so it reaches no sibling: only the
+//!   device that holds the Commitment reads the clause. On any other device a void or the expiry
+//!   stops the grant. `admit-verdict` has the same gap.
+//! - A carried green whose carrier wrote no record is not noticed; `admit-verdict` refuses it.
+//! - A carried green is held to its carrier's record and no further. The grant it was carried under
+//!   need not be the one asked about, and nothing here asks whether that other grant is voided,
+//!   revoked or expired, or covered the run. The `execRootCommit` the record names is verified by
+//!   nobody: `admit-verdict` returns it for the lander to check, and this answer does not mention it.
+//! - Only carrier records under the green's own grant are held against it. A failed run the signer's
+//!   carrier recorded for the same candidate under another grant, or under none, does not refuse a
+//!   green that agrees with its own record; a red verdict from that run does.
+//! - The reverse: a carried typed green whose `observedAt` keeps its sub-seconds is refused as
+//!   disputed even beside an honest carrier record, because the shared reading compares it with the
+//!   record's `builtAt` cut to the whole second.
+//! - Completeness has no age. If the signer's newer announcements never reach this device, the last
+//!   head it did fold still reads as complete, however old, and a void, revocation or red since then
+//!   is missed.
+//! - Completeness is asked of the signer alone. A void, revocation or red that another device
+//!   recorded, and this one refused or has not folded yet, is not reported.
+//! - The only clock is this device's. One set back is noticed only when it reads earlier than the
+//!   last fold from the signer; one set forward is not noticed.
+//! - The answer is for the moment it is given. A contest, void or red recorded between it and the
+//!   ref's move does not stop that one update.
 
 use std::collections::BTreeMap;
+use std::path::Path;
 use std::process::ExitCode;
 
 use chrono::{DateTime, Utc};
@@ -45,10 +80,10 @@ use elohim_epr_rea::{FlowEvent, FlowRecord};
 use serde::Serialize;
 
 use super::admit::{
-    covers_project, env_values, folded_reading, stamp, Class, Failures, GATE_VERDICT_MEASURE,
-    HEADS_PREFIX, REVOKED_CHECK, SHARED_BRANCHES, WINDOW_CHECK,
+    carrier, covers_project, env_values, folded_reading, grant_cites, stamp, AdmitRequest, Class,
+    Failures, VerdictSource, GATE_VERDICT_MEASURE, HEADS_PREFIX, SHARED_BRANCHES, WINDOW_CHECK,
 };
-use super::grant::{grant_is_voided, one_slot, read_records};
+use super::grant::{grant_is_voided, inspect_grant, one_slot, read_records, GrantCheckBasis};
 use super::DeviceFold;
 use crate::artifact::gate_use::drawable;
 use crate::covenant::glob_matches;
@@ -64,29 +99,55 @@ pub(crate) enum UpdateReason {
     Admitted,
     /// This workspace stands on no roster, so it can admit no device.
     NotADevice,
-    /// The roster does not admit the signer now.
+    /// The roster does not admit the signer now, or the signer is this device itself.
     SignerNotAdmitted,
+    /// This device refused or quarantined a record of the signer's, or has not folded the last
+    /// head it heard the signer announce, so what the signer withdrew may be unknown.
+    SignerViewIncomplete,
+    /// This device's clock reads earlier than its last fold from the signer.
+    ClockBehindFold,
     /// The ref is no branch, or the ref or the grant's refs reach `dev` or `main`.
     TargetRefused,
     /// The signer's fold carries no `Cite` stating the grant.
     GrantAbsent,
     /// A void names the grant.
     GrantVoided,
-    /// The grant's statement fails a check, or does not cover the project.
+    /// The grant's statement fails a check or does not cover the project, or whether it is revoked
+    /// cannot be read.
     GrantNotVerified,
-    /// The grant is revoked.
+    /// A record or a clause this device has heard revokes the grant.
     GrantRevoked,
     /// Now is before the grant's `validFrom`, or at or after its `validUntil`.
     GrantOutsideWindow,
     /// The grant does not cover the ref.
     GrantRefOutside,
-    /// A verdict for this project and commit is red, or does not state its success once.
+    /// A verdict for this commit, or for this project and closure, is red or does not state its
+    /// success once.
     CandidateRed,
     /// The signer recorded no green for exactly this project, closure and commit.
     CandidateUntested,
+    /// The signer's own carrier records do not agree with its green, or the green states no one
+    /// time at or before the exit they saw.
+    CandidateDisputed,
     /// The signer's green carries a derivation that does not hold, or whose signed result is not a
     /// full keyed pass for the commit.
     CandidateVerdictRefused,
+}
+
+/// The grant audit's name for its reading of the revocation clauses.
+const REVOCATION_AUDIT: &str = "no revokesClause names the grant clause";
+
+/// What this device's own covenant clauses say of the grant.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ClauseReading {
+    /// The grant's Commitment is not here, so no clause here is known to answer it.
+    NotHeld,
+    /// The Commitment is here and no revocation clause names its words.
+    Standing,
+    /// The Commitment is here and a revocation clause names its words.
+    Revoked,
+    /// The Commitment is here and its revocation clauses could not be read.
+    Unreadable(String),
 }
 
 /// What the candidate's green rests on.
@@ -101,7 +162,7 @@ pub(crate) enum Basis {
     Computed,
 }
 
-/// One question, and the admission it is answered with.
+/// One question, and the facts beside the flow log that it is answered with.
 pub(crate) struct UpdateRequest<'a> {
     /// The device whose tip would move the ref.
     pub signer: &'a str,
@@ -113,6 +174,10 @@ pub(crate) struct UpdateRequest<'a> {
     /// This device's did, when it stands on its roster.
     pub me: Option<&'a str>,
     pub admits: &'a dyn Fn(&str) -> bool,
+    /// When this device last folded the signer's head, unix milliseconds on this device's clock;
+    /// `None` when its view of the signer is not complete.
+    pub signer_folded_at: Option<u64>,
+    pub clauses: ClauseReading,
     pub now: DateTime<Utc>,
 }
 
@@ -209,8 +274,87 @@ fn decide(records: &[(Cid, FlowRecord)], request: &UpdateRequest<'_>) -> Result<
             "the ref is not dev or main",
         ));
     }
+    grant_stands(records, request, me)?;
+    signer_is_in_view(request, me)?;
     grant_covers(records, request, branch)?;
     candidate_is_green(records, request, me)
+}
+
+/// Whether the event counts here: recorded by this device, or folded from it or an admitted one.
+fn is_heard(event: &FlowEvent, request: &UpdateRequest<'_>, me: &str) -> bool {
+    let devices = folding_devices(event);
+    devices.is_empty()
+        || devices
+            .iter()
+            .any(|&device| device == me || (request.admits)(device))
+}
+
+/// Nothing this device has heard ends the grant by now, whoever recorded it.
+fn grant_stands(
+    records: &[(Cid, FlowRecord)],
+    request: &UpdateRequest<'_>,
+    me: &str,
+) -> Result<(), Refusal> {
+    if grant_is_voided(records, request.grant) {
+        return Err(refusal(
+            UpdateReason::GrantVoided,
+            "no void names the grant",
+        ));
+    }
+    let mut revoked = request.clauses == ClauseReading::Revoked;
+    for raw in grant_cites(records, request.grant, |cite| is_heard(cite, request, me))
+        .into_iter()
+        .flat_map(|cite| env_values(cite, "revoked_at"))
+    {
+        let Ok(at) = DateTime::parse_from_rfc3339(raw) else {
+            return Err(refusal(
+                UpdateReason::GrantNotVerified,
+                "the grant's revoked_at is RFC3339",
+            ));
+        };
+        revoked |= request.now >= at.with_timezone(&Utc);
+    }
+    if revoked {
+        return Err(refusal(
+            UpdateReason::GrantRevoked,
+            "the grant is not revoked at the time of this update",
+        ));
+    }
+    if let ClauseReading::Unreadable(cause) = &request.clauses {
+        return Err((
+            UpdateReason::GrantNotVerified,
+            vec![format!(
+                "the grant's revocation clauses can be read ({cause})"
+            )],
+        ));
+    }
+    Ok(())
+}
+
+/// The signer is a sibling whose latest announced head this device has folded whole, by a clock
+/// that has not gone back since.
+fn signer_is_in_view(request: &UpdateRequest<'_>, me: &str) -> Result<(), Refusal> {
+    if request.signer == me {
+        return Err(refusal(
+            UpdateReason::SignerNotAdmitted,
+            "the signer is another device than the receiver",
+        ));
+    }
+    let Some(folded_at) = request.signer_folded_at else {
+        return Err(refusal(
+            UpdateReason::SignerViewIncomplete,
+            "every record of the signer's latest announced head is folded here",
+        ));
+    };
+    let clock_holds =
+        u64::try_from(request.now.timestamp_millis()).is_ok_and(|now| now >= folded_at);
+    if !clock_holds {
+        return Err(refusal(
+            UpdateReason::ClockBehindFold,
+            "this device's clock is not behind its last fold from the signer",
+        ));
+    }
+    Ok(())
 }
 
 /// The branch `git_ref` names, when it is spelled plainly: `refs/heads/` and components of ASCII
@@ -237,12 +381,6 @@ fn grant_covers(
     request: &UpdateRequest<'_>,
     branch: &str,
 ) -> Result<(), Refusal> {
-    if grant_is_voided(records, request.grant) {
-        return Err(refusal(
-            UpdateReason::GrantVoided,
-            "no void names the grant",
-        ));
-    }
     let Some(reading) = folded_reading(records, request.grant, request.signer, request.now) else {
         return Err(refusal(
             UpdateReason::GrantAbsent,
@@ -273,6 +411,7 @@ fn grant_refusal(failures: &Failures, ref_covered: bool) -> Option<UpdateReason>
         (Class::Verify, UpdateReason::GrantNotVerified),
         // No reading used here records this class; were one to, it is a failed check.
         (Class::NoTarget, UpdateReason::GrantNotVerified),
+        // `grant_stands` answers this first, from more devices than the shared reading hears.
         (Class::Revoked, UpdateReason::GrantRevoked),
         (Class::Window, UpdateReason::GrantOutsideWindow),
     ]
@@ -281,12 +420,12 @@ fn grant_refusal(failures: &Failures, ref_covered: bool) -> Option<UpdateReason>
     .or_else(|| (!ref_covered).then_some(UpdateReason::GrantRefOutside))
 }
 
-/// The shared reading words its two time checks for a carrier's exit; here the time is now.
+/// The shared reading words its window check for a carrier's exit; here the time is now.
 fn as_of_now(check: String) -> String {
-    match check.as_str() {
-        WINDOW_CHECK => "the time of this update is inside the grant's window".into(),
-        REVOKED_CHECK => "the grant is not revoked at the time of this update".into(),
-        _ => check,
+    if check == WINDOW_CHECK {
+        "the time of this update is inside the grant's window".into()
+    } else {
+        check
     }
 }
 
@@ -302,22 +441,14 @@ fn candidate_is_green(
             FlowRecord::Event(event) => Some(event),
             _ => None,
         })
-        .filter(|event| names_candidate(event, request))
+        .filter(|event| bears_on_candidate(event, request))
         .collect();
-    let heard = |event: &FlowEvent| {
-        let devices = folding_devices(event);
-        devices.is_empty()
-            || devices
-                .iter()
-                .any(|&device| device == me || (request.admits)(device))
-    };
-    if verdicts
-        .iter()
-        .any(|&event| heard(event) && env_values(event, "success").as_slice() != ["true"])
-    {
+    if verdicts.iter().any(|&event| {
+        is_heard(event, request, me) && env_values(event, "success").as_slice() != ["true"]
+    }) {
         return Err(refusal(
             UpdateReason::CandidateRed,
-            "every verdict heard for the project and commit states success once",
+            "every verdict heard for the commit, or the project and closure, states success once",
         ));
     }
     let mut basis = None;
@@ -325,6 +456,14 @@ fn candidate_is_green(
         .into_iter()
         .filter(|event| is_signers_green(event, request))
     {
+        if let Some(cause) = carrier_dispute(records, request, event) {
+            return Err((
+                UpdateReason::CandidateDisputed,
+                vec![format!(
+                    "the signer's carrier records agree with its green ({cause})"
+                )],
+            ));
+        }
         match judge(event, request.signer) {
             DerivationClaim::None => basis = basis.or(Some(Basis::Channel)),
             DerivationClaim::Verified(verified) => {
@@ -361,14 +500,85 @@ fn computed_basis(commit: &str, verified: &VerifiedDerivation) -> Result<Basis, 
         })
 }
 
-/// A gate verdict that names the project and the commit in any slot, however many it carries.
-fn names_candidate(event: &FlowEvent, request: &UpdateRequest<'_>) -> bool {
+/// Why the signer's own carrier records do not vouch for its green; `None` when they do, or when
+/// there are none. Whatever `admit-verdict` finds wrong between a verdict and its carrier records,
+/// its time against the carrier's exit included, is a dispute here. What that command asks beyond
+/// the records is not asked: whether the green's own grant stands and covers the run, and whether
+/// the execution root is the lander's.
+fn carrier_dispute(
+    records: &[(Cid, FlowRecord)],
+    request: &UpdateRequest<'_>,
+    green: &FlowEvent,
+) -> Option<String> {
+    let source = VerdictSource::Device(request.signer);
+    let asked = AdmitRequest {
+        project: request.project,
+        closure: request.closure,
+        commit: request.commit,
+        source,
+        me: request.me,
+        admits: request.admits,
+    };
+    let scan = carrier::scan(records, &asked, source);
+    if let Some(why) = scan.malformed.first() {
+        return Some(why.clone());
+    }
+    if scan.records.is_empty() {
+        return None;
+    }
+    let grant = match env_values(green, "grant").as_slice() {
+        [] => carrier::record_grant(&scan).ok().flatten(),
+        [one] => one.parse::<Cid>().ok(),
+        _ => None,
+    };
+    let Some(grant) = grant else {
+        return Some("the green, or its carrier records, name one grant".into());
+    };
+    match carrier::judge(&scan, &grant, green) {
+        carrier::Judgement::Agrees(exited_at, _) => time_dispute(green, exited_at),
+        carrier::Judgement::None => Some("no record names the commit and closure".into()),
+        carrier::Judgement::Mismatch(fields) => Some(fields.join("; ")),
+        carrier::Judgement::CandidateMachinery => {
+            Some("the candidate's own machinery ran the gate".into())
+        }
+        carrier::Judgement::ExitNonzero(status) => {
+            Some(format!("the carrier observed exit {status}"))
+        }
+        carrier::Judgement::Stopped(why) => {
+            Some(format!("the carrier stopped the run: {}", why.word()))
+        }
+        carrier::Judgement::NotPublished(why) => Some(format!(
+            "the carrier did not publish the run's verdict: {}",
+            why.word()
+        )),
+    }
+}
+
+/// Why the green's own time does not fit the exit its carrier saw; `None` when it does.
+/// [`carrier::judge`] leaves this check to its caller, and reads a green with no one readable time
+/// as agreeing.
+fn time_dispute(green: &FlowEvent, exited_at: DateTime<Utc>) -> Option<String> {
+    let observed = match env_values(green, "observedAt").as_slice() {
+        [one] => DateTime::parse_from_rfc3339(one).ok(),
+        _ => None,
+    };
+    let Some(observed) = observed else {
+        return Some("the green carries one RFC3339 observedAt".into());
+    };
+    (observed.with_timezone(&Utc) > exited_at)
+        .then(|| "the green's observedAt is not later than the carrier's exitedAt".into())
+}
+
+/// A gate verdict that names the commit under any project, or the project and closure under any
+/// commit or none; in any slot, however many it carries.
+fn bears_on_candidate(event: &FlowEvent, request: &UpdateRequest<'_>) -> bool {
+    let names = |name: &str, value: &str| env_values(event, name).contains(&value);
     event
         .classified_as
         .iter()
         .any(|slot| slot.strip_prefix(MEASURE_SLOT_PREFIX) == Some(GATE_VERDICT_MEASURE))
-        && env_values(event, "project").contains(&request.project)
-        && env_values(event, "commit").contains(&request.commit)
+        && (names("commit", request.commit)
+            || (names("project", request.project) && names("closure", request.closure)))
 }
 
 /// A green folded from the signer alone, each of its naming slots stated exactly once.
@@ -460,6 +670,32 @@ impl<'a> Options<'a> {
     }
 }
 
+/// What this device's own clauses say of the grant, when its flow log holds the Commitment. The
+/// audit is the one `carry show` inspects a proposal with, which writes nothing.
+fn read_clauses(
+    root: &Path,
+    records: &[(Cid, FlowRecord)],
+    grant: &Cid,
+    me: Option<&str>,
+) -> FlowResult<ClauseReading> {
+    let held = records
+        .iter()
+        .any(|(cid, record)| cid == grant && matches!(record, FlowRecord::Commitment(_)));
+    let Some(me) = me.filter(|_| held) else {
+        return Ok(ClauseReading::NotHeld);
+    };
+    let revocation = inspect_grant(root, records, grant, me)?
+        .checks
+        .into_iter()
+        .find(|check| check.check == REVOCATION_AUDIT);
+    Ok(match revocation {
+        Some(check) if check.passed => ClauseReading::Standing,
+        Some(check) if check.basis == GrantCheckBasis::Content => ClauseReading::Revoked,
+        Some(check) => ClauseReading::Unreadable(check.detail),
+        None => ClauseReading::Unreadable("the grant audit names no revocation check".into()),
+    })
+}
+
 /// `epr flow carry admit-update`. The clock is read last, after every record it is held against.
 pub(in crate::flow) fn run(args: &[String]) -> FlowResult<ExitCode> {
     let (global, rest) = parse_global(args)?;
@@ -475,6 +711,7 @@ pub(in crate::flow) fn run(args: &[String]) -> FlowResult<ExitCode> {
         ));
     }
     let records = read_records(&fold.root)?;
+    let clauses = read_clauses(&fold.root, &records, &options.grant, fold.me.as_deref())?;
     let decision = admit_update(
         &records,
         &UpdateRequest {
@@ -486,6 +723,8 @@ pub(in crate::flow) fn run(args: &[String]) -> FlowResult<ExitCode> {
             git_ref: options.git_ref,
             me: fold.me.as_deref(),
             admits: &|device: &str| fold.admits(device),
+            signer_folded_at: fold.station_head(options.signer).map(|head| head.folded_at),
+            clauses,
             now: Utc::now(),
         },
     );
@@ -511,6 +750,8 @@ mod tests {
 
     const SIGNER: &str = "did:key:signer";
     const RECEIVER: &str = "did:key:receiver";
+    const SIBLING: &str = "did:key:sibling";
+    const STRANGER: &str = "did:key:stranger";
     const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
 
     fn grant() -> Cid {
@@ -564,11 +805,21 @@ mod tests {
     }
 
     fn revoked(when: &str) -> FlowEvent {
+        revoked_by(when, SIGNER)
+    }
+
+    fn revoked_by(when: &str, via: &str) -> FlowEvent {
         event(
             "dev-landing:grant",
             &["reason:grant", &format!("env:revoked_at={when}")],
-            SIGNER,
+            via,
         )
+    }
+
+    /// `event` as this device records it itself: with no folding device.
+    fn recorded_here(mut event: FlowEvent) -> FlowEvent {
+        event.classified_as.retain(|slot| !slot.starts_with("via:"));
+        event
     }
 
     fn verdict(success: &str, via: &str) -> FlowEvent {
@@ -586,8 +837,18 @@ mod tests {
         )
     }
 
-    /// The answer at `now` over `events` beside the signer's green. Only the signer is admitted.
-    fn answer(mut events: Vec<FlowEvent>, now: DateTime<Utc>) -> UpdateDecision {
+    /// The answer at `now` over `events` beside the signer's green, with a complete view of the
+    /// signer and no Commitment held. The signer and one sibling are admitted.
+    fn answer(events: Vec<FlowEvent>, now: DateTime<Utc>) -> UpdateDecision {
+        answer_with(events, now, Some(0), ClauseReading::NotHeld)
+    }
+
+    fn answer_with(
+        mut events: Vec<FlowEvent>,
+        now: DateTime<Utc>,
+        signer_folded_at: Option<u64>,
+        clauses: ClauseReading,
+    ) -> UpdateDecision {
         events.push(verdict("true", SIGNER));
         let records: Vec<(Cid, FlowRecord)> = events
             .into_iter()
@@ -606,7 +867,9 @@ mod tests {
                 commit: COMMIT,
                 git_ref: "refs/heads/self/fixture",
                 me: Some(RECEIVER),
-                admits: &|device: &str| device == SIGNER,
+                admits: &|device: &str| device == SIGNER || device == SIBLING,
+                signer_folded_at,
+                clauses,
                 now,
             },
         )
@@ -664,7 +927,63 @@ mod tests {
             answer(events, at("11")).reason
         };
         assert_eq!(red_from(RECEIVER), UpdateReason::CandidateRed);
-        assert_eq!(red_from("did:key:stranger"), UpdateReason::Admitted);
+        assert_eq!(red_from(STRANGER), UpdateReason::Admitted);
+    }
+
+    /// A revocation counts from every device this one hears, not from the signer alone, and a time
+    /// that does not parse is no reason to read past it.
+    #[test]
+    fn a_revocation_counts_wherever_an_admitted_device_recorded_it() {
+        let reason_beside =
+            |revocation: FlowEvent| answer(vec![cite(FROM, UNTIL), revocation], at("11")).reason;
+        for (when, reason) in [
+            ("2026-01-02T10:30:00Z", UpdateReason::GrantRevoked),
+            ("soon", UpdateReason::GrantNotVerified),
+            ("2026-01-02T11:30:00Z", UpdateReason::Admitted),
+        ] {
+            let here = recorded_here(revoked(when));
+            assert_eq!(reason_beside(here), reason, "{when} recorded here");
+            for via in [SIGNER, SIBLING, RECEIVER] {
+                let folded = revoked_by(when, via);
+                assert_eq!(reason_beside(folded), reason, "{when} from {via}");
+            }
+            // A device the roster does not admit ends nothing.
+            assert_eq!(
+                reason_beside(revoked_by(when, STRANGER)),
+                UpdateReason::Admitted,
+                "{when}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_held_commitments_clauses_refuse_when_they_revoke_it_or_cannot_be_read() {
+        for (clauses, reason) in [
+            (ClauseReading::NotHeld, UpdateReason::Admitted),
+            (ClauseReading::Standing, UpdateReason::Admitted),
+            (ClauseReading::Revoked, UpdateReason::GrantRevoked),
+            (
+                ClauseReading::Unreadable("no brit".into()),
+                UpdateReason::GrantNotVerified,
+            ),
+        ] {
+            let answer = answer_with(vec![cite(FROM, UNTIL)], at("11"), Some(0), clauses);
+            assert_eq!(answer.reason, reason, "{answer:?}");
+        }
+    }
+
+    #[test]
+    fn the_view_of_the_signer_must_be_complete_and_no_later_than_now() {
+        let now = u64::try_from(at("11").timestamp_millis()).unwrap();
+        for (folded_at, reason) in [
+            (Some(now), UpdateReason::Admitted),
+            (Some(now + 1), UpdateReason::ClockBehindFold),
+            (None, UpdateReason::SignerViewIncomplete),
+        ] {
+            let grant = vec![cite(FROM, UNTIL)];
+            let answer = answer_with(grant, at("11"), folded_at, ClauseReading::NotHeld);
+            assert_eq!(answer.reason, reason, "{answer:?}");
+        }
     }
 
     #[test]

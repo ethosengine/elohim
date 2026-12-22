@@ -8,8 +8,8 @@
 //! and device B, the lander, on one roster): B reads A's verdict and A's grant Cite as folded
 //! records (`via:<A>`), since the Commitment and its clause never leave A.
 //!
-//! The last section drives `epr flow carry admit-update` over the household fixture, under the same
-//! contract: the answer writes nothing.
+//! The last section drives `epr flow carry admit-update` over the household fixture (and, for a real
+//! covenant revocation, the local one), under the same contract: the answer writes nothing.
 #![cfg(feature = "peer")]
 
 use std::collections::BTreeMap;
@@ -737,6 +737,54 @@ impl Local {
         )
     }
 
+    /// Stand on a roster this device roots, with `sibling` bound to it and both reachable.
+    fn enroll(&self, sibling: &Device) {
+        let own = DeviceKey::load(&self.key_file).unwrap();
+        witness(
+            self.root(),
+            MATTHEW,
+            "agent:orchestrator@claude-opus-5-5",
+            "s1",
+            "operator of this stewarded device; present in this session",
+            false,
+            &own,
+        )
+        .unwrap();
+        bind_device(self.root(), &own, sibling);
+        let own_id = self.command(&["peer", "id"]).output().unwrap();
+        assert!(
+            own_id.status.success(),
+            "{}",
+            String::from_utf8_lossy(&own_id.stderr)
+        );
+        device_endpoint(
+            self.root(),
+            None,
+            String::from_utf8_lossy(&own_id.stdout).trim(),
+            &own,
+        )
+        .unwrap();
+        let root = self.root().to_str().unwrap();
+        self.ok(&["actor", "current", "--device", "--root", root, "--json"]);
+    }
+
+    /// Take the grant clause back, by its own party in its own session.
+    fn revoke(&self, clause: &str) {
+        self.covenant(
+            "record",
+            &[
+                "--kind",
+                "revokesClause",
+                "--party",
+                MATTHEW,
+                "--quote",
+                "I take that grant back",
+                "--revokes",
+                clause,
+            ],
+        );
+    }
+
     fn bind_envelope(&self) {
         let sessions = self.tools.path().join("config/elohim/device/sessions");
         std::fs::create_dir_all(&sessions).unwrap();
@@ -994,6 +1042,27 @@ impl Device {
     }
 }
 
+/// Enroll `device` on the roster at `root`, authorized by `authority`, with an endpoint row.
+fn bind_device(root: &Path, authority: &DeviceKey, device: &Device) {
+    let request = device_enroll(root, HANDLE, &device.key).unwrap();
+    let authorization =
+        device_authorize(root, &serde_json::to_string(&request).unwrap(), authority).unwrap();
+    device_bind(
+        root,
+        &serde_json::to_string(&authorization).unwrap(),
+        &device.key,
+    )
+    .unwrap();
+    device_endpoint(root, None, &device.node_id(), &device.key).unwrap();
+}
+
+/// Carry the roster at `from` to `to`'s checkout, as git would carry it.
+fn carry_roster(from: &Path, to: &Device) {
+    let rel = format!(".eprfs/status/participants/{HANDLE}.jsonl");
+    std::fs::create_dir_all(to.root().join(".eprfs/status/participants")).unwrap();
+    std::fs::copy(from.join(&rel), to.root().join(&rel)).unwrap();
+}
+
 /// Devices A (the chain root, the runner) and B (bound, the lander), each with an endpoint row,
 /// and the roster carried to B's checkout as git would carry it.
 fn household() -> (TempDir, Device, Device) {
@@ -1011,20 +1080,9 @@ fn household() -> (TempDir, Device, Device) {
         &a.key,
     )
     .unwrap();
-    let request = device_enroll(root, HANDLE, &b.key).unwrap();
-    let authorization =
-        device_authorize(root, &serde_json::to_string(&request).unwrap(), &a.key).unwrap();
-    device_bind(
-        root,
-        &serde_json::to_string(&authorization).unwrap(),
-        &b.key,
-    )
-    .unwrap();
     device_endpoint(root, None, &a.node_id(), &a.key).unwrap();
-    device_endpoint(root, None, &b.node_id(), &b.key).unwrap();
-    let rel = format!(".eprfs/status/participants/{HANDLE}.jsonl");
-    std::fs::create_dir_all(b.root().join(".eprfs/status/participants")).unwrap();
-    std::fs::copy(root.join(&rel), b.root().join(&rel)).unwrap();
+    bind_device(root, &a.key, &b);
+    carry_roster(root, &b);
     (keys, a, b)
 }
 
@@ -2978,47 +3036,9 @@ fn carry_show_reason_codes_are_a_closed_set() {
 fn carry_show_inspects_one_folded_project_and_refuses_stale_or_ambiguous_proposals() {
     const CLOSURE: &str = "abc123";
     let f = Local::new();
-    let runner = DeviceKey::load(&f.key_file).unwrap();
     let sibling = Device::new(&f.tools, "sibling");
-    witness(
-        f.root(),
-        MATTHEW,
-        "agent:orchestrator@claude-opus-5-5",
-        "s1",
-        "operator of this stewarded device; present in this session",
-        false,
-        &runner,
-    )
-    .unwrap();
-    let enrollment = device_enroll(f.root(), HANDLE, &sibling.key).unwrap();
-    let authorization = device_authorize(
-        f.root(),
-        &serde_json::to_string(&enrollment).unwrap(),
-        &runner,
-    )
-    .unwrap();
-    device_bind(
-        f.root(),
-        &serde_json::to_string(&authorization).unwrap(),
-        &sibling.key,
-    )
-    .unwrap();
-    let own_id = f.command(&["peer", "id"]).output().unwrap();
-    assert!(
-        own_id.status.success(),
-        "{}",
-        String::from_utf8_lossy(&own_id.stderr)
-    );
-    device_endpoint(
-        f.root(),
-        None,
-        String::from_utf8_lossy(&own_id.stdout).trim(),
-        &runner,
-    )
-    .unwrap();
-    device_endpoint(f.root(), None, &sibling.node_id(), &sibling.key).unwrap();
+    f.enroll(&sibling);
     let root = f.root().to_str().unwrap();
-    f.ok(&["actor", "current", "--device", "--root", root, "--json"]);
     let (clause, grant) = f.grant_with_clause(Utc::now() + TimeDelta::hours(1));
     let lock = f.tools.path().join("config/elohim/device/sessions/.lock");
     std::fs::remove_file(&lock).unwrap();
@@ -3344,7 +3364,51 @@ impl<'a> Ask<'a> {
     }
 }
 
+impl Local {
+    fn admit_update(&self, ask: &Ask<'_>) -> Value {
+        let root = self.root().to_str().unwrap();
+        let mut args = vec!["flow", "carry", "admit-update"];
+        args.extend(ask.args());
+        args.extend(["--json", "--root", root]);
+        answer(
+            self.command(&args),
+            &[&self.root().join(".eprfs"), self.tools.path()],
+        )
+    }
+}
+
+/// A head table whose view of `signer` is complete: its latest announced head is the one folded, at
+/// `folded_at`, and nothing of its was refused.
+fn whole_view(signer: &str, folded_at: DateTime<Utc>) -> eprfs_peer::HeadTable {
+    let mut table = eprfs_peer::HeadTable::default();
+    table.devices.insert(
+        signer.into(),
+        eprfs_peer::DeviceHead {
+            seq: 7,
+            root: eprfs_core::BlobCid::compute(b"the signer's channel root"),
+            at: 1,
+            folded: BTreeMap::new(),
+            folded_at: u64::try_from(folded_at.timestamp_millis()).unwrap(),
+            events_folded: 1,
+            nack: eprfs_peer::NackLeaf::default(),
+            coverage: None,
+        },
+    );
+    table.channel.advertised.insert(signer.into(), 7);
+    table
+}
+
 impl Device {
+    /// Hold `table` as this device's head table.
+    fn views(&self, table: &eprfs_peer::HeadTable) {
+        table.save(&self.config.path().join("epr/peer")).unwrap();
+    }
+
+    /// Have folded everything `signer` announced, just now.
+    fn hears(&self, signer: &str) {
+        self.views(&whole_view(signer, Utc::now()));
+    }
+
     fn update_command(&self, tail: &[&str]) -> Command {
         let mut command = self.command();
         command
@@ -3392,6 +3456,21 @@ fn reslotted(mut event: FlowEvent, from: &str, to: &str) -> FlowEvent {
         .find(|slot| slot.as_str() == from)
         .unwrap();
     *slot = to.into();
+    event
+}
+
+/// `event` without its `env:<name>=` slots.
+fn unstated(mut event: FlowEvent, name: &str) -> FlowEvent {
+    let prefix = format!("env:{name}=");
+    event
+        .classified_as
+        .retain(|slot| !slot.starts_with(&prefix));
+    event
+}
+
+/// `event` as its own device holds it: with no folding device.
+fn unfolded(mut event: FlowEvent) -> FlowEvent {
+    event.classified_as.retain(|slot| !slot.starts_with("via:"));
     event
 }
 
@@ -3471,6 +3550,7 @@ fn admit_update_answers_each_closed_reason_and_writes_nothing() {
     let live = || live_grant(&signer);
     let green = || green(&signer);
     let to = |target: &'static str| Ask { target, ..ask };
+    b.hears(&signer);
 
     let cases: Vec<(&str, Vec<FlowEvent>, Ask<'_>, &str)> = vec![
         ("live", vec![live(), green()], ask, "admitted"),
@@ -3694,6 +3774,60 @@ fn admit_update_answers_each_closed_reason_and_writes_nothing() {
             "candidate-red",
         ),
         (
+            "red for the same closure on another commit",
+            vec![
+                live(),
+                green(),
+                red(restated(green(), "commit", OTHER_COMMIT)),
+            ],
+            ask,
+            "candidate-red",
+        ),
+        (
+            "red for the same closure that names no commit",
+            vec![live(), green(), red(unstated(green(), "commit"))],
+            ask,
+            "candidate-red",
+        ),
+        (
+            "red for another project on the same commit",
+            vec![
+                live(),
+                green(),
+                red(restated(green(), "project", "orchestrator")),
+            ],
+            ask,
+            "candidate-red",
+        ),
+        (
+            "a red that shares only the project is no veto",
+            vec![
+                live(),
+                green(),
+                red(restated(
+                    restated(green(), "commit", OTHER_COMMIT),
+                    "closure",
+                    "closure-b",
+                )),
+            ],
+            ask,
+            "admitted",
+        ),
+        (
+            "a red that shares only the closure is no veto",
+            vec![
+                live(),
+                green(),
+                red(restated(
+                    restated(green(), "commit", OTHER_COMMIT),
+                    "project",
+                    "orchestrator",
+                )),
+            ],
+            ask,
+            "admitted",
+        ),
+        (
             "red recorded here",
             vec![live(), green(), red(verdict(None, Some(OBSERVED), None))],
             ask,
@@ -3761,6 +3895,7 @@ fn admit_update_refuses_a_signer_contested_after_its_records_were_folded() {
     let (_keys, a, b) = household();
     let (signer, grant) = (b.did(), grant_text());
     let ask = Ask::of(&signer, &grant);
+    a.hears(&signer);
     a.holds(vec![live_grant(&signer), green(&signer)]);
     let answer = a.admit_update(&ask);
     assert_eq!(answer["reason"], "admitted", "{answer:#}");
@@ -3795,6 +3930,7 @@ fn an_expired_grant_passes_admit_verdict_and_fails_admit_update() {
     assert_reason(&old, false, "exec-root-unverified");
     assert!(checks(&old).is_empty(), "no grant check failed: {old:#}");
 
+    b.hears(&a.did());
     let answer = b.admit_update(&Ask::of(&a.did(), &grant_text()));
     assert_eq!(answer["reason"], "grant-outside-window", "{answer:#}");
     assert_eq!(
@@ -3825,6 +3961,7 @@ fn a_typed_verdict_for_another_commit_is_refused() {
         commit: REAL_COMMIT,
         ..Ask::of(&signer, &grant)
     };
+    b.hears(&signer);
     b.holds(vec![cite(), typed_green(&signer)]);
     let answer = b.admit_update(&ask);
     assert_eq!(answer["reason"], "admitted", "{answer:#}");
@@ -3863,11 +4000,530 @@ fn a_typed_verdict_for_another_commit_is_refused() {
     );
 }
 
+/// A real `revokesClause`, with no `env:revoked_at` written by hand. The device that issued the
+/// grant holds its Commitment, reads the clause and refuses. The revocation writes no record that
+/// folds, so a second device still admits, and `admit-verdict` there still passes every grant check
+/// for a run that exited after it. That second half pins a gap, not a promise: when a revocation
+/// also folds on siblings, both of its answers must become `grant-revoked`.
+#[test]
+fn a_covenant_revocation_refuses_where_it_was_recorded_and_does_not_reach_a_sibling() {
+    for revoked in [false, true] {
+        let issuer = Local::new();
+        let sibling = Device::new(&issuer.tools, "sibling");
+        issuer.enroll(&sibling);
+        carry_roster(issuer.root(), &sibling);
+        let (clause, grant) = issuer.grant_unbound(Utc::now() + TimeDelta::hours(1));
+        if revoked {
+            issuer.revoke(&clause);
+        }
+        issuer.bind_envelope();
+        let signer = issuer.did.as_str();
+        let ask = Ask::of(signer, &grant);
+
+        // Asked of itself the issuer is no sibling, so it never admits; what the revocation changes
+        // is the reason, which is read from the clause.
+        let here = issuer.admit_update(&ask);
+        let reason = if revoked {
+            "grant-revoked"
+        } else {
+            "signer-not-admitted"
+        };
+        assert_eq!(here["reason"], reason, "{here:#}");
+
+        // Every grant record the issuer wrote, as the sibling folds it.
+        let commitment: Cid = grant.parse().unwrap();
+        let mut folded: Vec<FlowEvent> = SidecarFlowStore::open(issuer.root())
+            .unwrap()
+            .events()
+            .unwrap()
+            .into_iter()
+            .map(|(_, event)| event)
+            .filter(|event| event.resource == commitment)
+            .map(|event| with_slot(event, format!("via:{signer}")))
+            .collect();
+        assert_eq!(folded.len(), 1, "revoking writes no second grant record");
+        let exited = Utc::now();
+        folded.extend([
+            miss(MISS_REF),
+            naming(
+                verdict(Some(&grant), Some(&rfc3339(exited)), Some(signer)),
+                &carried_claim(),
+            ),
+            Carried::new(Some(&grant), exited, Some(signer)).event(),
+        ]);
+        sibling.hears(signer);
+        sibling.holds(folded);
+        let there = sibling.admit_update(&ask);
+        assert_eq!(there["reason"], "admitted", "revoked={revoked}: {there:#}");
+        assert_reason(&sibling.admit(signer), false, "exec-root-unverified");
+    }
+}
+
+/// `env:revoked_at` counts from this device's own log and from any admitted device, not from the
+/// signer alone. A time that does not parse refuses.
+#[test]
+fn a_revocation_recorded_here_or_by_a_third_admitted_device_refuses() {
+    let (keys, a, b) = household();
+    let third = Device::new(&keys, "third");
+    bind_device(a.root(), &a.key, &third);
+    carry_roster(a.root(), &b);
+    let stranger = Device::new(&keys, "stranger").did();
+    let (signer, grant) = (a.did(), grant_text());
+    let ask = Ask::of(&signer, &grant);
+    b.hears(&signer);
+    let past = Utc::now() - TimeDelta::minutes(1);
+    let by = |device: &str| grant_revocation(grant_cid(), past, device);
+    for (name, revocation, reason) in [
+        ("recorded here", unfolded(by(&signer)), "grant-revoked"),
+        ("by a third device", by(&third.did()), "grant-revoked"),
+        (
+            "at no readable time, by a third device",
+            restated(by(&third.did()), "revoked_at", "soon"),
+            "grant-not-verified",
+        ),
+        (
+            "by a device the roster does not admit",
+            by(&stranger),
+            "admitted",
+        ),
+    ] {
+        b.holds(vec![live_grant(&signer), revocation, green(&signer)]);
+        let answer = b.admit_update(&ask);
+        assert_eq!(answer["reason"], reason, "{name}: {answer:#}");
+    }
+}
+
+/// One way a receiver's view of the named signer falls short.
+type Spoil = fn(&mut eprfs_peer::HeadTable, &str);
+
+/// What the receiver refused, or has not folded yet, may be a void, a revocation or a red.
+#[test]
+fn an_incomplete_view_of_the_signer_refuses() {
+    let (_keys, a, b) = household();
+    let (signer, grant) = (a.did(), grant_text());
+    let ask = Ask::of(&signer, &grant);
+    b.holds(vec![live_grant(&signer), green(&signer)]);
+
+    // No table at all: nothing says any head was folded whole.
+    let answer = b.admit_update(&ask);
+    assert_eq!(answer["reason"], "signer-view-incomplete", "{answer:#}");
+
+    let cases: [(&str, Spoil, &str); 7] = [
+        ("whole", |_, _| {}, "admitted"),
+        (
+            "another device's record refused",
+            |table, _| {
+                let nacks = table.nacks.entry("did:key:other".into()).or_default();
+                nacks.refused.insert("bafyrefused".into());
+            },
+            "admitted",
+        ),
+        (
+            "a record quarantined",
+            |table, signer| {
+                let nacks = table.nacks.entry(signer.into()).or_default();
+                nacks.quarantined.insert("bafyquarantined".into());
+            },
+            "signer-view-incomplete",
+        ),
+        (
+            "a record refused",
+            |table, signer| {
+                let nacks = table.nacks.entry(signer.into()).or_default();
+                nacks.refused.insert("bafyrefused".into());
+            },
+            "signer-view-incomplete",
+        ),
+        (
+            "a refused record known to be no lease",
+            |table, signer| {
+                let nacks = table.nacks.entry(signer.into()).or_default();
+                nacks.unrelated.insert("bafyunrelated".into());
+            },
+            "signer-view-incomplete",
+        ),
+        (
+            "a head announced after the folded one",
+            |table, signer| {
+                table.channel.advertised.insert(signer.into(), 8);
+            },
+            "signer-view-incomplete",
+        ),
+        (
+            "no head folded from the signer",
+            |table, _| table.devices.clear(),
+            "signer-view-incomplete",
+        ),
+    ];
+    for (name, spoil, reason) in cases {
+        let mut table = whole_view(&signer, Utc::now());
+        spoil(&mut table, &signer);
+        b.views(&table);
+        let answer = b.admit_update(&ask);
+        assert_eq!(answer["reason"], reason, "{name}: {answer:#}");
+    }
+}
+
+/// The only clock is this device's. A window judged by one that has gone back behind the last fold
+/// could reopen a grant that has expired. How long ago the fold was is not asked: a signer unheard
+/// for a month still reads as complete, which pins a limit.
+#[test]
+fn a_clock_behind_the_last_fold_from_the_signer_refuses() {
+    let (_keys, a, b) = household();
+    let (signer, grant) = (a.did(), grant_text());
+    let ask = Ask::of(&signer, &grant);
+    b.holds(vec![live_grant(&signer), green(&signer)]);
+    let now = Utc::now();
+    for (folded_at, reason) in [
+        (now, "admitted"),
+        (now - TimeDelta::days(30), "admitted"),
+        (now + TimeDelta::hours(1), "clock-behind-fold"),
+    ] {
+        b.views(&whole_view(&signer, folded_at));
+        let answer = b.admit_update(&ask);
+        assert_eq!(answer["reason"], reason, "{answer:#}");
+    }
+}
+
+/// The receiver is no sibling of its own: neither its own records, nor the same records folded back
+/// under its did beside a head-table entry for itself, admit it.
+#[test]
+fn a_signer_equal_to_the_receiver_is_refused() {
+    let (_keys, _a, b) = household();
+    let (me, grant) = (b.did(), grant_text());
+    let ask = Ask::of(&me, &grant);
+    let refuses = |events: Vec<FlowEvent>| {
+        b.holds(events);
+        let answer = b.admit_update(&ask);
+        assert_eq!(answer["reason"], "signer-not-admitted", "{answer:#}");
+        assert_eq!(
+            checks(&answer),
+            ["the signer is another device than the receiver"]
+        );
+    };
+    refuses(vec![unfolded(live_grant(&me)), unfolded(green(&me))]);
+    b.hears(&me);
+    refuses(vec![live_grant(&me), green(&me)]);
+}
+
+/// Pinned limit: the signer's own `Cite` is enough. No Commitment stands behind this grant on either
+/// device, and nothing in the answer says so.
+#[test]
+fn a_grant_the_signer_states_for_itself_with_no_commitment_still_admits() {
+    let (_keys, a, b) = household();
+    let (signer, grant) = (a.did(), grant_text());
+    b.hears(&signer);
+    b.holds(vec![live_grant(&signer), green(&signer)]);
+    for device in [&a, &b] {
+        let records = SidecarFlowStore::open(device.root())
+            .unwrap()
+            .records()
+            .unwrap();
+        assert!(!records
+            .iter()
+            .any(|(_, record)| matches!(record, FlowRecord::Commitment(_))));
+    }
+    let answer = b.admit_update(&Ask::of(&signer, &grant));
+    assert_eq!(answer["reason"], "admitted", "{answer:#}");
+    assert_eq!(answer["basis"], "channel");
+}
+
+/// The signer's own carrier can contradict the signer's green; `admit-verdict` reads the same record.
+#[test]
+fn a_green_the_signers_own_carrier_record_disputes_is_refused() {
+    let (_keys, a, b) = household();
+    let (signer, receiver, grant) = (a.did(), b.did(), grant_text());
+    let ask = Ask::of(&signer, &grant);
+    b.hears(&signer);
+    let built = DateTime::parse_from_rfc3339(OBSERVED)
+        .unwrap()
+        .with_timezone(&Utc);
+    let exited = built + TimeDelta::seconds(5);
+    let clean = agreeing(&a, exited).built(built);
+    let carried = || {
+        naming(
+            verdict(Some(&grant), Some(OBSERVED), Some(&signer)),
+            &carried_claim(),
+        )
+    };
+    let failed = Carried {
+        exit: "1".into(),
+        ..clean.clone()
+    };
+    let on_candidate = Carried {
+        machinery: "candidate".into(),
+        ..clean.clone()
+    };
+    let malformed = Carried {
+        exit: "failed".into(),
+        ..clean.clone()
+    };
+    let elsewhere = Carried {
+        via: Some(receiver),
+        ..failed.clone()
+    };
+    let exiting = |at: DateTime<Utc>| Carried {
+        exited_at: rfc3339(at),
+        ..clean.clone()
+    };
+    let cases = [
+        ("agrees", carried(), clean.clone(), "admitted"),
+        (
+            "recorded in the moment the run exited",
+            carried(),
+            exiting(built),
+            "admitted",
+        ),
+        (
+            "recorded after the run exited",
+            carried(),
+            exiting(built - TimeDelta::minutes(1)),
+            "candidate-disputed",
+        ),
+        (
+            "recorded at no stated time",
+            unstated(carried(), "observedAt"),
+            clean.clone(),
+            "candidate-disputed",
+        ),
+        (
+            "recorded at no readable time",
+            restated(carried(), "observedAt", "soon"),
+            clean.clone(),
+            "candidate-disputed",
+        ),
+        (
+            "recorded at two times",
+            with_slot(carried(), format!("env:observedAt={OBSERVED}")),
+            clean.clone(),
+            "candidate-disputed",
+        ),
+        (
+            "non-zero exit",
+            carried(),
+            failed.clone(),
+            "candidate-disputed",
+        ),
+        (
+            "non-zero exit beside a green that names no carry",
+            green(&signer),
+            failed,
+            "candidate-disputed",
+        ),
+        (
+            "stopped",
+            carried(),
+            agreeing(&a, exited).stopped("yield", "143"),
+            "candidate-disputed",
+        ),
+        (
+            "the candidate's machinery",
+            carried(),
+            on_candidate,
+            "candidate-disputed",
+        ),
+        ("malformed", carried(), malformed, "candidate-disputed"),
+        (
+            "a failure another device's carrier recorded",
+            carried(),
+            elsewhere,
+            "admitted",
+        ),
+    ];
+    for (name, green, record, reason) in cases {
+        b.holds(vec![live_grant(&signer), green, record.event()]);
+        let answer = b.admit_update(&ask);
+        assert_eq!(answer["reason"], reason, "{name}: {answer:#}");
+    }
+}
+
+/// Pinned limit: a carried green is held to its carrier's record, never to the grant it was carried
+/// under. `admit-verdict` refuses this one because that grant is voided.
+#[test]
+fn a_green_carried_under_another_voided_grant_still_admits() {
+    let (_keys, a, b) = household();
+    let (signer, grant) = (a.did(), grant_text());
+    let other = atom_cid(&"another grant Commitment on device A".to_string()).unwrap();
+    let named = other.to_string();
+    let built = DateTime::parse_from_rfc3339(OBSERVED)
+        .unwrap()
+        .with_timezone(&Utc);
+    let record = Carried::new(
+        Some(&named),
+        built + TimeDelta::seconds(5),
+        Some(signer.as_str()),
+    )
+    .built(built);
+    b.hears(&signer);
+    b.holds(vec![
+        live_grant(&signer),
+        naming(
+            verdict(Some(&named), Some(OBSERVED), Some(&signer)),
+            &carried_claim(),
+        ),
+        record.event(),
+        grant_void(other, &signer, Utc::now(), Some(&signer)),
+    ]);
+    assert_reason(&b.admit(&signer), false, "voided");
+    let answer = b.admit_update(&Ask::of(&signer, &grant));
+    assert_eq!(answer["reason"], "admitted", "{answer:#}");
+}
+
+/// Pinned limit: the receiver holds the Commitment, which grants its own device `eprfs` on `self/*`
+/// for an hour. The signer's `Cite` names itself, another project, another branch and a later
+/// expiry, and is believed.
+#[test]
+fn a_cite_wider_than_the_commitment_held_here_still_admits() {
+    let receiver = Local::new();
+    let sibling = Device::new(&receiver.tools, "sibling");
+    receiver.enroll(&sibling);
+    let now = Utc::now();
+    let grant = receiver.grant(now + TimeDelta::hours(1));
+    let commitment: Cid = grant.parse().unwrap();
+    let signer = sibling.did();
+    append(
+        receiver.root(),
+        [
+            grant_cite(
+                commitment,
+                &signer,
+                &["orchestrator"],
+                &["other/*"],
+                now - TimeDelta::hours(1),
+                now + TimeDelta::hours(2),
+                &signer,
+            ),
+            restated(green(&signer), "project", "orchestrator"),
+        ],
+    );
+    let records = SidecarFlowStore::open(receiver.root())
+        .unwrap()
+        .records()
+        .unwrap();
+    assert!(records
+        .iter()
+        .any(|(cid, record)| *cid == commitment && matches!(record, FlowRecord::Commitment(_))));
+    whole_view(&signer, Utc::now())
+        .save(&receiver.tools.path().join("config/epr/peer"))
+        .unwrap();
+    let answer = receiver.admit_update(&Ask {
+        project: "orchestrator",
+        target: "refs/heads/other/carry-test",
+        ..Ask::of(&signer, &grant)
+    });
+    assert_eq!(answer["reason"], "admitted", "{answer:#}");
+}
+
+/// Pinned limit, on the refusing side: a typed green states brit's `builtAt` whole, and the shared
+/// reading compares it with the record's cut to the second, so an honest carried one is disputed.
+#[test]
+fn a_carried_typed_green_that_keeps_its_sub_seconds_is_disputed() {
+    let (_keys, a, b) = household();
+    let (signer, grant) = (a.did(), grant_text());
+    let slot = |event: &FlowEvent, name: &str| {
+        let prefix = format!("env:{name}=");
+        event
+            .classified_as
+            .iter()
+            .find_map(|slot| slot.strip_prefix(&prefix))
+            .unwrap()
+            .to_string()
+    };
+    let mut typed = restated(typed_green(&signer), "project", PROJECT);
+    // A typed record's `via:` stays last: the reader recovers the produce's CID by dropping it.
+    let via = typed.classified_as.pop().unwrap();
+    typed.classified_as.extend([
+        format!("env:grant={grant}"),
+        format!("env:carry={}", carried_claim()),
+        via,
+    ]);
+    let observed = slot(&typed, "observedAt");
+    let built = DateTime::parse_from_rfc3339(&observed)
+        .unwrap()
+        .with_timezone(&Utc);
+    let honest = Carried {
+        agent_id: slot(&typed, "agentId"),
+        inputs_hash: REAL_CLOSURE.into(),
+        ..agreeing(&a, built + TimeDelta::seconds(5)).built(built)
+    };
+    let record = restated(
+        restated(honest.event(), "closure", REAL_CLOSURE),
+        "commit",
+        REAL_COMMIT,
+    );
+    let ask = Ask {
+        closure: REAL_CLOSURE,
+        commit: REAL_COMMIT,
+        ..Ask::of(&signer, &grant)
+    };
+    b.hears(&signer);
+    for (time, reason) in [
+        (observed.clone(), "candidate-disputed"),
+        // The same green and the same record, with the time cut as an untyped green states it.
+        (as_emitted(&observed), "admitted"),
+    ] {
+        b.holds(vec![
+            live_grant(&signer),
+            restated(typed.clone(), "observedAt", &time),
+            record.clone(),
+        ]);
+        let answer = b.admit_update(&ask);
+        assert_eq!(answer["reason"], reason, "{time}: {answer:#}");
+    }
+}
+
+/// Pinned limits of the typed green. Stripped of its typed slots it is an untyped green like any
+/// other, and nothing says a signature was there. Relabelled to a project or a closure it was never
+/// run for it still reads as `computed`, because neither is bound to the signed result.
+#[test]
+fn a_stripped_typed_green_and_a_relabelled_one_both_admit() {
+    let (_keys, a, b) = household();
+    let (signer, grant) = (a.did(), grant_text());
+    b.hears(&signer);
+    let mut stripped = restated(typed_green(&signer), "project", PROJECT);
+    stripped.action = ReaVerb::Cite;
+    for name in [
+        "derivationMethod",
+        "derivationInput",
+        "derivationNote",
+        "derivationBytes",
+        "resultBytes",
+    ] {
+        stripped = unstated(stripped, name);
+    }
+    let relabelled = restated(typed_green(&signer), "project", PROJECT);
+    for (name, green, closure, basis) in [
+        ("stripped", stripped, REAL_CLOSURE, "channel"),
+        (
+            "another project",
+            relabelled.clone(),
+            REAL_CLOSURE,
+            "computed",
+        ),
+        (
+            "another closure",
+            restated(relabelled, "closure", CLOSURE),
+            CLOSURE,
+            "computed",
+        ),
+    ] {
+        b.holds(vec![live_grant(&signer), green]);
+        let answer = b.admit_update(&Ask {
+            closure,
+            commit: REAL_COMMIT,
+            ..Ask::of(&signer, &grant)
+        });
+        assert_eq!(answer["reason"], "admitted", "{name}: {answer:#}");
+        assert_eq!(answer["basis"], basis, "{name}: {answer:#}");
+    }
+}
+
 #[test]
 fn admit_update_usage_errors_and_an_unreadable_log_exit_2() {
     let (_keys, a, b) = household();
     let (signer, grant) = (a.did(), grant_text());
     let ask = Ask::of(&signer, &grant);
+    b.hears(&signer);
     b.holds(vec![live_grant(&signer), green(&signer)]);
     let whole = ask.args();
     let mut tails: Vec<Vec<&str>> = Vec::new();
