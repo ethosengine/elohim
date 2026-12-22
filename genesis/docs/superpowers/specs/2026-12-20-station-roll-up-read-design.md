@@ -652,10 +652,54 @@ missing or the check has not been run.
 4. `--since <revision>`: what the plan added, split or retired. Without it, the line says how old the
    plan it read is against the published head.
 
+5. Items 2 and 3 in working order: what is ready now, then what waits and on which station. Where no
+   order was declared, the line says so and does not imply one.
+
 It adds no record, store or verdict. Then name the command in the `station-keeping` skill and in the
 arrival line. The Avodah view can take the same rows. **Done when** a session that has not seen this
 page is asked "how is the epic going?" and answers from this one read, with the right total, and names
 any habit whose stations are all accepted while it is still red.
+
+#### Order, columns and a burndown
+
+The steward, on the comparison above: "only thing I'm seeing missing in your last response there is
+sequence (and/or priority).. that's where stations intersect with scaffolding, stories, and pedagogy"
+and the statuses "should be able to resolve dimensionally in to columns (because I'm seeing an emergent
+kanban view, that could connect to a burndown chart).. we see elohim protocol emerging as avodah
+governance over process over the atoms".
+
+**Sequence and priority are two things.**
+
+- *Sequence* is a fact about the work: this needs that first. Its home is `After:` in the stations
+  file. It is thin: 15 such edges over about 157 stations in the six CI/CD habits, and none in two of
+  them.
+- *Priority* is a choice about attention, and it belongs to people. Today it is the active habits and
+  the order of attack a plan tells in prose.
+- *The telling order* is a third, and the pedagogical one: what makes the next thing understandable.
+  A plan's scaffolding and an a2o story's chapters carry it. A learning path does the same with
+  concepts and what must be known first, so one drawing of "ready, and what it opens up" may serve both.
+
+**Defect found while reading the order.** `blocked` is decided from this device's records only. All four
+stations this plan showed as blocked on 2026-12-22 wait on a station the household holds as finished
+or accepted. The read should say "ready, by the household's record" beside the device's own state.
+
+**Columns and lanes.** Not started, claimed, finished and accepted are columns, and a station's card is in
+exactly one. *Kept* is not a fifth column: a station never becomes a habit. The habit is the **lane** the
+cards travel in, with its status at the end. A lane whose cards are all accepted and whose end is red
+is then visible without a word of explanation. Lanes may also be people, devices or plans, which is
+the same fold with another grouping. Moving a card asks for the real act (claim, fulfil, accept) and
+shows its result; the October 13 design already rules this. The Avodah app has a `project-board`
+component and a declared work-progress view to draw it with.
+
+**A burndown needs dates the read does not have.** A sibling's crossed record carries no time (section
+7). Until it does, a household burndown can only start from the day someone begins recording readings;
+the past stays unknown and is not reconstructed from file dates. When it is drawn, added stations are
+their own line, so 33 becoming 40 reads as growth in scope and not as work undone. A second line for
+habits kept says whether finishing the work is changing what the system does.
+
+In the protocol's own terms: the atoms are the content and the acts, process is how the acts are
+ordered, and governance says which acts count. Avodah is the lens that reads the three together. The
+board owns none of it.
 
 ## 13. Review and ruling
 
