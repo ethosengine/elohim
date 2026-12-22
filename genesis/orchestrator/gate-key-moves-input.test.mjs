@@ -30,7 +30,6 @@ import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn as spawnChild, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
-import { availableParallelism } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -40,6 +39,7 @@ import { usesNativeClosure } from './gate-source-state.mjs';
 import { ciGlobMatch } from './graph-walker.mjs';
 import { loadGateRegistry } from './pipeline-registry.mjs';
 import { stageTreeLoader, treeLoaderDigest } from './suite-inventory.mjs';
+import { laneWidth } from './test-lanes.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 
@@ -382,8 +382,8 @@ if (JOB) {
     const probe = plans.get(name)?.probes.find(p => p.path);
     if (probe) jobs.push({ kind: 'uncached', gate: name, uncached: true, commits: { base: BASE, [probe.declaration]: commitFor(probe.path) } });
   }
-  // Each job is one node process, mostly JavaScript (the audit) and short git reads: at most six.
-  const limit = Math.max(2, Math.min(6, availableParallelism() - 2));
+  // Each job is one node process, mostly JavaScript (the audit) and short git reads.
+  const limit = laneWidth();
   // Clone jobs first: each pays a checkout before its keys.
   const order = jobs.map((job, index) => index).sort((a, b) => Number(Boolean(jobs[b].clone)) - Number(Boolean(jobs[a].clone)));
   const ran = await pool(order.map(index => jobs[index]), limit);

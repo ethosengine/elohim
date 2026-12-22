@@ -13,7 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { inLanes, runBounded } from "./test-lanes.mjs";
+import { inLanes, laneWidth, runBounded } from "./test-lanes.mjs";
 
 const ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const ZERO = "0".repeat(40);
@@ -47,7 +47,7 @@ const gitIn = dir => (...a) => {
 
 // The pushes of one case are independent, so they run in lanes. A push leaves its log in its
 // repository, so each lane owns one: a byte copy of the committed fixture, with the same commits.
-const LANES = 6;
+const LANES = laneWidth();
 const lanes = (t, fx) => [fx, ...Array.from({ length: LANES - 1 }, () => {
   const dir = newDir(t);
   cpSync(fx.dir, dir, { recursive: true, preserveTimestamps: true });

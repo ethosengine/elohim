@@ -2,7 +2,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { runBounded } from './test-lanes.mjs';
+import { laneWidth, runBounded } from './test-lanes.mjs';
+
+test('one file takes half of what the process may use, from two lanes to six', () => {
+  assert.deepEqual([1, 4, 8, 10, 24].map(cores => laneWidth(cores)), [2, 2, 4, 5, 6]);
+  assert.ok(laneWidth() >= 2 && laneWidth() <= 6);
+});
 
 const elapsed = async run => { const from = Date.now(); return { r: await run(), ms: Date.now() - from }; };
 const gone = async pid => {

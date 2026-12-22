@@ -12,10 +12,11 @@ import { recipeProgramInventoryAt } from './gate-recipe-key.mjs';
 import { loadGateRegistry } from './pipeline-registry.mjs';
 import { blobAt, git, gitEnv, SUITE_DIR, SUITE_LIST, suiteInventory } from './suite-inventory.mjs';
 import { loadSuite, namedPlan, runSteps } from './suite-run.mjs';
+import { laneWidth } from './test-lanes.mjs';
 
 const root = fileURLToPath(new URL('../..', import.meta.url));
 // Gates inventoried at a time. The legs share nothing but this repository's object store.
-const LANES = 6;
+const LANES = laneWidth();
 
 // Check the actual runner argv as well as the committed inventory. Each test
 // and reporter must be in the view the carrier holds to its execution root.

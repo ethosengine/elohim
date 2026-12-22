@@ -1,5 +1,10 @@
 // Independent cases of one test file, run a bounded number at a time, each child bounded in time.
 import { spawn } from 'node:child_process';
+import { availableParallelism } from 'node:os';
+
+/** Lanes for one test file: half of what this process may use, from two to six. The runner already
+ * runs other files beside it. availableParallelism() counts a cgroup CPU quota, which nproc does not. */
+export const laneWidth = (available = availableParallelism()) => Math.max(2, Math.min(6, Math.floor(available / 2)));
 
 /** `run(item, lane)` over `items` in `width` lanes; the results in item order. A lane runs one item at
  * a time, so a lane may own a fixture. Every started item settles before the first failure is thrown. */
