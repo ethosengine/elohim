@@ -37,6 +37,33 @@ tags: [seed, design-session-input, working-version, live-sessions, brit, attribu
 > keep their meta trailers like the blame lines... but attribution meta from Brit I'm not sure if this
 > is some kind of file tree shadow, or crdt sync.. over p2p, it needs design and boundaries..."
 
+They added, the same day:
+
+> "it shows live.. so we have basic identity and attribution from the peer mesh and sync bytes, but
+> when they use Brit it shows those lines become comsequential.. like you know you're going to need to
+> sort of "rebase" before agreement.. so the ladder and covenant state is sort of seen visible live as
+> you collaborate on an artifact"
+
+## Each line shows how settled it is
+
+This is a reading of the second quote, for the design pass to confirm. Everyone looking at a file sees
+who is changing each line, and also what standing that change has:
+
+| Rung | What puts a line there | What a collaborator learns |
+|---|---|---|
+| **Live** | Typing or saving. The peer mesh supplies the device and session | Someone is working here. It may vanish, and asks nothing of you |
+| **Consequential** | Its author records it with brit, which adds the `Change-Id`, trailers and covenant | They mean to propose this. If your lines overlap, you will have to reconcile before agreeing |
+| **Checked** | Gates or a review ran on that exact recorded version | What was tested, and by whom. Editing the line again drops it back to live |
+| **Agreed** | The acceptance the covenant asks for, then landing | This is now the shared base. Your unfinished lines sit on top of it |
+
+Two things follow. The need to rebase shows up while both people are still working, instead of at the
+push. And attribution has two strengths: the mesh says which device and session sent the bytes, and
+brit records a deliberate act. The view must not present the first as the second.
+
+The rung is always read from the records behind it (sync, brit, gates, covenant). It is never a field
+someone can set in the shared text. The October design already requires this for permissions and
+keeps request, check, review and merge as separate facts; showing them **per line, live** is new.
+
 ## What happened
 
 On the night of 2026-12-21 to 22, three sessions on three devices worked on one epic.
@@ -92,6 +119,8 @@ B is useful before live co-editing exists, and does not need it.
 2. **See.** One read-only command shows a sibling's current change to a path as a diff, with session,
    device, base and age. It writes nothing into a checkout. When a session edits a file a sibling is
    also changing, its next tool call says so.
+   The diff marks which lines are only live and which are recorded in brit, and flags recorded lines
+   that overlap the reader's own changes. The checked and agreed rungs can follow later.
 3. **Pick.** One command applies a chosen hunk to the picker's own checkout and records where it came
    from: snapshot, author, session, `Change-Id`. The later commit carries that credit. If the hunk
    does not fit, the command refuses and changes nothing.
@@ -127,12 +156,17 @@ second store, is the first design question.
 6. How are numbered things, such as backlog rows, reserved? Seeing a sibling's row helps; it does not
    stop two sessions choosing one number at the same moment.
 
+7. Does recording with brit move a whole commit up a rung, or can someone raise chosen lines only?
+8. When recorded lines overlap, who reconciles: the later recorder, whoever lands second, or both
+   together? Does the covenant say?
+9. How does a line keep its rung when text above it moves, or when only part of it is edited?
+
 This involves synced data, so the `p2p-design-gate` and `local-first` readings come before any
 design.
 
 ## Done when
 
 On two of the operator's devices, session B changes a line and saves without committing. Session A
-sees that change with its author and age, and A's build inputs are byte-identical before and after. A
-picks one of B's two hunks and commits. The credit read back for that line names B's session. A
+sees that change with its author and age, marked live. B records it with brit; A sees the same line
+become consequential, with a warning if A's own edit overlaps it. A's build inputs are byte-identical throughout. A picks one of B's two hunks and commits. The credit read back for that line names B's session. A
 branch marked private never appears on A.
