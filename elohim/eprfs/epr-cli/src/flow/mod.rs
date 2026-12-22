@@ -3316,11 +3316,30 @@ fn run_enrich(args: &[String]) -> FlowResult<ExitCode> {
         [--from-device <did>]) [--resolve-only | --kind re-executed \
         --outcome green|red|not-comparable --method <text> [--reason <text>] \
         [--run <cid>] [--seconds <n>]] \
-        [--json] [--root DIR]";
+        [--json] [--root DIR]\n       epr flow enrich --verify [--json] [--root DIR] \
+        (read every enrichment here and check its signature; exit 1 when one is invalid or orphaned)";
     let (opts, rest) = parse_global(args)?;
     if wants_help(&rest) {
         println!("{USAGE}");
         return Ok(ExitCode::SUCCESS);
+    }
+    if rest.iter().any(|arg| arg == "--verify") {
+        if rest.len() > 1 {
+            return Err(FlowError::InvalidArguments(format!(
+                "--verify takes no other argument\n{USAGE}"
+            )));
+        }
+        let reading = enrich::read_enrichments(&opts.root)?;
+        if opts.json {
+            println!("{}", serde_json::to_string_pretty(&reading)?);
+        } else {
+            reading.render();
+        }
+        return Ok(if reading.is_clean() {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::FAILURE
+        });
     }
     let mut i = 0;
     while i < rest.len() {
@@ -3352,7 +3371,8 @@ fn run_enrich(args: &[String]) -> FlowResult<ExitCode> {
                             "--reason",
                             "--run",
                             "--seconds",
-                            "--resolve-only"
+                            "--resolve-only",
+                            "--verify"
                         ]
                     )
                 )))
@@ -3878,7 +3898,8 @@ fn usage() -> String {
      | enrich (--verdict <cid> | --project <p> --closure <key> [--from-device <did>]) \
      [--resolve-only | --kind re-executed --outcome green|red|not-comparable --method <text> \
      [--reason <text>] [--run <cid>] [--seconds <n>]] [--json] [--root DIR] \
-     (append a local attestation-enrichment@1 Cite without changing the verdict)\n  \
+     (append a local attestation-enrichment@1 Cite, and this device's signature over it, without \
+     changing the verdict; `enrich --verify` reads them back and checks each signature)\n  \
      | cites seal|assign-id|describe|verify|refresh|stamp|migrate [<doc>…] [--json] [--root DIR] \
      (the native cite WRITER: `seal <doc>` assigns id:, converts legacy doc path-cites to \
      slug|desc|fingerprint envelopes and refreshes the path: locator cache, then gates on \

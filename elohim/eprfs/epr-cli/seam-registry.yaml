@@ -2713,7 +2713,8 @@ decisionPoints:
   summary: Append one attestation-enrichment@1 Cite for a re-execution of an existing local or
     roster-admitted folded gate verdict. The target verdict remains byte-identical; project, closure
     and commit come only from it. The closed kind vocabulary and the executor device's DID form an
-    append-only, tuple-idempotent local shadow record that no current decision reads.
+    append-only, tuple-idempotent local shadow record that no current decision reads. A second
+    event carries this device's signature over the enrichment's CID.
   concernIds:
   - id: C0
     status: answered
@@ -2762,7 +2763,8 @@ decisionPoints:
   - id: C10
     status: answered
     justification: This is a new additive measure and CLI verb using the existing FlowEvent::Cite format;
-      no existing record format or content address changes.
+      no existing record format or content address changes. The signature is a separate event, so an
+      enrichment written before signing keeps its bytes and reads as unsigned.
   - id: C11
     status: n-a
     justification: The writer performs no network request, broadcast, queue insertion or fan-out.
@@ -2793,6 +2795,90 @@ decisionPoints:
     kind: integration
   - path: elohim/eprfs/epr-cli/tests/flow_enrich.rs
     testName: enrichment_derives_project_closure_and_commit_from_verdict
+    kind: integration
+  - path: elohim/eprfs/epr-cli/tests/flow_enrich.rs
+    testName: a_new_enrichment_is_signed_by_a_second_record_naming_its_cid
+    kind: integration
+- name: flow::enrich::signature_standing
+  kind: verdict-fn
+  sourceLocation:
+    file: src/flow/enrich.rs
+    modulePath: elohim_epr_cli::flow::enrich::signature_standing
+  summary: Whether a signature event in the local fold shows that the device an enrichment names
+    signed its CID - signed, unsigned, or invalid with the reason. `read_enrichments` also lists
+    signatures whose enrichment is absent.
+  concernIds:
+  - id: C0
+    status: answered
+    justification: Reads the local flow fold only; no DHT entry, head, coordinator call or HTTP route.
+  - id: C1
+    status: answered
+    justification: Only the device the enrichment itself names can sign it; a valid signature by any
+      other key is invalid here.
+  - id: C2
+    status: answered
+    justification: The signed bytes hold the enrichment's CID, so altering the record leaves the
+      signature behind and no order of records changes the answer.
+  - id: C3
+    status: answered
+    justification: A pure read over one captured fold; nothing waits or retries.
+  - id: C4
+    status: answered
+    justification: Unsigned is its own answer for a record written before signing and is never read as
+      signed or as invalid.
+  - id: C5
+    status: answered
+    justification: Signed says which device key wrote the record. It is not admission, a count or a
+      grade, and no gate decision reads it.
+  - id: C6a
+    status: answered
+    justification: One scan of the fold's signature events per enrichment, both written only by the
+      sampled re-execution, at most one pair per landing.
+  - id: C6b
+    status: n-a
+    justification: It writes nothing.
+  - id: C7
+    status: answered
+    justification: The signature event names no measure, so the default-deny crossing allow-list never
+      admits it, as it never admits the enrichment.
+  - id: C8
+    status: answered
+    justification: "`epr flow enrich --verify` prints one line per enrichment and per orphaned
+      signature, with the reason, and exits 1 when any is invalid or orphaned."
+  - id: C9
+    status: answered
+    justification: The signer is the device key's own did:key, compared with the record's device and
+      provider in the same namespace.
+  - id: C10
+    status: answered
+    justification: A versioned domain tag heads the signed bytes, so an actor-record signature over the
+      same CID does not verify here.
+  - id: C11
+    status: n-a
+    justification: No network request, queue or fan-out.
+  - id: C12
+    status: answered
+    justification: Reads this device's private flow store only.
+  - id: C13
+    status: answered
+    justification: A signature grants no authority tier; roster admission is a separate question that
+      this answer does not decide.
+  - id: C14
+    status: answered
+    justification: Invalid carries its reason and an orphaned signature is listed, so an altered or
+      removed record stays visible.
+  contractTests:
+  - path: elohim/eprfs/epr-cli/tests/flow_enrich.rs
+    testName: a_tampered_enrichment_does_not_inherit_the_signature
+    kind: integration
+  - path: elohim/eprfs/epr-cli/tests/flow_enrich.rs
+    testName: a_signature_by_another_device_is_invalid_and_never_voids_the_named_devices_own
+    kind: integration
+  - path: elohim/eprfs/epr-cli/tests/flow_enrich.rs
+    testName: an_actor_record_signature_over_the_same_cid_is_not_an_enrichment_signature
+    kind: integration
+  - path: elohim/eprfs/epr-cli/tests/flow_enrich.rs
+    testName: an_older_unsigned_enrichment_reads_unsigned_and_keeps_its_bytes
     kind: integration
 - name: view::project / view::save / view::reopen
   kind: pure-decision-predicate

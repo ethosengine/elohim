@@ -6,7 +6,13 @@ use std::collections::BTreeSet;
 use std::path::Path;
 use std::process::{Command, Output};
 
-use elohim_epr_cli::{device_key::DeviceKey, flow::misses::open_misses};
+use elohim_epr_cli::{
+    device_key::DeviceKey,
+    flow::{
+        enrich::{enrichment_signing_message, read_enrichments, SignatureStanding},
+        misses::open_misses,
+    },
+};
 use elohim_epr_rea::{
     atom_cid, record_signing_message, ActorRecord, ActorStore, ActorWitness, AgentRef, FlowEvent,
     FlowRecord, FlowStore, Magnitude, ParticipantRow, ReaVerb, RecordSignature, SidecarActorStore,
@@ -132,6 +138,39 @@ impl Fixture {
         command.output().unwrap()
     }
 
+    /// `epr flow enrich --verify --json`: the reader's exit and its JSON.
+    fn verify(&self) -> (bool, serde_json::Value) {
+        let output = Command::new(env!("CARGO_BIN_EXE_epr"))
+            .args(["flow", "enrich", "--verify", "--json", "--root"])
+            .arg(self.root.path())
+            .env("XDG_CONFIG_HOME", self.keys.path())
+            .env("XDG_CACHE_HOME", self.keys.path().join("cache-home"))
+            .env_remove("ELOHIM_DEVICE_KEY_FILE")
+            .output()
+            .unwrap();
+        let json = serde_json::from_slice(&output.stdout)
+            .unwrap_or_else(|_| panic!("{}", String::from_utf8_lossy(&output.stderr)));
+        (output.status.success(), json)
+    }
+
+    /// The signed enrichment and its signature event, as `epr flow enrich` wrote them.
+    fn signed_pair(&self) -> ((cid::Cid, FlowEvent), FlowEvent) {
+        let verdict = self.verdict();
+        success_json(self.enrich(&verdict.to_string(), "green", &["--seconds", "12"]));
+        let records = self.records();
+        let (cid, event) = enrichment_events(&records).pop().unwrap();
+        let signature = signature_events(&records).pop().unwrap().clone();
+        ((cid, event.clone()), signature)
+    }
+
+    /// Replace the log with one holding only `records`.
+    fn rewrite(&self, records: Vec<FlowRecord>) {
+        std::fs::remove_file(self.root.path().join(".eprfs/status/flows.jsonl")).unwrap();
+        for record in records {
+            self.append(record);
+        }
+    }
+
     fn log(&self) -> String {
         std::fs::read_to_string(self.root.path().join(".eprfs/status/flows.jsonl")).unwrap()
     }
@@ -243,6 +282,32 @@ fn enrichment_events(records: &[(cid::Cid, FlowRecord)]) -> Vec<(cid::Cid, &Flow
             _ => None,
         })
         .collect()
+}
+
+fn signature_events(records: &[(cid::Cid, FlowRecord)]) -> Vec<&FlowEvent> {
+    records
+        .iter()
+        .filter_map(|(_, record)| match record {
+            FlowRecord::Event(event)
+                if event.classified_as.first().map(String::as_str)
+                    == Some("enrichment:signature") =>
+            {
+                Some(event)
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// `signature` with its signer and signature slots replaced.
+fn signature_by(signature: &FlowEvent, signer: &str, hex: &str) -> FlowRecord {
+    let mut event = signature.clone();
+    event.classified_as = vec![
+        "enrichment:signature".into(),
+        format!("signer:{signer}"),
+        format!("signature:{hex}"),
+    ];
+    FlowRecord::Event(event)
 }
 
 fn env<'a>(event: &'a FlowEvent, name: &str) -> Option<&'a str> {
@@ -596,4 +661,225 @@ fn verdict_and_project_selector_are_mutually_exclusive() {
     assert!(String::from_utf8_lossy(&output.stderr)
         .contains("--verdict cannot be combined with --project, --closure, or --from-device"));
     assert_eq!(fixture.records().len(), count);
+}
+
+#[test]
+fn a_new_enrichment_is_signed_by_a_second_record_naming_its_cid() {
+    let fixture = Fixture::new();
+    let verdict = fixture.verdict();
+    let written = success_json(fixture.enrich(&verdict.to_string(), "green", &[]));
+    assert_eq!(written["signature"]["standing"], "signed");
+    assert_eq!(written["signature"]["signer"], fixture.did);
+
+    let records = fixture.records();
+    let (cid, event) = enrichment_events(&records).pop().unwrap();
+    assert_eq!(written["cid"], cid.to_string());
+    assert!(
+        !event
+            .classified_as
+            .iter()
+            .any(|slot| slot.contains("signature")),
+        "the signature is never a field of the record it signs"
+    );
+    let signatures = signature_events(&records);
+    assert_eq!(signatures.len(), 1);
+    assert_eq!(signatures[0].resource, cid);
+    assert!(
+        !signatures[0]
+            .classified_as
+            .iter()
+            .any(|slot| slot.starts_with("measure:")),
+        "no measure, so the default-deny crossing allow-list never admits it"
+    );
+    let key = DeviceKey::load(&fixture.keys.path().join("elohim/device/ed25519.seed")).unwrap();
+    let expected = signature_hex(&key.sign(&enrichment_signing_message(&cid)));
+    assert!(signatures[0]
+        .classified_as
+        .contains(&format!("signature:{expected}")));
+
+    let (clean, read) = fixture.verify();
+    assert!(clean);
+    assert_eq!(read["enrichments"][0]["cid"], cid.to_string());
+    assert_eq!(read["enrichments"][0]["signature"]["standing"], "signed");
+    assert_eq!(read["orphaned"], serde_json::json!([]));
+
+    // A replay appends neither record again.
+    let count = records.len();
+    let replay = success_json(fixture.enrich(&verdict.to_string(), "green", &[]));
+    assert_eq!(replay["appended"], false);
+    assert_eq!(replay["signature"]["standing"], "signed");
+    assert_eq!(fixture.records().len(), count);
+}
+
+#[test]
+fn a_tampered_enrichment_does_not_inherit_the_signature() {
+    let fixture = Fixture::new();
+    let ((cid, event), signature) = fixture.signed_pair();
+    let mut tampered = event;
+    for slot in &mut tampered.classified_as {
+        if slot == "env:outcome=green" {
+            *slot = "env:outcome=red".into();
+        }
+    }
+
+    // The same line edited in place: the store's own CID check refuses the whole read.
+    let log = fixture.root.path().join(".eprfs/status/flows.jsonl");
+    let edited = fixture
+        .log()
+        .replace("env:outcome=green", "env:outcome=red");
+    std::fs::write(&log, edited).unwrap();
+    assert!(read_enrichments(fixture.root.path()).is_err());
+
+    // Re-addressed under its own CID: it reads unsigned, and the signature names nothing held.
+    fixture.rewrite(vec![
+        FlowRecord::Event(tampered.clone()),
+        FlowRecord::Event(signature.clone()),
+    ]);
+    let read = read_enrichments(fixture.root.path()).unwrap();
+    assert_eq!(read.enrichments.len(), 1);
+    assert_eq!(read.enrichments[0].signature, SignatureStanding::Unsigned);
+    assert_eq!(read.orphaned, vec![cid.to_string()]);
+    assert!(!fixture.verify().0, "an orphaned signature is not clean");
+
+    // The signature pointed at the tampered record: the signed bytes name the original CID.
+    let mut moved = signature;
+    let tampered = FlowRecord::Event(tampered);
+    moved.resource = tampered.cid().unwrap();
+    fixture.rewrite(vec![tampered, FlowRecord::Event(moved)]);
+    let (clean, read) = fixture.verify();
+    assert!(!clean);
+    assert_eq!(read["enrichments"][0]["signature"]["standing"], "invalid");
+}
+
+#[test]
+fn a_signature_by_another_device_is_invalid_and_never_voids_the_named_devices_own() {
+    let fixture = Fixture::new();
+    let ((cid, event), signature) = fixture.signed_pair();
+    let other = DeviceKey::load_or_generate(&fixture.keys.path().join("other.seed")).unwrap();
+    let message = enrichment_signing_message(&cid);
+    let by_other = signature_hex(&other.sign(&message));
+
+    // Valid under the other key, which the record does not name.
+    let wrong = signature_by(&signature, &other.did_key(), &by_other);
+    // The other key's bytes under the named device's DID.
+    let forged = signature_by(&signature, &fixture.did, &by_other);
+    for bad in [&wrong, &forged] {
+        fixture.rewrite(vec![FlowRecord::Event(event.clone()), bad.clone()]);
+        let read = read_enrichments(fixture.root.path()).unwrap();
+        assert!(
+            matches!(
+                read.enrichments[0].signature,
+                SignatureStanding::Invalid { .. }
+            ),
+            "{:?}",
+            read.enrichments[0].signature
+        );
+        assert!(!fixture.verify().0);
+    }
+
+    // Beside the genuine one, in either order, a bad signature takes nothing away.
+    for order in [
+        vec![wrong.clone(), FlowRecord::Event(signature.clone())],
+        vec![FlowRecord::Event(signature.clone()), forged.clone()],
+    ] {
+        let mut records = vec![FlowRecord::Event(event.clone())];
+        records.extend(order);
+        fixture.rewrite(records);
+        let read = read_enrichments(fixture.root.path()).unwrap();
+        assert_eq!(
+            read.enrichments[0].signature,
+            SignatureStanding::Signed {
+                signer: fixture.did.clone()
+            }
+        );
+    }
+}
+
+#[test]
+fn an_actor_record_signature_over_the_same_cid_is_not_an_enrichment_signature() {
+    let fixture = Fixture::new();
+    let ((cid, event), signature) = fixture.signed_pair();
+    let key = DeviceKey::load(&fixture.keys.path().join("elohim/device/ed25519.seed")).unwrap();
+    let actor = signature_hex(&key.sign(&record_signing_message(&cid.to_string())));
+    fixture.rewrite(vec![
+        FlowRecord::Event(event),
+        signature_by(&signature, &fixture.did, &actor),
+    ]);
+    let read = read_enrichments(fixture.root.path()).unwrap();
+    assert!(matches!(
+        read.enrichments[0].signature,
+        SignatureStanding::Invalid { .. }
+    ));
+}
+
+#[test]
+fn an_older_unsigned_enrichment_reads_unsigned_and_keeps_its_bytes() {
+    let fixture = Fixture::new();
+    let verdict = fixture.verdict();
+    // The exact event shape the writer appended before it signed.
+    let record = FlowRecord::Event(FlowEvent {
+        action: ReaVerb::Cite,
+        provider: AgentRef(fixture.did.clone()),
+        receiver: AgentRef("repo:test/enrichment".into()),
+        resource: verdict,
+        quantity: Magnitude::Count {
+            value: 1.0,
+            unit: "run-note".into(),
+        },
+        process: None,
+        in_scope_of: atom_cid(&"scope".to_string()).unwrap(),
+        fulfills: Vec::new(),
+        satisfies: Vec::new(),
+        occurred_at: "2026-11-25T00:00:00Z".into(),
+        classified_as: vec![
+            "run:observation".into(),
+            ".".into(),
+            "reason:re-executed".into(),
+            "measure:attestation-enrichment@1".into(),
+            "value:1".into(),
+            "unit:enrichments".into(),
+            format!("env:closure={CLOSURE}"),
+            format!("env:commit={COMMIT}"),
+            format!("env:device={}", fixture.did),
+            "env:kind=re-executed".into(),
+            "env:method=gate-v3/judge-v1".into(),
+            "env:outcome=green".into(),
+            format!("env:project={PROJECT}"),
+            format!("env:verdict={verdict}"),
+        ],
+    });
+    let cid = fixture.append(record);
+    let bytes = fixture.log();
+
+    let (clean, read) = fixture.verify();
+    assert!(clean, "unsigned is a standing, not a fault");
+    assert_eq!(read["enrichments"][0]["cid"], cid.to_string());
+    assert_eq!(read["enrichments"][0]["signature"]["standing"], "unsigned");
+
+    // The same tuple replayed finds it, reports it unsigned and signs nothing after the fact.
+    let replay = success_json(fixture.enrich(&verdict.to_string(), "green", &[]));
+    assert_eq!(replay["appended"], false);
+    assert_eq!(replay["cid"], cid.to_string());
+    assert_eq!(replay["signature"]["standing"], "unsigned");
+    assert_eq!(fixture.log(), bytes);
+
+    // A new enrichment beside it is signed, and the older record's bytes and standing hold.
+    success_json(fixture.enrich(&verdict.to_string(), "red", &[]));
+    assert!(fixture.log().starts_with(&bytes));
+    let read = read_enrichments(fixture.root.path()).unwrap();
+    assert_eq!(read.enrichments[0].signature, SignatureStanding::Unsigned);
+    assert!(matches!(
+        read.enrichments[1].signature,
+        SignatureStanding::Signed { .. }
+    ));
+}
+
+#[test]
+fn verify_only_reads_and_refuses_the_writers_arguments() {
+    let fixture = Fixture::new();
+    let verdict = fixture.verdict();
+    let output = fixture.enrich(&verdict.to_string(), "green", &["--verify"]);
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("--verify takes no other argument"));
+    assert!(enrichment_events(&fixture.records()).is_empty());
 }
