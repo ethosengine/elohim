@@ -130,10 +130,13 @@ fn after_moves(
     supervise: &mut impl FnMut() -> std::result::Result<(), String>,
     say: &mut impl FnMut(String),
 ) -> bool {
+    // Every declared process runs under the ark.
     let runs = |tool: &String| {
         head.processes.iter().any(|p| {
-            matches!(&p.artifact, ark_core::ArtifactRef::Channel { channel_id }
+            tool == super::supervise::ARK_TOOL || {
+                matches!(&p.artifact, ark_core::ArtifactRef::Channel { channel_id }
                 if channel_id.strip_prefix("bin:") == Some(tool.as_str()))
+            }
         })
     };
     let landed: Vec<_> = moved.iter().filter(|tool| runs(tool)).cloned().collect();
@@ -334,6 +337,13 @@ mod tests {
         assert_eq!(asks(&["epr"], &head_running(&[]), false).0, 0);
         assert_eq!(asks(&[], &declared, false).0, 0);
         assert_eq!(asks(&["brit"], &declared, false).0, 0);
+    }
+    #[test]
+    fn a_moved_ark_asks_the_supervisor_whatever_the_declared_process_runs() {
+        let (calls, lines) = asks(&["ark"], &head_running(&["epr"]), false);
+        assert_eq!(calls, 1);
+        assert!(lines[0].starts_with("ark moved"), "{lines:?}");
+        assert_eq!(asks(&["ark"], &head_running(&[]), false).0, 0);
     }
     #[test]
     fn a_child_left_behind_by_a_move_outside_arrival_asks_the_supervisor_once() {

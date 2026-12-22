@@ -26,6 +26,7 @@ use elohim_device_runtime::{
 };
 use serde::{Deserialize, Serialize};
 use std::{
+    ffi::{OsStr, OsString},
     fs,
     io::Write,
     os::unix::process::CommandExt,
@@ -141,9 +142,30 @@ struct Started {
     /// written before the field existed proves by the ark path as before.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     exe: Option<PathBuf>,
+    /// The device's current `bin:ark` release, when this start runs another ark instead of it.
+    /// While that release stays current it is not started again by itself; once `bin:ark` moves
+    /// on, the device follows the newer one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    set_aside: Option<SetAside>,
+}
+
+/// A current `bin:ark` release that a start did not run.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+struct SetAside {
+    /// The release's CID.
+    release: String,
+    /// Why it did not come up; absent when a person named another ark with `ARK_BIN`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    failed: Option<String>,
 }
 
 impl Started {
+    /// Why the current release did not come up, when this ark was started in its place.
+    fn fell_back(&self) -> Option<&str> {
+        self.set_aside.as_ref()?.failed.as_deref()
+    }
+
     fn declined(&self) -> Decline {
         Decline {
             enforcement: self.declined_enforcement,
@@ -214,6 +236,12 @@ pub(crate) struct Status {
     /// What a running ark was started declining (absent when none runs).
     #[serde(skip_serializing_if = "Option::is_none")]
     declined: Option<String>,
+    /// The ark binary that runs (absent when none runs).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ark: Option<PathBuf>,
+    /// The current `bin:ark` release the running ark was started instead of.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    set_aside: Option<SetAside>,
     /// The passport is present and unreadable: what the record proves is still said, and this.
     #[serde(skip_serializing_if = "Option::is_none")]
     passport_error: Option<String>,
@@ -442,7 +470,7 @@ pub(crate) fn unit_asker<'a>(flag: impl Fn(&str) -> Option<&'a str>) -> Result<(
 }
 
 /// The value after `flag` in `args`, as a carried unit's own argument parser reads it.
-fn arg_after<'a, S: AsRef<std::ffi::OsStr>>(args: &'a [S], flag: &str) -> Option<&'a str> {
+fn arg_after<'a, S: AsRef<OsStr>>(args: &'a [S], flag: &str) -> Option<&'a str> {
     args.windows(2)
         .find(|pair| pair[0].as_ref() == flag)
         .and_then(|pair| pair[1].as_ref().to_str())
@@ -777,6 +805,7 @@ fn supervise(
     // ark refuses here unless the person asked for the handover. A current ark is no answer to
     // it, since its declared peer child only waits in backoff behind the foreign holder.
     let holder = peer_serve_preflight(head, data_root, started.as_ref(), handover)?;
+    let named = hand_named_ark(trigger);
     // At the head, the manifest alone cannot say a child is current: ark resolves `bin:` at
     // each spawn, so a child started before a landing still runs the bytes it was started on.
     let mut stale_binary = false;
@@ -798,7 +827,7 @@ fn supervise(
                 started.pid
             );
         } else if started.manifest_cid == head_cid {
-            match child_identity(data_root, head, started)? {
+            match child_identity(data_root, head, started, named.as_deref())? {
                 Identity::Current => {
                     say!(
                         "device ark: running pid {} at current manifest {head_cid}",
@@ -865,7 +894,7 @@ fn supervise(
     // ark is left alone.
     load_passport(data_root)?;
     preflight(head)?;
-    let (ark, ark_source) = ark_bin(data_root)?;
+    let ark = ark_bin(data_root, head)?;
     let leased = claim_lease(berth, &head_cid)?;
     // The scope, probe included, is decided before anything is stopped.
     let plan = plan_start(&Host::here(), data_root, decline.unwrap_or_default());
@@ -904,7 +933,7 @@ fn supervise(
             }
             stop_ark(data_root, started, stopped).map_err(interrupted)?;
         }
-        start_ark(
+        start_chosen(
             &mut Said,
             data_root,
             head,
@@ -917,13 +946,24 @@ fn supervise(
     })();
     match result {
         Ok(started) => {
+            let fell_back = started.fell_back().is_some() && started.ark != ark.path;
             say!(
-                "device ark: started pid {} at manifest {head_cid} (log {}; ark {}, {ark_source})",
+                "device ark: started pid {} at manifest {head_cid} (log {}; ark {}, {})",
                 started.pid,
                 data_root.join("ark.log").display(),
-                ark.display()
+                started.ark.display(),
+                if fell_back {
+                    "the ark that ran before"
+                } else {
+                    ark.rule
+                }
             );
-            Ok(ExitCode::SUCCESS)
+            // The device is up, but not on the ark this act was to start.
+            Ok(if fell_back {
+                ExitCode::FAILURE
+            } else {
+                ExitCode::SUCCESS
+            })
         }
         Err(error) => {
             if leased {
@@ -1002,21 +1042,39 @@ enum Identity {
 /// Each live child of `started` (by the passport's pid, confirmed as this ark's child in
 /// `/proc`) is judged by the bytes the kernel executes, `/proc/<pid>/exe`, against the
 /// verified current of its declared `bin:` channel: the same byte CID the store files by.
+///
+/// The ark itself is judged first, the same way, against the device's current `bin:ark` release
+/// or, when `named` is given, against the ark a hand supervise names (see [`ark_behind`]).
 fn child_identity(
     data_root: &Path,
     head: &RuntimeManifest,
     started: &Started,
+    named: Option<&OsStr>,
 ) -> Outcome<Identity> {
-    child_identity_on(data_root, head, started, None)
+    child_identity_on(data_root, head, started, None, named)
 }
 
-/// [`child_identity`] for the children on `tool`'s channel alone, when `tool` is given.
+/// [`child_identity`] for the children on `tool`'s channel alone, when `tool` is given; for
+/// [`ARK_TOOL`] that is the ark itself.
 fn child_identity_on(
     data_root: &Path,
     head: &RuntimeManifest,
     started: &Started,
     only: Option<&str>,
+    named: Option<&OsStr>,
 ) -> Outcome<Identity> {
+    if only.is_none_or(|only| only == ARK_TOOL) {
+        if let Some((running, current)) = ark_behind(head, started, named)? {
+            return Ok(Identity::Stale {
+                child: THE_ARK.to_owned(),
+                running,
+                current,
+            });
+        }
+        if only.is_some() {
+            return Ok(Identity::Current);
+        }
+    }
     let Some(passport) = load_passport(data_root)? else {
         return Ok(Identity::NoLiveChild);
     };
@@ -1058,6 +1116,72 @@ fn child_identity_on(
     } else {
         Identity::NoLiveChild
     })
+}
+
+/// The store tool the supervisor itself is a release of.
+pub(crate) const ARK_TOOL: &str = "ark";
+/// How the ark reads where a stale child is named. No declared process can carry this name.
+const THE_ARK: &str = "the ark";
+
+/// The device's current `bin:ark` release: its CID and the file to run. `None` on a device whose
+/// manifest declares no `ark` tool, or that has landed no release of it.
+fn ark_release(head: &RuntimeManifest) -> Option<(String, PathBuf)> {
+    let registry = manifest_store::registry(head).ok()?;
+    Store::from_environment(ARK_TOOL, &registry)
+        .and_then(|store| store.current_artifact())
+        .ok()
+}
+
+/// The ark a hand supervise names with `ARK_BIN`. Only the hand command restarts a running ark
+/// onto it; an arrival or a landing that merely inherited the variable does not.
+fn hand_named_ark(trigger: &str) -> Option<OsString> {
+    (trigger == "hand")
+        .then(|| std::env::var_os("ARK_BIN"))
+        .flatten()
+        .filter(|value| !value.is_empty())
+}
+
+/// Whether the running ark executes other bytes than it should: what it runs and what it should
+/// run, by CID. It should run the ark `named` by a hand supervise, else the device's current
+/// `bin:ark` release, unless this very ark was started in that release's place
+/// ([`Started::set_aside`]). A device with neither has nothing to be behind.
+fn ark_behind(
+    head: &RuntimeManifest,
+    started: &Started,
+    named: Option<&OsStr>,
+) -> Outcome<Option<(String, String)>> {
+    let exe = PathBuf::from(format!("/proc/{}/exe", started.pid));
+    let (cid, path) = match named {
+        Some(named) => (None, PathBuf::from(named)),
+        None => match ark_release(head) {
+            Some((cid, _))
+                if started
+                    .set_aside
+                    .as_ref()
+                    .is_some_and(|aside| aside.release == cid) =>
+            {
+                return Ok(None)
+            }
+            Some((cid, path)) => (Some(cid), path),
+            None => return Ok(None),
+        },
+    };
+    // The same file needs no hashing; a file replaced since the start reads ` (deleted)`.
+    if fs::read_link(&exe).ok() == fs::canonicalize(&path).ok() {
+        return Ok(None);
+    }
+    let Ok(running) = file_cid(&exe) else {
+        return Ok(None);
+    };
+    let wanted = file_cid(&path).map_err(|e| e.to_string())?;
+    if running == wanted {
+        return Ok(None);
+    }
+    let running = manifest_store::registry(head)
+        .and_then(|registry| Store::from_environment(ARK_TOOL, &registry))
+        .and_then(|store| store.executable_cid(&exe))
+        .unwrap_or(running);
+    Ok(Some((running, cid.unwrap_or(wanted))))
 }
 
 fn channel_tool(artifact: &ArtifactRef) -> Option<&str> {
@@ -1451,7 +1575,7 @@ pub(crate) fn after_landing(checkout: &Path) -> Outcome<()> {
         say!("device ark: not restarting: {reason}");
         if let Ok(Identity::Stale {
             running, current, ..
-        }) = child_identity(&data_root, &head, &before)
+        }) = child_identity(&data_root, &head, &before, None)
         {
             receipt::Row::new("arrival", Some(running), Some(current)).record(
                 &data_root,
@@ -1499,9 +1623,8 @@ fn supervise_recorded(
     stopped: &mut StopRecord,
 ) -> Outcome<ExitCode> {
     let before = running(data_root)?;
-    let stale = before
-        .as_ref()
-        .and_then(|before| match child_identity(data_root, head, before) {
+    let stale = before.as_ref().and_then(|before| {
+        match child_identity(data_root, head, before, hand_named_ark(trigger).as_deref()) {
             Ok(Identity::Stale {
                 child,
                 running,
@@ -1512,7 +1635,8 @@ fn supervise_recorded(
                 current,
             }),
             _ => None,
-        });
+        }
+    });
     // A data root with no ark yet may not exist; there is then nothing to serialise against.
     // AG 4: a carried unit took its turn before it read the head, and holds it here.
     let carried = held.is_some();
@@ -1565,15 +1689,30 @@ fn supervise_recorded(
             let Some(after) = after.filter(|after| after.pid != before.pid) else {
                 return supervised;
             };
-            let tool = head
-                .processes
-                .iter()
-                .find(|p| p.name == stale.child)
-                .and_then(|p| channel_tool(&p.artifact))
-                .unwrap_or_default()
-                .to_owned();
+            let tool = if stale.child == THE_ARK {
+                ARK_TOOL.to_owned()
+            } else {
+                head.processes
+                    .iter()
+                    .find(|p| p.name == stale.child)
+                    .and_then(|p| channel_tool(&p.artifact))
+                    .unwrap_or_default()
+                    .to_owned()
+            };
             let waited = wait_landed(data_root, head, &after, &tool);
             let observed = child_release(data_root, head, &after, &tool);
+            let fell_back = after.fell_back().filter(|_| stale.child == THE_ARK);
+            if let (Ok(took), Some(why)) = (&waited, fell_back) {
+                say!("device ark: {}", fell_back_line(&stale, *took));
+                // The row names the release that was tried, not the ark that runs again.
+                row(None).record(
+                    data_root,
+                    "fell-back",
+                    Some(why.to_owned()),
+                    whole_seconds(*took),
+                );
+                return supervised;
+            }
             let on = observed.clone().unwrap_or_else(|| stale.current.clone());
             match waited {
                 Ok(took) => {
@@ -1620,8 +1759,8 @@ const READY_SLACK: Duration = Duration::from_secs(2);
 
 /// What a restart after a landing did, as the landing's own record carries it (row 35, F1).
 pub(crate) struct Report {
-    /// `ready`, `not-ready`, `failed`, `skipped`, `refused` (before anything stopped) or
-    /// `carried` (by a user unit, whose own row follows); `deferred` in a landing's own record when a
+    /// `ready`, `fell-back` (a new ark did not come up, the one before it runs), `not-ready`,
+    /// `failed`, `skipped`, `refused` (before anything stopped) or `carried` (by a user unit, whose own row follows); `deferred` in a landing's own record when a
     /// worker restarts after the caller exits ([`defer_after_landed`]), whose receipt says the rest.
     pub(crate) outcome: &'static str,
     /// What the child ran before.
@@ -1709,10 +1848,11 @@ pub(crate) fn after_landed(
         super::declaration::store(None, None, None)
             .and_then(|store| store.read().map_err(|e| e.to_string()))
     };
+    // Ark is not a process it declares: it holds every one of them.
     let declares = |head: &RuntimeManifest| {
         head.processes
             .iter()
-            .any(|p| channel_tool(&p.artifact) == Some(tool))
+            .any(|p| tool == ARK_TOOL || channel_tool(&p.artifact) == Some(tool))
     };
     let head = match read_head() {
         Ok(head) => head,
@@ -1803,7 +1943,7 @@ pub(crate) fn after_landed(
             ),
         );
     }
-    let stale = match child_identity_on(&data_root, &head, &started, Some(tool)) {
+    let stale = match child_identity_on(&data_root, &head, &started, Some(tool), None) {
         Ok(Identity::Stale {
             child,
             running,
@@ -1834,6 +1974,15 @@ pub(crate) fn after_landed(
     if let Some(reason) = off(&device) {
         return skip(stale, reason);
     }
+    let choose = |started: &Started| {
+        landing_ark(
+            Path::new("/proc"),
+            &data_root,
+            started,
+            std::env::var_os("ARK_BIN"),
+            ark_release(&head),
+        )
+    };
     // The hand command's own refusals, before anything is claimed or stopped.
     let refused = load_passport(&data_root)
         .and_then(|_| refuse_declared_launcher_env(&head))
@@ -1849,23 +1998,12 @@ pub(crate) fn after_landed(
             }
         })
         .and_then(|()| preflight(&head))
-        .and_then(|()| {
-            landing_ark(
-                Path::new("/proc"),
-                &data_root,
-                &started,
-                std::env::var_os("ARK_BIN"),
-            )
-        });
-    let ark = match refused {
-        Ok((ark, ignored)) => {
-            if let Some(line) = ignored {
-                say!("{line}");
-            }
-            ark
-        }
+        .and_then(|()| choose(&started));
+    match refused {
+        Ok((_, Some(ignored))) => say!("{ignored}"),
+        Ok((_, None)) => {}
         Err(error) => return skip(stale, error),
-    };
+    }
     // R, AE: a restart this process would not outlive is carried by a user unit of its own,
     // which waits for this process to exit and then runs this same restart; or it is refused
     // before anything is claimed or stopped. The deferred worker restarts in place.
@@ -1949,7 +2087,7 @@ pub(crate) fn after_landed(
         }
     };
     // F2: decide from the child, never from the ark's pid.
-    let stale = match child_identity_on(&data_root, &head, &started, Some(tool)) {
+    let stale = match child_identity_on(&data_root, &head, &started, Some(tool), None) {
         Ok(Identity::Stale {
             child,
             running,
@@ -1972,6 +2110,11 @@ pub(crate) fn after_landed(
             );
         }
         Err(error) => return skip(stale, error),
+    };
+    // Chosen under the turn: `bin:ark` may have moved while this landing waited for it.
+    let ark = match choose(&started) {
+        Ok((ark, _)) => ark,
+        Err(error) => return skip(Some(&stale), error),
     };
     say!(
         "device ark: {} runs {}, current is {}; restarting the ark (after {trigger}, session \
@@ -2002,7 +2145,7 @@ pub(crate) fn after_landed(
     if let Err(error) = stop_ark(&data_root, &started, &mut StopRecord::default()) {
         return failed(error);
     }
-    let restarted = match start_ark(
+    let restarted = match start_chosen(
         &mut Said,
         &data_root,
         &head,
@@ -2347,6 +2490,19 @@ fn settle(
 ) -> AfterLanding {
     let waited = wait_landed(data_root, head, started, tool);
     let observed = child_release(data_root, head, started, tool);
+    if let (Ok(took), Some(why), Some(stale)) = (&waited, started.fell_back(), stale) {
+        if tool == ARK_TOOL {
+            say!("device ark: {}", fell_back_line(stale, *took));
+            return report(
+                "fell-back",
+                Some(stale),
+                Some(stale.current.clone()),
+                whole_seconds(*took),
+                Some(why.to_owned()),
+                Some("epr device supervise --status"),
+            );
+        }
+    }
     let aimed = observed
         .clone()
         .or_else(|| stale.map(|s| s.current.clone()))
@@ -2358,7 +2514,7 @@ fn settle(
     for other in head
         .processes
         .iter()
-        .filter(|p| channel_tool(&p.artifact) != Some(tool))
+        .filter(|p| tool != ARK_TOOL && channel_tool(&p.artifact) != Some(tool))
     {
         let state = match load_passport(data_root) {
             Err(error) => format!("unknown ({error})"),
@@ -2424,6 +2580,16 @@ fn child_release(
 ) -> Option<String> {
     let registry = manifest_store::registry(head).ok()?;
     let store = Store::from_environment(tool, &registry).ok()?;
+    let release = |pid: u32| {
+        let exe = PathBuf::from(format!("/proc/{pid}/exe"));
+        store
+            .executable_cid(&exe)
+            .ok()
+            .or_else(|| file_cid(&exe).ok())
+    };
+    if tool == ARK_TOOL {
+        return release(started.pid);
+    }
     // An unreadable passport names itself through `wait_landed`, which `settle` reads first.
     load_passport(data_root)
         .ok()??
@@ -2436,13 +2602,17 @@ fn child_release(
         })
         .filter_map(|row| row.pid)
         .filter(|pid| proc_ppid(*pid) == Some(started.pid))
-        .find_map(|pid| {
-            let exe = PathBuf::from(format!("/proc/{pid}/exe"));
-            store
-                .executable_cid(&exe)
-                .ok()
-                .or_else(|| file_cid(&exe).ok())
-        })
+        .find_map(release)
+}
+
+/// What a restart says when the new ark did not come up and the one before it runs again.
+fn fell_back_line(stale: &StaleChild, took: Duration) -> String {
+    format!(
+        "bin:ark {} did not come up; the ark that ran before it runs again, ready in {} s; it \
+         is not tried again until bin:ark moves (`epr device supervise --status` says why)",
+        stale.current,
+        whole_seconds(took)
+    )
 }
 
 /// A child found on other bytes than its channel's current.
@@ -2623,7 +2793,15 @@ fn wait_landed(
     started: &Started,
     tool: &str,
 ) -> Result<Duration, (Duration, String)> {
-    wait_children(data_root, head, started, Some(tool))
+    if tool != ARK_TOOL {
+        return wait_children(data_root, head, started, Some(tool));
+    }
+    // Every child is the ark's to bring up. `start_chosen` may have waited for them already, so
+    // the time is counted from the ark's own start.
+    let since = || Duration::from_millis(epoch_ms().saturating_sub(started.started_at_epoch_ms));
+    wait_children(data_root, head, started, None)
+        .map(|_| since())
+        .map_err(|(_, why)| (since(), why))
 }
 
 /// [`wait_landed`] for the children on `only`'s channel when given, else (AS, a carried hand
@@ -2770,6 +2948,10 @@ fn note_for(row: &receipt::Row, ark: Option<u32>) -> RestartNote {
             ),
             cure: "epr device supervise --status".into(),
         },
+        "fell-back" => RestartNote::Note(format!(
+            " (the {} at {} fell back to the ark before it: {reason}; {runs})",
+            row.trigger, row.at
+        )),
         "failed" => RestartNote::Degraded {
             note: format!(
                 " (last restart by {} at {} failed after the old ark stopped: {reason})",
@@ -2802,7 +2984,7 @@ pub(crate) fn child_behind(checkout: &Path) -> bool {
     };
     started.manifest_cid == head_cid
         && matches!(
-            child_identity(&data_root, &head, &started),
+            child_identity(&data_root, &head, &started, None),
             Ok(Identity::Stale { .. })
         )
 }
@@ -2826,6 +3008,82 @@ fn start_ark(
     }
     let replaces_scoped = previous.is_some_and(|previous| previous.scoped);
     start_ark_in(out, data_root, head, head_cid, ark, plan, replaces_scoped)
+}
+
+/// Start the chosen ark; when that is the device's current `bin:ark` release and it does not
+/// come up, start the ark that ran before it.
+///
+/// "Come up" is more than starting: when the release differs from the ark this data root last
+/// ran, every permanent child must also get ready under it, because an ark that runs and holds
+/// nothing up is no supervisor. A release that fails either way is set aside in the record
+/// ([`Started::set_aside`]), as is one a person passed over with `ARK_BIN`. An ark a person named
+/// has no fallback: its failure is theirs to see.
+fn start_chosen(
+    out: &mut dyn Write,
+    data_root: &Path,
+    head: &RuntimeManifest,
+    head_cid: &str,
+    ark: &ArkChoice,
+    plan: StartPlan,
+    previous: Option<&Started>,
+) -> Outcome<Started> {
+    let recorded = recorded_start(data_root);
+    let decline = plan.decline;
+    let first = start_ark(out, data_root, head, head_cid, &ark.path, plan, previous);
+    let Some((release, path)) = &ark.release else {
+        return first;
+    };
+    let same = |a: &Path, b: &Path| {
+        a == b || matches!((file_cid(a), file_cid(b)), (Ok(a), Ok(b)) if a == b)
+    };
+    let set_aside = |mut started: Started, failed: Option<String>| {
+        started.set_aside = Some(SetAside {
+            release: release.clone(),
+            failed,
+        });
+        write_record(data_root, &started).map(|()| started)
+    };
+    if !same(&ark.path, path) {
+        let failed = recorded
+            .and_then(|recorded| recorded.set_aside)
+            .filter(|aside| aside.release == *release && ark.rule == RULE_SET_ASIDE)
+            .and_then(|aside| aside.failed);
+        return set_aside(first?, failed);
+    }
+    let Some(before) = recorded
+        .map(|recorded| recorded.ark)
+        .filter(|before| executable(before) && !same(before, path))
+    else {
+        return first;
+    };
+    let why = match first {
+        Ok(started) => match wait_children(data_root, head, &started, None) {
+            Ok(_) => return Ok(started),
+            Err((_, why)) => {
+                stop_ark(data_root, &started, &mut StopRecord::default())?;
+                why
+            }
+        },
+        Err(error) => error,
+    };
+    tell(
+        out,
+        format!(
+            "device ark: bin:ark {release} did not come up ({why}); starting the ark that ran \
+             before it, {}",
+            before.display()
+        ),
+    );
+    let plan = plan_start(&Host::here(), data_root, decline);
+    let started =
+        start_ark(out, data_root, head, head_cid, &before, plan, None).map_err(|error| {
+            format!(
+                "bin:ark {release} did not come up ({why}), and the ark before it did not \
+                 start: {error}; to start that one: ARK_BIN={} epr device supervise",
+                before.display()
+            )
+        })?;
+    set_aside(started, Some(why))
 }
 
 /// One start's scope, decided before the running ark is stopped, and what the operator
@@ -3020,11 +3278,9 @@ fn start_ark_by(
                     declined_scope: decline.scope,
                     scoped: scope.is_some(),
                     exe: proven_exe(pid),
+                    set_aside: None,
                 };
-                write_atomic(
-                    &data_root.join("supervise.json"),
-                    &serde_json::to_vec_pretty(&started).map_err(|e| e.to_string())?,
-                )?;
+                write_record(data_root, &started)?;
                 if replaces_scoped && !started.scoped {
                     tell(
                         out,
@@ -3181,22 +3437,24 @@ fn landing_ark(
     proc_root: &Path,
     data_root: &Path,
     started: &Started,
-    explicit: Option<std::ffi::OsString>,
-) -> Outcome<(PathBuf, Option<String>)> {
+    explicit: Option<OsString>,
+    release: Option<(String, PathBuf)>,
+) -> Outcome<(ArkChoice, Option<String>)> {
     let named = explicit.filter(|v| !v.is_empty());
     match (named, ark_above(proc_root, started)) {
         (Some(named), Some(pid)) => {
-            let (ark, source) = ark_bin_from(data_root, None)?;
+            let ark = ark_bin_from(data_root, None, release)?;
             let said = format!(
                 "device ark: ARK_BIN={} ignored: this landing restart runs under ark pid {pid}, \
                  and a child of ark does not choose the ark that replaces its own; ark is {} \
-                 ({source})",
+                 ({})",
                 Path::new(&named).display(),
-                ark.display()
+                ark.path.display(),
+                ark.rule
             );
             Ok((ark, Some(said)))
         }
-        (named, _) => ark_bin_from(data_root, named).map(|(ark, _)| (ark, None)),
+        (named, _) => ark_bin_from(data_root, named, release).map(|ark| (ark, None)),
     }
 }
 
@@ -3374,7 +3632,7 @@ fn carry_from_under_ark(
     started: &Started,
     caller: Caller,
     own_ticks: Option<u64>,
-    args: &[std::ffi::OsString],
+    args: &[OsString],
 ) -> Result<Option<Carried>, String> {
     if caller == Caller::Worker {
         return Ok(None);
@@ -3398,7 +3656,7 @@ fn carry_from_under_ark(
 fn carry_unit(
     host: &Host,
     own_ticks: Option<u64>,
-    args: &[std::ffi::OsString],
+    args: &[OsString],
     said: impl Fn(&str) -> String,
 ) -> Result<Carried, String> {
     let unit = carry_unit_name(own_ticks)?;
@@ -3445,9 +3703,8 @@ fn hand_unit_args(
     trigger: &str,
     handover: bool,
     own_ticks: Option<u64>,
-) -> Vec<std::ffi::OsString> {
-    let mut args: Vec<std::ffi::OsString> =
-        vec!["device".into(), "supervise".into(), "--data-root".into()];
+) -> Vec<OsString> {
+    let mut args: Vec<OsString> = vec!["device".into(), "supervise".into(), "--data-root".into()];
     args.push(data_root.as_os_str().to_owned());
     args.extend([
         "--expect-head".into(),
@@ -3473,8 +3730,8 @@ fn restart_after_args(
     tool: &str,
     landed: Option<&str>,
     (waited, waited_ticks): (u32, u64),
-) -> Vec<std::ffi::OsString> {
-    let mut args: Vec<std::ffi::OsString> = ["bin", "restart-after", "--tool", tool, "--repo"]
+) -> Vec<OsString> {
+    let mut args: Vec<OsString> = ["bin", "restart-after", "--tool", tool, "--repo"]
         .into_iter()
         .map(Into::into)
         .collect();
@@ -3502,7 +3759,7 @@ fn landing_unit_args(
     landed: Option<&str>,
     head_cid: &str,
     own_ticks: Option<u64>,
-) -> Vec<std::ffi::OsString> {
+) -> Vec<OsString> {
     let own = (std::process::id(), own_ticks.unwrap_or_default());
     let mut args = restart_after_args(checkout, trigger, tool, landed, own);
     args.extend(["--expect-head".into(), head_cid.into()]);
@@ -3520,7 +3777,7 @@ fn deferral_unit_args(
     landed: Option<&str>,
     waited: (u32, u64),
     own_ticks: Option<u64>,
-) -> Vec<std::ffi::OsString> {
+) -> Vec<OsString> {
     let mut args = restart_after_args(checkout, trigger, tool, landed, waited);
     for (flag, value) in [
         ("--asker-pid", std::process::id().to_string()),
@@ -3542,7 +3799,7 @@ fn defer_from_leaf(
     host: &Host,
     started: &Started,
     own_ticks: Option<u64>,
-    args: &[std::ffi::OsString],
+    args: &[OsString],
 ) -> Result<Option<Carried>, String> {
     if !in_arks_leaf(proc_root, started) {
         return Ok(None);
@@ -4041,6 +4298,8 @@ pub(crate) fn read_status(data_root: &Path, head: &RuntimeManifest) -> Outcome<S
         current: started.as_ref().is_some_and(|s| s.manifest_cid == head_cid),
         scoped: started.as_ref().is_some_and(|s| s.scoped),
         declined: started.as_ref().map(|s| describe(s.declined())),
+        ark: started.as_ref().map(|s| s.ark.clone()),
+        set_aside: started.as_ref().and_then(|s| s.set_aside.clone()),
         manifest_cid: started.map(|s| s.manifest_cid),
         declares_processes: !head.processes.is_empty(),
         head_cid,
@@ -4110,6 +4369,21 @@ fn status_text(status: &Status) -> String {
             "no (where supervise ran)"
         }
     );
+    if let Some(ark) = &status.ark {
+        println!(
+            "  ark: {}{}",
+            ark.display(),
+            match &status.set_aside {
+                None => String::new(),
+                Some(SetAside {
+                    release,
+                    failed: Some(why),
+                }) => format!(" (bin:ark {release} is set aside: it did not come up: {why})"),
+                Some(SetAside { release, .. }) =>
+                    format!(" (bin:ark {release} is set aside: ARK_BIN named this one)"),
+            }
+        );
+    }
     for child in &status.processes {
         println!(
             "  {}: {} pid {} deaths-in-window {}",
@@ -4417,38 +4691,80 @@ fn executable(path: &Path) -> bool {
 /// whether or not that ark still runs: a follow driven by a hook carries no `ARK_BIN`, and the
 /// ark a steward chose once must not silently fall back to an older pool build.
 fn recorded_ark(data_root: &Path) -> Option<PathBuf> {
-    let bytes = fs::read(data_root.join("supervise.json")).ok()?;
-    let started: Started = serde_json::from_slice(&bytes).ok()?;
-    executable(&started.ark).then_some(started.ark)
+    recorded_start(data_root)
+        .map(|started| started.ark)
+        .filter(|ark| executable(ark))
 }
 
-/// `ARK_BIN`, else the ark this data root last started (see [`recorded_ark`]), else the pool
-/// slot `hc-mesh.sh` prefers, else `ark` on PATH — with the name of the rule that chose it.
-fn ark_bin(data_root: &Path) -> Outcome<(PathBuf, &'static str)> {
-    ark_bin_from(data_root, std::env::var_os("ARK_BIN"))
+/// This data root's `supervise.json`, whether or not the ark it records still runs.
+fn recorded_start(data_root: &Path) -> Option<Started> {
+    serde_json::from_slice(&fs::read(data_root.join("supervise.json")).ok()?).ok()
 }
 
-/// [`ark_bin`] with `ARK_BIN`'s value given (`None` or empty: as if unset).
+fn write_record(data_root: &Path, started: &Started) -> Outcome<()> {
+    write_atomic(
+        &data_root.join("supervise.json"),
+        &serde_json::to_vec_pretty(started).map_err(|e| e.to_string())?,
+    )
+}
+
+/// The ark a start runs.
+#[derive(Debug, PartialEq, Eq)]
+struct ArkChoice {
+    path: PathBuf,
+    /// The name of the rule that chose it.
+    rule: &'static str,
+    /// The device's current `bin:ark` release when the choice was made, chosen or not.
+    release: Option<(String, PathBuf)>,
+}
+
+/// The rule that keeps a recorded ark although the device has a current release.
+const RULE_SET_ASIDE: &str = "recorded in supervise.json; the current bin:ark release is set aside";
+
+/// `ARK_BIN`, else the device's current `bin:ark` release unless the last start set it aside,
+/// else the ark this data root last started (see [`recorded_ark`]), else the pool slot
+/// `hc-mesh.sh` prefers, else `ark` on PATH — with the name of the rule that chose it.
+fn ark_bin(data_root: &Path, head: &RuntimeManifest) -> Outcome<ArkChoice> {
+    ark_bin_from(data_root, std::env::var_os("ARK_BIN"), ark_release(head))
+}
+
+/// [`ark_bin`] with `ARK_BIN`'s value (`None` or empty: as if unset) and the release given.
 fn ark_bin_from(
     data_root: &Path,
-    explicit: Option<std::ffi::OsString>,
-) -> Outcome<(PathBuf, &'static str)> {
+    explicit: Option<OsString>,
+    release: Option<(String, PathBuf)>,
+) -> Outcome<ArkChoice> {
+    let chosen = |path, rule| ArkChoice {
+        path,
+        rule,
+        release: release.clone(),
+    };
     if let Some(explicit) = explicit.filter(|v| !v.is_empty()) {
-        return explicit_ark(PathBuf::from(explicit)).map(|path| (path, "ARK_BIN"));
+        return explicit_ark(PathBuf::from(explicit)).map(|path| chosen(path, "ARK_BIN"));
     }
-    if let Some(recorded) = recorded_ark(data_root) {
-        return Ok((recorded, "recorded in supervise.json"));
+    let recorded = recorded_ark(data_root);
+    if let Some((cid, path)) = &release {
+        let aside = recorded_start(data_root)
+            .and_then(|started| started.set_aside)
+            .is_some_and(|aside| aside.release == *cid);
+        return Ok(match recorded.filter(|_| aside) {
+            Some(recorded) => chosen(recorded, RULE_SET_ASIDE),
+            None => chosen(path.clone(), "the device's current bin:ark release"),
+        });
+    }
+    if let Some(recorded) = recorded {
+        return Ok(chosen(recorded, "recorded in supervise.json"));
     }
     let pool = ark_pool_slot();
     if let Some(pool) = pool.as_ref().filter(|pool| executable(pool)) {
-        return Ok((pool.clone(), "cargo pool slot"));
+        return Ok(chosen(pool.clone(), "cargo pool slot"));
     }
     std::env::var_os("PATH")
         .into_iter()
         .flat_map(|path| std::env::split_paths(&path).collect::<Vec<_>>())
         .map(|dir| dir.join("ark"))
         .find(|p| executable(p))
-        .map(|path| (path, "PATH"))
+        .map(|path| chosen(path, "PATH"))
         .ok_or_else(|| {
             let target = pool.as_ref().map_or_else(
                 || "<target dir>".to_owned(),

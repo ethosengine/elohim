@@ -805,6 +805,11 @@ fn judge_held(store: &Store, cid: &str) -> Result<(), Refusal> {
              pinned; cure: {ISA_C_CURE}"
         ),
     };
+    // Only epr carries an exercise of its own. Another tool's release ran at ingest, when it
+    // named its source, and an ark that does not come up is set aside for the one before it.
+    if store.tool() != "epr" {
+        return Ok(());
+    }
     if !release.bins.contains_key("epr") {
         return Err(refused("holds no epr to exercise".into()));
     }
@@ -870,6 +875,17 @@ pub(crate) mod sibling {
     /// The bins one sibling must hold for one release before it is taken.
     #[cfg(feature = "peer")]
     pub(crate) const BINS: [&str; 2] = ["epr", "bin-launch"];
+
+    /// The bins one sibling must hold for one release of `tool`; none for a tool that no
+    /// sibling offers. The first is the one the store ingests and asks for its identity.
+    #[cfg(feature = "peer")]
+    pub(crate) fn bins_of(tool: &str) -> &'static [&'static str] {
+        match tool {
+            "epr" => &BINS,
+            "ark" => &["ark"],
+            _ => &[],
+        }
+    }
     /// The cure for an offer whose statement cannot be read here.
     #[cfg(feature = "peer")]
     const RE_PUT: &str = "the sibling re-puts the release with an epr that writes env:requires-doc";
@@ -974,7 +990,7 @@ pub(crate) mod sibling {
 
     pub(crate) fn fallback_source(tool: &str) -> String {
         #[cfg(feature = "peer")]
-        if tool == "epr" {
+        if !bins_of(tool).is_empty() {
             return "a builder device".into();
         }
         format!("no sibling path for {tool}")
@@ -992,22 +1008,24 @@ pub(crate) mod sibling {
     /// that says which path and why; `None` for a tool with no sibling path.
     #[cfg(feature = "peer")]
     pub(crate) fn path(tool: &str, can_build: bool, knob: Option<&str>) -> Option<(bool, String)> {
-        if tool != "epr" {
+        if bins_of(tool).is_empty() {
             return None;
         }
         Some(match (can_build, knob == Some("1")) {
             (false, _) => (
                 true,
-                "follow: drawing epr from a sibling first: this host resolves no cargo pool".into(),
+                format!(
+                    "follow: drawing {tool} from a sibling first: this host resolves no cargo pool"
+                ),
             ),
             (true, true) => (
                 true,
-                format!("follow: drawing epr from a sibling first: {FOLLOW_SIBLING_ENV}=1"),
+                format!("follow: drawing {tool} from a sibling first: {FOLLOW_SIBLING_ENV}=1"),
             ),
             (true, false) => (
                 false,
                 format!(
-                    "follow: building epr locally: this host resolves a cargo pool \
+                    "follow: building {tool} locally: this host resolves a cargo pool \
                      ({FOLLOW_SIBLING_ENV}=1 draws from a sibling first)"
                 ),
             ),
@@ -1024,6 +1042,18 @@ pub(crate) mod sibling {
         /// What each bin's Produce stated it needs, read before anything is fetched.
         pub requires: std::collections::BTreeMap<String, Stated>,
         pub at: String,
+    }
+
+    #[cfg(feature = "peer")]
+    impl Offer {
+        /// Its bins, the one the store ingests first.
+        fn bins(&self) -> Vec<&str> {
+            if self.outputs.contains_key(BINS[0]) {
+                BINS.to_vec()
+            } else {
+                self.outputs.keys().map(String::as_str).collect()
+            }
+        }
     }
 
     /// One bin's statement of what it needs: the `env:requires` CID and the document itself
@@ -1086,12 +1116,12 @@ pub(crate) mod sibling {
         me: &str,
         commit: &str,
     ) -> Option<Offer> {
-        offers(rows, me, commit).into_iter().next()
+        offers(rows, me, commit, &BINS).into_iter().next()
     }
 
     /// The releases that could be drawn for `commit`, newest first: among admitted siblings'
     /// crossed Produces stamped with `env:release` and `env:release-bin`, every
-    /// (device, release) that holds every bin. `me`'s own records are never offers. Admission
+    /// (device, release) that holds every one of `bins`. `me`'s own records are never offers. Admission
     /// is judged per offer afterwards, so a newer offer this host cannot run never hides an
     /// older one it can.
     #[cfg(feature = "peer")]
@@ -1099,13 +1129,14 @@ pub(crate) mod sibling {
         rows: &[crate::peer::SiblingArtifact],
         me: &str,
         commit: &str,
+        bins: &[&str],
     ) -> Vec<Offer> {
         let mut offers = std::collections::BTreeMap::<(String, String), Offer>::new();
         for row in rows {
             let (Some(release), Some(bin)) = (&row.release, &row.release_bin) else {
                 continue;
             };
-            if row.device == me || row.commit != commit || !BINS.contains(&bin.as_str()) {
+            if row.device == me || row.commit != commit || !bins.contains(&bin.as_str()) {
                 continue;
             }
             // The release names a directory under `incoming`. It comes from a sibling's record,
@@ -1141,7 +1172,7 @@ pub(crate) mod sibling {
         }
         let mut complete: Vec<Offer> = offers
             .into_values()
-            .filter(|offer| BINS.iter().all(|bin| offer.outputs.contains_key(*bin)))
+            .filter(|offer| bins.iter().all(|bin| offer.outputs.contains_key(*bin)))
             .collect();
         // Newest first; among equally new, the lower release CID first, as before.
         complete.sort_by(|a, b| b.at.cmp(&a.at).then_with(|| a.release.cmp(&b.release)));
@@ -1167,7 +1198,8 @@ pub(crate) mod sibling {
             return Ok(Drawn::for_tool(tool));
         };
         if !may_build {
-            why = "follow: drawing epr from a sibling first: this device does not build".into();
+            why =
+                format!("follow: drawing {tool} from a sibling first: this device does not build");
         }
         // A host that builds and did not ask for a draw takes the path it always took: nothing
         // is read here that could refuse before the follow's own checks.
@@ -1182,7 +1214,7 @@ pub(crate) mod sibling {
         if store.holds_verified_for(&commit)
             || (current_allowed && store.installed_covers(repo, &commit)?)
         {
-            eprintln!("follow: epr for {commit} is already held; nothing to draw or build");
+            eprintln!("follow: {tool} for {commit} is already held; nothing to draw or build");
             return Ok(Drawn::for_tool(tool));
         }
         // Row 14: the follow lands only a published HEAD, so a draw for one that is not (or for
@@ -1277,9 +1309,22 @@ pub(crate) mod sibling {
         incoming: &Path,
         answered: &mut Vec<String>,
     ) -> Result<Value, Draw> {
-        let found = crate::peer::custody_artifacts(repo, None)
+        let mut found = crate::peer::custody_artifacts(repo, None)
             .map_err(|e| Draw::Gap(format!("no-record: {e}")))?;
-        let offers = offers(&found.rows, &found.device, commit);
+        let bins = bins_of(store.tool());
+        // A put names the commit its device landed; a tool whose sources that commit did not
+        // touch was built from the older one asked for here.
+        for row in &mut found.rows {
+            if row
+                .release_bin
+                .as_deref()
+                .is_some_and(|bin| bins.contains(&bin))
+                && store.built_from(repo, &row.commit, commit)
+            {
+                commit.clone_into(&mut row.commit);
+            }
+        }
+        let offers = offers(&found.rows, &found.device, commit, bins);
         if offers.is_empty() {
             let mut candidates: Vec<_> = found
                 .rows
@@ -1290,7 +1335,7 @@ pub(crate) mod sibling {
                         && row
                             .release_bin
                             .as_ref()
-                            .is_some_and(|bin| BINS.contains(&bin.as_str()))
+                            .is_some_and(|bin| bins.contains(&bin.as_str()))
                 })
                 .collect();
             candidates.sort_by(|a, b| b.at.cmp(&a.at));
@@ -1299,7 +1344,15 @@ pub(crate) mod sibling {
                 .filter(|row| row.release_bin.as_deref() == Some("bin-launch"))
                 .map(|row| (&row.device, &row.commit, &row.release))
                 .collect();
-            let why = if candidates.iter().any(|row| row.commit == commit) {
+            let why = if let ([bin], Some(row)) = (bins, candidates.first()) {
+                format!(
+                    "no sibling release of {bin} for {commit}; the newest offered is {} from {} \
+                     at {}",
+                    row.release.as_deref().unwrap_or_default(),
+                    row.device,
+                    row.commit
+                )
+            } else if candidates.iter().any(|row| row.commit == commit) {
                 format!("incomplete pair: no single sibling release holds both epr and bin-launch for {commit}")
             } else if let Some(row) = candidates.iter().find(|row| {
                 row.release_bin.as_deref() == Some("epr")
@@ -1501,6 +1554,10 @@ pub(crate) mod sibling {
         let Some(device_format) = device_format else {
             return Ok(());
         };
+        // Only an epr opens the payload store.
+        if !offer.outputs.contains_key("epr") {
+            return Ok(());
+        }
         let stated = offer
             .requires
             .get("epr")
@@ -1537,7 +1594,7 @@ pub(crate) mod sibling {
         admit: &Admit<'_>,
     ) -> Result<(), String> {
         payload_store_admits(offer, payload_format)?;
-        for bin in BINS {
+        for bin in offer.bins() {
             let stated = offer.requires.get(bin).cloned().unwrap_or_default();
             let Some(cid) = stated.cid else {
                 return Err(format!(
@@ -1683,17 +1740,21 @@ pub(crate) mod sibling {
             // Row 29.2: before ingest executes either bin, the staged epr runs its own bundled C.
             // A signal death (an instruction this CPU lacks), a timeout or any non-zero exit (a
             // release from before the exercise has no such verb) leaves nothing ingested.
-            let program = dir.join(BINS[0]);
-            crate::exercise::judge(&program, crate::exercise::TIMEOUT).map_err(|verdict| {
-                Draw::Gap(format!(
-                    "exercise-failed: {} of release {} from {}: the staged bytes' {verdict}; \
-                     nothing was ingested; cure: {ISA_C_CURE}",
-                    BINS[0], offer.release, offer.device
-                ))
-            })?;
+            // Another tool has no such verb: ingest runs it once, to name its source.
+            let first = offer.bins().first().copied().unwrap_or_default();
+            let program = dir.join(first);
+            if first == BINS[0] {
+                crate::exercise::judge(&program, crate::exercise::TIMEOUT).map_err(|verdict| {
+                    Draw::Gap(format!(
+                        "exercise-failed: {first} of release {} from {}: the staged bytes' \
+                         {verdict}; nothing was ingested; cure: {ISA_C_CURE}",
+                        offer.release, offer.device
+                    ))
+                })?;
+            }
             let release = store
                 .ingest(
-                    &dir.join(BINS[0]),
+                    &program,
                     &super::IngestOptions {
                         repo: Some(repo.into()),
                         source_commit: Some(commit.into()),
@@ -1723,8 +1784,10 @@ pub(crate) mod sibling {
         let gate_run = result?;
         let seconds = started.elapsed().as_secs_f64();
         eprintln!(
-            "follow: drew epr release {} from {} in {seconds:.1} s",
-            offer.release, offer.device
+            "follow: drew {} release {} from {} in {seconds:.1} s",
+            store.tool(),
+            offer.release,
+            offer.device
         );
         Ok(serde_json::json!({
             "device": offer.device,
@@ -1823,6 +1886,7 @@ mod tests {
             sibling::draw_from(&["did:key:z6MkA".into(), "did:key:z6MkB".into()]),
             "did:key:z6MkA, did:key:z6MkB"
         );
+        assert_eq!(sibling::fallback_source("ark"), "a builder device");
         assert_eq!(sibling::fallback_source("brit"), "no sibling path for brit");
     }
 
@@ -2094,7 +2158,17 @@ mod tests {
             assert!(!first, "knob {knob:?} must not draw on a host that builds");
             assert!(why.starts_with("follow: building epr locally"), "{why}");
         }
-        assert_eq!(path("brit", false, Some("1")), None, "only epr has a path");
+        let (first, why) = path("ark", false, None).unwrap();
+        assert!(first);
+        assert!(
+            why.starts_with("follow: drawing ark from a sibling"),
+            "{why}"
+        );
+        assert_eq!(
+            path("brit", false, Some("1")),
+            None,
+            "no sibling offers brit"
+        );
     }
 
     #[cfg(feature = "peer")]
@@ -2857,7 +2931,7 @@ mod tests {
             row.requires_doc.clone_from(&stated.doc);
             row.isa_c.clone_from(&stated.isa_c);
         }
-        let offers = sibling::offers(&rows, ME, HEAD);
+        let offers = sibling::offers(&rows, ME, HEAD, &sibling::BINS);
         assert_eq!(
             offers
                 .iter()
