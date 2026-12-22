@@ -2,7 +2,10 @@
 //! human text the CLI prints. Same bytes in, same bytes out: nothing here reads a clock, a path
 //! outside the report, or a hash map's iteration order.
 
+use std::collections::BTreeMap;
+
 use serde::Serialize;
+use serde_json::{json, Value};
 
 use super::checks::SENTENCE_WORDS;
 use super::extract::Document;
@@ -138,7 +141,8 @@ pub fn rank(doc: &Document, findings: &[Finding], top: usize) -> Vec<Worst> {
     worst
 }
 
-/// One finding as the human reading prints it: check, matched words, suggestions, rule.
+/// One finding in words that are all the policy's: the check, the replacements the rule offers
+/// and the rule. The matched text is the document's, so it is not here ([`quoted`]).
 fn finding_line(f: &Finding) -> String {
     let suggest = if f.suggest.is_empty() {
         String::new()
@@ -149,21 +153,13 @@ fn finding_line(f: &Finding) -> String {
         Some(gloss) if gloss.reviewed => format!(" (reviewed gloss: {})", gloss.texts.join(" | ")),
         _ => String::new(),
     };
-    let what = if f.check == SENTENCE_WORDS {
-        String::new()
-    } else {
-        format!(" \"{}\"", clip(&f.text, 60))
-    };
-    format!("{}{what}{suggest}{gloss} [{}]", f.check, f.rule_id)
+    format!("{}{suggest}{gloss} [{}]", f.check, f.rule_id)
 }
 
-/// One document-wide finding: the feature, its rate beside the benchmark's, and where it stands.
+/// One document-wide finding: the feature, its rate beside the benchmark's, and the lines it is
+/// on. The feature is a mark, or words and punctuation from the rule's own list.
 fn style_line(f: &StyleFinding, rule_id: &str) -> String {
-    let places: Vec<String> = f
-        .instances
-        .iter()
-        .map(|i| format!("L{} \"{}\"", i.line, i.text))
-        .collect();
+    let places: Vec<String> = f.instances.iter().map(|i| format!("L{}", i.line)).collect();
     let mean = match f.compared.benchmark_per_1k {
         Some(mean) => format!("mean {}", mean.short()),
         None => "does not list it".to_string(),
@@ -176,7 +172,7 @@ fn style_line(f: &StyleFinding, rule_id: &str) -> String {
         f.compared.count,
         f.compared.benchmark_max_per_1k.short(),
         f.compared.limit_per_1k.short(),
-        places.join("; "),
+        places.join(", "),
     )
 }
 
@@ -197,10 +193,20 @@ fn quiet(block: &StyleBlock) -> String {
     line
 }
 
-/// The short advice block for one file: the document-wide style findings (those the edit added to),
-/// then at most `limit` of its worst sentences (already
-/// net-new when the report was), each with the findings inside it. Empty when nothing ranks,
-/// so a clean edit says nothing.
+/// The findings inside one of a file's worst sentences.
+fn inside<'a>(file: &'a FileReport, worst: &'a Worst) -> impl Iterator<Item = &'a Finding> {
+    file.findings
+        .iter()
+        .filter(|f| f.start >= worst.start && f.end <= worst.end)
+}
+
+/// The short advice block for one file: at most `limit` of its worst sentences, then the
+/// document-wide style findings (those the edit added to). Empty when nothing ranks, so a clean
+/// edit says nothing.
+///
+/// It quotes nothing. A hook hands this to an agent, and a document's own words there would read
+/// as the hook's: a sentence is its line, its score and its [`finding_line`]s, and a habit is its
+/// [`style_line`]. [`quoted`] holds the words.
 pub fn advice(file: &FileReport, limit: usize) -> String {
     let shown: Vec<&Worst> = file.worst.iter().take(limit).collect();
     let style: usize = file.style.iter().map(|b| b.findings.len()).sum();
@@ -209,11 +215,28 @@ pub fn advice(file: &FileReport, limit: usize) -> String {
     }
     let total = file.findings.len() + style;
     let mut out = format!(
-        "prose advice for {} ({} finding{}; advice only):\n",
-        file.path,
-        total,
+        "prose advice: {total} finding{}\n",
         if total == 1 { "" } else { "s" }
     );
+    for worst in shown {
+        let mut lines: BTreeMap<String, usize> = BTreeMap::new();
+        for f in inside(file, worst) {
+            *lines.entry(finding_line(f)).or_default() += 1;
+        }
+        let lines: Vec<String> = lines
+            .into_iter()
+            .map(|(line, n)| match n {
+                1 => line,
+                n => format!("{line} \u{d7}{n}"),
+            })
+            .collect();
+        out.push_str(&format!(
+            "  L{} score {}: {}\n",
+            worst.line,
+            worst.score,
+            lines.join("; ")
+        ));
+    }
     for block in file.style.iter().filter(|b| !b.findings.is_empty()) {
         if !block.note.is_empty() {
             out.push_str(&format!("  {}\n", block.note));
@@ -222,22 +245,25 @@ pub fn advice(file: &FileReport, limit: usize) -> String {
             out.push_str(&format!("  {}\n", style_line(f, &block.rule_id)));
         }
     }
-    for worst in shown {
-        out.push_str(&format!(
-            "  L{} score {}: {}\n",
-            worst.line,
-            worst.score,
-            clip(&worst.text, 160)
-        ));
-        for f in file
-            .findings
-            .iter()
-            .filter(|f| f.start >= worst.start && f.end <= worst.end)
-        {
-            out.push_str(&format!("    {}\n", finding_line(f)));
-        }
-    }
     out
+}
+
+/// What [`advice`] leaves out, for a reader that asks for evidence: the same worst sentences and
+/// style findings, with the document's words and each finding's suggestions.
+pub fn quoted(file: &FileReport, limit: usize) -> Value {
+    let worst: Vec<Value> = file
+        .worst
+        .iter()
+        .take(limit)
+        .map(|w| json!({"sentence": w, "findings": inside(file, w).collect::<Vec<_>>()}))
+        .collect();
+    let style: Vec<Value> = file
+        .style
+        .iter()
+        .filter(|b| !b.findings.is_empty())
+        .map(|b| json!({"ruleId": b.rule_id, "findings": b.findings}))
+        .collect();
+    json!({"worst": worst, "style": style})
 }
 
 fn clip(text: &str, chars: usize) -> String {
@@ -347,17 +373,13 @@ impl Report {
             }
             for (n, worst) in file.worst.iter().enumerate() {
                 out.push_str(&format!(
-                    "  {}. L{} score {}: {}\n",
+                    "  {}. L{} score {}, quoted: \"{}\"\n",
                     n + 1,
                     worst.line,
                     worst.score,
                     clip(&worst.text, 240)
                 ));
-                for f in file
-                    .findings
-                    .iter()
-                    .filter(|f| f.start >= worst.start && f.end <= worst.end)
-                {
+                for f in inside(file, worst) {
                     out.push_str(&format!("     {}\n", finding_line(f)));
                 }
             }
