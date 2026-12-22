@@ -6,6 +6,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { projectsForChanges } from './gate-runner.mjs';
 import { declaredPinStores } from './suite-inventory.mjs';
+import { LOCAL_ONLY, pinOf, pinSource, siblingCheckouts, submoduleCommand } from './submodule-source.mjs';
 import { ATTESTED_SUBMODULES, checkSubmodules, DIST_CHECKS, formatRow, manifestNames, runPreflight, tmpdirRepository, WORKSPACE_INSTALL } from './gate-preflight.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
@@ -45,6 +46,8 @@ export function currentChangeList({ root, spawn = spawnSync, base = 'origin/dev'
   return { paths: [...new Set(paths.flatMap(value => value.split('\0').filter(Boolean)))].sort(), exact };
 }
 
+export { pinOf, pinSource, siblingCheckouts, submoduleCommand };
+
 /** A linked checkout shares the main checkout's .git directory, not its worktree git dir. */
 export function mainCheckout({ root, spawn = spawnSync }) {
   const common = resolve(root, capture(root, ['rev-parse', '--git-common-dir'], spawn).trim());
@@ -52,30 +55,6 @@ export function mainCheckout({ root, spawn = spawnSync }) {
   if (common === own) return null;
   if (basename(common) !== '.git') throw new Error(`cannot locate main checkout from common git directory ${common}`);
   return dirname(common);
-}
-
-export function submoduleCommand(module, { main, exists = existsSync }) {
-  // --reference alone still clones the remote URL. Use the local checkout as the clone
-  // source too, forbid network protocols and refuse an unavailable pin instead of fetching.
-  const args = ['git', ...LOCAL_ONLY];
-  let reference;
-  if (main) {
-    reference = join(main, module);
-    if (!exists(join(reference, '.git'))) throw new Error(`local submodule objects unavailable: ${reference}; initialize it in the main checkout first`);
-    args.push('-c', `submodule.${module}.url=${reference}`);
-  }
-  args.push('submodule', 'update', '--init', '--no-fetch');
-  if (reference) args.push('--reference', reference);
-  return [...args, '--', module];
-}
-
-const LOCAL_ONLY = ['-c', 'protocol.allow=never', '-c', 'protocol.file.allow=always'];
-
-/** The commit `module` is pinned to at HEAD (its gitlink), or null when it cannot be read. */
-export function pinOf(root, module, spawn = spawnSync) {
-  const r = spawn('git', ['-C', root, 'ls-tree', 'HEAD', '--', module], { encoding: 'utf8' });
-  const match = r.status === 0 && /^160000 commit ([0-9a-f]{40,64})\t/.exec(String(r.stdout));
-  return match ? match[1] : null;
 }
 
 /**
@@ -87,30 +66,6 @@ export function movedSubmodules(root, spawn = spawnSync) {
   const r = spawn('git', ['-C', root, 'submodule', 'status', '--', ...ATTESTED_SUBMODULES], { encoding: 'utf8' });
   if (r.status !== 0) return [];
   return String(r.stdout).split('\n').filter(line => line.startsWith('+')).map(line => line.trim().split(/\s+/)[1]);
-}
-
-/** Every other checkout of this repository (the main one and each linked worktree), never `root`. */
-export function siblingCheckouts(root, spawn = spawnSync) {
-  const r = spawn('git', ['-C', root, 'worktree', 'list', '--porcelain'], { encoding: 'utf8' });
-  if (r.status !== 0) return [];
-  return String(r.stdout).split('\n')
-    .filter(line => line.startsWith('worktree '))
-    .map(line => resolve(line.slice('worktree '.length)))
-    .filter(path => path !== resolve(root));
-}
-
-/**
- * Row 11 (a): the first checkout in `candidates` whose copy of `module` holds commit `pin`, or
- * null. Read with `cat-file -e` in that checkout's submodule; nothing is fetched or written.
- */
-export function pinSource(module, pin, { candidates, spawn = spawnSync, exists = existsSync }) {
-  for (const candidate of candidates) {
-    const dir = join(candidate, module);
-    if (!exists(join(dir, '.git'))) continue;
-    const held = spawn('git', ['-C', dir, 'cat-file', '-e', `${pin}^{commit}`], { encoding: 'utf8' });
-    if (held.status === 0) return candidate;
-  }
-  return null;
 }
 
 /**
