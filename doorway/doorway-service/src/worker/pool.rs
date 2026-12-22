@@ -310,10 +310,14 @@ async fn worker_task(
             );
         }
 
-        // Get next request; time out periodically to refresh the gauge.
+        // Get next request; time out periodically to refresh the gauge. The
+        // wait for the lock is inside the timeout: idle workers queue on it, and
+        // one that waited outside re-checked its connection only on its turn, so
+        // a dead conductor kept a healthy gauge for a second per worker. Both
+        // waits are cancel-safe, so no request is lost when the timeout fires.
         let request = {
-            let mut rx = request_rx.lock().await;
-            match tokio::time::timeout(CONNECTIVITY_RECHECK, rx.recv()).await {
+            let next = async { request_rx.lock().await.recv().await };
+            match tokio::time::timeout(CONNECTIVITY_RECHECK, next).await {
                 Err(_) => continue,
                 Ok(Some(r)) => r,
                 Ok(None) => {
@@ -398,5 +402,57 @@ mod tests {
         };
         assert_eq!(metrics.utilization, 0.0);
         assert_eq!(metrics.error_rate, 0.0);
+    }
+
+    /// Idle workers used to take turns re-checking their connection (each held
+    /// the request lock for a full `CONNECTIVITY_RECHECK`), so a conductor that
+    /// dropped every session at once was reported gone only after about one
+    /// second PER WORKER.
+    #[tokio::test]
+    async fn the_gauge_empties_in_one_recheck_whatever_the_worker_count() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let server = tokio::spawn(async move {
+            let mut sessions = tokio::task::JoinSet::new();
+            while let Ok((stream, _)) = listener.accept().await {
+                sessions.spawn(async move {
+                    if let Ok(mut ws) = tokio_tungstenite::accept_async(stream).await {
+                        while futures_util::StreamExt::next(&mut ws).await.is_some() {}
+                    }
+                });
+            }
+        });
+        let pool = WorkerPool::new(PoolConfig {
+            worker_count: 8,
+            conductor_url: format!("ws://{addr}"),
+            ..Default::default()
+        })
+        .await
+        .expect("pool");
+        let reaches = |want: usize, within: Duration| {
+            let pool = &pool;
+            async move {
+                tokio::time::timeout(within, async {
+                    while pool.connected_count() != want {
+                        tokio::time::sleep(Duration::from_millis(20)).await;
+                    }
+                })
+                .await
+                .is_ok()
+            }
+        };
+        assert!(
+            reaches(8, Duration::from_secs(20)).await,
+            "all workers connect"
+        );
+
+        server.abort();
+        assert!(
+            reaches(0, CONNECTIVITY_RECHECK * 3).await,
+            "still counting {} dead session(s)",
+            pool.connected_count()
+        );
     }
 }

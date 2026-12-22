@@ -61,8 +61,8 @@ reset() { rm -rf "${T}/k"; mkdir -p "${T}/k"; export KSTATE="${T}/k"; }
 # Bodies in the shape doorway-service routes/health.rs serializes (ServingHealth).
 # body5 spells out every field the route's 503 predicate reads; body is the
 # healthy-doorway shorthand (degrading false, 5 roles, warmup stocked).
-body5() { # body5 <shedding> <degrading> <rolesDiscovered> <warmupEmpty> <storageServing.status>
-  printf '{"shedding":%s,"degrading":%s,"upstreams":[{"endpoint":"http://s:8090","circuit":"closed","errorStreak":0,"shedding":false,"role":"primary"}],"rolesDiscovered":%s,"warmupEmpty":%s,"storageServing":{"endpoint":"http://s:8090","status":"%s","httpStatus":200}}' "$1" "$2" "$3" "$4" "$5"
+body5() { # body5 <shedding> <degrading> <rolesDiscovered> <warmupEmpty> <storageServing.status> [conductorConnected]
+  printf '{"shedding":%s,"degrading":%s,"upstreams":[{"endpoint":"http://s:8090","circuit":"closed","errorStreak":0,"shedding":false,"role":"primary"}],"rolesDiscovered":%s,"conductorConnected":%s,"warmupEmpty":%s,"storageServing":{"endpoint":"http://s:8090","status":"%s","httpStatus":200}}' "$1" "$2" "$3" "${6:-true}" "$4" "$5"
 }
 body() { body5 "$1" false 5 false "$2"; } # body <shedding> <storageServing.status>
 # The doorway's own status for a body: 503 on any of the five arms, as
@@ -75,7 +75,7 @@ order() { bash "${ORDER}" "$@" 2>"${T}/err"; }
 expect() { # expect <label> <want> <got>
   [ "$3" = "$2" ] || fail "$1: expected $(printf '%q' "$2"), got $(printf '%q' "$3")"
 }
-HEALTHY='shedding=false degrading=false rolesDiscovered=5 warmupEmpty=false'
+HEALTHY='shedding=false degrading=false rolesDiscovered=5 conductorConnected=true warmupEmpty=false'
 
 # ─── 1. both serving → order unchanged ──────────────────────────────────────
 reset
@@ -111,19 +111,22 @@ reset
 answer alpha.elohim.host 503 "$(body5 false true 5 false serving)"
 answer elohim.host 200 "$(body false serving)"
 expect "degrading 503" "${B}"$'\n'"${A}" "$(order "${A}" "${B}")"
-grep -q "${A} not serving (http=503 shedding=false degrading=true rolesDiscovered=5 warmupEmpty=false storageServing=\"serving\")" "${T}/err" || fail "a degrading doorway must be named by its status AND the degrading field: $(cat "${T}/err")"
+grep -q "${A} not serving (http=503 shedding=false degrading=true rolesDiscovered=5 conductorConnected=true warmupEmpty=false storageServing=\"serving\")" "${T}/err" || fail "a degrading doorway must be named by its status AND the degrading field: $(cat "${T}/err")"
 answer alpha.elohim.host 503 "$(body5 false false 0 false serving)"
 expect "conductor-blind 503" "${B}"$'\n'"${A}" "$(order "${A}" "${B}")"
 grep -q "${A} not serving (http=503 shedding=false degrading=false rolesDiscovered=0" "${T}/err" || fail "a conductor-blind doorway must be named with rolesDiscovered=0: $(cat "${T}/err")"
+answer alpha.elohim.host 503 "$(body5 false false 5 false serving false)"
+expect "no conductor session 503" "${B}"$'\n'"${A}" "$(order "${A}" "${B}")"
+grep -q "${A} not serving (http=503 shedding=false degrading=false rolesDiscovered=5 conductorConnected=false" "${T}/err" || fail "a doorway whose conductor is restarting must be named with conductorConnected=false: $(cat "${T}/err")"
 answer alpha.elohim.host 503 "$(body5 false false 5 true serving)"
 expect "warmupEmpty 503" "${B}"$'\n'"${A}" "$(order "${A}" "${B}")"
-grep -q "${A} not serving (http=503 shedding=false degrading=false rolesDiscovered=5 warmupEmpty=true" "${T}/err" || fail "an empty-warmup doorway must be named with warmupEmpty=true: $(cat "${T}/err")"
+grep -q "${A} not serving (http=503 shedding=false degrading=false rolesDiscovered=5 conductorConnected=true warmupEmpty=true" "${T}/err" || fail "an empty-warmup doorway must be named with warmupEmpty=true: $(cat "${T}/err")"
 # A 200 whose body says shedding=false + serving with the optional fields
 # ABSENT (an older doorway, or a non-writer) is still serving — the status is
 # the doorway's verdict; the body check is only the two author-leg fields.
 answer alpha.elohim.host 200 '{"shedding":false,"degrading":false,"upstreams":[],"storageServing":{"status":"serving"}}'
 expect "200 without optional fields" "${A}"$'\n'"${B}" "$(order "${A}" "${B}")"
-grep -q "${A} serving (http=200 shedding=false degrading=false rolesDiscovered=undefined warmupEmpty=undefined storageServing=\"serving\")" "${T}/err" || fail "absent optional fields must read undefined, not block a 200: $(cat "${T}/err")"
+grep -q "${A} serving (http=200 shedding=false degrading=false rolesDiscovered=undefined conductorConnected=undefined warmupEmpty=undefined storageServing=\"serving\")" "${T}/err" || fail "absent optional fields must read undefined, not block a 200: $(cat "${T}/err")"
 pass "the doorway's own 503 (degrading / conductor-blind / warmupEmpty) sorts a serving-looking body last; a 200 without optional fields still serves"
 
 # ─── 2c. and the body still matters under a 200 ─────────────────────────────

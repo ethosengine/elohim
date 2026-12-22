@@ -179,6 +179,13 @@ status="$(run)"
 check "no discovered roles is the plan face cell-not-running (the retired conductor-blind name is gone)" \
   "[ '${status}' = '3' ] && grep -qx 'FLEET-NOT-READY https://doorway-a face=cell-not-running retryAfter=30' '${log}' && ! grep -q 'conductor-blind' '${log}'"
 
+# A conductor restart: the role map is still full, the session is gone.
+new_case nosession; HOSTS="https://doorway-a"
+fixture doorway-a health '503|{"shedding":false,"degrading":false,"upstreams":[],"rolesDiscovered":5,"conductorConnected":false,"warmupEmpty":false,"storageServing":{"status":"serving"}}|0|30'
+status="$(run)"
+check "a doorway with roles but no live conductor session is cell-not-running" \
+  "[ '${status}' = '3' ] && grep -qx 'FLEET-NOT-READY https://doorway-a face=cell-not-running retryAfter=30' '${log}'"
+
 # --- face: catching-up (write probe, body retryAfter) -------------------------
 new_case catch; HOSTS="https://doorway-a"
 fixture doorway-a health "${OK_HEALTH}"

@@ -1138,7 +1138,10 @@ decisionPoints:
           route for hours (2026-08-20). health_stops_reporting_green_while_the_serving_path_sheds
           pins the demotion; serving_probe_carries_the_status_code_health_cannot pins the local
           503; serving_probe_inherits_primary_storage_refusal_and_retry_after pins the cross-seam
-          storage verdict and its retry contract.
+          storage verdict and its retry contract. The conductor half reads the live app-pool
+          session count as well as the role map, because discovery fills that map once and a
+          conductor restart does not empty it:
+          serving_probe_follows_the_conductor_down_and_back pins 200, 503 and 200 again.
       - id: C11
         status: answered
         justification: >
@@ -1160,6 +1163,9 @@ decisionPoints:
     contractTests:
       - path: doorway/doorway-service/src/routes/health.rs
         testName: health_stops_reporting_green_while_the_serving_path_sheds
+        kind: unit
+      - path: doorway/doorway-service/src/routes/health.rs
+        testName: serving_probe_follows_the_conductor_down_and_back
         kind: unit
       - path: doorway/doorway-service/src/routes/health.rs
         testName: health_is_demoted_in_the_slow_regime_before_the_circuit_ever_opens

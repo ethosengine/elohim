@@ -3,7 +3,7 @@
   "version": 1,
   "about": "The ONE face vocabulary for a doorway that cannot take a write. scripts/ci/fleet-write-readiness.sh refuses to print a face that is not listed here, and genesis/a2o/steps/dataplane/app-delivery-refuses-fast.helpers.ts reads this file for the faces the household stations accept. The three plan faces are the names scripts/ci/stage-spa-blob.sh (not_ready_face) and the a2o feature use; the rest are the serving regimes and transport answers the probe also sees.",
   "faces": [
-    { "face": "cell-not-running", "plan": true, "meaning": "the conductor behind the doorway has no running cell for this write: /health/serving rolesDiscovered 0, or any answer carrying CellDisabled" },
+    { "face": "cell-not-running", "plan": true, "meaning": "the conductor behind the doorway has no running cell for this write: /health/serving rolesDiscovered 0 or conductorConnected false, or any answer carrying CellDisabled" },
     { "face": "catching-up", "plan": true, "meaning": "the doorway sheds with 503 {\"status\":\"catching-up\"} and a Retry-After" },
     { "face": "storage-forward-timeout", "plan": true, "meaning": "the doorway could not forward the probe blob to its storage peer: the forward timed out" },
     { "face": "shedding", "plan": false, "meaning": "/health/serving says shedding" },

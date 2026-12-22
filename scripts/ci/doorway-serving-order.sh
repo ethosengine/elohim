@@ -35,7 +35,8 @@
 #      (doorway-service routes/health.rs, build_serving_response) 503s on ANY of
 #      five arms — shedding (an open circuit), degrading (a non-zero upstream
 #      error streak: the regime adam was in at ~23:42Z above), conductor-blind
-#      (rolesDiscovered == 0: every zome call fails), warmupEmpty (an empty
+#      (rolesDiscovered == 0, or conductorConnected == false while its conductor
+#      restarts: every zome call fails), warmupEmpty (an empty
 #      projection), or the primary storage peer refused / unreachable. The
 #      status code is the one place all five meet, so it is read, never
 #      discarded: a body that "looks serving" under a 503 is NOT serving.
@@ -47,7 +48,7 @@
 # Anything else — a 503, a 404 from an image predating the route, a 502 from
 # the ingress, a fetch failure, a non-JSON body — sorts after the serving
 # hosts. Both body fields are type-checked: a string "false" is not false. The
-# diagnostic names the status and all five fields so the build log shows WHICH
+# diagnostic names the status and all six fields so the build log shows WHICH
 # arm a host failed on.
 #
 # Env: SERVING_ORDER_FETCH_CMD  the fetcher (default curl; the test points it
@@ -91,6 +92,7 @@ const st = has(o.storageServing, "status") ? o.storageServing.status : undefined
 const summary = "shedding=" + JSON.stringify(shed)
   + " degrading=" + JSON.stringify(has(o, "degrading") ? o.degrading : undefined)
   + " rolesDiscovered=" + JSON.stringify(has(o, "rolesDiscovered") ? o.rolesDiscovered : undefined)
+  + " conductorConnected=" + JSON.stringify(has(o, "conductorConnected") ? o.conductorConnected : undefined)
   + " warmupEmpty=" + JSON.stringify(has(o, "warmupEmpty") ? o.warmupEmpty : undefined)
   + " storageServing=" + JSON.stringify(st);
 if (http === "200" && shed === false && st === "serving") { process.stdout.write("http=200 " + summary); process.exit(0); }
