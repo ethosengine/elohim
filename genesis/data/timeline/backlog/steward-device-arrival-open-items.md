@@ -3425,6 +3425,31 @@ Seen 2026-11-28 on `elohim-eprfs` build 264, the first CI run of the roll bundle
 
 Delta (2026-11-28, items 1 and 2). The fixtures that run `epr` with a config home and no cache home now name a cache home of their own beside it: in `epr-cli/tests`, `device_arrival.rs`, `device_supervise.rs` (its fixture's `epr_with`, `spawn_epr` and the follow command), `session_envelope.rs` (the gc command and both `env_clear` helpers, which carried the host's `HOME`), `peer.rs` (the `peer leases` case; `command_for` already had one), `flow_enrich.rs`, `bin_nonbuilder.rs`, `artifact.rs`, `artifact_foreign.rs`, `flow_intend.rs`, `flow_carry.rs`, `flow_claim_habit.rs` and `flow_participate.rs`; the last five were not on the row's list and had the same defect. Read and found not affected: `shift_lease_test.py` builds its environment from `session_envelope_test.py`'s `Fixture.env()`, which the first cure already fixed; `lsp_flycheck_test.py` and `pool_preflight_test.py` run a stub `epr`; `peer_liveness_test.py` and `suite-list.test.mjs` run no `epr`; the `env_clear` peer-serve stand-in in `device_supervise.rs` is a Python script that never reads a flow log; `session.rs` and `artifact_target.rs` clear the environment and set no `HOME`, so the cache has no directory to resolve to; `support/artifact_native_libraries.rs` computes a closure key and was left alone. The two timing tests now print what they saw: the forecast's stdout and stderr in `device_arrival.rs`, and the `ConnectionError` or the timeout in `closed_with` in `eprfs-peer/tests/daemon.rs`, which still returns `None`. Item 3 remains open: a gate leg with `XDG_CACHE_HOME` unset, or a cache that refuses a fixture `HOME`. Both crates' test binaries were built with this change (`cargo test --no-run`, without the `blob-store` feature) by a session other than its author, and no test was run before the gate. Two kinds of fixture still lack a cache home: `epr-cli/tests/support/artifact_link_key.rs` clears the environment and copies the host's `HOME` back in, and about thirty test files spawn `epr` with the host's environment whole, which is row 126's family.
 
+## Row 133, delta (2026-12-22): a check can start a toolchain download, because nothing at the runtime's boundary forbids it (OPEN; owner: ThinkPad for parts 1 and 2; the deeper part stays with Row 211)
+
+The steward's observation, 2026-12-22: "the fact we had to fix something outside of our runtime indicates that we've got a runtime leak somewhere.. that probably has a deeper architectural fix that should apply".
+
+**What was fixed, and why it is only the symptom.** `epr_format_test.py` gives its fixture a fresh `HOME`. rustup looks for toolchains under `HOME/.rustup` when `RUSTUP_HOME` is unset, found none, and began a download in the middle of the test. 89217ddcc passes `RUSTUP_HOME` through. The production code has the same gap.
+
+**Reproduced on ThinkPad**, rustup 1.29.3, an empty rustup home and `RUSTUP_DIST_SERVER` pointed at a closed local port:
+
+- `Rustfmt._resolve` (`.claude/scripts/_lib/epr_format.py`), which the commit hook and the edit hook both use, runs `rustup which rustfmt --toolchain <pin>`. rustup answered by trying to download the toolchain.
+- `rustc -vV` under the pin, which is what the gate key runs (`rustcHash` in `gate-evidence.mjs`), did the same. The gate runner computes that key before `run-local-gate.sh` reaches its check that refuses an uninstalled pin.
+- With `RUSTUP_AUTO_INSTALL=0` both refused at once and named the install command. With the toolchain installed, the lookup still worked.
+
+**Same shape, by reading only:** `gate-preflight.mjs` (cargo-lock), `cargo-affected.mjs`, `epr bin source-state`, `rust-style.sh` (its build mode) and `native-epr-bootstrap.mjs` call cargo or rustc under the pin with no installed check and no guard. pnpm has its own form of this: a pnpm that is not the pinned release asks the registry first (observed in `suite-env.mjs`).
+
+**Cause.** "A check never acquires" is practised in places and enforced at no process boundary. The pin declares a version, and neither where the toolchain is nor what to do when it is absent. Correct lookups exist (`toolchain_fact` in `device/arrival.rs`, the compiler lookup in `artifact/host/native_libraries.rs`), but they are not shared, so each caller turns the pin into a program by itself, and each new environment is patched by hand. The harness leg of pre-push also runs in the caller's environment and discards its output, so nothing refused and nothing showed.
+
+**Proposed, not built; both parts wait for the steward's word.**
+
+1. `Rustfmt._resolve` reads the disk, by the rule `toolchain_fact` already uses, and never runs rustup. When the pin is absent it raises the existing `MissingTool` with the existing cure. The missing-tool cases that remove rustup from `PATH` must then use an empty `RUSTUP_HOME`, or they stop testing anything.
+2. `RUSTUP_AUTO_INSTALL=0` is set once in `.husky/pre-push.bash` and once in the environment `gateChildEnv` returns, so that every child refuses. Whether this moves the ark Task identity is not checked.
+
+**Regression check for part 1.** A commit through the real hook, with an empty `RUSTUP_HOME` and a stub `rustup` first on `PATH` that leaves a marker: the commit is refused, the cure is printed, the marker is absent and `RUSTUP_HOME` is still empty.
+
+**What this does not reach.** The toolchain as an addressed input is already designed (the build closure of `2026-11-10-host-compatibility-foundation-design.md`) and planned (the tool manifest, Phase 2 of `2026-12-02-unattended-gate-carry-plan.md`; Row 211). That is the deeper fix, and this delta opens no second one. pnpm and npx lookups, the ambient Node, python3, brit and just, and the harness leg's inherited environment also stay open.
+
 ## Row 134 — the Edge storage quality gate compiled elohim-storage without the crate's one-job cap, and the compile was killed
 
 The shem integrator reported on 2026-11-28 that Edge build 1937's `Quality Gate: Doorway` stage reached the elohim-storage library test compile and rustc was killed by signal 9 without a diagnostic. This build result was reported here, not observed from Jenkins in this session.
