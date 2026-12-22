@@ -18,6 +18,7 @@ import hashlib
 import json
 import sys
 import time
+import unicodedata
 from pathlib import Path
 
 try:
@@ -237,10 +238,11 @@ def _native_frames(native) -> dict[str, list[tuple[str, str]]]:
     every verdict whose opaque `evidence` carries a `classificationCid` (a values guard judged
     by a content-addressed frame). Surfacing only — the decision authority never reads it."""
     frames: dict[str, list[tuple[str, str]]] = {}
-    for verdict in (native or {}).get("verdicts") or []:
+    verdicts = native.get("verdicts") if isinstance(native, dict) else None
+    for verdict in verdicts if isinstance(verdicts, list) else []:
         evidence = verdict.get("evidence") if isinstance(verdict, dict) else None
         cid = evidence.get("classificationCid") if isinstance(evidence, dict) else None
-        if isinstance(cid, str) and cid:
+        if isinstance(cid, str) and cid and isinstance(verdict.get("ruleId"), (str, type(None))):
             reason = evidence.get("reason") or verdict.get("reason") or ""
             frames.setdefault(verdict.get("ruleId"), []).append((cid, str(reason).strip()))
     return frames
@@ -254,23 +256,47 @@ def _frame_lines(frames, rule_id) -> list[str]:
     return [f"[frame] {reason}" for _, reason in frames.get(rule_id, [])]
 
 
+# The most characters of a native reason that reach the agent. The rest is in `epr govern`.
+_NATIVE_REASON_CHARS = 600
+
+
+def _one_line(text, limit: int) -> str:
+    """`text` with every control, format and separator character made a space, on one line, cut at
+    `limit`. A reason may hold words from the file being judged, so it never shapes the output."""
+    flat = "".join(" " if unicodedata.category(c)[0] in "CZ" else c for c in str(text))
+    flat = " ".join(flat.split())
+    return flat if len(flat) <= limit else flat[:limit - 1].rstrip() + "…"
+
+
 def _native_only_lines(native, merged, result) -> list[str]:
     """The advice of `inject` rules whose validator the scope registry gives to `rust` alone. The
     Python evaluator skips those, and the decision authority compares decisions only, so without
     this their reason reaches nobody. Frame verdicts print their own `[frame]` line, and a rule
-    whose reason the result already carries is not repeated."""
+    whose reason the result already carries is not repeated. Advice only: a payload of any shape
+    yields lines or none, never an exception."""
     lines: list[str] = []
-    rules = (merged or {}).get("rules") or {}
-    for verdict in (native or {}).get("verdicts") or []:
-        if not isinstance(verdict, dict) or verdict.get("class") != "inject":
-            continue
-        rule_id = verdict.get("ruleId")
-        scope = epr_meta.RUNTIME_SCOPED_VALIDATORS.get(rules.get(rule_id, {}).get("validator"))
-        reason = str(verdict.get("reason") or "").strip()
-        if scope != "rust-only" or not reason or rule_id == result.get("rule_id"):
-            continue
-        if not (verdict.get("evidence") or {}).get("classificationCid"):
-            lines.append(reason)
+    try:
+        verdicts = native.get("verdicts") if isinstance(native, dict) else None
+        rules = merged.get("rules") if isinstance(merged, dict) else None
+        if not isinstance(verdicts, list) or not isinstance(rules, dict):
+            return []
+        for verdict in verdicts:
+            if not isinstance(verdict, dict) or verdict.get("class") != "inject":
+                continue
+            rule_id, reason = verdict.get("ruleId"), verdict.get("reason")
+            rule = rules.get(rule_id) if isinstance(rule_id, str) else None
+            ref = rule.get("validator") if isinstance(rule, dict) else None
+            evidence = verdict.get("evidence")
+            if (not isinstance(ref, str) or not isinstance(reason, str) or not reason.strip()
+                    or epr_meta.RUNTIME_SCOPED_VALIDATORS.get(ref) != "rust-only"
+                    or rule_id == result.get("rule_id")
+                    or not isinstance(evidence, (dict, type(None)))
+                    or (evidence or {}).get("classificationCid")):
+                continue
+            lines.append(f"[epr-meta] advice from {ref} on {_one_line(rule_id, 80)}: "
+                         f"{_one_line(reason, _NATIVE_REASON_CHARS)}")
+    except Exception:  # noqa: BLE001 — advice must never cost the gate its decision
+        return []
     return lines
 
 
@@ -510,6 +536,8 @@ def _main():
     # its decision, its reasons.
     global _EVALUATOR, _ACTOR
     native = epr_client.govern(root, fp, content, is_new, is_new_subdir, session=session_id)
+    if not isinstance(native, dict):  # an answer that is not a payload is an absence, not a verdict
+        native = None
     # The frame line (advisory): a values guard's native verdict names the content-addressed frame
     # that judged the write and its classification CID. Printed and witnessed; never decisive.
     frames = _native_frames(native)
@@ -582,7 +610,6 @@ def _main():
     for _rid in frames:
         if _rid not in _dispatched:
             advisories += _frame_lines(frames, _rid)
-    advisories += _native_only_lines(native, merged, result)
 
     decision = result["decision"]
     cls = result["cls"]
@@ -603,6 +630,9 @@ def _main():
         if cls == "inject" and (result.get("refer") or {}).get("reason") == "stale-evidence":
             _emit_advise(" ".join([reason, *advisories]))
         _emit_ask(reason)
+
+    # Past refuse and refer: this advice rides on a permit only.
+    advisories += _native_only_lines(native, merged, result)
 
     # decision == "permit": inject (advisory) / dispatch / measure / clean-allow-with-advisories.
     if cls == "inject":
