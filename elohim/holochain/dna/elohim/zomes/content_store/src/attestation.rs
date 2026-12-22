@@ -16,9 +16,9 @@ use content_store_integrity::{Content, EntryTypes, LinkTypes, StringAnchor, ATTE
 use hdk::prelude::*;
 
 use issuer::{
-    in_turns, is_attestation_about, issuer_standing, newest_creates, withdrawn_by_author,
-    CreatingAction, IssuerAction, IssuerStanding, MAX_CREATES_CHECKED, MAX_ENTRY_BYTES,
-    MAX_LINKS_READ,
+    has_newer_unread, in_turns, is_attestation_about, issuer_standing, newest_creates,
+    newest_of_each, withdrawn_by_author, CreatingAction, IssuerAction, IssuerStanding,
+    MAX_CREATES_CHECKED, MAX_ENTRY_BYTES, MAX_LINKS_READ,
 };
 
 /// Network reads one subject walk will start for entries this conductor cannot
@@ -69,6 +69,9 @@ pub struct ProvenAttestation {
     /// Where the issuer's newest create action is on its own chain. It orders
     /// one issuer's attestations; it says nothing between issuers.
     pub issued_seq: u32,
+    /// Whether the issuer linked something to this subject later that was not read
+    /// here. It may replace or revoke this attestation.
+    pub newer_unread: bool,
 }
 
 /// The attestations linked from one subject.
@@ -277,7 +280,8 @@ pub fn get_attestations_for_subject(subject_cid: String) -> ExternResult<Vec<Att
 /// linking agent first and in turns between them, and skips an entry above
 /// [`MAX_ENTRY_BYTES`]. What is not proven here is then asked of the network, at
 /// most [`MAX_NETWORK_READS`] times. No read starts after [`WALK_TIME`]. What a
-/// limit leaves out is counted in `unproven`, and what was proven is returned.
+/// limit leaves out is counted in `unproven`, and what was proven is returned. An
+/// attestation whose issuer has a later unread link says so in `newer_unread`.
 ///
 /// On one entry it checks the signatures of at most [`MAX_CREATES_CHECKED`] create
 /// actions by the named issuer, the newest first. When none of those stands and
@@ -310,40 +314,54 @@ pub fn get_proven_attestations_for_subject(subject_cid: &str) -> ExternResult<Pr
 
     let deadline = sys_time()?.saturating_add(&WALK_TIME);
     let mut found = ProvenAttestations::default();
-    let mut unproven = left_out;
+    let mut unproven = left_out.len();
+    // Every link by its author and place, and the entries that were read to an end.
+    // The author's deletes of a link that was left out are not checked.
+    let mut linked: Vec<(String, u32, EntryHash)> = left_out
+        .iter()
+        .filter_map(|(create, _)| link_place(create))
+        .collect();
+    let mut settled = HashSet::with_capacity(links.len());
     let mut seen = HashSet::with_capacity(links.len());
     let mut not_proven_here = Vec::new();
 
     // This conductor's own store first, for every link, so that what is proven
     // here does not wait for the network.
     for (create, deletes) in links {
-        if sys_time()? > deadline {
-            unproven += 1;
-            continue;
-        }
-        let ActionData::CreateLink(link) = &create.action().data else {
-            continue;
-        };
-        let author = create.action().author();
-        if withdrawn_by_author(&author.to_string(), &signed_by(author, &deletes)) {
-            continue;
-        }
-        let Some(entry_hash) = link.target_address.clone().into_entry_hash() else {
+        let Some(place) = link_place(&create) else {
             warn!("link on {subject_cid} ignored: its target is not an entry");
             continue;
         };
+        let entry_hash = place.2.clone();
+        if sys_time()? > deadline {
+            unproven += 1;
+            linked.push(place);
+            continue;
+        }
+        let author = create.action().author();
+        if withdrawn_by_author(&place.0, &signed_by(author, &deletes)) {
+            continue;
+        }
+        linked.push(place);
         if !seen.insert(entry_hash.clone()) {
             continue;
         }
         match read_linked(&entry_hash, subject_cid, GetOptions::local())? {
-            LinkedEntry::Proven(attestation) => found.attestations.push(attestation),
+            LinkedEntry::Proven(attestation) => {
+                found.attestations.push(attestation);
+                settled.insert(entry_hash);
+            }
             withheld if withheld.may_be_proven_later() => not_proven_here.push(entry_hash),
             withheld => {
                 warn!("entry {entry_hash} on {subject_cid} withheld: {withheld:?}");
-                unproven += usize::from(matches!(
+                if matches!(
                     withheld,
                     LinkedEntry::TooLarge | LinkedEntry::Unproven(IssuerStanding::PartlyChecked)
-                ));
+                ) {
+                    unproven += 1;
+                } else {
+                    settled.insert(entry_hash);
+                }
             }
         }
     }
@@ -357,21 +375,47 @@ pub fn get_proven_attestations_for_subject(subject_cid: &str) -> ExternResult<Pr
         }
         let options = GetOptions::network().with_timeout_ms(NETWORK_READ_TIMEOUT_MS);
         match read_linked(&entry_hash, subject_cid, options) {
-            Ok(LinkedEntry::Proven(attestation)) => found.attestations.push(attestation),
+            Ok(LinkedEntry::Proven(attestation)) => {
+                found.attestations.push(attestation);
+                settled.insert(entry_hash);
+            }
             // One unreadable entry must not fail the read of every other.
             withheld => {
                 warn!("entry {entry_hash} on {subject_cid} withheld: {withheld:?}");
-                let settled = matches!(
+                if matches!(
                     withheld,
                     Ok(LinkedEntry::Unrelated | LinkedEntry::Unproven(IssuerStanding::Withdrawn))
-                );
-                unproven += usize::from(!settled);
+                ) {
+                    settled.insert(entry_hash);
+                } else {
+                    unproven += 1;
+                }
             }
         }
     }
 
+    let unread = linked
+        .into_iter()
+        .filter(|(_, _, entry_hash)| !settled.contains(entry_hash))
+        .map(|(author, seq, _)| (author, seq));
+    let unread = newest_of_each(unread);
+    for attestation in &mut found.attestations {
+        attestation.newer_unread =
+            has_newer_unread(&unread, &attestation.issuer_cid, attestation.issued_seq);
+    }
     found.unproven = u32::try_from(unproven).unwrap_or(u32::MAX);
     Ok(found)
+}
+
+/// Who linked which entry, and where the link is on its author's chain. `None`
+/// when the target is not an entry.
+fn link_place(create: &SignedActionHashed) -> Option<(String, u32, EntryHash)> {
+    let action = create.action();
+    let ActionData::CreateLink(link) = &action.data else {
+        return None;
+    };
+    let entry_hash = link.target_address.clone().into_entry_hash()?;
+    Some((action.author().to_string(), action.action_seq(), entry_hash))
 }
 
 /// What one linked entry turned out to be.
@@ -470,6 +514,8 @@ fn read_linked(
         issuer_cid: content.author_id.unwrap_or_default(),
         metadata_json: content.metadata_json,
         issued_seq: seq,
+        // Only the walk over every link can tell.
+        newer_unread: false,
     }))
 }
 
