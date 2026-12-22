@@ -587,7 +587,7 @@ test('a --version that times out is told what it waited for, never to install an
   // Its own fixture: a tool's identity is read once per file and process.
   const g = fixture(t, { tools: ['just'] });
   const other = treeEnvelope(g.base, g.decl, { run: timesOut('just') }).refused;
-  assert.match(other, /just --version did not run \(ETIMEDOUT\) \(it printed nothing in 10 s: run just --version by hand/);
+  assert.match(other, /just --version did not run \(ETIMEDOUT\) \(it printed nothing in 30 s: run just --version by hand/);
   assert.doesNotMatch(other, /install|registry/);
   // Any other failure keeps its own cure.
   const wrong = treeEnvelope({ ...f.base, HOME: f.root }, { ...f.decl, versions: { ...f.decl.versions, pnpm: '^never$' } }).refused;

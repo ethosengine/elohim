@@ -564,8 +564,12 @@ function launchedRelease(name, launcher) {
   throw new Error(`${name} runs through ${launcher}, and no current release in ${store} holds it`);
 }
 
-/** How long one `<tool> --version` may take. */
-const VERSION_PROBE_MS = 10_000;
+/**
+ * How long one `<tool> --version` may take. It ends a tool that waits on the network, not one that
+ * waits for a core: pnpm needs 0.6 s alone on 8 cores and 6.2 s beside 24 busy loops, and the tree
+ * half's own load can pass 10 s.
+ */
+const VERSION_PROBE_MS = 30_000;
 /** A version token: what a declared pattern may put in the key. No path, host or space fits it. */
 const VERSION_TOKEN = /^[0-9A-Za-z][0-9A-Za-z.+_-]{0,63}$/;
 
