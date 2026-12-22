@@ -889,6 +889,18 @@ last.
   the care of its devices will want to see it together, and that is theirs to decide.
 - Costs that cannot be measured yet are printed as unknown and never as zero.
 
+**The same signals, turned around.** The steward: "google analytics.. all that surveillance weaponized against
+us... in our elohim protocol, running on stewarded compute it's human infrastructure that deeply cares for us
+and our neighbors". These readings use much the same raw material as analytics: who acted, when, on what.
+Good intentions do not separate the two, and neither does owning the machine, since a household or a
+collective can watch its own members. Five questions do, and every reading here should answer them:
+
+1. Can the person it is about see it, all of it, first?
+2. Does it serve them, or someone acting on them?
+3. Can they correct it, withhold it, or leave with it?
+4. When it notices something, does help come, or only a record?
+5. Does a neighbour appear in it only as they have chosen to?
+
 This is a seam to design with the steward and with shefa, where value and provision live. It is recorded
 here because the roll-up is where its absence shows.
 
