@@ -118,6 +118,7 @@ fn start_ark_says_it_replaces_a_scoped_ark_only_from_the_previous_record() {
             StartPlan {
                 scope: Err("no systemd user manager here".to_owned()),
                 decline: Decline::default(),
+                marks: Marks::default(),
             },
             previous.as_ref(),
         )
@@ -150,6 +151,7 @@ fn a_restart_that_comes_up_unscoped_after_a_scoped_ark_says_so_and_why() {
             StartPlan {
                 scope: Err("no systemd user manager here".to_owned()),
                 decline: Decline::default(),
+                marks: Marks::default(),
             },
             replaces_scoped,
         )
@@ -455,6 +457,7 @@ fn start_ark_records_ark_itself_when_it_starts_plainly() {
         StartPlan {
             scope: Err("declined by the test".to_owned()),
             decline: Decline::default(),
+            marks: Marks::default(),
         },
         false,
     )
@@ -499,6 +502,7 @@ fn start_ark_runs_ark_in_a_scope_of_its_own_where_one_is_taken() {
         StartPlan {
             scope: Ok(scope),
             decline: Decline::default(),
+            marks: Marks::default(),
         },
         false,
     )
@@ -560,6 +564,7 @@ fn a_systemd_run_that_exits_before_ark_ran_is_followed_by_a_plain_start() {
         StartPlan {
             scope: Ok(scope.clone()),
             decline: Decline::default(),
+            marks: Marks::default(),
         },
         false,
     )
@@ -609,6 +614,7 @@ fn a_scope_failure_quotes_systemd_run_and_never_arks_log() {
         StartPlan {
             scope: Ok(scope),
             decline: Decline::default(),
+            marks: Marks::default(),
         },
         false,
     )
@@ -776,14 +782,8 @@ fn a_deferred_worker_is_a_child_of_ark_scoped_or_not() {
         .unwrap();
         let worker = proc_tree(&[("self", &own, 100), ("100", &arks, 1)]);
         as_self(worker.path(), 300, 100, 300);
-        let (chosen, said) = landing_ark(
-            worker.path(),
-            data_root.path(),
-            &ark,
-            Some(named.clone().into_os_string()),
-            None,
-        )
-        .unwrap();
+        let (chosen, said) =
+            landing_ark(data_root.path(), Some(named.clone().into_os_string()), None).unwrap();
         assert_eq!(chosen.path, recorded, "scoped={scoped}");
         assert!(
             said.as_deref()
@@ -1516,6 +1516,7 @@ fn a_plain_retry_asks_again_for_an_orphan() {
         StartPlan {
             scope: Ok(scope),
             decline: Decline::default(),
+            marks: Marks::default(),
         },
         false,
     );
@@ -1702,6 +1703,7 @@ fn a_scoped_spawn_that_fails_is_followed_by_a_plain_start() {
         StartPlan {
             scope: Ok(scope),
             decline: Decline::default(),
+            marks: Marks::default(),
         },
         false,
     )
@@ -1739,6 +1741,7 @@ fn a_systemd_run_that_never_execs_ark_is_stopped_and_followed_by_a_plain_start()
         StartPlan {
             scope: Ok(scope.clone()),
             decline: Decline::default(),
+            marks: Marks::default(),
         },
         false,
     )
@@ -1778,6 +1781,7 @@ fn ark_gets_its_own_full_start_watch_under_a_slow_scope() {
         StartPlan {
             scope: Ok(slow.clone()),
             decline: Decline::default(),
+            marks: Marks::default(),
         },
         false,
     )
@@ -1795,6 +1799,7 @@ fn ark_gets_its_own_full_start_watch_under_a_slow_scope() {
         StartPlan {
             scope: Ok(slow),
             decline: Decline::default(),
+            marks: Marks::default(),
         },
         false,
     )
@@ -1849,6 +1854,7 @@ fn a_huge_declared_grace_cannot_make_the_stop_panic_or_hang() {
         StartPlan {
             scope: Err("a test".into()),
             decline: Decline::default(),
+            marks: Marks::default(),
         },
         false,
     )
@@ -1989,6 +1995,7 @@ fn an_unreadable_passport_leaves_a_running_ark_alone() {
         StartPlan {
             scope: Err("declined by the test".to_owned()),
             decline: Decline::default(),
+            marks: Marks::default(),
         },
         false,
     )
@@ -2008,6 +2015,7 @@ fn an_unreadable_passport_leaves_a_running_ark_alone() {
             None,
             "hand",
             &mut StopRecord::default(),
+            &mut Act::default(),
         )
         .unwrap_err();
         assert!(
@@ -2056,6 +2064,7 @@ fn an_ark_started_through_a_symlink_stays_this_ark_after_a_retarget() {
         StartPlan {
             scope: Err("declined by the test".to_owned()),
             decline: Decline::default(),
+            marks: Marks::default(),
         },
         false,
     )
@@ -2096,6 +2105,7 @@ fn an_ark_started_through_a_symlink_stays_this_ark_after_a_retarget() {
             StartPlan {
                 scope: Err("declined by the test".to_owned()),
                 decline: Decline::default(),
+                marks: Marks::default(),
             },
             false,
         )
@@ -2166,6 +2176,7 @@ fn a_hand_restart_waits_only_for_the_children_ark_keeps_running() {
         StartPlan {
             scope: Err("declined by the test".to_owned()),
             decline: Decline::default(),
+            marks: Marks::default(),
         },
         false,
     )
@@ -2198,7 +2209,7 @@ fn a_hand_restart_waits_only_for_the_children_ark_keeps_running() {
                 ("once", None, false, 0),
             ],
         );
-        let took = wait_children(&fixture.data_root, &head, &started, None)
+        let took = wait_children(&fixture.data_root, &head, &started, Awaited::Permanent)
             .unwrap_or_else(|(_, why)| panic!("{why}"));
         assert!(took < Duration::from_secs(5), "{took:?}");
 
@@ -2206,7 +2217,8 @@ fn a_hand_restart_waits_only_for_the_children_ark_keeps_running() {
             &fixture.data_root,
             &[("keeper", Some(child), false, 0), ("once", None, false, 0)],
         );
-        let (_, why) = wait_children(&fixture.data_root, &head, &started, None).unwrap_err();
+        let (_, why) =
+            wait_children(&fixture.data_root, &head, &started, Awaited::Permanent).unwrap_err();
         assert!(
             why.starts_with("not ready: keeper (readiness budget") && !why.contains("once"),
             "{why}"
@@ -2233,61 +2245,49 @@ fn a_relative_data_root_is_made_absolute_at_parse() {
     assert!(data_root_arg(".").is_absolute());
 }
 
-/// U: a landing restart from under ark ignores `ARK_BIN`, resolves ark as if it were unset
-/// and says so in one line; from outside ark `ARK_BIN` is taken. A hand supervise from a
-/// child with `ARK_BIN` set is still refused.
+/// U: a landing restart ignores an `ARK_BIN` it inherited, from under ark or not, resolves ark
+/// as if it were unset and says so in one line: taken, it would restart the ark that runs and set
+/// the landed release aside. A hand supervise from a child with `ARK_BIN` set is still refused.
 #[test]
-fn a_landing_restart_from_under_ark_ignores_ark_bin_and_says_so() {
+fn a_landing_restart_ignores_an_inherited_ark_bin_and_says_so() {
     let data_root = tempfile::tempdir().unwrap();
-    let recorded = data_root.path().join("recorded-ark");
-    fs::copy("/bin/sh", &recorded).unwrap();
-    let named = data_root.path().join("named-ark");
-    fs::copy("/bin/sh", &named).unwrap();
-    let ark = Started {
+    let ark = |name: &str| {
+        let path = data_root.path().join(name);
+        fs::copy("/bin/sh", &path).unwrap();
+        path
+    };
+    let (recorded, named, released) = (ark("recorded-ark"), ark("named-ark"), ark("released"));
+    let started = Started {
         pid: 100,
         ark: recorded.clone(),
         ..Started::default()
     };
-    write_atomic(
-        &data_root.path().join("supervise.json"),
-        &serde_json::to_vec(&ark).unwrap(),
-    )
-    .unwrap();
-    let below = proc_tree(&[("self", "/s", 100), ("100", "/s", 1)]);
-    let (chosen, said) = landing_ark(
-        below.path(),
-        data_root.path(),
-        &ark,
-        Some(named.clone().into_os_string()),
-        None,
-    )
-    .unwrap();
+    write_record(data_root.path(), &started).unwrap();
+    let choose = |release| {
+        let inherited = Some(named.clone().into_os_string());
+        landing_ark(data_root.path(), inherited, release).unwrap()
+    };
+    let (chosen, said) = choose(None);
     assert_eq!(chosen.path, recorded);
     assert_eq!(
         said.as_deref(),
         Some(
             format!(
-                "device ark: ARK_BIN={} ignored: this landing restart runs under ark pid 100, \
-                 and a child of ark does not choose the ark that replaces its own; ark is {} \
-                 (recorded in supervise.json)",
+                "device ark: ARK_BIN={} ignored: only `epr device supervise` run by hand names an \
+                 ark, a landing restart does not; ark is {} (recorded in supervise.json)",
                 named.display(),
                 recorded.display()
             )
             .as_str()
         )
     );
-    let outside = proc_tree(&[("self", "/t", 1), ("100", "/s", 1)]);
-    let (chosen, said) = landing_ark(
-        outside.path(),
-        data_root.path(),
-        &ark,
-        Some(named.clone().into_os_string()),
-        None,
-    )
-    .unwrap();
-    assert_eq!((chosen.path, said), (named, None));
+    let (chosen, _) = choose(Some(("new".to_owned(), released.clone())));
+    assert_eq!(chosen.path, released);
     // The hand path is unchanged: a child naming ARK_BIN is refused.
-    assert!(refuse_from_under_ark(below.path(), &ark, Decline::default(), true, false).is_err());
+    let below = proc_tree(&[("self", "/s", 100), ("100", "/s", 1)]);
+    assert!(
+        refuse_from_under_ark(below.path(), &started, Decline::default(), true, false).is_err()
+    );
 }
 
 /// V: where `pidfd_open` fails with ENOSYS or EPERM, the stop runs the same proofs, signals
@@ -2315,6 +2315,7 @@ fn start_stand_in(fixture: &Fixture) -> Started {
         StartPlan {
             scope: Err("declined by the test".to_owned()),
             decline: Decline::default(),
+            marks: Marks::default(),
         },
         false,
     )
@@ -2698,6 +2699,7 @@ fn a_stop_without_a_pidfd_proves_the_same_and_signals_by_pid() {
         StartPlan {
             scope: Err("declined by the test".to_owned()),
             decline: Decline::default(),
+            marks: Marks::default(),
         },
         false,
     )
@@ -2831,6 +2833,7 @@ fn a_zombie_is_not_recorded_as_a_started_ark() {
         StartPlan {
             scope: Err("declined by the test".to_owned()),
             decline: Decline::default(),
+            marks: Marks::default(),
         },
         false,
         exits_first,
@@ -2983,6 +2986,7 @@ fn a_record_naming_another_ark_binary_is_not_this_ark() {
         StartPlan {
             scope: Err("a test".into()),
             decline: Decline::default(),
+            marks: Marks::default(),
         },
         false,
     )
@@ -3137,4 +3141,31 @@ fn the_current_ark_release_is_chosen_until_it_is_set_aside() {
         (released.clone(), "the device's current bin:ark release"),
         "bin:ark moved on"
     );
+}
+
+/// The launcher under the name `ark` runs whatever release is current, so it is refused where a
+/// person names it and passed over where a record does.
+#[test]
+fn the_launcher_is_never_taken_for_an_ark() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let file = |name: &str| {
+        let path = dir.path().join(name);
+        fs::write(&path, b"\x7fELF").unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+        path
+    };
+    let (launcher, kept) = (file("bin-launch"), file("kept"));
+    let ark = dir.path().join("ark");
+    std::os::unix::fs::symlink(&launcher, &ark).unwrap();
+    let refused = ark_bin_from(dir.path(), Some(ark.clone().into_os_string()), None).unwrap_err();
+    assert!(refused.contains("the bin store's launcher"), "{refused}");
+    let record = Started {
+        ark,
+        kept: Some(kept.clone()),
+        ..Started::default()
+    };
+    assert_eq!(record.way_back(), Some(kept.clone()));
+    write_record(dir.path(), &record).unwrap();
+    assert_eq!(recorded_ark(dir.path()), Some(kept));
 }

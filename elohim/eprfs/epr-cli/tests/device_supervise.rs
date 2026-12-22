@@ -2619,7 +2619,7 @@ fn only_the_landed_tools_children_are_judged() {
                 &dir.join("brit"),
                 &IngestOptions {
                     source_commit: Some("fixture".into()),
-                    tree_clean: Some(true),
+                    tree_clean: Some(false),
                     gate_run: Some("fixture".into()),
                     ..Default::default()
                 },
@@ -2703,11 +2703,10 @@ fn only_the_landed_tools_children_are_judged() {
 fn a_failure_after_the_old_ark_stopped_is_reported_and_the_follow_still_lands() {
     let lane = lane(None, None);
     let fx = &lane.fx;
+    let slot = slot_ark(fx);
     let (_, y) = lane.next("y");
-    // The test runner is an ELF executable that rejects Ark's --manifest at startup.
-    // /bin/false may be a script, which would be refused before stopping the old Ark.
-    let failing = std::env::current_exe().unwrap();
-    let followed = lane.follow_with(&[("ARK_BIN", failing.as_os_str())]);
+    break_ark(&slot);
+    let followed = lane.follow();
     let said = text(&followed);
     assert_eq!(followed.status.code(), Some(0), "{said}");
     assert_eq!(fx.current().0, y);
@@ -2728,7 +2727,7 @@ fn a_failure_after_the_old_ark_stopped_is_reported_and_the_follow_still_lands() 
         record["restart"]["cure"], "epr device supervise",
         "{record}"
     );
-    assert_eq!(rows(fx)[0]["outcome"], "failed");
+    assert_eq!(rows(fx).last().unwrap()["outcome"], "failed");
 }
 
 /// An `epr` with the fixture's environment, spawned with piped output.
@@ -2944,6 +2943,7 @@ fn the_lease_and_the_switch_are_judged_again_under_the_lock() {
 fn arrival_honours_the_switch_and_says_a_failed_restart() {
     let lane = lane(Some(json!({ "on_landing": "off" })), None);
     let fx = &lane.fx;
+    let slot = slot_ark(fx);
     let (ark1, child1) = ready_child(fx, "the resident on X");
     let (_, y) = lane.next("y");
     assert!(lane.follow().status.success());
@@ -2972,8 +2972,8 @@ fn arrival_honours_the_switch_and_says_a_failed_restart() {
     )
     .unwrap();
     git_in(&fx.repo, &["commit", "-q", "-am", "turn restarts on"]);
-    let failing = std::env::current_exe().unwrap();
-    let arrived = arrive(&[("ARK_BIN", failing.as_os_str())]);
+    break_ark(&slot);
+    let arrived = arrive(&[]);
     let said = text(&arrived);
     assert!(
         said.contains("; the device is degraded; cure: epr device supervise"),
@@ -3191,8 +3191,10 @@ fn a_first_spawn_slower_than_twelve_seconds_still_reads_ready() {
     )
     .unwrap();
     exec_settle::settle_exec(&slow, &["-c", "exit 0"]);
+    let slot = slot_ark(fx);
+    fs::rename(&slow, &slot).unwrap();
     let (_, y) = lane.next("y");
-    let followed = lane.follow_with(&[("ARK_BIN", slow.as_os_str())]);
+    let followed = lane.follow();
     let said = text(&followed);
     assert!(followed.status.success(), "{said}");
     let record: Value = serde_json::from_slice(&followed.stdout)
@@ -4211,7 +4213,7 @@ fn brit_is_bash(fx: &Fixture) {
             &brit.join("brit"),
             &IngestOptions {
                 source_commit: Some("fixture".into()),
-                tree_clean: Some(true),
+                tree_clean: Some(false),
                 gate_run: Some("fixture".into()),
                 ..Default::default()
             },
@@ -4816,6 +4818,26 @@ impl Runner for SourceHead {
 /// `epr bin land` runs the release for its source commit first, which a copy of whatever ark
 /// this device built cannot answer for; the store's own tests cover that refusal.
 fn follow_ark(fx: &Fixture, cid: &str) -> Value {
+    follow_ark_with(fx, cid, OsStr::new(""))
+}
+
+/// [`follow_ark`] by a worker that inherited `inherited` as `ARK_BIN`.
+fn follow_ark_with(fx: &Fixture, cid: &str, inherited: &OsStr) -> Value {
+    elect_ark(fx, cid);
+    let args = restart_after_args(fx, cid);
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let restarted = fx.epr_with(&args, &[("ARK_BIN", inherited)]);
+    let said = text(&restarted);
+    assert_eq!(restarted.status.code(), Some(0), "{said}");
+    let mut report: Value = serde_json::from_slice(&restarted.stdout)
+        .unwrap_or_else(|e| panic!("stdout is the restart's report ({e}): {said}"));
+    assert_eq!(report["to"], cid, "{said}");
+    report["said"] = json!(said);
+    report
+}
+
+/// Make `cid` the device's current `bin:ark`.
+fn elect_ark(fx: &Fixture, cid: &str) {
     let store = fx.base.join("bins/ark");
     let link = store.join("current");
     let _ = fs::remove_file(&link);
@@ -4825,30 +4847,75 @@ fn follow_ark(fx: &Fixture, cid: &str) -> Value {
         json!({ "cid": cid }).to_string(),
     )
     .unwrap();
-    let restarted = fx.epr_with(
-        &[
-            "bin",
-            "restart-after",
-            "--tool",
-            "ark",
-            "--cid",
-            cid,
-            "--repo",
-            fx.repo.to_str().unwrap(),
-            "--wait-pid",
-            &exited_pid(),
-            "--wait-start",
-            "1",
-        ],
-        &[("ARK_BIN", OsStr::new(""))],
-    );
-    let said = text(&restarted);
-    assert_eq!(restarted.status.code(), Some(0), "{said}");
-    let mut report: Value = serde_json::from_slice(&restarted.stdout)
-        .unwrap_or_else(|e| panic!("stdout is the restart's report ({e}): {said}"));
-    assert_eq!(report["to"], cid, "{said}");
-    report["said"] = json!(said);
-    report
+}
+
+/// The restart a follow of `cid` asks for, behind an asker that has exited.
+fn restart_after_args(fx: &Fixture, cid: &str) -> Vec<String> {
+    let repo = fx.repo.to_str().unwrap();
+    [
+        "bin",
+        "restart-after",
+        "--tool",
+        "ark",
+        "--cid",
+        cid,
+        "--repo",
+        repo,
+        "--wait-pid",
+        &exited_pid(),
+        "--wait-start",
+        "1",
+    ]
+    .map(str::to_owned)
+    .to_vec()
+}
+
+/// Whether `ark` runs these bytes, from whatever file.
+fn runs_bytes_of(ark: u64, path: &Path) -> bool {
+    fs::read(format!("/proc/{ark}/exe")).unwrap() == fs::read(path).unwrap()
+}
+
+/// Have the resident's berth run `act` in place of its claim under the ark release `release`,
+/// with that ark's pid in `$pid`.
+fn under_ark(lane: &Lane, release: &str, act: &str) {
+    let berth = lane.lsp.join("genesis/agentic/bin/berth");
+    let next = berth.with_extension("next");
+    fs::write(
+        &next,
+        format!(
+            "#!/bin/sh\nPATH=/usr/bin:/bin\n[ \"$1\" = claim ] || exit 0\npid=$PPID\n\
+             while [ \"$pid\" -gt 1 ]; do\n\
+             case \"$(readlink /proc/$pid/exe)\" in */{release}/*) {act};; esac\n\
+             pid=$(sed 's/.*) . //; s/ .*//' /proc/$pid/stat)\ndone\n\
+             [ ! -e \"$0.refuses\" ]\n"
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&next, fs::Permissions::from_mode(0o755)).unwrap();
+    exec_settle::settle_exec(&next, &["--exec-probe"]);
+    fs::rename(&next, &berth).unwrap();
+}
+
+/// The device's ark now runs from a build slot of its own, named by a hand supervise.
+fn slot_ark(fx: &Fixture) -> PathBuf {
+    let slot = fx.base.join("slot-ark");
+    let mut own = fs::read(&fx.ark).unwrap();
+    own.extend_from_slice(b"\n# the slot's first build\n");
+    fs::write(&slot, own).unwrap();
+    fs::set_permissions(&slot, fs::Permissions::from_mode(0o755)).unwrap();
+    exec_settle::settle_exec(&slot, &["--version"]);
+    supervise_with(fx, slot.as_os_str());
+    ready_child(fx, "the resident under the slot's ark");
+    slot
+}
+
+/// A build replaces the slot's ark with one that exits at once. The test runner is an ELF
+/// executable that rejects ark's `--manifest`; /bin/false may be a script, which would be
+/// refused before the old ark was stopped.
+fn break_ark(slot: &Path) {
+    let built = slot.with_extension("next");
+    fs::copy(std::env::current_exe().unwrap(), &built).unwrap();
+    fs::rename(&built, slot).unwrap();
 }
 
 /// `epr device supervise` with `ARK_BIN` as given (empty: unset), and what it said.
@@ -4915,10 +4982,7 @@ fn an_ark_that_does_not_start_gives_way_to_the_one_before_it() {
         "{said}"
     );
     let (ark, _) = ready_child(fx, "the resident under the ark before");
-    assert_eq!(
-        fs::read_link(format!("/proc/{ark}/exe")).unwrap(),
-        fx.ark.canonicalize().unwrap()
-    );
+    assert!(runs_bytes_of(ark, &fx.ark));
     let status = fx.status();
     assert_eq!(status["setAside"]["release"], broken.as_str(), "{status}");
     assert!(status["setAside"]["failed"].is_string(), "{status}");
@@ -4949,30 +5013,13 @@ fn an_ark_under_which_no_child_gets_ready_gives_way_to_the_one_before_it() {
     let fx = &lane.fx;
     let (_, barren) = next_ark(fx, "barren", &fx.ark);
     // The resident's berth refuses under that release, as `never_serves` refuses an epr's.
-    let berth = lane.lsp.join("genesis/agentic/bin/berth");
-    let next = berth.with_extension("next");
-    fs::write(
-        &next,
-        format!(
-            "#!/bin/sh\nPATH=/usr/bin:/bin\n[ \"$1\" = claim ] || exit 0\npid=$PPID\n\
-             while [ \"$pid\" -gt 1 ]; do\n\
-             case \"$(readlink /proc/$pid/exe)\" in */{barren}/*) exit 1;; esac\n\
-             pid=$(sed 's/.*) . //; s/ .*//' /proc/$pid/stat)\ndone\nexit 0\n"
-        ),
-    )
-    .unwrap();
-    fs::set_permissions(&next, fs::Permissions::from_mode(0o755)).unwrap();
-    exec_settle::settle_exec(&next, &["--exec-probe"]);
-    fs::rename(&next, &berth).unwrap();
+    under_ark(&lane, &barren, "exit 1");
 
     let record = follow_ark(fx, &barren);
     let said = record["said"].as_str().unwrap();
     assert_eq!(record["outcome"], "fell-back", "{said}");
     let (ark, _) = ready_child(fx, "the resident under the ark before");
-    assert_eq!(
-        fs::read_link(format!("/proc/{ark}/exe")).unwrap(),
-        fx.ark.canonicalize().unwrap()
-    );
+    assert!(runs_bytes_of(ark, &fx.ark));
     assert_eq!(fx.status()["setAside"]["release"], barren.as_str());
 }
 
@@ -5016,4 +5063,291 @@ fn a_hand_supervise_that_names_an_ark_goes_back_to_it() {
         fx.ark.canonicalize().unwrap()
     );
     assert_eq!(fx.status()["setAside"]["release"], release.as_str());
+}
+
+/// A second child beside the resident, on a stand-in tool, that runs and never gets ready.
+fn never_ready_side(fx: &Fixture) {
+    brit_is_bash(fx);
+    fx.ok(&[
+        "device",
+        "run",
+        "brit",
+        "--name",
+        "side",
+        "--ready-line",
+        "never-printed",
+        "--",
+        "-c",
+        "trap 'exit 0' INT TERM; while :; do sleep 1; done",
+    ]);
+    assert!(fx.ok(&["device", "supervise"]).contains("reloading"));
+}
+
+/// A child that was not ready under the ark before says nothing about the new one: the release
+/// is judged by the child that was, and stays.
+#[test]
+fn a_child_that_never_was_ready_is_not_held_against_a_new_ark() {
+    let lane = lane(None, None);
+    let fx = &lane.fx;
+    never_ready_side(fx);
+    ready_child(fx, "the resident beside a child that never gets ready");
+    let (_, release) = next_ark(fx, "next", &fx.ark);
+
+    let record = follow_ark(fx, &release);
+    assert_eq!(record["outcome"], "ready", "{record}");
+    let (ark, _) = ready_child(fx, "the resident under the new ark");
+    assert_eq!(running_release(ark), release);
+    let status = fx.status();
+    assert_eq!(
+        (&status["setAside"], &status["trial"]),
+        (&Value::Null, &Value::Null)
+    );
+}
+
+/// With no child ready before, a release has nothing to be measured by but itself: it passes by
+/// staying up, and the restart says so.
+#[test]
+fn with_no_child_ready_before_a_new_ark_passes_by_staying_up() {
+    let lane = lane(None, None);
+    let fx = &lane.fx;
+    // Under any ark: the resident's own executable is in the bin store.
+    under_ark(&lane, "bins", "sleep 600; exit 1");
+    fx.ok(&["device", "supervise", "--stop"]);
+    supervise_with(fx, OsStr::new(""));
+    let (_, release) = next_ark(fx, "next", &fx.ark);
+
+    let record = follow_ark(fx, &release);
+    let said = record["said"].as_str().unwrap();
+    assert_eq!(record["outcome"], "ready", "{said}");
+    assert!(said.contains("is judged by staying up for"), "{said}");
+    let ark = fx.status()["pid"].as_u64().unwrap();
+    assert_eq!(running_release(ark), release);
+}
+
+/// An ark that dies after it started a child leaves that child running, and a second ark never
+/// starts beside it. The child is stopped, and the ark before comes back. The child is known by
+/// what the dead ark wrote down of it, so the ark lives for the two seconds that takes.
+#[test]
+fn an_ark_that_dies_after_starting_a_child_gives_way_to_the_one_before_it() {
+    let lane = lane(None, None);
+    let fx = &lane.fx;
+    let (_, dying) = next_ark(fx, "dying", &fx.ark);
+    let left = fx.base.join("left-behind");
+    under_ark(
+        &lane,
+        &dying,
+        &format!(
+            "echo $PPID >> {}; sleep 2; kill -9 $pid; sleep 60; exit 1",
+            left.display()
+        ),
+    );
+
+    let record = follow_ark(fx, &dying);
+    let said = record["said"].as_str().unwrap();
+    assert_eq!(record["outcome"], "fell-back", "{said}");
+    let (ark, child) = ready_child(fx, "the resident under the ark before");
+    assert!(runs_bytes_of(ark, &fx.ark));
+    let orphan: u64 = fs::read_to_string(left).unwrap().trim().parse().unwrap();
+    assert!(orphan != child && !alive(orphan), "{said}");
+    assert!(
+        said.contains(&format!("stopping peer (pid {orphan})")),
+        "{said}"
+    );
+}
+
+/// The wait can last minutes. Another restart, or a supervise at arrival, has its turn meanwhile.
+#[test]
+fn the_wait_for_a_new_ark_holds_no_lock() {
+    let lane = lane(None, Some((12_000, 4_000)));
+    let fx = &lane.fx;
+    let (_, barren) = next_ark(fx, "barren", &fx.ark);
+    // Alive and never ready, so the wait lasts as long as the budget.
+    under_ark(&lane, &barren, "sleep 60; exit 1");
+    elect_ark(fx, &barren);
+    let mut restarter = spawn_epr(
+        fx,
+        &restart_after_args(fx, &barren),
+        &[("ARK_BIN", OsStr::new(""))],
+    );
+    wait_for("the release to run", || {
+        let status = fx.status();
+        let ark = status["ark"].as_str()?.contains(&barren);
+        (status["running"] == true && ark).then_some(status)
+    });
+    thread::sleep(Duration::from_millis(1_000));
+    assert!(restarter.try_wait().unwrap().is_none(), "still waiting");
+    let free = locks_free(&[fx.data_root().join("restart.lock")]);
+    restarter.wait().unwrap();
+    assert!(free.is_ok(), "{free:?}");
+}
+
+/// The restart may end at any point of the wait (a closed terminal, a time limit). The release
+/// it started keeps running, unjudged and written down as such, and the next supervise judges
+/// it and goes back.
+#[test]
+fn a_restarter_killed_during_the_wait_leaves_the_way_back() {
+    let lane = lane(None, Some((12_000, 4_000)));
+    let fx = &lane.fx;
+    let (_, barren) = next_ark(fx, "barren", &fx.ark);
+    // Alive and never ready, so the wait lasts as long as the budget.
+    under_ark(&lane, &barren, "sleep 60; exit 1");
+    elect_ark(fx, &barren);
+    let mut restarter = spawn_epr(
+        fx,
+        &restart_after_args(fx, &barren),
+        &[("ARK_BIN", OsStr::new(""))],
+    );
+    let status = wait_for("the release to run", || {
+        let status = fx.status();
+        let ark = status["ark"].as_str()?.contains(&barren);
+        (status["running"] == true && ark).then_some(status)
+    });
+    let trial = status["pid"].as_u64().unwrap();
+    // The wait has begun.
+    thread::sleep(Duration::from_millis(1_000));
+    assert!(restarter.try_wait().unwrap().is_none());
+    restarter.kill().unwrap();
+    restarter.wait().unwrap();
+    assert!(alive(trial), "the ark outlives the act that started it");
+
+    let output = fx.epr_with(&["device", "supervise"], &[("ARK_BIN", OsStr::new(""))]);
+    let said = text(&output);
+    assert_eq!(output.status.code(), Some(1), "{said}");
+    let (ark, _) = ready_child(fx, "the resident under the ark before");
+    assert!(runs_bytes_of(ark, &fx.ark), "{said}");
+    assert_eq!(fx.status()["setAside"]["release"], barren.as_str());
+    let row = rows(fx).pop().unwrap();
+    assert_eq!(
+        (&row["outcome"], &row["to"]),
+        (&json!("fell-back"), &json!(barren))
+    );
+}
+
+/// The restart may also end between starting an ark and writing it down. That ark is known by
+/// what the record says was about to start, so the device is not left refusing it.
+#[test]
+fn an_ark_started_and_never_recorded_is_found_again() {
+    let lane = lane(None, None);
+    let fx = &lane.fx;
+    let (_, release) = next_ark(fx, "next", &fx.ark);
+    elect_ark(fx, &release);
+    fx.ok(&["device", "supervise", "--stop"]);
+    let root = fx.data_root();
+    let record = root.join("supervise.json");
+    let ark = fx.base.join("bins/ark").join(&release).join("ark");
+    let mut written: Value = serde_json::from_slice(&fs::read(&record).unwrap()).unwrap();
+    written["starting"] = json!(ark);
+    fs::write(&record, written.to_string()).unwrap();
+    let mut stray = Command::new(&ark)
+        .arg("run")
+        .arg("--manifest")
+        .arg(root.join("manifest.json"))
+        .arg("--berth")
+        .arg(root.join("berth.json"))
+        .env("EPR_BIN_TOOLS", root.join("manifest.json"))
+        .env("BIN_STORE", fx.base.join("bins"))
+        .current_dir(&root)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    thread::sleep(Duration::from_secs(2));
+    // Its parent is this test; it is reaped as it ends, as init would.
+    let reaped = thread::spawn(move || stray.wait());
+
+    let said = supervise_with(fx, OsStr::new(""));
+    assert!(said.contains("ended before recording it"), "{said}");
+    reaped.join().unwrap().unwrap();
+    let (ark, _) = ready_child(fx, "the resident under the release");
+    assert_eq!(running_release(ark), release);
+}
+
+/// The file an ark was started from is not the way back: a build in the same slot, or the
+/// launcher installed over it, may have replaced it by the time the new release fails.
+#[test]
+fn the_way_back_is_the_old_arks_own_bytes() {
+    let lane = lane(None, None);
+    let fx = &lane.fx;
+    let slot = slot_ark(fx);
+    let own = fs::read(&slot).unwrap();
+
+    let (_, broken) = next_ark(fx, "broken", &std::env::current_exe().unwrap());
+    break_ark(&slot);
+
+    let record = follow_ark(fx, &broken);
+    assert_eq!(record["outcome"], "fell-back", "{record}");
+    let (ark, _) = ready_child(fx, "the resident under the ark before");
+    assert!(fs::read(format!("/proc/{ark}/exe")).unwrap() == own);
+}
+
+/// A release that failed is named as such even when the ark before cannot get the child ready
+/// again either: the row never says that the old ark was tried.
+#[test]
+fn a_failed_release_is_named_although_the_ark_before_brings_nothing_up_either() {
+    let lane = lane(None, Some((4_000, 2_000)));
+    let fx = &lane.fx;
+    let (_, barren) = next_ark(fx, "barren", &fx.ark);
+    under_ark(&lane, &barren, ": > \"$0.refuses\"; exit 1");
+
+    let record = follow_ark(fx, &barren);
+    assert_eq!(record["outcome"], "fell-back", "{record}");
+    let row = rows(fx).pop().unwrap();
+    assert_eq!(
+        (&row["outcome"], &row["to"]),
+        (&json!("fell-back"), &json!(barren))
+    );
+    let reason = row["reason"].as_str().unwrap();
+    assert!(reason.contains("under the ark before it"), "{reason}");
+}
+
+/// A landing whose environment happens to carry `ARK_BIN` follows the landed release all the
+/// same: only a supervise run by hand names an ark.
+#[test]
+fn a_landing_that_inherited_ark_bin_still_follows_the_release() {
+    let lane = lane(None, None);
+    let fx = &lane.fx;
+    let (_, release) = next_ark(fx, "next", &fx.ark);
+    let record = follow_ark_with(fx, &release, fx.ark.as_os_str());
+    let said = record["said"].as_str().unwrap();
+    assert_eq!(record["outcome"], "ready", "{said}");
+    assert!(said.contains("ignored"), "{said}");
+    let (ark, _) = ready_child(fx, "the resident under the landed ark");
+    assert_eq!(running_release(ark), release);
+}
+
+/// The ark that came back may be a release the store no longer needs. Collecting the store
+/// while the device is stopped takes nothing from it.
+#[test]
+fn the_ark_that_came_back_survives_a_collection_of_the_store() {
+    let lane = lane(None, None);
+    let fx = &lane.fx;
+    let (_, good) = next_ark(fx, "good", &fx.ark);
+    assert_eq!(follow_ark(fx, &good)["outcome"], "ready");
+    let own = fs::read(fx.base.join("bins/ark").join(&good).join("ark")).unwrap();
+    let broken = std::env::current_exe().unwrap();
+    let (_, first) = next_ark(fx, "first", &broken);
+    assert_eq!(follow_ark(fx, &first)["outcome"], "fell-back");
+    let (_, second) = next_ark(fx, "second", &broken);
+    assert_eq!(follow_ark(fx, &second)["outcome"], "fell-back");
+    fx.ok(&["device", "supervise", "--stop"]);
+
+    let registry = manifest_store::registry(&manifest_store::workspace_base().unwrap()).unwrap();
+    let later = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+        + 60 * 24 * 3600;
+    let collected = Store::new(fx.base.join("bins/ark"), "ark", &registry)
+        .unwrap()
+        .gc(&fx.base.join("proc"), Some(later))
+        .unwrap();
+    assert!(
+        collected["removed"].to_string().contains(&good),
+        "{collected}"
+    );
+
+    supervise_with(fx, OsStr::new(""));
+    let (ark, _) = ready_child(fx, "the resident after the collection");
+    assert!(fs::read(format!("/proc/{ark}/exe")).unwrap() == own);
 }
