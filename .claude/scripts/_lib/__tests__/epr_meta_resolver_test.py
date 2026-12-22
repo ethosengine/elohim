@@ -458,6 +458,10 @@ for _name, _native in [("native a list", [_v]), ("verdicts an int", {"verdicts":
     check(f"_native_frames, {_name}: no frame and no raise", _mod._native_frames(_native) == {})
 for _name, _bad in [
         ("native a list", lambda p: [p]),
+        ("no decision", lambda p: {}),
+        ("decision null", lambda p: {**p, "decision": None}),
+        ("decision a list", lambda p: {**p, "decision": ["permit"]}),
+        ("the winning ruleId a list", lambda p: {**p, "decision": "refer", "ruleId": ["style"]}),
         ("verdicts an int", lambda p: {**p, "decision": "refuse", "verdicts": 7}),
         ("ruleId a list", lambda p: {**p, "decision": "refuse",
                                      "verdicts": [{**_v, "ruleId": ["style"], "evidence": _cid}]}),
@@ -467,6 +471,11 @@ for _name, _bad in [
     _code, _out = _native_case("epr:validator-prose-style", deny=True, override=_bad)
     check(f"a refusal survives a malformed native payload: {_name}",
           _code == 0 and _out.get("permissionDecision") == "deny")
+
+_code, _out = _native_case("epr:validator-prose-style", deny=True)
+check("a well-formed native permit is still the authority over a Python deny",
+      _code == 0 and "permissionDecision" not in _out
+      and "EVALUATOR DISAGREEMENT" in _out.get("additionalContext", ""))
 
 # resolves_under_parse_memo: the hook runs main() inside epr_meta.parse_memo() (libyaml C loader,
 # ~350 ms off a 3000 ms budget); a YAML syntax error replays as the same recoverable ASK.
