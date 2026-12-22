@@ -2382,24 +2382,32 @@ describe('manifest-driven local gate registry', () => {
     assert.match(_comment, /29\.2/, 'the comment names the decision row');
     assert.deepStrictEqual(targets, {
       'x86_64-unknown-linux-gnu': {
-        isa: 'x86-64', cflags: '-march=x86-64', env: { CC_ENABLE_DEBUG_OUTPUT: '1' }, workspaces: ['elohim/eprfs'],
+        isa: 'x86-64', cflags: '-march=x86-64', env: { CC_ENABLE_DEBUG_OUTPUT: '1' }, workspaces: ['elohim/eprfs', 'elohim'],
       },
     });
     assert.equal(Object.hasOwn(policy.cargo_env_overrides, 'declared_targets'), false,
       'the record is a top-level key, never inside cargo_env_overrides (hc-mesh.sh reads that map)');
   });
 
-  test('every real gate project on the eprfs workspace gets the C baseline, and only those', () => {
-    const onEprfs = [...registry.values()].filter(p => p.run.cargo && p.run.cargo.workspace === 'elohim/eprfs');
-    assert.deepStrictEqual(onEprfs.map(p => p.name).sort(), ['eprfs', 'eprfs-live-corpus', 'memory-ceremony', 'orchestrator-tree']);
-    for (const project of onEprfs) {
+  test('every real gate project on a declared workspace gets the C baseline, and only those', () => {
+    const on = workspace => [...registry.values()].filter(p => p.run.cargo && p.run.cargo.workspace === workspace);
+    const names = projects => projects.map(p => p.name).sort();
+    const onEprfs = on('elohim/eprfs');
+    assert.deepStrictEqual(names(onEprfs), ['eprfs', 'eprfs-live-corpus', 'memory-ceremony', 'orchestrator-tree']);
+    // The ark a landing offers to siblings is built here.
+    const onElohim = on('elohim');
+    assert.deepStrictEqual(names(onElohim), [
+      'domain-types', 'elohim-ark', 'elohim-compute', 'elohim-epr', 'elohim-live-session', 'elohim-placement',
+    ]);
+    const declared = [...onEprfs, ...onElohim];
+    for (const project of declared) {
       const env = JSON.parse(gateChildEnv(project, {}).GATE_CARGO_ENV);
       assert.equal(env[CFLAGS_KEY], '-march=x86-64', project.name);
       assert.equal(env[CXXFLAGS_KEY], '-march=x86-64', project.name);
       assert.equal(env.CC_ENABLE_DEBUG_OUTPUT, '1', project.name);
     }
     for (const project of registry.values()) {
-      if (onEprfs.includes(project)) continue;
+      if (declared.includes(project)) continue;
       const carried = gateChildEnv(project, {}).GATE_CARGO_ENV;
       const env = carried ? JSON.parse(carried) : {};
       assert.equal(Object.hasOwn(env, CFLAGS_KEY), false, project.name);
