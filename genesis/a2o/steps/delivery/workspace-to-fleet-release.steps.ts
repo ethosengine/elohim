@@ -26,8 +26,8 @@
  * builder-exclusion proof for the household mesh) and needs three admin-websocket
  * peers — both disqualifying against a live fleet we are forbidden to write to
  * beyond one throwaway channel. What this file composes is that probe's leg 4, the
- * READ: the same `get_attestations_for_subject` link walk plus entry read, applying
- * the same reader's rule, exposed read-only as `release-ceremony.ts attestations`
+ * READ: the same `get_proven_attestations_for_subject` call, applying the same
+ * reader's rule, exposed read-only as `release-ceremony.ts attestations`
  * (`countQualifying`). Same rail, same conductor-native path, zero writes.
  *
  * ## Fleet-write guard
