@@ -6,8 +6,12 @@ berth, and the person is a fixture, never the steward.
 
 Daemons run only while rows cross. `--listen 127.0.0.1` with relays off does not confine them:
 the endpoint still asks the router for a port mapping and advertises the public address it gets.
-So all four share one network namespace holding only loopback, where the household is also the
-only writable directory. One supervisor starts them, and stops them by the pids it started.
+So all four share one network namespace holding only loopback. bwrap makes it when present, and
+then the household is also the only writable directory. Without bwrap, `unshare -rn` makes it, and
+the rest of the disk stays writable. The supervisor looks at the namespace it is in and starts
+nothing unless loopback is its only interface. It stops the daemons by the pids it started.
+
+No fixture grant exists yet: see Household.grant.
 """
 import json
 import os
@@ -15,6 +19,7 @@ from pathlib import Path
 import select
 import shlex
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -44,8 +49,25 @@ def executable(path, body):
     path.chmod(0o700)
 
 
+def confined(base, *command):
+    """The command, in a network namespace of its own. There is no unconfined form."""
+    if shutil.which('bwrap'):
+        return ['bwrap', '--ro-bind', '/', '/', '--dev-bind', '/dev', '/dev', '--bind', str(base), str(base),
+                '--unshare-net', '--', *command]
+    unshare, ip = [shutil.which(tool, path='/usr/bin:/bin:/usr/sbin:/sbin') for tool in ('unshare', 'ip')]
+    require(unshare and ip, 'bwrap, or unshare and ip, is needed to confine the daemons to loopback')
+    return [unshare, '-rn', '/bin/sh', '-c', f'{shlex.quote(ip)} link set lo up && exec "$@"', 'sh', *command]
+
+
+def alone():
+    """Refuse to go on where any interface but loopback can be reached."""
+    names = [name for _, name in socket.if_nameindex()]
+    require(names == ['lo'], f'not confined to loopback: {names}')
+
+
 def supervise(spec):
     """Run the daemons until the caller closes our input or one of them ends, then stop them all."""
+    alone()
     daemons = []
     try:
         for argv, cwd, log in json.loads(Path(spec).read_text()):
@@ -89,7 +111,7 @@ class Device:
         # env -i: no variable of the caller's reaches epr, whoever runs the wrapper.
         env.update(PATH=home.path, EPR_BIN=str(home.epr), EPR_PEER_RELAYS='off', LC_ALL='C')
         words = [f'{key}={value}' for key, value in env.items()]
-        executable(self.epr, 'exec env -i ' + shlex.join([*words, str(home.epr)]) + ' "$@"')
+        executable(self.epr, 'exec /usr/bin/env -i ' + shlex.join([*words, str(home.epr)]) + ' "$@"')
 
         (self.checkout / '.epr-meta').mkdir()
         (self.checkout / '.epr-meta/repository.yaml').write_text('version: 1\nagent: repo:f3/fixture\n')
@@ -116,14 +138,20 @@ class Device:
         return json.loads(self.at(*args, '--json').stdout)
 
 
+def role(device):
+    return dict(device=device.did, session='f3-' + device.name)
+
+
 class Household:
     def __init__(self, base):
         self.epr = binary()
         self.base = Path(base).resolve()
         temporary = Path(tempfile.gettempdir()).resolve()
         require(temporary in self.base.parents, 'household outside the temporary directory')
-        require(shutil.which('bwrap'), 'bwrap is needed to confine the daemons to loopback')
         self.base.mkdir(mode=0o700)
+        probe = subprocess.run(self._supervisor('alone'), stdin=subprocess.DEVNULL, capture_output=True,
+                               text=True, timeout=30)
+        require(probe.returncode == 0, f'the daemons cannot be confined: {probe.stderr.strip()}')
         self.server = None
         self.bin = self.base / 'bin'
         self.bin.mkdir()
@@ -145,11 +173,14 @@ class Household:
             Device(self, name) for name in ('x', 'y', 'left', 'right')]
         self._ceremony()
 
+    def _supervisor(self, *words):
+        return confined(self.base, sys.executable, '-B', str(Path(__file__).resolve()), *words)
+
     def _carry(self, source):
         """The roster travels as a file, as it does by git between real checkouts."""
         for device in self.devices:
             if device is not source:
-                shutil.copyfile(source.checkout / ROSTER, device.checkout / ROSTER)
+                self.carry_roster(source, device)
 
     def _ceremony(self):
         x = self.x
@@ -169,6 +200,20 @@ class Household:
         for device in self.devices:
             device.did = device.json('peer', 'status')['device']
         require(len({d.did for d in self.devices}) == len(self.devices), 'devices share a key')
+
+    def grant(self, device, refs=('fixture-*',), seconds=3600):
+        """A real grantsCarry clause for this device, as the row a sibling should come to hold:
+        dict(device=<did>, grant=<commitment CID>, until=<validUntil, epoch seconds>).
+
+        Not written, because the CLI refuses it for a fixture person. The clause first needs an
+        affirmsStewardOfRecord by an active Steward of the checkout's collective whose standing is
+        not Fixture (epr-cli/src/flow/memory/import.rs, steward_refusal), and a collective's first
+        Steward is never a Fixture. Calling this made-up person a real Steward would pass that
+        check by a false record. A spawned agent may not record a clause at all. The steward
+        decides how a disposable household gets a grant; nothing here stands in for one.
+        """
+        raise ValueError('no fixture grant: epr covenant refuses a Fixture steward, '
+                         'and the steward has not ruled on another way')
 
     def verdict(self, device, commit, closure, success=True):
         """One gate verdict in this device's own log. Returns the row a sibling should come to hold."""
@@ -196,9 +241,7 @@ class Household:
         path = self.base / 'serve.json'
         path.write_text(json.dumps(spec))
         self.server = subprocess.Popen(
-            ['bwrap', '--ro-bind', '/', '/', '--dev-bind', '/dev', '/dev', '--bind', self.base, self.base,
-             '--unshare-net', '--', sys.executable, '-B', Path(__file__).resolve(), 'serve', path],
-            stdin=subprocess.PIPE)
+            self._supervisor('serve', str(path)), stdin=subprocess.PIPE)
 
     def serving(self):
         return self.server is not None and self.server.poll() is None
@@ -227,17 +270,21 @@ class Household:
             self.close()
 
     def _holds(self, receiver, row):
+        if 'grant' in row:
+            log = (receiver.checkout / '.eprfs/status/flows.jsonl').read_text().splitlines()
+            return any(f'"env:grant={row["grant"]}"' in line and f'"via:{row["device"]}"' in line for line in log)
         return any(row.items() <= held.items() for held in self.verdicts(receiver, row['closure']))
+
+    def carry_roster(self, source, target):
+        shutil.copyfile(source.checkout / ROSTER, target.checkout / ROSTER)
 
     def contest(self, by, target):
         """Retire a device on one receiver's roster only, as before the row has travelled."""
         by.at('actor', 'device', 'contest', '--device', target.did, '--basis', 'fixture: retired')
 
     def authority(self, receiver):
-        def role(device):
-            return dict(device=device.did, session='f3-' + device.name)
         return dict(epr=str(receiver.epr), brit=str(self.bin / 'brit'), path=self.path,
-                    receiver=role(receiver), carrier=role(self.left),
+                    root=str(receiver.checkout), receiver=role(receiver), carrier=role(self.left),
                     signers=[role(self.left), role(self.right)])
 
     def berth_calls(self):
@@ -245,6 +292,6 @@ class Household:
 
 
 if __name__ == '__main__':
-    mode, target = sys.argv[1:]
-    require(mode == 'serve', 'expected serve')
-    sys.exit(supervise(target))
+    mode, *target = sys.argv[1:]
+    require(mode in ('alone', 'serve'), 'expected alone or serve')
+    sys.exit(supervise(*target) if mode == 'serve' else alone())

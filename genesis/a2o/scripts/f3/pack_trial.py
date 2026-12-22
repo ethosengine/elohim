@@ -5,6 +5,10 @@ then fetch DIR HOST 0 in a new process, receive DIR and finally reconcile DIR.
 Historical v2: advertise, send, receive. Only the admitted fold supplies incoming
 messages. Protect the local directories and keep failed trials for inspection.
 root/authority, written with the challenge, names who may take part. The live modes write LIVE.
+
+Every tip needs one note from a listed signer: `F3-tip@1 NONCE TIP PROJECT CLOSURE GRANT`. The note
+carries no authority. It says what to ask this receiver's own epr, once before acceptance and again
+in the hook at each push. Only a matching admission lets a ref move, and nothing skips the question.
 """
 import base64
 from concurrent.futures import ThreadPoolExecutor
@@ -30,10 +34,11 @@ import representative
 
 AUTHOR = '01a293d4-5976-7681-9478-c806123bb594'
 REFS = [f'refs/heads/fixture-{i:02}' for i in range(1, 11)]
-LIVE = dict(epr='epr', brit='brit', path=os.environ['PATH'],
+LIVE = dict(epr='epr', brit='brit', path=os.environ['PATH'], root=str(Path(__file__).resolve().parents[4]),
             receiver=dict(device=DEVICE, session=PEER), carrier=dict(device=SENDER, session=AUTHOR),
             signers=[dict(device=SENDER, session=AUTHOR)])
 TTL = 7200
+ASK_SECONDS = 15
 CHUNK = 600
 
 
@@ -270,6 +275,55 @@ def read_ref(repo, name):
     return run(repo, 'brit', 'rev-parse', name).stdout.decode().strip()
 
 
+def check_answer(asked, code, out):
+    """Raise unless this is an admission of exactly what was asked."""
+    try:
+        answer = json.loads(out)
+    except ValueError:
+        answer = None
+    require(isinstance(answer, dict), 'no-answer: unreadable')
+    for key, value in asked.items():
+        require(answer.get(key) == value, f'wrong-answer: {key}')
+    reason = str(answer.get('reason'))
+    if code == 1 and answer.get('admit') is False:
+        raise ValueError(reason)
+    require(code == 0 and answer.get('admit') is True and reason == 'admitted',
+            'no-answer: exit status and answer disagree')
+    return answer
+
+
+def admit_update(root, notes, ref, tip):
+    """Ask this receiver's epr whether the tip may move the ref now. No clear yes is a refusal."""
+    who = roles(root)
+    nonce = json.loads((root / 'challenge').read_text()).split()[1]
+    found = [(signer, note) for signer in who['signers']
+             for note in observations(notes, signer, who['receiver'], f'F3-tip@1 {nonce} {tip} ')]
+    require(len(found) == 1, 'missing or ambiguous tip note')
+    signer, note = found[0]
+    fields = note['text'].split()
+    require(len(fields) == 6, 'bad tip note')
+    project, closure, grant = fields[3:]
+    argv = [who['epr'], 'flow', 'carry', 'admit-update', '--device', signer['device'], '--grant', grant,
+            '--project', project, '--closure', closure, '--commit', tip, '--ref', ref,
+            '--root', who['root'], '--json']
+    start = time.monotonic()
+    try:
+        result = subprocess.run(argv, cwd=who['root'], stdin=subprocess.DEVNULL,
+                                capture_output=True, timeout=ASK_SECONDS)
+    except subprocess.TimeoutExpired:
+        raise ValueError('no-answer: timeout') from None
+    except OSError as error:
+        raise ValueError(f'no-answer: {error.strerror}') from None
+    print(f'F3 asked: {round((time.monotonic() - start) * 1000)} ms', file=sys.stderr)
+    said = result.stderr.decode(errors='replace')
+    require(result.returncode != 2 or 'admit-update' in said, 'no-answer: this epr has no carry admit-update')
+    said = (said.splitlines() or [''])[0][:200]
+    require(result.returncode in (0, 1), f'no-answer: exit {result.returncode}: {said}')
+    asked = dict(receiver=who['receiver']['device'], signer=signer['device'], grant=grant,
+                 project=project, closure=closure, commit=tip, ref=ref)
+    return check_answer(asked, result.returncode, result.stdout)
+
+
 def guard(root, lines):
     roles(root)
     state = json.loads((root / 'accepted').read_text())
@@ -283,6 +337,7 @@ def guard(root, lines):
     old, new, ref = lines[0].split()
     require(ref in REFS and ((old == base and new in (left, right))
                              or (old in (left, right) and new == merge)), 'private edge refused')
+    admit_update(root, state['notes'], ref, new)
 
 
 def push(source, dest, ref, old, label):
@@ -294,31 +349,56 @@ def clean(repo):
     require(not list((repo / 'objects').glob('tmp_objdir-incoming-*')), 'abandoned quarantine')
 
 
-def accept(root, notes):
-    carrier = roles(root)['carrier']['device']
+def preflight(root, notes, source):
+    """Check the offer and unpack it into source. Nothing else is written."""
+    roles(root)
     head = json.loads((root / 'challenge').read_text())
     nonce = head.split()[1]
     request, tips, pack = unpack(root, head, notes)
-    base, left, right, merge = tips
-    peer = root / 'peer'
     require(not (root / 'accepted').exists(), 'replay')
-    before = objects(peer)
-    require(not before.intersection(tips[1:]), 'tips already present')
+    require(not objects(root / 'peer').intersection(tips[1:]), 'tips already present')
+    stage(source, nonce, tips, pack)
+    return request, tips
+
+
+def accept(root, notes):
     with tempfile.TemporaryDirectory(dir=root) as scratch:
         source = Path(scratch) / 'stage'
-        stage(source, nonce, tips, pack)
-        # Freeze only the signed observations used by this request. O_EXCL
-        # consumes the challenge before any receiver mutation.
-        selected = [n for n in notes if n.get('text', '').startswith(
-            (f'F3-pack@2 {nonce} ', f'F3-part@2 {nonce} ', f'F3-pack@3 {nonce} ', f'F3-records@3 {nonce} ')) and n.get('from_device') == carrier]
-        unique(root / 'accepted', dict(notes=selected, receipt=request['cid'], before=sorted(before)))
-        source.rename(root / 'source')
+        request, tips = preflight(root, notes, source)
+        # A refusal here leaves the challenge unused, so its cause can be put right.
+        for tip in tips[1:]:
+            admit_update(root, notes, REFS[0], tip)
+        retain(root, notes, request, tips, source)
+
+
+def retain(root, notes, request, tips, staged):
+    """Consume the challenge, install the hook and keep both tips. Moves no branch: each push asks."""
+    who = roles(root)
+    nonce = json.loads((root / 'challenge').read_text()).split()[1]
+    base = tips[0]
+    peer = root / 'peer'
+    before = objects(peer)
+    # Freeze only the signed observations used by this request. O_EXCL
+    # consumes the challenge before any receiver mutation.
+    offers = tuple(f'F3-{kind} {nonce} ' for kind in ('pack@2', 'part@2', 'pack@3', 'records@3'))
+    signers = [signer['device'] for signer in who['signers']]
+    selected = [n for n in notes
+                if (n.get('from_device') == who['carrier']['device'] and n.get('text', '').startswith(offers))
+                or (n.get('from_device') in signers and n.get('text', '').startswith(f'F3-tip@1 {nonce} '))]
+    unique(root / 'accepted', dict(notes=selected, receipt=request['cid'], before=sorted(before)))
     source = root / 'source'
+    staged.rename(source)
     other = root / 'other'
     shutil.copytree(source, other)
     hook = peer / 'hooks/pre-receive'
-    hook.write_text('#!/bin/sh\nexec ' + shlex.join(
-        [sys.executable, '-B', str(Path(__file__).resolve()), 'guard', str(root)]) + '\n')
+    # env -i: nothing the pusher sets reaches the check.
+    env = dict(PATH=who['path'], HOME=str(peer),
+               XDG_DATA_HOME=os.environ.get('XDG_DATA_HOME') or str(Path.home() / '.local/share'))
+    if os.environ.get('BIN_STORE'):
+        env['BIN_STORE'] = os.environ['BIN_STORE']
+    hook.write_text('#!/bin/sh\nexec /usr/bin/env -i ' + shlex.join(
+        [*(f'{key}={value}' for key, value in env.items()),
+         sys.executable, '-B', str(Path(__file__).resolve()), 'guard', str(root)]) + '\n')
     hook.chmod(0o700)
     rejected = push(source, peer, REFS[0], base, 'left')
     require(b'pre-receive hook declined' in rejected.stderr or not rejected.returncode,
@@ -449,6 +529,9 @@ if __name__ == '__main__':
             print(result)
             reply(path, result)
     elif mode == 'guard':
-        guard(path, sys.stdin.read().splitlines())
+        try:
+            guard(path, sys.stdin.read().splitlines())
+        except Exception as error:
+            sys.exit(f'F3 refused: {error}')
     else:
         sys.exit('expected advertise, send or receive')
