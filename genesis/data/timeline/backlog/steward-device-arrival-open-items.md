@@ -4899,3 +4899,10 @@ Found by the independent review of `ccb5dd419`; a cost, not a false green.
 
 Closes when a gate's key leaves out programs that only another project's tests run, with a test that a
 changed lens file holds a bridge key and still moves the `eprfs` key.
+
+## Row 275 — a loopback `--listen` still leaves the peer an IPv6 socket on every interface (OPEN; owner: Shem; devices-share-one-berth, 2026-12-22)
+
+- What is the case: `epr peer serve --listen 127.0.0.1:<port>` sets the peer's IPv4 socket and leaves iroh's default IPv6 socket (`[::]`) bound, because `bind_addr` replaces only the default of the address family it is given. This was read in iroh's documentation and has not been measured here.
+- What is already closed: the same listener no longer asks the router for a port mapping (`port_mapping` in `elohim/eprfs/eprfs-peer/src/endpoint.rs`, unit test `only_a_loopback_listener_turns_port_mapping_off`).
+- Who meets it: a test household whose daemons listen on loopback. The F3 fixture (`genesis/a2o/scripts/f3/household.py`) does not depend on the listener for this, because it runs its daemons in a network namespace that holds only loopback.
+- Next: list the sockets of a daemon started on loopback. If `[::]` is bound, bind `[::1]` beside a loopback IPv4 listener, or bind no IPv6 socket, and assert the bound addresses in a test.
