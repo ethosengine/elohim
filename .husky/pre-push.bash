@@ -3653,6 +3653,19 @@ else
 fi
 # ── Household head: end ────────────────────────────────────────────
 
+# ── Ark release ────────────────────────────────────────────────────
+# A landing whose green gates include elohim-ark registers that ark as a device release and offers
+# it to this person's other devices. Advisory: the script prints what it did not do and exits 0.
+if [ -n "$DEV_LOCAL_SHA" ] && echo " $PROJECTS " | grep -q " elohim-ark "; then
+  READING_STARTED_S=$SECONDS
+  READING_STARTED_AT=$(date -u +%Y-%m-%dT%H:%M:%S.%NZ)
+  GATE_RUN_KIND=pre-push bash genesis/orchestrator/ark-deliver.sh "$DEV_LOCAL_SHA" ||
+    echo "[ark] release not registered (ark-deliver.sh exited $?)"
+  gate_step_reading 0 ark-release ran \
+    "$((SECONDS - READING_STARTED_S))" "$READING_STARTED_AT" "$(date -u +%Y-%m-%dT%H:%M:%S.%NZ)"
+fi
+# ── Ark release: end ───────────────────────────────────────────────
+
 # Stage 1a: advisory brit checks (never fail the push).
 READING_STARTED_S=$SECONDS
 READING_STARTED_AT=$(date -u +%Y-%m-%dT%H:%M:%S.%NZ)

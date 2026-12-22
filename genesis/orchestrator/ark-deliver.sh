@@ -1,0 +1,128 @@
+#!/usr/bin/env bash
+# The landing's ark leg: register the ark this landing's gate built as a release in the device's
+# bin store, and offer it to this person's other devices, so a sibling runs
+# `epr bin follow --tool ark` with no local build. What eprfs-ingest.sh and eprfs-produce.sh are
+# to epr, for a tool with one bin.
+#
+#   ark-deliver.sh <landing-commit>
+#
+# Run from the checkout root by .husky/pre-push.bash after a green `elohim-ark` gate, in the
+# gate's own cargo slot (`cargo-pool key`), so only the crate that names the source commit
+# recompiles.
+#
+# The release names the commit that last changed ark's sources, not the landing: `epr bin
+# source-state` reads it, ARK_SOURCE_COMMIT carries it into `ark --version`, and the store
+# refuses an ark that names another. Moving the device's head is not done here: the commit is
+# published only once this push completes, so the next `epr bin follow --tool ark` lands it.
+#
+# Nothing here fails a push. Every refusal prints one line
+#   [ark] <what was not done> (<reason>)
+# and exits 0. ARK_PRODUCER=off turns the leg off; EPR_PRODUCER_BIN names the driving epr.
+#
+# An offer crosses only with its C level on record (pool-policy.json declared_targets, backlog
+# steward-device-arrival row 29.2), because a sibling draws nothing whose C level is unmeasured.
+# Until that record lists the `elohim` workspace, the release is registered here and not offered.
+set -uo pipefail
+
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+repo="$(pwd -P)"
+landing="${1:-}"
+policy=genesis/agentic/pool-policy.json
+
+skip() {
+  echo "[ark] $1 ($2)"
+  exit 0
+}
+# The first line of a refusal that says something.
+reason_of() {
+  grep -v -e ': pending, not enforced$' -e '^reach: ' -e '^[[:space:]]*$' <<<"$1" | head -n 1 | cut -c1-240
+}
+field() { # field <json> <key>
+  python3 -c 'import json, sys
+try:
+    value = json.loads(sys.argv[1]).get(sys.argv[2])
+except Exception:
+    value = None
+if isinstance(value, bool):
+    value = str(value).lower()
+print(value if isinstance(value, str) else "")' "$1" "$2"
+}
+
+[[ "${ARK_PRODUCER:-on}" == off ]] && skip "release not registered" "ARK_PRODUCER=off"
+[[ -n "$landing" && "$(git rev-parse HEAD 2>/dev/null)" == "$landing" ]] ||
+  skip "release not registered" "HEAD is not the landing commit ${landing:0:12}"
+epr="${EPR_PRODUCER_BIN:-$(node "$here/device-epr.mjs" 2>/dev/null)}"
+[[ -x "$epr" ]] || skip "release not registered" "no device epr"
+state="$("$epr" bin --tool ark source-state --repo "$repo" 2>&1)" ||
+  skip "release not registered" "source-state refused: $(reason_of "$state")"
+source_commit="$(field "$state" head)"
+[[ "$(field "$state" clean)" == true ]] ||
+  skip "release not registered" "ark's sources are dirty in this checkout"
+
+target="${CARGO_TARGET_DIR:-}"
+if [[ -z "$target" ]]; then
+  target="$(cd "$repo/elohim/ark" && bash "$repo/genesis/agentic/bin/cargo-pool" key 2>/dev/null | sed -n 's/^slot_dev=//p')"
+fi
+[[ -n "$target" ]] || skip "release not registered" "this host resolves no cargo slot"
+
+# The build's environment, and with it what the offer can say about its C.
+triple="$(rustc -vV 2>/dev/null | sed -n 's/^host: //p')"
+declared="$(python3 -c 'import json, sys
+target = (json.load(open(sys.argv[1])).get("declared_targets") or {}).get(sys.argv[2])
+if not isinstance(target, dict) or "elohim" not in (target.get("workspaces") or []):
+    sys.exit(0)
+print(target["isa"])
+print(target["cflags"])
+for name, value in (target.get("env") or {}).items():
+    print(f"{name}={value}")' "$repo/$policy" "$triple" 2>/dev/null)"
+target_args=()
+recorded=(--env "ARK_SOURCE_COMMIT=$source_commit")
+export CARGO_TARGET_DIR="$target" RUSTFLAGS="" ARK_SOURCE_COMMIT="$source_commit"
+if [[ -n "$declared" ]]; then
+  mapfile -t lines <<<"$declared"
+  target_args=(--target-isa "${lines[0]}" --target-cflags "${lines[1]}")
+  for name in "CFLAGS_${triple//-/_}" "CXXFLAGS_${triple//-/_}"; do
+    export "$name=${lines[1]}"
+    recorded+=(--env "$name=${lines[1]}")
+  done
+  for line in "${lines[@]:2}"; do export "${line?}"; done
+fi
+
+out="$target/producer-ark"
+mkdir -p "$out" || skip "release not registered" "$out cannot be created"
+(cd "$repo/elohim" && cargo build --locked -p elohim-ark --bin ark --message-format=json) \
+  >"$out/build-messages.json" 2>"$out/build.err" ||
+  skip "release not registered" "the build failed: $(tail -n 1 "$out/build.err" | cut -c1-240)"
+bytes="$target/debug/ark"
+ingested="$("$epr" bin --tool ark ingest "$bytes" --source-commit "$source_commit" --tree-clean true \
+  --gate-run "${GATE_RUN_KIND:-pre-push}" --repo "$repo" 2>"$out/ingest.err")" ||
+  skip "release not registered" "the store refused it: $(reason_of "$ingested
+$(cat "$out/ingest.err")")"
+release="$(field "$ingested" cid)"
+[[ -n "$release" ]] || skip "release not registered" "ingest named no release"
+echo "[ark] release $release registered, built from ${source_commit:0:12}; \`epr bin follow --tool ark\` lands it once ${landing:0:12} is on dev"
+
+not_offered="release $release not offered to this person's other devices"
+[[ -n "$declared" ]] ||
+  skip "$not_offered" "$policy declares no C baseline for the elohim workspace on ${triple:-this host}"
+finding="$(node "$here/c-baseline.mjs" --triple "$triple" 2>"$out/c-baseline.err")" ||
+  skip "$not_offered" "$(reason_of "$finding")"
+while IFS= read -r name; do
+  case "$name" in
+    CARGO_HOME | RUSTUP_HOME | CARGO_TARGET_DIR | CARGO_BUILD_JOBS | RUST_TEST_THREADS | RUST_BACKTRACE | RUST_LOG | RUSTFLAGS) ;;
+    CARGO_* | RUST*) recorded+=(--env "$name=${!name}") ;;
+  esac
+done < <(compgen -e | LC_ALL=C sort)
+said="$("$epr" artifact describe --project elohim-ark --bin ark --rustflags "" \
+  --sources "elohim/ark/build-manifest.json#gate-ark" --crate elohim/ark/cli --repo "$repo" \
+  --out "$out/method.json" "${target_args[@]}" "${recorded[@]}" 2>&1)" ||
+  skip "$not_offered" "describe refused: $(reason_of "$said")"
+input="$("$epr" artifact key --method "$out/method.json" --repo "$repo" --print input 2>"$out/key.err" | tail -n 1)"
+[[ -n "$input" ]] || skip "$not_offered" "key refused: $(reason_of "$(cat "$out/key.err")")"
+said="$(timeout 600 "$epr" artifact put --method "$out/method.json" --input "$input" --bytes "$bytes" \
+  --project elohim-ark --commit "$landing" --release "$release" --release-bin ark \
+  --build-messages "$out/build-messages.json" --cross --repo "$repo" --json 2>"$out/put.err")" ||
+  skip "$not_offered" "put refused: $(reason_of "$said
+$(cat "$out/put.err")")"
+[[ "$(field "$said" crosses)" == true ]] || skip "$not_offered" "put recorded it, but it does not cross"
+echo "[ark] release $release offered to this person's other devices"
