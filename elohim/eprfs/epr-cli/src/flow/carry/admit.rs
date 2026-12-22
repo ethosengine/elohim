@@ -585,7 +585,7 @@ impl Failures {
 }
 
 pub(super) const WINDOW_CHECK: &str = "the carrier saw the run exit inside the grant's window";
-pub(super) const REVOKED_CHECK: &str = "the carrier saw the run exit before the grant was revoked";
+const REVOKED_CHECK: &str = "the carrier saw the run exit before the grant was revoked";
 
 /// The full local audit, as of the carrier's `exitedAt`.
 ///
@@ -675,11 +675,11 @@ fn cite_statement(event: &FlowEvent) -> CiteStatement<'_> {
     ]
 }
 
-/// Every non-void grant Cite on this Commitment folded from `device`.
-fn grant_cites<'a>(
+/// Every non-void grant Cite on this Commitment that `from` accepts by where it was recorded.
+pub(super) fn grant_cites<'a>(
     records: &'a [(Cid, FlowRecord)],
     grant: &Cid,
-    device: &str,
+    from: impl Fn(&FlowEvent) -> bool,
 ) -> Vec<&'a FlowEvent> {
     let kind = format!("{REASON_SLOT_PREFIX}{GRANT_KIND}");
     records
@@ -692,7 +692,7 @@ fn grant_cites<'a>(
             event.action == ReaVerb::Cite
                 && &event.resource == grant
                 && event.classified_as.contains(&kind)
-                && via_device(event) == Some(device)
+                && from(event)
                 && env_values(event, "void").is_empty()
         })
         .collect()
@@ -705,7 +705,7 @@ fn statement_cites<'a>(
     grant: &Cid,
     device: &str,
 ) -> Vec<&'a FlowEvent> {
-    grant_cites(records, grant, device)
+    grant_cites(records, grant, |cite| via_device(cite) == Some(device))
         .into_iter()
         .filter(|cite| !env_values(cite, "grant").is_empty())
         .collect()
@@ -723,7 +723,7 @@ pub(super) fn folded_reading(
     let first = *cites.first()?;
     let mut failures = Failures::default();
     let mut revoked = None;
-    for raw in grant_cites(records, grant, device)
+    for raw in grant_cites(records, grant, |cite| via_device(cite) == Some(device))
         .into_iter()
         .flat_map(|cite| env_values(cite, "revoked_at"))
     {
