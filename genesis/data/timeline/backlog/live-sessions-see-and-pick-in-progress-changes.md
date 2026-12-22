@@ -20,6 +20,7 @@ cites:
   - genesis/docs/superpowers/specs/2026-10-14-live-session-plane-design.md
   - genesis/docs/superpowers/specs/2026-10-27-steward-space-landing-plane-design.md
   - genesis/docs/superpowers/plans/2026-11-02-brit-native-source-loop.md
+  - genesis/data/timeline/backlog/native-dev-d3-fork-preserving-space-head-and-ff-only-mirror.md
   - genesis/research/backstitch-realtime-scm-cross-pollination-2026-08-15.md
   - genesis/a2o/features/devflow/shared-working-versions.feature
 tags: [seed, design-session-input, working-version, live-sessions, brit, attribution, cherry-pick, eprfs, crdt, steward-space, collision]
@@ -114,6 +115,45 @@ Suggestions for the health bar:
 - **Old on purpose is not unhealthy.** Someone who opens last month's version sees "historical", not
   a drained bar.
 - **It says what would restore it**, for example "3 agreed changes to take in, 1 touches your lines".
+
+### A fork is a place, not an illness (ideas)
+
+The operator then widened it:
+
+> "there's more than a health bar analogy..  like if your intentionally exploring diversity,
+> suggesting a fork, shouldn't look "unhealthy"..  it might suggest some visualisation of the fork
+> your on/room your in. That might be the settled head but have a long common ancestor.. like
+> encountering bespoke implementation of divergent networks, or it could be like a button that helps
+> rediscover a map from what it is we're looking at.. to subjectively similar territory that could be
+> searched from the known network commons..."
+
+This corrects the health bar above. A bar assumes one line that everyone should be on. There can be
+many rooms, each with its own agreed head, and none is the top one. So the first question the frame
+answers is **where am I?**, and only then **am I keeping up here?**
+
+- **Place.** Which room or fork this is, whose agreement settles it, and where it parted from the
+  others. A fork that has long since parted can be fully settled in its own right.
+- **Keeping up.** The health bar measures drift only from the line the reader chose to follow.
+  Distance from another fork is shown as distance, in neutral terms, and never drains it.
+- **Leaving on purpose.** Starting a fork is an ordinary act with its own look. It is not a warning.
+- **The map.** One button goes from the artifact in view to its surroundings, of two kinds that must
+  not be blended:
+
+| | Related by descent | Similar territory |
+|---|---|---|
+| Says | These share an ancestor, and parted here | These seem to be about the same thing |
+| Rests on | Recorded history, which can be checked | A judgment, by some chosen measure |
+| Finds | Forks and other networks' own versions | Independent work with no shared history |
+| Must show | The common ancestor and what each side changed | Which measure was used, and that it is a suggestion |
+
+Picking works across the map too: taking one good idea from a distant fork, with its credit, without
+joining that fork. Similar work with no common ancestor cannot be compared as a fork; it can be read,
+cited and learned from.
+
+Two boundaries come with it. The map shows only what the reader is allowed to know exists: a private
+fork is not drawn, or even counted. And searching the commons can reveal what someone is working on,
+so a search made from an unfinished or private artifact stays on the device unless they choose
+otherwise.
 
 ## What happened
 
@@ -215,6 +255,10 @@ second store, is the first design question.
 10. What puts someone outside the live room: opening an old version, losing every peer, falling behind
     by some amount, or leaving the branch's audience? Should each look different?
 11. What feeds the health bar, and does a higher-stakes artifact drain faster for the same drift?
+
+12. Who names a room, and how does a reader tell a settled fork from an abandoned one?
+13. Whose measure of "similar" does the map use, can the reader change it, and how does it avoid
+    always leading back to the biggest network?
 
 This involves synced data, so the `p2p-design-gate` and `local-first` readings come before any
 design.
