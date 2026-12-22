@@ -181,6 +181,8 @@ log, refused, age, delay, *words = sys.argv[1:]
 asked = dict(zip(words[3::2], words[4::2]))
 with open(log, 'a') as out:
     print(asked['--project'], file=out)
+with open(log + '-about', 'a') as out:
+    print(asked['--ref'], asked['--commit'], file=out)
 time.sleep(float(delay))
 admit = asked['--project'] != refused
 as_of = (datetime.now(timezone.utc) - timedelta(seconds=float(age))).isoformat() if age else 'just now'
@@ -272,6 +274,45 @@ class Unanswered(Refusals):
                 self.assertEqual(log.read_text().split(), projects[:i + 1])
                 kept_without_asking(root, notes)
                 self.not_pushed(root, trial.REFS[0], base, 'left', 'candidate-untested$')
+
+    def test_question_names_the_ref_and_commit_being_pushed(self):
+        """An honest answer to a question about another ref would admit just as well."""
+        with tempfile.TemporaryDirectory() as tmp:
+            body, log = self.answering(tmp)
+            root, notes, (base, left, right, merge) = self.receiver(tmp, body)
+            kept_without_asking(root, notes)
+            about = Path(f'{log}-about')
+            for ref, old, label, tip in [(trial.REFS[1], base, 'left', left), (trial.REFS[2], base, 'right', right),
+                                         (trial.REFS[1], left, 'merge', merge)]:
+                with self.subTest(ref=ref, label=label):
+                    about.unlink(missing_ok=True)
+                    result = trial.push(root / 'source', root / 'peer', ref, old, label)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(about.read_text(), f'{ref} {tip}\n')
+                    self.assertEqual(trial.read_ref(root / 'peer', ref), tip)
+            self.assertEqual(trial.read_ref(root / 'peer', trial.REFS[0]), base)
+
+    def test_acceptance_asks_about_all_three_tips(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            body, log = self.answering(tmp)
+            root, notes, tips = self.receiver(tmp, body)
+            trial.accept(root, notes)
+            self.assertEqual(Path(f'{log}-about').read_text().splitlines(),
+                             [f'{trial.REFS[0]} {tip}' for tip in tips[1:]])
+
+    def test_each_sign_of_admission_is_needed(self):
+        """The comparison alone, on answers that match their question and lack one sign of a yes."""
+        now = datetime.now(timezone.utc)
+        whole = dict(ref='r', admit=True, reason='admitted', asOf=now.isoformat())
+
+        def check(code=0, **change):
+            return trial.check_answer(dict(ref='r'), now, now, code, json.dumps(dict(whole, **change)))
+
+        self.assertEqual(check(), whole)
+        for change in (dict(code=1), dict(admit=False), dict(admit=1), dict(admit=None), dict(reason='admitted?'),
+                       dict(reason=None)):
+            with self.subTest(change), self.assertRaisesRegex(ValueError, '^no-answer: exit status and answer'):
+                check(**change)
 
     def test_unusable_project_list_is_refused(self):
         """Every question asked here would be admitted, so only the list can refuse."""
