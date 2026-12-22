@@ -49,10 +49,10 @@
 //! - the record's `closure` and its `inputsHash` both equal the requested closure (an
 //!   `inputsHash` for another closure is the latest-put-wins case: the attestation the carrier
 //!   read at that commit is another run's);
-//! - the verdict's `observedAt` equals the record's `builtAt` floored to the whole second, as
-//!   instants. `emitGateVerdict` (gate-evidence.mjs) writes `observedAt` as
+//! - the verdict's `observedAt` and the record's `builtAt` fall in the same whole second, both
+//!   floored. `emitGateVerdict` (gate-evidence.mjs) writes `observedAt` as
 //!   `new Date(builtAt).toISOString()` with the milliseconds stripped, while brit's `builtAt`
-//!   keeps its sub-second digits;
+//!   keeps its sub-second digits, and so does the `observedAt` of a typed verdict;
 //! - the verdict's `agentId` equals the record's, compared only when the verdict carries one: a
 //!   `gate-verdict@1` carries none today, since `build put` prints a bare CID.
 //!
@@ -66,7 +66,7 @@
 //! Otherwise the verdict pairs:
 //! 1. with the records that ran to a zero exit and agree with it on every field above: the
 //!    verdict is that run's, judged as of its `exitedAt`;
-//! 2. else with a stopped record whose `builtAt` floored to the second equals the verdict's
+//! 2. else with a stopped record whose `builtAt` is in the same second as the verdict's
 //!    `observedAt`: that verdict is the stopped run's, and refuses `carrier-stopped`;
 //! 3. else, when a stopped record without a `builtAt` exists, with it: `carrier-stopped`;
 //! 4. else it agrees with no record: `carrier-record-mismatch`.
@@ -574,7 +574,8 @@ fn claim_grant<'a>(records: &'a [(Cid, FlowRecord)], carry: &Cid) -> FlowResult<
     }
 }
 
-/// `time` with its sub-second part dropped, the precision `emitGateVerdict` writes `observedAt` at.
+/// `time` with its sub-second part dropped, the precision `emitGateVerdict` writes `observedAt` at
+/// and the finest every kind of verdict keeps.
 fn whole_second(time: DateTime<Utc>) -> DateTime<Utc> {
     DateTime::from_timestamp(time.timestamp(), 0).unwrap_or(time)
 }
@@ -702,7 +703,7 @@ pub(crate) fn judge(scan: &CarrierScan, grant: &Cid, verdict: &FlowEvent) -> Jud
     let same_second = |record: &CarrierRecord| {
         observed
             .zip(record.built_at)
-            .is_some_and(|(observed, built)| observed == whole_second(built))
+            .is_some_and(|(observed, built)| whole_second(observed) == whole_second(built))
     };
     let (stopped, clean): (Vec<&CarrierRecord>, Vec<&CarrierRecord>) =
         named.iter().partition(|record| record.stopped.is_some());
@@ -1147,5 +1148,50 @@ mod tests {
             judge(&scan, &grant, &verdict(&candidate, grant)),
             Judgement::CandidateMachinery
         ));
+    }
+
+    /// A typed verdict keeps `builtAt` whole and an untyped one cuts it to the second. Both name
+    /// the run, whether it finished clean or was stopped; the seconds either side do not.
+    #[test]
+    fn judge_pairs_a_verdict_with_a_run_by_the_second_at_either_precision() {
+        let grant = cid("grant");
+        let clean = record(Machinery::ExecRoot(EXEC_ROOT.into()), Some(grant));
+        let mut stopped = clean.clone();
+        stopped.stopped = Some(Stopped::Deadline);
+        let judged = |record: &CarrierRecord, observed: &str| {
+            let mut verdict = verdict(record, grant);
+            verdict
+                .classified_as
+                .retain(|slot| !slot.starts_with("env:observedAt="));
+            verdict
+                .classified_as
+                .push(format!("env:observedAt={observed}"));
+            let scan = CarrierScan {
+                records: vec![record.clone()],
+                malformed: Vec::new(),
+            };
+            judge(&scan, &grant, &verdict)
+        };
+        for same in ["2026-11-29T10:20:30Z", "2026-11-29T10:20:30.123456Z"] {
+            assert!(
+                matches!(judged(&clean, same), Judgement::Agrees(..)),
+                "{same}"
+            );
+            assert!(
+                matches!(
+                    judged(&stopped, same),
+                    Judgement::Stopped(Stopped::Deadline)
+                ),
+                "{same}"
+            );
+        }
+        for other in ["2026-11-29T10:20:29.999Z", "2026-11-29T10:20:31Z"] {
+            for record in [&clean, &stopped] {
+                assert!(
+                    matches!(judged(record, other), Judgement::Mismatch(_)),
+                    "{other}"
+                );
+            }
+        }
     }
 }

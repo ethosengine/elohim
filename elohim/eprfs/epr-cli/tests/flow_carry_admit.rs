@@ -4414,10 +4414,10 @@ fn a_cite_wider_than_the_commitment_held_here_still_admits() {
     assert_eq!(answer["reason"], "admitted", "{answer:#}");
 }
 
-/// Pinned limit, on the refusing side: a typed green states brit's `builtAt` whole, and the shared
-/// reading compares it with the record's cut to the second, so an honest carried one is disputed.
+/// A typed green states brit's `builtAt` whole and an untyped one cuts it to the second; beside an
+/// honest carrier record both admit, and a time one second off is disputed.
 #[test]
-fn a_carried_typed_green_that_keeps_its_sub_seconds_is_disputed() {
+fn a_carried_typed_green_pairs_with_its_carrier_record_by_the_second() {
     let (_keys, a, b) = household();
     let (signer, grant) = (a.did(), grant_text());
     let slot = |event: &FlowEvent, name: &str| {
@@ -4458,7 +4458,11 @@ fn a_carried_typed_green_that_keeps_its_sub_seconds_is_disputed() {
     };
     b.hears(&signer);
     for (time, reason) in [
-        (observed.clone(), "candidate-disputed"),
+        (observed.clone(), "admitted"),
+        (
+            (built - TimeDelta::seconds(1)).to_rfc3339(),
+            "candidate-disputed",
+        ),
         // The same green and the same record, with the time cut as an untyped green states it.
         (as_emitted(&observed), "admitted"),
     ] {
