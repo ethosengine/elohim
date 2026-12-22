@@ -572,6 +572,10 @@ impl Store {
         Ok((cid.clone(), self.artifact(&cid)?.join(name)))
     }
 
+    /// The tool whose releases this store holds.
+    pub fn tool(&self) -> &str {
+        &self.tool
+    }
     /// Absolute store root, for native filesystem adapters only.
     pub fn root(&self) -> &Path {
         &self.root

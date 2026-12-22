@@ -103,6 +103,8 @@ struct State {
     dirty_in: Vec<PathBuf>,
     /// A release another session lands while this follow reads R's status (after its head read).
     status_move: Option<String>,
+    /// The commit that last changed the tool's declared sources, by the revision asked.
+    last_change: BTreeMap<String, String>,
 }
 struct Fake {
     state: Arc<Mutex<State>>,
@@ -143,6 +145,10 @@ impl Runner for Fake {
                         String::new()
                     }
                 }
+                "log" => match s.last_change.get(&a[3]) {
+                    Some(commit) => out.clone_from(commit),
+                    None => success = false,
+                },
                 "ls-tree" => out = format!("160000 commit {}\telohim/brit", s.head),
                 "merge-base" => {
                     success = if a.last().unwrap().starts_with("refs/") {
@@ -207,6 +213,9 @@ impl Runner for Fake {
                             0o755,
                         )?;
                     }
+                    if let Some(Some(commit)) = c.env.get("ARK_SOURCE_COMMIT") {
+                        atomic_bytes(&debug.join("ark"), &ark_script(commit), 0o755)?;
+                    }
                 } else {
                     success = false;
                 }
@@ -263,6 +272,8 @@ impl Runner for Fake {
                 success = !s.install_fail;
             } else if self.tool == "brit" {
                 out = format!("brit fixture\nsource HEAD: {}\n", s.head);
+            } else if self.tool == "ark" {
+                out = fs::read_to_string(&c.program)?;
             } else {
                 out=json!({"id":"elohim-epr-cli","version":"fixture","cid":file_cid(Path::new(&c.program))?}).to_string();
             }
@@ -300,6 +311,10 @@ impl Runner for Fake {
         }
         self.run(c).map_err(CommandError::from)
     }
+}
+/// An ark that answers `--version` as the real one does: its version, then its source commit.
+fn ark_script(commit: &str) -> Vec<u8> {
+    format!("ark 0.0.0\nsource HEAD: {commit}\n").into_bytes()
 }
 struct Fixture {
     tmp: tempfile::TempDir,
@@ -6272,4 +6287,117 @@ fn the_published_ref_is_named_remote_tracking_first() {
     let local = f.store.published_on(f.tmp.path(), &head).unwrap();
     assert_eq!(local, "refs/heads/dev");
     assert!(is_local_ref(&local) && !is_local_ref("refs/remotes/origin/dev"));
+}
+
+/// `bin:ark` as the workspace manifest declares it, at `head`, with its sources last changed at
+/// `source`.
+fn ark_fixture(head: &str, source: &str) -> Fixture {
+    let f = Fixture::new("ark");
+    {
+        let mut state = f.state.lock().unwrap();
+        state.head = head.into();
+        state.build_success = true;
+        for revision in ["HEAD", head, source] {
+            state.last_change.insert(revision.into(), source.into());
+        }
+    }
+    f
+}
+
+#[test]
+fn a_follow_builds_ark_from_the_commit_that_last_changed_its_sources() {
+    let (head, source) = ("b".repeat(40), "c".repeat(40));
+    let f = ark_fixture(&head, &source);
+    let state = f.store.source_state(f.tmp.path()).unwrap();
+    assert_eq!(state["head"], source);
+
+    let release = f
+        .store
+        .build_release(f.tmp.path(), &source, "test", &mut Vec::new(), &|_| None)
+        .unwrap();
+    assert_eq!(release.provenance.source_commit, source);
+    let calls = f.state.lock().unwrap().calls.clone();
+    let build = calls
+        .iter()
+        .find(|c| c.program == "cargo" && c.args[0] == "build")
+        .unwrap();
+    assert_eq!(
+        build.args,
+        ["build", "--locked", "--bin", "ark", "--offline"]
+    );
+    assert!(build.cwd.as_ref().unwrap().ends_with("elohim/ark/cli"));
+    assert_eq!(
+        build.env.get("ARK_SOURCE_COMMIT"),
+        Some(&Some(source.clone()))
+    );
+    f.store
+        .land(&release.cid, &source, f.tmp.path(), Transition::Forward)
+        .unwrap();
+    assert!(f.store.current_artifact().unwrap().1.ends_with("ark"));
+}
+
+#[test]
+fn the_store_refuses_an_ark_built_from_another_commit_than_the_one_named() {
+    let (head, source) = ("b".repeat(40), "c".repeat(40));
+    let f = ark_fixture(&head, &source);
+    let binary = f.tmp.path().join("ark");
+    for body in [
+        ark_script(&head),
+        ark_script("unknown"),
+        b"ark 0.0.0\n".to_vec(),
+    ] {
+        atomic_bytes(&binary, &body, 0o755).unwrap();
+        let refusal = f
+            .store
+            .ingest(
+                &binary,
+                &IngestOptions {
+                    source_commit: Some(source.clone()),
+                    tree_clean: Some(true),
+                    gate_run: Some("test".into()),
+                    ..Default::default()
+                },
+            )
+            .unwrap_err();
+        assert_eq!(refusal.kind, "source-mismatch");
+        assert_eq!(
+            refusal.detail,
+            format!("ark --version does not report source HEAD: {source}")
+        );
+    }
+    assert!(f.store.head("current").is_none());
+}
+
+#[test]
+fn a_later_commit_that_left_the_sources_alone_built_the_same_ark() {
+    let (head, source) = ("b".repeat(40), "c".repeat(40));
+    let f = ark_fixture(&head, &source);
+    let repo = f.tmp.path();
+    assert!(f.store.built_from(repo, &source, &source));
+    assert!(f.store.built_from(repo, &head, &source));
+    assert!(!f.store.built_from(repo, &head, &"d".repeat(40)));
+    // Unknown here, and not a commit at all.
+    assert!(!f.store.built_from(repo, &"e".repeat(40), &source));
+    assert!(!f.store.built_from(repo, "--output=x", &source));
+    // epr names the checkout's HEAD: only the exact commit is its own.
+    let epr = Fixture::new("epr");
+    assert!(!epr.store.built_from(repo, &head, &source));
+}
+
+#[test]
+fn gc_keeps_the_release_a_live_process_executes() {
+    let f = Fixture::new("epr");
+    let running = f.release("still-running");
+    age(&f, &running, "2026-01-01T00:00:00Z");
+    let at = parse_time("2026-11-26T00:00:00Z");
+    let exe = f.path("proc/7/exe");
+    fs::create_dir_all(exe.parent().unwrap()).unwrap();
+    let held = f.store.root.canonicalize().unwrap().join(&running.cid);
+    std::os::unix::fs::symlink(held.join("epr"), &exe).unwrap();
+    let kept = f.store.gc(&f.path("proc"), at).unwrap();
+    assert_eq!(kept["removed"], json!([]));
+
+    fs::remove_file(&exe).unwrap();
+    let removed = f.store.gc(&f.path("proc"), at).unwrap();
+    assert_eq!(removed["removed"], json!([running.cid]));
 }

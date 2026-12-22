@@ -804,44 +804,14 @@ impl Store {
     }
     /// Source closure from Cargo metadata, falling back conservatively to the entire checkout.
     pub fn source_paths(&self, repo: &Path) -> Vec<String> {
+        if let Some(dir) = self.declared_dir() {
+            return self.step_paths(repo, &format!("{dir}/build-manifest.json"), &[dir]);
+        }
         if self.peer_first {
             // A consumer may have no compiler. The audited bin-build view is tracked
             // alongside the code, and the view itself participates in the comparison.
             let file = "elohim/eprfs/bin-build-view.json";
-            let view: Option<Value> = self
-                .git(repo, &["show", &format!("HEAD:{file}")])
-                .ok()
-                .and_then(|text| serde_json::from_str(&text).ok());
-            let Some(sources) = view
-                .as_ref()
-                .and_then(|v| v.pointer("/steps/bin-build/inputs/sources"))
-                .and_then(Value::as_array)
-                .filter(|s| !s.is_empty())
-            else {
-                return vec![".".into()];
-            };
-            let mut paths =
-                std::collections::BTreeSet::from([file.to_string(), "elohim/eprfs".into()]);
-            for source in sources {
-                let Some(source) = source.as_str() else {
-                    return vec![".".into()];
-                };
-                let path = source.strip_suffix("/**").unwrap_or(source);
-                if path.is_empty()
-                    || path.contains(['*', '?', '[', ':'])
-                    || !Path::new(path)
-                        .components()
-                        .all(|c| matches!(c, std::path::Component::Normal(_)))
-                    || !repo.join(path).exists()
-                {
-                    return vec![".".into()];
-                }
-                let package = path
-                    .strip_suffix("/src")
-                    .filter(|p| repo.join(p).join("Cargo.toml").is_file());
-                paths.insert(package.unwrap_or(path).to_string());
-            }
-            return paths.into_iter().collect();
+            return self.step_paths(repo, file, &[file, "elohim/eprfs"]);
         }
         // Resolve for the host that builds epr only: unfiltered, an offline resolve needs every
         // platform's crates (android_system_properties, …) that no host build downloads, so cargo
@@ -897,6 +867,86 @@ impl Store {
         }
         paths.into_iter().collect()
     }
+    /// The directory a repository tool declares as its own (`source.path`), whose build manifest
+    /// names every source it is built from; None for one whose closure is asked of cargo.
+    fn declared_dir(&self) -> Option<&str> {
+        let source = &self.config.source;
+        source["path"]
+            .as_str()
+            .filter(|_| source["kind"] == "repository")
+    }
+    /// The declared sources of every step in the committed `file`, with `always` added; the
+    /// whole checkout when any of them cannot be read as a path.
+    fn step_paths(&self, repo: &Path, file: &str, always: &[&str]) -> Vec<String> {
+        let view: Option<Value> = self
+            .git(repo, &["show", &format!("HEAD:{file}")])
+            .ok()
+            .and_then(|text| serde_json::from_str(&text).ok());
+        let sources: Vec<&Value> = view
+            .as_ref()
+            .and_then(|v| v["steps"].as_object())
+            .into_iter()
+            .flat_map(|steps| steps.values())
+            .filter_map(|step| step["inputs"]["sources"].as_array())
+            .flatten()
+            .collect();
+        if sources.is_empty() {
+            return vec![".".into()];
+        }
+        let mut paths: std::collections::BTreeSet<String> =
+            always.iter().map(|path| (*path).to_owned()).collect();
+        for source in sources {
+            let Some(source) = source.as_str() else {
+                return vec![".".into()];
+            };
+            let path = source.strip_suffix("/**").unwrap_or(source);
+            if path.is_empty()
+                || path.contains(['*', '?', '[', ':'])
+                || !Path::new(path)
+                    .components()
+                    .all(|c| matches!(c, std::path::Component::Normal(_)))
+                || !repo.join(path).exists()
+            {
+                return vec![".".into()];
+            }
+            let package = path
+                .strip_suffix("/src")
+                .filter(|p| repo.join(p).join("Cargo.toml").is_file());
+            paths.insert(package.unwrap_or(path).to_string());
+        }
+        paths.into_iter().collect()
+    }
+    /// The commit that last changed `paths` at `revision`. A tool that declares its directory is
+    /// built from it, as a gitlink's pin is: a commit elsewhere in the repository asks for no
+    /// new release, and two checkouts with the same sources name the same commit, so one can
+    /// draw what the other built.
+    fn last_change(&self, repo: &Path, revision: &str, paths: &[String]) -> Result<String> {
+        let mut args = vec!["log", "-1", "--format=%H", revision, "--"];
+        args.extend(paths.iter().map(String::as_str));
+        let commit = self.git(repo, &args)?;
+        if commit.is_empty() {
+            return Err(Refusal::new(
+                "source-mismatch",
+                format!(
+                    "no commit in the history of {revision} touches the {} sources",
+                    self.tool
+                ),
+            ));
+        }
+        Ok(commit)
+    }
+    /// Whether a release built at `revision` was built from `commit`: the same commit, or, for a
+    /// tool that declares its directory, a later one that changed none of its sources. A revision
+    /// this checkout does not hold is no.
+    pub fn built_from(&self, repo: &Path, revision: &str, commit: &str) -> bool {
+        revision == commit
+            || (self.declared_dir().is_some()
+                && revision.len() == 40
+                && revision.bytes().all(|b| b.is_ascii_hexdigit())
+                && self
+                    .last_change(repo, revision, &self.source_paths(repo))
+                    .is_ok_and(|last| last == commit))
+    }
     /// The host target triple `rustc -vV` reports, or None when rustc cannot answer.
     fn host_triple(&self) -> Option<String> {
         let output = self
@@ -937,8 +987,12 @@ impl Store {
                 "closure":[{"path":path,"tree":sha}],
                 "closureCid":BlobCid::compute_bytes(lines.as_bytes()).to_string()}));
         }
-        let head = self.git(repo, &["rev-parse", "HEAD"])?;
         let paths = self.source_paths(repo);
+        let head = if self.declared_dir().is_some() {
+            self.last_change(repo, "HEAD", &paths)?
+        } else {
+            self.git(repo, &["rev-parse", "HEAD"])?
+        };
         let mut args = vec!["status", "--porcelain", "--untracked-files=normal", "--"];
         args.extend(paths.iter().map(String::as_str));
         let dirty = self.git(repo, &args)?;
@@ -1051,6 +1105,13 @@ impl Store {
         }
         .join("modules/elohim/brit"))
     }
+    /// Where cargo builds this tool: the directory of its declared `source.manifest`.
+    pub(super) fn cargo_dir(&self) -> &str {
+        self.config.source["manifest"]
+            .as_str()
+            .and_then(|manifest| manifest.strip_suffix("/Cargo.toml"))
+            .unwrap_or("elohim/eprfs")
+    }
     /// Resolve the build target while reading the environment through `env`.
     pub(super) fn build_target_with(
         &self,
@@ -1065,7 +1126,7 @@ impl Store {
                 .to_string_lossy(),
             ["key"],
         );
-        spec.cwd = Some(repo.join("elohim/eprfs"));
+        spec.cwd = Some(repo.join(self.cargo_dir()));
         let output = self.run(&spec)?;
         output
             .stdout

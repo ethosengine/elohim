@@ -381,6 +381,12 @@ impl Store {
         }
         Ok(())
     }
+    /// Whether this tool's `--version` proves its bytes by a `source HEAD: <commit>` line: one
+    /// built from a declared `source.path` (brit's submodule, ark's directory). A registry entry
+    /// may name brit alone. epr declares no path and names the CID of its own bytes instead.
+    fn names_its_source(&self) -> bool {
+        self.tool == "brit" || self.config.source["path"].is_string()
+    }
     pub(super) fn identity(
         &self,
         directory: &Path,
@@ -463,7 +469,7 @@ impl Store {
                 ));
             }
             Ok(identity["version"].as_str().map(str::to_owned))
-        } else if self.tool == "brit" {
+        } else if self.names_its_source() {
             if commit.len() == 40
                 && commit.bytes().all(|b| b.is_ascii_hexdigit())
                 && !out
@@ -473,7 +479,10 @@ impl Store {
             {
                 return Err(Refusal::new(
                     "source-mismatch",
-                    format!("brit --version does not report source HEAD: {commit}"),
+                    format!(
+                        "{} --version does not report source HEAD: {commit}",
+                        self.tool
+                    ),
                 ));
             }
             Ok(out.stdout.lines().next().map(str::to_owned))

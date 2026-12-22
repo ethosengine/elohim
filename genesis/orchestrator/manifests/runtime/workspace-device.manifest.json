@@ -11,6 +11,10 @@
     {
       "channel": "bin:brit",
       "mode": "apply"
+    },
+    {
+      "channel": "bin:ark",
+      "mode": "apply"
     }
   ],
   "tools": {
@@ -79,6 +83,27 @@
           "repo": "ethosengine/brit",
           "check": "Tests pass"
         }
+      }
+    },
+    "ark": {
+      "bins": [
+        "ark"
+      ],
+      "aliases": {},
+      "candidateEnv": {},
+      "longRunning": [
+        [
+          "run"
+        ]
+      ],
+      "source": {
+        "kind": "repository",
+        "manifest": "elohim/ark/cli/Cargo.toml",
+        "path": "elohim/ark",
+        "publishedRef": [
+          "refs/heads/dev",
+          "refs/remotes/origin/dev"
+        ]
       }
     }
   }
