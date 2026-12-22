@@ -57,6 +57,8 @@ SCRUB = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_PREFIX", "GIT_COMMON
 TMP = Path(tempfile.mkdtemp(prefix="epr-format-test-"))
 BASE_ENV = {k: v for k, v in os.environ.items() if k not in SCRUB}
 BASE_ENV.update({
+    # A fresh HOME hides the toolchain, and rustup would download one mid-test.
+    "RUSTUP_HOME": os.environ.get("RUSTUP_HOME") or str(Path.home() / ".rustup"),
     "HOME": str(TMP), "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null",
     "GIT_AUTHOR_NAME": "F", "GIT_AUTHOR_EMAIL": "f@example.test",
     "GIT_COMMITTER_NAME": "F", "GIT_COMMITTER_EMAIL": "f@example.test",
