@@ -577,6 +577,12 @@ are recorded in the design's last section. The contextual-authority design faile
 
 State: waits on F6-standing, C and D.
 
+Two stations stand beside it since 2026-12-22. The first needs no DNA change and comes before F6; the
+second waits for F6.
+
+- [ ] **F6-signer-read** — the key that signed a build record is read as one device's, as claimed by more than one, or as nobody's (serves build-earns-reach-by-attestation)
+- [ ] **F6-recovery-after** — a recovery share is stored on a device only after the network itself holds that a record's named issuer is its author (serves build-earns-reach-by-attestation)
+
 F6-standing and F6 were held from 2026-11-19 to 2026-11-22 because nothing in the register
 stated reach across principals. The habit `build-earns-reach-by-attestation`
 (`genesis/orchestrator/.epr-meta/`, unwired) states it since 2026-11-22 (§10), so both are
