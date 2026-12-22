@@ -88,6 +88,7 @@ struct ProvenAttestation {
     pub issuer_cid: String,
     pub metadata_json: String,
     pub issued_seq: u32,
+    pub newer_unread: bool,
 }
 
 /// Mirror of `content_store::attestation::ProvenAttestations`.
@@ -604,7 +605,7 @@ async fn get_governance_action_with_children_returns_parent_and_votes() -> Resul
 }
 
 // ---------------------------------------------------------------------------
-// Scenarios 8 to 16: an attestation is reported only for an issuer that signed it
+// Scenarios 8 to 17: an attestation is reported only for an issuer that signed it
 // ---------------------------------------------------------------------------
 
 /// Two agents on one conductor, and one attestation Alice issued about herself.
@@ -615,6 +616,7 @@ struct IssuedByAlice {
     conductor: SweetConductor,
     alice: SweetCell,
     bob: SweetCell,
+    alice_host: HostFnCaller,
     bob_host: HostFnCaller,
     issued: AttestationOutput,
     /// The attestation entry, exactly as Alice created it.
@@ -660,6 +662,7 @@ impl IssuedByAlice {
             .await;
         assert_eq!(issued.issuer_cid, alice.agent_pubkey().to_string());
 
+        let alice_host = HostFnCaller::create(alice.cell_id(), &conductor.raw_handle(), &dna).await;
         let bob_host = HostFnCaller::create(bob.cell_id(), &conductor.raw_handle(), &dna).await;
         let ((entry_action, entry), (link_action, subject_link)) =
             entry_and_subject_link(&bob_host, &alice, &issued.cid).await?;
@@ -667,6 +670,7 @@ impl IssuedByAlice {
             conductor,
             alice,
             bob,
+            alice_host,
             bob_host,
             issued,
             entry,
@@ -694,16 +698,20 @@ impl IssuedByAlice {
 
     /// Bob links `target` from the subject, as Alice linked her entry.
     async fn bob_links(&self, target: AnyLinkableHash) {
+        self.links(&self.bob_host, target).await;
+    }
+
+    /// The agent behind `host` links `target` from the subject.
+    async fn links(&self, host: &HostFnCaller, target: AnyLinkableHash) {
         let link = &self.subject_link;
-        self.bob_host
-            .create_link(
-                link.base_address.clone(),
-                target,
-                link.zome_index,
-                link.link_type,
-                link.tag.clone(),
-            )
-            .await;
+        host.create_link(
+            link.base_address.clone(),
+            target,
+            link.zome_index,
+            link.link_type,
+            link.tag.clone(),
+        )
+        .await;
     }
 
     fn alices_row(&self) -> (String, String) {
@@ -734,15 +742,18 @@ impl IssuedByAlice {
 
     /// How many linked entries Alice's read counts as unproven.
     async fn unproven(&self) -> u32 {
-        let read: ProvenAttestations = self
-            .conductor
+        self.proven().await.unproven
+    }
+
+    /// Alice's whole reading of the subject.
+    async fn proven(&self) -> ProvenAttestations {
+        self.conductor
             .call(
                 &self.alice.zome("content_store"),
                 "get_proven_attestations_for_subject",
                 self.issued.subject_cid.clone(),
             )
-            .await;
-        read.unproven
+            .await
     }
 }
 
@@ -1007,6 +1018,27 @@ async fn an_attestation_is_reported_beside_many_links_by_another_agent() -> Resu
         150,
         "read or not, each is counted"
     );
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "Requires packed DNA from Jenkins pipeline (just pack in dna/elohim)"]
+async fn only_the_issuers_own_later_unread_link_puts_its_attestation_in_doubt() -> Result<()> {
+    let fixture = IssuedByAlice::new().await?;
+    let missing = EntryHash::with_data_sync(&retitled(&fixture.entry, "never committed")?);
+
+    for (host, in_doubt) in [(&fixture.bob_host, false), (&fixture.alice_host, true)] {
+        fixture.links(host, missing.clone().into()).await;
+        let read = fixture.proven().await;
+        let rows: Vec<_> = read
+            .attestations
+            .iter()
+            .map(|row| (row.cid.as_str(), row.newer_unread))
+            .collect();
+        assert_eq!(rows, [(fixture.issued.cid.as_str(), in_doubt)]);
+        // Both links lead to one entry.
+        assert_eq!(read.unproven, 1);
+    }
     Ok(())
 }
 

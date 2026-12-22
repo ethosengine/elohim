@@ -152,15 +152,14 @@ pub(crate) fn withdrawn_by_author(author: &str, deleted_by: &[String]) -> bool {
 }
 
 /// Takes at most `limit` items, letting authors take turns: the newest item of
-/// each author, then the next newest of each, and so on. Also returns how many
-/// items were left out. An item is `(author, place on the author's chain, item)`.
+/// each author, then the next newest of each, and so on. Also returns the items
+/// left out. An item is `(author, place on the author's chain, item)`.
 ///
 /// A reader with a limit then reaches every author's newest item before any
 /// author's second. Of one author's own items it never takes an older one and
 /// leaves out a newer.
-pub(crate) fn in_turns<T>(mut items: Vec<(String, u32, T)>, limit: usize) -> (Vec<T>, usize) {
+pub(crate) fn in_turns<T>(mut items: Vec<(String, u32, T)>, limit: usize) -> (Vec<T>, Vec<T>) {
     items.sort_by_key(|(_, seq, _)| Reverse(*seq));
-    let left_out = items.len().saturating_sub(limit);
     let mut counts: HashMap<String, usize> = HashMap::new();
     let mut turns: Vec<(usize, T)> = items
         .into_iter()
@@ -171,8 +170,33 @@ pub(crate) fn in_turns<T>(mut items: Vec<(String, u32, T)>, limit: usize) -> (Ve
         })
         .collect();
     turns.sort_by_key(|(turn, _)| *turn);
-    let taken = turns.into_iter().take(limit).map(|(_, item)| item);
-    (taken.collect(), left_out)
+    let mut turns = turns.into_iter().map(|(_, item)| item);
+    let taken = turns.by_ref().take(limit).collect();
+    (taken, turns.collect())
+}
+
+/// Each author's newest place among `(author, place on the author's chain)`.
+pub(crate) fn newest_of_each(
+    links: impl IntoIterator<Item = (String, u32)>,
+) -> HashMap<String, u32> {
+    let mut newest: HashMap<String, u32> = HashMap::new();
+    for (author, seq) in links {
+        let place = newest.entry(author).or_default();
+        *place = seq.max(*place);
+    }
+    newest
+}
+
+/// Whether `issuer` itself linked something after `issued_seq` that was not read.
+///
+/// `unread` holds the newest unread link of each author. Only the issuer's own
+/// link counts, so nobody can put another agent's attestation in doubt.
+pub(crate) fn has_newer_unread(
+    unread: &HashMap<String, u32>,
+    issuer: &str,
+    issued_seq: u32,
+) -> bool {
+    unread.get(issuer).is_some_and(|seq| *seq > issued_seq)
 }
 
 /// Whether an entry is an attestation about `subject`, by its own content.
@@ -436,15 +460,33 @@ mod tests {
                 (OTHER, 1097)
             ]
         );
-        assert_eq!(left_out, 997);
+        assert_eq!(left_out.len(), 997);
     }
 
     #[test]
     fn a_limit_leaves_out_an_authors_oldest_items() {
         for seqs in [[1, 2, 3, 4], [3, 1, 4, 2]] {
             let items = seqs.map(|seq| (ISSUER.to_string(), seq, seq)).to_vec();
-            assert_eq!(in_turns(items.clone(), 2), (vec![4, 3], 2));
-            assert_eq!(in_turns(items, 9), (vec![4, 3, 2, 1], 0));
+            assert_eq!(in_turns(items.clone(), 2), (vec![4, 3], vec![2, 1]));
+            assert_eq!(in_turns(items, 9), (vec![4, 3, 2, 1], vec![]));
+        }
+    }
+
+    #[test]
+    fn only_the_issuers_own_later_link_puts_its_attestation_in_doubt() {
+        let link = |author: &str, seq| (author.to_string(), seq);
+        for (links, in_doubt) in [
+            (vec![], false),
+            (vec![link(OTHER, 90)], false),
+            (vec![link(ISSUER, 6)], false),
+            (vec![link(ISSUER, 8)], true),
+            (
+                vec![link(ISSUER, 8), link(ISSUER, 6), link(OTHER, 90)],
+                true,
+            ),
+        ] {
+            let unread = newest_of_each(links);
+            assert_eq!(has_newer_unread(&unread, ISSUER, 7), in_doubt, "{unread:?}");
         }
     }
 

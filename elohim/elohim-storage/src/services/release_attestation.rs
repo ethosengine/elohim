@@ -99,7 +99,11 @@
 //!
 //! What the coordinator withholds is reported as `unresolved`, and a copy under
 //! another issuer's id as `provenance_mismatched`. Both explain a short count;
-//! neither changes one that is met.
+//! neither changes one that is met by other votes.
+//!
+//! A vote whose issuer linked something later that was not read here is itself
+//! `unresolved`: what is unread may be its revocation. Only the issuer's own link
+//! does that, so nobody can hold back another issuer's vote.
 //!
 //! A conductor on an older coordinator lacks the extern. The call then fails and
 //! the threshold stays unchecked; there is no fallback to the unproven read.
@@ -505,7 +509,8 @@ pub struct QualifyingEvidence {
     /// Linked attestations that could not be read as this release's evidence:
     /// the issuer is not proven on this conductor (its action may not have
     /// arrived yet), the coordinator left the entry unread at a limit, or the
-    /// entry names another release.
+    /// entry names another release. Also a passing report whose issuer has a later
+    /// link that was not read: that vote is held back until the link is read.
     pub unresolved: u32,
     /// The threshold this evidence was measured against.
     pub threshold: u32,
@@ -1033,6 +1038,7 @@ struct ProvenAttestationWire {
     issuer_cid: String,
     metadata_json: String,
     issued_seq: u32,
+    newer_unread: bool,
 }
 
 /// Local mirror of `content_store::attestation::ProvenAttestations`.
@@ -1054,7 +1060,8 @@ enum Verdict {
     Failed,
     /// The entry's id names another issuer or subject: a re-authored copy.
     ProvenanceMismatch,
-    /// The issuer is not proven here, or the entry names another release.
+    /// The issuer is not proven here, the entry names another release, or the
+    /// issuer's later link was not read, so this may not be its newest report.
     Unresolved,
     /// Resolved, but it is not release evidence at all (a genuine
     /// device-health row, or a `release-build` attestation, which never counts
@@ -1116,6 +1123,7 @@ struct ResolvedEntry {
     kind: String,
     issuer: String,
     issued_seq: u32,
+    newer_unread: bool,
     subject_cid: String,
     release_cid: Option<String>,
     discriminator: Option<String>,
@@ -1142,6 +1150,7 @@ impl From<&ProvenAttestationWire> for ResolvedEntry {
             kind: wire.attestation_kind.clone(),
             issuer: wire.issuer_cid.clone(),
             issued_seq: wire.issued_seq,
+            newer_unread: wire.newer_unread,
             subject_cid: s(&meta, "subject_cid").unwrap_or_default(),
             release_cid: s(pe, "releaseCid"),
             discriminator: s(pe, "kind"),
@@ -1220,7 +1229,10 @@ fn judge(
     by_issuer
         .values()
         .filter_map(|entries| standing_entry(entries, release_cid))
-        .map(|entry| classify(entry, release_cid, discipline))
+        .map(|entry| match classify(entry, release_cid, discipline) {
+            Verdict::Qualifies { .. } if entry.newer_unread => Verdict::Unresolved,
+            verdict => verdict,
+        })
         .chain((0..read.unproven).map(|_| Verdict::Unresolved))
         .collect()
 }
@@ -1450,6 +1462,7 @@ mod tests {
             issuer_cid: issuer.to_string(),
             metadata_json: meta.to_string(),
             issued_seq: seq,
+            newer_unread: false,
         }
     }
 
@@ -1509,12 +1522,14 @@ mod tests {
                 "issuer_cid": "uhCAkPeer",
                 "metadata_json": "{}",
                 "issued_seq": 12,
+                "newer_unread": true,
             }],
             "unproven": 3,
         }))
         .expect("encode");
         let read: ProvenAttestationsWire = rmp_serde::from_slice(&bytes).expect("decode");
         assert_eq!(read.attestations[0].issued_seq, 12);
+        assert!(read.attestations[0].newer_unread);
         assert_eq!(read.unproven, 3);
     }
 
@@ -1606,6 +1621,24 @@ mod tests {
         assert_eq!((met.qualifying, met.unresolved), (2, 40));
         assert!(met.threshold_met());
         assert!(!met.is_degraded());
+    }
+
+    #[test]
+    fn a_vote_whose_issuer_has_a_later_unread_link_is_held_back() {
+        let vote = |issuer: &str| proven(issuer, issuer, 1, &soak("release-abc", "pass", "x"));
+        let doubted = ProvenAttestationWire {
+            newer_unread: true,
+            ..vote("a")
+        };
+        let ev = counted_from(vec![doubted.clone(), vote("b")], 1, 2);
+        assert_eq!((ev.qualifying, ev.unresolved), (1, 2));
+        assert!(!ev.threshold_met());
+        assert!(ev.is_degraded());
+
+        // It holds back its own vote only: others can still meet the threshold.
+        let ev = counted_from(vec![doubted, vote("b"), vote("c")], 1, 2);
+        assert_eq!((ev.qualifying, ev.unresolved), (2, 2));
+        assert!(ev.threshold_met());
     }
 
     // ---- authoring shape -------------------------------------------------
