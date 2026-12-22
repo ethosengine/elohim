@@ -2845,10 +2845,10 @@ habits:
       - "node --test genesis/orchestrator/gate-landing-base.test.mjs (device-DID tiebreak, cap of 4: unobservable in the one-DID fixture)"
       - "over >= 10 pushes, from the device's flow store dev-landing@1 rows and berth's hold fold: hold p50/p90 vs 233/3,321 s; Σ regated_s on landed_as=moved vs Σ gate seconds saved on landed_as=ff; chain_len p90; duplicate gated closures = 0, duplicate claims = 0, >= 2 intents per Jenkins wave (unwired until S6)"
     evidence: >
-      DELTA 2026-12-21 (ThinkPad, 5b674bd4). C-ark-reuse fulfilment bafyreidygs5ryzazcadwoi3zwunyvql7qdsh6uvu6smmmytk64gu5obc6y follows implementation because the bound checkout previously lacked its declaration. Ark passed 552 tests with three ignored, Gate Produce refused the copied green and the 30 harvester tests included a real upgrade and unchanged replay. C still awaits independent review. Brit 0.4.3 passed all nine private F3 tests and left quarantine empty. Live authority, offline submodules, partition recovery and ten real lease holds remain open. See ThinkPad genesis/a2o/reports/recovery/thinkpad-batch2/.
-    evidence-fingerprint: sha256:9fc6a69846eecd9a
-    evidence-bytes: 147210
-    evidence-entries: 202
+      DELTA 2026-12-22 (ThinkPad, F3-authority, RED preserved). Commits f40233d59..86a5a301e are on dev. On disposable refs two receivers, on one host with loopback only, each refused an expired grant, a revoked signer and an untested candidate before any ref or object changed, then settled their own offers and verified the signed predecessor and both tips from a new process. ThinkPad passed 44 of 46 Python tests in 403 s; the other two cannot run there. Shem reports all 46 in 630 s and every selected gate green, `eprfs` included. No gate runs those 46 tests. No live ref may use `epr flow carry admit-update` before backlog `steward-device-arrival-open-items` Row 276 closes, a revoked grant is not seen by a sibling (Row 272), and a signer's own green is enough. Review of the fulfilment, acceptance and F3-recovery remain open, and no live switch was made. See ThinkPad genesis/a2o/reports/recovery/f3-authority/f3-authority-report.md.
+    evidence-fingerprint: sha256:66919f7000970307
+    evidence-bytes: 148150
+    evidence-entries: 203
     refs:
       - "spec: genesis/docs/superpowers/specs/2026-10-27-steward-space-landing-plane-design.md (§2 Arm A slices A0-A13; §3 this habit and the WIP fence)"
       - "upstream of: genesis/orchestrator/.epr-meta/push-delivers-within-budget.habit.md (active red; A9/A10 move its measured ratio)"
