@@ -503,6 +503,7 @@ if (JOB) {
       if (!real || !cached?.keys?.base?.key) continue;
       assert.ok(!real.error, real.error);
       for (const label of Object.keys(real.keys)) {
+        assert.ok(real.keys[label].key, `${name} at ${label}: the uncached run has no key (${real.keys[label].line})`);
         assert.equal(cached.keys[label].key, real.keys[label].key, `${name} at ${label}`);
         compared++;
       }
