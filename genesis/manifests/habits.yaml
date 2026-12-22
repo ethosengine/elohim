@@ -1706,10 +1706,10 @@ habits:
       - "a2o @concern:runtime-upgrade-propagation (genesis/a2o/features/delivery/runtime-upgrade-propagation.feature — Stations 1-9 RUNNABLE on holochain 0.7 (it8/it9 2026-09-04, 9/9 twice; r12 2026-09-02 8/8 on 0.6): steps/delivery/runtime-upgrade-propagation.steps.ts composes the three drivers against the household mesh; the two constitutional scenarios stay scenario-level @wip / pending)"
       - "manual chain (mesh): genesis/a2o/scripts/epr-release-package.ts (T1) → release-ceremony.ts channel create / publish / promote / revert <manifest> (T2) → GET /admin/adoption on every peer (T3/T4) → release-attestation-probe.ts EXIT=0 (T5)"
     evidence: >
-      DELTA 2026-12-21 (ThinkPad F5, 5b674bd4). The C changelog reproduced from 7d3fbb82..01fa7160. Both private release suites passed (10 tests). Brit 0.4.3 at 8cc1150d passed CI 50531610642 and fresh retrieval matched all four archived binaries. Its source lacks a matching fulfilment and independent build reproducibility remains unmeasured. Hold adoption because the released reader classifies an extended future frame as unverifiable before checking its epoch. See ThinkPad genesis/a2o/reports/recovery/thinkpad-batch2/{frame,private,archived-check}.
-    evidence-fingerprint: sha256:6a2d6167c2f62696
-    evidence-bytes: 38088
-    evidence-entries: 33
+      DELTA 2026-12-22 (F5, a device follows ark). The workspace device declares `bin:ark`, and `ark --version` names its source commit, which the store checks. In a disposable store a real ark was refused under another commit, landed by `bootstrap`, followed to the next source commit, pinned and launched. The supervisor starts the device's release; when a new ark or its children do not come up, the ark before it runs again and the row reads `fell-back` (53 supervise stories pass). A landing registers the ark it built. It does not cross to siblings yet: that needs `elohim` in `declared_targets` and blake3 1.8.5 with cc 1.11.1 in the elohim lock. No live device has followed ark.
+    evidence-fingerprint: sha256:f2db2243f261a280
+    evidence-bytes: 38770
+    evidence-entries: 34
     refs:
       - "spec: genesis/docs/superpowers/specs/2026-09-01-runtime-artifacts-elected-content-design.md (§5 verify floors, §10 receipt chain)"
       - "arc: genesis/data/timeline/backlog/upgrade-propagation-p2p-design-arc.md (cycle-time table)"
