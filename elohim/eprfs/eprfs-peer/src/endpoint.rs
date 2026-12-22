@@ -5,7 +5,8 @@ mod relays;
 use std::net::{SocketAddr, SocketAddrV4};
 
 use iroh::{
-    Endpoint, EndpointAddr as NodeAddr, EndpointId as NodeId, RelayMap, RelayMode, RelayUrl,
+    endpoint::PortmapperConfig, Endpoint, EndpointAddr as NodeAddr, EndpointId as NodeId, RelayMap,
+    RelayMode, RelayUrl,
 };
 use url::Url;
 
@@ -45,6 +46,9 @@ pub async fn bind(
 /// [`bind`], listening on `listen` when given (a fixed IPv4 address the other devices are told
 /// to dial directly, as an in-container smoke does) and on an ephemeral port otherwise.
 ///
+/// A loopback `listen` also turns off iroh's port mapper, which otherwise asks the router to
+/// forward a port to this device.
+///
 /// # Errors
 ///
 /// [`PeerError::Bind`] when iroh cannot bind its sockets (the address is taken, say).
@@ -58,9 +62,11 @@ pub async fn bind_on(
         Some(url) => RelayMode::Custom(RelayMap::from_iter([RelayUrl::from(url)])),
         None => RelayMode::Disabled,
     };
+    let portmapper = port_mapping(listen);
     let mut builder = Endpoint::builder(iroh::endpoint::presets::Minimal)
         .secret_key(key.secret().clone())
         .relay_mode(relay_mode)
+        .portmapper_config(portmapper)
         .alpns(alpns);
     if let Some(listen) = listen {
         builder =
@@ -79,6 +85,16 @@ pub async fn bind_on(
         .bind()
         .await
         .map_err(|e| PeerError::Bind(Box::new(e)))
+}
+
+/// Whether the endpoint may ask the router for a port forward: never when it was told to listen on
+/// loopback, iroh's default otherwise.
+fn port_mapping(listen: Option<SocketAddrV4>) -> PortmapperConfig {
+    if listen.is_some_and(|listen| listen.ip().is_loopback()) {
+        PortmapperConfig::Disabled
+    } else {
+        PortmapperConfig::default()
+    }
 }
 
 /// The first relay resolved from [`RELAY_ENV`], the legacy relay variable, the Rulebook, or the
@@ -133,4 +149,22 @@ pub fn peer_from_arg(arg: &str) -> Result<NodeAddr, PeerError> {
     let node: NodeId = node.parse().map_err(|e| invalid(format!("node id: {e}")))?;
     let addr: SocketAddr = addr.parse().map_err(|e| invalid(format!("address: {e}")))?;
     Ok(NodeAddr::new(node).with_ip_addr(addr))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_loopback_listener_turns_port_mapping_off() {
+        let disabled = |listen: Option<&str>| {
+            let listen = listen.map(|l| l.parse().expect("an address"));
+            matches!(port_mapping(listen), PortmapperConfig::Disabled)
+        };
+        assert!(disabled(Some("127.0.0.1:0")));
+        assert!(disabled(Some("127.1.2.3:4000")));
+        assert!(!disabled(Some("0.0.0.0:4000")));
+        assert!(!disabled(Some("192.168.1.20:4000")));
+        assert!(!disabled(None));
+    }
 }
