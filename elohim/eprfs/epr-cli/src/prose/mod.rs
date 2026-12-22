@@ -16,6 +16,7 @@
 pub mod checks;
 pub mod corpus;
 pub mod extract;
+pub mod policy;
 pub mod profile;
 pub mod report;
 pub mod rules;
@@ -94,6 +95,7 @@ impl Engine {
             id: resolved.id,
             version: resolved.version,
             cid: resolved.cid.to_string(),
+            extends: resolved.bases.iter().map(ToString::to_string).collect(),
             selected_by,
         };
         Ok((rules, Some(named)))
@@ -116,8 +118,21 @@ impl Engine {
         profile: Option<&str>,
     ) -> Result<FileReport, String> {
         let (rules, profile) = self.rules_for(text, kind, profile)?;
+        Ok(self.check_under((&rules, profile), label, text, kind, prior, top))
+    }
+
+    /// [`Engine::check_text`] under rules already composed.
+    fn check_under(
+        &self,
+        (rules, profile): (&RuleSet, Option<ProfileRef>),
+        label: &str,
+        text: &str,
+        kind: DocKind,
+        prior: Option<&str>,
+        top: usize,
+    ) -> FileReport {
         let doc = Document::parse(text, kind, &self.folder);
-        let mut findings = checks::check(&doc, &rules);
+        let mut findings = checks::check(&doc, rules);
         let added: Option<Vec<(usize, usize)>> = prior.map(|prior| {
             let (added, _) = line_delta(prior, text);
             added
@@ -128,9 +143,9 @@ impl Engine {
         if let Some(ranges) = &added {
             findings = report::only_added(findings, ranges);
         }
-        let style = style_blocks(&doc, &rules, added.as_deref());
+        let style = style_blocks(&doc, rules, added.as_deref());
         let worst = report::rank(&doc, &findings, top);
-        Ok(FileReport {
+        FileReport {
             path: label.to_string(),
             profile,
             words: doc.word_count(),
@@ -139,7 +154,7 @@ impl Engine {
             style,
             findings,
             worst,
-        })
+        }
     }
 
     /// The run's report around its file reports.
@@ -147,31 +162,37 @@ impl Engine {
         Report {
             version: 1,
             ontology_ref: self.ontology_ref.to_string(),
-            rules: self
-                .rules
-                .rules
-                .iter()
-                .map(|rule| RuleRef {
-                    id: rule.atom.id.clone(),
-                    version: rule.atom.version,
-                    kind: rule.atom.kind.name().to_string(),
-                    cid: rule.cid.to_string(),
-                })
-                .collect(),
-            skipped: self
-                .rules
-                .skipped
-                .iter()
-                .map(|s| SkippedRule {
-                    rule_id: s.rule_id.clone(),
-                    reason: s.reason.clone(),
-                })
-                .collect(),
+            rules: rule_refs(&self.rules),
+            skipped: skipped_rules(&self.rules),
             note: self.rules.note.clone(),
             net_new,
             files,
         }
     }
+}
+
+/// Every rule of `set` that runs, by id, version and CID.
+fn rule_refs(set: &RuleSet) -> Vec<RuleRef> {
+    set.rules
+        .iter()
+        .map(|rule| RuleRef {
+            id: rule.atom.id.clone(),
+            version: rule.atom.version,
+            kind: rule.atom.kind.name().to_string(),
+            cid: rule.cid.to_string(),
+        })
+        .collect()
+}
+
+/// Every rule of `set` that could not run here, and why.
+fn skipped_rules(set: &RuleSet) -> Vec<SkippedRule> {
+    set.skipped
+        .iter()
+        .map(|s| SkippedRule {
+            rule_id: s.rule_id.clone(),
+            reason: s.reason.clone(),
+        })
+        .collect()
 }
 
 /// The document judged by every style-benchmark rule in `rules`.

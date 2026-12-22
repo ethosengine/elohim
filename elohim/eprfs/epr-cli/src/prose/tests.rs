@@ -10,6 +10,9 @@ use super::profile::{ProfileSet, SelectedBy, DEFAULT_PROFILE, PROFILES_DIR};
 use super::rules::RuleSet;
 use super::tests_support::{fixture_dir, fixture_profiles, fixture_rules, folder, repo_root};
 use super::{report, Engine, ADVICE_LIMIT};
+use crate::repository_validators::ElohimRepositoryValidators;
+use eprfs_core::{GovernanceRule, GovernanceRuleClass, GovernanceRulePredicate};
+use eprfs_meta::{GovernanceWrite, ValidatorOutcome, ValidatorProvider, ValidatorRequest};
 
 /// The fixture atoms' CIDs by the frame recipe. A change to an atom's bytes reds this pin.
 const FIXTURE_CIDS: &[(&str, &str)] = &[
@@ -836,4 +839,50 @@ fn rule_atoms_match_their_schema() {
     // Every live rule can run: its list or benchmark is present and is the pinned bytes.
     let rules = RuleSet::load(&repo_root(), &live, &folder()).expect("the live atoms load");
     assert!(rules.skipped.is_empty(), "{:?}", rules.skipped);
+}
+
+#[test]
+fn the_validator_reference_reaches_the_policy_and_its_pin_is_checked() {
+    // gate-reads: elohim/sdk/schemas/v1/prose-rules
+    let root = repo_root();
+    let rule = GovernanceRule {
+        id: "public-prose-style".into(),
+        class: GovernanceRuleClass::Inject,
+        when: serde_json::Value::Null,
+        predicate: GovernanceRulePredicate::Validator,
+        parameters: serde_json::json!({
+            "ref": "epr:validator-prose-style",
+            "arguments": {"profile": DEFAULT_PROFILE},
+        }),
+        policy_ref: None,
+        why: None,
+    };
+    let mut write = GovernanceWrite::new("note.md");
+    write.content = Some("We utilize the protocol.\n".into());
+    let judge = |cid: Option<&str>| {
+        ElohimRepositoryValidators.evaluate(&ValidatorRequest {
+            repo_root: &root,
+            reference: "epr:validator-prose-style",
+            rule: &rule,
+            write: &write,
+            cid,
+            fuel: None,
+        })
+    };
+    let ValidatorOutcome::Classified { reason, evidence } = judge(None) else {
+        panic!("the live profile must judge");
+    };
+    assert!(reason.contains("\"utilize\" → use"), "{reason}");
+    let live = evidence["profile"]["ref"].as_str().expect("its CID");
+    assert!(matches!(
+        judge(Some(live)),
+        ValidatorOutcome::Classified { .. }
+    ));
+    let ValidatorOutcome::Flag { reason } = judge(Some("bafyother")) else {
+        panic!("another profile than the pinned one must refuse");
+    };
+    assert!(
+        reason.contains("UNMEASURED") && reason.contains(live),
+        "{reason}"
+    );
 }
