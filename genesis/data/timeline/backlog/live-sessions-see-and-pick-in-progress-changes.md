@@ -200,6 +200,15 @@ On the night of 2026-12-21 to 22, three sessions on three devices worked on one 
 
 Notes carried what each session said it was doing. Nothing carried the change itself.
 
+It happened again the same evening, and this time the operator saw it. Reviewing one change meant
+moving it from Shem to ethosengine as text inside notes: a 114 KB patch in 51 pieces and its report in
+6. The first piece arrived at about 19:04 and the last patch piece at 19:17; the first send had been
+cut off partway. A design followed the same way, in 12 pieces. The reviewer waited, rejoined the pieces,
+checked a hash and applied the patch in a scratch tree, before reading a line. The operator, on seeing
+"a document in 12 parts": "THAT right there is friction". By then 67 of the 276 notes in that session's
+inbox were pieces of files. So the need is wider than seeing a clash on one line: **a draft, a design
+or a patch that one session wants another to read should be opened by a link, and be current.**
+
 ## What is already decided
 
 The October design (`shared-working-versions-social-coding-design`, draft) covers much of this, from
