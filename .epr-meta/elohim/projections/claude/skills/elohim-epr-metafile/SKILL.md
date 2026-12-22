@@ -116,10 +116,12 @@ one predicate, a `when:` matcher, and a `why:`.
 | `measure: { loc-soft, loc-hard }` | post-edit line count at/over a ceiling | over `loc-hard` → a `measure` verdict (fingerprinted architecture finding in `.claude/data/architecture-findings.jsonl` + review-dispatch directive); over `loc-soft` only → an `inject` nudge, debounced per path | `measure` (never blocks) |
 | `policy: <id>@<version>` (binding, not a predicate) | always — expands at resolve time into the registry policy's concrete rule | the policy's class/predicate/why; the binding adds only `params:` / `when:` local variance | whatever the policy declares |
 
-¹ **Only `epr:validator-p2p-design-gate` is registered in v1.** A `validator:` ref *not* in the registry
-(`REFERENCE_VALIDATORS`) silently degrades to an `inject` advisory **regardless of the rule's declared
-class** — so `class: deny` + an unregistered ref fires only an advisory, not a block. `validate_meta`
-won't warn. Until a new validator-EPR is wired into the registry, treat its rule as advisory-only.
+¹ **The registered validators are the rows of `elohim/sdk/schemas/v1/registries/governance-validators.json`**,
+each with its host: `both`, `python` or `rust`. A host skips a ref another host owns. A ref in no row is
+unresolvable: an `inject` rule stays an advisory that says it was not evaluated, and an `ask` or `deny`
+rule routes to judgment as an `ask`, never a block. `validate_meta` won't warn, so check the row exists.
+A validator that takes arguments reads them from the inline rule's `parameters:` (a `policies.yaml` row
+cannot carry them), and the manifest's `validators:` entry pins its `cid:`.
 
 > `route-to`'s `type:` subkey (seen in older examples) is **documentation-only** — the evaluator reads
 > only `dest`; `when:` does all the matching. Don't rely on `type:` to narrow which matched files route.
@@ -277,9 +279,9 @@ borrowed from ponytail's agent-minimalism framework — "the best code is the co
 6. Only then write the minimal code — with the safety floor intact (validation, error handling,
    security, accessibility are never the thing you skip)
 
-**Be honest about v1.** No YAGNI validator-EPR is registered (only `epr:validator-p2p-design-gate` is
-wired — see the reserved table), so a `validator: epr:yagni` rule degrades to an `inject` advisory
-today. That's still a useful born-in-the-directory nudge — but document the ladder in the `.epr-meta`
+**Be honest about v1.** No YAGNI validator-EPR is registered (footnote ¹ names the registry), so an
+`inject` rule with `validator: epr:yagni` is an advisory that says it was not evaluated today.
+That's still a useful born-in-the-directory nudge — but document the ladder in the `.epr-meta`
 body as *authoritative, not yet gate-enforced*, and lean on review until the validator-EPR is wired,
 exactly as the reserved keys instruct.
 
@@ -468,7 +470,7 @@ rules:
   - id: p2p-design-gate
     class: ask
     when: { write: "*.md", contains-any: ["GET /api/v1", "PRIMARY KEY", "uuid"], new: true }
-    validator: epr:validator-p2p-design-gate  # the one registered validator-EPR in v1
+    validator: epr:validator-p2p-design-gate  # a registered validator-EPR (footnote ¹)
     why: "New data-entity designs pass the p2p-design-gate (creation-time, not on every edit)."
 validators:
   - ref: epr:validator-p2p-design-gate
