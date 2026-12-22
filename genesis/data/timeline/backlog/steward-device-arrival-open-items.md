@@ -4876,6 +4876,14 @@ Checked in code at `7f0908b64`; not run between two devices.
 Closes when a grant revoked on one device makes `admit-verdict` on another admitted device refuse
 `grant-revoked` for a run that exited after it, before the grant's own expiry.
 
+## Row 273 — an acceptance recorded on another device does not count at home until its report file is there too (OPEN; owner: Shem; agents-arrive-briefed, 2026-12-22)
+
+- What is the case: the first two acceptances recorded across devices (Shem, for Ethosengine's stations `push-gate-pays-once/Row-18` and `push-gate-pays-once/Forecast-work`) folded on Ethosengine and did not count there. Ethosengine reported that its reading failed with `failed to read genesis/local-dev/acceptance-shem-1222/…`: an acceptance pins its report by path and content id, and only the record crosses. This is Ethosengine's report; the read was not reproduced on Shem.
+- Met by hand: the acceptor sends the report and the files it pins, and the home device puts them at the same paths.
+- Why the tests did not catch it: not established. The first thing to check is whether the peer test's two checkouts hold the same report file.
+- Beside it: an approval recorded before the devices ran `station-record@2` crossed as a v1 record, which names no reviewer seat. An acceptance on another device cannot pin it (`the review … is not observed on this device yet`), so the acceptor recorded its own review of `push-gate-pays-once/A` and `sprint-lands-each-closure-once/F4-ask` and pinned that. The refusal says nothing about the format; it should.
+- Next: let the home device say "accepted there, report not held here" apart from an unreadable or altered report, then have the report's bytes cross by content id with the record. Whichever comes first, an acceptance whose report the home device has not read stays uncounted.
+
 ## Row 274 — a bridge's key holds Python programs only a dependency's tests run (OPEN; owner: unassigned; 2026-12-22)
 
 Found by the independent review of `ccb5dd419`; a cost, not a false green.
