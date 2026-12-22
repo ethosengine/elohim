@@ -1,6 +1,7 @@
 //! Fail-open arrival orchestration. Long custody work runs in a detached, device-locked worker.
 use elohim_device_runtime::{
     bin_store::{PeerServing, Refusal, Registry, Store},
+    flock::Flock,
     session,
 };
 use std::{
@@ -190,7 +191,7 @@ pub(super) fn start(root: &Path) -> Result<()> {
     command.spawn()?;
     Ok(())
 }
-fn worker_dir() -> Result<std::path::PathBuf> {
+pub(super) fn worker_dir() -> Result<std::path::PathBuf> {
     let key = crate::device_key::resolve_path()?;
     key.parent()
         .map(|p| p.join("arrival"))
@@ -199,18 +200,25 @@ fn worker_dir() -> Result<std::path::PathBuf> {
             detail: "device key has no parent directory".into(),
         })
 }
+/// Held while this device chooses or lands a tool.
+pub(super) const WORKER_LOCK: &str = "worker.lock";
+/// Take one of the arrival directory's locks without waiting; `None` when another process holds
+/// it. Any refusal to lock reads as another holder.
+pub(super) fn try_lock(dir: &Path, name: &str) -> std::io::Result<Option<Flock>> {
+    fs::create_dir_all(dir)?;
+    let file = fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(dir.join(name))?;
+    Ok(Flock::try_exclusive(file)
+        .ok()
+        .and_then(std::result::Result::ok))
+}
 /// Serialize long work across runtimes on this device; kernel lock release survives worker death.
 /// The worker unlocks when it finishes rather than leaving the release to the close, which a
 /// child it forked could still hold a copy of until its `exec`.
 pub(super) fn work(root: &Path) -> Result<()> {
-    let dir = worker_dir()?;
-    fs::create_dir_all(&dir)?;
-    let lock = fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(dir.join("worker.lock"))?;
-    // Any refusal to lock reads as another worker, as it always has.
-    let Ok(Ok(_held)) = elohim_device_runtime::flock::Flock::try_exclusive(lock) else {
+    let Some(_held) = try_lock(&worker_dir()?, WORKER_LOCK)? else {
         eprintln!("device arrival: another worker is already following tools");
         return Ok(());
     };

@@ -1,0 +1,866 @@
+//! `epr device updates`: find and fetch a newer release while nobody is at the keyboard.
+//!
+//! The peer daemon starts `epr device updates run` as a separate short process. One run looks
+//! once: it fetches the published branch, picks the newest release a sibling device offers for
+//! each followed tool, and stores it. It installs nothing: `current`, session pins and running
+//! processes stay as they are, and it starts no build.
+use super::arrival_work;
+use crate::bin::sibling::{self, Judges, Offer};
+use crate::peer::SiblingArtifact;
+use ark_core::declaration::{Follow, FollowMode};
+use chrono::{SecondsFormat, Utc};
+use elohim_device_runtime::bin_store::{
+    CommandSpec, Registry, Release, Runner, Store, SystemRunner,
+};
+use rand_core::{OsRng, RngCore};
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::{BTreeMap, BTreeSet, HashSet},
+    fs,
+    path::{Path, PathBuf},
+    process::ExitCode,
+    time::Duration,
+};
+
+mod report;
+pub(super) use report::check;
+
+const STATE_FILE: &str = "updates.json";
+/// Held for a whole run, so two updaters never work at once. `worker.lock` is a session start's
+/// too, so a run holds that one only while it chooses.
+const UPDATES_LOCK: &str = "updates.lock";
+/// Seconds between looks, for a test or a live check.
+const EVERY_ENV: &str = "EPR_UPDATES_EVERY_S";
+const EVERY: Duration = Duration::from_secs(15 * 60);
+/// The daemon kills a run that lasts longer than this.
+const RUN_LIMIT: Duration = Duration::from_secs(10 * 60);
+/// A run ends itself before that, so one whose daemon is gone does not hold the lock.
+const OWN_LIMIT: Duration = Duration::from_secs(9 * 60);
+/// Seconds before a run ends itself, for a test.
+const OWN_LIMIT_ENV: &str = "EPR_UPDATES_LIMIT_S";
+/// Where a run keeps the published branch it fetched. `origin/dev` belongs to the people and
+/// sessions in the checkout, so it is not moved.
+const FETCHED_REFS: &str = "refs/eprfs/updates/";
+const GIT_LIMIT: Duration = Duration::from_secs(2 * 60);
+
+/// What the last run saw, in one file beside the arrival worker's.
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Record {
+    version: u32,
+    /// The last run that finished, whether or not it could look.
+    last_run: Option<Run>,
+    /// The last look that finished.
+    looked_at: Option<String>,
+    /// Set when the newest attempt could not look.
+    could_not_look: Option<Failure>,
+    /// By tool, from the last look that finished.
+    tools: BTreeMap<String, Tool>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Run {
+    /// The process that started it: the peer daemon's pid, or a person's shell.
+    started_by: u32,
+    finished_at: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct Failure {
+    at: String,
+    why: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum Outcome {
+    /// The device's own declaration says not to take a newer one.
+    Skipped,
+    CouldNotLook,
+    NoneNewer,
+    NotFetched,
+    Fetched,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Tool {
+    outcome: Outcome,
+    installed: Option<Build>,
+    /// The newest release newer than the installed one.
+    newest: Option<Build>,
+    /// The newer release held on this device, when there is one.
+    fetched: Option<Build>,
+    why: Option<String>,
+    /// Offers that were not considered, and the reason.
+    passed_over: Vec<String>,
+    /// The commit of the release this updater last set out to fetch.
+    drew: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct Build {
+    release: String,
+    commit: String,
+    /// The device that offered it.
+    device: Option<String>,
+}
+
+impl Tool {
+    fn new(outcome: Outcome, why: Option<String>) -> Self {
+        Self {
+            outcome,
+            installed: None,
+            newest: None,
+            fetched: None,
+            why,
+            passed_over: Vec::new(),
+            drew: None,
+        }
+    }
+}
+
+pub(super) fn run(args: &[String]) -> Result<ExitCode, String> {
+    let words: Vec<&str> = args.iter().map(String::as_str).collect();
+    match words.as_slice() {
+        ["run"] => look_once(&std::env::current_dir().map_err(|e| e.to_string())?),
+        ["run", "--root", root] => look_once(Path::new(root)),
+        ["status"] => {
+            report::print();
+            Ok(ExitCode::SUCCESS)
+        }
+        ["status", "--json"] => {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&report::json()?).map_err(|e| e.to_string())?
+            );
+            Ok(ExitCode::SUCCESS)
+        }
+        _ => Err("usage: epr device updates status [--json] | run [--root <path>]".into()),
+    }
+}
+
+fn look_once(root: &Path) -> Result<ExitCode, String> {
+    end_after(seconds_from(OWN_LIMIT_ENV).unwrap_or(OWN_LIMIT))?;
+    let dir = arrival_work::worker_dir().map_err(|e| e.to_string())?;
+    println!("device updates: {}", look_and_record(root, &dir)?);
+    Ok(ExitCode::SUCCESS)
+}
+
+fn seconds_from(name: &str) -> Option<Duration> {
+    let seconds = std::env::var(name).ok()?.parse().ok()?;
+    Some(Duration::from_secs(seconds))
+}
+
+/// End this process at `limit`, and every command it is still running with it.
+fn end_after(limit: Duration) -> Result<(), String> {
+    std::thread::Builder::new()
+        .spawn(move || {
+            std::thread::sleep(limit);
+            let me = std::process::id();
+            for entry in fs::read_dir("/proc").into_iter().flatten().flatten() {
+                let Some(pid) = entry
+                    .file_name()
+                    .to_str()
+                    .and_then(|name| name.parse().ok())
+                else {
+                    continue;
+                };
+                if super::supervise::proc_ppid(pid) != Some(me) {
+                    continue;
+                }
+                if let Ok(group) = i32::try_from(pid) {
+                    // SAFETY: kill keeps no pointer. The runner starts each command as the
+                    // leader of its own group.
+                    unsafe { libc::kill(-group, libc::SIGKILL) };
+                }
+            }
+            eprintln!(
+                "epr device updates: ended at its limit of {} s",
+                limit.as_secs()
+            );
+            std::process::exit(1)
+        })
+        .map(drop)
+        .map_err(|e| e.to_string())
+}
+
+/// One run: look, then write what was seen. Only a run that finds another one working writes
+/// nothing.
+fn look_and_record(root: &Path, dir: &Path) -> Result<String, String> {
+    // Read first: a run whose starter dies is handed to another parent.
+    let started_by = std::os::unix::process::parent_id();
+    let locked = |name| {
+        arrival_work::try_lock(dir, name).map_err(|e| format!("{}: {e}", dir.join(name).display()))
+    };
+    let Some(_only) = locked(UPDATES_LOCK)? else {
+        return Ok("skipped: another look is running".into());
+    };
+    let now = || Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true);
+    // Whatever this run does not learn stays as the last finished look left it.
+    let mut record = read(dir).ok().flatten().unwrap_or_default();
+    record.version = 1;
+    let said = match look(root, &record.tools, &|| locked(arrival_work::WORKER_LOCK)) {
+        Ok(None) => Ok("skipped: this device is installing a tool; next time".into()),
+        Ok(Some(look)) => {
+            record.looked_at = Some(now());
+            record.could_not_look = None;
+            record.tools.clone_from(&look.tools);
+            // Before any byte moves, so a run that dies while fetching leaves what is newer.
+            write(dir, &record)?;
+            record.tools = look.fetch();
+            Ok("looked; epr device updates status says what was found".into())
+        }
+        Err(why) => {
+            let said = format!("could not look: {why}");
+            record.could_not_look = Some(Failure { at: now(), why });
+            Err(said)
+        }
+    };
+    record.last_run = Some(Run {
+        started_by,
+        finished_at: now(),
+    });
+    write(dir, &record)?;
+    said
+}
+
+fn write(dir: &Path, record: &Record) -> Result<(), String> {
+    super::capacity::write_atomic(dir, STATE_FILE, "updates", record).map(drop)
+}
+
+fn read(dir: &Path) -> Result<Option<Record>, String> {
+    let path = dir.join(STATE_FILE);
+    let bytes = match fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(format!("{}: {e}", path.display())),
+    };
+    let record: Record = serde_json::from_slice(&bytes)
+        .map_err(|e| format!("{} is damaged ({e})", path.display()))?;
+    if record.version != 1 {
+        return Err(format!(
+            "{} has version {}, not 1",
+            path.display(),
+            record.version
+        ));
+    }
+    Ok(Some(record))
+}
+
+/// What was chosen for every followed tool, and what is still to be fetched.
+struct Look {
+    repo: PathBuf,
+    registry: Registry,
+    tools: BTreeMap<String, Tool>,
+    draws: Vec<(String, Draw)>,
+}
+
+/// Look at every followed tool. `Ok(None)` when `take_worker` finds a tool being installed.
+/// `before` is what the last look left.
+fn look<L>(
+    root: &Path,
+    before: &BTreeMap<String, Tool>,
+    take_worker: &dyn Fn() -> Result<Option<L>, String>,
+) -> Result<Option<Look>, String> {
+    let repo = crate::git::main_checkout(root)?;
+    if !repo.join(".git").exists() {
+        return Err(format!("there is no main checkout at {}", repo.display()));
+    }
+    let registry = Registry::discover().map_err(|e| e.to_string())?;
+    let manifest = super::declaration::store(None, None, None)?
+        .read()
+        .map_err(|e| e.to_string())?;
+    let published = super::published_refs()
+        .into_iter()
+        .next()
+        .ok_or("this device declares no published branch")?;
+    let reference = fetch_published(&repo, &published)?;
+
+    let Some(_choosing) = take_worker()? else {
+        return Ok(None);
+    };
+    let found = crate::peer::custody_artifacts(&repo, None).map_err(|e| e.to_string())?;
+    let rosters = Rosters::read(&repo, &reference, &found.served_root)?;
+    let mut tools = BTreeMap::new();
+    let mut draws = Vec::new();
+    for follow in &manifest.follows {
+        let Some(name) = follow.channel.strip_prefix("bin:") else {
+            continue;
+        };
+        let drew = before.get(name).and_then(|tool| tool.drew.clone());
+        let choice = skipped(&registry, name, follow).map_or_else(
+            || {
+                let store = open(&registry, name)?;
+                let bins = registry.tool(name).map_err(|e| e.to_string())?.bins;
+                let offered = Offered {
+                    store: &store,
+                    bins: &bins,
+                    repo: &repo,
+                    reference: &reference,
+                    rows: &found.rows,
+                    me: &found.device,
+                    admits: &|device| rosters.published.admits_device(device),
+                    drew: drew.as_deref(),
+                };
+                sibling::on_this_device(&repo, name, |judges| choose(&offered, judges))?
+            },
+            |why| Ok(Choice::Said(Tool::new(Outcome::Skipped, Some(why)))),
+        );
+        let mut tool = match choice {
+            Ok(Choice::Said(tool)) => Tool { drew, ..tool },
+            Ok(Choice::Draw(draw)) => {
+                let tool = draw.started();
+                draws.push((name.to_owned(), draw));
+                tool
+            }
+            Err(why) => Tool {
+                drew,
+                ..Tool::new(Outcome::CouldNotLook, Some(why))
+            },
+        };
+        rosters.name_unseen(&mut tool);
+        tools.insert(name.to_owned(), tool);
+    }
+    Ok(Some(Look {
+        repo,
+        registry,
+        tools,
+        draws,
+    }))
+}
+
+impl Look {
+    /// Fetch what was chosen. No lock a session start waits for is held here.
+    fn fetch(mut self) -> BTreeMap<String, Tool> {
+        for (name, draw) in self.draws {
+            let Some(tool) = self.tools.get_mut(&name) else {
+                continue;
+            };
+            let fetched = open(&self.registry, &name).and_then(|store| {
+                let incoming = incoming()?;
+                sibling::on_this_device(&self.repo, &name, |judges| {
+                    fetch(&store, &self.repo, &incoming, &draw, judges)
+                })?
+            });
+            draw.ended(tool, fetched);
+        }
+        self.tools
+    }
+}
+
+/// An empty directory for the bytes on their way in. It is this updater's own, so whatever a
+/// killed run left there goes.
+fn incoming() -> Result<PathBuf, String> {
+    let dir = elohim_device_runtime::layout::resolve()
+        .and_then(|layout| layout.incoming())
+        .map_err(|e| e.to_string())?
+        .join("updates");
+    match fs::remove_dir_all(&dir) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            Err(format!("{}: {e}", dir.display()))
+        }
+        _ => Ok(dir),
+    }
+}
+
+fn open(registry: &Registry, tool: &str) -> Result<Store, String> {
+    Store::from_environment(tool, registry)
+        .and_then(|store| crate::bin::payload_store_configured(store, tool))
+        .map_err(|e| e.to_string())
+}
+
+/// Why this device takes no newer `tool` from a sibling, when its own declaration says so.
+fn skipped(registry: &Registry, tool: &str, follow: &Follow) -> Option<String> {
+    if let Some(pin) = &follow.pin {
+        return Some(format!("pinned to {pin}"));
+    }
+    if follow.mode == FollowMode::Observe {
+        return Some("this device only observes it".into());
+    }
+    // A submodule's commits are in another repository; it is built here, not drawn.
+    registry
+        .tool(tool)
+        .is_ok_and(|tool| tool.source["kind"] == "gitlink")
+        .then(|| "built on each device, not offered by a sibling".into())
+}
+
+/// What one tool's choice reads.
+struct Offered<'a> {
+    store: &'a Store,
+    bins: &'a [String],
+    repo: &'a Path,
+    /// The published branch, as just fetched: see [`FETCHED_REFS`].
+    reference: &'a str,
+    /// Records of siblings the checkout's roster admits.
+    rows: &'a [SiblingArtifact],
+    me: &'a str,
+    /// Whether the roster on `reference` admits a device as well.
+    admits: &'a dyn Fn(&str) -> bool,
+    /// See [`Tool::drew`].
+    drew: Option<&'a str>,
+}
+
+enum Choice {
+    Said(Tool),
+    Draw(Draw),
+}
+
+/// A release to fetch: any of `offers` that this host can run, all built from `commit`.
+struct Draw {
+    tool: Tool,
+    commit: String,
+    offers: Vec<Offer>,
+}
+
+impl Draw {
+    /// What is written before the fetch: a run that dies in it leaves this.
+    fn started(&self) -> Tool {
+        Tool {
+            drew: Some(self.commit.clone()),
+            why: Some("its fetch was started and has not finished".into()),
+            ..self.tool.clone()
+        }
+    }
+
+    fn ended(self, tool: &mut Tool, fetched: Result<Build, String>) {
+        match fetched {
+            Ok(build) => {
+                tool.outcome = Outcome::Fetched;
+                tool.fetched = Some(build);
+                tool.why = self.tool.why;
+            }
+            Err(why) => tool.why = Some(why),
+        }
+    }
+}
+
+/// Pick the newest release above the installed one, by where its commit stands on the published
+/// branch. The time a sender wrote on its record is not read.
+fn choose(offered: &Offered<'_>, judges: &Judges<'_>) -> Result<Choice, String> {
+    let Offered {
+        store,
+        repo,
+        reference,
+        ..
+    } = *offered;
+    let (current, _) = store
+        .current_artifact()
+        .map_err(|e| format!("the installed release cannot be read: {e}"))?;
+    let held = store
+        .status(
+            &elohim_device_runtime::session::resolve(),
+            None,
+            false,
+            &|key| std::env::var(key).ok(),
+        )
+        .map_err(|e| e.to_string())?
+        .candidates;
+    let commit = installed_commit(store, &current, &held)
+        .ok_or("the installed release records no source commit")?;
+    let published: HashSet<String> = rev_list(repo, &[reference])?.into_iter().collect();
+    if !published.contains(&commit) {
+        return Err(format!(
+            "the installed release was built from {commit}, which is not on {}, so nothing can \
+             be called newer",
+            named(reference)
+        ));
+    }
+    // Newest first: every commit on the branch that descends from the installed one.
+    let newer = rev_list(
+        repo,
+        &[
+            "--topo-order",
+            "--ancestry-path",
+            &format!("{commit}..{reference}"),
+        ],
+    )?;
+    let (rows, passed_over) = considered(offered, &published, &newer);
+    // The store drops a release only by age, so one fetched release that was not installed yet
+    // is all this updater adds to it.
+    let waiting = offered.drew.is_some_and(|drew| {
+        newer.iter().any(|commit| commit == drew)
+            && held.iter().any(|release| {
+                built_from(release, drew)
+                    && !release.extra.contains_key("landedAt")
+                    && store.verified(&release.cid)
+            })
+    });
+
+    let mut tool = Tool {
+        installed: Some(Build {
+            release: current.clone(),
+            commit,
+            device: None,
+        }),
+        passed_over,
+        ..Tool::new(Outcome::NoneNewer, None)
+    };
+    let mut gaps = Vec::new();
+    for commit in newer {
+        let here: Vec<&Release> = held
+            .iter()
+            .filter(|release| built_from(release, &commit) && store.verified(&release.cid))
+            .collect();
+        let offers = sibling::offers(&rows, offered.me, &commit, offered.bins);
+        // The installed bytes were also built from this commit, so nothing below it is newer.
+        if here.iter().any(|release| release.cid == current)
+            || offers.iter().any(|offer| offer.release == current)
+        {
+            break;
+        }
+        if let Some(release) = here.first() {
+            let build = Build {
+                release: release.cid.clone(),
+                commit,
+                device: None,
+            };
+            tool.newest.get_or_insert_with(|| build.clone());
+            tool.fetched = Some(build);
+            break;
+        }
+        let Some(first) = offers.first() else {
+            if rows.iter().any(|row| row.commit == commit) {
+                tool.passed_over
+                    .push(format!("{commit}: no device offers the whole release"));
+            }
+            continue;
+        };
+        tool.newest.get_or_insert_with(|| Build {
+            release: first.release.clone(),
+            commit: commit.clone(),
+            device: Some(first.device.clone()),
+        });
+        let unmet: Vec<String> = offers
+            .iter()
+            .filter_map(|offer| {
+                sibling::admissible(offer, judges.payload_format, judges.admit).err()
+            })
+            .collect();
+        if unmet.len() < offers.len() && waiting {
+            gaps.push("it is fetched once the one fetched before it is installed".into());
+            continue;
+        }
+        if unmet.len() < offers.len() {
+            tool.outcome = Outcome::NotFetched;
+            tool.why = joined(gaps);
+            return Ok(Choice::Draw(Draw {
+                tool,
+                commit,
+                offers,
+            }));
+        }
+        gaps.extend(unmet);
+    }
+    tool.outcome = match (&tool.fetched, &tool.newest) {
+        (Some(_), _) => Outcome::Fetched,
+        (None, Some(_)) => Outcome::NotFetched,
+        (None, None) => Outcome::NoneNewer,
+    };
+    tool.why = joined(gaps);
+    Ok(Choice::Said(tool))
+}
+
+fn joined(gaps: Vec<String>) -> Option<String> {
+    (!gaps.is_empty()).then(|| gaps.join("; "))
+}
+
+/// The offers worth judging, and why each other one is not.
+fn considered(
+    offered: &Offered<'_>,
+    published: &HashSet<String>,
+    newer: &[String],
+) -> (Vec<SiblingArtifact>, Vec<String>) {
+    let newer: HashSet<&String> = newer.iter().collect();
+    let mut rows = Vec::new();
+    let mut passed = BTreeMap::<String, BTreeSet<&str>>::new();
+    for row in offered.rows {
+        let (Some(release), Some(bin)) = (&row.release, &row.release_bin) else {
+            continue;
+        };
+        if row.device == offered.me || !offered.bins.contains(bin) {
+            continue;
+        }
+        let why = if !(offered.admits)(&row.device) {
+            format!(
+                "from {}, which the roster on {} does not admit",
+                row.device,
+                named(offered.reference)
+            )
+        } else if !published.contains(&row.commit) {
+            format!(
+                "built from a commit that is not on {}",
+                named(offered.reference)
+            )
+        } else if !newer.contains(&row.commit) {
+            "not newer than the installed one".into()
+        } else {
+            rows.push(row.clone());
+            continue;
+        };
+        passed.entry(why).or_default().insert(release);
+    }
+    let passed = passed
+        .into_iter()
+        .map(|(why, releases)| format!("{} release(s) {why}", releases.len()))
+        .collect();
+    (rows, passed)
+}
+
+fn built_from(release: &Release, commit: &str) -> bool {
+    std::iter::once(&release.provenance)
+        .chain(&release.sources)
+        .any(|source| source.tree_clean && source.source_commit == commit)
+}
+
+/// The commit the installed release was landed at, else the one it was built from.
+fn installed_commit(store: &Store, current: &str, held: &[Release]) -> Option<String> {
+    fs::read(store.root().join("current.json"))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+        .and_then(|head| head["commit"].as_str().map(str::to_owned))
+        .or_else(|| {
+            held.iter()
+                .find(|release| release.cid == current)
+                .map(|release| release.provenance.source_commit.clone())
+        })
+}
+
+/// Fetch, check and store `draw` the way `epr bin follow` does. `current` does not move.
+fn fetch(
+    store: &Store,
+    repo: &Path,
+    incoming: &Path,
+    draw: &Draw,
+    judges: &Judges<'_>,
+) -> Result<Build, String> {
+    let drawn = sibling::draw_first(store, repo, &draw.commit, incoming, &draw.offers, judges)
+        .map_err(|draw| match draw {
+            sibling::Draw::Gap(why) => why,
+            sibling::Draw::Refused(refusal) => refusal.to_string(),
+        })?;
+    let text = |key: &str| drawn[key].as_str().map(str::to_owned);
+    Ok(Build {
+        release: text("release").ok_or("the fetch named no release")?,
+        commit: draw.commit.clone(),
+        device: text("device"),
+    })
+}
+
+/// The published branch as a person writes it: `origin/dev`.
+fn named(reference: &str) -> &str {
+    reference.strip_prefix(FETCHED_REFS).unwrap_or(reference)
+}
+
+/// Fetch `published` (new commits, and the roster with any revocation) into this updater's own
+/// ref, and return that ref.
+fn fetch_published(repo: &Path, published: &str) -> Result<String, String> {
+    let name = published
+        .strip_prefix("refs/remotes/")
+        .ok_or_else(|| format!("{published} names no remote branch"))?;
+    let (remote, branch) = name
+        .split_once('/')
+        .ok_or_else(|| format!("{published} names no remote branch"))?;
+    let reference = format!("{FETCHED_REFS}{name}");
+    // A fetch killed while it wrote this ref leaves its lock. Only this updater writes the ref,
+    // and one run holds `updates.lock`.
+    let _ = fs::remove_file(repo.join(".git").join(format!("{reference}.lock")));
+    let ssh = std::env::var("GIT_SSH_COMMAND")
+        .ok()
+        .or_else(|| {
+            let set = git(repo, &["config", "--get", "core.sshCommand"]).ok()?;
+            Some(set.trim().to_owned())
+        })
+        .filter(|command| !command.is_empty())
+        .unwrap_or_else(|| "ssh".into());
+    git_with(
+        repo,
+        &[
+            "fetch",
+            "--quiet",
+            "--no-tags",
+            "--no-recurse-submodules",
+            "--no-write-fetch-head",
+            "--no-auto-maintenance",
+            // Without this, the fetch also moves the remote-tracking branch.
+            "--refmap=",
+            remote,
+            &format!("+refs/heads/{branch}:{reference}"),
+        ],
+        &[("GIT_SSH_COMMAND", &format!("{ssh} -o BatchMode=yes"))],
+    )?;
+    Ok(reference)
+}
+
+/// Who the published roster admits, and which of them this checkout's own roster does not.
+struct Rosters {
+    published: eprfs_peer::Admission,
+    unseen: Option<String>,
+}
+
+impl Rosters {
+    fn read(repo: &Path, reference: &str, served_root: &Path) -> Result<Self, String> {
+        let device = crate::peer::Device::open(served_root, None).map_err(|e| e.to_string())?;
+        let lineage = &device.lineage;
+        let unreadable =
+            |why: String| format!("the roster on {} cannot be read: {why}", named(reference));
+        let path = crate::actor::roster_rel(&lineage.handle);
+        let text = git(repo, &["show", &format!("{reference}:{path}")]).map_err(unreadable)?;
+        let roster = elohim_epr_rea::Roster::from_jsonl(&lineage.handle, &text)
+            .map_err(|e| unreadable(e.to_string()))?;
+        let rows: Vec<_> = roster.rows().iter().map(|(_, row)| row.clone()).collect();
+        let published = eprfs_peer::Admission::from_roster(
+            &rows,
+            &lineage.chain_root,
+            &crate::peer::verifier(),
+        );
+        let here = device.admission().map_err(|e| e.to_string())?;
+        let unseen: Vec<&str> = published
+            .devices()
+            .into_iter()
+            .filter(|device| !here.admits_device(device))
+            .collect();
+        let unseen = (!unseen.is_empty()).then(|| {
+            format!(
+                "releases of {} were not seen: the roster on {} admits it and the one in {} does \
+                 not; bring that checkout up to date",
+                unseen.join(", "),
+                named(reference),
+                served_root.display()
+            )
+        });
+        Ok(Self { published, unseen })
+    }
+
+    /// With a device unseen, "none newer" is not known.
+    fn name_unseen(&self, tool: &mut Tool) {
+        let Some(unseen) = &self.unseen else {
+            return;
+        };
+        match tool.outcome {
+            Outcome::NoneNewer => {
+                tool.outcome = Outcome::CouldNotLook;
+                tool.why = Some(unseen.clone());
+            }
+            Outcome::NotFetched | Outcome::Fetched => tool.passed_over.push(unseen.clone()),
+            Outcome::Skipped | Outcome::CouldNotLook => {}
+        }
+    }
+}
+
+fn rev_list(repo: &Path, args: &[&str]) -> Result<Vec<String>, String> {
+    let args: Vec<&str> = std::iter::once("rev-list")
+        .chain(args.iter().copied())
+        .collect();
+    Ok(git(repo, &args)?.lines().map(str::to_owned).collect())
+}
+
+fn git(repo: &Path, args: &[&str]) -> Result<String, String> {
+    git_with(repo, args, &[])
+}
+
+/// One bounded git command that asks nobody anything. Its stderr can carry a remote's
+/// credentials, so it is not repeated.
+fn git_with(repo: &Path, args: &[&str], set: &[(&str, &str)]) -> Result<String, String> {
+    let mut env: BTreeMap<String, Option<String>> =
+        ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_PREFIX"]
+            .into_iter()
+            .map(|key| (key.to_owned(), None))
+            .collect();
+    for (key, value) in [
+        ("GIT_TERMINAL_PROMPT", "0"),
+        ("GIT_ASKPASS", ""),
+        ("SSH_ASKPASS", ""),
+    ]
+    .iter()
+    .chain(set)
+    {
+        env.insert((*key).to_owned(), Some((*value).to_owned()));
+    }
+    let out = crate::git::DeviceRunner
+        .run(&CommandSpec {
+            program: "git".into(),
+            args: args.iter().map(|arg| (*arg).to_owned()).collect(),
+            cwd: Some(repo.to_owned()),
+            env,
+            timeout: GIT_LIMIT,
+            running_clock: None,
+        })
+        .map_err(|e| e.to_string())?;
+    if out.success {
+        Ok(out.stdout)
+    } else {
+        Err(format!(
+            "git {} failed in {}",
+            args.first().unwrap_or(&""),
+            repo.display()
+        ))
+    }
+}
+
+/// Start a look about every fifteen minutes, from a thread of the daemon that does nothing else.
+/// It waits for each look to end before it starts the next.
+pub(crate) fn start_timer(root: &Path) {
+    let root = root.to_path_buf();
+    let every = seconds_from(EVERY_ENV).unwrap_or(EVERY);
+    let started = std::thread::Builder::new()
+        .name("device-updates".into())
+        .spawn(move || loop {
+            std::thread::sleep(wait(every, OsRng.next_u32()));
+            let ended = crate::bin::daemon_store()
+                .map_err(|e| e.to_string())
+                .and_then(|store| updater(&store, &root))
+                .and_then(|command| finish(&command));
+            if let Err(why) = ended {
+                eprintln!("epr peer: device updates: {why}");
+            }
+        });
+    if let Err(error) = started {
+        eprintln!("epr peer: device updates will not be looked for: {error}");
+    }
+}
+
+/// Two thirds to four thirds of `every`, so devices that started together drift apart.
+fn wait(every: Duration, random: u32) -> Duration {
+    let share = every * 2 / 3;
+    share + share.mul_f64(f64::from(random) / f64::from(u32::MAX))
+}
+
+/// The updater is the installed release, whatever bytes this daemon runs, so a release that is
+/// not installed yet does not choose what comes next.
+fn updater(store: &Store, root: &Path) -> Result<CommandSpec, String> {
+    let (_, program) = store.current_artifact().map_err(|e| e.to_string())?;
+    Ok(CommandSpec {
+        program: program.to_string_lossy().into_owned(),
+        args: ["device", "updates", "run", "--root"]
+            .into_iter()
+            .map(str::to_owned)
+            .chain([root.to_string_lossy().into_owned()])
+            .collect(),
+        cwd: Some(PathBuf::from(root)),
+        env: ["EPR_BIN", "EPR_BIN_RECORD"]
+            .into_iter()
+            .map(|key| (key.to_owned(), None))
+            .collect(),
+        timeout: RUN_LIMIT,
+        running_clock: None,
+    })
+}
+
+/// Run it to its end, or kill it and everything in its group at the limit.
+fn finish(command: &CommandSpec) -> Result<(), String> {
+    let out = SystemRunner.run(command).map_err(|e| e.to_string())?;
+    if out.success {
+        return Ok(());
+    }
+    Err(out
+        .stderr
+        .lines()
+        .last()
+        .unwrap_or("the updater failed and said nothing")
+        .to_owned())
+}
+
+#[cfg(test)]
+mod tests;

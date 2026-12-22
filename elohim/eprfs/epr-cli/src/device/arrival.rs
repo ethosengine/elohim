@@ -48,7 +48,12 @@ pub struct Check {
     pub capacity: Option<super::capacity::Capacity>,
 }
 impl Check {
-    fn new(name: &str, state: State, detail: impl Into<String>, cure: Option<String>) -> Self {
+    pub(super) fn new(
+        name: &str,
+        state: State,
+        detail: impl Into<String>,
+        cure: Option<String>,
+    ) -> Self {
         Self {
             name: name.into(),
             state,
@@ -229,6 +234,8 @@ pub(crate) fn status_at(
             checks.insert(at + 1 + offset, check);
         }
     }
+    #[cfg(feature = "peer")]
+    checks.push(super::updates::check());
     // Always last: what the person does next, read from the lines above.
     let next = next_step(&checks);
     checks.push(next);

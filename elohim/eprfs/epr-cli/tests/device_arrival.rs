@@ -239,6 +239,7 @@ fn status_keeps_dependency_order_and_does_not_mint_a_key() {
             "device capacity",
             "deferred feedback",
             "feedback recorder",
+            "updates",
             "next step"
         ]
     );
@@ -294,6 +295,12 @@ fn status_keeps_dependency_order_and_does_not_mint_a_key() {
         .as_str()
         .unwrap()
         .contains("pool present"));
+    // A device that never looked says so, and does not claim to be up to date.
+    assert_eq!(checks[21]["state"], "unknown");
+    assert!(checks[21]["detail"]
+        .as_str()
+        .unwrap()
+        .contains("not looked"));
     // The last line repeats the first owed ceremony cure, and never refuses.
     let next = checks.last().unwrap();
     assert_ne!(next["state"], "refused");

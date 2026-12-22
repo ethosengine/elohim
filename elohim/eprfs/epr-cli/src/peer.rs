@@ -1270,6 +1270,8 @@ fn serve(options: Options) -> PeerResult<ExitCode> {
             sockets.join(", "),
             device.lineage.handle
         );
+        // Its own thread and its own process, so nothing it does can hold this runtime.
+        crate::device::updates::start_timer(&options.root);
         // The daemon has recorded the store it serves: repair the store's crossing events, then
         // sign and place the serve statement (station-records-cross design §6, §7). After the
         // serving line and off the runtime's threads: a long ledger never delays readiness, and

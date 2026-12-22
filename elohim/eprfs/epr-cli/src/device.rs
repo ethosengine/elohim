@@ -38,6 +38,8 @@ pub(crate) mod declaration;
 mod layout;
 mod limits_view;
 pub(crate) mod supervise;
+#[cfg(feature = "peer")]
+pub(crate) mod updates;
 pub use arrival::{status, Check, State};
 
 /// The remote-tracking refs this device declares as published (the epr tool's
@@ -199,6 +201,10 @@ pub fn usage() -> &'static str {
      nothing, and exits 1 on a conflict)\n  \
      epr device supervise [--status [--json] | --stop]\n    \
      (ark runs this device's declared manifest; a moved head reloads it by restart)\n  \
+     epr device updates status [--json] | run [--root <path>]\n    \
+     (status says whether a newer release is offered, and whether it is on this device; run \
+     looks once and fetches it. The peer daemon starts run about every 15 minutes. Neither \
+     installs anything)\n  \
      epr device layout show [--json] | save [--field binStore|cargoPool|projectRoot]...\n    \
      (where this device keeps its config, executables, cargo pool and checkout, and why)\n  \
      epr device trust <path>\n  epr device approvals [--node <this node URL>]\n    \
@@ -221,7 +227,7 @@ const FLAGS: [&str; 7] = [
 ];
 
 /// The device commands, as a person types them.
-const COMMANDS: [&str; 14] = [
+const COMMANDS: [&str; 15] = [
     "join",
     "ask",
     "redeem",
@@ -235,6 +241,7 @@ const COMMANDS: [&str; 14] = [
     "trust",
     "approvals",
     "supervise",
+    "updates",
     "layout",
 ];
 
@@ -267,6 +274,12 @@ pub fn run(args: &[String]) -> Outcome<ExitCode> {
         Some("offer") => capacity::run_offer(&args[1..]),
         Some("admit") => admit::run(&args[1..]),
         Some("supervise") => supervise::run(&args[1..]),
+        #[cfg(feature = "peer")]
+        Some("updates") => updates::run(&args[1..]),
+        #[cfg(not(feature = "peer"))]
+        Some("updates") => {
+            Err("this epr was built without the peer, so it fetches no update".into())
+        }
         Some("layout") => layout::run(&args[1..]),
         Some("join") => join(&args[1..]),
         Some("ask") => ask(&args[1..]),

@@ -5471,7 +5471,7 @@ fn recordable_ticks(pid: u32) -> Outcome<u64> {
 }
 
 /// The parent pid from `/proc/<pid>/stat`, for a process that is not a zombie.
-fn proc_ppid(pid: u32) -> Option<u32> {
+pub(super) fn proc_ppid(pid: u32) -> Option<u32> {
     let stat = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
     let rest = stat.get(stat.rfind(')')? + 2..)?;
     let mut fields = rest.split_whitespace();

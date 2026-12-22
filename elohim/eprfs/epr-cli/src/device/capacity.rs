@@ -630,7 +630,7 @@ fn write_build_role(config_dir: &Path, record: &BuildRoleRecord) -> Result<PathB
 }
 
 /// Write `record` to `config_dir/file`: a temporary file, fsync, rename, then the directory fsync.
-fn write_atomic(
+pub(super) fn write_atomic(
     config_dir: &Path,
     file: &str,
     what: &str,
