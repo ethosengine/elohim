@@ -701,6 +701,39 @@ In the protocol's own terms: the atoms are the content and the acts, process is 
 ordered, and governance says which acts count. Avodah is the lens that reads the three together. The
 board owns none of it.
 
+#### Links, folds and the view someone reaches for
+
+The steward: "preceeds/enables, those are usually relational links in a graph.. so what I'm describing
+as a kanban is an aggregate view over a fold, so you can see a story from two dimensions it's "Nextgen
+CI/CD epic" or it's "station implementation plan" or maybe a item's "senarios"... what you're doing
+writing the story, or doing the detailed work, becomes what valueflow you (whoever you are) reach for".
+
+Three layers, each made only from the one before:
+
+1. **Links and acts are recorded.** `After:` is *precedes*. *Enables* is the same link read from the
+   other end, so it is derived and never stored twice.
+2. **A fold** reads them into one answer for one scope: this station is accepted, that one is ready.
+3. **A view** groups the fold for someone: a board, a list, a path, a burndown.
+
+The scope is a choice of where to stand in the graph, and not a different set of work:
+
+| Standing at | One card is | The act within reach |
+|---|---|---|
+| The epic | a habit or a station | choose what matters next, accept |
+| A plan | a station | order, split, claim |
+| A station | its checks and scenarios | do the work, show evidence, review |
+| A story | a scenario | write it, say what a person should experience |
+
+One station can be on all of these at once, and moving it in one moves it in all, because each reads
+the same act. No view is the parent of the others. Which one a person or an agent opens follows from
+what they are there to do; it is offered and never assigned by who they are.
+
+Links that exist: a station serves its habit, comes `After:` another, is told by a plan, names its
+`Checks:`, and is claimed, fulfilled, reviewed and accepted by acts. Links still missing for the table
+above: a station to the backlog row it answers (`Satisfies:`, designed and not built), a station to the
+particular scenario that shows it (today by way of the habit's checks and `@concern:` tags), and the
+telling order of a plan or story, which is prose.
+
 ## 13. Review and ruling
 
 Reviewed by Codex astra 6.3 on 2026-12-20; its report and the prompt it answered are kept, untracked, in the main checkout at `genesis/local-dev/station-rollup/`. A second check of this revision by an Opus seat the same day found §11 out of step with the reworded stations and the household states undefined against what crossed records establish; both are corrected here. The verdict was FIX FIRST on four items.
