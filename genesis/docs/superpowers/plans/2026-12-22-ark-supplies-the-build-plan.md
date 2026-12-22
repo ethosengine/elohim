@@ -135,7 +135,7 @@ would change that ruling, so it is a question for the steward and not a station 
 | How a toolchain is named by content in a devspace | lvi's `DevspaceSeed` (`elohim/lvi/docs/specs/2026-07-20-elohim-native-devspace-design.md`), which left it open | Pin-record's record is the candidate answer |
 | Naming and sizing what a new device needs first | `workspace-device-arrival/X1` | Pin-record supplies the compiler's row |
 | A new device's first `epr` | `workspace-device-arrival/Row-15` | not solved here, so Pin-record's command works without `epr` |
-| Installing and updating ark itself | `runtime-upgrade-propagation/F5` | waits for it: a carrier needs a new enough ark before it is offered a task that declares a toolchain |
+| Installing and updating ark itself | `runtime-upgrade-propagation/F5-ark` | waits for it: a carrier needs a new enough ark before it is offered a task that declares a toolchain. The updater that fetches a release is a separate act, outside ark: ark may start a release already on the device to try it, and never fetches or installs one |
 | Admission of a variant inside `ark task run` | `measure-runs-on-a-peer/P2` | Compiler-on-ark waits for it: no further gate becomes a placed task before P2 |
 | Source on demand, and builds reused between stewards | the six stations of `on-demand-source-and-shared-builds-plan` | not repeated. That plan supplies the source tree, this one everything outside it |
 | The compiler of the three wasm gates | backlog Row 211 | waits for its manifest change |
