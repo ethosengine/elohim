@@ -2762,6 +2762,10 @@ impl Run {
         match verdict {
             HeadVerdict::Fold => {
                 self.reset_probe_backoff(&head.device);
+                // The table must say this head was heard before its rows reach the log. A reader
+                // of both (`epr flow carry admit-update`) would otherwise take a half-folded
+                // channel for a complete one.
+                self.save()?;
                 self.fold(head);
             }
             HeadVerdict::Own => return Ok(Some(verdict)),

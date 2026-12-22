@@ -4906,3 +4906,12 @@ changed lens file holds a bridge key and still moves the `eprfs` key.
 - What is already closed: the same listener no longer asks the router for a port mapping (`port_mapping` in `elohim/eprfs/eprfs-peer/src/endpoint.rs`, unit test `only_a_loopback_listener_turns_port_mapping_off`).
 - Who meets it: a test household whose daemons listen on loopback. The F3 fixture (`genesis/a2o/scripts/f3/household.py`) does not depend on the listener for this, because it runs its daemons in a network namespace that holds only loopback.
 - Next: list the sockets of a daemon started on loopback. If `[::]` is bound, bind `[::1]` beside a loopback IPv4 listener, or bind no IPv6 socket, and assert the bound addresses in a test.
+
+## Row 276 — `admit-update` can judge half of a sibling's channel, and does not see a symbolic ref (OPEN; owner: ThinkPad; sprint-lands-each-closure-once, 2026-12-22)
+
+**No live ref may use `epr flow carry admit-update` until this row is closed.** Today only the fixture refs of `genesis/a2o/scripts/f3` ask it.
+
+- What is the case, first: `run` in `elohim/eprfs/epr-cli/src/flow/carry/update.rs` reads the peer head table, then the log, and does not look at the table again. When the daemon folds part of the signer's next head between the two reads, a green can be read before the red or void that the same head carries. Read from source on 2026-12-22, not reproduced.
+- It closes in two halves, and only when both are on dev. The daemon saves the head table before it starts a fold (`heard` in `elohim/eprfs/eprfs-peer/src/daemon.rs`, test `a_head_that_cannot_be_recorded_starts_no_fold`; owner Shem). `admit-update` reads the table again after the log and refuses unless the signer's head is still complete at the same seq (owner ThinkPad).
+- What is the case, second: `admit-update` is given a ref name and does not know whether the receiving repository holds it as a symbolic ref. An admission for such a name could move the branch it points at. Someone needs write access to that repository's refs first. Next: say so in the module text, and have the caller refuse a symbolic ref.
+- Guards that have no test of their own: a ref name with a trailing slash, `//`, a leading `-`, or `.lock`; a green that names two grants; an unpublished run asked through `admit-update`; a disputed green beside a clean one; a grant Cite whose words are missing or malformed; an uppercase `--commit`.

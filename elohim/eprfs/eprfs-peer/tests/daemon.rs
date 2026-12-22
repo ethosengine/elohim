@@ -1913,6 +1913,109 @@ async fn a_stalled_device_holds_back_neither_another_devices_fold_nor_our_announ
     daemon_b.shutdown().await;
 }
 
+/// A reader of the head table and the log takes a channel for complete when no newer head is
+/// recorded. So a head is recorded before its fold can append a row: when it cannot be recorded,
+/// no fold starts.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_head_that_cannot_be_recorded_starts_no_fold() {
+    let a = device("DeviceA", 1);
+    let c = device("DeviceC", 3);
+    let dirs: Vec<tempfile::TempDir> = (0..2).map(|_| tempfile::tempdir().unwrap()).collect();
+    let (key_a, key_c) = (load_key(dirs[0].path()), load_key(dirs[1].path()));
+    let rows = vec![
+        genesis(&a),
+        binding(&a, &c),
+        endpoint_row(&a, &a, &key_a),
+        endpoint_row(&a, &c, &key_c),
+    ];
+    let id_a = key_a.node_id();
+    let side_a = Side::new(&rows);
+    let port_a = free_port();
+    let state_dir = side_a.state.path().join("state");
+
+    let endpoint_c = eprfs_peer::bind(&key_c, None, vec![iroh_gossip::ALPN.to_vec()])
+        .await
+        .expect("bind C");
+    let addr_c = support::loopback(&endpoint_c);
+    let gossip_c = iroh_gossip::Gossip::builder().spawn(endpoint_c.clone());
+    let router_c = iroh::protocol::Router::builder(endpoint_c.clone())
+        .accept(iroh_gossip::ALPN, gossip_c.clone())
+        .spawn();
+
+    // Judging C's head is the last step before the daemon records it, so the state directory
+    // becomes a file there: every earlier write has succeeded and the next one cannot.
+    let armed = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let verify = verifier(&[&a, &c]);
+    let mut config_a = config(
+        &a,
+        &a.did,
+        key_a,
+        &side_a,
+        &[&a, &c],
+        vec![addr_c],
+        local(port_a),
+    );
+    config_a.state_dir.clone_from(&state_dir);
+    config_a.verifier = {
+        let (armed, c_did, state_dir) = (armed.clone(), c.did.clone(), state_dir.clone());
+        Arc::new(move |did: &str, message: &[u8], signature: &[u8]| {
+            if did == c_did && armed.swap(false, std::sync::atomic::Ordering::SeqCst) {
+                std::fs::remove_dir_all(&state_dir).expect("remove the state directory");
+                std::fs::write(&state_dir, b"not a directory").expect("block the state directory");
+            }
+            verify.verify(did, message, signature)
+        })
+    };
+    let mut daemon_a = PeerDaemon::start(config_a).await.expect("A starts");
+    armed.store(true, std::sync::atomic::Ordering::SeqCst);
+
+    endpoint_c.address_lookup().expect("open endpoint").add(
+        iroh::address_lookup::MemoryLookup::from_endpoint_info([
+            iroh::EndpointAddr::new(id_a).with_ip_addr(std::net::SocketAddr::V4(local(port_a)))
+        ]),
+    );
+    let (sender_c, _receiver_c) = gossip_c
+        .subscribe(eprfs_peer::topic_for(&a.did), vec![id_a])
+        .await
+        .expect("C joins")
+        .split();
+    let signer_c = c.signer();
+    let c_did = c.did.clone();
+    let c_heads = tokio::spawn(async move {
+        for seq in 1..200u64 {
+            let head = eprfs_peer::ChannelHead::sign(
+                c_did.clone(),
+                eprfs_core::BlobCid::compute(b"c's root"),
+                seq,
+                seq,
+                Default::default(),
+                &signer_c,
+            )
+            .expect("signs");
+            let _ = sender_c
+                .broadcast(head.to_wire().expect("wire").into())
+                .await;
+            tokio::time::sleep(Duration::from_millis(300)).await;
+        }
+    });
+
+    let ended = tokio::time::timeout(WITHIN, daemon_a.wait())
+        .await
+        .expect("A stops when it cannot record a head");
+    c_heads.abort();
+    let error = ended.expect_err("the head was not recorded").to_string();
+    assert!(
+        error.contains("the head table cannot be persisted"),
+        "{error}"
+    );
+    assert_eq!(
+        daemon_a.fold_stats().tasks,
+        0,
+        "a fold started for a head the table does not name"
+    );
+    router_c.shutdown().await.expect("shutdown C");
+}
+
 /// Put `bytes` in `side`'s custody, in `payload`, as the output of the method named `method`
 /// (its descriptor record held too), and return (output CID, manifest CID).
 async fn put_artifact(
