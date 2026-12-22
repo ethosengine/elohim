@@ -7,7 +7,7 @@ date: 2026-11-19
 steward: human:matthew
 serves: [workspace-device-arrival, push-gate-pays-once]
 cites:
-  - "one-baseline-journal | the sprint journal whose definition of done and lanes this plan restates as stations | sha256:e6dbae54bd6de78a | path: genesis/docs/superpowers/sprints/2026-11-19-one-baseline/journal.md"
+  - "one-baseline-journal | the sprint journal whose definition of done and lanes this plan restates as stations | sha256:945d68b693675278 | path: genesis/docs/superpowers/sprints/2026-11-19-one-baseline/journal.md"
   - "native-throughput-journal | the closed sprint whose failed first line and open rows this sprint inherits | sha256:5aad581969ae3e02 | path: genesis/docs/superpowers/sprints/2026-11-17-native-throughput/journal.md"
   - genesis/data/timeline/backlog/steward-device-arrival-open-items.md
   - "native-dev-tooling-over-peers-plan | the epic's plan, whose section 8 carries the stations for the spec's tracks and joins | sha256:9819a12783a9f52f | path: genesis/docs/superpowers/plans/2026-10-29-native-dev-tooling-over-peers-plan.md"
@@ -156,7 +156,7 @@ State: held. Three review rounds, each ending FIX FIRST. A fix round for the thi
 at b629535e0 on `claude/nt-r5-first-epr` (not pushed, not reviewed); whether it is kept is the
 steward's call, and the pin commit is his.
 
-- [ ] **Row-18 — a delegated worktree gets a pool family of its own at creation, or the gate refuses a slot another live gate owns** (serves push-gate-pays-once)
+- [x] **Row-18 — a delegated worktree gets a pool family of its own at creation, or the gate refuses a slot another live gate owns** (serves push-gate-pays-once)
 
 State: a family record survives a branch rename (5e47f38f0). Every `claude/<name>` worktree
 still resolves to the one family `claude`; two gates removed each other's build tree on

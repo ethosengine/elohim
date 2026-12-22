@@ -920,17 +920,18 @@ sync landed from the steward's laptop). Sprint 3's twelve lanes are still on
 ## 2026-12-22: where the six lines stand
 
 Written on ethosengine a month after the last entry, to close the record. Nothing above is
-changed. The state was read from this journal and from code at dev `6a4374f0c`; no landing, draw
-or suite was run again for it. The sprint closes with one line not met and one not fully shown.
+changed. The state was read from this journal and from code at dev `6a4374f0c`; no landing,
+draw or suite was run again for it. The sprint closes with line 3 not met, one clause of line 4
+not met as worded, and half of line 5 not shown.
 
 | Line | State on 2026-12-22 |
 |---|---|
 | 1, two landings followed with no build | met on 2026-11-20: `b950d74b1` and `b077336ca`, drawn on shem with nothing compiled. The restart was one typed command for those two; it has been automatic since `aeada1196` when the following session holds the lease |
 | 2, an unmarked release refused before a fetch | met on 2026-11-19, on shem's store at `71069b1f5` |
 | 3, a landing pays less | **not met**; see below |
-| 4, the suite keys on what it reads | met on both devices as of `00dd77dfb`, with the two limits below |
+| 4, the suite keys on what it reads | **not met as worded**: the view and the full run hold on both devices as of `00dd77dfb`; "reuses on a docs-only landing" was never shown. Three limits below |
 | 5, no collision, no accidental Edge dispatch | the Edge half is held by the `fleet-roll` check, which refuses. The announcing half was never counted here, so it is not shown |
-| 6, the record | this entry, the 2026-12-22 deltas of backlog rows 28, 29 and 30, and corrected State lines in the plan. The habit lines of this date are the coordinator's to write |
+| 6, the record | this entry, the 2026-12-22 deltas of backlog rows 28, 29 and 30, corrected State lines in the plan, and one delta of this date in each of three habit atoms: `push-gate-pays-once`, `devices-share-one-berth` and `workspace-device-arrival` |
 
 **Line 3 is not met.** The line asks for the orchestrator gate's wall on a docs-only landing,
 before and after, on both devices.
@@ -940,17 +941,23 @@ before and after, on both devices.
   in between.
 - A docs-only landing has selected neither half since E11, so the line as worded measures nothing.
   The restatement of 2026-11-19 was this journal's. No ruling accepts it.
-- The gain has not lasted. On ethosengine, from 2026-12-19 to 2026-12-21, runs that executed and
-  passed took a median of 254 s for the named half (36 runs, 241 to 340 s) and 485 s for the tree
-  half (23 runs, 421 to 714 s). The suite has more files than in November, so this is a cost of
-  today and not a comparison with the 188.1 s.
+- The suite costs more today on ethosengine. From 2026-12-19 to 2026-12-21, runs that executed
+  and passed there took a median of 254 s for the named half (36 runs, 241 to 340 s) and 485 s
+  for the tree half (23 runs, 421 to 714 s). The suite has more files than in November, so this
+  is a cost of today and not a comparison with the 188.1 s, which is shem's. Whether shem's
+  gain has lasted was not measured.
 
 It closes with a like-for-like pair on ethosengine and the steward's word on what the line should
 measure. A lane is working on today's slowest files; its result belongs in a later entry.
 
-**Line 4's two limits.** `suite-reads.json` names 103 files in the named half and 53 in the tree
-half, and lists ten more test files as run by no gate, so "every test file" means every file the
-suite lists. And nothing confines a test to the view: an absolute path still reaches the checkout.
+**Line 4 is not met as worded, and has three limits.** First, `suite-reads.json` names 103
+files in the named half and 53 in the tree half, and lists ten more test files as run by no
+gate, so "every test file" means every file the suite lists. Second, nothing confines a test to
+the view: an absolute path still reaches the checkout. Third, "reuses on a docs-only landing"
+was never shown. A docs-only landing selects neither half, so there is no reuse to see; what
+was measured is the named half reused on docs-only commits, in about 26 s. The rest of the line
+holds within the first two limits. Closing it as met needs the steward's word that the measured
+reuse is what the line should ask for.
 
 **What the sprint leaves open.** Row 28, the observed-read design, is the steward's decision. Row
 29's four changes still wait for an Edge roll; rolls have landed since and none carried them. Row
