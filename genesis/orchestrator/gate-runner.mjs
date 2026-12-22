@@ -10,7 +10,7 @@ import { resolve, dirname, basename, join, relative } from 'path';
 import { fileURLToPath } from 'url';
 import { loadManifests } from './manifest-utils.mjs';
 import { loadGateRegistry } from './pipeline-registry.mjs';
-import { projectsFromStale, staleSteps, walkGraph } from './graph-walker.mjs';
+import { ciGlobMatch, projectsFromStale, staleSteps, walkGraph } from './graph-walker.mjs';
 import {
   LEGACY_ALL, SOURCES, anyProcessFileTouched, endShadow, inShadowBudget, oracleFilesFor, processFileTouched, resolveGateInputs,
   selectionShadowLine,
@@ -41,9 +41,9 @@ import { sponsoredReceipt, jenkinsLine, jenkinsShadowMode } from './gate-jenkins
 import { readCommitNote } from './scripts/brit-attest.mjs';
 import { CLAIMED_EXIT_CODE, runAttested } from './gate-attest.mjs';
 import { affectedPackages, loadMetadata, metadataToolchain } from './cargo-affected.mjs';
-import { declaredReadSelection, DEVICE_EPR_MARKER, isReadPattern, SUITE_READ_LISTS, readSet } from './gate-input-audit.mjs';
+import { declaredReadSelection, DEVICE_EPR_MARKER, isReadPattern, SUITE_READ_LISTS, readCovers, readSet } from './gate-input-audit.mjs';
 import { DEVICE_EPR_READS_ENV, storeOf } from './device-epr.mjs';
-import { crateAttestations, crateKeys, EPRFS_RECIPE_STEP_COVERAGE } from './crate-keys.mjs';
+import { crateAttestations, crateKeys, EPRFS_RECIPE_STEP_COVERAGE, recipeBinaries } from './crate-keys.mjs';
 import { appendEvent, closeRun, formatHarvest, harvest, liveStopIds, openRun, outlook, resolveSession, selfOwner, stopRequested } from './gate-live.mjs';
 import { emitLive, formatRow, oneHopDependents, onRedPolicy, runPreflight } from './gate-preflight.mjs';
 import { prepareTask, readTaskStatus, sourceViewMode, taskAnswer, taskEnabled } from './gate-task.mjs';
@@ -1520,6 +1520,75 @@ export function appendGateReadings(rows, {
   }
 }
 
+/**
+ * The repo path of the workspace manifest the package at `dir` inherits from, or null when it takes nothing
+ * from one (`key.workspace = true`): the root `package.workspace` names, else the nearest ancestor with a
+ * `[workspace]` table, its own manifest included. Throws when it inherits and none is found.
+ */
+function inheritedManifestOf(dir, textAt) {
+  const text = textAt(`${dir}/Cargo.toml`);
+  if (text === null || !/["']?\bworkspace["']?\s*=\s*true\b/.test(text)) return null;
+  const named = /^\s*workspace\s*=\s*["']([^"']+)["']/m.exec(text)?.[1];
+  if (named) return join(dir, named, 'Cargo.toml');
+  for (let at = dir; ; at = dirname(at)) {
+    const path = join(at, 'Cargo.toml');
+    if (/^\s*\[\s*workspace\s*[\].]/m.test(textAt(path) ?? '')) return path;
+    if (at === '.') throw new Error(`no workspace manifest above ${dir}, which inherits from one`);
+  }
+}
+
+/**
+ * The repo directories of every path package `cargo build -p <package> --bin <bin>` can compile: the package
+ * and its normal and build path dependencies, optional ones included. `--no-deps` metadata is read, which
+ * needs no registry; `metadata` answers for the packages it already holds.
+ */
+function binaryPackages({ manifest, binary, metadata, repoPath, loadPackages }) {
+  const held = new Map();
+  const hold = packages => {
+    for (const pkg of packages) if (pkg.source == null) held.set(repoPath(dirname(pkg.manifest_path)), pkg);
+  };
+  hold(metadata.packages);
+  const own = loadPackages(manifest);
+  hold(own);
+  const start = own.find(pkg => pkg.name === binary.package
+    && pkg.targets?.some(target => target.kind.includes('bin') && target.name === binary.bin));
+  if (!start) throw new Error(`the recipe builds ${binary.package} (${binary.bin}), which ${manifest} does not hold`);
+  const dirs = new Set();
+  const visit = dir => {
+    if (dirs.has(dir)) return;
+    dirs.add(dir);
+    if (!held.has(dir)) hold(loadPackages(join(dir, 'Cargo.toml')));
+    const pkg = held.get(dir);
+    if (!pkg) throw new Error(`no package at ${dir}, which ${binary.package} depends on`);
+    for (const dep of pkg.dependencies || []) if (dep.path && dep.kind !== 'dev') visit(repoPath(dep.path));
+  };
+  visit(repoPath(dirname(start.manifest_path)));
+  return [...dirs].sort();
+}
+
+/** Every tracked file at `commit` that a step of the gate declares as a source, with its mode and object. */
+function declaredFiles({ project, textAt, commit, run, root }) {
+  if (!project.manifestPath) return [];
+  const manifest = JSON.parse(textAt(relative(root, resolve(root, project.manifestPath)).split('\\').join('/')));
+  const globs = (project.steps || []).flatMap(step => manifest.steps[step].inputs?.sources || [])
+    .filter(glob => !glob.startsWith('!'));
+  if (!globs.length) return [];
+  // The literal head of each glob bounds the listing; the glob itself decides.
+  const heads = [...new Set(globs.map(glob => {
+    const parts = glob.split('/');
+    const wild = parts.findIndex(part => /[*?[{]/.test(part));
+    return (wild < 0 ? parts : parts.slice(0, wild)).join('/') || '.';
+  }))];
+  const listing = run('crate context', 'git', ['ls-tree', '-r', '-z', commit, '--', ...heads],
+    { cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+  if (listing?.status !== 0) throw new Error('the declared inputs could not be listed');
+  return String(listing.stdout || '').split('\0').filter(Boolean).flatMap(entry => {
+    const tab = entry.indexOf('\t');
+    const path = entry.slice(tab + 1);
+    return globs.some(glob => ciGlobMatch(path, glob)) ? [{ path, entry: entry.slice(0, tab) }] : [];
+  });
+}
+
 function crateKeyContext({ root, project, cargo, metadata, commit, childEnv, readsOf, spawn, budget }) {
   if (!metadata || !metadataToolchain(metadata)) return null;
   budget.check('crate context');
@@ -1536,11 +1605,25 @@ function crateKeyContext({ root, project, cargo, metadata, commit, childEnv, rea
     .map(pkg => repoPath(dirname(pkg.manifest_path)));
   if (members.length !== memberIds.size) return null;
   const workspaceDir = (cargo.workspace || project.dir).replace(/\/$/, '');
-  const status = run('crate context', 'git', ['status', '--porcelain', '--untracked-files=all', '--', workspaceDir, ...members], {
-    cwd: root, encoding: 'utf8',
-  });
-  if (status?.status !== 0 || String(status.stdout || '').trim()) return null;
-  const objectAt = (path, phase = 'crate context') => {
+  // Every path package a key binds must be clean too, not the members alone.
+  const clean = dirs => {
+    const status = run('crate context', 'git', ['status', '--porcelain', '--untracked-files=all', '--', ...dirs], {
+      cwd: root, encoding: 'utf8',
+    });
+    return status?.status === 0 && !String(status.stdout || '').trim();
+  };
+  const pathPackages = (metadata.packages || []).filter(pkg => pkg.source == null)
+    .map(pkg => repoPath(dirname(pkg.manifest_path)));
+  if (!clean([...new Set([workspaceDir, ...members, ...pathPackages])])) return null;
+  // The commit is fixed, so one answer per path serves every phase and crate.
+  const once = read => {
+    const held = new Map();
+    return (path, ...rest) => {
+      if (!held.has(path)) held.set(path, read(path, ...rest));
+      return held.get(path);
+    };
+  };
+  const objectAt = once((path, phase = 'crate context') => {
     const result = run(phase, 'git', ['rev-parse', '--verify', '--quiet', `${commit}:${path}`], {
       cwd: root, encoding: 'utf8',
     });
@@ -1549,7 +1632,13 @@ function crateKeyContext({ root, project, cargo, metadata, commit, childEnv, rea
     const oid = String(result.stdout || '').trim();
     if (!oid) throw new Error(`git object read returned no oid for ${path}`);
     return oid;
-  };
+  });
+  const textAt = once(path => {
+    if (objectAt(path) === null) return null;
+    const result = run('crate context', 'git', ['show', `${commit}:${path}`], { cwd: root, encoding: 'utf8' });
+    if (result?.status !== 0) throw new Error(`git show failed for ${path}`);
+    return String(result.stdout || '');
+  });
   const workspace = cargo.workspace || project.dir;
   const workspaceRepoDir = repoPath(workspace.replace(/\/$/, ''));
   const repoFile = (dir, path) => dir === '.' ? path : `${dir}/${path}`;
@@ -1561,12 +1650,15 @@ function crateKeyContext({ root, project, cargo, metadata, commit, childEnv, rea
     '.cargo/config.toml', '.cargo/config', 'clippy.toml', '.clippy.toml',
     'rustfmt.toml', '.rustfmt.toml', 'rust-toolchain', 'rust-toolchain.toml',
   ];
-  const configDirs = [];
-  for (let dir = workspaceRepoDir; ; dir = dirname(dir)) {
-    if (dir.startsWith('..')) throw new Error(`workspace is outside the repository: ${workspace}`);
-    configDirs.push(dir);
-    if (dir === '.') break;
-  }
+  // Cargo and rustup look upward from the workspace; rustfmt and clippy upward from each member's own files.
+  const configDirs = [...new Set([workspaceRepoDir, ...members].flatMap(start => {
+    const above = [];
+    for (let dir = start; ; dir = dirname(dir)) {
+      if (dir.startsWith('..')) throw new Error(`workspace is outside the repository: ${workspace}`);
+      above.push(dir);
+      if (dir === '.') return above;
+    }
+  }))];
   const digestObjects = paths => createHash('sha256').update(JSON.stringify(paths.map(path => ({
     path,
     oid: objectAt(path),
@@ -1587,17 +1679,61 @@ function crateKeyContext({ root, project, cargo, metadata, commit, childEnv, rea
     'genesis/orchestrator/cargo-lint.mjs',
     'genesis/orchestrator/run-local-gate.sh',
   ]);
+  const inside = (dir, path) => path === dir || path.startsWith(`${dir}/`);
   const readPaths = new Set();
+  const memberReads = new Map();
   for (const member of members) {
     budget.check('read set');
     const reads = readsOf
       ? readsOf(member)
       : readSet({ root, project, sources: [`${member}/**`] }).paths;
-    for (const path of reads || []) {
-      const normalized = String(path).replace(/^\.\//, '').replace(/\\/g, '/');
-      if (!members.some(dir => normalized === dir || normalized.startsWith(`${dir}/`))) readPaths.add(normalized);
-    }
+    const normalized = [...new Set((reads || []).map(path => String(path).replace(/^\.\//, '').replace(/\\/g, '/')))].sort();
+    memberReads.set(member, normalized);
+    for (const path of normalized) if (!members.some(dir => inside(dir, path))) readPaths.add(path);
   }
+  // A package's own inputs beyond its tree: the workspace manifest it inherits from (a member's is in
+  // workspaceConfigDigest), and what a member reads in another member's tree.
+  const inheritedManifest = once(dir => inheritedManifestOf(dir, textAt));
+  const treeOf = once(dir => {
+    const tree = objectAt(dir, 'crate keys');
+    if (!tree) return null;
+    const manifest = members.includes(dir) ? null : inheritedManifest(dir);
+    const across = (memberReads.get(dir) || [])
+      .filter(path => !inside(dir, path) && members.some(member => inside(member, path)))
+      .map(path => ({ path, oid: objectAt(path) }));
+    return JSON.stringify({ tree, manifest: manifest && { path: manifest, oid: objectAt(manifest) }, across });
+  });
+  const testBinaries = recipeBinaries(textAt('genesis/orchestrator/gate-eprfs.sh')).map(binary => {
+    const manifest = join(workspaceRepoDir, binary.manifest);
+    const dirs = binaryPackages({ manifest, binary, metadata, repoPath,
+      loadPackages: path => {
+        const env = { ...childEnv, ...cargoEnvOf(childEnv), RUSTC_WRAPPER: '' };
+        delete env.CARGO_TARGET_DIR;
+        const result = run('metadata', 'cargo',
+          ['metadata', '--no-deps', '--format-version', '1', '--manifest-path', resolve(root, path)],
+          { cwd: root, encoding: 'utf8', env, maxBuffer: 32 * 1024 * 1024 });
+        if (result?.status !== 0) throw new Error(`cargo metadata failed for ${path}`);
+        return JSON.parse(result.stdout).packages;
+      } });
+    const lock = join(dirname(manifest), 'Cargo.lock');
+    if (!clean([...dirs, manifest, lock])) throw new Error(`the sources of ${binary.bin} are not clean`);
+    // Which crates can run it: those whose committed files, or a file they are audited to read, name it.
+    // A program that finds it under another name is not seen here; a binary with no exported name keys all.
+    let runBy = () => true;
+    if (binary.names.length) {
+      const found = run('crate context', 'git', ['grep', '-l', '-z', '-F', ...binary.names.flatMap(name => ['-e', name]), commit, '--',
+        ...new Set([...members, ...pathPackages]), ...[...readPaths].map(path => isReadPattern(path) ? `:(glob)${path}` : `:(literal)${path}`)],
+      { cwd: root, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
+      if (![0, 1].includes(found?.status)) throw new Error(`the crates that name ${binary.bin} could not be read`);
+      const naming = String(found.stdout || '').split('\0').filter(Boolean).map(line => line.slice(commit.length + 1));
+      runBy = at => {
+        const dir = repoPath(at);
+        return naming.some(path => inside(dir, path) || (memberReads.get(dir) || []).some(read => readCovers(read, path)));
+      };
+    }
+    return { runBy, dirs, digest: digestObjects([manifest, lock]) + createHash('sha256')
+      .update(JSON.stringify(dirs.map(dir => [dir, treeOf(dir)]))).digest('hex') };
+  });
   const outside = [...readPaths].sort().map(path => ({
     path,
     oid: isReadPattern(path)
@@ -1605,12 +1741,19 @@ function crateKeyContext({ root, project, cargo, metadata, commit, childEnv, rea
         (command, args, options) => run('crate context', command, args, options))
       : objectAt(path),
   }));
-  const outsideReadsDigest = createHash('sha256').update(JSON.stringify(outside)).digest('hex');
+  // What the gate's step declares and no package holds (a hook a test script installs) is read by a crate
+  // no audit names, so every crate is keyed on it.
+  const packageDirs = [...new Set([workspaceRepoDir, ...members, ...pathPackages, ...testBinaries.flatMap(row => row.dirs)])];
+  const boundManifests = new Set(packageDirs.map(dir => members.includes(dir) || dir === workspaceRepoDir ? null : inheritedManifest(dir)));
+  const declared = declaredFiles({ project, textAt, commit, run, root })
+    .filter(({ path }) => !boundManifests.has(path) && !packageDirs.some(dir => inside(dir, path)));
+  const outsideReadsDigest = createHash('sha256').update(JSON.stringify([outside, declared])).digest('hex');
   budget.check('crate context');
   const rustflags = Object.hasOwn(cargo, 'rustflags') ? cargo.rustflags : (childEnv.RUSTFLAGS ?? null);
   return {
     metadata,
-    treeOf: dir => objectAt(repoPath(dir), 'crate keys'),
+    treeOf: dir => treeOf(repoPath(dir)),
+    testBinaries,
     toolchain: metadataToolchain(metadata),
     lockDigest,
     outsideReadsDigest,

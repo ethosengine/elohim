@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import { strict as assert } from 'node:assert';
 import { spawnSync } from 'node:child_process';
-import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { crateAttestations } from './crate-keys.mjs';
@@ -16,6 +16,7 @@ const STEPS = ['fmt', 'lint', 'test'];
 const SHADOW = 'gate:eprfs-crate-shadow-';
 const WORKSPACE = 'gate:eprfs';
 const SELF = 'a'.repeat(64);
+const OUTER_MEMBER = 'sdk/deep/other';
 const stepTimes = (steps = STEPS, exits = {}) => steps
   .map((name, i) => `${name}\t${exits[name] ?? 0}\t${1795500000 + i}\t${1795500001 + i}\n`).join('');
 
@@ -69,7 +70,9 @@ function checkout(t, from = null) {
 
 /** What `cargo metadata` answers here: a path package's id holds the absolute checkout. */
 function metadataOf(root) {
-  const at = { leaf: 'ws/leaf', mid: 'ws/mid', other: 'ws/other', shared: 'vendor/shared' };
+  // A member may live outside the workspace directory, as eprfs's agent adapter does.
+  const other = existsSync(join(root, OUTER_MEMBER)) ? OUTER_MEMBER : 'ws/other';
+  const at = { leaf: 'ws/leaf', mid: 'ws/mid', other, shared: 'vendor/shared' };
   const id = name => `path+file://${join(root, at[name])}#${name}@1.0.0`;
   const deps = { leaf: ['shared'], mid: ['leaf'], other: [], shared: [] };
   const names = Object.keys(at);
@@ -84,6 +87,49 @@ function metadataOf(root) {
       deps: deps[name].map(dep => ({ pkg: id(dep), dep_kinds: [{ kind: null, target: null }] })),
     })) },
   };
+}
+
+/** What `cargo metadata --no-deps` answers for `tools`, a workspace whose binary the recipe builds. */
+function toolMetadata(root) {
+  const pkg = (dir, name, dependencies = []) => ({
+    id: name, name, version: '1.0.0', source: null, manifest_path: join(root, dir, 'Cargo.toml'),
+    targets: name === 'runner-cli' ? [{ kind: ['bin'], name: 'runner' }] : [{ kind: ['lib'], name }],
+    dependencies: dependencies.map(([path, kind]) => ({ name: path, kind, path: join(root, path) })),
+  });
+  return { workspace_root: join(root, 'tools'), packages: [
+    pkg('tools/cli', 'runner-cli', [['tools/core', null], ['tools/helper', 'build'], ['tools/devonly', 'dev']]),
+    pkg('tools/core', 'runner-core', [['vendor/shared', null]]),
+    pkg('tools/helper', 'runner-helper'), pkg('tools/devonly', 'runner-devonly'), pkg('tools/unused', 'runner-unused'),
+  ] };
+}
+
+/** A recipe that builds `tools`'s `runner` before its tests and exports `name` for them to run it by. */
+function buildsRunner(root, name = 'RUNNER_BIN') {
+  put(root, 'genesis/orchestrator/gate-eprfs.sh', [
+    ...(name ? [`export ${name}="\${CARGO_TARGET_DIR:-$repo/tools/target}/debug/runner"`] : []),
+    '(cd ws && bash "$repo/genesis/orchestrator/gate-steps.sh" \\',
+    '  fmt -- cargo fmt --check \\',
+    '  ::: runner -- cargo build --manifest-path ../tools/Cargo.toml -p runner-cli --bin runner \\',
+    '  ::: test -- cargo test --workspace) || exit $?', ''].join('\n'));
+  put(root, 'tools/Cargo.toml', '[workspace]\n[workspace.package]\nedition = "2021"\n');
+  put(root, 'tools/Cargo.lock', 'version = 4\n');
+  for (const dir of ['cli', 'core', 'helper', 'devonly', 'unused']) {
+    put(root, `tools/${dir}/Cargo.toml`, `[package]\nname = "${dir}"\nedition = "2021"\n`);
+    put(root, `tools/${dir}/src/main.rs`, 'fn main() {}\n');
+  }
+  put(root, 'ws/mid/tests/runs.rs', '#[test]\nfn runs() { std::env::var_os("RUNNER_BIN"); }\n');
+  put(root, 'README.md', 'read by nothing\n');
+}
+
+/** Which crates' keys a committed edit of `path` moves. */
+function movedBy(root, path, options = {}) {
+  const before = gate(root, options).keys;
+  assert.equal(Object.keys(before).length, CRATES.length, 'every crate is keyed before');
+  appendFileSync(join(root, path), '# edited\n');
+  commitAll(root, path);
+  const after = gate(root, options).keys;
+  assert.equal(Object.keys(after).length, CRATES.length, 'every crate is keyed after');
+  return CRATES.filter(name => after[name] !== before[name]);
 }
 
 function gate(root, {
@@ -106,6 +152,7 @@ function gate(root, {
   const spawn = (command, args, options = {}) => {
     if (command === 'git') return spawnSync(command, args, options);
     if (command === 'rustc') return ok('rustc fixture\nhost: fixture-host\n');
+    if (command === 'cargo' && args.includes('--no-deps')) return ok(JSON.stringify(toolMetadata(root)));
     if (command === 'cargo') return ok(JSON.stringify(metadataOf(root)));
     if (command === brit) return ok(JSON.stringify({ fingerprints: [{ step: 'build', fingerprint: 'fixed' }] }));
     if (command === buildRef && args[2] === 'signer') return ok(JSON.stringify({ agentId: SELF }));
@@ -328,4 +375,95 @@ test('a committed change to a path dependency moves the keys of the crates that 
   const after = gate(root).keys;
   assert.equal(Object.keys(after).length, CRATES.length);
   assert.deepEqual(CRATES.filter(name => after[name] !== before[name]), ['leaf', 'mid']);
+});
+
+test('the binary a recipe builds for its tests keys the crates that name it, in the test phase alone', t => {
+  const root = checkout(t);
+  buildsRunner(root);
+  commitAll(root, 'a built binary');
+  const phases = result => Object.fromEntries(result.rows
+    .filter(row => /^eprfs:[^:]+:mid$/.test(row.step)).map(row => [row.parent.slice('eprfs:'.length), row.key]));
+  const before = phases(gate(root));
+  assert.deepEqual(movedBy(root, 'tools/cli/src/main.rs'), ['mid']);
+  const after = phases(gate(root));
+  assert.deepEqual(STEPS.filter(step => after[step] !== before[step]), ['test']);
+  for (const path of ['tools/core/src/main.rs', 'tools/helper/src/main.rs', 'tools/Cargo.lock', 'tools/Cargo.toml']) {
+    assert.deepEqual(movedBy(root, path), ['mid'], path);
+  }
+  // `leaf` reaches vendor/shared itself; the binary links it too.
+  assert.deepEqual(movedBy(root, 'vendor/shared/src/lib.rs'), ['leaf', 'mid']);
+  for (const path of ['tools/devonly/src/main.rs', 'tools/unused/src/main.rs', 'README.md']) {
+    assert.deepEqual(movedBy(root, path), [], path);
+  }
+});
+
+test('a crate whose read outside the workspace names the binary is keyed on it too', t => {
+  const root = checkout(t);
+  buildsRunner(root);
+  put(root, 'scripts/drive.sh', 'exec "$RUNNER_BIN"\n');
+  put(root, 'ws/other/tests/drive.rs',
+    '#[test]\nfn drive() { std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scripts/drive.sh")).unwrap(); }\n');
+  commitAll(root, 'a script that runs it');
+  assert.deepEqual(movedBy(root, 'tools/cli/src/main.rs', { audit: true }), ['mid', 'other']);
+});
+
+test('a built binary no exported name points at keys every crate; one that cannot be resolved signs none', t => {
+  const root = checkout(t);
+  buildsRunner(root, null);
+  commitAll(root, 'no exported name');
+  assert.deepEqual(movedBy(root, 'tools/cli/src/main.rs'), CRATES);
+  const script = 'genesis/orchestrator/gate-eprfs.sh';
+  put(root, script, '  runner -- cargo build --manifest-path ../tools/Cargo.toml -p absent --bin runner\n');
+  commitAll(root, 'an unknown package');
+  const result = gate(root);
+  assertRefused(result, 'the binary has no closure');
+  assert.match(result.output, /crate-shadow: dropped \(the recipe builds absent/);
+});
+
+test('the workspace manifest a path dependency inherits from moves the crates that reach it, and no other', t => {
+  const root = checkout(t);
+  put(root, 'vendor/Cargo.toml', '[workspace]\n[workspace.package]\nedition = "2021"\n');
+  commitAll(root, 'a workspace above it that it takes nothing from');
+  assert.deepEqual(movedBy(root, 'vendor/Cargo.toml'), []);
+  put(root, 'vendor/shared/Cargo.toml', '[package]\nname = "shared"\nedition.workspace = true\n');
+  commitAll(root, 'an inherited edition');
+  assert.deepEqual(movedBy(root, 'vendor/Cargo.toml'), ['leaf', 'mid']);
+  // `package.workspace` names the root instead of the nearest one above.
+  put(root, 'roots/Cargo.toml', '[workspace]\n');
+  put(root, 'vendor/shared/Cargo.toml', '[package]\nname = "shared"\nworkspace = "../../roots"\nedition.workspace = true\n');
+  commitAll(root, 'a named root');
+  assert.deepEqual(movedBy(root, 'roots/Cargo.toml'), ['leaf', 'mid']);
+  assert.deepEqual(movedBy(root, 'vendor/Cargo.toml'), []);
+});
+
+test('a crate that reads another member\'s file moves with it', t => {
+  const root = checkout(t);
+  put(root, 'ws/leaf/data.json', '{}\n');
+  put(root, 'ws/other/tests/reads.rs',
+    '#[test]\nfn reads() { std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../leaf/data.json")).unwrap(); }\n');
+  commitAll(root, 'a read across members');
+  assert.deepEqual(movedBy(root, 'ws/leaf/data.json', { audit: true }), CRATES);
+  assert.deepEqual(movedBy(root, 'ws/leaf/src/lib.rs', { audit: true }), ['leaf', 'mid']);
+});
+
+test('a declared step input that no package holds moves every crate; an undeclared file moves none', t => {
+  const root = checkout(t);
+  put(root, 'build-manifest.json', JSON.stringify({ steps: { build: { inputs: {
+    sources: ['ws/**', 'hooks/run.sh', 'kit/**', 'vendor/shared/**'] } } } }));
+  put(root, 'hooks/run.sh', 'true\n');
+  put(root, 'kit/a/b.txt', 'b\n');
+  put(root, 'README.md', 'read by nothing\n');
+  commitAll(root, 'declared inputs');
+  assert.deepEqual(movedBy(root, 'hooks/run.sh'), CRATES);
+  assert.deepEqual(movedBy(root, 'kit/a/b.txt'), CRATES);
+  assert.deepEqual(movedBy(root, 'vendor/shared/src/lib.rs'), ['leaf', 'mid'], 'a package keeps its own reach');
+  assert.deepEqual(movedBy(root, 'ws/other/src/lib.rs'), ['other']);
+  assert.deepEqual(movedBy(root, 'README.md'), []);
+});
+
+test('a formatter configuration above a member outside the workspace directory moves every crate', t => {
+  const root = checkout(t);
+  put(root, `${OUTER_MEMBER}/Cargo.toml`, '[package]\nname = "other"\n');
+  commitAll(root, 'an outer member');
+  assert.deepEqual(movedBy(root, 'sdk/rustfmt.toml'), CRATES);
 });

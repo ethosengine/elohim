@@ -209,3 +209,18 @@ test('path dependency identity survives a change of checkout', () => {
   }
   assert.deepEqual(at('/station-one'), at('/station-two'));
 });
+
+test('a member reached only through a path package outside the workspace moves the crate that reaches it', () => {
+  const data = metadata(['leaf', 'top', 'unrelated']);
+  const node = id => data.resolve.nodes.find(row => row.id === id);
+  data.packages.push({ id: 'outer', name: 'outer', version: '1', source: null, manifest_path: '/repo/outer/Cargo.toml' });
+  const normal = [{ kind: null, target: null }];
+  node('top').deps = [{ pkg: 'outer', dep_kinds: normal }];
+  // Its dev-dependency is not built for `top`.
+  data.resolve.nodes.push({ id: 'outer', deps: [{ pkg: 'leaf', dep_kinds: normal },
+    { pkg: 'unrelated', dep_kinds: [{ kind: 'dev', target: null }] }] });
+  const at = trees => keys({ metadata: data, trees: { outer: 'outer-a', ...trees } });
+  const moved = trees => { const [a, b] = [at({}), at(trees)]; return Object.keys(a).filter(name => a[name] !== b[name]); };
+  assert.deepEqual(moved({ leaf: 'leaf-b' }), ['leaf', 'top']);
+  assert.deepEqual(moved({ unrelated: 'unrelated-b' }), ['unrelated']);
+});

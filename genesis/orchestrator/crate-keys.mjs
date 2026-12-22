@@ -25,9 +25,33 @@ function digest(value) {
 }
 
 /**
+ * The binaries a gate script builds from another Cargo workspace (`cargo build --manifest-path`), as
+ * `[{ manifest, package, bin, names }]`. `names` are what a program can call the binary: each variable the
+ * script exports with a path ending in `/debug/<bin>`, and that ending. A build of the gate's own workspace
+ * is not listed: its bytes are the members' own trees. Throws on a build whose package or binary it cannot read.
+ */
+export function recipeBinaries(script) {
+  const text = String(script ?? '').replace(/^\s*#.*$/gm, '').replace(/\\\n/g, ' ');
+  const exported = [...text.matchAll(/^\s*export\s+([A-Za-z_]\w*)=(.*)$/gm)];
+  return [...text.matchAll(/\bcargo\s+build\b(?:(?!:::|&&|[;|)\n]).)*/g)].flatMap(([command]) => {
+    const flag = (...forms) => forms.map(form => new RegExp(`\\s${form}[=\\s]+(\\S+)`).exec(command)?.[1]).find(Boolean);
+    const manifest = flag('--manifest-path');
+    if (!manifest) return [];
+    const [pkg, bin] = [flag('-p', '--package'), flag('--bin')];
+    if (!pkg || !bin) throw new Error(`the recipe's build from ${manifest} names no package and binary`);
+    const variables = exported.filter(([, , value]) => new RegExp(`/debug/${bin}["']?\\s*$`).test(value)).map(([, name]) => name);
+    return [{ manifest, package: pkg, bin, names: variables.length ? [...variables, `debug/${bin}`] : [] }];
+  });
+}
+
+/**
  * One shadow verdict key per Cargo workspace member. Workspace dependency keys compose
  * recursively, so a changed crate moves exactly itself and its reverse dependencies, including
  * the members that reach it only as a dev-dependency.
+ *
+ * `treeOf(dir)` answers for a package everything it is built from: its tree, and what the caller knows it
+ * takes from elsewhere. `testBinaries` are programs the recipe builds for its tests, `{ digest, runBy(dir) }`:
+ * a crate that reaches a package that can run one is keyed on it in the test phase.
  */
 export function crateKeys({
   metadata,
@@ -39,6 +63,7 @@ export function crateKeys({
   recipeDigest,
   cargoEnv,
   step,
+  testBinaries = [],
 }) {
   if (!metadata?.workspace_members || !metadata?.packages || !metadata?.resolve?.nodes) return {};
   const members = new Set(metadata.workspace_members);
@@ -80,8 +105,10 @@ export function crateKeys({
     held.set(id, key);
     return key;
   };
-  const nonMemberClosureDigest = id => {
+  const nonMemberClosure = id => {
     const reached = [];
+    // A member that only a path package outside the workspace depends on is in no library key here.
+    const membersThrough = new Set();
     const visited = new Set();
     const walk = dependencyId => {
       if (visited.has(dependencyId)) return;
@@ -106,11 +133,25 @@ export function crateKeys({
           dependency.tree = tree;
         }
         reached.push(dependency);
+        for (const dep of node.deps || []) {
+          if (members.has(dep.pkg) && dep.pkg !== id && !devOnly(dep)) membersThrough.add(dep.pkg);
+        }
       }
       for (const dep of node.deps || []) walk(dep.pkg);
     };
     walk(id);
-    return digest(reached.sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+    return {
+      visited,
+      digest: digest({
+        packages: reached.sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+        members: [...membersThrough].map(libraryKeyOf).sort(),
+      }),
+    };
+  };
+  const binariesOf = visited => {
+    const dirs = [...visited].map(id => allPackages.get(id)).filter(pkg => pkg.source == null)
+      .map(pkg => dirname(pkg.manifest_path));
+    return testBinaries.filter(binary => dirs.some(dir => binary.runBy(dir))).map(binary => binary.digest).sort();
   };
   const keyOf = id => {
     const node = nodes.get(id) || { deps: [] };
@@ -118,6 +159,7 @@ export function crateKeys({
       .filter(dep => members.has(dep.pkg) && dep.pkg !== id && devOnly(dep))
       .map(dep => libraryKeyOf(dep.pkg))
       .sort();
+    const closure = nonMemberClosure(id);
     return digest({
       step,
       toolchain,
@@ -128,7 +170,9 @@ export function crateKeys({
       recipeDigest,
       library: libraryKeyOf(id),
       devDependencies,
-      nonMemberClosure: nonMemberClosureDigest(id),
+      nonMemberClosure: closure.digest,
+      // Only the test phase runs a built program; its name is the recipe's own step name.
+      ...(step.endsWith(':test') ? { testBinaries: binariesOf(closure.visited) } : {}),
     });
   };
 
