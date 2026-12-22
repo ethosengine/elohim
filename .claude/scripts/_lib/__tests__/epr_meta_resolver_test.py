@@ -291,12 +291,12 @@ _FRAME_REASON = ("net-new apex-sovereignty framing needs an explicit bounded fra
                  "bafyreif…zo4e · classification bafyreif…bpxi · abstain")
 
 
-def _stub_epr(dirpath: Path, evidence) -> Path:
-    verdict = {"class": "dispatch", "ruleId": "sov-guard", "policyRef": None,
-               "reason": "validator flagged this write: " + _FRAME_REASON}
+def _stub_epr(dirpath: Path, evidence, cls="dispatch", rule="sov-guard",
+              reason="validator flagged this write: " + _FRAME_REASON) -> Path:
+    verdict = {"class": cls, "ruleId": rule, "policyRef": None, "reason": reason}
     if evidence is not None:
         verdict["evidence"] = evidence
-    payload = {"decision": "permit", "winningClass": "dispatch", "ruleId": "sov-guard",
+    payload = {"decision": "permit", "winningClass": cls, "ruleId": rule,
                "reason": verdict["reason"], "referReason": None, "diagnostics": [],
                "verdicts": [verdict],
                "evaluator": {"id": "stub-epr", "version": "0", "cid": "bafkreifzjut3te2nhyekklss27nh3k72ysco7y32koao5eei66wof36n5e"}}
@@ -360,6 +360,51 @@ _ctx = json.loads(_r.stdout)["hookSpecificOutput"].get("additionalContext", "") 
 check("no evidence: no `[frame]` line", "[frame]" not in _ctx and "DISPATCH NOW" in _ctx)
 check("no evidence: no `classification` check witnessed",
       not any(str(c).startswith("classification ") for row in _rows for c in row.get("witness", [])))
+
+# native_only_advice_is_printed: an inject rule whose validator the scope registry gives to `rust`
+# alone has no Python verdict, so the hook prints the native reason. A validator both hosts own
+# keeps the Python text.
+_ADVICE = "validator flagged this write: prose advice for w.md (1 finding; advice only)"
+
+
+def _native_case(validator, cls="inject"):
+    import os
+    td = Path(tempfile.mkdtemp())
+    (td / ".git").mkdir()
+    _wr(td / ".epr-meta", f"""
+        ---
+        epr-meta-version: 1
+        root: true
+        rules:
+          - id: style
+            class: inject
+            when: {{ write: "*.md" }}
+            validator: {validator}
+            parameters: {{ profile: prose-profile-public-plain@3 }}
+            why: test
+        ---
+    """)
+    env = {**os.environ, "EPR_BIN": str(_stub_epr(td, None, cls, "style", _ADVICE))}
+    env.pop("CLAUDE_PROJECT_DIR", None)
+    r = subprocess.run([sys.executable, str(HOOK)], capture_output=True, text=True, env=env,
+                       input=json.dumps({"tool_name": "Write", "session_id": "native-test",
+                                         "tool_input": {"file_path": str(td / "w.md"),
+                                                        "content": "We utilize it.\n"}}))
+    shutil.rmtree(td, ignore_errors=True)
+    out = json.loads(r.stdout)["hookSpecificOutput"] if r.stdout.strip() else {}
+    return r.returncode, out
+
+
+_code, _out = _native_case("epr:validator-prose-style")
+check("rust-scoped inject: the native reason is printed once, as advice",
+      _code == 0 and _out.get("additionalContext", "").count(_ADVICE) == 1
+      and "permissionDecision" not in _out)
+_code, _out = _native_case("epr:validator-p2p-design-gate")
+check("both-scoped inject: the native reason is not printed a second time",
+      _code == 0 and _ADVICE not in _out.get("additionalContext", ""))
+_code, _out = _native_case("epr:validator-prose-style", cls="measure")
+check("only an inject verdict is printed this way",
+      _code == 0 and _ADVICE not in _out.get("additionalContext", ""))
 
 # resolves_under_parse_memo: the hook runs main() inside epr_meta.parse_memo() (libyaml C loader,
 # ~350 ms off a 3000 ms budget); a YAML syntax error replays as the same recoverable ASK.

@@ -254,6 +254,26 @@ def _frame_lines(frames, rule_id) -> list[str]:
     return [f"[frame] {reason}" for _, reason in frames.get(rule_id, [])]
 
 
+def _native_only_lines(native, merged, result) -> list[str]:
+    """The advice of `inject` rules whose validator the scope registry gives to `rust` alone. The
+    Python evaluator skips those, and the decision authority compares decisions only, so without
+    this their reason reaches nobody. Frame verdicts print their own `[frame]` line, and a rule
+    whose reason the result already carries is not repeated."""
+    lines: list[str] = []
+    rules = (merged or {}).get("rules") or {}
+    for verdict in (native or {}).get("verdicts") or []:
+        if not isinstance(verdict, dict) or verdict.get("class") != "inject":
+            continue
+        rule_id = verdict.get("ruleId")
+        scope = epr_meta.RUNTIME_SCOPED_VALIDATORS.get(rules.get(rule_id, {}).get("validator"))
+        reason = str(verdict.get("reason") or "").strip()
+        if scope != "rust-only" or not reason or rule_id == result.get("rule_id"):
+            continue
+        if not (verdict.get("evidence") or {}).get("classificationCid"):
+            lines.append(reason)
+    return lines
+
+
 def _handle_dispatches(dispatches, merged, fp_path: str, frames=None) -> list[str]:
     """The dispatch side-channel: build the sentinel-idiom directive text per fired dispatch
     verdict (deprecation-sentinel.py:487-509's dispatch-a-background-agent phrasing, verbatim
@@ -562,6 +582,7 @@ def _main():
     for _rid in frames:
         if _rid not in _dispatched:
             advisories += _frame_lines(frames, _rid)
+    advisories += _native_only_lines(native, merged, result)
 
     decision = result["decision"]
     cls = result["cls"]
