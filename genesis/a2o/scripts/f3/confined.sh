@@ -16,6 +16,12 @@ for tool in "${EPR_BIN:?}" "${BRIT_DIR:?}/brit" "$BRIT_DIR/brit-build-ref"; do
 done
 out=$a2o/reports/recovery/f3-recovery
 mkdir -p "$out"
+up=$(cd "${TMPDIR:-/tmp}" && pwd -P)
+while :; do
+  [ ! -e "$up/.git" ] || { echo "TMPDIR is inside a git repository: $up" >&2; exit 2; }
+  [ "$up" != / ] || break
+  up=$(dirname "$up")
+done
 run=$(mktemp -d "${TMPDIR:-/tmp}/f3-recovery-XXXXXX")
 trap 'rm -rf -- "$run"' EXIT
 mkdir "$run/home" "$run/tmp"

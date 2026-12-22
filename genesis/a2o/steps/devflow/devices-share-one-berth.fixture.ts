@@ -96,10 +96,15 @@ export function env(d: Device, extra: Record<string, string> = {}): NodeJS.Proce
   const keep = ['PATH', 'LANG', 'GIT_CONFIG_COUNT', 'GIT_CONFIG_KEY_0', 'GIT_CONFIG_VALUE_0'];
   const out: NodeJS.ProcessEnv = {};
   for (const key of keep) if (process.env[key] !== undefined) out[key] = process.env[key];
+  const home = join(d.dir, 'home');
   return {
     ...out,
-    HOME: join(d.dir, 'home'),
+    HOME: home,
     XDG_CONFIG_HOME: d.config,
+    // Named, because on a Che workspace these default to the host's own under /projects, not HOME.
+    BIN_STORE: join(home, '.local/share/elohim/bin-store'),
+    ELOHIM_STATE_DIR: join(home, '.local/state/elohim'),
+    CARGO_TARGET_POOL_ROOT: join(d.dir, 'no-cargo-pool'),
     BERTH_DIR: d.berthDir,
     CLAUDE_CONFIG_DIR: join(d.dir, 'claude-config'),
     CLAUDE_PROJECT_DIR: repository,
