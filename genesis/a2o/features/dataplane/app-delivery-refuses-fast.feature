@@ -58,7 +58,8 @@ Feature: A deploy that meets a doorway not ready for it is answered in seconds, 
   after a restart during which that is true is the NOT-READY WINDOW. Every not-ready
   answer names its cause, called its FACE. Four faces matter to this story:
     cell-not-running          the conductor behind the doorway reports the cell for
-                              this write as not running;
+                              this write as not running, or the doorway has lost its
+                              connection to that conductor;
     catching-up               the doorway reports that it is behind and is turning
                               work away;
     storage-forward-timeout   passing the bytes on to the storage peer timed out

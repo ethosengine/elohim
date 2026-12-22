@@ -69,3 +69,27 @@ admitted by an operator bypass.
 - **Area knowledge:** `doorway/doorway-service/src/routes/health.rs` (`serving_check`, ~913-928;
   the `conductor_blind` branch was added 2026-08-21 for the boot-before-conductor case and covers
   only the empty map).
+
+## Outcome (2026-12-22)
+
+`/health/serving` now also reads the live app pool and reports it as `conductorConnected`; `false`
+is a 503, and the probe names it `cell-not-running`. The pool's count also emptied at one idle
+worker per second, because the workers took turns; each now re-checks on its own second. Doorway
+test: `serving_probe_follows_the_conductor_down_and_back`. Household: station 2 answered not-ready
+four times in a row from both doorways and closed on its own, 4 of 4 scenarios
+(`sprint-report-household-20261222T224237Z-81f670f2`).
+
+Left as they are, found in the review of the fix:
+
+- **The answer can stay not-ready after the conductor is back.** The pool's reconnect wait doubles up
+  to 30 s, and a restart invalidates the app token, so the first try after the return is refused,
+  mints a new token and then waits a full step again. By reading, not measured: a 13 s outage clears
+  near 51 s and a 26 s one near 81 s, past a 60 s readiness budget. It errs on the safe side. The
+  likely cure is one short retry after a successful mint.
+- **A conductor that hangs with its sockets open still reads as connected.** Nothing pings it.
+- **A busy worker cannot update the count.** No request goes through the default app pool today. If
+  one ever does, a request taken just after a crash holds the count above zero for up to 30 s.
+- **The staging and prod doorway manifests dial port 4445 on a Service that no longer has it**
+  (`genesis/orchestrator/manifests/doorway/prod.yaml`, `staging.yaml`). Both are suspended. Point
+  `--conductor-url` at the `-conductor` Service, as alpha does, before they return, or they will
+  answer 503 for good.

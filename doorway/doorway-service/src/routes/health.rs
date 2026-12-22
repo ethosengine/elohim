@@ -488,8 +488,10 @@ pub struct ServingHealth {
     /// and a conductor restart does not empty it, so on the household
     /// (2026-11-08, 2026-12-22) a doorway with no session at all answered 200
     /// for the whole restart and a deploy would have written into it.
-    /// `Some(false)` is a 503, on the same terms `/health` reports
-    /// `conductor.connected`.
+    /// `Some(false)` is a 503. `/health` folds this and the role count into one
+    /// `conductor.connected`; here they stay two fields. A conductor that hangs
+    /// with its sockets open still counts as connected: only an ended session
+    /// is seen.
     ///
     /// `None` is "not observed here", never a verdict: the breaker-only form, a
     /// read replica, and a doorway that runs no worker pool.
