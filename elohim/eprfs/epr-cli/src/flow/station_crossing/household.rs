@@ -580,3 +580,10 @@ pub fn read(root: &Path) -> Rc<Household> {
     });
     household
 }
+
+/// Whether this thread has read the household of the checkout at `root`.
+#[cfg(test)]
+pub(crate) fn was_read(root: &Path) -> bool {
+    let canonical = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    READ.with(|memo| memo.borrow().contains_key(&canonical))
+}
