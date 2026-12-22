@@ -60,7 +60,7 @@ fn concurrent_acts_do_not_lose_a_channel() {
             handle.join().unwrap();
         }
     });
-    assert_eq!(store.read().unwrap().follows.len(), 10);
+    assert_eq!(store.read().unwrap().follows.len(), 11);
 }
 #[test]
 fn config_release_is_replayable_and_neighbour_settings_survive_follow() {

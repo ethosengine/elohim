@@ -109,6 +109,24 @@ impl Store {
                 keep.insert(record.cid.clone());
             }
         }
+        // A release a live process executes stays, however old: a long-running tool can be
+        // several landings behind, and is the one a supervisor would start again.
+        let store = self
+            .root
+            .canonicalize()
+            .unwrap_or_else(|_| self.root.clone());
+        for process in files::children(proc_root) {
+            if let Some(cid) = fs::read_link(process.join("exe")).ok().and_then(|exe| {
+                exe.strip_prefix(&store)
+                    .ok()?
+                    .iter()
+                    .next()?
+                    .to_str()
+                    .map(str::to_owned)
+            }) {
+                keep.insert(cid);
+            }
+        }
         let mut removed_sessions = Vec::new();
         for path in files::children(&self.root.join("sessions")) {
             let pin: Option<Pin> = files::read_json(&path);
@@ -533,6 +551,9 @@ impl Store {
                 "all local and network builds failed",
             ));
         }
+        if self.config.source["kind"] == "repository" {
+            return self.build_declared(repo, commit, gate, attempts, env, &target);
+        }
         // Build an exact gitlink checkout, never modify the user's brit submodule checkout.
         fs::create_dir_all(&self.root)?;
         let work = files::temporary(&self.root.join("build"));
@@ -721,6 +742,54 @@ impl Store {
         let _ = fs::remove_dir_all(download);
         result
     }
+    /// Build a repository tool other than epr from its declaration: the package of
+    /// `source.manifest`, told its own commit through `<TOOL>_SOURCE_COMMIT` so that its
+    /// `--version` can answer for it.
+    fn build_declared(
+        &self,
+        repo: &Path,
+        commit: &str,
+        gate: &str,
+        attempts: &mut Vec<String>,
+        env: &dyn Fn(&str) -> Option<String>,
+        target: &Path,
+    ) -> Result<Release> {
+        for offline in [true, false] {
+            let mut spec = CommandSpec::new("cargo", ["build", "--locked"]);
+            for bin in &self.config.bins {
+                spec.args.extend(["--bin".into(), bin.clone()]);
+            }
+            if offline {
+                spec.args.push("--offline".into());
+            } else if env("CARGO_NET_OFFLINE").as_deref() == Some("true") {
+                attempts.push("network build disabled by CARGO_NET_OFFLINE=true".into());
+                continue;
+            }
+            spec.cwd = Some(repo.join(self.cargo_dir()));
+            spec.timeout = Duration::from_secs(1800);
+            spec.env = self.build_environment(repo, target);
+            spec.env.insert(
+                format!("{}_SOURCE_COMMIT", self.tool.to_uppercase()),
+                Some(commit.into()),
+            );
+            if self.run(&spec).is_ok_and(|o| o.success) {
+                return self.ingest(
+                    &target.join("debug").join(&self.config.bins[0]),
+                    &IngestOptions {
+                        source_commit: Some(commit.into()),
+                        tree_clean: Some(true),
+                        gate_run: Some(gate.into()),
+                        ..Default::default()
+                    },
+                );
+            }
+            attempts.push(format!("cargo {} failed", spec.args.join(" ")));
+        }
+        Err(Refusal::new(
+            "build-failed",
+            "all local and network builds failed",
+        ))
+    }
     /// Follow an already published clean descendant held by this checkout. Every attempt
     /// leaves its outcome in the store's `follow.json` (see `last_follow`).
     pub fn follow(&self, repo: &Path, closure: Option<&Path>) -> Result<Value> {
@@ -836,7 +905,7 @@ impl Store {
             return Ok(noted.settle(
                 Refused,
                 "checkout-dirty",
-                "epr sources are dirty in this checkout",
+                &format!("{} sources are dirty in this checkout", self.tool),
             ));
         }
         let record = self.adopt(
