@@ -4781,3 +4781,66 @@ Seen 2026-12-20 on Shem: a 24-commit train push ran 8851 s and was refused by tw
 - What was done: both tests were given budgets with measured reasons. The three sessions on Shem agreed by note to run one eprfs test step at a time until the train settled.
 - Open, in order of worth: (1) a gate has no way to mark a test red as "not in this push's closure, known flaky under load" and rerun that one test alone before failing the gate; one rerun of a 26 s test would have saved the push. (2) Nothing counts cargo test steps across sessions on one device: the seat rule is two and three ran. `berth impact` names the sessions and decides nothing. (3) The other timing bounds in `epr-cli/tests` and `genesis/agentic/*_test.py` that compare wall-clock against a fixed number have not been listed.
 - Not established: how often a load red has refused a push here. This row has one run.
+
+## Row 28, delta (2026-12-22): still open; which of the named reads are keyed now
+
+Checked against code at dev `6a4374f0c`, with the read audit's own functions run on that tree. No
+gate key is derived from what a run was seen to read, and no recorder of a recipe's reads is on
+dev. The design is still the steward's decision. A draft plan for it exists
+(`genesis/docs/superpowers/plans/2026-12-13-observed-input-reuse-across-stewards-review-plan.md`);
+it says no run or measurement was made. What changed is the list of 2026-11-19:
+
+| Named on 2026-11-19 | At `6a4374f0c` |
+|---|---|
+| `pool-lib.sh`, sourced by every cargo gate | keyed (`COMPILER_GATE_INPUTS`, `gate-governance-paths.mjs`) |
+| `scripts/ci/check-image-include-targets.py`, run by the storage gate | keyed (`RECIPE_PROGRAMS`) |
+| `genesis/agentic/session_envelope_test.py`, `berth` and the root `.gitignore`, for eprfs | in the eprfs read set |
+| `EPR_BIN`, for the orchestrator suite | the tree half keys the named binary's identity (`suite-env.mjs`) |
+| `release-manifest.schema.json` in the rakia submodule, for elohim-storage | named in the step's sources; whether the key moves with the pin was not tested |
+| `.claude/hooks/*`, `.claude/scripts/_lib/*` and `.epr-meta/elohim/lenses`, for eprfs | not keyed: `session_envelope_test.py` still loads hooks from the checkout, and the audit reads Rust and not Python |
+| `RUSTC` and `CARGO_ENCODED_RUSTFLAGS` | not found in the key material |
+
+The audit prints no unresolved read for eprfs or elohim-storage, while the sixth line shows a read
+it does not see. That is this row's title, still true. The other reads of the 53 were not
+re-checked one by one.
+
+## Row 29, delta (2026-12-22): the four changes still wait, though Edge has rolled since
+
+Checked against code at `6a4374f0c`. Items 2 and 3 of the row are on dev: the gate builds the
+eprfs workspace's C at a declared baseline, and a drawn binary is exercised before it is ingested
+and before it becomes current (`71069b1f5`, `b950d74b1`, `b077336ca`). The journal has two marked
+releases drawn on shem. The four changes listed on 2026-11-19 as waiting for a deliberate Edge
+roll are all still undone:
+
+1. The bin store's own judge: nothing under `elohim/eprfs/device-runtime/src` names `isa-c`.
+2. `elohim/Cargo.lock` still holds cc 1.2.52. The eprfs lock holds 1.11.1.
+3. `read_saved` in `device-runtime/src/layout.rs` reads `layout.json` and checks its version and
+   that its paths are absolute. It does not check who can write the directory.
+4. `gate-live-event.schema.json` is still in `elohim/sdk/schemas/v1`. The `notice` kind is in
+   `genesis/orchestrator/gate-live-notice.schema.json`.
+
+Commits tagged `[edge:roll]` have landed since then, several in December, and none carried these.
+Waiting for a roll has not been enough: someone has to put the four into one. Not re-checked here:
+whether the crashed release was removed from shem's store after 2026-12-02, and whether
+ethosengine withdrew its unmarked releases.
+
+## Row 30, delta (2026-12-22): a note's write is retried; it is still not queued
+
+The row says "nothing retries". Code at `6a4374f0c` contradicts that. `emit` in
+`.claude/hooks/_observation.py` tries a write up to three times, after a timeout or when `epr`
+says the store is busy, with the same note number each time; any other refusal ends it. `berth
+say` also asks again, once, when its first read of the channel store is busy or times out. The
+whole command has 18 seconds (`NOTE_RETRY_BUDGET_S`, `genesis/agentic/bin/berth`). The busy-store
+retry and the shared budget are `e2e4b0d3f` and `e5903145a`, both 2026-12-06; a retry after a
+timeout was there before them. The four berth tests that name these cases pass.
+
+What is still true:
+
+- A note that fails all its tries is not queued. It stays in this device's own berth ledger, the
+  sender reads "no other device will read it", the command exits 1, and nothing sends it later.
+- Each try is still cut at 5 seconds. The incident's write took about 10 seconds, so by reading
+  the code three tries would each be cut and the note would still not cross. This was not
+  reproduced on a loaded device.
+
+Closes when a note that did not cross is kept and sent later without the sender, or when a write
+is given the time it needs and the failure is shown gone under load.
