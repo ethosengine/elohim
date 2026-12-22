@@ -49,6 +49,11 @@ Read on 2026-12-22 from the ethosengine ledger (`.eprfs/status/flows.jsonl`, 49,
 - **Claims have no time of their own.** They carry `valid_from`, which is also a commit's date. So "how
   long from claim to acceptance" cannot be read reliably.
 - **Nothing says when a sibling's record was made**, once it has crossed.
+- **A re-execution record has the wrong day and no true time.** The first enrichment of a real landing
+  (`bafyreiftphist3hu6otae7ywd5luvempvg7y4h5wlmqiaog6b7pmfbvony`, for a7863dbea) was made on 2026-12-22
+  and says 2026-12-18. `epr flow enrich` dates it by the HEAD of the checkout that holds the ledger
+  (`enrich.rs:466`), here a main checkout four days old, and it has no `observedAt`. A verdict does.
+  Smallest fix: give an enrichment `observedAt` too. A review from shem confirmed the cause.
 
 ## Why it is so, and what must be kept
 
