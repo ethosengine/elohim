@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import select
 import shutil
 import subprocess
 import tempfile
@@ -16,6 +17,12 @@ class PoolPreflightTest(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
+        # Every hook run and the refresh it detaches inherit the write end, so the
+        # read end reaches EOF only when the last of them has exited. Registered
+        # after tmp.cleanup, so it runs first: no pass can write into the pool
+        # while the directory is being removed.
+        self.alive_read, self.alive_write = os.pipe()
+        self.addCleanup(self.await_detached)
         self.root = Path(tmp.name)
         self.bin = self.root / 'bin'
         self.bin.mkdir()
@@ -61,11 +68,20 @@ disk_budget_for_worktree() { printf '30\\t12\\t%s\\n' "${BUDGET_VERDICT:-ok}"; }
                     'CARGO_TARGET_POOL_PREFLIGHT_DRY': '0'}
         self.env.pop('CARGO_TARGET_POOL_FAMILY', None)
 
+    def await_detached(self):
+        os.close(self.alive_write)
+        try:
+            ready, _, _ = select.select([self.alive_read], [], [], 10)
+            self.assertTrue(ready, 'a detached refresh outlived the test by 10 s')
+        finally:
+            os.close(self.alive_read)
+
     def invoke(self, _=None, **env):
         started = time.monotonic()
         result = subprocess.run(['bash', str(self.bin / 'pool-preflight.sh')],
                                 input='{}', capture_output=True, text=True,
-                                env={**self.env, **env}, timeout=4)
+                                env={**self.env, **env}, timeout=4,
+                                pass_fds=(self.alive_write,))
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertLess(time.monotonic() - started, 7.5)
         output = json.loads(result.stdout)['hookSpecificOutput']
