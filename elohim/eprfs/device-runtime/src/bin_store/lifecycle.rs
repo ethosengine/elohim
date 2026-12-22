@@ -773,6 +773,19 @@ impl Store {
                 Some(commit.into()),
             );
             if self.run(&spec).is_ok_and(|o| o.success) {
+                // The build read the tree for minutes: only one that is still this clean commit
+                // vouches for the bytes.
+                let state = self.source_state(repo)?;
+                if state["clean"] != true || state["head"] != commit {
+                    return Err(Refusal::new(
+                        "source-changed",
+                        format!(
+                            "{}'s sources changed while it was built from {commit}; nothing \
+                             registered",
+                            self.tool
+                        ),
+                    ));
+                }
                 return self.ingest(
                     &target.join("debug").join(&self.config.bins[0]),
                     &IngestOptions {

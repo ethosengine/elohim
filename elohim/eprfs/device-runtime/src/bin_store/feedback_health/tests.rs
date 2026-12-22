@@ -64,7 +64,7 @@ impl Fixture {
                     &input,
                     &IngestOptions {
                         source_commit: Some("fixture".into()),
-                        tree_clean: Some(true),
+                        tree_clean: Some(false),
                         ..Default::default()
                     },
                 )
@@ -197,7 +197,7 @@ fn brit_first_pair_transition() {
                 &input,
                 &IngestOptions {
                     source_commit: Some(label.into()),
-                    tree_clean: Some(true),
+                    tree_clean: Some(false),
                     ..Default::default()
                 },
             )
