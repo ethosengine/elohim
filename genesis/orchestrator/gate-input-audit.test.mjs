@@ -745,12 +745,16 @@ test('default read-set options preserve the five device-runtime gate outputs byt
   // the Python programs epr-cli's and eprfs-peer's tests run (berth, session_envelope_test.py) and the lens
   // directory and hooks session_envelope.rs now declares. Each read set without those 28 equals the digest
   // it had; elohim-storage, steward-node and elohim-ark did not move.
+  // 2026-12-22 (state forms): cargo-bridge and jenkins-bridge each gained one read, the directory
+  // elohim/eprfs/epr-cli/tests/fixtures/state-forms, the stored-form samples an epr-cli test reads.
+  // Diffed against dev a9b3fd7a8: that one path added, nothing removed, nothing unresolved;
+  // elohim-storage, steward-node and elohim-ark did not move.
   const expected = new Map([
     ['elohim-storage', '150b352d60a5074db3026f0858799024c245523a00519c7bbab237af40b62192'],
     ['steward-node', 'fdcca772b017218c3844469fe9caaecef8f8ea839a60c99acf4f2ab90ed5698c'],
     ['elohim-ark', '9391ec9f8eebaacca2cfad5c23e7e0e3af6a0d3d3fc6ae60d6763dc1b7b5d9fd'],
-    ['cargo-bridge', '0e27aa0b555cf3725aea9532e98b72d8c6674a649fd0c90c19ccd0a3858a9cb9'],
-    ['jenkins-bridge', '0fc3dc2f66ad5007eb911030da66680699060bb44fae11f36a2a6fd39615d4ac'],
+    ['cargo-bridge', '17da6dcd4d90d6d8b8c5008b1f854be2a4a680d20151f216237dd4fe10cfba74'],
+    ['jenkins-bridge', 'e36e6cdfbf2dd92ac132b0818d2a763132e83f6ed0826f0c573df82aa9e77e7d'],
   ]);
   for (const [name, digest] of expected) {
     const bytes = JSON.stringify(realReadSet(name));
