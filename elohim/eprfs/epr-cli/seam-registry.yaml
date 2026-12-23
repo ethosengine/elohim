@@ -3754,3 +3754,19 @@ decisionPoints:
   - {path: elohim/eprfs/epr-cli/tests/peer.rs, testName: a_seat_pins_the_fulfilment_it_judged_by_chain_order_not_arrival, kind: integration}
   - {path: elohim/eprfs/epr-cli/src/flow/station_crossing/tests.rs, testName: a_v1_envelope_derivation_is_pinned_byte_for_byte, kind: unit}
   - {path: elohim/eprfs/epr-cli/tests/peer.rs, testName: a_sibling_red_on_an_earlier_fulfilment_recovers_and_a_later_red_still_counts, kind: integration}
+- name: flow::graduate::propose::propose
+  kind: verdict-fn
+  sourceLocation: {file: src/flow/graduate/propose.rs, modulePath: elohim_epr_cli::flow::graduate::propose}
+  summary: 'Graduation, first stage (F6 part 4a). Judges whether one output of one derivation may reach further, from what two readers supply: rows 1 to 14 and 16 of the graduation contract, in its order, as closed codes. Records are admitted by signature, key, determinism and signer; the identities they touch are read to a fixpoint, joined into groups and named by their lowest root; and elohim_epr_rea::standing::count, the rule release promotion counts by, counts the groups outside the builder''s side. A read that is not whole answers unmeasured, which is not a refusal. Success is a private bundle and a decision in canonical DAG-CBOR, which confer nothing. No reader or store exists yet, so the command answers unmeasured.'
+  concernIds:
+  - {id: C0, status: answered, justification: 'Pure over its readers, the time and the salt. No DHT entry, conductor, store or transport is touched.'}
+  - {id: C1, status: answered, justification: 'The builder, whoever they represent or are represented by, and every collective that holds them are excluded under one canonical name.'}
+  - {id: C4, status: answered, justification: 'A short read is unmeasured and never a smaller or larger count; a record that cannot count is set aside with its reason and stays in the bundle.'}
+  - {id: C5, status: partial, justification: 'Whether a read is whole, and whether a declaration, policy or grant is authentic, is the reader''s word. Only a fixture reader exists.'}
+  - {id: C7, status: answered, justification: 'Refused, unmeasured and proposed have their own exit codes, and a refusal names its code, what is at fault and its cure.'}
+  contractTests:
+  - {path: elohim/eprfs/epr-cli/src/flow/graduate/tests/rows.rs, testName: refusals_come_in_the_contracts_order_with_the_others_already_established, kind: unit}
+  - {path: elohim/eprfs/epr-cli/src/flow/graduate/tests/rows.rs, testName: a_read_that_is_not_whole_is_unmeasured_and_never_a_count, kind: unit}
+  - {path: elohim/eprfs/epr-cli/src/flow/graduate/tests/people.rs, testName: row_14_one_person_with_three_keys_is_one_voice, kind: unit}
+  - {path: elohim/eprfs/epr-cli/src/flow/graduate/tests/people.rs, testName: representation_the_exclusion_is_written_in_the_groups_name, kind: unit}
+  - {path: elohim/eprfs/epr-cli/src/flow/graduate/tests/frames.rs, testName: the_decision_is_the_vectors_bytes, kind: unit}

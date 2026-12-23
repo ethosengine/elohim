@@ -25,6 +25,7 @@ pub mod env_scope;
 pub mod fulfill;
 pub mod gaps;
 pub mod governor;
+pub mod graduate;
 mod habit_census;
 pub mod habits;
 pub mod intend;
@@ -190,6 +191,7 @@ const SUBCOMMANDS: &[&str] = &[
     "habit",
     "reading",
     "carry",
+    "graduate",
     "stations",
     "presence",
     "reconcile",
@@ -373,6 +375,14 @@ pub fn run(args: &[String]) -> FlowResult<ExitCode> {
         "claim" => crossing_after(&args[1..], run_claim),
         "intend" => run_intend(&args[1..]),
         "carry" => run_carry(&args[1..]),
+        "graduate" => {
+            let (opts, rest) = parse_global(&args[1..])?;
+            if wants_help(&rest) {
+                println!("usage: {}", graduate::USAGE);
+                return Ok(ExitCode::SUCCESS);
+            }
+            graduate::run(&rest, opts.json)
+        }
         "context" => run_context(&args[1..]),
         "ledger" => run_ledger(&args[1..]),
         "fulfill" => crossing_after(&args[1..], run_fulfill),
@@ -3838,6 +3848,10 @@ fn usage() -> String {
      | context <dir> --participate [--limit N] [--json] [--root DIR] \
      (the participation read: open stations, commitments, habits, landing intents and notes under \
      <dir>, from this device's own stores, opening nothing that creates)\n  \
+     | graduate propose --result-action <uhCkk…> --method <cid> --input-form projected|raw \
+     --input <cid> --output <cid> --target-reach <reach> [--json] [--root DIR] \
+     (judge whether a reproduced result may reach further, and write nothing unless it may; exit 3 \
+     when refused, 4 when something could not be read whole)\n  \
      | station check <base>..<tip> [--json] [--root DIR] \
      (the ten refusals of a stations file's history, over the range's first-parent revisions; \
      exit 3 when something is refused)\n  \
