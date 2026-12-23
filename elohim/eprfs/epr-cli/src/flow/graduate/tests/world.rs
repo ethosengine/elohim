@@ -61,7 +61,7 @@ pub(super) fn holochain(name: &str) -> Signer {
     Signer::HolochainAgent(agent(name).as_str().to_string())
 }
 
-fn keypair(name: &str) -> AgentKeypair {
+pub(super) fn keypair(name: &str) -> AgentKeypair {
     AgentKeypair::from_secret(&padded::<32>(name)).expect("a keypair")
 }
 
@@ -80,6 +80,13 @@ pub(super) fn output(name: &str) -> BlobCid {
 
 /// Sign `body` as the brit key called `signer`, in a note of `epoch`.
 pub(super) fn signed(signer: &str, epoch: u16, body: &[u8]) -> Vec<u8> {
+    let kp = keypair(signer);
+    let envelope = SignatureEnvelope::sign_ed25519(&kp, DERIVATION_DOMAIN, epoch, body);
+    note(epoch, envelope, body)
+}
+
+/// The note that carries `body` under `envelope`.
+pub(super) fn note(epoch: u16, envelope: SignatureEnvelope, body: &[u8]) -> Vec<u8> {
     #[derive(Serialize)]
     struct Note {
         epoch: u16,
@@ -88,8 +95,6 @@ pub(super) fn signed(signer: &str, epoch: u16, body: &[u8]) -> Vec<u8> {
         sig: Raw,
         body: Raw,
     }
-    let envelope =
-        SignatureEnvelope::sign_ed25519(&keypair(signer), DERIVATION_DOMAIN, epoch, body);
     encode(&Note {
         epoch,
         scheme: envelope.scheme,
