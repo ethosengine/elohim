@@ -92,8 +92,19 @@ Left as they are, found in the review of the fix:
   doorway that lost only its own sessions holds a deploy that storage could have taken.
 - **`/health` and the status page can disagree with the probe.** With `DEV_MODE` on, as on both alpha
   writers, they can report the conductor connected beside `0/4 workers`.
-- **A request already sent when its caller times out may still take effect.** Only requests not yet
-  sent are dropped (below). The rest needs idempotency or an explicit "outcome unknown".
+- **A request whose caller has given up can still be sent.** A request that is still waiting for a
+  worker is dropped (below). One a worker has already taken is not: the caller's cancellation does not
+  reach the connection's own queue, and it gets its full time again there. One already sent may take
+  effect in any case and needs idempotency or an explicit "outcome unknown".
+- **An answer can reach the wrong caller.** The proxy passes each caller's own request id through, and
+  a timed-out request keeps its place in the pending map, so a second caller that uses the same id on
+  the same connection can be handed the first one's late answer. Older than this change, found by
+  reading. The cure is ids owned by the connection, with the caller's id put back on delivery. **It
+  must come before the item above:** giving a request one deadline frees its worker sooner and widens
+  this window, which is why that repair was tried here and taken out again.
+- **A failed token request also starts the 30 s interval.** One request tries for about 12 s by itself; a
+  conductor that comes up later than that waits for the next one, near 31 s after the start. Counting
+  only successful requests cures it, since the reconnect ladder already spaces the failures.
 - **Nothing in the answer proves that a conductor call succeeds.** `conductorConnected` is an open,
   authenticated session, and storage's own serving answer accepts "unknown" and is judged over five
   roles, not the one a write needs. The cure is one design for both: storage makes a small read-only
@@ -112,12 +123,10 @@ dropped, where it used to run once the conductor returned; and a pool dropped wh
 ends its workers. The staging, staging-read and prod doorway manifests dialled port 4445 on a
 Service that no longer has it, and now name the `-conductor` Service, as alpha does.
 
-A third review (the same model, on the repaired version, 2026-12-23) again said not sound. Three of its
-points were repaired, each with a test that failed first. A connection owed its first token opened a
-socket without it and asked again only when that socket closed, which a conductor may never do; it now
-asks for the token first and opens nothing without one. After a restart refused the old token, a fresh
-one waited out the whole reconnect step, up to 30 s; it is now tried at once. And a request that had
-waited for a worker got its full time again inside the connection, so it could still be sent after its
-caller had been told it failed; it now keeps one deadline throughout. The first two items added to the
-list above, and the items already in it, are what remains; none is made worse by this change, except
-that a doorway which lost only its own sessions now says so.
+Two more reviews by the same model (2026-12-23) read the repaired version. Two further points were
+repaired, each with a test that failed first. A connection owed its first token opened a socket without
+it and asked again only when that socket closed, which a conductor may never do; it now asks for the
+token first and opens nothing without one. After a restart refused the old token, a fresh one waited
+out the whole reconnect step, up to 30 s; it is now tried at once. The last review found both closed.
+The list above is what remains. This change makes none of it worse, with one deliberate exception: a
+doorway that lost only its own sessions now says so.
