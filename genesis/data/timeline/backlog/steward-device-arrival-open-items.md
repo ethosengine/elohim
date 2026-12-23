@@ -5145,4 +5145,8 @@ a ready peer with nobody acting.
 - The cure is the rule the signer rows now follow (`signer_plane` in `elohim/epr-rea/src/participants.rs`): a contest
   of one row covers every row with the same signed body. Apply it in `device_rows` and `device_plane`, for `Genesis`
   rows too, with a test that holds a second valid signature.
+- Two limits of the same reader, found by Ethosengine in an adversarial read and not repaired: a `did:key` in a row
+  has no length cap, and the walk over contests of contests recurses, in the old rule and the new one, so a very long
+  chain in the file could exhaust the stack. Whoever can write that can also break the file outright.
+- Also for that work: a revocation counts only while its author stands, so retiring the author lifts it.
 - Close this before any answer about a signer's device is counted toward reach.
