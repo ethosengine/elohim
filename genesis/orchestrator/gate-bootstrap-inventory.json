@@ -340,7 +340,7 @@
     },
     "genesis/orchestrator/pipeline-registry.mjs": {
       "mode": "100644",
-      "sha256": "cfe5f923b7099cb5dcde2006d6b926546dabdfe791c13ff1a3b33fb1ea8ca2b8",
+      "sha256": "96c73dd9cea0020b79bf02800af2dc3c6765943829d59c636b0dd4d18ebd84eb",
       "site": "relative runtime import from the shared gate bootstrap"
     },
     "genesis/orchestrator/run-local-gate.sh": {
