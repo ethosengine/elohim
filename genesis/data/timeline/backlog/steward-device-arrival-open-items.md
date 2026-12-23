@@ -5151,3 +5151,70 @@ a ready peer with nobody acting.
 - `standing_row` takes the first uncontested genesis row and only then looks at the founding record it names, so a
   root with two genesis rows stands or not by line order. Look at both in one step.
 - Close this before any answer about a signer's device is counted toward reach.
+
+## Row 291 — small ends of the unattended fetch of an epr release (OPEN; owner: unassigned; runtime-upgrade-propagation, 2026-12-23)
+
+From two reviews by Ethosengine and one note by Shem. All may follow the first landing.
+
+- A session uses kept epr bytes only at that exact commit, and a builder needs `EPR_FOLLOW_SIBLING=1`.
+- One newest offer that fails should not hold up the others, and an output that was refused once should not be
+  fetched again at each look.
+- The updater and `install` should read the same revocations.
+- `status` should name the install command, and count kept bytes apart from received ones.
+- A private copy cannot resume, so a slow link never finishes. After a kill, `epr-conformance-*` directories stay
+  in the temp directory. The free-space rule also refuses ordinary conformance copies on a small `/tmp`.
+- No test covers the closure that joins the size check, the fetch and the length check.
+- An update carries the purpose label of a conformance copy, because the queued request takes a new field only after
+  one release that can read it. Give updates their own label then.
+
+## Row 292 — the pool's cleanup holds its lock for half an hour before it frees anything (OPEN; owner: unassigned; 2026-12-23)
+
+- On Shem the detached cleanup (`pool-postflight.sh`, `enforce_pool`) measured `node_modules` in 112 worktrees
+  before it evicted. `cargo-pool enforce --yes` by hand skips meanwhile, and the hard ceiling blocks builds. It
+  happened twice on 2026-12-23.
+- Next: over the hard ceiling, evict by disposition and last use first; or keep the measured sizes.
+
+## Row 293 — two device readings that mislead (OPEN; owner: unassigned; 2026-12-23)
+
+- The cure line for a missing Rust toolchain names no version. Shem met it with an empty `RUSTUP_HOME`.
+- `bin-tools.json` is refreshed from whichever checkout an arrival runs in, so an old checkout removes a tool that
+  dev declares. It removed `ark`.
+
+## Row 294 — a peer's disabled cell is logged as one's own (OPEN; owner: Ethosengine; 2026-12-23)
+
+- susan's storage logged its own conductor app as NOT RUNNING, from a `CellDisabled` error that adam had returned
+  over the network. Tell the two apart before the reading counts as local health.
+
+## Row 295 — the seconds checks should scan the pushed range for secrets (OPEN; owner: unassigned; 2026-12-23)
+
+- `sensitive-file-protection.py` works when a file is edited. A cheap scan of the commits that a push sends would
+  also cover files that were written another way.
+
+## Row 289, delta (2026-12-23): the hook tests are a part of it
+
+- A push that changes any file under `.claude/hooks` runs every test in `.claude/hooks/tests` one after another, also
+  when it only hands a branch over. It was part of a push of 28 minutes on 2026-12-22. Time it by step first.
+
+## Row 159, delta (2026-12-23): one more unreliable test
+
+- `bin_store::tests::identity_charges_a_freeze_of_its_runner_with_a_live_child_only_what_the_group_ran` failed once
+  in 15 runs of one built program on Shem (`charged_ms` 5, `uncharged_ms` 0, no gaps). The runner saw no gap,
+  although the test waits for the first tick of its clock before the freeze. It then passed 10 of 10 alone and 4 of 4
+  in the whole set. The cause is not found.
+
+## Row 283, delta (2026-12-23): how ark ends what it started
+
+From an outside review of ark's child handling on 2026-12-22, handed over by Shem. Read in the code, not reproduced.
+Write a case that fails today for each before changing it.
+
+- An unbounded process can leave descendants alive after ark ends it. Ark becomes their parent, and nobody waits
+  for them.
+- An error other than a failed record can still abandon a recorded child.
+- One worker that never ends keeps ark's shutdown from finishing.
+- A NUL byte in a later process name skips the cleanup of a start that got halfway.
+- The new diagnostic line can block while the record lock is held.
+- A task whose output thread cannot be created leaves the started task running.
+- Signalling a task's descendants can meet a process number that is already used again.
+- Real-time signals are not handled for a task's orphans (see row 286).
+- A material task can hang while its last output is read.
+- The order in which log errors are reported changed.
