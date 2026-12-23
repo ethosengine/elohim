@@ -23,6 +23,7 @@ use std::{
     fs,
     io::Read,
     path::{Path, PathBuf},
+    process::{Command, Stdio},
     sync::Mutex,
     thread,
     time::{Duration, Instant},
@@ -53,7 +54,11 @@ const CGROUP_ROOT: &str = "/sys/fs/cgroup";
 static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
 
 fn own_cgroup() -> Option<PathBuf> {
-    let text = fs::read_to_string("/proc/self/cgroup").ok()?;
+    cgroup_of("self")
+}
+
+fn cgroup_of(pid: &str) -> Option<PathBuf> {
+    let text = fs::read_to_string(format!("/proc/{pid}/cgroup")).ok()?;
     let path = text.lines().find_map(|line| line.strip_prefix("0::"))?;
     let path = path.trim_start_matches('/');
     (!path.is_empty()).then(|| Path::new(CGROUP_ROOT).join(path))
@@ -65,6 +70,19 @@ fn procs_of(dir: &Path) -> Vec<String> {
         .split_whitespace()
         .map(str::to_string)
         .collect()
+}
+
+/// The state letter of `pid` (`Z` for a zombie), or `None` when it is gone.
+fn state_of(pid: &str) -> Option<char> {
+    let stat = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    stat.rsplit(") ").next()?.chars().next()
+}
+
+/// Whether `pid` lives in another cgroup than `own`. A zombie does not: cgroup v2 no longer lists
+/// it in `cgroup.procs`, though its `/proc` entry stays until it is reaped.
+fn moved_out(pid: &str, own: &Path) -> bool {
+    state_of(pid).is_some_and(|state| !matches!(state, 'Z' | 'X'))
+        && cgroup_of(pid).is_some_and(|cgroup| cgroup != own)
 }
 
 /// This process's own cgroup, when it holds this process alone and this process may write it.
@@ -812,7 +830,19 @@ fn bounded_where_the_cgroup_is_shared() {
         ..RuntimeManifest::default()
     };
     let berth = berth_for(&manifest, data.path().to_path_buf());
+    // A sibling that ends while the test runs and is not reaped: it left the list, not the cgroup.
+    let mut zombie = Command::new("/bin/cat")
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let zombie_pid = zombie.id().to_string();
     let before = procs_of(&own);
+    drop(zombie.stdin.take());
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while state_of(&zombie_pid) != Some('Z') {
+        assert!(Instant::now() < deadline, "the sibling never ended");
+        thread::sleep(Duration::from_millis(10));
+    }
     let driver = BoundingDriver::sense(&berth, None, BerthLock::take(&berth).unwrap());
     let Some(NoLeaf::Shared) = driver.not_delegated() else {
         panic!(
@@ -846,12 +876,19 @@ fn bounded_where_the_cgroup_is_shared() {
     // Nothing moved, nothing made. Siblings in a shared cgroup come and go on their own, so a
     // count proves nothing: every process that was here and is still alive is still here.
     let now = procs_of(&own);
+    assert!(before.contains(&zombie_pid) && !now.contains(&zombie_pid));
     for pid in &before {
         assert!(
-            now.contains(pid) || fs::metadata(format!("/proc/{pid}")).is_err(),
+            now.contains(pid) || !moved_out(pid, &own),
             "process {pid} of the shared cgroup was moved out of it"
         );
     }
+    let _ = zombie.wait();
+    // The same question finds a live process that is somewhere else.
+    assert!(moved_out(
+        &std::process::id().to_string(),
+        &own.join("elsewhere")
+    ));
     assert!(fs::read_dir(&own)
         .unwrap()
         .flatten()
