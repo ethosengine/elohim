@@ -89,6 +89,37 @@ export function certifiedPaths(text) {
 }
 
 /**
+ * Whether a path no class names could still be one the bootstrap reader observes as a lookup (a
+ * committed `json.py`, a `node_modules`, a cargo or toolchain file). A cheap test of names that asks
+ * for the full inventories and never answers for them: it says yes to more than they observe, and to
+ * all they do observe. What it cannot see, a file where a directory was, pushFenceReading adds.
+ */
+export function certifiedLookups(text) {
+  let lookup;
+  try { ({ lookup } = JSON.parse(text)); } catch { throw new Error('bootstrap declaration is not JSON'); }
+  const { python, node, ark, cargo } = lookup ?? {};
+  if (!Array.isArray(python?.roots) || !Array.isArray(python.auditedModules?._lib) || !Array.isArray(node?.packages)
+      || typeof ark?.familyOverride !== 'string' || !Array.isArray(cargo?.configNames) || !Array.isArray(cargo.toolchainNames)) {
+    throw new Error('bootstrap declaration names no lookups');
+  }
+  const roots = python.roots.map(({ path }) => (path === '.' ? '' : `${path}/`));
+  const helpers = [...new Set(python.auditedModules._lib.map(path => `${posix.dirname(path)}/`))];
+  const segments = new Set(['node_modules', ark.familyOverride, ...cargo.configNames.map(name => name.split('/')[0]), ...cargo.toolchainNames]);
+  const places = [...roots, ...helpers, `${ark.root}/`, `${node.store}/`,
+    ...node.packages.flatMap(pkg => [pkg.link, ...pkg.shadowPaths]).map(path => `${path}/`)];
+  const importable = relative => {
+    const parts = relative.split('/');
+    // Python imports identifiers, so a hook script named `a-b.py` shadows nothing.
+    const file = /^[\p{ID_Start}_][\p{ID_Continue}]*\.(?:.*\.)?(?:py|pyc|so|pyd)$/u.test(parts.at(-1));
+    if (parts.length === 1) return file;
+    if (parts.length === 2) return file && (parts[0] === '__pycache__' || parts[1].startsWith('__init__.'));
+    return parts.length === 3 && file && parts[1] === '__pycache__' && parts[2].startsWith('__init__.');
+  };
+  return path => path.split('/').some(part => segments.has(part)) || places.some(place => place.startsWith(`${path}/`))
+    || helpers.some(dir => path.startsWith(dir)) || roots.some(root => path.startsWith(root) && importable(path.slice(root.length)));
+}
+
+/**
  * The class of one path, or null when no fence question arises for it:
  * DEC, VERIFIER, GRANT, SUB, or GATE (per gate: its own key and machinery decide).
  */
@@ -124,7 +155,9 @@ function importPath(from, specifier) {
 
 function gitShow(root, ref, path, spawn) {
   const result = spawn('git', ['show', `${ref}:${path}`], { cwd: root, encoding: 'utf8' });
-  if (result?.error?.code === 'EBUDGET') throw result.error;
+  // Only an exit is an answer about the revision; a read that did not finish is remembered by no one.
+  if (result?.error) throw result.error;
+  if (result?.signal) throw new Error(`git show was ended by ${result.signal}`);
   return result?.status === 0 ? String(result.stdout ?? '') : null;
 }
 
@@ -146,9 +179,9 @@ export function readDestinationFenceScope({
   try { table = parseFenceScopeTable(text); } catch (error) {
     return keep({ state: 'unreadable', ref, table: null, imports: new Set(), why: error.message });
   }
-  const certified = certifiedPaths(gitShow(root, ref, BOOTSTRAP_DECLARATION, spawn));
+  const declaration = gitShow(root, ref, BOOTSTRAP_DECLARATION, spawn);
   const imports = literalImportClosure(table.judge.importRoots, path => gitShow(root, ref, path, spawn));
-  return keep({ state: 'read', ref, table, imports, certified });
+  return keep({ state: 'read', ref, table, imports, certified: certifiedPaths(declaration), lookups: certifiedLookups(declaration) });
 }
 
 /** Resolve literal relative imports through the caller's read of one revision. */
@@ -185,7 +218,7 @@ export function fenceScopeLine(project, reading) {
   const bound = Object.entries({ T: tip, b: base, c: head, mint, reader, source })
     .filter(([, value]) => value).map(([name, value]) => `${name}=${value}`).join(' ');
   return `[gate] ${project} fence-scope (shadow): ${said}${bound ? ` [${bound}]` : ''}`
-    + (reason === BOUND_BUILD_NOTE ? ' (rests on a signed build note, not a typed derivation: not counted toward CD-fence-scope until the steward rules)' : '');
+    + (reading.note === BOUND_BUILD_NOTE ? ' (experimental: a signed build note binds this untyped row; it is no part of the answer)' : '');
 }
 
 /**
@@ -230,31 +263,43 @@ export function signedBuildBinding(candidate, selfId) {
 }
 
 /**
- * The reason of an admit that rests on a sibling's signed build note and not on a typed derivation.
- * Ruling 3 of the fence-scope design speaks of a signed, typed row; whether a build note is one is
- * not ruled. So the line says it is not counted toward CD-fence-scope, and the ledger's step
- * carries its own answer.
+ * A marker beside a refusal, never an answer. Ruling 3 of the fence-scope design lets only a signed,
+ * typed row stand under crossing code; whether a signed build note is one is not ruled, so the answer
+ * stays `would-refuse: substrate, legacy row` and this says the row carried a note that binds it.
  */
 export const BOUND_BUILD_NOTE = 'bound-build-note';
 
-const STEP_PATHS = 40;
+/**
+ * The most bytes one fence row takes in the reading ledger. The native reader drops a row over 64 KiB
+ * whole, and it trims its file to 1 MiB, so a push of many gates must not write rows near that limit.
+ */
+export const FENCE_ROW_BYTES = 16 * 1024;
 
 /**
  * The native gate-reading ledger refuses fields it does not know (epr-cli flow/reading.rs), so the
  * whole answer is in the row's free-text `step`: answer, deciding paths, then `name=value` pairs
- * for the deciding step, T, b, c, the row's own commit, the reader release and its source commit.
- * Every value is percent-encoded. More than STEP_PATHS paths are counted, not listed: a row over
- * the ledger's size limit would be lost whole.
+ * for the deciding step, T, b, c, the row's own commit, the reader release and its source commit,
+ * and the marker of an experimental note. Every value is percent-encoded. `row(step)` is the
+ * serialized row the step goes into: the pairs are always kept, then as many paths as fit that row in
+ * FENCE_ROW_BYTES, then `+<count>` for the rest.
  */
-export function fenceScopeStep(project, reading) {
-  const listed = reading.paths.slice(0, STEP_PATHS).map(encodeURIComponent);
-  if (reading.paths.length > STEP_PATHS) listed.push(`+${reading.paths.length - STEP_PATHS}`);
-  const answer = reading.reason === BOUND_BUILD_NOTE ? `${reading.answer}-${BOUND_BUILD_NOTE}` : reading.answer;
+export function fenceScopeStep(project, reading, row = step => step) {
+  const answer = reading.answer;
   const fields = { step: reading.step, T: reading.tip, b: reading.base, c: reading.head, mint: reading.mint,
-    reader: reading.reader, source: reading.source, why: reading.answer === 'unobserved' ? reading.reason : null };
+    reader: reading.reader, source: reading.source, why: reading.answer === 'unobserved' ? reading.reason : null, note: reading.note };
   const pairs = Object.entries(fields).filter(([, value]) => value)
     .map(([name, value]) => `${name}=${encodeURIComponent(value)}`).join(';');
-  return `${project}:fence-scope:${answer}:${listed.join(',') || 'none'}:${pairs}`;
+  const step = listed => `${project}:fence-scope:${answer}:${listed.join(',') || 'none'}:${pairs}`;
+  const total = reading.paths.length;
+  // A step is ASCII once encoded, so each path adds its own length and a comma.
+  let room = FENCE_ROW_BYTES - Buffer.byteLength(row(step([`+${total}`]))) - 1;
+  const listed = [];
+  for (const path of reading.paths) {
+    const encoded = encodeURIComponent(path);
+    if ((room -= encoded.length + 1) < 0) break;
+    listed.push(encoded);
+  }
+  return step(listed.length < total ? [...listed, `+${total - listed.length}`] : listed);
 }
 
 /** A shadow that was cut or failed: recorded as such, and no reading of the rule. */
@@ -319,10 +364,12 @@ export function withoutPaths(text, drop) {
  * The ruled rule for one gate and one push (design section 2.2), as a reading.
  * `inventory(commit, run)` is gateMachineryInventoryAt for the gate; only its `programs` half says
  * what the gate runs. `ordinary(base, run, governed)` is today's per-gate governance check with the
- * governance paths taken out of the diff. `recipe` is a root-just gate's recipe name.
+ * governance paths taken out of the diff. `recipe` is a root-just gate's recipe name. `binding(row)`
+ * is whether a typed row is bound; `noted(row)` is whether an untyped one carries a signed build note
+ * that would bind it, which marks a refusal and changes none.
  */
 export function pushFenceReading({ root, env, spawn, head, project, key, inputs, candidates, recipe = null,
-  reader, inventory, ordinary, eligible, admit, binding }) {
+  reader, inventory, ordinary, eligible, admit, binding, noted }) {
   const at = { head, tip: pushDestination(env.GATE_PUSH_REFS, head), reader: reader?.cid, source: reader?.commit };
   const refuse = (step, reason, paths = [], extra = {}) =>
     ({ answer: 'would-refuse', step, reason, paths, ...at, ...extra });
@@ -338,10 +385,17 @@ export function pushFenceReading({ root, env, spawn, head, project, key, inputs,
   }
   at.base = objects('merge-base', at.tip, head).trim();
   if (!objectId(at.base)) return refuse('destination', 'merge base unavailable');
-  const changes = (a, b) => rawModes(objects('diff', '--raw', '--no-abbrev', '--no-renames',
-    '--ignore-submodules=none', '-z', a, b));
-  const modes = changes(at.base, head);
-  if (!modes) return refuse('destination', 'range unavailable');
+  // A name that is not UTF-8 reads as another name, and rawModes keeps one entry per name, so a range
+  // with an undecodable or repeated path is not classed at all.
+  const changes = (a, b) => {
+    const text = objects('diff', '--raw', '--no-abbrev', '--no-renames', '--ignore-submodules=none', '-z', a, b);
+    if (text.includes('\uFFFD')) return { why: 'changed path undecodable' };
+    const modes = rawModes(text);
+    if (!modes) return { why: 'range unavailable' };
+    return Object.keys(modes).length === text.split('\0').length >> 1 ? { modes } : { why: 'changed path listed twice' };
+  };
+  const { modes, why: unread } = changes(at.base, head);
+  if (unread) return refuse('destination', unread);
   const destination = readDestinationFenceScope({ root, ref: at.tip, spawn: read });
   if (!destination.table) {
     return refuse('shared-judge', destination.state === 'absent' ? 'fence table absent at the destination'
@@ -351,6 +405,36 @@ export function pushFenceReading({ root, env, spawn, head, project, key, inputs,
   const classes = diff => Object.entries(diff).map(([path, pair]) => [
     pair.every(mode => ['100644', '100755', '000000'].includes(mode)) ? fenceClass(path, destination) : 'DEC', path]);
   const ruled = classes(modes).filter(([kind]) => kind);
+  const names = Object.keys(modes);
+  const unclassed = names.filter(path => !fenceClass(path, destination));
+  const snapshots = new Map();
+  const machinery = id => {
+    if (!snapshots.has(id)) snapshots.set(id, inventory(id, read));
+    return snapshots.get(id);
+  };
+  const complete = item => Boolean(item?.programs?.digest && item.programs.lookupInventory && item.bootstrap?.digest
+    && ![item.programs, item.bootstrap].some(half => half.unavailable || half.unresolved.length));
+  const uncovered = item => {
+    const cause = item?.programs?.unresolved?.[0] ?? item?.bootstrap?.unresolved?.[0];
+    return `incomplete coverage${cause ? ` (${cause})` : ''}`;
+  };
+  // The declaration at T names what it certifies; what the inventories saw must agree with it.
+  const certifiedIn = (paths, items) => paths.filter(path => items.some(item => item?.bootstrap?.paths?.includes(path)));
+  const range = [...new Set([at.base, at.tip, head])];
+  const covered = () => {
+    const ends = range.map(machinery);
+    const missed = certifiedIn(unclassed, ends);
+    if (missed.length) return refuse('shared-judge', `${PREFIX.DEC} ${missed[0]}`, missed);
+    const open = ends.find(item => !complete(item));
+    return open ? refuse('per-gate', uncovered(open), ruled.length ? ruled.map(([, path]) => path) : unclassed.filter(asks)) : null;
+  };
+  // The inventories cost over a second a commit and gate, so a push that names no governance path
+  // pays for them only when a path could be a lookup by its name, or is a file where a directory was.
+  const asks = path => destination.lookups(path) || names.some(other => other.startsWith(`${path}/`));
+  if (!ruled.length && unclassed.some(asks)) {
+    const refusal = covered();
+    if (refusal) return refusal;
+  }
   // The rule covers a push that touches the governance list, DEC or SUB. Every other keeps today's answer.
   if (!ruled.length) return { answer: 'not-applicable', step: 'trigger', reason: 'no governance path changed', paths: [], ...at };
 
@@ -374,26 +458,15 @@ export function pushFenceReading({ root, env, spawn, head, project, key, inputs,
   }
   // Step 2: under a crossing change an unsigned row is out before any other question is asked of it.
   const unbound = row => row.derivation != null ? 'substrate, derivation mismatch' : 'substrate, legacy row';
-  if (crossing.length && !matching.some(row => binding(row))) return refuse('substrate', unbound(matching[0]), crossing);
+  const mark = row => (row.derivation == null && noted(row) ? { note: BOUND_BUILD_NOTE } : {});
+  const bound = row => row.derivation != null && binding(row);
+  if (crossing.length && !matching.some(bound)) return refuse('substrate', unbound(matching[0]), crossing, mark(matching[0]));
 
   // Step 3: each per-gate path against this gate's own key and the programs its recipe runs.
-  const snapshots = new Map();
-  const machinery = id => {
-    if (!snapshots.has(id)) snapshots.set(id, inventory(id, read));
-    return snapshots.get(id);
-  };
-  const complete = item => Boolean(item?.programs?.digest && item.programs.lookupInventory && item.bootstrap
-    && !item.programs.unavailable && !item.programs.unresolved.length && !item.bootstrap.unavailable);
-  const ends = [...new Set([at.base, at.tip, head])].map(machinery);
-  if (!ends.every(complete) || !inputs) {
-    const cause = ends.find(item => !complete(item))?.programs?.unresolved?.[0];
-    return refuse('per-gate', `incomplete coverage${cause ? ` (${cause})` : ''}`, ruled.map(([, path]) => path));
-  }
-  // The declaration at T names what it certifies; what the inventories saw must agree with it.
-  const missed = Object.keys(modes).filter(path => !fenceClass(path, destination)
-    && ends.some(item => item.bootstrap.paths.includes(path)));
-  if (missed.length) return refuse('shared-judge', `${PREFIX.DEC} ${missed[0]}`, missed);
-  const programs = new Set(ends.flatMap(item => item.programs.paths));
+  const refusal = covered();
+  if (refusal) return refusal;
+  if (!inputs) return refuse('per-gate', 'incomplete coverage', ruled.map(([, path]) => path));
+  const programs = new Set(range.flatMap(id => machinery(id).programs.paths));
   const local = ruled.filter(([kind]) => kind === 'GATE').map(([, path]) => [
     keyedPath(path, inputs, recipe) ? 'K' : programs.has(path) ? 'J' : inputs.reads?.scope === 'paths' ? 'U' : '?', path]);
   for (const [kind, why] of [['J', 'machinery outside the key'], ['?', 'incomplete coverage']]) {
@@ -409,18 +482,20 @@ export function pushFenceReading({ root, env, spawn, head, project, key, inputs,
   let last = null;
   for (const row of matching) {
     const mint = row.commit;
-    const no = (step, reason) => { last ??= refuse(step, reason, described, objectId(mint) ? { mint } : {}); };
-    if (crossing.length && !binding(row)) { no('substrate', unbound(row)); continue; }
+    const no = (step, reason, extra) => { last ??= refuse(step, reason, described, { ...(objectId(mint) ? { mint } : {}), ...extra }); };
+    if (crossing.length && !bound(row)) { no('substrate', unbound(row), mark(row)); continue; }
     if (!objectId(mint) || read('git', ['cat-file', '-t', mint], { cwd: root, encoding: 'utf8' }).stdout?.trim() !== 'commit') {
       no('mint', `minting commit unavailable ${mint}`);
       continue;
     }
     const diff = changes(mint, head);
-    const since = diff && classes(diff).map(([kind]) => kind);
-    const mustBind = crossing.length > 0 || since?.includes('SUB') || row.derivation != null;
-    if (mustBind && !binding(row)) { no('substrate', unbound(row)); continue; }
-    if (!since || since.some(kind => ['DEC', 'VERIFIER', 'GRANT'].includes(kind)) || !complete(machinery(mint))
-        || machinery(mint).programs.digest !== machinery(head).programs.digest) {
+    if (diff.why) { no('mint', `row minted across an unreadable range at ${mint}: ${diff.why}`); continue; }
+    const since = classes(diff.modes).map(([kind]) => kind);
+    if ((crossing.length || since.includes('SUB') || row.derivation != null) && !bound(row)) { no('substrate', unbound(row), mark(row)); continue; }
+    const judged = since.some(kind => ['DEC', 'VERIFIER', 'GRANT'].includes(kind));
+    const stray = judged ? [] : certifiedIn(Object.keys(diff.modes).filter(path => !fenceClass(path, destination)), [mint, ...range].map(machinery));
+    if (stray.length) { no('mint', `row minted under unclassed certified path ${stray[0]}`); continue; }
+    if (judged || !complete(machinery(mint)) || machinery(mint).programs.digest !== machinery(head).programs.digest) {
       no('mint', `row minted under different machinery at ${mint}`);
       continue;
     }
@@ -431,7 +506,7 @@ export function pushFenceReading({ root, env, spawn, head, project, key, inputs,
     const why = [crossing.length && `signed row over substrate: ${crossing[0]}`, keyed.length && `K: ${keyed[0]}`,
       keyed.length < local.length && 'not run or keyed by this gate'].filter(Boolean).join('; ');
     return { answer: 'would-admit', step: crossing.length ? 'substrate' : 'per-gate', why, paths: described,
-      reason: mustBind && row.derivation == null ? BOUND_BUILD_NOTE : 'bound', ...at, mint };
+      reason: 'bound', ...at, mint };
   }
   return last;
 }

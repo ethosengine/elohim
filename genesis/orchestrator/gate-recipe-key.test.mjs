@@ -20,7 +20,7 @@ import { SIBLING_REUSE_GOVERNANCE_PATHS, execRootExpectation, execRootRefusal, g
 import { suiteInventory } from './suite-inventory.mjs';
 import { rawCid } from './scripts/brit-attest.mjs';
 import { dirname, join } from 'node:path';
-import { ADMITTED_JUST, PINNED_JUST, clearRecipeKeyCache, closureOfDump, justPinMismatch, gateMachineryInventoryAt, recipeClosureAt, recipeClosureFromText, recipeKeyMode, recipeKeyShadow, recipeProgramInventoryAt } from './gate-recipe-key.mjs';
+import { ADMITTED_JUST, PINNED_JUST, clearRecipeKeyCache, closureOfDump, justPinMismatch, gateMachineryInventoryAt, recipeClosureAt, recipeClosureFromText, recipeKeyMode, recipeKeyShadow, recipeProgramInventoryAt, withPrivateRecipeState } from './gate-recipe-key.mjs';
 import { JUST, skip, GIT, PATH, env, BASE, git, fixtureImport, commitFiles, fixtureRepo } from './gate-recipe-fixtures.mjs';
 
 const digest = (text, recipe, options = {}) => recipeClosureFromText(text, recipe, { env, ...options });
@@ -1303,6 +1303,57 @@ test('the shadow stops once its budget is spent, says so once, and is silent aft
   assert.equal(recipeKeyShadow(fixtureProject, { root: repo, commit: head, env, material: pathsMaterial, justBin, spawn }), null);
   assert.equal(calls.length, 0, 'a spent budget starts nothing');
   assert.ok(Date.now() - started < 2500, `the budget held: ${Date.now() - started} ms`);
+  clearRecipeKeyCache();
+});
+
+/** A `just` that answers from memory: `version` null is a read that was cut. */
+function fakeJust(version) {
+  const calls = [];
+  const run = (_bin, args) => {
+    calls.push(args[0]);
+    if (args[0] !== '--version') return { status: 0, stdout: '{"recipes":{"gate":{"body":[],"dependencies":[]}}}' };
+    return version === null ? { status: null, stdout: '', error: { code: 'EBUDGET' } } : { status: 0, stdout: `${version}\n` };
+  };
+  return { run, calls };
+}
+const closureWith = fake => recipeClosureFromText('gate:\n', 'gate', { env, run: fake.run, justBin: '/fixture/just' });
+
+test('a failed or cut `just --version` is asked again, not remembered, with no shadow in play', () => {
+  clearRecipeKeyCache();
+  const cut = closureWith(fakeJust(null));
+  assert.equal(cut.justVersion, null, 'the answer of the cut read itself is what it was');
+  const whole = closureWith(fakeJust('just 1.2.3'));
+  assert.equal(whole.justVersion, 'just 1.2.3');
+  assert.notEqual(whole.digest, cut.digest);
+  const again = fakeJust('just 9.9.9');
+  assert.equal(closureWith(again).justVersion, 'just 1.2.3');
+  assert.deepEqual(again.calls, [], 'a read that answered is remembered as before');
+  // The closure cache above the model as well.
+  const { run } = fakeJust(null), healthy = fakeJust('just 1.2.3').run;
+  const at = just => recipeClosureAt('/fixture', 'c'.repeat(40), 'gate', { env, justBin: '/fixture/just',
+    run: (bin, args, opts) => (bin === 'git' ? { status: 0, stdout: args[0] === 'rev-parse' ? 'd'.repeat(40) : 'gate:\n' } : just(bin, args, opts)) });
+  clearRecipeKeyCache();
+  assert.equal(at(run).justVersion, null);
+  assert.equal(at(healthy).justVersion, 'just 1.2.3');
+  clearRecipeKeyCache();
+});
+
+test('a private recipe state leaves nothing behind and takes nothing with it, a throw included', () => {
+  clearRecipeKeyCache();
+  assert.equal(closureWith(fakeJust('just live')).justVersion, 'just live');
+  const inside = withPrivateRecipeState(() => {
+    const cold = fakeJust('just shadow');
+    const read = closureWith(cold);
+    assert.deepEqual(cold.calls, ['--justfile', '--version'], 'the private caches start empty');
+    // Clearing and spending inside reach the private state alone.
+    clearRecipeKeyCache({ totalMs: 0 });
+    return read.justVersion;
+  });
+  assert.equal(inside, 'just shadow');
+  assert.throws(() => withPrivateRecipeState(() => { closureWith(fakeJust(null)); throw new Error('cut'); }), /cut/);
+  const after = fakeJust('just other');
+  assert.equal(closureWith(after).justVersion, 'just live');
+  assert.deepEqual(after.calls, [], 'the live caches are the ones that were there');
   clearRecipeKeyCache();
 });
 

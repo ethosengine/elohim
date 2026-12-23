@@ -10,7 +10,8 @@ import { createHash } from 'node:crypto';
 import { resolve, dirname, join } from 'path';
 import { fileURLToPath } from 'url';
 import { loadGateRegistry } from './pipeline-registry.mjs';
-import { gateMachineryInventoryAt } from './gate-recipe-key.mjs';
+import { clearRecipeKeyCache, gateMachineryInventoryAt, recipeClosureFromText } from './gate-recipe-key.mjs';
+import { recipeSelectBudgetExhausted, recipeSelectSpawn, resetRecipeSelectBudget } from './gate-recipe-select.mjs';
 import { clearAdmitNote, prepareTask } from './gate-task.mjs';
 import { discoverManifests, loadManifests } from './manifest-utils.mjs';
 import {
@@ -36,7 +37,7 @@ import {
   eprObservationRed,
 } from './gate-runner.mjs';
 import {
-  BOOTSTRAP_DECLARATION, FENCE_SCOPE_TABLE, certifiedPaths, fenceClass, keyedPath, parseFenceScopeTable, pushFenceReading, resetFenceScopeCache,
+  BOOTSTRAP_DECLARATION, FENCE_ROW_BYTES, FENCE_SCOPE_TABLE, certifiedPaths, fenceClass, keyedPath, parseFenceScopeTable, pushFenceReading, resetFenceScopeCache,
 } from './gate-fence-scope.mjs';
 import { LEGACY_ALL } from './gate-inputs.mjs';
 import { suiteInventory } from './suite-inventory.mjs';
@@ -3251,7 +3252,7 @@ function gradeFixture(t, { sources = ['fixture/**'], cargo = null } = {}) {
     grade = 'shadow', fence = 'off', evidence = 'off', budget = null, changed = ['fixture/test.rs'],
     local = [], siblings = [], ci = null, flowLog = '', flowError = null, gateExit = 0, modes = {},
     env = {}, acceptEvidence = false, detachedSpawn, verifyJenkinsExecution, fenceInventoryAt,
-    onSpawn = () => {}, afterRun = null,
+    onSpawn = () => {}, afterRun = null, stopped = null,
   } = {}) => {
     const calls = [];
     const rows = [];
@@ -3343,6 +3344,9 @@ function gradeFixture(t, { sources = ['fixture/**'], cargo = null } = {}) {
       if (command === 'git' && args[0] === 'rev-parse' && args.includes('--git-common-dir')) return ok(`${root}/.git\n`);
       if (command === 'git' && args[0] === 'rev-parse') return ok('blob1\n');
       if (command === 'rustc') return ok('rustc fixture');
+      if (stopped && command === process.execPath && String(args[0]).endsWith('/gate-tap.mjs')) {
+        return { status: 130, signal: null, output: [null, null, null, JSON.stringify({ stopped })] };
+      }
       if (command === 'bash') { clockNs += 5_000_000_000n; return { status: typeof gateExit === 'function' ? gateExit(args) : gateExit, stdout: '', stderr: '' }; }
       return ok('');
     };
@@ -3356,7 +3360,7 @@ function gradeFixture(t, { sources = ['fixture/**'], cargo = null } = {}) {
         ...(budget === null ? {} : { GATE_GRADE_BUDGET_MS: budget }),
       },
       inputsPolicy: { cls: { britArgs: [] } },
-      spawn, detachedSpawn, tap: false, clock: () => clockNs, verifyJenkinsExecution, fenceInventoryAt,
+      spawn, detachedSpawn, tap: Boolean(stopped), clock: () => clockNs, verifyJenkinsExecution, fenceInventoryAt,
       write: text => { output += text; }, warn: text => { output += text; },
       readingCollector: rows,
       gradeDeps: {
@@ -3538,7 +3542,7 @@ test('fence-scope follows the destination, installed reader, machinery and sibli
     fenceInventoryAt: (_root, id, recipe, options) => {
       inspected.push([id, recipe, options.fresh]);
       return { programs: { paths: [], digest: 'same', lookupInventory: true, unresolved: [], unavailable: false },
-        bootstrap: { paths: [], unavailable: false } };
+        bootstrap: { paths: [], digest: 'certified', unresolved: [], unavailable: false } };
     },
   };
   const shadow = () => run({ ...scene, fence: 'shadow' });
@@ -3552,19 +3556,22 @@ test('fence-scope follows the destination, installed reader, machinery and sibli
   assert.ok(result.calls.some(({ command, args }) => command === reader && args[2] === 'admit-verdict'));
   assert.match(result.output, /fence comparison: match .* reason=bound\n/);
   assert.equal(result.reused, run({ ...scene, fence: 'off' }).reused);
-  // F1r-long-gates: an admit that rests on a build note says so on its comparison line too, so a
-  // tally of matches toward CD-fence-scope can leave it out.
+  // Under crossing code a signed build note is a marker beside the ruled refusal, so no comparison
+  // is made for it and a tally of matches toward CD-fence-scope never meets one.
   const device = 'did:key:z6MkSibling';
   const signedBy = signerRead => run({ ...scene, fence: 'shadow', changed: ['elohim/eprfs/eprfs-peer/src/lib.rs'],
     siblings: [{ success: true, device, signedBuild: {
       note: 'bafyreinote', signer: `ed01${'cd'.repeat(32)}`, signerBinding: 'self-named', signerRead, builtAt: 'x', durationMs: 1,
     } }] });
   const noted = signedBy({ answer: 'one-device', device, rowCid: 'bafyreirow' });
-  assert.match(noted.output, /fence comparison: match candidate=.* reason=bound-build-note\n/);
+  assert.match(noted.fenceLines[0], /would refuse: substrate, legacy row .*\(experimental: /);
+  assert.match(noted.fenceRows[0].step, /^fixture:fence-scope:would-refuse:.*;note=bound-build-note$/);
+  assert.doesNotMatch(noted.output, /fence comparison:/);
   // A signer the roster binds to no device, or to another one, supplies nothing. Reuse never moves.
   for (const read of [{ answer: 'unbound-signer' }, { answer: 'one-device', device: 'did:key:z6MkOther', rowCid: 'bafyreirow' }]) {
     const other = signedBy(read);
-    assert.doesNotMatch(other.output, /bound-build-note/);
+    assert.doesNotMatch(other.output, /experimental/);
+    assert.doesNotMatch(other.fenceRows[0].step, /note=/);
     assert.match(other.fenceLines[0], /would refuse: substrate, legacy row/);
     assert.equal(other.reused, noted.reused);
   }
@@ -3581,6 +3588,82 @@ test('fence-scope follows the destination, installed reader, machinery and sibli
   assert.match(cut.fenceLines[0], /unobserved: budget/);
   assert.match(cut.fenceRows[0].step, /^fixture:fence-scope:unobserved:none:step=unobserved;/);
   assert.equal(cut.reused, result.reused);
+});
+
+test('what a fence shadow reads, cuts or spends is not there for the live reads after it', t => {
+  const { run, root, current, base } = gradeFixture(t);
+  const cid = 'bfixture';
+  mkdirSync(resolve(root, cid));
+  const reader = resolve(root, cid, 'epr');
+  writeFileSync(resolve(root, 'current.json'), JSON.stringify({ cid }));
+  writeFileSync(reader, '', { mode: 0o755 });
+  writeFileSync(resolve(root, cid, 'record.json'), JSON.stringify({ cid, tool: 'epr', sourceCommit: base, treeClean: true }));
+  const just = version => (_bin, args) => (args[0] === '--version'
+    ? (version ? { status: 0, stdout: version } : { status: null, error: { code: 'EBUDGET' } })
+    : { status: 0, stdout: '{"recipes":{"gate":{"body":[],"dependencies":[]}}}' });
+  const closure = (text, version) => recipeClosureFromText(text, 'gate', { env: {}, justBin: '/fixture/just', run: just(version) });
+  for (const fails of [false, true]) {
+    clearRecipeKeyCache();
+    resetRecipeSelectBudget();
+    let inside = 0;
+    const result = run({
+      grade: 'off', evidence: 'reuse', siblings: [{ success: true }], changed: ['genesis/orchestrator/suite-reads.json'], fence: 'shadow',
+      env: { EPR_STORE: root, EPR_BIN: reader, GATE_PUSH_REFS: `refs/heads/dev ${current} ${base}` },
+      fenceInventoryAt: () => {
+        inside += 1;
+        assert.equal(closure('gate:\n', 'just shadow').justVersion, 'just shadow');
+        closure('gate:\n\n', null);
+        resetRecipeSelectBudget({ totalMs: 0 });
+        recipeSelectSpawn(() => ({ status: 0 }))('git', []);
+        assert.equal(recipeSelectBudgetExhausted(), true);
+        if (fails) throw new Error('the shadow failed');
+        return { programs: { paths: [], digest: 'same', lookupInventory: true, unresolved: [], unavailable: false },
+          bootstrap: { paths: [], digest: 'certified', unresolved: [], unavailable: false } };
+      },
+    });
+    assert.ok(inside > 0);
+    assert.match(result.fenceLines[0], fails ? /unobserved: error \(the shadow failed\)/ : /would admit/);
+    assert.equal(closure('gate:\n', 'just live').justVersion, 'just live');
+    assert.equal(closure('gate:\n\n', 'just live').justVersion, 'just live');
+    assert.equal(recipeSelectBudgetExhausted(), false);
+  }
+  clearRecipeKeyCache();
+  resetRecipeSelectBudget();
+});
+
+test('a fence reading already made is recorded when the gate ends with no verdict, and a lost append is said', t => {
+  const { run, root } = gradeFixture(t);
+  const scene = { grade: 'off', evidence: 'reuse', fence: 'shadow', siblings: [{ success: true }], changed: ['genesis/orchestrator/gate-future-reader.mjs'] };
+  const live = openRun({ root, sha: 'a'.repeat(40), target: 'just gate', session: 'test' });
+  const stopped = run({ ...scene, env: { GATE_LIVE_RUN: live.path }, stopped: { by: 'a session', signal: 'SIGTERM' } });
+  assert.equal(stopped.status, GATE_STOPPED_EXIT);
+  assert.deepEqual(stopped.rows.map(row => [row.step.split(':')[1], row.outcome, row.status]), [['fence-scope', 'skipped', 'none']],
+    'the one row is the shadow\'s; the gate itself records none');
+  const blocked = run({ ...scene, gateExit: GATE_SLOT_BUSY_EXIT });
+  assert.equal(blocked.status, GATE_SLOT_BUSY_EXIT);
+  assert.deepEqual(blocked.fenceRows.map(row => [row.outcome, row.status]), [['skipped', 'none']]);
+  assert.deepEqual(run({ ...scene, fence: 'off', gateExit: GATE_SLOT_BUSY_EXIT }).fenceRows, []);
+
+  // The hook's scratch file cannot be appended to: one line for the lost reading, and the same verdict.
+  const lost = run({ ...scene, env: { GATE_READING_ROWS: root } });
+  assert.equal(lost.output.split('\n').filter(line => /fence-scope \(shadow\): reading not recorded \(EISDIR/.test(line)).length, 1);
+  assert.equal(lost.status, 0);
+  const rows = resolve(root, 'rows.jsonl');
+  const kept = run({ ...scene, env: { GATE_READING_ROWS: rows } });
+  assert.doesNotMatch(kept.output, /reading not recorded/);
+  assert.equal(readFileSync(rows, 'utf8').split('\n').filter(line => line.includes(':fence-scope:')).length, 1);
+});
+
+test('the longest fence row a push can make stays under the native row limit, whole', t => {
+  const { run } = gradeFixture(t);
+  // A shared-judge push names every path that hit, and each is percent-encoded.
+  const changed = Array.from({ length: 200 }, (_, i) => `genesis/orchestrator/${'\u00e9'.repeat(300)}${i}.mjs`);
+  const { fenceRows, fenceLines } = run({ grade: 'off', evidence: 'reuse', fence: 'shadow', siblings: [{ success: true }], changed,
+    env: { GATE_PUSH_REFS: `refs/heads/dev ${'a'.repeat(40)} ${'b'.repeat(40)}` } });
+  assert.match(fenceLines[0], /would refuse: shared judge/);
+  assert.equal(fenceRows.length, 1);
+  assert.ok(Buffer.byteLength(JSON.stringify(fenceRows[0])) <= FENCE_ROW_BYTES);
+  assert.match(fenceRows[0].step, /,\+1\d\d:step=shared-judge;T=b{40};/);
 });
 
 // The separation, on the inventory of this repository's own commit and its real declaration.
@@ -3619,12 +3702,17 @@ test('every path the real inventory certifies is the shared judge, crossing code
   assert.ok(doorway.programs.paths.includes('genesis/orchestrator/gate-doorway.sh'));
 
   // The rule over those real inventories: ruling 2 can admit, and a gate's own script still refuses.
+  // Before a commit, HEAD's declaration and hashed programs are not the ones on disk. That is the one
+  // cause set aside here; any other open lookup leaves the coverage incomplete and refuses.
+  const open = doorway.bootstrap.unresolved
+    .filter(why => !/^(?:committed bootstrap (?:declaration|reader) differs from the trusted |unaudited bootstrap program: )/.test(why));
+  const settled = { ...doorway, bootstrap: { ...doorway.bootstrap, unresolved: open, digest: doorway.bootstrap.digest ?? (open.length ? null : 'uncommitted') } };
   const head = 'a'.repeat(40), tip = 'b'.repeat(40), inputs = { dir: 'doorway', recipePath: 'justfile', reads: { scope: 'paths', oids: [] } };
   const reading = (path, recipe = '_gate-doorway') => {
     resetFenceScopeCache();
     return pushFenceReading({ root: ROOT, env: { GATE_PUSH_REFS: `refs/heads/dev ${head} ${tip}` }, head, project: 'doorway', key: 'k',
       inputs, recipe, candidates: [{ source: 'sibling', project: 'doorway', closure: 'k', success: true, commit: head }],
-      reader: { cid: 'r', commit: tip }, inventory: () => doorway, ordinary: () => ({ changed: false }), eligible: () => true,
+      reader: { cid: 'r', commit: tip }, inventory: () => settled, ordinary: () => ({ changed: false }), eligible: () => true,
       admit: () => ({ admit: true }), binding: () => false,
       spawn: (_command, args) => ({ status: 0, stdout: args[0] === 'diff' ? `:100644 100644 a b M\0${path}\0`
         : args[0] === 'show' ? readFileSync(resolve(ROOT, args[1].slice(args[1].indexOf(':') + 1)), 'utf8')
