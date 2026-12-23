@@ -26,6 +26,7 @@ use std::{
     fs::{DirBuilder, File, OpenOptions},
     net::{Ipv4Addr, SocketAddr, TcpStream},
     os::unix::fs::{DirBuilderExt, OpenOptionsExt},
+    panic::{catch_unwind, AssertUnwindSafe},
     path::PathBuf,
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -56,7 +57,9 @@ use elohim_epr_rea::model::atom_cid;
 use crate::{
     driver::{say, Driver, DriverError, LeafEnd},
     pipes::{spawn_line_reader, StreamTap},
-    reaper::{become_subreaper, proc_status_sample, wait_nowait, ReapError, WaitEvent},
+    reaper::{
+        become_subreaper, exits_within, proc_status_sample, wait_nowait, ReapError, WaitEvent,
+    },
 };
 
 /// Schema version carried by the records this loop writes.
@@ -71,9 +74,9 @@ const DYING_POLL: Duration = Duration::from_millis(100);
 const WATCH_TICK: Duration = Duration::from_secs(2);
 /// Granularity at which a backoff sleep re-checks the shutdown flag.
 const SLEEP_TICK: Duration = Duration::from_millis(50);
-/// How long a child started below its required tier, then killed, is waited for before it is
-/// reported unreaped instead of waited on.
-const REFUSED_START_REAP: Duration = Duration::from_secs(10);
+/// How long a child that ark kills as it gives it up is waited for before it is reported unreaped
+/// instead of waited on.
+const KILLED_CHILD_REAP: Duration = Duration::from_secs(10);
 /// Budget for one TCP readiness attempt against a declared local port.
 const TCP_CONNECT_TIMEOUT: Duration = Duration::from_millis(200);
 /// Grace given to the pipe readers to drain after a child dies, before its tail is read.
@@ -95,6 +98,8 @@ const FILE_MODE: u32 = 0o600;
 
 type SharedSink = Arc<Mutex<Box<dyn WitnessSink + Send>>>;
 type SharedClock = Arc<dyn Clock + Send + Sync>;
+/// One worker's thread; its value says whether the child was permanently abandoned or withdrawn.
+type WorkerThread = thread::JoinHandle<Result<bool, SupervisorError>>;
 
 /// One child's handle on the pressure step: what it runs now, and a shed posted to it. The pressure
 /// step only ever posts; the child's own thread takes the request, after its death check, and does
@@ -351,7 +356,18 @@ impl Supervisor {
     }
 
     /// Supervises every declared process until each one stops, gives up, or is stopped.
-    pub fn run(mut self) -> Result<RunOutcome, SupervisorError> {
+    ///
+    /// Every worker it started has ended before it returns, also when a later one could not be
+    /// created.
+    pub fn run(self) -> Result<RunOutcome, SupervisorError> {
+        self.run_with(start_worker)
+    }
+
+    /// [`Self::run`], with the way a worker's thread is created.
+    fn run_with(
+        mut self,
+        start: impl Fn(Worker) -> std::io::Result<WorkerThread>,
+    ) -> Result<RunOutcome, SupervisorError> {
         // Claims this process's orphaned descendants, so a conductor's grandchildren are
         // re-parented HERE rather than to pid 1 and lost. It does not reap them: an adopted
         // orphan stays a zombie for the life of the run, because the only thing that would
@@ -386,6 +402,7 @@ impl Supervisor {
         let finished = Arc::new(AtomicBool::new(false));
         let pressure = self.start_pressure_step(&board, &finished)?;
 
+        let mut failure = None;
         let mut threads = Vec::with_capacity(self.manifest.processes.len());
         for spec in &self.manifest.processes {
             if spec.kind == ProcessKind::Delegated {
@@ -395,7 +412,7 @@ impl Supervisor {
                 );
                 continue;
             }
-            let mut worker = Worker {
+            let worker = Worker {
                 spec: spec.clone(),
                 berth: self.berth.clone(),
                 scope: self.scope.clone(),
@@ -423,39 +440,22 @@ impl Supervisor {
                 board: Arc::clone(&board),
                 unwritten_intents: Vec::new(),
             };
-            let name = spec.name.clone();
-            let shutdown = Arc::clone(&self.shutdown);
-            threads.push((
-                name.clone(),
-                thread::Builder::new()
-                    .name(format!("ark-{name}"))
-                    .spawn(move || {
-                        // Armed for the whole of `supervise`, including the unwind: a thread
-                        // that panics leaves its child's state unknown, and `run` would
-                        // otherwise block forever joining siblings nobody has asked to stop.
-                        let mut guard = PanicGuard::new(shutdown);
-                        let outcome = worker.supervise();
-                        // One child that cannot be supervised ends the run: the manifest is a
-                        // whole, and half a runtime is not a smaller success. A clean return
-                        // disarms the guard — `GaveUp` is a decision, not a failure, and it
-                        // leaves the siblings running.
-                        if outcome.is_ok() {
-                            guard.disarm();
-                        }
-                        // A shed child (`ChildState::Shed`) is not in this list: a shed is the
-                        // envelope doing what the manifest declared, and it leaves the ark's exit
-                        // code as it would have been without it.
-                        outcome.map(|()| worker.gave_up || worker.state == ChildState::Withdrawn)
-                    })
-                    .map_err(|error| SupervisorError::Io {
-                        path: PathBuf::from(format!("thread ark-{name}")),
+            match start(worker) {
+                Ok(handle) => threads.push((spec.name.clone(), handle)),
+                Err(error) => {
+                    // The workers already started hold live children: they are asked to stop and
+                    // joined below, and this error is the one the run returns.
+                    failure = Some(SupervisorError::Io {
+                        path: PathBuf::from(format!("thread ark-{}", spec.name)),
                         message: error.to_string(),
-                    })?,
-            ));
+                    });
+                    self.shutdown.store(true, Ordering::SeqCst);
+                    break;
+                }
+            }
         }
 
         let mut abandoned = false;
-        let mut failure = None;
         for (name, handle) in threads {
             match handle.join() {
                 Ok(Ok(gave_up)) => abandoned |= gave_up,
@@ -597,6 +597,12 @@ impl Supervisor {
     }
 }
 
+fn start_worker(worker: Worker) -> std::io::Result<WorkerThread> {
+    thread::Builder::new()
+        .name(format!("ark-{}", worker.spec.name))
+        .spawn(move || worker.run_to_end())
+}
+
 /// What one child's supervision loop should do after applying an action.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Flow {
@@ -711,6 +717,85 @@ struct Worker {
 }
 
 impl Worker {
+    /// The whole of a worker's thread.
+    fn run_to_end(mut self) -> Result<bool, SupervisorError> {
+        // Armed for the whole of `supervise`, including the unwind: a thread that panics leaves
+        // its child's state unknown, and `run` would otherwise block forever joining siblings
+        // nobody has asked to stop.
+        let mut guard = PanicGuard::new(Arc::clone(&self.shutdown));
+        let outcome = self.supervise();
+        // One child that cannot be supervised ends the run: the manifest is a whole, and half a
+        // runtime is not a smaller success. A clean return disarms the guard: `GaveUp` is a
+        // decision, not a failure, and it leaves the siblings running.
+        if outcome.is_ok() {
+            guard.disarm();
+        }
+        // A shed child (`ChildState::Shed`) is not in this list: a shed is the envelope doing what
+        // the manifest declared, and it leaves the ark's exit code as it would have been without
+        // it.
+        outcome.map(|()| self.gave_up || self.state == ChildState::Withdrawn)
+    }
+
+    /// Ends a child that would be left to nobody, as its planned stop would: its own signal, its
+    /// declared grace, then a kill. It is reaped and settled within a bound, or named.
+    fn end_child(&mut self, pid: u32, why: &str) {
+        let stop = &self.spec.policy.shutdown;
+        // Asked first whether it has exited: a pid already consumed is never signalled.
+        let exited = exits_within(pid, Duration::ZERO) || {
+            let _ = self.driver.signal(pid, stop.signal);
+            exits_within(pid, Duration::from_millis(stop.grace_ms))
+        };
+        if exited {
+            let _ = self.driver.reap_and_settle(pid);
+            self.note_ended(pid, why);
+        } else {
+            self.kill_child(pid, why);
+        }
+    }
+
+    /// Kills a child ark gives up; it is reaped and settled within a bound, or named.
+    fn kill_child(&mut self, pid: u32, why: &str) {
+        if self.kill_and_reap(pid) {
+            self.note_ended(pid, why);
+        } else {
+            say!(
+                "ark: {} (pid {pid}) was killed because {why}, but was not reaped within {} s: it \
+                 may still be running",
+                self.spec.name,
+                KILLED_CHILD_REAP.as_secs()
+            );
+        }
+    }
+
+    /// Says that a child was ended, and takes its pid off the passport. Best effort, and never in
+    /// place of the failure being returned: a sibling's panic may have poisoned the locks.
+    fn note_ended(&mut self, pid: u32, why: &str) {
+        say!(
+            "ark: {} (pid {pid}) was ended because {why}",
+            self.spec.name
+        );
+        self.state = ChildState::Idle;
+        let _ = catch_unwind(AssertUnwindSafe(|| {
+            self.update_passport_or_say(|entry| {
+                entry.pid = None;
+                entry.ready = false;
+            });
+        }));
+    }
+
+    /// Kills an unreaped child through the driver, and by pid as a backstop, then reaps and
+    /// settles it. `false`: it had not exited within [`KILLED_CHILD_REAP`].
+    fn kill_and_reap(&self, pid: u32) -> bool {
+        let _ = self.driver.signal(pid, libc::SIGKILL);
+        // SAFETY: plain integers; `pid` is this supervisor's own child, not yet reaped.
+        unsafe { libc::kill(pid as libc::pid_t, libc::SIGKILL) };
+        if !exits_within(pid, KILLED_CHILD_REAP) {
+            return false;
+        }
+        let _ = self.driver.reap_and_settle(pid);
+        true
+    }
+
     /// Drives `step` until this child reaches a state with nothing left to observe.
     fn supervise(&mut self) -> Result<(), SupervisorError> {
         let mut events: VecDeque<Event> = VecDeque::from([Event::SpawnRequested]);
@@ -1245,7 +1330,13 @@ impl Worker {
             Action::SendSignal(signal) => self.signal(signal),
             Action::Kill => {
                 if !*kill_recorded {
-                    self.record_intent(IntentAction::Kill)?;
+                    if let Err(error) = self.record_intent(IntentAction::Kill) {
+                        // Its grace is over: a stop already asked is finished, recorded or not.
+                        if let Some(pid) = self.running.as_ref().map(|running| running.pid) {
+                            self.kill_child(pid, "its stop ran out of grace");
+                        }
+                        return Err(error);
+                    }
                     *kill_recorded = true;
                 }
                 self.signal(libc::SIGKILL);
@@ -1426,18 +1517,12 @@ impl Worker {
                 // never waited on.
                 let pid = started.pid;
                 drop(started);
-                let _ = self.driver.signal(pid, libc::SIGKILL);
-                // SAFETY: plain integers; `pid` is this supervisor's own child, not yet reaped.
-                unsafe { libc::kill(pid as libc::pid_t, libc::SIGKILL) };
-                match crate::reaper::reap_within(pid, REFUSED_START_REAP) {
-                    Some(class) => {
-                        self.driver.settle(pid, class);
-                    }
-                    None => say!(
+                if !self.kill_and_reap(pid) {
+                    say!(
                         "ark: {} (pid {pid}) was started below its required tier and killed, but was not reaped within {} s",
                         self.spec.name,
-                        REFUSED_START_REAP.as_secs()
-                    ),
+                        KILLED_CHILD_REAP.as_secs()
+                    );
                 }
                 enforcement.started_then_killed = true;
                 return self.refuse(enforcement);
@@ -1496,7 +1581,7 @@ impl Worker {
         );
         self.running = Some(running);
 
-        self.update_passport(|entry| {
+        let recorded = self.update_passport(|entry| {
             entry.pid = Some(started.pid);
             entry.started_at_epoch_ms = Some(started.started_at_epoch_ms);
             entry.ready = false;
@@ -1509,7 +1594,12 @@ impl Worker {
                 .map(|enforcement| enforcement.tier.clone())
                 .unwrap_or_default();
             entry.enforcement = started.enforcement.clone();
-        })?;
+        });
+        if let Err(error) = recorded {
+            // No record names this child, so no one could find it: it is not left running.
+            self.end_child(pid, "its start could not be recorded");
+            return Err(error);
+        }
         Ok(pid)
     }
 
@@ -2289,6 +2379,93 @@ mod tests {
         assert!(
             !clean.load(Ordering::SeqCst),
             "a clean return — GaveUp included — leaves the siblings running"
+        );
+    }
+
+    /// A worker thread that cannot be created while an earlier worker's child runs: the run
+    /// returns that error only after the earlier child was stopped and its worker joined.
+    #[test]
+    fn a_worker_that_cannot_be_created_ends_the_ones_already_started() {
+        use ark_core::manifest::ArtifactRef;
+        let root = tempfile::tempdir().unwrap();
+        let shell = PathBuf::from("/bin/sh");
+        let mark = root.path().join("pid");
+        let spec = |name: &str| {
+            let mut spec = ChildSpec {
+                name: name.to_string(),
+                kind: ProcessKind::Native,
+                artifact: ArtifactRef::Pinned {
+                    cid: None,
+                    sha256: crate::sha256_file(&shell).unwrap(),
+                    bytes: None,
+                },
+                argv: vec![
+                    "{artifact}".into(),
+                    "-c".into(),
+                    format!(
+                        "echo $$ > {0}.tmp; mv {0}.tmp {0}; exec sleep 300",
+                        mark.display()
+                    ),
+                ],
+                ..ChildSpec::default()
+            };
+            spec.policy.shutdown.grace_ms = 2_000;
+            spec
+        };
+        let manifest = RuntimeManifest {
+            processes: vec![spec("first"), spec("second")],
+            ..RuntimeManifest::default()
+        };
+        let berth = Berth {
+            manifest: manifest.cid().unwrap(),
+            data_root: root.path().join("data"),
+            artifacts: ["first", "second"]
+                .map(|name| (name.to_string(), shell.clone()))
+                .into(),
+            ..Berth::default()
+        };
+        let scope = Supervisor::scope_for(&manifest, &berth).unwrap();
+        let spool = crate::spool::Spool::open(&berth.data_root, scope).unwrap();
+        let supervisor = Supervisor::new(
+            manifest,
+            berth,
+            Box::new(crate::NativeDriver),
+            Box::new(spool),
+            Box::new(SystemClock),
+        )
+        .unwrap();
+        let shutdown = supervisor.shutdown_flag();
+
+        let child = std::cell::Cell::new(None);
+        let result = supervisor.run_with(|worker| {
+            if worker.spec.name == "first" {
+                return start_worker(worker);
+            }
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while child.get().is_none() {
+                assert!(Instant::now() < deadline, "the first child never ran");
+                child.set(
+                    std::fs::read_to_string(&mark)
+                        .ok()
+                        .and_then(|pid| pid.trim().parse::<u32>().ok()),
+                );
+                thread::sleep(Duration::from_millis(5));
+            }
+            Err(std::io::Error::other("no thread left"))
+        });
+
+        let pid = child.get().unwrap();
+        let left = wait_nowait(pid);
+        // Never leave it running, whatever the assertions say.
+        shutdown.store(true, Ordering::SeqCst);
+        assert!(
+            matches!(&result, Err(SupervisorError::Io { path, message })
+                if path.ends_with("thread ark-second") && message == "no thread left"),
+            "{result:?}"
+        );
+        assert!(
+            matches!(left, Err(ReapError::NoSuchChild { .. })),
+            "pid {pid} outlived the run: {left:?}"
         );
     }
 

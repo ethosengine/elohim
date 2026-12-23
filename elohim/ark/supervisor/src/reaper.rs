@@ -66,19 +66,17 @@ pub enum ReapError {
     },
 }
 
-/// Reap `pid` if it dies within `patience`; `None` when it has not (it is left unreaped, never
-/// waited on past the bound) or cannot be waited on.
-pub fn reap_within(pid: u32, patience: std::time::Duration) -> Option<ExitClass> {
-    let deadline = std::time::Instant::now() + patience;
+/// Whether `pid` exits within `patience`, which bounds the wait. Nothing is reaped. A pid that is
+/// no child of this process (it was already reaped) has exited.
+pub fn exits_within(pid: u32, patience: std::time::Duration) -> bool {
+    let begun = std::time::Instant::now();
     loop {
         match wait_nowait(pid) {
-            Ok(WaitEvent::Exited { .. }) => {
-                return reap_with_rusage(pid).ok().map(|(class, _)| class);
-            }
-            Ok(WaitEvent::StillRunning) if std::time::Instant::now() < deadline => {
+            Ok(WaitEvent::Exited { .. }) | Err(ReapError::NoSuchChild { .. }) => return true,
+            _ if begun.elapsed() < patience => {
                 std::thread::sleep(std::time::Duration::from_millis(20));
             }
-            _ => return None,
+            _ => return false,
         }
     }
 }
@@ -290,21 +288,23 @@ mod bounded_reap_tests {
             .unwrap();
         let pid = child.id();
         let begun = Instant::now();
-        let reaped = reap_within(pid, Duration::from_millis(300));
+        let exited = exits_within(pid, Duration::from_millis(300));
         let waited = begun.elapsed();
         // SAFETY: plain integers; this test's own child. Never leave it running.
         unsafe { libc::kill(pid as libc::pid_t, libc::SIGKILL) };
-        let later = reap_within(pid, Duration::from_secs(10));
-        // Reaped above already (its wait then fails harmlessly), or reaped here: never a zombie.
+        let later = exits_within(pid, Duration::from_secs(10));
+        let class = reap_with_rusage(pid).map(|(class, _)| class);
+        // Reaped above already: its wait then fails harmlessly.
         let _ = child.wait();
-        assert_eq!(reaped, None, "a live child is not reaped");
+        assert!(!exited, "a live child has not exited");
+        assert!(later, "a killed child exits, and is left to be reaped");
         assert!(waited < Duration::from_secs(5), "waited {waited:?}");
         assert_eq!(
-            later,
-            Some(ExitClass::Signaled {
+            class.unwrap(),
+            ExitClass::Signaled {
                 signal: 9,
                 core_dumped: false
-            })
+            }
         );
     }
 }

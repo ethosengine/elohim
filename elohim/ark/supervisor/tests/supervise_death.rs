@@ -935,6 +935,54 @@ fn run_that_fails(
     }
 }
 
+/// A spool that refuses every kill intent.
+struct NoKillIntent(Spool);
+
+impl WitnessSink for NoKillIntent {
+    fn intent(&mut self, i: &Intent) -> Result<(), ark_core::SinkError> {
+        if matches!(i.action, IntentAction::Kill) {
+            return Err(ark_core::SinkError::Io("injected: no kill intent".into()));
+        }
+        self.0.intent(i)
+    }
+    fn witness(&mut self, w: &ark_core::DeathWitness) -> Result<String, ark_core::SinkError> {
+        self.0.witness(w)
+    }
+    fn incident(&mut self, i: &Incident) -> Result<(), ark_core::SinkError> {
+        self.0.incident(i)
+    }
+    fn passport(&mut self, p: &Passport) -> Result<(), ark_core::SinkError> {
+        self.0.passport(p)
+    }
+    fn tally(
+        &mut self,
+        process: &str,
+        t: &ark_core::DeathTally,
+    ) -> Result<(), ark_core::SinkError> {
+        self.0.tally(process, t)
+    }
+    fn load_tally(
+        &self,
+        process: &str,
+    ) -> Result<Option<ark_core::DeathTally>, ark_core::SinkError> {
+        self.0.load_tally(process)
+    }
+    fn load_passport(&self) -> Result<Option<Passport>, ark_core::SinkError> {
+        self.0.load_passport()
+    }
+}
+
+/// Asks for the run's stop once its child is ready.
+fn stop_once_ready(supervisor: &Supervisor, spool: Spool) {
+    let shutdown = supervisor.shutdown_flag();
+    thread::spawn(move || {
+        wait_until("the child to be ready", Duration::from_secs(10), || {
+            ready_pid(&spool, "child")
+        });
+        shutdown.store(true, Ordering::SeqCst);
+    });
+}
+
 #[test]
 fn a_log_that_cannot_be_opened_starts_no_child() {
     let root = tempfile::tempdir().unwrap();
@@ -952,6 +1000,93 @@ fn a_log_that_cannot_be_opened_starts_no_child() {
         run.pid, None,
         "a child was started that could not be logged"
     );
+}
+
+#[test]
+fn a_passport_that_cannot_be_written_after_a_start_leaves_no_child() {
+    let root = tempfile::tempdir().unwrap();
+    // It ignores its stop signal: only the kill after its grace ends it.
+    let run = run_that_fails(true, false, root.path(), |manifest, berth, driver| {
+        supervisor_with_flaky_sink(manifest, berth, driver, |passport| {
+            passport.processes.iter().any(|entry| entry.pid.is_some())
+        })
+        .0
+    });
+    assert!(run.reaped, "pid {:?} outlived the run", run.pid);
+    assert!(run.pid.is_some());
+    assert!(
+        matches!(&run.result, Err(SupervisorError::Sink(error)) if error.to_string().contains("the disk refused")),
+        "the first error is the one returned: {:?}",
+        run.result
+    );
+    assert_eq!(run.entry.pid, None, "the passport names a child that ended");
+}
+
+/// The child is up and the passport names it: a later record that fails ends ark, not the child.
+#[test]
+fn a_recorded_child_outlives_a_later_passport_write_that_fails() {
+    let root = tempfile::tempdir().unwrap();
+    let run = run_that_fails(false, false, root.path(), |manifest, berth, driver| {
+        supervisor_with_flaky_sink(manifest, berth, driver, |passport| {
+            passport.processes.iter().any(|entry| entry.ready)
+        })
+        .0
+    });
+    assert!(run.alive, "pid {:?} was ended with ark", run.pid);
+    assert!(!run.stopped_itself, "it was signalled");
+    assert_eq!(run.entry.pid, run.pid, "the passport still names it");
+    assert!(
+        matches!(&run.result, Err(SupervisorError::Sink(error)) if error.to_string().contains("the disk refused")),
+        "{:?}",
+        run.result
+    );
+}
+
+/// A stop whose own intent cannot be written is never begun, so the child stays up.
+#[test]
+fn a_recorded_child_outlives_a_stop_intent_that_cannot_be_written() {
+    let root = tempfile::tempdir().unwrap();
+    let run = run_that_fails(false, false, root.path(), |manifest, berth, driver| {
+        let (supervisor, _, _) =
+            supervisor_with_refusing_sink(manifest, berth, driver, |_| false, 0, 1);
+        stop_once_ready(&supervisor, reader(berth, manifest));
+        supervisor
+    });
+    assert!(run.alive, "pid {:?} was ended with ark", run.pid);
+    assert!(!run.stopped_itself, "it was signalled");
+    assert_eq!(run.entry.pid, run.pid, "the passport still names it");
+    assert!(
+        matches!(&run.result, Err(SupervisorError::Sink(error)) if error.to_string().contains("the intent log refused")),
+        "{:?}",
+        run.result
+    );
+}
+
+/// The stop was asked and signalled, and the child ignored it for its whole grace: the kill that
+/// is due is sent although its intent cannot be written.
+#[test]
+fn a_stop_past_its_grace_is_finished_when_its_kill_intent_cannot_be_written() {
+    let root = tempfile::tempdir().unwrap();
+    let run = run_that_fails(true, false, root.path(), |manifest, berth, driver| {
+        let scope = Supervisor::scope_for(manifest, berth).unwrap();
+        let supervisor = Supervisor::new(
+            manifest.clone(),
+            berth.clone(),
+            driver,
+            Box::new(NoKillIntent(Spool::open(&berth.data_root, scope).unwrap())),
+            Box::new(SystemClock),
+        )
+        .unwrap();
+        stop_once_ready(&supervisor, reader(berth, manifest));
+        supervisor
+    });
+    assert!(run.reaped, "pid {:?} outlived the run", run.pid);
+    assert!(
+        matches!(&run.result, Err(SupervisorError::Sink(error)) if error.to_string().contains("no kill intent")),
+        "{:?}",
+        run.result
+    );
+    assert_eq!(run.entry.pid, None, "the passport names a child that ended");
 }
 
 #[test]
