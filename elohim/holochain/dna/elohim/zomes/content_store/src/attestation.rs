@@ -16,9 +16,9 @@ use content_store_integrity::{Content, EntryTypes, LinkTypes, StringAnchor, ATTE
 use hdk::prelude::*;
 
 use issuer::{
-    act_state, in_turns, is_attestation_about, is_named, newest_creates, time_left_ms, Act,
-    ActState, EntryRead, IssuerAction, Linked, SignatureCheck, MAX_CREATES_CHECKED,
-    MAX_ENTRY_BYTES, MAX_LINKS_READ,
+    act_state, in_turns, is_attestation_about, is_named, newest_creates, standing_votes,
+    time_left_ms, Act, ActState, EntryRead, IssuerAction, Linked, LinkedVote, SignatureCheck,
+    MAX_CREATES_CHECKED, MAX_ENTRY_BYTES, MAX_LINKS_READ,
 };
 
 /// Network reads one subject walk will start for entries this conductor cannot
@@ -160,6 +160,7 @@ fn issue(
     if let Some(ref vote_value) = input.vote_value {
         metadata["vote_value"] = serde_json::json!(vote_value);
     }
+    let is_revocation = revocation.is_some();
     if let Some(revocation) = revocation {
         metadata["revocation"] = revocation;
     }
@@ -242,13 +243,15 @@ fn issue(
     // If this is an M-of-N child, also create GovernanceActionChild link parent → child.
     // Base: StringAnchor keyed on parent_governance_action_cid (same pattern as above).
     if let Some(ref parent_cid) = input.parent_governance_action_cid {
+        let unvalued = if is_revocation { "revoked" } else { "approve" };
+        let link_value = input.vote_value.as_deref().unwrap_or(unvalued);
         let parent_anchor = StringAnchor::new("governance_action", parent_cid.as_str());
         let parent_anchor_hash = hash_entry(&EntryTypes::StringAnchor(parent_anchor))?;
         create_link(
             parent_anchor_hash,
             entry_hash.clone(),
             LinkTypes::GovernanceActionChild,
-            LinkTag::new(input.vote_value.as_deref().unwrap_or("approve").as_bytes()),
+            LinkTag::new(link_value.as_bytes()),
         )?;
     }
 
@@ -349,6 +352,90 @@ pub fn get_attestations_for_subject(subject_cid: String) -> ExternResult<Vec<Att
 /// The conductor loads all links of a subject, and all actions on one entry, at
 /// once. That loading, and one pass over what it returns, is not limited here.
 pub fn get_proven_attestations_for_subject(subject_cid: &str) -> ExternResult<ProvenAttestations> {
+    read_proven(LinkedFrom::Subject(subject_cid))
+}
+
+/// The votes on one governance action that stand, each by the issuer it names.
+///
+/// Read as [`get_proven_attestations_for_subject`] reads, with the same limits, from
+/// the links of the action. An issuer has at most one vote of each attestation kind:
+/// its newest. When that one was revoked or withdrawn, no older one takes its place. A
+/// vote in doubt is left out and counted in the second value, with the entries that
+/// were not proven.
+///
+/// A revocation written before revocations were linked from the action is not seen.
+pub(crate) fn standing_votes_on(action_cid: &str) -> ExternResult<(Vec<AttestationOutput>, u32)> {
+    let found = read_proven(LinkedFrom::GovernanceAction(action_cid))?;
+    let votes = found.attestations.into_iter().map(|row| {
+        let metadata: serde_json::Value =
+            serde_json::from_str(&row.metadata_json).unwrap_or_default();
+        let revocation = &metadata["revocation"];
+        LinkedVote {
+            cid: row.cid.clone(),
+            caster: (row.issuer_cid.clone(), row.attestation_kind.clone()),
+            seq: row.issued_seq,
+            withdrawn: row.withdrawn,
+            newer_unread: row.newer_unread,
+            revokes: (!revocation.is_null())
+                .then(|| revocation["supersedes_cid"].as_str().map(str::to_string)),
+            vote: AttestationOutput {
+                cid: row.cid,
+                attestation_kind: row.attestation_kind,
+                subject_cid: metadata["subject_cid"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_string(),
+                issuer_cid: row.issuer_cid,
+            },
+        }
+    });
+    let (votes, in_doubt) = standing_votes(votes);
+    Ok((votes, found.unproven.saturating_add(in_doubt)))
+}
+
+/// What a set of attestations is linked from.
+#[derive(Debug, Clone, Copy)]
+enum LinkedFrom<'a> {
+    /// The subject they are about.
+    Subject(&'a str),
+    /// The governance action they were cast on.
+    GovernanceAction(&'a str),
+}
+
+impl LinkedFrom<'_> {
+    /// The anchor [`issue`] links from, and the type of that link.
+    fn anchor(self) -> (StringAnchor, LinkTypes) {
+        match self {
+            Self::Subject(cid) => (
+                StringAnchor::new("attestation_subject", cid),
+                LinkTypes::AttestationToSubject,
+            ),
+            Self::GovernanceAction(cid) => (
+                StringAnchor::new("governance_action", cid),
+                LinkTypes::GovernanceActionChild,
+            ),
+        }
+    }
+
+    /// Whether an entry is an attestation that itself says it belongs here.
+    fn is_named_by(self, content_type: &str, metadata: &serde_json::Value) -> bool {
+        let (field, cid) = match self {
+            Self::Subject(cid) => ("subject_cid", cid),
+            Self::GovernanceAction(cid) => ("parent_governance_action_cid", cid),
+        };
+        is_attestation_about(content_type, metadata[field].as_str(), cid)
+    }
+}
+
+impl std::fmt::Display for LinkedFrom<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let (Self::Subject(cid) | Self::GovernanceAction(cid)) = self;
+        f.write_str(cid)
+    }
+}
+
+/// The read that [`get_proven_attestations_for_subject`] describes, from either base.
+fn read_proven(from: LinkedFrom<'_>) -> ExternResult<ProvenAttestations> {
     let started = sys_time()?;
     let time_left = |most_ms: u32| -> ExternResult<Option<u64>> {
         let elapsed_ms = crate::elapsed_ms_since(started, sys_time()?);
@@ -356,10 +443,10 @@ pub fn get_proven_attestations_for_subject(subject_cid: &str) -> ExternResult<Pr
     };
 
     let mut links = Vec::new();
-    for (create, deletes) in subject_links(subject_cid)? {
-        match SubjectLink::new(create, deletes) {
+    for (create, deletes) in links_from(from)? {
+        match AttestationLink::new(create, deletes) {
             Some(link) => links.push((link.author(), link.seq(), link)),
-            None => warn!("link on {subject_cid} ignored: its target is not an entry"),
+            None => warn!("link on {from} ignored: its target is not an entry"),
         }
     }
     let salt = random_bytes(SALT_BYTES)?;
@@ -390,7 +477,7 @@ pub fn get_proven_attestations_for_subject(subject_cid: &str) -> ExternResult<Pr
     let mut not_known_here = Vec::new();
     for entry_hash in to_read {
         let entry = match time_left(1)? {
-            Some(_) => read_linked(&entry_hash, subject_cid, GetOptions::local()),
+            Some(_) => read_linked(&entry_hash, from, GetOptions::local()),
             None => EntryRead::Unread,
         };
         if linked.may_be_known_later(&entry_hash, &entry) {
@@ -411,7 +498,7 @@ pub fn get_proven_attestations_for_subject(subject_cid: &str) -> ExternResult<Pr
         let entry = match timeout_ms {
             Some(timeout_ms) => {
                 let options = GetOptions::network().with_timeout_ms(timeout_ms);
-                known.then(read_linked(&entry_hash, subject_cid, options))
+                known.then(read_linked(&entry_hash, from, options))
             }
             None => known,
         };
@@ -420,7 +507,7 @@ pub fn get_proven_attestations_for_subject(subject_cid: &str) -> ExternResult<Pr
 
     let settled = linked.settle(read);
     for (entry_hash, why) in settled.withheld {
-        warn!("entry {entry_hash} on {subject_cid} withheld: {why}");
+        warn!("entry {entry_hash} on {from} withheld: {why}");
     }
     let attestations = settled.reported.into_iter().map(|row| {
         let content = row.content;
@@ -443,34 +530,33 @@ pub fn get_proven_attestations_for_subject(subject_cid: &str) -> ExternResult<Pr
     })
 }
 
-/// The links from a subject to its attestations, each with the deletes of it. A
+/// The links from one base to its attestations, each with the deletes of it. A
 /// deleted link is kept, so that the author of the delete can be checked.
-fn subject_links(
-    subject_cid: &str,
+fn links_from(
+    from: LinkedFrom<'_>,
 ) -> ExternResult<Vec<(SignedActionHashed, Vec<SignedActionHashed>)>> {
-    // The anchor `issue` links from.
-    let subject_anchor = StringAnchor::new("attestation_subject", subject_cid);
-    let subject_anchor_hash = hash_entry(&EntryTypes::StringAnchor(subject_anchor))?;
-    let query = LinkQuery::try_new(subject_anchor_hash, LinkTypes::AttestationToSubject)?;
+    let (anchor, link_type) = from.anchor();
+    let anchor_hash = hash_entry(&EntryTypes::StringAnchor(anchor))?;
+    let query = LinkQuery::try_new(anchor_hash, link_type)?;
     // The host function behind `get_links_details`, which takes no timeout.
     let options = GetOptions::network().with_timeout_ms(u64::from(LINKS_READ_TIMEOUT_MS));
     let input = GetLinksInput::from_query(query, options);
     let found = HDK.with(|hdk| hdk.borrow().get_links_details(vec![input]))?;
     found.into_iter().next().map(Into::into).ok_or_else(|| {
         wasm_error!(WasmErrorInner::Guest(
-            "the links of the subject were not returned".into()
+            "the links to the attestations were not returned".into()
         ))
     })
 }
 
-/// One link from a subject to an entry.
-struct SubjectLink {
+/// One link from a subject or a governance action to an entry.
+struct AttestationLink {
     entry_hash: EntryHash,
     create: SignedActionHashed,
     deletes: Vec<SignedActionHashed>,
 }
 
-impl SubjectLink {
+impl AttestationLink {
     /// `None` when the target is not an entry.
     fn new(create: SignedActionHashed, deletes: Vec<SignedActionHashed>) -> Option<Self> {
         let ActionData::CreateLink(link) = &create.action().data else {
@@ -505,12 +591,12 @@ impl SubjectLink {
 /// Reads a linked entry and logs a read that fails.
 fn read_linked(
     entry_hash: &EntryHash,
-    subject_cid: &str,
+    from: LinkedFrom<'_>,
     options: GetOptions,
 ) -> EntryRead<Content> {
-    let answer = try_read_linked(entry_hash, subject_cid, options);
+    let answer = try_read_linked(entry_hash, from, options);
     if let Err(error) = &answer {
-        warn!("entry {entry_hash} on {subject_cid} not read: {error}");
+        warn!("entry {entry_hash} on {from} not read: {error}");
     }
     EntryRead::of(answer)
 }
@@ -518,7 +604,7 @@ fn read_linked(
 /// Reads a linked entry and the create actions by the issuer it names.
 fn try_read_linked(
     entry_hash: &EntryHash,
-    subject_cid: &str,
+    from: LinkedFrom<'_>,
     options: GetOptions,
 ) -> ExternResult<EntryRead<Content>> {
     // `get` returns one record. The details list every accepted action that wrote
@@ -536,11 +622,7 @@ fn try_read_linked(
     };
     let metadata: serde_json::Value =
         serde_json::from_str(&content.metadata_json).unwrap_or_default();
-    if !is_attestation_about(
-        &content.content_type,
-        metadata["subject_cid"].as_str(),
-        subject_cid,
-    ) {
+    if !from.is_named_by(&content.content_type, &metadata) {
         return Ok(EntryRead::Unrelated);
     }
     let issuer = content.author_id.clone().unwrap_or_default();
@@ -587,6 +669,20 @@ fn creates_by(issuer: &str, details: &EntryDetails) -> Vec<Act> {
         state: ActState::Open,
     });
     checked.chain(left_out).collect()
+}
+
+/// The author that `content` names, when that agent created the entry of `details` and
+/// did not delete it.
+pub(crate) fn proven_author(details: &EntryDetails, content: &Content) -> Option<String> {
+    let named = content.author_id.as_deref()?;
+    created_by(named, details).then(|| named.to_string())
+}
+
+/// Whether `issuer`, the `author_id` an entry names, created it and did not delete it.
+fn created_by(issuer: &str, details: &EntryDetails) -> bool {
+    creates_by(issuer, details)
+        .iter()
+        .any(|create| create.state == ActState::Stands)
 }
 
 /// Whether the author an action names signed it. An `Err` that reaches this function is
@@ -645,10 +741,7 @@ pub fn revoke_attestation(input: RevokeAttestationInput) -> ExternResult<Attesta
         )));
     }
 
-    let created = creates_by(&original_issuer, &details)
-        .iter()
-        .any(|create| create.state == ActState::Stands);
-    if !created {
+    if !created_by(&original_issuer, &details) {
         return Err(wasm_error!(WasmErrorInner::Guest(
             "the attestation names this agent, but this agent did not issue it".into()
         )));
@@ -677,7 +770,10 @@ pub fn revoke_attestation(input: RevokeAttestationInput) -> ExternResult<Attesta
         description: Some("Revoked by its issuer".to_string()),
         reach: original_content.reach,
         metadata: serde_json::json!({}),
-        parent_governance_action_cid: None,
+        // It is linked from the action too, so that a revoked vote stops standing there.
+        parent_governance_action_cid: metadata["parent_governance_action_cid"]
+            .as_str()
+            .map(str::to_string),
         vote_value: None,
         proof_class: "revocation".to_string(),
         proof_evidence: serde_json::json!({ "class": "witness" }),

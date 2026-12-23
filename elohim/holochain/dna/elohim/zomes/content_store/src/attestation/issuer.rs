@@ -7,7 +7,7 @@
 
 use std::{
     cmp::Reverse,
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     hash::{DefaultHasher, Hash, Hasher},
 };
 
@@ -507,6 +507,86 @@ pub(crate) fn is_attestation_about(
     content_type.starts_with("attestation:") && entry_subject == Some(subject)
 }
 
+/// One proven attestation linked from a governance action. `V` is what a reader lists.
+#[derive(Debug, Clone)]
+pub(crate) struct LinkedVote<V> {
+    pub(crate) cid: String,
+    /// The issuer and the attestation kind. One caster has one standing vote.
+    pub(crate) caster: (String, String),
+    /// The place on the issuer's chain.
+    pub(crate) seq: u32,
+    pub(crate) withdrawn: bool,
+    pub(crate) newer_unread: bool,
+    /// Set when it revokes an earlier attestation and is not itself a vote. It holds the
+    /// cid of that attestation, unless the entry is malformed.
+    pub(crate) revokes: Option<Option<String>>,
+    pub(crate) vote: V,
+}
+
+/// The newest vote of each caster, when it stands. Also returns how many casters have a
+/// newest vote that is in doubt.
+///
+/// This is the rule by which storage counts the reports on a release
+/// (`release_attestation/revocation.rs`). An older vote never takes the place of a newest
+/// one that was revoked, withdrawn or put in doubt. A revocation applies to what the same
+/// issuer made at or before it.
+pub(crate) fn standing_votes<V>(linked: impl IntoIterator<Item = LinkedVote<V>>) -> (Vec<V>, u32) {
+    let mut by_caster: BTreeMap<(String, String), Vec<LinkedVote<V>>> = BTreeMap::new();
+    for vote in linked {
+        by_caster.entry(vote.caster.clone()).or_default().push(vote);
+    }
+    let mut standing = Vec::with_capacity(by_caster.len());
+    let mut in_doubt = 0;
+    for mut own in by_caster.into_values() {
+        match newest_vote(&own) {
+            Newest::Stands(index) => standing.push(own.swap_remove(index).vote),
+            Newest::InDoubt => in_doubt += 1,
+            Newest::Gone => {}
+        }
+    }
+    (standing, in_doubt)
+}
+
+/// What the newest vote of one caster is worth.
+#[derive(Debug, PartialEq, Eq)]
+enum Newest {
+    /// It stands. This is its index.
+    Stands(usize),
+    /// There is none, or its issuer revoked or withdrew it.
+    Gone,
+    InDoubt,
+}
+
+fn newest_vote<V>(own: &[LinkedVote<V>]) -> Newest {
+    let votes = || {
+        own.iter()
+            .enumerate()
+            .filter(|(_, vote)| vote.revokes.is_none())
+    };
+    let Some((index, newest)) = votes().max_by_key(|(_, vote)| vote.seq) else {
+        return Newest::Gone;
+    };
+    let shares_place =
+        |(_, vote): (usize, &LinkedVote<V>)| vote.seq == newest.seq && vote.cid != newest.cid;
+    if newest.newer_unread || votes().any(shares_place) {
+        return Newest::InDoubt;
+    }
+    if newest.withdrawn {
+        return Newest::Gone;
+    }
+    let mut found = Newest::Stands(index);
+    for later in own.iter().filter(|later| later.seq >= newest.seq) {
+        match &later.revokes {
+            None => {}
+            Some(Some(cid)) if *cid == newest.cid => return Newest::Gone,
+            Some(Some(cid)) if own.iter().any(|vote| vote.cid == *cid) => {}
+            // It revokes something that is not known here, or does not say what.
+            Some(_) => found = Newest::InDoubt,
+        }
+    }
+    found
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -515,6 +595,117 @@ mod tests {
 
     const ISSUER: &str = "uhCAkIssuer";
     const OTHER: &str = "uhCAkOther";
+
+    fn vote(issuer: &str, cid: &str, seq: u32) -> LinkedVote<String> {
+        LinkedVote {
+            cid: cid.to_string(),
+            caster: (issuer.to_string(), "attestation:vote".to_string()),
+            seq,
+            withdrawn: false,
+            newer_unread: false,
+            revokes: None,
+            vote: cid.to_string(),
+        }
+    }
+
+    fn revocation(issuer: &str, seq: u32, revokes: Option<&str>) -> LinkedVote<String> {
+        LinkedVote {
+            revokes: Some(revokes.map(str::to_string)),
+            ..vote(issuer, &format!("revocation-{seq}"), seq)
+        }
+    }
+
+    /// Asserts which votes stand and how many are in doubt, in either order of the rows.
+    #[track_caller]
+    fn assert_standing(rows: &[LinkedVote<String>], cids: &[&str], in_doubt: u32) {
+        let rows = rows.iter().cloned();
+        for (found, doubted) in [standing_votes(rows.clone()), standing_votes(rows.rev())] {
+            assert_eq!(found, cids);
+            assert_eq!(doubted, in_doubt);
+        }
+    }
+
+    #[test]
+    fn each_caster_has_its_newest_vote_only() {
+        let other_kind = LinkedVote {
+            caster: (OTHER.to_string(), "attestation:witness".to_string()),
+            ..vote(OTHER, "w", 9)
+        };
+        let rows = [
+            vote(ISSUER, "a", 3),
+            vote(ISSUER, "b", 5),
+            vote(OTHER, "c", 1),
+            other_kind,
+        ];
+        assert_standing(&rows, &["b", "c", "w"], 0);
+        assert_standing(&[], &[], 0);
+    }
+
+    #[test]
+    fn a_vote_its_issuer_revoked_or_withdrew_does_not_stand() {
+        let (older, newest) = (vote(ISSUER, "a", 3), vote(ISSUER, "b", 5));
+        let revoked = [
+            older.clone(),
+            newest.clone(),
+            revocation(ISSUER, 7, Some("b")),
+            vote(OTHER, "c", 1),
+        ];
+        assert_standing(&revoked, &["c"], 0);
+        let withdrawn = LinkedVote {
+            withdrawn: true,
+            ..newest.clone()
+        };
+        assert_standing(&[older.clone(), withdrawn], &[], 0);
+        // A revocation of the older vote leaves the newest one, and so does an earlier one.
+        let of_older = revocation(ISSUER, 7, Some("a"));
+        assert_standing(&[older, newest.clone(), of_older], &["b"], 0);
+        assert_standing(&[newest, revocation(ISSUER, 4, Some("b"))], &["b"], 0);
+    }
+
+    #[test]
+    fn an_issuer_may_vote_again_after_a_revocation() {
+        let rows = [
+            vote(ISSUER, "a", 3),
+            revocation(ISSUER, 5, Some("a")),
+            vote(ISSUER, "b", 7),
+        ];
+        assert_standing(&rows, &["b"], 0);
+    }
+
+    #[test]
+    fn a_revocation_by_another_issuer_changes_nothing() {
+        let rows = [vote(ISSUER, "a", 3), revocation(OTHER, 5, Some("a"))];
+        assert_standing(&rows, &["a"], 0);
+    }
+
+    #[test]
+    fn a_vote_in_doubt_is_counted_apart_and_no_older_one_stands_for_it() {
+        let older = vote(ISSUER, "a", 3);
+        let newest = vote(ISSUER, "b", 5);
+        let unread = LinkedVote {
+            newer_unread: true,
+            ..newest.clone()
+        };
+        let other = vote(OTHER, "c", 1);
+        for doubted in [
+            vec![older.clone(), unread, other.clone()],
+            vec![
+                older.clone(),
+                newest.clone(),
+                revocation(ISSUER, 7, None),
+                other.clone(),
+            ],
+            vec![
+                older.clone(),
+                newest.clone(),
+                revocation(ISSUER, 7, Some("gone")),
+                other.clone(),
+            ],
+            vec![older, newest, vote(ISSUER, "d", 5), other],
+        ] {
+            assert_standing(&doubted, &["c"], 1);
+        }
+    }
 
     /// A create by the issuer, with its chain place as its hash.
     fn create(seq: u32) -> IssuerAction<u32, u32> {
