@@ -5024,3 +5024,53 @@ Item 2 of the four changes above is done with the change that lets a device foll
 `elohim/Cargo.lock` holds cc 1.11.1 and blake3 1.8.5, and `declared_targets` lists the `elohim`
 workspace, because ark is now offered to siblings from it. `c-baseline-pin.test.mjs` holds both.
 Items 1, 3 and 4 are still undone.
+
+## Row 280 — a device publishes a soak report about itself without asking its person (OPEN; owner: unassigned; 2026-12-22)
+
+A device publishes a report about itself after a release, and nobody asks its person first. After a
+soak, `elohim-storage` authors an attestation at reach `community`
+(`elohim/elohim-storage/src/services/release_adoption/apply.rs`, `author_soak_attestation`;
+`release_attestation.rs`, `build_soak_input`). It names the device, its archetype, role and build, and
+also its region and household when `REGION` and `HOUSEHOLD_ID` are set. No consent step was found in
+the code read; which running devices set the two was not checked.
+
+The steward ruled on 2026-12-22 that a person chooses whether to report, and that the network helps
+them negotiate it carefully. The cure is a choice held by the device, with an audience, a level of
+detail and an end date, that defaults to nothing beyond the person's own devices; region and household
+leave the report until the person has agreed to them. An absent report is read as "not known", never as
+a pass, a failure or a refusal. The promotion count uses these reports, so the change needs a check
+that a channel can still earn its threshold. Ordinary priority; it comes before any tool's run report
+is folded into this attestation.
+
+## Row 281 — the cargo pool accepts a name in bash that its Python twin refuses (OPEN; owner: unassigned; 2026-12-22)
+
+`pool_component_ok` (`genesis/agentic/bin/pool-lib.sh`) matches `[A-Za-z0-9…]` in the caller's locale.
+Under `en_US.UTF-8` it accepts `é`; under `C` and `C.UTF-8` it refuses it (run on the ThinkPad,
+2026-12-22). `cargo-disk-guard.py` always refuses it, so `genesis/agentic/pool_family_test.py` depends on
+the device's locale. Repair: `local LC_ALL=C` in the function, and one test case run under `en_US.UTF-8`
+where that locale exists. Until then a landing from such a device sets `LC_ALL=C.UTF-8`.
+
+## Row 282 — unattended install of an epr release: ark cannot yet try one and go back by itself (PARKED; owner: ThinkPad; runtime-upgrade-propagation, 2026-12-22)
+
+- **What is the case.** A first design changed the release inside a running ark (not landed). Three outside
+  reviews each found new ways to lose the peer that worked, because every worker, record and thread had
+  to know that a trial was open.
+- **What replaces it, when it is wanted.** Shem's idea with a small record: a trial is three plain runs of the
+  supervisor, with the old release, the new one, then the old one again. "Passed" is written only once the
+  old release is ready. It holds only for a peer that is ark's one child.
+- **Seven changes it still needs.** Both releases state which state they read and write; one ask is tried
+  once; the kept copy is never deleted while a run may start it; an unreadable passport does not stop the
+  way back; a crash while stopping is no pass; something starts the new release after an unattended
+  install; a poisoned lock does not end ark.
+- **What it costs.** Three peer starts for each update. The 13 completed restarts recorded on the ThinkPad took
+  37 to 95 s each, and every one came up ready.
+- **Why parked.** An update with a person present does not need it. An unattended install does. It also needs
+  something outside ark that starts ark again while the old release is owed.
+- **Not parked:** faults that ark has today without trials. Shem repairs those on their own branch.
+
+The steward's answer to Shem on 2026-12-22, as Shem reported it: "yes let's close f5 with fetching. We add
+unattended install to a backlog item". This row is that item. An outside reviewer reads the amended design before
+any code is written.
+
+Closes when, on a device that does not carry, one good and one bad release have each been handled from fetch to
+a ready peer with nobody acting.
