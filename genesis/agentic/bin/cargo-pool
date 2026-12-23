@@ -60,7 +60,7 @@ enforce — deterministic policy reconciler (ccache semantics). Reads
 
 Env:
   CARGO_TARGET_POOL_ROOT       (default /projects/.cargo-target-pool)
-  POOL_PARENT_REPO             (default $CLAUDE_PROJECT_DIR or /projects/elohim)
+  POOL_PARENT_REPO             (default $CLAUDE_PROJECT_DIR, /projects/elohim, or this tool's checkout)
   CARGO_TARGET_POOL_FAMILY     override family detection in `key`
   CARGO_TARGET_POOL_POLICY     override policy file path
   CARGO_TARGET_POOL_NO_ENFORCE=1  hooks skip auto-enforce (escape hatch)

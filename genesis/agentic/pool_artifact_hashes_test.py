@@ -185,5 +185,117 @@ class FamilyBusyTest(unittest.TestCase):
         self.assertTrue(self.busy('fam-b'))
 
 
+class RepoTreeCleanupTest(unittest.TestCase):
+    """Step 3 of enforce: outdated node_modules and native targets in the checkouts (backlog row 292)."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(prefix='pool trees ')
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name).resolve()
+        self.repo = self.root / 'repo'
+        self.log = self.root / 'measured'
+        self.env = {**os.environ, 'POOL_PARENT_REPO': str(self.repo), 'EPR_BIN': '/nonexistent',
+                    'CARGO_TARGET_POOL_ROOT': str(self.root / 'pool'), 'MEASURED': str(self.log)}
+        self.fresh = self.tree('a', lock_newer=False)
+        self.stale = self.tree('b', lock_newer=True)
+
+    def tree(self, name, lock_newer):
+        project = self.repo / name
+        modules = project / 'node_modules'
+        (modules / 'dep/node_modules/inner').mkdir(parents=True)
+        (modules / 'dep/index.js').write_text('x' * 100)
+        (modules / '.modules.yaml').write_text('')
+        lock = project / 'pnpm-lock.yaml'
+        lock.write_text('')
+        now = time.time()
+        os.utime(modules / '.modules.yaml', (now - 100, now - 100))
+        stamp = now - 50 if lock_newer else now - 200
+        os.utime(lock, (stamp, stamp))
+        return modules
+
+    def bash(self, script, *args):
+        """Run `script` with the library loaded and every measured directory logged."""
+        prelude = ('source "$1"; shift\n'
+                   'dir_disk_bytes() { printf "%s\\n" "$1" >>"$MEASURED"; echo 1000; }\n')
+        return subprocess.run(['bash', '-c', prelude + script, '_', str(LIB), *map(str, args)],
+                              env=self.env, capture_output=True, text=True, check=True).stdout
+
+    def measured(self):
+        return self.log.read_text().splitlines() if self.log.exists() else []
+
+    def test_only_an_outdated_tree_is_measured(self):
+        self.assertEqual(self.bash('node_modules_stale_bytes').strip(), '1000')
+        self.assertEqual(self.measured(), [str(self.stale)])
+
+    def test_running_processes_are_read_once_for_all_trees(self):
+        self.bash('pool_cwds() { echo processes >>"$MEASURED"; }; list_node_modules')
+        self.assertEqual(self.measured().count('processes'), 1)
+
+    def test_every_class_is_still_listed_without_an_argument(self):
+        rows = [line.split('\t') for line in self.bash('list_node_modules').splitlines()]
+        self.assertEqual([(r[0], r[2]) for r in rows],
+                         [('fresh', str(self.fresh)), ('stale', str(self.stale))])
+
+    def test_a_held_listing_is_cleaned_without_a_second_walk(self):
+        self.bash('l="$(list_node_modules stale)"; list_node_modules() { echo walked >>"$MEASURED"; }\n'
+                  'clean_node_modules stale 0 "$l"')
+        self.assertEqual(self.measured(), [str(self.stale)])
+        self.assertFalse(self.stale.exists())
+        self.assertTrue(self.fresh.exists())
+
+    def test_a_tree_installed_after_the_listing_is_kept(self):
+        self.bash('l="$(list_node_modules stale)"; touch "$1/.modules.yaml"\n'
+                  'clean_node_modules stale 0 "$l"', self.stale)
+        self.assertTrue(self.stale.exists())
+
+    def test_a_tree_in_use_after_the_listing_is_kept(self):
+        self.bash('l="$(list_node_modules stale)"; cd "$1"; clean_node_modules stale 0 "$l"\n'
+                  'clean_node_modules all 0 "$l"', self.stale.parent)
+        self.assertTrue(self.stale.exists())
+
+    def test_an_empty_listing_removes_nothing(self):
+        self.assertEqual(self.bash('clean_node_modules stale 0 ""; clean_legacy_native_targets 0 ""'), '')
+        self.assertTrue(self.stale.exists())
+
+    def test_the_walk_skips_what_it_must_not_touch(self):
+        kept = [self.repo / d / 'node_modules' for d in ('sophia/x', '.git/x')]
+        for path in kept:
+            path.mkdir(parents=True)
+            (path.parent / 'pnpm-lock.yaml').write_text('')
+            os.utime(path, (0, 0))
+        self.bash('clean_node_modules stale 0')
+        self.assertTrue(all(path.exists() for path in kept))
+        self.assertFalse(self.stale.exists())
+
+    def test_only_a_native_target_is_measured_and_removed(self):
+        native = self.repo / 'elohim/elohim-storage/target'
+        wasm = self.repo / 'elohim/holochain/dna/x/target'
+        for path in (native, wasm):
+            path.mkdir(parents=True)
+        self.assertEqual(self.bash('legacy_native_bytes').strip(), '1000')
+        self.assertEqual(self.measured(), [str(native)])
+        self.bash('clean_legacy_native_targets 0')
+        self.assertFalse(native.exists())
+        self.assertTrue(wasm.exists())
+
+    def test_the_parent_repository_defaults_to_the_checkout_of_the_tool(self):
+        home = self.root / 'home'
+        tool = home / 'genesis/agentic/bin'
+        tool.mkdir(parents=True)
+        (tool / 'pool-lib.sh').write_text(LIB.read_text())
+        env = {k: v for k, v in self.env.items()
+               if k not in ('POOL_PARENT_REPO', 'CLAUDE_PROJECT_DIR') and not k.startswith('GIT_')}
+        env['POOL_PARENT_DEFAULT'] = str(self.root / 'absent')
+        subprocess.run(['git', 'init', '-q', str(home)], env=env, check=True)
+
+        def parent(**extra):
+            return subprocess.run(['bash', '-c', 'source "$1"; echo "$POOL_PARENT_REPO"', '_',
+                                   str(tool / 'pool-lib.sh')], env={**env, **extra},
+                                  capture_output=True, text=True, check=True).stdout.strip()
+        self.assertEqual(parent(), str(home))
+        self.assertEqual(parent(POOL_PARENT_DEFAULT=str(self.repo)), str(self.repo))
+        self.assertEqual(parent(CLAUDE_PROJECT_DIR='/session'), '/session')
+
+
 if __name__ == '__main__':
     unittest.main()

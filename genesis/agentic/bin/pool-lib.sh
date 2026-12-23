@@ -28,7 +28,20 @@ else
   POOL_ROOT="$(pool_root_from_layout || true)"
   [ -n "$POOL_ROOT" ] || POOL_ROOT="$POOL_HOST_DEFAULT"
 fi
-POOL_PARENT_REPO="${POOL_PARENT_REPO:-${CLAUDE_PROJECT_DIR:-/projects/elohim}}"
+# The parent repository: the variable; else the session's project; else the workspace container's
+# checkout when it exists; else the main checkout this file belongs to, so a person's own machine
+# needs no variable. POOL_PARENT_DEFAULT exists for tests.
+POOL_PARENT_DEFAULT="${POOL_PARENT_DEFAULT:-/projects/elohim}"
+pool_parent_from_here() {
+  local common
+  common="$(git -C "$(dirname "${BASH_SOURCE[0]}")" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" &&
+    [ "${common##*/}" = ".git" ] && printf '%s\n' "${common%/.git}"
+}
+POOL_PARENT_REPO="${POOL_PARENT_REPO:-${CLAUDE_PROJECT_DIR:-}}"
+if [ -z "$POOL_PARENT_REPO" ]; then
+  [ -d "$POOL_PARENT_DEFAULT" ] || POOL_PARENT_REPO="$(pool_parent_from_here || true)"
+  POOL_PARENT_REPO="${POOL_PARENT_REPO:-$POOL_PARENT_DEFAULT}"
+fi
 POOL_WORKTREES_DIR="${POOL_WORKTREES_DIR:-$POOL_PARENT_REPO/.claude/worktrees}"
 
 pool_root() { echo "$POOL_ROOT"; }
@@ -76,6 +89,7 @@ FAMILY_RECORD_NAME="cargo-pool-family"
 # workspace name (projects__elohim__.worktrees__…) matches. Bash ERE `$` is end
 # of string, so an embedded newline fails. Mirrored by cargo-disk-guard.py.
 pool_component_ok() {
+  local LC_ALL=C  # a range follows the locale: under en_US.UTF-8 `A-Za-z` takes `é`
   [[ "${1:-}" =~ ^[A-Za-z0-9_][A-Za-z0-9._-]{0,199}$ ]]
 }
 
@@ -1103,8 +1117,9 @@ disk_status_for_pct() {
 #   unknown    — anything else; report, don't auto-clean
 #
 # Output format on stdout (tab-separated): <classification> <bytes> <path>
+# With a <class>, only that class is measured and listed: measuring is the slow part.
 list_legacy_targets() {
-  local roots=()
+  local want="${1:-}" roots=()
   roots+=("$POOL_PARENT_REPO")
   if [ -d "$POOL_WORKTREES_DIR" ]; then
     local wt
@@ -1114,14 +1129,13 @@ list_legacy_targets() {
   fi
   local root
   for root in "${roots[@]}"; do
-    find "$root" -maxdepth 6 -type d -name target \
-      -not -path "*/node_modules/*" \
-      -not -path "$POOL_ROOT/*" \
-      -not -path "*/.git/*" \
-      -print 2>/dev/null
+    find "$root" -maxdepth 6 \
+      \( -name node_modules -o -name .git -o -path "$POOL_ROOT" \) -prune -o \
+      -type d -name target -print 2>/dev/null
   done | sort -u | while IFS= read -r t; do
     local cls bytes
     cls="$(classify_legacy_target "$t")"
+    [ -z "$want" ] || [ "$cls" = "$want" ] || continue
     bytes="$(dir_disk_bytes "$t")"
     printf '%s\t%s\t%s\n' "$cls" "$bytes" "$t"
   done
@@ -1151,18 +1165,20 @@ classify_legacy_target() {
   echo unknown
 }
 
+# Total of the bytes column of a listing on stdin.
+pool_sum_bytes() { awk -F'\t' '{sum+=$2} END {printf "%.0f\n", sum+0}'; }
+
 # Sum bytes of all "native" legacy targets — i.e. recoverable disk if cleaned.
-legacy_native_bytes() {
-  list_legacy_targets 2>/dev/null \
-    | awk -F'\t' '$1=="native" {sum+=$2} END {print sum+0}'
-}
+legacy_native_bytes() { list_legacy_targets native 2>/dev/null | pool_sum_bytes; }
 
 # Remove all `native` legacy target/ dirs (the safe-to-clean class). Echo each
-# removal on stdout. Used by `cargo-pool legacy-targets --clean`.
+# removal on stdout. Used by `cargo-pool legacy-targets --clean`. A caller that
+# already holds a `native` listing passes it as $2, so the tree is walked once.
 clean_legacy_native_targets() {
-  local dry="${1:-0}"
-  list_legacy_targets 2>/dev/null \
-    | awk -F'\t' '$1=="native" {print $0}' \
+  local dry="${1:-0}" list
+  if [ "$#" -ge 2 ]; then list="$2"; else list="$(list_legacy_targets native 2>/dev/null)"; fi
+  [ -n "$list" ] || return 0
+  printf '%s\n' "$list" \
     | while IFS=$'\t' read -r cls bytes path; do
       if [ "$dry" = "1" ]; then
         printf 'would-remove\t%s\t%s\n' "$(human_bytes "$bytes")" "$path"
@@ -1411,26 +1427,31 @@ in_active_worktree() {
 # check is too broad in a monorepo, where Claude/IDE/shells routinely sit
 # at the repo root and would falsely mark every sub-project node_modules
 # as active.
+#
+# $2 (optional): a pool_cwds reading to judge against, for a caller that asks
+# about many trees. One reading per tree was the half hour of backlog row 292.
 in_active_project() {
-  local target="$1"
-  local project
-  project="$(cd "$(dirname "$target")" 2>/dev/null && pwd -P)" || return 1
-  local pid_dir pid cwd
-  for pid_dir in /proc/[0-9]*; do
-    pid="${pid_dir##*/}"
-    cwd="$(readlink "$pid_dir/cwd" 2>/dev/null)" || continue
+  local project cwd cwds
+  project="$(cd "$(dirname "$1")" 2>/dev/null && pwd -P)" || return 1
+  if [ "$#" -ge 2 ]; then cwds="$2"; else cwds="$(pool_cwds)"; fi
+  while IFS= read -r cwd; do
     case "$cwd" in
       "$project"|"$project"/*) return 0 ;;
     esac
-  done
+  done <<<"$cwds"
   return 1
 }
 
+# The working directory of every process, one per line, each once.
+pool_cwds() {
+  find /proc -mindepth 2 -maxdepth 2 -path '/proc/[0-9]*/cwd' -printf '%l\n' 2>/dev/null | sort -u
+}
+
 # Classify one node_modules dir by freshness against its nearest lockfile.
-# Echoes: stale | fresh | active | unknown
+# Echoes: stale | fresh | active | unknown. $2 (optional): a pool_cwds reading.
 classify_node_modules() {
   local nm="$1"
-  if in_active_project "$nm"; then echo active; return; fi
+  if in_active_project "$@"; then echo active; return; fi
   local parent; parent="$(dirname "$nm")"
   local lockfile=""
   # Find the nearest lockfile by walking up from $parent.
@@ -1454,8 +1475,11 @@ classify_node_modules() {
 
 # List all node_modules outside pool, sophia submodule, and nested under
 # other node_modules. Output: <classification>\t<bytes>\t<path>
+# The class is read before the size, because measuring a tree is the slow part:
+# `stale` measures and lists only the stale trees, `all` every tree that is not
+# active, and no argument measures them all.
 list_node_modules() {
-  local roots=()
+  local want="${1:-}" roots=() cwds
   roots+=("$POOL_PARENT_REPO")
   if [ -d "$POOL_WORKTREES_DIR" ]; then
     local wt
@@ -1464,43 +1488,42 @@ list_node_modules() {
     done
   fi
   local root
+  cwds="$(pool_cwds)"
   for root in "${roots[@]}"; do
-    find "$root" -maxdepth 6 -type d -name node_modules \
-      -not -path "*/node_modules/*" \
-      -not -path "*/sophia/*" \
-      -not -path "$POOL_ROOT/*" \
-      -not -path "*/.git/*" \
-      -print 2>/dev/null
+    find "$root" -maxdepth 6 \
+      \( -name .git -o -path "*/sophia" -o -path "$POOL_ROOT" \) -prune -o \
+      -type d -name node_modules -print -prune 2>/dev/null
   done | sort -u | while IFS= read -r nm; do
     local cls bytes
-    cls="$(classify_node_modules "$nm")"
+    cls="$(classify_node_modules "$nm" "$cwds")"
+    case "$want" in
+      stale) [ "$cls" = stale ] || continue ;;
+      all) [ "$cls" != active ] || continue ;;
+    esac
     bytes="$(dir_disk_bytes "$nm")"
     printf '%s\t%s\t%s\n' "$cls" "$bytes" "$nm"
   done
 }
 
 # Total bytes recoverable by cleaning stale node_modules (lockfile drift).
-node_modules_stale_bytes() {
-  list_node_modules 2>/dev/null \
-    | awk -F'\t' '$1=="stale" {sum+=$2} END {print sum+0}'
-}
+node_modules_stale_bytes() { list_node_modules stale 2>/dev/null | pool_sum_bytes; }
 
 # Total bytes across ALL non-active node_modules. Used for "nuke" estimate.
-node_modules_nuke_bytes() {
-  list_node_modules 2>/dev/null \
-    | awk -F'\t' '$1!="active" {sum+=$2} END {print sum+0}'
-}
+node_modules_nuke_bytes() { list_node_modules all 2>/dev/null | pool_sum_bytes; }
 
 # Clean node_modules. mode=stale (default) → only `stale` class.
 #                    mode=all              → everything except `active`.
+# A caller that already holds the listing of that mode passes it as $3. Each tree
+# is classed again just before it goes: an install or a process may have come
+# since the listing.
 clean_node_modules() {
-  local mode="${1:-stale}" dry="${2:-0}"
-  list_node_modules 2>/dev/null \
-    | awk -F'\t' -v mode="$mode" '
-        mode=="all"   && $1!="active"        {print; next}
-        mode=="stale" && $1=="stale"         {print}
-      ' \
+  local mode="${1:-stale}" dry="${2:-0}" list
+  if [ "$#" -ge 3 ]; then list="$3"; else list="$(list_node_modules "$mode" 2>/dev/null)"; fi
+  [ -n "$list" ] || return 0
+  printf '%s\n' "$list" \
     | while IFS=$'\t' read -r cls bytes path; do
+      cls="$(classify_node_modules "$path")"
+      case "$mode:$cls" in stale:stale) ;; stale:*|all:active) continue ;; esac
       if [ "$dry" = "1" ]; then
         printf 'would-remove\t%s\t%s\t%s\n' "$cls" "$(human_bytes "$bytes")" "$path"
       else
@@ -2056,17 +2079,21 @@ enforce_pool() {
   done
 
   # -- 3. legacy targets + stale node_modules -------------------------------
-  local b3a b3b
-  b3a="$(legacy_native_bytes)"
+  # One walk each: the listing that is summed is the listing that is cleaned.
+  local b3a b3b l3a l3b dry3=1
+  [ "$apply" = 1 ] && dry3=0
+  l3a="$(list_legacy_targets native 2>/dev/null)"
+  b3a="$(printf '%s\n' "$l3a" | pool_sum_bytes)"
   if [ "${b3a:-0}" -gt 268435456 ]; then
     say "3 legacy-targets: $(human_bytes "$b3a")"
-    clean_legacy_native_targets "$([ "$apply" = 1 ] && echo 0 || echo 1)" | sed 's/^/[enforce]   /'
+    clean_legacy_native_targets "$dry3" "$l3a" | sed 's/^/[enforce]   /'
     [ "$apply" = 1 ] && { freed=$((freed + b3a)); enforce_log legacy-targets "repo" "$b3a"; }
   fi
-  b3b="$(node_modules_stale_bytes)"
+  l3b="$(list_node_modules stale 2>/dev/null)"
+  b3b="$(printf '%s\n' "$l3b" | pool_sum_bytes)"
   if [ "${b3b:-0}" -gt 268435456 ]; then
     say "3 stale-node_modules: $(human_bytes "$b3b")"
-    clean_node_modules stale "$([ "$apply" = 1 ] && echo 0 || echo 1)" | sed 's/^/[enforce]   /'
+    clean_node_modules stale "$dry3" "$l3b" | sed 's/^/[enforce]   /'
     [ "$apply" = 1 ] && { freed=$((freed + b3b)); enforce_log stale-node-modules "repo" "$b3b"; }
   fi
 

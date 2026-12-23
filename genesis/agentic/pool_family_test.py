@@ -141,6 +141,15 @@ class PoolFamilyTest(unittest.TestCase):
         self.assertTrue(all(python[:len(EXISTING)]), 'every family in the live pool still resolves')
         self.assertFalse(any(python[len(EXISTING):len(EXISTING) + len(HOSTILE)]))
 
+    def test_the_bash_validator_does_not_follow_the_locale(self):
+        known = subprocess.run(['locale', '-a'], capture_output=True, text=True).stdout.split()
+        locale = next((n for n in known if n.lower().replace('-', '') == 'en_us.utf8'), None)
+        if locale is None:
+            self.skipTest('no en_US.UTF-8 on this device')
+        out = subprocess.run(['bash', '-c', 'source "$1"; pool_component_ok "$2"', '_', str(POOL_LIB), 'café'],
+                             env={**self.env, 'LC_ALL': locale}, check=False)
+        self.assertEqual(out.returncode, 1)
+
     def test_hostile_values_from_every_source_are_ignored_identically(self):
         for value in HOSTILE:
             for source in ('env', '.family', 'record'):
