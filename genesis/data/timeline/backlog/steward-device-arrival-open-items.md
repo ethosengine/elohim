@@ -5248,3 +5248,13 @@ Write a case that fails today for each before changing it.
 - `gate-ark.mjs` leaves the installed ark out on purpose: the check is about the checkout's own ark, and the
   installed one is whatever the device last landed.
 - The refusal already names its cure, `just gate elohim-ark`, and it comes within seconds. Nothing is left to build.
+
+## Row 295, delta (2026-12-23): measured, and it can be built without noise (OPEN; owner: unassigned)
+
+- The detectors of `sensitive-file-protection.py` were run over the added lines of dev's history. The last 30 days
+  (2,327 commits, 34 MiB) gave no match in 16 s. The last 200 days (9,676 commits) matched 24 files, counting
+  generated copies; the largest groups are tests, skill texts and development values that are already known.
+- So a push check may refuse on a match, and a normal push would cost well under a second. Reuse those detectors
+  and add no second list. Print the file, the line and the kind of match, never the value.
+- Shape: as `doc-cut-guard.mjs`, with a declared exception in the commit message. It changes the pre-push hook and
+  the governance list, so it re-keys gates: land it together with other changes of that kind.
