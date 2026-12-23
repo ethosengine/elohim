@@ -195,7 +195,7 @@ test('the shadow leaves decideReuse decision objects unchanged', () => {
   assert.deepEqual(decideReuse({ name: project }, evidence, context), snapshot);
 });
 
-import { pushDestination, pushFenceReading, scopeClass } from './gate-fence-scope.mjs';
+import { fenceScopeStep, pushDestination, pushFenceReading, scopeClass, signedBuildBinding, signedBuildRefusal } from './gate-fence-scope.mjs';
 
 test('actual push objects, immutable judge, reader, mint, selector and native admission all bind', () => {
   const head = 'a'.repeat(40), tip = 'b'.repeat(40), mint = 'c'.repeat(40);
@@ -242,4 +242,37 @@ test('actual push objects, immutable judge, reader, mint, selector and native ad
     { inventory: id => ({ ...inventory(), digest: id }) }]) {
     assert.equal(check(['notes.md'], patch).answer, 'would-refuse');
   }
+
+  // F1r-long-gates: a sibling row that carries a signed brit build note.
+  const self = 'aa'.repeat(32);
+  const signedBuild = { note: 'bafyreinote', signer: `ed01${'cd'.repeat(32)}`, signerBinding: 'channel-claim', builtAt: 'x', durationMs: 1 };
+  const reads = (changed, extra, selfId = self) => check(changed, {
+    candidates: [{ ...green, commit: mint, ...extra }], binding: row => signedBuildBinding(row, selfId).ok,
+  });
+  const bound = reads([crossing], { signedBuild });
+  assert.deepEqual([bound.answer, bound.reason], ['would-admit', 'bound-build-note']);
+  assert.match(fenceScopeLine(project, bound), /would admit .*"reason":"bound-build-note".* not counted toward CD-fence-scope until the steward rules/);
+  assert.equal(fenceScopeStep(project, bound).split(':').slice(0, 3).join(':'), `${project}:fence-scope:would-admit-bound-build-note`);
+  // A range that asks for no binding admits as before: the note is not what it rests on.
+  const plain = reads(['notes.md'], { signedBuild });
+  assert.equal(plain.reason, 'bound');
+  assert.equal(fenceScopeStep(project, plain).split(':')[2], 'would-admit');
+  // Absent, held and own-key notes bind nothing across a crossing change.
+  for (const [extra, selfId] of [[{}, self], [{ signedBuildRefused: 'held: note epoch 4' }, self],
+    [{ signedBuild }, 'cd'.repeat(32)], [{ signedBuild }, null], [{ signedBuild: { ...signedBuild, signerBinding: 'new' } }, self],
+    [{ signedBuild: { ...signedBuild, signer: 'ed01' } }, self]]) {
+    assert.equal(reads([crossing], extra, selfId).reason, 'legacy crossing', JSON.stringify([extra, selfId]));
+  }
+  // A refused note contests the row on every range; `justfile` alone is a K-only one.
+  assert.equal(scopeClass('justfile', destination, new Set([program]), inputs, {}), 'K');
+  for (const changed of [['justfile'], ['notes.md'], [crossing]]) {
+    for (const cause of ['signed-red: the note is authentic', 'signature-invalid', 'commit-mismatch: x']) {
+      const contested = reads(changed, { signedBuildRefused: cause });
+      assert.deepEqual([contested.answer, contested.reason], ['would-refuse', 'no uncontested sibling green'], `${changed} ${cause}`);
+    }
+  }
+  // A held note reads as absent: the K-only range answers exactly as for a row without one.
+  assert.equal(reads(['justfile'], {}).answer, 'would-admit');
+  assert.deepEqual(reads(['justfile'], { signedBuildRefused: 'held: note epoch 4' }), reads(['justfile'], {}));
+  assert.equal(signedBuildRefusal({ signedBuildRefused: 'held: x' }), null);
 });

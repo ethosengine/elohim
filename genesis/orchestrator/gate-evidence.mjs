@@ -757,6 +757,30 @@ export function dirtyPaths(project, { root, spawn = spawnSync, commit = 'HEAD', 
 }
 
 /**
+ * The dirt the recording decision reads for one gate: a suite asks its builder's own status call
+ * with its flags, any other gate asks dirtyPaths with the sources, recipe and reads its key was
+ * made from. The check before the run and the one after it both come here, so they cannot differ.
+ */
+function inputDirt(project, { matcher, sources, recipePath, reads }, { root, spawn }) {
+  try {
+    return matcher ? dirtyInView(matcher, { cwd: root }) : dirtyPaths(project, { root, spawn, sources, recipePath, reads });
+  } catch { return null; }
+}
+
+/**
+ * Why the tree a gate just ran on is not the clean commit its key names, or null when it still is.
+ * `evidence` is what gateEvidence answered before the run; `head` is HEAD now. An edit made and
+ * reverted during the run is not seen: this compares two moments, it does not watch the run.
+ */
+export function changedDuringRun(project, evidence, { root, commit, head, spawn = spawnSync }) {
+  if (evidence.dirty !== false || !evidence.fenceInputs) return 'the working tree was not clean before the run';
+  if (!head || head !== commit) return `HEAD is ${head ? head.slice(0, 9) : 'unreadable'}, not the gated commit`;
+  const dirty = inputDirt(project, evidence.fenceInputs, { root, spawn });
+  if (dirty === null) return 'the working tree could not be read after the run';
+  return dirty.length ? `${dirty.length} declared input path${dirty.length === 1 ? '' : 's'} changed during the run, first ${dirty[0]}` : null;
+}
+
+/**
  * `brit-build-ref build find` for this project's closure: `{ rows, unverifiable }` or `{ error }`.
  * `rows` are the attestations brit verified (stdout). Each note brit could not verify under this
  * step's ref — whatever closure it claims — is listed in `unverifiable` and named once on `warn`
@@ -1836,11 +1860,7 @@ export function gateEvidence(project, { env = process.env, root, commit, cargoEn
   const { key, material, fingerprints, nativeKey, sources, recipePath, reads, scope, suite } = closure;
   const found = findEvidence(project, key, { buildRefBin, root, spawn, warn });
   if (found.error) return { key, material, line: `unavailable (${found.error}); closure scope ${scope}` };
-  // The suite's recording decision asks the builder's own status call, with its flags.
-  let dirty;
-  try {
-    dirty = suite ? dirtyInView(suite.matcher, { cwd: root }) : dirtyPaths(project, { root, spawn, sources, recipePath, reads });
-  } catch { dirty = null; }
+  const dirty = inputDirt(project, { matcher: suite?.matcher, sources, recipePath, reads }, { root, spawn });
   let line = `${describeEvidence(found.rows, now)}; closure scope ${scope}`;
   const ignored = found.unverifiable.length;
   if (ignored > 0) line += `; ${ignored} unverifiable note${ignored === 1 ? '' : 's'} (reuse vetoed)`;
@@ -1857,7 +1877,8 @@ export function gateEvidence(project, { env = process.env, root, commit, cargoEn
     // What gate-inputs' shadow compares with: the brit that keyed this and the step fingerprints.
     britBin,
     fingerprints,
-    // Reuse the key's declarations in the shadow without changing the key material.
+    // Reuse the key's declarations in the shadow, and in the check after the run (changedDuringRun),
+    // without changing the key material.
     fenceInputs: dirty?.length !== 0 || checkoutMismatch ? null : {
       matcher: suite?.matcher,
       dir: project.dir, recipePath, reads, sources, steps: closure.steps, gate: project.inputs,
@@ -1887,7 +1908,9 @@ export function gateEvidence(project, { env = process.env, root, commit, cargoEn
  * one-line `stderr` that says so; any other failure passes through. Returns the spawn result
  * shape; never throws. A successful put is read back so its signed `builtAt` can date the
  * crossing observation; an unavailable read-back leaves `builtAt` absent rather than inventing
- * a second clock.
+ * a second clock. The read-back note itself is returned as `buildNote` when it is a commit-bound
+ * brit.build@3 note, for emitGateVerdict to cross. A red that kept an earlier green (`keptGreen`)
+ * signed nothing, so it returns no note: the stored green's is never handed on for that red.
  */
 export function recordEvidence(project, key, { corpus = null, success, seconds, cost, commit, buildRefBin, root, sourceRoot = root, jobs, dirty, nativeKey, env = process.env, cargoEnv, spawn = spawnSync, warn = stderrWarn }) {
   if (dirty !== false) {
@@ -1971,8 +1994,10 @@ export function recordEvidence(project, key, { corpus = null, success, seconds, 
       && typeof recorded.node.builtAt === 'string'
       && Number.isFinite(Date.parse(recorded.node.builtAt))
       ? recorded.node.builtAt : null;
+    // A granted eprfs-live-corpus carry crosses as a typed Produce, which has its own signature.
     if (corpus) return { ...r, builtAt, verdict };
-    return builtAt ? { ...r, builtAt } : r;
+    if (!builtAt) return r;
+    return { ...r, builtAt, ...(commitBound(attestationStep(project), recorded.node, sha) ? { buildNote: recorded.node } : {}) };
   }
   const refusal = expectedRefusal(r.stderr, r.status);
   if (refusal?.kind === 'newer note') {
@@ -2031,6 +2056,23 @@ function buildPutIdentity(stdout) {
   } catch {
     return { attestationId: text.split('\n').pop() };
   }
+}
+
+/**
+ * The `buildNote` slot of a crossing verdict: the signed brit.build@3 note this run wrote, as the
+ * unpadded base64url of the JSON brit stores (`{epoch, scheme, key, sig, body}`; `build get` prints
+ * the body's fields flat beside the envelope's, and adds `cid`). `epr peer verdicts` on another
+ * device re-encodes it, checks its signature and compares it with the row's other slots
+ * (elohim/eprfs/epr-cli/src/peer/signed_build.rs, which also says what the signature does not
+ * cover: carry, grant, hostClass and seconds). Evidence only: no reuse or admission decision reads
+ * it. Null, so the row crosses as it always did, unless the note is this very verdict's.
+ */
+export function buildNoteSlot(note, { project, closure, commit, success, attestationId }) {
+  if (!note || !attestationId || (note.cid && note.cid !== attestationId)
+    || note.inputsHash !== closure || note.success !== success
+    || !commitBound(attestationStep(project), note, commit)) return null;
+  const { cid: _cid, epoch, scheme, key, sig, ...body } = note;
+  return Buffer.from(JSON.stringify({ body, epoch, key, scheme, sig })).toString('base64url');
 }
 
 /** Append one completed gate verdict to this device's crossing flow. Best effort, never a gate. */
@@ -2128,12 +2170,16 @@ export function emitGateVerdict(project, key, {
   // every reader shows as observed unknown.
   const observedAt = Number.isFinite(Date.parse(put?.builtAt))
     ? new Date(put.builtAt).toISOString().replace(/\.\d{3}Z$/, 'Z') : null;
+  const buildNote = buildNoteSlot(put?.buildNote, {
+    project, closure: key, commit: sha, success, attestationId: identity.attestationId,
+  });
   const noteArgs = dated => {
     const args = [
       'flow', 'note', '--kind', 'observation', '--measure', 'gate-verdict@1', '--subject', '.',
       '--value', '1', '--reason', 'verdict', ...(dated ? ['--dated-by', sha] : []),
     ];
-    const slots = dated && observedAt ? { ...fields, observedAt } : fields;
+    // The reader holds the note to the row's observed second, so it crosses only beside one.
+    const slots = dated && observedAt ? { ...fields, observedAt, ...(buildNote ? { buildNote } : {}) } : fields;
     for (const [name, value] of Object.entries(slots)) args.push('--env', `${name}=${value}`);
     args.push('--root', device);
     return args;

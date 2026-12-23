@@ -3248,17 +3248,29 @@ function gradeFixture(t, { sources = ['fixture/**'], cargo = null } = {}) {
     grade = 'shadow', fence = 'off', evidence = 'off', budget = null, changed = ['fixture/test.rs'],
     local = [], siblings = [], ci = null, flowLog = '', flowError = null, gateExit = 0, modes = {},
     env = {}, acceptEvidence = false, detachedSpawn, verifyJenkinsExecution, fenceInventoryAt,
-    onSpawn = () => {},
+    onSpawn = () => {}, afterRun = null,
   } = {}) => {
     const calls = [];
     const rows = [];
     const logReads = [];
     let output = '';
     let clockNs = 0n;
+    // `afterRun`: brit keeps the note this run puts, and the checkout may differ once the recipe ran.
+    let note = null;
+    let ran = false;
     const ok = stdout => ({ status: 0, stdout, stderr: '' });
     const spawn = (command, args, options = {}) => {
       calls.push({ command, args });
       onSpawn(command, args, options);
+      if (command === 'bash') ran = true;
+      if (afterRun && command === buildRef && args[3] === 'put') {
+        const at = flag => args[args.indexOf(flag) + 1];
+        note = { epoch: 3, scheme: 0, key: [237, 1], sig: [146], commit: at('--commit'), stepName: at('--step'), agentId: self,
+          inputsHash: at('--inputs-hash'), success: at('--success') === 'true', builtAt: '2026-12-23T05:00:01.5Z', outputCid };
+      }
+      if (afterRun && note && command === buildRef && args[3] === 'get') return ok(JSON.stringify(note));
+      if (afterRun && ran && command === 'git' && args[0] === 'status') return ok(afterRun.status ?? '');
+      if (afterRun?.head && ran && command === 'git' && args[0] === 'rev-parse' && args.at(-1) === 'HEAD^{commit}') return ok(`${afterRun.head}\n`);
       if (command === brit && args[1] === 'fingerprint') {
         return ok(JSON.stringify({ fingerprints: [{ step: 'build', fingerprint: 'fixed' }] }));
       }
@@ -3408,6 +3420,45 @@ test('a carried gate keeps the live verdict, stages its attestation for its carr
       assert.equal(existsSync(rows), false);
       assert.deepEqual(readFileSync(ledger), before);
     }
+  }
+});
+
+test('an ordinary run crosses its signed note only when the tree it ran on is still the gated commit', t => {
+  const { run } = gradeFixture(t);
+  const crossing = (afterRun, gateExit = 0) => {
+    const result = run({ grade: 'off', acceptEvidence: true, gateExit, afterRun });
+    const row = result.calls.find(({ args }) => args.includes('gate-verdict@1')).args;
+    const slot = row.find(arg => arg.startsWith('buildNote='));
+    return { result, row, note: slot && JSON.parse(Buffer.from(slot.slice('buildNote='.length), 'base64url').toString('utf8')) };
+  };
+  for (const [exit, success] of [[0, true], [1, false]]) {
+    const { note, result } = crossing({}, exit);
+    assert.equal(note.body.success, success);
+    assert.equal(note.body.stepName, 'gate:fixture');
+    assert.doesNotMatch(result.output, /signed build note not attached/);
+  }
+  for (const [afterRun, why] of [
+    [{ status: ' M fixture/test.rs\n' }, /signed build note not attached to the crossing row: 1 declared input path changed during the run, first fixture\/test\.rs/],
+    [{ head: 'c'.repeat(40) }, /signed build note not attached to the crossing row: HEAD is ccccccccc, not the gated commit/],
+  ]) {
+    const { note, row, result } = crossing(afterRun);
+    assert.equal(note, undefined);
+    assert.ok(row.includes('success=true') && row.includes('observedAt=2026-12-23T05:00:01Z'), 'the plain row crosses as it did');
+    assert.match(result.output, why);
+  }
+});
+
+test('a green row its own signed note calls red is said loudly and reuses exactly as before', t => {
+  const { run } = gradeFixture(t);
+  const scene = { grade: 'off', evidence: 'reuse' };
+  const plain = run({ ...scene, siblings: [{ success: true }] });
+  const proven = run({ ...scene, siblings: [{ success: true, signedBuildRefused: 'signed-red: the note is authentic' }] });
+  assert.match(proven.output, /WARNING: a sibling's green row is contradicted by its own signed build note .*signed-red: the note is authentic/);
+  assert.doesNotMatch(plain.output, /WARNING/);
+  assert.equal(plain.reused, true);
+  assert.deepEqual([proven.reused, proven.status, proven.gateRuns], [plain.reused, plain.status, plain.gateRuns]);
+  for (const cause of ['signature-invalid', 'held: note epoch 4']) {
+    assert.doesNotMatch(run({ ...scene, siblings: [{ success: true, signedBuildRefused: cause }] }).output, /WARNING/);
   }
 });
 

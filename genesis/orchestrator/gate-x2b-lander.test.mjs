@@ -471,6 +471,27 @@ function f3Land(f, closure, carryAdmit, { own = [] } = {}) {
 
 const F3_MODES = ['shadow', 'on', 'on-own'];
 
+/** The signed build note a crossing verdict carries, decoded, or null. */
+function f3Note(note) {
+  const slot = note.find(arg => typeof arg === 'string' && arg.startsWith('buildNote='));
+  return slot ? JSON.parse(Buffer.from(slot.slice('buildNote='.length), 'base64url').toString('utf8')) : null;
+}
+
+test('F3: a carried run whose tree changed under it, or whose stage does not say, crosses without its signed note', t => {
+  for (const change of [stage => { stage.changed = '1 declared input path changed during the run, first fixture/x'; }, stage => { delete stage.changed; }]) {
+    const f = f3Fixture(t);
+    assert.equal(f3Gate(f).status, 0);
+    const stage = JSON.parse(f3Read(f.stage, 'utf8'));
+    assert.equal(stage.changed, null, 'the run staged its own check');
+    change(stage);
+    f3Write(f.stage, JSON.stringify(stage));
+    const settled = f3Settle(f, { closure: f3Closure(f), code: 0 });
+    assert.equal(settled.kind, 'published', settled.detail);
+    assert.equal(f.notes().length, 1, 'the plain verdict still crosses');
+    assert.equal(f3Note(f.notes()[0]), null);
+  }
+});
+
 test('F3 (control): a carried green whose end check passed is published once, as the record, and the lander can reuse it', t => {
   const f = f3Fixture(t);
   const gate = f3Gate(f);
@@ -487,6 +508,7 @@ test('F3 (control): a carried green whose end check passed is published once, as
   assert.equal(put[put.indexOf('--success') + 1], 'true');
   assert.equal(put[put.indexOf('--commit') + 1], F3_HEAD);
   assert.equal(f.notes().length, 1);
+  assert.equal(f3Note(f.notes()[0])?.body.inputsHash, closure, 'a carried verdict crosses its own signed note');
   const decision = f3Land(f, closure, 'shadow');
   assert.equal(decision.reuse, true, decision.why);
   assert.equal(decision.independence, 'sibling');
@@ -795,6 +817,7 @@ test('F3 review (2): a carried red over this device\'s earlier green still cross
   assert.match(settled.detail, /the store kept an earlier green for closure .*this carried red crossed as a red verdict/);
   assert.equal(f.puts().length, 1, 'the store keeps its green (ordinary semantics, unchanged)');
   assert.deepEqual(f.notes().map(note => f3Slots(note).success), ['true', 'false']);
+  assert.deepEqual(f.notes().map(note => f3Note(note)?.body.success ?? null), [true, null], 'the red never carries the kept green\'s note');
   for (const mode of F3_MODES) assert.deepEqual(f3Land(f, closure, mode), { reuse: false, why: 'sibling verdict is red' }, mode);
 });
 

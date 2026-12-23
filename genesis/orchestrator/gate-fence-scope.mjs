@@ -196,7 +196,10 @@ export function evaluateFenceScope({
 
 export function fenceScopeLine(project, reading) {
   const prefix = `[gate] ${project} fence-scope (shadow): `;
-  if (reading.head) return prefix + (reading.answer === 'would-admit' ? 'would admit ' : 'would refuse: ') + JSON.stringify(reading);
+  if (reading.head) {
+    return prefix + (reading.answer === 'would-admit' ? 'would admit ' : 'would refuse: ') + JSON.stringify(reading)
+      + (reading.reason === BOUND_BUILD_NOTE ? ' (rests on a signed build note, not a typed derivation: not counted toward CD-fence-scope until the steward rules)' : '');
+  }
   if (reading.reason === 'table-absent') return `${prefix}table absent at destination; the fence holds`;
   if (reading.reason === 'range-unavailable') return `${prefix}would refuse: governance range unavailable; the fence holds`;
   if (reading.answer === 'no-sibling-green') return `${prefix}no sibling green to judge`;
@@ -210,12 +213,55 @@ export function fenceScopeLine(project, reading) {
   return `${prefix}would admit a sibling green (the push changes only S/K paths, first: ${reading.paths[0]}; key unchanged)`;
 }
 
+/**
+ * Whether the native reader refused the signed build note on a sibling row. A held note (an epoch
+ * or signature scheme that reader does not know) is absent for every decision, as heldDerivation
+ * (gate-evidence.mjs) says of a derivation, so it is not a refusal.
+ */
+export function signedBuildRefusal(candidate) {
+  const cause = candidate?.signedBuildRefused;
+  if (cause == null) return null;
+  return typeof cause === 'string' && cause.startsWith('held: ') ? null : String(cause);
+}
+
+/**
+ * Whether an untyped sibling row is bound by its verified signed build note. Read by the fence
+ * shadow alone, never by a reuse decision: the note says a key recorded this verdict for this
+ * closure and commit, and claims no derivation, so this is not computedBinding's `computed`. A note
+ * signed by this workspace's own key says nothing a sibling did, and with no workspace key to
+ * compare it is not taken as independent.
+ */
+export function signedBuildBinding(candidate, selfId) {
+  const refused = signedBuildRefusal(candidate);
+  if (refused) return { ok: false, why: `signed build note refused: ${refused}` };
+  const signed = candidate?.signedBuild;
+  if (!signed || typeof signed !== 'object') return { ok: false, why: 'no verified signed build note on the row' };
+  if (candidate.success !== true) return { ok: false, why: 'the row is not green' };
+  if (signed.signerBinding !== 'device-key' && signed.signerBinding !== 'channel-claim') {
+    return { ok: false, why: `signer binding ${signed.signerBinding} is not one this reader knows` };
+  }
+  if (!/^ed01[0-9a-f]{64}$/.test(signed.signer)) return { ok: false, why: 'the signer is not an Ed25519 multikey' };
+  if (typeof selfId !== 'string' || !selfId || signed.signer === `ed01${selfId.toLowerCase()}`) {
+    return { ok: false, why: 'the note is signed by this workspace\'s own key, or that key is unknown' };
+  }
+  return { ok: true };
+}
+
+/**
+ * The reason of an admit that rests on a sibling's signed build note and not on a typed derivation.
+ * Ruling 3 of the fence-scope design speaks of a signed, typed row; whether a build note is one is
+ * not ruled. So the line says it is not counted toward CD-fence-scope, and the ledger's step
+ * carries its own answer.
+ */
+export const BOUND_BUILD_NOTE = 'bound-build-note';
+
 /** The existing native gate-reading ledger carries the answer and exact deciding paths. */
 export function fenceScopeStep(project, reading) {
   const paths = reading.paths.length
     ? reading.paths.map(path => encodeURIComponent(path)).join(',')
     : 'none';
-  return `${project}:fence-scope:${reading.answer}:${paths}`;
+  const answer = reading.reason === BOUND_BUILD_NOTE ? `${reading.answer}-${BOUND_BUILD_NOTE}` : reading.answer;
+  return `${project}:fence-scope:${answer}:${paths}`;
 }
 
 /**
@@ -318,7 +364,9 @@ export function pushFenceReading({ root, env, spawn, head, project, key, inputs,
   if (!reader || !objectId(reader.commit) ||
       objects('merge-base', reader.commit, tip).trim() !== reader.commit) return refuse('reader provenance unavailable', described);
   const matching = candidates.filter(row => row.source === 'sibling' && row.project === project && row.closure === key);
-  if (!matching.length || matching.some(row => row.success !== true || row.derivationRefused != null)) {
+  // A refused build note contests the row on every range, not only where a binding is asked for: the
+  // reader holds evidence against it. A held one reads as absent.
+  if (!matching.length || matching.some(row => row.success !== true || row.derivationRefused != null || signedBuildRefusal(row))) {
     return refuse('no uncontested sibling green', described);
   }
   const reasons = [];
@@ -331,7 +379,8 @@ export function pushFenceReading({ root, env, spawn, head, project, key, inputs,
     }
     const diff = changes(mint, head);
     const mintedClasses = diff && Object.keys(diff).map(p => scopeClass(p, destination, programs, inputs, diff));
-    if ((crossing || mintedClasses?.includes('S') || row.derivation) && !binding(row)) {
+    const mustBind = crossing || mintedClasses?.includes('S') || row.derivation;
+    if (mustBind && !binding(row)) {
       reasons.push(row.derivation ? 'derivation mismatch' : 'legacy crossing');
       continue;
     }
@@ -344,7 +393,8 @@ export function pushFenceReading({ root, env, spawn, head, project, key, inputs,
     if (!eligible(row, read)) { reasons.push('ordinary reuse checks failed'); continue; }
     const result = admit(row, read);
     if (!result.admit) { reasons.push(result.reason); continue; }
-    return { answer: 'would-admit', paths: described, reason: 'bound', head, tip, mint, reader: reader.cid };
+    return { answer: 'would-admit', paths: described, reason: mustBind && !row.derivation ? BOUND_BUILD_NOTE : 'bound',
+      head, tip, mint, reader: reader.cid };
   }
   return refuse(reasons.join(', '), described);
 }

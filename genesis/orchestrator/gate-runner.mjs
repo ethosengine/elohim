@@ -19,7 +19,7 @@ import { filterChanged } from './ci-ignore.mjs';
 import { COST_FIELDS, classifyFailure, recordCycle, subjectFor } from './gate-cycle.mjs';
 import { CI_BRANCH_PATTERN, costOf, deferDecision, formatExpectation, readCycleUnion } from './gate-cost.mjs';
 import {
-  ageOf, attestedOutputParses, buildRefBinOf, computedBinding, ownDerivation, deviceRoot, dirtyPaths, emitGateUse, emitGateVerdict, findEvidence, gateEvidence, gateKeyMaterial, gateKeyMaterials, isHabitAtom, isSiblingGovernancePath, patternDigest, recordEvidence, resolveBin, reusableHit,
+  ageOf, attestedOutputParses, buildRefBinOf, changedDuringRun, computedBinding, ownDerivation, deviceRoot, dirtyPaths, emitGateUse, emitGateVerdict, findEvidence, gateEvidence, gateKeyMaterial, gateKeyMaterials, isHabitAtom, isSiblingGovernancePath, patternDigest, recordEvidence, resolveBin, reusableHit,
   selfAgentId, siblingGovernanceChange, siblingVerdicts, stepFingerprints,
   deviceEprRow,
 } from './gate-evidence.mjs';
@@ -35,7 +35,7 @@ import { recipeSelectMode, recipeSelectProjects } from './gate-recipe-select.mjs
 import { enrichmentsIn, gradeLine, gradeMode, gradeOf, gradeStep, rawModes } from './gate-grade.mjs';
 import { narrowLine, narrowMode, narrowProject, narrowReading } from './gate-read-narrow.mjs';
 import {
-  fenceScopeLine, fenceScopeMode, pushFenceReading, fenceScopeStep,
+  fenceScopeLine, fenceScopeMode, pushFenceReading, fenceScopeStep, signedBuildBinding, signedBuildRefusal,
 } from './gate-fence-scope.mjs';
 import { sponsoredReceipt, jenkinsLine, jenkinsShadowMode } from './gate-jenkins-shadow.mjs';
 import { readCommitNote } from './scripts/brit-attest.mjs';
@@ -964,6 +964,13 @@ export function readCarryStage(path, { uid = process.getuid?.() } = {}) {
   }
 }
 
+/** Take the signed build note off a recorded verdict before it crosses, naming why; null keeps it. */
+function withholdBuildNote(project, put, why, write) {
+  if (why === null) return;
+  delete put.buildNote;
+  write(`[gate] ${project.name} signed build note not attached to the crossing row: ${oneLine(why)}\n`);
+}
+
 /**
  * The carrier's publication (`--publish-carried`): E's gate-runner records a staged verdict with
  * exactly the fields an uncarried run records, after checking that the stage names the project,
@@ -1018,6 +1025,11 @@ export function publishCarried({ stage, root, candidate = root, project, commit,
     ? `recorded ${String(put.stdout || '').trim().slice(0, 16)}…`
     : `not recorded (${String(put.stderr || '').trim().split('\n').pop() || `exit ${put.status}`})`;
   write(`${line}: ${note}\n`);
+  // The carried run made the check after itself and staged its answer; no answer is no note. A kept
+  // green returned above and has no note either; a granted eprfs-live-corpus green crosses typed.
+  if (put.buildNote) {
+    withholdBuildNote(project, put, entry.changed === undefined ? 'the stage holds no check after the run' : entry.changed, write);
+  }
   if (put.status === 0) {
     const crossed = emitGateVerdict(project, closure, { success: entry.success, seconds: entry.seconds, commit, put, root, env, spawn, warn, carried,
       required: Boolean(grant), native: corpus ? put.verdict : null });
@@ -2577,14 +2589,25 @@ export function runProject(project, printOnly, namesOnly, {
     return expectedDerivation;
   };
   let peerReader;
+  let siblingRows = [];
   const observeReader = (command, args, options) => {
     if (args[0] === 'peer' && args[1] === 'verdicts') peerReader = command;
     return spawn(command, args, options);
   };
   const decision = decideReuse(project, evidence, reuseContext, {
-    root, env, spawn: fenceScopeOn ? observeReader : spawn, carryAdmit, admitSibling, admitOwn, expectDerivation, ...((gradeOn || fenceScopeOn)
-      ? { observe: read => { observedSiblings = read; } } : {}),
+    root, env, spawn: fenceScopeOn ? observeReader : spawn, carryAdmit, admitSibling, admitOwn, expectDerivation,
+    observe: read => {
+      siblingRows = read.candidates;
+      if (gradeOn || fenceScopeOn) observedSiblings = read;
+    },
   });
+  // A row that says green over an authentic note that says red is proof against that row. It is said
+  // loudly here and changes nothing above: whether it vetoes reuse is the steward's question.
+  for (const row of siblingRows) {
+    if (row.success === true && signedBuildRefusal(row)?.startsWith('signed-red')) {
+      write(`[gate] ${project.name} evidence: WARNING: a sibling's green row is contradicted by its own signed build note (device ${row.device}, commit ${row.commit}): ${oneLine(row.signedBuildRefused)}. The reuse decision does not read this; treat this green as unproven\n`);
+    }
+  }
   // The reason a reuse was declined, said the moment it is decided and under the evidence line's
   // own name, so a reader of `evidence: miss` finds the why beside it (arrival backlog row 101).
   // The decision above is untouched, and the `not reused:` line where the gate starts is kept.
@@ -2648,7 +2671,8 @@ export function runProject(project, printOnly, namesOnly, {
           file: project.run.kind === 'just' ? join(project.dir, 'justfile') : 'justfile',
           project, env: childEnv, spawn: run, fresh: true,
         }),
-        binding: row => bind(row).ok,
+        // A typed row by its derivation; an untyped one by the signed build note it carries.
+        binding: row => (row.derivation != null ? bind(row) : signedBuildBinding(row, selfId)).ok,
         eligible: (row, run) => reusableHit(evidence, {
           ...reuseContext, candidates: [row], admitCandidate: () => true, bindDerivation: bind,
           selectorCheck: reuseSelector(project, gateCommit, { root, env: childEnv, spawn: run, inputs: inputsClass }),
@@ -3132,6 +3156,8 @@ export function runProject(project, printOnly, namesOnly, {
       success: status === 0, seconds: executionSeconds, cost: cost ?? null,
       jobs: cargoEnvOf(childEnv).CARGO_BUILD_JOBS ?? null, dirty: evidence.dirty,
       nativeKey: evidence.nativeKey ?? null, cargoEnv: cargoEnvOf(childEnv), endedAt: rfc3339(wallClock()),
+      // The check after the run, made here where the run's own inputs are known (publishCarried).
+      changed: changedDuringRun(project, evidence, { root, commit: gateCommit, head: revParse('HEAD'), spawn }),
     });
   } else if (recording && !carried && evidence.key && evidence.buildRefBin && !answer?.unanswered && suiteCheck.record) {
     const put = recordEvidence(project, evidence.key, {
@@ -3155,6 +3181,11 @@ export function runProject(project, printOnly, namesOnly, {
       ? `recorded ${String(put.stdout || '').trim().slice(0, 16)}…`
       : `not recorded (${String(put.stderr || '').trim().split('\n').pop() || `exit ${put.status}`})`;
     if (!put.keptGreen) write(`[gate] ${project.name} evidence: ${note}\n`);
+    if (put.buildNote) {
+      // `dirty` was read before the run. The signed note crosses only when the same check still
+      // finds the gated commit's own bytes; the plain row crosses either way.
+      withholdBuildNote(project, put, changedDuringRun(project, evidence, { root, commit: gateCommit, head: revParse('HEAD'), spawn }), write);
+    }
     if (put.status === 0 && !put.keptGreen) {
       evidenceCid = String(put.stdout || '').trim().split('\n').pop() || null;
       if (project.name === 'eprfs' && env.GATE_CRATE_ATTEST === 'shadow' && status === 0 && put.builtAt) {
