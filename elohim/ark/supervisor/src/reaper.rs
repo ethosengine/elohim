@@ -17,14 +17,7 @@
 use std::fs;
 
 use ark_core::{exit::ExitClass, sample::ProcessSample};
-use nix::{
-    errno::Errno,
-    sys::{
-        signal::{sigaction, SaFlags, SigAction, SigHandler, SigSet, Signal},
-        wait::{waitid, Id, WaitPidFlag, WaitStatus},
-    },
-    unistd::Pid,
-};
+use nix::sys::signal::{sigaction, SaFlags, SigAction, SigHandler, SigSet, Signal};
 
 /// What a non-consuming wait observed.
 #[derive(Clone, Debug, PartialEq)]
@@ -94,26 +87,49 @@ pub fn reap_within(pid: u32, patience: std::time::Duration) -> Option<ExitClass>
 ///
 /// `WNOWAIT` is the whole point: the caller may observe the same death repeatedly until it
 /// is ready to reap, so a witness can be written before the status is destroyed.
+///
+/// It asks the kernel itself: nix's `waitid` answers `EINVAL` for a death by a real-time signal,
+/// which its `Signal` cannot name.
 pub fn wait_nowait(pid: u32) -> Result<WaitEvent, ReapError> {
-    let flags = WaitPidFlag::WEXITED | WaitPidFlag::WNOWAIT | WaitPidFlag::WNOHANG;
-    match waitid(Id::Pid(Pid::from_raw(pid as i32)), flags) {
-        Ok(WaitStatus::Exited(_, code)) => Ok(exited(pid, ExitClass::Exited { code })),
-        Ok(WaitStatus::Signaled(_, signal, core_dumped)) => Ok(exited(
-            pid,
-            ExitClass::Signaled {
-                signal: signal as i32,
-                core_dumped,
-            },
-        )),
-        // `StillAlive`, and the stop/continue transitions this flag set does not ask for:
-        // none of them is a termination, so none of them is a death.
-        Ok(_) => Ok(WaitEvent::StillRunning),
-        Err(Errno::ECHILD) => Err(ReapError::NoSuchChild { pid }),
-        Err(errno) => Err(ReapError::Wait {
-            pid,
-            message: errno.to_string(),
-        }),
+    // SAFETY: `siginfo_t` is plain old data with no invalid bit patterns. Zeroed, its pid stays 0
+    // when `WNOHANG` finds no death.
+    let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+    // SAFETY: `info` is a live, correctly typed local, and `waitid` writes only through it.
+    let answered = unsafe {
+        libc::waitid(
+            libc::P_PID,
+            pid as libc::id_t,
+            &mut info,
+            libc::WEXITED | libc::WNOWAIT | libc::WNOHANG,
+        )
+    };
+    if answered != 0 {
+        let error = std::io::Error::last_os_error();
+        return if error.raw_os_error() == Some(libc::ECHILD) {
+            Err(ReapError::NoSuchChild { pid })
+        } else {
+            Err(ReapError::Wait {
+                pid,
+                message: error.to_string(),
+            })
+        };
     }
+    // SAFETY: a successful `waitid` leaves either the zeroed value or a filled SIGCHLD one, and
+    // both hold these two integers.
+    let (died, status) = unsafe { (info.si_pid(), info.si_status()) };
+    if died == 0 {
+        return Ok(WaitEvent::StillRunning);
+    }
+    // `WEXITED` alone was asked for, so every answer is a death.
+    let class = match info.si_code {
+        libc::CLD_EXITED => ExitClass::Exited { code: status },
+        libc::CLD_KILLED | libc::CLD_DUMPED => ExitClass::Signaled {
+            signal: status,
+            core_dumped: info.si_code == libc::CLD_DUMPED,
+        },
+        _ => ExitClass::Unknown,
+    };
+    Ok(exited(pid, class))
 }
 
 fn exited(pid: u32, class: ExitClass) -> WaitEvent {

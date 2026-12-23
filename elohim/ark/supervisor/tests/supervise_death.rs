@@ -790,6 +790,39 @@ fn a_panicking_supervision_thread_stops_its_siblings_and_fails_the_run() {
     );
 }
 
+/// A real-time signal is a death like any other: it is witnessed, judged and does not end the run.
+#[test]
+fn a_death_by_a_realtime_signal_is_witnessed_and_judged() {
+    let root = tempfile::tempdir().unwrap();
+    let signal = libc::SIGRTMIN() + 1;
+    let manifest = RuntimeManifest {
+        processes: vec![child(
+            "child",
+            &format!("kill -{signal} $$; exit 9"),
+            Vec::new(),
+            policy(0, 1_000),
+        )],
+        ..RuntimeManifest::default()
+    };
+    let berth = berth_for(&manifest, root.path().into(), &["child"]);
+    let outcome = supervisor_for(&manifest, &berth).run();
+    assert!(
+        matches!(&outcome, Ok(RunOutcome { exit_code: 3, .. })),
+        "the governor gives up on it, ark does not fail: {outcome:?}"
+    );
+    let deaths = decided(&reader(&berth, &manifest), "child");
+    assert_eq!(deaths.len(), 3, "same_cause_limit deaths: {deaths:?}");
+    for death in deaths {
+        assert_eq!(
+            death.exit,
+            ExitClass::Signaled {
+                signal,
+                core_dumped: false
+            }
+        );
+    }
+}
+
 #[test]
 fn a_berth_that_does_not_match_its_manifest_is_refused_before_anything_runs() {
     let data_root = tempfile::tempdir().unwrap();
