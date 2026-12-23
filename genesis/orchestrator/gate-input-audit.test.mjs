@@ -749,9 +749,13 @@ test('default read-set options preserve the five device-runtime gate outputs byt
   // elohim/eprfs/epr-cli/tests/fixtures/state-forms, the stored-form samples an epr-cli test reads.
   // Diffed against dev a9b3fd7a8: that one path added, nothing removed, nothing unresolved;
   // elohim-storage, steward-node and elohim-ark did not move.
+  // 2026-12-23 (release vote check): elohim-storage and steward-node each gained one read,
+  // elohim/elohim-storage/src/services/release_attestation/vote_cases.json, the vote cases a storage
+  // test module embeds. Removing only that path reproduces both pins at e4bcbc19d; nothing is
+  // unresolved, and the other three sets did not move.
   const expected = new Map([
-    ['elohim-storage', '150b352d60a5074db3026f0858799024c245523a00519c7bbab237af40b62192'],
-    ['steward-node', 'fdcca772b017218c3844469fe9caaecef8f8ea839a60c99acf4f2ab90ed5698c'],
+    ['elohim-storage', '0cca6f8cb4f28b136437661c39b1f203b663bf40050bf48383bdb8479ce004fa'],
+    ['steward-node', '6f4afe1b788c8424298b2f67720add0885509959b82412e5dd3792b38f8b56e6'],
     ['elohim-ark', '9391ec9f8eebaacca2cfad5c23e7e0e3af6a0d3d3fc6ae60d6763dc1b7b5d9fd'],
     ['cargo-bridge', '17da6dcd4d90d6d8b8c5008b1f854be2a4a680d20151f216237dd4fe10cfba74'],
     ['jenkins-bridge', 'e36e6cdfbf2dd92ac132b0818d2a763132e83f6ed0826f0c573df82aa9e77e7d'],
