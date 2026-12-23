@@ -20,7 +20,7 @@ use std::{
     ptr,
     sync::{
         atomic::{AtomicBool, AtomicPtr, Ordering},
-        Arc, LazyLock, Mutex,
+        Arc, LazyLock, Mutex, PoisonError,
     },
 };
 
@@ -737,14 +737,21 @@ impl JsonStateObserver {
             states: Mutex::new(BTreeMap::new()),
         }
     }
-}
 
-impl StateObserver for JsonStateObserver {
-    fn on_state(&self, process: &str, state: &str, pid: Option<u32>, incarnation: u64) {
+    /// Say a changed state on `out`. It runs inside the child's worker, where a panic would make
+    /// ark stop every child, so a line that cannot be written (a full disk) is dropped.
+    fn say(
+        &self,
+        out: &mut dyn Write,
+        process: &str,
+        state: &str,
+        pid: Option<u32>,
+        incarnation: u64,
+    ) {
         if self.log_level < LogLevel::Info {
             return;
         }
-        let mut states = self.states.lock().expect("state observer lock");
+        let mut states = self.states.lock().unwrap_or_else(PoisonError::into_inner);
         if states
             .get(process)
             .is_some_and(|previous| previous == state)
@@ -752,7 +759,8 @@ impl StateObserver for JsonStateObserver {
             return;
         }
         states.insert(process.to_string(), state.to_string());
-        eprintln!(
+        let _ = writeln!(
+            out,
             "{}",
             json!({
                 "ark": "state",
@@ -762,5 +770,50 @@ impl StateObserver for JsonStateObserver {
                 "incarnation": incarnation,
             })
         );
+    }
+}
+
+impl StateObserver for JsonStateObserver {
+    fn on_state(&self, process: &str, state: &str, pid: Option<u32>, incarnation: u64) {
+        self.say(&mut io::stderr().lock(), process, state, pid, incarnation);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A log on a full disk.
+    struct Full;
+
+    impl Write for Full {
+        fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+            Err(io::Error::from_raw_os_error(28))
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Err(io::Error::from_raw_os_error(28))
+        }
+    }
+
+    /// A state that cannot be logged, and one reported after another observer panicked, end no
+    /// worker.
+    #[test]
+    fn a_state_that_cannot_be_written_panics_nowhere() {
+        let observer = JsonStateObserver::new(LogLevel::Info);
+        observer.say(&mut Full, "peer", "running", Some(7), 1);
+        let poisoned = std::thread::scope(|scope| {
+            scope
+                .spawn(|| {
+                    let _held = observer.states.lock();
+                    panic!("while the states are held");
+                })
+                .join()
+        });
+        assert!(poisoned.is_err() && observer.states.is_poisoned());
+
+        let mut log = Vec::new();
+        observer.say(&mut log, "peer", "ready", Some(7), 1);
+        let line: Value = serde_json::from_slice(&log).unwrap();
+        assert_eq!((&line["state"], &line["pid"]), (&json!("ready"), &json!(7)));
     }
 }
