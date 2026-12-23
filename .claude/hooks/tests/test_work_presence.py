@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 
@@ -19,7 +20,8 @@ class WorkPresenceTest(unittest.TestCase):
         self.root = Path(tmp.name)
         self.stub = self.root / 'epr'
         self.stub.write_text('''#!/usr/bin/env python3
-import json, os, sys
+import json, os, sys, time
+time.sleep(float(os.environ["SLOW"]))
 with open("calls", "a") as f:
     print(json.dumps(sys.argv[1:]), file=f)
 sys.stdout.write(os.environ["TEXT"])
@@ -28,13 +30,13 @@ sys.exit(int(os.environ["STATUS"]))
         self.stub.chmod(0o755)
 
     def invoke(self, event='PostToolUse', runtime='codex', text='Coordination (test)', status=0,
-               **extra):
+               slow=0, **extra):
         rel = f'.{runtime}/hooks/work-presence.py'
         hook = self.root / rel
         hook.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(REPO / rel, hook)
         payload = {'hook_event_name': event, 'session_id': 'parent', **extra}
-        env = {**os.environ, 'EPR_BIN': str(self.stub), 'TEXT': text, 'STATUS': str(status),
+        env = {**os.environ, 'EPR_BIN': str(self.stub), 'TEXT': text, 'STATUS': str(status), 'SLOW': str(slow),
                'CLAUDE_AGENT_TYPE': '', 'ELOHIM_AGENT_ROLE': ''}
         result = subprocess.run([sys.executable, str(hook), runtime], input=json.dumps(payload),
                                 capture_output=True, text=True, timeout=3, env=env)
@@ -50,6 +52,23 @@ sys.exit(int(os.environ["STATUS"]))
         log = self.root / 'calls'
         return [json.loads(s) for s in log.read_text().splitlines()] if log.exists() else []
 
+    def state(self, kind):
+        return list((self.root / '.eprfs/status/presence').glob(f'{kind}-*'))
+
+    def settle(self, calls):
+        """Wait until the background reading number `calls` has ended."""
+        end = time.time() + 10
+        while time.time() < end:
+            if len(self.calls()) >= calls and not subprocess.run(
+                    ['pgrep', '-f', str(self.root)], capture_output=True, check=False).stdout:
+                return
+            time.sleep(0.02)
+        self.fail(f'{len(self.calls())} readings, waited for {calls}')
+
+    def next_poll(self):
+        for path in self.state('poll'):
+            os.utime(path, (0, 0))
+
     def test_wiring_and_startup(self):
         for runtime, path in [('codex', '.codex/hooks.json'), ('claude', '.claude/settings.json')]:
             config = json.loads((REPO / path).read_text())
@@ -62,21 +81,55 @@ sys.exit(int(os.environ["STATUS"]))
             self.assertIsNone(self.invoke(runtime=runtime))
 
     def test_parallel_agents_have_separate_private_cursors_and_rates(self):
+        for extra in ({}, {'runtime': 'claude', 'agent_id': 'child'}):
+            self.assertIsNone(self.invoke(**extra))
+            self.settle(len(self.calls()) or 1)
+        self.settle(2)
         self.assertIn('Coordination', self.invoke())
-        self.assertIsNone(self.invoke())
         self.assertIn('Coordination', self.invoke(runtime='claude', agent_id='child'))
+        self.assertIsNone(self.invoke())
         self.assertIsNone(self.invoke(agent_id='child'))
         parent, child = self.calls()
         self.assertIn('--updates', child)
         self.assertIn('--updates', parent)
         self.assertNotEqual(parent[parent.index('--session') + 1], child[child.index('--session')+1])
-        markers = list((self.root / '.eprfs/status/presence').glob('poll-*'))
-        self.assertEqual(len(markers), 2)
-        for path in markers:
-            self.assertEqual(path.read_text(), '1')
-            os.utime(path, (0, 0))
+        self.assertEqual([path.read_text() for path in self.state('poll')], ['1', '1'])
+        self.next_poll()
         self.assertIsNone(self.invoke(text=''))
-        self.assertEqual(len(self.calls()), 3)
+        self.settle(3)
+        self.assertIsNone(self.invoke())
+
+    def test_a_tool_call_never_waits_for_the_reading(self):
+        started = time.time()
+        self.assertIsNone(self.invoke(slow=2))
+        self.assertLess(time.time() - started, 1.5)
+        self.assertEqual(self.calls(), [])
+        self.settle(1)
+        self.assertIn('Coordination', self.invoke())
+
+    def test_a_view_that_comes_and_goes_is_shown_once(self):
+        shown = []
+        views = ['one', 'one\ntwo', 'one', 'two', 'one\ntwo\nthree']
+        for count, view in enumerate(views, 1):
+            self.next_poll()
+            shown.append(self.invoke(text='Coordination (test)\n' + view))
+            self.settle(count)
+        shown.append(self.invoke())
+        self.assertEqual([s is not None for s in shown], [False, True, True, False, False, True])
+        self.assertIn('three', shown[-1])
+
+    def test_an_old_line_is_shown_again_and_an_old_reading_says_its_age(self):
+        self.invoke(text='Coordination (test)\none')
+        self.settle(1)
+        self.assertNotIn('min old', self.invoke())
+        for path in self.state('shown'):
+            path.write_text(json.dumps(dict.fromkeys(json.loads(path.read_text()), 1)))
+        self.next_poll()
+        self.invoke(text='Coordination (test)\none')
+        self.settle(2)
+        for path in self.state('next'):
+            os.utime(path, (time.time() - 300,) * 2)
+        self.assertIn('5 min old', self.invoke())
 
     def test_isolated_roles_and_unknown_sessions_do_not_read(self):
         for event in ('SessionStart', 'PostToolUse'):
@@ -87,6 +140,8 @@ sys.exit(int(os.environ["STATUS"]))
 
     def test_failure_is_quiet_mid_work_and_output_is_bounded(self):
         self.assertIsNone(self.invoke(status=1))
+        self.settle(1)
+        self.assertIsNone(self.invoke())
         self.assertIn('unavailable', self.invoke('SessionStart', status=1))
         out = self.invoke('SessionStart', text='Coordination (' + ('a' * 6000))
         self.assertLess(len(out), 3700)
