@@ -1172,3 +1172,64 @@ rung with no measured saving reads unmeasured (design §5).
 Not built under this reading: a build attestation riding `attestation:device-health` (D5 refused
 it), one DHT attestation per reproduction (D5 refused it), any score, ranking or reputation
 number for a device or a signer, any new entry type outside the batched DNA move.
+
+## 11. Decisions of 2026-12-23: the open questions, and settings for releases
+
+The steward asked for the open questions to be settled: consult the peers, run an adversarial Codex review, and elect a
+decision on each. Their bound on every answer: "don't design anything that throws sand in our own dev cycles", because
+development is one end of a gradient where intended friction grows with stability and resiliency. Ethosengine and Shem
+answered, four agents read the code, and Codex (GPT-6.3 Astra) attacked the starting positions; ThinkPad elected.
+Everything below was read in code, not run. No answer here creates a key or a grant, turns on the live switch, or
+removes a gate. Each answer can be changed later unless its row says otherwise.
+
+| # | Question | Decision | Who saw it differently |
+|---|---|---|---|
+| 1 | Is a signed build note enough? | Reuse of a sibling's green among one person's own devices stays as it is. A signed note adds proof to show and compare. The full derivation is needed for a signer outside those devices, or where no push stands behind the act. | ThinkPad had asked for the derivation everywhere, which would have ended a saving in use. |
+| 2 | Does one device's red block another's green? | A red means "run the gate", never "refuse the push". One fresh green, on any admitted device, answers the reds it names, with no clock and no person. Answered reds stay in the record and count as a flake. An interrupted run answers nothing. | Nobody. Today nothing clears a sibling's red, so this has to be built. `admit-update` has a harsher rule and needs the same change before it touches a live ref. |
+| 3a | Does an unsigned Jenkins match close the station? | Yes, for the comparison only: counted zero, and it gives Jenkins no standing. It must be a real match of commit and closure. | One agent would let a rebased commit match on closure alone. Codex would not, and its stricter reading holds. |
+| 3b | May an agent open a gate-only pull request? | Yes: one at a time, a draft, titled "do not merge", closed by whoever opened it. The Edge pipeline turns off publish and deploy on every pull request (`isGateOnly`), though a change to that Jenkinsfile could undo it, so its diff is read first. The public record stays. | Nobody |
+| 3c | May the wiring ride another alpha roll? | Yes, as its own commit, in a roll that happens anyway. Never a roll for this alone. | Nobody |
+| 3d | A Jenkins key and grant? | None now. | Nobody |
+| 4a | What may move `dev` without a push? | One admitted device's signed landing, bound to the exact candidate and predecessor, with the same gates a push needs and the receiver checking all of it. No second device's pass is needed first; a re-run comes after the landing. A later network stage may require it before. | ThinkPad had asked for a second pass. Every review of this question refused it. |
+| 4b | What proves recovery? | Two real machines, once, on throwaway refs. Simulated devices stay the regular test. | One agent would close F3-recovery on simulation and ask for real machines only before the switch. The stricter answer holds. |
+| 4c | When is it turned on? | After ten counted holds with none left out, the two-machine proof, a stop any device can pull and that was tried once, and the open gaps in `flow/carry/update.rs`. Then a separate act by the steward. Building it switched off need not wait. | Codex added the gaps; Ethosengine added the stop. |
+| 5 | Who is first? | The person's own devices. | Nobody |
+| 6 | A wait for the others? | None in development. About six hours is the starting value for the first channel followed by someone else's devices. | See "Settings" |
+| 7 | Which device goes first? | Any that volunteers. Always-on is a preference; no device is required. | Codex refused "always on" as a rule, because that device may be the one recovery needs. |
+| 8 | What may a report say? | Region and household stay out at every stage until the person agrees. | Codex would stop every report beyond the person's own devices until they opt in. That is backlog row 280 and stays open. |
+| 9 | Do votes also need the steward? | Yes, where a device waits for an approved release. In development, devices that go early need no approval. | Nobody |
+| 10 | The ark plan | A declared arrival step may fetch the pinned tool from its maker without asking again: own devices first, for a limited time, so an absent sibling never holds an arrival. Hooks, gates and editors never fetch. Keep every version a checkout names or a task uses, and the previous one. Projects move to ark one at a time on equal results; a fall back to Cargo prints a line. | Shem answered without the plan's text and is to read it. |
+| 11 | Two roster entries for one signing key | Ruling S3 stands: one signed body is one claim, however often it is signed; two different bodies are disputed, even from one device, and count for nobody. | One agent would treat two entries for one device as one device, so that a retried binding costs nobody a repair. Look again with row 290, before any signer counts. |
+| 12 | Who decides an account recovery? | **Not decided. It is the steward's.** Until then the contact rule comes before the contact callers, and completion stays off. | |
+| 13 | What does a review-only push owe? | No new rule: a push to `self/<name>` already runs seconds checks and no gate. The slow push Shem measured changed a file in `.claude/hooks`, and any such change runs every hook test, one after another. The next step is to run only the tests of the files that changed, once timed step by step. Still to check: that the hook scans what is sent for secrets. | An agent would let style only warn there. Codex would keep it refusing. Left as it is. |
+| 14 | How long does a carry grant last? | At most 24 hours. When it lapses the gate runs on the landing device; nobody is asked to renew. Look again once a revocation crosses devices. | Nobody |
+
+### Settings for how a release spreads
+
+Three controls exist and each owns one thing, so values never have to be merged:
+
+| Control | Whose | Says | In development |
+|---|---|---|---|
+| `adoptionDiscipline` (`soakSecs`, `attestationThreshold`) in the release manifest | the channel | the wait and the votes a release needs | alpha app 60 s and 1 vote; tools have none |
+| follow mode `observe`, `canary` or `apply`, and a pin | the person, per device | watch only, go early, or wait for approval | tools `apply`, alpha app `canary` |
+| the earned declaration | the channel's author, their delegate, or the bootstrap steward | the approval | not needed by a canary |
+
+There is no fourth system. **The network stage does not set these values.** Ethosengine proposed the stage as the source
+of defaults, with a small part built now; Shem would write the defaults and build the reader when unattended install
+starts. The agents and Codex refused the stage: an undeclared network reads Bootstrap, so a profile that is loose only
+at Simulacra would put waits on alpha, and a later, lower stage could weaken a running protection unseen. The gradient is
+in which channel a device follows. The trigger for more is the first channel followed by a device that is not the
+steward's.
+
+What has to be built for the controls to do what they say, in order. None adds a wait or a question to our loop:
+
+1. **The report leaves out region and household**, and a device in `apply` waits until it sees the approval. No fleet
+   peer declares `apply` in `deployments.json`. Rides the next storage change that rolls alpha.
+2. **Changing one control leaves the others alone.** `epr device follow` without `--mode` sets `observe`, and without
+   `--pin` drops the pin. Goes with the next epr change.
+3. **The wait can be relied on.** It must survive a restart; the vote reader must compare the reported window with
+   `soakSecs`; and a peer whose cells cannot write must not pass. Needed before anyone sets six hours. Until then a
+   non-development wait is not offered as working.
+
+Known and left open: a release sets its own discipline, so the approval is the protection; and for tools `canary` and
+`apply` do the same thing.
