@@ -2626,7 +2626,7 @@ export function runProject(project, printOnly, namesOnly, {
     started += clock() - observedAt;
   }
   // GATE_FENCE_SCOPE=shadow (default; `off` adds no read, spawn or write; there is no `on`):
-  // beside the already-made reuse decision, apply the ruled per-gate fence and say what it would
+  // beside the already-made reuse decision, apply the proposed per-gate fence and say what it would
   // have done. A cut or failed reading is written and recorded as `unobserved`. It receives only the observer copy decideReuse already exposes. The
   // paid verdict is added to its child gate-reading row only after this gate finishes.
   let fenceScopeReading = null;
@@ -2700,10 +2700,21 @@ export function runProject(project, printOnly, namesOnly, {
         // Only a typed row can be bound. The note on an untyped one is said beside the refusal.
         binding: row => bind(row).ok,
         noted: row => signedBuildBinding(row, selfId).ok,
-        eligible: (row, run) => reusableHit(evidence, {
-          ...reuseContext, candidates: [row], admitCandidate: () => true, bindDerivation: bind,
-          selectorCheck: reuseSelector(project, gateCommit, { root, env: childEnv, spawn: run, inputs: inputsClass, log: () => {} }),
-        }).row === row,
+        // Any no of the selector refuses, the one about this workspace's own green included: it does not
+        // say whether it could read, and reusableHit would go on to the sibling.
+        eligible: (row, run) => {
+          const select = reuseSelector(project, gateCommit, { root, env: childEnv, spawn: run, inputs: inputsClass, log: () => {} });
+          let refused = false;
+          const hit = reusableHit(evidence, {
+            ...reuseContext, candidates: [row], admitCandidate: () => true, bindDerivation: bind,
+            selectorCheck: commit => {
+              const answer = select(commit);
+              refused ||= !answer.ok;
+              return answer;
+            },
+          });
+          return !refused && hit.row === row;
+        },
         admit: (row, run) => grantAdmission({ root, project: project.name, closure: evidence.key,
           commit: row.commit, device: row.device, env, spawn: run, epr: peerReader }),
       })));

@@ -334,7 +334,7 @@ export function withoutPaths(text, drop) {
 }
 
 /**
- * The ruled rule for one gate and one push (design section 2.2), as a reading.
+ * The proposed per-gate rule for one gate and one push (design section 2.2), as a reading.
  * `inventory(commit, run)` is gateMachineryInventoryAt for the gate; only its `programs` half says
  * what the gate runs. `ordinary(base, run, governed)` is today's per-gate governance check with the
  * governance paths taken out of the diff. `recipe` is a root-just gate's recipe name. `binding(row)`
@@ -343,20 +343,26 @@ export function withoutPaths(text, drop) {
  * question whether this checkout replaces or grafts commits; `versionLost()` whether a `just --version`
  * failed. The `programs` half compared here is a proposal, not ruled, so an admission is `proposed-admit`.
  *
- * A read that did not finish is no refusal of one row (design 2.2 step 6): once `unread` holds its
- * cause, every refusal of this reading is of step `read`.
+ * A read that failed is no refusal of one row (design 2.2 step 6): once `unread` holds its cause, this
+ * reading admits nothing and every refusal of it is of step `read`. After the destination is read, any
+ * non-zero exit is such a failure, whatever the helper that asked makes of it. A healthy reading has
+ * none (0 in 3373 reads over 65 gates, 2026-12-23) but the admission reader's 1, which is its no.
  */
 export function pushFenceReading({ root, env, spawn, head, project, key, inputs, candidates, recipe = null,
   reader, inventory, ordinary, eligible, admit, binding, noted, rewritten, versionLost }) {
   const at = { head, tip: pushDestination(env.GATE_PUSH_REFS, head), reader: reader?.cid, source: reader?.commit };
   let unread = null;
+  let strict = false;
   const lost = () => (unread ??= versionLost() ? 'just --version' : null);
   const refuse = (step, reason, paths = [], extra = {}) => ({ answer: 'would-refuse',
     ...(lost() ? { step: 'read', reason: `a read did not finish: ${unread}`.slice(0, 300) } : { step, reason }), paths, ...at, ...extra });
   if (!at.tip) return refuse('destination', 'destination unavailable');
   const watched = (command, args, options) => {
     const answer = spawn(command, args, options);
-    if (!answer || answer.error || answer.signal) unread ??= `${posix.basename(command)} ${args[0]} (${answer?.error?.message ?? answer?.signal ?? 'no result'})`;
+    const no = args[0] === 'flow' && args[1] === 'carry' && answer?.status === 1;
+    if (!answer || answer.error || answer.signal || (strict && answer.status !== 0 && !no)) {
+      unread ??= `${posix.basename(command)} ${args[0]} (${answer?.error?.message ?? answer?.signal ?? `exit ${answer?.status}`})`;
+    }
     return answer;
   };
   const read = (command, args, options) => watched(command, args, command !== 'git' ? options : {
@@ -394,6 +400,7 @@ export function pushFenceReading({ root, env, spawn, head, project, key, inputs,
   // The rule covers a push that touches the governance list, DEC or SUB. Every other keeps today's
   // answer, whose per-gate check compares the changed names with the joined inventory itself.
   if (!ruled.length) return { answer: 'not-applicable', step: 'trigger', reason: 'no governance path changed', paths: [], ...at };
+  strict = true;
   const snapshots = new Map();
   const machinery = id => {
     if (!snapshots.has(id)) snapshots.set(id, inventory(id, read));
@@ -417,7 +424,9 @@ export function pushFenceReading({ root, env, spawn, head, project, key, inputs,
   if (objects('merge-base', reader.commit, at.tip).trim() !== reader.commit) {
     return refuse('reader', `${over}reader release ${reader.cid} from ${reader.commit} not on the destination`, crossing);
   }
-  const matching = candidates.filter(row => row.source === 'sibling' && row.project === project && row.closure === key);
+  // Signed rows first, as reusableHit tries them; the rest keep the order of the store.
+  const matching = candidates.filter(row => row.source === 'sibling' && row.project === project && row.closure === key)
+    .sort((a, b) => (b.derivation != null) - (a.derivation != null));
   // A refused build note contests the row on every range, not only where a binding is asked for: the
   // reader holds evidence against it. A held one reads as absent.
   if (!matching.length || matching.some(row => row.success !== true || row.derivationRefused != null || signedBuildRefusal(row))) {
@@ -436,7 +445,7 @@ export function pushFenceReading({ root, env, spawn, head, project, key, inputs,
   const open = ends.find(item => !complete(item));
   if (open || !inputs) {
     const cause = open?.programs?.unresolved?.[0] ?? open?.bootstrap?.unresolved?.[0];
-    return refuse(open?.programs?.unavailable || open?.bootstrap?.unavailable ? 'read' : 'per-gate', `incomplete coverage${cause ? ` (${cause})` : ''}`, ruled.map(([, path]) => path));
+    return refuse(ends.some(item => item?.programs?.unavailable || item?.bootstrap?.unavailable) ? 'read' : 'per-gate', `incomplete coverage${cause ? ` (${cause})` : ''}`, ruled.map(([, path]) => path));
   }
   const programs = new Set(ends.flatMap(item => item.programs.paths));
   const local = ruled.filter(([kind]) => kind === 'GATE').map(([, path]) => [
