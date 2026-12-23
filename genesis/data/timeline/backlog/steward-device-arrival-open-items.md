@@ -5218,3 +5218,33 @@ Write a case that fails today for each before changing it.
 - Real-time signals are not handled for a task's orphans (see row 286).
 - A material task can hang while its last output is read.
 - The order in which log errors are reported changed.
+
+## Row 292, delta (2026-12-23): the cause was the process check, not the sizes (CURED by the change that carries this delta, pending its landing; owner: Shem)
+
+- Before it looked at a tree's age, the cleanup asked for each `node_modules` whether a process works there, and it
+  started one program per running process each time: 0.32 s per tree on Shem, for 1,924 trees, twice per pass. It
+  also measured every tree, although only outdated ones are removed.
+- Now the processes are read once, only outdated trees are measured, and the listing that is summed is the one that
+  is cleaned. Each tree is judged again just before it is removed. The step took 77 s on Shem, where the old one was
+  still running after 22 minutes.
+- Seen beside it: passes started one after another all day on Shem (2026-12-22 and 23, `pool.log`), and most freed
+  less than 1 KB. A pass still measures the whole pool each time. Next: read `pool.log` a day after the landing, and
+  only then decide whether a pass should also wait some time after the last one.
+
+## Row 281, delta (2026-12-23): cured, pending the landing (owner: Shem)
+
+- `pool_component_ok` now sets `LC_ALL=C`. The test runs where `en_US.UTF-8` exists; Shem does not have it, so the
+  ThinkPad's run is the one that counts.
+
+## Row 256, delta (2026-12-23): half cured, pending the landing (owner: Shem)
+
+- The parent repository now defaults to the checkout the tool belongs to when `/projects/elohim` does not exist.
+- `POOL_WORKTREES_DIR` keeps its default, `.claude/worktrees`. Worktrees on these devices live in `.worktrees`, and
+  the stewardship pass removes merged worktrees by itself at the end of a session. Pointing it there would let it
+  remove other sessions' copies, so that is the steward's to rule on.
+
+## Row 285, delta (2026-12-23): the proposed next step is withdrawn (proposed for closing; owner: Shem)
+
+- `gate-ark.mjs` leaves the installed ark out on purpose: the check is about the checkout's own ark, and the
+  installed one is whatever the device last landed.
+- The refusal already names its cure, `just gate elohim-ark`, and it comes within seconds. Nothing is left to build.
