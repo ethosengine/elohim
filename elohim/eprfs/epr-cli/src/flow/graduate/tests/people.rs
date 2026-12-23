@@ -2,6 +2,7 @@
 
 use std::collections::BTreeSet;
 
+use elohim_epr::signature::{SignatureCheck, SignatureEnvelope};
 use elohim_epr_rea::participants::SignerReading;
 use eprfs_core::DerivationBasis;
 use serde::Deserialize;
@@ -10,9 +11,9 @@ use super::super::evidence::{KeyHolder, KeyTies, MemberStanding, Members, Roster
 use super::super::frame::{encode, Bundle};
 use super::super::refusal::Code;
 use super::world::{
-    action, bound, brit, brit_hex, holochain, output, rostered, signed, ties, World,
+    action, bound, brit, brit_hex, holochain, keypair, note, output, rostered, signed, ties, World,
 };
-use crate::derivation_note::DERIVATION_EPOCH;
+use crate::derivation_note::{DERIVATION_DOMAIN, DERIVATION_EPOCH};
 
 /// The world with the named people's records and nobody else's.
 fn reproduced_by(names: &[&str]) -> World {
@@ -311,4 +312,27 @@ fn a_record_that_cannot_be_admitted_is_set_aside_and_stops_nothing() {
             "unknown-epoch:3"
         ]
     );
+}
+
+/// Ben's key signed the body of his passing record a second time, with another nonce. Signing here
+/// is deterministic, so a separate program made this signature.
+const SECOND_SIGNATURE: &str = "7aed5196069f3f29a1df99509f5dd9934f74da010fae9c30e5cb2978a92ac8644d5752eeda9926f274fef1c13b5efa90864f2223586ff86e259111c3bfbdb705";
+
+#[test]
+fn one_body_signed_twice_by_one_key_is_repeated_and_counts_once() {
+    let mut world = World::passing();
+    let body = world.body("ben", "output", DerivationBasis::Computed);
+    let sig = crate::device_key::hex_decode_lower(SECOND_SIGNATURE).expect("hex");
+    let sig = sig.try_into().expect("64 bytes");
+    let envelope = SignatureEnvelope::ed25519(&keypair("ben").public_key_bytes(), sig);
+    assert_eq!(
+        envelope.check(DERIVATION_DOMAIN, DERIVATION_EPOCH, &body),
+        SignatureCheck::Verified
+    );
+    let again = note(DERIVATION_EPOCH, envelope, &body);
+    assert!(!world.evidence.records.contains(&again));
+    world.evidence.records.push(again);
+    let bundle = world.proposal().bundle;
+    assert_eq!(bundle.counted.len(), 2);
+    assert_eq!(reasons(&bundle), ["repeated"]);
 }

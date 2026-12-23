@@ -356,17 +356,16 @@ impl Read {
             People::read(identities, keys.clone(), roots).map_err(|short| judged.short(short))?;
 
         let builder = Signer::HolochainAgent(terms.result.signer.as_str().to_string());
-        let mut memberships = BTreeMap::new();
-        for root in keys
+        let shown: BTreeSet<ActionHash> = keys
             .iter()
             .filter_map(|key| people.person(key).ok())
             .chain(people.builder(&builder).ok())
             .chain(actor.steward.clone())
-        {
-            if !memberships.contains_key(&root) {
-                let membership = judged.whole(reader.membership(&terms.space, &root))?;
-                memberships.insert(root, membership);
-            }
+            .collect();
+        let mut memberships = BTreeMap::new();
+        for root in shown {
+            let membership = judged.whole(reader.membership(&terms.space, &root))?;
+            memberships.insert(root, membership);
         }
         Ok(Self {
             evidence,
