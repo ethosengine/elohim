@@ -10406,7 +10406,7 @@ impl HttpServer {
                             // head-declaration act, and it must keep moving the
                             // head deliberately. The heal-class re-author sweeps
                             // preserve instead; see `HeadElection`.
-                            services.content.update_via_conductor(
+                            services.content.update_via_conductor_with_receipt(
                                 &hc,
                                 content_id,
                                 view,
@@ -10414,6 +10414,7 @@ impl HttpServer {
                             ),
                         )
                         .await
+                        .map(|(row, action)| crate::views::authored_content_view(row, action))
                     }
                     (true, None) => {
                         // A notarized change (blob_hash/reach) needs the
@@ -10430,7 +10431,10 @@ impl HttpServer {
                             "Conductor bridge unavailable; cannot re-notarize content change",
                         ));
                     }
-                    (false, _) => services.content.update(content_id, view),
+                    (false, _) => services
+                        .content
+                        .update(content_id, view)
+                        .map(ContentWithTagsView::from),
                 };
 
                 // Pattern Z.B.1 bridge: refresh the in-memory slug_index so the
@@ -10446,9 +10450,7 @@ impl HttpServer {
                     self.load_slug_index().await;
                 }
 
-                Ok(response::from_result(
-                    update_result.map(ContentWithTagsView::from),
-                ))
+                Ok(response::from_result(update_result))
             }
             Method::DELETE => {
                 let result = services.content.delete_cascade(content_id);

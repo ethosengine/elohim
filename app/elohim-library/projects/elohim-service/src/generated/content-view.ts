@@ -123,6 +123,10 @@ export interface ContentView {
    */
   tags: string[];
   /**
+   * Only on the answer to PATCH /db/content/{id}, and only when that request wrote a version through the conductor: the action hash of that version. Written, not elected: dhtAnchorHash is the row a moment later and can already name another version. OPTIONAL: absent on every read, on a patch that wrote no version, and from a peer that predates the field; a caller that needs its own version MUST refuse on absence and not fall back to dhtAnchorHash.
+   */
+  authoredActionHash?: string;
+  /**
    * Liveness of dhtAnchorHash against the serving node's CURRENT conductor incarnation: 'live' | 'dead' | 'unverified'. dhtAnchorHash answers 'was this ever authored?'; this answers 'can anybody still produce the action behind it?' — they diverge after a conductor re-key, where the hash survives in the kept projection but the chain that signed it does not. OPTIONAL: absent/null means a serving node that predates the liveness projection; consumers MUST read that as 'unverified', never as 'dead'.
    */
   dhtAnchorState?: string | null;

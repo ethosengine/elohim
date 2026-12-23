@@ -282,13 +282,23 @@ pub struct ContentGraphView {
 /// row's tags (ruling R-S5, so `/db/content` stops dropping them), a second declaration emitted
 /// `tags` TWICE on the wire and generated a TypeScript type with a duplicate identifier. The
 /// tags field belongs to `ContentView`; this type stays as the name its one write surface
-/// (`PATCH /db/content/{id}`) and the TS consumers already use, and the wire shape is unchanged.
+/// (`PATCH /db/content/{id}`) and the TS consumers already use. Beside the row it can name the
+/// version that the PATCH wrote ([`Self::authored_action_hash`]).
 #[derive(Debug, Clone, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "../../../elohim/sdk/storage-client-ts/src/generated/")]
 pub struct ContentWithTagsView {
     #[serde(flatten)]
     pub content: ContentView,
+    /// The action hash of the version this request itself wrote. The rest of the answer is the row
+    /// as it stood a moment later: another write can have moved `dhtAnchorHash`, and beneath an
+    /// earned head the body stays the earned one, so neither says which version is the caller's.
+    ///
+    /// It says that the version was written, not that an election chose it. Absent when the
+    /// request wrote no version through the conductor.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub authored_action_hash: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, TS)]
