@@ -28,7 +28,7 @@
 //! appends a release naming its commitment, its `valid_until` passes, or when the miss it answers
 //! is no longer open in `misses::open_misses`: a
 //! `gate-verdict@1` for its project and closure (green or red) folded from this device or an
-//! admitted one, or its intent landed, withdrawn, dismissed or superseded by the device that
+//! admitted one (for a measurement, only the result of a claim on that same miss), or its intent landed, withdrawn, dismissed or superseded by the device that
 //! announced it. A carry is written only on an open miss.
 //!
 //! **Two devices that claim at once** each see only their own claim until the exchange carries
@@ -1717,8 +1717,9 @@ fn writer(event: &FlowEvent) -> Option<Option<&str>> {
 
 /// Whether the miss `(intent, project, closure)` is settled, by exactly the rule `open_misses`
 /// folds, so a carry and a miss settle by one rule: a `gate-verdict@1` for that project and
-/// closure (green or red) from this or an admitted device, or the intent landed, withdrawn,
-/// dismissed or superseded by its announcer. A miss no event ever posted is settled too, since
+/// closure (green or red) from this or an admitted device (for a measurement, only the result of a
+/// claim on that same miss), or the intent landed, withdrawn, dismissed or superseded by its
+/// announcer. A miss no event ever posted is settled too, since
 /// there is nothing open to carry.
 ///
 /// The rule has one home, `misses::miss_settled`, which also settles an older intent's misses

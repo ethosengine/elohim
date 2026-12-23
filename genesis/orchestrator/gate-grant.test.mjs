@@ -77,6 +77,15 @@ test('an admitting answer with exit 0 admits, asked with the sibling device, pro
   }
 });
 
+test('a named carry claim is passed on, and only then', () => {
+  const f = spawnWith({ status: 0, stdout: answer(true, 'steward-device') });
+  grantAdmission({ ...ask, carry: 'bafyclaim', spawn: f.spawn });
+  grantAdmission({ ...ask, spawn: f.spawn });
+  const [named, plain] = f.admits().map(call => call.args);
+  assert.deepEqual(named.slice(named.indexOf('--device')), ['--device', DID, '--carry', 'bafyclaim', '--json', '--root', '/device']);
+  assert.ok(!plain.includes('--carry'));
+});
+
 test('own asks with --own and never --device', () => {
   const f = spawnWith({ status: 0, stdout: answer(true, 'own-device', { asOf: '2026-11-28T10:00:00Z' }) });
   const result = grantAdmission({ ...ask, device: null, own: true, spawn: f.spawn });

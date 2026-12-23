@@ -98,7 +98,14 @@ pub(crate) fn drawable(produced_commit: &str, verified: &VerifiedDerivation) -> 
             verified.input_form
         ));
     }
-    let result = &verified.result;
+    full_keyed_pass(produced_commit, &verified.result)
+}
+
+/// The signed result is a full keyed pass for `produced_commit`.
+pub(crate) fn full_keyed_pass(
+    produced_commit: &str,
+    result: &serde_json::Value,
+) -> Result<(), String> {
     let text = |name: &str| result.get(name).and_then(serde_json::Value::as_str);
     if result.get("v").and_then(serde_json::Value::as_u64) != Some(1)
         || text("verdict") != Some("pass")
@@ -341,6 +348,7 @@ mod tests {
             drawable(COMMIT, &record).unwrap_err()
         };
         assert!(refused(|r| r.basis = "claimed".into()).starts_with("produce-basis:"));
+        assert!(refused(|r| r.basis = "under-grant".into()).starts_with("produce-basis:"));
         assert!(refused(|r| r.deterministic = false).starts_with("produce-not-deterministic:"));
         assert!(refused(|r| r.input_form = "raw".into()).starts_with("produce-input-form:"));
         for (name, value) in [

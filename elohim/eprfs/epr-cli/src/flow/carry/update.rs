@@ -22,8 +22,9 @@
 //!    it) both before and after the flow log is read, on the same channel root, and this device's
 //!    clock has not gone back behind that fold;
 //! 5. the signer's own folded grant `Cite` covers the project and the ref now;
-//! 6. no verdict from this device or an admitted one is red for the commit under any project, or for
-//!    the project and closure under any commit or none;
+//! 6. the project is a gate and not a measurement, and no verdict from this device or an admitted
+//!    one is red for the commit under any project, or for the project and closure under any commit
+//!    or none; a measurement's own verdict ([`is_measurement`]) counts for neither side;
 //! 7. the signer itself recorded a green for exactly this project, closure and commit; every such
 //!    green agrees with the signer's own carrier records for it, if there are any, and states a time
 //!    no later than the exit they saw; and any derivation it carries holds and signs a full keyed
@@ -87,10 +88,12 @@ use super::admit::{
 };
 use super::grant::{grant_is_voided, inspect_grant, one_slot, read_records, GrantCheckBasis};
 use super::DeviceFold;
+use crate::artifact::gate_produce::is_measure;
 use crate::artifact::gate_use::drawable;
 use crate::covenant::glob_matches;
 use crate::flow::note::{MEASURE_SLOT_PREFIX, REASON_SLOT_PREFIX};
 use crate::flow::{flag_hint, intend, parse_global, FlowError, FlowResult, ADMIT_UPDATE_USAGE};
+use crate::peer::signed_build::{self, SignedBuildClaim};
 use crate::peer::verdict_derivation::{judge, DerivationClaim, VerifiedDerivation};
 
 /// The closed set of answers. One admits; every other one refuses.
@@ -441,13 +444,19 @@ fn candidate_is_green(
     request: &UpdateRequest<'_>,
     me: &str,
 ) -> Result<Basis, Refusal> {
+    if is_measure(request.project) {
+        return Err(refusal(
+            UpdateReason::CandidateUntested,
+            "the project is a gate, not a measurement",
+        ));
+    }
     let verdicts: Vec<&FlowEvent> = records
         .iter()
         .filter_map(|(_, record)| match record {
             FlowRecord::Event(event) => Some(event),
             _ => None,
         })
-        .filter(|event| bears_on_candidate(event, request))
+        .filter(|event| bears_on_candidate(event, request) && !is_measurement(event, request, me))
         .collect();
     if verdicts.iter().any(|&event| {
         is_heard(event, request, me) && env_values(event, "success").as_slice() != ["true"]
@@ -522,6 +531,7 @@ fn carrier_dispute(
         closure: request.closure,
         commit: request.commit,
         source,
+        carry: None,
         me: request.me,
         admits: request.admits,
     };
@@ -585,6 +595,27 @@ fn bears_on_candidate(event: &FlowEvent, request: &UpdateRequest<'_>) -> bool {
         .any(|slot| slot.strip_prefix(MEASURE_SLOT_PREFIX) == Some(GATE_VERDICT_MEASURE))
         && (names("commit", request.commit)
             || (names("project", request.project) && names("closure", request.closure)))
+}
+
+/// A verdict of the measure class, which says nothing of whether the commit passes its gates.
+///
+/// Three things on the row must agree, and any doubt leaves it a gate verdict, so that a red still
+/// refuses: its one `env:project` is exactly a name of the closed list
+/// ([`crate::artifact::gate_produce::is_measure`]); it does not name the closure asked about, which
+/// is a gate's; and a signed build note, if it carries one, verifies, which binds the note's step
+/// `gate:<project>`, closure, commit and success to the row. A label of any other kind is not read.
+///
+/// A red has no signed derivation, so a device that writes a wholly false measure row, note left
+/// out, is believed. It gains nothing by that: it could as well have recorded no red.
+fn is_measurement(event: &FlowEvent, request: &UpdateRequest<'_>, me: &str) -> bool {
+    let named = matches!(env_values(event, "project").as_slice(), [one] if is_measure(one));
+    let via = folding_devices(event).first().copied().unwrap_or(me);
+    named
+        && !env_values(event, "closure").contains(&request.closure)
+        && !matches!(
+            signed_build::judge(event, via),
+            SignedBuildClaim::Refused(_)
+        )
 }
 
 /// A green folded from the signer alone, each of its naming slots stated exactly once.
@@ -958,6 +989,123 @@ mod tests {
         };
         assert_eq!(red_from(RECEIVER), UpdateReason::CandidateRed);
         assert_eq!(red_from(STRANGER), UpdateReason::Admitted);
+    }
+
+    /// A verdict of the measure project on the asked commit, at a closure of its own.
+    fn measured(success: &str, via: &str) -> FlowEvent {
+        let mut event = verdict(success, via);
+        for slot in &mut event.classified_as {
+            if slot == "env:project=eprfs" {
+                *slot = "env:project=measure-build-forecast".into();
+            } else if slot == "env:closure=closure-a" {
+                *slot = "env:closure=closure-m".into();
+            }
+        }
+        event
+    }
+
+    fn reason_beside(event: FlowEvent) -> UpdateReason {
+        answer(vec![cite(FROM, UNTIL), event], at("11")).reason
+    }
+
+    #[test]
+    fn a_red_measurement_is_no_veto_and_a_red_gate_still_is() {
+        for via in [SIGNER, SIBLING, RECEIVER] {
+            assert_eq!(
+                reason_beside(measured("false", via)),
+                UpdateReason::Admitted
+            );
+            let gate = verdict("false", via);
+            assert_eq!(reason_beside(gate.clone()), UpdateReason::CandidateRed);
+            // The measurement hides no gate red beside it.
+            let events = vec![cite(FROM, UNTIL), measured("false", via), gate];
+            assert_eq!(answer(events, at("11")).reason, UpdateReason::CandidateRed);
+        }
+        let here = recorded_here(measured("false", SIGNER));
+        assert_eq!(reason_beside(here), UpdateReason::Admitted);
+    }
+
+    /// Only the exact project name, said once, away from the asked closure and with no build note
+    /// that says otherwise, reads as a measurement.
+    #[test]
+    fn a_gate_red_labelled_as_a_measure_still_refuses() {
+        let with = |mut event: FlowEvent, slot: &str| {
+            event.classified_as.insert(2, slot.into());
+            event
+        };
+        let named = |project: &str| {
+            let mut event = measured("false", SIGNER);
+            for slot in &mut event.classified_as {
+                if slot.starts_with("env:project=") {
+                    *slot = format!("env:project={project}");
+                }
+            }
+            event
+        };
+        let gate = verdict("false", SIGNER);
+        let mut asked_closure = measured("false", SIGNER);
+        for slot in &mut asked_closure.classified_as {
+            if slot.starts_with("env:closure=") {
+                *slot = "env:closure=closure-a".into();
+            }
+        }
+        for (name, event) in [
+            ("a class slot", with(gate.clone(), "env:runClass=measure")),
+            (
+                "both names",
+                with(gate, "env:project=measure-build-forecast"),
+            ),
+            ("a like name", named("measure-eprfs")),
+            ("a longer name", named("measure-build-forecast ")),
+            ("no name", named("")),
+            ("the asked closure", asked_closure),
+            (
+                "both closures",
+                with(measured("false", SIGNER), "env:closure=closure-a"),
+            ),
+            (
+                "a build note that does not vouch for it",
+                with(measured("false", SIGNER), "env:buildNote=AAAA"),
+            ),
+        ] {
+            assert_eq!(reason_beside(event), UpdateReason::CandidateRed, "{name}");
+        }
+    }
+
+    /// Asked about the measure project itself, its green tests no candidate.
+    #[test]
+    fn a_green_measurement_admits_nothing() {
+        let mut grant_cite = cite(FROM, UNTIL);
+        for slot in &mut grant_cite.classified_as {
+            if slot == "env:project=eprfs" {
+                *slot = "env:project=measure-build-forecast".into();
+            }
+        }
+        let records: Vec<(Cid, FlowRecord)> = [grant_cite, measured("true", SIGNER)]
+            .into_iter()
+            .map(|event| {
+                let record = FlowRecord::Event(event);
+                (record.cid().unwrap(), record)
+            })
+            .collect();
+        let answer = admit_update(
+            &records,
+            &UpdateRequest {
+                signer: SIGNER,
+                grant: &grant(),
+                project: "measure-build-forecast",
+                closure: "closure-m",
+                commit: COMMIT,
+                git_ref: "refs/heads/self/fixture",
+                me: Some(RECEIVER),
+                admits: &|device: &str| device == SIGNER,
+                signer_folded_at: Some(0),
+                clauses: ClauseReading::NotHeld,
+                now: at("11"),
+            },
+        );
+        assert_eq!(answer.reason, UpdateReason::CandidateUntested, "{answer:?}");
+        assert!(!answer.admit);
     }
 
     /// A revocation counts from every device this one hears, not from the signer alone, and a time

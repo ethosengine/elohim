@@ -1,8 +1,9 @@
-// The two gates execute a fixed program in a private projection. Carry reads
+// Each row runs a fixed program in a private projection: two TypeScript gates
+// and one measurement (a cucumber feature that needs no household). Carry reads
 // only immutable objects. A developer's local gate still sees working edits.
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { namedEnv, runTop } from './suite-env.mjs';
@@ -15,6 +16,7 @@ const epr = 'elohim/sdk/epr-ts';
 const fs = 'elohim/eprfs/eprfs-ts';
 const sdk = 'elohim/sdk/storage-client-ts';
 const seed = 'genesis/seeder';
+const a2o = 'genesis/a2o';
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
 const tools = ['@types/node', 'typescript'];
 const modules = {
@@ -25,6 +27,11 @@ const modules = {
   [seed]: [...tools, '@elohim/storage-client', '@holochain/client', '@msgpack/msgpack', '@noble/hashes', 'multiformats',
     'ws', 'yaml', '@types/ws', 'playwright', 'tsx', 'vitest'],
 };
+const measureModules = {
+  '.': ['picomatch', 'tsx'],
+  [a2o]: ['@cucumber/cucumber'],
+  'genesis/orchestrator': ['yaml'],
+};
 export const tsLauncher = 'genesis/orchestrator/gate-typescript.mjs';
 export const tsGates = [
   { project: 'epr-ts', file: 'justfile', recipe: '_gate-epr-ts', dir: epr, kind: 'root-just',
@@ -33,6 +40,13 @@ export const tsGates = [
   { project: 'genesis', file: seed + '/justfile', recipe: 'gate', dir: seed, kind: 'just',
     manifest: 'genesis/build-manifest.json', line: 'node ../orchestrator/gate-typescript.mjs genesis',
     packages: '7d2d8f14b3bc3c2d5440e2d47c169fa82be06b49332da9191146f7e4497e2ee5' },
+  // A measurement, not a gate (its step is class `measure`): nothing selects it and nothing reuses it.
+  // `scenarios` is the number of scenarios that must run and pass; any other number is a failure.
+  { project: 'measure-build-forecast', file: 'justfile', recipe: '_gate-measure-build-forecast', dir: a2o, kind: 'root-just',
+    manifest: 'genesis/build-manifest.json', line: 'node genesis/orchestrator/gate-typescript.mjs measure-build-forecast',
+    packages: 'f30501b50e90d7263627f4be61dcccae186ce0bf939da3a317a651cdbe4fc34c',
+    measure: { profile: 'build-forecast', feature: 'features/devflow/build-forecast.feature',
+      steps: 'steps/devflow/build-forecast.steps.ts', scenarios: 1 } },
 ];
 
 export function checkTsAncestors(dir) {
@@ -45,7 +59,19 @@ export function checkTsAncestors(dir) {
   }
 }
 
+// The feature imports sprint-forecast.mjs, which imports about thirty orchestrator modules. The view
+// takes every top-level module except the tests, so a new import there cannot break the measurement.
+function measureMatcher({ feature, steps }) {
+  const files = new Set(['.ci-ignore', 'pnpm-lock.yaml', 'pnpm-workspace.yaml',
+    ...['cucumber.mjs', 'mesh-profile.mjs', 'package.json', 'tsconfig.json', feature, steps].map(name => a2o + '/' + name),
+    ...['package.json', 'gate-bootstrap-inventory.json', 'scripts/build-note-epochs.json', 'scripts/brit-attest.mjs']
+      .map(name => 'genesis/orchestrator/' + name)]);
+  const module = path => /^genesis\/orchestrator\/[^/]+\.mjs$/.test(path) && !path.endsWith('.test.mjs');
+  return { paths: [...files, ':(glob)genesis/orchestrator/*.mjs'], has: path => files.has(path) || module(path), inside: () => false };
+}
+
 export function tsMatcher(gate) {
+  if (gate.measure) return measureMatcher(gate.measure);
   const helpers = ['gate-typescript', 'suite-env', 'suite-inventory', 'device-epr', 'gate-input-audit',
     'gate-read-recipe', 'pipeline-registry', 'manifest-utils'].map(name => 'genesis/orchestrator/' + name + '.mjs');
   const paths = [...helpers, 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'elohim/epr/tests/vectors',
@@ -61,10 +87,26 @@ export function tsMatcher(gate) {
 }
 
 export function tsPackages(root, gate, lock) {
-  const closure = packageClosure(root, gate.dir === seed ? modules : { [epr]: modules[epr] });
+  const wanted = gate.measure ? measureModules : gate.dir === seed ? modules : { [epr]: modules[epr] };
+  const closure = packageClosure(root, wanted);
   checkLockVersions(closure, lock, { root });
-  const digest = closureDigest(closure, root, { omitBin: true });
+  const digest = closureDigest(closure, root, { omitBin: true, ...(gate.measure && { readFile: withoutEsbuildBin }) });
   return { closure, digest };
+}
+
+// A carrier installs with lifecycle scripts off and a desk may not, and esbuild's own install script
+// rewrites its `bin/esbuild`. That file is never run here (the library runs the @esbuild/<platform>
+// binary, which is in the closure), so a measurement reads it as empty and its private copy is empty.
+const isEsbuildBin = path => path.endsWith('/node_modules/esbuild/bin/esbuild');
+const withoutEsbuildBin = path => isEsbuildBin(path) ? Buffer.alloc(0) : readFileSync(path);
+
+function emptyEsbuildBin(closure, dest) {
+  for (const pkg of closure.packages) {
+    const path = join(dest, pkg, 'bin/esbuild');
+    if (!isEsbuildBin(path) || !lstatSync(path, { throwIfNoEntry: false })) continue;
+    rmSync(path);
+    writeFileSync(path, '', { mode: 0o755 });
+  }
 }
 
 // A carried result is specific to the executable in the launcher's fixed PATH.
@@ -99,6 +141,30 @@ export function tsInventory(root, commit, gate, env = gitEnv()) {
   return { entries, closure, digest: verifyTools(gate, entries, digest) };
 }
 
+/**
+ * The number of scenarios that ran and passed, from cucumber's JSON report. Cucumber exits 0 when it
+ * ran nothing and when it skipped everything, so its exit status alone is no result.
+ */
+export function passedScenarios(report, declared) {
+  const scenarios = report.flatMap(feature => feature.elements ?? []).filter(row => row.type === 'scenario');
+  const passed = scenarios.filter(row => row.steps?.length && row.steps.every(step => step.result?.status === 'passed')).length;
+  if (scenarios.length !== declared || passed !== declared) {
+    throw new Error(`expected ${declared} passed scenario(s); ${scenarios.length} ran and ${passed} passed`);
+  }
+  return passed;
+}
+
+function runMeasure(gate, scratch, node) {
+  const { profile, scenarios } = gate.measure;
+  const report = join(scratch, 'report.json');
+  node(gate.dir, '@cucumber/cucumber/bin/cucumber.js', '--profile', profile, '--format', 'json:' + report);
+  const passed = passedScenarios(JSON.parse(readFileSync(report, 'utf8')), scenarios);
+  process.stdout.write(`[measure] ${gate.project}: ${passed} scenario(s) passed\n`);
+  // A carrier's receipt names the count; gate-runner.mjs gives the directory for a carried run only.
+  const out = process.env.GATE_CORPUS_RESULT;
+  if (out) writeFileSync(join(out, 'scenarios'), passed + '\n');
+}
+
 function run(root, gate, scratch, commit) {
   checkTsAncestors(scratch);
   const dest = join(scratch, 'view');
@@ -126,6 +192,7 @@ function run(root, gate, scratch, commit) {
   }
   if (linksOutside(dest).length) throw new Error('external input link');
   copyClosure(closure, dest, { root, omitBin: true });
+  if (gate.measure) emptyEsbuildBin(closure, dest);
   if (linksOutside(dest).length) throw new Error('external package link');
   const staged = tsPackages(dest, gate, readFileSync(join(dest, 'pnpm-lock.yaml'), 'utf8'));
   if (commit && verifyTools(gate, view.entries, staged.digest) !== view.digest) {
@@ -133,6 +200,10 @@ function run(root, gate, scratch, commit) {
   }
   const node = (dir, tool, ...args) => invoke(process.execPath, [join(dest, dir, 'node_modules', tool), ...args], join(dest, dir));
   const build = (dir, ...args) => node(dir, 'typescript/bin/tsc', ...args);
+  if (gate.measure) {
+    runMeasure(gate, scratch, node);
+    return;
+  }
   build(epr);
   if (gate.dir === seed) {
     build(fs);

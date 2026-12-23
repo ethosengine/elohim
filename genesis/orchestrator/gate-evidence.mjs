@@ -2182,7 +2182,7 @@ export function emitGateVerdict(project, key, {
   const sha = gitRead(root, ['rev-parse', '--verify', `${commit}^{commit}`], spawn)?.trim();
   if (!sha) return failed(`commit ${commit} does not resolve`);
   const identity = buildPutIdentity(put?.stdout);
-  if (success && carried?.grant && project.name === 'eprfs-live-corpus') {
+  if (success && carried?.grant && ['eprfs-live-corpus', 'measure-build-forecast'].includes(project.name)) {
     if (!native?.corpus?.targets || !carried.carry) return failed('missing corpus receipt');
     const receipt = {
       project: project.name, commit: sha, closure: key, attestationId: identity.attestationId,

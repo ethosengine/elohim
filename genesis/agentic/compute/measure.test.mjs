@@ -7,7 +7,7 @@
 // script's own argument handling.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { readFileSync, mkdtempSync, mkdirSync, writeFileSync, chmodSync, rmSync } from "node:fs";
 import { dirname, resolve, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -64,7 +64,7 @@ test("measure.sh parses cleanly", () => {
 
 test("dry-run derives the task bound from this pod's real cgroup ceiling, not the builder's own understating defaults", () => {
   const { cpuMillis, memoryBytes } = expectedCgroupBounds();
-  const output = runDry([FEATURE_GENESIS_A2O_PREFIXED]);
+  const output = runDry([FEATURE_GENESIS_A2O_PREFIXED, "--on", "jessica"]);
   assert.match(output, new RegExp(`--cpu-millis ${cpuMillis} --memory-bytes ${memoryBytes}\\b`));
   assert.match(
     output,
@@ -73,7 +73,7 @@ test("dry-run derives the task bound from this pod's real cgroup ceiling, not th
 });
 
 test("an explicit MEASURE_CPU_MILLIS/MEASURE_MEMORY_BYTES/MEASURE_TIMEOUT_SECONDS overrides the cgroup derivation and is labelled env", () => {
-  const output = runDry([FEATURE_GENESIS_A2O_PREFIXED], {
+  const output = runDry([FEATURE_GENESIS_A2O_PREFIXED, "--on", "jessica"], {
     MEASURE_CPU_MILLIS: "4000",
     MEASURE_MEMORY_BYTES: "1000000",
     MEASURE_TIMEOUT_SECONDS: "900",
@@ -88,7 +88,7 @@ test("an explicit MEASURE_CPU_MILLIS/MEASURE_MEMORY_BYTES/MEASURE_TIMEOUT_SECOND
 test("genesis/a2o-prefixed, a2o-relative and repo-root-absolute feature paths all resolve to the same --feature line", () => {
   const expected = new RegExp(`--feature ${FEATURE_A2O_RELATIVE.replace(/[.]/g, "\\.")}\\b`);
   for (const form of [FEATURE_GENESIS_A2O_PREFIXED, FEATURE_A2O_RELATIVE, FEATURE_REPO_ABSOLUTE]) {
-    const output = runDry([form]);
+    const output = runDry([form, "--on", "jessica"]);
     assert.match(output, expected, `feature form '${form}' did not print the expected --feature line`);
   }
 });
@@ -123,7 +123,7 @@ function assertCapacityGrantCoversRewrittenFile(filename) {
 
   try {
     assert.throws(
-      () => runDry([FEATURE_GENESIS_A2O_PREFIXED], { MEASURE_REPORTS_DIR: tempReports }),
+      () => runDry([FEATURE_GENESIS_A2O_PREFIXED, "--on", "jessica"], { MEASURE_REPORTS_DIR: tempReports }),
       (error) => {
         assert.equal(error.status, 2);
         assert.match(error.stdout.toString(), chmodLine);
@@ -134,7 +134,7 @@ function assertCapacityGrantCoversRewrittenFile(filename) {
 
     // Simulate the operator running the printed chmod line.
     chmodSync(blockedPath, 0o646);
-    const output = runDry([FEATURE_GENESIS_A2O_PREFIXED], { MEASURE_REPORTS_DIR: tempReports });
+    const output = runDry([FEATURE_GENESIS_A2O_PREFIXED, "--on", "jessica"], { MEASURE_REPORTS_DIR: tempReports });
     assert.doesNotMatch(output, chmodLine);
   } finally {
     rmSync(tempReports, { recursive: true, force: true });
@@ -174,7 +174,7 @@ for (const feature of [
 ]) {
   test(`${feature} refuses before submit: owns processes (processControl), not delegatable`, () => {
     assert.throws(
-      () => runDry([feature]),
+      () => runDry([feature, "--on", "jessica"]),
       (error) => {
         assert.equal(error.status, 2);
         const stderr = error.stderr.toString();
@@ -194,7 +194,7 @@ for (const feature of [
 
 test("a /proc-reading lane (name-routing) refuses before submit with its evidence line", () => {
   assert.throws(
-    () => runDry(["features/dataplane/name-routing.feature"]),
+    () => runDry(["features/dataplane/name-routing.feature", "--on", "jessica"]),
     (error) => {
       assert.equal(error.status, 2);
       assert.match(error.stderr.toString(), /reads household processes' \/proc .* not delegatable to a guest; run it locally/);
@@ -224,7 +224,7 @@ test("a runtime-config.toml reset to 0644 by the storage's rename-rewrite is nam
     }
     const env = { MESH_DIR: mesh, MEASURE_REPORTS_DIR: reports };
     assert.throws(
-      () => runDry([FEATURE_A2O_RELATIVE], env),
+      () => runDry([FEATURE_A2O_RELATIVE, "--on", "jessica"], env),
       (error) => {
         assert.equal(error.status, 2);
         const stderr = error.stderr.toString();
@@ -234,7 +234,7 @@ test("a runtime-config.toml reset to 0644 by the storage's rename-rewrite is nam
       },
     );
     for (const peer of ["matthew", "jessica", "james"]) chmodSync(join(mesh, peer, "runtime-config.toml"), 0o646);
-    assert.doesNotMatch(runDry([FEATURE_A2O_RELATIVE], env), /chmod o\+w/);
+    assert.doesNotMatch(runDry([FEATURE_A2O_RELATIVE, "--on", "jessica"], env), /chmod o\+w/);
   } finally {
     rmSync(mesh, { recursive: true, force: true });
     rmSync(reports, { recursive: true, force: true });
@@ -275,4 +275,35 @@ test("grant --recipient refuses a value that is not an agent key", () => {
       },
     );
   }
+});
+
+// Station F4: with no --on, a listed feature goes to measure-carry.mjs and never near a household.
+const CARRIED = "features/devflow/build-forecast.feature";
+
+test("a carried feature with no --on takes the carry path in all three path forms and reads no household", () => {
+  for (const form of [CARRIED, `genesis/a2o/${CARRIED}`, resolve(REPO_ROOT, "genesis/a2o", CARRIED)]) {
+    // -x prints every command measure.sh ran.
+    const run = spawnSync("bash", ["-x", MEASURE_SH, form], {
+      cwd: REPO_ROOT, env: { ...process.env, MEASURE_DRY_RUN: "1" }, encoding: "utf8",
+    });
+    assert.equal(run.status, 0, run.stderr);
+    assert.match(run.stdout, /would ask siblings to carry measure-build-forecast .*else run it here/);
+    assert.doesNotMatch(run.stderr, /hc-mesh|mesh_seed_env|peer_agent_key|berth/);
+  }
+});
+
+test("a feature that is not listed is refused without --on, naming the same-host form, before any household read", () => {
+  const run = spawnSync("bash", ["-x", MEASURE_SH, FEATURE_A2O_RELATIVE], {
+    cwd: REPO_ROOT, env: { ...process.env, MEASURE_DRY_RUN: "1" }, encoding: "utf8",
+  });
+  assert.equal(run.status, 2);
+  assert.match(run.stderr, /not in carried-features\.json.*--on jessica.*same host.*moves no load off this device/);
+  assert.doesNotMatch(run.stderr, /hc-mesh|mesh_seed_env/);
+});
+
+test("--on jessica is labelled a same-host run", () => {
+  const run = spawnSync("bash", [MEASURE_SH, FEATURE_A2O_RELATIVE, "--on", "jessica"], {
+    cwd: REPO_ROOT, env: { ...process.env, MEASURE_DRY_RUN: "1" }, encoding: "utf8",
+  });
+  assert.match(run.stderr, /--on jessica is a same-host run/);
 });

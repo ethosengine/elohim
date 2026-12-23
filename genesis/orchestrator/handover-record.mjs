@@ -27,6 +27,7 @@
 // 2 the input is not a hand-over batch.
 
 import { spawnSync } from 'node:child_process';
+import { createHash, randomUUID } from 'node:crypto';
 import { closeSync, fstatSync, fsyncSync, ftruncateSync, mkdirSync, openSync, readFileSync, writeSync } from 'node:fs';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -362,6 +363,47 @@ export function postMisses(record, projects, {
     crossed = `hand-over: posted locally; the crossing read failed (${String(error?.message || error).split('\n')[0]}): whether the misses crossed is not known; read \`epr peer status\``;
   }
   return crossed ? `${posted}\n[pre-push] ${crossed}` : posted;
+}
+
+/**
+ * Ask siblings to carry one measurement: one new intent, one miss on it, a wait of `waitS` from now.
+ * The native writer returns the old event for a repeat of (intent, commit, ref, miss), and one change
+ * holds one live intent. So each ask gets its own change id, and the same commit can be asked again.
+ * Nothing here reads or replaces the landing's own intent. The intent names one tree as both its
+ * base and its result, because a measurement has nothing to land.
+ */
+export function postMeasureMiss({
+  root, store, epr, commit, ref, project, closure, seconds, waitS,
+  spawn = spawnSync, now = Date.now, nonce = randomUUID(),
+}) {
+  if (!OID.test(commit)) throw new Error('the measured commit is not a full commit id');
+  if (!ref?.startsWith('refs/heads/self/')) throw new Error('self destination unavailable');
+  const tree = run(spawn, 'git', ['rev-parse', `${commit}^{tree}`], root).trim();
+  if (!OID.test(tree)) throw new Error('head tree unavailable');
+  const change = `I${createHash('sha1').update(['measure', project, commit, nonce].join('\n')).digest('hex')}`;
+  const tail = ['--root', store, '--json'];
+  const raised = JSON.parse(run(spawn, epr, [
+    'flow', 'intend', '--change', change, '--tree', tree, '--base', tree, '--class', 'low',
+    '--closure', `${project}=${closure}`, ...tail,
+  ], root));
+  if (typeof raised?.intent !== 'string' || !raised.intent) throw new Error('epr raise returned no intent');
+  const waitUntil = Math.floor(now() / 1000) + waitS;
+  try {
+    const posted = JSON.parse(run(spawn, epr, [
+      'flow', 'intend', '--misses', raised.intent, '--commit', commit, '--ref', ref,
+      '--miss', `${project}=${closure}`, '--p90', `${project}=${seconds}`, '--wait-until', String(waitUntil), ...tail,
+    ], root));
+    if (typeof posted?.event !== 'string' || !posted.event) throw new Error('epr posted no miss event');
+    return { intent: raised.intent, event: posted.event, change, waitUntil };
+  } catch (error) {
+    try { withdrawMeasureMiss({ root, store, epr, intent: raised.intent, why: 'the miss was not posted', spawn }); } catch { /* the first error is the cause */ }
+    throw error;
+  }
+}
+
+/** Close one measurement's own intent, so that no sibling starts it after the asker has stopped waiting. */
+export function withdrawMeasureMiss({ root, store, epr, intent, why, spawn = spawnSync }) {
+  run(spawn, epr, ['flow', 'intend', '--withdraw', intent, '--why', why, '--root', store, '--json'], root);
 }
 
 /**

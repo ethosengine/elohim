@@ -8,7 +8,8 @@
 # Sub-verbs:
 #   measure.sh grant  --on jessica|adam
 #   measure.sh worker --on jessica|adam
-#   measure.sh <feature-path> [--on jessica|adam] [--gap <id>]
+#   measure.sh <feature-path>                       a sibling device carries it, else it runs here
+#   measure.sh <feature-path> --on jessica|adam [--gap <id>]      jessica: a guest on this same host
 #   measure.sh status
 #   measure.sh poll
 #   measure.sh fixture --on jessica|adam <feature-path>
@@ -28,15 +29,22 @@ PROVIDERS_JSON="$HERE/providers.json"
 WORKSPACE_MJS="$HERE/workspace.mjs"
 WORKER_MJS="$HERE/worker.mjs"
 BUILD_STAGE_MJS="$HERE/stage/build-stage-task.mjs"
+MEASURE_CARRY_MJS="$HERE/measure-carry.mjs"
 
 usage() {
   cat >&2 <<'USAGE'
 usage: measure.sh grant  --on jessica|adam [--renew] [--recipient <agent key>]
        measure.sh worker --on jessica|adam
-       measure.sh <feature-path> [--on jessica|adam] [--gap <id>]
+       measure.sh <feature-path>
+       measure.sh <feature-path> --on jessica|adam [--gap <id>]
        measure.sh status
        measure.sh poll
        measure.sh fixture --on jessica|adam <feature-path>
+
+<feature-path> alone asks this person's other devices to run it, for a feature
+listed in carried-features.json. It waits at most MEASURE_WAIT_S (default 900)
+when one of them holds a grant, and runs the feature here in every other case.
+It needs no household. --on jessica is a same-host run: a guest on this device.
 
 grant refuses to reissue while a stored grant file is already on record for
 the provider — pass --renew to replace it deliberately. The validity window
@@ -92,6 +100,53 @@ require_known_provider() { # <name> <verb>
     *) refuse 2 "unknown provider '$name' (providers.json names: jessica, adam)" ;;
   esac
 }
+
+# ---- feature-path grammar — accept BOTH the `just measure` (repo-relative-ish) form and the
+# `just test mesh` (genesis/a2o-relative) form, since a caller reasonably copies a scope
+# straight out of a mesh run. build-stage-task.mjs's --feature resolves against genesis/a2o
+# (D6), so an a2o-relative path is what it actually wants; this normalizes to that before the
+# builder ever sees it. Refuses (exit 2, naming the resolved path) before any capacity-grant
+# printing when the resolved file doesn't exist, so a typo never reaches the chmod lines.
+resolve_feature_arg() { # <feature-arg> -> a2o-relative (or absolute passthrough) path on stdout
+  local input="$1" resolved=""
+  case "$input" in
+    genesis/a2o/*)
+      resolved="${input#genesis/a2o/}"
+      ;;
+    "$ROOT"/genesis/a2o/*)
+      resolved="${input#"$ROOT"/genesis/a2o/}"
+      ;;
+    *)
+      resolved="$input"
+      ;;
+  esac
+  local check_path
+  case "$resolved" in
+    /*) check_path="$resolved" ;;
+    *) check_path="$ROOT/genesis/a2o/$resolved" ;;
+  esac
+  [ -f "$check_path" ] || refuse 2 "feature path does not exist: $check_path (from '$input')"
+  printf '%s' "$resolved"
+}
+
+# ---- no --on: ask a sibling device, else run here ---------------------------------------------
+# Placed above the household block on purpose: this path reads no household, claims no berth and
+# starts nothing. A feature with no row in carried-features.json has no such path yet, so it is
+# refused with the form that does exist, never sent to jessica by default.
+case "${1:-}" in
+  ''|grant|worker|status|poll|fixture|-h|--help) ;;
+  @*|*' and '*|*' or '*|*' not '*) ;; # refused as a tag expression by cmd_run_feature
+  *)
+    if [[ " $* " != *" --on "* ]]; then
+      feature="$(resolve_feature_arg "$1")"
+      if node "$MEASURE_CARRY_MJS" --mapped "$feature"; then
+        [ $# -eq 1 ] || refuse 2 "a carried feature takes no other argument than --on, got: ${*:2}"
+        exec node "$MEASURE_CARRY_MJS" "$feature"
+      fi
+      refuse 2 "$feature is not in carried-features.json, so no other device can carry it. '--on jessica' runs it as a guest on this same host; that moves no load off this device"
+    fi
+    ;;
+esac
 
 # ---- household env — the same sourcing pattern `just test mesh` uses (justfile:52-58): the
 # optional-binary probes inside hc-mesh.sh legitimately exit non-zero at load under `set -e`. --
@@ -431,38 +486,10 @@ check_writable_or_refuse() { # [extra-path...] — fixture-derived write-set (bu
   [ "$missing" -eq 0 ] || refuse 2 "run the chmod lines above, then retry"
 }
 
-# ---- feature-path grammar — accept BOTH the `just measure` (repo-relative-ish) form and the
-# `just test mesh` (genesis/a2o-relative) form, since a caller reasonably copies a scope
-# straight out of a mesh run. build-stage-task.mjs's --feature resolves against genesis/a2o
-# (D6), so an a2o-relative path is what it actually wants; this normalizes to that before the
-# builder ever sees it. Refuses (exit 2, naming the resolved path) before any capacity-grant
-# printing when the resolved file doesn't exist, so a typo never reaches the chmod lines.
-resolve_feature_arg() { # <feature-arg> -> a2o-relative (or absolute passthrough) path on stdout
-  local input="$1" resolved=""
-  case "$input" in
-    genesis/a2o/*)
-      resolved="${input#genesis/a2o/}"
-      ;;
-    "$ROOT"/genesis/a2o/*)
-      resolved="${input#"$ROOT"/genesis/a2o/}"
-      ;;
-    *)
-      resolved="$input"
-      ;;
-  esac
-  local check_path
-  case "$resolved" in
-    /*) check_path="$resolved" ;;
-    *) check_path="$ROOT/genesis/a2o/$resolved" ;;
-  esac
-  [ -f "$check_path" ] || refuse 2 "feature path does not exist: $check_path (from '$input')"
-  printf '%s' "$resolved"
-}
-
-# ---- <feature-path> [--on jessica|adam] [--gap <id>] -----------------------------------------
+# ---- <feature-path> --on jessica|adam [--gap <id>] -------------------------------------------
 cmd_run_feature() {
   local feature="$1"; shift
-  local on="jessica" gap=""
+  local on="" gap=""
   while [ $# -gt 0 ]; do
     case "$1" in
       --on) on="$2"; shift 2 ;;
@@ -470,7 +497,9 @@ cmd_run_feature() {
       *) refuse 2 "unknown argument $1" ;;
     esac
   done
+  [ -n "$on" ] || refuse 2 "usage: measure.sh <feature-path> --on jessica|adam [--gap <id>]"
   require_known_provider "$on" "a measure run"
+  [ "$on" != jessica ] || echo "measure: --on jessica is a same-host run (a guest on this device)" >&2
 
   # v1: one feature = one stage (stage spec D2); a tag expression is refused, tags reserved.
   case "$feature" in
@@ -478,7 +507,7 @@ cmd_run_feature() {
       refuse 2 "one stage = one feature (stage spec D2); tags reserved — got '$feature'"
       ;;
   esac
-  [ -n "$feature" ] || refuse 2 "usage: measure.sh <feature-path> [--on jessica|adam] [--gap <id>]"
+  [ -n "$feature" ] || refuse 2 "usage: measure.sh <feature-path> --on jessica|adam [--gap <id>]"
   feature="$(resolve_feature_arg "$feature")"
 
   # Refuse before any grant slot, chmod line or submit: the guest is an unprivileged UID and

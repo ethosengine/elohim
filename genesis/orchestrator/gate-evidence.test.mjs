@@ -1702,6 +1702,12 @@ test('corpus evidence requires the five successful targets and this checkout’s
   }
   const targets = corpusCounts(dir);
   assert.equal(Object.keys(targets).length, 5);
+  // The measurement's receipt has its own one name, and zero scenarios is no receipt.
+  assert.throws(() => corpusCounts(dir, 'measure-build-forecast'));
+  writeFileSync(join(dir, 'scenarios'), '1\n');
+  assert.deepEqual(corpusCounts(dir, 'measure-build-forecast'), { scenarios: 1 });
+  writeFileSync(join(dir, 'scenarios'), '0\n');
+  assert.throws(() => corpusCounts(dir, 'measure-build-forecast'), /invalid corpus count/);
   for (const bad of ['0\n', '-1\n', '1\n2\n', '2']) {
     writeFileSync(join(dir, 'flow_cites'), bad);
     assert.throws(() => corpusCounts(dir));
@@ -1724,7 +1730,7 @@ test('a granted corpus Produce requires a confirmed append and never falls back 
   const carried = { carry: 'claim', grant: 'grant' };
   const sha = 'a'.repeat(40);
   const native = { corpus: { ...carried, targets: { flow_scope: 2 } } };
-  for (const [reply, ok] of [
+  for (const name of ['eprfs-live-corpus', 'measure-build-forecast']) for (const [reply, ok] of [
     [{ status: 0, stdout: 'bafy' + 'a'.repeat(55) }, true],
     [{ status: 0, stdout: '' }, false],
     [{ status: null, error: new Error('interrupted') }, false],
@@ -1735,7 +1741,7 @@ test('a granted corpus Produce requires a confirmed append and never falls back 
       [(bin, args) => bin === 'git' && args.includes('rev-parse'), { status: 0, stdout: sha }],
       [(_, args) => args[1] === 'gate-produce', reply],
     ]);
-    assert.equal(emitGateVerdict({ name: 'eprfs-live-corpus' }, 'closure', {
+    assert.equal(emitGateVerdict({ name }, 'closure', {
       success: true, seconds: 1, commit: sha, put: { stdout: 'attestation' },
       root, env, spawn: fake.spawn, warn() {}, native, carried, required: true,
     }), ok);
@@ -1770,6 +1776,24 @@ test('computedBinding binds a verified row to this gate only on the same method,
   for (const [row, expected, why] of refusals) {
     assert.deepEqual(computedBinding(row, expected), { ok: false, why });
   }
+});
+
+test('a measurement verdict is no computed binding and no reuse, however it is signed', () => {
+  const result = { v: 1, full: true, verdict: 'pass', bytes: 'key', project: 'measure-build-forecast', commit: typedGreen.commit };
+  const underGrant = { grant: 'bafygrant', signer: 'ed01aa', carry: 'bafycarry' };
+  // As the native reader prints it: the grant beside the row, and no derivation to draw on.
+  assert.equal(computedBinding({ ...siblingGreen, underGrant }, expectedPair).ok, false);
+  // As a forged derivation: the basis alone refuses it, for this gate and for the corpus rule.
+  const typed = { ...withDerivation({ basis: 'under-grant', result }), underGrant };
+  for (const expected of [expectedPair, { driver: 'd', closure: 'c' }]) {
+    assert.equal(computedBinding(typed, expected).why, 'basis under-grant is not computed');
+  }
+  assert.equal(reusableHit(typedSiblingEvidence, {
+    ...reuseContext, candidates: [typed], admitCandidate: () => true, bindDerivation: row => computedBinding(row, expectedPair),
+  }).reuse, false);
+  const policy = JSON.parse(readFileSync(join(import.meta.dirname, '../agentic/pool-policy.json'), 'utf8')).gate_reuse;
+  assert.ok(!policy.projects.includes('measure-build-forecast'));
+  assert.match(policy.withheld['measure-build-forecast'], /measurement, not a gate/);
 });
 
 test('reusableHit reuses a bound typed sibling row and says its basis is computed', () => {

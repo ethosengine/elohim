@@ -343,6 +343,11 @@ impl Local {
     /// Record the grant but leave the session's envelope unbound, so further clauses (a
     /// revocation) can still be recorded in that session; call [`Self::bind_envelope`] after.
     pub fn grant_unbound(&self, until: DateTime<Utc>) -> (String, String) {
+        self.grant_unbound_for(PROJECT, until)
+    }
+
+    /// [`Self::grant_unbound`] for the gate project `project`.
+    pub fn grant_unbound_for(&self, project: &str, until: DateTime<Utc>) -> (String, String) {
         let root = self.root_text();
         self.ok(&[
             "actor",
@@ -377,7 +382,7 @@ impl Local {
                 "--valid-until",
                 &until.to_rfc3339(),
                 "--project",
-                PROJECT,
+                project,
                 "--ref",
                 "self/*",
             ],

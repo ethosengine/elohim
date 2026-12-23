@@ -21,12 +21,13 @@
 //!   key the roster says it is needs the roster, so `epr peer verdicts` prints that apart, as
 //!   `signerRead` ([`signer_did`]);
 //! - the body is a [`DerivationRecord`] in the current epoch, its `computedBy` names the signer
-//!   (ark's `signed_by` rule), its basis is `computed`, and its key is the method and input the
-//!   record names;
+//!   (ark's `signed_by` rule), its basis is `computed` and the row names no measurement, and its
+//!   key is the method and input the record names;
 //! - its `output` is the event's resource and the CID of the one-entry tree holding
 //!   `result.json` = `env:resultBytes`, and those bytes are JSON.
 //!
 //! What the result JSON says about the gate is the caller's to judge; it is carried, uninterpreted.
+//! [`judge_under_grant`] reads a carried measurement by the same checks, with its signed grant.
 //! Pure over its inputs: no filesystem, network or process.
 
 use base64::Engine;
@@ -38,6 +39,9 @@ use eprfs_core::{
 };
 use eprfs_peer::{slots, VIA_SLOT};
 use serde::{Deserialize, Serialize};
+
+use crate::artifact::gate_produce::{carried_key, carried_project, is_measure};
+use crate::artifact::gate_use::full_keyed_pass;
 
 /// The signature domain brit signs a derivation note body under.
 pub(crate) const DERIVATION_DOMAIN: &[u8] = b"brit:derivation@2:";
@@ -83,7 +87,7 @@ pub(crate) struct VerifiedDerivation {
     /// from, else [`SIGNER_IS_CHANNEL_CLAIM`]: that device's channel record names the signer in
     /// `env:agentId`. What each binding is worth is the caller's judgement.
     pub signer_binding: String,
-    /// Always `computed`: any other basis is refused.
+    /// Always `computed` from [`judge`], which refuses any other basis.
     pub basis: String,
     pub deterministic: bool,
     /// `result.json`, parsed and uninterpreted.
@@ -107,6 +111,18 @@ pub(crate) enum DerivationClaim {
     /// A typed claim that does not hold, with a short named cause (`<cause>[: detail]`). The detail
     /// may quote the record, so it is cut to a bound.
     Refused(String),
+}
+
+/// A carried measurement whose signature holds and whose signed grant is the one its row names.
+/// Beside [`VerifiedDerivation`] and never in its place: nothing that reuses a verdict reads it.
+/// Whether the grant itself stood is not said here; `epr flow carry admit-verdict` answers that.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct UnderGrant {
+    pub grant: String,
+    /// The note signer's canonical multikey, hex, as [`VerifiedDerivation::signer`].
+    pub signer: String,
+    pub carry: String,
 }
 
 /// A CBOR byte string, refusing any other major type.
@@ -177,16 +193,70 @@ fn result_tree(result: &[u8]) -> Result<BlobCid, String> {
         .0)
 }
 
-/// Judge the derivation a verdict record folded from device `via` claims. See the module doc.
-pub(crate) fn judge(event: &FlowEvent, via: &str) -> DerivationClaim {
-    let typed = event.action == ReaVerb::Produce
+fn is_typed(event: &FlowEvent) -> bool {
+    event.action == ReaVerb::Produce
         || TYPED_SLOTS
             .iter()
-            .any(|prefix| slots(event).any(|slot| slot.starts_with(prefix)));
-    if !typed {
+            .any(|prefix| slots(event).any(|slot| slot.starts_with(prefix)))
+}
+
+/// Every project the row names, however many.
+fn projects(event: &FlowEvent) -> impl Iterator<Item = &str> {
+    slots(event).filter_map(|slot| slot.strip_prefix("env:project="))
+}
+
+/// Judge the grant a measure's row says it was carried under. `None` for a row of any other
+/// project, and for an untyped red, which claims no signed grant.
+pub(crate) fn judge_under_grant(
+    event: &FlowEvent,
+    via: &str,
+) -> Option<Result<UnderGrant, String>> {
+    let project = super::one_slot(event, "env:project=")?;
+    let green = super::one_slot(event, "env:success=") == Some("true");
+    if !is_measure(project) || !(green || is_typed(event)) {
+        return None;
+    }
+    let read = || {
+        if !green {
+            return Err("success-mismatch: a signed pass under a row that is not green".into());
+        }
+        let stated = |name: &str| {
+            super::one_slot(event, &format!("env:{name}="))
+                .ok_or_else(|| format!("{name}-missing: the row names no one {name}"))
+        };
+        let (grant, carry) = (stated("grant")?, stated("carry")?);
+        let under = |basis: &DerivationBasis| match basis {
+            DerivationBasis::UnderGrant { grant: signed } if signed == grant => Ok(()),
+            DerivationBasis::UnderGrant { grant: signed } => Err(format!(
+                "grant-mismatch: signed {signed}, the row names {grant}"
+            )),
+            other => Err(format!("basis-not-under-grant: {other:?}")),
+        };
+        let verified = verify(event, via, under)?;
+        full_keyed_pass(stated("commit")?, &verified.result)?;
+        Ok(UnderGrant {
+            grant: grant.into(),
+            signer: verified.signer,
+            carry: carry.into(),
+        })
+    };
+    Some(read().map_err(|cause: String| super::bounded(&cause)))
+}
+
+/// Judge the derivation a verdict record folded from device `via` claims. See the module doc.
+pub(crate) fn judge(event: &FlowEvent, via: &str) -> DerivationClaim {
+    if !is_typed(event) {
         return DerivationClaim::None;
     }
-    match verify(event, via) {
+    let measure = projects(event).any(is_measure);
+    let computed = |basis: &DerivationBasis| match basis {
+        DerivationBasis::Computed if measure => {
+            Err("measure-not-reusable: a measurement is no gate, whatever its basis".into())
+        }
+        DerivationBasis::Computed => Ok(()),
+        other => Err(format!("basis-not-computed: {other:?}")),
+    };
+    match verify(event, via, computed) {
         Ok(verified) => DerivationClaim::Verified(Box::new(verified)),
         Err(cause) => DerivationClaim::Refused(super::bounded(&cause)),
     }
@@ -269,7 +339,12 @@ fn original_cid(event: &FlowEvent, via: &str) -> Result<String, String> {
         .map_err(|error| format!("produce-cid: {error}"))
 }
 
-fn verify(event: &FlowEvent, via: &str) -> Result<VerifiedDerivation, String> {
+/// Everything the record proves by itself; `accept` judges the signed basis.
+fn verify(
+    event: &FlowEvent,
+    via: &str,
+    accept: impl Fn(&DerivationBasis) -> Result<(), String>,
+) -> Result<VerifiedDerivation, String> {
     let [method, input, note_cid, note_b64, result_b64] = typed_slots(event)?;
     if event.action != ReaVerb::Produce {
         return Err(format!(
@@ -348,9 +423,7 @@ fn verify(event: &FlowEvent, via: &str) -> Result<VerifiedDerivation, String> {
             record.computed_by
         ));
     }
-    if !matches!(record.basis, DerivationBasis::Computed) {
-        return Err(format!("basis-not-computed: {:?}", record.basis));
-    }
+    accept(&record.basis)?;
     let signed_method = record.key.method.to_string();
     if signed_method != method {
         return Err(format!(
@@ -381,15 +454,19 @@ fn verify(event: &FlowEvent, via: &str) -> Result<VerifiedDerivation, String> {
     }
     let result: serde_json::Value = serde_json::from_slice(&result_bytes)
         .map_err(|error| format!("result-not-json: {error}"))?;
-    let corpus = result["project"] == "eprfs-live-corpus"
-        || event
-            .classified_as
-            .iter()
-            .any(|s| s == "env:project=eprfs-live-corpus");
-    if corpus {
-        crate::artifact::gate_produce::check_corpus(&result)?;
-        if crate::artifact::gate_produce::corpus_key(&result)? != record.key {
-            return Err("signed corpus method or projected execution differs".into());
+    // Either name binds the row to its project's own checks, so neither can be dropped to escape.
+    let carried = result["project"]
+        .as_str()
+        .into_iter()
+        .chain(projects(event))
+        .find_map(carried_project);
+    if let Some(project) = carried {
+        let name = project.name;
+        project.check(&result)?;
+        if carried_key(project, &result)? != record.key {
+            return Err(format!(
+                "signed {name} method or projected execution differs"
+            ));
         }
         for field in [
             "project",
@@ -401,15 +478,15 @@ fn verify(event: &FlowEvent, via: &str) -> Result<VerifiedDerivation, String> {
             "observedAt",
         ] {
             let slot = super::one_slot(event, &format!("env:{field}="))
-                .ok_or_else(|| format!("absent or ambiguous corpus {field}"))?;
+                .ok_or_else(|| format!("absent or ambiguous {name} {field}"))?;
             if result[field].as_str() != Some(slot) {
-                return Err(format!("signed corpus {field} differs from verdict"));
+                return Err(format!("signed {name} {field} differs from verdict"));
             }
         }
     }
     Ok(VerifiedDerivation {
         produce,
-        corpus_verified: corpus.then_some(1),
+        corpus_verified: carried.map(|_| 1),
         output: record.output.to_string(),
         method: signed_method,
         input: signed_input,
@@ -426,7 +503,12 @@ fn verify(event: &FlowEvent, via: &str) -> Result<VerifiedDerivation, String> {
             SIGNER_IS_CHANNEL_CLAIM
         }
         .to_string(),
-        basis: "computed".to_string(),
+        basis: match record.basis {
+            DerivationBasis::Computed => "computed",
+            DerivationBasis::UnderGrant { .. } => "under-grant",
+            _ => "unknown",
+        }
+        .to_string(),
         deterministic: record.deterministic,
         result,
     })

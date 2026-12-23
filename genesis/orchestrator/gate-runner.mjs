@@ -98,6 +98,7 @@ export function selectGateProjects(registry, target) {
 
   const normalized = target.replace(/^\.\//, '').replace(/\/$/, '');
   const matches = [...registry.values()]
+    .filter(project => !project.measure) // a measurement runs only when it is named
     .filter(project => normalized === project.dir || normalized.startsWith(`${project.dir}/`))
     .sort((a, b) => b.dir.length - a.dir.length);
   if (matches.length === 0) throw new Error(`Unknown gate project or path: ${target}`);
@@ -215,13 +216,14 @@ export function projectsForChanges(root, changedFiles, opts = {}) {
   });
   const recipeLog = opts.recipeLog || (opts.announce === false ? () => {} : inputsLog);
   try {
-    return recipeSelectProjects({
+    const picked = recipeSelectProjects({
       root, changedFiles: files, today, registry, env, spawn, log: recipeLog,
       ...(opts.recipeRanges ? { ranges: opts.recipeRanges } : {}),
       ...(opts.recipeBase ? { base: opts.recipeBase } : {}),
       ...(opts.recipeHead ? { head: opts.recipeHead } : {}),
       ...(opts.recipeSelect || {}),
     });
+    return picked.filter(project => !project.measure); // the justfile holds a measurement's recipe too
   } catch (error) {
     // Recipe-scoped selection must never fail the selection it shadows: one unexpected throw
     // would refuse every push that touches the justfile. Shadow keeps today's set; a mode that
@@ -230,7 +232,7 @@ export function projectsForChanges(root, changedFiles, opts = {}) {
     const why = String(error?.message || error).split('\n')[0];
     const names = new Set(today.map(project => project.name));
     const extra = mode === 'add' || mode === 'on'
-      ? [...registry.values()].filter(project => project.run?.kind === 'root-just' && !names.has(project.name))
+      ? [...registry.values()].filter(project => project.run?.kind === 'root-just' && !project.measure && !names.has(project.name))
         .map(project => ({ ...project, reasons: ['recipe-select failed: every root-just gate'] }))
       : [];
     recipeLog(`[gate] recipe-select (${mode}): failed (${why}); selection is today's${extra.length ? ` plus every root-just gate (${extra.length})` : ''}`);
@@ -909,13 +911,19 @@ export function carriedNotRunFact(tapped, slotWait) {
   return null;
 }
 const CORPUS = 'eprfs-live-corpus';
-const corpusDriver = root => createHash('sha256').update(readFileSync(join(root, 'genesis/orchestrator/gate-eprfs-live-corpus.sh'))).digest('hex');
-const CORPUS_TARGETS = ['flow_cites', 'flow_scope', 'live_manifest_integrity', 'feedback_judge', 'feedback_readings'];
+// The projects whose granted carried green crosses as a typed receipt: the program that writes the
+// counts, and the names it writes. epr's gate_produce.rs holds the same two rows.
+const RECEIPTS = {
+  [CORPUS]: { driver: 'genesis/orchestrator/gate-eprfs-live-corpus.sh',
+    targets: ['flow_cites', 'flow_scope', 'live_manifest_integrity', 'feedback_judge', 'feedback_readings'] },
+  'measure-build-forecast': { driver: 'genesis/orchestrator/gate-typescript.mjs', targets: ['scenarios'] },
+};
+const receiptDriver = (root, name) => createHash('sha256').update(readFileSync(join(root, RECEIPTS[name].driver))).digest('hex');
 
 // Only the pinned driver writes these counts, after the corresponding Cargo pipeline succeeds.
-export function corpusCounts(dir) {
+export function corpusCounts(dir, name = CORPUS) {
   const targets = {};
-  for (const target of CORPUS_TARGETS) {
+  for (const target of RECEIPTS[name].targets) {
     const file = join(dir, target);
     const stat = lstatSync(file);
     if (!stat.isFile() || stat.size > 16) throw new Error('invalid corpus result for ' + target);
@@ -1002,8 +1010,8 @@ export function publishCarried({ stage, root, candidate = root, project, commit,
     return refuse('the stage names another project, commit or closure than the carrier computed');
   }
   if (entry.success !== (exit === 0)) return refuse(`the stage says ${entry.success ? 'green' : 'red'} and the gate exited ${exit}`);
-  const corpus = project.name === CORPUS && entry.success && grant;
-  if (corpus && (entry.dirty !== false || entry.corpus?.driver !== corpusDriver(root) || !entry.corpus.targets)) {
+  const corpus = RECEIPTS[project.name] && entry.success && grant;
+  if (corpus && (entry.dirty !== false || entry.corpus?.driver !== receiptDriver(root, project.name) || !entry.corpus.targets)) {
     return refuse('missing clean corpus execution or projected inputs');
   }
   const buildRefBin = buildRefBinOf(env);
@@ -1032,7 +1040,7 @@ export function publishCarried({ stage, root, candidate = root, project, commit,
     : `not recorded (${String(put.stderr || '').trim().split('\n').pop() || `exit ${put.status}`})`;
   write(`${line}: ${note}\n`);
   // The carried run made the check after itself and staged its answer; no answer is no note. A kept
-  // green returned above and has no note either; a granted eprfs-live-corpus green crosses typed.
+  // green returned above and has no note either; a granted green with a receipt (RECEIPTS) crosses typed.
   if (put.buildNote) {
     withholdBuildNote(project, put, entry.changed === undefined ? 'the stage holds no check after the run' : entry.changed, write);
   }
@@ -2572,7 +2580,7 @@ export function runProject(project, printOnly, namesOnly, {
   const expectDerivation = () => {
     if (expectedDerivation !== undefined) return expectedDerivation;
     if (project.name === CORPUS) {
-      try { return expectedDerivation = { driver: corpusDriver(root), closure: evidence.key }; }
+      try { return expectedDerivation = { driver: receiptDriver(root, CORPUS), closure: evidence.key }; }
       catch (error) { return expectedDerivation = { why: error.message }; }
     }
     if (!taskOn || sourceViewMode(env) !== 'on') {
@@ -2888,7 +2896,7 @@ export function runProject(project, printOnly, namesOnly, {
     return completed;
   }
   if (env.GATE_EVIDENCE === 'reuse') write(`[gate] ${project.name} not reused: ${oneLine(decision.why)}${admitTook(decision)}\n`);
-  if (['genesis', 'epr-ts'].includes(project.name) && (carried || (evidence.key && evidence.dirty === false))) {
+  if (['genesis', 'epr-ts', 'measure-build-forecast'].includes(project.name) && (carried || (evidence.key && evidence.dirty === false))) {
     childEnv.GATE_TS_COMMIT = gateCommit;
   }
   // A suite's named half is handed what its key expects (the gated sha and the inventory, package
@@ -2900,7 +2908,7 @@ export function runProject(project, printOnly, namesOnly, {
   // A suite's named half writes one result per attempt into a fresh directory outside every
   // checkout (the OS temporary directory, which a Task child writes to as well), removed after.
   const suiteNamed = Boolean(SUITE_READ_LISTS[project.name]);
-  const corpusRun = carried && project.name === CORPUS;
+  const corpusRun = Boolean(carried && RECEIPTS[project.name]);
   let corpus = null;
 
   delete childEnv.GATE_CORPUS_RESULT;
@@ -2920,7 +2928,7 @@ export function runProject(project, printOnly, namesOnly, {
     if (!dir) return;
     if (corpusRun) {
       if (ran.result.status === 0 && !ran.tapped?.stopped) {
-        try { corpus = { driver: corpusDriver(root), targets: corpusCounts(dir) }; }
+        try { corpus = { driver: receiptDriver(root, project.name), targets: corpusCounts(dir, project.name) }; }
         catch (error) { write('corpus receipt unavailable: ' + error.message + '\n'); }
       }
       return;
@@ -3166,6 +3174,8 @@ export function runProject(project, printOnly, namesOnly, {
       // The check after the run, made here where the run's own inputs are known (publishCarried).
       changed: changedDuringRun(project, evidence, { root, commit: gateCommit, head: revParse('HEAD'), spawn }),
     });
+  } else if (recording && !carried && project.measure) {
+    write(`[gate] ${project.name} is a measurement: a run here records no gate verdict\n`);
   } else if (recording && !carried && evidence.key && evidence.buildRefBin && !answer?.unanswered && suiteCheck.record) {
     const put = recordEvidence(project, evidence.key, {
       success: status === 0,

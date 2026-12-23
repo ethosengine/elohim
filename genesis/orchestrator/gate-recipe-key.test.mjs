@@ -10,7 +10,7 @@
 import { test } from 'node:test';
 import { pyLauncher, pythonEntries, pythonMatcher } from './gate-python.mjs';
 import { shimBytes, treeViewInventory } from './gate-tree-view.mjs';
-import { checkTsAncestors, tsGates, tsLauncher, tsMatcher, tsViewDigest } from './gate-typescript.mjs';
+import { checkTsAncestors, passedScenarios, tsGates, tsLauncher, tsMatcher, tsPackages, tsViewDigest } from './gate-typescript.mjs';
 import assert from 'node:assert/strict';
 import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
@@ -1603,11 +1603,57 @@ test('F3b TypeScript gate contracts require the full manifest-selected launch', 
     }
     assert.ok(!launch(gate.line, 'unrelated/justfile').bindings.includes(tsLauncher));
     const view = tsMatcher(gate);
+    if (gate.measure) {
+      for (const path of ['pnpm-lock.yaml', '.ci-ignore', 'genesis/a2o/cucumber.mjs', gate.dir + '/' + gate.measure.feature,
+        gate.dir + '/' + gate.measure.steps, 'genesis/orchestrator/sprint-forecast.mjs', tsLauncher]) assert.ok(view.has(path), path);
+      for (const path of ['genesis/orchestrator/gate-runner.test.mjs', 'genesis/a2o/steps/common.steps.ts',
+        'genesis/orchestrator/data/deployments.json', 'justfile']) assert.ok(!view.has(path), path);
+      continue;
+    }
     for (const path of ['pnpm-lock.yaml', 'elohim/epr/tests/vectors/signed_eprs.json',
       'app/elohim-app/src/app/generated/schema-enums.ts', gate.dir + '/tsconfig.json']) assert.ok(view.has(path), path);
     assert.ok(!view.has(gate.dir + '-other/src/injected.ts'));
     assert.equal(view.has('genesis/data/lamad/content/example.json'), gate.project === 'genesis');
   }
+});
+
+test('a measurement has one package digest whether or not esbuild ran its install script', t => {
+  const root = mkdtempSync(join(tmpdir(), 'measure-packages-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const names = { picomatch: '.', tsx: '.', '@cucumber/cucumber': 'genesis/a2o', yaml: 'genesis/orchestrator', esbuild: null };
+  const store = name => join('node_modules/.pnpm', name.replace('/', '+') + '@1.0.0', 'node_modules');
+  for (const [name, dir] of Object.entries(names)) {
+    mkdirSync(join(root, store(name), name, 'bin'), { recursive: true });
+    writeFileSync(join(root, store(name), name, 'package.json'), JSON.stringify({ name, version: '1.0.0', dependencies: name === 'tsx' ? { esbuild: '1' } : {} }));
+    const at = join(root, dir ?? store('tsx'), dir ? 'node_modules' : '', name);
+    mkdirSync(join(at, '..'), { recursive: true });
+    symlinkSync(join(root, store(name), name), at);
+  }
+  const bin = join(root, store('esbuild'), 'esbuild/bin/esbuild');
+  const lock = Object.keys(names).map(name => `\n  '${name}@1.0.0':`).join('');
+  const gate = tsGates.find(row => row.measure);
+  const digests = ['the published script', 'the native binary'].map(bytes => {
+    writeFileSync(bin, bytes);
+    const { closure, digest } = tsPackages(root, gate, lock);
+    assert.ok(closure.packages.some(pkg => pkg.endsWith('/esbuild')));
+    return digest;
+  });
+  assert.equal(digests[0], digests[1]);
+  writeFileSync(join(root, store('esbuild'), 'esbuild/package.json'), JSON.stringify({ name: 'esbuild', version: '1.0.0', main: 'x' }));
+  assert.notEqual(tsPackages(root, gate, lock).digest, digests[0]);
+});
+
+test('a measurement counts only the declared number of passed scenarios', () => {
+  const scenario = (...statuses) => ({ type: 'scenario', steps: statuses.map(status => ({ result: { status } })) });
+  const report = (...elements) => [{ elements }];
+  const pass = scenario('passed', 'passed');
+  assert.equal(passedScenarios(report(pass), 1), 1);
+  assert.equal(passedScenarios([...report(pass), ...report({ type: 'background', steps: [] }, pass)], 2), 2);
+  for (const [name, value] of Object.entries({
+    'an empty run': [], 'a feature with no scenario': [{}], 'a skipped (dry) run': report(scenario('skipped', 'skipped')),
+    'an undefined step': report(scenario('passed', 'undefined')), 'a failed step': report(scenario('passed', 'failed')),
+    'a scenario with no step': report(scenario()), 'one too many': report(pass, pass),
+  })) assert.throws(() => passedScenarios(value, 1), /expected 1 passed scenario/, name);
 });
 
 test('F3b carried TypeScript launch refuses a missing or symbolic commit before build', () => {

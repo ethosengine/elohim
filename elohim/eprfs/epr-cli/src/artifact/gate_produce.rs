@@ -42,18 +42,47 @@ struct Build {
     build_duration_ms: u64,
 }
 
-const CORPUS: &str = "eprfs-live-corpus";
-const TARGETS: [&str; 5] = [
-    "flow_cites",
-    "flow_scope",
-    "live_manifest_integrity",
-    "feedback_judge",
-    "feedback_readings",
-];
+/// A project whose carried green crosses as a typed, signed derivation. The list is closed.
+pub(crate) struct CarriedProject {
+    pub(crate) name: &'static str,
+    /// Each target the run must report with a count above zero.
+    targets: &'static [&'static str],
+    /// A measurement: it is signed `under-grant`, which no reuse reader accepts, and its verdict
+    /// says nothing about whether a commit passes its gates.
+    measure: bool,
+}
+
+const CORPUS: CarriedProject = CarriedProject {
+    name: "eprfs-live-corpus",
+    targets: &[
+        "flow_cites",
+        "flow_scope",
+        "live_manifest_integrity",
+        "feedback_judge",
+        "feedback_readings",
+    ],
+    measure: false,
+};
+const BUILD_FORECAST: CarriedProject = CarriedProject {
+    name: "measure-build-forecast",
+    targets: &["scenarios"],
+    measure: true,
+};
+
+pub(crate) fn carried_project(name: &str) -> Option<&'static CarriedProject> {
+    [&CORPUS, &BUILD_FORECAST]
+        .into_iter()
+        .find(|project| project.name == name)
+}
+
+/// Whether `name` is exactly a project of the measure class.
+pub(crate) fn is_measure(name: &str) -> bool {
+    carried_project(name).is_some_and(|project| project.measure)
+}
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct CorpusReceipt {
+struct CarriedReceipt {
     project: String,
     commit: String,
     closure: String,
@@ -61,35 +90,56 @@ struct CorpusReceipt {
     verdict: serde_json::Value,
 }
 
-pub(crate) fn check_corpus(result: &serde_json::Value) -> Result<(), String> {
-    if result["project"] != CORPUS
-        || result["targets"].as_object().map(|m| m.len()) != Some(TARGETS.len())
-        || TARGETS
-            .iter()
-            .any(|name| result["targets"][*name].as_u64().unwrap_or(0) == 0)
-        || ["carry", "grant"].iter().any(|field| {
-            result[*field]
+impl CarriedProject {
+    pub(crate) fn check(&self, result: &serde_json::Value) -> Result<(), String> {
+        let is_cid = |field: &str| {
+            result[field]
                 .as_str()
-                .and_then(|v| v.parse::<Cid>().ok())
-                .is_none()
-        })
-    {
-        return Err("invalid live corpus targets or carry identifiers".into());
+                .is_some_and(|v| v.parse::<Cid>().is_ok())
+        };
+        if result["project"] != self.name
+            || result["targets"].as_object().map(|m| m.len()) != Some(self.targets.len())
+            || self
+                .targets
+                .iter()
+                .any(|name| result["targets"][*name].as_u64().unwrap_or(0) == 0)
+            || !is_cid("carry")
+            || !is_cid("grant")
+        {
+            return Err(format!(
+                "invalid {} targets or carry identifiers",
+                self.name
+            ));
+        }
+        Ok(())
     }
-    Ok(())
+
+    /// What the signed record rests on for a run under `grant`.
+    fn basis(&self, grant: &str) -> DerivationBasis {
+        if self.measure {
+            DerivationBasis::UnderGrant {
+                grant: grant.into(),
+            }
+        } else {
+            DerivationBasis::Computed
+        }
+    }
 }
 
 // A flat whole-tree projection. material.json is the exact canonical gate material:
 // Brit's inputsHash already is its raw SHA-256 digest. The second leaf identifies
 // the particular execution, so different grants and build notes cannot alias.
-pub(crate) fn corpus_key(value: &serde_json::Value) -> Result<DerivationKey, String> {
+pub(crate) fn carried_key(
+    project: &CarriedProject,
+    value: &serde_json::Value,
+) -> Result<DerivationKey, String> {
     use eprfs_core::{
         project_view, MethodDescriptor, SpineWalk, TreePath, View, WalkStats, WalkedNode,
     };
     let digest = |field: &str| -> Result<BlobCid, String> {
         let hex = value[field].as_str().ok_or("missing digest")?;
         if hex.len() != 64 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
-            return Err(format!("invalid corpus {field}"));
+            return Err(format!("invalid {} {field}", project.name));
         }
         let mut bytes = [0; 32];
         for (i, b) in bytes.iter_mut().enumerate() {
@@ -133,10 +183,10 @@ pub(crate) fn corpus_key(value: &serde_json::Value) -> Result<DerivationKey, Str
         .map_err(|e| e.to_string())?;
     let (input, _) = project_view(&spine, &limits).map_err(|e| e.to_string())?;
     let descriptor = MethodDescriptor {
-        name: "brit-gate:eprfs-live-corpus@1".into(),
-        step: Some("gate:eprfs-live-corpus".into()),
+        name: format!("brit-gate:{}@1", project.name),
+        step: Some(format!("gate:{}", project.name)),
         tools: Default::default(),
-        flags: TARGETS.iter().map(|s| s.to_string()).collect(),
+        flags: project.targets.iter().map(|s| s.to_string()).collect(),
         params: Some(digest("driver")?),
         exec: None,
         embedder: None,
@@ -152,8 +202,8 @@ pub(crate) fn corpus_key(value: &serde_json::Value) -> Result<DerivationKey, Str
 
 // The carrier admission rule compares the verdict against the build time
 // floored to UTC seconds. Historical orchestrator receipts retain full precision.
-fn observation_time(project: &str, built: &str) -> FlowResult<String> {
-    if project != CORPUS {
+fn observation_time(carried: bool, built: &str) -> FlowResult<String> {
+    if !carried {
         return Ok(built.into());
     }
     Ok(chrono::DateTime::parse_from_rfc3339(built)
@@ -162,32 +212,39 @@ fn observation_time(project: &str, built: &str) -> FlowResult<String> {
         .to_rfc3339_opts(chrono::SecondsFormat::Secs, true))
 }
 
-impl CorpusReceipt {
-    fn prepare(self, root: &Path, device: &str, gate: &Build) -> FlowResult<Request> {
+impl CarriedReceipt {
+    fn prepare(
+        self,
+        project: &CarriedProject,
+        root: &Path,
+        device: &str,
+        gate: &Build,
+    ) -> FlowResult<Request> {
         let node = serde_json::json!({"stepName":gate.step_name,"verdict":self.verdict});
         let (output, _) = BlobCid::encode_manifest(&node).map_err(invalid)?;
-        let corpus = &self.verdict["corpus"];
+        let run = &self.verdict["corpus"];
         if output.as_cid().to_bytes() != gate.output_cid
             || self.verdict["exit"] != 0
-            || corpus["commit"] != self.commit
-            || corpus["closure"] != self.closure
+            || run["commit"] != self.commit
+            || run["closure"] != self.closure
         {
-            return Err(invalid("corpus execution differs from signed Brit output"));
+            return Err(invalid("carried execution differs from signed Brit output"));
         }
         let value = serde_json::json!({
             "v":1, "full":true, "verdict":"pass", "bytes":"key",
             "project":self.project, "commit":self.commit, "closure":self.closure,
-            "carry":corpus["carry"], "grant":corpus["grant"], "targets":corpus["targets"],
-            "driver":corpus["driver"], "attestationId":self.attestation_id, "observedAt":gate.built_at,
+            "carry":run["carry"], "grant":run["grant"], "targets":run["targets"],
+            "driver":run["driver"], "attestationId":self.attestation_id, "observedAt":gate.built_at,
         });
-        check_corpus(&value).map_err(invalid)?;
-        let key = corpus_key(&value).map_err(invalid)?;
+        project.check(&value).map_err(invalid)?;
+        let key = carried_key(project, &value).map_err(invalid)?;
+        let grant = run["grant"].as_str().unwrap_or_default();
         crate::flow::carry::check_publication(
             root,
             device,
-            corpus["grant"].as_str().unwrap_or_default(),
-            corpus["carry"].as_str().unwrap_or_default(),
-            CORPUS,
+            grant,
+            run["carry"].as_str().unwrap_or_default(),
+            project.name,
             &self.closure,
             &self.commit,
         )?;
@@ -196,7 +253,7 @@ impl CorpusReceipt {
             key,
             output: result_tree(&bytes)?,
             computed_by: gate.agent_id.clone(),
-            basis: DerivationBasis::Computed,
+            basis: project.basis(grant),
             deterministic: true,
             witness: Witness::Attestation {
                 epr: EprRef::new(format!("brit-build-ref:{}", gate.cid)),
@@ -283,11 +340,15 @@ pub(crate) fn record(root: &Path, input: impl Read) -> FlowResult<Cid> {
         return Err(invalid("gate receipt exceeds the peer event limit"));
     }
     let value: serde_json::Value = serde_json::from_slice(&bytes)?;
-    let project = match value.get("project") {
-        None => "orchestrator",
-        Some(p) if p == CORPUS => CORPUS,
-        _ => return Err(invalid("unsupported gate project")),
+    let carried = match value.get("project") {
+        None => None,
+        Some(name) => Some(
+            name.as_str()
+                .and_then(carried_project)
+                .ok_or_else(|| invalid("unsupported gate project"))?,
+        ),
     };
+    let project = carried.map_or("orchestrator", |carried| carried.name);
     let commit = value["commit"].as_str().unwrap_or_default();
     let closure = value["closure"].as_str().unwrap_or_default();
     if !matches!(commit.len(), 40 | 64)
@@ -303,12 +364,20 @@ pub(crate) fn record(root: &Path, input: impl Read) -> FlowResult<Cid> {
     let step = format!("gate:{project}");
     let attestation: BlobCid = serde_json::from_value(value["attestationId"].clone())?;
     let mut gate = verified_build(root, &step, commit, closure, &attestation)?;
-    gate.built_at = observation_time(project, &gate.built_at)?;
-    let request = if project == CORPUS {
-        serde_json::from_slice::<CorpusReceipt>(&bytes)?.prepare(root, &standing.device, &gate)?
-    } else {
-        serde_json::from_slice::<Request>(&bytes)?
+    gate.built_at = observation_time(carried.is_some(), &gate.built_at)?;
+    let run = &value["verdict"]["corpus"];
+    let request = match carried {
+        Some(carried) => serde_json::from_slice::<CarriedReceipt>(&bytes)?.prepare(
+            carried,
+            root,
+            &standing.device,
+            &gate,
+        )?,
+        None => serde_json::from_slice::<Request>(&bytes)?,
     };
+    let basis = carried.map_or(DerivationBasis::Computed, |carried| {
+        carried.basis(run["grant"].as_str().unwrap_or_default())
+    });
     if gate.cid != request.attestation_id || gate.agent_id != request.record.computed_by {
         return Err(invalid("different gate and derivation signers"));
     }
@@ -323,11 +392,11 @@ pub(crate) fn record(root: &Path, input: impl Read) -> FlowResult<Cid> {
         .parse()
         .map_err(invalid)?;
     if !record.deterministic
-        || !matches!(record.basis, DerivationBasis::Computed)
+        || record.basis != basis
         || !matches!(record.key.input, KeyInput::Projected(_))
     {
         return Err(invalid(
-            "expected a deterministic Computed record over projected input",
+            "expected a deterministic record of this gate's basis over projected input",
         ));
     }
     let result = STANDARD.decode(&request.result_bytes).map_err(invalid)?;
@@ -363,13 +432,11 @@ pub(crate) fn record(root: &Path, input: impl Read) -> FlowResult<Cid> {
         slots.push(format!("env:{name}={value}"));
     }
     crate::peer::gate_class::append(&mut slots);
-    if project == CORPUS {
+    if carried.is_some() {
         for field in ["carry", "grant"] {
             slots.push(format!(
                 "env:{field}={}",
-                value["verdict"]["corpus"][field]
-                    .as_str()
-                    .unwrap_or_default()
+                run[field].as_str().unwrap_or_default()
             ));
         }
     }
@@ -529,32 +596,51 @@ mod tests {
     fn corpus_observation_matches_carrier_admission_precision() {
         let built = "2026-12-15T18:20:10.454480670+01:00";
         assert_eq!(
-            observation_time(CORPUS, built).unwrap(),
+            observation_time(true, built).unwrap(),
             "2026-12-15T17:20:10Z"
         );
-        assert_eq!(observation_time("orchestrator", built).unwrap(), built);
-        assert!(observation_time(CORPUS, "invalid").is_err());
+        assert_eq!(observation_time(false, built).unwrap(), built);
+        assert!(observation_time(true, "invalid").is_err());
     }
 
     #[test]
-    fn corpus_requires_all_five_positive_counts_and_both_links() {
+    fn a_carried_green_requires_every_positive_count_and_both_links() {
         let cid = "bafyreiepmk3ibsexkx5fwmbtw5usa2y76olpeddovcdzs742qghc4spy4y";
-        let mut result =
-            serde_json::json!({"project":super::CORPUS, "targets":{}, "carry":cid, "grant":cid});
-        for name in super::TARGETS {
-            assert!(super::check_corpus(&result).is_err());
-            result["targets"][name] = 1.into();
+        for project in [&CORPUS, &BUILD_FORECAST] {
+            let mut result =
+                serde_json::json!({"project":project.name, "targets":{}, "carry":cid, "grant":cid});
+            for name in project.targets {
+                assert!(project.check(&result).is_err());
+                result["targets"][name] = 1.into();
+            }
+            assert!(project.check(&result).is_ok());
+            for name in project.targets {
+                result["targets"][name] = 0.into();
+                assert!(project.check(&result).is_err());
+                result["targets"][name] = 1.into();
+            }
+            result["targets"]["another"] = 1.into();
+            assert!(project.check(&result).is_err());
+            result["targets"].as_object_mut().unwrap().remove("another");
+            for field in ["carry", "grant"] {
+                result[field] = "bad".into();
+                assert!(project.check(&result).is_err());
+                result[field] = cid.into();
+            }
         }
-        assert!(super::check_corpus(&result).is_ok());
-        for name in super::TARGETS {
-            result["targets"][name] = 0.into();
-            assert!(super::check_corpus(&result).is_err());
-            result["targets"][name] = 1.into();
-        }
-        for field in ["carry", "grant"] {
-            result[field] = "bad".into();
-            assert!(super::check_corpus(&result).is_err());
-            result[field] = cid.into();
+    }
+
+    #[test]
+    fn only_the_measure_is_signed_under_its_grant() {
+        assert_eq!(CORPUS.basis("a-grant"), DerivationBasis::Computed);
+        let grant = "a-grant".to_string();
+        assert_eq!(
+            BUILD_FORECAST.basis("a-grant"),
+            DerivationBasis::UnderGrant { grant }
+        );
+        assert!(is_measure("measure-build-forecast"));
+        for name in ["eprfs-live-corpus", "eprfs", "measure-eprfs", ""] {
+            assert!(!is_measure(name), "{name}");
         }
     }
 

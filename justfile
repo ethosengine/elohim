@@ -824,6 +824,11 @@ _gate-agentic-tools:
 _gate-epr-ts:
     node genesis/orchestrator/gate-typescript.mjs epr-ts
 
+# A measurement a sibling device can carry, not a gate: no push selects it and nothing reuses its
+# result. `just measure features/devflow/build-forecast.feature` is the verb that asks for it.
+_gate-measure-build-forecast:
+    node genesis/orchestrator/gate-typescript.mjs measure-build-forecast
+
 # The eprfs gate. Its steps, and why they run in that order, are in the script (F3 slice 1: one
 # audited program a carrier's start check binds; gate-bootstrap-inventory.json `recipes`).
 _gate-eprfs:

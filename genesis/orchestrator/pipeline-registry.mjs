@@ -219,6 +219,15 @@ export function gateTriggerSteps(config, content) {
   return config.steps || (config.inputs ? [] : Object.keys(content.steps));
 }
 
+/**
+ * Whether a gate project is a measurement: it triggers on steps, and every one is class `measure`.
+ * A change set never selects one. It runs when someone names it, and for a carrier.
+ */
+export function isMeasureProject(config, content) {
+  const steps = gateTriggerSteps(config, content);
+  return !config.inputs && steps.length > 0 && steps.every(step => stepClass(content.steps[step]) === 'measure');
+}
+
 export function loadGateRegistry(rootDir) {
   const manifests = loadManifests(rootDir);
   const registry = new Map();
@@ -253,6 +262,7 @@ export function loadGateRegistry(rootDir) {
         inputs: config.inputs || null,
         run: config.run,
         manifestPath: path,
+        ...(isMeasureProject(config, content) ? { measure: true } : {}),
       });
     }
   }

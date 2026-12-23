@@ -306,8 +306,72 @@ pub(super) fn open_misses_with(
         .collect()
 }
 
-// The same lifecycle serves the carrier and the historical station read. A verdict closes
-// a request, including a red verdict. It does not establish reuse or acceptance.
+/// Whether `project` is a measurement. The list lives with the writer of its signed results; a
+/// build without that writer knows no measurement.
+pub(crate) fn is_measure(project: &str) -> bool {
+    #[cfg(feature = "peer")]
+    return crate::artifact::gate_produce::is_measure(project);
+    #[cfg(not(feature = "peer"))]
+    {
+        let _ = project;
+        false
+    }
+}
+
+/// A measurement's results, each tied to the one ask it answers: the verdict names a carry claim
+/// (`env:carry`), and the same device's claim names the miss event.
+#[derive(Default)]
+struct MeasureAnswers {
+    /// Each claim's (commitment, project, closure), its device and the miss event it names.
+    claims: BTreeSet<([String; 3], Option<String>, String)>,
+    /// Each result's (carry, project, closure) and its device.
+    results: BTreeSet<([String; 3], Option<String>)>,
+}
+
+impl MeasureAnswers {
+    fn key(event: &FlowEvent, carry: &str) -> Option<[String; 3]> {
+        Some([
+            one_slot(event, carry)?.to_string(),
+            one_slot(event, "env:project=")?.to_string(),
+            one_slot(event, "env:closure=")?.to_string(),
+        ])
+    }
+
+    fn claim(&mut self, event: &FlowEvent, device: Option<String>) {
+        if let (Some(key), Some(miss)) = (
+            Self::key(event, "env:commitment="),
+            one_slot(event, "env:miss="),
+        ) {
+            self.claims.insert((key, device, miss.to_string()));
+        }
+    }
+
+    fn result(&mut self, event: &FlowEvent, device: Option<String>) {
+        if let Some(key) = Self::key(event, "env:carry=") {
+            self.results.insert((key, device));
+        }
+    }
+
+    /// The (miss event, project, closure) of every ask that has its own result.
+    fn answered(self) -> BTreeSet<(String, String, String)> {
+        let Self { claims, results } = self;
+        claims
+            .into_iter()
+            .filter_map(|(key, device, miss)| {
+                let answer = (key, device);
+                results.contains(&answer).then(|| {
+                    let [_, project, closure] = answer.0;
+                    (miss, project, closure)
+                })
+            })
+            .collect()
+    }
+}
+
+// The same lifecycle serves the carrier and the historical station read. A gate's verdict closes
+// every request for its project and closure, including a red verdict. A measurement's result closes
+// only the ask it answers, so the same commit can be measured again. Neither establishes reuse or
+// acceptance.
 fn fold_requests(
     records: &[(Cid, FlowRecord)],
     admits: &dyn Fn(&str) -> bool,
@@ -318,6 +382,7 @@ fn fold_requests(
     let mut misses = BTreeMap::<MissKey, OpenMiss>::new();
     let mut seen_events = BTreeSet::new();
     let mut verdicts = BTreeSet::<(String, String)>::new();
+    let mut measures = MeasureAnswers::default();
     let mut settled = BTreeSet::<IntentKey>::new();
     let mut settled_changes = BTreeSet::<ChangeKey>::new();
     let mut changed_intents = BTreeSet::<IntentKey>::new();
@@ -349,6 +414,7 @@ fn fold_requests(
                         let key = ((*project).to_string(), (*closure).to_string());
                         on_verdict(&key, cid);
                         verdicts.insert(key);
+                        measures.result(event, announcer);
                     }
                     continue;
                 }
@@ -385,6 +451,7 @@ fn fold_requests(
                         }
                         settled.insert((announcer, intent));
                     }
+                    Some("carry") => measures.claim(event, announcer),
                     Some("withdraw" | "dismiss") => {
                         settled.insert((announcer, intent));
                     }
@@ -403,10 +470,16 @@ fn fold_requests(
     }
 
     let superseded = live_superseded(&intents, &settled);
+    let answered = measures.answered();
     misses
         .into_iter()
         .map(|((announcer, intent, project, closure), miss)| {
-            let open = !verdicts.contains(&(project, closure))
+            let has_result = if is_measure(&project) {
+                answered.contains(&(miss.event.clone(), project, closure))
+            } else {
+                verdicts.contains(&(project, closure))
+            };
+            let open = !has_result
                 && !settled.contains(&(announcer.clone(), intent.clone()))
                 && !superseded.contains(&(announcer.clone(), intent.clone()))
                 && !settled_changes.contains(&(announcer.clone(), miss.change.clone()))
@@ -1234,6 +1307,136 @@ mod tests {
             "eprfs",
             "fedcba"
         ));
+    }
+
+    const MEASURE: &str = "measure-build-forecast";
+
+    /// One ask for the measurement: its own intent and change, at `commit`.
+    fn ask(name: &str, commit: &str) -> (Cid, FlowRecord) {
+        let env = [
+            ("change", name),
+            ("commit", commit),
+            ("ref", GIT_REF),
+            ("miss", "measure-build-forecast=abcdef"),
+        ];
+        let intent = cid(&format!("intent {name}"));
+        (
+            cid(name),
+            event(LANDING_MEASURE, "misses", intent, &env, None),
+        )
+    }
+
+    /// `device`'s claim on the ask `name`, whose commitment is named after both.
+    fn claim_on(name: &str, device: &str) -> (Cid, FlowRecord) {
+        let (miss, carry) = (cid(name).to_string(), carry_on(name, device));
+        let env = [
+            ("project", MEASURE),
+            ("closure", "abcdef"),
+            ("miss", &miss),
+            ("commitment", &carry),
+        ];
+        let intent = cid(&format!("intent {name}"));
+        (
+            cid(&format!("claim {name} {device}")),
+            event(LANDING_MEASURE, "carry", intent, &env, Some(device)),
+        )
+    }
+
+    fn carry_on(name: &str, device: &str) -> String {
+        cid(&format!("carry {name} {device}")).to_string()
+    }
+
+    /// A verdict from `device` for `project`, naming the claim `carry` when there is one.
+    fn result(
+        project: &str,
+        success: &str,
+        carry: Option<&str>,
+        device: &str,
+    ) -> (Cid, FlowRecord) {
+        let mut env = vec![
+            ("project", project),
+            ("closure", "abcdef"),
+            ("success", success),
+        ];
+        env.extend(carry.map(|carry| ("carry", carry)));
+        let subject = cid("verdict-resource");
+        (
+            cid(&format!("result {project} {success} {carry:?} {device}")),
+            event(GATE_VERDICT_MEASURE, "verdict", subject, &env, Some(device)),
+        )
+    }
+
+    fn open_events(records: &[(Cid, FlowRecord)]) -> BTreeSet<String> {
+        open_misses(records, &admitted, Some(ME))
+            .into_iter()
+            .map(|miss| miss.event)
+            .collect()
+    }
+
+    #[test]
+    fn a_measure_is_closed_only_by_the_result_of_a_claim_on_that_ask() {
+        const OTHER: &str = "did:key:other";
+        let other_commit = "f".repeat(40);
+        let carry = carry_on("first", SIBLING);
+        for success in ["true", "false"] {
+            let mut records = vec![
+                ask("first", COMMIT),
+                claim_on("first", SIBLING),
+                result(MEASURE, success, Some(&carry), SIBLING),
+                ask("again", COMMIT),
+                ask("elsewhere", &other_commit),
+            ];
+            let still_open =
+                BTreeSet::from([cid("again"), cid("elsewhere")].map(|c| c.to_string()));
+            assert_eq!(open_events(&records), still_open, "{success}");
+            records.reverse();
+            assert_eq!(open_events(&records), still_open, "{success}, reversed");
+        }
+        // A result with no claim, an unknown claim or another device's claim answers no ask.
+        for (named, device) in [
+            (None, SIBLING),
+            (Some("bafyunknown"), SIBLING),
+            (Some(carry.as_str()), OTHER),
+        ] {
+            let records = [
+                ask("first", COMMIT),
+                claim_on("first", SIBLING),
+                result(MEASURE, "false", named, device),
+            ];
+            assert_eq!(open_events(&records).len(), 1, "{named:?} from {device}");
+        }
+    }
+
+    #[test]
+    fn a_measures_ask_stays_unsettled_beside_an_old_result_and_ends_with_its_own() {
+        let old = carry_on("first", SIBLING);
+        let mut records = vec![
+            ask("first", COMMIT),
+            claim_on("first", SIBLING),
+            result(MEASURE, "true", Some(&old), SIBLING),
+            ask("again", COMMIT),
+            claim_on("again", SIBLING),
+        ];
+        let settled = |records: &[(Cid, FlowRecord)]| {
+            let intent = cid("intent again").to_string();
+            miss_settled(records, &admitted, Some(ME), &intent, MEASURE, "abcdef")
+        };
+        assert!(!settled(&records));
+        let own = carry_on("again", SIBLING);
+        records.push(result(MEASURE, "true", Some(&own), SIBLING));
+        assert!(settled(&records));
+    }
+
+    #[test]
+    fn a_gate_miss_still_closes_on_an_older_verdict_that_names_no_claim() {
+        let records = [
+            result("eprfs", "false", None, SIBLING),
+            (
+                cid("gate-miss"),
+                misses(cid("gate-intent"), "eprfs=abcdef", None, None, "1", None),
+            ),
+        ];
+        assert!(open_events(&records).is_empty());
     }
 
     fn rows_with_verdict(success: &str, closure: &str) -> Vec<OpenMiss> {

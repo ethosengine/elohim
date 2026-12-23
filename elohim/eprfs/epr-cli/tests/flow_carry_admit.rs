@@ -2575,6 +2575,158 @@ fn agreeing_carrier_records_with_different_exit_times_are_a_mismatch() {
     assert_eq!(checks(&answer), ["carrier records agree on exitedAt"]);
 }
 
+// --- one carried run of a measurement (`--carry`) -------------------------------------------
+
+const MEASURE: &str = "measure-build-forecast";
+
+/// `event` about [`MEASURE`] in place of the gate `PROJECT`.
+fn measured(mut event: FlowEvent) -> FlowEvent {
+    for slot in &mut event.classified_as {
+        for name in ["project", "miss"] {
+            if let Some(rest) = slot.strip_prefix(&format!("env:{name}={PROJECT}")) {
+                *slot = format!("env:{name}={MEASURE}{rest}");
+            }
+        }
+    }
+    event
+}
+
+/// One carried run of the measurement from `a`: its verdict and its carrier record, both naming
+/// the claim it returns.
+fn measured_run(b: &Device, name: &str, at: DateTime<Utc>, record: &Carried) -> String {
+    let claim = atom_cid(&format!("claim {name}")).unwrap();
+    let green = naming(
+        verdict(
+            record.grant.as_deref(),
+            Some(&rfc3339(at)),
+            record.via.as_deref(),
+        ),
+        &claim,
+    );
+    let green = if record.exit == "0" {
+        green
+    } else {
+        red(green)
+    };
+    let mut stated = record.clone().built(at).event();
+    stated.resource = claim;
+    append(b.root(), [measured(green), measured(stated)]);
+    claim.to_string()
+}
+
+fn measure_grant(a: &Device, grant: Cid) -> FlowEvent {
+    let (from, until) = around_now();
+    let did = a.did();
+    grant_cite(grant, &did, &[MEASURE], &["self/*"], from, until, &did)
+}
+
+impl Device {
+    /// `admit-verdict` about the measurement, for one claim or for every run.
+    fn admit_measure(&self, device: &str, carry: Option<&str>) -> Value {
+        let mut command = self.command();
+        command
+            .args(["flow", "carry", "admit-verdict", "--project", MEASURE])
+            .args(["--closure", CLOSURE, "--commit", COMMIT])
+            .args(["--device", device, "--json"]);
+        if let Some(carry) = carry {
+            command.args(["--carry", carry]);
+        }
+        command.arg("--root").arg(self.root());
+        answer(command, &[&self.root().join(".eprfs"), self.config.path()])
+    }
+}
+
+#[test]
+fn a_measurements_second_run_is_judged_apart_from_a_red_a_grant_or_an_execution_root_before_it() {
+    let now = Utc::now();
+    let earlier = now - TimeDelta::minutes(10);
+    let old_grant = atom_cid(&"an older grant".to_string()).unwrap();
+    let new_root = "f".repeat(40);
+    for case in ["red", "old grant", "moved root"] {
+        let (_keys, a, b) = household();
+        append(
+            b.root(),
+            [
+                measured(miss(MISS_REF)),
+                measure_grant(&a, grant_cid()),
+                measure_grant(&a, old_grant),
+            ],
+        );
+        let mut first = agreeing(&a, earlier);
+        let mut second = agreeing(&a, now);
+        match case {
+            "red" => first.exit = "1".into(),
+            "old grant" => first.grant = Some(old_grant.to_string()),
+            _ => second.exec_root.clone_from(&new_root),
+        }
+        let old = measured_run(&b, "first", earlier, &first);
+        let own = measured_run(&b, "second", now, &second);
+
+        // Asked about every run, the older one decides.
+        let every = b.admit_measure(&a.did(), None);
+        match case {
+            "red" => assert_reason(&every, false, "carrier-exit-nonzero"),
+            "old grant" => assert_eq!(every["grant"], old_grant.to_string(), "{every:#}"),
+            _ => assert_reason(&every, false, "carrier-record-mismatch"),
+        }
+        // Asked about its own claim, the second stands on its own record and grant.
+        let answer = b.admit_measure(&a.did(), Some(&own));
+        assert_eq!(
+            answer["reason"], "exec-root-unverified",
+            "{case}: {answer:#}"
+        );
+        assert_eq!(answer["grant"], grant_text(), "{case}: {answer:#}");
+        assert_eq!(
+            answer["execRoot"]["execRootCommit"], second.exec_root,
+            "{case}"
+        );
+        if case == "red" {
+            let answer = b.admit_measure(&a.did(), Some(&old));
+            assert_reason(&answer, false, "carrier-exit-nonzero");
+        }
+        let nobody = atom_cid(&"no such claim".to_string()).unwrap().to_string();
+        assert_reason(
+            &b.admit_measure(&a.did(), Some(&nobody)),
+            false,
+            "no-verdict",
+        );
+        // A void still refuses the run asked about.
+        append(
+            b.root(),
+            [grant_void(grant_cid(), &a.did(), now, Some(&a.did()))],
+        );
+        assert_reason(&b.admit_measure(&a.did(), Some(&own)), false, "voided");
+    }
+}
+
+#[test]
+fn one_run_of_a_gate_cannot_be_asked_about_apart_from_the_others() {
+    let f = Local::new();
+    let claim = carried_claim().to_string();
+    let root = f.root().to_str().unwrap().to_string();
+    let args = [
+        "flow",
+        "carry",
+        "admit-verdict",
+        "--project",
+        PROJECT,
+        "--closure",
+        CLOSURE,
+        "--commit",
+        COMMIT,
+        "--own",
+        "--carry",
+        &claim,
+        "--json",
+        "--root",
+        &root,
+    ];
+    let out = f.command(&args).output().unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(2), "{stderr}");
+    assert!(stderr.contains("must stand"), "{stderr}");
+}
+
 #[test]
 fn a_local_revocation_is_judged_as_of_the_carriers_exit() {
     // Revoked before the run exited: refused.
@@ -3909,11 +4061,22 @@ fn admit_update_answers_each_closed_reason_and_writes_nothing() {
 
 /// `row` with a build note that speaks for this gate, closure, commit and time, signed by `key`.
 fn build_noted(row: FlowEvent, success: bool, key: &DeviceKey) -> FlowEvent {
+    build_noted_as(row, PROJECT, CLOSURE, success, key)
+}
+
+/// [`build_noted`] for a note that speaks for the gate `project` at `closure`.
+fn build_noted_as(
+    row: FlowEvent,
+    project: &str,
+    closure: &str,
+    success: bool,
+    key: &DeviceKey,
+) -> FlowEvent {
     let mut stored: Value =
         serde_json::from_str(include_str!("fixtures/build-note-v3.json")).unwrap();
     let body = &mut stored["body"];
-    body["stepName"] = json!(format!("gate:{PROJECT}"));
-    body["inputsHash"] = json!(CLOSURE);
+    body["stepName"] = json!(format!("gate:{project}"));
+    body["inputsHash"] = json!(closure);
     body["commit"] = json!(COMMIT);
     body["builtAt"] = json!(OBSERVED);
     body["success"] = json!(success);
@@ -3984,6 +4147,25 @@ fn a_verified_build_note_changes_no_admission() {
         let with = answers();
         b.holds(vec![cite.clone(), unstated(row, "buildNote")]);
         assert_eq!(answers(), with, "{name}");
+    }
+}
+
+/// A measure's red is no veto, and a gate's red renamed to a measure still is one while its own
+/// signed build note is on the row.
+#[test]
+fn a_gate_red_renamed_to_a_measure_is_held_to_its_build_note() {
+    const MEASURE: &str = "measure-build-forecast";
+    let (keys, a, b) = household();
+    let (signer, grant) = (a.did(), grant_text());
+    let brit = Device::new(&keys, "brit").key;
+    b.hears(&signer);
+    let renamed = restated(red(green(&signer)), "project", MEASURE);
+    let renamed = restated(renamed, "closure", "closure-m");
+    for (step, reason) in [(MEASURE, "admitted"), (PROJECT, "candidate-red")] {
+        let row = build_noted_as(renamed.clone(), step, "closure-m", false, &brit);
+        b.holds(vec![live_grant(&signer), green(&signer), row]);
+        let answer = b.admit_update(&Ask::of(&signer, &grant));
+        assert_eq!(answer["reason"], reason, "{step}: {answer:#}");
     }
 }
 

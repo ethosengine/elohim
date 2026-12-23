@@ -37,6 +37,11 @@
 //! admitted device denies a grant, while `revoked_at` counts only from the grant's own recording
 //! device: both only deny, and the asymmetry is deliberate.
 //!
+//! `--carry <claim>` asks about one carried run of a measurement: only the verdicts and carrier
+//! records that name that claim are read, so an earlier run of the same commit neither refuses nor
+//! answers for it. Voids, revocation, window and coverage are judged as before. It is refused for a
+//! gate, whose every verdict must stand.
+//!
 //! Two grant readings. On the device whose flow log holds the grant Commitment, the full local
 //! audit runs as of `exitedAt` (`verify_commitment_as_of`). On any other device the Commitment and
 //! its clause are absent by design, so the reading is the grant `Cite` folded from the verdict's
@@ -216,6 +221,8 @@ pub(crate) struct AdmitRequest<'a> {
     pub closure: &'a str,
     pub commit: &'a str,
     pub source: VerdictSource<'a>,
+    /// The one carry claim asked about, or every run when absent.
+    pub carry: Option<&'a str>,
     /// This device's did, when it stands on its roster.
     pub me: Option<&'a str>,
     pub admits: &'a dyn Fn(&str) -> bool,
@@ -298,6 +305,9 @@ fn is_matching_verdict(event: &FlowEvent, request: &AdmitRequest<'_>) -> bool {
         && once("project").as_deref() == Some(request.project)
         && once("closure").as_deref() == Some(request.closure)
         && once("commit").as_deref() == Some(request.commit)
+        && request
+            .carry
+            .is_none_or(|carry| once("carry").as_deref() == Some(carry))
 }
 
 pub(super) fn env_values<'a>(event: &'a FlowEvent, name: &str) -> Vec<&'a str> {

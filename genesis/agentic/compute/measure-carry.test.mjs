@@ -1,0 +1,347 @@
+// The asker's side of a carried measurement: four outcomes, the grant check, and what never counts.
+// Hermetic: the forge, the records, the clock and the run here are all stand-ins.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import { tsGates } from "../../orchestrator/gate-typescript.mjs";
+import { answersTo, carriedFeatures, judgeRow, measure, presentCarriers, siblingEvents, waitSeconds } from "./measure-carry.mjs";
+
+const FEATURE = "features/devflow/build-forecast.feature";
+const PROJECT = "measure-build-forecast";
+const COMMIT = "a".repeat(40);
+const CLOSURE = "c".repeat(64);
+const REF = "refs/heads/self/f4-proof";
+const SIBLING = "did:key:zSibling";
+const OTHER = "did:key:zOther";
+const START = Date.parse("2026-12-23T20:00:00Z");
+const iso = (ms) => new Date(ms).toISOString();
+
+const line = (reason, device, slots) => JSON.stringify({ cid: "x", record: { kind: "event", classifiedAs: [
+  `dev-landing:${reason}`, `reason:${reason}`, "measure:dev-landing@1", ...slots.map((slot) => `env:${slot}`), ...(device ? [`via:${device}`] : []),
+] } });
+const grantLine = ({ device = SIBLING, runner = device, grant = "grant-1", project = PROJECT, ref = "self/*",
+  from = START - 3.6e6, until = START + 3.6e6, extra = [] } = {}) =>
+  line("grant", device, [`grant=${grant}`, `runner=${runner}`, `project=${project}`, `ref=${ref}`,
+    `valid_from=${iso(from)}`, `valid_until=${iso(until)}`, ...extra]);
+const claimLine = ({ miss, device = SIBLING, carry = "carry-1", grant = "grant-1", at, until = at + 600_000, declined }) =>
+  line("carry", device, [`miss=${miss}`, `project=${PROJECT}`, `closure=${CLOSURE}`, `commitment=${carry}`, `grant=${grant}`,
+    `at=${at / 1000}`, `valid_until=${Math.floor(until / 1000)}`, ...(declined ? [`declined=${declined}`] : [])]);
+const releaseLine = ({ device = SIBLING, carry = "carry-1", at }) =>
+  line("carry", device, [`project=${PROJECT}`, `closure=${CLOSURE}`, `commitment=${carry}`, "grant=grant-1", `at=${at / 1000}`, "release=1"]);
+const green = (at, more = {}) => ({ device: SIBLING, project: PROJECT, closure: CLOSURE, commit: COMMIT, success: true,
+  observedAt: iso(at), underGrant: { grant: "grant-1", signer: "ed01aa", carry: "carry-1" }, ...more });
+const ADMIT = { admit: true, reason: "exec-root", answer: { grant: "grant-1" } };
+
+/** One device's world. `events` maps seconds after the ask to what crosses then (it is given the miss). */
+function world({ grants = [grantLine()], fresh = [SIBLING], rows = [], events = [], admit = () => ADMIT, target, open = true, here = 0 } = {}) {
+  const w = { clock: START, ledger: [...grants], rows: [...rows], posts: [], withdrawn: [], runs: [], admits: [], asked: [], lines: [], slept: 0 };
+  w.io = {
+    now: () => w.clock,
+    sleep: async (ms) => { w.clock += ms; w.slept += ms; },
+    target: () => target ?? { commit: COMMIT, ref: REF },
+    closure: () => ({ closure: CLOSURE }),
+    post: (ask) => {
+      const n = w.posts.push(ask);
+      w.askedAt = w.clock;
+      return { intent: `intent-${n}`, event: `miss-${n}`, waitUntil: Math.floor(w.clock / 1000) + ask.waitS };
+    },
+    withdraw: (intent) => w.withdrawn.push(intent),
+    siblings: () => ({ admitted: new Set([SIBLING, OTHER]), fresh: new Set(fresh) }),
+    open: () => open,
+    ledger: () => {
+      w.cross();
+      return [...w.ledger, '{"half a line'].join("\n");
+    },
+    cross: null,
+    verdicts: () => { w.cross(); return [...w.rows]; },
+    admit: (row, carry) => { w.admits.push(row); w.asked.push(carry); return admit(row, w); },
+    runHere: (project, commit) => { w.runs.push([project, commit]); return here; },
+  };
+  const pending = events.map(([after, make]) => ({ after, make }));
+  w.cross = () => {
+    if (w.askedAt === undefined) return;
+    for (const event of pending.splice(0)) {
+      if (w.clock < w.askedAt + event.after * 1000) { pending.push(event); continue; }
+      const made = event.make(`miss-${w.posts.length}`, w.askedAt + event.after * 1000);
+      if (typeof made === "string") w.ledger.push(made); else w.rows.push(made);
+    }
+  };
+  w.measure = (env = {}) => measure(FEATURE, { env: { MEASURE_WAIT_S: "60", ...env }, io: w.io, out: (text) => w.lines.push(text) });
+  w.said = (pattern) => w.lines.filter((text) => pattern.test(text));
+  return w;
+}
+const ranHere = (w) => assert.deepEqual(w.runs, [[PROJECT, COMMIT]]);
+
+test("the map names a launcher row for the same feature, with whole seconds and a real file", () => {
+  for (const [feature, row] of Object.entries(carriedFeatures())) {
+    const gate = tsGates.find((each) => each.project === row.project);
+    assert.equal(gate.measure.feature, feature);
+    assert.ok(Number.isInteger(row.seconds) && row.seconds > 0);
+    assert.ok(existsSync(join(import.meta.dirname, "../../a2o", feature)));
+  }
+});
+
+test("carried: a green signed under the claim's own grant is taken, names device and grant, and nothing runs here", async () => {
+  const w = world({ events: [[5, (miss, at) => claimLine({ miss, at })], [10, (_m, at) => green(at)]] });
+  assert.equal(await w.measure(), 0);
+  assert.deepEqual(w.said(/^carried/), [`carried: ${SIBLING} under grant grant-1`]);
+  assert.deepEqual(w.runs, []);
+  assert.deepEqual(w.withdrawn, ["intent-1"]);
+  assert.deepEqual(w.asked, ["carry-1"], "the grant check is asked about this claim alone");
+  assert.deepEqual([w.posts[0].seconds, w.posts[0].ref, w.posts[0].commit], [5, REF, COMMIT]);
+});
+
+test("nobody present: the miss is posted, the run here starts with no wait, and its exit code is the result", async () => {
+  for (const [name, setup] of Object.entries({
+    "no grant": { grants: [] },
+    "stale head": { fresh: [] },
+    "expired grant": { grants: [grantLine({ until: START - 1000 })] },
+    "grant not begun": { grants: [grantLine({ from: START + 1000 })] },
+    "another project": { grants: [grantLine({ project: "eprfs" })] },
+    "another ref": { grants: [grantLine({ ref: "topic/*" })] },
+    "granted to another runner": { grants: [grantLine({ runner: OTHER })] },
+    "revoked": { grants: [grantLine(), grantLine({ extra: [`revoked_at=${iso(START - 5)}`] })] },
+    "this device's own grant": { grants: [grantLine({ device: null, runner: SIBLING })] },
+    "not an admitted device": { grants: [grantLine({ device: "did:key:zStranger" })], fresh: ["did:key:zStranger"] },
+  })) {
+    const w = world({ ...setup, here: 7 });
+    assert.equal(await w.measure(), 7, name);
+    assert.equal(w.said(/^NotCarried: no fresh sibling holds a live grant/).length, 1, name);
+    assert.equal(w.slept, 0, name);
+    assert.equal(w.posts.length, 1, name);
+    assert.deepEqual(w.withdrawn, ["intent-1"], name);
+    ranHere(w);
+  }
+});
+
+test("a busy carrier: present, claims nothing, so NotCarried at the bound and not after it", async () => {
+  const w = world();
+  assert.equal(await w.measure(), 0);
+  assert.match(w.said(/^NotCarried/)[0], new RegExp(`${SIBLING} could carry it and did not claim it in time`));
+  assert.equal(w.slept, 60_000);
+  ranHere(w);
+});
+
+test("declined: every present sibling said no, so the run here starts at once with the device and its reason", async () => {
+  const w = world({ events: [[6, (miss, at) => claimLine({ miss, at, declined: "capacity" })]] });
+  await w.measure();
+  assert.deepEqual(w.said(/^Declined/), [`Declined: ${SIBLING} capacity`]);
+  assert.equal(w.said(/NotCarried|Unfinished/).length, 0);
+  assert.ok(w.slept < 10_000);
+  ranHere(w);
+});
+
+test("one of two carriers declines: the other still has the rest of the wait", async () => {
+  const w = world({ grants: [grantLine(), grantLine({ device: OTHER, grant: "grant-2" })], fresh: [SIBLING, OTHER], events: [
+    [3, (miss, at) => claimLine({ miss, at, device: OTHER, grant: "grant-2", carry: "carry-2", declined: "unanswered" })],
+    [9, (miss, at) => claimLine({ miss, at })], [15, (_m, at) => green(at)]] });
+  await w.measure();
+  assert.equal(w.said(/^carried/).length, 1);
+});
+
+test("a carrier that claims and then declines is Declined at once, not waited for", async () => {
+  // The watcher's decline ends its own claim first, in the same batch.
+  for (const withRelease of [true, false]) {
+    const w = world({ events: [[5, (miss, at) => claimLine({ miss, at })],
+      ...(withRelease ? [[35, (_m, at) => releaseLine({ at })]] : []),
+      [35, (miss, at) => claimLine({ miss, at, until: at, carry: "carry-no", declined: "exec-root" })]] });
+    await w.measure({ MEASURE_WAIT_S: "900" });
+    assert.deepEqual(w.said(/^Declined/), [`Declined: ${SIBLING} exec-root`]);
+    assert.equal(w.said(/Unfinished|NotCarried/).length, 0);
+    assert.ok(w.slept < 40_000, `waited ${w.slept} ms`);
+    ranHere(w);
+  }
+});
+
+test("the first of two carriers claims and then declines: the second still carries", async () => {
+  const w = world({ grants: [grantLine({ device: OTHER, grant: "grant-2" }), grantLine()], fresh: [SIBLING, OTHER], events: [
+    [3, (miss, at) => claimLine({ miss, at, device: OTHER, grant: "grant-2", carry: "carry-2" })],
+    [9, (miss, at) => claimLine({ miss, at, until: at, device: OTHER, grant: "grant-2", carry: "carry-no", declined: "key" })],
+    [20, (miss, at) => claimLine({ miss, at })], [30, (_m, at) => green(at)]] });
+  assert.equal(await w.measure(), 0);
+  assert.deepEqual(w.said(/^carried/), [`carried: ${SIBLING} under grant grant-1`]);
+  assert.deepEqual(w.runs, []);
+});
+
+test("a decline does not end a claim the same device made after it", async () => {
+  const w = world({ events: [[3, (miss, at) => claimLine({ miss, at, until: at, carry: "carry-no", grant: "grant-0", declined: "expired" })],
+    [3, (miss, at) => claimLine({ miss, at: at + 1000 })], [20, (_m, at) => green(at)]] });
+  await w.measure();
+  assert.equal(w.said(/^carried/).length, 1);
+});
+
+test("a claim given back is not waited on as a run: another claim may come, else it says who gave it back", async () => {
+  const alone = world({ events: [[5, (miss, at) => claimLine({ miss, at })], [15, (_m, at) => releaseLine({ at })]] });
+  await alone.measure();
+  assert.deepEqual(alone.said(/^Unfinished/), [`Unfinished: ${SIBLING} (it gave the run back)`]);
+  assert.equal(alone.slept, 60_000);
+  ranHere(alone);
+  const again = world({ events: [[5, (miss, at) => claimLine({ miss, at, until: at + 20_000 })], [15, (_m, at) => releaseLine({ at })],
+    [40, (miss, at) => claimLine({ miss, at, carry: "carry-2" })],
+    [50, (_m, at) => green(at, { underGrant: { grant: "grant-1", signer: "ed01aa", carry: "carry-2" } })]] });
+  await again.measure();
+  assert.equal(again.said(/^carried/).length, 1);
+  assert.deepEqual(again.asked, ["carry-2"]);
+  // Another device's release, or one that names another claim, ends nothing.
+  for (const release of [{ device: OTHER }, { carry: "carry-9" }]) {
+    const w = world({ events: [[5, (miss, at) => claimLine({ miss, at })], [15, (_m, at) => releaseLine({ at, ...release })]] });
+    await w.measure();
+    assert.match(w.said(/^Unfinished/)[0], /claimed the run and returned no result in time/);
+  }
+});
+
+test("unfinished: a claim with no result ends at the bound, or when the claim lapses", async () => {
+  const bound = world({ events: [[5, (miss, at) => claimLine({ miss, at })]] });
+  await bound.measure();
+  assert.match(bound.said(/^Unfinished/)[0], new RegExp(`${SIBLING} \\(it claimed the run and returned no result in time\\)`));
+  assert.equal(bound.slept, 60_000);
+  ranHere(bound);
+  const lapsed = world({ events: [[5, (miss, at) => claimLine({ miss, at, until: at + 10_000 })]] });
+  await lapsed.measure();
+  assert.equal(lapsed.said(/^Unfinished/).length, 1);
+  assert.ok(lapsed.slept < 25_000);
+});
+
+test("a carried red is told and then measured here: the exit code is this device's own", async () => {
+  for (const here of [0, 1]) {
+    const w = world({ here, events: [[5, (miss, at) => claimLine({ miss, at })],
+      [8, (_m, at) => green(at, { success: false, underGrant: undefined })]] });
+    assert.equal(await w.measure(), here);
+    assert.match(w.said(/^Unfinished/)[0], /it reported a red/);
+    ranHere(w);
+  }
+});
+
+test("the grant is checked here: a refused, missing or unsigned grant never counts as carried", async () => {
+  const claim = [5, (miss, at) => claimLine({ miss, at })];
+  const cases = {
+    "expired for the run": { admit: () => ({ admit: false, reason: "outside-window" }), says: /outside-window/ },
+    "execution root differs": { admit: () => ({ admit: false, reason: "exec-root-unverified" }), says: /exec-root-unverified/ },
+    "admitted without a grant": { admit: () => ({ admit: true, reason: "steward-device", answer: {} }), says: /not under the grant/ },
+    "admitted under another grant": { admit: () => ({ ...ADMIT, answer: { grant: "grant-9" } }), says: /not under the grant/ },
+    "signature refused": { row: { underGrant: undefined, underGrantRefused: "signature does not verify" }, says: /no verified grant signature: signature does not verify/ },
+    "no signature": { row: { underGrant: undefined }, says: /no verified grant signature/ },
+    "signed grant is another": { row: { underGrant: { grant: "grant-9", signer: "ed01aa", carry: "carry-1" } }, says: /not the one it claimed under/ },
+  };
+  for (const [name, { admit, row, says }] of Object.entries(cases)) {
+    const w = world({ admit, events: [claim, [8, (_m, at) => green(at, row)]] });
+    await w.measure();
+    assert.equal(w.said(/^carried/).length, 0, name);
+    assert.match(w.said(/^Unfinished/)[0], says, name);
+    ranHere(w);
+  }
+});
+
+test("the carrier's record may cross after the verdict: the check is asked again inside the wait", async () => {
+  const w = world({ admit: (_row, { clock }) => (clock < START + 20_000 ? { admit: false, reason: "no-carrier-record" } : ADMIT),
+    events: [[5, (miss, at) => claimLine({ miss, at })], [8, (_m, at) => green(at)]] });
+  await w.measure();
+  assert.equal(w.said(/^carried/).length, 1);
+  const never = world({ admit: () => ({ admit: false, reason: "no-carrier-record" }),
+    events: [[5, (miss, at) => claimLine({ miss, at })], [8, (_m, at) => green(at)]] });
+  await never.measure();
+  assert.match(never.said(/^Unfinished/)[0], /no-carrier-record/);
+});
+
+test("a verdict for another commit, closure, project, device or claim is not this run's", () => {
+  const miss = { event: "miss-1", project: PROJECT, closure: CLOSURE, commit: COMMIT };
+  const claim = { device: SIBLING, carry: "carry-1", grant: "grant-1", at: START };
+  const admit = () => ADMIT;
+  assert.ok(judgeRow(green(START), claim, miss, admit).carried);
+  for (const change of [{ commit: "b".repeat(40) }, { closure: "d".repeat(64) }, { project: "eprfs" }, { device: OTHER },
+    { underGrant: { grant: "grant-1", signer: "ed01aa", carry: "carry-0" } },
+    { underGrant: undefined, observedAt: iso(START - 60_000) }]) {
+    assert.equal(judgeRow(green(START, change), claim, miss, admit), null, JSON.stringify(change));
+  }
+});
+
+test("wrong commit end to end: the claim's result for another commit is ignored to the bound", async () => {
+  const w = world({ events: [[5, (miss, at) => claimLine({ miss, at })], [8, (_m, at) => green(at, { commit: "b".repeat(40) })]] });
+  await w.measure();
+  assert.equal(w.said(/^Unfinished/).length, 1);
+  assert.equal(w.admits.length, 0);
+  ranHere(w);
+});
+
+test("an older green is shown with age, commit and grant, and never decides", async () => {
+  const old = green(START - 7_200_000, { underGrant: { grant: "grant-0", signer: "ed01aa", carry: "carry-0" } });
+  const w = world({ grants: [], rows: [old], here: 1 });
+  assert.equal(await w.measure(), 1);
+  assert.deepEqual(w.said(/^older/), [`older result, not used: green, 120 min old, commit ${COMMIT.slice(0, 12)}, device ${SIBLING}, grant grant-0`]);
+  assert.equal(w.admits.length, 0);
+  ranHere(w);
+});
+
+test("the same commit is asked again: a new miss, a whole new wait, and the first ask's answers do not carry over", async () => {
+  const w = world({ events: [[5, (miss, at) => claimLine({ miss, at, declined: "capacity" })]] });
+  await w.measure();
+  assert.equal(w.said(/^Declined/).length, 1);
+  w.clock += 1000;
+  const before = w.slept;
+  await w.measure();
+  assert.deepEqual(w.posts.map((post) => post.commit), [COMMIT, COMMIT]);
+  assert.deepEqual(w.withdrawn, ["intent-1", "intent-2"]);
+  assert.equal(w.said(/^NotCarried/).length, 1, "the old decline answers the old miss only");
+  assert.equal(w.slept - before, 60_000);
+});
+
+test("a second ask is carried beside the first ask's result, on its own claim", async () => {
+  const second = { underGrant: { grant: "grant-1", signer: "ed01aa", carry: "carry-2" } };
+  const w = world({ events: [[5, (miss, at) => claimLine({ miss, at })], [10, (_m, at) => green(at)]] });
+  await w.measure();
+  w.clock += 1000;
+  w.ledger.push(claimLine({ miss: "miss-2", at: w.clock + 1000, carry: "carry-2" }));
+  w.rows.push(green(w.clock + 5000, second));
+  await w.measure();
+  assert.equal(w.said(/^carried/).length, 2);
+  assert.equal(w.said(/^older result/).length, 2);
+  assert.deepEqual(w.asked, ["carry-1", "carry-2"]);
+});
+
+test("a request this device's records do not offer is said, and the feature runs here with no wait", async () => {
+  const w = world({ open: false });
+  await w.measure();
+  assert.match(w.said(/^NotCarried/)[0], /the request is not offered to siblings/);
+  assert.equal(w.slept, 0);
+  ranHere(w);
+});
+
+test("a commit no sibling can fetch, or a changed tree, posts nothing and runs here", async () => {
+  const unpushed = world({ target: { commit: COMMIT, why: "commit is on no self/* branch of origin" } });
+  await unpushed.measure();
+  assert.match(unpushed.said(/^NotCarried/)[0], /could not be posted: commit is on no self/);
+  assert.equal(unpushed.posts.length, 0);
+  ranHere(unpushed);
+  const dirty = world({ target: { why: "uncommitted changes under its inputs" } });
+  await dirty.measure();
+  assert.deepEqual(dirty.runs, [[PROJECT, null]], "the working tree is what is measured");
+});
+
+test("a failure while asking is told, the request is withdrawn and the feature still runs here", async () => {
+  const w = world({ here: 3 });
+  w.io.siblings = () => { throw new Error("epr peer status could not be read"); };
+  assert.equal(await w.measure(), 3);
+  assert.match(w.said(/^NotCarried/)[0], /asking failed: epr peer status could not be read/);
+  assert.deepEqual(w.withdrawn, ["intent-1"]);
+  ranHere(w);
+});
+
+test("the wait is whole seconds or refused, and a dry run asks nobody", async () => {
+  assert.equal(waitSeconds({}), 900);
+  assert.equal(waitSeconds({ MEASURE_WAIT_S: "0" }), 0);
+  for (const bad of ["", "-1", "1.5", "soon"]) assert.throws(() => waitSeconds({ MEASURE_WAIT_S: bad }), /whole seconds/);
+  const w = world();
+  assert.equal(await w.measure({ MEASURE_DRY_RUN: "1" }), 0);
+  assert.deepEqual([w.posts.length, w.runs.length], [0, 0]);
+});
+
+test("records are read by device: an unsigned line, two devices on one line or a torn line name nobody", () => {
+  const admitted = new Set([SIBLING]);
+  const twice = JSON.parse(grantLine());
+  twice.record.classifiedAs.push(`via:${OTHER}`);
+  const events = siblingEvents([grantLine({ device: null }), JSON.stringify(twice), '{"measure:dev-landing@1""via:"reason:grant"', grantLine()].join("\n"), admitted);
+  assert.equal(events.length, 1);
+  assert.deepEqual(presentCarriers(events, { fresh: admitted, project: PROJECT, ref: REF, now: START }), [SIBLING]);
+  assert.deepEqual(answersTo(events, { event: "miss-1", project: PROJECT, closure: CLOSURE }), []);
+});

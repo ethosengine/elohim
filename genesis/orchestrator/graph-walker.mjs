@@ -11,7 +11,7 @@ import { resolve, dirname } from 'path';
 import picomatch from 'picomatch';
 import { loadManifests, resolveStep } from './manifest-utils.mjs';
 import { filterChanged } from './ci-ignore.mjs';
-import { stepClass, deriveRunClass, capManifestOnly, manifestOnlyLine, runClassRank, gateTriggerSteps } from './pipeline-registry.mjs';
+import { stepClass, deriveRunClass, capManifestOnly, manifestOnlyLine, runClassRank, gateTriggerSteps, isMeasureProject } from './pipeline-registry.mjs';
 import { LEGACY_ALL, isGovernancePath, matchInputs } from './gate-inputs.mjs';
 
 /**
@@ -140,6 +140,7 @@ export function projectsFromStale(manifests, stale, changedFiles) {
   for (const { content } of manifests) {
     if (!content.gate?.projects) continue;
     for (const [projectName, config] of Object.entries(content.gate.projects)) {
+      if (isMeasureProject(config, content)) continue; // a change never selects a measurement
       const triggerSteps = gateTriggerSteps(config, content);
       // A local quality gate may explicitly consume policy bytes. Keep those
       // inputs separate from pipeline sources so governance never rolls a fleet.

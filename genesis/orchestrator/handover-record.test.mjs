@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { channelFreshness, closureVerdict, crossingLine, crossingReport, inventory, main, summaryLine } from './handover-record.mjs';
+import { channelFreshness, closureVerdict, crossingLine, crossingReport, inventory, main, postMeasureMiss, summaryLine, withdrawMeasureMiss } from './handover-record.mjs';
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 
@@ -441,4 +441,62 @@ test('closure fallback omits a legacy attachment and a copied signed verdict', (
     const got = inventory(HEAD, { root: '/r', buildRefBin: 'fixture', spawn: buildRef(), lookup });
     assert.deepEqual(got.verdicts.map(v => v.project), ['fresh']);
   }
+});
+
+/** An epr that keeps what the native writer keeps: one live intent per change, one event per repeated miss. */
+function askingEpr({ failMisses = false } = {}) {
+  const calls = [];
+  const intents = [];
+  const spawn = (bin, args) => {
+    calls.push([bin, ...args]);
+    const value = flag => args[args.indexOf(flag) + 1];
+    if (bin === 'git') return { status: 0, stdout: `${TREE}\n`, stderr: '' };
+    if (args.includes('--change')) {
+      const change = value('--change');
+      const live = intents.find(row => row.change === change && !row.withdrawn);
+      if (live) return { status: 1, stdout: '', stderr: `change ${change} already has live intent ${live.intent}\n` };
+      intents.push({ change, intent: `intent-${intents.length + 1}`, miss: null, withdrawn: false });
+      return { status: 0, stdout: JSON.stringify({ intent: intents.at(-1).intent }), stderr: '' };
+    }
+    if (args.includes('--misses')) {
+      if (failMisses) return { status: 1, stdout: '', stderr: 'no room\n' };
+      const row = intents.find(each => each.intent === value('--misses'));
+      row.miss ??= `event-of-${row.intent}`;
+      return { status: 0, stdout: JSON.stringify({ event: row.miss }), stderr: '' };
+    }
+    intents.find(row => row.intent === value('--withdraw')).withdrawn = true;
+    return { status: 0, stdout: '{}', stderr: '' };
+  };
+  return { spawn, calls, intents };
+}
+const measureAsk = { root: '/r', store: '/s', epr: 'epr', commit: HEAD, ref: 'refs/heads/self/f4', project: 'measure-build-forecast', closure: 'f'.repeat(64), seconds: 5, waitS: 900 };
+
+test('a measurement asked twice on one commit is two fresh misses, each with its own wait', () => {
+  const { spawn, calls, intents } = askingEpr();
+  const first = postMeasureMiss({ ...measureAsk, spawn, now: () => 1_000_000 });
+  const second = postMeasureMiss({ ...measureAsk, spawn, now: () => 5_000_000 });
+  assert.notEqual(first.event, second.event);
+  assert.deepEqual([first.waitUntil, second.waitUntil], [1900, 5900]);
+  for (const { change } of intents) assert.match(change, /^I[0-9a-f]{40}$/);
+  const miss = calls.find(args => args.includes('--misses'));
+  assert.deepEqual(miss.slice(miss.indexOf('--miss'), miss.indexOf('--miss') + 4), ['--miss', `measure-build-forecast=${'f'.repeat(64)}`, '--p90', 'measure-build-forecast=5']);
+  withdrawMeasureMiss({ ...measureAsk, intent: first.intent, why: 'over', spawn });
+  assert.deepEqual(intents.map(row => row.withdrawn), [true, false]);
+});
+
+test('a measurement never reads the commit\'s Change-Id and never supersedes an intent', () => {
+  const { spawn, calls } = askingEpr();
+  postMeasureMiss({ ...measureAsk, spawn });
+  assert.ok(!calls.flat().includes('--supersedes'));
+  assert.ok(!calls.some(args => args[0] === 'git' && args[1] === 'show'));
+});
+
+test('a miss that could not be posted leaves no live intent, and a shared branch is refused before any write', () => {
+  const failed = askingEpr({ failMisses: true });
+  assert.throws(() => postMeasureMiss({ ...measureAsk, spawn: failed.spawn }), /no room/);
+  assert.deepEqual(failed.intents.map(row => row.withdrawn), [true]);
+  const refused = askingEpr();
+  assert.throws(() => postMeasureMiss({ ...measureAsk, ref: 'refs/heads/dev', spawn: refused.spawn }), /self destination/);
+  assert.throws(() => postMeasureMiss({ ...measureAsk, commit: 'HEAD', spawn: refused.spawn }), /full commit id/);
+  assert.equal(refused.calls.length, 0);
 });

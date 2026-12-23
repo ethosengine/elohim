@@ -567,7 +567,7 @@ fn corpus_binds_the_five_runs_to_the_verified_claim_and_exact_produce() {
         ] {
             result[field] = slot(event, &format!("env:{field}=")).into();
         }
-        let key = crate::artifact::gate_produce::corpus_key(&result).unwrap();
+        let key = carried_key(carried_project("eprfs-live-corpus").unwrap(), &result).unwrap();
         let bytes = serde_json::to_vec(&result).unwrap();
         let output = result_tree(&bytes).unwrap();
         event.resource = *output.as_cid();
@@ -601,7 +601,7 @@ fn corpus_binds_the_five_runs_to_the_verified_claim_and_exact_produce() {
     ] {
         let mut changed = event.clone();
         set_slot(&mut changed, &format!("env:{name}="), "different");
-        assert_cause(&changed, &via, "signed corpus");
+        assert_cause(&changed, &via, "signed eprfs-live-corpus");
     }
     let mut changed = event;
     let mut result = got.result;
@@ -612,4 +612,137 @@ fn corpus_binds_the_five_runs_to_the_verified_claim_and_exact_produce() {
         &b64().encode(serde_json::to_vec(&result).unwrap()),
     );
     assert_cause(&changed, &via, "output-not-result");
+}
+
+const MEASURE: &str = "measure-build-forecast";
+
+/// A measure's row whose body, signed by `kp`, rests on `basis`; the row names grant [`NOTE`] and
+/// carry [`ORIGINAL`].
+fn measured(kp: &AgentKeypair, via: &str, basis: DerivationBasis) -> FlowEvent {
+    resigned_with(kp, via, |body, event| {
+        set_slot(event, "env:project=", MEASURE);
+        for link in [format!("env:carry={ORIGINAL}"), format!("env:grant={NOTE}")] {
+            event.classified_as.insert(7, link);
+        }
+        let mut result = serde_json::json!({
+            "v":1,"bytes":"key","full":true,"verdict":"pass","driver":"ab".repeat(32),
+            "targets":{"scenarios":1}
+        });
+        for field in [
+            "project",
+            "closure",
+            "commit",
+            "observedAt",
+            "attestationId",
+            "carry",
+            "grant",
+        ] {
+            result[field] = slot(event, &format!("env:{field}=")).into();
+        }
+        let key = carried_key(carried_project(MEASURE).unwrap(), &result).unwrap();
+        let bytes = serde_json::to_vec(&result).unwrap();
+        let output = result_tree(&bytes).unwrap();
+        event.resource = *output.as_cid();
+        set_slot(event, RESULT_SLOT, &b64().encode(bytes));
+        set_slot(event, METHOD_SLOT, &key.method.to_string());
+        set_slot(event, INPUT_SLOT, &key.input.cid().to_string());
+        let record = DerivationRecord {
+            key,
+            output,
+            computed_by: hex(&kp.public_key_bytes()),
+            basis,
+            deterministic: true,
+            witness: Witness::Attestation {
+                epr: EprRef::new("fixture"),
+            },
+        };
+        *body = record.canonical_body().unwrap().to_vec();
+    })
+}
+
+fn under(grant: &str) -> DerivationBasis {
+    DerivationBasis::UnderGrant {
+        grant: grant.into(),
+    }
+}
+
+fn assert_no_grant(event: &FlowEvent, via: &str, cause: &str) {
+    let got = judge_under_grant(event, via).unwrap().unwrap_err();
+    assert!(got.starts_with(cause), "expected {cause}, got {got}");
+}
+
+#[test]
+fn a_signed_grant_shows_only_when_it_is_the_rows_own() {
+    let kp = keypair(71);
+    let via = did_key(&kp);
+    let event = measured(&kp, &via, under(NOTE));
+    let got = judge_under_grant(&event, &via).unwrap().unwrap();
+    assert_eq!(got.grant, NOTE);
+    assert_eq!(got.carry, ORIGINAL);
+    assert_eq!(got.signer, format!("ed01{}", hex(&kp.public_key_bytes())));
+    // The one judge every reuse reader asks refuses it.
+    assert_cause(&event, &via, "basis-not-computed");
+
+    // The signed body names another grant than the row and its result do.
+    let other = measured(&kp, &via, under(OUTPUT));
+    assert_no_grant(&other, &via, "grant-mismatch");
+    // The row's grant is changed after signing.
+    let mut tampered = event.clone();
+    set_slot(&mut tampered, "env:grant=", OUTPUT);
+    assert_no_grant(&tampered, &via, "grant-mismatch");
+    // Both are changed alike: the signed result still names the first grant.
+    let mut both = other;
+    set_slot(&mut both, "env:grant=", OUTPUT);
+    assert_no_grant(&both, &via, "signed measure-build-forecast grant");
+    for field in ["carry", "commit", "closure"] {
+        let mut changed = event.clone();
+        set_slot(&mut changed, &format!("env:{field}="), "different");
+        assert!(
+            judge_under_grant(&changed, &via).unwrap().is_err(),
+            "{field}"
+        );
+    }
+    let mut twice = event.clone();
+    twice.classified_as.insert(7, format!("env:grant={NOTE}"));
+    assert_no_grant(&twice, &via, "grant-missing");
+
+    let note = note_of(&event);
+    let mut sig = note.sig.0.clone();
+    sig[0] ^= 1;
+    let mut forged = event.clone();
+    with_note(
+        &mut forged,
+        &encode_note(2, 0, &note.key.0, &sig, &note.body.0, None),
+    );
+    assert_no_grant(&forged, &via, "signature-invalid");
+}
+
+#[test]
+fn a_measure_row_without_a_signed_grant_says_so() {
+    let kp = keypair(71);
+    let via = did_key(&kp);
+    // Signed as computed, it shows no grant, and it is still no derivation to reuse.
+    let computed = measured(&kp, &via, DerivationBasis::Computed);
+    assert_no_grant(&computed, &via, "basis-not-under-grant");
+    assert_cause(&computed, &via, "measure-not-reusable");
+
+    let event = measured(&kp, &via, under(NOTE));
+    let mut red = event.clone();
+    set_slot(&mut red, "env:success=", "false");
+    assert_no_grant(&red, &via, "success-mismatch");
+    let mut untyped = event.clone();
+    untyped.action = ReaVerb::Cite;
+    untyped
+        .classified_as
+        .retain(|slot| !TYPED_SLOTS.iter().any(|prefix| slot.starts_with(prefix)));
+    assert_no_grant(&untyped, &via, "slot-missing");
+    // An untyped red claims no signature, so there is nothing to refuse.
+    set_slot(&mut untyped, "env:success=", "false");
+    assert_eq!(judge_under_grant(&untyped, &via), None);
+
+    // Under a gate's name the field is absent, and the other judge still refuses the basis or name.
+    let mut gate = event;
+    set_slot(&mut gate, "env:project=", "eprfs");
+    assert_eq!(judge_under_grant(&gate, &via), None);
+    assert_cause(&gate, &via, "basis-not-computed");
 }

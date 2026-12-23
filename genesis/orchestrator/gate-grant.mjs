@@ -117,6 +117,9 @@ function unreadable(detail) {
  * read use) with `--root` at the device's served checkout (deviceRoot), where folded sibling
  * records live.
  *
+ * `carry` (a carry claim's CID) asks about that one run of a measurement; epr refuses it for a gate, and
+ * no gate path passes it.
+ *
  * Returns `{ admit, reason, detail, answer }`: `answer` is the parsed JSON when the command
  * decided, else null. Exit 0 with `admit: true` admits; exit 1 with `admit: false` is a decided
  * refusal. Every other shape is `admission-unreadable`: exit 2 or any other status, a signal, a
@@ -125,7 +128,7 @@ function unreadable(detail) {
  * admitting one, and `admit: false` beside exit 0.
  */
 export function grantAdmission({
-  root, project, closure, commit, device = null, own = false,
+  root, project, closure, commit, device = null, own = false, carry = null,
   env = process.env, epr = null, spawn = spawnSync, timeout = CARRY_ADMIT_TIMEOUT_MS,
 } = {}) {
   try {
@@ -139,7 +142,7 @@ export function grantAdmission({
     const store = deviceRoot(root, spawn);
     const args = [
       'flow', 'carry', 'admit-verdict', '--project', project, '--closure', closure, '--commit', commit,
-      ...(own ? ['--own'] : ['--device', device]), '--json', '--root', store,
+      ...(own ? ['--own'] : ['--device', device]), ...(carry ? ['--carry', carry] : []), '--json', '--root', store,
     ];
     const r = spawn(command, args, { cwd: store, encoding: 'utf8', timeout });
     if (r?.error?.code === 'ETIMEDOUT') return unreadable(`timeout after ${timeout / 1000} s`);

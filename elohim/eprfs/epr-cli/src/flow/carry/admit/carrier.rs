@@ -604,7 +604,8 @@ fn from_source(event: &FlowEvent, request: &AdmitRequest<'_>, source: VerdictSou
     }
 }
 
-/// Every carrier record from the verdict's device that names this commit and closure. One that
+/// Every carrier record from the verdict's device that names this commit and closure, on the claim
+/// asked about when the request names one. One that
 /// names them but does not parse is kept as malformed, never ignored; a well-formed one for another
 /// project is not this verdict's.
 pub(crate) fn scan(
@@ -626,6 +627,9 @@ pub(crate) fn scan(
             || !from_source(event, request, source)
             || !names(event, COMMIT_SLOT, request.commit)
             || !names(event, CLOSURE_SLOT, request.closure)
+            || request
+                .carry
+                .is_some_and(|carry| event.resource.to_string() != carry)
         {
             continue;
         }

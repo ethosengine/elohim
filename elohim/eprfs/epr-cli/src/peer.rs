@@ -2570,6 +2570,14 @@ pub(crate) struct GateVerdict {
     /// caller can name the cause; it is never a verified derivation.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) derivation_refused: Option<String>,
+    /// A carried measurement's signed grant, when the signature holds and the signed grant is this
+    /// row's ([`verdict_derivation::judge_under_grant`]). Evidence only: no reuse or admission
+    /// decision reads it, and `derivation` stays absent for such a row.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    under_grant: Option<verdict_derivation::UnderGrant>,
+    /// Why a measure's row shows no signed grant (`<cause>[: detail]`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    under_grant_refused: Option<String>,
     /// Whose key signed the verified derivation, by this device's roster alone ([`read_signers`]).
     /// Apart from `derivation`, which the record proves by itself; its `signerBinding` compares
     /// the key with `device`, whose channel the record came from. Absent without a verified
@@ -2577,8 +2585,9 @@ pub(crate) struct GateVerdict {
     #[serde(skip_serializing_if = "Option::is_none")]
     signer_read: Option<SignerReading>,
     /// The brit build note the row carries, verified offline from the record
-    /// ([`signed_build::judge`]), with its own `signerRead`. Evidence only: no reuse or admission
-    /// decision reads it. Absent for a row without one and for a refused one.
+    /// ([`signed_build::judge`]), with its own `signerRead`. Evidence only: no reuse decision reads
+    /// it, and `admit-update` reads it only to keep counting a red whose note does not vouch for its
+    /// row. Absent for a row without one and for a refused one.
     #[serde(skip_serializing_if = "Option::is_none")]
     signed_build: Option<Box<signed_build::SignedBuild>>,
     /// Why the row's build note was refused (`<cause>[: detail]`; `held: …` for a note this reader
@@ -2695,6 +2704,12 @@ fn verdict_from_event(
         verdict_derivation::DerivationClaim::Verified(verified) => (Some(verified), None),
         verdict_derivation::DerivationClaim::Refused(cause) => (None, Some(cause)),
     };
+    let (under_grant, under_grant_refused) =
+        match verdict_derivation::judge_under_grant(event, device) {
+            None => (None, None),
+            Some(Ok(verified)) => (Some(verified), None),
+            Some(Err(cause)) => (None, Some(cause)),
+        };
     let (signed_build, signed_build_refused) = match signed_build::judge(event, device) {
         signed_build::SignedBuildClaim::None => (None, None),
         signed_build::SignedBuildClaim::Verified(verified) => (Some(verified), None),
@@ -2718,6 +2733,8 @@ fn verdict_from_event(
         head_seq: heads.devices.get(device).map(|head| head.seq),
         derivation,
         derivation_refused,
+        under_grant,
+        under_grant_refused,
         // Read by the caller, which holds the lineage.
         signer_read: None,
         signed_build,
@@ -2892,6 +2909,11 @@ fn verdicts(options: &Options) -> PeerResult<ExitCode> {
                 (None, Some(cause)) => format!("  derivation refused: {cause:?}"),
                 (None, None) => String::new(),
             };
+            let under_grant = match (&row.under_grant, &row.under_grant_refused) {
+                (Some(under), _) => format!("  measured under grant {}", under.grant),
+                (None, Some(cause)) => format!("  grant refused: {cause:?}"),
+                (None, None) => String::new(),
+            };
             let signer = row
                 .signer_read
                 .as_ref()
@@ -2919,7 +2941,7 @@ fn verdicts(options: &Options) -> PeerResult<ExitCode> {
                 (None, None) => String::new(),
             };
             println!(
-                "{}  {}  judged commit date: {}  observed: {}  {}s  commit {}{}{}{}",
+                "{}  {}  judged commit date: {}  observed: {}  {}s  commit {}{}{}{}{}",
                 short(&row.device),
                 if row.success { "green" } else { "red" },
                 shown_time(&row.at),
@@ -2927,6 +2949,7 @@ fn verdicts(options: &Options) -> PeerResult<ExitCode> {
                 row.seconds,
                 row.commit,
                 printable(&derivation),
+                printable(&under_grant),
                 printable(&signer),
                 printable(&signed)
             );

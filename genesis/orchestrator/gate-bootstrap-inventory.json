@@ -185,7 +185,7 @@
     },
     "genesis/orchestrator/gate-evidence.mjs": {
       "mode": "100644",
-      "sha256": "a32fc47f17067164f96f5664a89886e79f69aa336333c9d7dc52837a76670254",
+      "sha256": "1b2f55fde98fbcdaadb7cd1aecef488329f70e7fdac190e82236d85d4a5e6563",
       "site": "local Git objects, native attestations and existing device binaries"
     },
     "genesis/orchestrator/gate-failure-lines.mjs": {
@@ -210,7 +210,7 @@
     },
     "genesis/orchestrator/gate-grant.mjs": {
       "mode": "100644",
-      "sha256": "cfba047ace1b581372b80643ef7ec4ffc958e71cc37dc60467acdd548928da86",
+      "sha256": "15f49a966a302ac13afa23db7b746d8234bb9c8f802bee0657fa5a8ebb1bce31",
       "site": "relative runtime import from the shared gate bootstrap"
     },
     "genesis/orchestrator/gate-input-audit.mjs": {
@@ -265,7 +265,7 @@
     },
     "genesis/orchestrator/gate-typescript.mjs": {
       "mode": "100644",
-      "sha256": "5b8985dfce5e4b1fe6fc0f49532f21489225d8d939e65c0be62690933863434c",
+      "sha256": "a9795dc177acc24ed906e302c866715b6c708f99962ddb25db7f7843106bfa02",
       "site": "isolated TypeScript and seeder compiler, validation and test dispatch"
     },
     "genesis/orchestrator/gate-python.mjs": {
@@ -275,7 +275,7 @@
     },
     "genesis/orchestrator/gate-recipe-key.mjs": {
       "mode": "100644",
-      "sha256": "5704b4ec5a57c0781be858b9b0b92eefb65bdac2692882e618c6d0543a9d36b8",
+      "sha256": "9609a14a26d0bf82fe5cf4709cdac3b06069b147e5edc0940441e4b43df44e16",
       "site": "typed recipe handoff; per-recipe programs are independently inventoried"
     },
     "genesis/orchestrator/gate-recipe-select.mjs": {
@@ -285,7 +285,7 @@
     },
     "genesis/orchestrator/gate-runner.mjs": {
       "mode": "100755",
-      "sha256": "fb2ac37760b6b7018677da4cbeb12a217d0c7b3a712045413af2e0de7703291f",
+      "sha256": "5365acb25dd122f03ed1fdd9a945335b215b39f022ad4513915d37f851c28a82",
       "site": "typed gate dispatch, tap, pool source at 735, style runner and measures"
     },
     "genesis/orchestrator/gate-rust-style-once.mjs": {
@@ -325,7 +325,7 @@
     },
     "genesis/orchestrator/graph-walker.mjs": {
       "mode": "100644",
-      "sha256": "6a98e82f1333c11c789d16d22a9ca8621750a88537dd3f2c5eb16191b8027b67",
+      "sha256": "ba66c3c41891df748e543d2bd6ed1a5208e2700f2d4c07678895073b7cfbe6e4",
       "site": "relative runtime import from the shared gate bootstrap"
     },
     "genesis/orchestrator/manifest-utils.mjs": {
@@ -340,7 +340,7 @@
     },
     "genesis/orchestrator/pipeline-registry.mjs": {
       "mode": "100644",
-      "sha256": "f36c73e6ca3fff5d7f47cd95e000f538964f48be4a79dad9d2e57dfbc2271862",
+      "sha256": "b71aa0e7ad60cb33ded147df013d8f4421ec59854d56db741d34355324880ac8",
       "site": "relative runtime import from the shared gate bootstrap"
     },
     "genesis/orchestrator/run-local-gate.sh": {

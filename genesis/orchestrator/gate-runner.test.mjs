@@ -33,6 +33,7 @@ import {
   parseStepTimes,
   eprObservation,
   eprObservationRed,
+  withHalves,
 } from './gate-runner.mjs';
 import { FENCE_SCOPE_TABLE } from './gate-fence-scope.mjs';
 import { LEGACY_ALL } from './gate-inputs.mjs';
@@ -1774,6 +1775,32 @@ test('a checker change selects rust-style-checker; a Rust change elsewhere selec
       assert.ok(selected.includes('rust-style'), `${changed} must select the scan (${oracle})`);
       assert.ok(!selected.includes('rust-style-checker'), `${changed} must not select rust-style-checker (${oracle})`);
     }
+  }
+});
+
+test('a change set never selects a measurement; its name alone does', () => {
+  const name = 'measure-build-forecast';
+  const registry = loadGateRegistry(MANIFESTS);
+  assert.equal(registry.get(name).measure, true);
+  assert.deepEqual([...registry.values()].filter(project => project.measure).map(project => project.name), [name]);
+  assert.deepEqual(selectGateProjects(registry, name).map(project => project.name), [name]);
+  assert.deepEqual(withHalves(registry, [registry.get(name)], { env: {} }).map(project => project.name), [name]);
+  const feature = 'genesis/a2o/features/devflow/build-forecast.feature';
+  assert.ok(selectGateProjects(registry, feature).every(project => project.name !== name));
+  const changed = [feature, 'genesis/a2o/steps/devflow/build-forecast.steps.ts', 'genesis/build-manifest.json',
+    'genesis/orchestrator/gate-typescript.mjs', 'justfile'];
+  // The brit graph oracle's answer: the measurement's own step is stale.
+  const stale = new Map([['elohim-genesis:measure-build-forecast', ['source: ' + feature]], ['elohim-genesis:lint-a2o', ['source: ' + feature]]]);
+  for (const oracle of ['path', 'rakia', 'shadow']) for (const mode of ['off', 'shadow', 'add', 'on']) for (const broken of [false, true]) {
+    const names = projectsForChanges(MANIFESTS, changed, {
+      oracle, ask: () => stale, inputs: LEGACY_ALL, log: () => {}, inputsLog: () => {}, recipeLog: () => {}, env: { GATE_RECIPE_SELECT: mode },
+      recipeSelect: {
+        ranges: [{ base: 'base', head: 'head' }], holder: () => ({}), run: () => ({ status: 0, stdout: '' }), budgetExhausted: () => false,
+        closureAt: (_root, commit) => { if (broken) throw new Error('no closure'); return { digest: commit }; }, // every recipe moved
+      },
+    }).map(project => project.name);
+    assert.ok(names.length > 0);
+    assert.ok(!names.includes(name), [oracle, mode, broken].join(' '));
   }
 });
 

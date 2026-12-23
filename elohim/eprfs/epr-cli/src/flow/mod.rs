@@ -875,7 +875,7 @@ fn run_claim(args: &[String]) -> FlowResult<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
-const ADMIT_VERDICT_USAGE: &str = "epr flow carry admit-verdict --project P --closure K --commit C (--device <did> | --own) [--json] [--root DIR]";
+const ADMIT_VERDICT_USAGE: &str = "epr flow carry admit-verdict --project P --closure K --commit C (--device <did> | --own) [--carry <claim CID>: a measurement's one run] [--json] [--root DIR]";
 #[cfg(not(feature = "peer"))]
 const ADMIT_UPDATE_USAGE: &str =
     "epr flow carry admit-update (absent: this epr was built without the `peer` feature)";
@@ -1161,7 +1161,7 @@ fn run_carry_admit(args: &[String]) -> FlowResult<ExitCode> {
     let mut i = 0;
     while i < rest.len() {
         match rest[i].as_str() {
-            "--project" | "--closure" | "--commit" | "--device" => {
+            "--project" | "--closure" | "--commit" | "--device" | "--carry" => {
                 if rest.get(i + 1).is_none_or(|value| value.starts_with("--")) {
                     return Err(FlowError::InvalidArguments(format!(
                         "{} needs a value\nusage: {ADMIT_VERDICT_USAGE}",
@@ -1176,7 +1176,14 @@ fn run_carry_admit(args: &[String]) -> FlowResult<ExitCode> {
                     "unknown admit-verdict argument `{other}`{}\nusage: {ADMIT_VERDICT_USAGE}",
                     flag_hint(
                         other,
-                        &["--project", "--closure", "--commit", "--device", "--own"]
+                        &[
+                            "--project",
+                            "--closure",
+                            "--commit",
+                            "--device",
+                            "--own",
+                            "--carry"
+                        ]
                     )
                 )))
             }
@@ -1195,6 +1202,12 @@ fn run_carry_admit(args: &[String]) -> FlowResult<ExitCode> {
     let closure = need("--closure")?;
     let commit = need("--commit")?;
     let device = take_opt(&rest, "--device")?;
+    let carry = take_opt(&rest, "--carry")?;
+    if carry.is_some() && !misses::is_measure(&project) {
+        return Err(FlowError::InvalidArguments(format!(
+            "--carry asks about one run of a measurement; every verdict of the gate `{project}` must stand\nusage: {ADMIT_VERDICT_USAGE}"
+        )));
+    }
     let own = rest.iter().any(|arg| arg == "--own");
     let source = match (device.as_deref(), own) {
         (Some(device), false) if !device.trim().is_empty() => {
@@ -1224,6 +1237,7 @@ fn run_carry_admit(args: &[String]) -> FlowResult<ExitCode> {
             closure: &closure,
             commit: &commit,
             source,
+            carry: carry.as_deref(),
             me,
             admits: &*admits,
         },
