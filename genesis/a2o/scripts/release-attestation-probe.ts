@@ -132,7 +132,6 @@ function soakInput(opts: {
   deviceId: string;
   deviceArchetype: string;
   capabilityLevel: number;
-  region: string;
   outcome: 'pass' | 'fail';
   probeResults: { name: string; ok: boolean; detail?: string }[];
   buildInfo: Record<string, string>;
@@ -165,7 +164,6 @@ function soakInput(opts: {
       channelId: opts.channelId,
       deviceArchetype: opts.deviceArchetype,
       capabilityLevel: opts.capabilityLevel,
-      region: opts.region,
       outcome: opts.outcome,
       probeResults: opts.probeResults,
       buildInfo: opts.buildInfo,
@@ -230,7 +228,6 @@ async function main() {
   const base = {
     releaseCid: RELEASE,
     channelId: CHANNEL,
-    region: 'household',
     buildInfo: BUILD_INFO,
     outcome: 'pass' as const,
   };

@@ -84,9 +84,10 @@ pub const TERMINAL_BACKOFF_SECS: u64 = BACKOFF_LADDER_SECS[BACKOFF_LADDER_SECS.l
 ///
 /// **The threshold gates promotion (an EARNED head), never staging
 /// adoption** (design 2026-09-01, the canary-first-adoption fix). `Apply`
-/// adopts EARNED heads only — a verified STAGING head there reports
-/// `Verdict::Waiting`, never a refusal, because the threshold this mode
-/// enforces can only ever be met once a canary has soaked the release first.
+/// adopts EARNED heads only — a verified STAGING head there, or one with no
+/// visible declaration, reports `Verdict::Waiting`, never a refusal, because
+/// the threshold this mode enforces can only ever be met once a canary has
+/// soaked the release first.
 /// `Canary` is what closes that loop: it adopts a STAGING head (no threshold
 /// enforced — the soak IS the evidence being gathered) as well as an EARNED
 /// one (threshold enforced, exactly like `Apply`).
@@ -201,6 +202,25 @@ pub struct ResolvedHead {
     pub tier: HeadTier,
 }
 
+/// What a [`Verdict::Waiting`] peer is waiting for. The two need different cures.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WaitReason {
+    /// The head is STAGING: a canary soaks it, then the ceremony promotes it.
+    Promotion,
+    /// No declaration is visible here. One may exist and not have arrived yet.
+    Declaration,
+}
+
+impl WaitReason {
+    /// The metric `reason` label, and the `reason` on the wire.
+    pub const fn label(self) -> &'static str {
+        match self {
+            WaitReason::Promotion => super::REASON_AWAITING_PROMOTION,
+            WaitReason::Declaration => super::REASON_AWAITING_DECLARATION,
+        }
+    }
+}
+
 /// What a sweep concluded about one channel.
 ///
 /// `Idle` is the C4/C3 answer and is structurally distinct from both `Ok` and
@@ -243,13 +263,17 @@ pub enum Verdict {
         already_current: bool,
     },
     /// **Design 2026-09-01 (canary-first adoption).** The release passed the
-    /// whole verify floor and carries a STAGING head, but this peer's mode is
-    /// `Apply` — which adopts EARNED heads only. Neither a pass-and-stop
-    /// (`Ok`) nor a refusal: nothing about the release or this peer is wrong,
+    /// whole verify floor, but its head is not EARNED ([`WaitReason`] says which
+    /// way) and this peer's mode is `Apply`, which adopts EARNED heads only.
+    /// Neither a pass-and-stop (`Ok`) nor a refusal: nothing about the release or this peer is wrong,
     /// it is simply not the mode that soaks a staging head. `Canary` mode
     /// never produces this — a canary applies a verified staging head; only
     /// `Apply` waits for the promotion ceremony instead.
-    Waiting { release_cid: String, detail: String },
+    Waiting {
+        release_cid: String,
+        reason: WaitReason,
+        detail: String,
+    },
     /// The controller refused, with a typed reason.
     Refused { refusal: AdoptionRefusal },
 }
@@ -297,6 +321,7 @@ impl Serialize for Verdict {
             }
             Verdict::Waiting {
                 release_cid,
+                reason,
                 detail,
             } => {
                 map.serialize_entry("state", "waiting")?;
@@ -306,7 +331,7 @@ impl Serialize for Verdict {
                 // gets the strictly more informative `waiting` plus why.
                 map.serialize_entry("ok", &true)?;
                 map.serialize_entry("releaseCid", release_cid)?;
-                map.serialize_entry("reason", super::REASON_AWAITING_PROMOTION)?;
+                map.serialize_entry("reason", reason.label())?;
                 map.serialize_entry("detail", detail)?;
             }
             Verdict::Refused { refusal } => {
@@ -329,7 +354,7 @@ impl Verdict {
                 ..
             } => super::REASON_ALREADY_CURRENT,
             Verdict::Applied { .. } => super::REASON_OK,
-            Verdict::Waiting { .. } => super::REASON_AWAITING_PROMOTION,
+            Verdict::Waiting { reason, .. } => reason.label(),
             Verdict::Refused { refusal } => &refusal.reason,
         }
     }
@@ -1347,6 +1372,7 @@ mod tests {
     fn the_waiting_verdict_extends_the_pinned_shape_without_breaking_it() {
         let waiting = serde_json::to_value(Verdict::Waiting {
             release_cid: "uhCkkStaging".to_string(),
+            reason: WaitReason::Promotion,
             detail: "verified; this peer adopts only earned releases — the canary soaks it \
                      first"
                 .to_string(),
@@ -1395,6 +1421,7 @@ mod tests {
         assert_eq!(
             state_tag(&Verdict::Waiting {
                 release_cid: "c".to_string(),
+                reason: WaitReason::Declaration,
                 detail: "d".to_string(),
             }),
             "waiting"
@@ -1580,6 +1607,7 @@ mod tests {
             }),
             Verdict::Waiting {
                 release_cid: "uhCkkStaging".to_string(),
+                reason: WaitReason::Promotion,
                 detail: "verified; this peer adopts only earned releases — the canary soaks it \
                          first"
                     .to_string(),

@@ -34,8 +34,8 @@
 //! adopts a verified STAGING head (threshold read and reported, never
 //! enforced — the soak IS the evidence) as well as an EARNED one (threshold
 //! enforced, same as `apply`). `mode: apply` still adopts EARNED heads only;
-//! a verified STAGING head there is [`state::Verdict::Waiting`], not a
-//! refusal.
+//! a verified head that is STAGING, or that no visible declaration covers, is
+//! [`state::Verdict::Waiting`] there, not a refusal.
 //!
 //! # The shape of one sweep
 //!
@@ -716,6 +716,12 @@ pub const VEHICLE_ALREADY_INSTALLED: &str = "already_installed";
 /// mode unless the reason is its own series).
 pub const REASON_AWAITING_PROMOTION: &str = "awaiting_promotion";
 
+/// The other `reason` label for [`state::Verdict::Waiting`]: a peer in `apply`
+/// mode verified a head and sees no declaration for it at all. Its own series
+/// because the cure differs: a promotion may already exist and simply not have
+/// reached this peer, so "wait for the canary" would be the wrong advice.
+pub const REASON_AWAITING_DECLARATION: &str = "awaiting_declaration";
+
 /// Why the controller refused. One variant per genuinely distinct cause: the
 /// metric is only as useful as its ability to tell a correct refusal from a
 /// substrate failure, and folding those two is the documented way a dashboard
@@ -1317,12 +1323,17 @@ mod tests {
         assert_ne!(REASON_OK, REASON_AWAITING_PROMOTION);
         assert_ne!(REASON_IDLE, REASON_AWAITING_PROMOTION);
         assert_ne!(REASON_ALREADY_CURRENT, REASON_AWAITING_PROMOTION);
+        assert_ne!(REASON_OK, REASON_AWAITING_DECLARATION);
+        assert_ne!(REASON_IDLE, REASON_AWAITING_DECLARATION);
+        assert_ne!(REASON_ALREADY_CURRENT, REASON_AWAITING_DECLARATION);
+        assert_ne!(REASON_AWAITING_PROMOTION, REASON_AWAITING_DECLARATION);
         for reason in RefusalReason::ALL {
             let label = reason.label();
             assert_ne!(label, REASON_OK);
             assert_ne!(label, REASON_IDLE);
             assert_ne!(label, REASON_ALREADY_CURRENT);
             assert_ne!(label, REASON_AWAITING_PROMOTION);
+            assert_ne!(label, REASON_AWAITING_DECLARATION);
         }
     }
 

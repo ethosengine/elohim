@@ -46,7 +46,7 @@ use seam_contracts::{Answer, ReasonLabel};
 use super::apply::{ApplyRegistry, SoakAttestor};
 use super::state::{
     self, AdoptionMode, AppliedRelease, FollowedChannel, FollowedChannels, HeadTier, ResolvedHead,
-    Verdict,
+    Verdict, WaitReason,
 };
 use super::verify::{self, FetchedArtifact, InstalledReality, LineageEvidence, VerifyInput};
 use super::{
@@ -2001,14 +2001,15 @@ impl AdoptionController {
                             already_current: true,
                         }
                     }
-                    // `apply` mode on a STAGING head. Nothing to do either way,
+                    // `apply` mode on a head that is not EARNED. Nothing to do either way,
                     // and recording an apply here would let this peer skip the
                     // threshold read an operator watching promotion wants.
                     PostVerifyAction::Waiting => Verdict::Waiting {
                         release_cid: release_cid.clone(),
+                        reason: wait_reason(resolved.tier),
                         detail: "this peer already runs these exact coordinator bytes; apply \
-                                 mode adopts earned heads only, so there is nothing to do on \
-                                 either side of the promotion"
+                                 mode adopts earned heads only, so there is nothing to do \
+                                 whether or not the release is promoted"
                             .to_string(),
                     },
                     // Observe records nothing and applies nothing — but "you
@@ -2033,7 +2034,7 @@ impl AdoptionController {
             // dropped. `apply` and `canary` diverge on a STAGING head — see
             // `decide_post_verify_action`, the single source both this call
             // site and its table test consult: `apply` adopts EARNED heads
-            // only (a verified STAGING head there is `Waiting`), `canary`
+            // only (any other verified head there is `Waiting`), `canary`
             // adopts either tier.
             Ok(verify::VerifyOutcome::Verified(verified)) => {
                 match decide_post_verify_action(channel.mode, resolved.tier, true) {
@@ -2042,9 +2043,18 @@ impl AdoptionController {
                     }
                     PostVerifyAction::Waiting => Verdict::Waiting {
                         release_cid: verified.release_cid,
-                        detail: "verified; this peer adopts only earned releases — the canary \
+                        reason: wait_reason(resolved.tier),
+                        detail: match wait_reason(resolved.tier) {
+                            WaitReason::Promotion => {
+                                "verified; this peer adopts only earned releases — the canary \
                                  soaks it first"
-                            .to_string(),
+                            }
+                            WaitReason::Declaration => {
+                                "verified; this peer adopts only earned releases and sees no \
+                                 declaration for this one — it may not have arrived here yet"
+                            }
+                        }
+                        .to_string(),
                     },
                     PostVerifyAction::Observed => Verdict::Ok {
                         release_cid: verified.release_cid,
@@ -2219,8 +2229,9 @@ fn classify_candidate_follow(
 enum PostVerifyAction {
     /// Route the verified release to a vehicle.
     Apply,
-    /// Verified, but this mode adopts EARNED heads only — a canary soaks a
-    /// STAGING head first. Neither a pass-and-stop nor a refusal.
+    /// Verified, but this mode adopts EARNED heads only: the head is STAGING
+    /// (a canary soaks it first), or no declaration is visible here at all.
+    /// Neither a pass-and-stop nor a refusal.
     Waiting,
     /// Verified, not applied. `observe`, on either tier.
     Observed,
@@ -2239,8 +2250,21 @@ fn decide_post_verify_action(
     match mode {
         AdoptionMode::Observe => PostVerifyAction::Observed,
         AdoptionMode::Canary => PostVerifyAction::Apply,
-        AdoptionMode::Apply if tier == HeadTier::Staging => PostVerifyAction::Waiting,
-        AdoptionMode::Apply => PostVerifyAction::Apply,
+        // `None` waits too: no visible declaration is an absence of authority,
+        // and votes do not stand in for it.
+        AdoptionMode::Apply => match tier {
+            HeadTier::Earned => PostVerifyAction::Apply,
+            HeadTier::Staging | HeadTier::None => PostVerifyAction::Waiting,
+        },
+    }
+}
+
+/// What an `apply` peer waits for on a head it did not adopt. `Earned` never
+/// waits; it answers `Promotion` only because the match is total.
+fn wait_reason(tier: HeadTier) -> WaitReason {
+    match tier {
+        HeadTier::None => WaitReason::Declaration,
+        HeadTier::Staging | HeadTier::Earned => WaitReason::Promotion,
     }
 }
 
@@ -2524,6 +2548,12 @@ pub fn pretouch_metrics() {
     // *measured zero*.
     crate::metrics::RELEASE_ADOPTION_DECISIONS
         .with_label_values(&[DecisionArm::Apply.label(), super::REASON_AWAITING_PROMOTION])
+        .inc_by(0);
+    crate::metrics::RELEASE_ADOPTION_DECISIONS
+        .with_label_values(&[
+            DecisionArm::Apply.label(),
+            super::REASON_AWAITING_DECLARATION,
+        ])
         .inc_by(0);
     for reason in RefusalReason::ALL {
         crate::metrics::RELEASE_ADOPTION_DECISIONS
@@ -3323,28 +3353,32 @@ mod tests {
             DecisionArm::Apply
         );
         // **Canary-first adoption.** `Waiting` is an apply-arm fact — the
-        // apply arm declining to act on a STAGING head — with its own
-        // non-refusal reason, exactly like `already_current` above.
-        let waiting = Verdict::Waiting {
-            release_cid: "c".to_string(),
-            detail: "d".to_string(),
-        };
-        assert_eq!(verdict_arm(&waiting), DecisionArm::Apply);
-        assert_eq!(
-            waiting.reason_label(),
-            super::super::REASON_AWAITING_PROMOTION
-        );
+        // apply arm declining to act on a head that is not EARNED — with its
+        // own non-refusal reason per cause, like `already_current` above.
+        for (tier, label) in [
+            (HeadTier::Staging, super::super::REASON_AWAITING_PROMOTION),
+            (HeadTier::None, super::super::REASON_AWAITING_DECLARATION),
+        ] {
+            let waiting = Verdict::Waiting {
+                release_cid: "c".to_string(),
+                reason: wait_reason(tier),
+                detail: "d".to_string(),
+            };
+            assert_eq!(verdict_arm(&waiting), DecisionArm::Apply);
+            assert_eq!(waiting.reason_label(), label);
+        }
     }
 
     /// **The pure decision table (design 2026-09-01, canary-first adoption).**
-    /// The threshold gates EARNED adoption only: a `Staging` row's answer must
-    /// not move when `threshold_met` flips, and only `apply` on a `Staging`
-    /// head produces `Waiting` — `canary` never does (it is what closes the
-    /// loop `apply` cannot), and `observe` never applies on either tier.
+    /// A `Staging` row's answer must not move when `threshold_met` flips. Only
+    /// `apply` produces `Waiting`, on every head but an `Earned` one — `canary`
+    /// never does (it is what closes the loop `apply` cannot), and `observe`
+    /// never applies on any tier. With no declaration visible (`None`), a met
+    /// threshold does not make `apply` act.
     #[test]
     fn decide_post_verify_action_gates_the_threshold_at_earned_only() {
         use AdoptionMode::{Apply, Canary, Observe};
-        use HeadTier::{Earned, Staging};
+        use HeadTier::{Earned, None as Undeclared, Staging};
         use PostVerifyAction::{Apply as DoApply, Observed, Refused, Waiting};
 
         let cases: &[(AdoptionMode, HeadTier, bool, PostVerifyAction)] = &[
@@ -3360,6 +3394,12 @@ mod tests {
             (Canary, Earned, false, Refused),
             (Canary, Staging, true, DoApply),
             (Canary, Staging, false, DoApply),
+            (Observe, Undeclared, true, Observed),
+            (Observe, Undeclared, false, Refused),
+            (Apply, Undeclared, true, Waiting),
+            (Apply, Undeclared, false, Refused),
+            (Canary, Undeclared, true, DoApply),
+            (Canary, Undeclared, false, Refused),
         ];
         for (mode, tier, met, expected) in cases.iter().copied() {
             assert_eq!(

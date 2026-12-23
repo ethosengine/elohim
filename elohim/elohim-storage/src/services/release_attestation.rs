@@ -252,9 +252,13 @@ impl ProbeResult {
 
 /// The context that makes a release attestation worth reading — the reason the
 /// spec calls this evidence *context-bearing*. Two peers' different experiences
-/// of the same release are information (rakia stage-2-canopy), and archetype +
-/// region are what let a regional channel elect the head that FITS while the
-/// commons head holds the envelope.
+/// of the same release are information (rakia stage-2-canopy), and archetype is
+/// what lets a channel elect the head that FITS while the commons head holds
+/// the envelope.
+///
+/// `region` and `household_id` are held here and never published: they describe
+/// a person, and leave this device only once that person has agreed
+/// ([`soak_proof_evidence`]).
 ///
 /// Populate with [`SoakContext::from_runtime`], which reads the same sources
 /// boot registration does (`Config.device_archetype` / `household_id` /
@@ -272,8 +276,9 @@ pub struct SoakContext {
     pub device_archetype: String,
     /// Archetype capability level (`devices.json`), 0 when unknown.
     pub capability_level: i32,
-    /// `Config.region` — the other diversity axis.
+    /// `Config.region`. Not in the published report.
     pub region: Option<String>,
+    /// `Config.household_id`. Not in the published report.
     pub household_id: Option<String>,
     pub node_role: Option<String>,
     /// The RUNNING binary's own build info — never the pin tag. Closes the
@@ -941,6 +946,10 @@ fn soak_metadata(soak: &SoakContext, outcome: &SoakOutcome) -> serde_json::Value
 /// witness to its own soak window; witness is the one floor-8 class that
 /// requires no additional material, so the block cannot be refused for missing
 /// proof material it does not have.
+///
+/// `region` and `household_id` are left out at every network stage. The report
+/// goes out at reach `community`, nobody has asked the person, and a published
+/// report cannot be recalled.
 fn soak_proof_evidence(
     release_cid: &str,
     soak: &SoakContext,
@@ -953,8 +962,6 @@ fn soak_proof_evidence(
         "channelId": soak.channel_id,
         "deviceArchetype": soak.device_archetype,
         "capabilityLevel": soak.capability_level,
-        "region": soak.region,
-        "householdId": soak.household_id,
         "nodeRole": soak.node_role,
         "outcome": outcome.verdict.as_str(),
         "note": outcome.note,
@@ -1884,6 +1891,30 @@ mod tests {
         assert_eq!(pe["class"], serde_json::json!("witness"));
         assert!(pe["buildInfo"]["commit"].is_string());
         assert!(pe["probeResults"].is_array());
+    }
+
+    /// The fixture's context holds both values, so what this pins is that the
+    /// report leaves them out. Every block built from the context is searched,
+    /// so neither can come back through the metadata, title or description.
+    #[test]
+    fn a_published_report_never_names_the_region_or_the_household() {
+        let mut soak = ctx_for("workstation");
+        soak.region = Some("region-that-must-stay-home".to_string());
+        soak.household_id = Some("household-that-must-stay-home".to_string());
+        let input = build_soak_input(
+            "release-abc",
+            &soak,
+            &SoakOutcome::pass(vec![ProbeResult::green("health")]),
+        )
+        .expect("input");
+        for key in ["region", "householdId"] {
+            assert!(input.proof_evidence.get(key).is_none(), "{key} is present");
+        }
+        let published = format!(
+            "{} {} {} {:?}",
+            input.proof_evidence, input.metadata, input.title, input.description
+        );
+        assert!(!published.contains("must-stay-home"), "{published}");
     }
 
     #[test]

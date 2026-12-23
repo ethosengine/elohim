@@ -171,7 +171,6 @@ function attestation(agent: string, i: number, run: string) {
       channelId: 'chain-cost-probe',
       deviceArchetype: 'workstation',
       capabilityLevel: 4,
-      region: 'household',
       outcome: 'pass',
       probeResults: [{ name: 'noop', ok: true }],
       buildInfo: { probe: 'chain-cost-probe' },
