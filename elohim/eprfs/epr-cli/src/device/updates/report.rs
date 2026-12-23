@@ -81,6 +81,30 @@ pub(in crate::device) fn check() -> Check {
     Check::new("updates", said.state, said.line, said.cure)
 }
 
+/// One line of plain text. A reason can carry what another device wrote, and these lines are read
+/// at every session start.
+fn plain(text: &str) -> String {
+    const MOST: usize = 600;
+    let mut line: String = text
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .map(|c| {
+            if c.is_ascii_graphic() || c == ' ' {
+                c
+            } else {
+                '?'
+            }
+        })
+        .collect();
+    if line.len() > MOST {
+        line.truncate(MOST - 3);
+        line.push_str("...");
+    }
+    line
+}
+
 /// `installed` is each tool's release now, which a landing since the last look may have moved.
 pub(super) fn say(
     record: &Stored,
@@ -104,7 +128,7 @@ pub(super) fn say(
         }
         Err(why) => {
             return unknown(
-                format!("could not look: {why}"),
+                format!("could not look: {}", plain(why)),
                 Vec::new(),
                 "epr device updates run",
             )
@@ -128,7 +152,8 @@ pub(super) fn say(
         return unknown(
             format!(
                 "could not look at {}: {}; last look: {last}",
-                failure.at, failure.why
+                failure.at,
+                plain(&failure.why)
             ),
             detail,
             "epr device updates run",
@@ -157,7 +182,10 @@ pub(super) fn say(
 }
 
 fn tool_line(name: &str, tool: &Tool, installed: Option<&str>) -> (State, String) {
-    let why = tool.why.as_deref().unwrap_or("no reason was recorded");
+    let why = &tool
+        .why
+        .as_deref()
+        .map_or_else(|| "no reason was recorded".into(), plain);
     let commit = |build: &Option<Build>| {
         build
             .as_ref()
@@ -245,11 +273,11 @@ fn tool_detail(tool: &Tool) -> Vec<String> {
         format!("  newest available: {}", build(&tool.newest, none)),
         format!("  fetched: {}", build(&tool.fetched, not_here)),
     ];
-    lines.extend(tool.why.iter().map(|why| format!("  why: {why}")));
+    lines.extend(tool.why.iter().map(|why| format!("  why: {}", plain(why))));
     lines.extend(
         tool.passed_over
             .iter()
-            .map(|why| format!("  passed over: {why}")),
+            .map(|why| format!("  passed over: {}", plain(why))),
     );
     lines
 }

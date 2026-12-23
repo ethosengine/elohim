@@ -1527,6 +1527,27 @@ pub(crate) fn fetch_output(repo: &Path, output: &str, dest: &Path) -> ArtifactRe
     fetch(&options).map(|_| ())
 }
 
+/// [`fetch_output`] for an update nobody has asked to install: through a store of its own, which
+/// goes when the fetch ends, into a fresh file. The daemon stops at `total`.
+#[cfg(feature = "peer")]
+pub(crate) fn fetch_update(
+    repo: &Path,
+    output: &str,
+    dest: &Path,
+    total: Duration,
+) -> ArtifactResult<()> {
+    let options = Options {
+        repo: std::fs::canonicalize(repo).unwrap_or_else(|_| repo.to_path_buf()),
+        output: Some(custody::parse_cid(output)?),
+        dest: Some(dest.to_path_buf()),
+        quiet: true,
+        conformance_copy: true,
+        total: Some(total.as_secs()),
+        ..Options::default()
+    };
+    fetch(&options).map(|_| ())
+}
+
 fn put(options: &Options) -> ArtifactResult<ExitCode> {
     Options::required(&options.project, "--project")?;
     release_slots(options)?;

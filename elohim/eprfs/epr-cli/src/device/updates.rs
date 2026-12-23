@@ -20,7 +20,7 @@ use std::{
     io::Write as _,
     path::{Path, PathBuf},
     process::ExitCode,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 mod report;
@@ -42,6 +42,10 @@ const RUN_LIMIT: Duration = Duration::from_secs(10 * 60);
 const OWN_LIMIT: Duration = Duration::from_secs(9 * 60);
 /// Seconds before a run ends itself, for a test.
 const OWN_LIMIT_ENV: &str = "EPR_UPDATES_LIMIT_S";
+/// What a run needs to check and keep what it fetched, before it ends itself.
+const AFTER_A_FETCH: Duration = Duration::from_secs(20);
+/// The largest file fetched while nobody is asked.
+const MOST_BYTES: u64 = 256 * 1024 * 1024;
 /// Where a run keeps the published branch it fetched. `origin/dev` belongs to the people and
 /// sessions in the checkout, so it is not moved.
 const FETCHED_REFS: &str = "refs/eprfs/updates/";
@@ -177,9 +181,11 @@ pub(super) fn run(args: &[String]) -> Result<ExitCode, String> {
 }
 
 fn look_once(root: &Path) -> Result<ExitCode, String> {
-    end_after(seconds_from(OWN_LIMIT_ENV).unwrap_or(OWN_LIMIT))?;
+    let limit = seconds_from(OWN_LIMIT_ENV).unwrap_or(OWN_LIMIT);
+    let until = Instant::now() + limit.saturating_sub(AFTER_A_FETCH);
+    end_after(limit)?;
     let dir = arrival_work::worker_dir().map_err(|e| e.to_string())?;
-    println!("device updates: {}", look_and_record(root, &dir)?);
+    println!("device updates: {}", look_and_record(root, &dir, until)?);
     Ok(ExitCode::SUCCESS)
 }
 
@@ -228,8 +234,8 @@ fn end_after(limit: Duration) -> Result<(), String> {
 }
 
 /// One run: look, then write what was seen. Only a run that finds another one working writes
-/// nothing.
-fn look_and_record(root: &Path, dir: &Path) -> Result<String, String> {
+/// nothing. No fetch goes on after `until`.
+fn look_and_record(root: &Path, dir: &Path, until: Instant) -> Result<String, String> {
     // Read first: a run whose starter dies is handed to another parent.
     let started_by = std::os::unix::process::parent_id();
     let locked = |name| {
@@ -257,7 +263,7 @@ fn look_and_record(root: &Path, dir: &Path) -> Result<String, String> {
             record.could_not_look = None;
             record.fetching = Process::this();
             // Before any byte moves, so a run that dies while fetching leaves what is newer.
-            look.fetch(&mut |tools| {
+            look.fetch(until, &mut |tools| {
                 record.tools.clone_from(tools);
                 write(dir, &record)
             })?;
@@ -416,7 +422,11 @@ fn look(
 impl Look {
     /// Fetch what was chosen, and `save` how far it is before each fetch and at the end. No lock
     /// a session start waits for is held here.
-    fn fetch(mut self, save: &mut dyn FnMut(&Tools) -> Result<(), String>) -> Result<(), String> {
+    fn fetch(
+        mut self,
+        until: Instant,
+        save: &mut dyn FnMut(&Tools) -> Result<(), String>,
+    ) -> Result<(), String> {
         for (name, draw) in self.draws {
             if let Some(tool) = self.tools.get_mut(&name) {
                 tool.draw = Some(Step::Started);
@@ -424,14 +434,25 @@ impl Look {
             save(&self.tools)?;
             let fetched = open(&self.registry, &name).and_then(|store| {
                 let incoming = incoming()?;
+                let bounded = |output: &str, dest: &Path| {
+                    let bytes = draw.bytes_of(output)?;
+                    let left = until.saturating_duration_since(Instant::now());
+                    if left.as_secs() == 0 {
+                        return Err("no time was left in this look to fetch it".into());
+                    }
+                    crate::artifact::fetch_update(&self.repo, output, dest, left)
+                        .map_err(|e| e.to_string())?;
+                    is_as_long(dest, bytes)
+                };
                 sibling::on_this_device(&self.repo, &name, |judges| {
-                    fetch(
-                        &store,
-                        &incoming,
-                        &sibling::not_run_dir(&name)?,
-                        &draw,
-                        judges,
-                    )
+                    let judges = Judges {
+                        payload_format: judges.payload_format,
+                        admit: judges.admit,
+                        fetch: &bounded,
+                        staged: judges.staged,
+                    };
+                    let not_run = sibling::not_run_dir(&name)?;
+                    fetch(&store, &incoming, &not_run, &draw, &judges)
                 })?
             });
             if let Some(tool) = self.tools.get_mut(&name) {
@@ -441,7 +462,10 @@ impl Look {
         save(&self.tools)?;
         // What is kept is at most the one release reported as fetched.
         for (name, tool) in &self.tools {
-            if matches!(tool.outcome, Outcome::NoneNewer | Outcome::Fetched) {
+            if matches!(
+                tool.outcome,
+                Outcome::Skipped | Outcome::NoneNewer | Outcome::Fetched
+            ) {
                 let fetched = tool.fetched.as_ref().map(|build| build.release.as_str());
                 let removed = sibling::not_run_dir(name).and_then(|dir| {
                     sibling::keep_only(&dir, fetched).map_err(|e| format!("{}: {e}", dir.display()))
@@ -453,6 +477,15 @@ impl Look {
         }
         Ok(())
     }
+}
+
+/// Asked before the file is read into memory.
+fn is_as_long(file: &Path, bytes: u64) -> Result<(), String> {
+    let came = fs::metadata(file).map_err(|e| e.to_string())?.len();
+    if came == bytes {
+        return Ok(());
+    }
+    Err(format!("{came} bytes came where {bytes} were recorded"))
 }
 
 /// An empty directory for the bytes on their way in. It is this updater's own, so whatever a
@@ -517,9 +550,22 @@ struct Draw {
     tool: Tool,
     commit: String,
     offers: Vec<Offer>,
+    /// The size its device recorded for each output.
+    sizes: BTreeMap<String, u64>,
 }
 
 impl Draw {
+    /// The most bytes `output` may have, which is what was recorded for it.
+    fn bytes_of(&self, output: &str) -> Result<u64, String> {
+        match self.sizes.get(output) {
+            Some(bytes) if *bytes <= MOST_BYTES => Ok(*bytes),
+            Some(bytes) => Err(format!(
+                "it is recorded as {bytes} bytes, and at most {MOST_BYTES} are fetched unasked"
+            )),
+            None => Err("no size is recorded for it".into()),
+        }
+    }
+
     fn ended(self, tool: &mut Tool, fetched: Result<Build, String>) {
         tool.draw = None;
         match fetched {
@@ -578,7 +624,7 @@ fn choose(offered: &Offered<'_>, judges: &Judges<'_>) -> Result<Choice, String> 
     let kept = |commit: &String| {
         sibling::offers(&rows, offered.me, commit, offered.bins)
             .into_iter()
-            .find(|offer| sibling::is_kept(store, offered.not_run, &offer.release))
+            .find(|offer| sibling::is_kept(offered.not_run, offer))
             .map(|offer| Build {
                 release: offer.release,
                 commit: commit.clone(),
@@ -626,6 +672,13 @@ fn choose(offered: &Offered<'_>, judges: &Judges<'_>) -> Result<Choice, String> 
             }
             continue;
         };
+        // A session at this commit keeps what is installed: the tool's own source is the same.
+        if store.installed_covers(repo, commit).unwrap_or(false) {
+            tool.passed_over.push(format!(
+                "{commit}: built from the same source as the installed release"
+            ));
+            break;
+        }
         tool.newest.get_or_insert_with(|| Build {
             release: first.release.clone(),
             commit: commit.clone(),
@@ -648,6 +701,11 @@ fn choose(offered: &Offered<'_>, judges: &Judges<'_>) -> Result<Choice, String> 
             return Ok(Choice::Draw(Draw {
                 tool,
                 commit: commit.clone(),
+                sizes: rows
+                    .iter()
+                    .filter(|row| row.commit == *commit)
+                    .map(|row| (row.output.clone(), row.bytes))
+                    .collect(),
                 offers,
             }));
         }

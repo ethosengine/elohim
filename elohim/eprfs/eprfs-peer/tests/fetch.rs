@@ -861,6 +861,31 @@ async fn an_interrupted_fetch_resumes_only_missing_chunks_from_the_remaining_hol
     let endpoint = fetcher(&t.key_c).await;
     let (_cdir, store) = payload();
 
+    // Past the most this fetch accepts, nothing moves.
+    let whole = scripted(&held, Faults::default()).await;
+    let past = within(
+        "the refused fetch",
+        fetch_artifact(
+            &endpoint,
+            store.as_ref(),
+            &key,
+            &output,
+            &[whole.holder(&t.a.did, &held.manifest_cid)],
+            &FetchBudget {
+                max_bytes: Some(held.manifest.byte_len - 1),
+                ..budget()
+            },
+        ),
+    )
+    .await;
+    assert!(
+        matches!(past, Err(FetchGap::ManifestRejected { .. })),
+        "{past:?}"
+    );
+    for chunk in &chunks {
+        assert!(!is_held(store.as_ref(), &chunk.cid).await);
+    }
+
     // A hangs up after three chunks.
     let a = scripted(
         &held,

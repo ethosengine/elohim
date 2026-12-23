@@ -1075,6 +1075,23 @@ struct FoldDone {
 
 type VariantCheck = fn(&FetchRequest, &str) -> Result<(), FetchGap>;
 
+/// What a private copy leaves free on the disk.
+const KEEP_FREE: u64 = 2 * 1024 * 1024 * 1024;
+
+/// The largest private copy `free` bytes have room for. Its chunks and the file they make are
+/// here together, and may be on one disk.
+fn private_copy_room(free: u64) -> u64 {
+    free.saturating_sub(KEEP_FREE) / 2
+}
+
+fn free_bytes(dir: &std::path::Path) -> Result<u64, FetchGap> {
+    let failed = |reason| FetchGap::LocalStore {
+        reason: format!("{}: {reason}", dir.display()),
+    };
+    let space = rustix::fs::statvfs(dir).map_err(|e| failed(e.to_string()))?;
+    Ok(space.f_bavail.saturating_mul(space.f_frsize))
+}
+
 struct ConformanceStore {
     store: Arc<dyn EprfsStorage>,
     _directory: tempfile::TempDir,
@@ -2472,7 +2489,7 @@ impl Run {
         ));
         let answer_for = for_request.clone();
         let task = tokio::spawn(async move {
-            let budget = request.budget();
+            let mut budget = request.budget();
             let deadline = Instant::now() + budget.total;
             let outcome = async {
                 // Keep the private directory alive until the install and its Use
@@ -2480,6 +2497,9 @@ impl Run {
                 let scratch;
                 let store = if request.conformance_copy {
                     scratch = conformance_store()?;
+                    let beside = dest.parent().unwrap_or(&dest);
+                    let free = free_bytes(scratch._directory.path())?.min(free_bytes(beside)?);
+                    budget.max_bytes = Some(private_copy_room(free));
                     scratch.store.clone()
                 } else {
                     mount.store().clone()
@@ -3223,6 +3243,14 @@ mod tests {
             false,
             now
         ));
+    }
+
+    #[test]
+    fn a_private_copy_leaves_room_on_the_disk() {
+        assert_eq!(private_copy_room(0), 0);
+        assert_eq!(private_copy_room(KEEP_FREE), 0);
+        assert_eq!(private_copy_room(KEEP_FREE + 10), 5);
+        assert!(free_bytes(&std::env::temp_dir()).is_ok());
     }
 
     #[tokio::test]

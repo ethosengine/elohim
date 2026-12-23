@@ -40,6 +40,8 @@ iroh-gossip = "=0.103.0"
 # The gossip receiver is a Stream; futures-lite is the StreamExt iroh-gossip itself uses.
 futures-lite = "2"
 rand = "0.8"
+# The free space a private copy must leave.
+rustix = { version = "1", features = ["fs"] }
 serde.workspace = true
 # pool-policy.json's crossing allow-list and the persisted head table.
 serde_json.workspace = true

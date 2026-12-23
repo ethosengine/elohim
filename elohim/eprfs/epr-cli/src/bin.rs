@@ -934,9 +934,10 @@ pub(crate) mod sibling {
         match stated {
             Some(value) if value == baseline => Ok(()),
             Some(value) => Err(format!(
-                "unmeasured-requirement: {whose} records env:isa-c={value}, not {baseline}, the \
+                "unmeasured-requirement: {whose} records env:isa-c={}, not {baseline}, the \
                  C baseline this epr knows for {triple}, so the instruction set its C needs is \
-                 unmeasured here; cure: {ISA_C_CURE}"
+                 unmeasured here; cure: {ISA_C_CURE}",
+                as_written(value)
             )),
             None => Err(format!(
                 "unmeasured-requirement: {whose} records no env:isa-c, so the instruction set \
@@ -1520,8 +1521,22 @@ pub(crate) mod sibling {
             .map_err(|e| e.to_string())
     }
 
+    /// Another device's own words, for a message a person or a session reads: as they stand when
+    /// they are one short token, else quoted, escaped and cut.
+    #[cfg(feature = "peer")]
+    fn as_written(text: &str) -> String {
+        const MOST: usize = 48;
+        let token = |c: char| c.is_ascii_alphanumeric() || "-_.:+".contains(c);
+        if text.len() <= MOST && text.chars().all(token) {
+            return text.to_owned();
+        }
+        let cut: String = text.chars().take(MOST).collect();
+        let more = if cut.len() < text.len() { "..." } else { "" };
+        format!("\"{}{more}\"", cut.escape_default())
+    }
+
     /// Fetch and check the first admissible offer as [`draw_first`] does, but run nothing: its
-    /// bytes go to `not_run`, in place of any kept there before.
+    /// bytes go to `not_run`, in place of any kept there before, and cannot be executed there.
     #[cfg(feature = "peer")]
     pub(crate) fn keep_first<'a>(
         store: &Store,
@@ -1531,22 +1546,32 @@ pub(crate) mod sibling {
         judges: &Judges<'_>,
         not_run: &Path,
     ) -> Result<&'a Offer, Draw> {
+        use std::os::unix::fs::PermissionsExt;
         let offer = first_admissible(commit, offers, judges)?;
         let (staging, _) = stage(store, commit, incoming, offer, judges.fetch, judges.staged)?;
-        std::fs::create_dir_all(not_run)
+        offer
+            .outputs
+            .keys()
+            .try_for_each(|bin| {
+                let not_executable = std::fs::Permissions::from_mode(0o600);
+                std::fs::set_permissions(staging.path().join(bin), not_executable)
+            })
+            .and_then(|()| std::fs::create_dir_all(not_run))
             .and_then(|()| keep_only(not_run, None))
             .and_then(|()| std::fs::rename(staging.path(), not_run.join(&offer.release)))
             .map_err(|e| Draw::Gap(format!("local-store: {}: {e}", not_run.display())))?;
         Ok(offer)
     }
 
-    /// Whether `not_run` keeps the exact bytes of `release`.
+    /// Whether `not_run` keeps the exact bytes of `offer`, which made its release when they came.
     #[cfg(feature = "peer")]
-    pub(crate) fn is_kept(store: &Store, not_run: &Path, release: &str) -> bool {
-        names_one_release(release)
-            && store
-                .release_cid_of(&not_run.join(release))
-                .is_ok_and(|made| made == release)
+    pub(crate) fn is_kept(not_run: &Path, offer: &Offer) -> bool {
+        names_one_release(&offer.release)
+            && offer.outputs.iter().all(|(bin, output)| {
+                std::fs::read(not_run.join(&offer.release).join(bin)).is_ok_and(|bytes| {
+                    eprfs_core::BlobCid::compute_bytes(&bytes).to_string() == *output
+                })
+            })
     }
 
     /// Remove every release from `not_run` but `release`.
@@ -1660,8 +1685,9 @@ pub(crate) mod sibling {
         for name in stated.split(',') {
             let Some(format) = crate::payload::PayloadFormat::parse(name) else {
                 return Err(format!(
-                    "refused: release states invalid payload format {name:?}; this device's \
-                     payload store is {device_format}"
+                    "refused: release states invalid payload format {}; this device's \
+                     payload store is {device_format}",
+                    as_written(name)
                 ));
             };
             if formats.contains(&format) {
@@ -1718,9 +1744,11 @@ pub(crate) mod sibling {
                 .find_map(|gap| unmeasured_axis(gap).map(|axis| (gap, axis)))
             {
                 return Err(format!(
-                    "unmeasured-requirement: {bin} of release {} from {} records gap {gap}, so \
+                    "unmeasured-requirement: {bin} of release {} from {} records gap {}, so \
                      its {axis} requirement is unmeasured; cure: build for this device",
-                    offer.release, offer.device
+                    offer.release,
+                    offer.device,
+                    as_written(gap)
                 ));
             }
             // Row 29.2: the statement is read from the Rust-visible bytes, and the C a release
@@ -2312,12 +2340,16 @@ pub(crate) mod tests {
         }
     }
 
-    /// The store's own identity probe answers like an epr release (as the launcher tests do).
+    /// The store's own identity probe answers like an epr release (as the launcher tests do); git
+    /// is git.
     #[cfg(feature = "peer")]
     struct Identity;
     #[cfg(feature = "peer")]
     impl bin_store::Runner for Identity {
         fn run(&self, spec: &bin_store::CommandSpec) -> Result<bin_store::CommandOutput, Refusal> {
+            if spec.program == "git" {
+                return bin_store::SystemRunner.run(spec);
+            }
             Ok(bin_store::CommandOutput {
                 success: true,
                 stdout: json!({

@@ -1501,6 +1501,7 @@ dependencies = [
  "iroh-relay",
  "libc",
  "rand 0.8.8",
+ "rustix",
  "serde",
  "serde_ipld_dagcbor",
  "serde_json",

@@ -63,7 +63,12 @@ impl World {
     }
 
     fn is_kept(&self, release: &str) -> bool {
-        sibling::is_kept(&self.store, &self.not_run(), release)
+        let bins = sibling::BINS.map(str::to_owned);
+        self.rows
+            .iter()
+            .filter(|row| row.release.as_deref() == Some(release))
+            .flat_map(|row| sibling::offers(&self.rows, ME, &row.commit, &bins))
+            .any(|offer| offer.release == release && sibling::is_kept(&self.not_run(), &offer))
     }
 
     /// Bytes for one release, and its CID.
@@ -170,7 +175,9 @@ fn run_git(repo: &Path, args: &[&str]) -> String {
 }
 
 fn commit(repo: &Path, message: &str) -> String {
-    run_git(repo, &["commit", "-q", "--allow-empty", "-m", message]);
+    fs::write(repo.join(message), message).unwrap();
+    run_git(repo, &["add", "."]);
+    run_git(repo, &["commit", "-q", "-m", message]);
     run_git(repo, &["rev-parse", "HEAD"])
 }
 
@@ -191,6 +198,11 @@ fn the_newest_by_ancestry_is_kept_and_nothing_is_installed_or_run() {
     assert_eq!(fetched.device.as_deref(), Some(A));
     assert!(world.is_kept(&three));
     assert!(!world.ran().exists(), "a fetch ran what it brought");
+    for bin in sibling::BINS {
+        let kept = world.not_run().join(&three).join(bin);
+        let mode = fs::metadata(kept).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600, "{bin}");
+    }
     // No epr can take it for a release it holds.
     assert!(!world.store.verified(&three));
     assert!(!world.store.root().join(&three).exists());
@@ -329,6 +341,74 @@ fn an_unrunnable_newest_is_named_and_the_next_newest_is_stored() {
     assert!(world.is_kept(&two));
 }
 
+/// A session at a commit that did not change the tool keeps the installed release.
+#[test]
+fn a_release_of_the_same_source_is_not_fetched() {
+    let mut world = World::new();
+    run_git(&world.repo(), &["revert", "--no-edit", "HEAD", "HEAD~1"]);
+    let same = run_git(&world.repo(), &["rev-parse", "HEAD"]);
+    run_git(&world.repo(), &["update-ref", REF, "HEAD"]);
+    world.offer(A, &same, "same", "2026-12-22T09:00:00Z", &[2, 17]);
+
+    let tool = world.look(&[]);
+
+    assert_eq!(tool.outcome, Outcome::NoneNewer, "{tool:?}");
+    assert_eq!(world.fetches.get(), 0);
+    assert!(tool.passed_over[0].contains("same source"), "{tool:?}");
+}
+
+#[test]
+fn a_fetch_nobody_asked_for_is_bounded_by_its_recorded_size() {
+    let sizes = [("fits", MOST_BYTES), ("too-big", MOST_BYTES + 1)];
+    let draw = Draw {
+        tool: Tool::new(Outcome::NotFetched, None),
+        commit: "c".repeat(40),
+        offers: Vec::new(),
+        sizes: sizes.map(|(output, bytes)| (output.into(), bytes)).into(),
+    };
+    assert_eq!(draw.bytes_of("fits"), Ok(MOST_BYTES));
+    assert!(draw.bytes_of("too-big").is_err());
+    assert!(draw.bytes_of("not-recorded").is_err());
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("came");
+    fs::write(&file, "four").unwrap();
+    assert_eq!(is_as_long(&file, 4), Ok(()));
+    assert!(is_as_long(&file, 3).is_err());
+}
+
+/// What a sibling wrote reaches a session as a short quotation on one line, never as lines of
+/// its own.
+#[test]
+fn another_devices_words_stay_on_one_plain_line() {
+    let mut world = World::new();
+    let c3 = world.commits[3].clone();
+    world.offer(A, &c3, "three", "2026-12-20T09:00:00Z", &[2, 17]);
+    let words = format!("x86-64\n\u{1b}[31mok next step\u{202e}{}", "z".repeat(4000));
+    for row in &mut world.rows {
+        row.isa_c = Some(words.clone());
+    }
+    let tool = world.look(&[]);
+    assert_eq!(tool.outcome, Outcome::NotFetched);
+    let why = tool.why.unwrap();
+    assert!(why.contains(r#"env:isa-c="x86-64\n\u{1b}[31mok"#), "{why}");
+    assert!(!why.contains(&"z".repeat(48)), "{why}");
+
+    let mut record = seen(Outcome::NotFetched);
+    for tool in record.tools.values_mut() {
+        tool.why = Some(words.clone());
+        tool.passed_over = vec![words.clone()];
+    }
+    let now = at("2026-12-22T10:00:00Z");
+    let said = say(&Ok(Some(record)), now, &|_| None);
+    for line in said.detail.iter().chain([&said.line]) {
+        assert!(
+            line.chars().all(|c| c.is_ascii_graphic() || c == ' '),
+            "{line:?}"
+        );
+        assert!(line.len() < 1000, "{}", line.len());
+    }
+}
+
 #[test]
 fn a_failed_fetch_is_not_fetched_with_its_reason() {
     let mut world = World::new();
@@ -395,6 +475,8 @@ fn another_tool_is_fetched_by_its_own_bins_without_running_them() {
         offer.requires.clone_from(&stated.cid);
         offer.requires_doc.clone_from(&stated.doc);
         offer.isa_c.clone_from(&stated.isa_c);
+        let script = fs::read(offered_bytes.join(name)).unwrap();
+        offer.output = eprfs_core::BlobCid::compute_bytes(&script).to_string();
         let host = host_with_glibc(&[2, 31]);
         let judges = Judges {
             payload_format: None,
@@ -424,7 +506,7 @@ fn another_tool_is_fetched_by_its_own_bins_without_running_them() {
         let fetched = fetch(&store, &incoming, &not_run, &draw, &judges).unwrap();
 
         assert_eq!((&fetched.release, &fetched.commit), (&release, &new));
-        assert!(sibling::is_kept(&store, &not_run, &release));
+        assert!(sibling::is_kept(&not_run, &draw.offers[0]));
         assert!(!store.verified(&release));
         assert_eq!(store.current_artifact().unwrap().0, cid);
         assert!(!marker.exists(), "a fetch ran {name}");
@@ -634,6 +716,7 @@ fn only_the_fetch_being_tried_is_written_as_started() {
         tool: Tool::new(Outcome::NotFetched, None),
         commit: "c".repeat(40),
         offers: Vec::new(),
+        sizes: BTreeMap::new(),
     };
     let waits = || Tool {
         draw: Some(Step::Waiting),
@@ -647,7 +730,7 @@ fn only_the_fetch_being_tried_is_written_as_started() {
         draws: vec![("ark".into(), draw()), ("epr".into(), draw())],
     };
     let mut saved = Vec::new();
-    look.fetch(&mut |tools| {
+    look.fetch(Instant::now(), &mut |tools| {
         saved.push((tools["ark"].draw, tools["epr"].draw));
         Ok(())
     })
@@ -687,7 +770,7 @@ fn a_newer_eprs_file_is_left_as_it_is() {
     // Nothing but its version has to be readable.
     let text = "{\"version\":2,\"tools\":[]}";
     fs::write(state_file(dir.path()), text).unwrap();
-    let why = look_and_record(dir.path(), dir.path()).unwrap_err();
+    let why = look_and_record(dir.path(), dir.path(), Instant::now()).unwrap_err();
     assert!(why.contains("written by a newer epr (version 2)"), "{why}");
     assert_eq!(fs::read_to_string(state_file(dir.path())).unwrap(), text);
 }
@@ -699,7 +782,7 @@ fn a_temporary_file_of_a_killed_run_is_removed() {
     let other = dir.path().join(".tmpAbC123");
     fs::write(&left, "half").unwrap();
     fs::write(&other, "another writer's").unwrap();
-    look_and_record(&dir.path().join("nowhere"), dir.path()).unwrap_err();
+    look_and_record(&dir.path().join("nowhere"), dir.path(), Instant::now()).unwrap_err();
     assert!(!left.exists());
     assert!(other.exists() && state_file(dir.path()).exists());
 }
@@ -708,7 +791,7 @@ fn a_temporary_file_of_a_killed_run_is_removed() {
 fn a_look_without_a_checkout_is_written_as_could_not_look() {
     let dir = tempfile::tempdir().unwrap();
     let nowhere = dir.path().join("nowhere");
-    let error = look_and_record(&nowhere, dir.path()).unwrap_err();
+    let error = look_and_record(&nowhere, dir.path(), Instant::now()).unwrap_err();
     assert!(error.starts_with("could not look: "), "{error}");
     let Ok(Some(record)) = read(dir.path()) else {
         panic!("nothing was written");
@@ -725,7 +808,7 @@ fn a_second_updater_stops_at_the_lock() {
     let dir = tempfile::tempdir().unwrap();
     let held = arrival_work::try_lock(dir.path(), UPDATES_LOCK).unwrap();
     assert!(held.is_some());
-    let said = look_and_record(dir.path(), dir.path()).unwrap();
+    let said = look_and_record(dir.path(), dir.path(), Instant::now()).unwrap();
     assert!(said.contains("another look is running"), "{said}");
     assert!(matches!(read(dir.path()), Ok(None)));
 }

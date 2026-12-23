@@ -146,6 +146,8 @@ pub struct FetchBudget {
     pub in_flight_per_holder: usize,
     /// How the bytes are to move.
     pub transport: FetchTransport,
+    /// The largest artifact accepted; a manifest that names more is refused before any chunk moves.
+    pub max_bytes: Option<u64>,
 }
 
 impl Default for FetchBudget {
@@ -156,6 +158,7 @@ impl Default for FetchBudget {
             manifest_cap: FETCH_MANIFEST_CAP,
             in_flight_per_holder: FETCH_IN_FLIGHT,
             transport: FetchTransport::Tier,
+            max_bytes: None,
         }
     }
 }
@@ -951,6 +954,14 @@ async fn fetch_within<S: EprfsStorage + ?Sized>(
         manifest,
         method,
     } = accept_manifest(endpoint, key, output, holders, bounds, &mut unreachable).await?;
+    if let Some(most) = budget.max_bytes.filter(|most| manifest.byte_len > *most) {
+        return Err(FetchGap::ManifestRejected {
+            reason: format!(
+                "it names {} bytes and this device has room for {most}; no chunk moved",
+                manifest.byte_len
+            ),
+        });
+    }
     if let Some(bytes) = method {
         store
             .put_blob_verified(&manifest.record.key.method, bytes)
