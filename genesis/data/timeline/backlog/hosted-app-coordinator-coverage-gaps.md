@@ -123,3 +123,8 @@ the own app's swap and its record. For the second case the pass never moves the 
 again before any hosted swap, and swaps nothing while it differs from the recorded bundle, logging
 `record out of step`. Hosted apps then wait for the next hot-swap. Until storage carrying this runs on
 every peer, the check above still applies after each DNA change.
+
+**A third path, seen 2026-12-23 (20:26Z and 20:31Z, on adam and matthew): a hosted app with no running cell.** The
+sweep's `update_coordinators` answers `CellMissing` for it, so it stays on the old `content_store`. An account that was
+closed or asleep and wakes runs the old coordinator until the next sweep. Next: count them, and decide whether waking
+an account should apply the update first.

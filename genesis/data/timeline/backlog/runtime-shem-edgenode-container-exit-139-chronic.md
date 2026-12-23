@@ -29,3 +29,17 @@ The shem trio is the multi-tenant canvas (`@requires:shem`); a peer that segfaul
 1. Runtime: capture the signal — `RUST_BACKTRACE`/a SIGSEGV handler that logs the faulting thread name (storage) and the conductor's own crash output to stdout so Loki carries it; or `kubectl describe`/`dmesg` on shem by the operator to see which PID faulted.
 2. Pipeline: the genesis dispatch over-trigger is fixed (`genesis/build-manifest.json`: `genesis/data/**` → the consumed subdirs; timeline prose no longer dispatches a seed storm). Separately, gate genesis's E2E on doorway `caughtUp` sustained after its own doorway restart (see `ci-genesis-doorway-503-seed-phase-wedge`).
 3. Substrate: raise the shem pods' CPU (3 → 4+) or stop co-scheduling three tenants on one 3-core node during seeds; conductor-saturation class per `project_conductor_arc_resources`.
+
+## 2026-12-23: the process that dies is elohim-storage
+
+- Eve's `elohim-node` container ended itself twice after the e6c26024e roll. Its last log lines are at 20:29:22Z and
+  21:09:26Z, and it started again at 21:09:32Z. The reason is `Error`; the exit code was not read this time. There is no
+  panic line and no shutdown line, and the working set was 0.47 GiB.
+- The conductor now has a pod of its own, which did not restart. So the process that dies is elohim-storage, which the
+  entry above left open.
+- `/metrics` still answered at 21:08:28Z, so this was not a liveness probe starved over a long time.
+- Both deaths fell inside a running CPU sample (pprof 0.15, started 4.1 s and 0.5 s earlier). This is WEAK evidence:
+  samples run for about 14 of every 15 seconds. Test: set `ELOHIM_PPROF_ENABLED` off on one shem machine for a week and
+  compare. It needs a restart, so take it along with another one.
+- Starts per pod over seven days, rolls included: eve 9, james 9, gertrude 7, matthew 5, jessica 4, susan 4, adam 3. It
+  is no longer only the shem trio.

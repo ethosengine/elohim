@@ -5258,3 +5258,26 @@ Write a case that fails today for each before changing it.
   and add no second list. Print the file, the line and the kind of match, never the value.
 - Shape: as `doc-cut-guard.mjs`, with a declared exception in the commit message. It changes the pre-push hook and
   the governance list, so it re-keys gates: land it together with other changes of that kind.
+
+## Row 279, delta (2026-12-23): why every seeder is refused, and what a cure costs
+
+`elohim/holochain/dna/elohim/workdir/happ.yaml` and `node-registry/workdir-v2/happ.yaml` leave `progenitor_pubkey` empty
+(`~`) for every role that declares it, so `is_bootstrap_steward` is false for everyone (read in source, found by Shem). Naming a
+first steward changes the DNA's properties and so its hash. It belongs in a planned DNA move, with the steward's word.
+
+## Row 292, delta (2026-12-23): the size budget removes what a running landing needs next (OPEN; owner: Ethosengine)
+
+At 21:07Z and again at 21:56Z `cargo-pool enforce` removed whole `family/lane` slots by age of use: 63.6 GB, then
+92.7 GB, `elohim/dev` with `ark` and the 82.6 GB `elohim__eprfs` among them. `/projects` was 35% full with 2.4 TB
+free. A gate run for F4 then went red at the preflight of `agentic-shift` ("no executable ark"), and the next eprfs, bridge and
+storage builds started cold. The lock protects a slot in use at that second, not one the same run needs next.
+
+- Hold the slots of every gate in a running plan, from its first gate to its last.
+- Or let `agentic-shift` build its `ark` instead of refusing.
+- The budget itself (`pool_max_gb`, 150) is the steward's standing decision. They were asked on 2026-12-23.
+
+## Row 296 — three small ends of the carry path (OPEN; owner: Ethosengine; measure-runs-on-a-peer, 2026-12-23)
+
+- `epr flow claim --supersede --json` labels the claim it REPLACED as `superseded_by`; the name says the opposite.
+- `supervise.json` keeps the old process and state after ark restarts a program by itself.
+- The carry watcher moors under its session. It should moor as `carrier:<grant prefix>`, the name its proposals carry.
