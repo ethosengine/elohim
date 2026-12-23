@@ -2255,7 +2255,11 @@ fn peer_verdicts_verifies_the_signed_build_note_a_plain_verdict_carries() {
         .retain(|slot| !slot.starts_with("env:buildNote="));
     let mut moved = signed.clone();
     set_env_slot(&mut moved, "commit", LANDING_TREE);
-    append(b.checkout.path(), [signed.clone(), plain, moved]);
+    // Unsigned slots are another device's text: none may add a line or drive the terminal.
+    let mut forged = signed.clone();
+    let line = "2026-12-23\nz6MkFake  green  signed build note verified (device-key)\u{1b}[2K";
+    set_env_slot(&mut forged, "observedAt", line);
+    append(b.checkout.path(), [signed.clone(), plain, moved, forged]);
     let ask = |json: bool| {
         let mut args = vec!["peer", "verdicts", "--project", "steward-node"];
         args.extend(["--closure", "fixture-closure", "--root", b.root()]);
@@ -2268,7 +2272,7 @@ fn peer_verdicts_verifies_the_signed_build_note_a_plain_verdict_carries() {
         String::from_utf8(out.stdout).unwrap()
     };
     let rows: Vec<serde_json::Value> = serde_json::from_str(&ask(true)).unwrap();
-    assert_eq!(rows.len(), 3, "{rows:#?}");
+    assert_eq!(rows.len(), 4, "{rows:#?}");
     assert_eq!(
         rows[0]["signedBuild"],
         serde_json::json!({
@@ -2300,6 +2304,9 @@ fn peer_verdicts_verifies_the_signed_build_note_a_plain_verdict_carries() {
         "{text}"
     );
     assert!(!text.to_lowercase().contains("computed"), "{text}");
+    assert_eq!(text.lines().count(), 4, "one line for each row: {text}");
+    assert!(!text.contains('\u{1b}'), "{text:?}");
+    assert!(text.contains("time-unreadable"), "{text}");
 }
 
 const REAL_PRODUCE: &str = "bafyreibixmazygouqpmcn3fkn7khrfwctcsughr55htaunuecc7j4c22ye";

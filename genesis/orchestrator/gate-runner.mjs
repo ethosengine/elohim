@@ -2705,7 +2705,7 @@ export function runProject(project, printOnly, namesOnly, {
     const { result, endedAt, seconds } = fenceScopeReading;
     if (result.answer === 'would-admit') {
       const comparison = outcome !== 'ran' ? 'unpaid' : status === 'green' ? 'match' : 'different';
-      write(`[gate] ${project.name} fence comparison: ${comparison} candidate=${gateCommit} mint=${result.mint} key=${evidence.key}\n`);
+      write(`[gate] ${project.name} fence comparison: ${comparison} candidate=${gateCommit} mint=${result.mint} key=${evidence.key} reason=${result.reason}\n`);
     }
     try {
       emitGateReading({

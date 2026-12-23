@@ -2785,9 +2785,9 @@ habits:
       - "node --test genesis/orchestrator/suite-list.test.mjs (the orchestrator suite list holds every test file once; the named half's view holds what its key hashes and its environment is constructed)"
       - "a2o genesis/a2o/features/devflow/native-gate-evidence.feature reuse rule (this workspace's own green stands in; a red or an unadmitted signer never does)"
     evidence: >
-      DELTA 2026-12-23 (F1r-long-gates, built; status unchanged, nothing flipped). An ordinary or carried verdict now crosses with the signed brit build note its own run made, and `epr peer verdicts` verifies it and prints `signedBuild` or the refusal's cause. It is withheld when the tree or HEAD changed during the run, and a red that kept an earlier green never carries that green's note. No reuse or admission decision reads it; the fence shadow admits on it only as `bound-build-note`, uncounted. Checked by fixtures and one real note from a scratch repository. Not yet shown: a real eprfs, elohim-storage or steward-node row verified on a second device.
-    evidence-fingerprint: sha256:2ab9cd2568d4ac12
-    evidence-bytes: 92945
+      DELTA 2026-12-23 (F1r-long-gates, built; status unchanged, nothing flipped). An ordinary or carried verdict now crosses with the signed brit build note its own run made, and `epr peer verdicts` verifies it and prints `signedBuild` or the refusal's cause. It is withheld when the tree or HEAD changed during the run, and a red that kept an earlier green never carries that green's note. No reuse or admission decision reads it; the fence shadow admits on it only as `bound-build-note`, uncounted. Checked by fixtures and one real note from a scratch repository. Not yet shown: a real eprfs, elohim-storage or steward-node row verified on a second device. A verified note shows that some self-named key signed these values, not whose key: it catches accidental alteration and a stale note, not a relay that signs its own verdict or strips the note. Open finding, older than this change: `recordEvidence` signs the note into this device's own brit store before the check after the run, so an ordinary non-eprfs run whose inputs were edited while it ran still leaves a signed local verdict that this workspace can reuse; only its crossing is withheld. The cure is to make that check before the put.
+    evidence-fingerprint: sha256:06d9f93461cd783f
+    evidence-bytes: 93486
     evidence-entries: 123
     guard: >
       Regression risks: (1) reusing on a key that omits something the recipe reads — the recipe

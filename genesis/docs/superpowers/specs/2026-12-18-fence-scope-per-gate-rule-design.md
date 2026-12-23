@@ -269,7 +269,17 @@ a derivation. It does not sign the row's `carry`, `grant`, `hostClass`, `observe
 reader refuses a row whose `observedAt` is not the signed time to the whole second, and prints the
 signed duration.
 
+Nor does it prove who signed. The row names no signer, so the reader takes the key from the note
+itself, and "verified" means that some self-named key signed these values. That detects accidental
+alteration and a stale note. It is not proof against forgery: a daemon that relays the row can sign
+the opposite verdict with a key of its own and pass, or strip the note so that the row reads as
+unsigned. On these rows `signerBinding: channel-claim` therefore says less than on a derivation,
+whose record names its signer. Closing this needs a signer key enrolled for the device, which is a
+later station.
+
 **Open, for the steward.** (a) Does a row with a verified build note count as signed under ruling 3?
+That ruling's reason is that a signed row's integrity does not depend on the daemons that carried it.
+For these rows it still does, as said above, until the signer's key is enrolled.
 Step 2 of section 2.2 says "typed row", and question 3 was ruled in those words. Until it is
 answered, the shadow admits such a row across a crossing change with its own reason,
 `bound-build-note`, and that reading is not counted toward CD-fence-scope. If the answer is no, step

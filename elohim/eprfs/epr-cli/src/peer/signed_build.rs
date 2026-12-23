@@ -24,8 +24,15 @@
 //! in the signed body; whatever folded the row could have changed or dropped them. `observedAt` is
 //! not signed either, but a row whose `observedAt` is not the signed `builtAt`'s second is refused.
 //! [`SignedBuild`] therefore reports the signed time and duration, never the row's `seconds`.
-//! The signer is normally another key than the device's own (`channel-claim`): this catches a
-//! verdict altered on its way, not a hostile process that can use the sibling's signing key.
+//!
+//! **What it does not prove: who the signer is.** The signer is read from the note itself, and a
+//! row names none, so the check shows only that *some self-named key* signed these values. Any
+//! process that can write or relay the row can sign its own verdict with a fresh key and pass, and
+//! one that strips the note or changes its epoch leaves an unsigned or held row. This detects
+//! accidental alteration, a stale note, and an edit that kept the original note; it is no defence
+//! against forgery. Here `channel-claim` is weaker than on a derivation, whose record names its
+//! signer in `env:agentId`: on a row without that slot it says only "not the device's own key".
+//! Only `device-key` ties the signer to the device. An enrolled signer key would be a later station.
 //!
 //! A carried red whose store kept an earlier green has no note: its run signed none, and the stored
 //! green's note is never attached to it.
@@ -39,8 +46,9 @@ use elohim_epr::signature::{Multikey, SignatureCheck, SignatureEnvelope, Signatu
 use elohim_epr_rea::FlowEvent;
 use eprfs_core::BlobCid;
 use eprfs_peer::slots;
-use serde::{Deserialize, Serialize, Serializer};
+use serde::{de::Error as _, Deserialize, Deserializer, Serialize, Serializer};
 
+use super::printable;
 use super::verdict_derivation::{hex, SIGNER_IS_CHANNEL_CLAIM, SIGNER_IS_DEVICE_KEY};
 
 /// The signature domain brit signs an epoch-3 build note body under.
@@ -62,7 +70,8 @@ pub(crate) struct SignedBuild {
     /// The signer's canonical multikey, hex (`ed01` + the Ed25519 key), from the note body.
     pub signer: String,
     /// `device-key` when the signer is the key of the device the record was folded from, else
-    /// `channel-claim`. What each binding is worth is the caller's judgement.
+    /// `channel-claim`, which on a row that has no `agentId` means that nothing but the note names
+    /// this key (module doc). What each binding is worth is the caller's judgement.
     pub signer_binding: String,
     /// The signed time of the run.
     pub built_at: String,
@@ -76,7 +85,8 @@ pub(crate) enum SignedBuildClaim {
     /// The record carries no build note.
     None,
     Verified(Box<SignedBuild>),
-    /// A note that does not hold for this row, with a short named cause (`<cause>[: detail]`).
+    /// A note that does not hold for this row, with a short named cause (`<cause>[: detail]`). The
+    /// detail may quote the note, which anyone can write, so it is always [`printable`].
     Refused(String),
 }
 
@@ -106,9 +116,11 @@ struct BuildNote {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct BuildBody {
     commit: String,
+    #[serde(deserialize_with = "whole_cid")]
     manifest_cid: Cid,
     step_name: String,
     inputs_hash: String,
+    #[serde(deserialize_with = "whole_cid")]
     output_cid: Cid,
     agent_id: String,
     hardware_profile: serde_json::Value,
@@ -120,6 +132,18 @@ struct BuildBody {
 /// `key` and `sig` are byte strings in the note's DAG-CBOR and arrays in its JSON.
 fn as_bytes<S: Serializer>(bytes: &[u8], serializer: S) -> Result<S::Ok, S::Error> {
     serializer.serialize_bytes(bytes)
+}
+
+/// A CID from its JSON byte array. The bytes must be exactly the CID's own: the CID parser alone
+/// would drop any that follow it, and the re-encoding would hide them.
+fn whole_cid<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Cid, D::Error> {
+    let bytes = Vec::<u8>::deserialize(deserializer)?;
+    let cid = Cid::try_from(bytes.as_slice()).map_err(D::Error::custom)?;
+    if cid.to_bytes() == bytes {
+        Ok(cid)
+    } else {
+        Err(D::Error::custom("bytes that are not the CID's own"))
+    }
 }
 
 /// The one value of a slot. A repeated slot is named, never "the last one stands".
@@ -144,7 +168,7 @@ pub(crate) fn judge(event: &FlowEvent, via: &str) -> SignedBuildClaim {
     }
     match verify(event, via) {
         Ok(verified) => SignedBuildClaim::Verified(Box::new(verified)),
-        Err(cause) => SignedBuildClaim::Refused(cause),
+        Err(cause) => SignedBuildClaim::Refused(printable(&cause)),
     }
 }
 
@@ -197,6 +221,11 @@ fn authentic(bytes: &[u8]) -> Result<(BuildNote, Multikey, String), String> {
     let signer = envelope
         .multikey()
         .map_err(|error| format!("signer-key-invalid: {error}"))?;
+    // Nothing is authenticated yet, so a name that is not a key is not quoted.
+    let named = note.body.agent_id.as_bytes();
+    if named.len() != 64 || !named.iter().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
+        return Err("agent-id-not-signer: the note's body names no Ed25519 key".into());
+    }
     if hex(signer.as_bytes()) != format!("ed01{}", note.body.agent_id) {
         return Err(format!(
             "agent-id-not-signer: the note's body names {}, its key is {}",

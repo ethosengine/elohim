@@ -229,7 +229,8 @@ export function signedBuildRefusal(candidate) {
  * shadow alone, never by a reuse decision: the note says a key recorded this verdict for this
  * closure and commit, and claims no derivation, so this is not computedBinding's `computed`. A note
  * signed by this workspace's own key says nothing a sibling did, and with no workspace key to
- * compare it is not taken as independent.
+ * compare it is not taken as independent. Nor is the signer proven to be the sibling's: the row
+ * names no signer, so any process that relays it can sign with a key of its own (signed_build.rs).
  */
 export function signedBuildBinding(candidate, selfId) {
   const refused = signedBuildRefusal(candidate);

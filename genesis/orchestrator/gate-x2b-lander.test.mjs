@@ -387,8 +387,9 @@ process.exit(1);
 
 const f3Lines = (fx, name) => (f3Exists(f3Join(fx, 'log', name)) ? f3Read(f3Join(fx, 'log', name), 'utf8') : '').split('\n').filter(Boolean).map(JSON.parse);
 
-/** The gate's repository, brit and recipe answers; `recipeExit` is the recipe's exit status. */
-function f3GateSpawn(f, { recipeExit = 0, calls = [], clock = null } = {}) {
+/** The gate's repository, brit and recipe answers; `recipeExit` is the recipe's exit status, `dirtyAfter` the dirt the checkout shows once it ran. */
+function f3GateSpawn(f, { recipeExit = 0, calls = [], clock = null, dirtyAfter = '' } = {}) {
+  let ran = false;
   return (command, args) => {
     calls.push({ command, args });
     const ok = stdout => ({ status: 0, stdout, stderr: '' });
@@ -401,7 +402,9 @@ function f3GateSpawn(f, { recipeExit = 0, calls = [], clock = null } = {}) {
     if (command === 'git' && args[0] === 'show') return ok(JSON.stringify({ steps: { build: { inputs: { sources: ['fixture/**'] } } } }));
     if (command === 'git' && args[0] === 'merge-base') return ok(`${'b'.repeat(40)}\n`);
     if (command === 'rustc') return ok('rustc fixture');
+    if (command === 'git' && args[0] === 'status') return ok(ran ? dirtyAfter : '');
     if (command === 'bash') {
+      ran = true;
       if (clock) clock.ns += 5_000_000_000n;
       return { status: recipeExit, stdout: '', stderr: '' };
     }
@@ -414,14 +417,14 @@ const F3_GATE_PROJECT = {
 };
 
 /** The real runProject as a carried gate (or not), staging to the fixture's stage path. */
-function f3Gate(f, { carried = true, recipeExit = 0, calls = [] } = {}) {
+function f3Gate(f, { carried = true, recipeExit = 0, calls = [], dirtyAfter = '' } = {}) {
   let output = '';
   const clock = { ns: 0n };
   const status = f3RunProject(F3_GATE_PROJECT, false, false, {
     clock: () => clock.ns,
     root: f3Join(f.fx, 'repo'),
     env: { ...f.env, ...(carried ? { GATE_RUN_KIND: 'carried' } : {}) },
-    spawn: f3GateSpawn(f, { recipeExit, calls, clock }), tap: false, inputsPolicy: { cls: { britArgs: [] } },
+    spawn: f3GateSpawn(f, { recipeExit, calls, clock, dirtyAfter }), tap: false, inputsPolicy: { cls: { britArgs: [] } },
     write: text => { output += text; }, warn: text => { output += text; }, readingCollector: [],
     carryStage: carried ? f.stage : null,
   });
@@ -490,6 +493,16 @@ test('F3: a carried run whose tree changed under it, or whose stage does not say
     assert.equal(f.notes().length, 1, 'the plain verdict still crosses');
     assert.equal(f3Note(f.notes()[0]), null);
   }
+});
+
+test('F3: a carried run sees its own inputs change under it, and stages the reason that withholds the note', t => {
+  const f = f3Fixture(t);
+  assert.equal(f3Gate(f, { dirtyAfter: ' M fixture/x\n' }).status, 0);
+  assert.equal(JSON.parse(f3Read(f.stage, 'utf8')).changed, '1 declared input path changed during the run, first fixture/x');
+  const settled = f3Settle(f, { closure: f3Closure(f), code: 0 });
+  assert.equal(settled.kind, 'published', settled.detail);
+  assert.equal(f.notes().length, 1, 'the plain verdict still crosses');
+  assert.equal(f3Note(f.notes()[0]), null);
 });
 
 test('F3 (control): a carried green whose end check passed is published once, as the record, and the lander can reuse it', t => {

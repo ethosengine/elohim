@@ -2610,6 +2610,21 @@ fn one_slot<'a>(event: &'a FlowEvent, prefix: &str) -> Option<&'a str> {
     values.next().is_none().then_some(value)
 }
 
+/// Text another device wrote, fit for one terminal line: every character but printable ASCII is
+/// written as its `\u{..}` escape, so no slot or note can start a line of its own, move the cursor
+/// or reorder what is shown.
+fn printable(text: &str) -> String {
+    let mut shown = String::with_capacity(text.len());
+    for c in text.chars() {
+        if c == ' ' || c.is_ascii_graphic() {
+            shown.push(c);
+        } else {
+            shown.extend(c.escape_unicode());
+        }
+    }
+    shown
+}
+
 pub(crate) mod gate_class;
 
 fn verdict_from_event(
@@ -2842,13 +2857,13 @@ fn verdicts(options: &Options) -> PeerResult<ExitCode> {
                 "{}  {}  judged commit date: {}  observed: {}  {}s  commit {}{}{}{}",
                 short(&row.device),
                 if row.success { "green" } else { "red" },
-                row.at,
-                observed,
+                printable(&row.at),
+                printable(observed),
                 row.seconds,
                 row.commit,
-                derivation,
-                signer,
-                signed
+                printable(&derivation),
+                printable(&signer),
+                printable(&signed)
             );
         }
     }
