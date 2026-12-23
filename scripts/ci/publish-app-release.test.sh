@@ -88,7 +88,7 @@ case "\$1" in
   *epr-release-package.ts)
     while [ \$# -gt 0 ]; do [ "\$1" = --out ] && { echo '{}' > "\$2"; }; shift; done ;;
   *release-ceremony.ts)
-    echo '{"verb":"publish","transport":"doorway","releaseCid":"uhCkkNewRelease","tier":"staging"}' ;;
+    echo '{"verb":"publish","transport":"doorway","releaseCid":"uhCkkNewRelease","tier":"staging","standing":"unconfirmed"}' ;;
 esac
 SH
 chmod +x "${TEST_ROOT}/tsx"
@@ -141,7 +141,7 @@ node -e '
 ' "${CHANNEL}" > "${TEST_ROOT}/routes/${CHANNEL//:/_}.json"
 rm -f "${TEST_ROOT}/tsx.log"
 out="$(run 2>&1)" || fail "new release: expected exit 0: $out"
-grep -q "APP-RELEASE-PUBLISHED channel=${CHANNEL} release=uhCkkNewRelease" <<<"$out" \
+grep -q "APP-RELEASE-PUBLISHED channel=${CHANNEL} standing=unconfirmed release=uhCkkNewRelease$" <<<"$out" \
   || fail "new release: expected the PUBLISHED line: $out"
 pkg="$(grep epr-release-package.ts "${TEST_ROOT}/tsx.log")"
 for want in "--artifact-class app-bundle" "--put-via doorway" "--peer ${DOORWAY}" \

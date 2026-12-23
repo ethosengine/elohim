@@ -57,7 +57,7 @@ cat > "${TEST_ROOT}/publish.sh" <<'SH'
 echo "publish $*" >> "${STUB_LOG}"
 echo "  · elohim-host-landing (browser): bafkr4iaaa (1K)"
 case "${STUB_PUBLISH}" in
-    published) echo "APP-RELEASE-PUBLISHED channel=runtime:app-bundle:alpha:dev release=bafyRelease1" ;;
+    published) echo "APP-RELEASE-PUBLISHED channel=runtime:app-bundle:alpha:dev standing=elected release=bafyRelease1" ;;
     current)   echo "APP-RELEASE-CURRENT channel=runtime:app-bundle:alpha:dev release=uhCkkCurrent1" ;;
     catching-up)
         echo 'release-ceremony: publish: PATCH http://d/db/content/runtime:app-bundle:alpha:dev returned 503: {"status":"catching-up","retryAfter":2,"cause":"upstream"} — still catching-up after 300.4s (budget 300s, 150 retries)' >&2

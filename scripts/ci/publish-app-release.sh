@@ -30,7 +30,9 @@
 #      Promote and revert are the existing ceremony verbs — never this script.
 #
 # Output: the manifest at <manifest-out>; one line on stdout:
-#   APP-RELEASE-PUBLISHED channel=<id> release=<cid>
+#   APP-RELEASE-PUBLISHED channel=<id> standing=<elected|staged|unconfirmed|unknown> release=<cid>
+#     (unconfirmed: the declaration was accepted and no election answered in time;
+#     release= stays last: app-release-stage.sh reads the cid to the end of the line)
 #   APP-RELEASE-CURRENT channel=<id> release=<cid>     (nothing new to publish)
 # and <manifest-out>.publish.json with the ceremony's JSON (published runs only).
 #
@@ -178,4 +180,5 @@ if ! "${TSX_BIN}" "${REPO_ROOT}/genesis/a2o/scripts/release-ceremony.ts" publish
     exit 2
 fi
 release_cid="$(json_ask "${publish_out}" 'b.releaseCid')"
-echo "APP-RELEASE-PUBLISHED channel=${CHANNEL_ID} release=${release_cid:-unknown}"
+standing="$(json_ask "${publish_out}" 'b.standing')"
+echo "APP-RELEASE-PUBLISHED channel=${CHANNEL_ID} standing=${standing:-unknown} release=${release_cid:-unknown}"
