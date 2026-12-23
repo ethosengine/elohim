@@ -29,24 +29,42 @@ function saveReport() {
   writeFileSync(path + '.tmp', JSON.stringify(report, null, 2) + '\n');
   renameSync(path + '.tmp', path);
 }
+// A key made without the pinned compiler is well formed and equals no device's key.
+function withoutCompiler(material) {
+  try {
+    return JSON.parse(material).rustc === null;
+  } catch { return false; }
+}
+// The reader's own words can hold environment values, so only a fixed name for them is archived.
+function cause(stderr, failure) {
+  if (failure !== 'READER_EXIT (Error)') return failure;
+  if (/Cannot find (package|module)/.test(stderr)) return 'PACKAGE_MISSING (Error)';
+  if (/native evaluator/.test(stderr)) return 'EVALUATOR_UNAVAILABLE (Error)';
+  if (/submodule|gitlink/i.test(stderr)) return 'SUBMODULE_UNAVAILABLE (Error)';
+  if (/toolchain|rustc/i.test(stderr)) return 'TOOLCHAIN_UNAVAILABLE (Error)';
+  if (/brit/i.test(stderr)) return 'BRIT_UNAVAILABLE (Error)';
+  return failure;
+}
 async function collect(project) {
   let reason = 'CHECKOUT_MISMATCH (Error)';
   if (head === commit) {
     const { reason: failure, stdout, stderr } = await runKeyReader(reader, project, commit, deadline);
     const key = createHash('sha256').update(stdout).digest('hex');
-    if (!failure && stdout.length && stderr.toString().trimEnd().endsWith(project + ' ' + key)) {
+    const verified = !failure && stdout.length && stderr.toString().trimEnd().endsWith(project + ' ' + key);
+    if (verified && !withoutCompiler(stdout)) {
       const file = project + '.json';
       writeFileSync(join(directory, file), stdout);
       report.projects[project] = { key, file };
       saveReport();
       return;
     }
-    reason = failure || 'MATERIAL_UNVERIFIED (Error)';
+    if (verified) reason = 'TOOLCHAIN_UNAVAILABLE (Error)';
+    else reason = failure ? cause(stderr.toString(), failure) : 'MATERIAL_UNVERIFIED (Error)';
   }
   report.projects[project] = { unavailable: reason };
   writeFileSync(join(directory, project + '-error.txt'), reason + '\n');
   saveReport();
 }
 saveReport();
-await Promise.all(['eprfs', 'orchestrator'].map(collect));
+await Promise.all(['doorway', 'eprfs', 'orchestrator'].map(collect));
 clearTimeout(watchdog);
