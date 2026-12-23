@@ -60,7 +60,7 @@ const READS: &[&str] = &[
     "participant-roster/v1",
     // The same file with `signerBinding` rows. One such row fails the whole roster for a release
     // that does not list this form, so none is written until every admitted device reads it: the
-    // name in `WRITES` is what lets `epr actor device signer --append` write to a checkout.
+    // name in `WRITES` is what lets `epr actor device signer --append` write at all.
     "participant-roster/v2",
     // The signed statement at `channel/binding`, in `lane-freeze-v1.json` and
     // `lane-stage-v1.json`, and inside each row of the statement cache.

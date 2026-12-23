@@ -123,8 +123,11 @@ fn files(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
         }
     }
     let mut out = BTreeMap::new();
-    for dir in [".eprfs", ".epr-meta", ".git/brit"] {
-        walk(&root.join(dir), &mut out);
+    for dir in [".eprfs", ".epr-meta", ".git/brit"].map(|dir| root.join(dir)) {
+        // A linked worktree's `.git` is a file.
+        if dir.is_dir() {
+            walk(&dir, &mut out);
+        }
     }
     out
 }
@@ -146,7 +149,9 @@ fn the_verb_prints_a_row_without_its_signatures_and_leaves_the_checkout_as_it_wa
         &["worktree", "add", "-q", linked.to_str().unwrap()],
     );
     // A linked worktree is the same clone, so it signs with the same key.
-    for root in [clone.root(), linked] {
+    let before_linked = files(&linked);
+    assert!(!before_linked.is_empty());
+    for root in [clone.root(), linked.clone()] {
         let out = clone.signer(&root, &agent(BRIT_SEED), clone.device.path(), &[]);
         let (stdout, stderr) = (text(&out.stdout), text(&out.stderr));
         assert!(out.status.success(), "{stderr}");
@@ -171,6 +176,19 @@ fn the_verb_prints_a_row_without_its_signatures_and_leaves_the_checkout_as_it_wa
             assert!(!stdout.contains(&secret) && !stderr.contains(&secret));
         }
     }
+    assert_eq!(files(&clone.root()), before);
+    assert_eq!(files(&linked), before_linked);
+}
+
+/// The rosters lie in no checkout, behind a link: the built binary appends there no more than here.
+#[test]
+fn append_is_refused_on_a_roster_in_no_checkout_too() {
+    let clone = Clone::new();
+    let (inside, outside) = (clone.root().join(".eprfs"), clone.dir.path().join("eprfs"));
+    std::fs::rename(&inside, &outside).unwrap();
+    std::os::unix::fs::symlink(&outside, &inside).unwrap();
+    let before = files(&clone.root());
+    assert_refused(&clone.run(&["--append"]), "F6-signer-read");
     assert_eq!(files(&clone.root()), before);
 }
 
@@ -201,6 +219,10 @@ fn a_missing_device_key_is_not_made() {
     let clone = Clone::new();
     let absent = clone.dir.path().join("none/ed25519.seed");
     let out = clone.signer(&clone.root(), &agent(BRIT_SEED), &absent, &[]);
-    assert!(!out.status.success());
+    assert_refused(
+        &out,
+        "this device has no key, and this verb never makes one",
+    );
+    assert!(!text(&out.stderr).contains("ed25519.seed"));
     assert!(!absent.exists());
 }

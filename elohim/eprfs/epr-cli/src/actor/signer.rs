@@ -5,24 +5,31 @@
 //! records it signs count for nobody (standing-read design 2026-11-22, S3 link a).
 //!
 //! **How Brit's key signs.** `epr` runs in the same clone, so it opens the key there and signs in
-//! this process: the seed is never written, printed or named, and never minted. [`BritKey`] has no
-//! call that signs given bytes. [`BritKey::countersign`] takes a row, signs only a signer binding
+//! this process: Brit's seed and its path are never written or printed, and no seed is minted.
+//! [`BritKey`] has no call that signs given bytes. [`BritKey::countersign`] takes a row, signs only a signer binding
 //! that names its own key, and hands back only a row on which both halves verify. The CLI asks
 //! `brit-build-ref signer` first and uses the key only when the two agree
 //! ([`BritKey::of_clone`]), so Brit stays the authority on which key it signs with.
 //!
 //! **Writing is held closed.** A release that does not read `participant-roster/v2` fails on the
-//! whole roster that holds one such row. [`device_signer`] therefore appends to a checkout's
-//! roster only when this release declares that it writes that form (`WRITES` in
-//! `state_forms.rs`), which is also what `epr state compare` holds against an installed
-//! release. Station F6-signer-read opens it.
+//! whole roster that holds one such row. [`device_signer`] therefore appends to no roster, wherever
+//! it lies, until this release declares that it writes that form (`WRITES` in `state_forms.rs`),
+//! which is also what `epr state compare` holds against an installed release. Station
+//! F6-signer-read opens it. Only this crate's own unit tests append before that, and only to a
+//! roster in no checkout.
+//!
+//! **One append at a time.** An append reads every handle's roster and writes one, so it holds
+//! [`APPEND_LOCK_REL`] from before it opens its roster until the row is on it. Lock order: that
+//! lock, then the roster's own.
 //!
 //! **An unwritten row is not handed out.** Without an append the row is made and verified here,
 //! then returned with both signatures emptied and no CID: it shows that both keys can sign, and
 //! nobody can paste it into a roster past the refusal above.
 
 use std::path::Path;
+use std::time::Duration;
 
+use elohim_device_runtime::flock::Flock;
 use elohim_epr::proof::{self, AgentKeypair};
 use elohim_epr_rea::participants::{read_signer, verify_signer_binding, SignerReading};
 
@@ -34,6 +41,13 @@ use super::{
 
 /// The roster form that holds signer bindings.
 const ROSTER_FORM: &str = "participant-roster/v2";
+
+/// The lock every signer append in a checkout takes, whatever its handle. It lies beside the
+/// rosters' directory, where nothing is tracked.
+const APPEND_LOCK_REL: &str = ".eprfs/status/signer-binding.lock";
+
+/// How long an append waits for another one, which holds the lock for one read and one write.
+const APPEND_PATIENCE: Duration = Duration::from_secs(10);
 
 /// The key Brit signs this clone's build records with, open for one act.
 pub struct BritKey(AgentKeypair);
@@ -188,8 +202,8 @@ impl SignerOutcome {
 /// one; the key is or was a device key of the lineage; another device's row, or more than one
 /// row, claims the key (a second claim makes it count for nobody); an earlier binding of the key
 /// was contested and `again` is not set; a roster of another handle in this checkout holds the
-/// key, or cannot be read; `append` on a checkout's roster while this release does
-/// not write signer bindings. A row the roster's own reader would not count is refused too.
+/// key, or cannot be read; `append` while this release does not write signer bindings, or while
+/// another append holds the checkout's lock too long. A row the roster's own reader would not count is refused too.
 pub fn device_signer(
     root: &Path,
     handle: Option<&str>,
@@ -221,9 +235,12 @@ pub fn device_signer(
             roster_rel(&handle)
         )));
     }
+    // Declared before `held`, so the roster's own lock is released first.
+    let mut _append_lock = None;
     let mut held = None;
     let roster = if ask.append {
         refuse_unopened_write(&file)?;
+        _append_lock = Some(lock_appends(root)?);
         let transaction = held.insert(SidecarRoster::open(root, &handle)?.transaction()?);
         warn_set_aside(root, transaction.read()?)
     } else {
@@ -290,28 +307,47 @@ fn release_writes_bindings() -> bool {
     writes
 }
 
-/// Refuse to append to the roster `file` of a checkout until this release writes signer bindings.
-/// A roster in no checkout is nobody's record, and is where a test appends.
+/// Refuse to append to the roster `file` until this release writes signer bindings. The one
+/// exemption is for this crate's unit tests, on a roster in no checkout: in a built binary
+/// `cfg!(test)` is false, so no layout of links or directories opens it.
 fn refuse_unopened_write(file: &Path) -> ActorResult<()> {
     let file = file.canonicalize()?;
     let in_checkout = file.ancestors().any(|dir| dir.join(".git").exists());
-    if in_checkout && !release_writes_bindings() {
+    if !release_writes_bindings() && (in_checkout || !cfg!(test)) {
         return Err(ActorError::Refused(format!(
-            "signer bindings are not written to a checkout's roster yet: a device whose epr does \
-             not read {ROSTER_FORM} would fail on the whole roster. Station F6-signer-read opens \
-             this once every admitted device reads it; without --append the verb only shows that both keys can sign the row"
+            "this epr appends a signer binding to no roster: a device whose epr does not read \
+             {ROSTER_FORM} would fail on the whole roster. Station F6-signer-read opens this once every admitted device reads it; without --append the verb only shows that both keys can sign the row"
         )));
     }
     Ok(())
 }
 
+/// Take the lock common to every handle's signer append in the checkout at `root`.
+fn lock_appends(root: &Path) -> ActorResult<Flock> {
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(root.join(APPEND_LOCK_REL))?;
+    Flock::exclusive_within(file, APPEND_PATIENCE, Duration::from_millis(20))?.map_err(|_| {
+        ActorError::Refused(
+            "another signer append holds this checkout's lock: nothing was appended, try again"
+                .into(),
+        )
+    })
+}
+
 /// Refuse a lineage whose founding record is contested. A root device that was only retired (its
-/// genesis row contested) leaves the lineage standing.
+/// genesis row contested) leaves the lineage standing. A genesis row counts only when it alone
+/// founds a roster with this root, which is the reader's own check of its signature.
 fn refuse_contested_founding(roster: &Roster, root: &str) -> ActorResult<()> {
     let contested = roster.contested(&verifier());
     let founded = roster.rows().iter().any(|(_, row)| {
         matches!(row, ParticipantRow::Genesis { chain_root, record_cid, .. }
             if chain_root == root && !contested.contains(record_cid))
+            && Roster::new(roster.handle()).is_ok_and(|mut alone| {
+                alone.append(row.clone()).is_ok() && alone.chain_root_matches(root, &verifier())
+            })
     });
     if founded {
         return Ok(());

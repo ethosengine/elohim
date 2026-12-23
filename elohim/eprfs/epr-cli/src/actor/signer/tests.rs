@@ -356,6 +356,67 @@ fn another_chain_root_or_a_contested_founding_is_refused() {
     home.contest(&founding(), &home.b);
     let error = home.refused(&home.b, APPEND);
     assert!(error.contains("founding record"), "{error}");
+    // A genesis row the root never signed founds nothing in its place.
+    let mut unsigned = genesis_of(HANDLE, &home.a);
+    if let ParticipantRow::Genesis {
+        record_cid,
+        signature,
+        ..
+    } = &mut unsigned
+    {
+        *record_cid = home.row_cid(0);
+        *signature = "00".repeat(64);
+    }
+    home.add(unsigned);
+    let error = home.refused(&home.b, APPEND);
+    assert!(error.contains("founding record"), "{error}");
+}
+
+/// An append waits for the lock common to every handle, and writes nothing while it waits.
+#[test]
+fn an_append_does_not_proceed_while_another_holds_the_common_lock() {
+    let home = household();
+    let before = home.bytes();
+    let held = lock_appends(home.root()).unwrap();
+    std::thread::scope(|scope| {
+        let append = scope.spawn(|| home.signer(&home.a, APPEND).unwrap().act);
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(!append.is_finished());
+        assert_eq!(home.bytes(), before);
+        // Printing writes nothing, so it does not wait.
+        home.signer(&home.a, PRINT).unwrap();
+        drop(held);
+        assert_eq!(append.join().unwrap(), SignerAct::Appended);
+    });
+}
+
+#[test]
+fn two_appends_at_once_under_two_handles_bind_the_key_once() {
+    for _ in 0..40 {
+        let home = household();
+        let other = DeviceKey::load_or_generate(&home.root().join("keys/other/seed")).unwrap();
+        SidecarRoster::open(home.root(), "other")
+            .unwrap()
+            .append(genesis_of("other", &other))
+            .unwrap();
+        let start = std::sync::Barrier::new(2);
+        let bind = |handle, device| {
+            start.wait();
+            device_signer(home.root(), Some(handle), device, &home.brit, APPEND).is_ok()
+        };
+        let bound = std::thread::scope(|scope| {
+            let one = scope.spawn(|| bind(HANDLE, &home.a));
+            let two = scope.spawn(|| bind("other", &other));
+            [one.join().unwrap(), two.join().unwrap()]
+        });
+        let rows = [HANDLE, "other"].map(|handle| {
+            let roster = read_roster(home.root(), handle).unwrap();
+            let signer = |row: &ParticipantRow| matches!(row, ParticipantRow::SignerBinding { .. });
+            roster.rows().iter().filter(|(_, row)| signer(row)).count()
+        });
+        assert_eq!(bound.iter().filter(|&&done| done).count(), 1, "{bound:?}");
+        assert_eq!(rows.iter().sum::<usize>(), 1, "{rows:?}");
+    }
 }
 
 #[test]

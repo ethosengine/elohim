@@ -33,7 +33,7 @@
 //! devices sign the same binding row and no key ever crosses. A witness is contestable
 //! (`contest`), and the human may always claim for themselves (`claim --as human:<handle>`, now
 //! signed by the device too). `device signer` makes the row that binds this clone's Brit key to the
-//! device, signed by both keys; it is not written to a checkout yet. None of it is a gate: the
+//! device, signed by both keys; no release appends it to a roster yet. None of it is a gate: the
 //! signature is evidence a later reader can check, and standing only feeds attribution
 //! (`standing_on_device`).
 
@@ -331,7 +331,14 @@ fn run_device(args: &[String]) -> ActorResult<ExitCode> {
             let again = rest.iter().any(|arg| arg == "--again");
             let handle = take_opt(&rest, "--handle")?;
             // Neither key is made here: a key minted now stands on no roster.
-            let device = DeviceKey::load(&device_key::resolve_path()?)?;
+            let device = DeviceKey::load(&device_key::resolve_path()?).map_err(|error| {
+                if error.kind() == std::io::ErrorKind::NotFound {
+                    return ActorError::Refused(
+                        "this device has no key, and this verb never makes one".into(),
+                    );
+                }
+                error.into()
+            })?;
             let brit = BritKey::of_clone(&opts.root)?;
             let ask = SignerAsk { again, append };
             let outcome = device_signer(&opts.root, handle.as_deref(), &device, &brit, ask)?;
