@@ -110,3 +110,16 @@ vote count (`threshold_unchecked`); it never passes one wrongly.
   installed content_store coordinator (`installedReality` on `GET /admin/adoption`) with the bundle,
   once more than five minutes after the last storage pod started. The repair is to run the hot-swap
   again; no restart.
+
+Alpha, 2026-12-23, DNA #1576: the first case happened on the fleet. Adam took the new content_store
+on 19 apps at 15:29:27 to 15:29:33 UTC; at 15:30:07 a pass that had waited swapped 8 back, its own
+app first; the driver's verify step counted 11 drifted (those 8 and 3 hosted apps answering
+`CellMissing`, gap 3) and stopped, so the other six peers were not reached. The 15:35:11 pass swapped
+the 8 forward again. The DNA build was SUCCESS, because the hot-swap leg only warns.
+
+**Answered in code 2026-12-23, unit-proven, not yet on a peer.** The pass takes its turn before it
+chooses the bundle. The boot sweep, the single-app route and release adoption hold the same turn over
+the own app's swap and its record. For the second case the pass never moves the own app: it reads it
+again before any hosted swap, and swaps nothing while it differs from the recorded bundle, logging
+`record out of step`. Hosted apps then wait for the next hot-swap. Until storage carrying this runs on
+every peer, the check above still applies after each DNA change.
