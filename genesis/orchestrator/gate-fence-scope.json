@@ -1,36 +1,67 @@
 {
-  "version": 1,
+  "version": 2,
   "judge": {
-    "importRoots": [
-      "genesis/orchestrator/gate-runner.mjs",
-      "genesis/orchestrator/gate-evidence.mjs"
-    ],
-    "exact": [
-      "genesis/orchestrator/gate-fence-scope.json",
+    "globs": [
+      ".husky/**",
+      "genesis/orchestrator/**",
       "genesis/agentic/pool-policy.json",
       ".claude/epr-meta/measures.yaml",
-      "elohim/eprfs/eprfs-peer/src/admission.rs",
-      "elohim/eprfs/eprfs-peer/src/allow.rs",
-      "elohim/eprfs/eprfs-peer/src/channel.rs",
-      "elohim/eprfs/eprfs-peer/src/daemon.rs",
-      "elohim/eprfs/eprfs-peer/src/fold.rs",
-      "elohim/eprfs/eprfs-peer/src/head.rs",
-      "elohim/eprfs/epr-cli/src/peer.rs"
+      "package.json",
+      "pnpm-lock.yaml",
+      "pnpm-workspace.yaml",
+      ".npmrc",
+      "elohim/eprfs/epr-cli/src/flow/gate_fence.rs",
+      "elohim/eprfs/epr-cli/src/flow/gate_fence/**"
+    ],
+    "except": [
+      "genesis/orchestrator/**/*.test.mjs",
+      "genesis/orchestrator/**/*.md",
+      "genesis/orchestrator/.epr-meta/**"
     ]
   },
-  "keyed": {
-    "exact": [
-      "genesis/orchestrator/cargo-lint.mjs",
-      "genesis/orchestrator/gate-steps.sh",
-      "genesis/agentic/bin/pool-lib.sh"
+  "verifier": {
+    "globs": [
+      "elohim/eprfs/epr-cli/src/peer/verdict_derivation.rs",
+      "elohim/eprfs/epr-cli/src/peer/verdict_derivation/**",
+      "elohim/eprfs/epr-cli/src/peer/signed_build.rs",
+      "elohim/eprfs/epr-cli/src/peer/signed_build/**",
+      "elohim/eprfs/epr-cli/src/artifact/gate_produce.rs",
+      "elohim/epr-rea/src/participants.rs",
+      "elohim/epr/src/signature.rs"
+    ]
+  },
+  "grant": {
+    "globs": [
+      "elohim/eprfs/epr-cli/src/flow/carry/admit.rs",
+      "elohim/eprfs/epr-cli/src/flow/carry/admit/**",
+      "elohim/eprfs/epr-cli/src/flow/carry/grant.rs",
+      "elohim/eprfs/epr-cli/src/flow/carry/grant/**"
     ]
   },
   "substrate": {
-    "prefixes": [
-      "elohim/eprfs/eprfs-peer/"
-    ],
-    "exact": [
+    "globs": [
+      "elohim/eprfs/eprfs-peer/**",
       "elohim/eprfs/epr-cli/src/peer.rs"
+    ]
+  },
+  "perGate": {
+    "globs": [
+      "genesis/orchestrator/**/*.test.mjs",
+      "genesis/orchestrator/suite-reads.json",
+      "genesis/orchestrator/run-local-gate.sh",
+      "genesis/orchestrator/cargo-lint.mjs",
+      "genesis/orchestrator/gate-steps.sh",
+      "genesis/agentic/bin/pool-lib.sh",
+      "genesis/orchestrator/gate-doorway.sh",
+      "genesis/orchestrator/gate-elohim-storage.sh",
+      "genesis/orchestrator/gate-eprfs.sh",
+      "genesis/orchestrator/gate-eprfs-live-corpus.sh",
+      "genesis/orchestrator/gate-memory-ceremony.sh",
+      "genesis/orchestrator/gate-steward-node.sh",
+      "genesis/orchestrator/eprfs-ingest.sh",
+      "genesis/orchestrator/eprfs-produce.sh",
+      "scripts/ci/check-image-include-targets.py",
+      "scripts/ci/publish_eprfs.py"
     ]
   }
 }

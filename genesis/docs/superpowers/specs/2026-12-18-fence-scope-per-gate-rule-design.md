@@ -504,3 +504,37 @@ session's recommendation, which is what he agreed to:
 - The build is deferred. By this design's own estimate the rule recovers almost nothing until the long gates
   write signed verdict rows, which one gate does today. The shadow stays as it is and decides nothing. Station
   Fence-scope stays open, waiting on signed rows for the long gates.
+
+## Proposal, 2026-12-23: question 7 as its own verb, `epr flow gate-fence` (NOT RULED)
+
+This section is a proposal. Both peer sessions (Ethosengine and Shem) agree with it; Matthew has not ruled
+on it. It replaces the lean in the rulings above towards a leg of `admit-verdict`.
+
+**Why a verb of its own.** `admit-verdict` answers whether carried work is consented to, once per row, and
+has a setting that switches it off. The fence answers whether a push may keep any sibling green, once per
+push. Inside the admission check, a carry setting could switch the fence off.
+
+**What it answers.** One answer per push, bound to the exact candidate, destination commit, destination
+ref, table version and reader release. It names each gate's answer, the step that decided and the paths.
+
+**How it is used.**
+
+- The hook asks once, writes the answer to a file, and passes the file with its hash to the gates.
+- A missing answer, or one for another candidate, destination or table, refuses.
+- No carry setting (`GATE_CARRY_ADMIT` or another) may turn the fence off.
+- Row checks (signature, derivation, signer) stay in the peer reader. Consent stays in `admit-verdict`.
+- JavaScript still checks for itself that the reader's source commit is on the destination. A reader cannot
+  vouch for its own provenance.
+- The verb's own source is DEC. The table already names its expected home,
+  `elohim/eprfs/epr-cli/src/flow/gate_fence.rs`.
+
+**What waits.** The verb is native work and is not started. The SUB step for the long gates waits for the
+signed rows of station F1r-long-gates, on the reading side as well as the writing side. Turning the rule on
+waits for the steward. Fence-scope ends at one proving push; the ten shadow landings belong to
+CD-fence-scope.
+
+**A question the build must settle.** Step 5 keeps today's per-gate checks. One of them refuses a gate when
+a path of its joined inventory changed (`gate recipe program changed`), and that inventory certifies every
+governance file for every gate. Step 3 can find no objection to such a file. The shadow resolves this by
+giving step 5 the push without the paths step 3 has answered. The live check has no such exception, so
+switching the rule on needs the same one there, or step 3 can never admit.

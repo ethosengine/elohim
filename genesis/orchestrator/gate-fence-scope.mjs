@@ -1,16 +1,22 @@
 // Fence-scope is a reading beside the existing sibling-governance fence. It never supplies a
-// candidate or changes a decision. Push readings pin the table and imports to
+// candidate or changes a decision. Push readings pin the table and the bootstrap declaration to
 // the remote tip. Enforcement would also require an independently installed
 // classifier and a reconciled ledger of skipped and interrupted observations.
+//
+// Two questions about one path are kept apart here:
+//   (a) is it in the bootstrap inventory that certifies a carried execution? Carry asks that of the
+//       whole joined inventory (gateMachineryInventoryAt paths and digest), and still does.
+//   (b) does THIS gate run it? Only the recipe half of that inventory answers (`programs`).
+// The per-gate comparison uses (b). A path that (a) names and the table does not put with one gate
+// or with the crossing code belongs to the shared judge, so no certified path is left unjudged.
 
 import { posix } from 'node:path';
-import { deviceEprResolution } from './device-epr.mjs';
-import { classifyChange, rawModes } from './gate-grade.mjs';
-import { isSiblingGovernancePath } from './gate-governance-paths.mjs';
-import { isReadPattern, readCovers } from './gate-input-audit.mjs';
-import { stripFunctionSuffix } from './gate-inputs.mjs';
+import { rawModes } from './gate-grade.mjs';
+import { COMPILER_GATE_INPUTS, isManifestPath, isSiblingGovernancePath, RECIPE_PROGRAMS } from './gate-governance-paths.mjs';
+import { globCovers, readCovers } from './gate-input-audit.mjs';
 
 export const FENCE_SCOPE_TABLE = 'genesis/orchestrator/gate-fence-scope.json';
+export const BOOTSTRAP_DECLARATION = 'genesis/orchestrator/gate-bootstrap-inventory.json';
 export const FENCE_SCOPE_DESTINATION = 'origin/dev';
 
 /** `GATE_FENCE_SCOPE=shadow|off`, default shadow. There is deliberately no `on`. */
@@ -25,26 +31,76 @@ const strings = (value, name) => {
   return [...new Set(value)];
 };
 
+/**
+ * Table version 2, the ruled classes. `judge` is DEC: globs with named exceptions. `verifier` and
+ * `grant` are native code outside the two ruled SUB entries: named apart, refused like DEC until
+ * someone rules otherwise. `substrate` is SUB. `perGate` names the governance files one gate runs
+ * or keys; a governance or certified path in none of these is DEC.
+ */
 export function parseFenceScopeTable(text) {
   let value;
   try { value = JSON.parse(text); } catch { throw new Error('fence-scope table is not JSON'); }
-  if (value?.version !== 1) throw new Error('fence-scope table version is not 1');
+  if (value?.version !== 2) throw new Error('fence-scope table version is not 2');
   const table = {
-    version: 1,
+    version: 2,
     judge: {
-      importRoots: strings(value?.judge?.importRoots, 'judge.importRoots'),
-      exact: strings(value?.judge?.exact, 'judge.exact'),
+      globs: strings(value?.judge?.globs, 'judge.globs'),
+      except: strings(value?.judge?.except, 'judge.except'),
+      // An optional floor: these modules and their literal imports are DEC as well.
+      importRoots: strings(value?.judge?.importRoots ?? [], 'judge.importRoots'),
     },
-    keyed: { exact: strings(value?.keyed?.exact, 'keyed.exact') },
-    substrate: {
-      prefixes: strings(value?.substrate?.prefixes, 'substrate.prefixes'),
-      exact: strings(value?.substrate?.exact, 'substrate.exact'),
-    },
+    verifier: { globs: strings(value?.verifier?.globs, 'verifier.globs') },
+    grant: { globs: strings(value?.grant?.globs, 'grant.globs') },
+    substrate: { globs: strings(value?.substrate?.globs, 'substrate.globs') },
+    perGate: { globs: strings(value?.perGate?.globs, 'perGate.globs') },
   };
-  if (!table.judge.exact.includes(FENCE_SCOPE_TABLE)) {
-    throw new Error('fence-scope table does not classify itself as J');
+  if (fenceClass(FENCE_SCOPE_TABLE, { table, imports: new Set(), certified: () => false }) !== 'DEC') {
+    throw new Error('fence-scope table does not classify itself as DEC');
   }
   return table;
+}
+
+// `<dir>/**` is a subtree, `<dir>/**/*<suffix>` the files under it with that ending, else exact.
+function matches(glob, path) {
+  const at = glob.indexOf('/**/*');
+  return at < 0 ? globCovers(glob, path)
+    : path.startsWith(glob.slice(0, at + 1)) && path.endsWith(glob.slice(at + 5));
+}
+const matchesAny = (globs, path) => globs.some(glob => matches(glob, path));
+
+/**
+ * What the bootstrap declaration certifies for a carried execution, as a path test: the same
+ * selection bootstrapInventoryAt makes from a commit, less the governance list, which fenceClass
+ * asks for itself. Module pins are told by their mode (see `classes` in pushFenceReading).
+ */
+export function certifiedPaths(text) {
+  let value;
+  try { value = JSON.parse(text); } catch { throw new Error('bootstrap declaration is not JSON'); }
+  const ark = value?.lookup?.ark;
+  const configs = value?.lookup?.cargo?.workspaceConfigs;
+  if (!value?.programs || !value.data || typeof ark?.root !== 'string' || !Array.isArray(ark.suffixes) || !configs) {
+    throw new Error('bootstrap declaration is incomplete');
+  }
+  const exact = new Set([...Object.keys(value.programs), ...Object.keys(value.data),
+    'genesis/orchestrator/gate-bootstrap-inventory.mjs', BOOTSTRAP_DECLARATION,
+    ...Object.entries(configs).map(([cwd, config]) => `${config.directory ?? cwd}/.cargo/config.toml`)]);
+  return path => exact.has(path) || isManifestPath(path)
+    || (path.startsWith(`${ark.root}/`) && ark.suffixes.some(suffix => path.endsWith(suffix)));
+}
+
+/**
+ * The class of one path, or null when no fence question arises for it:
+ * DEC, VERIFIER, GRANT, SUB, or GATE (per gate: its own key and machinery decide).
+ */
+export function fenceClass(path, { table, imports, certified }) {
+  if (imports.has(path)) return 'DEC';
+  if (matchesAny(table.verifier.globs, path)) return 'VERIFIER';
+  if (matchesAny(table.grant.globs, path)) return 'GRANT';
+  if (matchesAny(table.substrate.globs, path)) return 'SUB';
+  const perGate = matchesAny(table.perGate.globs, path);
+  if (!perGate && matchesAny(table.judge.globs, path) && !matchesAny(table.judge.except, path)) return 'DEC';
+  if (!isSiblingGovernancePath(path) && !certified(path)) return null;
+  return perGate ? 'GATE' : 'DEC';
 }
 
 function relativeImports(source) {
@@ -74,23 +130,25 @@ function gitShow(root, ref, path, spawn) {
 
 const destinationCache = new Map();
 
-/** The destination's table and import closure. Missing table is a distinct, fail-closed state. */
+/**
+ * The destination's table, bootstrap declaration and import floor. A missing table, or one this
+ * reader cannot read (another version), is a distinct, fail-closed state.
+ */
 export function readDestinationFenceScope({
   root, ref = FENCE_SCOPE_DESTINATION, spawn,
 }) {
   const cacheKey = `${root}\0${ref}`;
   if (destinationCache.has(cacheKey)) return destinationCache.get(cacheKey);
+  const keep = read => { destinationCache.set(cacheKey, read); return read; };
   const text = gitShow(root, ref, FENCE_SCOPE_TABLE, spawn);
-  if (text === null) {
-    const absent = { state: 'absent', ref, table: null, imports: new Set() };
-    destinationCache.set(cacheKey, absent);
-    return absent;
+  if (text === null) return keep({ state: 'absent', ref, table: null, imports: new Set() });
+  let table;
+  try { table = parseFenceScopeTable(text); } catch (error) {
+    return keep({ state: 'unreadable', ref, table: null, imports: new Set(), why: error.message });
   }
-  const table = parseFenceScopeTable(text);
+  const certified = certifiedPaths(gitShow(root, ref, BOOTSTRAP_DECLARATION, spawn));
   const imports = literalImportClosure(table.judge.importRoots, path => gitShow(root, ref, path, spawn));
-  const read = { state: 'read', ref, table, imports };
-  destinationCache.set(cacheKey, read);
-  return read;
+  return keep({ state: 'read', ref, table, imports, certified });
 }
 
 /** Resolve literal relative imports through the caller's read of one revision. */
@@ -116,101 +174,18 @@ export function resetFenceScopeCache() {
   destinationCache.clear();
 }
 
-const unknownJudge = path =>
-  /^genesis\/orchestrator\/gate-[^/]*\.mjs$/.test(path)
-  || /^genesis\/orchestrator\/suite-[^/]*$/.test(path);
+const PREFIX = { DEC: 'shared judge', VERIFIER: 'verifier code', GRANT: 'grant policy' };
 
-// Over-approximate globs by their literal parent. A wildcard in the first
-// component can reach the whole tree. Basename walks have their own grammar.
-function couldRead(pattern, path) {
-  if (typeof pattern !== 'string' || !pattern || pattern.includes('\\') ||
-      posix.normalize(pattern) !== pattern || pattern.startsWith('/') || pattern.startsWith('..')) return true;
-  if (isReadPattern(pattern)) return path.split('/').includes(pattern.slice(3));
-  const parts = pattern.split('/');
-  const wildcard = parts.findIndex(part => /[^a-zA-Z0-9_.-]/.test(part));
-  return readCovers(wildcard < 0 ? pattern : parts.slice(0, wildcard).join('/') || '.', path);
-}
-
-// A missing audit, suite inventory or whole-tree key proves no exclusion.
-function unrelatedDocument(path, inputs, modes) {
-  if (!path.endsWith('.md') || path.includes('\uFFFD') || path.split('/').includes('.epr-meta')) return false;
-  const pair = modes?.[path];
-  if (!Array.isArray(pair) || pair.length !== 2 || !pair.includes('100644') ||
-      !pair.every(mode => mode === '100644' || mode === '000000')) return false;
-  if (classifyChange({ base: true, files: [path], modes },
-    { isGovernance: isSiblingGovernancePath }).cls !== 'documentation') return false;
-  const { dir, recipePath, reads, sources, steps, gate } = inputs ?? {};
-  if (reads?.scope !== 'paths' || !Array.isArray(reads.oids) ||
-      !Array.isArray(sources) || !Array.isArray(steps) || !steps.length) return false;
-  if (couldRead(dir, path) || couldRead(recipePath, path) ||
-      sources.some(source => couldRead(source, path)) ||
-      reads.oids.some(row => couldRead(row?.path, path))) return false;
-  for (const declaration of gate ? [...steps, gate] : steps) {
-    if (!Array.isArray(declaration?.sources) || declaration.sources.some(p => couldRead(p, path))) return false;
-    const programs = declaration.buildProcess ?? [];
-    if (!Array.isArray(programs) || programs.some(p => typeof p !== 'string' ||
-      couldRead(stripFunctionSuffix(p), path))) return false;
-  }
-  return true;
-}
-
-/** J wins over K and S: an R1 file remains judge material even inside the substrate tree. */
-export function classifyFencePath(path, { table, imports = new Set() }, inputs, modes) {
-  if (imports.has(path) || table.judge.exact.includes(path) || unknownJudge(path)) return 'J';
-  if (table.keyed.exact.includes(path)) return 'K';
-  if (table.substrate.exact.includes(path)
-      || table.substrate.prefixes.some(prefix => path.startsWith(prefix))) return 'S';
-  return unrelatedDocument(path, inputs, modes) ? null : 'J';
-}
-
-const matchingGreen = (candidate, project, key) => candidate?.source === 'sibling'
-  && candidate.success === true && candidate.project === project && candidate.closure === key;
-
-/** Pure classification of one observed sibling read and one push range. */
-export function evaluateFenceScope({
-  project, key, paths = [], candidates = [], destination, readerAdmitted = false, inputs, modes,
-}) {
-  if (candidates.length === 0) return null;
-  if (!candidates.some(candidate => matchingGreen(candidate, project, key))) {
-    return { answer: 'no-sibling-green', paths: [], reason: null };
-  }
-  if (destination.state === 'absent') {
-    return { answer: 'would-refuse', paths: [FENCE_SCOPE_TABLE], reason: 'table-absent' };
-  }
-  const classified = paths.map(path => ({ path, cls: classifyFencePath(path, destination, inputs, modes) }))
-    .filter(row => row.cls);
-  const judges = classified.filter(row => row.cls === 'J');
-  if (judges.length) {
-    return { answer: 'would-refuse', paths: judges.map(row => row.path), reason: 'judge' };
-  }
-  const substrate = classified.filter(row => row.cls === 'S');
-  if (substrate.length && !readerAdmitted) {
-    return {
-      answer: 'would-refuse', paths: substrate.map(row => row.path),
-      reason: 'substrate-reader-not-admitted',
-    };
-  }
-  if (classified.length === 0) return { answer: 'not-applicable', paths: [], reason: null };
-  return { answer: 'would-admit', paths: classified.map(row => row.path), reason: 'key-unchanged' };
-}
-
+/** One line per gate: the step that decided, its paths, then what a second device compares. */
 export function fenceScopeLine(project, reading) {
-  const prefix = `[gate] ${project} fence-scope (shadow): `;
-  if (reading.head) {
-    return prefix + (reading.answer === 'would-admit' ? 'would admit ' : 'would refuse: ') + JSON.stringify(reading)
-      + (reading.reason === BOUND_BUILD_NOTE ? ' (rests on a signed build note, not a typed derivation: not counted toward CD-fence-scope until the steward rules)' : '');
-  }
-  if (reading.reason === 'table-absent') return `${prefix}table absent at destination; the fence holds`;
-  if (reading.reason === 'range-unavailable') return `${prefix}would refuse: governance range unavailable; the fence holds`;
-  if (reading.answer === 'no-sibling-green') return `${prefix}no sibling green to judge`;
-  if (reading.answer === 'not-applicable') return `${prefix}not applicable (no governance path changed)`;
-  if (reading.answer === 'would-refuse') {
-    const why = reading.reason === 'substrate-reader-not-admitted'
-      ? ' (the verdict reader is not an admitted store release)'
-      : '';
-    return `${prefix}would refuse: J path ${reading.paths[0]}${why}`;
-  }
-  return `${prefix}would admit a sibling green (the push changes only S/K paths, first: ${reading.paths[0]}; key unchanged)`;
+  const { answer, reason, tip, base, head, mint, reader, source } = reading;
+  const said = answer === 'would-admit' ? `would admit (${reading.why})`
+    : answer === 'would-refuse' ? `would refuse: ${reason}`
+      : answer === 'unobserved' ? `unobserved: ${reason}` : `not applicable (${reason})`;
+  const bound = Object.entries({ T: tip, b: base, c: head, mint, reader, source })
+    .filter(([, value]) => value).map(([name, value]) => `${name}=${value}`).join(' ');
+  return `[gate] ${project} fence-scope (shadow): ${said}${bound ? ` [${bound}]` : ''}`
+    + (reason === BOUND_BUILD_NOTE ? ' (rests on a signed build note, not a typed derivation: not counted toward CD-fence-scope until the steward rules)' : '');
 }
 
 /**
@@ -262,146 +237,201 @@ export function signedBuildBinding(candidate, selfId) {
  */
 export const BOUND_BUILD_NOTE = 'bound-build-note';
 
-/** The existing native gate-reading ledger carries the answer and exact deciding paths. */
-export function fenceScopeStep(project, reading) {
-  const paths = reading.paths.length
-    ? reading.paths.map(path => encodeURIComponent(path)).join(',')
-    : 'none';
-  const answer = reading.reason === BOUND_BUILD_NOTE ? `${reading.answer}-${BOUND_BUILD_NOTE}` : reading.answer;
-  return `${project}:fence-scope:${answer}:${paths}`;
-}
+const STEP_PATHS = 40;
 
 /**
- * Read and classify one shadow. Off and an unobserved sibling channel perform no read or spawn.
- * `range` is supplied by gate-runner's bounded, cached push-range reader.
+ * The native gate-reading ledger refuses fields it does not know (epr-cli flow/reading.rs), so the
+ * whole answer is in the row's free-text `step`: answer, deciding paths, then `name=value` pairs
+ * for the deciding step, T, b, c, the row's own commit, the reader release and its source commit.
+ * Every value is percent-encoded. More than STEP_PATHS paths are counted, not listed: a row over
+ * the ledger's size limit would be lost whole.
  */
-export function fenceScopeShadow({
-  project, key, range, candidates, root, env = process.env, spawn, inputs,
-  resolveReader = deviceEprResolution,
-}) {
-  if (fenceScopeMode(env) === 'off' || !Array.isArray(candidates) || candidates.length === 0) return null;
-  const destination = readDestinationFenceScope({ root, spawn });
-  if (destination.state === 'read' && (!range?.base || range?.unavailable)) {
-    return {
-      answer: 'would-refuse', paths: ['<governance-range-unavailable>'],
-      reason: 'range-unavailable',
-    };
-  }
-  let readerAdmitted = false;
-  if (destination.state === 'read') {
-    const hasSubstrate = (range?.files || []).some(path =>
-      classifyFencePath(path, destination) === 'S');
-    if (hasSubstrate) readerAdmitted = resolveReader({ env, warn: () => {} }).source === 'head';
-  }
-  return evaluateFenceScope({
-    project, key, paths: range?.files || [], candidates, destination, readerAdmitted, inputs, modes: range?.modes,
-  });
+export function fenceScopeStep(project, reading) {
+  const listed = reading.paths.slice(0, STEP_PATHS).map(encodeURIComponent);
+  if (reading.paths.length > STEP_PATHS) listed.push(`+${reading.paths.length - STEP_PATHS}`);
+  const answer = reading.reason === BOUND_BUILD_NOTE ? `${reading.answer}-${BOUND_BUILD_NOTE}` : reading.answer;
+  const fields = { step: reading.step, T: reading.tip, b: reading.base, c: reading.head, mint: reading.mint,
+    reader: reading.reader, source: reading.source, why: reading.answer === 'unobserved' ? reading.reason : null };
+  const pairs = Object.entries(fields).filter(([, value]) => value)
+    .map(([name, value]) => `${name}=${encodeURIComponent(value)}`).join(';');
+  return `${project}:fence-scope:${answer}:${listed.join(',') || 'none'}:${pairs}`;
+}
+
+/** A shadow that was cut or failed: recorded as such, and no reading of the rule. */
+export function unobservedFence({ env, head, why }) {
+  return { answer: 'unobserved', step: 'unobserved', reason: String(why).slice(0, 300), paths: [], head,
+    tip: pushDestination(env.GATE_PUSH_REFS, head) };
 }
 
 const objectId = value => typeof value === 'string' && /^[a-f0-9]{40}(?:[a-f0-9]{24})?$/.test(value) && !/^0+$/.test(value);
 
+/**
+ * The tip the pushed branch has now, or null. One branch only: with a second one at another commit
+ * the strictest answer would have to hold for both, so the whole-push fence stands.
+ */
 export function pushDestination(refs, head) {
-  const matches = String(refs ?? '').split('\n').map(line => line.split(' '))
-    .filter(([ref, candidate]) => ref.startsWith('refs/heads/') && candidate === head);
-  if (!objectId(head) || matches.length !== 1 || matches[0].length !== 3 || !objectId(matches[0][2])) return null;
-  return matches[0][2];
+  const branches = String(refs ?? '').split('\n').map(line => line.split(' '))
+    .filter(([ref]) => ref.startsWith('refs/heads/'));
+  if (!objectId(head) || branches.length !== 1 || branches[0].length !== 3 || branches[0][1] !== head
+      || !objectId(branches[0][2])) return null;
+  return branches[0][2];
 }
 
-export function scopeClass(path, destination, machinery, inputs, modes) {
-  if (path.startsWith('.husky/') || path === FENCE_SCOPE_TABLE || destination.imports.has(path)
-      || /(?:^|\/)(?:push-changed-files\.sh|gate-bootstrap-inventory\.json|pool-policy\.json|build-manifest\.json)$/.test(path)
-      || modes[path]?.some(mode => !['100644', '100755', '000000'].includes(mode))) return 'D';
-  // Include the verifier's crate and native peer dependencies conservatively.
-  if (/^(?:elohim\/(?:eprfs|epr-rea|epr|epr-index|elohim-live-session|placement|ark|elohim-settings)|crates\/(?:elohim-address|seam-contracts|elohim-host-contract|consent-grant|elohim-blob-store)|bridges\/did)\//.test(path)
-      || destination.table.substrate.exact.includes(path)
-      || destination.table.substrate.prefixes.some(prefix => path.startsWith(prefix))) return 'S';
-  if (destination.table.judge.exact.includes(path) || unknownJudge(path)) return 'D';
-  const program = machinery.has(path);
-  if (!program && isSiblingGovernancePath(path)) return 'D';
-  if (!inputs) return 'J';
-  if (inputs.matcher) return inputs.matcher.has(path) ? 'K' : program ? 'J' : 'U';
-  const declarations = [...(inputs.steps ?? []), inputs.gate].filter(Boolean);
-  const keyed = [...(inputs.sources ?? []), ...declarations.flatMap(step => step.sources ?? [])];
-  if (inputs.reads?.scope === 'tree' || path === inputs.recipePath ||
-      path.startsWith(inputs.dir + '/') || keyed.some(pattern => couldRead(pattern, path)) ||
-      inputs.reads?.oids?.some(row => couldRead(row.path, path))) return 'K';
-  if (declarations.some(step => step.buildProcess?.some(p => couldRead(stripFunctionSuffix(p), path)))) return 'J';
-  if (program || inputs.reads?.scope !== 'paths' || !Array.isArray(inputs.reads.oids)) return 'J';
-  return 'U';
+/**
+ * Whether the gate's closure key certainly binds this path's bytes: the path-bound pieces of
+ * closureMaterial (gate-evidence.mjs) and nothing inferred. A step's source globs are left out, so
+ * a program they alone cover reads as unkeyed, which refuses.
+ */
+export function keyedPath(path, inputs, recipe) {
+  if (path === 'genesis/orchestrator/run-local-gate.sh' || COMPILER_GATE_INPUTS.includes(path)
+      || (Object.hasOwn(RECIPE_PROGRAMS, recipe ?? '') && RECIPE_PROGRAMS[recipe].includes(path))) return true;
+  if (inputs.matcher) return inputs.matcher.has(path);
+  return inputs.reads?.scope === 'tree' || inputs.dir === '.' || path === inputs.recipePath
+    || path.startsWith(`${inputs.dir}/`)
+    || Boolean(inputs.reads?.oids?.some(row => typeof row?.path === 'string' && readCovers(row.path, path)));
 }
 
-export function pushFenceReading({ root, env, spawn, head, project, key, inputs, candidates,
-  reader, inventory, eligible, admit, binding }) {
-  const tip = pushDestination(env.GATE_PUSH_REFS, head);
-  const refuse = (reason, paths = []) => ({ answer: 'would-refuse', reason, paths, head, tip });
-  if (!tip) return refuse('destination unavailable');
+/**
+ * A shadow's spawn whose budget cut reads as EBUDGET, never as an answer. The recipe readers keep
+ * one result per process and share it with the live fence of the next gate; they leave out exactly
+ * this code, so a cut here cannot be remembered as a fact about the repository.
+ */
+export function cutAsBudget(run) {
+  const cut = error => ({ status: null, signal: null, stdout: '', stderr: '',
+    error: Object.assign(new Error(error.message), { code: 'EBUDGET' }) });
+  return (command, args, options) => {
+    try {
+      const answer = run(command, args, options);
+      return answer?.error?.code === 'ETIMEDOUT' ? cut(answer.error) : answer;
+    } catch (error) { return cut(error); }
+  };
+}
+
+/** Raw `-z` diff text without the named paths. */
+export function withoutPaths(text, drop) {
+  const fields = String(text ?? '').split('\0');
+  let kept = '';
+  for (let i = 0; i + 1 < fields.length; i += 2) if (!drop.has(fields[i + 1])) kept += `${fields[i]}\0${fields[i + 1]}\0`;
+  return kept;
+}
+
+/**
+ * The ruled rule for one gate and one push (design section 2.2), as a reading.
+ * `inventory(commit, run)` is gateMachineryInventoryAt for the gate; only its `programs` half says
+ * what the gate runs. `ordinary(base, run, governed)` is today's per-gate governance check with the
+ * governance paths taken out of the diff. `recipe` is a root-just gate's recipe name.
+ */
+export function pushFenceReading({ root, env, spawn, head, project, key, inputs, candidates, recipe = null,
+  reader, inventory, ordinary, eligible, admit, binding }) {
+  const at = { head, tip: pushDestination(env.GATE_PUSH_REFS, head), reader: reader?.cid, source: reader?.commit };
+  const refuse = (step, reason, paths = [], extra = {}) =>
+    ({ answer: 'would-refuse', step, reason, paths, ...at, ...extra });
+  if (!at.tip) return refuse('destination', 'destination unavailable');
   const read = (command, args, options) => spawn(command, args, command !== 'git' ? options : {
     ...options, env: { ...(options?.env ?? process.env), GIT_NO_REPLACE_OBJECTS: '1', GIT_GRAFT_FILE: '/dev/null' },
   });
   function objects(...args) {
     const r = read('git', args, { cwd: root, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 });
-    if (r.error || r.status !== 0) throw Error('unobserved ' + args[0]);
+    if (r.error) throw r.error;
+    if (r.status !== 0) throw Error('unreadable ' + args[0]);
     return r.stdout;
   }
-  const base = objects('merge-base', tip, head).trim();
-  if (!objectId(base)) return refuse('merge base unavailable');
+  at.base = objects('merge-base', at.tip, head).trim();
+  if (!objectId(at.base)) return refuse('destination', 'merge base unavailable');
   const changes = (a, b) => rawModes(objects('diff', '--raw', '--no-abbrev', '--no-renames',
     '--ignore-submodules=none', '-z', a, b));
-  const modes = changes(base, head);
-  if (!modes) return refuse('range unavailable');
-  const destination = readDestinationFenceScope({ root, ref: tip, spawn: read });
-  if (!destination.table) return refuse('table-absent', [FENCE_SCOPE_TABLE]);
-  const paths = Object.keys(modes);
-  const shared = paths.filter(p => p.startsWith('.husky/') || p === FENCE_SCOPE_TABLE ||
-    destination.imports.has(p) || p === 'genesis/orchestrator/gate-bootstrap-inventory.json');
-  if (shared.length) return refuse('shared judge', shared);
-  const snapshots = new Map();
-  const at = id => {
-    if (!snapshots.has(id)) snapshots.set(id, inventory(id, read));
-    return snapshots.get(id);
-  };
-  const ends = [...new Set([base, tip, head])].map(at);
-  const complete = item => item.digest && item.lookupInventory && !item.unavailable && !item.unresolved.length;
-  if (!ends.every(complete) || !inputs) return refuse('incomplete machinery coverage', paths);
-  const programs = new Set(ends.flatMap(item => item.paths));
-  const classes = paths.map(p => [scopeClass(p, destination, programs, inputs, modes), p]);
-  const described = classes.map(([kind, path]) => kind + ':' + path);
-  if (classes.some(([kind]) => kind === 'D')) return refuse('shared judge', described);
-  if (classes.some(([kind]) => kind === 'J')) return refuse('machinery outside key', described);
-  if (!reader || !objectId(reader.commit) ||
-      objects('merge-base', reader.commit, tip).trim() !== reader.commit) return refuse('reader provenance unavailable', described);
+  const modes = changes(at.base, head);
+  if (!modes) return refuse('destination', 'range unavailable');
+  const destination = readDestinationFenceScope({ root, ref: at.tip, spawn: read });
+  if (!destination.table) {
+    return refuse('shared-judge', destination.state === 'absent' ? 'fence table absent at the destination'
+      : `fence table at the destination: ${destination.why}`, [FENCE_SCOPE_TABLE]);
+  }
+  // A module pin or a link is certified by its mode, not its name.
+  const classes = diff => Object.entries(diff).map(([path, pair]) => [
+    pair.every(mode => ['100644', '100755', '000000'].includes(mode)) ? fenceClass(path, destination) : 'DEC', path]);
+  const ruled = classes(modes).filter(([kind]) => kind);
+  // The rule covers a push that touches the governance list, DEC or SUB. Every other keeps today's answer.
+  if (!ruled.length) return { answer: 'not-applicable', step: 'trigger', reason: 'no governance path changed', paths: [], ...at };
+
+  // Step 1: the shared judge, and the native code held with it.
+  for (const kind of ['DEC', 'VERIFIER', 'GRANT']) {
+    const hit = ruled.filter(row => row[0] === kind).map(([, path]) => path);
+    if (hit.length) return refuse(kind === 'DEC' ? 'shared-judge' : kind.toLowerCase(), `${PREFIX[kind]} ${hit[0]}`, hit);
+  }
+  // The reader is checked on every fenced push: a head landed from the candidate must not vouch for itself.
+  const crossing = ruled.filter(([kind]) => kind === 'SUB').map(([, path]) => path);
+  const over = crossing.length ? 'substrate, ' : '';
+  if (!reader || !objectId(reader.commit)) return refuse('reader', `${over}reader provenance unavailable`, crossing);
+  if (objects('merge-base', reader.commit, at.tip).trim() !== reader.commit) {
+    return refuse('reader', `${over}reader release ${reader.cid} from ${reader.commit} not on the destination`, crossing);
+  }
   const matching = candidates.filter(row => row.source === 'sibling' && row.project === project && row.closure === key);
   // A refused build note contests the row on every range, not only where a binding is asked for: the
   // reader holds evidence against it. A held one reads as absent.
   if (!matching.length || matching.some(row => row.success !== true || row.derivationRefused != null || signedBuildRefusal(row))) {
-    return refuse('no uncontested sibling green', described);
+    return refuse('row', 'no uncontested sibling green');
   }
-  const reasons = [];
-  const crossing = classes.some(([kind]) => kind === 'S');
+  // Step 2: under a crossing change an unsigned row is out before any other question is asked of it.
+  const unbound = row => row.derivation != null ? 'substrate, derivation mismatch' : 'substrate, legacy row';
+  if (crossing.length && !matching.some(row => binding(row))) return refuse('substrate', unbound(matching[0]), crossing);
+
+  // Step 3: each per-gate path against this gate's own key and the programs its recipe runs.
+  const snapshots = new Map();
+  const machinery = id => {
+    if (!snapshots.has(id)) snapshots.set(id, inventory(id, read));
+    return snapshots.get(id);
+  };
+  const complete = item => Boolean(item?.programs?.digest && item.programs.lookupInventory && item.bootstrap
+    && !item.programs.unavailable && !item.programs.unresolved.length && !item.bootstrap.unavailable);
+  const ends = [...new Set([at.base, at.tip, head])].map(machinery);
+  if (!ends.every(complete) || !inputs) {
+    const cause = ends.find(item => !complete(item))?.programs?.unresolved?.[0];
+    return refuse('per-gate', `incomplete coverage${cause ? ` (${cause})` : ''}`, ruled.map(([, path]) => path));
+  }
+  // The declaration at T names what it certifies; what the inventories saw must agree with it.
+  const missed = Object.keys(modes).filter(path => !fenceClass(path, destination)
+    && ends.some(item => item.bootstrap.paths.includes(path)));
+  if (missed.length) return refuse('shared-judge', `${PREFIX.DEC} ${missed[0]}`, missed);
+  const programs = new Set(ends.flatMap(item => item.programs.paths));
+  const local = ruled.filter(([kind]) => kind === 'GATE').map(([, path]) => [
+    keyedPath(path, inputs, recipe) ? 'K' : programs.has(path) ? 'J' : inputs.reads?.scope === 'paths' ? 'U' : '?', path]);
+  for (const [kind, why] of [['J', 'machinery outside the key'], ['?', 'incomplete coverage']]) {
+    const hit = local.filter(row => row[0] === kind).map(([, path]) => path);
+    if (hit.length) return refuse('per-gate', `${why} ${hit[0]}`, hit);
+  }
+  // Step 5: everything the push changes beside those paths still meets today's per-gate check.
+  const today = ordinary(at.base, read, new Set(ruled.map(([, path]) => path)));
+  if (today.changed) return refuse('ordinary', today.why, today.paths ?? []);
+
+  const described = [...crossing.map(path => `S:${path}`), ...local.map(([kind, path]) => `${kind}:${path}`)];
+  // Step 4, per row: minted where the shared judge and this gate's programs are the candidate's.
+  let last = null;
   for (const row of matching) {
     const mint = row.commit;
+    const no = (step, reason) => { last ??= refuse(step, reason, described, objectId(mint) ? { mint } : {}); };
+    if (crossing.length && !binding(row)) { no('substrate', unbound(row)); continue; }
     if (!objectId(mint) || read('git', ['cat-file', '-t', mint], { cwd: root, encoding: 'utf8' }).stdout?.trim() !== 'commit') {
-      reasons.push('minting commit unavailable');
+      no('mint', `minting commit unavailable ${mint}`);
       continue;
     }
     const diff = changes(mint, head);
-    const mintedClasses = diff && Object.keys(diff).map(p => scopeClass(p, destination, programs, inputs, diff));
-    const mustBind = crossing || mintedClasses?.includes('S') || row.derivation;
-    if (mustBind && !binding(row)) {
-      reasons.push(row.derivation ? 'derivation mismatch' : 'legacy crossing');
+    const since = diff && classes(diff).map(([kind]) => kind);
+    const mustBind = crossing.length > 0 || since?.includes('SUB') || row.derivation != null;
+    if (mustBind && !binding(row)) { no('substrate', unbound(row)); continue; }
+    if (!since || since.some(kind => ['DEC', 'VERIFIER', 'GRANT'].includes(kind)) || !complete(machinery(mint))
+        || machinery(mint).programs.digest !== machinery(head).programs.digest) {
+      no('mint', `row minted under different machinery at ${mint}`);
       continue;
     }
-    const minted = at(mint);
-    if (!complete(minted) || minted.digest !== at(head).digest || !diff ||
-        mintedClasses.some(kind => ['D', 'J'].includes(kind))) {
-      reasons.push('different minting machinery');
-      continue;
-    }
-    if (!eligible(row, read)) { reasons.push('ordinary reuse checks failed'); continue; }
+    if (!eligible(row, read)) { no('ordinary', 'ordinary reuse checks failed'); continue; }
     const result = admit(row, read);
-    if (!result.admit) { reasons.push(result.reason); continue; }
-    return { answer: 'would-admit', paths: described, reason: mustBind && !row.derivation ? BOUND_BUILD_NOTE : 'bound',
-      head, tip, mint, reader: reader.cid };
+    if (!result.admit) { no('admission', String(result.reason)); continue; }
+    const keyed = local.filter(([kind]) => kind === 'K').map(([, path]) => path);
+    const why = [crossing.length && `signed row over substrate: ${crossing[0]}`, keyed.length && `K: ${keyed[0]}`,
+      keyed.length < local.length && 'not run or keyed by this gate'].filter(Boolean).join('; ');
+    return { answer: 'would-admit', step: crossing.length ? 'substrate' : 'per-gate', why, paths: described,
+      reason: mustBind && row.derivation == null ? BOUND_BUILD_NOTE : 'bound', ...at, mint };
   }
-  return refuse(reasons.join(', '), described);
+  return last;
 }
