@@ -44,6 +44,8 @@ import { fileURLToPath } from 'node:url';
 import { blake3 } from '@noble/hashes/blake3';
 import * as AjvNs from 'ajv/dist/2020.js';
 
+import { MAX_WAIT_SECS } from './release-votes.js';
+
 interface AjvOptions {
   strict: boolean;
   allErrors: boolean;
@@ -170,7 +172,7 @@ Provenance:
   --git-commit <sha>            override the probed HEAD commit
 
 Adoption discipline (spec §5) — declared or inherited, never defaulted:
-  --soak-secs <n>               green-run budget before a peer may attest
+  --soak-secs <n>               green-run budget before a peer may attest, a day (86400) at most
   --attestation-threshold <n>   independent attestations to earn
   --canary <name>               ordered rollout wave; repeatable
   --inherit-discipline-from <url>
@@ -1713,6 +1715,11 @@ async function assembleManifest(options: Options): Promise<{
   // usage refusal, and refusing it after PUTting a nine-megabyte bundle
   // would make the tool look slow rather than strict.
   const adoptionDiscipline = await resolveAdoptionDiscipline(options, channelId);
+  if (adoptionDiscipline.soakSecs > MAX_WAIT_SECS)
+    throw new UsageError(
+      `this release asks for a wait of ${adoptionDiscipline.soakSecs} s, but no peer watches one ` +
+        `for longer than ${MAX_WAIT_SECS} s: give --soak-secs ${MAX_WAIT_SECS} or less`
+    );
   const lineageParentCid = await resolveLineageParent(options, channelId);
 
   const blobs: BlobResult[] = [];
