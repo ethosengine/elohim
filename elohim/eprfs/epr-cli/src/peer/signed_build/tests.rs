@@ -361,6 +361,43 @@ fn a_cause_that_quotes_the_note_stays_on_one_printable_line() {
 }
 
 #[test]
+fn a_cause_is_cut_to_a_bound_however_much_the_note_says() {
+    let mut unknown = signed(&runner(), |_| {});
+    unknown["\u{e9}".repeat(20_000)] = json!(1);
+    let SignedBuildClaim::Refused(why) = judge(&carrying(&unknown), &via()) else {
+        panic!("an unknown field is refused");
+    };
+    assert!(why.starts_with("note-undecodable: "), "{why}");
+    assert!(why.len() <= 240 && why.ends_with("..."), "{}", why.len());
+    // A cause that names a key, a commit and both words is not cut.
+    let SignedBuildClaim::Refused(why) = judge(
+        &row(&signed(&runner(), |body| body.success = false)),
+        &via(),
+    ) else {
+        panic!("a signed red under a green row is refused");
+    };
+    assert!(why.ends_with("says it passed"), "{why}");
+    // A time is short: a verified note cannot carry digits without end in its fraction.
+    let built = format!("2026-12-23T05:00:01.{}+00:00", "9".repeat(20_000));
+    let endless = signed(&runner(), |body| body.built_at = built);
+    refused(&row(&endless), "time-unreadable");
+}
+
+#[test]
+fn a_repeated_key_inside_the_hardware_profile_counts_by_its_last_value() {
+    let good = signed(&runner(), |_| {});
+    let with_profile = |first: &str, last: &str| {
+        let profile = format!(r#"{{"arch":"{first}","arch":"{last}"}}"#);
+        let text_of = good.to_string();
+        let changed = text_of.replacen(r#"{"arch":"x86_64"}"#, &profile, 1);
+        assert_ne!(changed, text_of);
+        set(row(&good), "buildNote", &text(changed.as_bytes()))
+    };
+    verified(&with_profile("other", "x86_64"));
+    refused(&with_profile("x86_64", "other"), "signature-invalid");
+}
+
+#[test]
 fn another_epoch_or_scheme_is_held_and_never_refused_as_forged() {
     let with_field = |name: &str, value: Value| {
         let mut note = signed(&runner(), |_| {});

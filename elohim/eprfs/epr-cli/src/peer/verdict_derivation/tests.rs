@@ -305,6 +305,19 @@ fn the_agent_id_must_name_the_signer_exactly_once() {
 }
 
 #[test]
+fn a_cause_is_cut_to_a_bound_on_a_character() {
+    let mut event = fixture(TYPED);
+    set_slot(&mut event, AGENT_SLOT, &"\u{e9}".repeat(20_000));
+    let cause = refused(&event, VIA);
+    assert!(
+        cause.starts_with("agent-id-not-signer: agentId \u{e9}"),
+        "{cause}"
+    );
+    assert!(cause.ends_with("\u{e9}..."), "{cause}");
+    assert_eq!(cause.chars().count(), 240);
+}
+
+#[test]
 fn one_changed_result_byte_is_not_the_signed_output() {
     let mut event = fixture(TYPED);
     let mut result = b64().decode(slot(&event, RESULT_SLOT)).unwrap();
