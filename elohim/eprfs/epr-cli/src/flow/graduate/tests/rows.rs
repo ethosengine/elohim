@@ -1,0 +1,450 @@
+//! §4, rows 1 to 14 and 16, and `unmeasured`.
+
+use elohim_epr::Reach;
+use eprfs_core::{BlobCid, DerivationBasis, KeyInput};
+use serde_json::json;
+
+use super::super::evidence::{CheckState, ClosureCheck, ClosureObject, Contest, KeyTies, Sought};
+use super::super::frame::MAX_BUNDLE_BYTES;
+use super::super::propose::Moment;
+use super::super::refusal::{Code, Halt};
+use super::super::request::{Request, FIELDS};
+use super::super::{propose_and_keep, NoReader, NoStore};
+use super::world::{action, agent, bound, brit_hex, holochain, output, ties, World, NOON, READS};
+
+/// The passing request, as the caller's fields.
+fn fields(request: &Request) -> Vec<(&'static str, String)> {
+    let [result_action, method, input_form, input, made, target_reach] = FIELDS;
+    vec![
+        (result_action, request.result_action.to_string()),
+        (method, request.derivation.method.to_string()),
+        (input_form, "raw".to_string()),
+        (input, request.derivation.input.cid().to_string()),
+        (made, request.output.to_string()),
+        (target_reach, "community".to_string()),
+    ]
+}
+
+fn parsed(fields: &[(&'static str, String)]) -> Result<Request, (Code, String)> {
+    Request::from_fields(fields.iter().map(|(name, value)| (*name, value.as_str())))
+        .map_err(|refusal| (refusal.code, refusal.at))
+}
+
+#[test]
+fn row_01_a_field_the_caller_may_not_supply_is_refused_and_not_ignored() {
+    let request = World::passing().request;
+    let whole = fields(&request);
+    assert_eq!(parsed(&whole), Ok(request));
+
+    let mut with_space = whole.clone();
+    with_space.push(("space", action("space").to_string()));
+    let (code, at) = parsed(&with_space).expect_err("`space` is the declaration's to name");
+    assert_eq!(code, Code::MalformedInput);
+    assert!(at.contains("space"), "{at}");
+
+    let mut twice = whole.clone();
+    twice.push(whole[0].clone());
+    assert_eq!(
+        parsed(&twice).expect_err("given twice").0,
+        Code::MalformedInput
+    );
+    for index in 0..whole.len() {
+        let mut missing = whole.clone();
+        let (name, _) = missing.remove(index);
+        let (code, at) = parsed(&missing).expect_err(name);
+        assert_eq!(code, Code::MalformedInput);
+        assert!(at.contains(name), "{at}");
+
+        let mut unread = whole.clone();
+        unread[index].1 = "nothing of the kind".to_string();
+        assert_eq!(parsed(&unread).expect_err(name).0, Code::MalformedInput);
+    }
+}
+
+#[test]
+fn row_01_the_command_line_is_read_by_the_same_rule() {
+    let request = World::passing().request;
+    let mut args: Vec<String> = fields(&request)
+        .into_iter()
+        .flat_map(|(name, value)| [format!("--{name}"), value])
+        .collect();
+    assert_eq!(Request::from_args(&args), Ok(request));
+    args.push("--space".to_string());
+    let refusal = Request::from_args(&args).expect_err("a flag without a value");
+    assert_eq!(refusal.code, Code::MalformedInput);
+}
+
+#[test]
+fn row_02_a_result_that_does_not_contain_the_output_does_not_name_it() {
+    // Release 2's action, offered for release 1's output.
+    let mut world = World::passing();
+    world.result_mut().artifacts[0].output = output("release 2");
+    assert_eq!(world.refused().0, Code::ResultUnnamed);
+
+    // The input's form is part of the derivation.
+    let mut world = World::passing();
+    let projected = serde_json::from_value(json!({
+        "form": "projected",
+        "cid": world.request.derivation.input.cid(),
+    }));
+    world.request.derivation.input = projected.expect("a projected root");
+    assert!(matches!(
+        world.request.derivation.input,
+        KeyInput::Projected(_)
+    ));
+    assert_eq!(world.refused().0, Code::ResultUnnamed);
+
+    for result in [
+        Sought::Absent,
+        Sought::Unauthentic("its signature does not hold".to_string()),
+    ] {
+        let mut world = World::passing();
+        world.result = result;
+        assert_eq!(world.refused().0, Code::ResultUnnamed);
+    }
+}
+
+#[test]
+fn row_03_a_result_that_names_no_declaration_cannot_graduate() {
+    // Signed before either field existed: the missing declaration answers before the artifact.
+    let mut world = World::passing();
+    world.result_mut().declaration = None;
+    world.result_mut().artifacts[0].derivation = None;
+    assert_eq!(world.refused().0, Code::NoDeclaration);
+
+    let mut world = World::passing();
+    world.declaration = Sought::Absent;
+    assert_eq!(world.refused().0, Code::NoDeclaration);
+
+    let mut world = World::passing();
+    world.declaration_mut().authorized = false;
+    assert_eq!(world.refused().0, Code::NoDeclaration);
+
+    let mut world = World::passing();
+    world.request.target_reach = Reach::Public;
+    assert_eq!(world.refused().0, Code::NoDeclaration);
+
+    let mut world = World::passing();
+    world.result_mut().artifact_class = "another-class".to_string();
+    assert_eq!(world.refused().0, Code::NoDeclaration);
+}
+
+#[test]
+fn row_04_a_policy_that_is_not_the_spaces_own_or_can_never_be_met_is_invalid() {
+    let changes: [(&str, fn(&mut World)); 9] = [
+        ("a real witness policy of another space", |world| {
+            world.witness_mut().space = action("another-space");
+        }),
+        ("a witness policy nobody of the space signed", |world| {
+            world.witness_mut().authorized = false;
+        }),
+        ("an absent graduation policy", |world| {
+            world.graduation = Sought::Absent;
+        }),
+        ("a graduation policy of another space", |world| {
+            world.graduation_mut().space = action("another-space");
+        }),
+        ("one source under two entries", |world| {
+            world.graduation_mut().sources = vec!["store-a".to_string(); 2];
+        }),
+        ("no reproduction asked", |world| {
+            world.graduation_mut().required_k = 0;
+        }),
+        ("more seats asked than exist", |world| {
+            world.witness_mut().quorum = 4;
+        }),
+        ("a quorum above 64", |world| {
+            let policy = world.witness_mut();
+            policy.seats = (0..100)
+                .map(|n| vec![agent(&format!("seat-{n}"))])
+                .collect();
+            policy.quorum = 65;
+        }),
+        ("an age limit without an end", |world| {
+            world.witness_mut().max_age_secs = u64::MAX;
+        }),
+    ];
+    for (what, change) in changes {
+        let mut world = World::passing();
+        change(&mut world);
+        assert_eq!(world.refused().0, Code::PolicyInvalid, "{what}");
+    }
+}
+
+#[test]
+fn row_05_a_reach_that_is_narrow_or_already_given_is_not_wider() {
+    let mut world = World::passing();
+    world.request.target_reach = Reach::Intimate;
+    assert_eq!(world.refused().0, Code::NoWiderReach);
+
+    // Twice to `community`.
+    let mut world = World::passing();
+    world.live = vec![Reach::Trusted, Reach::Community];
+    let (code, at) = world.refused();
+    assert_eq!(code, Code::NoWiderReach);
+    assert!(at.contains("community"), "{at}");
+
+    // A record without a reach starts at `self`.
+    let mut world = World::passing();
+    world.result_mut().reach = None;
+    world.proposal();
+}
+
+#[test]
+fn row_06_a_session_with_no_steward_of_the_space_behind_it_cannot_act() {
+    let mut world = World::passing();
+    world.actor.steward = None;
+    assert_eq!(world.refused().0, Code::NotASteward);
+
+    let mut world = World::passing();
+    world.stewards.clear();
+    assert_eq!(world.refused().0, Code::NotASteward);
+
+    // The claim names a steward, and the key is not shown to act for them.
+    let mut world = World::passing();
+    world.actor.agent = agent("eli");
+    assert_eq!(world.refused().0, Code::NotASteward);
+}
+
+#[test]
+fn row_07_a_builder_agent_that_is_not_the_signer_conflicts_and_a_label_does_not() {
+    let mut world = World::passing();
+    world.result_mut().builder_label = agent("ben").to_string();
+    assert_eq!(world.refused().0, Code::BuilderConflict);
+
+    let mut world = World::passing();
+    world.result_mut().builder_label = "builder@host".to_string();
+    world.proposal();
+}
+
+#[test]
+fn row_08_a_builder_who_is_not_shown_to_be_one_person_is_unresolved() {
+    // No `Human` and no binding.
+    let mut world = World::passing();
+    world.built_by("nobody");
+    let (code, at) = world.refused();
+    assert_eq!(code, Code::BuilderUnresolved);
+    assert!(at.ends_with("no-agent-binding"), "{at}");
+
+    // One with a binding alone: a right to act for Ana, and not Ana.
+    let mut world = World::passing();
+    world.tie(holochain("node"), bound(&["ana"]));
+    world.built_by("node");
+    assert_eq!(world.refused().0, Code::BuilderUnresolved);
+}
+
+#[test]
+fn row_09_a_counted_persons_key_set_has_to_be_shown_complete() {
+    // Ben is counted and his second agent is known; that there is no third is not shown.
+    let mut world = World::passing();
+    world.tie(holochain("ben-second"), bound(&["ben"]));
+    let held = world.roots.get_mut(&action("ben")).expect("Ben's keys");
+    held.certificate = None;
+    let (code, at) = world.refused();
+    assert_eq!(code, Code::ClosureUncertified);
+    assert!(at.contains(action("ben").as_str()), "{at}");
+
+    let mut world = World::passing();
+    let held = world.roots.get_mut(&action("ana")).expect("Ana's keys");
+    held.certificate = None;
+    assert_eq!(world.refused().0, Code::ClosureUncertified);
+}
+
+#[test]
+fn row_10_the_builder_does_not_propose_their_own_result() {
+    // Dov is a steward, builds, and has two honest outside reproductions.
+    let mut world = World::passing();
+    world.built_by("dov");
+    assert_eq!(world.codes(), [Code::BuilderIsActor]);
+
+    // Nor does a steward who acts for the builder.
+    let mut world = World::passing();
+    world.grant("g1", holochain("dov"), "ana", true);
+    assert_eq!(world.codes(), [Code::BuilderIsActor]);
+}
+
+#[test]
+fn row_11_an_unsettled_or_red_pin_in_the_input_is_inherited() {
+    for state in [CheckState::Claimed, CheckState::Red] {
+        let mut world = World::passing();
+        world.evidence.checks.push(ClosureCheck {
+            name: "a pin".to_string(),
+            state,
+        });
+        let (code, at) = world.refused();
+        assert_eq!(code, Code::InheritedDebt);
+        assert!(at.contains(state.as_str()), "{at}");
+    }
+}
+
+#[test]
+fn row_12_one_other_output_diverges_and_all_three_are_shown() {
+    let mut world = World::passing();
+    world.admit("hal");
+    world.records("hal", "another output", DerivationBasis::Computed);
+    let (code, at) = world.refused();
+    assert_eq!(code, Code::OutputDiverges);
+    for (signer, made) in [
+        ("ben", "output"),
+        ("cleo", "output"),
+        ("hal", "another output"),
+    ] {
+        let shown = format!("{} by {}", output(made), brit_hex(signer));
+        assert!(at.contains(&shown), "{at}");
+    }
+}
+
+#[test]
+fn row_13_one_failed_recomputation_blocks_an_otherwise_full_count() {
+    let mut world = World::passing();
+    world.admit("hal");
+    let failed = DerivationBasis::Recomputed {
+        checked: output("another output"),
+        against: brit_hex("ben"),
+        matched: false,
+    };
+    world.records("hal", "output", failed);
+    assert_eq!(world.codes(), [Code::Contested]);
+}
+
+#[test]
+fn row_13_a_standing_contest_and_a_signer_with_two_outputs_contest_the_result() {
+    let mut world = World::passing();
+    world.evidence.contests.push(Contest {
+        signed: b"a contest".to_vec(),
+        standing: false,
+        reason: "withdrawn".to_string(),
+    });
+    world.proposal();
+    world.evidence.contests[0].standing = true;
+    assert_eq!(world.codes(), [Code::Contested]);
+
+    let mut world = World::passing();
+    world.records("ben", "another output", DerivationBasis::Computed);
+    let codes = world.codes();
+    assert_eq!(codes.first(), Some(&Code::OutputDiverges));
+    assert!(codes.contains(&Code::Contested), "{codes:?}");
+}
+
+#[test]
+fn row_16_seats_without_a_majority_or_a_person_each_are_weak() {
+    // Two of four.
+    let mut world = World::passing();
+    world.admit("hal");
+    world.witness_mut().seats.push(vec![agent("hal")]);
+    assert_eq!(world.codes(), [Code::WitnessPolicyWeak]);
+
+    // Two seats, one person.
+    let mut world = World::passing();
+    world.tie(
+        holochain("eli-second"),
+        KeyTies {
+            created: [action("eli")].into(),
+            ..ties()
+        },
+    );
+    world.witness_mut().seats[1] = vec![agent("eli-second")];
+    assert_eq!(world.codes(), [Code::WitnessPolicyWeak]);
+
+    // A seat that nobody is shown to hold cannot be shown to be a different person's.
+    let mut world = World::passing();
+    world.witness_mut().seats[1] = vec![agent("nobody")];
+    assert_eq!(world.codes(), [Code::WitnessPolicyWeak]);
+}
+
+#[test]
+fn refusals_come_in_the_contracts_order_with_the_others_already_established() {
+    let mut world = World::passing();
+    world.live = vec![Reach::Community];
+    world.actor.steward = None;
+    world.evidence.checks[0].state = CheckState::Red;
+    world.witness_mut().quorum = 1;
+    assert_eq!(
+        world.codes(),
+        [
+            Code::NoWiderReach,
+            Code::NotASteward,
+            Code::InheritedDebt,
+            Code::WitnessPolicyWeak
+        ]
+    );
+    let mut sorted = Code::ALL;
+    sorted.sort_unstable();
+    assert_eq!(sorted, Code::ALL);
+}
+
+#[test]
+fn a_read_that_is_not_whole_is_unmeasured_and_never_a_count() {
+    for read in READS {
+        let mut world = World::passing();
+        world.cut.insert(read);
+        assert_eq!(world.unmeasured().source, read);
+    }
+
+    // A refusal established before the short read still stands.
+    let mut world = World::passing();
+    world.live = vec![Reach::Community];
+    world.cut.insert("evidence");
+    assert_eq!(world.codes(), [Code::NoWiderReach]);
+}
+
+#[test]
+fn what_was_not_read_to_every_source_is_unmeasured() {
+    let mut world = World::passing();
+    world.evidence.heads.pop();
+    assert_eq!(world.unmeasured().source, "store-b");
+
+    let mut world = World::passing();
+    world.head = None;
+    world.unmeasured();
+
+    let mut world = World::passing();
+    world.evidence.closure[0].bytes = b"other bytes".to_vec();
+    world.unmeasured();
+}
+
+#[test]
+fn a_bundle_above_its_limit_is_unmeasured_and_not_cut() {
+    let mut world = World::passing();
+    let bytes = vec![0; MAX_BUNDLE_BYTES];
+    world.evidence.closure.push(ClosureObject {
+        cid: BlobCid::compute_raw(&bytes),
+        bytes,
+    });
+    assert_eq!(world.unmeasured().source, "the bundle");
+}
+
+#[test]
+fn the_passing_case_proposes_what_was_asked_and_found() {
+    let world = World::passing();
+    let proposal = world.proposal();
+    let decision = &proposal.decision;
+    assert_eq!(decision.author_agent, agent("dov"));
+    assert_eq!(decision.output_cid, output("output"));
+    assert_eq!(decision.input_form, "raw");
+    assert_eq!(decision.space_action, action("space"));
+    assert_eq!(decision.target_reach, Reach::Community);
+    assert_eq!((decision.read_at, decision.mint_by), (NOON, NOON + 600));
+    assert_eq!(decision.bundle_cid, proposal.bundle_cid);
+
+    let bundle = &proposal.bundle;
+    assert_eq!(bundle.observed_k, 2);
+    assert!(bundle.uncounted.is_empty());
+    assert_eq!(bundle.draft.blob, Some(output("output")));
+    let first = &bundle.candidate_records[0].0;
+    assert!(bundle
+        .counted
+        .iter()
+        .any(|entry| entry.record == BlobCid::compute(first)));
+}
+
+#[test]
+fn the_command_answers_unmeasured_and_keeps_nothing() {
+    let moment = Moment {
+        read_at: NOON,
+        salt: [0; 32],
+    };
+    let request = World::passing().request;
+    let answer = propose_and_keep(&request, &NoReader, &NoReader, &moment, &mut NoStore);
+    assert!(matches!(answer, Err(Halt::Unmeasured(_))), "{answer:?}");
+}
