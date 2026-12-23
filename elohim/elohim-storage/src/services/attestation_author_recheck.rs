@@ -105,7 +105,10 @@ where
     let mut after = String::new();
     loop {
         // No connection is held while the conductor answers.
-        let page = attestations::issuers_page(&mut connect()?, &after, PAGE)?;
+        let page = {
+            let mut conn = connect()?;
+            attestations::issuers_page(&mut conn, &after, PAGE)?
+        };
         let Some(last) = page.last() else {
             break;
         };
@@ -122,13 +125,18 @@ where
                 continue;
             };
             report.checked += 1;
-            if author != row.issuer_cid && attestations::withdraw(&mut connect()?, &row)? {
+            if author == row.issuer_cid {
+                continue;
+            }
+            let mut conn = connect()?;
+            if attestations::withdraw(&mut conn, &row)? {
                 warn!(id = %row.id, "attestation row withdrawn: its issuer did not author the action");
                 report.withdrawn += 1;
             }
         }
     }
-    tally_projector::rebuild_all(&mut connect()?)?;
+    let mut conn = connect()?;
+    tally_projector::rebuild_all(&mut conn)?;
     Ok(report)
 }
 
