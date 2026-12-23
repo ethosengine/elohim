@@ -272,7 +272,9 @@ export function decideReuse(project, evidence, reuseContext, {
     if (observe) {
       try { observe({ candidates: [...candidates], error: read.error || null }); } catch { /* a shadow is never a red */ }
     }
-    if (candidates.some(candidate => candidate.success === true)) governance = siblingGovernanceChange({ root, spawn, project });
+    if (candidates.some(candidate => candidate.success === true)) {
+      governance = siblingGovernanceChange({ root, spawn, project, pushRefs: env.GATE_PUSH_REFS ?? '' });
+    }
   }
   const decision = reusableHit(evidence, {
     ...reuseContext,

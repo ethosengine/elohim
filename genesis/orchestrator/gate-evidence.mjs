@@ -33,7 +33,7 @@ import { RUSTUP_GUARD, pinMissing } from './gate-rustup-guard.mjs';
 import { nativeGateKey, nativeGateState, usesNativeClosure } from './gate-source-state.mjs';
 import { spawnSync } from 'child_process';
 import { createHash, createPrivateKey, createPublicKey } from 'crypto';
-import { accessSync, constants, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'fs';
+import { accessSync, constants, existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { basename, delimiter, dirname, isAbsolute, join, posix, relative, resolve } from 'path';
 import { ciGlobMatch } from './graph-walker.mjs';
@@ -933,7 +933,7 @@ function manifestsGovernanceChange(root, base, head, spawn) {
   return { changed: false };
 }
 
-// One answer per (root, HEAD, merge base) for the life of the process: the reuse decision asks once
+// One answer per (root, HEAD, ranges) for the life of the process: the reuse decision asks once
 // per project with a sibling green, and a manifest-touching push otherwise repeats ~54 git reads each.
 // Keyed on the resolved commits, so a moved HEAD or base is a new question. Fail-closed answers are
 // not kept (a later ask may read what this one could not).
@@ -944,17 +944,61 @@ export function clearSiblingGovernanceCache() {
   governanceAnswers.clear();
 }
 
-/** Whether HEAD changes sibling-reuse governance from its integration merge base. Fail closed. */
-export function siblingGovernanceChange({ root, env = process.env, spawn = spawnSync, project = null, projectName = null }) {
+/**
+ * Whether this checkout can show a commit as something else: a replace ref, or a graft. Such a view
+ * could hide a change from the reads here and from the per-process recipe caches filled before them,
+ * so no sibling verdict stands in while one exists.
+ */
+function rewrittenHistory(root, spawn) {
+  if (process.env.GIT_GRAFT_FILE || process.env.GIT_REPLACE_REF_BASE) return true;
+  const replaced = gitRead(root, ['for-each-ref', '--count=1', 'refs/replace/'], spawn);
+  const grafts = gitRead(root, ['rev-parse', '--git-path', 'info/grafts'], spawn)?.trim();
+  return replaced === null || replaced.trim() !== '' || !grafts || existsSync(resolve(root, grafts));
+}
+
+const PUSHED_REF = /^(\S+) ([a-f0-9]{40}(?:[a-f0-9]{24})?) ([a-f0-9]{40}(?:[a-f0-9]{24})?)$/;
+
+/**
+ * Every range this push must keep free of governance changes, as `{ ranges }` or `{ why }`.
+ * HEAD against the integration branch always counts. Under pre-push, GATE_PUSH_REFS adds each
+ * pushed branch against the destination the remote reported, whatever `origin/dev` says here; a new
+ * branch has no destination and is held to the integration branch. The hook may rebase HEAD after
+ * the list was made, so a pushed commit is read as itself and never assumed to be HEAD.
+ */
+function governanceRanges(root, head, refs, spawn) {
+  const integration = commit => gitRead(root, ['merge-base', commit, 'origin/dev'], spawn)?.trim() ||
+    gitRead(root, ['merge-base', commit, 'dev'], spawn)?.trim();
+  const ranges = new Map();
+  const add = (base, commit) => ranges.set(`${base} ${commit}`, { base, head: commit });
+  const base = integration(head);
+  if (!base) return { why: 'integration merge base unavailable' };
+  add(base, head);
+  for (const line of String(refs ?? '').split('\n').filter(Boolean)) {
+    const [, ref, pushed, tip] = PUSHED_REF.exec(line) ?? [];
+    if (!ref) return { why: 'pushed ref list unreadable' };
+    if (!ref.startsWith('refs/heads/')) continue;
+    const created = /^0+$/.test(tip);
+    if (created && /^refs\/heads\/(?:dev|main)$/.test(ref)) return { why: `${ref} has no destination to compare` };
+    const against = created ? integration(pushed)
+      : gitRead(root, ['merge-base', tip, pushed], spawn)?.trim();
+    // No fetch here: a destination this checkout does not hold is a refusal, and the gate runs.
+    if (!against) return { why: `push destination of ${ref} unavailable` };
+    add(against, pushed);
+  }
+  return { ranges: [...ranges.values()] };
+}
+
+/** Whether this push, or HEAD outside one, changes sibling-reuse governance. Fail closed. */
+export function siblingGovernanceChange({ root, env = process.env, spawn = spawnSync, project = null, projectName = null,
+  pushRefs = env.GATE_PUSH_REFS }) {
   // HEAD is named once, as a commit, and that commit is what every read below uses. The symbolic
   // name would let a per-process cache (gate-recipe-key's memoRead keys its reads on the literal
   // revision) answer for a HEAD that has since moved.
   const head = gitRead(root, ['rev-parse', '--verify', 'HEAD^{commit}'], spawn)?.trim();
   if (!head) return { changed: true, why: 'HEAD unresolvable' };
-  let base = gitRead(root, ['merge-base', head, 'origin/dev'], spawn)?.trim();
-  if (!base) base = gitRead(root, ['merge-base', head, 'dev'], spawn)?.trim();
-  if (!base) return { changed: true, why: 'integration merge base unavailable' };
-  const key = JSON.stringify([resolve(root), head, base, projectName || project?.name, project?.dir, project?.run?.kind, project?.run?.recipe]);
+  const { ranges, why } = governanceRanges(root, head, pushRefs, spawn);
+  if (!ranges) return { changed: true, why };
+  const key = JSON.stringify([resolve(root), head, ranges, projectName || project?.name, project?.dir, project?.run?.kind, project?.run?.recipe]);
   if (governanceAnswers.has(key)) return governanceAnswers.get(key);
   if (projectName) {
     try {
@@ -964,7 +1008,14 @@ export function siblingGovernanceChange({ root, env = process.env, spawn = spawn
       return { changed: true, why: `candidate gate project unreadable: ${error.message}`, paths: [] };
     }
   }
-  const answer = governanceChangeAt({ root, base, head, env, spawn, project });
+  let answer;
+  for (const range of ranges) {
+    answer = governanceChangeAt({ root, ...range, env, spawn, project });
+    if (answer.changed) break;
+  }
+  if (!answer.changed && rewrittenHistory(root, spawn)) {
+    return { changed: true, why: 'this checkout replaces or grafts commits', paths: [] };
+  }
   if (!answer.changed || answer.paths?.length) governanceAnswers.set(key, answer);
   return answer;
 }
