@@ -87,15 +87,15 @@ function verifyTools(gate, entries, digest) {
   return tsViewDigest(gate, entries, digest, gate.dir === seed ? sha(readFileSync('/usr/bin/unzip')) : undefined);
 }
 
-export function tsInventory(root, commit, gate, env = gitEnv()) {
+export function tsInventory(root, commit, gate, env = gitEnv(), spawn = spawnSync) {
   const matcher = tsMatcher(gate);
-  const entries = treeEntries(root, commit, env).filter(row => matcher.has(row.path));
+  const entries = treeEntries(root, commit, env, spawn).filter(row => matcher.has(row.path));
   for (const row of entries) {
     if (!['100644', '100755'].includes(row.mode) || row.path.split('/').includes('node_modules')) {
       throw new Error('unsafe TypeScript input ' + row.path);
     }
   }
-  const { closure, digest } = tsPackages(root, gate, blobAt(root, commit, 'pnpm-lock.yaml', env));
+  const { closure, digest } = tsPackages(root, gate, blobAt(root, commit, 'pnpm-lock.yaml', env, spawn));
   return { entries, closure, digest: verifyTools(gate, entries, digest) };
 }
 
