@@ -719,10 +719,31 @@ pub struct HumanRootEvidence {
     pub timestamp: Timestamp,
 }
 
+/// The record a Human root names. It must be reported Valid. A delete aimed at
+/// it is ignored: a root is an immutable fact other records are bound to, and
+/// this DNA never deletes a Human.
+fn human_root_record(details: Option<Details>) -> Result<Record, &'static str> {
+    match details {
+        None => Err("Human root unavailable"),
+        Some(Details::Record(RecordDetails {
+            record,
+            validation_status: ValidationStatus::Valid,
+            ..
+        })) => Ok(record),
+        Some(Details::Record(_)) => Err("Human root is not a valid record"),
+        Some(Details::Entry(_)) => Err("expected one exact Human record"),
+    }
+}
+
 #[hdk_extern]
 pub fn get_human_root_evidence(action_hash: ActionHash) -> ExternResult<HumanRootEvidence> {
-    let record = get(action_hash.clone(), GetOptions::default())?
-        .ok_or_else(|| wasm_error!(WasmErrorInner::Guest("Human root unavailable".into())))?;
+    // This cell's own store first, the network only when it holds nothing.
+    let details = match get_details(action_hash.clone(), GetOptions::local())? {
+        Some(details) => Some(details),
+        None => get_details(action_hash.clone(), GetOptions::network())?,
+    };
+    let record =
+        human_root_record(details).map_err(|e| wasm_error!(WasmErrorInner::Guest(e.into())))?;
     let expected: ScopedEntryDefIndex = UnitEntryTypes::Human.try_into()?;
     if !matches!(&record.action().data, ActionData::Create(CreateData {
         entry_type: EntryType::App(def), ..
@@ -2889,6 +2910,60 @@ fn compute_required_witness_count(active_emergency_contacts: u32) -> u32 {
 /// Intimate-recovery witness validity horizon. Matches protocol spec §5.
 const WITNESS_EXPIRY_DAYS: u64 = 90;
 const MICROS_PER_DAY: u64 = 24 * 60 * 60 * 1_000_000;
+
+#[cfg(test)]
+mod human_root_read_tests {
+    use super::*;
+
+    fn record(data: ActionData) -> Record {
+        let action = Action {
+            header: ActionHeader {
+                author: AgentPubKey::from_raw_32(vec![1; 32]),
+                timestamp: Timestamp::from_micros(1),
+                action_seq: 4,
+                prev_action: Some(ActionHash::from_raw_32(vec![2; 32])),
+            },
+            data,
+        };
+        Record::new(
+            SignedActionHashed::with_presigned(
+                ActionHashed::with_pre_hashed(action, ActionHash::from_raw_32(vec![3; 32])),
+                Signature([0; 64]),
+            ),
+            RecordEntry::NotStored,
+        )
+    }
+
+    #[test]
+    fn a_human_root_must_be_valid_and_a_delete_does_not_change_it() {
+        let human = record(ActionData::Create(CreateData {
+            entry_type: EntryType::App(AppEntryDef::new(
+                EntryDefIndex(0),
+                ZomeIndex(0),
+                EntryVisibility::Public,
+            )),
+            entry_hash: EntryHash::from_raw_32(vec![4; 32]),
+        }));
+        let delete = record(ActionData::Delete(DeleteData {
+            deletes_address: ActionHash::from_raw_32(vec![3; 32]),
+            deletes_entry_address: EntryHash::from_raw_32(vec![4; 32]),
+        }));
+        let read = |validation_status, deletes| {
+            human_root_record(Some(Details::Record(RecordDetails {
+                record: human.clone(),
+                validation_status,
+                deletes,
+                updates: vec![],
+            })))
+        };
+        let deleted = vec![delete.signed_action().clone()];
+        assert_eq!(read(ValidationStatus::Valid, vec![]), Ok(human.clone()));
+        assert_eq!(read(ValidationStatus::Valid, deleted), Ok(human.clone()));
+        assert!(read(ValidationStatus::Rejected, vec![]).is_err());
+        assert!(read(ValidationStatus::Abandoned, vec![]).is_err());
+        assert_eq!(human_root_record(None), Err("Human root unavailable"));
+    }
+}
 
 #[cfg(test)]
 mod m3_witness_threshold_tests {

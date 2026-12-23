@@ -26,7 +26,7 @@
 //!    counts, so what it approved stops verifying too; read at an
 //!    authenticated earlier moment (`verify_historical_device_binding`), it
 //!    counts if its revocation came after that moment.
-use crate::commitment_record::get_commitment_record;
+use crate::commitment_record::{get_commitment_record, read_valid_record};
 use crate::commitments::CommitmentOutput;
 use hdk::prelude::*;
 use mishpat_integrity::{Commitment, EntryTypes, LinkTypes};
@@ -2258,7 +2258,7 @@ fn inspect_publication_action(
             }
             let entry = match cached {
                 Some(entry) => entry,
-                None => get(signed.as_hash().clone(), GetOptions::default())?
+                None => read_valid_record(signed.as_hash())?
                     .and_then(|record| record.entry().as_option().cloned())
                     .ok_or_else(|| refuse("controller lifecycle entry unavailable — PENDING"))?,
             };
