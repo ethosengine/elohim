@@ -6,7 +6,7 @@
 # 1212 s of release deps before clippy/test).
 # NOTE: Build context should be repo root directory
 # Run: docker build -f doorway/doorway-service/Dockerfile -t doorway .
-FROM rust:1.93-slim-bookworm AS dep-sources
+FROM rust:1.100.0-slim-bookworm AS dep-sources
 
 WORKDIR /app
 
