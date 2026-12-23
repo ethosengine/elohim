@@ -108,6 +108,7 @@ mod follow_status;
 mod lane;
 #[cfg(unix)]
 pub(crate) mod live_host;
+pub(crate) mod signed_build;
 pub(crate) mod verdict_derivation;
 
 fn withheld_lines(withheld: &[WithheldCrossing], policy: &Path) -> Vec<String> {
@@ -2575,6 +2576,15 @@ pub(crate) struct GateVerdict {
     /// derivation, because then no signer is proven.
     #[serde(skip_serializing_if = "Option::is_none")]
     signer_read: Option<SignerReading>,
+    /// The brit build note the row carries, verified offline from the record
+    /// ([`signed_build::judge`]). Evidence only: no reuse or admission decision reads it. Absent
+    /// for a row without one and for a refused one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    signed_build: Option<Box<signed_build::SignedBuild>>,
+    /// Why the row's build note was refused (`<cause>[: detail]`; `held: …` for a note this reader
+    /// does not know). The row stays, as for `derivation_refused`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    signed_build_refused: Option<String>,
 }
 
 /// A row's `signerRead` in words.
@@ -2638,6 +2648,11 @@ fn verdict_from_event(
         verdict_derivation::DerivationClaim::Verified(verified) => (Some(verified), None),
         verdict_derivation::DerivationClaim::Refused(cause) => (None, Some(cause)),
     };
+    let (signed_build, signed_build_refused) = match signed_build::judge(event, device) {
+        signed_build::SignedBuildClaim::None => (None, None),
+        signed_build::SignedBuildClaim::Verified(verified) => (Some(verified), None),
+        signed_build::SignedBuildClaim::Refused(cause) => (None, Some(cause)),
+    };
     Some(GateVerdict {
         host_class: once("hostClass").and_then(gate_class::reported),
         consumer_class: None,
@@ -2658,6 +2673,8 @@ fn verdict_from_event(
         derivation_refused,
         // Read by the caller, which holds the lineage.
         signer_read: None,
+        signed_build,
+        signed_build_refused,
     })
 }
 
@@ -2810,8 +2827,19 @@ fn verdicts(options: &Options) -> PeerResult<ExitCode> {
                 .as_ref()
                 .map(|reading| format!("  signer: {}", signer_line(reading)))
                 .unwrap_or_default();
+            let signed = match (&row.signed_build, &row.signed_build_refused) {
+                (Some(signed), _) => format!(
+                    "  signed build note verified ({}, signer {}, signed duration {} ms)",
+                    signed.signer_binding, signed.signer, signed.duration_ms
+                ),
+                (None, Some(cause)) if cause.starts_with(signed_build::SIGNED_RED) => {
+                    format!("  WARNING signed build note CONTRADICTS this row: {cause}")
+                }
+                (None, Some(cause)) => format!("  signed build note refused: {cause}"),
+                (None, None) => String::new(),
+            };
             println!(
-                "{}  {}  judged commit date: {}  observed: {}  {}s  commit {}{}{}",
+                "{}  {}  judged commit date: {}  observed: {}  {}s  commit {}{}{}{}",
                 short(&row.device),
                 if row.success { "green" } else { "red" },
                 row.at,
@@ -2819,7 +2847,8 @@ fn verdicts(options: &Options) -> PeerResult<ExitCode> {
                 row.seconds,
                 row.commit,
                 derivation,
-                signer
+                signer,
+                signed
             );
         }
     }
