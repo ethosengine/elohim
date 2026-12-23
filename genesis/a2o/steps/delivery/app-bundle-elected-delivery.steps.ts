@@ -505,6 +505,8 @@ function qualifyingAttestations(releaseCid: string): number {
     'james',
     '--builder',
     'matthew',
+    '--soak-secs',
+    String(SOAK_SECS),
   ]);
   if (read.status !== 0) return 0;
   const report = lastJson(read.stdout) as { qualifying?: number };

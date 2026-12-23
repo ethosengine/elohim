@@ -2870,7 +2870,10 @@ async function ensureSecondAttested(world: E2EWorld): Promise<void> {
   while (Date.now() < deadline) {
     const read = runDriver(
       RELEASE_CEREMONY_SCRIPT,
-      ['attestations', releaseCid, '--as', CANARY_PEER, '--builder', 'matthew'],
+      [
+        ...['attestations', releaseCid, '--as', CANARY_PEER],
+        ...['--builder', 'matthew', FLAG_SOAK_SECS, String(SOAK_SECS)],
+      ],
       60_000
     );
     if (read.status === 0) {

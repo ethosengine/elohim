@@ -202,11 +202,13 @@ Verbs:
   promote <channelId> <releaseCid> [--delegation <file>]
   revert <channelId> <priorReleaseCid | manifest.json> [--delegation <file>]
   status <channelId>
-  attestations <releaseCid> [--builder <peerName|agentKey>]
+  attestations <releaseCid> [--builder <peerName|agentKey> [--soak-secs <n>]]
                         count the passing soak reports on the release, without those of the
                         agent that --builder names. Nobody checks that name, so the count is
                         no approval: only elohim-storage's count approves. Without --builder
-                        nobody is excluded: the answer then has diagnosticOnly and no qualifying
+                        nobody is excluded: the answer then has diagnosticOnly and no qualifying.
+                        --soak-secs is the wait the release asks for: a pass that does not show it
+                        is unresolved. Without it no wait is checked, and waitChecked is null
 
 Options:
   --as <peerName>       act as this configured peer (default: first configured, "matthew")
@@ -1612,11 +1614,26 @@ const BUILDER_NOTE =
 export async function attestationCount(
   call: ZomeCall,
   releaseCid: string,
-  builderAgent: string | null
+  builderAgent: string | null,
+  soakSecs: number | null
 ) {
   if (builderAgent === null) return countUnfiltered(call, releaseCid);
-  const { votes, verdicts } = await countQualifying(call, releaseCid, builderAgent);
-  return { note: BUILDER_NOTE, ...votes, whyUnresolved: whyUnresolved(verdicts) };
+  const { votes, verdicts } = await countQualifying(call, releaseCid, builderAgent, soakSecs ?? 0);
+  return {
+    note: BUILDER_NOTE,
+    waitChecked: soakSecs,
+    ...votes,
+    whyUnresolved: whyUnresolved(verdicts),
+  };
+}
+
+/** The wait that `--soak-secs` names, in whole seconds. `null` without the flag. */
+export function soakSecsOf(flags: Flags): number | null {
+  const { 'soak-secs': given, builder } = flags as Partial<Flags>;
+  if (given === undefined) return null;
+  if (builder === undefined) throw new Error('--soak-secs needs --builder');
+  if (!/^\d{1,9}$/.test(given)) throw new Error(`--soak-secs "${given}" is no number of seconds`);
+  return Number(given);
 }
 
 /** The agent key of a configured peer, read from its conductor. */
@@ -1659,13 +1676,14 @@ async function cmdAttestations(
   timeoutMs: number
 ) {
   const builder = builderOf(flags, peers);
+  const soakSecs = soakSecsOf(flags);
   const actingPeer = resolveActingPeer(flags, peers);
   const conn = await conductor(actingPeer.name, actingPeer.admin, actingPeer.app, timeoutMs);
 
   let builderAgent: string | null = null;
   if (builder)
     builderAgent = 'peer' in builder ? await agentOf(builder.peer, timeoutMs) : builder.agent;
-  const evidence = await attestationCount(conn.call, releaseCid, builderAgent);
+  const evidence = await attestationCount(conn.call, releaseCid, builderAgent, soakSecs);
   console.log(
     JSON.stringify(
       {

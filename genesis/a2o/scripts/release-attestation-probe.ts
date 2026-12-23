@@ -231,7 +231,11 @@ async function main() {
     buildInfo: BUILD_INFO,
     outcome: 'pass' as const,
   };
-  const window = () => ({ windowStart: new Date(Date.now() - 600_000), windowEnd: new Date() });
+  const WAIT_SECS = 600;
+  const window = () => {
+    const windowEnd = new Date();
+    return { windowStart: new Date(windowEnd.getTime() - WAIT_SECS * 1000), windowEnd };
+  };
 
   // ---- 0. Extern delivery + FLOOR 1 is real ------------------------------
   const emptyRead = await c.call('get_proven_attestations_for_subject', RELEASE);
@@ -359,10 +363,11 @@ async function main() {
 
   // ---- 4. The third peer counts, through its OWN conductor ----------------
   const deadline = Date.now() + GOSSIP_DEADLINE_SECS * 1000;
-  let { votes: evidence, verdicts } = await countQualifying(c.call, RELEASE, builderAgent);
+  const count = async () => countQualifying(c.call, RELEASE, builderAgent, WAIT_SECS);
+  let { votes: evidence, verdicts } = await count();
   while (Date.now() < deadline && evidence.total < 3) {
     await new Promise(r => setTimeout(r, 15_000));
-    ({ votes: evidence, verdicts } = await countQualifying(c.call, RELEASE, builderAgent));
+    ({ votes: evidence, verdicts } = await count());
     console.log(`  …${c.name} sees ${evidence.linkedCount}/3; qualifying=${evidence.qualifying}`);
   }
 

@@ -2315,17 +2315,33 @@ fn rfc3339(unix: i64) -> String {
 /// `min(soakSecs, MAX_SOAK_WAIT_SECS)` and then making exactly one zome call.
 /// A re-applied channel does not spawn a second observer, because a re-sweep of
 /// an already-applied head is `already_current` and never reaches an apply.
+///
+/// `application` names the one application this observes. When it no longer stands at
+/// the end, nothing is authored: what ran since then was something else.
 pub fn spawn_soak_observer(
     attestor: Arc<SoakAttestor>,
     channel_id: String,
     release_cid: String,
     soak_secs: u64,
-    receipt: AppliedReceipt,
+    application: u64,
+    window_start: i64,
 ) {
     let wait = bounded_soak_wait(soak_secs);
-    let window_start = receipt.applied_at_unix;
+    // The wall clock can be set during the wait, so it gives the start only.
+    let started = std::time::Instant::now();
     tokio::spawn(async move {
         tokio::time::sleep(std::time::Duration::from_secs(wait)).await;
+        let waited = i64::try_from(started.elapsed().as_secs()).unwrap_or(i64::MAX);
+
+        let Some(pending) = super::state::standing_application(&channel_id, application) else {
+            tracing::info!(
+                channel = %channel_id,
+                release_cid = %release_cid,
+                "release-adoption: no soak attestation, because this peer no longer runs what it \
+                 applied when the wait began"
+            );
+            return;
+        };
 
         // The probes. Deliberately few and deliberately about THIS apply: a
         // soak attestation is evidence that the peer kept running the thing it
@@ -2344,9 +2360,6 @@ pub fn spawn_soak_observer(
         // yet running, so the window observed the OLD binary. Reporting that as
         // a passing soak for the new release would be the false evidence the
         // whole threshold arm is built to refuse.
-        let pending = super::state::channel_state(&channel_id)
-            .map(|s| s.pending_restart)
-            .unwrap_or(false);
         let outcome = if pending {
             probes.push(crate::services::release_attestation::ProbeResult::red(
                 "no-restart-pending",
@@ -2366,7 +2379,8 @@ pub fn spawn_soak_observer(
 
         let ctx =
             crate::services::release_attestation::ReleaseAttestationCtx::new(attestor.hc.clone());
-        let soak = attestor.context(&channel_id, window_start, super::state::now_unix());
+        let window_end = window_start.saturating_add(waited);
+        let soak = attestor.context(&channel_id, window_start, window_end);
         match crate::services::release_attestation::author_soak_attestation(
             &ctx,
             &release_cid,
