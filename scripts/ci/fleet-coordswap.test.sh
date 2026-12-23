@@ -20,7 +20,9 @@ curl() {
   body="$(cat "$ROOT/$peer-$apply.json")"
   printf '%s\n200' "$body"
 }
-export -f curl
+# The driver's wait for a peer's next standing pass is recorded, not slept.
+sleep() { printf 'sleep %s\n' "$1" >> "$CALLS"; }
+export -f curl sleep
 export CALLS ROOT
 
 mixed='{"appId":"elohim","apply":false,"roles":[{"role":"imagodei","drifted":true,"applied":false,"error":null},{"role":"lamad","drifted":true,"applied":false,"error":"dnaHashMismatch: wrong lineage"}],"driftedCount":2,"appliedCount":0}'
@@ -209,5 +211,42 @@ for engine_path in "$PATH" "$ROOT/python-path"; do
   [ "$(tail -1 "$CALLS")" = 'two false' ] || fail "a large report kept the roll from the next peer"
 done
 
-echo 'fleet-coordswap: large report, role-error refusal, first-peer stop, clean apply, all-apps, and stranded hosted apps passed'
+# Drift that a waiting standing pass caused heals at the peer's next pass. The driver looks
+# once more after it, then goes on; drift that is still there stops the roll, and a roll
+# waits for three peers at most.
+curl() {
+  local url="${!#}" apply=false peer n
+  case "$url" in *'apply=true'*) apply=true ;; esac
+  peer="${url#http://}"; peer="${peer%%/*}"
+  printf '%s %s\n' "$peer" "$apply" >> "$CALLS"
+  n="$(awk -v p="$peer" '$1==p {n++} END {print n+0}' "$CALLS")"
+  if [ "$apply" = true ]; then cat "$ROOT/settle-applied.json"
+  elif [ "$n" -ge "$HEALS_AT" ]; then cat "$ROOT/settle-clean.json"
+  else cat "$ROOT/settle-drift.json"; fi
+  printf '\n200'
+}
+export -f curl
+printf '%s' '{"apply":false,"apps":[],"primaryAppId":"elohim","driftedCount":8,"appliedCount":0,"pendingCount":8,"blockingErrors":[]}' > "$ROOT/settle-drift.json"
+printf '%s' '{"apply":true,"apps":[],"primaryAppId":"elohim","driftedCount":8,"appliedCount":8,"pendingCount":0,"blockingErrors":[]}' > "$ROOT/settle-applied.json"
+printf '%s' "$all_clean" > "$ROOT/settle-clean.json"
+
+: > "$CALLS"
+HEALS_AT=4 bash "$DRIVER" --happ "$HAPP" --peers one=http://one,two=http://two --apply --all-apps --json > "$ROOT/settle.json" 2>/dev/null \
+  || fail "drift that healed at the next pass stopped the roll"
+one_healed=$'one false\none true\none false\nsleep 330\none false'
+[ "$(cat "$CALLS")" = "$one_healed"$'\n'"${one_healed//one/two}" ] || fail "the second look did not follow one wait, then the next peer"
+jq -e 'length == 2 and all(.verdict == "updated")' "$ROOT/settle.json" >/dev/null || fail "a healed peer was not reported as updated"
+
+: > "$CALLS"
+rc=0
+HEALS_AT=99 bash "$DRIVER" --happ "$HAPP" --peers one=http://one,two=http://two --apply --all-apps --json > "$ROOT/settle.json" 2>/dev/null || rc=$?
+[ "$rc" -eq 1 ] || fail "drift that stayed after the wait returned $rc, expected 1"
+[ "$(cat "$CALLS")" = "$one_healed" ] || fail "drift that stayed was looked at again or reached the next peer"
+
+: > "$CALLS"
+rc=0
+HEALS_AT=4 bash "$DRIVER" --happ "$HAPP" --peers a=http://a,b=http://b,c=http://c,d=http://d --apply --all-apps --json > "$ROOT/settle.json" 2>/dev/null || rc=$?
+[ "$rc" -eq 1 ] && [ "$(grep -c '^sleep' "$CALLS")" -eq 3 ] || fail "a roll waited for more than three peers"
+
+echo 'fleet-coordswap: a second look after the next pass, large report, role-error refusal, first-peer stop, clean apply, all-apps, and stranded hosted apps passed'
 

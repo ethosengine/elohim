@@ -515,7 +515,16 @@ run_status_sweep() {
 # ---------------------------------------------------------------------------
 # Rolling apply: peer by peer, sequential, stop on first failure.
 # ---------------------------------------------------------------------------
+# A standing pass that waited behind the apply can put the previous coordinators
+# back seconds after the swap; the peer's next pass, 300 s on, moves them forward
+# again (alpha, adam, 2026-12-23: the roll stopped there and six peers were never
+# reached). So drift that no error explains gets one more look, after that pass.
+# At most SETTLE_WAITS peers per roll: the pipeline stage ends after 30 minutes.
+SETTLE_SECS=330
+SETTLE_WAITS=3
+
 run_rolling_apply() {
+  local settle_waits_left="${SETTLE_WAITS}"
   local updated_count=0 current_count=0 deferred_count=0 unhealed_count=0
   [ "${JSON_OUT}" -eq 1 ] || { echo "=== fleet-coordswap: rolling apply ==="; echo "happ: ${HAPP_PATH}  app-id: ${APP_ID}"; echo ""; }
 
@@ -610,6 +619,14 @@ run_rolling_apply() {
 
     # Step 3: re-dry-run to verify drift is now 0.
     call_sync "${url}" "false"
+    if [ "${LAST_HTTP_CODE}" = "200" ] && [ "${settle_waits_left}" -gt 0 ] \
+      && [ -z "$(role_errors "${LAST_BODY}")" ] \
+      && [ "$(drifted_count "${LAST_BODY}")" -gt "${hosted_unhealed_count}" ] 2>/dev/null; then
+      settle_waits_left=$((settle_waits_left - 1))
+      echo "${SCRIPT_NAME}: ${name}: $(drifted_count "${LAST_BODY}") roles drifted after the apply; verifying once more in ${SETTLE_SECS}s, after the peer's next standing pass" >&2
+      sleep "${SETTLE_SECS}"
+      call_sync "${url}" "false"
+    fi
     if [ "${LAST_HTTP_CODE}" != "200" ]; then
       local note
       note="$(err_message "${LAST_BODY}")"
