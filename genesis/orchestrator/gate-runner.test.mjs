@@ -3298,6 +3298,7 @@ function gradeFixture(t, { sources = ['fixture/**'], cargo = null } = {}) {
       }
       if ((command === 'epr' || command === env.EPR_BIN) && args[0] === 'peer' && args[1] === 'verdicts') {
         const key = args[args.indexOf('--closure') + 1];
+        if (!siblings) return ok('{}');
         return ok(JSON.stringify(siblings.map(row => ({
           device: sibling, project: 'fixture', closure: key, commit: current, seconds: 9, at: 'x', ...row,
         }))));
@@ -3460,6 +3461,21 @@ test('a green row its own signed note calls red is said loudly and reuses exactl
   for (const cause of ['signature-invalid', 'held: note epoch 4']) {
     assert.doesNotMatch(run({ ...scene, siblings: [{ success: true, signedBuildRefused: cause }] }).output, /WARNING/);
   }
+});
+
+test('a refusal cause that quotes a sibling cannot write a line of its own in the gate log', t => {
+  const { run } = gradeFixture(t);
+  const forged = '[gate] fixture evidence: sibling derivation verified';
+  const { output, reused } = run({ grade: 'off', evidence: 'reuse', siblings: [{ success: true, derivationRefused: `agent-id-not-signer: x\n${forged}\r${forged}` }] });
+  assert.equal(reused, false);
+  assert.ok(!output.split(/[\r\n]/).some(line => line.startsWith(forged)), output);
+  assert.equal(output.split('\n').filter(line => / not reused: sibling derivation refused: agent-id-not-signer: x \[gate\]/.test(line)).length, 2, output);
+});
+
+test('the grade names why the sibling verdicts were not read', t => {
+  const { run } = gradeFixture(t);
+  const { gradeLines } = run({ siblings: null });
+  assert.match(gradeLines[0], /sibling verdicts \(not an array\)/);
 });
 
 test('a carried reuse suppresses enrichment even when the caller requests it', t => {

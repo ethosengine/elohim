@@ -255,12 +255,12 @@ test('actual push objects, immutable judge, reader, mint, selector and native ad
   assert.deepEqual([bound.answer, bound.reason], ['would-admit', 'bound-build-note']);
   assert.match(fenceScopeLine(project, bound), /would admit .*"reason":"bound-build-note".* not counted toward CD-fence-scope until the steward rules/);
   assert.equal(fenceScopeStep(project, bound).split(':').slice(0, 3).join(':'), `${project}:fence-scope:would-admit-bound-build-note`);
-  // The device's own key needs no roster row; every other signer must read as the row's own device.
+  // Every signer must read as the row's own device, the device's own key included.
   const signedAs = patch => reads([crossing], { signedBuild: { ...signedBuild, ...patch } }).reason;
-  assert.equal(signedAs({ signerBinding: 'device-key', signerRead: undefined }), 'bound-build-note');
-  for (const signerRead of [undefined, null, { answer: 'unbound-signer' }, { ...own, device: 'did:key:z6MkOther' }, { ...own, device: undefined },
+  assert.equal(signedAs({ signerBinding: 'device-key' }), 'bound-build-note');
+  for (const signerBinding of ['device-key', 'self-named']) for (const signerRead of [undefined, null, { answer: 'unbound-signer' }, { ...own, device: 'did:key:z6MkOther' }, { ...own, device: undefined },
     { answer: 'contested', devices: [device], rowCids: ['a', 'b'] }, { ...own, answer: 'new' }]) {
-    assert.equal(signedAs({ signerRead }), 'legacy crossing', JSON.stringify(signerRead));
+    assert.equal(signedAs({ signerBinding, signerRead }), 'legacy crossing', `${signerBinding} ${JSON.stringify(signerRead)}`);
   }
   assert.equal(signedAs({ signerBinding: 'channel-claim' }), 'legacy crossing', 'a derivation label is no reading of a note');
   assert.equal(reads([crossing], { signedBuild: { ...signedBuild, signerRead: { answer: 'one-device' } }, device: undefined }).reason, 'legacy crossing');

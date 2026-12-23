@@ -259,15 +259,17 @@ The record to check exists: each release in the bin store carries `provenance.so
 Signed rows today (corrected 2026-12-23). A typed row with a signed derivation is written by two
 producers: a green `orchestrator` run with `GATE_SOURCE_VIEW=on`, and a granted green carry of
 `eprfs-live-corpus` (CLAUDE.md, gate knobs, `GATE_EVIDENCE=reuse`). Every other recorded gate, the
-long ones included, writes an untyped row that carries the signed brit build note its run made
-(station F1r-long-gates). `epr peer verdicts` verifies that note and prints `signedBuild`, or
-`signedBuildRefused` with the cause.
+long ones included, writes an untyped row, and beside it the signed brit build note its run made when
+there is one to send (station F1r-long-gates). A row also crosses without a note: when the inputs or
+HEAD changed during the run, when the note could not be read back as this verdict's own, when a red
+kept an earlier green, or when the writer is older than the note. `epr peer verdicts` verifies a note
+that is there and prints `signedBuild`, or `signedBuildRefused` with the cause.
 
 A build note says one key recorded this success or failure for this step, closure key and commit, at
 this time and for this long. It names no method, no projected input and no determinism, so it is not
 a derivation. It does not sign the row's `carry`, `grant`, `hostClass`, `observedAt` or `seconds`; the
-reader refuses a row whose `observedAt` is not the signed time to the whole second, and prints the
-signed duration.
+reader refuses the note, never the row, when the row's `observedAt` is not the signed time to the whole
+second, and it prints the signed duration.
 
 Nor does it prove who signed. The row names no signer, so the reader takes the key from the note
 itself, and "verified" means that some self-named key signed these values. That detects accidental
@@ -285,15 +287,13 @@ That ruling's reason is that a signed row's integrity does not depend on the dae
 For these rows it still does, as said above, unless the signer reads as the row's own device.
 Step 2 of section 2.2 says "typed row", and question 3 was ruled in those words. Until it is
 answered, the shadow admits such a row across a crossing change with its own reason,
-`bound-build-note`, only when the note's signer reads as the row's own device: `device-key`, or
-`one-device` naming that device. A signer that is unbound, contested or another device's supplies
-nothing. That reading is not counted toward CD-fence-scope. If the answer is no, step
-2 still admits almost nothing for the long gates; that cost is in section 6 and ruling 3. (b) When a
-row says green and its signed note says red, the gate prints a warning that names the signing key and
+`bound-build-note`, only when `signerRead` is `one-device` and names the row's own device. That rule
+holds for a `device-key` note too: a device key the roster reads as contested or unbound supplies
+nothing, and nor does a missing reading or another device's key. Such an admission is not counted
+toward CD-fence-scope. If the answer is no, step 2 still admits almost nothing for the long gates;
+that cost is in section 6 and ruling 3. (b) When a row says green and its signed note says red, the gate prints a warning that names the signing key and
 the shadow refuses the row, but reuse is decided as before. Anyone who relays the row can sign such a
-note with a fresh key, so it is a warning and not proof. Should it veto reuse? (c) `device-key`
-supplies the binding whatever `signerRead` says, so a device key the roster reads as `contested` or
-`unbound-signer` still does. Should the roster reading win there?
+note with a fresh key, so it is a warning and not proof. Should it veto reuse?
 
 ### 3.4 The sibling's minting commit (F3)
 

@@ -61,6 +61,7 @@ import {
   siblingGovernanceChange,
   clearSiblingGovernanceCache,
   clearMisplacedSaid,
+  SIBLING_READ_MAX_BUFFER,
   siblingVerdicts,
   signerIdentity,
   stepFingerprints,
@@ -2717,6 +2718,7 @@ test('runProject reuses without executing or attesting and observes run-kind=reu
     [isFind, { status: 0, stdout: JSON.stringify([greenRow]) }],
     signerReply,
     [(bin, args) => bin === 'git' && args[0] === 'diff', { status: 0, stdout: '' }],
+    [isPeerVerdicts, { status: 0, stdout: '[]' }],
     [(bin) => bin === 'epr', { status: 0, stdout: '' }],
   ]);
   const lines = [];
@@ -3004,6 +3006,52 @@ test('own green plus a sibling red for the same closure does not reuse, on the T
     : { status: 0, stdout: '' });
   assert.deepEqual(decideReuse(project, evidence, context, { root: '/r', env: {}, spawn }), { reuse: false, why: 'sibling verdict is red' });
   assert.equal(decideReuse(project, evidence, context, { root: '/r', env: {}, spawn: () => ({ status: 0, stdout: '[]' }) }).reuse, true);
+});
+
+test('an answer about siblings that cannot be read whole refuses this workspace\'s own green too', async t => {
+  const { decideReuse } = await import('./gate-runner.mjs');
+  const root = mkdtempSync(join(tmpdir(), 'gate-sibling-answer-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const env = { BIN_STORE: fixtureBinStore(root) };
+  const head = join(env.BIN_STORE, 'epr/bafyreifixturehead/epr');
+  const evidence = { project: project.name, key: 'k', rows: [greenRow], dirty: false, unverifiable: [] };
+  const context = { mode: 'reuse', enabled: true, selfId: greenRow.attestation.agentId, selectorCheck: () => ({ ok: true }) };
+  let read;
+  const decide = reply => decideReuse(project, evidence, context, { root, env, observe: seen => { read = seen; },
+    spawn: (bin, args, options) => (args[0] === 'peer' ? (reply ? reply() : spawnSync(bin, args, options)) : { status: 0, stdout: '[]' }) });
+  // A real child process, as the reader meets it. An honest answer past node's default 1 MiB is read whole.
+  const red = { ...siblingGreen, project: project.name, closure: 'k', success: false, attestationId: 'x'.repeat(60_000) };
+  writeFileSync(join(root, 'reds.json'), JSON.stringify(Array(20).fill(red)));
+  writeFileSync(head, `#!/bin/sh\nexec cat '${root}/reds.json'\n`);
+  const whole = decide();
+  assert.equal(read.error, null);
+  assert.deepEqual(whole, { reuse: false, why: 'sibling verdict is red' });
+  // Past the reader's own limit whatever the answer held is lost, a red included.
+  writeFileSync(head, `#!/bin/sh\nexec head -c ${SIBLING_READ_MAX_BUFFER + 1} /dev/zero\n`);
+  const lost = decide();
+  assert.deepEqual([read.candidates, read.error.kind], [[], 'overflow']);
+  assert.equal(lost.reuse, false);
+  assert.match(lost.why, /^sibling verdicts unreadable \(the answer is over 64 MiB\), so a sibling red could be hidden$/);
+  for (const [script, why] of [['echo "[{"', /^sibling verdicts unreadable \(.+\), so/], ['echo "{}"', /\(not an array\)/], ['exit 0', /^sibling verdicts unreadable/]]) {
+    writeFileSync(head, `#!/bin/sh\n${script}\n`);
+    const decision = decide();
+    assert.equal(decision.reuse, false, script);
+    assert.match(decision.why, why);
+    assert.doesNotMatch(decision.why, /\n/);
+  }
+  // A sibling that could not be asked at all is existing policy, and stays: own reuse stands.
+  for (const [kind, reply] of [
+    ['timeout', () => timedOut('SIGTERM')],
+    ['spawn', () => ({ status: null, error: Object.assign(new Error('spawnSync epr ENOENT'), { code: 'ENOENT' }) })],
+    ['exit', () => ({ status: 2, stdout: '', stderr: 'not a device' })],
+  ]) {
+    assert.equal(decide(reply).reuse, true, kind);
+    assert.equal(read.error.kind, kind);
+  }
+  // Without an own green the reason stays the reader's old one.
+  writeFileSync(head, '#!/bin/sh\necho "{}"\n');
+  evidence.rows = [];
+  assert.deepEqual(decide(), { reuse: false, why: 'no attestation for this closure yet' });
 });
 
 test('a gate with no native Task runs rather than reuse a typed sibling row, and says why on both lines', async t => {
@@ -4301,34 +4349,36 @@ test('gate-only projects have a tree-bound landing identity but still no reusabl
 });
 
 // ---- F1r-long-gates: the signed build note on the crossing row
-// brit's frozen epoch-3 note as it stores it (brit-epr/tests/fixtures/frozen-v3). The Rust reader's
-// tests verify the signature of this same JSON (epr-cli src/peer/signed_build/tests.rs), so a slot
-// that decodes to it is one that reader can check.
-const FROZEN_NOTE = JSON.parse('{"body":{"agentId":"ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c","buildDurationMs":1200,"builtAt":"2026-11-06T00:00:00Z","commit":"0123456789abcdef0123456789abcdef01234567","hardwareProfile":{"arch":"x86_64"},"inputsHash":"closure-1","manifestCid":[1,85,30,32,13,25,117,33,217,164,135,96,87,109,161,200,125,253,130,138,96,211,151,234,30,22,249,42,91,124,68,180,244,6,12,225],"outputCid":[1,113,18,32,193,154,121,127,161,253,89,12,210,229,180,45,28,245,242,70,226,155,145,104,78,47,135,64,75,129,220,52,92,122,86,160],"stepName":"test:signature-vectors","success":true},"epoch":3,"key":[237,1,234,74,108,99,226,156,82,10,190,245,80,123,19,46,197,249,149,71,118,174,190,190,123,146,66,30,234,105,20,70,210,44],"scheme":0,"sig":[118,212,52,34,248,99,64,127,29,1,241,135,63,162,27,17,107,37,231,202,80,105,27,4,175,12,240,211,254,219,8,90,23,63,189,74,104,246,233,96,202,253,128,139,58,94,254,67,188,61,104,161,219,44,220,11,171,100,56,158,87,11,17,14]}');
-const NOTE_COMMIT = FROZEN_NOTE.body.commit;
+// The slot a real gate note crossed in: `brit-build-ref` 0.3.24 signed it for `gate:steward-node`, and
+// it is the `env:buildNote` of epr-cli tests/fixtures/signed-verdict-row.json, whose signature the
+// Rust reader's tests verify (epr-cli tests/peer.rs). A slot equal to it is one that reader can check.
+const GATE_SLOT = 'eyJib2R5Ijp7ImFnZW50SWQiOiI0MmVmN2FkNjA1NzUzM2E4ZDg5MjY0YjNiNTEyMmRhZjBlNzlmOGI2NDYwYTk3ZmYxMTQ2YWE0MGMwMzZmNjc3IiwiYnVpbGREdXJhdGlvbk1zIjo2MTI1MCwiYnVpbHRBdCI6IjIwMjYtMTItMjNUMDU6MTY6MTcuNjIyMTE4NjIzKzAwOjAwIiwiY29tbWl0IjoiMjU3NWZjZjhkZjI5MjE0MDRlZmE5ZjA2MjBmNDg1NzU3NDhiZjIzOCIsImhhcmR3YXJlUHJvZmlsZSI6e30sImlucHV0c0hhc2giOiJmaXh0dXJlLWNsb3N1cmUiLCJtYW5pZmVzdENpZCI6WzEsODUsMzAsMzIsMTY3LDE5NiwyMTMsNzEsMTE4LDI1MiwxNzcsMTIxLDI0MCw3MiwxMTQsMTM1LDEwMiwxNjUsNDUsMTE3LDIyMCw2OSwxMiwxOTQsMTY1LDcsNDMsMTI2LDQ0LDM1LDEzOCwxNjksMTc4LDIwNywyNDMsMTgyXSwib3V0cHV0Q2lkIjpbMSwxMTMsMTgsMzIsOTMsMTY2LDEzMiwxNTAsMTEyLDIxNSw1MCwyMTIsODYsMTE1LDQ5LDksOTksMTA3LDE2MCwyMjksMTA1LDgzLDQzLDY4LDEzNSwxMTksMzUsMTE4LDE4MCwxNTEsMjMyLDEwMSwxMTcsOTQsMTgyLDI0Nl0sInN0ZXBOYW1lIjoiZ2F0ZTpzdGV3YXJkLW5vZGUiLCJzdWNjZXNzIjp0cnVlfSwiZXBvY2giOjMsImtleSI6WzIzNywxLDY2LDIzOSwxMjIsMjE0LDUsMTE3LDUxLDE2OCwyMTYsMTQ2LDEwMCwxNzksMTgxLDE4LDQ1LDE3NSwxNCwxMjEsMjQ4LDE4Miw3MCwxMCwxNTEsMjU1LDE3LDcwLDE3MCw2NCwxOTIsNTQsMjQ2LDExOV0sInNjaGVtZSI6MCwic2lnIjpbMTI4LDEwOSw0MSw3OSwxOTgsMjAyLDEzMCw5NywyMzYsMjIxLDE3OSw1NCwxMTUsMCw1OCwxODksNzYsMTYxLDE1MCwxMDQsMjI4LDIzOSwxMDcsNzMsMTc0LDEyMSwxNjEsMiwxNzYsMTM4LDE1NCwyMzAsMjE0LDQzLDEzMCwxMTcsMjA2LDUyLDEzOCwxNDgsMTM1LDEyMyw2LDg1LDcwLDEzMiw5MiwxOTYsMTA3LDE3NiwxNTEsMTc2LDIwNywxMzMsMTkxLDgyLDE0OSwyMTksNTQsMTMxLDUwLDE1MCwxMTQsMTNdfQ';
+const GATE_NOTE = JSON.parse(Buffer.from(GATE_SLOT, 'base64url').toString('utf8'));
+const GATE_NOTE_CID = 'bafyreicoycqk34756udu5rnoydxp7q7kbq5ynq4wdcpc4sot5pf6oeuuhi';
+const noteProject = { ...project, name: 'steward-node' };
+const NOTE_COMMIT = GATE_NOTE.body.commit;
 /** The flat view `brit-build-ref build get` prints for a stored note. */
-const viewOf = ({ body, ...envelope }, cid = 'bafyreinote') => ({ ...body, ...envelope, cid });
+const viewOf = ({ body, ...envelope }, cid = GATE_NOTE_CID) => ({ ...body, ...envelope, cid });
 const crossedNote = args => {
   const slot = args.find(arg => arg.startsWith('buildNote='));
   return slot ? JSON.parse(Buffer.from(slot.slice('buildNote='.length), 'base64url').toString('utf8')) : null;
 };
 
 test('the buildNote slot is the stored note, unflattened, and only ever this verdict\'s own', () => {
-  const step = 'signature-vectors';
-  const view = { ...viewOf(FROZEN_NOTE), stepName: `gate:${step}` };
-  const row = { project: { name: step }, closure: 'closure-1', commit: NOTE_COMMIT, success: true, attestationId: 'bafyreinote' };
-  const slot = buildNoteSlot(viewOf(FROZEN_NOTE), row);
-  assert.match(slot, /^[A-Za-z0-9_-]+$/);
-  assert.deepEqual(JSON.parse(Buffer.from(slot, 'base64url').toString('utf8')), FROZEN_NOTE);
-  assert.ok(buildNoteSlot(view, row));
-  // An older brit prints no \`cid\`; the reader compares the re-encoded note's CID itself.
+  const view = viewOf(GATE_NOTE);
+  const row = { project: noteProject, closure: 'fixture-closure', commit: NOTE_COMMIT, success: true, attestationId: GATE_NOTE_CID };
+  assert.equal(buildNoteSlot(view, row), GATE_SLOT);
+  // An older brit prints no `cid`; the reader compares the re-encoded note's CID itself.
   const { cid: _cid, ...uncidded } = view;
-  assert.ok(buildNoteSlot(uncidded, row));
+  assert.equal(buildNoteSlot(uncidded, row), GATE_SLOT);
   for (const [why, note, other] of [
     ['no note', null, {}],
     ['a note another put replaced', { ...view, cid: 'bafyreiother' }, {}],
     ['no attestation id', view, { attestationId: undefined }],
     ['another closure', view, { closure: 'closure-2' }],
+    ['another gate', view, { project }],
+    ['a step that is no gate', { ...view, stepName: 'steward-node' }, {}],
+    ['no step', { ...view, stepName: undefined }, {}],
     ['another commit', view, { commit: 'f'.repeat(40) }],
     ['a stored green under a red verdict', view, { success: false }],
     ['a signed red under a green verdict', { ...view, success: false }, {}],
@@ -4341,19 +4391,19 @@ function recordAndCross({ success, stored = null, readBack = note => note, help 
   let note = stored;
   const fake = fakeSpawn([
     [isGet, () => ({ status: 0, stdout: note ? JSON.stringify(readBack(note)) : '', stderr: '' })],
-    [isSigner, { status: 0, stdout: JSON.stringify({ agentId: FROZEN_NOTE.body.agentId }) }],
+    [isSigner, { status: 0, stdout: JSON.stringify({ agentId: GATE_NOTE.body.agentId }) }],
     [isPut, (_bin, args) => {
-      note = { ...viewOf(FROZEN_NOTE), stepName: attestationStep(project), success: args[args.indexOf('--success') + 1] === 'true' };
-      return { status: 0, stdout: 'bafyreinote\n', stderr: '' };
+      note = { ...viewOf(GATE_NOTE), success: args[args.indexOf('--success') + 1] === 'true' };
+      return { status: 0, stdout: `${GATE_NOTE_CID}\n`, stderr: '' };
     }],
     [isRevParse, { status: 0, stdout: `${NOTE_COMMIT}\n` }],
     [(bin, args) => bin === 'epr' && args[1] === 'leases', { status: 0, stdout: '{"standing":"device"}' }],
     [(bin, args) => bin === 'epr' && args.includes('--help'), { status: 0, stdout: `usage: epr flow note ${help}\n` }],
     [(bin, args) => bin === 'epr' && args[1] === 'note', { status: 0, stdout: '' }],
   ]);
-  const put = recordEvidence(project, 'closure-1', { success, seconds: 2, commit: NOTE_COMMIT, buildRefBin: '/x/brit-build-ref',
+  const put = recordEvidence(noteProject, 'fixture-closure', { success, seconds: 2, commit: NOTE_COMMIT, buildRefBin: '/x/brit-build-ref',
     root: '/repo', dirty: false, spawn: fake.spawn, warn() {} });
-  assert.equal(emitGateVerdict(project, 'closure-1', { success, seconds: 2, commit: 'HEAD', put: forge(put), root: '/repo',
+  assert.equal(emitGateVerdict(noteProject, 'fixture-closure', { success, seconds: 2, commit: 'HEAD', put: forge(put), root: '/repo',
     env: {}, spawn: fake.spawn, warn() {}, capabilityCache: new Map() }), true);
   const crossed = fake.calls.find(call => call.bin === 'epr' && call.args[1] === 'note' && !call.args.includes('--help')).args;
   return { put, crossed };
@@ -4364,22 +4414,22 @@ test('an ordinary green and an ordinary red each cross their own signed note, an
     const { crossed } = recordAndCross({ success });
     const note = crossedNote(crossed);
     assert.equal(note.body.success, success);
-    assert.equal(note.body.stepName, 'gate:elohim-storage');
-    assert.deepEqual(note.sig, FROZEN_NOTE.sig);
-    assert.ok(crossed.includes('attestationId=bafyreinote') && crossed.includes('observedAt=2026-11-06T00:00:00Z'));
+    assert.equal(note.body.stepName, 'gate:steward-node');
+    assert.deepEqual(note.sig, GATE_NOTE.sig);
+    assert.ok(crossed.includes(`attestationId=${GATE_NOTE_CID}`) && crossed.includes('observedAt=2026-12-23T05:16:17Z'));
     assert.ok(!crossed.some(arg => arg.startsWith('agentId=')), 'an agentId slot would move carry admission');
   }
 });
 
 test('a red that kept an earlier green never crosses the stored green\'s note', () => {
-  const stored = { ...viewOf(FROZEN_NOTE), stepName: attestationStep(project) };
+  const stored = { ...viewOf(GATE_NOTE) };
   const { put, crossed } = recordAndCross({ success: false, stored });
   assert.equal(put.keptGreen, true);
   assert.equal(put.buildNote, undefined);
   assert.equal(crossedNote(crossed), null);
   assert.ok(crossed.includes('success=false'));
   // Even a caller that handed the stored green on could not put it beside a red.
-  const forged = recordAndCross({ success: false, stored, forge: kept => ({ ...kept, stdout: 'bafyreinote', builtAt: stored.builtAt, buildNote: stored }) });
+  const forged = recordAndCross({ success: false, stored, forge: kept => ({ ...kept, stdout: GATE_NOTE_CID, builtAt: stored.builtAt, buildNote: stored }) });
   assert.equal(crossedNote(forged.crossed), null);
 });
 
