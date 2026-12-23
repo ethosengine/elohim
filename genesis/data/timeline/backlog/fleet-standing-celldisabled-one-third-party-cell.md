@@ -13,6 +13,36 @@ jobs: [elohim-edge]
 tags: [fleet, conductor, cell-disabled, projection-reconcile, feedback-projector, alpha]
 ---
 
+**DELTA 2026-12-23 (NextGen CI/CD epic): the window is shorter on fork pin `993cf597a`, and the roll still does not see
+it. Status stays open.**
+
+*What happened.* Edge 2016 (dev `e4bcbc19d`) restarted all seven alpha conductors, one peer at a time, about 12:30Z to
+13:08Z, and ended with 7/7 rollout testcases passed. `/p2p/status` on doorway-alpha read caught up, and alpha was called
+healthy at 13:16Z. In that same quarter of an hour genesis 1848 got `CellDisabled` from the conductors of adam, eve and
+gertrude (susan's error came from a remote `get_links` and names adam's agent key, not susan's own), and edge 2017 read
+`cell-disabled` for the landing page's head record through both doorways. A second roll had already been started on the
+word "healthy"; its author stopped the push before it left.
+
+*Recovery.* Nobody intervened. By the peers' reading of `elohim_conductor_cell_running`, six of seven were back by about
+13:36Z, the ones on node shem after 32 to 36 minutes, and adam still read 0 since 13:04Z. `elohim.host` last answered
+`CellDisabled` for that head record at 13:37Z and answered 200 seven times in a row from then to 13:39Z. So minutes, not
+the 56 min to 6 h that the rollout evidence still prints as its baseline (read at pin `25dd2d0be`). The metric readings
+are the peers' reports; the two doorway readings were made from the ThinkPad.
+
+*What is missing.*
+1. The per-peer roll gate (`scripts/ci/peer-roll-gate.sh`) releases on projection sweeps and throttling, so the roll
+   moves to the next peer while the last one's cells are still disabled. Several peers were down together that way.
+2. `/p2p/status` says nothing about cells, so "caught up" is not "healthy". The reading that is:
+   `min(elohim_conductor_cell_running)` is 1 on every peer.
+3. The evidence step `scripts/ci/measure-conductor-roll.sh` ran at the end of the roll, before the cells were back, and
+   measured 0 of 7: six "incomplete storage capture", one with no "RUNNING again" line yet.
+
+*Next step.* Make a peer's `min(elohim_conductor_cell_running) == 1` a leg of its roll gate, or, while the wait is this
+long, a check at the end of the roll that names the peers still at 0. A gate leg makes a roll longer by up to that wait
+for each peer, against today's 900 s ceiling and shared budget, so its bound has to be chosen from measured recoveries.
+
+---
+
 **DELTA 2026-09-22 (ci-wallclock lane): root cause of the hours-long post-restart window found; fix written and
 unit-tested in the fork, NOT deployed. Status stays open until a conductor image carrying it rolls and the per-pod
 recovery times are re-read.**
