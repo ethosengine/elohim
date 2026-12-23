@@ -4392,14 +4392,15 @@ test('a note that is unverified, unbound to its commit or undated leaves the row
 });
 
 test('no reuse decision moves with the signed build note, whatever the reader said of it', () => {
-  const signedBuild = { note: 'bafyreinote', signer: `ed01${'cd'.repeat(32)}`, signerBinding: 'channel-claim', builtAt: 'x', durationMs: 1 };
+  const signedBuild = { note: 'bafyreinote', signer: `ed01${'cd'.repeat(32)}`, signerBinding: 'self-named', signerRead: { answer: 'unbound-signer' }, builtAt: 'x', durationMs: 1 };
+  const own = { ...signedBuild, signerRead: { answer: 'one-device', device: siblingGreen.device, rowCid: 'bafyreirow' } };
   for (const base of [siblingGreen, { ...siblingGreen, success: false }]) {
     const decide = extra => {
       const { row: _row, ...decision } = reusableHit(typedSiblingEvidence, { ...reuseContext, candidates: [{ ...base, ...extra }], admitCandidate: () => true });
       return decision;
     };
     const without = decide({});
-    for (const extra of [{ signedBuild }, { signedBuildRefused: 'signature-invalid' }, { signedBuildRefused: 'held: note epoch 4' },
+    for (const extra of [{ signedBuild }, { signedBuild: own }, { signedBuildRefused: 'signature-invalid' }, { signedBuildRefused: 'held: note epoch 4' },
       { signedBuildRefused: 'signed-red: the note is authentic' }]) assert.deepEqual(decide(extra), without);
     assert.equal(without.reuse, base.success);
   }

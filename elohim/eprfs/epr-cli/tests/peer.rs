@@ -2237,18 +2237,24 @@ fn peer_verdicts_says_whose_key_signed_a_derivation() {
 /// scratch repository (F1r-long-gates): the whole writer path but the flow append.
 const SIGNED_ROW: &str = include_str!("fixtures/signed-verdict-row.json");
 
+/// The row [`SIGNED_ROW`] makes, as folded from the device `via`.
+fn signed_row(via: &str) -> FlowEvent {
+    let fixture: serde_json::Value = serde_json::from_str(SIGNED_ROW).unwrap();
+    let mut event = gate_verdict_record("steward-node", "x", LANDING_TREE, true, Some(via));
+    let folded = event.classified_as.pop().unwrap();
+    event.classified_as.truncate(4);
+    for slot in fixture["slots"].as_array().unwrap() {
+        event.classified_as.push(slot.as_str().unwrap().into());
+    }
+    event.classified_as.push(folded);
+    event
+}
+
 #[test]
 fn peer_verdicts_verifies_the_signed_build_note_a_plain_verdict_carries() {
     let (_keys, a, b) = household();
     let a_did = a.key.did_key();
-    let fixture: serde_json::Value = serde_json::from_str(SIGNED_ROW).unwrap();
-    let mut signed = gate_verdict_record("steward-node", "x", LANDING_TREE, true, Some(&a_did));
-    let via = signed.classified_as.pop().unwrap();
-    signed.classified_as.truncate(4);
-    for slot in fixture["slots"].as_array().unwrap() {
-        signed.classified_as.push(slot.as_str().unwrap().into());
-    }
-    signed.classified_as.push(via);
+    let signed = signed_row(&a_did);
     let mut plain = signed.clone();
     plain
         .classified_as
@@ -2278,16 +2284,22 @@ fn peer_verdicts_verifies_the_signed_build_note_a_plain_verdict_carries() {
         serde_json::json!({
             "note": env_slot(&signed, "attestationId"),
             "signer": "ed0142ef7ad6057533a8d89264b3b5122daf0e79f8b6460a97ff1146aa40c036f677",
-            "signerBinding": "channel-claim",
+            "signerBinding": "self-named",
             "builtAt": "2026-12-23T05:16:17.622118623+00:00",
             "durationMs": 61250,
+            "signerRead": {"answer": "unbound-signer"},
         })
     );
     // No derivation is claimed, and the row with its note is otherwise the row without one.
     let mut stripped = rows[0].clone();
     stripped.as_object_mut().unwrap().remove("signedBuild");
     assert_eq!(stripped, rows[1]);
-    for absent in ["signedBuild", "signedBuildRefused", "derivation"] {
+    for absent in [
+        "signedBuild",
+        "signedBuildRefused",
+        "derivation",
+        "signerRead",
+    ] {
         assert!(rows[1].get(absent).is_none(), "{absent}");
     }
     // A tampered row stays, unsigned, and names why.
@@ -2296,9 +2308,10 @@ fn peer_verdicts_verifies_the_signed_build_note_a_plain_verdict_carries() {
     assert!(why.starts_with("commit-mismatch"), "{why}");
     let text = ask(false);
     assert!(
-        text.contains("signed build note verified (channel-claim, signer ed0142ef7ad6"),
+        text.contains("signed build note verified (self-named, signer ed0142ef7ad6"),
         "{text}"
     );
+    assert!(text.contains("  note signer: unbound-signer"), "{text}");
     assert!(
         text.contains("signed build note refused: commit-mismatch"),
         "{text}"
@@ -2307,6 +2320,186 @@ fn peer_verdicts_verifies_the_signed_build_note_a_plain_verdict_carries() {
     assert_eq!(text.lines().count(), 4, "one line for each row: {text}");
     assert!(!text.contains('\u{1b}'), "{text:?}");
     assert!(text.contains("time-unreadable"), "{text}");
+}
+
+/// [`signed_row`] with its build note signed by `key` instead.
+fn build_noted_by(via: &str, key: &DeviceKey) -> FlowEvent {
+    use base64::Engine;
+    use eprfs_core::BlobCid;
+    fn as_bytes<S: serde::Serializer>(bytes: &[u8], to: S) -> Result<S::Ok, S::Error> {
+        to.serialize_bytes(bytes)
+    }
+    #[derive(serde::Serialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Body {
+        commit: String,
+        manifest_cid: cid::Cid,
+        step_name: String,
+        inputs_hash: String,
+        output_cid: cid::Cid,
+        agent_id: String,
+        hardware_profile: serde_json::Value,
+        build_duration_ms: u64,
+        built_at: String,
+        success: bool,
+    }
+    #[derive(serde::Serialize)]
+    struct Note {
+        epoch: u16,
+        scheme: u16,
+        #[serde(serialize_with = "as_bytes")]
+        key: Vec<u8>,
+        #[serde(serialize_with = "as_bytes")]
+        sig: Vec<u8>,
+        body: Body,
+    }
+    let b64 = base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    let mut event = signed_row(via);
+    let mut stored: serde_json::Value =
+        serde_json::from_slice(&b64.decode(env_slot(&event, "buildNote")).unwrap()).unwrap();
+    let multikey = elohim_epr::signature::Multikey::ed25519(&key.public_key_bytes());
+    let agent: String = multikey
+        .key_bytes()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    let text = |name: &str| stored["body"][name].as_str().unwrap().to_string();
+    let link = |name: &str| {
+        let bytes: Vec<u8> = serde_json::from_value(stored["body"][name].clone()).unwrap();
+        cid::Cid::try_from(bytes.as_slice()).unwrap()
+    };
+    let body = Body {
+        commit: text("commit"),
+        manifest_cid: link("manifestCid"),
+        step_name: text("stepName"),
+        inputs_hash: text("inputsHash"),
+        output_cid: link("outputCid"),
+        agent_id: agent.clone(),
+        hardware_profile: stored["body"]["hardwareProfile"].clone(),
+        build_duration_ms: stored["body"]["buildDurationMs"].as_u64().unwrap(),
+        built_at: text("builtAt"),
+        success: true,
+    };
+    let (_, signed) = BlobCid::encode_manifest(&body).unwrap();
+    let transcript = elohim_epr::signature::signing_transcript(
+        b"brit:build@3:",
+        3,
+        0,
+        multikey.as_bytes(),
+        &signed,
+    )
+    .unwrap();
+    let note = Note {
+        epoch: 3,
+        scheme: 0,
+        key: multikey.as_bytes().to_vec(),
+        sig: key.sign(&transcript).to_vec(),
+        body,
+    };
+    stored["body"]["agentId"] = agent.into();
+    stored["key"] = serde_json::json!(note.key);
+    stored["sig"] = serde_json::json!(note.sig);
+    let cid = BlobCid::encode_manifest(&note).unwrap().0.to_string();
+    set_env_slot(&mut event, "attestationId", &cid);
+    set_env_slot(&mut event, "buildNote", &b64.encode(stored.to_string()));
+    event
+}
+
+/// A build note names its own signer, so only the roster can say whose key that is. The answer is
+/// the one a derivation gets: one device, contested or unbound. A key bound to another device than
+/// the row's own reads as that other device, and the line says so.
+#[test]
+fn peer_verdicts_says_whose_key_signed_a_build_note() {
+    let (keys, a, b) = household();
+    let (a_did, b_did) = (a.key.did_key(), b.key.did_key());
+    let load =
+        |name: &str| DeviceKey::load_or_generate(&keys.path().join(name).join("key.seed")).unwrap();
+    let (clone, own_clone) = (load("clone"), load("own-clone"));
+    append(
+        b.checkout.path(),
+        [
+            build_noted_by(&a_did, &clone),
+            build_noted_by(&a_did, &a.key),
+            build_noted_by(&a_did, &own_clone),
+        ],
+    );
+    let roster = SidecarRoster::open(b.checkout.path(), HANDLE).unwrap();
+    let own_row = roster
+        .append(signer_binding(&a.key, &a.key, &own_clone))
+        .unwrap()
+        .to_string();
+    let ask = |extra: &[&str]| -> String {
+        let mut args = vec!["peer", "verdicts", "--project", "steward-node"];
+        args.extend(["--closure", "fixture-closure", "--root", b.root()]);
+        args.extend(extra);
+        let out = b.epr(&args);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "{stderr}");
+        String::from_utf8(out.stdout).unwrap()
+    };
+    // The clone's reading, after checking the two rows nothing below changes.
+    let clone_read = || -> serde_json::Value {
+        let rows: Vec<serde_json::Value> = serde_json::from_str(&ask(&["--json"])).unwrap();
+        assert_eq!(rows.len(), 3, "{rows:#?}");
+        let notes: Vec<_> = rows.iter().map(|row| &row["signedBuild"]).collect();
+        let bindings: Vec<_> = notes.iter().map(|note| &note["signerBinding"]).collect();
+        assert_eq!(bindings, ["self-named", "device-key", "self-named"]);
+        assert_eq!(notes[1]["signerRead"]["answer"], "one-device");
+        assert_eq!(notes[1]["signerRead"]["device"], a_did.as_str());
+        assert_eq!(
+            notes[2]["signerRead"],
+            serde_json::json!({"answer": "one-device", "device": a_did, "rowCid": own_row})
+        );
+        // `signerRead` beside the row is a derivation's, and no row here carries one.
+        assert!(rows.iter().all(|row| row.get("signerRead").is_none()));
+        notes[0]["signerRead"].clone()
+    };
+    let lines = || -> Vec<String> { ask(&[]).lines().map(str::to_string).collect() };
+    let foreign = "(NOT this row's device)";
+
+    assert_eq!(
+        clone_read(),
+        serde_json::json!({"answer": "unbound-signer"})
+    );
+    let text = lines();
+    assert!(
+        text[0].contains("  note signer: unbound-signer"),
+        "{text:?}"
+    );
+    for own in &text[1..] {
+        assert!(own.contains("  note signer: one device "), "{own}");
+        assert!(!own.contains(foreign), "{own}");
+    }
+
+    // Bound to B, under a row folded from A.
+    let by_b = roster
+        .append(signer_binding(&a.key, &b.key, &clone))
+        .unwrap()
+        .to_string();
+    assert_eq!(
+        clone_read(),
+        serde_json::json!({"answer": "one-device", "device": b_did, "rowCid": by_b})
+    );
+    let line = lines().swap_remove(0);
+    assert!(line.contains("  note signer: one device "), "{line}");
+    assert!(line.contains(foreign), "{line}");
+
+    let by_a = roster
+        .append(signer_binding(&a.key, &a.key, &clone))
+        .unwrap()
+        .to_string();
+    let (mut devices, mut row_cids) = ([a_did.clone(), b_did], [by_a, by_b]);
+    devices.sort();
+    row_cids.sort();
+    assert_eq!(
+        clone_read(),
+        serde_json::json!({"answer": "contested", "devices": devices, "rowCids": row_cids})
+    );
+    let line = lines().swap_remove(0);
+    assert!(
+        line.contains("  note signer: contested by 2 roster rows naming "),
+        "{line}"
+    );
 }
 
 const REAL_PRODUCE: &str = "bafyreibixmazygouqpmcn3fkn7khrfwctcsughr55htaunuecc7j4c22ye";

@@ -3530,10 +3530,20 @@ test('fence-scope follows the destination, installed reader, machinery and sibli
   assert.equal(result.reused, run({ ...scene, fence: 'off' }).reused);
   // F1r-long-gates: an admit that rests on a build note says so on its comparison line too, so a
   // tally of matches toward CD-fence-scope can leave it out.
-  const signedBuild = { note: 'bafyreinote', signer: `ed01${'cd'.repeat(32)}`, signerBinding: 'channel-claim', builtAt: 'x', durationMs: 1 };
-  const noted = run({ ...scene, fence: 'shadow', changed: ['elohim/eprfs/eprfs-peer/src/lib.rs'],
-    siblings: [{ success: true, signedBuild }] });
+  const device = 'did:key:z6MkSibling';
+  const signedBy = signerRead => run({ ...scene, fence: 'shadow', changed: ['elohim/eprfs/eprfs-peer/src/lib.rs'],
+    siblings: [{ success: true, device, signedBuild: {
+      note: 'bafyreinote', signer: `ed01${'cd'.repeat(32)}`, signerBinding: 'self-named', signerRead, builtAt: 'x', durationMs: 1,
+    } }] });
+  const noted = signedBy({ answer: 'one-device', device, rowCid: 'bafyreirow' });
   assert.match(noted.output, /fence comparison: unpaid candidate=.* reason=bound-build-note\n/);
+  // A signer the roster binds to no device, or to another one, supplies nothing. Reuse never moves.
+  for (const read of [{ answer: 'unbound-signer' }, { answer: 'one-device', device: 'did:key:z6MkOther', rowCid: 'bafyreirow' }]) {
+    const other = signedBy(read);
+    assert.doesNotMatch(other.output, /bound-build-note/);
+    assert.match(other.fenceLines[0], /would refuse.*legacy crossing/);
+    assert.equal(other.reused, noted.reused);
+  }
 });
 
 test('grade shadow: on, off, failing and over budget keep the same decision, evidence arguments, cycle arguments, exit and recorded seconds', t => {

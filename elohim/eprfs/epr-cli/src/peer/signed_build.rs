@@ -30,26 +30,29 @@
 //! process that can write or relay the row can sign its own verdict with a fresh key and pass, and
 //! one that strips the note or changes its epoch leaves an unsigned or held row. This detects
 //! accidental alteration, a stale note, and an edit that kept the original note; it is no defence
-//! against forgery. Here `channel-claim` is weaker than on a derivation, whose record names its
-//! signer in `env:agentId`: on a row without that slot it says only "not the device's own key".
-//! Only `device-key` ties the signer to the device. An enrolled signer key would be a later station.
+//! against forgery. So the binding is `device-key` or `self-named`, never a derivation's
+//! `channel-claim`, which says that the device's channel record names the signer. Whose key a
+//! self-named signer is, only the roster can say: `epr peer verdicts` adds that reading, the one a
+//! derivation's signer gets, as [`SignedBuild::signer_read`]. A key it binds to no device, or to
+//! another device than the row's own, ties the note to nothing here.
 //!
 //! A carried red whose store kept an earlier green has no note: its run signed none, and the stored
 //! green's note is never attached to it.
 //!
-//! Reported only. No reuse, admission or draw decision reads these fields. Pure over its inputs.
+//! Reported only. No reuse, admission or draw decision reads these fields; the fence shadow does,
+//! and it decides nothing. [`judge`] is pure over its inputs.
 
 use base64::Engine;
 use chrono::DateTime;
 use cid::Cid;
 use elohim_epr::signature::{Multikey, SignatureCheck, SignatureEnvelope, SignatureScheme};
-use elohim_epr_rea::FlowEvent;
+use elohim_epr_rea::{participants::SignerReading, FlowEvent};
 use eprfs_core::BlobCid;
 use eprfs_peer::slots;
 use serde::{de::Error as _, Deserialize, Deserializer, Serialize, Serializer};
 
 use super::printable;
-use super::verdict_derivation::{hex, SIGNER_IS_CHANNEL_CLAIM, SIGNER_IS_DEVICE_KEY};
+use super::verdict_derivation::{hex, SIGNER_IS_DEVICE_KEY};
 
 /// The signature domain brit signs an epoch-3 build note body under.
 pub(crate) const BUILD_DOMAIN: &[u8] = b"brit:build@3:";
@@ -59,6 +62,8 @@ pub(crate) const BUILD_EPOCH: u16 = 3;
 /// It has its own name because it is proof against the row, not a defect of the note.
 pub(crate) const SIGNED_RED: &str = "signed-red";
 
+/// `signerBinding` when the signer is not the folded-from device's own key: only the note names it.
+const SIGNER_IS_SELF_NAMED: &str = "self-named";
 const NOTE_SLOT: &str = "env:buildNote=";
 
 /// What a verified build note establishes, as `epr peer verdicts --json` prints it.
@@ -69,14 +74,17 @@ pub(crate) struct SignedBuild {
     pub note: String,
     /// The signer's canonical multikey, hex (`ed01` + the Ed25519 key), from the note body.
     pub signer: String,
-    /// `device-key` when the signer is the key of the device the record was folded from, else
-    /// `channel-claim`, which on a row that has no `agentId` means that nothing but the note names
-    /// this key (module doc). What each binding is worth is the caller's judgement.
+    /// [`SIGNER_IS_DEVICE_KEY`] when the signer is the key of the device the record was folded
+    /// from, else [`SIGNER_IS_SELF_NAMED`]. What each binding is worth is the caller's judgement.
     pub signer_binding: String,
     /// The signed time of the run.
     pub built_at: String,
     /// The signed duration. The row's own `seconds` is unsigned.
     pub duration_ms: u64,
+    /// Whose key [`Self::signer`] is, by the reading device's roster alone. The record cannot say,
+    /// so [`judge`] leaves it `None` and the caller that holds the roster fills it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub signer_read: Option<SignerReading>,
 }
 
 /// What a verdict record claims about its build note.
@@ -188,11 +196,12 @@ fn verify(event: &FlowEvent, via: &str) -> Result<SignedBuild, String> {
         signer_binding: if signer == device {
             SIGNER_IS_DEVICE_KEY
         } else {
-            SIGNER_IS_CHANNEL_CLAIM
+            SIGNER_IS_SELF_NAMED
         }
         .to_string(),
         built_at: note.body.built_at,
         duration_ms: note.body.build_duration_ms,
+        signer_read: None,
     })
 }
 
