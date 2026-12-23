@@ -785,6 +785,15 @@ approver (zome change, reverses part of 0b73bcd23's ruling), or the household fi
 root-holding device and the ceremony becomes two-party (script + fixture change). Until then this row
 blocks the convergence lane on fresh households.
 
+Seen again 2026-12-23 on a separate test household with a current bundle, same refusal. Two additions.
+It also blocks the release stories (`app-bundle-elected-delivery`, `runtime-upgrade-propagation`): a
+release becomes official through `declare_earned_canonical_head`, which needs the same binding. And
+the two-party form was run there: jessica's cell began the identity and approved, matthew's cell
+signed possession and enrolled, `verify_device_binding` accepted it, and the earned declaration then
+went through. That shows the second option works on three peers; it is no ruling, because it makes
+matthew's peer a device of jessica's identity. The script also writes `authority.json` before the
+refusal and will not run again while that file exists.
+
 ## shift_objective
 
 ```
