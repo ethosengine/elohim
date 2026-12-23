@@ -22,6 +22,8 @@ struct PoolRequest {
     payload: Vec<u8>,
     /// Channel to send response back
     response_tx: oneshot::Sender<Result<Vec<u8>>>,
+    /// When its caller stops waiting
+    deadline: tokio::time::Instant,
 }
 
 /// Configuration for the worker pool
@@ -118,7 +120,6 @@ impl WorkerPool {
         for i in 0..config.worker_count {
             let conductor_url = config.conductor_url.clone();
             let request_rx = Arc::clone(&request_rx);
-            let timeout_ms = config.request_timeout_ms;
             let connected_workers = Arc::clone(&connected_workers);
             let auth_token = config.auth_token.clone();
             let token_minter = config.token_minter.clone();
@@ -130,7 +131,6 @@ impl WorkerPool {
                     auth_token,
                     token_minter,
                     request_rx,
-                    timeout_ms,
                     connected_workers,
                 )
                 .await;
@@ -153,33 +153,33 @@ impl WorkerPool {
 
     /// Send a request through the pool and wait for response
     pub async fn request(&self, payload: Vec<u8>) -> Result<Vec<u8>> {
-        // Try to acquire semaphore (limits queue depth)
-        let _permit = self
-            .semaphore
-            .clone()
-            .acquire_owned()
-            .await
-            .map_err(|_| DoorwayError::Internal("Pool semaphore closed".into()))?;
+        // One deadline from here: the wait for a place in the queue, the wait in
+        // it and the call itself all count against it.
+        let deadline = tokio::time::Instant::now() + self.timeout;
+        let answered = async {
+            // Limits queue depth
+            let _permit = self
+                .semaphore
+                .acquire()
+                .await
+                .map_err(|_| DoorwayError::Internal("Pool semaphore closed".into()))?;
 
-        let (response_tx, response_rx) = oneshot::channel();
-
-        let request = PoolRequest {
-            payload,
-            response_tx,
+            let (response_tx, response_rx) = oneshot::channel();
+            self.request_tx
+                .send(PoolRequest {
+                    payload,
+                    response_tx,
+                    deadline,
+                })
+                .await
+                .map_err(|_| DoorwayError::Internal("Worker pool closed".into()))?;
+            response_rx
+                .await
+                .map_err(|_| DoorwayError::Internal("Response channel closed".into()))?
         };
-
-        // Send to workers
-        self.request_tx
-            .send(request)
+        let result = tokio::time::timeout_at(deadline, answered)
             .await
-            .map_err(|_| DoorwayError::Internal("Worker pool closed".into()))?;
-
-        // Wait for response with timeout
-        let result = match tokio::time::timeout(self.timeout, response_rx).await {
-            Ok(Ok(result)) => result,
-            Ok(Err(_)) => Err(DoorwayError::Internal("Response channel closed".into())),
-            Err(_) => Err(DoorwayError::Holochain("Request timeout".into())),
-        };
+            .unwrap_or_else(|_| Err(DoorwayError::Holochain("Request timeout".into())));
 
         // Track success/error counts
         match &result {
@@ -265,7 +265,6 @@ async fn worker_task(
     auth_token: Option<Vec<u8>>,
     token_minter: Option<TokenMinter>,
     request_rx: Arc<tokio::sync::Mutex<mpsc::Receiver<PoolRequest>>>,
-    timeout_ms: u64,
     connected_workers: Arc<AtomicUsize>,
 ) {
     info!(
@@ -354,7 +353,13 @@ async fn worker_task(
 
         // Send to conductor. On failure we do NOT recreate the connection —
         // the internal loop reconnects with backoff; we just report the error.
-        let result = conductor.request(request.payload, timeout_ms).await;
+        // It gets the time its caller has left, no more, so a request still unsent
+        // when the caller gives up is dropped there too.
+        let left = request
+            .deadline
+            .saturating_duration_since(tokio::time::Instant::now());
+        let left_ms = u64::try_from(left.as_millis()).unwrap_or(u64::MAX);
+        let result = conductor.request(request.payload, left_ms).await;
 
         match &result {
             Ok(data) => debug!("Worker {} got response ({} bytes)", worker_id, data.len()),
@@ -514,6 +519,71 @@ mod tests {
         }
         assert!(first_frame.is_finished(), "the conductor got a request");
         assert_eq!(first_frame.await.expect("server"), b"wanted".to_vec());
+    }
+
+    /// The time a request spent waiting for a worker counts against it. A worker that gave it the
+    /// whole budget again kept it alive after its caller was told it had failed.
+    #[tokio::test]
+    async fn a_request_keeps_one_deadline_through_both_queues() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        // Answers nothing.
+        tokio::spawn(async move {
+            while let Ok((stream, _)) = listener.accept().await {
+                tokio::spawn(async move {
+                    if let Ok(mut ws) = tokio_tungstenite::accept_async(stream).await {
+                        while futures_util::StreamExt::next(&mut ws).await.is_some() {}
+                    }
+                });
+            }
+        });
+        let pool = Arc::new(
+            WorkerPool::new(PoolConfig {
+                worker_count: 1,
+                conductor_url: format!("ws://{addr}"),
+                request_timeout_ms: 1000,
+                ..Default::default()
+            })
+            .await
+            .expect("pool"),
+        );
+        while !pool.is_healthy() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let ask = |after: u64| {
+            let pool = Arc::clone(&pool);
+            async move {
+                tokio::time::sleep(Duration::from_millis(after)).await;
+                let _ = pool.request(b"x".to_vec()).await;
+            }
+        };
+        // The second waits 700 ms for the only worker and has 300 ms left.
+        let begun = std::time::Instant::now();
+        tokio::join!(ask(0), ask(300));
+        let idle = async {
+            let (tx, rx) = oneshot::channel();
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+            pool.request_tx
+                .send(PoolRequest {
+                    payload: Vec::new(),
+                    response_tx: tx,
+                    deadline,
+                })
+                .await
+                .expect("queue");
+            while pool.request_tx.capacity() < pool.max_queue_size {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            drop(rx);
+            begun.elapsed()
+        }
+        .await;
+        assert!(
+            idle < Duration::from_millis(1700),
+            "the worker was held for {idle:?}"
+        );
     }
 
     /// The closed queue was only noticed by a CONNECTED worker, so a pool

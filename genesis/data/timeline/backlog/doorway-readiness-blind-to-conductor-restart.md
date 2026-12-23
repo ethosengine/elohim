@@ -81,11 +81,6 @@ four times in a row from both doorways and closed on its own, 4 of 4 scenarios
 
 Left as they are, found in the review of the fix:
 
-- **The answer can stay not-ready after the conductor is back.** The pool's reconnect wait doubles up
-  to 30 s, and a restart invalidates the app token, so the first try after the return is refused,
-  mints a new token and then waits a full step again. By reading, not measured: a 13 s outage clears
-  near 51 s and a 26 s one near 81 s, past a 60 s readiness budget. It errs on the safe side. The
-  likely cure is one short retry after a successful mint.
 - **A conductor that hangs with its sockets open still reads as connected.** Nothing pings it, and
   authentication counts half a second of silence as success. The cure is a periodic request with a
   deadline, over the same session.
@@ -99,6 +94,15 @@ Left as they are, found in the review of the fix:
   writers, they can report the conductor connected beside `0/4 workers`.
 - **A request already sent when its caller times out may still take effect.** Only requests not yet
   sent are dropped (below). The rest needs idempotency or an explicit "outcome unknown".
+- **Nothing in the answer proves that a conductor call succeeds.** `conductorConnected` is an open,
+  authenticated session, and storage's own serving answer accepts "unknown" and is judged over five
+  roles, not the one a write needs. The cure is one design for both: storage makes a small read-only
+  call on the role that takes the write (`services/cell_probe.rs` has one), keeps the time of the last
+  success, and lets it expire; the write answer rests on that, and the pool is shown as diagnosis.
+- **One storage timeout can leave a quiet doorway not-ready.** The breaker's error streak is cleared
+  only by ordinary traffic: the serving probe does not touch the breaker and the recovery pass skips a
+  closed circuit. Older than this change, found by reading. The cure is to let the recovery pass cover
+  a closed circuit with a streak, or to let the streak expire.
 
 A second review by another model (GPT-6.3 Astra, 2026-12-22) called the first version not sound.
 Repaired from it, each with a test that failed first: a session opened before its first token was
@@ -107,3 +111,13 @@ accepts and never answers cannot stop the reconnect loop; a request whose caller
 dropped, where it used to run once the conductor returned; and a pool dropped while disconnected
 ends its workers. The staging, staging-read and prod doorway manifests dialled port 4445 on a
 Service that no longer has it, and now name the `-conductor` Service, as alpha does.
+
+A third review (the same model, on the repaired version, 2026-12-23) again said not sound. Three of its
+points were repaired, each with a test that failed first. A connection owed its first token opened a
+socket without it and asked again only when that socket closed, which a conductor may never do; it now
+asks for the token first and opens nothing without one. After a restart refused the old token, a fresh
+one waited out the whole reconnect step, up to 30 s; it is now tried at once. And a request that had
+waited for a worker got its full time again inside the connection, so it could still be sent after its
+caller had been told it failed; it now keeps one deadline throughout. The first two items added to the
+list above, and the items already in it, are what remains; none is made worse by this change, except
+that a doorway which lost only its own sessions now says so.
