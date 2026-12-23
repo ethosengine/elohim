@@ -3163,6 +3163,7 @@ mod tests {
             role: None,
             app: None,
             kind: None,
+            derivation: None,
         };
         let refusal = source
             .fetch(&artifact, dir.path())
@@ -3191,6 +3192,7 @@ mod tests {
             role: None,
             app: None,
             kind: None,
+            derivation: None,
         };
         let fetched = source.fetch(&good, dir.path()).await.expect("held locally");
         assert_eq!(fetched.bytes, payload.len() as u64);
