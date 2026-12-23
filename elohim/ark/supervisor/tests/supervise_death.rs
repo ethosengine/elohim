@@ -1089,6 +1089,21 @@ fn a_stop_past_its_grace_is_finished_when_its_kill_intent_cannot_be_written() {
     assert_eq!(run.entry.pid, None, "the passport names a child that ended");
 }
 
+/// A panic leaves a recorded child to nobody too: it is ended, by its own stop.
+#[test]
+fn a_worker_that_panics_ends_its_own_child() {
+    let root = tempfile::tempdir().unwrap();
+    let run = run_that_fails(false, true, root.path(), supervisor_with_driver);
+    assert!(run.reaped, "pid {:?} outlived the run", run.pid);
+    assert!(run.stopped_itself, "it was not given its own stop signal");
+    assert!(
+        matches!(&run.result, Err(SupervisorError::Panicked { process }) if process == "child"),
+        "{:?}",
+        run.result
+    );
+    assert_eq!(run.entry.pid, None, "the passport names a child that ended");
+}
+
 #[test]
 fn a_berth_that_does_not_match_its_manifest_is_refused_before_anything_runs() {
     let data_root = tempfile::tempdir().unwrap();

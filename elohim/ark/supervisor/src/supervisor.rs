@@ -26,7 +26,7 @@ use std::{
     fs::{DirBuilder, File, OpenOptions},
     net::{Ipv4Addr, SocketAddr, TcpStream},
     os::unix::fs::{DirBuilderExt, OpenOptionsExt},
-    panic::{catch_unwind, AssertUnwindSafe},
+    panic::{catch_unwind, resume_unwind, AssertUnwindSafe},
     path::PathBuf,
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -425,6 +425,7 @@ impl Supervisor {
                 passport: Arc::clone(&passport),
                 logs: logs.clone(),
                 state: ChildState::Idle,
+                held: None,
                 running: None,
                 incident: None,
                 tally: DeathTally::default(),
@@ -694,6 +695,9 @@ struct Worker {
     logs: PathBuf,
 
     state: ChildState,
+    /// The child this worker started and has not reaped: set as soon as the driver returns it,
+    /// cleared once it is consumed. What a panic would leave to nobody.
+    held: Option<u32>,
     running: Option<Running>,
     incident: Option<Incident>,
     tally: DeathTally,
@@ -717,23 +721,36 @@ struct Worker {
 }
 
 impl Worker {
-    /// The whole of a worker's thread.
+    /// The whole of a worker's thread. A supervision that panics leaves its child to nobody, so
+    /// that child is ended here. A supervision that returns an error leaves a recorded child
+    /// running: only a later record failed, the child still does its work, and on a full disk
+    /// nothing could start it again.
     fn run_to_end(mut self) -> Result<bool, SupervisorError> {
-        // Armed for the whole of `supervise`, including the unwind: a thread that panics leaves
-        // its child's state unknown, and `run` would otherwise block forever joining siblings
-        // nobody has asked to stop.
+        // Armed for the whole of `supervise`, including the unwind: `run` would otherwise block
+        // forever joining siblings nobody has asked to stop.
         let mut guard = PanicGuard::new(Arc::clone(&self.shutdown));
-        let outcome = self.supervise();
-        // One child that cannot be supervised ends the run: the manifest is a whole, and half a
-        // runtime is not a smaller success. A clean return disarms the guard: `GaveUp` is a
-        // decision, not a failure, and it leaves the siblings running.
-        if outcome.is_ok() {
-            guard.disarm();
+        match catch_unwind(AssertUnwindSafe(|| self.supervise())) {
+            Ok(outcome) => {
+                // One child that cannot be supervised ends the run: the manifest is a whole, and
+                // half a runtime is not a smaller success. A clean return disarms the guard:
+                // `GaveUp` is a decision, not a failure, and it leaves the siblings running.
+                if outcome.is_ok() {
+                    guard.disarm();
+                }
+                // A shed child (`ChildState::Shed`) is not in this list: a shed is the envelope
+                // doing what the manifest declared, and it leaves the ark's exit code as it would
+                // have been without it.
+                outcome.map(|()| self.gave_up || self.state == ChildState::Withdrawn)
+            }
+            Err(panic) => {
+                // The siblings are asked to stop before this child is given its grace.
+                drop(guard);
+                if let Some(pid) = self.held {
+                    self.end_child(pid, "its supervision panicked");
+                }
+                resume_unwind(panic)
+            }
         }
-        // A shed child (`ChildState::Shed`) is not in this list: a shed is the envelope doing what
-        // the manifest declared, and it leaves the ark's exit code as it would have been without
-        // it.
-        outcome.map(|()| self.gave_up || self.state == ChildState::Withdrawn)
     }
 
     /// Ends a child that would be left to nobody, as its planned stop would: its own signal, its
@@ -768,7 +785,7 @@ impl Worker {
     }
 
     /// Says that a child was ended, and takes its pid off the passport. Best effort, and never in
-    /// place of the failure being returned: a sibling's panic may have poisoned the locks.
+    /// place of the failure being returned: a panic may have poisoned the locks this takes.
     fn note_ended(&mut self, pid: u32, why: &str) {
         say!(
             "ark: {} (pid {pid}) was ended because {why}",
@@ -1138,6 +1155,7 @@ impl Worker {
                     process: self.spec.name.clone(),
                     source,
                 })?;
+        self.held = None;
         let class = settled.class;
         let leaf_end = settled.leaf;
         // BC4: a shed child's record says what became of its leaf.
@@ -1492,6 +1510,7 @@ impl Worker {
                 })
             }
         };
+        self.held = Some(started.pid);
         // The one choke point for a requirement: every driver checks it before it launches, and
         // the supervisor re-checks what the driver says it achieved. A driver that started a
         // child below its requirement has made a refused start: the child is killed through the
@@ -1517,6 +1536,7 @@ impl Worker {
                 // never waited on.
                 let pid = started.pid;
                 drop(started);
+                self.held = None;
                 if !self.kill_and_reap(pid) {
                     say!(
                         "ark: {} (pid {pid}) was started below its required tier and killed, but was not reaped within {} s",
