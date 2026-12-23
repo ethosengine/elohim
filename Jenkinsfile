@@ -743,7 +743,7 @@ def publishReleaseAndVerifyAdoption(List<String> doorwayEprUrls, String adminKey
         error("Deploy refused: the release cannot boot on a peer — ${outcomes['release|detail']}. The peer judged the bytes; fix the build, do not re-run.")
     }
     if (rc == 3) {
-        unstable("App release ${outcomes['release|cid']} published; a peer has not adopted inside the bound (delivered, not yet proven) — ${outcomes['release|detail']}")
+        unstable("App release ${outcomes['release|cid']} published; not yet proven (a peer or the election has not confirmed it) — ${outcomes['release|detail']}")
     } else if (rc == 5 && fileExists('deploy-intent.json')) {
         archiveArtifacts(artifacts: 'deploy-intent.json', allowEmptyArchive: true)
         unstable("app release deferred: upstream catching-up on ${ready[0]}; re-dispatch when ready")

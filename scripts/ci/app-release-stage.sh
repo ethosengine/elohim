@@ -55,6 +55,8 @@
 #                               (only GET /db/p2p/adoption?peer=), so the stage
 #                               cannot wait for the bind to reach each peer before
 #                               publishing; it names the cause instead.)
+#   (either released= line may end in ` election=unconfirmed`: the publish was accepted
+#    and no election answered in time — exit 3, even when every peer adopted)
 #   APP-RELEASE-STAGE refused=app_bundle_cannot_boot
 #   APP-RELEASE-STAGE refused=channel-create-failed channel=<id> …
 #   APP-RELEASE-STAGE refused=channel-bind-failed channel=<id> slug=<slug> …
@@ -381,9 +383,15 @@ pending="$(printf '%s\n' "${vout}" | sed -n 's/^APP-NOT-ADOPTED \([^ ]*\).*/\1/p
 # the summary carries the cause, not only the downstream refusal.
 unbound="$(printf '%s\n' "${vout}" \
     | sed -n 's/^APP-NOT-ADOPTED \([^ ]*\) .*reason=app_slug_not_bound_to_channel.*/\1/p' | paste -sd, -)"
+# No election confirmed this version. Adoption cannot stand in for that: the verifier also accepts a
+# peer's earlier application of the same cid. Published, not proven — even when every peer adopted.
+unconfirmed=""
+case " ${line} " in *" standing=unconfirmed "*) unconfirmed=1 ;; esac
 case "${rc}" in
-    0) say "APP-RELEASE-STAGE released=${cid} adopted=${adopted}"; exit 0 ;;
+    0) say "APP-RELEASE-STAGE released=${cid} adopted=${adopted}${unconfirmed:+ election=unconfirmed}"
+       [ -z "${unconfirmed}" ] || exit 3
+       exit 0 ;;
     1) say "APP-RELEASE-STAGE refused=app_bundle_cannot_boot"; exit 1 ;;
-    3) say "APP-RELEASE-STAGE released=${cid} adopted=${adopted} pending=${pending}${unbound:+ bind-not-visible=${unbound}}"; exit 3 ;;
+    3) say "APP-RELEASE-STAGE released=${cid} adopted=${adopted} pending=${pending}${unbound:+ bind-not-visible=${unbound}}${unconfirmed:+ election=unconfirmed}"; exit 3 ;;
     *) say "APP-RELEASE-STAGE refused=verify-exit-${rc}"; exit 2 ;;
 esac

@@ -1459,8 +1459,7 @@ async function cmdChannelBindViaDoorway(
         slug,
         channelId,
         headActionHash,
-        tier: 'staging',
-        standing,
+        ...standingFields(standing),
       },
       null,
       2
@@ -1502,7 +1501,10 @@ export function standingInHeadView(
   return view?.earnedSource === 'live' ? 'other' : 'unknown';
 }
 
-/** Ask until the election answers, for a bounded time; a winner that is another version throws. */
+/**
+ * Ask until the election answers, for a bounded time. A live answer that names another version
+ * stands until a later live answer names ours: a read that fails afterwards does not erase it.
+ */
 async function readStanding(
   verb: string,
   base: string,
@@ -1510,31 +1512,31 @@ async function readStanding(
   timeoutMs: number
 ): Promise<'elected' | 'staged' | 'unknown'> {
   const pauseMs = Number(process.env.RELEASE_STANDING_READ_PAUSE_MS ?? '5000');
-  let standing: ReturnType<typeof standingInHeadView> = 'unknown';
   let last: any = null;
+  let elsewhere: any = null;
   for (let attempt = 1; attempt <= STANDING_READ_ATTEMPTS; attempt++) {
     if (attempt > 1) await new Promise(resolve => setTimeout(resolve, pauseMs));
     try {
       const url = `${base}/head?election=live`;
       const head = await doorwayRequestWithRetry(verb, url, { method: 'GET' }, timeoutMs);
       last = head.status < 300 ? head.body : { status: head.status };
-      standing = standingInHeadView(last, cid);
+      const standing = standingInHeadView(last, cid);
+      if (standing === 'elected' || standing === 'staged') return standing;
+      if (standing === 'other') elsewhere = last;
     } catch (e) {
       last = { error: String(e).slice(0, 200) };
-      standing = 'unknown';
     }
-    if (standing === 'elected' || standing === 'staged') return standing;
   }
-  if (standing === 'unknown') {
+  if (elsewhere === null) {
     console.error(
       `warning: ${verb}: the election behind the doorway gave no answer about ${cid} ` +
         `(${JSON.stringify(last)?.slice(0, 300)})`
     );
-    return standing;
+    return 'unknown';
   }
   throw new Error(
-    `${verb}: ${cid} is not the elected version — the election is with another version ` +
-      `(the row names ${last?.headActionHash ?? 'none'}, staged beneath: ${last?.stagingCandidate ?? 'none'})`
+    `${verb}: the election does not name ${cid} ` +
+      `(the row names ${elsewhere.headActionHash ?? 'none'}, staged beneath: ${elsewhere.stagingCandidate ?? 'none'})`
   );
 }
 
@@ -1564,6 +1566,11 @@ async function declareThroughDoorway(
     const standing = await readStanding(verb, base, cid, timeoutMs);
     return standing === 'unknown' ? 'unconfirmed' : standing;
   });
+}
+
+/** A tier is named only when the election confirmed the version. */
+export function standingFields(standing: 'elected' | 'staged' | 'unconfirmed') {
+  return standing === 'unconfirmed' ? { standing } : { tier: 'staging', standing };
 }
 
 async function cmdPublishViaDoorway(manifestPath: string, flags: Flags, timeoutMs: number) {
@@ -1626,8 +1633,7 @@ async function cmdPublishViaDoorway(manifestPath: string, flags: Flags, timeoutM
         doorway,
         channelId,
         releaseCid,
-        tier: 'staging',
-        standing,
+        ...standingFields(standing),
       },
       null,
       2

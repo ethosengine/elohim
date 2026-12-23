@@ -58,6 +58,7 @@ echo "publish $*" >> "${STUB_LOG}"
 echo "  · elohim-host-landing (browser): bafkr4iaaa (1K)"
 case "${STUB_PUBLISH}" in
     published) echo "APP-RELEASE-PUBLISHED channel=runtime:app-bundle:alpha:dev standing=elected release=bafyRelease1" ;;
+    unconfirmed) echo "APP-RELEASE-PUBLISHED channel=runtime:app-bundle:alpha:dev standing=unconfirmed release=bafyRelease1" ;;
     current)   echo "APP-RELEASE-CURRENT channel=runtime:app-bundle:alpha:dev release=uhCkkCurrent1" ;;
     catching-up)
         echo 'release-ceremony: publish: PATCH http://d/db/content/runtime:app-bundle:alpha:dev returned 503: {"status":"catching-up","retryAfter":2,"cause":"upstream"} — still catching-up after 300.4s (budget 300s, 150 retries)' >&2
@@ -218,6 +219,16 @@ set +e; out="$(STUB_PUBLISH=published STUB_VERIFY=unbound run)"; rc=$?; set -e
 [ "$(tail -n1 <<<"$out")" = "APP-RELEASE-STAGE released=bafyRelease1 adopted=matthew pending=jessica bind-not-visible=jessica" ] \
   || fail "unbound: expected the bind-not-visible summary: $out"
 echo "ok 3b - a peer refusing as not bound is named bind-not-visible in the summary (exit 3)"
+
+# 3c. every peer adopted, but no election confirmed the release → exit 3, never a plain success.
+set +e; out="$(STUB_PUBLISH=unconfirmed STUB_VERIFY=adopted run)"; rc=$?; set -e
+[ "$rc" -eq 3 ] || fail "unconfirmed: expected exit 3, got $rc: $out"
+[ "$(tail -n1 <<<"$out")" = "APP-RELEASE-STAGE released=bafyRelease1 adopted=matthew,jessica election=unconfirmed" ] \
+  || fail "unconfirmed: expected the summary to say so: $out"
+set +e; out="$(STUB_PUBLISH=unconfirmed STUB_VERIFY=pending run)"; rc=$?; set -e
+[ "$rc" -eq 3 ] && [[ "$(tail -n1 <<<"$out")" == *"pending=jessica election=unconfirmed" ]] \
+  || fail "unconfirmed+pending: expected exit 3 and both causes, got $rc: $out"
+echo "ok 3c - a release no election confirmed is published-not-proven, whoever adopted it (exit 3)"
 
 # 4. cannot boot → exit 1.
 set +e; out="$(STUB_PUBLISH=published STUB_VERIFY=cannot-boot run)"; rc=$?; set -e

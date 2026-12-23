@@ -1075,6 +1075,7 @@ describe('a declaration is reported only for the version the election took', () 
     const unheard = await publish(() => silent);
     assert.equal(unheard.run.code, 0, unheard.run.stderr);
     assert.equal(JSON.parse(unheard.run.stdout).standing, 'unconfirmed');
+    assert.equal(JSON.parse(unheard.run.stdout).tier, undefined);
     assert.match(unheard.run.stderr, /gave no answer about uhCkkWrote-1/);
 
     const lost = await publish(() => ({
@@ -1083,7 +1084,15 @@ describe('a declaration is reported only for the version the election took', () 
       stagingCandidate: OTHER,
     }));
     assert.notEqual(lost.run.code, 0);
-    assert.match(lost.run.stderr, /another version.*uhCkkOTHER.*version uhCkkWrote-1 is written/);
+    assert.match(lost.run.stderr, /does not name.*uhCkkOTHER.*version uhCkkWrote-1 is written/);
+
+    // One silent read at the end does not erase five live answers; a later win does.
+    const other = { headActionHash: parent, earnedSource: 'live', stagingCandidate: OTHER };
+    const lostThenSilent = await publish(n => (n < 6 ? other : silent));
+    assert.notEqual(lostThenSilent.run.code, 0, lostThenSilent.run.stdout);
+    assert.match(lostThenSilent.run.stderr, /does not name.*uhCkkOTHER/);
+    const lostThenWon = await publish(n => (n < 6 ? other : { ...silent, electorSource: 'live' }));
+    assert.equal(JSON.parse(lostThenWon.run.stdout).standing, 'elected');
   });
 
   it('a bind that was refused is not called bound when it is run again', async () => {
