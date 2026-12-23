@@ -185,8 +185,10 @@ pub fn usage() -> &'static str {
      (what this device offers to carried work, in its own device-private file; a call keeps \
      what it does not name, no argument prints the declaration, and it never changes whether \
      this device builds)\n  \
-     epr device follow <channel> [--mode observe|canary|apply] [--pin <cid>] | --unfollow \
-     [--base <manifest.json> [--replace-processes]]\n  \
+     epr device follow <channel> [--mode observe|canary|apply] [--pin <cid> | --unpin] | \
+     --unfollow [--base <manifest.json> [--replace-processes]]\n    \
+     (a call keeps the mode and pin it does not name, read after any new base is adopted; a \
+     new channel starts in observe; --unpin refuses a channel this device does not follow)\n  \
      epr device run <tool> [--name <process>] [--env KEY=VALUE]... [--ready-line <text>] \
      [--restart permanent|transient|temporary] [--base <manifest.json> [--replace-processes]] \
      [-- <args>...] | epr device run <tool> [--name <process>] --stop\n  \

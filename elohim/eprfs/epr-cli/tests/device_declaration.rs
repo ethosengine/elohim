@@ -61,6 +61,82 @@ fn explicit_root_retains_its_base_and_refused_options_never_mutate() {
     assert!(!root.path().join("bins").exists());
 }
 
+/// The mode and pin the device's current declaration holds for one channel.
+fn declared_follow(root: &Path, channel: &str) -> Option<(&'static str, Option<String>)> {
+    let shown = value(epr(root, &["show", "--render", "manifest"]));
+    let manifest = ark_core::RuntimeManifest::from_json(&shown.to_string()).unwrap();
+    let follow = manifest.follows.into_iter().find(|f| f.channel == channel);
+    follow.map(|f| (f.mode.label(), f.pin))
+}
+
+/// A call that names only one setting on a newly adopted base keeps the base's other setting,
+/// never what the replaced declaration said.
+#[test]
+fn a_follow_on_a_new_base_keeps_the_bases_settings_and_not_the_old_ones() {
+    const PIN: &str = "bafyreibiflx46breuqgpljpjmiwp2xp2egdzerujh3hamcne2hsh3mkmqa";
+    let root = tempfile::tempdir().unwrap();
+    let old = ["follow", "bin:epr", "--mode", "observe", "--pin", PIN];
+    value(epr(root.path(), &old));
+    let before = declared_follow(root.path(), "bin:epr");
+    assert_eq!(before, Some(("observe", Some(PIN.to_owned()))));
+
+    let mut base = elohim_device_runtime::manifest_store::workspace_base().unwrap();
+    base.follows[0].mode = ark_core::declaration::FollowMode::Canary;
+    let path = root.path().join("next-base.json");
+    fs::write(&path, serde_json::to_vec(&base).unwrap()).unwrap();
+    let next = path.to_str().unwrap();
+
+    // A refused call does not adopt the new base either.
+    let head = root.path().join("device/manifest/head");
+    let standing = fs::read(&head).unwrap();
+    let absent = ["follow", "bin:absent", "--unpin", "--base", next];
+    assert!(!epr(root.path(), &absent).status.success());
+    assert_eq!(fs::read(&head).unwrap(), standing);
+
+    let adopt = ["follow", "bin:epr", "--base", next];
+    value(epr(root.path(), &adopt));
+    let after = declared_follow(root.path(), "bin:epr");
+    assert_eq!(after, Some(("canary", None)));
+}
+
+/// A call that changes one setting leaves the other as declared. Before this, naming only a
+/// pin put the channel back to observe, and naming only a mode dropped the pin.
+#[test]
+fn a_follow_keeps_the_mode_and_pin_it_does_not_name() {
+    const PIN: &str = "bafyreibiflx46breuqgpljpjmiwp2xp2egdzerujh3hamcne2hsh3mkmqa";
+    let root = tempfile::tempdir().unwrap();
+    let declared = |args: &[&str]| {
+        value(epr(root.path(), args));
+        declared_follow(root.path(), "bin:x")
+    };
+    let pinned = Some(PIN.to_owned());
+
+    assert_eq!(declared(&["follow", "bin:x"]), Some(("observe", None)));
+    let canary = declared(&["follow", "bin:x", "--mode", "canary"]);
+    assert_eq!(canary, Some(("canary", None)));
+    let with_pin = declared(&["follow", "bin:x", "--pin", PIN]);
+    assert_eq!(with_pin, Some(("canary", pinned.clone())));
+    let apply = declared(&["follow", "bin:x", "--mode", "apply"]);
+    assert_eq!(apply, Some(("apply", pinned.clone())));
+    assert_eq!(declared(&["follow", "bin:x"]), Some(("apply", pinned)));
+
+    let refused = epr(root.path(), &["follow", "bin:x", "--unpin", "--pin", PIN]);
+    assert!(!refused.status.success());
+    let unpinned = declared(&["follow", "bin:x", "--unpin"]);
+    assert_eq!(unpinned, Some(("apply", None)));
+
+    // Following again after an unfollow starts over; nothing is remembered.
+    assert_eq!(declared(&["follow", "bin:x", "--unfollow"]), None);
+    let absent = epr(root.path(), &["follow", "bin:x", "--unpin"]);
+    assert!(!absent.status.success());
+    assert_eq!(
+        declared(&["apply"]),
+        None,
+        "a refused unpin follows nothing"
+    );
+    assert_eq!(declared(&["follow", "bin:x"]), Some(("observe", None)));
+}
+
 #[test]
 fn fresh_cli_recovers_the_committed_base_after_projection_failure() {
     recover_default_adapter(false);
