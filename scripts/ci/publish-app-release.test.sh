@@ -88,7 +88,7 @@ case "\$1" in
   *epr-release-package.ts)
     while [ \$# -gt 0 ]; do [ "\$1" = --out ] && { echo '{}' > "\$2"; }; shift; done ;;
   *release-ceremony.ts)
-    echo '{"verb":"publish","transport":"doorway","releaseCid":"uhCkkNewRelease","tier":"staging","standing":"unconfirmed"}' ;;
+    echo '{"verb":"publish","transport":"doorway","releaseCid":"uhCkkNewRelease","standing":"unconfirmed"}' ;;
 esac
 SH
 chmod +x "${TEST_ROOT}/tsx"

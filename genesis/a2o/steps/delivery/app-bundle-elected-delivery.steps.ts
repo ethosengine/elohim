@@ -579,7 +579,10 @@ Then(
   async function (this: E2EWorld) {
     const current = run.current as Release;
     const earlier = run.earlier as Release;
-    assert.equal(current.ceremonyOutput['tier'], 'staging');
+    // An unconfirmed publish names no tier; the poll below then settles where the release stands.
+    if (current.ceremonyOutput['standing'] !== 'unconfirmed') {
+      assert.equal(current.ceremonyOutput['tier'], 'staging');
+    }
     const ok = await pollUntil(
       async () => {
         const head = await channelHead('matthew');
