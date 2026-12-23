@@ -389,6 +389,12 @@ export function withSigningCredentials<T>(
   }
 }
 
+function requireDeviceBinding(): string {
+  const binding = householdDeviceBinding();
+  if (!binding) throw new Error(missingDeviceBindingMessage());
+  return binding;
+}
+
 /**
  * Declare the earned head. The zome admits this act only under a grant that lists the function
  * and names the exact content root and a notarized device binding, so each declaration mints
@@ -399,8 +405,7 @@ async function callDeclareEarned(
   payload: { id: string; head_action_hash: string; [key: string]: unknown }
 ): Promise<any> {
   const operation = 'declare_earned_canonical_head';
-  const binding = householdDeviceBinding();
-  if (!binding) throw new Error(missingDeviceBindingMessage());
+  const binding = requireDeviceBinding();
   const lineage = (await conn.call('get_content_lineage', {
     action_hash: decodeHashFromBase64(payload.head_action_hash),
     local: false,
@@ -961,6 +966,10 @@ async function cmdChannelBind(
   timeoutMs: number
 ) {
   const verb = channelId === null ? VERB_CHANNEL_UNBIND : VERB_CHANNEL_BIND;
+  // Everything the declaration needs is checked before a version is written, so a device that
+  // cannot declare leaves nothing behind that nobody declared.
+  requireDeviceBinding();
+  const delegation = loadDelegation(flags.delegation);
   const actingPeer = resolveActingPeer(flags, peers);
   const conn = await conductor(actingPeer.name, actingPeer.admin, actingPeer.app, timeoutMs);
   const existing: any = await conn.call('get_content_by_id', { id: slug });
@@ -979,7 +988,7 @@ async function cmdChannelBind(
     head_action_hash: headActionHash,
     carried_record: null,
     adopt_before_author: false,
-    delegation: loadDelegation(flags.delegation),
+    delegation,
   };
   let tier = 'earned';
   let declared: any;
@@ -1599,6 +1608,8 @@ async function cmdRevert(
   }
 
   const manifestPath = priorReleaseCidOrManifest;
+  requireDeviceBinding();
+  loadDelegation(flags.delegation);
   const authored = await authorVersionFromManifest(manifestPath, flags, peers, timeoutMs, false);
   if (authored.channelId !== channelId) {
     throw new Error(

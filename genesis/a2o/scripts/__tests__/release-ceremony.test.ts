@@ -909,3 +909,15 @@ it('only a peer without the authority stages a bind instead of declaring it earn
   ])
     assert.equal(isNotEarnedAuthority(new Error(other)), false);
 });
+
+it('a device that cannot declare is told so before bind or revert contacts a peer', async () => {
+  const manifest = fileURLToPath(import.meta.url); // any readable file: it must not be parsed
+  for (const args of [
+    ['channel', 'bind', LANDING, ALPHA_DEV_CHANNEL],
+    ['revert', ALPHA_DEV_CHANNEL, manifest],
+  ]) {
+    const run = await ceremony(args, { A2O_DEVICE_BINDING: '/nonexistent/binding.json' });
+    assert.notEqual(run.code, 0);
+    assert.match(run.stderr, /household device binding not found/);
+  }
+});
