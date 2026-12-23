@@ -28,6 +28,13 @@ import { createServer } from 'node:http';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
+import {
+  getSigningCredentials,
+  setSigningCredentials,
+  type CellId,
+  type SigningCredentials,
+} from '@holochain/client';
+
 import { mintByteCid } from '../../src/framework/byte-address.js';
 import {
   ADOPTION_PATH,
@@ -38,9 +45,11 @@ import {
   doorwayPublishRefusal,
   doorwayTransportRefusal,
   isCatchingUp,
+  isNotEarnedAuthority,
   mergeReleaseBinding,
   readAdoptedRelease,
   RELEASE_CHANNEL_KEY,
+  withSigningCredentials,
   type Flags,
   type PeerConfig,
 } from '../release-ceremony.js';
@@ -852,13 +861,51 @@ describe('channel create --transport doorway — resumes a half-created channel'
   });
 });
 
-it('a doorway publish declares the version its own PATCH authored, not the channel head', () => {
-  assert.equal(authoredReleaseCid({ dhtAnchorHash: 'uhCkkNEW' }, 'uhCkkEARNED'), 'uhCkkNEW');
-  assert.equal(authoredReleaseCid({ dhtAnchorHash: 'uhCkkNEW' }, null), 'uhCkkNEW');
-  assert.throws(() => authoredReleaseCid({ id: 'channel' }, null), /named no dhtAnchorHash/);
-  assert.throws(() => authoredReleaseCid(null, null), /named no dhtAnchorHash/);
-  assert.throws(
-    () => authoredReleaseCid({ dhtAnchorHash: 'uhCkkEARNED' }, 'uhCkkEARNED'),
-    /authored no new version/
+it('a doorway publish declares only the version its own PATCH reports having written', () => {
+  // The rest of the answer can already describe another write; it is never used as a stand-in.
+  const moved = { authoredActionHash: 'uhCkkMINE', dhtAnchorHash: 'uhCkkOTHER' };
+  assert.equal(authoredReleaseCid(moved), 'uhCkkMINE');
+  assert.throws(() => authoredReleaseCid({ dhtAnchorHash: 'uhCkkOTHER' }), /no authoredActionHash/);
+  assert.throws(() => authoredReleaseCid({ authoredActionHash: '' }), /no authoredActionHash/);
+  assert.throws(() => authoredReleaseCid(null), /no authoredActionHash/);
+});
+
+it('a borrowed signing credential is used for one call and always put back', async () => {
+  const cell = [new Uint8Array(39).fill(1), new Uint8Array(39).fill(2)] as unknown as CellId;
+  const credential = (n: number) =>
+    ({
+      capSecret: new Uint8Array(64).fill(n),
+      keyPair: { publicKey: new Uint8Array(32), secretKey: new Uint8Array(64) },
+      signingKey: new Uint8Array(39).fill(n),
+    }) as unknown as SigningCredentials;
+  const own = credential(1);
+  const borrowed = credential(2);
+  const issue = async () => Promise.resolve(getSigningCredentials(cell));
+
+  await assert.rejects(
+    async () => withSigningCredentials(cell, borrowed, issue),
+    /no signing credential of its own/
   );
+  setSigningCredentials(cell, own);
+  const pending = withSigningCredentials(cell, borrowed, issue);
+  assert.equal(getSigningCredentials(cell), own);
+  assert.equal(await pending, borrowed);
+  await assert.rejects(async () =>
+    withSigningCredentials(cell, borrowed, () => {
+      throw new Error('failed before it was sent');
+    })
+  );
+  assert.equal(getSigningCredentials(cell), own);
+});
+
+it('only a peer without the authority stages a bind instead of declaring it earned', () => {
+  const refused =
+    "declare_earned_canonical_head: earned canonical declaration for id 'x' is restricted to the root author, a device it delegated, or the bootstrap steward";
+  assert.equal(isNotEarnedAuthority(new Error(refused)), true);
+  for (const other of [
+    'invocation authority: malformed native mandate',
+    'household device binding not found',
+    'Websocket closed',
+  ])
+    assert.equal(isNotEarnedAuthority(new Error(other)), false);
 });

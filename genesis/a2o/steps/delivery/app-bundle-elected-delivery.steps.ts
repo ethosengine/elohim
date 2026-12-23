@@ -732,7 +732,13 @@ Then(
     assert.deepEqual(visit.pageErrors, [], `uncaught errors: ${visit.pageErrors.join('; ')}`);
     assert.ok(visit.frameUrl, 'the doorway served no app frame');
     assert.ok(visit.frameBootstrapReady, `the app in ${visit.frameUrl} never said it was ready`);
-    assert.ok(visit.frameRootText.length > 0, 'the app root stayed empty — the app did not start');
+    // The fixture prints its own token, so an earlier build or the second app cannot pass here.
+    const { browser } = (run.current as Release).builds[APPS[0]];
+    const token = browser.stamp.replace('fixture-', '');
+    assert.ok(
+      visit.frameRootText.includes(token),
+      `the frame runs another build: expected ${token}, saw '${visit.frameRootText}'`
+    );
   }
 );
 

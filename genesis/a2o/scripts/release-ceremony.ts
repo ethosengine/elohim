@@ -139,14 +139,23 @@ import {
   decodeHashFromBase64,
   getSigningCredentials,
   setSigningCredentials,
+  type CellId,
+  type SigningCredentials,
 } from '@holochain/client';
 
 import {
   householdDeviceBinding,
   mintMandatedCredentials,
   missingDeviceBindingMessage,
+  retryOnSourceChainHeadMoved,
   type MandateScope,
 } from '../src/framework/dataplane/carried-election.js';
+
+import {
+  delegationWire,
+  type HeadDelegationDocument,
+  type HeadDelegationWire,
+} from './lib/steward-delegation.js';
 
 const APP_ID = 'elohim';
 const ROLE = 'lamad'; // the role name carrying the content_store cell — same as the oracle
@@ -350,23 +359,40 @@ async function conductor(name: string, adminPort: number, appPort: number, timeo
   );
   const call = async (fn_name: string, payload: any) =>
     appWs.callZome({ cell_id: lamad, zome_name: ZOME, fn_name, payload });
-  const broad = getSigningCredentials(lamad);
   const callMandated = async (fn_name: string, payload: any, scope: MandateScope) => {
     const mandated = await mintMandatedCredentials(admin, lamad, scope);
-    // callZome signs before its first await, so the credential can be put back at once.
-    setSigningCredentials(lamad, mandated);
-    const pending = appWs.callZome({ cell_id: lamad, zome_name: ZOME, fn_name, payload });
-    if (broad) setSigningCredentials(lamad, broad);
-    return pending;
+    return withSigningCredentials(lamad, mandated, () =>
+      appWs.callZome({ cell_id: lamad, zome_name: ZOME, fn_name, payload })
+    );
   };
   return { name, admin, appWs, call, callMandated, agent: encodeHashToBase64(lamad[1]) };
 }
 
 /**
+ * Issue one call under `credentials`, then put the cell's own credential back. The client
+ * (0.21.0) reads the credential before its first await and signs with that copy later, so
+ * restoring as soon as the call is issued cannot change what it signs, and no other call can
+ * run in between.
+ */
+export function withSigningCredentials<T>(
+  cell: CellId,
+  credentials: SigningCredentials,
+  issue: () => Promise<T>
+): Promise<T> {
+  const own = getSigningCredentials(cell);
+  if (!own) throw new Error('this cell has no signing credential of its own to put back');
+  setSigningCredentials(cell, credentials);
+  try {
+    return issue();
+  } finally {
+    setSigningCredentials(cell, own);
+  }
+}
+
+/**
  * Declare the earned head. The zome admits this act only under a grant that lists the function
  * and names the exact content root and a notarized device binding, so each declaration mints
- * its own. Without a binding on this device the plain call is made, and the zome's refusal is
- * what the caller prints.
+ * its own. A device without a binding cannot make one, and is told so before anything is asked.
  */
 async function callDeclareEarned(
   conn: Awaited<ReturnType<typeof conductor>>,
@@ -374,20 +400,24 @@ async function callDeclareEarned(
 ): Promise<any> {
   const operation = 'declare_earned_canonical_head';
   const binding = householdDeviceBinding();
-  if (!binding) {
-    console.error(`warning: ${missingDeviceBindingMessage()}`);
-    return conn.call(operation, payload);
-  }
+  if (!binding) throw new Error(missingDeviceBindingMessage());
   const lineage = (await conn.call('get_content_lineage', {
     action_hash: decodeHashFromBase64(payload.head_action_hash),
     local: false,
   })) as { root_action_hash: Uint8Array };
   const root = encodeHashToBase64(new Uint8Array(lineage.root_action_hash));
-  return conn.callMandated(operation, payload, {
-    operation,
-    subjects: [{ id: payload.id, root }],
-    binding,
-  });
+  return retryOnSourceChainHeadMoved(operation, () =>
+    conn.callMandated(operation, payload, {
+      operation,
+      subjects: [{ id: payload.id, root }],
+      binding,
+    })
+  );
+}
+
+/** The zome's answer to a peer that is neither the root author, a delegate nor the steward. */
+export function isNotEarnedAuthority(error: unknown): boolean {
+  return String(error).includes('is restricted to the root author');
 }
 
 function toB64(v: unknown): string {
@@ -444,28 +474,11 @@ function parseJsonArg(value: string | undefined): Record<string, unknown> {
   }
 }
 
-/** Optional arm-2 authority: a device-ceremony.ts-shaped delegation file
- * (including its root, DNA and optional v3 issuance action) decoded
- * into the zome's HeadDelegation wire shape. Not exercised by the DoD's
- * required run (which uses the root-author arm); supported for completeness
- * and documented as such — see the atom's Implementation notes. */
-function loadDelegation(path: string | undefined): any {
+/** Optional arm-2 authority: a device-ceremony.ts-shaped delegation file, decoded whole
+ * (device binding, exercise and acceptance included) into the zome's HeadDelegation. */
+function loadDelegation(path: string | undefined): HeadDelegationWire | null {
   if (!path) return null;
-  const json = JSON.parse(readFileSync(path, 'utf8'));
-  return {
-    payload: {
-      grantor: decodeHashFromBase64(json.grantor),
-      delegate: decodeHashFromBase64(json.delegate),
-      scope: json.scope,
-      valid_until: json.validUntil,
-      root_action_hash: decodeHashFromBase64(json.rootActionHash),
-      dna_hash: decodeHashFromBase64(json.dnaHash),
-      ...(json.issuanceActionHash
-        ? { issuance_action_hash: decodeHashFromBase64(json.issuanceActionHash) }
-        : {}),
-    },
-    signature: new Uint8Array(Buffer.from(json.signature, 'base64')),
-  };
+  return delegationWire(JSON.parse(readFileSync(path, 'utf8')) as HeadDelegationDocument);
 }
 
 /**
@@ -973,6 +986,8 @@ async function cmdChannelBind(
   try {
     declared = await callDeclareEarned(conn, declarePayload);
   } catch (e) {
+    // Only a peer without the authority stages instead; any other failure is the caller's to see.
+    if (!isNotEarnedAuthority(e)) throw e;
     console.error(
       `${verb}: ${actingPeer.name} cannot declare '${slug}' earned (${String(e).slice(0, 200)}) — ` +
         'declaring staging; the binding reaches peers once that head is promoted'
@@ -1346,21 +1361,17 @@ async function cmdChannelBindViaDoorway(
 }
 
 /**
- * The version a publish PATCH authored, read from the PATCH's own answer. The channel's head
- * cannot say it: over an earned head the storage peer stages the new version beneath the winner
- * and `/head` keeps naming the winner (4461a8cd5), so declaring what `/head` names would point
- * the staging tier at the earned release itself, which the zome refuses.
+ * The version this PATCH itself wrote. The rest of the answer is the row as it stood a moment
+ * later: another write can have moved its `dhtAnchorHash`, and beneath an earned head its body
+ * stays the earned one, so neither says which version is ours. A storage peer that does not
+ * report its own write cannot be published through.
  */
-export function authoredReleaseCid(patched: unknown, previousHead: string | null | undefined) {
-  const cid = (patched as { dhtAnchorHash?: unknown } | null)?.dhtAnchorHash;
+export function authoredReleaseCid(patched: unknown): string {
+  const cid = (patched as { authoredActionHash?: unknown } | null)?.authoredActionHash;
   if (typeof cid !== 'string' || cid === '') {
     throw new Error(
-      'publish: the PATCH answer named no dhtAnchorHash, so no release was notarized'
-    );
-  }
-  if (cid === previousHead) {
-    throw new Error(
-      `publish: the PATCH authored no new version, the channel still stands on ${cid}`
+      'publish: the PATCH answer names no authoredActionHash, so the version it wrote is unknown ' +
+        'and nothing was declared (a storage peer older than this field answers so)'
     );
   }
   return cid;
@@ -1416,10 +1427,7 @@ async function cmdPublishViaDoorway(manifestPath: string, flags: Flags, timeoutM
       `publish: PATCH ${base} returned ${patch.status}: ${JSON.stringify(patch.body)}`
     );
   }
-  const releaseCid = authoredReleaseCid(
-    patch.body,
-    head.status < 300 ? head.body?.headActionHash : null
-  );
+  const releaseCid = authoredReleaseCid(patch.body);
   const declare = await doorwayRequestWithRetry(
     'publish',
     `${base}/canonical-head`,
