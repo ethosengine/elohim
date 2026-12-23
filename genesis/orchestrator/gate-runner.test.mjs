@@ -3691,6 +3691,30 @@ test('a fence shadow prepares no Task for a typed row, and says it did not obser
   assert.ok(!beside.calls.some(({ command }) => command === ark), 'ark was not started');
 });
 
+test('a fence shadow adds nothing to an enclosing runner\'s record of device-reader reads', t => {
+  const { run, root, current, base } = gradeFixture(t);
+  mkdirSync(resolve(root, 'bfixture'));
+  const reader = resolve(root, 'bfixture/epr'), reads = resolve(root, 'reads.jsonl');
+  writeFileSync(resolve(root, 'current.json'), JSON.stringify({ cid: 'bfixture' }));
+  writeFileSync(reader, '', { mode: 0o755 });
+  writeFileSync(resolve(root, 'bfixture/record.json'), JSON.stringify({ cid: 'bfixture', tool: 'epr', sourceCommit: base, treeClean: true }));
+  const recorded = fence => {
+    writeFileSync(reads, '');
+    const result = run({ evidence: 'reuse', siblings: [{ success: true }], changed: ['genesis/orchestrator/suite-reads.json'], fence,
+      env: { EPR_STORE: root, EPR_BIN: reader, GATE_DEVICE_EPR_READS: reads, GATE_PUSH_REFS: `refs/heads/dev ${current} ${base}` },
+      fenceInventoryAt: (_root, _id, _recipe, options) => {
+        assert.ok(!('GATE_DEVICE_EPR_READS' in options.env) && options.inventorySpawn === options.spawn);
+        return { programs: { paths: [], digest: 'same', lookupInventory: true, unresolved: [], unavailable: false },
+          bootstrap: { paths: [], digest: 'certified', unresolved: [], unavailable: false } };
+      } });
+    return { result, text: readFileSync(reads, 'utf8') };
+  };
+  const off = recorded('off'), beside = recorded('shadow');
+  assert.match(beside.result.fenceLines[0], /proposed admit/, 'the shadow found its installed reader');
+  assert.ok(off.text, 'the live decision does read it, and records that');
+  assert.equal(beside.text, off.text);
+});
+
 test('what a fence shadow reads, cuts or spends is not there for the live reads after it', t => {
   const { run, root, current, base } = gradeFixture(t);
   const cid = 'bfixture';

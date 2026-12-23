@@ -1383,6 +1383,8 @@ function contractBindingRow(contract, { sources, recipe, file, project }) {
 /** Repository programs named by a manifest-selected recipe at a commit. A partial
  * inventory can prove a named file changed. Only a complete one has a digest.
  * Unknown executables (including internals of scripts we can name) stay visible.
+ * `inventorySpawn` starts the whole-tree reads of the tree and TypeScript gates. Only a reading that must
+ * watch every program sets it; a live caller leaves it out and those reads run directly, with no deadline.
  */
 export function recipeProgramInventoryAt(root, commit, recipe, options = {}) {
   const { file = 'justfile', spawn = spawnSync } = options;
@@ -1584,7 +1586,7 @@ export function recipeProgramInventoryAt(root, commit, recipe, options = {}) {
       paths.add(binding.manifest);
       reviewed.set(binding.manifest, 'binding');
       for (const name of ['NODE_OPTIONS', 'NODE_PATH', 'BASH_ENV', 'ENV']) refusedEnv.add(name);
-      try { suiteView = tsInventory(root, commit, binding, immutableEnv, options.run ?? spawn); }
+      try { suiteView = tsInventory(root, commit, binding, immutableEnv, options.inventorySpawn); }
       catch (error) { unresolved.add(binding.project + ': ' + error.message.split('\n')[0]); }
     }
     const steps = closure.programs.steps;
@@ -1672,7 +1674,7 @@ export function recipeProgramInventoryAt(root, commit, recipe, options = {}) {
             if (sha(sources.get(file) ?? '') !== 'e93ccaad91d47eee83407ed4fb566fc1d9c5bcd0777345f70f20ef8c7c847cf2') {
               throw new Error('unreviewed tree gate recipe');
             }
-            suiteView = treeViewInventory(root, commit, options.run ?? spawn);
+            suiteView = treeViewInventory(root, commit, options.inventorySpawn);
           }
         } catch (error) { unresolved.add(side + ' suite: ' + error.message.split('\n')[0]); }
       }
