@@ -85,3 +85,28 @@ unhealed list above reporting `drifted: true` is this gap.
 - The node's own app: unchanged, still swept on the readiness path.
 - An app on another DNA lineage: reported as skipped (`no_role_on_bundle_lineage`) or, for a
   mixed app, per role as `dnaHashMismatch`. It needs the migration path, which mints a new key.
+
+## 4. The standing pass can put an older coordinator back
+
+Household, 2026-12-23, on a test household with both bundles at hand. `POST /admin/coordinators/sync`
+swapped james's content_store at 03:04:50; at 03:05:00 the standing pass swapped it back to the
+bundle recorded before. `run_pass` (`coordinator_standing.rs`) chooses and loads its bundle before it
+takes `sweep_lock`, and the single-app route takes no lock at all, so a pass that began before the
+apply finishes after it with the older bundle. The driver's verify step saw the drift and stopped the
+rollout. The next pass, five minutes later, measured against the newly recorded bundle and swapped
+forward again, with no hand on it.
+
+One case does not heal, by reading the code and not yet shown: a storage pod beside an external
+conductor (alpha since the split) whose recorded bundle was never replaced, because the hot-swap
+stopped at an earlier peer (`fleet-coordswap.sh` stops at the first failure and the CI leg only
+warns). The conductor pod then boots on the new bundle, and 300 s after the storage pod starts its
+standing pass applies the older recorded one. A peer in that state refuses every release that needs a
+vote count (`threshold_unchecked`); it never passes one wrongly.
+
+- Fix shape: take `sweep_lock` before choosing the bundle, and take it on the single-app route too.
+- For the second case the recorded bundle needs an order (which one is newer), or the pass must not
+  apply over a coordinator that another bundle put there after its own record.
+- Until then: after a DNA change reaches alpha, read the `COORDSWAP:` verdict and compare each peer's
+  installed content_store coordinator (`installedReality` on `GET /admin/adoption`) with the bundle,
+  once more than five minutes after the last storage pod started. The repair is to run the hot-swap
+  again; no restart.
