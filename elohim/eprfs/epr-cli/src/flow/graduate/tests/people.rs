@@ -1,0 +1,314 @@
+//! Row 14 and the contract's cases about whose a key is (§3.3, §3.4).
+
+use std::collections::BTreeSet;
+
+use elohim_epr_rea::participants::SignerReading;
+use eprfs_core::DerivationBasis;
+use serde::Deserialize;
+
+use super::super::evidence::{KeyHolder, KeyTies, MemberStanding, Members, RosterTie};
+use super::super::frame::{encode, Bundle};
+use super::super::refusal::Code;
+use super::world::{
+    action, bound, brit, brit_hex, holochain, output, rostered, signed, ties, World,
+};
+use crate::derivation_note::DERIVATION_EPOCH;
+
+/// The world with the named people's records and nobody else's.
+fn reproduced_by(names: &[&str]) -> World {
+    let mut world = World::passing();
+    world.evidence.records.clear();
+    for name in names {
+        world.reproduces(name);
+    }
+    world
+}
+
+/// Assert that `world` counts exactly `k`: one more is refused, and `k` itself passes.
+fn assert_counts(mut world: World, k: u32) {
+    world.graduation_mut().required_k = k + 1;
+    let (code, at) = world.refused();
+    assert_eq!(code, Code::TooFewPrincipals);
+    assert!(at.starts_with(&format!("{k} ")), "{at}");
+    if k > 0 {
+        world.graduation_mut().required_k = k;
+        assert_eq!(world.proposal().bundle.observed_k, k);
+    }
+}
+
+fn reasons(bundle: &Bundle) -> Vec<&str> {
+    let mut reasons: Vec<&str> = bundle
+        .uncounted
+        .iter()
+        .map(|entry| entry.reason.as_str())
+        .collect();
+    reasons.sort_unstable();
+    reasons
+}
+
+/// The roster's answer when two rows name one signer.
+fn two_rows() -> RosterTie {
+    let reading = SignerReading::Contested {
+        devices: BTreeSet::from(["did:key:one".to_string(), "did:key:two".to_string()]),
+        row_cids: BTreeSet::from(["row-one".to_string(), "row-two".to_string()]),
+    };
+    RosterTie::from_reading(&reading, Some(action("ana")))
+}
+
+/// Row 14, the contract's first test: Ben signs with two devices and an agent of his.
+#[test]
+fn row_14_one_person_with_three_keys_is_one_voice() {
+    let mut world = reproduced_by(&["ben", "ben-phone", "ben-agent"]);
+    world.tie(brit("ben-phone"), rostered("ben"));
+    world.tie(
+        brit("ben-agent"),
+        KeyTies {
+            holder: KeyHolder::ElohimAgent,
+            ..bound(&["ben"])
+        },
+    );
+    let (code, at) = world.refused();
+    assert_eq!(code, Code::TooFewPrincipals);
+    assert!(at.starts_with("1 "), "{at}");
+
+    world.reproduces("cleo");
+    let bundle = world.proposal().bundle;
+    assert_eq!(bundle.observed_k, 2);
+    assert_eq!(bundle.counted.len(), 3);
+    assert_eq!(reasons(&bundle), ["agent-kind"]);
+}
+
+/// Ana's node created her `Human` and is also bound as a device of Ben.
+fn with_two_identities(mut world: World) -> World {
+    world.tie(holochain("ana"), rostered("ana"));
+    world.tie(
+        brit("ana-node"),
+        KeyTies {
+            created: BTreeSet::from([action("ana")]),
+            ..bound(&["ben"])
+        },
+    );
+    world
+}
+
+#[test]
+fn two_identities_a_shared_node_counts_as_nobody_and_joins_both_people() {
+    let both = with_two_identities(reproduced_by(&["ana-node", "ben"]));
+    assert_counts(both, 0);
+    // Also in a build the node did not sign.
+    let laptop = with_two_identities(reproduced_by(&["ben"]));
+    assert_counts(laptop, 0);
+    // Without the shared node Ben is a voice of his own.
+    assert_counts(reproduced_by(&["ben"]), 1);
+}
+
+#[test]
+fn two_identities_joined_people_are_one_voice_in_a_strangers_build() {
+    let mut world = with_two_identities(reproduced_by(&["ana", "ben"]));
+    world.built_by("cleo");
+    assert_counts(world, 1);
+}
+
+#[test]
+fn a_shared_key_that_created_one_identity_builds_as_that_person() {
+    // Row 8's exception: tied to several, and the creator of exactly one.
+    let mut world = reproduced_by(&["ben", "cleo"]);
+    world.tie(
+        holochain("ana"),
+        KeyTies {
+            created: BTreeSet::from([action("ana")]),
+            ..bound(&["ben"])
+        },
+    );
+    assert_counts(world, 1);
+}
+
+#[test]
+fn representation_the_exclusion_is_written_in_the_groups_name() {
+    let joined = |names: &[&str]| {
+        let mut world = reproduced_by(names);
+        world.tie(brit("shared"), bound(&["ben", "cleo"]));
+        world
+    };
+    assert!(action("cleo") < action("ben"), "Cleo's root sorts first");
+    let mut world = joined(&["ben"]);
+    world.grant("g1", holochain("ana"), "ben", true);
+    assert_counts(world, 0);
+
+    // The same the other way round: Ben acts for Ana.
+    let mut world = joined(&["ben"]);
+    world.grant("g1", brit("ben"), "ana", true);
+    assert_counts(world, 0);
+
+    // A grant that does not stand excludes nobody.
+    let mut world = joined(&["ben"]);
+    world.grant("g1", holochain("ana"), "ben", false);
+    assert_counts(world, 1);
+}
+
+#[test]
+fn a_binding_beyond_the_read_is_unmeasured_and_never_two() {
+    let mut world = reproduced_by(&["ben", "cleo"]);
+    world.tie(brit("shared"), bound(&["ben", "cleo"]));
+    assert_counts(world, 1);
+
+    let mut world = reproduced_by(&["ben", "cleo"]);
+    world.unread.insert(action("ben"));
+    world.unmeasured();
+}
+
+#[test]
+fn row_08_two_roster_rows_for_the_builders_signer_leave_it_unresolved() {
+    let mut world = World::passing();
+    world.tie(
+        holochain("ana"),
+        KeyTies {
+            created: BTreeSet::from([action("ana")]),
+            roster: two_rows(),
+            ..ties()
+        },
+    );
+    let (code, at) = world.refused();
+    assert_eq!(code, Code::BuilderUnresolved);
+    assert!(at.ends_with("contested"), "{at}");
+}
+
+#[test]
+fn two_roster_rows_for_a_reproducers_signer_count_as_nobody() {
+    let mut world = World::passing();
+    world.tie(
+        brit("ben"),
+        KeyTies {
+            roster: two_rows(),
+            ..ties()
+        },
+    );
+    world.graduation_mut().required_k = 1;
+    let bundle = world.proposal().bundle;
+    assert_eq!(bundle.observed_k, 1);
+    assert_eq!(reasons(&bundle), ["contested"]);
+}
+
+#[test]
+fn a_right_to_act_or_a_withdrawn_membership_is_no_voice() {
+    let mut world = reproduced_by(&["cleo", "node", "ben", "stranger"]);
+    world.tie(brit("node"), bound(&["hal"]));
+    world
+        .memberships
+        .insert(action("ben"), MemberStanding::Withdrawn);
+    world.graduation_mut().required_k = 1;
+    let bundle = world.proposal().bundle;
+    assert_eq!(bundle.observed_k, 1);
+    assert_eq!(
+        reasons(&bundle),
+        ["no-agent-binding", "unbound-signer", "withdrawn"]
+    );
+}
+
+#[test]
+fn a_collective_is_not_a_second_voice_beside_its_member() {
+    let coop = |members: &[&str]| {
+        let mut world = reproduced_by(&["ben", "coop"]);
+        world.admit("coop");
+        world.collectives.insert(
+            action("coop"),
+            Members {
+                members: members.iter().map(|name| action(name)).collect(),
+                certificate: Some(b"the complete member list".to_vec()),
+            },
+        );
+        world
+    };
+    let mut world = coop(&["ben"]);
+    world.graduation_mut().required_k = 1;
+    assert_eq!(reasons(&world.proposal().bundle), ["member-counted"]);
+    // With the builder inside it, it is on the builder's side.
+    let mut world = coop(&["ana"]);
+    world.graduation_mut().required_k = 1;
+    assert_eq!(reasons(&world.proposal().bundle), ["builders-side"]);
+    // With neither inside, it is a voice. Its members have to be shown to be all of them.
+    let mut world = coop(&["cleo"]);
+    assert_eq!(world.proposal().bundle.observed_k, 2);
+    let held = world.collectives.get_mut(&action("coop")).expect("coop");
+    held.certificate = None;
+    assert_eq!(world.refused().0, Code::ClosureUncertified);
+}
+
+#[test]
+fn a_record_under_a_grant_is_never_a_voice() {
+    let mut world = World::passing();
+    world.admit("hal");
+    world.grant("g1", brit("hal"), "gus", true);
+    let under = |grant: &str| DerivationBasis::UnderGrant {
+        grant: grant.to_string(),
+    };
+    world.records("hal", "output", under("g1"));
+    world.records("hal", "output", under("g2"));
+    let bundle = world.proposal().bundle;
+    assert_eq!(bundle.observed_k, 2);
+    assert_eq!(reasons(&bundle), ["grant-invalid", "under-grant"]);
+}
+
+#[test]
+fn a_recomputation_supports_only_against_another_signers_record() {
+    let against = |signer: &str| DerivationBasis::Recomputed {
+        checked: output("output"),
+        against: brit_hex(signer),
+        matched: true,
+    };
+    let mut world = reproduced_by(&["ben"]);
+    world.records("cleo", "output", against("ben"));
+    assert_counts(world, 2);
+    for nobody in ["cleo", "hal"] {
+        let mut world = reproduced_by(&["ben"]);
+        world.records("cleo", "output", against(nobody));
+        assert_counts(world, 1);
+    }
+}
+
+#[test]
+fn agreement_over_a_method_that_is_not_deterministic_means_nothing() {
+    assert_counts(World::over(false), 0);
+}
+
+#[test]
+fn a_record_that_cannot_be_admitted_is_set_aside_and_stops_nothing() {
+    let mut world = World::passing();
+    let body = world.body("hal", "another output", DerivationBasis::Computed);
+
+    let mut tampered = signed("hal", DERIVATION_EPOCH, &body);
+    let made = output("another output").to_string();
+    let at = tampered
+        .windows(made.len())
+        .position(|window| window == made.as_bytes())
+        .expect("the output in the body");
+    tampered[at + made.len() - 1] ^= 1;
+    // A field outside `ext` that an older reader cannot see may narrow what the record means.
+    let read = elohim_epr::cbor::decode(&body).expect("a body");
+    let mut widened = serde_json::Value::deserialize(read).expect("a body is text and flags");
+    widened["scope"] = "household-only".into();
+    let (_, widened) = encode(&widened).expect("a body");
+
+    world.evidence.records.extend([
+        b"not a note".to_vec(),
+        tampered,
+        signed("hal", DERIVATION_EPOCH, &widened),
+        // Another signer's name in `computedBy`.
+        signed("gus", DERIVATION_EPOCH, &body),
+        // An epoch from later, twice: named once.
+        signed("hal", DERIVATION_EPOCH + 1, &body),
+        signed("gus", DERIVATION_EPOCH + 1, &body),
+    ]);
+    let bundle = world.proposal().bundle;
+    assert_eq!(bundle.observed_k, 2);
+    assert_eq!(
+        reasons(&bundle),
+        [
+            "signature-invalid",
+            "signer-differs",
+            "undecodable",
+            "undecodable",
+            "unknown-epoch:3"
+        ]
+    );
+}
