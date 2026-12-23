@@ -5148,5 +5148,6 @@ a ready peer with nobody acting.
 - Two limits of the same reader, found by Ethosengine in an adversarial read and not repaired: a `did:key` in a row
   has no length cap, and the walk over contests of contests recurses, in the old rule and the new one, so a very long
   chain in the file could exhaust the stack. Whoever can write that can also break the file outright.
-- Also for that work: a revocation counts only while its author stands, so retiring the author lifts it.
+- `standing_row` takes the first uncontested genesis row and only then looks at the founding record it names, so a
+  root with two genesis rows stands or not by line order. Look at both in one step.
 - Close this before any answer about a signer's device is counted toward reach.
