@@ -27,7 +27,7 @@
 //!    ceiling, because only a NEW release can change it and re-asking the
 //!    conductor about a decided question is pure cost.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{LazyLock, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -445,6 +445,9 @@ pub struct ChannelAdoptionState {
     /// been taken back.
     #[serde(skip)]
     application: Option<u64>,
+    /// The roles whose cells that application changed.
+    #[serde(skip)]
+    changed_roles: BTreeSet<String>,
 }
 
 /// The number the next application gets.
@@ -465,6 +468,7 @@ impl ChannelAdoptionState {
             pending_restart: false,
             attestations: None,
             application: None,
+            changed_roles: BTreeSet::new(),
         }
     }
 
@@ -569,12 +573,16 @@ impl ChannelAdoptionState {
         (self.application == Some(application)).then_some(self.pending_restart)
     }
 
-    /// Ends the application that opened the lineage window of `role`.
-    fn end_crossing_of(&mut self, role: &str) {
-        let carry = self.applied_release.as_ref().and_then(|a| a.carry.as_ref());
-        if carry.is_some_and(|carry| carry.role == role) {
-            self.application = None;
+    /// Ends the application here when it changed one of `roles`.
+    fn end_application_on(&mut self, roles: &BTreeSet<String>) {
+        if !self.changed_roles.is_disjoint(roles) {
+            self.end_application();
         }
+    }
+
+    fn end_application(&mut self) {
+        self.application = None;
+        self.changed_roles.clear();
     }
 }
 
@@ -656,9 +664,6 @@ pub fn record_installed_reality(
 /// Record one reverted window. Called by the controller's revert sweep after
 /// the vehicle's revert path returns.
 pub fn record_revert(receipt: super::revert::RevertReceipt) {
-    for state in REGISTRY.channels.lock().unwrap().values_mut() {
-        state.end_crossing_of(&receipt.role);
-    }
     let mut reverts = REGISTRY.reverts.lock().unwrap();
     reverts.push(receipt);
     let overflow = reverts.len().saturating_sub(MAX_REVERTS_KEPT);
@@ -831,18 +836,56 @@ pub fn record_applied(
     Some(state.record_applied(applied, pending_restart))
 }
 
+/// Call this before a vehicle starts on `channel_id`. It ends the application there, and
+/// on every other channel the one that changed one of `roles`.
+///
+/// Before and not after, because a vehicle that fails halfway has changed this peer too.
+pub fn begin_application(channel_id: &str, roles: &BTreeSet<String>) {
+    let mut channels = REGISTRY.channels.lock().unwrap();
+    for (id, state) in channels.iter_mut() {
+        if id == channel_id {
+            state.end_application();
+        } else {
+            state.end_application_on(roles);
+        }
+    }
+}
+
+/// Names the roles whose cells `application` changed.
+pub fn record_changed_roles(channel_id: &str, application: u64, roles: BTreeSet<String>) {
+    if let Some(state) = REGISTRY.channels.lock().unwrap().get_mut(channel_id) {
+        if state.application == Some(application) {
+            state.changed_roles = roles;
+        }
+    }
+}
+
+/// Call this before the lineage window of `role` goes back.
+pub fn begin_revert(role: &str) {
+    let roles = BTreeSet::from([role.to_string()]);
+    for state in REGISTRY.channels.lock().unwrap().values_mut() {
+        state.end_application_on(&roles);
+    }
+}
+
 /// Whether this peer still runs what `application` put on `channel_id`, and then whether
 /// that waits for a restart.
 ///
-/// `None` when another release or a later application of the same one replaced it, when
-/// it was reverted, and when the channel was unfollowed or changed its mode.
-pub fn standing_application(channel_id: &str, application: u64) -> Option<bool> {
-    REGISTRY
+/// `None` when something replaced it or began to, when it went back, and when the
+/// channel is unfollowed or has another mode. `followed` is the configuration of this
+/// moment: the registry learns of a change only at the next sweep.
+pub fn standing_application(
+    followed: &FollowedChannels,
+    channel_id: &str,
+    application: u64,
+) -> Option<bool> {
+    let channels = REGISTRY.channels.lock().unwrap();
+    let state = channels.get(channel_id)?;
+    let is_followed = followed
         .channels
-        .lock()
-        .unwrap()
-        .get(channel_id)?
-        .standing(application)
+        .iter()
+        .any(|channel| channel.channel_id == channel_id && channel.mode == state.mode);
+    is_followed.then(|| state.standing(application)).flatten()
 }
 
 /// Record that a sweep completed.
@@ -1693,35 +1736,32 @@ mod tests {
             channel_id: "runtime:lineage:elohim:mesh".to_string(),
             mode: AdoptionMode::Canary,
         });
-        let release = |cid: &str, role: Option<&str>| AppliedRelease {
+        let release = |cid: &str| AppliedRelease {
             cid: cid.to_string(),
             at: 1_000,
             vehicle: "a vehicle".to_string(),
-            carry: role.map(|role| super::super::LineageCarryReceipt {
-                role: role.to_string(),
-                carried: 0,
-                v1_count: None,
-                digest: String::new(),
-                v1_digest: String::new(),
-                witness_hashes: vec![],
-            }),
+            carry: None,
         };
-        let first = state.record_applied(release("A", None), false);
+        let roles = |role: &str| BTreeSet::from([role.to_string()]);
+        let first = state.record_applied(release("A"), false);
         assert_eq!(state.standing(first), Some(false));
 
-        let other = state.record_applied(release("B", None), false);
+        let other = state.record_applied(release("B"), false);
         assert_eq!(state.standing(first), None, "B replaced A");
         assert_eq!(state.standing(other), Some(false));
 
-        let again = state.record_applied(release("A", Some("lamad")), false);
+        let again = state.record_applied(release("A"), false);
+        state.changed_roles = roles("lamad");
         assert_eq!(state.standing(first), None, "a later A is not the first A");
-        state.end_crossing_of("imagodei");
-        assert_eq!(state.standing(again), Some(false), "another role went back");
-        state.end_crossing_of("lamad");
-        assert_eq!(state.standing(again), None, "its own role went back");
+        state.end_application_on(&roles("imagodei"));
+        assert_eq!(state.standing(again), Some(false), "another role changed");
+        state.end_application_on(&roles("lamad"));
+        assert_eq!(state.standing(again), None, "its own role changed");
 
-        let staged = state.record_applied(release("C", None), true);
+        let staged = state.record_applied(release("C"), true);
         assert_eq!(state.standing(staged), Some(true));
+        state.end_application();
+        assert_eq!(state.standing(staged), None, "a vehicle started here");
     }
 
     #[test]

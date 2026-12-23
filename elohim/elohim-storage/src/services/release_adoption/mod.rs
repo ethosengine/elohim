@@ -505,6 +505,24 @@ pub struct ReleaseManifest {
     pub notes: Option<String>,
 }
 
+impl ReleaseManifest {
+    /// The roles whose cells applying this release changes. Empty for a class that
+    /// changes no cell, although such a release may name roles it fits.
+    pub(crate) fn changed_roles(&self) -> std::collections::BTreeSet<String> {
+        match self.artifact_class {
+            ArtifactClass::CoordinatorBundle
+            | ArtifactClass::HappBundle
+            | ArtifactClass::HappLineage => {}
+            ArtifactClass::ConfigEpr | ArtifactClass::StorageBinary | ArtifactClass::AppBundle => {
+                return std::collections::BTreeSet::new();
+            }
+        }
+        let named = self.applies_to.roles.keys();
+        let carried = self.artifacts.iter().filter_map(|a| a.role.as_ref());
+        named.chain(carried).cloned().collect()
+    }
+}
+
 // ---------------------------------------------------------------------------
 // The currency T4 implements against (names normative — task atom §Interface)
 // ---------------------------------------------------------------------------

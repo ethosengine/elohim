@@ -168,6 +168,7 @@ impl AdoptionController {
             };
 
             if let Some(trigger) = trigger {
+                state::begin_revert(&role);
                 match reverter.revert_window(&role, trigger).await {
                     Ok(receipt) => state::record_revert(receipt),
                     // A refusal here is a race the sweep lost (a reset, or a

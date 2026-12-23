@@ -148,15 +148,20 @@ function readRevocation(metadata: unknown, row: ProvenAttestation): Revocation |
   return hasOldShape ? { ambiguous: true } : null;
 }
 
-const RFC3339 = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?(Z|[+-]\d\d:\d\d)$/;
+/**
+ * The Unix second of a time written as `2026-09-01T10:00:00Z`, which is how the observer
+ * writes it. Any other form is `null`: see `whole_second` of the storage reader.
+ */
+function wholeSecond(written: string | null): number | null {
+  const millis = Date.parse(written ?? '');
+  if (Number.isNaN(millis)) return null;
+  return new Date(millis).toISOString().replace('.000Z', 'Z') === written ? millis / 1000 : null;
+}
 
 function readWindow(window: unknown): number | null {
-  const [start, end] = ['start', 'end'].map(key => {
-    const time = text(window, key) ?? '';
-    return RFC3339.test(time) ? Date.parse(time) : Number.NaN;
-  });
-  const secs = Math.trunc((end - start) / 1000);
-  return Number.isNaN(secs) ? null : secs;
+  const start = wholeSecond(text(window, 'start'));
+  const end = wholeSecond(text(window, 'end'));
+  return start === null || end === null ? null : end - start;
 }
 
 function readEntry(row: ProvenAttestation, releaseCid: string): Entry {
