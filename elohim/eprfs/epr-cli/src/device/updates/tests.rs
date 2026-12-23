@@ -555,3 +555,44 @@ fn looks_are_spread_around_a_quarter_hour() {
     assert_eq!(wait(EVERY, u32::MAX), Duration::from_secs(1200));
     assert!(OWN_LIMIT < RUN_LIMIT && RUN_LIMIT <= wait(EVERY, 0));
 }
+
+/// Every write to `/dev/full` fails as on a full disk. This test runs itself again with its
+/// stderr there: the timer has to outlive a look it cannot report, and the deadline still ends
+/// the process.
+#[test]
+fn a_full_disk_under_the_log_stops_neither_the_timer_nor_the_deadline() {
+    const AGAIN: &str = "EPR_UPDATES_TEST_FULL_DISK";
+    if std::env::var_os(AGAIN).is_some() {
+        start_timer(Path::new("/nonexistent"));
+        std::thread::sleep(Duration::from_secs(4));
+        let alive = fs::read_dir("/proc/self/task")
+            .unwrap()
+            .flatten()
+            .any(|task| {
+                fs::read_to_string(task.path().join("comm"))
+                    .is_ok_and(|name| name.trim() == "device-updates")
+            });
+        if !alive {
+            std::process::exit(3);
+        }
+        end_after(Duration::from_secs(1)).unwrap();
+        std::thread::sleep(Duration::from_secs(20));
+        std::process::exit(4);
+    }
+    let full = fs::OpenOptions::new().write(true).open("/dev/full");
+    let again = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "--nocapture"])
+        .arg("device::updates::tests::a_full_disk_under_the_log_stops_neither_the_timer_nor_the_deadline")
+        .env(AGAIN, "1")
+        .env(EVERY_ENV, "1")
+        .env("EPR_STORE", "/nonexistent")
+        .stdout(std::process::Stdio::null())
+        .stderr(full.unwrap())
+        .status()
+        .unwrap();
+    assert_eq!(
+        again.code(),
+        Some(1),
+        "3: the timer ended; 4: the deadline did not end the run"
+    );
+}

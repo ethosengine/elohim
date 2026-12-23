@@ -17,6 +17,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet, HashSet},
     fs,
+    io::Write as _,
     path::{Path, PathBuf},
     process::ExitCode,
     time::Duration,
@@ -153,6 +154,12 @@ fn seconds_from(name: &str) -> Option<Duration> {
     Some(Duration::from_secs(seconds))
 }
 
+/// Say it if it can be said. `eprintln!` panics when the log's disk is full, which would end the
+/// daemon's timer, or a run's deadline before it ends the run.
+fn say_on_stderr(line: &str) {
+    let _ = writeln!(std::io::stderr(), "{line}");
+}
+
 /// End this process at `limit`, and every command it is still running with it.
 fn end_after(limit: Duration) -> Result<(), String> {
     std::thread::Builder::new()
@@ -176,10 +183,10 @@ fn end_after(limit: Duration) -> Result<(), String> {
                     unsafe { libc::kill(-group, libc::SIGKILL) };
                 }
             }
-            eprintln!(
+            say_on_stderr(&format!(
                 "epr device updates: ended at its limit of {} s",
                 limit.as_secs()
-            );
+            ));
             std::process::exit(1)
         })
         .map(drop)
@@ -813,11 +820,13 @@ pub(crate) fn start_timer(root: &Path) {
                 .and_then(|store| updater(&store, &root))
                 .and_then(|command| finish(&command));
             if let Err(why) = ended {
-                eprintln!("epr peer: device updates: {why}");
+                say_on_stderr(&format!("epr peer: device updates: {why}"));
             }
         });
     if let Err(error) = started {
-        eprintln!("epr peer: device updates will not be looked for: {error}");
+        say_on_stderr(&format!(
+            "epr peer: device updates will not be looked for: {error}"
+        ));
     }
 }
 
