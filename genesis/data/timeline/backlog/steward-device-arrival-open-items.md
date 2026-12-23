@@ -5276,7 +5276,7 @@ storage builds started cold. The lock protects a slot in use at that second, not
 - Or let `agentic-shift` build its `ark` instead of refusing.
 - The budget itself (`pool_max_gb`, 150) is the steward's standing decision. They were asked on 2026-12-23.
 
-## Row 296 — three small ends of the carry path (OPEN; owner: Ethosengine; measure-runs-on-a-peer, 2026-12-23)
+## Row 298 — three small ends of the carry path (OPEN; owner: Ethosengine; measure-runs-on-a-peer, 2026-12-23)
 
 - `epr flow claim --supersede --json` labels the claim it REPLACED as `superseded_by`; the name says the opposite.
 - `supervise.json` keeps the old process and state after ark restarts a program by itself.
@@ -5294,3 +5294,20 @@ in `WRITES` (`state_forms.rs`). In the change that adds it there:
   and `append_is_refused_on_a_checkout_and_names_the_station_that_opens_it`.
 - The race and the forged founding record are covered only by unit tests while writing is closed. Try both again on the
   built program.
+
+## Row 280, delta (2026-12-23): region and household left the report (OPEN; owner: unassigned)
+
+New reports leave out region and household at every network stage, and a test pins it. The row stays open for the
+rest: the report itself still goes out at `community`, with the device, archetype, role and build, before its person
+has chosen. Reports already published cannot be recalled.
+
+## Row 296 — the first real graduation, with a second steward (PARKED; owner: unassigned; build-earns-reach-by-attestation, 2026-12-23)
+
+F6 closes with fixture people: every refusal shown, and one full graduation. No fixture person is written into the
+real roster or onto alpha, so nothing real has graduated when F6 closes.
+
+- **Take it up when** a second steward has arrived with a device of their own, the `derivation` attestation kind is on
+  the network, and the contract's §9.1 (who re-derives the count) is ruled.
+- **Done means** one real result, reproduced by the second steward on their own device, is graduated once by the verb,
+  and somebody outside the act reads it back and checks it.
+- The contract is `genesis/docs/superpowers/specs/2026-12-23-graduation-verb-and-derivation-kind-contract.md`.
