@@ -57,9 +57,11 @@ def unseen(text, shown, now):
     lines = {hashlib.sha256(s.strip().encode()).hexdigest()[:16]
              for s in text.splitlines()[1:] if s.strip()}
     fresh = not lines or bool(lines - seen.keys())
+    if not fresh:
+        return ""  # Not shown, so not stamped: a line that keeps coming back is shown again.
     seen.update(dict.fromkeys(lines, now))
     shown.write_text(json.dumps(seen))
-    return text if fresh else ""
+    return text
 
 
 def report(root, reader, updates):

@@ -131,6 +131,18 @@ sys.exit(int(os.environ["STATUS"]))
             os.utime(path, (time.time() - 300,) * 2)
         self.assertIn('5 min old', self.invoke())
 
+    def test_a_line_that_keeps_coming_back_is_shown_each_half_hour(self):
+        shown = []
+        for count in range(1, 7):
+            self.next_poll()
+            self.invoke(text='Coordination (test)\none')
+            self.settle(count)
+            shown.append(self.invoke() is not None)
+            for path in self.state('shown'):
+                stamps = json.loads(path.read_text())
+                path.write_text(json.dumps({k: t - 1200 for k, t in stamps.items()}))
+        self.assertEqual(shown, [True, False, True, False, True, False])
+
     def test_isolated_roles_and_unknown_sessions_do_not_read(self):
         for event in ('SessionStart', 'PostToolUse'):
             for role in ('blind_reader', 'stasis-keeper', 'acceptor'):
