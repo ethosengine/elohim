@@ -222,3 +222,17 @@ observe convergence). The throwaway smoke channel
 release-1 as of this writing) was left as-is on the local mesh — cheap,
 harmless, and useful as a live fixture for the next agent to `status`
 against without re-running the write path.
+
+## Open, found 2026-12-23 while repairing the doorway publish
+
+- **A bind through the doorway cannot take effect on a slug that already has an earned head.**
+  `cmdChannelBindViaDoorway` patches the slug and then declares the new version at staging. A bind
+  names no lineage parent, so the zome refuses the declaration ("earned head is protected"). Reading
+  the id from the PATCH's answer, the cure the publish needed, does not help here: `/head` already
+  names the new version in this case, and the refusal stands. By reading the code and one measured
+  PATCH without a parent; no bind over an earned slug was run. It needs an earned declaration by a
+  steward (the admin transport does that), or a ruling that a bind may be staged beneath.
+- **Two publishes on one channel at the same moment** can each read the row after the other's write,
+  so a caller may declare the other's version. Not seen. Shem's suggestion: also compare the row's
+  `dhtAnchorHash` from before the PATCH; a PATCH answer that carried the authored action itself would
+  close it.
