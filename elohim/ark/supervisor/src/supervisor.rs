@@ -723,8 +723,8 @@ struct Worker {
 /// A child's start whose passport write failed.
 struct UnwrittenStart {
     error: SupervisorError,
-    /// The passport on disk names the child all the same.
-    named: bool,
+    /// The passport on disk names the child all the same, or could not be read to rule that out.
+    may_name: bool,
 }
 
 impl Worker {
@@ -1626,9 +1626,9 @@ impl Worker {
         });
         match recorded {
             Ok(()) => Ok(pid),
-            Err(UnwrittenStart { error, named }) => {
+            Err(UnwrittenStart { error, may_name }) => {
                 // No record names this child, so no one could find it: it is not left running.
-                if !named {
+                if !may_name {
                     self.end_child(pid, "its start could not be recorded");
                 }
                 Err(error)
@@ -1899,21 +1899,35 @@ impl Worker {
             };
             if let Err(error) = sink.passport(&snapshot) {
                 // A write can fail after it replaced the file (the directory could not be synced):
-                // what the disk says decides, and one that cannot be read names nobody.
-                let named = matches!(
-                    sink.load_passport(),
-                    Ok(Some(written)) if written.processes.get(at).is_some_and(|entry| {
-                        entry.pid == Some(pid)
-                            && entry.started_at_epoch_ms
-                                == snapshot.processes[at].started_at_epoch_ms
-                    })
-                );
-                if !named {
+                // what the disk says decides. One that cannot be read may name the child, so the
+                // child is not taken for unrecorded, and its entry stays for the next write.
+                let started = snapshot.processes[at].started_at_epoch_ms;
+                let may_name = match sink.load_passport() {
+                    Ok(Some(written)) => {
+                        written.incarnation == self.incarnation
+                            && written.processes.iter().any(|entry| {
+                                entry.name == self.spec.name
+                                    && entry.pid == Some(pid)
+                                    && entry.started_at_epoch_ms == started
+                            })
+                    }
+                    Ok(None) => false,
+                    Err(unread) => {
+                        say!(
+                            "ark: {} (pid {pid}) is left running: its start could not be written \
+                             ({error}), and the passport could not be read to see whether it \
+                             names it ({unread})",
+                            self.spec.name
+                        );
+                        true
+                    }
+                };
+                if !may_name {
                     self.passport.lock().expect("passport lock").processes[at] = before;
                 }
                 return Err(UnwrittenStart {
                     error: error.into(),
-                    named,
+                    may_name,
                 });
             }
         }
@@ -2525,6 +2539,8 @@ mod tests {
     struct RefusedStart {
         spool: crate::spool::Spool,
         renamed: bool,
+        /// Once it was refused, the passport cannot be read back.
+        unreadable: bool,
         refused: bool,
     }
 
@@ -2556,6 +2572,9 @@ mod tests {
             self.spool.load_tally(process)
         }
         fn load_passport(&self) -> Result<Option<Passport>, ark_core::SinkError> {
+            if self.unreadable && self.refused {
+                return Err(ark_core::SinkError::Io("injected: unreadable".into()));
+            }
             self.spool.load_passport()
         }
     }
@@ -2563,8 +2582,12 @@ mod tests {
     /// Runs one child whose start is refused by [`RefusedStart`]. While its worker is about to
     /// record it, another worker's passport write takes place: the sink is held from before the
     /// start returns until that write is done. Returns the child's pid, whether that other write
-    /// named it, what the child's wait said when the run had returned, and the passport on disk.
-    fn a_refused_start(renamed: bool) -> (u32, bool, Result<WaitEvent, ReapError>, Passport) {
+    /// named it, what the child's wait said when the run had returned, and the passports on disk
+    /// and in memory.
+    fn a_refused_start(
+        renamed: bool,
+        unreadable: bool,
+    ) -> (u32, bool, Result<WaitEvent, ReapError>, Passport, Passport) {
         let root = tempfile::tempdir().unwrap();
         let (manifest, berth) = shells(root.path(), &["child"], "exec sleep 300");
         let scope = Supervisor::scope_for(&manifest, &berth).unwrap();
@@ -2582,6 +2605,7 @@ mod tests {
             Box::new(RefusedStart {
                 spool,
                 renamed,
+                unreadable,
                 refused: false,
             }),
             Box::new(SystemClock),
@@ -2590,8 +2614,10 @@ mod tests {
 
         let ends = std::cell::Cell::new(Some((pid, go)));
         let other = std::cell::Cell::new(None);
+        let shared = std::cell::Cell::new(None);
         let result = supervisor.run_with(|worker| {
             let (sink, passport) = (Arc::clone(&worker.sink), Arc::clone(&worker.passport));
+            shared.set(Some(Arc::clone(&passport)));
             let (pid, go) = ends.take().unwrap();
             other.set(Some(thread::spawn(move || {
                 let pid = pid.recv().unwrap();
@@ -2628,14 +2654,15 @@ mod tests {
             .load_passport()
             .unwrap()
             .unwrap();
-        (pid, named, left, on_disk)
+        let in_memory = shared.take().unwrap().lock().unwrap().clone();
+        (pid, named, left, on_disk, in_memory)
     }
 
     /// A child that ark ends because its start could not be recorded was recorded by no one: not
     /// by a sibling's passport write that ran in between either.
     #[test]
     fn a_start_ended_as_unrecorded_was_named_by_no_other_write() {
-        let (pid, named, left, on_disk) = a_refused_start(false);
+        let (pid, named, left, on_disk, _) = a_refused_start(false, false);
         assert!(
             matches!(left, Err(ReapError::NoSuchChild { .. })),
             "pid {pid} outlived the run: {left:?}"
@@ -2648,12 +2675,28 @@ mod tests {
     /// unbounded one: a bounded one dies with its worker's thread).
     #[test]
     fn a_start_whose_failed_write_reached_the_disk_is_left_running() {
-        let (pid, _, left, on_disk) = a_refused_start(true);
+        let (pid, _, left, on_disk, _) = a_refused_start(true, false);
         assert_eq!(on_disk.processes[0].pid, Some(pid));
         assert!(
             matches!(left, Ok(WaitEvent::StillRunning)),
             "pid {pid} was ended though the passport names it: {left:?}"
         );
+    }
+
+    /// The write failed and the passport cannot be read back: ark does not know whether the child is
+    /// recorded, so it is not ended, and the next passport write would name it.
+    #[test]
+    fn a_start_that_may_be_recorded_is_left_running() {
+        crate::driver::keep_said();
+        let (pid, _, left, _, in_memory) = a_refused_start(true, true);
+        assert!(
+            matches!(left, Ok(WaitEvent::StillRunning)),
+            "pid {pid} was ended though a passport may name it: {left:?}"
+        );
+        assert_eq!(in_memory.processes[0].pid, Some(pid));
+        assert!(crate::driver::said()
+            .iter()
+            .any(|line| line.contains(&format!("child (pid {pid})"))));
     }
 
     /// A worker thread that cannot be created while an earlier worker's child runs: the run
