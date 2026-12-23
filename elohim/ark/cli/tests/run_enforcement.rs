@@ -72,6 +72,11 @@ struct Ran {
 /// Run `ark run` over `root` until it exits (30 s at most), with `env` set and
 /// `ARK_ENFORCEMENT` removed unless `env` names it.
 fn run(root: &Path, manifest: &Value, env: &[(&str, &str)]) -> Ran {
+    run_with_stderr(root, manifest, env, Stdio::piped())
+}
+
+/// [`run`], with ark's stderr going to `stderr`; what it said is empty unless that is a pipe.
+fn run_with_stderr(root: &Path, manifest: &Value, env: &[(&str, &str)], stderr: Stdio) -> Ran {
     let cid = RuntimeManifest::from_json(&manifest.to_string())
         .unwrap()
         .cid()
@@ -93,7 +98,7 @@ fn run(root: &Path, manifest: &Value, env: &[(&str, &str)]) -> Ran {
         .arg("--berth")
         .arg(&berth_path)
         .stdout(Stdio::null())
-        .stderr(Stdio::piped());
+        .stderr(stderr);
     for (key, value) in env {
         command.env(key, value);
     }
@@ -111,12 +116,9 @@ fn run(root: &Path, manifest: &Value, env: &[(&str, &str)]) -> Ran {
         thread::sleep(Duration::from_millis(50));
     };
     let mut stderr = String::new();
-    child
-        .stderr
-        .take()
-        .unwrap()
-        .read_to_string(&mut stderr)
-        .unwrap();
+    if let Some(mut pipe) = child.stderr.take() {
+        pipe.read_to_string(&mut stderr).unwrap();
+    }
     let passport = fs::read(root.join("ark/passport.json"))
         .ok()
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
@@ -299,6 +301,28 @@ fn a_child_with_no_bound_is_recorded_as_before() {
     assert_eq!(ran.code, ENDED, "{}", ran.stderr);
     assert!(enforcement(&ran).is_null());
     assert_eq!(ran.passport["processes"][0]["effective_tier"], "none");
+}
+
+/// ark's own log on a full disk: each line is lost, and the child runs as it would have. The
+/// first run loses a line of `ark run` itself, the second only lines of the supervisor.
+#[test]
+fn a_full_stderr_loses_arks_lines_and_nothing_else() {
+    for env in [&[][..], &[("ARK_LOG", "error")][..]] {
+        let root = tempfile::tempdir().unwrap();
+        let full = fs::OpenOptions::new()
+            .write(true)
+            .open("/dev/full")
+            .unwrap();
+        let ran = run_with_stderr(
+            root.path(),
+            &manifest(Some(memory_quota())),
+            env,
+            full.into(),
+        );
+        assert_eq!(ran.code, ENDED, "{env:?}: {}", ran.passport);
+        let said = fs::read_to_string(root.path().join("ark/logs/child.stdout.log")).unwrap();
+        assert_eq!(said, "booted\n", "{env:?}");
+    }
 }
 
 #[test]

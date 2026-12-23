@@ -10,6 +10,7 @@ use std::{
 };
 
 use ark_core::{Berth, TaskCompletion, TaskOutcome, TaskSpec, TASK_CHILD_NAME, UNIDENTIFIED_AGENT};
+use ark_supervisor::say;
 use elohim_epr_rea::AgentRef;
 use eprfs_core::{
     BlobCid, DerivationUnanswered, FetchPolicy, MethodDescriptor, ProjectedRoot, TreeLimits,
@@ -193,7 +194,7 @@ pub(crate) fn run(args: RunArgs) -> Result<u8, Failure> {
                 && spec.method().deterministic =>
         {
             crate::derivation_notes::record_local(did, agent, &key, root)
-                .map_err(|why| eprintln!("ark: derivation not recorded: {why}"))
+                .map_err(|why| say!("ark: derivation not recorded: {why}"))
                 .ok()
         }
         _ => None,

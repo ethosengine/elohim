@@ -668,6 +668,27 @@ fn task_run_passes_the_child_through_and_answers_its_exit() {
     assert_eq!(answer["record"], Value::Null);
 }
 
+/// The task is answered when ark's own lines cannot be written (a full disk behind stderr).
+#[test]
+fn task_run_on_a_full_stderr_still_answers() {
+    let root = tempfile::tempdir().unwrap();
+    let task = task_fixture(root.path(), "brit-gate:fixture", "exit 3", &json!([]));
+    let full = fs::OpenOptions::new()
+        .write(true)
+        .open("/dev/full")
+        .unwrap();
+    // An index that names no hit: ark says why it did not reuse.
+    let status = task
+        .command(Some(
+            &json!({"mode": "reuse", "enabled": true, "selfId": "me", "dirty": false, "commit": "0"}),
+        ))
+        .stderr(full)
+        .status()
+        .unwrap();
+    assert_eq!(status.code(), Some(3));
+    assert_eq!(task.statuses()[1]["status"], "answered");
+}
+
 /// `GATE_ADMIT=shadow` prints one line saying what admission would answer the Task, read from a
 /// fixture machine, and decides nothing: the exit, the stdout and the status lines are the same as
 /// under `off`, which prints no admission line at all. An unknown value is said once and read as

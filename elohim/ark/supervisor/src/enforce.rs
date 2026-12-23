@@ -850,8 +850,8 @@ impl BerthLock {
             })),
             Err(_) => {
                 match Self::holder(berth) {
-                    Some(pid) => eprintln!("ark: this berth's enclosure lock is held by pid {pid}"),
-                    None => eprintln!(
+                    Some(pid) => say!("ark: this berth's enclosure lock is held by pid {pid}"),
+                    None => say!(
                         "ark: this berth's enclosure lock is held by another process (/proc/locks does not name it)"
                     ),
                 }
@@ -1135,7 +1135,7 @@ impl Enclosure {
             .ok()
             .map(|text| controller_set(&text));
         if before.is_none() {
-            eprintln!(
+            say!(
                 "ark: cgroup.subtree_control could not be read before enabling: ark does not know \
                  which controllers it turns on, and will turn none off at release"
             );
@@ -1196,7 +1196,7 @@ impl Enclosure {
             }
         }
         if self.stale_removed + self.stale_left > 0 {
-            eprintln!(
+            say!(
                 "ark: a previous ark of this berth left {} leaf(s): {} killed, {} removed, {} kept",
                 self.stale_removed + self.stale_left,
                 self.stale_killed,
@@ -1573,7 +1573,7 @@ impl Enclosure {
 impl Drop for Enclosure {
     fn drop(&mut self) {
         if let Err(why) = self.release() {
-            eprintln!("ark: could not release ark's own cgroup: {why}");
+            say!("ark: could not release ark's own cgroup: {why}");
         }
     }
 }
@@ -1916,7 +1916,7 @@ impl BoundingDriver {
         let enclosure = Enclosure::sense(&chain, berth, lock);
         match enclosure.not_delegated() {
             None => {
-                eprintln!(
+                say!(
                     "ark: children are bounded in leaves of ark's own cgroup ({})",
                     enclosure
                         .enabled()
@@ -1926,14 +1926,14 @@ impl BoundingDriver {
                         .join(" ")
                 );
                 if enclosure.lacks_memory_peak() {
-                    eprintln!(
+                    say!(
                         "ark: this kernel has no memory.peak: memory quota kills are judged from the counters alone"
                     );
                 }
             }
-            Some(why) => eprintln!(
-                "ark: no leaf for children ({why:?}); a bound falls back to rlimit and nice"
-            ),
+            Some(why) => {
+                say!("ark: no leaf for children ({why:?}); a bound falls back to rlimit and nice")
+            }
         }
         Self::with(enclosure, envelope, chain)
     }
@@ -2801,7 +2801,7 @@ impl BoundingDriver {
             }
         }
         if !drift.is_empty() {
-            eprintln!(
+            say!(
                 "ark: the bound of {} drifted while it ran: {drift:?}",
                 record.name
             );
@@ -2812,7 +2812,7 @@ impl BoundingDriver {
         }
         if remained > 0 {
             breach.get_or_insert_with(Breach::quiet).remained = remained;
-            eprintln!(
+            say!(
                 "ark: {remained} process(es) remained in the leaf of {} after it exited and were killed with the leaf",
                 record.name
             );

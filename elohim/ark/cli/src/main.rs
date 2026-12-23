@@ -27,7 +27,7 @@ use std::{
 use ark_core::{Berth, LogLevel, RuntimeManifest, RuntimeScope, WitnessSink};
 use ark_supervisor::{
     native::ENFORCEMENT_VAR,
-    sha256_file,
+    say, sha256_file,
     spool::{Spool, SpoolError, WitnessSummary},
     supervisor::{StateObserver, Supervisor, SupervisorError, SystemClock},
     unbounded::UnboundedDriver,
@@ -272,7 +272,7 @@ fn main() -> ExitCode {
     // artifact reader would each lose the exit they exist to observe. ark is its own process
     // image, so nothing here relies on the disposition it inherited and nothing restores it.
     if let Err(error) = ark_supervisor::default_sigchld() {
-        eprintln!("ark: setting SIGCHLD to its default: {error}");
+        say!("ark: setting SIGCHLD to its default: {error}");
         return ExitCode::from(EXIT_DATA);
     }
     let cli = match Cli::try_parse() {
@@ -290,7 +290,7 @@ fn main() -> ExitCode {
     match execute(cli.command) {
         Ok(code) => ExitCode::from(code),
         Err(error) => {
-            eprintln!("ark: {}", error.message);
+            say!("ark: {}", error.message);
             ExitCode::from(error.code)
         }
     }
@@ -411,7 +411,7 @@ fn run(
     let berth = read_berth(berth_path)?;
     let log_level = effective_log_level(command_log_level, &berth)?;
     if log_level >= LogLevel::Info {
-        eprintln!(
+        say!(
             "{}",
             json!({
                 "ark": "log_level",
@@ -471,14 +471,14 @@ fn run_driver(
 ) -> Box<dyn Driver> {
     match setting {
         EnforcementSetting::Off => {
-            eprintln!(
+            say!(
                 "ark: enforcement declined by the operator ({ENFORCEMENT_VAR}=off): every child runs as the native driver starts it, a declared bound is recorded at tier None, and a child that requires a tier is refused"
             );
             return Box::new(UnboundedDriver::declined_by_operator(
                 manifest.envelope.clone(),
             ));
         }
-        EnforcementSetting::Unknown(value) => eprintln!(
+        EnforcementSetting::Unknown(value) => say!(
             "ark: {ENFORCEMENT_VAR}={value:?} is not a setting (only \"off\" declines enforcement); enforcement stays on"
         ),
         EnforcementSetting::On => {}
@@ -494,7 +494,7 @@ fn bounding_driver(berth: &Berth, manifest: &RuntimeManifest) -> Box<dyn Driver>
     let lock = match BerthLock::take(berth) {
         Ok(lock) => lock,
         Err(error) => {
-            eprintln!(
+            say!(
                 "ark: the berth's enclosure lock was refused ({error}); children get no leaf of their own"
             );
             None

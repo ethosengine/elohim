@@ -7,6 +7,7 @@
 //! later without the supervision loop learning anything new.
 
 use std::{
+    io::{self, Write as _},
     path::PathBuf,
     process::{ChildStderr, ChildStdout},
 };
@@ -279,8 +280,11 @@ thread_local! {
 
 /// Print one line of what ark says to its operator (standard error). A test may also keep it:
 /// see [`keep_said`]. Nothing is kept outside a test.
+///
+/// A line that cannot be written (ark's log on a full disk) is lost and nothing else: a panic here
+/// would end the supervision that said it.
 pub fn say(line: &str) {
-    eprintln!("{line}");
+    let _ = writeln!(io::stderr(), "{line}");
     #[cfg(test)]
     SAID_HERE.with(|said| said.borrow_mut().push(line.to_string()));
     if let Some(kept) = SAID

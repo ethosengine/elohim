@@ -389,7 +389,7 @@ impl Supervisor {
         let mut threads = Vec::with_capacity(self.manifest.processes.len());
         for spec in &self.manifest.processes {
             if spec.kind == ProcessKind::Delegated {
-                eprintln!(
+                say!(
                     "ark: delegated child {} is owned by another runtime; skipping local start",
                     spec.name
                 );
@@ -986,7 +986,7 @@ impl Worker {
             required.unwrap_or_default(),
             recheck.why
         );
-        eprintln!("ark: {} {reason}", self.spec.name);
+        say!("ark: {} {reason}", self.spec.name);
         self.withdraw_reason = Some(reason);
         Ok(Some(Event::WithdrawRequested {
             signal: self.spec.policy.shutdown.signal,
@@ -1065,9 +1065,12 @@ impl Worker {
             .as_ref()
             .and_then(|breach| breach.killed.as_ref())
         {
-            eprintln!(
+            say!(
                 "ark: {} killed for its {:?} bound of {} at tier {:?}",
-                self.spec.name, killed.resource, killed.limit, killed.tier
+                self.spec.name,
+                killed.resource,
+                killed.limit,
+                killed.tier
             );
         }
 
@@ -1426,7 +1429,7 @@ impl Worker {
                     Some(class) => {
                         self.driver.settle(pid, class);
                     }
-                    None => eprintln!(
+                    None => say!(
                         "ark: {} (pid {pid}) was started below its required tier and killed, but was not reaped within {} s",
                         self.spec.name,
                         REFUSED_START_REAP.as_secs()
@@ -1437,7 +1440,7 @@ impl Worker {
             }
         }
         if let Some(enforcement) = &started.enforcement {
-            eprintln!(
+            say!(
                 "ark: {} started at {}",
                 self.spec.name,
                 enforcement.summary()
@@ -1735,7 +1738,7 @@ impl Worker {
         &self,
         enforcement: Box<ark_core::enforce::Enforcement>,
     ) -> Result<u32, SupervisorError> {
-        eprintln!("ark: {} {}", self.spec.name, enforcement.summary());
+        say!("ark: {} {}", self.spec.name, enforcement.summary());
         let record = (*enforcement).clone();
         self.update_passport(|entry| {
             entry.effective_tier = record.tier.clone();

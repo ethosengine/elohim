@@ -36,7 +36,8 @@ use ark_core::{
     TaskOutcome, TaskSpec, PASSPORT_KIND, TASK_CHILD_NAME, UNIDENTIFIED_AGENT,
 };
 use ark_supervisor::{
-    become_subreaper, reap_with_rusage, wait_nowait, Driver, DriverError, NativeDriver, WaitEvent,
+    become_subreaper, reap_with_rusage, say, wait_nowait, Driver, DriverError, NativeDriver,
+    WaitEvent,
 };
 use elohim_epr::Reach;
 use elohim_epr_rea::AgentRef;
@@ -220,7 +221,7 @@ pub fn run(args: RunArgs) -> Result<u8, Failure> {
     // 2. The device membrane, then the floor, against the device's own offer.
     let berth = berth(&args)?;
     if let Err(refused) = carried_here(&spec, material.byte_len(), &me, &berth, &args.data_root) {
-        eprintln!("ark task: not carried here: {:?}", refused.why);
+        say!("ark task: not carried here: {:?}", refused.why);
         status.append(&PendingStatus::Unanswered(
             (*refused).map_why(|_| DerivationUnanswered::NotCarried),
         ))?;
@@ -262,7 +263,7 @@ pub fn run(args: RunArgs) -> Result<u8, Failure> {
                     .chars()
                     .take(9)
                     .collect();
-                eprintln!(
+                say!(
                     "ark task: derivation hit, method {} input {}: green attestation at {commit} \
                      (signer this workspace); no child runs",
                     key.method,
@@ -279,12 +280,12 @@ pub fn run(args: RunArgs) -> Result<u8, Failure> {
             }
         }
         Ok(DerivationLookup::NotRecorded) => {
-            eprintln!(
+            say!(
                 "ark task: not reused: {}",
                 note.why.as_deref().unwrap_or("not recorded")
             );
         }
-        Err(_) => eprintln!(
+        Err(_) => say!(
             "ark task: derivation index unreachable ({}); running here",
             note.why.as_deref().unwrap_or("unknown")
         ),
@@ -317,7 +318,7 @@ pub fn run(args: RunArgs) -> Result<u8, Failure> {
             },
             meanwhile,
         )))?;
-        eprintln!("ark task: interrupted by signal {signal}; no verdict");
+        say!("ark task: interrupted by signal {signal}; no verdict");
         return Ok(128u8.saturating_add(signal as u8));
     }
 

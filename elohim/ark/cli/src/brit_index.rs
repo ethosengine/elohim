@@ -21,6 +21,7 @@ use std::{
 };
 
 use crate::declared_trust::DeclaredTrust;
+use ark_supervisor::say;
 use async_trait::async_trait;
 use eprfs_core::{
     BlobCid, DerivationBasis, DerivationIndex, DerivationKey, DerivationLookup, DerivationRecord,
@@ -540,15 +541,16 @@ pub fn find_rows_with(
 pub fn say_unverifiable(step: &str, found: &Found) {
     let refused = build_ref_name(step);
     for note in &found.unverifiable {
-        eprintln!(
+        say!(
             "ark brit: unverifiable attestation on {refused} at {}: {}; it vetoes reuse until replaced or removed",
             note.commit, note.reason
         );
     }
     for note in &found.held {
-        eprintln!(
+        say!(
             "ark brit: held attestation on {refused} at {}: {}; this reader does not admit it",
-            note.commit, note.reason
+            note.commit,
+            note.reason
         );
     }
 }
@@ -620,7 +622,7 @@ pub fn self_id_from(answer: Signer, callers: Option<String>) -> Option<String> {
         Signer::Known(id) => id,
         Signer::Unsupported => callers,
         Signer::Failed(why) => {
-            eprintln!("ark brit: {why}; this workspace has no key");
+            say!("ark brit: {why}; this workspace has no key");
             None
         }
     }

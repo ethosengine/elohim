@@ -4,6 +4,15 @@
 //! I/O lives here and nothing else does: the pure decisions are `ark_core`'s, and
 //! there is no network in this crate (no swarm, no HTTP, no DHT).
 
+/// Says one formatted line to ark's operator through [`driver::say`]. ark's own code uses this and
+/// never `eprintln!`, which panics when standard error cannot be written.
+#[macro_export]
+macro_rules! say {
+    ($($line:tt)*) => {
+        $crate::driver::say(&format!($($line)*))
+    };
+}
+
 pub mod admission;
 pub mod driver;
 /// The bounding driver. On Linux it puts each bounded child in its own cgroup leaf; elsewhere it
