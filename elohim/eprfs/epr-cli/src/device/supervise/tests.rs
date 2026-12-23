@@ -1475,7 +1475,7 @@ fn a_plain_retry_asks_again_for_an_orphan() {
     let fixture = fixture(RECORDING_ARK);
     let stand_in = tempfile::tempdir().unwrap();
     let mut orphan = Command::new("/bin/sleep").arg("30").spawn().unwrap();
-    let started_ms = proc_started_epoch_ms(orphan.id()).unwrap();
+    let (_, started_ms) = proc_started(orphan.id()).unwrap();
     let passport = serde_json::json!({
         "schema": 1,
         "kind": "runtime-passport",
@@ -2961,7 +2961,7 @@ fn proc_stat_reads_this_process_and_survives_a_spaced_name() {
     assert_ne!(state, 'Z');
     assert!(is_same_process(std::process::id(), ticks));
     assert!(!is_same_process(std::process::id(), ticks + 1));
-    assert!(proc_started_epoch_ms(std::process::id()).unwrap() <= epoch_ms());
+    assert!(proc_started(std::process::id()).unwrap().1 <= epoch_ms());
 }
 
 #[test]
@@ -3056,6 +3056,25 @@ fn a_record_with_and_without_the_stop_mark_is_read_by_either_epr() {
     assert_eq!((before.pid, before.start_ticks), (7, 9));
     // The mark names one process; the record of another ark never carries it over.
     assert!(!Started { pid: 8, ..asked }.was_asked_to_stop());
+}
+
+/// A child an ark left behind is named with the start tick it was identified by, and a signal
+/// under another tick (its pid was given to another process since) reaches nobody.
+#[test]
+fn a_left_child_is_signalled_only_as_the_process_it_was_identified_as() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut child = Command::new("sleep").arg("300").spawn().unwrap();
+    let (ticks, started) = proc_started(child.id()).unwrap();
+    write_passport_rows(dir.path(), &[("peer", Some(child.id()), true, started)]);
+    let passport = load_passport(dir.path()).unwrap().unwrap();
+    let live = live_children(&passport, 0);
+    let reused = signal_same(child.id(), ticks + 1, libc::SIGKILL);
+    thread::sleep(Duration::from_millis(200));
+    let spared = is_same_process(child.id(), ticks);
+    let _ = child.kill();
+    let _ = child.wait();
+    assert_eq!(live, [("peer".to_owned(), child.id(), ticks)]);
+    assert!(reused.is_ok() && spared, "{reused:?}");
 }
 
 /// K: a recorded pid that is alive at its recorded start tick but does not run this data

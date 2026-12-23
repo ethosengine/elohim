@@ -3640,16 +3640,18 @@ fn stop_left_behind(
     let Some(passport) = load_passport(data_root)? else {
         return Ok(());
     };
-    for (name, pid) in live_children(&passport, began.saturating_sub(START_TOLERANCE_MS)) {
+    let left = live_children(&passport, began.saturating_sub(START_TOLERANCE_MS));
+    for (name, pid, ticks) in left {
         let shutdown = head
             .processes
             .iter()
             .find(|p| p.name == name)
             .map(|p| p.policy.shutdown.clone())
             .unwrap_or_default();
-        let Some((_, ticks)) = proc_stat(pid) else {
+        // Stopping the one before may have taken its grace; this pid may be another's by now.
+        if !is_same_process(pid, ticks) {
             continue;
-        };
+        }
         tell(
             out,
             format!("device ark: stopping {name} (pid {pid}), left running by the ark that died"),
@@ -5383,16 +5385,18 @@ fn live_orphan(data_root: &Path) -> Outcome<Option<(String, u32)>> {
     let Some(passport) = load_passport(data_root)? else {
         return Ok(None);
     };
-    Ok(live_children(&passport, 0).into_iter().next())
+    let live = live_children(&passport, 0).into_iter().next();
+    Ok(live.map(|(name, pid, _)| (name, pid)))
 }
 
-/// The children in `passport` that are still the process it started, at `since` or later.
-fn live_children(passport: &Passport, since: u64) -> Vec<(String, u32)> {
+/// The children in `passport` that are still the process it started, at `since` or later: name,
+/// pid, and the start tick that was compared, by which a later signal knows the same process.
+fn live_children(passport: &Passport, since: u64) -> Vec<(String, u32, u64)> {
     let live = passport.processes.iter().filter_map(|p| {
         let pid = p.pid?;
         let started = p.started_at_epoch_ms.filter(|at| *at >= since)?;
-        let actual = proc_started_epoch_ms(pid)?;
-        (actual.abs_diff(started) <= START_TOLERANCE_MS).then(|| (p.name.clone(), pid))
+        let (ticks, actual) = proc_started(pid)?;
+        (actual.abs_diff(started) <= START_TOLERANCE_MS).then(|| (p.name.clone(), pid, ticks))
     });
     live.collect()
 }
@@ -5469,7 +5473,8 @@ fn is_same_process(pid: u32, start_ticks: u64) -> bool {
     proc_stat(pid).is_some_and(|(state, ticks)| state != 'Z' && ticks == start_ticks)
 }
 
-fn proc_started_epoch_ms(pid: u32) -> Option<u64> {
+/// When a live `pid` started: its start tick, and the same as epoch milliseconds.
+fn proc_started(pid: u32) -> Option<(u64, u64)> {
     let (state, ticks) = proc_stat(pid)?;
     if state == 'Z' {
         return None;
@@ -5480,7 +5485,7 @@ fn proc_started_epoch_ms(pid: u32) -> Option<u64> {
         .find_map(|line| line.strip_prefix("btime ")?.trim().parse().ok())?;
     // SAFETY: `sysconf` reads a constant of the running kernel and has no preconditions.
     let hz = u64::try_from(unsafe { libc::sysconf(libc::_SC_CLK_TCK) }).ok()?;
-    (hz > 0).then(|| boot_s * 1000 + ticks * 1000 / hz)
+    (hz > 0).then(|| (ticks, boot_s * 1000 + ticks * 1000 / hz))
 }
 
 fn epoch_ms() -> u64 {
