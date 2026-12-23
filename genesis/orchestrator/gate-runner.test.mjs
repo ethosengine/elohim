@@ -3223,7 +3223,7 @@ test('ark CLI and workspace lock are eprfs gate-owned inputs, not pipeline dispa
 // ── GATE_GRADE (gate-grade.mjs): the Attest-grade shadow ─────────────────────────────────────
 // One fixture gate driven through runProject with every subprocess stood in, so each test reads
 // the calls the runner really made: evidence arguments, cycle arguments, recorded seconds.
-function gradeFixture(t, { sources = ['fixture/**'], cargo = null } = {}) {
+function gradeFixture(t, { sources = ['fixture/**'], cargo = null, name = 'fixture' } = {}) {
   const root = mkdtempSync(resolve(tmpdir(), 'gate-grade-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   mkdirSync(resolve(root, 'fixture'), { recursive: true });
@@ -3231,7 +3231,7 @@ function gradeFixture(t, { sources = ['fixture/**'], cargo = null } = {}) {
   mkdirSync(resolve(root, 'genesis/agentic'), { recursive: true });
   writeFileSync(resolve(root, 'fixture/justfile'), 'gate:\n    true\n');
   writeFileSync(resolve(root, 'genesis/orchestrator/run-local-gate.sh'), '#!/bin/sh\nexit 0\n');
-  writeFileSync(resolve(root, 'genesis/agentic/pool-policy.json'), JSON.stringify({ gate_reuse: { projects: ['fixture'] } }));
+  writeFileSync(resolve(root, 'genesis/agentic/pool-policy.json'), JSON.stringify({ gate_reuse: { projects: [name] } }));
   writeFileSync(resolve(root, 'build-manifest.json'), JSON.stringify({ pipeline: 'fixture-pipeline', steps: {
     build: { depends: [], inputs: { sources } },
   } }));
@@ -3240,7 +3240,7 @@ function gradeFixture(t, { sources = ['fixture/**'], cargo = null } = {}) {
   writeFileSync(brit, '', { mode: 0o755 });
   writeFileSync(buildRef, '', { mode: 0o755 });
   const project = {
-    name: 'fixture', dir: 'fixture', manifestPath: 'build-manifest.json', steps: ['build'],
+    name, dir: 'fixture', manifestPath: 'build-manifest.json', steps: ['build'],
     run: { kind: 'just', recipe: 'gate', ...(cargo ? { cargo } : {}) },
   };
   const self = 'a'.repeat(64);
@@ -3305,7 +3305,7 @@ function gradeFixture(t, { sources = ['fixture/**'], cargo = null } = {}) {
         const key = args[args.indexOf('--closure') + 1];
         if (!siblings) return ok('{}');
         return ok(JSON.stringify(siblings.map(row => ({
-          device: sibling, project: 'fixture', closure: key, commit: current, seconds: 9, at: 'x', ...row,
+          device: sibling, project: name, closure: key, commit: current, seconds: 9, at: 'x', ...(typeof row === 'function' ? row(key) : row),
         }))));
       }
       if (command === 'git' && args[0] === 'merge-base') return ok(`${base}\n`);
@@ -3626,6 +3626,44 @@ test('fence-scope follows the destination, installed reader, machinery and sibli
   assert.match(cut.fenceLines[0], /unobserved: budget/);
   assert.match(cut.fenceRows[0].step, /^fixture:fence-scope:unobserved:none:step=unobserved;/);
   assert.equal(cut.reused, result.reused);
+});
+
+test('a fence shadow leaves the recorded grade as it is without it, and does not read an inventory twice', t => {
+  const name = 'eprfs-live-corpus';
+  const { run, root, current, base } = gradeFixture(t, { name });
+  const driver = 'corpus driver\n';
+  writeFileSync(resolve(root, 'genesis/orchestrator/gate-eprfs-live-corpus.sh'), driver);
+  mkdirSync(resolve(root, 'bfixture'));
+  const reader = resolve(root, 'bfixture/epr');
+  writeFileSync(resolve(root, 'current.json'), JSON.stringify({ cid: 'bfixture' }));
+  writeFileSync(reader, '', { mode: 0o755 });
+  writeFileSync(resolve(root, 'bfixture/record.json'), JSON.stringify({ cid: 'bfixture', tool: 'epr', sourceCommit: base, treeClean: true }));
+  const signed = key => ({ success: true, derivation: {
+    basis: 'computed', deterministic: true, inputForm: 'projected', signerBinding: 'device-key', signer: `ed01${'cd'.repeat(32)}`, corpusVerified: 1,
+    result: { v: 1, verdict: 'pass', full: true, bytes: 'key', commit: current, project: name, closure: key,
+      driver: createHash('sha256').update(driver).digest('hex') },
+  } });
+  let inventories = 0;
+  let reached = [];
+  const scene = {
+    evidence: 'reuse', siblings: [{ success: true }, signed], changed: ['genesis/orchestrator/suite-reads.json', 'docs/readme.md'],
+    env: { EPR_STORE: root, EPR_BIN: reader, GATE_PUSH_REFS: `refs/heads/dev ${current} ${base}` },
+    fenceInventoryAt: () => {
+      inventories += 1;
+      return { paths: reached, programs: { paths: [], digest: 'same', lookupInventory: true, unresolved: [], unavailable: false },
+        bootstrap: { paths: [], digest: 'certified', unresolved: [], unavailable: false } };
+    },
+  };
+  const grade = result => result.rows.map(row => String(row.step)).filter(step => step.startsWith(`${name}:grade:`));
+  const without = run({ ...scene, fence: 'off' });
+  const beside = run({ ...scene, fence: 'shadow' });
+  assert.equal(grade(without).length, 1);
+  assert.deepEqual(grade(beside), grade(without));
+  assert.match(beside.fenceLines[0], /proposed admit/, 'the shadow went on to bind the signed row');
+  // Today's per-gate check answers from the inventories the rule found complete, one per commit.
+  assert.equal(inventories, 2);
+  reached = ['docs/readme.md'];
+  assert.match(run({ ...scene, fence: 'shadow' }).fenceLines[0], /would refuse: gate recipe program changed: docs\/readme\.md$/);
 });
 
 test('what a fence shadow reads, cuts or spends is not there for the live reads after it', t => {

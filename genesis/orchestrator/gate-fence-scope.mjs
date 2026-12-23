@@ -127,7 +127,11 @@ function gitShow(root, ref, path, spawn) {
   // Only an exit is an answer about the revision; a read that did not finish is remembered by no one.
   if (result?.error) throw result.error;
   if (result?.signal) throw new Error(`git show was ended by ${result.signal}`);
-  return result?.status === 0 ? String(result.stdout ?? '') : null;
+  if (result?.status === 0) return String(result.stdout ?? '');
+  // `git show` exits the same way for a path the revision lacks and for one it could not read.
+  const listed = spawn('git', ['ls-tree', '-z', ref, '--', path], { cwd: root, encoding: 'utf8' });
+  if (listed?.status !== 0 || listed.error || listed.stdout !== '') throw new Error(`${path} unreadable at the destination`);
+  return null;
 }
 
 const destinationCache = new Map();
@@ -325,8 +329,9 @@ export function cutAsBudget(run) {
   };
 }
 
-/** Raw `-z` diff text without the named paths. */
+/** Raw `-z` diff text without the named paths; text that is no such diff is left for its reader to refuse. */
 export function withoutPaths(text, drop) {
+  if (!rawModes(text)) return text;
   const fields = String(text ?? '').split('\0');
   let kept = '';
   for (let i = 0; i + 1 < fields.length; i += 2) if (!drop.has(fields[i + 1])) kept += `${fields[i]}\0${fields[i + 1]}\0`;
@@ -336,7 +341,7 @@ export function withoutPaths(text, drop) {
 /**
  * The proposed per-gate rule for one gate and one push (design section 2.2), as a reading.
  * `inventory(commit, run)` is gateMachineryInventoryAt for the gate; only its `programs` half says
- * what the gate runs. `ordinary(base, run, governed)` is today's per-gate governance check with the
+ * what the gate runs. `ordinary(base, run, governed, inventoryAt)` is today's per-gate governance check with the
  * governance paths taken out of the diff. `recipe` is a root-just gate's recipe name. `binding(row)`
  * is whether a typed row is bound; `noted(row)` is whether an untyped one carries a signed build note
  * that would bind it, which marks a refusal and changes none. `rewritten(run)` is the live fence's
@@ -347,6 +352,8 @@ export function withoutPaths(text, drop) {
  * reading admits nothing and every refusal of it is of step `read`. After the destination is read, any
  * non-zero exit is such a failure, whatever the helper that asked makes of it. A healthy reading has
  * none (0 in 3373 reads over 65 gates, 2026-12-23) but the admission reader's 1, which is its no.
+ * Not covered: a program that exits 0 and prints a wrong but well-formed answer. The live decision trusts
+ * the same programs (rakia, just) in the same way.
  */
 export function pushFenceReading({ root, env, spawn, head, project, key, inputs, candidates, recipe = null,
   reader, inventory, ordinary, eligible, admit, binding, noted, rewritten, versionLost }) {
@@ -359,7 +366,7 @@ export function pushFenceReading({ root, env, spawn, head, project, key, inputs,
   if (!at.tip) return refuse('destination', 'destination unavailable');
   const watched = (command, args, options) => {
     const answer = spawn(command, args, options);
-    const no = args[0] === 'flow' && args[1] === 'carry' && answer?.status === 1;
+    const no = args[0] === 'flow' && args[1] === 'carry' && args[2] === 'admit-verdict' && answer?.status === 1;
     if (!answer || answer.error || answer.signal || (strict && answer.status !== 0 && !no)) {
       unread ??= `${posix.basename(command)} ${args[0]} (${answer?.error?.message ?? answer?.signal ?? `exit ${answer?.status}`})`;
     }
@@ -455,7 +462,7 @@ export function pushFenceReading({ root, env, spawn, head, project, key, inputs,
     if (hit.length) return refuse('per-gate', `${why} ${hit[0]}`, hit);
   }
   // Step 5: everything the push changes beside those paths still meets today's per-gate check.
-  const today = ordinary(at.base, read, new Set(ruled.map(([, path]) => path)));
+  const today = ordinary(at.base, read, new Set(ruled.map(([, path]) => path)), machinery);
   if (today.changed) return refuse('ordinary', today.why, today.paths ?? []);
   if (rewritten(watched)) return refuse('ordinary', 'this checkout replaces or grafts commits');
 
@@ -468,7 +475,8 @@ export function pushFenceReading({ root, env, spawn, head, project, key, inputs,
     if (!objectId(mint)) return no('mint', `minting commit unavailable ${mint}`);
     // Git answers `missing`, silently and with exit 0, only for an object it does not have.
     const kept = read('git', ['cat-file', '--batch-check'], { cwd: root, encoding: 'utf8', input: `${mint}\n` });
-    if (kept.status !== 0 || kept.stderr || !kept.stdout?.startsWith(`${mint} `)) unread ??= `cat-file ${mint}`;
+    if (kept.status !== 0 || kept.stderr || !(kept.stdout === `${mint} missing\n` || /^[0-9a-f]+ [a-z]+ [0-9]+\n$/.test(kept.stdout ?? ''))
+        || !kept.stdout.startsWith(`${mint} `)) unread ??= `cat-file ${mint}`;
     if (!kept.stdout?.startsWith(`${mint} commit `)) return no('mint', `minting commit unavailable ${mint}`);
     const diff = changes(mint, head);
     if (diff.why) return no('mint', `row minted across an unreadable range at ${mint}: ${diff.why}`);

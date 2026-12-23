@@ -1033,7 +1033,8 @@ function recipeGovernanceChange(root, base, head, recipe, options) {
   return before.digest === after.digest ? null : { changed: true, why: `governance-class change: ${named}`, paths: [named] };
 }
 
-export function governanceChangeAt({ root, base, head, env, spawn, project }) {
+export function governanceChangeAt({ root, base, head, env, spawn, project,
+  inventoryAt = (commit, options) => gateMachineryInventoryAt(root, commit, project.run.recipe, options) }) {
   const diff = gitRead(root, ['diff', '--raw', '--no-abbrev', '--no-renames', '--ignore-submodules=none', '-z', base, head], spawn);
   const modes = diff === null ? null : rawModes(diff);
   if (!modes) return { changed: true, why: 'governance diff unavailable' };
@@ -1059,7 +1060,7 @@ export function governanceChangeAt({ root, base, head, env, spawn, project }) {
       const change = recipeGovernanceChange(root, base, head, project.run.recipe, options);
       if (change) return change;
     }
-    const snapshots = [base, head].map(commit => gateMachineryInventoryAt(root, commit, project.run.recipe, { ...options, project }));
+    const snapshots = [base, head].map(commit => inventoryAt(commit, { ...options, project }));
     const named = new Set(snapshots.flatMap(read => read.paths));
     // The comparisons above own the semantics of manifests, module pins and
     // recipe files. Their unrelated bytes can change independently of this gate.
