@@ -211,3 +211,20 @@ per-pod `DHT model initialised in` lines (Loki, `container="elohim-conductor"`) 
 that closes this row once a conductor image carrying `61565f320` rolls. Today's fleet reading for
 scale: gertrude 24 176 s, eve 15 138 s, susan 10 078 s, each a single space join.
 Mechanism (2), stranded after startup, is untouched by this.
+
+**DELTA 2026-12-23: the fleet measurement after the index fix.** Edge #2016 rolled all seven conductors with
+the pinned fork (gitlink `993cf597a`). The slowest `DHT model initialised in` line per pod, all three on node
+shem: gertrude 2 094 s (24 176 s before the fix), eve 1 907 s (15 138 s before), adam 2 148 s. In each of the
+three, the other four spaces took 4 to 21 s, so one space still holds the cells back for about 35 min. Susan,
+on the same node, took 4 s (10 078 s before). Matthew, jessica and james were back in 12 to 15 min by
+`elohim_conductor_cell_running`; their log lines were not read. Over the six days before, adam, eve and
+gertrude were out 20 to 35 min after each roll and always returned unaided. A build ran on shem for part of
+this window, so its times may be somewhat long. Two consequences, both open:
+- *A roll is not over when its pods are up.* Genesis #1848 seeded at 13:15 to 13:20Z, inside the window, and
+  reported adam, eve, gertrude and susan as failed. "Alpha is healthy" now means
+  `min(elohim_conductor_cell_running{container="elohim-node"}) == 1` on all seven peers for five minutes, with
+  `/p2p/status` caught up. Nothing in the pipeline waits for that yet.
+- *A remote peer's error is logged as a local one.* Susan's own cells ran throughout. Her `get_links` asked
+  adam over the network, and his `CellDisabled` (his agent key is in the text) came back inside her error;
+  her storage then logged `conductor app is NOT RUNNING` for her own role. `is_cell_disabled` in
+  `conductor_bridge_health.rs` takes the words without comparing the named agent with its own cell.
