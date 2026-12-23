@@ -20,6 +20,9 @@
 //!   7. `m4_dual_anchor_link_invariants`
 //!   8. `m4_signal_replay_idempotency_storage` (storage-layer, not ignored)
 //!
+//! `m4_revocation_votes_count_one_standing_vote_for_each_contact` counts the votes
+//! of three people on one conductor. No revocation takes effect in it.
+//!
 //! All 8 scenarios share a common set of fixture data (human ids, keys) defined
 //! in the module-level constants. The M4-specific constant prefix is `M4_`.
 //!
@@ -559,7 +562,7 @@ async fn m4_t4_commit_key_rotation_blocked_by_cross_dna_identity_freeze() -> Res
 
     let dnas_with_roles: Vec<(RoleName, DnaFile)> = vec![
         ("imagodei".into(), imagodei_dna),
-        ("elohim".into(), elohim_dna),
+        ("lamad".into(), elohim_dna),
     ];
 
     let app = conductor
@@ -702,7 +705,7 @@ async fn m4_t4_commit_key_rotation_blocked_by_cross_dna_key_revocation() -> Resu
 
     let dnas_with_roles: Vec<(RoleName, DnaFile)> = vec![
         ("imagodei".into(), imagodei_dna),
-        ("elohim".into(), elohim_dna),
+        ("lamad".into(), elohim_dna),
     ];
 
     let app = conductor
@@ -842,7 +845,7 @@ async fn m4_t5_submit_revocation_vote_reads_cross_dna_content() -> Result<()> {
 
     let dnas_with_roles: Vec<(RoleName, DnaFile)> = vec![
         ("imagodei".into(), imagodei_dna),
-        ("elohim".into(), elohim_dna),
+        ("lamad".into(), elohim_dna),
     ];
 
     let app = conductor
@@ -1176,7 +1179,7 @@ async fn m4_t13_create_recovery_request_lands_governance_action_on_elohim_dna() 
 
     let dnas_with_roles: Vec<(RoleName, DnaFile)> = vec![
         ("imagodei".into(), imagodei_dna),
-        ("elohim".into(), elohim_dna),
+        ("lamad".into(), elohim_dna),
     ];
 
     let app = conductor
@@ -1365,7 +1368,7 @@ async fn m4_t13_create_self_revocation_lands_governance_action_on_elohim_dna() -
 
     let dnas_with_roles: Vec<(RoleName, DnaFile)> = vec![
         ("imagodei".into(), imagodei_dna),
-        ("elohim".into(), elohim_dna),
+        ("lamad".into(), elohim_dna),
     ];
 
     let app = conductor
@@ -1597,7 +1600,7 @@ async fn m4_t14_create_revocation_request_lands_pending() -> Result<()> {
 
     let dnas_with_roles: Vec<(RoleName, DnaFile)> = vec![
         ("imagodei".into(), imagodei_dna),
-        ("elohim".into(), elohim_dna),
+        ("lamad".into(), elohim_dna),
     ];
 
     let app = conductor
@@ -1778,7 +1781,7 @@ async fn m4_t14_submit_revocation_vote_lands_attestation() -> Result<()> {
 
     let dnas_with_roles: Vec<(RoleName, DnaFile)> = vec![
         ("imagodei".into(), imagodei_dna),
-        ("elohim".into(), elohim_dna),
+        ("lamad".into(), elohim_dna),
     ];
 
     let app = conductor
@@ -1939,7 +1942,7 @@ async fn m4_t14_identity_freeze_lands_effective() -> Result<()> {
 
     let dnas_with_roles: Vec<(RoleName, DnaFile)> = vec![
         ("imagodei".into(), imagodei_dna),
-        ("elohim".into(), elohim_dna),
+        ("lamad".into(), elohim_dna),
     ];
 
     let app = conductor
@@ -2075,7 +2078,7 @@ async fn m4_t14_specialist_revocation_lands_effective() -> Result<()> {
 
     let dnas_with_roles: Vec<(RoleName, DnaFile)> = vec![
         ("imagodei".into(), imagodei_dna),
-        ("elohim".into(), elohim_dna),
+        ("lamad".into(), elohim_dna),
     ];
 
     let app = conductor
@@ -2399,7 +2402,7 @@ async fn m4_t18_dna_emits_key_revocation_envelope_on_self_revocation() -> Result
 
     let dnas_with_roles: Vec<(RoleName, DnaFile)> = vec![
         ("imagodei".into(), imagodei_dna),
-        ("elohim".into(), lamad_dna),
+        ("lamad".into(), lamad_dna),
     ];
 
     let app = conductor
@@ -2599,4 +2602,219 @@ async fn m4_t23_recovery_completes_without_shamir_path() -> Result<()> {
     // proof. Together they make T23 enforceable: if a future change introduces
     // a Shamir gate in the completion path, this test fails.
     Ok(())
+}
+
+/// Two emergency contacts vote on revoking a key, and one of them revokes its vote
+/// and votes again. Each contact counts once, and only while its vote stands. No
+/// revocation takes effect from a request or from these votes.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires packed DNAs from CI; runs in Jenkins pipeline"]
+async fn m4_revocation_votes_count_one_standing_vote_for_each_contact() -> Result<()> {
+    use holochain::sweettest::{SweetAgents, SweetCell};
+    use holochain_types::prelude::{DnaFile, RoleName};
+    use serde::de::IgnoredAny;
+
+    /// The field read here of `content_store::GovernanceActionOutput`.
+    #[derive(serde::Serialize, serde::Deserialize, Debug)]
+    struct Proposed {
+        cid: String,
+    }
+    /// The fields read here of `content_store::ProvenAttestations`.
+    #[derive(serde::Serialize, serde::Deserialize, Debug)]
+    struct Votes {
+        attestations: Vec<Vote>,
+    }
+    #[derive(serde::Serialize, serde::Deserialize, Debug)]
+    struct Vote {
+        cid: String,
+        issuer_cid: String,
+    }
+
+    let (mut conductor, matthew) = single_agent_conductor().await?;
+    let jessica = SweetAgents::one(conductor.keystore()).await;
+    let timothy = SweetAgents::one(conductor.keystore()).await;
+    let seed = network_seed("m4-contact-quorum");
+    let mut roles: Vec<(RoleName, DnaFile)> = Vec::new();
+    // `content_store` asks imagodei who may administer an identity, and imagodei
+    // reaches content by the role name "lamad".
+    for role in ["imagodei", "mishpat", "lamad"] {
+        let dna = load_dna(role, &seed, Some(matthew.clone())).await?;
+        roles.push((role.into(), dna));
+    }
+
+    // One (imagodei, lamad) pair for each person.
+    let mut people: Vec<(SweetCell, SweetCell)> = Vec::new();
+    for (id, agent) in [
+        (HUMAN_MATTHEW, &matthew),
+        (HUMAN_JESSICA, &jessica),
+        (HUMAN_TIMOTHY, &timothy),
+    ] {
+        let app = conductor
+            .setup_app_for_agent(id, agent.clone(), &roles)
+            .await?;
+        let cell = |role: usize| {
+            app.cells()
+                .iter()
+                .find(|cell| cell.dna_hash() == roles[role].1.dna_hash())
+                .expect("one cell for each role")
+                .clone()
+        };
+        let (identity, content) = (cell(0), cell(2));
+        let _: holo_hash::ActionHash = conductor
+            .call(
+                &identity.zome("imagodei"),
+                "create_human",
+                human_input(id, id),
+            )
+            .await;
+        people.push((identity, content));
+    }
+    let [_, (jessica_identity, jessica_content), (timothy_identity, _)] = people.as_slice() else {
+        panic!("three people are installed");
+    };
+    for contact in [jessica_identity, timothy_identity] {
+        let _: IgnoredAny = conductor
+            .call(
+                &contact.zome("imagodei"),
+                "create_relationship",
+                CreateRelationshipInput {
+                    party_b_id: HUMAN_MATTHEW.to_string(),
+                    relationship_type: "trusted-friend".to_string(),
+                    intimacy_level: "trusted".to_string(),
+                    custody_enabled: false,
+                    emergency_access_enabled: true,
+                    reach: "private".to_string(),
+                    context_json: None,
+                },
+            )
+            .await;
+    }
+
+    let request: std::result::Result<IgnoredAny, _> = conductor
+        .call_fallible(
+            &jessica_identity.zome("imagodei"),
+            "create_revocation_request",
+            CreateRevocationRequestInput {
+                target_human_id: HUMAN_MATTHEW.to_string(),
+                revoked_key: matthew.clone(),
+                reason: "compromised".to_string(),
+            },
+        )
+        .await;
+    let error = format!("{:?}", request.expect_err("this request is not open yet"));
+    assert!(error.contains("gov_floor"), "{error}");
+
+    // The votes are counted on an action proposed directly. It asks for more votes
+    // than are cast below.
+    let proposed: Proposed = conductor
+        .call(
+            &jessica_content.zome("content_store"),
+            "propose_recovery_governance_action",
+            serde_json::json!({
+                "governance_kind": "governance-action:key-revocation",
+                "subject_human_id": HUMAN_MATTHEW,
+                "title": "Key revocation",
+                "description": null,
+                "reach": "intimate",
+                "threshold": { "type": "m-of-n", "m": 3, "n": 3 },
+                "closes_at": "2099-01-01T00:00:00Z",
+                "metadata": {
+                    "id": "rev-m4-counted",
+                    "human_id": HUMAN_MATTHEW,
+                    "revoked_key": matthew.to_string(),
+                    "reason": "compromised",
+                    "trigger_type": "steward_vote",
+                    "initiated_by": HUMAN_JESSICA,
+                    "required_votes": 3,
+                    "current_votes": 0,
+                    "threshold_reached": false,
+                    "effective_at": null,
+                    "ballot_format": "approve-reject",
+                },
+                "supersedes_cid": null,
+            }),
+        )
+        .await;
+    let ballot = SubmitRevocationVoteInput {
+        revocation_cid: proposed.cid.clone(),
+        approved: true,
+        attestation: "I spoke with Matthew".to_string(),
+    };
+
+    let first: RevocationVoteOutput = conductor
+        .call(
+            &jessica_identity.zome("imagodei"),
+            "submit_revocation_vote",
+            ballot.clone(),
+        )
+        .await;
+    assert_eq!((first.current_votes, first.required_votes), (1, 3));
+    assert!(!first.threshold_now_reached);
+    let again: std::result::Result<RevocationVoteOutput, _> = conductor
+        .call_fallible(
+            &jessica_identity.zome("imagodei"),
+            "submit_revocation_vote",
+            ballot.clone(),
+        )
+        .await;
+    let error = format!("{:?}", again.expect_err("her vote stands"));
+    assert!(error.contains("already voted"), "{error}");
+
+    // Jessica revokes her vote, so Timothy's is the only one that stands.
+    let cast: Votes = conductor
+        .call(
+            &jessica_content.zome("content_store"),
+            "get_proven_attestations_for_subject",
+            proposed.cid.clone(),
+        )
+        .await;
+    let [hers] = cast.attestations.as_slice() else {
+        panic!("one vote is cast: {cast:?}");
+    };
+    assert_eq!(hers.issuer_cid, jessica.to_string());
+    let _: IgnoredAny = conductor
+        .call(
+            &jessica_content.zome("content_store"),
+            "revoke_attestation",
+            serde_json::json!({ "attestation_cid": hers.cid, "reason": "to be sure first" }),
+        )
+        .await;
+    let second: RevocationVoteOutput = conductor
+        .call(
+            &timothy_identity.zome("imagodei"),
+            "submit_revocation_vote",
+            ballot.clone(),
+        )
+        .await;
+    assert_eq!(second.current_votes, 1);
+
+    // She votes again, and both contacts now approve.
+    let third: RevocationVoteOutput = conductor
+        .call(
+            &jessica_identity.zome("imagodei"),
+            "submit_revocation_vote",
+            ballot,
+        )
+        .await;
+    assert_eq!(third.current_votes, 2);
+    assert!(!third.threshold_now_reached);
+    assert!(effective(&conductor, jessica_content, &matthew)
+        .await
+        .is_none());
+    Ok(())
+}
+
+/// The revocation in effect for `key`, as `content` reads it.
+async fn effective(
+    conductor: &holochain::sweettest::SweetConductor,
+    content: &holochain::sweettest::SweetCell,
+    key: &holo_hash::AgentPubKey,
+) -> Option<ContentOutputMirrorT13> {
+    conductor
+        .call(
+            &content.zome("content_store"),
+            "query_effective_revocation_for_key",
+            key.to_string(),
+        )
+        .await
 }
