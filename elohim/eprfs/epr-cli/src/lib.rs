@@ -12,6 +12,7 @@ pub mod authority;
 pub mod canon_lift;
 pub mod check;
 pub mod covenant;
+pub(crate) mod derivation_note;
 pub mod device;
 pub mod device_key;
 pub mod doctor;
