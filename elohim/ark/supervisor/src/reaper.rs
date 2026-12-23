@@ -89,43 +89,48 @@ pub fn exits_within(pid: u32, patience: std::time::Duration) -> bool {
 /// It asks the kernel itself: nix's `waitid` answers `EINVAL` for a death by a real-time signal,
 /// which its `Signal` cannot name.
 pub fn wait_nowait(pid: u32) -> Result<WaitEvent, ReapError> {
-    // SAFETY: `siginfo_t` is plain old data with no invalid bit patterns. Zeroed, its pid stays 0
-    // when `WNOHANG` finds no death.
-    let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
-    // SAFETY: `info` is a live, correctly typed local, and `waitid` writes only through it.
-    let answered = unsafe {
-        libc::waitid(
-            libc::P_PID,
-            pid as libc::id_t,
-            &mut info,
-            libc::WEXITED | libc::WNOWAIT | libc::WNOHANG,
-        )
-    };
-    if answered != 0 {
-        let error = std::io::Error::last_os_error();
-        return if error.raw_os_error() == Some(libc::ECHILD) {
-            Err(ReapError::NoSuchChild { pid })
-        } else {
-            Err(ReapError::Wait {
-                pid,
-                message: error.to_string(),
-            })
+    let info = loop {
+        // SAFETY: `siginfo_t` is plain old data with no invalid bit patterns. Zeroed, its pid
+        // stays 0 when `WNOHANG` finds nothing.
+        let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+        // SAFETY: `info` is a live, correctly typed local, and `waitid` writes only through it.
+        let answered = unsafe {
+            libc::waitid(
+                libc::P_PID,
+                pid as libc::id_t,
+                &mut info,
+                libc::WEXITED | libc::WNOWAIT | libc::WNOHANG,
+            )
         };
-    }
+        if answered == 0 {
+            break info;
+        }
+        let error = std::io::Error::last_os_error();
+        match error.raw_os_error() {
+            Some(libc::EINTR) => {}
+            Some(libc::ECHILD) => return Err(ReapError::NoSuchChild { pid }),
+            _ => {
+                return Err(ReapError::Wait {
+                    pid,
+                    message: error.to_string(),
+                })
+            }
+        }
+    };
     // SAFETY: a successful `waitid` leaves either the zeroed value or a filled SIGCHLD one, and
     // both hold these two integers.
-    let (died, status) = unsafe { (info.si_pid(), info.si_status()) };
-    if died == 0 {
+    let (seen, status) = unsafe { (info.si_pid(), info.si_status()) };
+    if seen == 0 {
         return Ok(WaitEvent::StillRunning);
     }
-    // `WEXITED` alone was asked for, so every answer is a death.
     let class = match info.si_code {
         libc::CLD_EXITED => ExitClass::Exited { code: status },
         libc::CLD_KILLED | libc::CLD_DUMPED => ExitClass::Signaled {
             signal: status,
             core_dumped: info.si_code == libc::CLD_DUMPED,
         },
-        _ => ExitClass::Unknown,
+        // Not a death: a child that is traced reports its stops here, asked for or not.
+        _ => return Ok(WaitEvent::StillRunning),
     };
     Ok(exited(pid, class))
 }
@@ -279,6 +284,57 @@ fn timeval_us(time: libc::timeval) -> u64 {
 mod bounded_reap_tests {
     use super::*;
     use std::time::{Duration, Instant};
+
+    /// Starting a program as a traced child stops it, and the parent's wait reports that stop
+    /// although only deaths were asked for.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_traced_childs_stop_is_not_its_death() {
+        use std::os::unix::process::CommandExt as _;
+        let mut command = std::process::Command::new("/bin/sleep");
+        command.arg("300");
+        // SAFETY: the hook makes one async-signal-safe system call, whose other arguments
+        // PTRACE_TRACEME ignores, and allocates nothing.
+        unsafe {
+            command.pre_exec(|| {
+                if libc::ptrace(libc::PTRACE_TRACEME, 0, 0, 0) == 0 {
+                    Ok(())
+                } else {
+                    Err(std::io::Error::last_os_error())
+                }
+            });
+        }
+        let mut child = command.spawn().unwrap();
+        let pid = child.id();
+        let begun = Instant::now();
+        let stopped = loop {
+            let stat = fs::read_to_string(format!("/proc/{pid}/stat")).unwrap();
+            if stat.rsplit(") ").next().unwrap().starts_with('t') {
+                break true;
+            }
+            if begun.elapsed() > Duration::from_secs(10) {
+                break false;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        let seen = wait_nowait(pid);
+        // SAFETY: plain integers; this test's own child. Never leave it running.
+        unsafe { libc::kill(pid as libc::pid_t, libc::SIGKILL) };
+        let died = exits_within(pid, Duration::from_secs(10));
+        let class = reap_with_rusage(pid).map(|(class, _)| class);
+        // Reaped above already: its wait then fails harmlessly.
+        let _ = child.wait();
+        assert!(stopped, "the child never stopped for its tracer");
+        assert_eq!(seen.unwrap(), WaitEvent::StillRunning);
+        assert!(died, "its real death is still seen");
+        assert_eq!(
+            class.unwrap(),
+            ExitClass::Signaled {
+                signal: 9,
+                core_dumped: false
+            }
+        );
+    }
 
     #[test]
     fn a_child_that_does_not_die_is_not_waited_on_past_the_bound() {
