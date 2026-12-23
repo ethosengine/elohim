@@ -21,8 +21,11 @@
 //!    pass ([`spawn`]) makes ONE `list_apps` call and sweeps only apps it has
 //!    not seen against the current bundle — every app on the first pass after
 //!    start or after the bundle changes, otherwise only newly installed ones.
-//!    Storage is the only writer of coordinators on its conductor, so an app
-//!    already read changes only through code that also folds its report here.
+//!    A hosted app already read changes only through code that also folds its
+//!    report here. The node's own app can move without this pod (its conductor
+//!    boots on a newer bundle), so the pass reads it again before it swaps any
+//!    hosted app, never moves it, and swaps nothing while it differs from the
+//!    recorded bundle.
 //!    The work is bounded before any conductor call, because a conductor call
 //!    cannot be cancelled: one app at a time, at most [`MAX_APPS_PER_PASS`]
 //!    per pass, one conductor-wide sweep at a time on this node
@@ -482,6 +485,14 @@ impl CoordinatorReading {
         self.seen.insert(app_id.to_string());
     }
 
+    /// The own app can move after it was read (a conductor that boots on a
+    /// newer bundle), so it is read again before any hosted app is swapped.
+    fn reread_own_before_hosted(&mut self, eligible: &[String], own_app: &str) {
+        if eligible.iter().any(|id| !self.seen.contains(id)) {
+            self.seen.remove(own_app);
+        }
+    }
+
     /// Is the app known to have taken this bundle without any role erroring?
     fn app_healthy(&self, app_id: &str) -> bool {
         self.apps
@@ -645,6 +656,13 @@ pub fn select_apps_for_pass(
     order
 }
 
+/// Pure: does the own app run the bundle this pass measures against? When it
+/// does not, the record is older or newer than what the node runs and says
+/// nothing about where hosted apps should be.
+fn runs_recorded_bundle(own: &CoordinatorSyncReport) -> bool {
+    happ_manager::role_errors(own).is_empty() && !own.roles.iter().any(|r| role_state(r).pending)
+}
+
 static READING: LazyLock<Mutex<CoordinatorReading>> =
     LazyLock::new(|| Mutex::new(CoordinatorReading::default()));
 
@@ -658,6 +676,17 @@ static SWEEP_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 /// pass and the boot/route/adoption sweeps never interleave admin requests.
 pub(crate) fn sweep_lock() -> &'static tokio::sync::Mutex<()> {
     &SWEEP_LOCK
+}
+
+/// Wait for the turn, THEN choose. A pass that chose its bundle first and
+/// waited behind an apply of a newer one would put the old coordinators back
+/// (alpha, 2026-12-23: eight apps on one conductor, seconds after the swap).
+async fn choose_in_turn<'a, T>(
+    turn: &'a tokio::sync::Mutex<()>,
+    choose: impl FnOnce() -> Option<T>,
+) -> Option<(tokio::sync::MutexGuard<'a, ()>, T)> {
+    let held = turn.lock().await;
+    choose().map(|chosen| (held, chosen))
 }
 
 fn now_unix() -> u64 {
@@ -789,18 +818,20 @@ async fn run_pass(
     inputs: &StandingInputs,
     cache: &mut Option<(BundleKey, Arc<happ_manager::LoadedBundle>)>,
 ) {
-    let Some((path, source)) = sweep_bundle_path(inputs.boot_happ_path.as_deref()) else {
+    let Some(admin) = (inputs.admin)() else {
+        debug!("coordinator standing pass: no conductor admin connection");
+        return;
+    };
+    let chosen = choose_in_turn(sweep_lock(), || {
+        sweep_bundle_path(inputs.boot_happ_path.as_deref())
+    });
+    let Some((_one_sweep, (path, source))) = chosen.await else {
         debug!("coordinator standing pass: no bundle to measure against on this node");
         return;
     };
     let Some(bundle) = bundle_for_pass(&path, cache).await else {
         return;
     };
-    let Some(admin) = (inputs.admin)() else {
-        debug!("coordinator standing pass: no conductor admin connection");
-        return;
-    };
-    let _one_sweep = sweep_lock().lock().await;
 
     let apps = match admin.list_apps(None).await {
         Ok(apps) => apps,
@@ -837,6 +868,7 @@ async fn run_pass(
                 None => eligible.push(id.to_string()),
             }
         }
+        r.reread_own_before_hosted(&eligible, own);
         let own_unseen = eligible.iter().any(|id| id == own) && !r.seen.contains(own);
         let own_blocks = gate && !own_unseen && !r.app_healthy(own);
         select_apps_for_pass(&eligible, &r.seen, own, own_blocks, MAX_APPS_PER_PASS)
@@ -846,14 +878,18 @@ async fn run_pass(
         let Some(app) = apps.iter().find(|a| &a.installed_app_id == id) else {
             continue;
         };
-        let report = happ_manager::sweep_app_roles(&admin, app, &bundle.role_dnas, gate).await;
-        let canary_failed = id == own && gate && !happ_manager::role_errors(&report).is_empty();
+        // The own app is only read: boot, the route and adoption move it, and
+        // each records the bundle it took.
+        let apply = gate && id != own;
+        let report = happ_manager::sweep_app_roles(&admin, app, &bundle.role_dnas, apply).await;
         reading().record_app(&report, true);
-        if canary_failed {
+        if id == own && gate && !runs_recorded_bundle(&report) {
             warn!(
                 own_app = own,
-                "coordinator standing pass: the node's own app did not take the bundle cleanly — \
-                 no hosted app is read in this pass"
+                bundle_source = source.label(),
+                "coordinator standing pass: record out of step — the node's own app does not run \
+                 the recorded bundle, so nothing is swapped; the next hot-swap records the \
+                 bundle to follow"
             );
             break;
         }
@@ -1084,6 +1120,53 @@ mod tests {
             vec!["elohim", "h1"]
         );
         assert!(select_apps_for_pass(&eligible, &none, "elohim", false, 0).is_empty());
+    }
+
+    /// A pass that waits behind an apply measures against what that apply recorded.
+    #[tokio::test]
+    async fn a_pass_that_waited_behind_an_apply_uses_the_bundle_it_recorded() {
+        let turn = tokio::sync::Mutex::new(());
+        let recorded = std::cell::Cell::new("old");
+        let applying = turn.lock().await;
+        let pass = choose_in_turn(&turn, || Some(recorded.get()));
+        tokio::pin!(pass);
+        assert!(
+            futures_util::poll!(pass.as_mut()).is_pending(),
+            "the pass waits for its turn"
+        );
+        recorded.set("new");
+        drop(applying);
+        let (_held, chosen) = pass.await.expect("a bundle is recorded");
+        assert_eq!(chosen, "new");
+    }
+
+    /// The record says old, the own app runs new (its conductor booted on a
+    /// newer bundle): the own app is read again and nothing is swapped.
+    #[test]
+    fn a_record_the_own_app_has_moved_past_swaps_nothing() {
+        let ids = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let mut reading = CoordinatorReading::default();
+        reading.record_app(
+            &app("elohim", false, vec![role("lamad", "old", "old")]),
+            true,
+        );
+
+        let settled = ids(&["elohim"]);
+        reading.reread_own_before_hosted(&settled, "elohim");
+        assert!(reading.seen.contains("elohim"), "nothing to swap, no read");
+
+        let eligible = ids(&["elohim", "hosted"]);
+        reading.reread_own_before_hosted(&eligible, "elohim");
+        assert_eq!(
+            select_apps_for_pass(&eligible, &reading.seen, "elohim", false, 8),
+            eligible,
+            "the own app is read before the hosted one"
+        );
+
+        let moved = app("elohim", false, vec![role("lamad", "new", "old")]);
+        assert!(!runs_recorded_bundle(&moved));
+        let in_step = app("elohim", false, vec![role("lamad", "old", "old")]);
+        assert!(runs_recorded_bundle(&in_step));
     }
 
     #[test]

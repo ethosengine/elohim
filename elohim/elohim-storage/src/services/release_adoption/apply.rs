@@ -570,6 +570,9 @@ impl CoordinatorBundleVehicle {
             ));
         }
 
+        // One turn covers the swap and its record, so no sweep acts between them.
+        // Released before the conductor-wide sweep below, which takes its own.
+        let own_turn = crate::coordinator_standing::sweep_lock().lock().await;
         let report =
             crate::happ_manager::sync_coordinators_report(&self.admin, &self.app_id, bundle, true)
                 .await
@@ -637,6 +640,7 @@ impl CoordinatorBundleVehicle {
         // after the conductor-wide sweep, which re-bases the reading on this
         // bundle.
         crate::coordinator_standing::record_applied_bundle(bundle).await;
+        drop(own_turn);
         let others = crate::happ_manager::sync_coordinators_all_apps(
             &self.admin,
             bundle,
