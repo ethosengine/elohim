@@ -86,6 +86,53 @@ class Matching(Case):
         self.refused("# don't lose this\ngit rebase origin/dev")
         self.refused("cat > /tmp/n <<'EOF'\nit's (odd\nEOF\ngit rebase origin/dev")
 
+    def test_timeout_with_options_or_a_variable_duration(self):
+        for command in (
+            'timeout -k 10 600 git branch -f a b', 'timeout --foreground 60 git reset --hard x',
+            'timeout -s INT 60 rm -rf ~/x', 'timeout --signal=KILL 5 git rebase dev', 'timeout $T git rebase dev',
+            'timeout --kill-after 5 --preserve-status 60 git rebase dev', 'nice -n 5 timeout -v 60 git rebase dev',
+        ):
+            with self.subTest(command=command):
+                self.refused(command)
+        self.passes('echo timeout 5 git rebase dev')
+
+    def test_a_case_arm(self):
+        for command in (
+            'case $1 in a) git rebase dev;; esac', 'case $1 in\n  a) git branch -f x y ;;\nesac',
+            'case $1 in (a) git rebase dev;; esac', 'case $1 in a|b) git rebase dev;; esac',
+            'case $1 in a) ls;; b) A=1 git rebase dev;; esac', 'case x in a) timeout 5 git push --force;; esac',
+            'for f in a; do case $f in a) git branch -D $f;; esac; done',
+        ):
+            with self.subTest(command=command):
+                self.refused(command)
+        self.passes('case $1 in a) echo git rebase dev;; esac')
+        self.passes("echo ')' git rebase dev")
+
+    def test_a_substitution_in_an_open_here_document_runs(self):
+        for command in ('cat <<EOF\n$(git branch -D x)\nEOF', 'git commit -F - <<EOF\n$(git update-ref a b)\nEOF',
+                        'cat <<EOF\nnow `git stash drop`\nEOF'):
+            with self.subTest(command=command):
+                self.refused(command)
+        for command in ('cat <<EOF\n\\$(git branch -D x) git rebase y\nEOF', 'cat <<\\EOF\n$(git branch -D x)\nEOF',
+                        'cat <<"EOF"\n`git branch -D x`\nEOF'):
+            with self.subTest(command=command):
+                self.passes(command)
+
+    def test_other_shell_forms_do_not_hide_a_command(self):
+        for command in (
+            '(( n << 3 ))\ngit rebase dev', 'x=$(( 1 << 3 )); git rebase dev', 'echo $(( $(git stash drop) + 1 ))',
+            '((git rebase dev); ls)', 'echo ${x//\\"/}; git rebase dev', 'echo "${x%"}"}"; git rebase dev',
+            'echo "${x:-it\'s}"; git rebase dev', 'echo ${x:-$(git stash drop)}',
+            'function f { git rebase dev; }', 'function f() { git rebase dev; }', 'f() { git rebase dev; }',
+            'A+=1 git rebase dev', 'A[0]=1 git rebase dev', 'X=(a b) git rebase dev', 'FOO=${BAR:-x y} git rebase dev',
+        ):
+            with self.subTest(command=command):
+                self.refused(command)
+
+    def test_what_was_read_before_an_unreadable_part_still_counts(self):
+        self.refused("git rebase dev\necho 'open")
+        self.passes("echo ok\ngit rebase 'open")
+
     def test_ordinary_work_passes(self):
         for command in (
             '', 'ls -la', 'git status --porcelain', 'git push origin HEAD:dev', 'git branch -d feat/x',
@@ -108,6 +155,7 @@ class Matching(Case):
             "berth say --to x 'do not run: git branch -f x y; git rebase x'",
             "grep -rn 'git rebase' .", 'ls # then; git rebase x', "printf '%s\\n' 'a' '&& git rebase x'",
             "node -e 'const x = \"git rebase\";\ngit rebase x'",
+            'git commit --trailer "Note: rebase --onto" -F m', 'arr=( git rebase )', 'command -v git rebase',
         ):
             with self.subTest(command=command):
                 self.passes(command)
@@ -175,6 +223,38 @@ class Advice(Case):
         self.assertIn('name', reason)
         self.assertIn('git diff', reason)
         self.assertNotIn('cherry-pick', reason)
+        self.assertIn('glob', self.refused('git add docs/update-ref.md'))
+
+    def test_a_command_that_does_it_is_never_called_a_name(self):
+        for command in (
+            'git --git-dir /x/.git reset --hard abc', 'git --git-dir /x/.git push --force origin a',
+            'git --git-dir /x/.git branch -D a', 'git --git-dir /x/.git branch -f a b',
+            'git --work-tree /x --git-dir /x/.git clean -fd', 'git --namespace n update-ref -d refs/heads/a',
+            "git submodule foreach 'git reset --hard'", 'git submodule foreach git clean -fdx',
+            "git submodule foreach --recursive 'git push --force'", "git rebase -x 'git reset --hard' dev",
+            'git bisect run git reset --hard', "git -c alias.z='reset --hard' z",
+            "git -c core.pager='git reset --hard' log",
+        ):
+            with self.subTest(command=command):
+                reason = self.refused(command)
+                self.assertNotIn('Only a name', reason)
+                self.assertRegex(reason, 'steward\\. |Do not move a branch|Keep this branch')
+
+    def test_the_advice_for_a_ref_fits_the_ref(self):
+        for command, wanted in (
+            ('git update-ref refs/heads/x y', "'git branch <new name> <id>'"),
+            ('git update-ref refs/remotes/origin/dev y', "'git fetch <remote>'"),
+            ('git update-ref refs/notes/x y', 'note it for the steward'),
+            ('git symbolic-ref --short refs/remotes/origin/HEAD', "'git rev-parse --abbrev-ref <ref>'"),
+            ('git symbolic-ref HEAD refs/heads/x', "'git switch <branch>'"),
+            ('git symbolic-ref refs/heads/a refs/heads/b', 'note it for the steward'),
+        ):
+            with self.subTest(command=command):
+                reason = self.refused(command)
+                self.assertIn(wanted, reason)
+                self.assertLessEqual(len(reason), 400)
+        for command in ('git fetch origin', 'git rev-parse --abbrev-ref refs/remotes/origin/HEAD'):
+            self.passes(command)
 
 
 class WayThrough(Case):
@@ -200,6 +280,8 @@ class WayThrough(Case):
         reason = self.refused('git branch -f x y')
         self.assertLess(reason.index('# Brit fallback: '), reason.index('# Ask the steward: '))
         self.assertNotIn('Brit', self.refused('rm -rf ~'))
+        self.assertIn('Brit', self.refused('rm -rf .; git status'))
+        self.assertIn('12+ characters', reason)
 
 
 class Process(unittest.TestCase):
