@@ -66,6 +66,11 @@
     "copy of Bob's pass": {"cid": "copy-9", "content_id": "attest-attestation:device-health-uhCAkBob-release-abc", "issued_seq": 9},
     "copy of Bob's pass, withdrawn": {"cid": "copy-9", "content_id": "attest-attestation:device-health-uhCAkBob-release-abc", "issued_seq": 9, "withdrawn": true},
     "fail at 8 that names no release": {"cid": "fail-8", "metadata": {"proof_evidence": {"outcome": "fail", "releaseCid": null}}, "issued_seq": 8},
+    "revocation with a null block": {"cid": "revokes-null", "title": "Revocation", "description": "Revoked by its issuer", "metadata": {"proof_evidence": {"kind": null, "releaseCid": null, "deviceArchetype": null, "outcome": null}, "revocation": null}, "issued_seq": 10},
+    "revocation of pass-3 under another id": {"cid": "revokes-pass-3-elsewhere", "content_id": "another-id", "title": "Revocation", "description": "Revoked by its issuer", "metadata": {"proof_evidence": {"kind": null, "releaseCid": null, "deviceArchetype": null, "outcome": null}, "revocation": {"reason": "probe was wrong", "supersedes_cid": "pass-3"}}, "issued_seq": 10},
+    "revocation of the copy": {"cid": "revokes-copy", "title": "Revocation", "description": "Revoked by its issuer", "metadata": {"proof_evidence": {"kind": null, "releaseCid": null, "deviceArchetype": null, "outcome": null}, "revocation": {"reason": "a copy by mistake", "supersedes_cid": "copy-9"}}, "issued_seq": 10},
+    "report at 8 with no outcome": {"cid": "no-outcome", "metadata": {"proof_evidence": {"outcome": null}}, "issued_seq": 8},
+    "report at 8 with another outcome": {"cid": "other-outcome", "metadata": {"proof_evidence": {"outcome": "pending"}}, "issued_seq": 8},
     "pass for another release": {"cid": "other-release", "metadata": {"proof_evidence": {"releaseCid": "release-other"}}, "issued_seq": 5},
     "pass on an archetype named constructor": {"cid": "constructor", "metadata": {"proof_evidence": {"deviceArchetype": "constructor"}}},
     "Bob's pass on an archetype named __proto__": {"cid": "proto", "content_id": "attest-attestation:device-health-uhCAkBob-release-abc", "issuer_cid": "uhCAkBob", "metadata": {"proof_evidence": {"deviceArchetype": "__proto__"}}},
@@ -485,6 +490,42 @@
     {
       "name": "a later report about another release holds back the earlier pass",
       "attestations": ["pass at 3", "pass for another release"],
+      "unproven": 0,
+      "expected": {"qualifying": 0, "total": 1, "builderExcluded": 0, "failed": 0, "provenanceMismatched": 0, "unresolved": 1, "byArchetype": {}}
+    },
+    {
+      "name": "a revocation with a null block leaves the reports before it pending",
+      "attestations": ["pass at 3", "revocation with a null block"],
+      "unproven": 0,
+      "expected": {"qualifying": 0, "total": 1, "builderExcluded": 0, "failed": 0, "provenanceMismatched": 0, "unresolved": 1, "byArchetype": {}}
+    },
+    {
+      "name": "a revocation under another content id still revokes",
+      "attestations": ["pass at 3", "revocation of pass-3 under another id"],
+      "unproven": 0,
+      "expected": {"qualifying": 0, "total": 0, "builderExcluded": 0, "failed": 0, "provenanceMismatched": 0, "unresolved": 0, "byArchetype": {}}
+    },
+    {
+      "name": "a report after a revocation under another content id is a vote",
+      "attestations": ["pass at 3", "revocation of pass-3 under another id", "pass at 12"],
+      "unproven": 0,
+      "expected": {"qualifying": 1, "total": 1, "builderExcluded": 0, "failed": 0, "provenanceMismatched": 0, "unresolved": 0, "byArchetype": {"home-server": 1}}
+    },
+    {
+      "name": "a revocation of the issuer's copy leaves its own report alone",
+      "attestations": ["pass at 3", "copy of Bob's pass", "revocation of the copy"],
+      "unproven": 0,
+      "expected": {"qualifying": 1, "total": 1, "builderExcluded": 0, "failed": 0, "provenanceMismatched": 0, "unresolved": 0, "byArchetype": {"home-server": 1}}
+    },
+    {
+      "name": "a report with no outcome is unresolved and no failure",
+      "attestations": ["pass at 3", "report at 8 with no outcome"],
+      "unproven": 0,
+      "expected": {"qualifying": 0, "total": 1, "builderExcluded": 0, "failed": 0, "provenanceMismatched": 0, "unresolved": 1, "byArchetype": {}}
+    },
+    {
+      "name": "a report with an unknown outcome is unresolved and no failure",
+      "attestations": ["pass at 3", "report at 8 with another outcome"],
       "unproven": 0,
       "expected": {"qualifying": 0, "total": 1, "builderExcluded": 0, "failed": 0, "provenanceMismatched": 0, "unresolved": 1, "byArchetype": {}}
     },
