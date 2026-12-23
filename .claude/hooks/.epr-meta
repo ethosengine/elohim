@@ -226,3 +226,9 @@ subagent and still prompts the operator under auto mode, so a Haiku subagent's d
 waits for a human. `destructive_git_ask_rules_test.py` derives one example per row rule and fails
 when no ask rule catches it. The hook stays in the tree, with its adversarial test tables, as the
 reference corpus for that classifier.
+
+Added 2026-12-23: `ask-list-pushback.py` (PreToolUse, Bash, Claude Code only) reads those same
+`permissions.ask` patterns at run time and refuses a match before the prompt opens, because an
+unattended prompt held sessions for hours. It keeps no copy of the list, only the advice per verb,
+and it only refuses: with its own error, an unreadable command or `ASK_LIST_PUSHBACK=off` the ask
+rule still stands behind it.

@@ -285,6 +285,16 @@
         ]
       },
       {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "f=\"$CLAUDE_PROJECT_DIR/.claude/hooks/ask-list-pushback.py\"; [ -f \"$f\" ] && python3 \"$f\" claude || exit 0",
+            "timeout": 2
+          }
+        ]
+      },
+      {
         "hooks": [
           {
             "type": "command",
