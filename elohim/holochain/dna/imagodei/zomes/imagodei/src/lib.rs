@@ -44,6 +44,9 @@ pub use sign_for_agent::*;
 pub mod sign_account_bind_challenge;
 pub use sign_account_bind_challenge::*;
 
+// Counting the votes on a key revocation from proven attestations.
+mod revocation_votes;
+
 // PortalHost coordinator functions (Recovery Phase 2 M5)
 pub mod portal_host;
 pub use portal_host::*;
@@ -3533,21 +3536,19 @@ pub fn submit_revocation_vote(
         ))));
     }
 
-    // Gate: no existing vote from this steward on this revocation. Walk the
-    // cross-DNA `attestation:revocation-vote` children (subject = revocation_cid)
-    // and reject if any was issued by the caller (issuer_cid matches caller's
-    // AgentPubKey string — `issue_attestation` stores
-    // `author_id = agent_info()?.agent_initial_pubkey.to_string()`).
-    let existing_votes = call_elohim_get_attestations_for_subject(input.revocation_cid.clone())?;
-    for prior in &existing_votes {
-        if prior.attestation_kind == "attestation:revocation-vote"
-            && prior.issuer_cid == caller_pubkey_str
-        {
-            return Err(wasm_error!(WasmErrorInner::Guest(format!(
-                "submit_revocation_vote: steward {} has already voted on revocation {}",
-                caller_human_id, revocation_id
-            ))));
-        }
+    // Gate: no standing vote from this steward on this revocation. A vote that the
+    // steward revoked, or one in doubt, may be replaced: only the newest is counted.
+    let existing_votes = revocation_votes::read_votes(&input.revocation_cid)?;
+    let already_voted = revocation_votes::newest_votes(&existing_votes, &input.revocation_cid)
+        .iter()
+        .any(|vote| {
+            vote.issuer == caller_pubkey_str && vote.says != revocation_votes::Says::InDoubt
+        });
+    if already_voted {
+        return Err(wasm_error!(WasmErrorInner::Guest(format!(
+            "submit_revocation_vote: steward {} has already voted on revocation {}",
+            caller_human_id, revocation_id
+        ))));
     }
 
     let now = sys_time()?;
@@ -3589,29 +3590,13 @@ pub fn submit_revocation_vote(
     };
     let _vote_consolidated = call_elohim_issue_attestation(attest_input)?;
 
-    // Recount approved votes by re-fetching attestations for subject and
-    // decoding each one's metadata for `vote_value`. Cross-DNA fetch per
-    // attestation is O(N votes), which is small (single-digit quorum).
-    let refreshed = call_elohim_get_attestations_for_subject(input.revocation_cid.clone())?;
-    let mut approved_count: u32 = 0;
-    for child in &refreshed {
-        if child.attestation_kind != "attestation:revocation-vote" {
-            continue;
-        }
-        let Some(child_content) = call_elohim_get_content_by_id(&child.cid)? else {
-            continue;
-        };
-        let child_meta: serde_json::Value =
-            serde_json::from_str(&child_content.content.metadata_json)
-                .unwrap_or(serde_json::Value::Null);
-        let vote_value = child_meta
-            .get("vote_value")
-            .and_then(|v| v.as_str())
-            .unwrap_or("");
-        if vote_value == "approve" {
-            approved_count = approved_count.saturating_add(1);
-        }
-    }
+    // Recount from the votes that their named issuers reported, one for each
+    // emergency contact, with the value that was signed.
+    let cast = revocation_votes::read_votes(&input.revocation_cid)?;
+    let newest = revocation_votes::newest_votes(&cast, &input.revocation_cid);
+    let approved_count = revocation_votes::count_approvals(&newest, |issuer| {
+        emergency_contact_of(&revocation_human_id, issuer)
+    });
     let threshold_now_reached = approved_count >= revocation_required_votes;
 
     if threshold_now_reached {
@@ -3704,6 +3689,23 @@ pub fn submit_revocation_vote(
         current_votes: approved_count,
         required_votes: revocation_required_votes,
         threshold_now_reached,
+    })
+}
+
+/// The human that `issuer` is bound to, when that human is an active emergency
+/// contact of `target_human_id`. An issuer that cannot be resolved is not a contact,
+/// so that one unreadable binding does not fail the count.
+fn emergency_contact_of(target_human_id: &str, issuer: &str) -> Option<String> {
+    let resolve = || {
+        let issuer = AgentPubKey::try_from(issuer)
+            .map_err(|e| wasm_error!(WasmErrorInner::Guest(format!("invalid issuer: {e}"))))?;
+        let human_id = resolve_human_id_for_agent(&issuer)?;
+        let is_contact = is_active_emergency_contact(target_human_id, &human_id)?;
+        ExternResult::Ok(is_contact.then_some(human_id))
+    };
+    resolve().unwrap_or_else(|error| {
+        warn!("vote by {issuer} not counted: {error}");
+        None
     })
 }
 
