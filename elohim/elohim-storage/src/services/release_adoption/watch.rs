@@ -1263,7 +1263,7 @@ impl AdoptionController {
         // been revoked should stop authoring on v2 before this sweep does
         // anything else, and the arm costs one lock read on a peer with no
         // open window.
-        self.sweep_lineage_windows().await;
+        self.sweep_lineage_windows(followed).await;
 
         // BUDGETS FIRST. Everything below is sized before any call is made.
         let mut byte_budget = MAX_ARTIFACT_BYTES_PER_SWEEP;

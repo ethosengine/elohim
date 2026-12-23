@@ -47,8 +47,9 @@ impl AdoptionController {
     /// The work is bounded BEFORE any conductor call: at most one window's
     /// worth of reads per open window, and open windows are at most one per
     /// role (and, at MVP, one per release — `sole_crossing`).
-    pub(super) async fn sweep_lineage_windows(&self) {
+    pub(super) async fn sweep_lineage_windows(&self, followed: &FollowedChannels) {
         self.sweep_open_windows(
+            followed,
             |cid| async move {
                 // (C5) The path, re-read through THIS peer's own conductor —
                 // the same read `verify_path` consumes, so "revoked" means one
@@ -87,7 +88,8 @@ impl AdoptionController {
         R: Fn(String) -> F,
         F: std::future::Future<Output = Answer<PathEvidence>>,
     {
-        self.sweep_open_windows(read_path, |_| async { Answer::Absent }, |_| None)
+        let followed = FollowedChannels::default();
+        self.sweep_open_windows(&followed, read_path, |_| async { Answer::Absent }, |_| None)
             .await
     }
 
@@ -110,8 +112,13 @@ impl AdoptionController {
     /// a revocation after it changes nothing (because the window is closed and
     /// `open_windows` no longer selects it). The one ordering that would be
     /// wrong is sealing a window whose permission was just withdrawn.
-    async fn sweep_open_windows<R, F, S, G, C>(&self, read_path: R, read_sunset: S, carry_of: C)
-    where
+    async fn sweep_open_windows<R, F, S, G, C>(
+        &self,
+        followed: &FollowedChannels,
+        read_path: R,
+        read_sunset: S,
+        carry_of: C,
+    ) where
         R: Fn(String) -> F,
         F: std::future::Future<Output = Answer<PathEvidence>>,
         S: Fn(String) -> G,
@@ -155,7 +162,7 @@ impl AdoptionController {
             let trigger = match revert::revert_decision(&evidence, false) {
                 already @ Some(_) => already,
                 None => {
-                    let elected_away = self.elected_away_from(origin).await;
+                    let elected_away = self.elected_away_from(followed, origin).await;
                     revert::revert_decision(&evidence, elected_away)
                 }
             };
@@ -240,23 +247,35 @@ impl AdoptionController {
     /// `happ-lineage` crossing all answer `false`, because none of them is
     /// evidence the household went back.
     ///
-    /// A canary crosses on the staging candidate standing BENEATH the earned
-    /// winner. While that release still stands there, the winner is the head it
-    /// crossed away from, declared earlier, and not an election to go back.
+    /// A CANARY follows the staging candidate standing BENEATH the earned
+    /// winner. While the window's own release stands there, it is the release
+    /// this peer is meant to run, so the window stays open. Only a canary
+    /// follows candidates: an `apply` peer in the same place goes back with the
+    /// winner, even when the release is staged again after a revert. Once
+    /// another candidate replaces it, the head no longer says whether a revert
+    /// came in between, so the canary goes back too.
     ///
     /// The ceremony's revert authors the prior release and then declares it
     /// earned, so between those two acts the answer is "not yet". The cost: a
     /// peer whose coordinator reports no `canonical_earned` never reverts by
     /// election. It still reverts when the path itself is revoked.
-    async fn elected_away_from(&self, origin: &crate::lineage_roles::WindowOrigin) -> bool {
+    async fn elected_away_from(
+        &self,
+        followed: &FollowedChannels,
+        origin: &crate::lineage_roles::WindowOrigin,
+    ) -> bool {
         let Answer::Present(head) = self.resolve_head(&origin.channel_id).await else {
             return false;
         };
         if head.head_action_hash.0 == origin.release_cid || head.canonical_earned != Some(true) {
             return false;
         }
+        let canary = followed
+            .channels
+            .iter()
+            .any(|c| c.channel_id == origin.channel_id && c.mode == AdoptionMode::Canary);
         let candidate = head.staging_candidate.as_ref();
-        if candidate.is_some_and(|c| c.0 == origin.release_cid) {
+        if canary && candidate.is_some_and(|c| c.0 == origin.release_cid) {
             return false;
         }
         let Ok(Some(body)) = extract_release_body(&head.content.metadata_json) else {
@@ -412,8 +431,10 @@ mod tests {
     const CHANNEL: &str = "runtime:coordinators:elohim:lineage";
 
     /// Answers with one release that is not a lineage crossing, `uhCkkPRIOR`.
+    /// `mode` is how this peer follows the channel.
     #[derive(Clone, Copy)]
     struct ElectedAway {
+        mode: &'static str,
         earned: Option<bool>,
         candidate: Option<&'static str>,
         manifest_channel: &'static str,
@@ -456,6 +477,7 @@ mod tests {
     #[tokio::test]
     async fn the_revert_arm_follows_only_an_earned_election() {
         let elected = ElectedAway {
+            mode: "canary",
             earned: Some(true),
             candidate: None,
             manifest_channel: CHANNEL,
@@ -487,6 +509,16 @@ mod tests {
                 false,
             ),
             (
+                "the release was staged again after a revert, and this peer is in apply",
+                ElectedAway {
+                    mode: "apply",
+                    candidate: Some("uhCkkRELEASE"),
+                    ..elected
+                },
+                true,
+            ),
+            (
+                // The head no longer says whether a revert came in between.
                 "another candidate has replaced it",
                 ElectedAway {
                     candidate: Some("uhCkkNEXT"),
@@ -510,9 +542,15 @@ mod tests {
             let mut controller =
                 controller_with_revert(dir.path(), Arc::clone(&lineage), Arc::clone(&reverter));
             controller.heads = Some(Arc::new(head));
+            let followed = state::parse_followed_channels(&format!("{CHANNEL}={}", head.mode));
 
             controller
-                .revert_open_windows(|_| async { Answer::Present(revert_evidence("active", None)) })
+                .sweep_open_windows(
+                    &followed,
+                    |_| async { Answer::Present(revert_evidence("active", None)) },
+                    |_| async { Answer::Absent },
+                    |_| None,
+                )
                 .await;
 
             let expected = if reverts {
@@ -721,6 +759,7 @@ mod tests {
         for _ in 0..3 {
             controller
                 .sweep_open_windows(
+                    &FollowedChannels::default(),
                     |_| async { Answer::Present(revert_evidence("active", None)) },
                     |cid| {
                         assert_eq!(cid, "uhCEkPATH", "the sunset is looked up BY the migration");
@@ -757,6 +796,7 @@ mod tests {
 
         controller
             .sweep_open_windows(
+                &FollowedChannels::default(),
                 |_| async { Answer::Present(revert_evidence("active", None)) },
                 |_| async { Answer::Absent },
                 |_| Some(carry(5, Some(5))),
@@ -783,6 +823,7 @@ mod tests {
 
         controller
             .sweep_open_windows(
+                &FollowedChannels::default(),
                 |_| async { Answer::Present(revert_evidence("revoked", None)) },
                 |_| async { Answer::Present(sunset_evidence("active")) },
                 |_| Some(carry(5, Some(5))),
@@ -813,6 +854,7 @@ mod tests {
 
         controller
             .sweep_open_windows(
+                &FollowedChannels::default(),
                 |_| async { Answer::Present(revert_evidence("active", None)) },
                 |_| async { Answer::Present(sunset_evidence("active")) },
                 // Three of five carried — this peer is not converged.
@@ -838,6 +880,7 @@ mod tests {
 
         controller
             .sweep_open_windows(
+                &FollowedChannels::default(),
                 |_| async { Answer::Present(revert_evidence("active", None)) },
                 |_| async { panic!("no sunsetter wired, so no sunset read") },
                 |_| Some(carry(5, Some(5))),
