@@ -38,15 +38,18 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use elohim_epr::address::{compute_bytes_cid, ByteCid};
 use seam_contracts::{Answer, ReasonLabel};
 
-use super::apply::{ApplyRegistry, SoakAttestor};
+use super::apply::{
+    apps_in_place, plan_app_mounts, spawn_soak_observer, ApplyRegistry, Observation, ObserverPlace,
+    SoakAttestor,
+};
 use super::state::{
-    self, AdoptionMode, AppliedRelease, FollowedChannel, FollowedChannels, HeadTier, ResolvedHead,
-    Verdict, WaitReason,
+    self, AdoptionMode, AppliedRelease, AppliedSubject, FollowedChannel, FollowedChannels,
+    HeadTier, ResolvedHead, Verdict, WaitReason,
 };
 use super::verify::{self, FetchedArtifact, InstalledReality, LineageEvidence, VerifyInput};
 use super::{
@@ -1341,7 +1344,12 @@ impl AdoptionController {
     /// head is moved, no declaration is authored, nothing is gossiped. **C2 —
     /// apply never moves a head**; the ceremony does, and every controller
     /// converges toward whatever the ceremony elected, forward or backward.
-    async fn apply_verified(&self, channel_id: &str, verified: super::VerifiedRelease) -> Verdict {
+    async fn apply_verified(
+        &self,
+        channel_id: &str,
+        verified: super::VerifiedRelease,
+        mut subject: AppliedSubject,
+    ) -> Verdict {
         let Some(registry) = self.apply.as_ref() else {
             return Verdict::Refused {
                 refusal: AdoptionRefusal::new(
@@ -1351,8 +1359,6 @@ impl AdoptionController {
                 ),
             };
         };
-        let soak_secs = verified.manifest.adoption_discipline.soak_secs;
-        let change = verified.manifest.change();
         match registry.apply(&verified).await {
             Ok(receipt) => {
                 // Invalidate FIRST, before anything else about this apply is
@@ -1368,7 +1374,16 @@ impl AdoptionController {
                     .get("pendingRestart")
                     .and_then(serde_json::Value::as_bool)
                     .unwrap_or(false);
-                let application = state::record_applied(
+                if subject.change == super::Change::Program {
+                    tracing::info!(
+                        channel = %channel_id,
+                        release_cid = %receipt.release_cid,
+                        "release-adoption: a release of the storage program is not observed, \
+                         because nothing shows which program runs after the restart"
+                    );
+                }
+                subject.app_mounts = plan_app_mounts(&verified).unwrap_or_default();
+                state::record_applied_subject(
                     channel_id,
                     AppliedRelease {
                         cid: receipt.release_cid.clone(),
@@ -1380,24 +1395,12 @@ impl AdoptionController {
                         carry: receipt.carry.clone(),
                     },
                     pending_restart,
+                    subject,
                 );
-                // T4 → T5: the ONE call site into the attestation rail. It is
-                // deferred by the channel's own declared soak window rather
-                // than fired here, because an attestation authored at t=apply
-                // would attest a window that never ran.
-                if let Some(application) = application {
-                    state::record_change(channel_id, application, change);
-                }
-                if let Some((soak, application)) = self.soak.as_ref().zip(application) {
-                    super::apply::spawn_soak_observer(
-                        soak.clone(),
-                        channel_id.to_string(),
-                        receipt.release_cid.clone(),
-                        soak_secs,
-                        application,
-                        receipt.applied_at_unix,
-                    );
-                }
+                // T4 → T5: the attestation is deferred by the release's own
+                // declared wait rather than authored here, because one
+                // authored at t=apply would attest a window that never ran.
+                self.observe_applied(channel_id, &receipt.release_cid);
                 Verdict::Applied {
                     release_cid: receipt.release_cid,
                     vehicle: receipt.vehicle,
@@ -1405,6 +1408,56 @@ impl AdoptionController {
                 }
             }
             Err(refusal) => Verdict::Refused { refusal },
+        }
+    }
+
+    /// Starts an attempt to observe `release_cid`, which this peer applied, now or in an
+    /// earlier sweep. Does nothing while one is under way or rests, and once this peer has
+    /// reported.
+    ///
+    /// Only cheap, local reads: the attempt itself asks the conductor what runs.
+    fn observe_applied(&self, channel_id: &str, release_cid: &str) {
+        let Some((application, subject)) = state::applied_subject(channel_id, release_cid) else {
+            return;
+        };
+        // The program is staged, and this process is the one before it.
+        if subject.change == super::Change::Program {
+            return;
+        }
+        let Some(place) = ObserverPlace::take(channel_id, release_cid, Instant::now()) else {
+            return;
+        };
+        let application = application.or_else(|| {
+            let may_run = self.may_run_still(&subject);
+            may_run.then(|| state::resume_application(channel_id, release_cid))?
+        });
+        let Some((application, attestor)) = application.zip(self.soak.as_ref()) else {
+            return;
+        };
+        let seen = Observation {
+            channel_id: channel_id.to_string(),
+            release_cid: release_cid.to_string(),
+            application,
+            subject,
+            lineage: self.lineage.clone(),
+            installed: self.installed.clone(),
+        };
+        if seen.stands().is_ok() {
+            spawn_soak_observer(attestor.clone(), seen, place);
+        }
+    }
+
+    /// Whether `subject` can be observed again after its application ended, because
+    /// something can show that this peer runs it. For coordinators the attempt looks.
+    /// Nothing shows it for settings, the program or a crossed role.
+    fn may_run_still(&self, subject: &AppliedSubject) -> bool {
+        match &subject.change {
+            super::Change::Apps(_) => {
+                let pool = self.db.as_ref();
+                pool.is_some_and(|pool| apps_in_place(pool, &subject.app_mounts))
+            }
+            super::Change::AnyRole | super::Change::Role(_) => !subject.in_window,
+            super::Change::Settings | super::Change::Program => false,
         }
     }
 
@@ -1528,6 +1581,7 @@ impl AdoptionController {
             CandidateFollow::AlreadyApplied(candidate) => {
                 let applied = applied
                     .expect("AlreadyApplied is returned only when an applied release was read");
+                self.observe_applied(&channel.channel_id, &candidate);
                 // NOT a settled exit for the rest: it reads the winner's wire
                 // only, so it holds no candidate metadata to keep checking
                 // the applied pointers against while the channel rested.
@@ -1656,6 +1710,7 @@ impl AdoptionController {
                              not report a reality it no longer has"
                         );
                     }
+                    self.observe_applied(&channel.channel_id, &release_cid);
                     // Settled: converged on this head, with its pointers READ
                     // and found in place. The rest carries the head's metadata
                     // so the pointer check above keeps running every sweep
@@ -1986,7 +2041,11 @@ impl AdoptionController {
                     // over next sweep and this convergence costs one resolve
                     // from here on.
                     PostVerifyAction::Apply => {
-                        state::record_applied(
+                        let mut subject =
+                            AppliedSubject::new(&manifest, target_coordinators, bundle_dna_hashes);
+                        // Installed reality reads the base app, so no window is needed.
+                        subject.in_window = false;
+                        state::record_applied_subject(
                             &channel.channel_id,
                             AppliedRelease {
                                 cid: release_cid.clone(),
@@ -1999,7 +2058,9 @@ impl AdoptionController {
                                 carry: None,
                             },
                             false,
+                            subject,
                         );
+                        self.observe_applied(&channel.channel_id, &release_cid);
                         Verdict::Applied {
                             release_cid: release_cid.clone(),
                             vehicle: super::VEHICLE_ALREADY_INSTALLED.to_string(),
@@ -2044,7 +2105,10 @@ impl AdoptionController {
             Ok(verify::VerifyOutcome::Verified(verified)) => {
                 match decide_post_verify_action(channel.mode, resolved.tier, true) {
                     PostVerifyAction::Apply => {
-                        self.apply_verified(&channel.channel_id, *verified).await
+                        let subject =
+                            AppliedSubject::new(&manifest, target_coordinators, bundle_dna_hashes);
+                        self.apply_verified(&channel.channel_id, *verified, subject)
+                            .await
                     }
                     PostVerifyAction::Waiting => Verdict::Waiting {
                         release_cid: verified.release_cid,
@@ -3060,6 +3124,65 @@ mod tests {
             }))
             .expect("ContentHeadWire fixture must deserialize");
             Answer::Present(head)
+        }
+    }
+
+    /// [`PresentHead`], earned, with a candidate beneath it.
+    struct HeadWithCandidate;
+
+    #[async_trait::async_trait]
+    impl head_reader::HeadReader for HeadWithCandidate {
+        async fn resolve(&self, channel_id: &str) -> Answer<ContentHeadWire> {
+            PresentHead.resolve(channel_id).await.map(|mut head| {
+                head.canonical_earned = Some(true);
+                head.staging_candidate = Some("uhCkkCandidate".into());
+                head
+            })
+        }
+    }
+
+    /// The place that such a sweep took still rests afterwards.
+    #[tokio::test]
+    async fn a_sweep_that_finds_a_release_applied_observes_it() {
+        use AdoptionMode::{Apply, Canary, Observe};
+        let _serial = settled_rest::sweep_test_lock().lock().await;
+        let (winner, candidate) = ("uhCkkLateBoundHead", "uhCkkCandidate");
+        for (name, mode, applied, is_observed) in [
+            ("winner", Apply, winner, true),
+            ("candidate", Canary, candidate, true),
+            ("replaced", Apply, candidate, false),
+            ("observing", Observe, winner, false),
+        ] {
+            let channel_id = &format!("runtime:observed:{name}");
+            let followed = FollowedChannels {
+                channels: vec![FollowedChannel {
+                    channel_id: channel_id.clone(),
+                    mode,
+                }],
+                refused: Vec::new(),
+            };
+            state::reconcile_followed(&followed);
+            state::record_applied_subject(
+                channel_id,
+                AppliedRelease {
+                    cid: applied.to_string(),
+                    at: 1_000,
+                    vehicle: "a vehicle".to_string(),
+                    carry: None,
+                },
+                false,
+                AppliedSubject::of(super::super::Change::Settings),
+            );
+            let dir = tempfile::tempdir().unwrap();
+            let mut controller = AdoptionController::new(dir.path());
+            controller.heads = Some(if mode == Canary {
+                Arc::new(HeadWithCandidate)
+            } else {
+                Arc::new(PresentHead)
+            });
+            controller.sweep_once(&followed).await;
+            let place = ObserverPlace::take(channel_id, applied, Instant::now());
+            assert_eq!(place.is_none(), is_observed, "{name}");
         }
     }
 

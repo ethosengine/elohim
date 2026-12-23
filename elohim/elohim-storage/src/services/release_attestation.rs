@@ -1146,7 +1146,7 @@ fn classify(entry: &ResolvedEntry, release_cid: &str, discipline: &AdoptionDisci
 
     // The entry must be about THIS release, on both its own subject and the
     // attested payload.
-    if entry.subject_cid != release_cid || entry.release_cid.as_deref() != Some(release_cid) {
+    if !entry.is_about(release_cid) {
         return Verdict::Unresolved;
     }
 
@@ -1162,12 +1162,10 @@ fn classify(entry: &ResolvedEntry, release_cid: &str, discipline: &AdoptionDisci
         return Verdict::Excluded;
     }
 
-    let has_outcome = |verdict: SoakVerdict| entry.outcome.as_deref() == Some(verdict.as_str());
-    if has_outcome(SoakVerdict::Fail) {
-        return Verdict::Failed;
-    }
-    if !has_outcome(SoakVerdict::Pass) {
-        return Verdict::Unresolved;
+    match entry.soak_verdict() {
+        Some(SoakVerdict::Pass) => {}
+        Some(SoakVerdict::Fail) => return Verdict::Failed,
+        None => return Verdict::Unresolved,
     }
     if !entry.shows_wait_of(discipline.soak_secs) {
         return Verdict::Pending {
@@ -1262,6 +1260,18 @@ impl ResolvedEntry {
         self.id == attestation_content_id(RIDDEN_ATTESTATION_KIND, &self.issuer, release_cid)
     }
 
+    /// Whether the entry names this release as its subject and in what it attests.
+    fn is_about(&self, release_cid: &str) -> bool {
+        self.subject_cid == release_cid && self.release_cid.as_deref() == Some(release_cid)
+    }
+
+    /// The outcome it reports, if that is a known one.
+    fn soak_verdict(&self) -> Option<SoakVerdict> {
+        let outcome = self.outcome.as_deref()?;
+        let mut known = [SoakVerdict::Pass, SoakVerdict::Fail].into_iter();
+        known.find(|verdict| verdict.as_str() == outcome)
+    }
+
     /// Whether the entry reports a soak, passing or not. One that names no release, or
     /// another, still decides: [`classify`] calls it unresolved, so an earlier report
     /// does not speak in its place.
@@ -1281,6 +1291,78 @@ impl ResolvedEntry {
     }
 }
 
+/// The entries of one issuer, as [`newest`] reads them.
+fn own_rows<'a>(entries: &[&'a ResolvedEntry]) -> Vec<Own<'a>> {
+    entries
+        .iter()
+        .map(|entry| Own {
+            cid: &entry.cid,
+            seq: entry.issued_seq,
+            withdrawn: entry.withdrawn,
+            newer_unread: entry.newer_unread,
+            revocation: entry.revocation.as_ref(),
+        })
+        .collect()
+}
+
+/// Whether this peer has said something about `release_cid` that a new report would
+/// replace: a pass, a failure, or a withdrawal of either. A pass that does not show the
+/// whole wait of `soak_secs` is nothing, because no reader counts it. An error says why it
+/// cannot be told.
+pub(crate) async fn has_own_report(
+    ctx: &ReleaseAttestationCtx,
+    release_cid: &str,
+    soak_secs: u64,
+) -> Result<bool, String> {
+    let read = read_proven(ctx, release_cid).await;
+    let read = read.map_err(|e| format!("this peer's own reports could not be read: {e}"))?;
+    let agent = ctx.hc.agent_key_uhcak();
+    judge_own(&read, release_cid, &agent, soak_secs).map_err(String::from)
+}
+
+/// The decision of [`has_own_report`]. PURE.
+///
+/// It does not ask whether `agent` is the builder: a builder's report does not count, but
+/// it is a report.
+fn judge_own(
+    read: &ProvenAttestationsWire,
+    release_cid: &str,
+    agent: &str,
+    soak_secs: u64,
+) -> Result<bool, &'static str> {
+    let entries: Vec<ResolvedEntry> = read
+        .attestations
+        .iter()
+        .filter(|wire| wire.attestation_kind == RIDDEN_ATTESTATION_KIND)
+        .filter(|wire| wire.issuer_cid == agent)
+        .map(ResolvedEntry::from)
+        .collect();
+    let entries: Vec<&ResolvedEntry> = entries.iter().collect();
+    let by_cid = |cid: &str| entries.iter().find(|entry| entry.cid == cid);
+    let is_report = |row: &Own<'_>| {
+        by_cid(row.cid).is_some_and(|entry| entry.has_own_id(release_cid) && entry.is_soak_report())
+    };
+    let rows = own_rows(&entries);
+    let is_unexplained = |row: &Own<'_>| match row.revocation {
+        Some(Revocation::Named(revoked)) => revoked.as_deref().and_then(by_cid).is_none(),
+        _ => false,
+    };
+    let entry = match newest(&rows, is_report) {
+        None if read.unproven > 0 || rows.iter().any(is_unexplained) => {
+            return Err("this peer may have a report that is not visible here");
+        }
+        None => return Ok(false),
+        Some(Newest::Withdrawn) => return Ok(true),
+        Some(Newest::Pending(why)) => return Err(why),
+        Some(Newest::Stands(cid)) => by_cid(cid).filter(|entry| entry.is_about(release_cid)),
+    };
+    match entry.and_then(|entry| Some((entry, entry.soak_verdict()?))) {
+        None => Err("this peer's own report names another release or no known outcome"),
+        Some((_, SoakVerdict::Fail)) => Ok(true),
+        Some((entry, SoakVerdict::Pass)) => Ok(entry.shows_wait_of(soak_secs)),
+    }
+}
+
 /// The verdict on one issuer, from all its entries. PURE.
 ///
 /// Its newest soak report decides. The issuer's other health rows about the same
@@ -1293,16 +1375,7 @@ fn judge_issuer(
     release_cid: &str,
     discipline: &AdoptionDiscipline,
 ) -> Option<Verdict> {
-    let rows: Vec<_> = entries
-        .iter()
-        .map(|entry| Own {
-            cid: &entry.cid,
-            seq: entry.issued_seq,
-            withdrawn: entry.withdrawn,
-            newer_unread: entry.newer_unread,
-            revocation: entry.revocation.as_ref(),
-        })
-        .collect();
+    let rows = own_rows(entries);
     if !entries.iter().any(|entry| entry.has_own_id(release_cid)) {
         let copies = entries.iter().filter(|entry| !entry.withdrawn);
         let copy = copies.max_by_key(|entry| entry.issued_seq)?;
@@ -1462,6 +1535,28 @@ fn tally(
     ev
 }
 
+/// Asks this peer's own conductor for every proven attestation about `release_cid`.
+async fn read_proven(
+    ctx: &ReleaseAttestationCtx,
+    release_cid: &str,
+) -> Result<ProvenAttestationsWire, TypedRefusal> {
+    let payload = rmp_serde::to_vec_named(&release_cid.to_string())
+        .map_err(|e| TypedRefusal::WireDecodeFailed(format!("encode subject_cid: {e}")))?;
+    let bytes = ctx
+        .hc
+        .call_zome_timed(
+            ZOME_NAME,
+            "get_proven_attestations_for_subject",
+            payload,
+            AdmissionClass::Background,
+        )
+        .await
+        .map(|(b, _timing)| b)
+        .map_err(|e| TypedRefusal::ConductorUnavailable(e.to_string()))?;
+    rmp_serde::from_slice(&bytes)
+        .map_err(|e| TypedRefusal::WireDecodeFailed(format!("decode ProvenAttestations: {e}")))
+}
+
 /// Count the attestations that qualify `release_cid` for promotion under
 /// `discipline`.
 ///
@@ -1487,22 +1582,7 @@ pub async fn count_qualifying_attestations(
         return Err(TypedRefusal::ReleaseCidEmpty);
     }
 
-    let payload = rmp_serde::to_vec_named(&release_cid.to_string())
-        .map_err(|e| TypedRefusal::WireDecodeFailed(format!("encode subject_cid: {e}")))?;
-    let bytes = ctx
-        .hc
-        .call_zome_timed(
-            ZOME_NAME,
-            "get_proven_attestations_for_subject",
-            payload,
-            AdmissionClass::Background,
-        )
-        .await
-        .map(|(b, _timing)| b)
-        .map_err(|e| TypedRefusal::ConductorUnavailable(e.to_string()))?;
-    let read: ProvenAttestationsWire = rmp_serde::from_slice(&bytes)
-        .map_err(|e| TypedRefusal::WireDecodeFailed(format!("decode ProvenAttestations: {e}")))?;
-
+    let read = read_proven(ctx, release_cid).await?;
     let verdicts = judge(&read, release_cid, discipline);
     for verdict in &verdicts {
         if let Verdict::Pending { agent, why } = verdict {
@@ -1715,6 +1795,58 @@ mod tests {
                 }
                 rows.reverse();
             }
+        }
+    }
+
+    /// The window of these rows is 1800 seconds and the release asks for one more, so that a
+    /// pass alone is nothing.
+    #[test]
+    fn an_own_report_is_missing_only_when_nothing_of_it_can_count() {
+        let row = |cid: &str, seq: u32, meta: &serde_json::Value| proven("me", cid, seq, meta);
+        let pass = row("pass", 1, &soak("release-abc", "pass", "laptop"));
+        let fail = |seq| row("fail", seq, &soak("release-abc", "fail", "laptop"));
+        let another = proven("peer", "fail", 1, &soak("release-abc", "fail", "laptop"));
+        let (mut deleted, mut maybe_older) = (pass.clone(), pass.clone());
+        deleted.withdrawn = true;
+        maybe_older.newer_unread = true;
+        let revoked = row("revocation", 5, &revoking("pass"));
+        let elsewhere = row("elsewhere", 2, &soak("release-xyz", "fail", "laptop"));
+        let unknown = row("unknown", 2, &soak("release-abc", "maybe", "laptop"));
+        let health = row("pass", 1, &serde_json::json!({}));
+        let with_pass = |other: &ProvenAttestationWire| vec![pass.clone(), other.clone()];
+        // `None` is an error.
+        for (name, rows, unproven, expected) in [
+            ("nothing", vec![], 0, Some(false)),
+            ("of another peer", vec![another], 0, Some(false)),
+            ("left out", vec![], 1, None),
+            ("a short pass", vec![pass.clone()], 0, Some(false)),
+            ("a failure", vec![fail(2)], 1, Some(true)),
+            ("then a failure", with_pass(&fail(2)), 0, Some(true)),
+            ("a failure before", with_pass(&fail(0)), 0, Some(false)),
+            ("deleted", vec![deleted], 0, Some(true)),
+            ("revoked", with_pass(&revoked), 0, Some(true)),
+            ("revoked, not seen", vec![revoked.clone()], 0, None),
+            ("revoked health", vec![health, revoked], 0, Some(false)),
+            ("maybe not newest", vec![maybe_older], 0, None),
+            ("another release", with_pass(&elsewhere), 0, None),
+            ("no known outcome", with_pass(&unknown), 0, None),
+        ] {
+            let mut read = ProvenAttestationsWire {
+                attestations: rows,
+                unproven,
+            };
+            let judge = |read: &_| judge_own(read, "release-abc", "me", 1801).ok();
+            assert_eq!(judge(&read), expected, "{name}");
+            read.attestations.reverse();
+            assert_eq!(judge(&read), expected, "{name}, reversed");
+        }
+        let read = ProvenAttestationsWire {
+            attestations: vec![pass],
+            unproven: 0,
+        };
+        for soak_secs in [0, 1800] {
+            let found = judge_own(&read, "release-abc", "me", soak_secs);
+            assert_eq!(found, Ok(true), "a whole pass");
         }
     }
 

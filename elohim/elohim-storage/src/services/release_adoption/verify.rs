@@ -899,17 +899,28 @@ pub fn already_runs_target(
     target: &Answer<TargetCoordinators>,
     bundle_dna_hashes: &Answer<BundleDnaHashes>,
 ) -> bool {
+    runs_target(&manifest.applies_to, installed, target, bundle_dna_hashes)
+}
+
+/// [`already_runs_target`] for a caller that kept what the release applies to, and not
+/// its manifest.
+pub(crate) fn runs_target(
+    applies_to: &super::AppliesTo,
+    installed: &Answer<InstalledReality>,
+    target: &Answer<TargetCoordinators>,
+    bundle_dna_hashes: &Answer<BundleDnaHashes>,
+) -> bool {
     let (Answer::Present(installed), Answer::Present(target)) = (installed, target) else {
         return false;
     };
     // A release that touches no role can never be "already current by bytes":
     // there is nothing to have equalled.
-    if manifest.applies_to.roles.is_empty() {
+    if applies_to.roles.is_empty() {
         return false;
     }
     // Every role the MANIFEST names must equal the target — unchanged from
     // before this fix.
-    let named_roles_current = manifest.applies_to.roles.keys().all(|role| {
+    let named_roles_current = applies_to.roles.keys().all(|role| {
         match (installed.roles.get(role), target.get(role)) {
             // An empty target map is not equality evidence — it is a bundle
             // that resolved no coordinator zomes for the role at all.

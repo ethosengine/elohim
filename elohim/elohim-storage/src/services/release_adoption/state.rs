@@ -27,15 +27,18 @@
 //!    ceiling, because only a NEW release can change it and re-asking the
 //!    conductor about a decided question is pure cost.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{LazyLock, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use seam_contracts::Answer;
 use serde::ser::SerializeMap;
 use serde::{Serialize, Serializer};
 
-use super::{AdoptionRefusal, Change, RefusalReason};
+use super::apply::AppMountPlan;
+use super::verify::{self, BundleDnaHashes, InstalledReality, TargetCoordinators};
+use super::{AdoptionRefusal, AppliesTo, ArtifactClass, Change, RefusalReason, ReleaseManifest};
 use crate::services::release_attestation::QualifyingEvidence;
 
 /// Runtime-config key naming the channels this peer follows.
@@ -395,6 +398,93 @@ pub struct AppliedRelease {
     pub carry: Option<super::LineageCarryReceipt>,
 }
 
+/// What is kept of an applied release, so that it can be observed and recognised again.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct AppliedSubject {
+    /// What applying it changed on this peer.
+    pub(crate) change: Change,
+    /// The wait it asks for.
+    pub(crate) soak_secs: u64,
+    /// Whether it runs in the app that a lineage window opened, and only while that
+    /// window stands.
+    pub(crate) in_window: bool,
+    /// Whether it carries every role of its app, and not some of them.
+    is_whole_app: bool,
+    applies_to: AppliesTo,
+    target_coordinators: Answer<TargetCoordinators>,
+    bundle_dna_hashes: Answer<BundleDnaHashes>,
+    /// Where it points the rows of its apps.
+    pub(crate) app_mounts: Vec<AppMountPlan>,
+}
+
+impl AppliedSubject {
+    /// The last two are what the staged bytes of the release would install.
+    pub(crate) fn new(
+        manifest: &ReleaseManifest,
+        target_coordinators: Answer<TargetCoordinators>,
+        bundle_dna_hashes: Answer<BundleDnaHashes>,
+    ) -> Self {
+        Self {
+            change: manifest.change(),
+            soak_secs: manifest.adoption_discipline.soak_secs,
+            in_window: manifest.artifact_class == ArtifactClass::HappLineage,
+            is_whole_app: manifest.artifact_class == ArtifactClass::HappBundle,
+            applies_to: manifest.applies_to.clone(),
+            target_coordinators,
+            bundle_dna_hashes,
+            app_mounts: Vec::new(),
+        }
+    }
+
+    /// A subject that says only what it changed.
+    #[cfg(test)]
+    pub(crate) fn of(change: Change) -> Self {
+        Self {
+            change,
+            soak_secs: 60,
+            in_window: false,
+            is_whole_app: false,
+            applies_to: AppliesTo::default(),
+            target_coordinators: Answer::Absent,
+            bundle_dna_hashes: Answer::Absent,
+            app_mounts: Vec::new(),
+        }
+    }
+
+    /// The roles whose cells the release touches. `has_role` says which ones the app has:
+    /// a coordinator bundle leaves out the others. Empty when that is not known.
+    pub(crate) fn required_roles(&self, has_role: impl Fn(&str) -> bool) -> BTreeSet<String> {
+        match (&self.change, &self.target_coordinators) {
+            (Change::Role(role), _) => BTreeSet::from([role.clone()]),
+            (Change::AnyRole, Answer::Present(target)) => {
+                let roles = target
+                    .keys()
+                    .filter(|role| self.is_whole_app || has_role(role));
+                roles.cloned().collect()
+            }
+            _ => BTreeSet::new(),
+        }
+    }
+
+    /// Whether `installed` shows all of `required`, with the coordinators of the release.
+    pub(crate) fn runs_on(
+        &self,
+        installed: &Answer<InstalledReality>,
+        required: &BTreeSet<String>,
+    ) -> bool {
+        let Answer::Present(reality) = installed else {
+            return false;
+        };
+        required.iter().all(|role| reality.roles.contains_key(role))
+            && verify::runs_target(
+                &self.applies_to,
+                installed,
+                &self.target_coordinators,
+                &self.bundle_dna_hashes,
+            )
+    }
+}
+
 /// Everything the controller knows about one followed channel right now.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -445,9 +535,10 @@ pub struct ChannelAdoptionState {
     /// been taken back.
     #[serde(skip)]
     application: Option<u64>,
-    /// What that application changed on this peer.
+    /// What `applied_release` is. It stays when the application ends, so that the release
+    /// can be recognised if this peer turns out to run it still.
     #[serde(skip)]
-    change: Option<Change>,
+    subject: Option<Arc<AppliedSubject>>,
 }
 
 /// The number the next application gets.
@@ -468,7 +559,7 @@ impl ChannelAdoptionState {
             pending_restart: false,
             attestations: None,
             application: None,
-            change: None,
+            subject: None,
         }
     }
 
@@ -562,6 +653,7 @@ impl ChannelAdoptionState {
     pub fn record_applied(&mut self, applied: AppliedRelease, pending_restart: bool) -> u64 {
         let application = NEXT_APPLICATION.fetch_add(1, Ordering::Relaxed);
         self.application = Some(application);
+        self.subject = None;
         self.applied_release = Some(applied);
         self.pending_restart = self.pending_restart || pending_restart;
         application
@@ -575,14 +667,32 @@ impl ChannelAdoptionState {
 
     /// Ends the application here when `change` overlaps what it changed.
     fn end_application_under(&mut self, change: &Change) {
-        if self.change.as_ref().is_some_and(|own| own.overlaps(change)) {
+        let own = self.subject.as_ref();
+        if own.is_some_and(|own| own.change.overlaps(change)) {
             self.end_application();
         }
     }
 
     fn end_application(&mut self) {
         self.application = None;
-        self.change = None;
+    }
+
+    /// What `release_cid` is and the number of its application, or no number when that ended.
+    fn applied_subject(&self, release_cid: &str) -> Option<(Option<u64>, Arc<AppliedSubject>)> {
+        let is_applied = self.applied_release.as_ref()?.cid == release_cid;
+        let subject = self.subject.clone().filter(|_| is_applied)?;
+        Some((self.application, subject))
+    }
+
+    /// Gives an ended application a new number, because `release_cid` may run still. The
+    /// old number stays ended: what ran in between is not known.
+    fn resume_application(&mut self, release_cid: &str) -> Option<u64> {
+        let applied = self.applied_release.as_ref()?;
+        if applied.cid != release_cid || self.application.is_some() {
+            return None;
+        }
+        self.application = Some(NEXT_APPLICATION.fetch_add(1, Ordering::Relaxed));
+        self.application
     }
 }
 
@@ -643,7 +753,6 @@ pub fn record_installed_reality(
     read_at_unix: i64,
     reality: &seam_contracts::Answer<super::verify::InstalledReality>,
 ) {
-    use seam_contracts::Answer;
     let value = match reality {
         Answer::Present(reality) => serde_json::json!({
             "answer": "present",
@@ -836,6 +945,20 @@ pub fn record_applied(
     Some(state.record_applied(applied, pending_restart))
 }
 
+/// [`record_applied`] with what was applied, so that it can be observed. Both at once: an
+/// overlapping apply finds what to end by the subject.
+pub(crate) fn record_applied_subject(
+    channel_id: &str,
+    applied: AppliedRelease,
+    pending_restart: bool,
+    subject: AppliedSubject,
+) {
+    if let Some(state) = REGISTRY.channels.lock().unwrap().get_mut(channel_id) {
+        state.record_applied(applied, pending_restart);
+        state.subject = Some(Arc::new(subject));
+    }
+}
+
 /// Call this before a vehicle starts on `channel_id`. It ends the application there, and
 /// on every other channel the one that `change` overlaps.
 ///
@@ -851,13 +974,22 @@ pub(crate) fn begin_application(channel_id: &str, change: &Change) {
     }
 }
 
-/// Names what `application` changed.
-pub(crate) fn record_change(channel_id: &str, application: u64, change: Change) {
-    if let Some(state) = REGISTRY.channels.lock().unwrap().get_mut(channel_id) {
-        if state.application == Some(application) {
-            state.change = Some(change);
-        }
-    }
+/// See [`ChannelAdoptionState::applied_subject`].
+pub(crate) fn applied_subject(
+    channel_id: &str,
+    release_cid: &str,
+) -> Option<(Option<u64>, Arc<AppliedSubject>)> {
+    let channels = REGISTRY.channels.lock().unwrap();
+    channels.get(channel_id)?.applied_subject(release_cid)
+}
+
+/// See [`ChannelAdoptionState::resume_application`]. The caller must then look what runs:
+/// an apply that failed can have changed the peer.
+pub(crate) fn resume_application(channel_id: &str, release_cid: &str) -> Option<u64> {
+    let mut channels = REGISTRY.channels.lock().unwrap();
+    channels
+        .get_mut(channel_id)?
+        .resume_application(release_cid)
 }
 
 /// Call this before the lineage window of `role` goes back.
@@ -1751,7 +1883,7 @@ mod tests {
         assert_eq!(state.standing(other), Some(false));
 
         let again = state.record_applied(release("A"), false);
-        state.change = Some(role("lamad"));
+        state.subject = Some(Arc::new(AppliedSubject::of(role("lamad"))));
         assert_eq!(state.standing(first), None, "a later A is not the first A");
         state.end_application_under(&role("imagodei"));
         assert_eq!(state.standing(again), Some(false), "another role changed");
@@ -1762,6 +1894,100 @@ mod tests {
         assert_eq!(state.standing(staged), Some(true));
         state.end_application();
         assert_eq!(state.standing(staged), None, "a vehicle started here");
+    }
+
+    #[test]
+    fn an_ended_application_resumes_under_a_new_number() {
+        let mut state = ChannelAdoptionState::new(&FollowedChannel {
+            channel_id: "runtime:coordinators:elohim:mesh".to_string(),
+            mode: AdoptionMode::Apply,
+        });
+        let release = |cid: &str| AppliedRelease {
+            cid: cid.to_string(),
+            at: 1_000,
+            vehicle: "a vehicle".to_string(),
+            carry: None,
+        };
+        assert_eq!(state.applied_subject("A"), None, "nothing is applied");
+        let first = state.record_applied(release("A"), false);
+        assert_eq!(state.applied_subject("A"), None, "not known what it is");
+        let coordinators = Arc::new(AppliedSubject::of(Change::AnyRole));
+        state.subject = Some(coordinators.clone());
+        let running = Some((Some(first), coordinators.clone()));
+        assert_eq!(state.applied_subject("A"), running);
+        assert_eq!(state.applied_subject("B"), None, "another release");
+        assert_eq!(state.resume_application("A"), None, "it never ended");
+
+        state.end_application_under(&Change::Role("lamad".to_string()));
+        let ended = Some((None, coordinators));
+        assert_eq!(state.applied_subject("A"), ended, "it may run still");
+        assert_eq!(state.resume_application("B"), None, "another release");
+        let again = state.resume_application("A").expect("a new number");
+        assert_eq!(state.standing(first), None, "the first one stays ended");
+        assert_eq!(state.standing(again), Some(false));
+
+        state.record_applied(release("B"), false);
+        assert_eq!(state.applied_subject("B"), None, "A's subject is not B's");
+    }
+
+    /// The coordinators of each role, by the name of its one zome's hash.
+    fn coordinators(roles: &[(&str, &str)]) -> TargetCoordinators {
+        let zome = |hash: &str| BTreeMap::from([("zome".to_string(), hash.to_string())]);
+        let roles = roles.iter();
+        roles
+            .map(|(role, hash)| (role.to_string(), zome(hash)))
+            .collect()
+    }
+
+    #[test]
+    fn a_release_touches_the_roles_it_carries() {
+        let has_role = |role: &str| role != "newer";
+        let mut bundle = AppliedSubject::of(Change::AnyRole);
+        assert!(bundle.required_roles(has_role).is_empty(), "not known");
+        let carried = coordinators(&[("lamad", "new"), ("newer", "new")]);
+        bundle.target_coordinators = Answer::Present(carried);
+        let lamad = BTreeSet::from(["lamad".to_string()]);
+        assert_eq!(bundle.required_roles(has_role), lamad);
+        bundle.is_whole_app = true;
+        assert_eq!(
+            bundle.required_roles(has_role).len(),
+            2,
+            "also a missing one"
+        );
+        let crossed = AppliedSubject::of(Change::Role("lamad".to_string()));
+        assert_eq!(crossed.required_roles(has_role), lamad);
+    }
+
+    #[test]
+    fn a_release_runs_where_every_role_was_read_with_its_coordinators() {
+        let mut bundle = AppliedSubject::of(Change::AnyRole);
+        bundle.applies_to = serde_json::from_value(serde_json::json!({
+            "roles": { "lamad": { "dnaHash": "dna", "coordinatorWasmHashes": [] } },
+        }))
+        .unwrap();
+        let carried = coordinators(&[("lamad", "new"), ("mishpat", "new")]);
+        let required = carried.keys().cloned().collect();
+        bundle.target_coordinators = Answer::Present(carried);
+        let runs_on = |installed: &[(&str, &str)]| {
+            let role = |(role, coordinator_zomes): (String, _)| {
+                let installed = verify::InstalledRole {
+                    role: role.clone(),
+                    dna_hash: "dna".to_string(),
+                    coordinator_zomes,
+                    constitution_root: None,
+                };
+                (role, installed)
+            };
+            let reality = InstalledReality {
+                app_id: "elohim".to_string(),
+                roles: coordinators(installed).into_iter().map(role).collect(),
+            };
+            bundle.runs_on(&Answer::Present(reality), &required)
+        };
+        assert!(runs_on(&[("lamad", "new"), ("mishpat", "new")]));
+        assert!(!runs_on(&[("lamad", "new"), ("mishpat", "old")]));
+        assert!(!runs_on(&[("lamad", "new")]), "one was not read");
+        assert!(!bundle.runs_on(&Answer::Unreachable, &required));
     }
 
     #[test]
@@ -1837,7 +2063,6 @@ mod tests {
         // packager reads to cut a release FOR this peer.
         {
             use super::super::verify::{InstalledReality, InstalledRole};
-            use seam_contracts::Answer;
             let mut roles = std::collections::BTreeMap::new();
             roles.insert(
                 "mishpat".to_string(),

@@ -56,12 +56,25 @@
 //! (`just mesh storage-restart <peer>`), which is also what keeps the exe
 //! record, the environment capture and the loud-failure path in one place.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex};
+use std::time::{Duration, Instant};
 
+use holochain_client::CellId;
+
+use super::state::{self, AppliedSubject};
+use super::watch::InstalledRealitySource;
 use super::{
-    AdoptionRefusal, AppliedReceipt, ApplyVehicle, ArtifactClass, RefusalReason, VerifiedRelease,
+    AdoptionRefusal, AppliedReceipt, ApplyVehicle, ArtifactClass, Change, RefusalReason,
+    VerifiedRelease,
+};
+use crate::lineage_roles::LineageRoles;
+use crate::services::cell_membership::{
+    membership, MembershipCache, ObservedAt, MEMBERSHIP_REFRESH_INTERVAL,
+};
+use crate::services::release_attestation::{
+    author_soak_attestation, has_own_report, ProbeResult, ReleaseAttestationCtx, SoakOutcome,
 };
 use crate::trust::{NetworkStage, StakesResolver};
 
@@ -1657,6 +1670,32 @@ pub struct AppRowState {
     pub metadata_json: Option<String>,
 }
 
+impl From<&crate::db::models::Content> for AppRowState {
+    fn from(row: &crate::db::models::Content) -> Self {
+        Self {
+            blob_cid: row.blob_cid.clone(),
+            content_size_bytes: row.content_size_bytes,
+            server_blob_cid: row.server_blob_cid.clone(),
+            metadata_json: row.metadata_json.clone(),
+        }
+    }
+}
+
+/// Whether the row of every slug in `plans` was read and points at exactly its bytes, the
+/// server's too. `false` when there is no plan.
+pub(crate) fn apps_in_place(pool: &crate::db::DbPool, plans: &[AppMountPlan]) -> bool {
+    use crate::db::content_diesel::{get_content, MinTrust};
+    let Ok(mut conn) = pool.get() else {
+        return false;
+    };
+    let ctx = crate::db::AppContext::default_lamad();
+    let is_in_place = |plan: &AppMountPlan| {
+        let row = get_content(&mut conn, &ctx, &plan.slug, MinTrust::Invisible);
+        matches!(&row, Ok(Some(row)) if app_mount_patch(plan, &row.into()).is_none())
+    };
+    !plans.is_empty() && plans.iter().all(is_in_place)
+}
+
 /// **Pure.** The patch that brings `row` to `plan`, or `None` when the row
 /// already points at exactly these bytes (the idempotent no-op — a revert to
 /// the release a peer already serves, or a re-sweep).
@@ -1806,13 +1845,7 @@ impl AppBundleVehicle {
                     )
                     .into());
                 }
-                let state = AppRowState {
-                    blob_cid: row.blob_cid.clone(),
-                    content_size_bytes: row.content_size_bytes,
-                    server_blob_cid: row.server_blob_cid.clone(),
-                    metadata_json: row.metadata_json.clone(),
-                };
-                if let Some(patch) = app_mount_patch(plan, &state) {
+                if let Some(patch) = app_mount_patch(plan, &AppRowState::from(&row)) {
                     patches.push((plan.slug.clone(), patch));
                 }
             }
@@ -2306,116 +2339,559 @@ fn rfc3339(unix: i64) -> String {
         .to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
 }
 
-/// Observe the soak window a release's own discipline declared, then author
-/// whatever the probes actually saw.
-///
-/// **A FAILING soak is authored too** — that evidence is what feeds
-/// contest/revert (spec §6 step 5). Only a passing one ever counts toward
-/// another peer's promotion threshold.
-///
-/// bounded-work: one task per successful apply, sleeping
-/// `min(soakSecs, MAX_SOAK_WAIT_SECS)` and then making exactly one zome call.
-/// A re-applied channel does not spawn a second observer, because a re-sweep of
-/// an already-applied head is `already_current` and never reaches an apply.
-///
-/// `application` names the one application this observes. When it no longer stands at
-/// the end, nothing is authored: what ran since then was something else.
-pub fn spawn_soak_observer(
-    attestor: Arc<SoakAttestor>,
-    channel_id: String,
-    release_cid: String,
-    soak_secs: u64,
-    application: u64,
-    window_start: i64,
-) {
-    let wait = bounded_soak_wait(soak_secs);
-    // The wall clock can be set during the wait, so it gives the start only.
-    let started = std::time::Instant::now();
-    tokio::spawn(async move {
-        tokio::time::sleep(std::time::Duration::from_secs(wait)).await;
-        let waited = i64::try_from(started.elapsed().as_secs()).unwrap_or(i64::MAX);
+/// How often a wait asks whether the application still stands.
+const LOOK_EVERY: Duration = Duration::from_secs(5);
 
+/// How often an attempt asks for a new reading of the running cells before it gives up.
+/// More than once, because the read of another caller can be under way.
+const READING_TRIES: u32 = 4;
+
+/// The time between the two looks that must both miss a cell.
+const SECOND_LOOK_AFTER: Duration = Duration::from_secs(60);
+
+/// How long a release rests after an attempt that ended without a report. An attempt asks
+/// the conductor, so not every sweep may start one.
+const AGAIN_AFTER: Duration = Duration::from_secs(5 * 60);
+
+/// How long the conductor may take to list its apps.
+const LIST_APPS_LIMIT: Duration = Duration::from_secs(30);
+
+/// Reads the run of each cell that runs. `None` when that is not known, and for a reading
+/// with a number up to `after`.
+///
+/// All answers come from one reading. A cell of an older one could otherwise be taken as
+/// proof that the conductor did not restart.
+fn read_runs(
+    cache: &MembershipCache,
+    cells: &BTreeMap<String, CellId>,
+    after: u64,
+    at: ObservedAt,
+) -> Option<BTreeMap<String, u64>> {
+    let first = cells.values().next()?;
+    let before = cache.cell_running_observed_at(first, at);
+    if before.running.is_none() || before.seq <= after {
+        return None;
+    }
+    let runs = cells
+        .iter()
+        .filter_map(|(role, cell)| Some((role.clone(), cache.presence_run_at(cell, at)?)))
+        .collect();
+    (cache.cell_running_observed_at(first, at) == before).then_some(runs)
+}
+
+/// One look at the app that a release changed.
+#[derive(Debug, Clone)]
+struct Look {
+    app_id: String,
+    /// Every provisioned cell of the app, by role.
+    cells: BTreeMap<String, CellId>,
+    /// The roles the release touches.
+    required: BTreeSet<String>,
+    /// The run of each cell that runs.
+    runs: BTreeMap<String, u64>,
+}
+
+/// Decides at the end of the wait. `Ok(None)` is a pass, `Ok(Some(role))` a cell that does
+/// not run, and an error says why nothing can be told.
+///
+/// An absent cell is a failure only when another one still has its first run, because then
+/// the conductor did not restart. `is_served` says that the app still serves a role: one
+/// that was closed or moved to another app may stop.
+fn judge_end(
+    begun: &Look,
+    now: &Look,
+    is_served: impl Fn(&str) -> bool,
+) -> Result<Option<String>, &'static str> {
+    if now.cells != begun.cells {
+        return Err("the app was installed again during the wait");
+    }
+    let has_first_run = |role: &String| {
+        let first = begun.runs.get(role);
+        first.is_some() && first == now.runs.get(role)
+    };
+    if begun.required.iter().all(has_first_run) {
+        return Ok(None);
+    }
+    let is_gone = |role: &&String| !now.runs.contains_key(*role) && is_served(role);
+    match begun.required.iter().find(is_gone) {
+        Some(role) if begun.runs.keys().any(has_first_run) => Ok(Some(role.clone())),
+        _ => Err("its cells did not run through the whole wait"),
+    }
+}
+
+/// Whether `release_cid` still authors in the app that its lineage window opened. A
+/// reset or a revert ends that. A sunset does not: the role stays on that app for good.
+fn crossing_stands(lineage: Option<&LineageRoles>, change: &Change, release_cid: &str) -> bool {
+    let (Some(lineage), Change::Role(role)) = (lineage, change) else {
+        return false;
+    };
+    let windows = lineage.snapshot();
+    windows.get(role).is_some_and(|window| {
+        let origin = window.origin.as_ref();
+        window.authoring_app_id != window.v1_app_id_or(lineage.base_app_id())
+            && origin.is_some_and(|origin| origin.release_cid == release_cid)
+    })
+}
+
+/// When the next attempt to observe a release on a channel may start, or `None` while one is
+/// under way and once this peer has reported. One entry for each release applied here.
+static NEXT_ATTEMPT: Mutex<BTreeMap<(String, String), Option<Instant>>> =
+    Mutex::new(BTreeMap::new());
+
+/// The place of the one attempt to observe a release on a channel. When dropped it is free
+/// after [`AGAIN_AFTER`], or never once this peer has reported.
+pub(crate) struct ObserverPlace {
+    key: (String, String),
+    is_reported: bool,
+}
+
+impl ObserverPlace {
+    pub(crate) fn take(channel_id: &str, release_cid: &str, now: Instant) -> Option<Self> {
+        let key = (channel_id.to_string(), release_cid.to_string());
+        let mut next = NEXT_ATTEMPT.lock().unwrap_or_else(|e| e.into_inner());
+        let is_free = next
+            .get(&key)
+            .is_none_or(|at| at.is_some_and(|at| at <= now));
+        // Built only when the place is free, because dropping one frees it.
+        is_free.then(|| {
+            next.insert(key.clone(), None);
+            let is_reported = false;
+            Self { key, is_reported }
+        })
+    }
+}
+
+impl Drop for ObserverPlace {
+    fn drop(&mut self) {
+        if !self.is_reported {
+            let mut next = NEXT_ATTEMPT.lock().unwrap_or_else(|e| e.into_inner());
+            next.insert(self.key.clone(), Some(Instant::now() + AGAIN_AFTER));
+        }
+    }
+}
+
+/// One application to observe.
+pub(crate) struct Observation {
+    pub(crate) channel_id: String,
+    pub(crate) release_cid: String,
+    pub(crate) application: u64,
+    pub(crate) subject: Arc<AppliedSubject>,
+    pub(crate) lineage: Option<Arc<LineageRoles>>,
+    pub(crate) installed: Option<Arc<dyn InstalledRealitySource>>,
+}
+
+impl Observation {
+    /// An error says why there is nothing left to observe.
+    pub(crate) fn stands(&self) -> Result<(), &'static str> {
         let followed = super::watch::followed_from_runtime_config();
-        let standing = super::state::standing_application(&followed, &channel_id, application);
-        let Some(pending) = standing else {
-            tracing::info!(
-                channel = %channel_id,
-                release_cid = %release_cid,
-                "release-adoption: no soak attestation, because this peer no longer runs what it \
-                 applied when the wait began"
-            );
-            return;
-        };
-
-        // The probes. Deliberately few and deliberately about THIS apply: a
-        // soak attestation is evidence that the peer kept running the thing it
-        // adopted, not a general health report (the runtime passport and the
-        // device-health kind already carry that).
-        //
-        // `process-survived-window` is green BY THE FACT THAT THIS LINE RUNS —
-        // the task lives in the process that applied, so reaching here after
-        // the sleep is the observation, not a claim about one. That is why it
-        // is worth attesting at all: a peer whose apply wedged it never gets
-        // here, and its silence is the evidence.
-        let mut probes = vec![crate::services::release_attestation::ProbeResult::green(
-            "process-survived-window",
-        )];
-        // A channel left pending-restart applied something this process is NOT
-        // yet running, so the window observed the OLD binary. Reporting that as
-        // a passing soak for the new release would be the false evidence the
-        // whole threshold arm is built to refuse.
-        let outcome = if pending {
-            probes.push(crate::services::release_attestation::ProbeResult::red(
-                "no-restart-pending",
-                "the apply staged an artifact this process has not started running",
-            ));
-            crate::services::release_attestation::SoakOutcome::fail(
-                probes,
-                "the release is staged and pending a restart — this window observed the PREVIOUS \
-                 artifact, so it is not evidence about this release",
-            )
-        } else {
-            probes.push(crate::services::release_attestation::ProbeResult::green(
-                "no-restart-pending",
-            ));
-            crate::services::release_attestation::SoakOutcome::pass(probes)
-        };
-
-        let ctx =
-            crate::services::release_attestation::ReleaseAttestationCtx::new(attestor.hc.clone());
-        let window_end = window_start.saturating_add(waited);
-        let soak = attestor.context(&channel_id, window_start, window_end);
-        match crate::services::release_attestation::author_soak_attestation(
-            &ctx,
-            &release_cid,
-            soak,
-            outcome,
-        )
-        .await
+        match state::standing_application(&followed, &self.channel_id, self.application) {
+            None => return Err("this peer no longer runs what it applied"),
+            // The wait would observe what ran before.
+            Some(true) => return Err("it waits for a restart"),
+            Some(false) => {}
+        }
+        let lineage = self.lineage.as_deref();
+        if self.subject.in_window
+            && !crossing_stands(lineage, &self.subject.change, &self.release_cid)
         {
-            Ok(attestation) => tracing::info!(
-                channel = %channel_id,
-                release_cid = %release_cid,
-                attestation = %attestation.cid,
-                soak_secs = wait,
-                "release-adoption: soak attestation authored for an applied release"
-            ),
-            // Never fatal, and never retried into a storm: the threshold arm
-            // reads what exists, and an attestation this peer failed to author
-            // is a missing datum, not a corrupt one.
-            Err(e) => tracing::warn!(
-                channel = %channel_id,
-                release_cid = %release_cid,
-                error = %e,
-                "release-adoption: could not author the soak attestation for an applied release"
+            return Err("its lineage window is gone");
+        }
+        Ok(())
+    }
+
+    /// Waits for `time`, or until the application no longer stands.
+    async fn wait(&self, time: Duration) -> Result<(), &'static str> {
+        let since = Instant::now();
+        loop {
+            self.stands()?;
+            let left = time.saturating_sub(since.elapsed());
+            if left.is_zero() {
+                return Ok(());
+            }
+            tokio::time::sleep(left.min(LOOK_EVERY)).await;
+        }
+    }
+
+    /// The app whose cells must run, or `None` when the release changes no cell.
+    fn app_id(&self, own_app_id: &str) -> Option<String> {
+        let lineage = self.lineage.as_deref();
+        let base = || lineage.map_or(own_app_id, LineageRoles::base_app_id);
+        match (&self.subject.change, lineage) {
+            (Change::Settings | Change::Program | Change::Apps(_), _) => None,
+            (Change::Role(role), Some(lineage)) if self.subject.in_window => {
+                Some(lineage.app_id_for(role))
+            }
+            (Change::Role(_) | Change::AnyRole, _) => Some(base().to_string()),
+        }
+    }
+
+    /// Whether this peer runs the coordinators of the release for all of `required`.
+    async fn runs_target(&self, required: &BTreeSet<String>) -> bool {
+        // Installed reality reads the base app. A crossed role runs in another one, where
+        // its window tells.
+        if self.subject.in_window {
+            return true;
+        }
+        match self.installed.as_ref() {
+            Some(source) => self.subject.runs_on(&source.read().await, required),
+            None => false,
+        }
+    }
+
+    /// Whether the looked at app serves `role`: it is neither closed nor in another app.
+    fn is_served(&self, look: &Look, role: &str) -> bool {
+        let lineage = self.lineage.as_deref();
+        let is_routed_here = lineage.is_none_or(|roles| roles.app_id_for(role) == look.app_id);
+        let is_closed = crate::closed_chain_fence::fence()
+            .zip(look.cells.get(role))
+            .is_some_and(|(fence, cell)| fence.closed_record(cell).is_some());
+        is_routed_here && !is_closed
+    }
+}
+
+/// Every provisioned cell of `app_id`, by role. `None` when that could not be read.
+async fn provisioned_cells(
+    hc: &crate::hc_client::HcClient,
+    app_id: &str,
+) -> Option<BTreeMap<String, CellId>> {
+    let admin = hc.admin_websocket();
+    let apps = tokio::time::timeout(LIST_APPS_LIMIT, admin.list_apps(None)).await;
+    let apps = apps.ok()?.ok()?;
+    let app = apps.iter().find(|app| app.installed_app_id == app_id)?;
+    let mut provisioned = BTreeMap::new();
+    for (role, cells) in &app.cell_info {
+        for cell in cells {
+            if let holochain_client::CellInfo::Provisioned(cell) = cell {
+                provisioned.insert(role.clone(), cell.cell_id.clone());
+            }
+        }
+    }
+    Some(provisioned)
+}
+
+/// Starts one attempt to observe an application, beside the sweep. It checks that every
+/// cell the release touches runs, waits as long as the release asks for, and authors what
+/// it saw.
+///
+/// When anything is unclear the attempt ends, says why and publishes nothing. A later sweep
+/// that finds the release applied starts the next one. **A FAILING soak is authored too**
+/// (spec §6 step 5), but only for something seen, because it feeds a revert.
+///
+/// The wait is held in memory. A restart of this process begins it again.
+///
+/// bounded-work: one task per followed channel and release, which waits at most
+/// [`MAX_SOAK_WAIT_SECS`] and writes at most once for each rung of the backoff ladder.
+pub(crate) fn spawn_soak_observer(
+    attestor: Arc<SoakAttestor>,
+    seen: Observation,
+    mut place: ObserverPlace,
+) {
+    tokio::spawn(async move {
+        match attestor.observe(&seen).await {
+            Ok(()) => place.is_reported = true,
+            Err(why) => tracing::info!(
+                channel = %seen.channel_id,
+                release_cid = %seen.release_cid,
+                "release-adoption: this attempt gives no soak attestation, because {why}"
             ),
         }
+        drop(place);
     });
+}
+
+impl SoakAttestor {
+    /// `Ok` when a report of this peer stands, from this attempt or an earlier one.
+    async fn observe(&self, seen: &Observation) -> Result<(), String> {
+        let ctx = ReleaseAttestationCtx::new(self.hc.clone());
+        if has_own_report(&ctx, &seen.release_cid, seen.subject.soak_secs).await? {
+            tracing::info!(
+                channel = %seen.channel_id,
+                release_cid = %seen.release_cid,
+                "release-adoption: this peer already reported about the release it runs"
+            );
+            return Ok(());
+        }
+        let wait = Duration::from_secs(bounded_soak_wait(seen.subject.soak_secs));
+        // A release that asks for no wait is not held up by a question about cells.
+        let app_id = seen.app_id(self.hc.app_id()).filter(|_| !wait.is_zero());
+        let begun = match app_id {
+            Some(app_id) => Some(self.look(seen, app_id).await?),
+            None => None,
+        };
+        if let Some(look) = &begun {
+            let mut required = look.required.iter();
+            if let Some(role) = required.find(|role| !look.runs.contains_key(*role)) {
+                return Err(format!("the cell of role '{role}' does not run yet"));
+            }
+        }
+
+        let start_unix = now_unix();
+        // The wall clock can be set during the wait, so it gives the start only.
+        let since = Instant::now();
+        tracing::info!(
+            channel = %seen.channel_id,
+            release_cid = %seen.release_cid,
+            "release-adoption: running since {}, needs {} s more",
+            rfc3339(start_unix),
+            wait.as_secs()
+        );
+        seen.wait(wait).await?;
+        let waited = i64::try_from(since.elapsed().as_secs()).unwrap_or(i64::MAX);
+        let end_unix = start_unix.saturating_add(waited);
+        let outcome = match &begun {
+            Some(begun) => self.judge_cells(seen, begun).await?,
+            None => SoakOutcome::pass(probes(false, None)),
+        };
+        let soak = self.context(&seen.channel_id, start_unix, end_unix);
+        self.author(&ctx, seen, soak, outcome).await
+    }
+
+    /// Reads which cells the app has and which of them run now. It is an error when this
+    /// peer does not run the coordinators of the release.
+    async fn look(&self, seen: &Observation, app_id: String) -> Result<Look, String> {
+        let cells = provisioned_cells(&self.hc, &app_id).await;
+        let cells = cells.ok_or("the conductor did not show the cells of the app")?;
+        let required = seen.subject.required_roles(|role| cells.contains_key(role));
+        if required.is_empty() || !required.iter().all(|role| cells.contains_key(role)) {
+            return Err("the app does not have every cell of the release".to_string());
+        }
+        if !seen.runs_target(&required).await {
+            return Err("this peer was not seen to run its coordinators".to_string());
+        }
+        let after = crate::conductor_bridge_health::next_obs_seq();
+        for _ in 0..READING_TRIES {
+            seen.wait(MEMBERSHIP_REFRESH_INTERVAL).await?;
+            let admin = self.hc.admin_websocket();
+            membership().refresh_if_stale(&admin).await;
+            if let Some(runs) = read_runs(membership(), &cells, after, ObservedAt::now()) {
+                return Ok(Look {
+                    app_id,
+                    cells,
+                    required,
+                    runs,
+                });
+            }
+        }
+        Err("the conductor did not say which cells run".to_string())
+    }
+
+    /// What the wait showed. A cell counts as failed when two looks miss it.
+    async fn judge_cells(&self, seen: &Observation, begun: &Look) -> Result<SoakOutcome, String> {
+        let is_served = |role: &str| seen.is_served(begun, role);
+        let now = self.look(seen, begun.app_id.clone()).await?;
+        let Some(role) = judge_end(begun, &now, is_served)? else {
+            return Ok(SoakOutcome::pass(probes(true, None)));
+        };
+        seen.wait(SECOND_LOOK_AFTER).await?;
+        let now = self.look(seen, begun.app_id.clone()).await?;
+        if judge_end(begun, &now, is_served)?.as_ref() != Some(&role) {
+            return Err(format!("the cell of role '{role}' was absent only briefly"));
+        }
+        let detail = format!("the cell of role '{role}' does not run");
+        let note = format!("at the end of the wait {detail}");
+        Ok(SoakOutcome::fail(probes(true, Some(detail)), note))
+    }
+
+    /// Writes the report, and tries again on the ladder of the sweeps when that fails. An
+    /// error can hide a report that was written, and withdrawn since, so each try asks first.
+    async fn author(
+        &self,
+        ctx: &ReleaseAttestationCtx,
+        seen: &Observation,
+        soak: crate::services::release_attestation::SoakContext,
+        outcome: SoakOutcome,
+    ) -> Result<(), String> {
+        let (channel, release_cid) = (&seen.channel_id, &seen.release_cid);
+        for pause in state::BACKOFF_LADDER_SECS {
+            seen.wait(Duration::from_secs(pause)).await?;
+            match has_own_report(ctx, release_cid, seen.subject.soak_secs).await {
+                Ok(true) => return Ok(()),
+                Ok(false) => {}
+                Err(why) => {
+                    tracing::info!(
+                        %channel, %release_cid,
+                        "release-adoption: the soak attestation is not written yet, because {why}"
+                    );
+                    continue;
+                }
+            }
+            // The write then waits for its turn at the conductor. An application that ends
+            // in that time is still reported.
+            seen.stands()?;
+            match author_soak_attestation(ctx, release_cid, soak.clone(), outcome.clone()).await {
+                Ok(attestation) => {
+                    tracing::info!(
+                        %channel, %release_cid,
+                        attestation = %attestation.cid,
+                        soak_secs = seen.subject.soak_secs,
+                        "release-adoption: soak attestation authored for an applied release"
+                    );
+                    return Ok(());
+                }
+                Err(error) => tracing::warn!(
+                    %channel, %release_cid, %error,
+                    "release-adoption: could not author the soak attestation for an applied \
+                     release"
+                ),
+            }
+        }
+        Err("it could not be written".to_string())
+    }
+}
+
+/// The probes. Deliberately few and deliberately about THIS release: a soak attestation is
+/// evidence that the peer kept running the thing it adopted, not a general health report
+/// (the runtime passport and the device-health kind already carry that).
+///
+/// `process-survived-window` is green because this line runs: the task lives in the process
+/// that waited. A peer whose apply wedged it never gets here, and its silence is the evidence.
+/// `no-restart-pending` is green because [`Observation::stands`] ends an attempt otherwise.
+fn probes(has_cells: bool, cell_failure: Option<String>) -> Vec<ProbeResult> {
+    const CELLS: &str = "cells-kept-running";
+    let mut probes = vec![
+        ProbeResult::green("process-survived-window"),
+        ProbeResult::green("no-restart-pending"),
+    ];
+    match cell_failure {
+        Some(detail) => probes.push(ProbeResult::red(CELLS, detail)),
+        None if has_cells => probes.push(ProbeResult::green(CELLS)),
+        None => {}
+    }
+    probes
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn cell(seed: u8) -> CellId {
+        use holochain_types::prelude::{AgentPubKey, DnaHash};
+        CellId::new(
+            DnaHash::from_raw_32(vec![seed; 32]),
+            AgentPubKey::from_raw_32(vec![seed; 32]),
+        )
+    }
+
+    /// A look for a release that touches `a` and `b`, at an app that also has `c`.
+    fn look(runs: &[(&str, u64)]) -> Look {
+        let runs = runs.iter().map(|(role, run)| (role.to_string(), *run));
+        let cells = [("a", 1), ("b", 2), ("c", 3)];
+        Look {
+            app_id: "elohim".to_string(),
+            cells: cells
+                .map(|(role, seed)| (role.to_string(), cell(seed)))
+                .into(),
+            required: ["a", "b"].map(str::to_string).into(),
+            runs: runs.collect(),
+        }
+    }
+
+    #[test]
+    fn a_wait_passes_fails_or_tells_nothing() {
+        type Case<'a> = (&'a str, &'a [(&'a str, u64)], Option<Option<&'a str>>);
+        let cases: [Case<'_>; 9] = [
+            ("all kept", &[("a", 4), ("b", 4), ("c", 4)], Some(None)),
+            ("c is not its cell", &[("a", 4), ("b", 4)], Some(None)),
+            ("b stopped", &[("a", 4)], Some(Some("b"))),
+            (
+                "b stopped, a came back",
+                &[("a", 9), ("c", 4)],
+                Some(Some("b")),
+            ),
+            ("only c kept its run", &[("c", 4)], Some(Some("a"))),
+            ("no witness", &[], None),
+            ("a conductor that starts", &[("a", 9)], None),
+            ("another run", &[("a", 9), ("b", 9), ("c", 9)], None),
+            ("b came back", &[("a", 4), ("b", 9), ("c", 4)], None),
+        ];
+        let begun = look(&[("a", 4), ("b", 4), ("c", 4)]);
+        for (name, runs, expected) in cases {
+            let found = judge_end(&begun, &look(runs), |_| true).ok();
+            let expected = expected.map(|role| role.map(str::to_string));
+            assert_eq!(found, expected, "{name}");
+        }
+
+        let b_stopped = look(&[("a", 4), ("c", 4)]);
+        let without_b = judge_end(&begun, &b_stopped, |role| role != "b");
+        assert!(without_b.is_err(), "b was closed or moved");
+
+        let without_c = look(&[("a", 4), ("b", 4)]);
+        let only_c = judge_end(&without_c, &look(&[("c", 4)]), |_| true);
+        assert!(only_c.is_err(), "c did not run at the beginning");
+
+        for now in [&begun, &b_stopped] {
+            let mut reinstalled = now.clone();
+            reinstalled.cells.insert("b".to_string(), cell(9));
+            assert!(judge_end(&begun, &reinstalled, |_| true).is_err());
+        }
+    }
+
+    #[tokio::test]
+    async fn only_a_reading_that_is_new_enough_tells_which_cells_run() {
+        use crate::services::cell_membership::fake::FakeAdmin;
+        let cells = look(&[]).cells;
+        let cache = MembershipCache::new();
+        let now = ObservedAt::now();
+        assert_eq!(read_runs(&cache, &cells, 0, now), None, "never read");
+
+        let before = crate::conductor_bridge_health::next_obs_seq();
+        let admin = FakeAdmin::new(Ok(vec![cell(1)]));
+        cache.refresh_if_stale_at(&admin, now).await;
+        let after = crate::conductor_bridge_health::next_obs_seq();
+        let runs = read_runs(&cache, &cells, before, now).expect("a new reading");
+        assert!(runs["a"] > before && runs["a"] < after);
+        assert_eq!(runs.len(), 1, "the others are absent");
+        assert_eq!(read_runs(&cache, &cells, after, now), None, "too old");
+        cache.invalidate("test");
+        assert_eq!(read_runs(&cache, &cells, 0, now), None, "revoked");
+    }
+
+    #[test]
+    fn a_crossing_stands_until_its_window_is_reset_or_reverted() {
+        let role = Change::Role("lamad".to_string());
+        let stands =
+            |lineage: &LineageRoles, release: &str| crossing_stands(Some(lineage), &role, release);
+        let crossed = || {
+            let lineage = LineageRoles::new("elohim", &["lamad"]);
+            let origin = crate::lineage_roles::WindowOrigin {
+                channel_id: "runtime:lineage:elohim:mesh".to_string(),
+                release_cid: "A".to_string(),
+                path_commitment_cid: "path".to_string(),
+            };
+            lineage.open_window("lamad", "elohim@v2", Some(origin));
+            lineage
+        };
+        let open = crossed();
+        assert!(stands(&open, "A"));
+        assert!(!stands(&open, "B"), "another release opened it");
+        assert!(!crossing_stands(None, &role, "A"));
+        assert!(!crossing_stands(Some(&open), &Change::AnyRole, "A"));
+        open.sunset("lamad");
+        assert!(stands(&open, "A"), "the role stays on v2");
+
+        let reverted = crossed();
+        reverted.revert("lamad");
+        assert!(!stands(&reverted, "A"));
+        let reset = crossed();
+        reset.reset_all(false);
+        assert!(!stands(&reset, "A"));
+    }
+
+    #[test]
+    fn a_release_on_a_channel_has_one_attempt_at_a_time() {
+        let now = Instant::now();
+        let later = now + AGAIN_AFTER * 2;
+        let take = |release: &str, at| ObserverPlace::take("runtime:observer:place", release, at);
+        let first = take("A", now).expect("free");
+        assert!(take("A", later).is_none(), "taken");
+        assert!(take("B", now).is_some(), "another release");
+        drop(first);
+        assert!(take("A", now).is_none(), "it rests");
+        let mut second = take("A", later).expect("free again");
+        second.is_reported = true;
+        drop(second);
+        assert!(take("A", later).is_none(), "reported");
+    }
 
     /// The normative slot path (task atom §Interface contract). T6's mesh
     /// receipt and any harness arm that consumes the slot read exactly this
@@ -3238,6 +3714,27 @@ mod tests {
         assert!(removed.get("serverBlobCid").is_none());
         assert_eq!(removed["releaseChannel"], APP_CHANNEL);
         assert_eq!(metadata_with_server_bundle(Some("not json"), None), "{}");
+    }
+
+    #[tokio::test]
+    async fn an_app_bundle_is_in_place_when_every_pointer_was_read_and_agrees() {
+        let pool = crate::test_util::test_pool();
+        let release = app_bundle_release();
+        let mut plans = plan_app_mounts(&release).unwrap();
+        assert!(!apps_in_place(&pool, &[]), "nothing to compare");
+        assert!(!apps_in_place(&pool, &plans), "no row");
+        for plan in &plans {
+            seed_slug(&pool, &plan.slug, &bound_metadata(None));
+        }
+        assert!(!apps_in_place(&pool, &plans), "older bytes");
+        vehicle(&pool, None).apply(&release).await.unwrap();
+        assert!(apps_in_place(&pool, &plans));
+
+        let server = plans[1].server.take();
+        assert!(!apps_in_place(&pool, &plans), "another server");
+        plans[1].server = server;
+        plans[1].browser = Some(("another".to_string(), 7));
+        assert!(!apps_in_place(&pool, &plans), "another browser");
     }
 
     /// The whole vehicle against a real migrated database: both bound slugs
