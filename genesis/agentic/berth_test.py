@@ -4721,7 +4721,12 @@ class StewardClaimTest(unittest.TestCase):
     def test_lane_probe_is_bounded(self):
         self.views(view_with_a())
         self.status(peer_status(acked=1, age=5))
-        state, _ = self.ready(bound_s=3)
+        # Only the waiting is on the test's clock. The stand-in epr is a real process, so the time left
+        # on that clock must not be its real limit: a busy device needs more than a second to start it.
+        scope = Berth.claim_ready.__globals__
+        run = scope["_run"]
+        with mock.patch.dict(scope, {"_run": lambda *a, **kw: run(*a, **{**kw, "timeout": 60})}):
+            state, _ = self.ready(bound_s=3)
         self.assertEqual(state, "cannot")
         self.assertLessEqual(sum(self.slept), 3)
 
