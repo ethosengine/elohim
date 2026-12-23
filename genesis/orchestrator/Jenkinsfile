@@ -2480,16 +2480,21 @@ def runnerShadowOwnTimeout(Exception e) {
 }
 
 def archiveRunnerGateKeys() {
+    if ((params.MODE ?: 'auto') == 'status') return
     long started = System.currentTimeMillis()
     def warning = null
     try {
-        timeout(time: 90, unit: 'SECONDS') {
+        timeout(time: 120, unit: 'SECONDS') {
             try {
-                container('builder') {
+                // The builder has Node and no compiler; the Rust container the reverse.
+                int handed = 1
+                container('builder') { handed = sh(returnStatus: true, script: "bash scripts/ci/runner-gate-keys.sh --tools ${started}") }
+                container('rust-style') {
                     def reason = null
                     try {
-                        int rc = sh(returnStatus: true, script: "timeout -k 5 70 bash scripts/ci/runner-gate-keys.sh ${started}")
-                        if (rc != 0) reason = 'COLLECTOR_EXIT (Error)'
+                        // Without the hand-over the script would read with whatever tools the image holds.
+                        if (handed != 0) reason = 'TOOLS_NOT_PREPARED (Error)'
+                        else if (sh(returnStatus: true, script: "timeout -k 5 90 bash scripts/ci/runner-gate-keys.sh ${started}") != 0) reason = 'COLLECTOR_EXIT (Error)'
                     } catch (Exception e) {
                         if (e.class.simpleName == 'FlowInterruptedException') throw e
                         reason = "COLLECTION_INTERRUPTED (${e.class.simpleName})"
@@ -2505,7 +2510,7 @@ def archiveRunnerGateKeys() {
                         def reading = cleared && fileExists('reading.json') ? readJSON(file: 'reading.json', returnPojo: true) :
                             [commit: env.GIT_COMMIT_FULL, agent: env.NODE_NAME,
                              runner: cleared && fileExists('runner-node.txt') ? readFile('runner-node.txt').trim() : null, projects: [:]]
-                        for (String project in ['eprfs', 'orchestrator']) {
+                        for (String project in ['doorway', 'eprfs', 'orchestrator']) {
                             def entry = reading.projects[project]
                             if (entry?.file == "${project}.json") {
                                 files << "runner-gate-keys/${project}.json"

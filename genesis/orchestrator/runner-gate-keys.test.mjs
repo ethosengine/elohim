@@ -2,7 +2,7 @@
 // cannot observe Jenkins build-result changes or validate the declarative pipeline.
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
@@ -43,7 +43,7 @@ test('the shadow archives exact bytes and preserves a reading when the other pro
   assert.equal(bothFailed.status, 0, bothFailed.stderr);
   assert.equal(bothFailed.stderr, '');
   const failed = JSON.parse(readFileSync(join(cwd, 'both/reading.json')));
-  for (const project of ['eprfs', 'orchestrator']) {
+  for (const project of ['doorway', 'eprfs', 'orchestrator']) {
     assert.equal(failed.projects[project].unavailable, 'READER_EXIT (Error)');
     assert.equal(readFileSync(join(cwd, 'both', project + '-error.txt'), 'utf8'), 'READER_EXIT (Error)\n');
   }
@@ -68,7 +68,7 @@ test('the stage reports collection and archive outcomes with at most one warning
   mkdirSync(join(cwd, 'runner-gate-keys'));
   writeFileSync(join(cwd, 'runner-gate-keys/stale.json'), 'previous build');
   const timeout = execFileSync('which', ['timeout'], { encoding: 'utf8' }).trim();
-  const failed = spawnSync(timeout, ['-k', '5', '70', bash, join(repo, 'scripts/ci/runner-gate-keys.sh'), '123'], { cwd, env, encoding: 'utf8' });
+  const failed = spawnSync(timeout, ['-k', '5', '90', bash, join(repo, 'scripts/ci/runner-gate-keys.sh'), '123'], { cwd, env, encoding: 'utf8' });
   assert.equal(failed.status, 1);
   assert.equal(existsSync(join(cwd, 'runner-gate-keys/stale.json')), false);
   assert.equal(readFileSync(join(cwd, 'runner-gate-keys/collection-id'), 'utf8'), '123\n');
@@ -93,30 +93,38 @@ test('the stage reports collection and archive outcomes with at most one warning
     def reason = new File('runner-gate-keys/collector-error.txt').text
     def expectedEnv = new LinkedHashMap(env)
     def bounded = false
-    for (collection in ['ok', 'project errors', 'interrupted', 'failed']) {
+    for (collection in ['ok', 'project errors', 'interrupted', 'failed', 'unprepared']) {
       for (archiveFails in [false, true]) {
         def deadlines = [], warnings = [], archived = [], written = [:]
         def report = [commit:'built', runner:'edge', projects:[:]]
         if (collection != 'project errors') report.projects.eprfs = [file:'eprfs.json', key:'example']
-        if (collection == 'ok') report.projects.orchestrator = [file:'orchestrator.json', key:'example']
-        def stamp
-        def binding = new Binding([env:env, timeout:{opts, body -> assert opts.unit == 'SECONDS'; deadlines << opts.time; bounded = true; try { body() } finally { bounded = false }},
-          container:{name, body -> body()}, dir:{name, body -> body()},
+        if (collection == 'ok') {
+          report.projects.orchestrator = [file:'orchestrator.json', key:'example']
+          report.projects.doorway = [file:'doorway.json', key:'example']
+        }
+        def stamp, inside, toolsFrom, readFrom, prepared
+        def binding = new Binding([env:env, params:[:], timeout:{opts, body -> assert opts.unit == 'SECONDS'; deadlines << opts.time; bounded = true; try { body() } finally { bounded = false }},
+          container:{name, body -> inside = name; body()}, dir:{name, body -> body()},
           sh:{opts ->
             assert opts.returnStatus
-            def prefix = 'timeout -k 5 70 bash scripts/ci/runner-gate-keys.sh '
+            if (opts.script.startsWith('bash scripts/ci/runner-gate-keys.sh --tools ')) { toolsFrom = inside; prepared = opts.script.tokenize(' ').last(); return collection == 'unprepared' ? 1 : 0 }
+            assert collection != 'unprepared' : 'no reading without the hand-over'
+            readFrom = inside
+            def prefix = 'timeout -k 5 90 bash scripts/ci/runner-gate-keys.sh '
             assert opts.script.startsWith(prefix)
             stamp = opts.script.substring(prefix.size())
             assert stamp.isLong()
+            assert prepared == stamp : 'the hand-over must name this build'
             if (collection == 'interrupted') throw new IOException('collector stopped')
             return collection == 'failed' ? 1 : 0
           },
           fileExists:{path ->
+            if (collection == 'unprepared') return true
             if (path.endsWith('collector-error.txt')) return collection == 'failed'
             return path != 'reading.json' || collection != 'failed'
           }, readJSON:{opts -> report},
           readFile:{path ->
-            if (path.endsWith('collection-id')) return stamp
+            if (path.endsWith('collection-id')) return stamp ?: 'an earlier build'
             return path.endsWith('runner-node.txt') ? 'edge' : reason
           },
           writeFile:{opts -> written[opts.file] = opts.text}, writeJSON:{opts -> written[opts.file] = opts.json},
@@ -127,7 +135,11 @@ test('the stage reports collection and archive outcomes with at most one warning
           }])
         new GroovyShell(binding).evaluate(new File('methods.groovy').text + '\\narchiveRunnerGateKeys()')
         assert env == expectedEnv
-        assert deadlines == [90]
+        assert deadlines == [120]
+        assert toolsFrom == 'builder' && readFrom == (collection == 'unprepared' ? null : 'rust-style')
+        if (collection == 'unprepared') {
+          assert written['reading.json'].projects.every { it.value.unavailable == 'TOOLS_NOT_PREPARED (Error)' }
+        }
         assert written['reading.json'].stageSeconds >= 0
         if (collection == 'interrupted') {
           assert archived[0].contains('runner-gate-keys/eprfs.json')
@@ -140,7 +152,7 @@ test('the stage reports collection and archive outcomes with at most one warning
         if (collection == 'failed') {
           assert written['reading.json'].commit == 'built'
           assert written['reading.json'].runner == 'edge'
-          for (p in ['eprfs', 'orchestrator']) {
+          for (p in ['doorway', 'eprfs', 'orchestrator']) {
             assert archived[0].contains(p + '-error.txt')
             assert written[p+'-error.txt'] == reason
             assert written['reading.json'].projects[p].unavailable == reason.trim()
@@ -148,6 +160,10 @@ test('the stage reports collection and archive outcomes with at most one warning
         }
       }
     }
+  `;
+  const statusOnly = `
+    new GroovyShell(new Binding([params:[MODE:'status'], timeout:{ opts, body -> assert false : 'a status run reads no key' }]))
+      .evaluate(new File('methods.groovy').text + '\\narchiveRunnerGateKeys()')
   `;
   const interruptions = `
     class ExceededTimeout {}
@@ -161,7 +177,7 @@ test('the stage reports collection and archive outcomes with at most one warning
       def failure = new FlowInterruptedException(causes: event == 'user' ? [new UserInterruption()] : [new ExceededTimeout()])
       if (event == 'mixed') failure.causes << new UserInterruption()
       boolean crossed = false, propagated = false
-      def bindings = new Binding([timeout:{ opts, body ->
+      def bindings = new Binding([params:[:], timeout:{ opts, body ->
         try { body() } catch (FlowInterruptedException e) {
           crossed = true
           if (event in ['self', 'mixed']) e.actual = false
@@ -175,9 +191,73 @@ test('the stage reports collection and archive outcomes with at most one warning
     }
   `;
   writeFileSync(join(cwd, 'methods.groovy'), methods);
-  writeFileSync(join(cwd, 'exercise.groovy'), mock + interruptions);
+  writeFileSync(join(cwd, 'exercise.groovy'), mock + statusOnly + interruptions);
   const classpath = join(repo, 'genesis/orchestrator/node_modules/npm-groovy-lint/lib/java/groovy/lib/*');
   execFileSync('java', ['-cp', classpath, 'groovy.ui.GroovyMain', 'exercise.groovy'], { cwd });
+});
+
+// A checkout below another one borrows its packages, so this runs outside the repository.
+test('the real reader loads with only the packages the script supplies', t => {
+  const cwd = mkdtempSync(join(tmpdir(), 'runner-gate-reader-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const repo = fileURLToPath(new URL('../../', import.meta.url));
+  const reader = 'genesis/docs/superpowers/specs/evidence/2026-12-05-jenkins-carrier/read-material.mjs';
+  mkdirSync(join(cwd, dirname(reader)), { recursive: true });
+  for (const file of [reader, '.ci-ignore', '.gitmodules']) cpSync(join(repo, file), join(cwd, file));
+  cpSync(join(repo, 'genesis/orchestrator'), join(cwd, 'genesis/orchestrator'), {
+    recursive: true, filter: path => !path.includes('node_modules'),
+  });
+  const read = () => spawnSync(process.execPath, [reader], { cwd, encoding: 'utf8' });
+  assert.match(read().stderr, /Cannot find package/);
+  const shell = readFileSync(join(repo, 'scripts/ci/runner-gate-keys.sh'), 'utf8');
+  const supplied = shell.match(/for package in ([a-z ]+);/)[1].split(' ');
+  for (const name of supplied) {
+    const from = [join(repo, 'genesis/orchestrator/node_modules', name), join(repo, 'node_modules', name)].find(existsSync);
+    cpSync(realpathSync(from), join(cwd, 'node_modules', name), { recursive: true });
+    assert.deepEqual(JSON.parse(readFileSync(join(cwd, 'node_modules', name, 'package.json'), 'utf8')).dependencies ?? {}, {});
+  }
+  assert.match(read().stderr, /usage: node read-material/);
+});
+
+test('the script takes only pinned bytes, leaves files another user can replace, and tidies up', t => {
+  const cwd = mkdtempSync(join(tmpdir(), 'runner-gate-tools-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const script = fileURLToPath(new URL('../../scripts/ci/runner-gate-keys.sh', import.meta.url));
+  const collector = join(cwd, 'genesis/orchestrator/scripts/runner-gate-keys.mjs');
+  mkdirSync(dirname(collector), { recursive: true });
+  // The stand-in reports what the real collector would have been given.
+  writeFileSync(collector, `
+    import { existsSync, writeFileSync } from 'node:fs';
+    writeFileSync(process.argv[3] + '/seen.json', JSON.stringify({
+      node: process.execPath, runner: process.env.EDGE_RUNNER_NODE, brit: process.env.BRIT_BIN,
+      britHeld: existsSync(process.env.BRIT_BIN ?? ''), token: process.env.NPM_TOKEN ?? null,
+      packages: existsSync('node_modules/yaml') || existsSync('node_modules/picomatch') }));
+  `);
+  const bin = join(cwd, 'bin');
+  mkdirSync(bin);
+  // Under the gate, `node` on PATH is a wrapper that runs another file: the hand-over needs the program.
+  symlinkSync(process.execPath, join(bin, 'node'));
+  // Every download answers with bytes nobody pinned.
+  writeFileSync(join(bin, 'curl'), '#!/bin/sh\nwhile [ "$1" != -o ]; do shift; done\necho other > "$2"\n');
+  chmodSync(join(bin, 'curl'), 0o755);
+  const temporary = join(cwd, 'tmp');
+  const env = { ...process.env, PATH: bin + ':' + process.env.PATH, WORKSPACE_TMP: temporary, NPM_TOKEN: 'private',
+    BRIT_BIN: '/somewhere/else/brit', EDGE_RUNNER_NODE: 'edge-one', GIT_COMMIT_FULL: 'a'.repeat(40) };
+  const run = (...args) => spawnSync('bash', [script, ...args], { cwd, env, encoding: 'utf8' });
+  const seen = () => JSON.parse(readFileSync(join(cwd, 'runner-gate-keys/seen.json'), 'utf8'));
+  assert.equal(run('--tools', '7').status, 0);
+  env.EDGE_RUNNER_NODE = '';
+  const result = run('7');
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(seen(), { node: realpathSync(join(temporary, 'runner-gate-tools/bin/node')), runner: 'edge-one',
+    brit: join(temporary, 'runner-gate-tools/bin/brit'), britHeld: false, token: null, packages: false });
+  assert.equal(existsSync(join(cwd, 'node_modules')), false);
+  assert.equal(statSync(join(cwd, 'runner-gate-keys')).mode & 0o777, 0o777);
+  assert.equal(statSync(join(cwd, 'runner-gate-keys/seen.json')).mode & 0o666, 0o666);
+  assert.equal(statSync(join(temporary, 'runner-gate-tools/bin/node')).mode & 0o002, 0, 'a tool is not everyone\'s to write');
+  // A hand-over left by another build is not used.
+  assert.equal(run('8').status, 0);
+  assert.equal(seen().brit, '/somewhere/else/brit');
 });
 
 test('the reader deadline terminates a descendant holding a pipe after its parent exits', async t => {
