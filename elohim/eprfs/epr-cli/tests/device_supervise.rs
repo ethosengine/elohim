@@ -5598,12 +5598,31 @@ fn a_persons_stop_during_a_trial_stays_a_stop() {
     assert_eq!(running_release(ark), slow);
 }
 
+/// Declares, and has the running ark take, that it restarts the resident however often it dies.
+/// By default ark gives up on it after three deaths and, with no other child, ends by itself: a
+/// story that asks whether ark was stopped must not meet that end.
+fn never_give_up(fx: &Fixture) {
+    let mut base: Value =
+        serde_json::from_str(&fx.ok(&["device", "show", "--render", "manifest"])).unwrap();
+    let policy = &mut base["processes"][0]["policy"];
+    policy["same_cause_limit"] = json!(1_000);
+    policy["intensity"]["max_deaths"] = json!(1_000);
+    base.as_object_mut().unwrap().remove("supersedes");
+    let path = fx.base.join("base-never-give-up.json");
+    fs::write(&path, base.to_string()).unwrap();
+    fx.ok(&["device", "apply", "--base", path.to_str().unwrap()]);
+    // The running ark takes a moved declaration from a hand supervise only.
+    fx.ok(&["device", "supervise"]);
+    ready_child(fx, "the resident under the declaration that never gives up");
+}
+
 /// Two restarts may wait for one release. When the other one accepted it, this one leaves it
 /// alone whatever it saw.
 #[test]
 fn a_release_accepted_by_another_run_is_not_stopped() {
     let lane = lane(None, Some((4_000, 2_000)));
     let fx = &lane.fx;
+    never_give_up(fx);
     let (_, release) = next_ark(fx, "next", &fx.ark);
     // The resident does not come up in this run's time.
     under_ark(&lane, &release, "sleep 60; exit 1");
