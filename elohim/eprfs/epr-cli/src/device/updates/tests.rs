@@ -867,8 +867,15 @@ fn a_hung_updater_is_killed_with_its_children_and_a_crashed_one_is_reported() {
     assert!(why.contains("command-timeout"), "{why}");
     assert!(started.elapsed() < Duration::from_secs(20));
     let child = fs::read_to_string(world.tmp.path().join("child")).unwrap();
-    let stat = fs::read_to_string(format!("/proc/{}/stat", child.trim())).unwrap_or_default();
-    assert!(stat.is_empty() || stat.contains(") Z "), "{stat}");
+    // The kill is sent before `finish` returns; on a busy device the child may still be on its way
+    // out then. It would sleep for a minute, so gone within ten seconds means killed.
+    let stat = || fs::read_to_string(format!("/proc/{}/stat", child.trim())).unwrap_or_default();
+    let gone = || stat().is_empty() || stat().contains(") Z ");
+    let looked = std::time::Instant::now();
+    while !gone() && looked.elapsed() < Duration::from_secs(10) {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(gone(), "{}", stat());
 
     let why = finish(&command("echo broken >&2; exit 3", 10_000)).unwrap_err();
     assert_eq!(why, "broken");
