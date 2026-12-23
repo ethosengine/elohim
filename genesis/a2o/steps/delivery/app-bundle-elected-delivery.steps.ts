@@ -60,7 +60,7 @@ import {
   pollUntil,
   removeFixtureBundle,
   stageBundleThroughStorage,
-  visitInBrowser,
+  visitShellInBrowser,
   type FixtureBundle,
 } from '../dataplane/epr-app-deliverability.helpers.js';
 
@@ -727,9 +727,12 @@ Then(
   'a browser opening the first app on doorway {string} starts it without an error',
   { timeout: 120_000 },
   async function (this: E2EWorld, doorway: string) {
-    const visit = await visitInBrowser(`${doorwayUrl(this, doorway)}/apps/${APPS[0]}/`);
+    // A content app opened as a page is served inside the doorway's thin bar, in a frame.
+    const visit = await visitShellInBrowser(`${doorwayUrl(this, doorway)}/apps/${APPS[0]}/`);
     assert.deepEqual(visit.pageErrors, [], `uncaught errors: ${visit.pageErrors.join('; ')}`);
-    assert.ok(visit.rootText.length > 0, 'the app root stayed empty — the app did not start');
+    assert.ok(visit.frameUrl, 'the doorway served no app frame');
+    assert.ok(visit.frameBootstrapReady, `the app in ${visit.frameUrl} never said it was ready`);
+    assert.ok(visit.frameRootText.length > 0, 'the app root stayed empty — the app did not start');
   }
 );
 
