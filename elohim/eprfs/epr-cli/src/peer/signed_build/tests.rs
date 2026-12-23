@@ -211,10 +211,12 @@ fn a_gate_row_verifies_and_reports_the_signed_time_duration_and_signer() {
     let expected = SignedBuild {
         note: cid_of(&note),
         signer: format!("ed01{}", hex(&runner().public_key_bytes())),
-        signer_binding: SIGNER_IS_CHANNEL_CLAIM.into(),
+        signer_binding: "self-named".into(),
         built_at: "2026-12-23T05:00:01.987654321+00:00".into(),
         // The signed duration, not the row's unsigned `env:seconds=99`.
         duration_ms: 1200,
+        // Only a roster can say, and the judge has none.
+        signer_read: None,
     };
     assert_eq!(verified(&event), expected);
     // A row that names its signer verifies too, when it names the right one.
@@ -315,7 +317,7 @@ fn a_fresh_key_can_sign_a_flipped_row_so_only_the_device_key_names_the_device() 
     // replaced the note with a green of their own.
     let relay = keypair(11);
     let got = verified(&row(&signed(&relay, |_| {})));
-    assert_eq!(got.signer_binding, SIGNER_IS_CHANNEL_CLAIM);
+    assert_eq!(got.signer_binding, "self-named");
     assert_ne!(
         got.signer,
         format!("ed01{}", hex(&device().public_key_bytes()))

@@ -2785,10 +2785,10 @@ habits:
       - "node --test genesis/orchestrator/suite-list.test.mjs (the orchestrator suite list holds every test file once; the named half's view holds what its key hashes and its environment is constructed)"
       - "a2o genesis/a2o/features/devflow/native-gate-evidence.feature reuse rule (this workspace's own green stands in; a red or an unadmitted signer never does)"
     evidence: >
-      DELTA 2026-12-23 (F1r-long-gates, built; status unchanged, nothing flipped). An ordinary or carried verdict now crosses with the signed brit build note its own run made, and `epr peer verdicts` verifies it and prints `signedBuild` or the refusal's cause. It is withheld when the tree or HEAD changed during the run, and a red that kept an earlier green never carries that green's note. No reuse or admission decision reads it; the fence shadow admits on it only as `bound-build-note`, uncounted. Checked by fixtures and one real note from a scratch repository. Not yet shown: a real eprfs, elohim-storage or steward-node row verified on a second device. A verified note shows that some self-named key signed these values, not whose key: it catches accidental alteration and a stale note, not a relay that signs its own verdict or strips the note. Open finding, older than this change: `recordEvidence` signs the note into this device's own brit store before the check after the run, so an ordinary non-eprfs run whose inputs were edited while it ran still leaves a signed local verdict that this workspace can reuse; only its crossing is withheld. The cure is to make that check before the put.
-    evidence-fingerprint: sha256:06d9f93461cd783f
-    evidence-bytes: 93486
-    evidence-entries: 123
+      DELTA 2026-12-23 (F1r-long-gates, whose key signed a build note; status unchanged, nothing flipped). `signedBuild.signerBinding` is now `device-key` or `self-named`, never `channel-claim`, and `signedBuild.signerRead` is this device's roster reading of the signer by the same lookup a derivation gets (one device, contested or unbound). The fence shadow gives `bound-build-note` only when the signer reads as the row's own device; any other signer leaves the row a legacy crossing. Still a shadow, still uncounted; reuse, admission and every `GATE_*` default are unchanged. Checked with fixture households. No real build-signing key is enrolled, so every real note reads `unbound-signer` until its device writes that roster row.
+    evidence-fingerprint: sha256:93eae1cd32c1a80a
+    evidence-bytes: 94216
+    evidence-entries: 124
     guard: >
       Regression risks: (1) reusing on a key that omits something the recipe reads — the recipe
       body, the project tree, a submodule pin, a repo file a test include_str!s; the input audit

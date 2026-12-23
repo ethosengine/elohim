@@ -273,16 +273,21 @@ Nor does it prove who signed. The row names no signer, so the reader takes the k
 itself, and "verified" means that some self-named key signed these values. That detects accidental
 alteration and a stale note. It is not proof against forgery: a daemon that relays the row can sign
 the opposite verdict with a key of its own and pass, or strip the note so that the row reads as
-unsigned. On these rows `signerBinding: channel-claim` therefore says less than on a derivation,
-whose record names its signer. Closing this needs a signer key enrolled for the device, which is a
-later station.
+unsigned. So `signedBuild.signerBinding` is `device-key` or `self-named`. It is never `channel-claim`,
+which a derivation keeps because its record names its signer. Whose key a self-named signer is comes
+from this device's roster, as for a derivation: `signedBuild.signerRead` is `one-device` with the
+device, `contested` or `unbound-signer`. A key bound to another device than the row's own reads as
+`one-device` naming that other device. Until a device enrols its build-signing key by a roster row
+(`SignerBinding`), its notes read `unbound-signer`.
 
 **Open, for the steward.** (a) Does a row with a verified build note count as signed under ruling 3?
 That ruling's reason is that a signed row's integrity does not depend on the daemons that carried it.
-For these rows it still does, as said above, until the signer's key is enrolled.
+For these rows it still does, as said above, unless the signer reads as the row's own device.
 Step 2 of section 2.2 says "typed row", and question 3 was ruled in those words. Until it is
 answered, the shadow admits such a row across a crossing change with its own reason,
-`bound-build-note`, and that reading is not counted toward CD-fence-scope. If the answer is no, step
+`bound-build-note`, only when the note's signer reads as the row's own device: `device-key`, or
+`one-device` naming that device. A signer that is unbound, contested or another device's supplies
+nothing. That reading is not counted toward CD-fence-scope. If the answer is no, step
 2 still admits almost nothing for the long gates; that cost is in section 6 and ruling 3. (b) When a
 row says green and its authentic note says red, the gate prints a warning and the shadow refuses the
 row, but reuse is decided as before. Should that proof veto reuse?

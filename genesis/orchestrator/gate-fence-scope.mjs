@@ -229,8 +229,9 @@ export function signedBuildRefusal(candidate) {
  * shadow alone, never by a reuse decision: the note says a key recorded this verdict for this
  * closure and commit, and claims no derivation, so this is not computedBinding's `computed`. A note
  * signed by this workspace's own key says nothing a sibling did, and with no workspace key to
- * compare it is not taken as independent. Nor is the signer proven to be the sibling's: the row
- * names no signer, so any process that relays it can sign with a key of its own (signed_build.rs).
+ * compare it is not taken as independent. The note names its own signer, so any process that relays
+ * the row can sign with a key of its own (signed_build.rs). The note binds the row only when that
+ * signer reads as the row's own device: its device key, or a key the roster binds to it alone.
  */
 export function signedBuildBinding(candidate, selfId) {
   const refused = signedBuildRefusal(candidate);
@@ -238,8 +239,15 @@ export function signedBuildBinding(candidate, selfId) {
   const signed = candidate?.signedBuild;
   if (!signed || typeof signed !== 'object') return { ok: false, why: 'no verified signed build note on the row' };
   if (candidate.success !== true) return { ok: false, why: 'the row is not green' };
-  if (signed.signerBinding !== 'device-key' && signed.signerBinding !== 'channel-claim') {
+  if (signed.signerBinding !== 'device-key' && signed.signerBinding !== 'self-named') {
     return { ok: false, why: `signer binding ${signed.signerBinding} is not one this reader knows` };
+  }
+  if (signed.signerBinding !== 'device-key') {
+    const read = signed.signerRead;
+    if (read?.answer !== 'one-device') return { ok: false, why: `the signer names itself and the roster reads it as ${read?.answer ?? 'nothing'}` };
+    if (typeof candidate.device !== 'string' || !candidate.device || read.device !== candidate.device) {
+      return { ok: false, why: 'the signer is another device\'s key than the row\'s own' };
+    }
   }
   if (!/^ed01[0-9a-f]{64}$/.test(signed.signer)) return { ok: false, why: 'the signer is not an Ed25519 multikey' };
   if (typeof selfId !== 'string' || !selfId || signed.signer === `ed01${selfId.toLowerCase()}`) {

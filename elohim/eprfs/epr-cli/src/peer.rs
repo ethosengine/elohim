@@ -2575,8 +2575,8 @@ pub(crate) struct GateVerdict {
     #[serde(skip_serializing_if = "Option::is_none")]
     signer_read: Option<SignerReading>,
     /// The brit build note the row carries, verified offline from the record
-    /// ([`signed_build::judge`]). Evidence only: no reuse or admission decision reads it. Absent
-    /// for a row without one and for a refused one.
+    /// ([`signed_build::judge`]), with its own `signerRead`. Evidence only: no reuse or admission
+    /// decision reads it. Absent for a row without one and for a refused one.
     #[serde(skip_serializing_if = "Option::is_none")]
     signed_build: Option<Box<signed_build::SignedBuild>>,
     /// Why the row's build note was refused (`<cause>[: detail]`; `held: …` for a note this reader
@@ -2585,9 +2585,12 @@ pub(crate) struct GateVerdict {
     signed_build_refused: Option<String>,
 }
 
-/// A row's `signerRead` in words.
-fn signer_line(reading: &SignerReading) -> String {
+/// A `signerRead` in words, for a row folded from device `via`.
+fn signer_line(reading: &SignerReading, via: &str) -> String {
     match reading {
+        SignerReading::OneDevice { device, .. } if device != via => {
+            format!("one device {} (NOT this row's device)", short(device))
+        }
         SignerReading::OneDevice { device, .. } => format!("one device {}", short(device)),
         SignerReading::Contested { devices, row_cids } => format!(
             "contested by {} roster rows naming {}",
@@ -2779,16 +2782,34 @@ fn admitted_verdicts(
     })
 }
 
-/// Fills [`GateVerdict::signer_read`] on each row with a verified derivation. Only `verdicts`
-/// prints it, so only `verdicts` pays for it.
+/// Fills [`GateVerdict::signer_read`] on each row with a verified derivation, and
+/// [`signed_build::SignedBuild::signer_read`] on each verified build note, by one reading of the
+/// roster. Only `verdicts` prints them, so only `verdicts` pays for it.
 fn read_row_signers(rows: &mut [GateVerdict], roster: &[ParticipantRow], chain_root: &str) {
-    let signer_of = |row: &GateVerdict| row.derivation.as_ref().and_then(|d| d.signer_did());
-    let signers: BTreeSet<String> = rows.iter().filter_map(signer_of).collect();
+    let signers: BTreeSet<String> = rows
+        .iter()
+        .flat_map(|row| {
+            let derivation = row.derivation.as_ref().map(|note| &note.signer);
+            derivation
+                .into_iter()
+                .chain(row.signed_build.as_ref().map(|note| &note.signer))
+        })
+        .filter_map(|signer| verdict_derivation::signer_did(signer))
+        .collect();
     let asked = signers.iter().map(String::as_str).collect();
     let readings = read_signers(roster, chain_root, &asked, &verifier());
-    for row in rows.iter_mut().filter(|row| row.derivation.is_some()) {
-        let reading = signer_of(row).and_then(|signer| readings.get(&signer).cloned());
-        row.signer_read = Some(reading.unwrap_or(SignerReading::UnboundSigner));
+    let read = |signer: &str| {
+        let reading =
+            verdict_derivation::signer_did(signer).and_then(|did| readings.get(&did).cloned());
+        Some(reading.unwrap_or(SignerReading::UnboundSigner))
+    };
+    for row in rows {
+        if let Some(note) = &row.derivation {
+            row.signer_read = read(&note.signer);
+        }
+        if let Some(note) = &mut row.signed_build {
+            note.signer_read = read(&note.signer);
+        }
     }
 }
 
@@ -2810,7 +2831,10 @@ fn verdicts(options: &Options) -> PeerResult<ExitCode> {
         })?;
     let read = admitted_verdicts(&options.root, options.handle.as_deref(), project, closure)?;
     let mut rows: Vec<GateVerdict> = read.found.into_iter().map(|(_, row)| row).collect();
-    if rows.iter().any(|row| row.derivation.is_some()) {
+    if rows
+        .iter()
+        .any(|row| row.derivation.is_some() || row.signed_build.is_some())
+    {
         read_row_signers(&mut rows, &read.roster, &read.chain_root);
     }
     // Preserve the entire historical wire shape, even in a mixed response.
@@ -2838,12 +2862,22 @@ fn verdicts(options: &Options) -> PeerResult<ExitCode> {
             let signer = row
                 .signer_read
                 .as_ref()
-                .map(|reading| format!("  signer: {}", signer_line(reading)))
+                .map(|reading| format!("  signer: {}", signer_line(reading, &row.device)))
                 .unwrap_or_default();
             let signed = match (&row.signed_build, &row.signed_build_refused) {
                 (Some(signed), _) => format!(
-                    "  signed build note verified ({}, signer {}, signed duration {} ms)",
-                    signed.signer_binding, signed.signer, signed.duration_ms
+                    "  signed build note verified ({}, signer {}, signed duration {} ms){}",
+                    signed.signer_binding,
+                    signed.signer,
+                    signed.duration_ms,
+                    signed
+                        .signer_read
+                        .as_ref()
+                        .map(|reading| format!(
+                            "  note signer: {}",
+                            signer_line(reading, &row.device)
+                        ))
+                        .unwrap_or_default()
                 ),
                 (None, Some(cause)) if cause.starts_with(signed_build::SIGNED_RED) => {
                     format!("  WARNING signed build note CONTRADICTS this row: {cause}")

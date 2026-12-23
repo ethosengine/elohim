@@ -245,14 +245,25 @@ test('actual push objects, immutable judge, reader, mint, selector and native ad
 
   // F1r-long-gates: a sibling row that carries a signed brit build note.
   const self = 'aa'.repeat(32);
-  const signedBuild = { note: 'bafyreinote', signer: `ed01${'cd'.repeat(32)}`, signerBinding: 'channel-claim', builtAt: 'x', durationMs: 1 };
+  const device = 'did:key:z6MkSibling';
+  const own = { answer: 'one-device', device, rowCid: 'bafyreirow' };
+  const signedBuild = { note: 'bafyreinote', signer: `ed01${'cd'.repeat(32)}`, signerBinding: 'self-named', signerRead: own, builtAt: 'x', durationMs: 1 };
   const reads = (changed, extra, selfId = self) => check(changed, {
-    candidates: [{ ...green, commit: mint, ...extra }], binding: row => signedBuildBinding(row, selfId).ok,
+    candidates: [{ ...green, device, commit: mint, ...extra }], binding: row => signedBuildBinding(row, selfId).ok,
   });
   const bound = reads([crossing], { signedBuild });
   assert.deepEqual([bound.answer, bound.reason], ['would-admit', 'bound-build-note']);
   assert.match(fenceScopeLine(project, bound), /would admit .*"reason":"bound-build-note".* not counted toward CD-fence-scope until the steward rules/);
   assert.equal(fenceScopeStep(project, bound).split(':').slice(0, 3).join(':'), `${project}:fence-scope:would-admit-bound-build-note`);
+  // The device's own key needs no roster row; every other signer must read as the row's own device.
+  const signedAs = patch => reads([crossing], { signedBuild: { ...signedBuild, ...patch } }).reason;
+  assert.equal(signedAs({ signerBinding: 'device-key', signerRead: undefined }), 'bound-build-note');
+  for (const signerRead of [undefined, null, { answer: 'unbound-signer' }, { ...own, device: 'did:key:z6MkOther' }, { ...own, device: undefined },
+    { answer: 'contested', devices: [device], rowCids: ['a', 'b'] }, { ...own, answer: 'new' }]) {
+    assert.equal(signedAs({ signerRead }), 'legacy crossing', JSON.stringify(signerRead));
+  }
+  assert.equal(signedAs({ signerBinding: 'channel-claim' }), 'legacy crossing', 'a derivation label is no reading of a note');
+  assert.equal(reads([crossing], { signedBuild: { ...signedBuild, signerRead: { answer: 'one-device' } }, device: undefined }).reason, 'legacy crossing');
   // A range that asks for no binding admits as before: the note is not what it rests on.
   const plain = reads(['notes.md'], { signedBuild });
   assert.equal(plain.reason, 'bound');
