@@ -65,7 +65,7 @@ pub enum RevertTrigger {
     /// down the peer's own conductor — never the author's say-so).
     PathRevoked,
     /// Rung 5's remedy applied to rung 6: the channel that elected the
-    /// crossing has elected a different, non-lineage head (a
+    /// crossing has elected a different, EARNED, non-lineage head (a
     /// `coordinator-bundle` / `happ-bundle` release re-electing the base).
     /// The ceremony said "go back", and a window left open behind it would
     /// keep authoring on v2 under a release nobody elected.
