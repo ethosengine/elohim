@@ -5882,6 +5882,8 @@ impl HttpServer {
             });
         }
 
+        // One turn covers the swap and its record, so no sweep acts between them.
+        let own_turn = crate::coordinator_standing::sweep_lock().lock().await;
         let outcome =
             crate::happ_manager::sync_coordinators_report(&admin_ws, &app_id, &temp.0, apply).await;
         // Last applied wins: an apply the node's own app took cleanly makes the
@@ -5892,6 +5894,7 @@ impl HttpServer {
                 crate::coordinator_standing::record_applied_bundle(&temp.0).await;
             }
         }
+        drop(own_turn);
         drop(temp);
 
         match outcome {

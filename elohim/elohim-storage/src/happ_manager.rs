@@ -745,6 +745,8 @@ pub async fn ensure_happ_installed(
             // conductor's update_coordinators hot-swap — agent key, cells, and
             // DHT state all preserved, so it is safe wherever a deploy is.
             let allow_coordinator_update = coordinator_update_allowed();
+            // One turn covers the swap and its record, so no sweep acts between them.
+            let own_turn = crate::coordinator_standing::sweep_lock().lock().await;
             let outcome =
                 sync_coordinators(admin_ws, app_info, happ_path, allow_coordinator_update).await;
             // Last applied wins: an apply the node's own app took cleanly makes
@@ -757,6 +759,7 @@ pub async fn ensure_happ_installed(
                     crate::coordinator_standing::record_applied_bundle(happ_path).await;
                 }
             }
+            drop(own_turn);
             match outcome {
                 Ok(report) if report.drifted_count == 0 => info!(
                     app_id = app_id,
