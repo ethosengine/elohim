@@ -157,8 +157,8 @@ version: 9
 
   Verify: for one commit, the runner's archived key fields and a device's recorded key fields for eprfs and orchestrator are compared field by field and every difference is named
 
-- **F1r-long-gates** — the long gates (eprfs, elohim-storage, steward-node) write a signed record of a green run that a sibling can verify
+- **F1r-long-gates** — the long gates' verdict rows carry a signature that a sibling verifies
 
   After: F1r-producer
 
-  Verify: one signed row for each of the three gates, from a real run, that `epr peer verdicts` on another device reads and verifies.
+  Verify: for each of eprfs, elohim-storage and steward-node, one verdict row from a real green run carries a signed record of that run, and `epr peer verdicts` on another device reads it and verifies the signature against the row's gate, closure, commit and outcome.
