@@ -19,6 +19,7 @@ use elohim_epr_cli::device_key::{self, DeviceKey};
 use elohim_epr_rea::{
     atom_cid, AgentRef, FlowEvent, FlowRecord, FlowStore, Magnitude, ReaVerb, SidecarFlowStore,
 };
+use eprfs_core::BlobCid;
 
 struct Device {
     base: tempfile::TempDir,
@@ -129,6 +130,11 @@ impl Device {
 
     /// The sibling's record of a release built from `commit`, as this device folded it.
     fn offer(&self, commit: &str) {
+        let cid = |what: &str| atom_cid(&format!("{what} {commit}")).unwrap();
+        self.offer_as(commit, &cid("release").to_string(), cid);
+    }
+
+    fn offer_as(&self, commit: &str, release: &str, output: impl Fn(&str) -> cid::Cid) {
         let requires = serde_json::to_vec(&serde_json::json!([
             {"axis": "arch", "source": "extracted",
                 "predicate": {"kind": "equal", "value": std::env::consts::ARCH}},
@@ -139,7 +145,7 @@ impl Device {
         let cid = |what: &str| atom_cid(&format!("{what} {commit}")).unwrap();
         let mut store = SidecarFlowStore::open(&self.path("repo")).unwrap();
         for bin in ["epr", "bin-launch"] {
-            let output = cid(bin);
+            let output = output(bin);
             let event = FlowEvent {
                 action: ReaVerb::Produce,
                 provider: AgentRef(self.sibling.did_key()),
@@ -164,7 +170,7 @@ impl Device {
                     format!("env:output={output}"),
                     "env:bytes=1".into(),
                     format!("env:commit={commit}"),
-                    format!("env:release={}", cid("release")),
+                    format!("env:release={release}"),
                     format!("env:release-bin={bin}"),
                     format!(
                         "env:requires={}",
@@ -256,7 +262,7 @@ impl Device {
     }
 
     fn state(&self) -> PathBuf {
-        self.path("key/arrival/updates.json")
+        self.path("key/arrival/updates/updates.json")
     }
 
     fn status(&self) -> String {
@@ -349,6 +355,41 @@ fn a_look_waits_for_no_lock_and_then_says_what_it_saw() {
     assert_eq!(device.current(), head);
 }
 
+/// A session start that finds `worker.lock` held follows nothing, so a look does not hold it
+/// while it reads.
+#[test]
+fn a_look_holds_no_lock_a_session_needs_while_it_reads() {
+    let device = Device::new(IDLE);
+    let real = std::env::split_paths(&std::env::var_os("PATH").unwrap())
+        .map(|dir| dir.join("git"))
+        .find(|git| git.is_file())
+        .unwrap();
+    let (reading, go) = (device.path("reading"), device.path("go"));
+    let program = device.path("path/git");
+    fs::write(
+        &program,
+        format!(
+            "#!/bin/sh\ncase \" $* \" in *' rev-list '*)\n  touch '{}'\n  \
+             while [ ! -e '{}' ]; do sleep 0.05; done;;\nesac\nexec '{}' \"$@\"\n",
+            reading.display(),
+            go.display(),
+            real.display()
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+    let mut run = device.command();
+    let mut run = Serving(run.args(["device", "updates", "run"]).spawn().unwrap());
+    within(30, "the history is read", || reading.exists());
+
+    drop(device.try_hold("worker.lock").expect("worker.lock is free"));
+
+    fs::write(&go, "").unwrap();
+    assert!(run.0.wait().unwrap().success());
+    let status = device.status();
+    assert!(status.contains("no newer release is offered"), "{status}");
+}
+
 /// The published branch moves for the updater alone, and a lock its killed fetch left behind
 /// does not stop the next one.
 #[test]
@@ -401,15 +442,78 @@ fn a_run_killed_while_fetching_leaves_what_is_newer_and_blocks_no_session() {
     let second = device.epr(&["device", "updates", "run"]);
     assert!(text(&second.stdout).contains("another look is running"));
 
+    let status = device.status();
+    assert!(status.contains("it is being fetched now"), "{status}");
     fetching.0.kill().unwrap();
     fetching.0.wait().unwrap();
     let status = device.status();
     let offered = format!("a newer release ({}) is offered", &newer[..12]);
     assert!(status.contains(&offered), "{status}");
-    assert!(status.contains("has not finished"), "{status}");
+    assert!(status.contains("its fetch was interrupted"), "{status}");
     assert!(!status.contains("no newer"), "{status}");
     assert_eq!(device.current(), head);
     assert!(!device.path("built").exists(), "a look started a build");
+}
+
+/// Bytes a look kept are neither run nor fetched again: not by the next look, and not by the
+/// follow that installs them, which judges them as it judges a sibling's.
+#[test]
+fn kept_bytes_are_not_run_by_a_look_and_a_follow_takes_them() {
+    let device = Device::new(IDLE);
+    let newer = device.publish("newer", |_| {});
+    let registry: Registry = serde_json::from_value(serde_json::json!({
+        "version": 1, "tools": {"epr": {"bins": ["epr", "bin-launch"]}}
+    }))
+    .unwrap();
+    let store = Store::new(device.path("unused"), "epr", &registry).unwrap();
+    let ran = device.path("ran");
+    let bytes = device.path("bytes");
+    fs::create_dir_all(&bytes).unwrap();
+    for bin in ["epr", "bin-launch"] {
+        let script = format!("#!/bin/sh\n# {bin}\ntouch '{}'\n", ran.display());
+        fs::write(bytes.join(bin), script).unwrap();
+        fs::set_permissions(bytes.join(bin), fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let release = store.release_cid_of(&bytes).unwrap();
+    device.offer_as(&newer, &release, |bin| {
+        *BlobCid::compute_bytes(&fs::read(bytes.join(bin)).unwrap()).as_cid()
+    });
+    let not_run = device.path("stores/incoming/not-run/epr");
+    fs::create_dir_all(&not_run).unwrap();
+    fs::rename(&bytes, not_run.join(&release)).unwrap();
+    let _daemon = device.silent_daemon();
+    let head = device.current();
+
+    let out = device.epr(&["device", "updates", "run"]);
+
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let status = device.status();
+    assert!(status.contains("on this device, not installed"), "{status}");
+    assert!(!device.fetch_is_queued());
+    assert!(!ran.exists(), "a look ran what it keeps");
+
+    let repo = device.path("repo");
+    git(&repo, &["fetch", "-q", "origin"]);
+    git(&repo, &["merge", "-q", "--ff-only", &newer]);
+    let log = device.path("follow");
+    let mut follow = device.command();
+    follow
+        .args(["bin", "follow", "--tool", "epr", "--repo"])
+        .arg(&repo)
+        .env("EPR_FOLLOW_SIBLING", "1")
+        .stderr(fs::File::create(&log).unwrap());
+    let mut follow = Serving(follow.spawn().unwrap());
+    within(60, "the follow ended", || {
+        assert!(!device.fetch_is_queued(), "the follow asked the sibling");
+        follow.0.try_wait().unwrap().is_some()
+    });
+    // A script states no requirement of its own, so the follow stops at the check that comes
+    // before anything runs. It got that far with bytes nobody sent.
+    let said = fs::read_to_string(&log).unwrap();
+    assert!(said.contains("nothing drawn from a sibling"), "{said}");
+    assert!(said.contains("what its drawn bytes require"), "{said}");
+    assert!(!ran.exists());
+    assert_eq!(device.current(), head);
 }
 
 /// Nobody has to be there to kill it: it ends itself, in a fetch of bytes and in a git command.
@@ -434,7 +538,7 @@ fn a_run_ends_itself_and_its_git_at_its_limit() {
     let daemon = device.silent_daemon();
     run("8");
     assert!(device.fetch_is_queued());
-    assert!(device.status().contains("has not finished"));
+    assert!(device.status().contains("its fetch was interrupted"));
     drop(daemon);
 
     // A remote that accepts and never answers.

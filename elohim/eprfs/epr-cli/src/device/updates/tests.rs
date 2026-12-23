@@ -4,7 +4,7 @@ use super::*;
 use crate::bin::tests::{glibc_at_least, host_with_glibc, row, sibling_bins, two_bin_store};
 use crate::device::arrival::State;
 use chrono::DateTime;
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
 use std::os::unix::fs::PermissionsExt;
 
 const ME: &str = "did:key:me";
@@ -20,8 +20,9 @@ struct World {
     commits: Vec<String>,
     installed: String,
     rows: Vec<SiblingArtifact>,
+    /// Where a sibling serves each output from.
+    served: BTreeMap<String, PathBuf>,
     fetches: Cell<u32>,
-    drew: RefCell<Option<String>>,
 }
 
 impl World {
@@ -39,8 +40,8 @@ impl World {
             commits,
             installed: String::new(),
             rows: Vec::new(),
+            served: BTreeMap::new(),
             fetches: Cell::new(0),
-            drew: RefCell::new(None),
         };
         let commit = world.commits[1].clone();
         world.installed = world.hold("installed", &commit);
@@ -52,10 +53,25 @@ impl World {
         self.tmp.path().join("repo")
     }
 
+    fn not_run(&self) -> PathBuf {
+        self.tmp.path().join("not-run")
+    }
+
+    /// Every offered bin leaves this file when it runs.
+    fn ran(&self) -> PathBuf {
+        self.tmp.path().join("ran")
+    }
+
+    fn is_kept(&self, release: &str) -> bool {
+        sibling::is_kept(&self.store, &self.not_run(), release)
+    }
+
     /// Bytes for one release, and its CID.
     fn release(&self, name: &str) -> (PathBuf, String) {
         let dir = self.tmp.path().join("bytes").join(name);
-        sibling_bins(&dir, &format!("#!/bin/sh\n# {name}\n"));
+        let script = format!("#!/bin/sh\n# {name}\ntouch '{}'\n", self.ran().display());
+        sibling_bins(&dir, &script);
+        fs::write(dir.join("epr"), &script).unwrap();
         let cid = self.store.release_cid_of(&dir).unwrap();
         (dir, cid)
     }
@@ -83,7 +99,9 @@ impl World {
         let stated = glibc_at_least(glibc);
         for bin in ["epr", "bin-launch"] {
             let mut row = row(device, commit, &release, bin, at);
-            row.output = dir.join(bin).display().to_string();
+            let bytes = fs::read(dir.join(bin)).unwrap();
+            row.output = eprfs_core::BlobCid::compute_bytes(&bytes).to_string();
+            self.served.insert(row.output.clone(), dir.join(bin));
             row.requires.clone_from(&stated.cid);
             row.requires_doc.clone_from(&stated.doc);
             row.isa_c.clone_from(&stated.isa_c);
@@ -99,12 +117,12 @@ impl World {
             admit: &|_, document| sibling::admit_on(&host, document),
             fetch: &|output, dest| {
                 self.fetches.set(self.fetches.get() + 1);
-                fs::copy(output, dest).map(drop).map_err(|e| e.to_string())
+                let from = self.served.get(output).ok_or("nobody serves it")?;
+                fs::copy(from, dest).map(drop).map_err(|e| e.to_string())
             },
             staged: &|_, _| Ok(()),
         };
         let bins = sibling::BINS.map(str::to_owned);
-        let drew = self.drew.borrow().clone();
         let offered = Offered {
             store: &self.store,
             bins: &bins,
@@ -113,16 +131,15 @@ impl World {
             rows: &self.rows,
             me: ME,
             admits: &|device| !refused.contains(&device),
-            drew: drew.as_deref(),
+            not_run: &self.not_run(),
         };
         let draw = match choose(&offered, &judges)? {
             Choice::Said(tool) => return Ok(tool),
             Choice::Draw(draw) => draw,
         };
-        let mut tool = draw.started();
-        self.drew.borrow_mut().clone_from(&tool.drew);
+        let mut tool = draw.tool.clone();
         let incoming = self.tmp.path().join("incoming");
-        let fetched = fetch(&self.store, &self.repo(), &incoming, &draw, &judges);
+        let fetched = fetch(&self.store, &incoming, &self.not_run(), &draw, &judges);
         draw.ended(&mut tool, fetched);
         Ok(tool)
     }
@@ -158,7 +175,7 @@ fn commit(repo: &Path, message: &str) -> String {
 }
 
 #[test]
-fn the_newest_by_ancestry_is_stored_and_nothing_is_installed() {
+fn the_newest_by_ancestry_is_kept_and_nothing_is_installed_or_run() {
     let mut world = World::new();
     let (c2, c3) = (world.commits[2].clone(), world.commits[3].clone());
     // The older build carries the later timestamp.
@@ -172,7 +189,11 @@ fn the_newest_by_ancestry_is_stored_and_nothing_is_installed() {
     let fetched = tool.fetched.unwrap();
     assert_eq!((&fetched.release, &fetched.commit), (&three, &c3));
     assert_eq!(fetched.device.as_deref(), Some(A));
-    assert!(world.store.verified(&three));
+    assert!(world.is_kept(&three));
+    assert!(!world.ran().exists(), "a fetch ran what it brought");
+    // No epr can take it for a release it holds.
+    assert!(!world.store.verified(&three));
+    assert!(!world.store.root().join(&three).exists());
     assert_eq!(
         fs::read(world.store.root().join("current.json")).unwrap(),
         head
@@ -183,6 +204,53 @@ fn the_newest_by_ancestry_is_stored_and_nothing_is_installed() {
     let fetches = world.fetches.get();
     assert_eq!(world.look(&[]).outcome, Outcome::Fetched);
     assert_eq!(world.fetches.get(), fetches);
+}
+
+/// An install takes the kept bytes instead of asking the sibling, and runs them before the
+/// store holds them.
+#[test]
+fn an_install_draws_the_kept_bytes_and_runs_the_probes() {
+    let mut world = World::new();
+    let c3 = world.commits[3].clone();
+    let release = world.offer(A, &c3, "three", "2026-12-20T09:00:00Z", &[2, 17]);
+    assert_eq!(world.look(&[]).outcome, Outcome::Fetched);
+    let bins = sibling::BINS.map(str::to_owned);
+    let offers = sibling::offers(&world.rows, ME, &c3, &bins);
+    let host = host_with_glibc(&[2, 31]);
+    let judges = Judges {
+        payload_format: None,
+        admit: &|_, document| sibling::admit_on(&host, document),
+        fetch: &|output, dest| {
+            sibling::from_kept(&world.not_run(), output, dest)
+                .then_some(())
+                .ok_or_else(|| "the sibling was asked".into())
+        },
+        staged: &|_, _| Ok(()),
+    };
+    let draw = || {
+        let incoming = world.tmp.path().join("installing");
+        sibling::draw_first(
+            &world.store,
+            &world.repo(),
+            &c3,
+            &incoming,
+            &offers,
+            &judges,
+        )
+    };
+    let kept = world.not_run().join(&release).join("epr");
+    let bytes = fs::read(&kept).unwrap();
+    // Bytes that changed while they were kept are not taken.
+    fs::write(&kept, "#!/bin/sh\n# other\n").unwrap();
+    assert!(!world.is_kept(&release));
+    assert!(matches!(draw(), Err(sibling::Draw::Gap(why)) if why.contains("was asked")));
+    fs::write(&kept, bytes).unwrap();
+    assert!(!world.ran().exists());
+
+    assert!(draw().is_ok());
+
+    assert!(world.ran().exists(), "an install did not run the probes");
+    assert!(world.store.verified(&release));
 }
 
 #[test]
@@ -207,7 +275,7 @@ fn an_unpublished_older_or_revoked_offer_is_not_stored_and_says_why() {
 
     assert_eq!(tool.outcome, Outcome::NoneNewer, "{tool:?}");
     assert_eq!(world.fetches.get(), 0);
-    assert!(offers.iter().all(|cid| !world.store.verified(cid)));
+    assert!(offers.iter().all(|cid| !world.is_kept(cid)));
     let said = tool.passed_over.join("\n");
     for why in [
         "1 release(s) not newer than the installed one",
@@ -218,25 +286,31 @@ fn an_unpublished_older_or_revoked_offer_is_not_stored_and_says_why() {
     }
 }
 
-/// The store drops releases only by age, so what this updater adds has to stay at one.
+/// Nothing else removes what this updater keeps, so it has to stay at one release.
 #[test]
-fn a_second_release_is_not_fetched_until_the_first_is_installed() {
+fn a_newer_release_replaces_the_one_kept_before_it() {
     let mut world = World::new();
     let (c2, c3) = (world.commits[2].clone(), world.commits[3].clone());
     let two = world.offer(A, &c2, "two", "2026-12-20T09:00:00Z", &[2, 17]);
     assert_eq!(world.look(&[]).fetched.unwrap().release, two);
     let three = world.offer(A, &c3, "three", "2026-12-21T09:00:00Z", &[2, 17]);
 
+    // Until the newer one is here, the older one stays and is still named.
+    let served = std::mem::take(&mut world.served);
+    let tool = world.look(&[]);
+    assert_eq!(tool.outcome, Outcome::NotFetched);
+    assert_eq!(tool.fetched.unwrap().release, two);
+    assert!(world.is_kept(&two));
+    world.served = served;
+
     let tool = world.look(&[]);
 
-    assert!(!world.store.verified(&three));
-    assert_eq!(tool.outcome, Outcome::Fetched);
-    assert_eq!(tool.fetched.as_ref().unwrap().release, two);
-    assert_eq!(tool.newest.as_ref().unwrap().release, three);
-    assert!(tool.why.unwrap().contains("is installed"));
+    assert_eq!(tool.fetched.unwrap().release, three);
+    assert_eq!(fs::read_dir(world.not_run()).unwrap().count(), 1);
+    assert!(world.is_kept(&three));
 
-    install(&world.store, &two, &c2);
-    assert_eq!(world.look(&[]).fetched.unwrap().release, three);
+    sibling::keep_only(&world.not_run(), None).unwrap();
+    assert!(!world.is_kept(&three));
 }
 
 #[test]
@@ -251,7 +325,8 @@ fn an_unrunnable_newest_is_named_and_the_next_newest_is_stored() {
     assert_eq!(tool.newest.as_ref().unwrap().release, three);
     assert_eq!(tool.fetched.as_ref().unwrap().release, two);
     assert!(tool.why.unwrap().contains("requirement-unmet"));
-    assert!(!world.store.verified(&three));
+    assert!(!world.is_kept(&three));
+    assert!(world.is_kept(&two));
 }
 
 #[test]
@@ -260,7 +335,7 @@ fn a_failed_fetch_is_not_fetched_with_its_reason() {
     let c3 = world.commits[3].clone();
     world.offer(A, &c3, "three", "2026-12-20T09:00:00Z", &[2, 17]);
     for row in &mut world.rows {
-        row.output = "/nonexistent".into();
+        row.output = "nowhere".into();
     }
     let tool = world.look(&[]);
     assert_eq!(tool.outcome, Outcome::NotFetched);
@@ -277,59 +352,97 @@ fn an_installed_release_off_the_published_branch_cannot_be_compared() {
     assert!(why.contains("nothing can be called newer"), "{why}");
 }
 
-/// A tool with one bin and its own name is chosen by the same code as epr.
+/// A tool with its own name and bin is chosen and fetched by the same code as epr, and its
+/// bytes run first when it is installed.
 #[test]
-fn another_tool_is_chosen_by_its_own_bins() {
-    let world = World::new();
-    let (old, new) = (world.commits[1].clone(), world.commits[3].clone());
-    let registry: Registry = serde_json::from_value(serde_json::json!({
-        "version": 1, "tools": {"ark": {"bins": ["ark"]}}
-    }))
-    .unwrap();
-    let store = Store::new(world.tmp.path().join("store/ark"), "ark", &registry).unwrap();
-    let staged = world.tmp.path().join("ark");
-    fs::create_dir_all(&staged).unwrap();
-    fs::write(staged.join("ark"), "#!/bin/sh\n").unwrap();
-    fs::set_permissions(staged.join("ark"), fs::Permissions::from_mode(0o755)).unwrap();
-    let cid = store.release_cid_of(&staged).unwrap();
-    fs::create_dir_all(store.root()).unwrap();
-    fs::rename(&staged, store.root().join(&cid)).unwrap();
-    fs::write(
-        store.root().join(&cid).join("record.json"),
-        serde_json::json!({"cid": cid, "rcid": cid, "tool": "ark", "bins": {"ark": cid},
-            "version": "fixture", "sourceCommit": old, "treeClean": true,
-            "ingestedAt": "2026-12-01T00:00:00Z", "ring": "landed"})
-        .to_string(),
-    )
-    .unwrap();
-    install(&store, &cid, &old);
-    let stated = glibc_at_least(&[2, 17]);
-    let mut ark = row(A, &new, "ARK", "ark", "2026-12-20T09:00:00Z");
-    ark.requires.clone_from(&stated.cid);
-    ark.requires_doc.clone_from(&stated.doc);
-    ark.isa_c.clone_from(&stated.isa_c);
-    let host = host_with_glibc(&[2, 31]);
-    let judges = Judges {
-        payload_format: None,
-        admit: &|_, document| sibling::admit_on(&host, document),
-        fetch: &|_, _| Err("nothing is fetched while choosing".into()),
-        staged: &|_, _| Ok(()),
-    };
-    let offered = Offered {
-        store: &store,
-        bins: &registry.tool("ark").unwrap().bins,
-        repo: &world.repo(),
-        reference: REF,
-        rows: &[ark],
-        me: ME,
-        admits: &|_| true,
-        drew: None,
-    };
-    let Choice::Draw(draw) = choose(&offered, &judges).unwrap() else {
-        panic!("the newer ark is not drawn");
-    };
-    assert_eq!((draw.commit, draw.offers.len()), (new, 1));
-    assert_eq!(draw.offers[0].release, "ARK");
+fn another_tool_is_fetched_by_its_own_bins_without_running_them() {
+    for name in ["ark", "brit"] {
+        let world = World::new();
+        let (old, new) = (world.commits[1].clone(), world.commits[3].clone());
+        let registry: Registry = serde_json::from_value(serde_json::json!({
+            "version": 1, "tools": {name: {"bins": [name]}}
+        }))
+        .unwrap();
+        let store = Store::new(world.tmp.path().join("store").join(name), name, &registry).unwrap();
+        let marker = world.ran();
+        let bytes = |commit: &str| {
+            let dir = world.tmp.path().join(format!("{name}-{commit}"));
+            fs::create_dir_all(&dir).unwrap();
+            let script = format!(
+                "#!/bin/sh\ntouch '{}'\necho {name}\necho 'source HEAD: {commit}'\n",
+                marker.display()
+            );
+            fs::write(dir.join(name), script).unwrap();
+            fs::set_permissions(dir.join(name), fs::Permissions::from_mode(0o755)).unwrap();
+            let cid = store.release_cid_of(&dir).unwrap();
+            (dir, cid)
+        };
+        let (installed, cid) = bytes(&old);
+        fs::create_dir_all(store.root()).unwrap();
+        fs::rename(&installed, store.root().join(&cid)).unwrap();
+        fs::write(
+            store.root().join(&cid).join("record.json"),
+            serde_json::json!({"cid": cid, "rcid": cid, "tool": name, "bins": {name: cid},
+                "version": "fixture", "sourceCommit": old, "treeClean": true,
+                "ingestedAt": "2026-12-01T00:00:00Z", "ring": "landed"})
+            .to_string(),
+        )
+        .unwrap();
+        install(&store, &cid, &old);
+        let (offered_bytes, release) = bytes(&new);
+        let stated = glibc_at_least(&[2, 17]);
+        let mut offer = row(A, &new, &release, name, "2026-12-20T09:00:00Z");
+        offer.requires.clone_from(&stated.cid);
+        offer.requires_doc.clone_from(&stated.doc);
+        offer.isa_c.clone_from(&stated.isa_c);
+        let host = host_with_glibc(&[2, 31]);
+        let judges = Judges {
+            payload_format: None,
+            admit: &|_, document| sibling::admit_on(&host, document),
+            fetch: &|_, dest| {
+                fs::copy(offered_bytes.join(name), dest)
+                    .map(drop)
+                    .map_err(|e| e.to_string())
+            },
+            staged: &|_, _| Ok(()),
+        };
+        let not_run = world.not_run().join(name);
+        let offered = Offered {
+            store: &store,
+            bins: &registry.tool(name).unwrap().bins,
+            repo: &world.repo(),
+            reference: REF,
+            rows: &[offer],
+            me: ME,
+            admits: &|_| true,
+            not_run: &not_run,
+        };
+        let Choice::Draw(draw) = choose(&offered, &judges).unwrap() else {
+            panic!("the newer {name} is not drawn");
+        };
+        let incoming = world.tmp.path().join("incoming");
+        let fetched = fetch(&store, &incoming, &not_run, &draw, &judges).unwrap();
+
+        assert_eq!((&fetched.release, &fetched.commit), (&release, &new));
+        assert!(sibling::is_kept(&store, &not_run, &release));
+        assert!(!store.verified(&release));
+        assert_eq!(store.current_artifact().unwrap().0, cid);
+        assert!(!marker.exists(), "a fetch ran {name}");
+
+        // This epr cannot name the version of an ark, so it installs none.
+        if name == "brit" {
+            let taken = sibling::draw_first(
+                &store,
+                &world.repo(),
+                &new,
+                &incoming,
+                &draw.offers,
+                &judges,
+            );
+            assert!(taken.is_ok());
+            assert!(marker.exists(), "an install did not run {name}");
+        }
+    }
 }
 
 #[test]
@@ -372,12 +485,13 @@ fn seen(outcome: Outcome) -> Record {
             device: None,
         })
     };
-    let found = outcome != Outcome::NoneNewer;
+    let found = !matches!(outcome, Outcome::NoneNewer | Outcome::CouldNotLook);
     Record {
         version: 1,
         last_run: None,
         looked_at: Some("2026-12-22T10:00:00Z".into()),
         could_not_look: None,
+        fetching: None,
         tools: [(
             "epr".to_owned(),
             Tool {
@@ -462,6 +576,12 @@ fn what_could_not_be_seen_never_reads_as_up_to_date() {
             say(&Ok(Some(seen(Outcome::CouldNotLook))), now, &old),
         ),
     ] {
+        let detail = said.detail.join("\n");
+        if case == "one tool" {
+            for part in ["newest available: unknown", "fetched: unknown"] {
+                assert!(detail.contains(part), "{part}\n{detail}");
+            }
+        }
         assert_eq!(said.state, State::Unknown, "{case}");
         assert!(
             !said.line.contains("no newer release"),
@@ -476,14 +596,112 @@ fn what_could_not_be_seen_never_reads_as_up_to_date() {
     }
 }
 
+/// Two tools are fetched one after the other, and the run is killed in the first.
+#[test]
+fn a_fetch_says_whether_it_waits_is_running_or_was_interrupted() {
+    let why = |fetching: Option<Process>| {
+        let mut record = seen(Outcome::NotFetched);
+        let mut waits = Tool::new(Outcome::NotFetched, Some("a gap".into()));
+        waits.draw = Some(Step::Waiting);
+        record.tools.insert("ark".into(), waits);
+        let epr = record.tools.get_mut("epr").unwrap();
+        (epr.draw, epr.why) = (Some(Step::Started), None);
+        record.fetching = fetching;
+        super::report::say_fetches(&mut record);
+        let why = |name: &str| record.tools[name].why.clone().unwrap();
+        (why("epr"), why("ark"))
+    };
+    let (epr, ark) = why(Process::this());
+    assert_eq!(epr, "it is being fetched now");
+    assert_eq!(ark, "its fetch has not started yet; a gap");
+    let another = Process {
+        start_ticks: 1,
+        ..Process::this().unwrap()
+    };
+    for gone in [None, Some(another)] {
+        let (epr, ark) = why(gone);
+        assert_eq!(epr, "its fetch was interrupted");
+        assert_eq!(
+            ark,
+            "the look was interrupted before its fetch started; a gap"
+        );
+    }
+}
+
+#[test]
+fn only_the_fetch_being_tried_is_written_as_started() {
+    let draw = || Draw {
+        tool: Tool::new(Outcome::NotFetched, None),
+        commit: "c".repeat(40),
+        offers: Vec::new(),
+    };
+    let waits = || Tool {
+        draw: Some(Step::Waiting),
+        ..draw().tool
+    };
+    // With no tool registered both fetches fail at once.
+    let look = Look {
+        repo: PathBuf::new(),
+        registry: serde_json::from_value(serde_json::json!({"version": 1, "tools": {}})).unwrap(),
+        tools: [("ark".into(), waits()), ("epr".into(), waits())].into(),
+        draws: vec![("ark".into(), draw()), ("epr".into(), draw())],
+    };
+    let mut saved = Vec::new();
+    look.fetch(&mut |tools| {
+        saved.push((tools["ark"].draw, tools["epr"].draw));
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(
+        saved,
+        [
+            (Some(Step::Started), Some(Step::Waiting)),
+            (None, Some(Step::Started)),
+            (None, None)
+        ]
+    );
+}
+
+fn state_file(dir: &Path) -> PathBuf {
+    let path = dir.join(STATE_DIR).join(STATE_FILE);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    path
+}
+
 #[test]
 fn a_damaged_file_is_an_error_and_an_absent_one_is_not() {
     let dir = tempfile::tempdir().unwrap();
-    assert!(read(dir.path()).unwrap().is_none());
-    for text in ["{\"version\":1,", "{\"version\":2,\"tools\":{}}"] {
-        fs::write(dir.path().join(STATE_FILE), text).unwrap();
-        assert!(read(dir.path()).is_err(), "{text}");
+    assert!(matches!(read(dir.path()), Ok(None)));
+    for text in ["{\"version\":1,", "{\"version\":0,\"tools\":{}}"] {
+        fs::write(state_file(dir.path()), text).unwrap();
+        assert!(
+            matches!(read(dir.path()), Err(Unread::Damaged(_))),
+            "{text}"
+        );
     }
+}
+
+#[test]
+fn a_newer_eprs_file_is_left_as_it_is() {
+    let dir = tempfile::tempdir().unwrap();
+    // Nothing but its version has to be readable.
+    let text = "{\"version\":2,\"tools\":[]}";
+    fs::write(state_file(dir.path()), text).unwrap();
+    let why = look_and_record(dir.path(), dir.path()).unwrap_err();
+    assert!(why.contains("written by a newer epr (version 2)"), "{why}");
+    assert_eq!(fs::read_to_string(state_file(dir.path())).unwrap(), text);
+}
+
+#[test]
+fn a_temporary_file_of_a_killed_run_is_removed() {
+    let dir = tempfile::tempdir().unwrap();
+    let left = state_file(dir.path()).with_file_name(".tmpAbC123");
+    let other = dir.path().join(".tmpAbC123");
+    fs::write(&left, "half").unwrap();
+    fs::write(&other, "another writer's").unwrap();
+    look_and_record(&dir.path().join("nowhere"), dir.path()).unwrap_err();
+    assert!(!left.exists());
+    assert!(other.exists() && state_file(dir.path()).exists());
 }
 
 #[test]
@@ -492,7 +710,9 @@ fn a_look_without_a_checkout_is_written_as_could_not_look() {
     let nowhere = dir.path().join("nowhere");
     let error = look_and_record(&nowhere, dir.path()).unwrap_err();
     assert!(error.starts_with("could not look: "), "{error}");
-    let record = read(dir.path()).unwrap().unwrap();
+    let Ok(Some(record)) = read(dir.path()) else {
+        panic!("nothing was written");
+    };
     assert!(record.could_not_look.unwrap().why.contains("main checkout"));
     assert_eq!(record.looked_at, None);
     let run = record.last_run.unwrap();
@@ -507,7 +727,7 @@ fn a_second_updater_stops_at_the_lock() {
     assert!(held.is_some());
     let said = look_and_record(dir.path(), dir.path()).unwrap();
     assert!(said.contains("another look is running"), "{said}");
-    assert!(read(dir.path()).unwrap().is_none());
+    assert!(matches!(read(dir.path()), Ok(None)));
 }
 
 #[test]

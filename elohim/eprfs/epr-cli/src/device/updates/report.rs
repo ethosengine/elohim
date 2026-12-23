@@ -4,7 +4,7 @@ use super::super::{
     arrival::{Check, State},
     arrival_work,
 };
-use super::{Build, Outcome, Record, Tool};
+use super::{Build, Outcome, Process, Record, Step, Tool};
 use crate::actor::short_did;
 use chrono::{DateTime, Utc};
 use elohim_device_runtime::bin_store::{Registry, Store};
@@ -26,7 +26,32 @@ pub(super) struct Said {
 type Stored = Result<Option<Record>, String>;
 
 fn stored() -> Stored {
-    super::read(&arrival_work::worker_dir().map_err(|e| e.to_string())?)
+    let dir = arrival_work::worker_dir().map_err(|e| e.to_string())?;
+    let mut record = super::read(&dir).map_err(super::Unread::why)?;
+    if let Some(record) = &mut record {
+        say_fetches(record);
+    }
+    Ok(record)
+}
+
+/// Say how far each chosen fetch is, from whether the run that chose it still works.
+pub(super) fn say_fetches(record: &mut Record) {
+    let running = record.fetching.as_ref().is_some_and(Process::is_running);
+    for tool in record.tools.values_mut() {
+        let Some(step) = tool.draw else {
+            continue;
+        };
+        let how = match (step, running) {
+            (Step::Waiting, true) => "its fetch has not started yet",
+            (Step::Started, true) => "it is being fetched now",
+            (Step::Waiting, false) => "the look was interrupted before its fetch started",
+            (Step::Started, false) => "its fetch was interrupted",
+        };
+        tool.why = Some(match tool.why.take() {
+            Some(why) => format!("{how}; {why}"),
+            None => how.into(),
+        });
+    }
 }
 
 fn say_now(record: &Stored) -> Said {
@@ -210,10 +235,15 @@ fn tool_detail(tool: &Tool) -> Vec<String> {
     if tool.outcome == Outcome::Skipped {
         return Vec::new();
     }
+    let (none, not_here) = if tool.outcome == Outcome::CouldNotLook {
+        ("unknown", "unknown")
+    } else {
+        ("none newer", "no")
+    };
     let mut lines = vec![
         format!("  installed: {}", build(&tool.installed, "unknown")),
-        format!("  newest available: {}", build(&tool.newest, "none newer")),
-        format!("  fetched: {}", build(&tool.fetched, "no")),
+        format!("  newest available: {}", build(&tool.newest, none)),
+        format!("  fetched: {}", build(&tool.fetched, not_here)),
     ];
     lines.extend(tool.why.iter().map(|why| format!("  why: {why}")));
     lines.extend(

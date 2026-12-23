@@ -5448,7 +5448,7 @@ fn arks_for(berth: &Path) -> Vec<u32> {
 }
 
 /// `(state, start ticks)` from `/proc/<pid>/stat`, past the parenthesised command name.
-fn proc_stat(pid: u32) -> Option<(char, u64)> {
+pub(super) fn proc_stat(pid: u32) -> Option<(char, u64)> {
     let stat = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
     let rest = stat.get(stat.rfind(')')? + 2..)?;
     let fields: Vec<&str> = rest.split_whitespace().collect();

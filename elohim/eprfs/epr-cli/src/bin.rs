@@ -868,6 +868,8 @@ pub(crate) mod sibling {
     use super::{Refusal, Store};
     use serde_json::Value;
     use std::path::Path;
+    #[cfg(feature = "peer")]
+    use std::path::PathBuf;
 
     /// The knob that makes a host that can build draw from a sibling first.
     #[cfg(feature = "peer")]
@@ -1406,6 +1408,9 @@ pub(crate) mod sibling {
             payload_format,
             admit: &|_bin, document| admit_on(&host, document),
             fetch: &|output, dest| {
+                if not_run_dir(tool).is_ok_and(|not_run| from_kept(&not_run, output, dest)) {
+                    return Ok(());
+                }
                 crate::artifact::fetch_output(repo, output, dest).map_err(|e| e.to_string())
             },
             staged: &|bin, bytes| staged_admit(&host, bin, bytes),
@@ -1462,20 +1467,28 @@ pub(crate) mod sibling {
         offers: &[Offer],
         judges: &Judges<'_>,
     ) -> Result<Value, Draw> {
+        let offer = first_admissible(commit, offers, judges)?;
+        take(
+            store,
+            repo,
+            commit,
+            incoming,
+            offer,
+            judges.fetch,
+            judges.staged,
+        )
+    }
+
+    #[cfg(feature = "peer")]
+    fn first_admissible<'a>(
+        commit: &str,
+        offers: &'a [Offer],
+        judges: &Judges<'_>,
+    ) -> Result<&'a Offer, Draw> {
         let mut gaps = Vec::new();
         for offer in offers {
             match admissible(offer, judges.payload_format, judges.admit) {
-                Ok(()) => {
-                    return take(
-                        store,
-                        repo,
-                        commit,
-                        incoming,
-                        offer,
-                        judges.fetch,
-                        judges.staged,
-                    )
-                }
+                Ok(()) => return Ok(offer),
                 Err(gap) => gaps.push(gap),
             }
         }
@@ -1493,6 +1506,77 @@ pub(crate) mod sibling {
                 older.join("; ")
             )
         }))
+    }
+
+    /// Where an unattended fetch keeps the bytes of `tool`, which nothing here has run. It is
+    /// outside every store, so no epr can take them for a held release or make them current: an
+    /// install copies them from here instead of from the sibling, and then does all it does with
+    /// bytes from a sibling.
+    #[cfg(feature = "peer")]
+    pub(crate) fn not_run_dir(tool: &str) -> Result<PathBuf, String> {
+        elohim_device_runtime::layout::resolve()
+            .and_then(|layout| layout.incoming())
+            .map(|incoming| incoming.join("not-run").join(tool))
+            .map_err(|e| e.to_string())
+    }
+
+    /// Fetch and check the first admissible offer as [`draw_first`] does, but run nothing: its
+    /// bytes go to `not_run`, in place of any kept there before.
+    #[cfg(feature = "peer")]
+    pub(crate) fn keep_first<'a>(
+        store: &Store,
+        commit: &str,
+        incoming: &Path,
+        offers: &'a [Offer],
+        judges: &Judges<'_>,
+        not_run: &Path,
+    ) -> Result<&'a Offer, Draw> {
+        let offer = first_admissible(commit, offers, judges)?;
+        let (staging, _) = stage(store, commit, incoming, offer, judges.fetch, judges.staged)?;
+        std::fs::create_dir_all(not_run)
+            .and_then(|()| keep_only(not_run, None))
+            .and_then(|()| std::fs::rename(staging.path(), not_run.join(&offer.release)))
+            .map_err(|e| Draw::Gap(format!("local-store: {}: {e}", not_run.display())))?;
+        Ok(offer)
+    }
+
+    /// Whether `not_run` keeps the exact bytes of `release`.
+    #[cfg(feature = "peer")]
+    pub(crate) fn is_kept(store: &Store, not_run: &Path, release: &str) -> bool {
+        names_one_release(release)
+            && store
+                .release_cid_of(&not_run.join(release))
+                .is_ok_and(|made| made == release)
+    }
+
+    /// Remove every release from `not_run` but `release`.
+    #[cfg(feature = "peer")]
+    pub(crate) fn keep_only(not_run: &Path, release: Option<&str>) -> std::io::Result<()> {
+        let entries = match std::fs::read_dir(not_run) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            entries => entries?,
+        };
+        for entry in entries {
+            let entry = entry?;
+            if entry.file_name().to_str() != release {
+                std::fs::remove_dir_all(entry.path())?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Copy one bin from `not_run` to `dest` when it is exactly `output`.
+    #[cfg(feature = "peer")]
+    pub(crate) fn from_kept(not_run: &Path, output: &str, dest: &Path) -> bool {
+        let (Ok(releases), Some(bin)) = (std::fs::read_dir(not_run), dest.file_name()) else {
+            return false;
+        };
+        releases.flatten().any(|release| {
+            std::fs::read(release.path().join(bin)).is_ok_and(|bytes| {
+                eprfs_core::BlobCid::compute_bytes(&bytes).to_string() == output
+                    && std::fs::write(dest, &bytes).is_ok()
+            })
+        })
     }
 
     /// Judge one verified requirement document against this host's observation, with the
@@ -1682,9 +1766,73 @@ pub(crate) mod sibling {
         )
     }
 
-    /// Draw `offer`'s bins with `fetch` (exact output CID to destination), refuse bytes that do
-    /// not make the release it named, judge what the staged bytes require with `staged` before
-    /// either is executed, and ingest them as the sibling's.
+    /// Bring `offer`'s bins into a directory of their own with `fetch` (exact output CID to
+    /// destination), refuse bytes that do not make the release it named, and judge what they
+    /// require with `staged`. Nothing is executed. The second value is the bytes received.
+    #[cfg(feature = "peer")]
+    fn stage(
+        store: &Store,
+        commit: &str,
+        incoming: &Path,
+        offer: &Offer,
+        fetch: &dyn Fn(&str, &Path) -> Result<(), String>,
+        staged: &Admit<'_>,
+    ) -> Result<(tempfile::TempDir, u64), Draw> {
+        use std::os::unix::fs::PermissionsExt;
+        if !names_one_release(&offer.release) {
+            return Err(Draw::Gap(format!(
+                "no-offer: {} named a release that is not one CID token",
+                offer.device
+            )));
+        }
+        // Concurrent prep and the detached arrival worker must never remove each other's bytes.
+        std::fs::create_dir_all(incoming)
+            .map_err(|e| Draw::Gap(format!("local-store: {}: {e}", incoming.display())))?;
+        let staging = tempfile::Builder::new()
+            .prefix("sibling-")
+            .tempdir_in(incoming)
+            .map_err(|e| Draw::Gap(format!("local-store: {}: {e}", incoming.display())))?;
+        let dir = staging.path();
+        let mut received_bytes = 0;
+        for (bin, output) in &offer.outputs {
+            let dest = dir.join(bin);
+            fetch(output, &dest).map_err(Draw::Gap)?;
+            std::fs::set_permissions(&dest, std::fs::Permissions::from_mode(0o755))
+                .map_err(|e| Draw::Gap(format!("local-store: {}: {e}", dest.display())))?;
+        }
+        let fetched = store.release_cid_of(dir).map_err(Draw::Refused)?;
+        if fetched != offer.release {
+            return Err(mismatch(offer, commit, &fetched));
+        }
+        for bin in offer.outputs.keys() {
+            let path = dir.join(bin);
+            let bytes = std::fs::read(&path)
+                .map_err(|e| Draw::Gap(format!("local-store: {}: {e}", path.display())))?;
+            received_bytes += bytes.len() as u64;
+            staged(bin, &bytes).map_err(|why| {
+                Draw::Gap(format!(
+                    "statement-understated: {bin} of release {} from {}: what its drawn \
+                     bytes require, re-extracted here before running either, is unmet: \
+                     {why}; nothing was ingested",
+                    offer.release, offer.device
+                ))
+            })?;
+        }
+        Ok((staging, received_bytes))
+    }
+
+    #[cfg(feature = "peer")]
+    fn mismatch(offer: &Offer, commit: &str, made: &str) -> Draw {
+        Draw::Refused(refused(
+            "sibling-release-mismatch",
+            format!(
+                "{} offered release {} for {commit}; the drawn bytes make {made}",
+                offer.device, offer.release
+            ),
+        ))
+    }
+
+    /// [`stage`] `offer`, then run what it brought and ingest it as the sibling's.
     #[cfg(feature = "peer")]
     pub(crate) fn take(
         store: &Store,
@@ -1695,104 +1843,54 @@ pub(crate) mod sibling {
         fetch: &dyn Fn(&str, &Path) -> Result<(), String>,
         staged: &Admit<'_>,
     ) -> Result<Value, Draw> {
-        use std::os::unix::fs::PermissionsExt;
-        if !names_one_release(&offer.release) {
-            return Err(Draw::Gap(format!(
-                "no-offer: {} named a release that is not one CID token",
-                offer.device
-            )));
-        }
         let Some(primary) = offer.bins.first() else {
             return Err(Draw::Gap("no-offer: the tool declares no bin".into()));
         };
-        // Concurrent prep and the detached arrival worker must never remove each other's bytes.
-        std::fs::create_dir_all(incoming)
-            .map_err(|e| Draw::Gap(format!("local-store: {}: {e}", incoming.display())))?;
-        let staging = tempfile::Builder::new()
-            .prefix("sibling-")
-            .tempdir_in(incoming)
-            .map_err(|e| Draw::Gap(format!("local-store: {}: {e}", incoming.display())))?;
-        let dir = staging.path();
         let started = std::time::Instant::now();
-        let mut received_bytes = 0;
-        let result = (|| {
-            for (bin, output) in &offer.outputs {
-                let dest = dir.join(bin);
-                fetch(output, &dest).map_err(Draw::Gap)?;
-                std::fs::set_permissions(&dest, std::fs::Permissions::from_mode(0o755))
-                    .map_err(|e| Draw::Gap(format!("local-store: {}: {e}", dest.display())))?;
-            }
-            let fetched = store.release_cid_of(dir).map_err(Draw::Refused)?;
-            let mismatch = |made: &str| {
-                Draw::Refused(refused(
-                    "sibling-release-mismatch",
-                    format!(
-                        "{} offered release {} for {commit}; the drawn bytes make {made}",
-                        offer.device, offer.release
-                    ),
+        let (staging, received_bytes) = stage(store, commit, incoming, offer, fetch, staged)?;
+        let dir = staging.path();
+        // Row 29.2: before ingest executes either bin, the staged epr runs its own bundled C.
+        // A signal death (an instruction this CPU lacks), a timeout or any non-zero exit (a
+        // release from before the exercise has no such verb) leaves nothing ingested.
+        // The exercise is a verb of epr's own; any other tool is run first by ingest.
+        let program = dir.join(primary);
+        if primary == "epr" {
+            crate::exercise::judge(&program, crate::exercise::TIMEOUT).map_err(|verdict| {
+                Draw::Gap(format!(
+                    "exercise-failed: {primary} of release {} from {}: the staged bytes' \
+                     {verdict}; nothing was ingested; cure: {ISA_C_CURE}",
+                    offer.release, offer.device
                 ))
-            };
-            if fetched != offer.release {
-                return Err(mismatch(&fetched));
-            }
-            for bin in offer.outputs.keys() {
-                let path = dir.join(bin);
-                let bytes = std::fs::read(&path)
-                    .map_err(|e| Draw::Gap(format!("local-store: {}: {e}", path.display())))?;
-                received_bytes += bytes.len() as u64;
-                staged(bin, &bytes).map_err(|why| {
-                    Draw::Gap(format!(
-                        "statement-understated: {bin} of release {} from {}: what its drawn \
-                         bytes require, re-extracted here before running either, is unmet: \
-                         {why}; nothing was ingested",
-                        offer.release, offer.device
-                    ))
-                })?;
-            }
-            // Row 29.2: before ingest executes either bin, the staged epr runs its own bundled C.
-            // A signal death (an instruction this CPU lacks), a timeout or any non-zero exit (a
-            // release from before the exercise has no such verb) leaves nothing ingested.
-            // The exercise is a verb of epr's own; any other tool is run first by ingest.
-            let program = dir.join(primary);
-            if primary == "epr" {
-                crate::exercise::judge(&program, crate::exercise::TIMEOUT).map_err(|verdict| {
-                    Draw::Gap(format!(
-                        "exercise-failed: {primary} of release {} from {}: the staged bytes' \
-                         {verdict}; nothing was ingested; cure: {ISA_C_CURE}",
-                        offer.release, offer.device
-                    ))
-                })?;
-            }
-            let release = store
-                .ingest(
-                    &program,
-                    &super::IngestOptions {
-                        repo: Some(repo.into()),
-                        source_commit: Some(commit.into()),
-                        gate_run: Some(format!("sibling:{}", offer.device)),
-                        tree_clean: Some(true),
-                        closure: false,
-                        payload_formats: offer
-                            .requires
-                            .get("epr")
-                            .and_then(|statement| statement.payload_formats.clone()),
-                    },
-                )
-                // The bytes made the release the sibling named and this device's store still
-                // would not take them (a sibling of another architecture cannot be probed here).
-                // Nothing was ingested, so the follow may build.
-                .map_err(|refusal| {
-                    Draw::Gap(format!(
-                        "store-refused: {}: {}",
-                        refusal.kind, refusal.detail
-                    ))
-                })?;
-            if release.cid != offer.release {
-                return Err(mismatch(&release.cid));
-            }
-            Ok(release.provenance.gate_run)
-        })();
-        let gate_run = result?;
+            })?;
+        }
+        let release = store
+            .ingest(
+                &program,
+                &super::IngestOptions {
+                    repo: Some(repo.into()),
+                    source_commit: Some(commit.into()),
+                    gate_run: Some(format!("sibling:{}", offer.device)),
+                    tree_clean: Some(true),
+                    closure: false,
+                    payload_formats: offer
+                        .requires
+                        .get("epr")
+                        .and_then(|statement| statement.payload_formats.clone()),
+                },
+            )
+            // The bytes made the release the sibling named and this device's store still
+            // would not take them (a sibling of another architecture cannot be probed here).
+            // Nothing was ingested, so the follow may build.
+            .map_err(|refusal| {
+                Draw::Gap(format!(
+                    "store-refused: {}: {}",
+                    refusal.kind, refusal.detail
+                ))
+            })?;
+        if release.cid != offer.release {
+            return Err(mismatch(offer, commit, &release.cid));
+        }
+        let gate_run = release.provenance.gate_run;
         let seconds = started.elapsed().as_secs_f64();
         eprintln!(
             "follow: drew {} release {} from {} in {seconds:.1} s",
