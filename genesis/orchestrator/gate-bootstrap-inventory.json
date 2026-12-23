@@ -240,7 +240,7 @@
     },
     "genesis/orchestrator/gate-preflight.mjs": {
       "mode": "100644",
-      "sha256": "bc1e2f1f8b12c997dc1a36d69b284a190479eda68645577d36db5f1d47fe2535",
+      "sha256": "ae97d8da324483ab95fd982f4fb104d8bf41c20383a47edd2c143e193a2fd5de",
       "site": "literal fleet, document, station-tick and station-check imports; registry, attested list and policy data"
     },
     "genesis/orchestrator/gate-python-reads.mjs": {

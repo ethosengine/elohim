@@ -239,6 +239,27 @@ test('cargo-locks: any cargo input in the push, no change list, or an unreadable
   assert.equal(cargoInputChange(['a.md'], { root }), '.gitmodules (unreadable)');
 });
 
+// 2026-12-22: with no toolchain on the device both rows named the wrong trouble or the wrong repair.
+const NO_TOOLCHAIN = "error: toolchain '9.9.9-x86_64-unknown-linux-gnu' is not installed\nhelp: run `rustup toolchain install` to install it";
+
+test('a toolchain that is not installed: cargo-lock and cargo-deny warn, and the cure is its install', (t) => {
+  const root = cargoTree(t);
+  const spawn = cmd => (cmd === 'cargo' ? { status: 1, stdout: '', stderr: NO_TOOLCHAIN } : { status: 0, stdout: '/x/cargo-deny' });
+  const install = 'rustup toolchain install 9.9.9-x86_64-unknown-linux-gnu';
+  const [lock] = checkCargoLocks({ root, projects: [pa], spawn });
+  assert.deepEqual([lock.level, lock.cure], ['WARN', install]);
+  const deny = checkCargoDeny({ root, projects: [pa], spawn });
+  assert.deepEqual([deny.level, deny.cure], ['WARN', install]);
+  assert.doesNotMatch(deny.why, /violation/);
+});
+
+test('any other cargo-deny failure is still a boundary refusal, and any other cargo-lock failure keeps its cure', (t) => {
+  const root = cargoTree(t);
+  const spawn = cmd => (cmd === 'cargo' ? { status: 1, stdout: '', stderr: 'error[banned]: crate x is not allowed' } : { status: 0 });
+  assert.equal(checkCargoDeny({ root, projects: [pa], spawn }).level, 'REFUSED');
+  assert.match(checkCargoLocks({ root, projects: [pa], spawn })[0].cure, /^cargo metadata --locked/);
+});
+
 test('cargo-locks: under runPreflight a fallback range (GATE_NARROW_BASE=none) is no change list', (t) => {
   const root = cargoTree(t);
   put(root, '.gitmodules', '');

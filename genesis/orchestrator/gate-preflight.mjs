@@ -518,6 +518,12 @@ export function checkReadSets({ root, projects, registry, changed = null, read =
     'declare each with `// gate-reads: <repo-relative path>` beside the read; check: node genesis/orchestrator/gate-input-audit.mjs <project>');
 }
 
+/** The install that cures cargo's "toolchain '<name>' is not installed", or null for any other failure. */
+function toolchainInstall(stderr) {
+  const absent = /toolchain '([^'\s]+)' is not installed/.exec(String(stderr ?? ''));
+  return absent ? `rustup toolchain install ${absent[1]}` : null;
+}
+
 /**
  * Moved from after ALL CLEAR, keeping its scope: any non-empty selection, whenever installed.
  * Thin-device station 3: with a change list that holds no cargo input (cargoInputChange) and no
@@ -537,6 +543,10 @@ export function checkCargoDeny({ root, projects, spawn = spawnSync, changed = nu
   }
   const r = spawn('cargo', ['deny', '--manifest-path', 'elohim/Cargo.toml', 'check', 'bans'], { cwd: root, encoding: 'utf8', env: { ...process.env, ...RUSTUP_GUARD } });
   if (r.status === 0) return row('cargo-deny-bans', 'ok');
+  const install = toolchainInstall(r.stderr);
+  if (install) {
+    return row('cargo-deny-bans', 'WARN', 'the Rust toolchain is not installed, so the deny.toml boundary is not checked on this device (CI still checks it)', install);
+  }
   const tail = String(r.stderr || r.stdout).trim().split('\n').filter(Boolean).slice(-2).join(' | ');
   return row('cargo-deny-bans', 'REFUSED', `deny.toml boundary violation — ${tail}`, 'see deny.toml; cargo deny --manifest-path elohim/Cargo.toml check bans');
 }
@@ -618,7 +628,7 @@ export function checkCargoLocks({ root, projects, spawn = spawnSync, env = proce
         `cargo update --workspace --offline --manifest-path ${ws}/Cargo.toml, then commit the lockfile with the manifest change`));
     } else {
       rows.push(row(name, 'WARN', `could not check ${ws}/Cargo.lock offline (not a lock mismatch) — ${first || 'cargo unavailable'}`,
-        `cargo metadata --locked --format-version 1 --manifest-path ${ws}/Cargo.toml > /dev/null`));
+        toolchainInstall(err) ?? `cargo metadata --locked --format-version 1 --manifest-path ${ws}/Cargo.toml > /dev/null`));
     }
   }
   return rows;
