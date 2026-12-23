@@ -1,0 +1,383 @@
+{
+  "about": [
+    "Rows of get_proven_attestations_for_subject and the count they give. The storage reader",
+    "and genesis/a2o/scripts/release-votes.ts both run every case, in this order and reversed.",
+    "Each row is `row` with the named fields replaced, also inside metadata; metadata is sent as",
+    "the text metadata_json."
+  ],
+  "release": "release-abc",
+  "builder": "uhCAkBuilder",
+  "row": {
+    "cid": "pass-3",
+    "content_id": "attest-attestation:device-health-uhCAkAlice-release-abc",
+    "attestation_kind": "attestation:device-health",
+    "issuer_cid": "uhCAkAlice",
+    "title": "Release soak: release-abc on home-server",
+    "description": "soak report",
+    "metadata": {
+      "attestation_kind": "attestation:device-health",
+      "subject_cid": "release-abc",
+      "subject_kind": "content",
+      "proof_evidence": {
+        "class": "witness",
+        "kind": "release-soak",
+        "releaseCid": "release-abc",
+        "deviceArchetype": "home-server",
+        "outcome": "pass"
+      },
+      "evidence_json": {
+        "summary_metric": {
+          "device_id": "device"
+        }
+      }
+    },
+    "issued_seq": 3,
+    "withdrawn": false,
+    "newer_unread": false
+  },
+  "attestations": {
+    "pass at 3": {},
+    "pass at 8": {"cid": "pass-8", "issued_seq": 8},
+    "fail at 3": {"cid": "fail-3", "metadata": {"proof_evidence": {"outcome": "fail"}}},
+    "fail at 8": {"cid": "fail-8", "metadata": {"proof_evidence": {"outcome": "fail"}}, "issued_seq": 8},
+    "pass at 12": {"cid": "pass-12", "issued_seq": 12},
+    "fail at 8, withdrawn": {"cid": "fail-8", "metadata": {"proof_evidence": {"outcome": "fail"}}, "issued_seq": 8, "withdrawn": true},
+    "pass at 8, withdrawn": {"cid": "pass-8", "issued_seq": 8, "withdrawn": true},
+    "fail at 8, something later unread": {"cid": "fail-8", "metadata": {"proof_evidence": {"outcome": "fail"}}, "issued_seq": 8, "newer_unread": true},
+    "pass at 3, something later unread": {"newer_unread": true},
+    "revocation of fail-8": {"cid": "revokes-fail-8", "title": "Revocation", "description": "Revoked by its issuer", "metadata": {"proof_evidence": {"kind": null, "releaseCid": null, "deviceArchetype": null, "outcome": null}, "revocation": {"reason": "probe was wrong", "supersedes_cid": "fail-8"}}, "issued_seq": 10},
+    "revocation at 8 of a report not known here": {"cid": "revokes-gone", "title": "Revocation", "description": "Revoked by its issuer", "metadata": {"proof_evidence": {"kind": null, "releaseCid": null, "deviceArchetype": null, "outcome": null}, "revocation": {"reason": "probe was wrong", "supersedes_cid": "gone"}}, "issued_seq": 8},
+    "revocation of pass-3": {"cid": "revokes-pass-3", "title": "Revocation", "description": "Revoked by its issuer", "metadata": {"proof_evidence": {"kind": null, "releaseCid": null, "deviceArchetype": null, "outcome": null}, "revocation": {"reason": "probe was wrong", "supersedes_cid": "pass-3"}}, "issued_seq": 10},
+    "revocation of pass-3, withdrawn": {"cid": "revokes-pass-3", "title": "Revocation", "description": "Revoked by its issuer", "metadata": {"proof_evidence": {"kind": null, "releaseCid": null, "deviceArchetype": null, "outcome": null}, "revocation": {"reason": "probe was wrong", "supersedes_cid": "pass-3"}}, "issued_seq": 10, "withdrawn": true},
+    "revocation that names nothing": {"cid": "revokes-nothing", "title": "Revocation", "metadata": {"proof_evidence": {"kind": null, "releaseCid": null, "deviceArchetype": null, "outcome": null}, "revocation": {"reason": "?"}}, "issued_seq": 10},
+    "Bob's revocation of pass-3": {"cid": "bob-revokes", "content_id": "attest-attestation:device-health-uhCAkBob-release-abc", "issuer_cid": "uhCAkBob", "title": "Revocation", "description": "Revoked by its issuer", "metadata": {"proof_evidence": {"kind": null, "releaseCid": null, "deviceArchetype": null, "outcome": null}, "revocation": {"reason": "probe was wrong", "supersedes_cid": "pass-3"}}, "issued_seq": 10},
+    "first at 3": {"cid": "first-3", "metadata": {"proof_evidence": {"note": "first"}}},
+    "first again at 5": {"cid": "first-5", "metadata": {"proof_evidence": {"note": "first"}}, "issued_seq": 5},
+    "second at 6": {"cid": "second-6", "metadata": {"proof_evidence": {"note": "second"}}, "issued_seq": 6},
+    "first at 12": {"cid": "first-12", "metadata": {"proof_evidence": {"note": "first"}}, "issued_seq": 12},
+    "old revocation of first": {"cid": "old-first", "title": "Revocation: Release soak: release-abc on home-server", "description": "Revoked: probe was wrong", "metadata": {"proof_evidence": {"note": "first"}}, "issued_seq": 10},
+    "old revocation of second": {"cid": "old-second", "title": "Revocation: Release soak: release-abc on home-server", "description": "Revoked: probe was wrong", "metadata": {"proof_evidence": {"note": "second"}}, "issued_seq": 10},
+    "old revocation at the place of pass at 8": {"cid": "old-pass-8", "title": "Revocation: Release soak: release-abc on home-server", "description": "Revoked: probe was wrong", "issued_seq": 8},
+    "old revocation of second at 8": {"cid": "old-second-8", "title": "Revocation: Release soak: release-abc on home-server", "description": "Revoked: probe was wrong", "metadata": {"proof_evidence": {"note": "second"}}, "issued_seq": 8},
+    "Bob's old revocation of first": {"cid": "bob-old-first", "content_id": "attest-attestation:device-health-uhCAkBob-release-abc", "issuer_cid": "uhCAkBob", "title": "Revocation: Release soak: release-abc on home-server", "description": "Revoked: probe was wrong", "metadata": {"proof_evidence": {"note": "first"}}, "issued_seq": 10},
+    "pass titled as a revocation": {"cid": "titled-pass", "title": "Revocation: Release soak: release-abc on home-server", "description": "soak pass", "issued_seq": 10},
+    "vote titled as a revocation": {"cid": "titled-vote", "title": "Revocation: Release soak: release-abc on home-server", "description": "Revoked: probe was wrong", "metadata": {"vote_value": "approve"}, "issued_seq": 10},
+    "expiring report titled as a revocation": {"cid": "titled-expiring", "title": "Revocation: Release soak: release-abc on home-server", "description": "Revoked: probe was wrong", "metadata": {"expires_at": "2027-01-01T00:00:00Z"}, "issued_seq": 10},
+    "governance report titled as a revocation": {"cid": "titled-governance", "title": "Revocation: Release soak: release-abc on home-server", "description": "Revoked: probe was wrong", "metadata": {"parent_governance_action_cid": "action"}, "issued_seq": 10},
+    "Bob's pass": {"cid": "bob-pass", "content_id": "attest-attestation:device-health-uhCAkBob-release-abc", "issuer_cid": "uhCAkBob", "metadata": {"proof_evidence": {"deviceArchetype": "workstation"}}, "issued_seq": 4},
+    "the builder's pass": {"cid": "builder-pass", "content_id": "attest-attestation:device-health-uhCAkBuilder-release-abc", "issuer_cid": "uhCAkBuilder", "issued_seq": 4},
+    "the builder's fail at the same place": {"cid": "builder-fail", "content_id": "attest-attestation:device-health-uhCAkBuilder-release-abc", "issuer_cid": "uhCAkBuilder", "metadata": {"proof_evidence": {"outcome": "fail"}}, "issued_seq": 4},
+    "health row at 9": {"cid": "health-9", "metadata": {"proof_evidence": {"operator_agent": "a", "kind": null, "releaseCid": null, "deviceArchetype": null, "outcome": null}}, "issued_seq": 9},
+    "health row at 9, withdrawn": {"cid": "health-9", "metadata": {"proof_evidence": {"operator_agent": "a", "kind": null, "releaseCid": null, "deviceArchetype": null, "outcome": null}}, "issued_seq": 9, "withdrawn": true},
+    "build report at 9": {"cid": "build-9", "metadata": {"proof_evidence": {"kind": "release-build", "deviceArchetype": null}}, "issued_seq": 9},
+    "copy of Bob's pass": {"cid": "copy-9", "content_id": "attest-attestation:device-health-uhCAkBob-release-abc", "issued_seq": 9},
+    "copy of Bob's pass, withdrawn": {"cid": "copy-9", "content_id": "attest-attestation:device-health-uhCAkBob-release-abc", "issued_seq": 9, "withdrawn": true},
+    "pass for another release": {"cid": "other-release", "metadata": {"proof_evidence": {"releaseCid": "release-other"}}, "issued_seq": 5},
+    "pass on an archetype named constructor": {"cid": "constructor", "metadata": {"proof_evidence": {"deviceArchetype": "constructor"}}},
+    "Bob's pass on an archetype named __proto__": {"cid": "proto", "content_id": "attest-attestation:device-health-uhCAkBob-release-abc", "issuer_cid": "uhCAkBob", "metadata": {"proof_evidence": {"deviceArchetype": "__proto__"}}},
+    "pass on no archetype": {"cid": "no-archetype", "metadata": {"proof_evidence": {"deviceArchetype": null}}},
+    "first on another device at 6": {"cid": "other-metric-6", "metadata": {"proof_evidence": {"note": "first"}, "evidence_json": {"summary_metric": {"device_id": "other device"}}}, "issued_seq": 6}
+  },
+  "cases": [
+    {
+      "name": "a later fail replaces a pass",
+      "attestations": ["pass at 3", "fail at 8"],
+      "unproven": 0,
+      "expected": {"qualifying": 0, "total": 1, "builderExcluded": 0, "failed": 1, "provenanceMismatched": 0, "unresolved": 0, "byArchetype": {}}
+    },
+    {
+      "name": "a later pass replaces a fail",
+      "attestations": ["fail at 3", "pass at 8"],
+      "unproven": 0,
+      "expected": {"qualifying": 1, "total": 1, "builderExcluded": 0, "failed": 0, "provenanceMismatched": 0, "unresolved": 0, "byArchetype": {"home-server": 1}}
+    },
+    {
+      "name": "a withdrawn newest fail leaves no vote",
+      "attestations": ["pass at 3", "fail at 8", "revocation of fail-8"],
+      "unproven": 0,
+      "expected": {"qualifying": 0, "total": 0, "builderExcluded": 0, "failed": 0, "provenanceMismatched": 0, "unresolved": 0, "byArchetype": {}}
+    },
+    {
+      "name": "a newest fail whose link was deleted leaves no vote",
+      "attestations": ["pass at 3", "fail at 8, withdrawn"],
+      "unproven": 0,
+      "expected": {"qualifying": 0, "total": 0, "builderExcluded": 0, "failed": 0, "provenanceMismatched": 0, "unresolved": 0, "byArchetype": {}}
+    },
+    {
+      "name": "a newest pass whose link was deleted leaves no vote",
+      "attestations": ["pass at 3", "pass at 8, withdrawn"],
+      "unproven": 0,
+      "expected": {"qualifying": 0, "total": 0, "builderExcluded": 0, "failed": 0, "provenanceMismatched": 0, "unresolved": 0, "byArchetype": {}}
+    },
+    {
+      "name": "a report after a withdrawal is a vote again",
+      "attestations": ["pass at 3", "fail at 8", "revocation of fail-8", "pass at 12"],
+      "unproven": 0,
+      "expected": {"qualifying": 1, "total": 1, "builderExcluded": 0, "failed": 0, "provenanceMismatched": 0, "unresolved": 0, "byArchetype": {"home-server": 1}}
+    },
+    {
+      "name": "the withdrawal of an older pass changes nothing",
+      "attestations": ["pass at 3", "fail at 8", "revocation of pass-3"],
+      "unproven": 0,
+      "expected": {"qualifying": 0, "total": 1, "builderExcluded": 0, "failed": 1, "provenanceMismatched": 0, "unresolved": 0, "byArchetype": {}}
+    },
+    {
+      "name": "the withdrawal of an older pass leaves a newer pass",
+      "attestations": ["pass at 3", "pass at 8", "revocation of pass-3"],
+      "unproven": 0,
+      "expected": {"qualifying": 1, "total": 1, "builderExcluded": 0, "failed": 0, "provenanceMismatched": 0, "unresolved": 0, "byArchetype": {"home-server": 1}}
+    },
+    {
+      "name": "a withdrawn revocation does not bring the vote back",
+      "attestations": ["pass at 3", "revocation of pass-3, withdrawn"],
+      "unproven": 0,
+      "expected": {"qualifying": 0, "total": 0, "builderExcluded": 0, "failed": 0, "provenanceMismatched": 0, "unresolved": 0, "byArchetype": {}}
+    },
+    {
+      "name": "a revocation that names nothing revokes nothing",
+      "attestations": ["pass at 3", "revocation that names nothing"],
+      "unproven": 0,
+      "expected": {"qualifying": 1, "total": 1, "builderExcluded": 0, "failed": 0, "provenanceMismatched": 0, "unresolved": 0, "byArchetype": {"home-server": 1}}
+    },
+    {
+      "name": "another issuer's revocation revokes nothing",
+      "attestations": ["pass at 3", "Bob's revocation of pass-3"],
+      "unproven": 0,
+      "expected": {"qualifying": 1, "total": 1, "builderExcluded": 0, "failed": 0, "provenanceMismatched": 0, "unresolved": 0, "byArchetype": {"home-server": 1}}
+    },
+    {
+      "name": "a revocation of a report not known here may be of a newer one",
+      "attestations": ["pass at 3", "revocation of fail-8"],
+      "unproven": 0,
+      "expected": {"qualifying": 0, "total": 1, "builderExcluded": 0, "failed": 0, "provenanceMismatched": 0, "unresolved": 1, "byArchetype": {}}
+    },
+    {
+      "name": "an old revocation of a report not known here may be of a newer one",
+      "attestations": ["first at 3", "old revocation of second"],
+      "unproven": 0,
+      "expected": {"qualifying": 0, "total": 1, "builderExcluded": 0, "failed": 0, "provenanceMismatched": 0, "unresolved": 1, "byArchetype": {}}
+    },
+    {
+      "name": "a revocation at the place of the newest report, of one not known here, is unresolved",
+      "attestations": ["pass at 8", "revocation at 8 of a report not known here"],
+      "unproven": 0,
+      "expected": {"qualifying": 0, "total": 1, "builderExcluded": 0, "failed": 0, "provenanceMismatched": 0, "unresolved": 1, "byArchetype": {}}
+    },
+    {
+      "name": "an old revocation at the place of the newest report, of one not known here, is unresolved",
+      "attestations": ["pass at 8", "old revocation of second at 8"],
+      "unproven": 0,
+      "expected": {"qualifying": 0, "total": 1, "builderExcluded": 0, "failed": 0, "provenanceMismatched": 0, "unresolved": 1, "byArchetype": {}}
+    },
+    {
+      "name": "a report after a revocation of one not known here is a vote",
+      "attestations": ["revocation of fail-8", "pass at 12"],
+      "unproven": 0,
+      "expected": {"qualifying": 1, "total": 1, "builderExcluded": 0, "failed": 0, "provenanceMismatched": 0, "unresolved": 0, "byArchetype": {"home-server": 1}}
+    },
+    {
+      "name": "two reports at one place are unresolved",
+      "attestations": ["pass at 8", "fail at 8"],
+      "unproven": 0,
+      "expected": {"qualifying": 0, "total": 1, "builderExcluded": 0, "failed": 0, "provenanceMismatched": 0, "unresolved": 1, "byArchetype": {}}
+    },
+    {
+      "name": "two reports at an older place do not matter",
+      "attestations": ["pass at 8", "fail at 8", "pass at 12"],
+      "unproven": 0,
+      "expected": {"qualifying": 1, "total": 1, "builderExcluded": 0, "failed": 0, "provenanceMismatched": 0, "unresolved": 0, "byArchetype": {"home-server": 1}}
+    },
+    {
+      "name": "a fail beats an earlier pass that has something later unread",
+      "attestations": ["pass at 3, something later unread", "fail at 8"],
+      "unproven": 1,
+      "expected": {"qualifying": 0, "total": 2, "builderExcluded": 0, "failed": 1, "provenanceMismatched": 0, "unresolved": 1, "byArchetype": {}}
+    },
+    {
+      "name": "an old revocation withdraws the report it copied",
+      "attestations": ["first at 3", "old revocation of first"],
+      "unproven": 0,
+      "expected": {"qualifying": 0, "total": 0, "builderExcluded": 0, "failed": 0, "provenanceMismatched": 0, "unresolved": 0, "byArchetype": {}}
+    },
+    {
+      "name": "an old revocation is no vote alone",
+      "attestations": ["old revocation of first"],
+      "unproven": 0,
+      "expected": {"qualifying": 0, "total": 0, "builderExcluded": 0, "failed": 0, "provenanceMismatched": 0, "unresolved": 0, "byArchetype": {}}
+    },
+    {
+      "name": "an old revocation of an older report leaves a newer one with other evidence",
+      "attestations": ["first at 3", "second at 6", "old revocation of first"],
+      "unproven": 0,
+      "expected": {"qualifying": 1, "total": 1, "builderExcluded": 0, "failed": 0, "provenanceMismatched": 0, "unresolved": 0, "byArchetype": {"home-server": 1}}
+    },
+    {
+      "name": "an old revocation tells reports apart by the device they measured",
+      "attestations": ["first at 3", "first on another device at 6", "old revocation of first"],
+      "unproven": 0,
+      "expected": {"qualifying": 1, "total": 1, "builderExcluded": 0, "failed": 0, "provenanceMismatched": 0, "unresolved": 0, "byArchetype": {"home-server": 1}}
+    },
+    {
+      "name": "an old revocation of the newest report leaves no vote",
+      "attestations": ["first at 3", "second at 6", "old revocation of second"],
+      "unproven": 0,
+      "expected": {"qualifying": 0, "total": 0, "builderExcluded": 0, "failed": 0, "provenanceMismatched": 0, "unresolved": 0, "byArchetype": {}}
+    },
+    {
+      "name": "an old revocation that fits two reports is unresolved",
+      "attestations": ["first at 3", "first again at 5", "old revocation of first"],
+      "unproven": 0,
+      "expected": {"qualifying": 0, "total": 1, "builderExcluded": 0, "failed": 0, "provenanceMismatched": 0, "unresolved": 1, "byArchetype": {}}
+    },
+    {
+      "name": "an ambiguous old revocation leaves a newer report with other evidence",
+      "attestations": ["first at 3", "first again at 5", "second at 6", "old revocation of first"],
+      "unproven": 0,
+      "expected": {"qualifying": 1, "total": 1, "builderExcluded": 0, "failed": 0, "provenanceMismatched": 0, "unresolved": 0, "byArchetype": {"home-server": 1}}
+    },
+    {
+      "name": "a report after an old revocation is a vote again",
+      "attestations": ["first at 3", "old revocation of first", "first at 12"],
+      "unproven": 0,
+      "expected": {"qualifying": 1, "total": 1, "builderExcluded": 0, "failed": 0, "provenanceMismatched": 0, "unresolved": 0, "byArchetype": {"home-server": 1}}
+    },
+    {
+      "name": "an old revocation at the place of its report is unresolved",
+      "attestations": ["pass at 8", "old revocation at the place of pass at 8"],
+      "unproven": 0,
+      "expected": {"qualifying": 0, "total": 1, "builderExcluded": 0, "failed": 0, "provenanceMismatched": 0, "unresolved": 1, "byArchetype": {}}
+    },
+    {
+      "name": "another issuer's old revocation revokes nothing",
+      "attestations": ["first at 3", "Bob's old revocation of first"],
+      "unproven": 0,
+      "expected": {"qualifying": 1, "total": 1, "builderExcluded": 0, "failed": 0, "provenanceMismatched": 0, "unresolved": 0, "byArchetype": {"home-server": 1}}
+    },
+    {
+      "name": "an ordinary report with the title of a revocation is a report",
+      "attestations": ["fail at 3", "pass titled as a revocation"],
+      "unproven": 0,
+      "expected": {"qualifying": 1, "total": 1, "builderExcluded": 0, "failed": 0, "provenanceMismatched": 0, "unresolved": 0, "byArchetype": {"home-server": 1}}
+    },
+    {
+      "name": "an entry that carries a vote is no old revocation",
+      "attestations": ["fail at 3", "vote titled as a revocation"],
+      "unproven": 0,
+      "expected": {"qualifying": 1, "total": 1, "builderExcluded": 0, "failed": 0, "provenanceMismatched": 0, "unresolved": 0, "byArchetype": {"home-server": 1}}
+    },
+    {
+      "name": "an entry that expires is no old revocation",
+      "attestations": ["fail at 3", "expiring report titled as a revocation"],
+      "unproven": 0,
+      "expected": {"qualifying": 1, "total": 1, "builderExcluded": 0, "failed": 0, "provenanceMismatched": 0, "unresolved": 0, "byArchetype": {"home-server": 1}}
+    },
+    {
+      "name": "an entry under a governance action is no old revocation",
+      "attestations": ["fail at 3", "governance report titled as a revocation"],
+      "unproven": 0,
+      "expected": {"qualifying": 1, "total": 1, "builderExcluded": 0, "failed": 0, "provenanceMismatched": 0, "unresolved": 0, "byArchetype": {"home-server": 1}}
+    },
+    {
+      "name": "the builder's report never counts",
+      "attestations": ["pass at 3", "the builder's pass"],
+      "unproven": 0,
+      "expected": {"qualifying": 1, "total": 2, "builderExcluded": 1, "failed": 0, "provenanceMismatched": 0, "unresolved": 0, "byArchetype": {"home-server": 1}}
+    },
+    {
+      "name": "the builder's unclear reports are excluded too",
+      "attestations": ["the builder's pass", "the builder's fail at the same place"],
+      "unproven": 0,
+      "expected": {"qualifying": 0, "total": 1, "builderExcluded": 1, "failed": 0, "provenanceMismatched": 0, "unresolved": 0, "byArchetype": {}}
+    },
+    {
+      "name": "a pass is unresolved while its issuer has something later unread",
+      "attestations": ["pass at 3, something later unread", "Bob's pass"],
+      "unproven": 1,
+      "expected": {"qualifying": 1, "total": 3, "builderExcluded": 0, "failed": 0, "provenanceMismatched": 0, "unresolved": 2, "byArchetype": {"workstation": 1}}
+    },
+    {
+      "name": "a fail stays a fail while its issuer has something later unread",
+      "attestations": ["fail at 8, something later unread"],
+      "unproven": 1,
+      "expected": {"qualifying": 0, "total": 2, "builderExcluded": 0, "failed": 1, "provenanceMismatched": 0, "unresolved": 1, "byArchetype": {}}
+    },
+    {
+      "name": "an entry that is not proven is unresolved",
+      "attestations": ["fail at 3"],
+      "unproven": 2,
+      "expected": {"qualifying": 0, "total": 3, "builderExcluded": 0, "failed": 1, "provenanceMismatched": 0, "unresolved": 2, "byArchetype": {}}
+    },
+    {
+      "name": "a later health row does not replace a report",
+      "attestations": ["pass at 3", "health row at 9"],
+      "unproven": 0,
+      "expected": {"qualifying": 1, "total": 1, "builderExcluded": 0, "failed": 0, "provenanceMismatched": 0, "unresolved": 0, "byArchetype": {"home-server": 1}}
+    },
+    {
+      "name": "a withdrawn health row does not withdraw a report",
+      "attestations": ["pass at 3", "health row at 9, withdrawn"],
+      "unproven": 0,
+      "expected": {"qualifying": 1, "total": 1, "builderExcluded": 0, "failed": 0, "provenanceMismatched": 0, "unresolved": 0, "byArchetype": {"home-server": 1}}
+    },
+    {
+      "name": "a report behind a read limit is unresolved, not absent",
+      "attestations": ["build report at 9"],
+      "unproven": 1,
+      "expected": {"qualifying": 0, "total": 1, "builderExcluded": 0, "failed": 0, "provenanceMismatched": 0, "unresolved": 1, "byArchetype": {}}
+    },
+    {
+      "name": "a build report is no vote",
+      "attestations": ["build report at 9"],
+      "unproven": 0,
+      "expected": {"qualifying": 0, "total": 0, "builderExcluded": 0, "failed": 0, "provenanceMismatched": 0, "unresolved": 0, "byArchetype": {}}
+    },
+    {
+      "name": "a health row alone is unresolved",
+      "attestations": ["health row at 9"],
+      "unproven": 0,
+      "expected": {"qualifying": 0, "total": 1, "builderExcluded": 0, "failed": 0, "provenanceMismatched": 0, "unresolved": 1, "byArchetype": {}}
+    },
+    {
+      "name": "a copy under another issuer's id is not counted",
+      "attestations": ["copy of Bob's pass"],
+      "unproven": 0,
+      "expected": {"qualifying": 0, "total": 1, "builderExcluded": 0, "failed": 0, "provenanceMismatched": 1, "unresolved": 0, "byArchetype": {}}
+    },
+    {
+      "name": "a withdrawn copy under another issuer's id is nothing",
+      "attestations": ["copy of Bob's pass, withdrawn"],
+      "unproven": 0,
+      "expected": {"qualifying": 0, "total": 0, "builderExcluded": 0, "failed": 0, "provenanceMismatched": 0, "unresolved": 0, "byArchetype": {}}
+    },
+    {
+      "name": "a copy does not replace the issuer's own report",
+      "attestations": ["pass at 3", "copy of Bob's pass"],
+      "unproven": 0,
+      "expected": {"qualifying": 1, "total": 1, "builderExcluded": 0, "failed": 0, "provenanceMismatched": 0, "unresolved": 0, "byArchetype": {"home-server": 1}}
+    },
+    {
+      "name": "a report about another release is unresolved",
+      "attestations": ["pass for another release"],
+      "unproven": 0,
+      "expected": {"qualifying": 0, "total": 1, "builderExcluded": 0, "failed": 0, "provenanceMismatched": 0, "unresolved": 1, "byArchetype": {}}
+    },
+    {
+      "name": "each issuer is one voice",
+      "attestations": ["pass at 3", "pass at 8", "Bob's pass"],
+      "unproven": 0,
+      "expected": {"qualifying": 2, "total": 2, "builderExcluded": 0, "failed": 0, "provenanceMismatched": 0, "unresolved": 0, "byArchetype": {"home-server": 1, "workstation": 1}}
+    },
+    {
+      "name": "an archetype may have any name",
+      "attestations": ["pass on an archetype named constructor", "Bob's pass on an archetype named __proto__"],
+      "unproven": 0,
+      "expected": {"qualifying": 2, "total": 2, "builderExcluded": 0, "failed": 0, "provenanceMismatched": 0, "unresolved": 0, "byArchetype": {"constructor": 1, "__proto__": 1}}
+    },
+    {
+      "name": "a report without an archetype counts as unknown",
+      "attestations": ["pass on no archetype"],
+      "unproven": 0,
+      "expected": {"qualifying": 1, "total": 1, "builderExcluded": 0, "failed": 0, "provenanceMismatched": 0, "unresolved": 0, "byArchetype": {"unknown": 1}}
+    }
+  ]
+}

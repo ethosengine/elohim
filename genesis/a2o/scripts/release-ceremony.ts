@@ -105,6 +105,7 @@
  *   revert <channelId> <priorReleaseCid | manifest.json> [--delegation <file>]
  *   status <channelId>
  *   attestations <releaseCid> [--builder <peerName|agentKey>]
+ *                          without --builder the count is diagnostic only
  *
  * Common flags:
  *   --as <peerName>        act as this configured peer (default: first, "matthew")
@@ -139,7 +140,7 @@ import {
   decodeHashFromBase64,
 } from '@holochain/client';
 
-import { countQualifying } from './release-votes.js';
+import { countQualifying, countUnfiltered } from './release-votes.js';
 
 const APP_ID = 'elohim';
 const ROLE = 'lamad'; // the role name carrying the content_store cell — same as the oracle
@@ -202,6 +203,9 @@ Verbs:
   revert <channelId> <priorReleaseCid | manifest.json> [--delegation <file>]
   status <channelId>
   attestations <releaseCid> [--builder <peerName|agentKey>]
+                        count the soak reports that qualify the release, without its
+                        builder's own. Without --builder nobody is excluded: the answer then
+                        has diagnosticOnly and no qualifying, and decides nothing
 
 Options:
   --as <peerName>       act as this configured peer (default: first configured, "matthew")
@@ -1583,10 +1587,45 @@ async function cmdRevert(
 // =============================================================================
 
 /**
+ * Whom `--builder` names: a configured peer or an agent key. `null` without the flag.
+ * Any other value would exclude nobody, so it is refused.
+ */
+export function builderOf(
+  flags: Flags,
+  peers: PeerConfig[]
+): { peer: PeerConfig } | { agent: string } | null {
+  const { builder } = flags as Partial<Flags>;
+  if (builder === undefined) return null;
+  const peer = peers.find(({ name }) => name === builder);
+  if (peer) return { peer };
+  if (/^uhCAk[\w-]{48}$/.test(builder)) return { agent: builder };
+  throw new Error(`--builder "${builder}" is neither a configured peer nor an agent key`);
+}
+
+/** The agent key of a configured peer, read from its conductor. */
+async function agentOf(peer: PeerConfig, timeoutMs: number): Promise<string> {
+  const conn = await conductor(peer.name, peer.admin, peer.app, timeoutMs);
+  try {
+    await (conn.appWs.client as unknown as { close(): unknown }).close();
+  } catch {
+    /* best-effort */
+  }
+  try {
+    await conn.admin.client.close();
+  } catch {
+    /* best-effort */
+  }
+  return conn.agent;
+}
+
+/**
  * `attestations <releaseCid> [--as <peer>] [--builder <peerName|agentKey>]`.
  *
  * ALWAYS emits one JSON object to stdout (rail #5) and exits 0 on a successful
  * read — "no evidence yet" is `qualifying: 0`, an answer, never an error.
+ *
+ * Without `--builder` nobody is excluded, so the answer carries `diagnosticOnly` and
+ * no `qualifying`. A `--builder` that names nobody is refused before any read.
  *
  * A conductor on a coordinator without `get_proven_attestations_for_subject`
  * fails the read: the exit is non-zero and there is no count.
@@ -1601,37 +1640,17 @@ async function cmdAttestations(
   peers: PeerConfig[],
   timeoutMs: number
 ) {
+  const builder = builderOf(flags, peers);
   const actingPeer = resolveActingPeer(flags, peers);
   const conn = await conductor(actingPeer.name, actingPeer.admin, actingPeer.app, timeoutMs);
 
   let builderAgent: string | null = null;
-  const builder = flags.builder;
-  if (builder && builder !== 'true') {
-    const builderPeer = peers.find(p => p.name === builder);
-    if (builderPeer) {
-      const builderConn = await conductor(
-        builderPeer.name,
-        builderPeer.admin,
-        builderPeer.app,
-        timeoutMs
-      );
-      builderAgent = builderConn.agent;
-      try {
-        await (builderConn.appWs.client as unknown as { close(): unknown }).close();
-      } catch {
-        /* best-effort */
-      }
-      try {
-        await builderConn.admin.client.close();
-      } catch {
-        /* best-effort */
-      }
-    } else {
-      builderAgent = builder;
-    }
-  }
-
-  const { votes: evidence } = await countQualifying(conn.call, releaseCid, builderAgent);
+  if (builder)
+    builderAgent = 'peer' in builder ? await agentOf(builder.peer, timeoutMs) : builder.agent;
+  const evidence =
+    builderAgent === null
+      ? await countUnfiltered(conn.call, releaseCid)
+      : (await countQualifying(conn.call, releaseCid, builderAgent)).votes;
   console.log(
     JSON.stringify(
       {
