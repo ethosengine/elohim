@@ -389,6 +389,16 @@ export function withSigningCredentials<T>(
   }
 }
 
+/** Run what follows a write, so that any failure still names the version that now exists. */
+export async function afterWriting<T>(cid: string, act: () => Promise<T>): Promise<T> {
+  try {
+    return await act();
+  } catch (e) {
+    const message = e instanceof Error ? e.message : String(e);
+    throw new Error(`${message} [version ${cid} is written: inspect it before writing another]`);
+  }
+}
+
 /** The two ways of calling the cell that a declaration needs. */
 export interface DeclaringConnection {
   call(fn_name: string, payload: any): Promise<any>;
@@ -435,6 +445,14 @@ export function requireStanding(
 function requireDeviceBinding(): string {
   const binding = householdDeviceBinding();
   if (!binding) throw new Error(missingDeviceBindingMessage());
+  let bytes = 0;
+  try {
+    bytes = decodeHashFromBase64(binding).length;
+  } catch {
+    /* reported below, with the value */
+  }
+  if (bytes !== 39)
+    throw new Error(`the household device binding is not an action hash: ${binding}`);
   return binding;
 }
 
@@ -905,7 +923,8 @@ async function authorVersionFromManifest(
   flags: Flags,
   peers: PeerConfig[],
   timeoutMs: number,
-  refuseIfEarned: boolean
+  refuseIfEarned: boolean,
+  expectedChannel?: string
 ): Promise<AuthoredVersion> {
   const label = refuseIfEarned ? 'publish' : 'revert';
   const manifestRaw = readFileSync(manifestPath, 'utf8');
@@ -917,6 +936,12 @@ async function authorVersionFromManifest(
         `NOTE: task-release-manifest-schema-packager (T1) had not landed a schema/packager ` +
         `as of this driver's authoring, so this manifest is read duck-typed (channelId + ` +
         `whatever else it carries), not schema-validated — see the atom's Implementation notes.`
+    );
+  }
+  if (expectedChannel !== undefined && channelId !== expectedChannel) {
+    throw new Error(
+      `${label}: channelId mismatch — command line said '${expectedChannel}' but manifest ` +
+        `'${manifestPath}' declares channelId '${channelId}'`
     );
   }
 
@@ -1065,7 +1090,6 @@ async function cmdChannelBind(
   // Everything the declaration needs is checked before a version is written, so a device that
   // cannot declare leaves nothing behind that nobody declared.
   requireDeviceBinding();
-  refuseDelegationForNewVersion(verb, flags);
   const actingPeer = resolveActingPeer(flags, peers);
   const conn = await conductor(actingPeer.name, actingPeer.admin, actingPeer.app, timeoutMs);
   const existing: any = await conn.call('get_content_by_id', { id: slug });
@@ -1079,7 +1103,9 @@ async function cmdChannelBind(
   // The bound version must BECOME the slug's head, or no peer ever projects
   // the binding (a heal preserves the head it already obeys). Earned where
   // this peer holds the authority; otherwise staging, and say so.
-  const { tier, declared } = await declareBound(conn, actingPeer.name, verb, slug, headActionHash);
+  const { tier, declared } = await afterWriting(headActionHash, async () =>
+    declareBound(conn, actingPeer.name, verb, slug, headActionHash)
+  );
   console.log(
     JSON.stringify(
       {
@@ -1089,7 +1115,7 @@ async function cmdChannelBind(
         actingPeer: actingPeer.name,
         headActionHash,
         tier,
-        canonical: declared?.canonical,
+        ...canonicalFields(declared, headActionHash),
       },
       null,
       2
@@ -1393,6 +1419,16 @@ async function cmdChannelBindViaDoorway(
   if (existing.status >= 300) throw new Error(`${verb}: GET ${base} returned ${existing.status}`);
   const patch = doorwayBindPatch(existing.body, channelId);
   if (patch === null) {
+    // The row can carry a binding that a refused declaration left behind; only the election says
+    // whether that version counts.
+    const row = await doorwayRequestWithRetry(verb, `${base}/head`, { method: 'GET' }, timeoutMs);
+    const carrying: string = row.body?.headActionHash ?? 'no version';
+    if ((await readStanding(verb, base, carrying, timeoutMs)) !== 'elected') {
+      throw new Error(
+        `${verb}: '${slug}' already reads as asked, but no election confirms version ${carrying} — ` +
+          'an earlier attempt may be incomplete; a steward has to declare or replace that version'
+      );
+    }
     console.log(
       JSON.stringify({ verb, transport: 'doorway', slug, channelId, alreadyBound: true }, null, 2)
     );
@@ -1413,21 +1449,19 @@ async function cmdChannelBindViaDoorway(
   // it already obeys). A doorway holds no earned authority, so it declares
   // staging — the same tier publish --transport doorway declares.
   const headActionHash = authoredReleaseCid(patched.body, verb);
-  const declare = await doorwayRequestWithRetry(
-    verb,
-    `${base}/canonical-head`,
-    { method: 'POST', body: JSON.stringify({ headActionHash }) },
-    timeoutMs
-  );
-  if (declare.status >= 300) {
-    throw new Error(
-      `${verb}: POST ${base}/canonical-head returned ${declare.status}: ${JSON.stringify(declare.body)}`
-    );
-  }
-  await requireStagedBehindDoorway(verb, base, headActionHash, timeoutMs);
+  const standing = await declareThroughDoorway(verb, base, headActionHash, timeoutMs);
   console.log(
     JSON.stringify(
-      { verb, transport: 'doorway', doorway, slug, channelId, headActionHash, tier: 'staging' },
+      {
+        verb,
+        transport: 'doorway',
+        doorway,
+        slug,
+        channelId,
+        headActionHash,
+        tier: 'staging',
+        standing,
+      },
       null,
       2
     )
@@ -1452,32 +1486,84 @@ export function authoredReleaseCid(patched: unknown, verb = 'publish'): string {
   return cid;
 }
 
-const STAGED_READ_ATTEMPTS = 6;
+const STANDING_READ_ATTEMPTS = 6;
 
 /**
- * Read back that the election took `cid` as its staging version. The POST's own answer describes
- * the winner only. The candidate is read from the peer's conductor and can be unavailable for a
- * moment, so the read is repeated for a bounded time before the publish is called lost.
+ * What a `/head?election=live` answer proves about `cid`. The head it names comes from the row,
+ * which can move without an election; `electorSource: live` is given only when the peer's own
+ * conductor elected that same version. `unknown` means that the conductor gave no answer.
  */
-async function requireStagedBehindDoorway(
+export function standingInHeadView(
+  view: any,
+  cid: string
+): 'elected' | 'staged' | 'other' | 'unknown' {
+  if (view?.headActionHash === cid && view.electorSource === 'live') return 'elected';
+  if (view?.stagingCandidate === cid) return 'staged';
+  return view?.earnedSource === 'live' ? 'other' : 'unknown';
+}
+
+/** Ask until the election answers, for a bounded time; a winner that is another version throws. */
+async function readStanding(
   verb: string,
   base: string,
   cid: string,
   timeoutMs: number
-): Promise<void> {
-  const pauseMs = Number(process.env.RELEASE_STAGED_READ_PAUSE_MS ?? '5000');
+): Promise<'elected' | 'staged' | 'unknown'> {
+  const pauseMs = Number(process.env.RELEASE_STANDING_READ_PAUSE_MS ?? '5000');
+  let standing: ReturnType<typeof standingInHeadView> = 'unknown';
   let last: any = null;
-  for (let attempt = 1; attempt <= STAGED_READ_ATTEMPTS; attempt++) {
+  for (let attempt = 1; attempt <= STANDING_READ_ATTEMPTS; attempt++) {
     if (attempt > 1) await new Promise(resolve => setTimeout(resolve, pauseMs));
-    const head = await doorwayRequestWithRetry(verb, `${base}/head`, { method: 'GET' }, timeoutMs);
-    last = head.body;
-    const answer = { winner: last?.headActionHash, candidate: last?.stagingCandidate };
-    if (head.status < 300 && standingOf(answer, cid)) return;
+    try {
+      const url = `${base}/head?election=live`;
+      const head = await doorwayRequestWithRetry(verb, url, { method: 'GET' }, timeoutMs);
+      last = head.status < 300 ? head.body : { status: head.status };
+      standing = standingInHeadView(last, cid);
+    } catch (e) {
+      last = { error: String(e).slice(0, 200) };
+      standing = 'unknown';
+    }
+    if (standing === 'elected' || standing === 'staged') return standing;
+  }
+  if (standing === 'unknown') {
+    console.error(
+      `warning: ${verb}: the election behind the doorway gave no answer about ${cid} ` +
+        `(${JSON.stringify(last)?.slice(0, 300)})`
+    );
+    return standing;
   }
   throw new Error(
-    `${verb}: ${cid} was declared but is not the staging version — the channel stands on ` +
-      `${last?.headActionHash ?? 'nothing readable'}, with ${last?.stagingCandidate ?? 'none'} staged beneath it`
+    `${verb}: ${cid} is not the elected version — the election is with another version ` +
+      `(the row names ${last?.headActionHash ?? 'none'}, staged beneath: ${last?.stagingCandidate ?? 'none'})`
   );
+}
+
+/**
+ * Declare the version a PATCH wrote and read back where it stands. The POST is accepted only when
+ * the conductor took the declaration, so an election that then gives no answer is reported as
+ * `unconfirmed` rather than failed: writing another version would not make it more certain.
+ */
+async function declareThroughDoorway(
+  verb: string,
+  base: string,
+  cid: string,
+  timeoutMs: number
+): Promise<'elected' | 'staged' | 'unconfirmed'> {
+  return afterWriting(cid, async () => {
+    const declare = await doorwayRequestWithRetry(
+      verb,
+      `${base}/canonical-head`,
+      { method: 'POST', body: JSON.stringify({ headActionHash: cid }) },
+      timeoutMs
+    );
+    if (declare.status >= 300) {
+      throw new Error(
+        `${verb}: POST ${base}/canonical-head returned ${declare.status}: ${JSON.stringify(declare.body)}`
+      );
+    }
+    const standing = await readStanding(verb, base, cid, timeoutMs);
+    return standing === 'unknown' ? 'unconfirmed' : standing;
+  });
 }
 
 async function cmdPublishViaDoorway(manifestPath: string, flags: Flags, timeoutMs: number) {
@@ -1531,18 +1617,7 @@ async function cmdPublishViaDoorway(manifestPath: string, flags: Flags, timeoutM
     );
   }
   const releaseCid = authoredReleaseCid(patch.body);
-  const declare = await doorwayRequestWithRetry(
-    'publish',
-    `${base}/canonical-head`,
-    { method: 'POST', body: JSON.stringify({ headActionHash: releaseCid }) },
-    timeoutMs
-  );
-  if (declare.status >= 300) {
-    throw new Error(
-      `publish: POST ${base}/canonical-head returned ${declare.status}: ${JSON.stringify(declare.body)}`
-    );
-  }
-  await requireStagedBehindDoorway('publish', base, releaseCid, timeoutMs);
+  const standing = await declareThroughDoorway('publish', base, releaseCid, timeoutMs);
   console.log(
     JSON.stringify(
       {
@@ -1552,12 +1627,28 @@ async function cmdPublishViaDoorway(manifestPath: string, flags: Flags, timeoutM
         channelId,
         releaseCid,
         tier: 'staging',
+        standing,
       },
       null,
       2
     )
   );
   process.exit(0);
+}
+
+/** `canonical` and its clock describe the winner; a candidate beneath it has its own clock. */
+export function canonicalFields(declared: any, cid: string) {
+  const wins = declared?.head_action_hash && toB64(declared.head_action_hash) === cid;
+  return wins
+    ? {
+        canonical: declared.canonical,
+        canonicalDeclaredAt: microsToIso(declared.canonical_declared_at),
+      }
+    : {
+        canonical: false,
+        stagedBeneath: declared?.head_action_hash ? toB64(declared.head_action_hash) : null,
+        stagedAt: microsToIso(declared?.staging_candidate_declared_at),
+      };
 }
 
 async function cmdPublish(
@@ -1581,8 +1672,11 @@ async function cmdPublish(
     adopt_before_author: false,
     delegation: null,
   };
-  const declared: any = await conn.call('declare_canonical_content_head', declarePayload);
-  requireStanding('publish', declared, releaseCid, 'staging');
+  const declared: any = await afterWriting(releaseCid, async () => {
+    const answer = await conn.call('declare_canonical_content_head', declarePayload);
+    requireStanding('publish', answer, releaseCid, 'staging');
+    return answer;
+  });
 
   const result = {
     verb: 'publish',
@@ -1590,8 +1684,7 @@ async function cmdPublish(
     actingPeer: actingPeer.name,
     releaseCid,
     tier: 'staging',
-    canonical: declared.canonical,
-    canonicalDeclaredAt: microsToIso(declared.canonical_declared_at),
+    ...canonicalFields(declared, releaseCid),
   };
   console.log(JSON.stringify(result, null, 2));
   process.exit(0);
@@ -1706,14 +1799,14 @@ async function cmdRevert(
   const manifestPath = priorReleaseCidOrManifest;
   requireDeviceBinding();
   refuseDelegationForNewVersion('revert from a manifest', flags);
-  const declaredChannel = JSON.parse(readFileSync(manifestPath, 'utf8')).channelId;
-  if (declaredChannel !== channelId) {
-    throw new Error(
-      `revert: channelId mismatch — command line said '${channelId}' but manifest ` +
-        `'${manifestPath}' declares channelId '${declaredChannel}'`
-    );
-  }
-  const authored = await authorVersionFromManifest(manifestPath, flags, peers, timeoutMs, false);
+  const authored = await authorVersionFromManifest(
+    manifestPath,
+    flags,
+    peers,
+    timeoutMs,
+    false,
+    channelId
+  );
 
   // Same fields `publish` prints for a freshly authored version (releaseCid
   // greppable); tier/canonical are omitted because revert never calls
@@ -1966,6 +2059,10 @@ async function main() {
     process.exit(2);
   }
   const viaDoorway = flags.transport === 'doorway';
+
+  if (verb === 'channel' && (subverb === 'bind' || subverb === 'unbind')) {
+    refuseDelegationForNewVersion(`${verb} ${subverb}`, flags);
+  }
 
   if (verb === 'channel' && subverb === 'create') {
     const [channelId] = positionals;

@@ -51,6 +51,7 @@ import {
   isCatchingUp,
   declareBound,
   electEarned,
+  canonicalFields,
   isNotEarnedAuthority,
   requireStanding,
   mergeReleaseBinding,
@@ -499,10 +500,14 @@ function fakeDoorway(
         for (const row of JSON.parse(body) as Record<string, unknown>[]) rows[String(row.id)] = row;
         return reply(200, { created: 1 });
       }
-      const m = /^\/db\/content\/([^/]+)(\/head|\/canonical-head)?$/.exec(url);
+      const m = /^\/db\/content\/([^/]+)(\/head|\/canonical-head)?(?:\?election=live)?$/.exec(url);
       if (!m || !rows[m[1]]) return reply(404, { error: 'not found' });
       if (m[2] === '/head')
-        return reply(200, { headActionHash: declaredHeads[m[1]] ?? `uhCkkHead-${m[1]}` });
+        return reply(200, {
+          headActionHash: declaredHeads[m[1]] ?? `uhCkkHead-${m[1]}`,
+          earnedSource: 'live',
+          electorSource: 'live',
+        });
       if (m[2] === CANONICAL_HEAD_PATH) {
         declaredHeads[m[1]] = (JSON.parse(body) as { headActionHash: string }).headActionHash;
         return reply(200, { canonical: true });
@@ -948,10 +953,14 @@ it('a device that cannot declare is told so before bind or revert contacts a pee
 describe('a declaration is reported only for the version the election took', () => {
   const MINE = 'uhCkkMINE';
   const OTHER = 'uhCkkOTHER';
+  const WROTE = 'uhCkkWrote-1';
+  const LIVE = '/head?election=live';
+  const QUICK = { RELEASE_STANDING_READ_PAUSE_MS: '1' };
   const REFUSED = "earned canonical declaration for id 'x' is restricted to the root author, …";
   const ROOT = new Uint8Array(39).fill(7);
+  const HEAD_CID = encodeHashToBase64(ROOT);
   const bindingFile = join(mkdtempSync(join(tmpdir(), 'ceremony-binding-')), 'binding.json');
-  writeFileSync(bindingFile, JSON.stringify({ binding: 'uhCkkBINDING' }));
+  writeFileSync(bindingFile, JSON.stringify({ binding: HEAD_CID }));
 
   /** A connection whose earned call answers from `earned`, one entry per attempt. */
   function connection(earned: (Error | object)[], staged: object = {}) {
@@ -981,7 +990,6 @@ describe('a declaration is reported only for the version the election took', () 
   };
   const bind = async (conn: ReturnType<typeof connection>) =>
     withBinding(async () => declareBound(conn, 'matthew', 'channel bind', 'slug', HEAD_CID));
-  const HEAD_CID = encodeHashToBase64(ROOT);
   const EARNED = { head_action_hash: HEAD_CID, canonical_earned: true };
 
   it('names the winner when the declared version lost', () => {
@@ -1030,34 +1038,108 @@ describe('a declaration is reported only for the version the election took', () 
       manifest,
       JSON.stringify({ channelId: ALPHA_DEV_CHANNEL, envelope: { lineageParentCid: parent } })
     );
-    const publish = async (overtaken: boolean) => {
+    const publish = async (head?: (reads: number) => object | undefined) => {
+      let reads = 0;
       const { server, requests } = fakeDoorway(
         { [ALPHA_DEV_CHANNEL]: { id: ALPHA_DEV_CHANNEL, reach: 'commons', metadata: {} } },
         200,
-        (method, url) =>
-          overtaken && method === 'GET' && url.endsWith('/head')
-            ? { status: 200, body: { headActionHash: parent, stagingCandidate: OTHER } }
-            : undefined
+        (method, url) => {
+          const body = method === 'GET' && url.endsWith(LIVE) ? head?.(++reads) : undefined;
+          return body && { status: 200, body };
+        }
       );
       await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
       try {
         const doorway = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
         const args = ['publish', manifest, TRANSPORT_FLAG, 'doorway', '--doorway', doorway];
-        const run = await ceremony(args, { RELEASE_STAGED_READ_PAUSE_MS: '1' });
+        const run = await ceremony(args, QUICK);
         const declared = requests.find(r => r.url.endsWith(CANONICAL_HEAD_PATH));
         return { run, declared: JSON.parse(declared?.body ?? '{}') as { headActionHash?: string } };
       } finally {
         server.close();
       }
     };
-    const own = await publish(false);
+    const own = await publish();
     assert.equal(own.run.code, 0, own.run.stderr);
-    assert.equal(own.declared.headActionHash, 'uhCkkWrote-1');
-    assert.equal(JSON.parse(own.run.stdout).releaseCid, 'uhCkkWrote-1');
+    assert.equal(own.declared.headActionHash, WROTE);
+    assert.equal(JSON.parse(own.run.stdout).releaseCid, WROTE);
+    assert.equal(JSON.parse(own.run.stdout).standing, 'elected');
 
-    const lost = await publish(true);
+    const silent = { headActionHash: WROTE, earnedSource: 'cached', electorSource: 'cached' };
+    const late = await publish(n =>
+      n < 4 ? silent : { headActionHash: parent, earnedSource: 'live', stagingCandidate: WROTE }
+    );
+    assert.equal(JSON.parse(late.run.stdout).standing, 'staged');
+
+    // The row alone names our version: that is no election, and it is said, not counted as one.
+    const unheard = await publish(() => silent);
+    assert.equal(unheard.run.code, 0, unheard.run.stderr);
+    assert.equal(JSON.parse(unheard.run.stdout).standing, 'unconfirmed');
+    assert.match(unheard.run.stderr, /gave no answer about uhCkkWrote-1/);
+
+    const lost = await publish(() => ({
+      headActionHash: parent,
+      earnedSource: 'live',
+      stagingCandidate: OTHER,
+    }));
     assert.notEqual(lost.run.code, 0);
-    assert.match(lost.run.stderr, /not the staging version.*uhCkkOTHER staged beneath it/);
+    assert.match(lost.run.stderr, /another version.*uhCkkOTHER.*version uhCkkWrote-1 is written/);
+  });
+
+  it('a bind that was refused is not called bound when it is run again', async () => {
+    const rows = { [LANDING]: { id: LANDING, reach: 'commons', metadata: {} } };
+    const { server, requests } = fakeDoorway(rows, 200, (method, url) => {
+      if (method === 'POST') return { status: 409, body: { error: 'earned head is protected' } };
+      return method === 'GET' && url.endsWith(LIVE)
+        ? { status: 200, body: { headActionHash: WROTE, earnedSource: 'live' } }
+        : undefined;
+    });
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+    try {
+      const doorway = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+      const args = ['channel', 'bind', LANDING, ALPHA_DEV_CHANNEL];
+      const via = [TRANSPORT_FLAG, 'doorway', '--doorway', doorway];
+      const first = await ceremony([...args, ...via], QUICK);
+      assert.notEqual(first.code, 0);
+      assert.match(first.stderr, /version uhCkkWrote-1 is written/);
+      requests.length = 0;
+      const second = await ceremony([...args, ...via], QUICK);
+      assert.notEqual(second.code, 0, second.stdout);
+      assert.ok(requests.every(r => r.method === 'GET'));
+
+      requests.length = 0;
+      const delegated = await ceremony([...args, ...via, '--delegation', bindingFile], QUICK);
+      assert.match(delegated.stderr, /nothing was written/);
+      assert.equal(requests.length, 0);
+    } finally {
+      server.close();
+    }
+  });
+
+  it('a candidate is not described with the canonical flag and clock of the winner', () => {
+    const answer = {
+      head_action_hash: OTHER,
+      canonical: true,
+      canonical_declared_at: 1_000_000,
+      staging_candidate: MINE,
+      staging_candidate_declared_at: 2_000_000,
+    };
+    assert.deepEqual(canonicalFields(answer, MINE), {
+      canonical: false,
+      stagedBeneath: OTHER,
+      stagedAt: '1970-01-01T00:00:02.000Z',
+    });
+    assert.equal(canonicalFields(answer, OTHER).canonical, true);
+  });
+
+  it('a binding that is no action hash stops a bind before it contacts a peer', async () => {
+    const bad = join(mkdtempSync(join(tmpdir(), 'ceremony-bad-')), 'binding.json');
+    writeFileSync(bad, JSON.stringify({ binding: 'uhCkkBINDING' }));
+    const run = await ceremony(['channel', 'bind', LANDING, ALPHA_DEV_CHANNEL], {
+      A2O_DEVICE_BINDING: bad,
+    });
+    assert.notEqual(run.code, 0);
+    assert.match(run.stderr, /not an action hash: uhCkkBINDING/);
   });
 
   it('a delegation is refused for a version that is only written now', async () => {
