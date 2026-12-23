@@ -17784,7 +17784,8 @@ pub fn vote_on_governance_action(
 ///
 /// Walks the `AttestationToSubject` links from the StringAnchor keyed by `subject_cid`
 /// (mirroring the link-creation pattern in `issue_attestation`) and returns the
-/// linked attestations whose named issuer created them; the others are withheld and logged.
+/// linked attestations that their named issuer reported and did not withdraw; the others
+/// are withheld and logged.
 #[hdk_extern]
 pub fn get_attestations_for_subject(
     subject_cid: String,
@@ -17793,7 +17794,8 @@ pub fn get_attestations_for_subject(
 }
 
 /// The same attestations with the content that was checked, so that a caller needs
-/// no second read by content id.
+/// no second read by content id. A withdrawn one is listed too, marked `withdrawn`: an
+/// older one must not count in its place.
 #[hdk_extern]
 pub fn get_proven_attestations_for_subject(
     subject_cid: String,

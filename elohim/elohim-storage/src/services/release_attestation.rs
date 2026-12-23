@@ -81,7 +81,7 @@
 //! The reader makes one call to its own conductor,
 //! `content_store::get_proven_attestations_for_subject(release_cid)`. It walks the
 //! `AttestationToSubject` links and returns the content of each attestation whose
-//! named issuer both created and linked it. The coordinator checks that against the
+//! named issuer created it and then linked it. The coordinator checks that against the
 //! signed actions.
 //!
 //! The coordinator returns the content it checked, so no second read by content id
@@ -93,9 +93,12 @@
 //! A copy that an older storage version re-authored under the local key carries the
 //! id of its first issuer, so it is not counted.
 //!
-//! One issuer has one vote: its newest soak report by its own chain order, after
-//! its own revocations are applied. Other health rows the issuer wrote about the
-//! same subject share that content id and do not replace the report.
+//! One issuer has one vote: its newest soak report by its own chain order. If it
+//! revoked or deleted that one, it has no vote until it reports again; an older
+//! report never comes back. Two reports at one place are `unresolved`. Other health
+//! rows the issuer wrote about the same subject share that content id and do not
+//! replace the report. A Rust test here and one in `genesis/a2o` run the same cases,
+//! `release_attestation/vote_cases.json`.
 //!
 //! What the coordinator withholds is reported as `unresolved`, and a copy under
 //! another issuer's id as `provenance_mismatched`. Both explain a short count;
@@ -106,6 +109,14 @@
 //! does that. When another agent links an entry that the issuer created and is not
 //! known to have linked, that entry is one more `unresolved`, and the issuer's vote
 //! still counts.
+//!
+//! The coordinator reads a limited number of links, and other agents' links use up the
+//! same room. So a vote can be missing from one answer. Its entry is then `unresolved`
+//! and never counted as something else.
+//!
+//! When the lookup of the links fails or runs out of time, the call fails and there is no
+//! count at all, not even a short one. A slow peer can cause that, and so can many links
+//! on the release, which any agent can add.
 //!
 //! ## What a count says, and what it does not
 //!
@@ -119,8 +130,9 @@
 //! keys" below.
 //!
 //! An older coordinator stored a revocation without its `revocation` block. Such an
-//! entry is a newer copy of the vote it revoked, and only its title tells. See
-//! `Revocation`.
+//! entry is a newer copy of the vote it revoked. Its title and description tell, and
+//! the copied evidence shows which report it means. Where two reports fit, the vote is
+//! `unresolved`. See `Revocation`.
 //!
 //! A conductor on an older coordinator lacks the extern. The call then fails and
 //! the threshold stays unchecked; there is no fallback to the unproven read.
@@ -433,7 +445,7 @@ pub struct PathRef {
 mod builder;
 mod revocation;
 
-use revocation::Revocation;
+use revocation::{newest, Newest, Own, Revocation};
 
 impl ChannelAdoptionDiscipline {
     /// **C1.** Bind this channel discipline to ONE release by naming that
@@ -514,23 +526,25 @@ pub struct QualifyingEvidence {
     /// Distinct non-excluded agents with a PASSING soak attestation naming this
     /// release. This is the promotion number.
     pub qualifying: u32,
-    /// Every release attestation seen for this release, qualifying or not.
+    /// One for each issuer with a verdict here, plus one for each linked entry that
+    /// was not proven. The two units differ: an issuer has one verdict however many
+    /// reports it made, and whose report an unproven entry is, is not known.
     pub total: u32,
     /// Diversity axis — `qualifying` broken down by attester archetype. Carried
     /// now so a diversity threshold (spec §11.2) is purely additive.
     pub by_archetype: BTreeMap<String, u32>,
     /// Excluded by C1 (or a further channel exclusion).
     pub builder_excluded: u32,
-    /// Attestations that failed their soak. Not a deficit — evidence.
+    /// Issuers whose newest report failed its soak. Not a deficit — evidence.
     pub failed: u32,
     /// Issuers whose only attestations here carry an id that names another
     /// issuer or subject: a re-authored copy. Never counted.
     pub provenance_mismatched: u32,
-    /// Linked attestations that could not be read as this release's evidence:
-    /// the issuer is not proven on this conductor (its create action or its link
-    /// may not have arrived yet), the coordinator left the entry unread at a limit, or the
-    /// entry names another release. Also a passing report whose issuer has a later
-    /// link that was not read: that vote is held back until the link is read.
+    /// Two units, as in `total`. First, each linked entry that was not proven: its
+    /// issuer's create action or link may not have arrived here, a check of it failed,
+    /// or a limit was reached first. Second, each issuer whose vote cannot be told: its
+    /// newest report names another release, shares its place with another report, may
+    /// have been withdrawn, or is a pass followed by a link that was not read.
     pub unresolved: u32,
     /// The threshold this evidence was measured against.
     pub threshold: u32,
@@ -1055,7 +1069,7 @@ pub async fn author_soak_attestation(
 // ---------------------------------------------------------------------------
 
 /// Local mirror of `content_store::attestation::ProvenAttestation`: an
-/// attestation the coordinator proved its named issuer created and linked.
+/// attestation the coordinator proved its named issuer created and then linked.
 #[derive(Debug, Clone, Deserialize)]
 struct ProvenAttestationWire {
     cid: String,
@@ -1063,8 +1077,11 @@ struct ProvenAttestationWire {
     attestation_kind: String,
     issuer_cid: String,
     title: String,
+    description: String,
     metadata_json: String,
     issued_seq: u32,
+    /// The issuer deleted it. It is sent because an older one must not count instead.
+    withdrawn: bool,
     newer_unread: bool,
 }
 
@@ -1087,8 +1104,8 @@ enum Verdict {
     Failed,
     /// The entry's id names another issuer or subject: a re-authored copy.
     ProvenanceMismatch,
-    /// The issuer is not proven here, the entry names another release, or the
-    /// issuer's later link was not read, so this may not be its newest report.
+    /// The issuer is not proven here, the entry names another release, or it cannot
+    /// be told whether this is the issuer's newest report and still stands.
     Unresolved,
     /// Resolved, but it is not release evidence at all (a genuine
     /// device-health row, or a `release-build` attestation, which never counts
@@ -1096,8 +1113,8 @@ enum Verdict {
     NotReleaseSoakEvidence,
 }
 
-/// Classify one resolved candidate. PURE — the entire decision surface of the
-/// threshold reader lives here, so it is unit-testable without a conductor.
+/// Classify the one entry that speaks for an issuer, as [`judge_issuer`] picked it.
+/// PURE, so it is unit-testable without a conductor.
 ///
 /// `entry` is one the coordinator proved its issuer created.
 fn classify(entry: &ResolvedEntry, release_cid: &str, discipline: &AdoptionDiscipline) -> Verdict {
@@ -1151,7 +1168,14 @@ struct ResolvedEntry {
     issuer: String,
     title: String,
     issued_seq: u32,
+    withdrawn: bool,
     newer_unread: bool,
+    /// What an older coordinator copied into a revocation: the proof evidence and
+    /// the summary metric. The numbers 1 and 1.0 differ here. `release-votes.ts` reads
+    /// them as one number, and also some whole numbers above 2^53. Where only that tells
+    /// two reports of one issuer apart, an old revocation can be `unresolved` there and
+    /// clear here.
+    evidence: [serde_json::Value; 2],
     subject_cid: String,
     release_cid: Option<String>,
     discriminator: Option<String>,
@@ -1167,6 +1191,10 @@ impl From<&ProvenAttestationWire> for ResolvedEntry {
         let pe = &meta["proof_evidence"];
         let revocation = &meta["revocation"];
         let revocation = (!revocation.is_null()).then(|| s(revocation, "supersedes_cid"));
+        // An older coordinator wrote none of these on a revocation.
+        let has_other_terms = ["expires_at", "parent_governance_action_cid", "vote_value"]
+            .iter()
+            .any(|term| !meta[*term].is_null());
         Self {
             cid: wire.cid.clone(),
             id: wire.content_id.clone(),
@@ -1174,13 +1202,20 @@ impl From<&ProvenAttestationWire> for ResolvedEntry {
             issuer: wire.issuer_cid.clone(),
             title: wire.title.clone(),
             issued_seq: wire.issued_seq,
+            withdrawn: wire.withdrawn,
             newer_unread: wire.newer_unread,
+            evidence: [pe.clone(), meta["evidence_json"]["summary_metric"].clone()],
             subject_cid: s(&meta, "subject_cid").unwrap_or_default(),
             release_cid: s(pe, "releaseCid"),
             discriminator: s(pe, "kind"),
             outcome: s(pe, "outcome"),
             device_archetype: s(pe, "deviceArchetype"),
-            revocation: Revocation::read(revocation, &wire.title),
+            revocation: Revocation::read(
+                revocation,
+                &wire.title,
+                &wire.description,
+                has_other_terms,
+            ),
         }
     }
 }
@@ -1198,42 +1233,54 @@ impl ResolvedEntry {
     }
 }
 
-/// The entry that speaks for one issuer: its newest soak report by its own chain
-/// order that it has not revoked. PURE.
+/// The verdict on one issuer, from all its entries. PURE.
 ///
-/// The issuer's other health rows about the same subject share the content id, so
-/// they speak only when it has no such report.
-///
-/// A re-authored copy speaks only when the issuer has nothing under its own id,
-/// so that [`classify`] can report it. `None` when everything is revoked.
-fn standing_entry<'a>(
-    entries: &[&'a ResolvedEntry],
+/// Its newest soak report decides. The issuer's other health rows about the same
+/// subject share the content id, so they speak only when it has no such report. A
+/// re-authored copy speaks only when the issuer has nothing under its own id, so that
+/// [`classify`] can report it. `None` when the issuer has no vote.
+fn judge_issuer(
+    entries: &[&ResolvedEntry],
     release_cid: &str,
-) -> Option<&'a ResolvedEntry> {
-    let own: Vec<&'a ResolvedEntry> = entries
+    discipline: &AdoptionDiscipline,
+) -> Option<Verdict> {
+    let own: Vec<_> = entries
         .iter()
-        .copied()
         .filter(|entry| entry.has_own_id(release_cid))
+        .map(|entry| Own {
+            cid: &entry.cid,
+            seq: entry.issued_seq,
+            title: &entry.title,
+            evidence: &entry.evidence,
+            withdrawn: entry.withdrawn,
+            revocation: entry.revocation.as_ref(),
+        })
         .collect();
     if own.is_empty() {
-        return entries.iter().copied().max_by_key(|entry| entry.issued_seq);
+        let copies = entries.iter().filter(|entry| !entry.withdrawn);
+        let copy = copies.max_by_key(|entry| entry.issued_seq)?;
+        return Some(classify(copy, release_cid, discipline));
     }
-    let revocations: Vec<(u32, &Revocation)> = own
-        .iter()
-        .copied()
-        .filter_map(|entry| Some((entry.issued_seq, entry.revocation.as_ref()?)))
-        .collect();
-    let is_revoked = |entry: &ResolvedEntry| {
-        revocations.iter().any(|(seq, revocation)| {
-            revocation.cancels(*seq, &entry.cid, &entry.title, entry.issued_seq)
-        })
-    };
-    own.into_iter()
-        .filter(|entry| entry.revocation.is_none() && !is_revoked(entry))
-        .max_by_key(|entry| (entry.is_soak_report(release_cid), entry.issued_seq))
+    let by_cid = |cid: &str| entries.iter().find(|entry| entry.cid == cid);
+    let is_report =
+        |row: &Own<'_, _>| by_cid(row.cid).is_some_and(|entry| entry.is_soak_report(release_cid));
+    match newest(&own, is_report).or_else(|| newest(&own, |_| true))? {
+        Newest::Withdrawn => None,
+        Newest::Unresolved if discipline.excludes(&entries.first()?.issuer) => {
+            Some(Verdict::Excluded)
+        }
+        Newest::Unresolved => Some(Verdict::Unresolved),
+        Newest::Stands(cid) => {
+            let entry = by_cid(cid)?;
+            match classify(entry, release_cid, discipline) {
+                Verdict::Qualifies { .. } if entry.newer_unread => Some(Verdict::Unresolved),
+                verdict => Some(verdict),
+            }
+        }
+    }
 }
 
-/// Turn one coordinator read into verdicts: one per issuer, plus one
+/// Turn one coordinator read into verdicts: at most one per issuer, plus one
 /// `Unresolved` for each linked entry the coordinator could not prove. PURE.
 fn judge(
     read: &ProvenAttestationsWire,
@@ -1255,11 +1302,7 @@ fn judge(
     }
     by_issuer
         .values()
-        .filter_map(|entries| standing_entry(entries, release_cid))
-        .map(|entry| match classify(entry, release_cid, discipline) {
-            Verdict::Qualifies { .. } if entry.newer_unread => Verdict::Unresolved,
-            verdict => verdict,
-        })
+        .filter_map(|entries| judge_issuer(entries, release_cid, discipline))
         .chain((0..read.unproven).map(|_| Verdict::Unresolved))
         .collect()
 }
@@ -1488,8 +1531,10 @@ mod tests {
             attestation_kind: RIDDEN_ATTESTATION_KIND.to_string(),
             issuer_cid: issuer.to_string(),
             title: "Release soak: release-abc on home-server".to_string(),
+            description: "soak report".to_string(),
             metadata_json: meta.to_string(),
             issued_seq: seq,
+            withdrawn: false,
             newer_unread: false,
         }
     }
@@ -1531,17 +1576,6 @@ mod tests {
         meta
     }
 
-    /// A revocation of `revoked` as an older coordinator stored it: a copy of the
-    /// evidence under another title, and no `revocation` block.
-    fn old_revocation(revoked: &ProvenAttestationWire, seq: u32) -> ProvenAttestationWire {
-        ProvenAttestationWire {
-            cid: format!("old-revocation-{seq}"),
-            title: format!("Revocation: {}", revoked.title),
-            issued_seq: seq,
-            ..revoked.clone()
-        }
-    }
-
     /// An entry as it would decode from a genuine attestation by `issuer`.
     fn entry(issuer: &str, release: &str, outcome: &str, archetype: &str) -> ResolvedEntry {
         ResolvedEntry::from(&proven(issuer, "e", 1, &soak(release, outcome, archetype)))
@@ -1563,26 +1597,70 @@ mod tests {
 
     // ---- what one coordinator read may count -------------------------------
 
+    /// The cases that the ceremony scripts in `genesis/a2o` run too.
+    fn vote_cases() -> serde_json::Value {
+        serde_json::from_str(include_str!("release_attestation/vote_cases.json"))
+            .expect("the shared cases are JSON")
+    }
+
+    /// Replaces the fields of `row` that `named` gives, also inside objects.
+    fn replace_fields(row: &mut serde_json::Value, named: &serde_json::Value) {
+        match named.as_object() {
+            Some(fields) if row.is_object() => {
+                for (key, value) in fields {
+                    replace_fields(&mut row[key.as_str()], value);
+                }
+            }
+            _ => *row = named.clone(),
+        }
+    }
+
+    /// The row `name` of the shared cases, as the coordinator sends it.
+    fn sent(cases: &serde_json::Value, name: &str) -> serde_json::Value {
+        let named = &cases["attestations"][name];
+        assert!(named.is_object(), "no attestation is named {name:?}");
+        let mut row = cases["row"].clone();
+        replace_fields(&mut row, named);
+        let metadata = row["metadata"].take();
+        let fields = row.as_object_mut().expect("a row is an object");
+        fields.remove("metadata");
+        let text = serde_json::Value::String(metadata.to_string());
+        fields.insert("metadata_json".to_string(), text);
+        row
+    }
+
     #[test]
-    fn the_coordinators_wire_shape_decodes() {
-        let bytes = rmp_serde::to_vec_named(&serde_json::json!({
-            "attestations": [{
-                "cid": "uhCEk1",
-                "content_id": "id",
-                "attestation_kind": RIDDEN_ATTESTATION_KIND,
-                "issuer_cid": "uhCAkPeer",
-                "title": "Release soak",
-                "metadata_json": "{}",
-                "issued_seq": 12,
-                "newer_unread": true,
-            }],
-            "unproven": 3,
-        }))
-        .expect("encode");
-        let read: ProvenAttestationsWire = rmp_serde::from_slice(&bytes).expect("decode");
-        assert_eq!(read.attestations[0].issued_seq, 12);
-        assert!(read.attestations[0].newer_unread);
-        assert_eq!(read.unproven, 3);
+    fn every_shared_case_gives_the_expected_count_in_both_orders() {
+        let shared = vote_cases();
+        let text = |value: &serde_json::Value| value.as_str().expect("a text").to_string();
+        let discipline = discipline(1, &text(&shared["builder"]));
+        assert_eq!(shared["release"], "release-abc");
+        let cases = shared["cases"].as_array().expect("a list of cases");
+        assert!(!cases.is_empty());
+        for case in cases {
+            let names = case["attestations"].as_array().expect("a list of names");
+            let mut rows: Vec<_> = names
+                .iter()
+                .map(|name| sent(&shared, &text(name)))
+                .collect();
+            for order in ["given", "reversed"] {
+                let answer = serde_json::json!({
+                    "attestations": rows,
+                    "unproven": case["unproven"],
+                });
+                let bytes = rmp_serde::to_vec_named(&answer).expect("encode");
+                let read: ProvenAttestationsWire = rmp_serde::from_slice(&bytes).expect("decode");
+                let verdicts = judge(&read, "release-abc", &discipline);
+                let counted = serde_json::to_value(discipline.tally(verdicts)).expect("a value");
+                let expected = case["expected"].as_object().expect("the expected numbers");
+                assert!(!expected.is_empty());
+                for (key, number) in expected {
+                    let name = text(&case["name"]);
+                    assert_eq!(&counted[key.as_str()], number, "{name} ({order}): {key}");
+                }
+                rows.reverse();
+            }
+        }
     }
 
     #[test]
@@ -1614,16 +1692,6 @@ mod tests {
         );
         let ev = counted_from(vec![ordinary, failed], 0, 1);
         assert_eq!((ev.qualifying, ev.failed), (0, 1));
-    }
-
-    #[test]
-    fn an_issuers_newest_report_is_its_vote_in_any_order() {
-        let pass = proven("p", "old", 3, &soak("release-abc", "pass", "x"));
-        let fail = proven("p", "new", 8, &soak("release-abc", "fail", "x"));
-        for read in [vec![pass.clone(), fail.clone()], vec![fail, pass]] {
-            let ev = counted_from(read, 0, 1);
-            assert_eq!((ev.qualifying, ev.failed, ev.total), (0, 1, 1));
-        }
     }
 
     #[test]
@@ -1664,31 +1732,11 @@ mod tests {
         assert_eq!(counted_from(vec![vote, foreign], 0, 1).qualifying, 1);
     }
 
+    /// The coordinator already left the forged pass out (sweettest
+    /// `a_forged_release_report_does_not_replace_the_issuers_own`), so this shows only
+    /// what the entry it left out does to the count.
     #[test]
-    fn an_old_revocation_is_no_vote_and_cancels_the_reports_before_it() {
-        let vote = proven("p", "vote", 3, &soak("release-abc", "pass", "x"));
-        let revocation = old_revocation(&vote, 5);
-        let ev = counted_from(vec![vote.clone(), revocation.clone()], 0, 1);
-        assert_eq!((ev.qualifying, ev.total), (0, 0));
-        // It is no vote alone either: what it revoked may not have arrived.
-        assert_eq!(counted_from(vec![revocation.clone()], 0, 1).qualifying, 0);
-
-        let again = proven("p", "again", 9, &soak("release-abc", "pass", "x"));
-        let ev = counted_from(vec![vote.clone(), revocation, again], 0, 1);
-        assert_eq!((ev.qualifying, ev.total), (1, 1));
-
-        // Another issuer's old revocation of the same title cancels nothing here.
-        let theirs = proven("q", "theirs", 3, &soak("release-abc", "pass", "x"));
-        let foreign = old_revocation(&theirs, 9);
-        assert_eq!(counted_from(vec![vote, foreign], 0, 1).qualifying, 1);
-    }
-
-    #[test]
-    fn an_issuers_failing_report_leaves_the_threshold_unmet_beside_a_forged_pass() {
-        // What the coordinator returns when another agent created and linked a pass
-        // that names the issuer under the issuer's own content id: the genuine
-        // report, and one unproven entry (sweettest
-        // `a_forged_release_report_does_not_replace_the_issuers_own`).
+    fn an_unproven_entry_beside_a_failing_report_does_not_meet_the_threshold() {
         let genuine = proven("p", "genuine", 4, &soak("release-abc", "fail", "x"));
         let ev = counted_from(vec![genuine], 1, 1);
         assert_eq!((ev.qualifying, ev.failed, ev.unresolved), (0, 1, 1));
@@ -1900,7 +1948,7 @@ mod tests {
     }
 
     #[test]
-    fn a_re_authored_copy_is_refused_before_its_content_is_read() {
+    fn a_re_authored_copy_is_not_counted_and_hides_no_own_report() {
         // An older storage version re-authored the attestation under the local
         // key. The id still names the first issuer.
         let d = discipline(2, "uhCAkBuilder");
@@ -1977,7 +2025,7 @@ mod tests {
     }
 
     #[test]
-    fn a_revoked_attestation_stops_counting() {
+    fn a_revocation_with_copied_evidence_is_no_report() {
         let d = discipline(2, "uhCAkBuilder");
         let meta = revoking_with_evidence("uhCEkx");
         let e = ResolvedEntry::from(&proven("uhCAkPeer", "e", 1, &meta));

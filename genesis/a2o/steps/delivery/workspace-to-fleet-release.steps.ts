@@ -28,7 +28,8 @@
  * beyond one throwaway channel. What this file composes is that probe's leg 4, the
  * READ: the same `get_proven_attestations_for_subject` call, applying the same
  * reader's rule, exposed read-only as `release-ceremony.ts attestations`
- * (`countQualifying`). Same rail, same conductor-native path, zero writes.
+ * (`countUnfiltered`: the story asks whether anyone reported at all, so nobody is
+ * excluded). Same rail, same conductor-native path, zero writes.
  *
  * ## Fleet-write guard
  *
@@ -200,9 +201,10 @@ interface StatusReport {
 interface AttestationEvidence {
   releaseCid: string;
   readFrom: string;
+  /** The count excludes nobody, so it can show absence and never earn a promotion. */
+  diagnosticOnly: true;
   linkedCount: number;
-  qualifying: number;
-  total: number;
+  passingWithBuilder: number;
 }
 
 interface DeployedHuman {
@@ -751,7 +753,7 @@ Then(
       0,
       `${evidence.linkedCount} attestation(s) are anchored on this release — a peer applied it`
     );
-    assert.equal(evidence.qualifying, 0, 'a qualifying soak attestation exists for this release');
+    assert.equal(evidence.passingWithBuilder, 0, 'a passing soak report exists for this release');
     return undefined;
   }
 );

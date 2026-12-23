@@ -10,27 +10,31 @@
 
 mod issuer;
 
-use std::{collections::HashSet, time::Duration};
+use std::collections::HashSet;
 
 use content_store_integrity::{Content, EntryTypes, LinkTypes, StringAnchor, ATTESTATION_KINDS};
 use hdk::prelude::*;
 
 use issuer::{
-    has_newer_unread, in_turns, is_attestation_about, is_named, issuer_standing, newest_creates,
-    newest_of_each, strongest_states, withdrawn_by_author, CreatingAction, IssuerAction,
-    IssuerStanding, LinkState, MAX_CREATES_CHECKED, MAX_ENTRY_BYTES, MAX_LINKS_READ,
+    act_state, in_turns, is_attestation_about, is_named, newest_creates, time_left_ms, Act,
+    ActState, EntryRead, IssuerAction, Linked, SignatureCheck, MAX_CREATES_CHECKED,
+    MAX_ENTRY_BYTES, MAX_LINKS_READ,
 };
 
 /// Network reads one subject walk will start for entries this conductor cannot
 /// prove from its own store.
 const MAX_NETWORK_READS: usize = 32;
 
-/// How long one network read may take.
-const NETWORK_READ_TIMEOUT_MS: u64 = 2_000;
+/// How long one network read of an entry may take.
+const NETWORK_READ_TIMEOUT_MS: u32 = 2_000;
 
-/// How long a subject walk goes on starting reads. A caller gives up after 60 s
-/// by default, and then loses what the walk had already proven.
-const WALK_TIME: Duration = Duration::from_secs(10);
+/// How long the network read of the subject's links may take. It is part of
+/// [`WALK_TIME_MS`] and leaves time to read the entries.
+const LINKS_READ_TIMEOUT_MS: u32 = 5_000;
+
+/// How long a whole subject walk goes on reading. A caller gives up after 60 s by
+/// default, and then loses what the walk had already proven.
+const WALK_TIME_MS: u32 = 10_000;
 
 /// The random bytes that decide which linking agent a subject walk reads first.
 const SALT_BYTES: u32 = 16;
@@ -63,7 +67,8 @@ pub struct AttestationOutput {
     pub issuer_cid: String,
 }
 
-/// One attestation whose named issuer created it, with the content it signed.
+/// One attestation that its named issuer reported, with the content it signed. The
+/// issuer reports an entry by creating it and then linking it from the subject.
 #[derive(Serialize, Deserialize, Debug)]
 pub struct ProvenAttestation {
     /// EntryHash of the attestation Content.
@@ -72,26 +77,37 @@ pub struct ProvenAttestation {
     pub content_id: String,
     pub attestation_kind: String,
     pub issuer_cid: String,
-    /// `Content.title`. A revocation issued by an older coordinator is told only by
-    /// it: `Revocation: ` and the title of what it revokes, and no `revocation`
-    /// block in the metadata.
+    /// `Content.title`. A revocation issued by an older coordinator has no
+    /// `revocation` block in the metadata. It is told by its title, `Revocation: ` and
+    /// the title of what it revokes, together with its description.
     pub title: String,
+    /// `Content.description`. An older coordinator began that of a revocation with
+    /// `Revoked: `.
+    pub description: String,
     pub metadata_json: String,
-    /// Where the issuer's newest create action is on its own chain. It orders
-    /// one issuer's attestations; it says nothing between issuers.
+    /// Where the create action of this report is on the issuer's chain. It is the one
+    /// that the issuer's newest link follows, so another creation without a link does
+    /// not re-date the report. It orders one issuer's attestations; it says nothing
+    /// between issuers.
     pub issued_seq: u32,
-    /// Whether the issuer's own link leads to something later about this subject
-    /// that was not read here. It may replace or revoke this attestation. A link by
-    /// another agent never sets this.
+    /// Whether the issuer deleted that create action or that link. A withdrawn
+    /// attestation is still listed, because it may be its issuer's newest: an older
+    /// one must not count in its place.
+    pub withdrawn: bool,
+    /// Whether the issuer's own acts leave open that it reported something later about
+    /// this subject, which may replace or revoke this attestation. An act by another
+    /// agent never sets this.
     pub newer_unread: bool,
 }
 
 /// The attestations linked from one subject.
 #[derive(Serialize, Deserialize, Debug, Default)]
 pub struct ProvenAttestations {
+    /// One for each entry, however often it is linked.
     pub attestations: Vec<ProvenAttestation>,
-    /// Linked entries whose claim was not checked here: the entry, or a create
-    /// action or link by the issuer it names, is not known to this conductor, the
+    /// The other linked entries, each counted once, except those that were read and
+    /// are no attestation about the subject. The entry, or a create action or link by
+    /// the issuer it names, is not known to this conductor or was not checked, the
     /// entry is too large, or the read reached a limit first.
     /// It explains a short count and takes nothing from `attestations`.
     pub unproven: u32,
@@ -261,13 +277,15 @@ fn determine_validation_method(input: &IssueAttestationInput) -> &'static str {
     }
 }
 
-/// Lists the attestations linked from `subject_cid` whose named issuer created
-/// them. See [`get_proven_attestations_for_subject`] for what is withheld.
+/// Lists the attestations linked from `subject_cid` that their named issuers reported
+/// and did not withdraw. See [`get_proven_attestations_for_subject`] for what is
+/// withheld.
 pub fn get_attestations_for_subject(subject_cid: String) -> ExternResult<Vec<AttestationOutput>> {
     let found = get_proven_attestations_for_subject(&subject_cid)?;
     Ok(found
         .attestations
         .into_iter()
+        .filter(|proven| !proven.withdrawn)
         .map(|proven| AttestationOutput {
             cid: proven.cid,
             attestation_kind: proven.attestation_kind,
@@ -277,15 +295,23 @@ pub fn get_attestations_for_subject(subject_cid: String) -> ExternResult<Vec<Att
         .collect())
 }
 
-/// Reads the attestations linked from `subject_cid` whose named issuer created
-/// them, with the content each issuer signed.
+/// Reads the attestations linked from `subject_cid` that their named issuers reported,
+/// with the content each issuer signed.
 ///
 /// An entry is reported when it is an attestation that names this subject and the
-/// agent in its `author_id` both created it and linked it. A delete counts only when
-/// the author of the deleted link or action made it, so an issuer that deletes its
-/// link withdraws the attestation, whoever else links it. Every other linked entry
-/// is withheld and logged, and never fails the read. An entry linked twice is
-/// reported once.
+/// agent in its `author_id` created it and then linked it. The newest link by that
+/// agent and the creation before it decide, so creating the entry again without a link
+/// changes nothing. A delete counts only when the author of the deleted link or action
+/// made it. An issuer that deletes its link withdraws the attestation, whoever else
+/// links it; it is then listed as `withdrawn`. Every other linked entry is withheld
+/// and logged, and never fails the read. An entry linked twice is reported once.
+///
+/// A signature that is not valid says nothing about the agent it names. When the check
+/// itself fails, the action may be genuine: the entry is withheld, and the issuer's
+/// earlier attestations say so in `newer_unread`.
+///
+/// A host function that fails to check a signature may instead end the whole call. Then
+/// there is no answer.
 ///
 /// An entry that its issuer created, and that only another agent is known to link,
 /// is withheld and counted in `unproven`. It puts nothing else in doubt: the issuer
@@ -301,223 +327,211 @@ pub fn get_attestations_for_subject(subject_cid: String) -> ExternResult<Vec<Att
 /// linking agent first and in turns between them, in an order between agents that is
 /// drawn again for each call. It skips an entry above [`MAX_ENTRY_BYTES`]. What is
 /// not proven here is then asked of the network, at most [`MAX_NETWORK_READS`]
-/// times. No read starts after [`WALK_TIME`]. What a limit leaves out is counted in
+/// times. No read starts after [`WALK_TIME_MS`], which includes the read of the links,
+/// and no network read outlasts it. An entry that a limit leaves out is counted in
 /// `unproven`, and what was proven is returned. An attestation whose issuer has a
 /// later unread link says so in `newer_unread`.
 ///
+/// The links are looked up first, within [`LINKS_READ_TIMEOUT_MS`]. When that lookup
+/// fails or takes longer, this call fails and there is no answer at all. A slow peer can
+/// cause that, and so can many links on the subject, which any agent can add.
+///
+/// Other agents' links use up the same room, so they can push an issuer's attestation
+/// out of one answer. It is then in `unproven`; an older one never appears in its place
+/// without `newer_unread`. There is no second page to ask for.
+///
 /// On one entry it checks the signatures of at most [`MAX_CREATES_CHECKED`] create
-/// actions by the named issuer, the newest first. When none of those stands and
-/// others were left out, the entry is unproven, even if an older one stands. That
-/// bounds what follows the loading of an entry, so the time is checked between
-/// entries only.
+/// actions by the named issuer, the newest first. An entry whose newest link follows
+/// one that was left out is unproven. That bounds what follows the loading of an entry,
+/// so the time is checked between entries only.
 ///
 /// The conductor loads all links of a subject, and all actions on one entry, at
 /// once. That loading, and one pass over what it returns, is not limited here.
 pub fn get_proven_attestations_for_subject(subject_cid: &str) -> ExternResult<ProvenAttestations> {
-    // The anchor `issue` links from.
-    let subject_anchor = StringAnchor::new("attestation_subject", subject_cid);
-    let subject_anchor_hash = hash_entry(&EntryTypes::StringAnchor(subject_anchor))?;
+    let started = sys_time()?;
+    let time_left = |most_ms: u32| -> ExternResult<Option<u64>> {
+        let elapsed_ms = crate::elapsed_ms_since(started, sys_time()?);
+        Ok(time_left_ms(elapsed_ms, WALK_TIME_MS, most_ms))
+    };
 
-    // The details keep a deleted link, so that the author of the delete is checked.
-    let links: Vec<(SignedActionHashed, Vec<SignedActionHashed>)> = get_links_details(
-        LinkQuery::try_new(subject_anchor_hash, LinkTypes::AttestationToSubject)?,
-        GetStrategy::default(),
-    )?
-    .into();
-
-    let links = links
-        .into_iter()
-        .map(|(create, deletes)| {
-            let author = create.action().author().to_string();
-            (author, create.action().action_seq(), (create, deletes))
-        })
-        .collect();
+    let mut links = Vec::new();
+    for (create, deletes) in subject_links(subject_cid)? {
+        match SubjectLink::new(create, deletes) {
+            Some(link) => links.push((link.author(), link.seq(), link)),
+            None => warn!("link on {subject_cid} ignored: its target is not an entry"),
+        }
+    }
     let salt = random_bytes(SALT_BYTES)?;
     let (links, left_out) = in_turns(links, MAX_LINKS_READ, &salt);
 
-    let deadline = sys_time()?.saturating_add(&WALK_TIME);
-    let mut found = ProvenAttestations::default();
-    let mut unproven = left_out.len();
-    // Every link by its author and place, and the entries that were read to an end.
-    // The author's deletes of a link that was left out are not checked.
-    let mut linked: Vec<(String, u32, EntryHash)> = left_out
-        .iter()
-        .filter_map(|(create, _)| link_place(create))
-        .collect();
-    let mut link_states: Vec<_> = linked
-        .iter()
-        .map(|(author, _, entry_hash)| ((entry_hash.clone(), author.clone()), LinkState::Unread))
-        .collect();
-    let mut proven: Vec<(EntryHash, ProvenAttestation)> = Vec::new();
-    let mut settled = HashSet::with_capacity(links.len());
-    let mut seen = HashSet::with_capacity(links.len());
-    let mut not_proven_here = Vec::new();
+    let mut linked = Linked::new();
+    for link in left_out {
+        linked.add_unchecked(link.entry_hash.clone(), link.author(), link.seq());
+    }
+    let mut to_read = Vec::with_capacity(links.len());
+    let mut queued = HashSet::with_capacity(links.len());
+    for link in links {
+        if time_left(1)?.is_none() {
+            linked.add_unchecked(link.entry_hash.clone(), link.author(), link.seq());
+            continue;
+        }
+        let state = link.state();
+        linked.add(link.entry_hash.clone(), link.author(), link.seq(), state);
+        // One that its author did not sign gives no reason to read the entry.
+        if state.is_some() && queued.insert(link.entry_hash.clone()) {
+            to_read.push(link.entry_hash);
+        }
+    }
 
-    // This conductor's own store first, for every link, so that what is proven
-    // here does not wait for the network.
-    for (create, deletes) in links {
-        let Some(place) = link_place(&create) else {
-            warn!("link on {subject_cid} ignored: its target is not an entry");
-            continue;
+    // This conductor's own store first, for every entry, so that what is proven here
+    // does not wait for the network.
+    let mut read = Vec::with_capacity(to_read.len());
+    let mut not_known_here = Vec::new();
+    for entry_hash in to_read {
+        let entry = match time_left(1)? {
+            Some(_) => read_linked(&entry_hash, subject_cid, GetOptions::local()),
+            None => EntryRead::Unread,
         };
-        let entry_hash = place.2.clone();
-        let link = (entry_hash.clone(), place.0.clone());
-        if sys_time()? > deadline {
-            unproven += 1;
-            linked.push(place);
-            link_states.push((link, LinkState::Unread));
-            continue;
-        }
-        let author = create.action().author();
-        if withdrawn_by_author(&place.0, &signed_by(author, &deletes)) {
-            link_states.push((link, LinkState::Withdrawn));
-            continue;
-        }
-        // Not the act of the agent it names, so it says nothing about that agent.
-        if !is_signed(&create) {
-            unproven += 1;
-            continue;
-        }
-        linked.push(place);
-        link_states.push((link, LinkState::Stands));
-        if !seen.insert(entry_hash.clone()) {
-            continue;
-        }
-        match read_linked(&entry_hash, subject_cid, GetOptions::local())? {
-            LinkedEntry::Proven(attestation) => {
-                settled.insert(entry_hash.clone());
-                proven.push((entry_hash, attestation));
-            }
-            withheld if withheld.may_be_proven_later() => not_proven_here.push(entry_hash),
-            withheld => {
-                warn!("entry {entry_hash} on {subject_cid} withheld: {withheld:?}");
-                if matches!(
-                    withheld,
-                    LinkedEntry::TooLarge | LinkedEntry::Unproven(IssuerStanding::PartlyChecked)
-                ) {
-                    unproven += 1;
-                } else {
-                    settled.insert(entry_hash);
-                }
-            }
+        if linked.may_be_known_later(&entry_hash, &entry) {
+            not_known_here.push((entry_hash, entry));
+        } else {
+            read.push((entry_hash, entry));
         }
     }
 
     // A partly synced peer may hold an entry through another agent's action and
     // not yet hold the issuer's.
-    for (reads, entry_hash) in not_proven_here.into_iter().enumerate() {
-        if reads >= MAX_NETWORK_READS || sys_time()? > deadline {
-            unproven += 1;
-            continue;
-        }
-        let options = GetOptions::network().with_timeout_ms(NETWORK_READ_TIMEOUT_MS);
-        match read_linked(&entry_hash, subject_cid, options) {
-            Ok(LinkedEntry::Proven(attestation)) => {
-                settled.insert(entry_hash.clone());
-                proven.push((entry_hash, attestation));
+    for (reads, (entry_hash, known)) in not_known_here.into_iter().enumerate() {
+        let timeout_ms = if reads < MAX_NETWORK_READS {
+            time_left(NETWORK_READ_TIMEOUT_MS)?
+        } else {
+            None
+        };
+        let entry = match timeout_ms {
+            Some(timeout_ms) => {
+                let options = GetOptions::network().with_timeout_ms(timeout_ms);
+                known.then(read_linked(&entry_hash, subject_cid, options))
             }
-            // One unreadable entry must not fail the read of every other.
-            withheld => {
-                warn!("entry {entry_hash} on {subject_cid} withheld: {withheld:?}");
-                if matches!(
-                    withheld,
-                    Ok(LinkedEntry::Unrelated | LinkedEntry::Unproven(IssuerStanding::Withdrawn))
-                ) {
-                    settled.insert(entry_hash);
-                } else {
-                    unproven += 1;
-                }
-            }
-        }
+            None => known,
+        };
+        read.push((entry_hash, entry));
     }
 
-    // An issuer reports an entry by linking it. Another agent's link to it says
-    // nothing, and may come first, so this is decided after every link.
-    let link_states = strongest_states(link_states);
-    let mut link_unread = Vec::new();
-    for (entry_hash, attestation) in proven {
-        let link = (entry_hash, attestation.issuer_cid.clone());
-        let state = link_states.get(&link).copied().unwrap_or_default();
-        if state == LinkState::Stands {
-            found.attestations.push(attestation);
-            continue;
+    let settled = linked.settle(read);
+    for (entry_hash, why) in settled.withheld {
+        warn!("entry {entry_hash} on {subject_cid} withheld: {why}");
+    }
+    let attestations = settled.reported.into_iter().map(|row| {
+        let content = row.content;
+        ProvenAttestation {
+            cid: row.entry.to_string(),
+            content_id: content.id,
+            attestation_kind: content.content_type,
+            issuer_cid: row.issuer,
+            title: content.title,
+            description: content.description,
+            metadata_json: content.metadata_json,
+            issued_seq: row.seq,
+            withdrawn: row.withdrawn,
+            newer_unread: row.newer_unread,
         }
-        let (entry_hash, issuer) = link;
-        warn!("entry {entry_hash} on {subject_cid} withheld: its issuer's link is {state:?}");
-        if state == LinkState::Unknown {
-            unproven += 1;
-        }
-        if state.holds_back_earlier() {
-            link_unread.push((issuer, attestation.issued_seq));
-        }
+    });
+    Ok(ProvenAttestations {
+        attestations: attestations.collect(),
+        unproven: u32::try_from(settled.unproven).unwrap_or(u32::MAX),
+    })
+}
+
+/// The links from a subject to its attestations, each with the deletes of it. A
+/// deleted link is kept, so that the author of the delete can be checked.
+fn subject_links(
+    subject_cid: &str,
+) -> ExternResult<Vec<(SignedActionHashed, Vec<SignedActionHashed>)>> {
+    // The anchor `issue` links from.
+    let subject_anchor = StringAnchor::new("attestation_subject", subject_cid);
+    let subject_anchor_hash = hash_entry(&EntryTypes::StringAnchor(subject_anchor))?;
+    let query = LinkQuery::try_new(subject_anchor_hash, LinkTypes::AttestationToSubject)?;
+    // The host function behind `get_links_details`, which takes no timeout.
+    let options = GetOptions::network().with_timeout_ms(u64::from(LINKS_READ_TIMEOUT_MS));
+    let input = GetLinksInput::from_query(query, options);
+    let found = HDK.with(|hdk| hdk.borrow().get_links_details(vec![input]))?;
+    found.into_iter().next().map(Into::into).ok_or_else(|| {
+        wasm_error!(WasmErrorInner::Guest(
+            "the links of the subject were not returned".into()
+        ))
+    })
+}
+
+/// One link from a subject to an entry.
+struct SubjectLink {
+    entry_hash: EntryHash,
+    create: SignedActionHashed,
+    deletes: Vec<SignedActionHashed>,
+}
+
+impl SubjectLink {
+    /// `None` when the target is not an entry.
+    fn new(create: SignedActionHashed, deletes: Vec<SignedActionHashed>) -> Option<Self> {
+        let ActionData::CreateLink(link) = &create.action().data else {
+            return None;
+        };
+        let entry_hash = link.target_address.clone().into_entry_hash()?;
+        Some(Self {
+            entry_hash,
+            create,
+            deletes,
+        })
     }
 
-    let unread = linked
-        .into_iter()
-        .filter(|(_, _, entry_hash)| !settled.contains(entry_hash))
-        .map(|(author, seq, _)| (author, seq))
-        .chain(link_unread);
-    let unread = newest_of_each(unread);
-    for attestation in &mut found.attestations {
-        attestation.newer_unread =
-            has_newer_unread(&unread, &attestation.issuer_cid, attestation.issued_seq);
+    fn author(&self) -> String {
+        self.create.action().author().to_string()
     }
-    found.unproven = u32::try_from(unproven).unwrap_or(u32::MAX);
-    Ok(found)
-}
 
-/// Who linked which entry, and where the link is on its author's chain. `None`
-/// when the target is not an entry.
-fn link_place(create: &SignedActionHashed) -> Option<(String, u32, EntryHash)> {
-    let action = create.action();
-    let ActionData::CreateLink(link) = &action.data else {
-        return None;
-    };
-    let entry_hash = link.target_address.clone().into_entry_hash()?;
-    Some((action.author().to_string(), action.action_seq(), entry_hash))
-}
+    fn seq(&self) -> u32 {
+        self.create.action().action_seq()
+    }
 
-/// What one linked entry turned out to be.
-#[derive(Debug)]
-enum LinkedEntry {
-    Proven(ProvenAttestation),
-    /// An attestation about the subject whose named issuer is not proven.
-    Unproven(IssuerStanding),
-    /// Not an attestation about the subject.
-    Unrelated,
-    /// Above [`MAX_ENTRY_BYTES`], so its content was not decoded.
-    TooLarge,
-    NotFound,
-}
-
-impl LinkedEntry {
-    /// Whether an action or entry not yet held here could still prove it.
-    fn may_be_proven_later(&self) -> bool {
-        matches!(
-            self,
-            Self::NotFound | Self::Unproven(IssuerStanding::NotAnAuthor)
-        )
+    /// Its state, from its signature and its author's deletes. `None` when the agent it
+    /// names did not sign it.
+    fn state(&self) -> Option<ActState> {
+        let author = self.create.action().author();
+        let deletes = self.deletes.iter();
+        let deletes = deletes.filter(|delete| delete.action().author() == author);
+        act_state(check_signature(&self.create), deletes.map(check_signature))
     }
 }
 
-/// Reads a linked entry and decides whether its named issuer is proven.
+/// Reads a linked entry and logs a read that fails.
 fn read_linked(
     entry_hash: &EntryHash,
     subject_cid: &str,
     options: GetOptions,
-) -> ExternResult<LinkedEntry> {
+) -> EntryRead<Content> {
+    let answer = try_read_linked(entry_hash, subject_cid, options);
+    if let Err(error) = &answer {
+        warn!("entry {entry_hash} on {subject_cid} not read: {error}");
+    }
+    EntryRead::of(answer)
+}
+
+/// Reads a linked entry and the create actions by the issuer it names.
+fn try_read_linked(
+    entry_hash: &EntryHash,
+    subject_cid: &str,
+    options: GetOptions,
+) -> ExternResult<EntryRead<Content>> {
     // `get` returns one record. The details list every accepted action that wrote
     // the entry, by any agent.
     let Some(Details::Entry(details)) = get_details(entry_hash.clone(), options)? else {
-        return Ok(LinkedEntry::NotFound);
+        return Ok(EntryRead::NotFound);
     };
     if let Entry::App(bytes) | Entry::CounterSign(_, bytes) = &details.entry {
         if bytes.bytes().len() > MAX_ENTRY_BYTES {
-            return Ok(LinkedEntry::TooLarge);
+            return Ok(EntryRead::TooLarge);
         }
     }
     let Ok(content) = Content::try_from(&details.entry) else {
-        return Ok(LinkedEntry::Unrelated);
+        return Ok(EntryRead::Unrelated);
     };
     let metadata: serde_json::Value =
         serde_json::from_str(&content.metadata_json).unwrap_or_default();
@@ -526,35 +540,26 @@ fn read_linked(
         metadata["subject_cid"].as_str(),
         subject_cid,
     ) {
-        return Ok(LinkedEntry::Unrelated);
+        return Ok(EntryRead::Unrelated);
     }
-
-    let standing = standing_of(content.author_id.as_deref(), &details);
-    let IssuerStanding::Proven { seq } = standing else {
-        return Ok(LinkedEntry::Unproven(standing));
-    };
-    Ok(LinkedEntry::Proven(ProvenAttestation {
-        cid: entry_hash.to_string(),
-        content_id: content.id,
-        attestation_kind: content.content_type,
-        issuer_cid: content.author_id.unwrap_or_default(),
-        title: content.title,
-        metadata_json: content.metadata_json,
-        issued_seq: seq,
-        // Only the walk over every link can tell.
-        newer_unread: false,
-    }))
+    let issuer = content.author_id.clone().unwrap_or_default();
+    if issuer.is_empty() {
+        return Ok(EntryRead::Unrelated);
+    }
+    Ok(EntryRead::Attestation {
+        creates: creates_by(&issuer, &details),
+        issuer,
+        content,
+    })
 }
 
-/// Whether `named`, the `author_id` of an entry, created that entry.
-fn standing_of(named: Option<&str>, details: &EntryDetails) -> IssuerStanding {
-    let Some(named) = named.filter(|named| !named.is_empty()) else {
-        return IssuerStanding::Unnamed;
-    };
+/// The create actions of an entry by `issuer`, the `author_id` it names.
+fn creates_by(issuer: &str, details: &EntryDetails) -> Vec<Act> {
     // Only an action by the named issuer can prove or withdraw anything, so only
     // those are picked, and only what is picked has its signature checked.
-    let by_issuer =
-        |action: &&SignedActionHashed| is_named(Some(named), &action.action().author().to_string());
+    let by_issuer = |action: &&SignedActionHashed| {
+        is_named(Some(issuer), &action.action().author().to_string())
+    };
     let actions = details.actions.iter().filter(by_issuer);
     let actions = actions.map(|action| IssuerAction {
         hash: action.as_hash(),
@@ -568,46 +573,34 @@ fn standing_of(named: Option<&str>, details: &EntryDetails) -> IssuerStanding {
         _ => None,
     });
     let (picked, left_out) = newest_creates(actions, deletes, MAX_CREATES_CHECKED);
-    let creators: Vec<CreatingAction> = picked
-        .into_iter()
-        .filter(|(creator, _)| is_signed(creator))
-        .map(|(creator, deletes)| {
-            let author = creator.action().author();
-            CreatingAction {
-                author: author.to_string(),
-                seq: creator.action().action_seq(),
-                deleted_by: signed_by(author, deletes),
-            }
+    let checked = picked.into_iter().filter_map(|(create, deletes)| {
+        let deletes = deletes.into_iter().map(check_signature);
+        let state = act_state(check_signature(create), deletes)?;
+        Some(Act {
+            seq: create.action().action_seq(),
+            state,
         })
-        .collect();
-    issuer_standing(Some(named), &creators, left_out)
+    });
+    let left_out = left_out.into_iter().map(|seq| Act {
+        seq,
+        state: ActState::Open,
+    });
+    checked.chain(left_out).collect()
 }
 
-/// `author`, if it signed one of `actions`. The first that it signed settles it.
-fn signed_by<'a>(
-    author: &AgentPubKey,
-    actions: impl IntoIterator<Item = &'a SignedActionHashed>,
-) -> Vec<String> {
-    actions
-        .into_iter()
-        .find(|action| action.action().author() == author && is_signed(action))
-        .map(|_| author.to_string())
-        .into_iter()
-        .collect()
-}
-
-/// Whether the author an action names signed it. A signature that cannot be
-/// checked counts as absent, so it fails that action and not the whole read.
-fn is_signed(action: &SignedActionHashed) -> bool {
-    verify_signature(
+/// Whether the author an action names signed it. An `Err` that reaches this function is
+/// `Unavailable`. The host may instead end the whole call when its check fails, and then
+/// there is no count.
+fn check_signature(action: &SignedActionHashed) -> SignatureCheck {
+    let checked = verify_signature(
         action.action().author().clone(),
         action.signature().clone(),
         action.action(),
-    )
-    .unwrap_or_else(|error| {
+    );
+    if let Err(error) = &checked {
         warn!("signature on {} not checked: {error}", action.as_hash());
-        false
-    })
+    }
+    SignatureCheck::of(&checked)
 }
 
 pub fn revoke_attestation(input: RevokeAttestationInput) -> ExternResult<AttestationOutput> {
@@ -651,10 +644,10 @@ pub fn revoke_attestation(input: RevokeAttestationInput) -> ExternResult<Attesta
         )));
     }
 
-    if !matches!(
-        standing_of(Some(&original_issuer), &details),
-        IssuerStanding::Proven { .. }
-    ) {
+    let created = creates_by(&original_issuer, &details)
+        .iter()
+        .any(|create| create.state == ActState::Stands);
+    if !created {
         return Err(wasm_error!(WasmErrorInner::Guest(
             "the attestation names this agent, but this agent did not issue it".into()
         )));

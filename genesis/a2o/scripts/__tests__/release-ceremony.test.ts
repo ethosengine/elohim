@@ -24,6 +24,7 @@
  */
 import { strict as assert } from 'node:assert';
 import { execFile } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -32,6 +33,7 @@ import { mintByteCid } from '../../src/framework/byte-address.js';
 import {
   ADOPTION_PATH,
   assertAdmissibleOverEarnedHead,
+  builderOf,
   channelRootRecord,
   doorwayBindPatch,
   doorwayPublishRefusal,
@@ -44,10 +46,10 @@ import {
   type PeerConfig,
 } from '../release-ceremony.js';
 import {
-  attestationContentId,
   countQualifying,
-  RIDDEN_ATTESTATION_KIND,
+  countUnfiltered,
   type ProvenAttestation,
+  type ZomeCall,
 } from '../release-votes.js';
 
 // From workspace-release-it8-fleet-cut.json (2026-09-06) — see module doc.
@@ -857,121 +859,109 @@ describe('channel create --transport doorway — resumes a half-created channel'
   });
 });
 
-// The count reads one payload. The forged pass and the old revocation below were
-// each counted while an issuer's report was read back by content id.
-const RELEASE = 'bafkr4irelease';
-const ALICE = 'uhCAkAlice';
+type Json = Record<string, unknown>;
 
-/** One of Alice's proven attestations about the release. */
-function proven(
-  cid: string,
-  issuedSeq: number,
-  proof: Record<string, unknown>,
-  more: Partial<ProvenAttestation> & { revocation?: unknown } = {}
-): ProvenAttestation {
-  const { revocation, ...row } = more;
-  return {
-    cid,
-    content_id: attestationContentId(RIDDEN_ATTESTATION_KIND, ALICE, RELEASE),
-    attestation_kind: RIDDEN_ATTESTATION_KIND,
-    issuer_cid: ALICE,
-    title: 'Release soak',
-    metadata_json: JSON.stringify({
-      subject_cid: RELEASE,
-      proof_evidence: { kind: 'release-soak', releaseCid: RELEASE, ...proof },
-      revocation,
-    }),
-    issued_seq: issuedSeq,
-    newer_unread: false,
-    ...row,
-  };
+/** The rows and counts that the storage reader's test runs too. */
+const VOTE_CASES = JSON.parse(
+  readFileSync(
+    new URL(
+      '../../../../elohim/elohim-storage/src/services/release_attestation/vote_cases.json',
+      import.meta.url
+    ),
+    'utf8'
+  )
+) as {
+  release: string;
+  builder: string;
+  row: Json;
+  attestations: Record<string, Json>;
+  cases: { name: string; attestations: string[]; unproven: number; expected: Json }[];
+};
+const { release: RELEASE, builder: BUILDER } = VOTE_CASES;
+
+const isObject = (value: unknown): value is Json =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+/** `base` with the fields of `over` replaced, also inside objects. */
+function merged(base: Json, over: Json): Json {
+  const result = { ...base };
+  for (const [key, value] of Object.entries(over)) {
+    const known = base[key];
+    result[key] = isObject(known) && isObject(value) ? merged(known, value) : value;
+  }
+  return result;
 }
 
-const PASS = { outcome: 'pass', deviceArchetype: 'workstation' };
-const FAIL = { outcome: 'fail', deviceArchetype: 'workstation' };
+/** One row of the shared cases as the coordinator sends it. */
+function sent(name: string): ProvenAttestation {
+  const { metadata, ...row } = merged(VOTE_CASES.row, VOTE_CASES.attestations[name]);
+  return { ...row, metadata_json: JSON.stringify(metadata) } as unknown as ProvenAttestation;
+}
 
 /**
- * Counts what a stub conductor returns. The stub answers a read by content id
- * with a forged pass under Alice's name, and records every function called.
+ * A conductor that answers the read with these rows. It answers any other function
+ * with a pass, and records every function called.
  */
-async function count(
-  attestations: ProvenAttestation[],
-  { unproven = 0, builder = null }: { unproven?: number; builder?: string | null } = {}
-) {
+function conductorWith(attestations: ProvenAttestation[], unproven = 0) {
   const calls: string[] = [];
-  const { votes } = await countQualifying(
-    fnName => {
-      calls.push(fnName);
-      if (fnName === 'get_proven_attestations_for_subject')
-        return Promise.resolve({ attestations, unproven });
-      const { metadata_json } = proven('forged', 99, PASS);
-      return Promise.resolve({ content: { author_id: ALICE, metadata_json } });
-    },
-    RELEASE,
-    builder
-  );
-  assert.deepEqual(calls, ['get_proven_attestations_for_subject']);
-  return votes;
+  const call: ZomeCall = fnName => {
+    calls.push(fnName);
+    if (fnName === 'get_proven_attestations_for_subject')
+      return Promise.resolve({ attestations, unproven });
+    const { issuer_cid: author_id, metadata_json } = sent('pass at 3');
+    return Promise.resolve({ content: { author_id, metadata_json } });
+  };
+  return { calls, call };
 }
 
 describe('countQualifying', () => {
-  it('counts one passing report per issuer and excludes the builder', async () => {
-    const reports = [proven('a', 3, PASS), proven('b', 5, PASS)];
-    const votes = await count(reports);
-    assert.equal(votes.qualifying, 1);
-    assert.equal(votes.total, 1);
-    assert.deepEqual(votes.byArchetype, { workstation: 1 });
-
-    const own = await count(reports, { builder: ALICE });
-    assert.equal(own.qualifying, 0);
-    assert.equal(own.builderExcluded, 1);
-  });
-
-  it("counts an issuer's failing report, not a forged pass under its name", async () => {
-    const votes = await count([proven('a', 3, FAIL)], { unproven: 1 });
-    assert.equal(votes.qualifying, 0);
-    assert.equal(votes.failed, 1);
-    assert.equal(votes.unresolved, 1);
-    assert.equal(votes.linkedCount, 2);
-  });
-
-  it('lets a later failing report replace an earlier pass', async () => {
-    const votes = await count([proven('a', 3, PASS), proven('b', 7, FAIL)]);
-    assert.equal(votes.qualifying, 0);
-    assert.equal(votes.failed, 1);
-  });
-
-  it('counts neither a revoked report nor its revocation', async () => {
-    const report = proven('a', 3, PASS);
-    const revocation = proven('r', 5, {}, { revocation: { supersedes_cid: 'a' } });
-    assert.equal((await count([report, revocation])).qualifying, 0);
-    // An older coordinator copied the evidence and marked only the title.
-    const old = proven('r', 5, PASS, { title: 'Revocation: Release soak' });
-    assert.equal((await count([report, old])).qualifying, 0);
-    assert.equal((await count([old])).qualifying, 0);
-    assert.equal((await count([report, old, proven('b', 8, PASS)])).qualifying, 1);
-  });
-
-  it('leaves a pass unresolved while its issuer has something later unread', async () => {
-    const votes = await count([proven('a', 3, PASS, { newer_unread: true })]);
-    assert.equal(votes.qualifying, 0);
-    assert.equal(votes.unresolved, 1);
-  });
-
-  it("does not count a copy that keeps another issuer's content id", async () => {
-    const votes = await count([proven('a', 3, PASS, { issuer_cid: 'uhCAkBob' })]);
-    assert.equal(votes.qualifying, 0);
-    assert.equal(votes.provenanceMismatched, 1);
-  });
-
-  it('does not count a report about another release', async () => {
-    const votes = await count([proven('a', 3, { ...PASS, releaseCid: 'bafkr4iother' })]);
-    assert.equal(votes.qualifying, 0);
-    assert.equal(votes.unresolved, 1);
-  });
+  for (const { name, attestations, unproven, expected } of VOTE_CASES.cases) {
+    it(name, async () => {
+      const rows = attestations.map(sent);
+      for (const order of [rows, [...rows].reverse()]) {
+        const { calls, call } = conductorWith(order, unproven);
+        const { votes } = await countQualifying(call, RELEASE, BUILDER);
+        assert.deepEqual(votes, { linkedCount: rows.length + unproven, ...expected });
+        assert.deepEqual(calls, ['get_proven_attestations_for_subject']);
+      }
+    });
+  }
 
   it('fails when the coordinator lacks the function', async () => {
     const missing = async () => Promise.reject(new Error('zome function does not exist'));
-    await assert.rejects(countQualifying(missing, RELEASE, null), /does not exist/);
+    await assert.rejects(countQualifying(missing, RELEASE, BUILDER), /does not exist/);
+  });
+
+  it('refuses to count without the builder', async () => {
+    const { calls, call } = conductorWith([sent("the builder's pass")]);
+    await assert.rejects(countQualifying(call, RELEASE, ''), /builder/);
+    assert.deepEqual(calls, []);
+  });
+});
+
+describe('countUnfiltered', () => {
+  it('has no number that a promotion could read', async () => {
+    const { call } = conductorWith([sent("the builder's pass"), sent("Bob's pass")], 1);
+    const count = await countUnfiltered(call, RELEASE);
+    assert.equal(count.diagnosticOnly, true);
+    assert.equal(count.passingWithBuilder, 2);
+    assert.equal(count.linkedCount, 3);
+    assert.ok(!('qualifying' in count));
+  });
+});
+
+describe('builderOf', () => {
+  const peers: PeerConfig[] = [{ name: 'matthew', admin: 1, app: 2 }];
+  const key = `uhCAk${'a'.repeat(48)}`;
+
+  it('takes a configured peer or an agent key', () => {
+    assert.deepEqual(builderOf({ builder: 'matthew' }, peers), { peer: peers[0] });
+    assert.deepEqual(builderOf({ builder: key }, peers), { agent: key });
+    assert.equal(builderOf({}, peers), null);
+  });
+
+  it('refuses a name that would exclude nobody', () => {
+    for (const builder of ['mathew', 'true', '', 'uhCAkShort'])
+      assert.throws(() => builderOf({ builder }, peers), /--builder/, builder);
   });
 });

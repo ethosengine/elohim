@@ -32,6 +32,10 @@
 //!  22. `an_attestation_close_to_the_size_limit_can_be_revoked`
 //!  23. `a_forged_release_report_does_not_replace_the_issuers_own`
 //!  24. `a_copy_its_issuer_never_linked_does_not_hold_back_the_issuers_attestation`
+//!  25. `a_withdrawn_newest_attestation_is_still_listed_beside_the_older_one`
+//!  26. `creating_an_attestation_again_re_dates_it_only_with_a_new_link`
+//!  27. `the_answer_has_the_fields_that_the_vote_counters_test_with`
+//!  28. `a_missing_entry_that_is_linked_several_times_is_counted_once`
 //!
 //! Tests are `#[ignore]` until the DNA is packed by Jenkins (just pack produces
 //! `workdir/lamad.dna`). Remove `#[ignore]` once the pipeline's pack-then-test
@@ -96,8 +100,10 @@ struct ProvenAttestation {
     pub attestation_kind: String,
     pub issuer_cid: String,
     pub title: String,
+    pub description: String,
     pub metadata_json: String,
     pub issued_seq: u32,
+    pub withdrawn: bool,
     pub newer_unread: bool,
 }
 
@@ -615,7 +621,7 @@ async fn get_governance_action_with_children_returns_parent_and_votes() -> Resul
 }
 
 // ---------------------------------------------------------------------------
-// Scenarios 8 to 24: an attestation is reported only for an issuer that signed it
+// Scenarios 8 to 28: an attestation is reported only for an issuer that signed it
 // ---------------------------------------------------------------------------
 
 /// Two agents on one conductor, and one attestation Alice issued, about herself
@@ -1199,6 +1205,9 @@ async fn an_attestation_its_issuer_withdrew_stays_withdrawn() -> Result<()> {
             fixture.reported().await.is_empty(),
             "Bob's link must not restore it (linked first: {bob_links_first})"
         );
+        let read = fixture.proven().await;
+        let withdrawn: Vec<_> = read.attestations.iter().map(|row| row.withdrawn).collect();
+        assert_eq!((withdrawn, read.unproven), (vec![true], 0));
     }
     Ok(())
 }
@@ -1340,5 +1349,122 @@ async fn a_forged_release_report_does_not_replace_the_issuers_own() -> Result<()
     let metadata: Value = serde_json::from_str(&row.metadata_json)?;
     assert_eq!(metadata["proof_evidence"]["outcome"], "fail");
     assert_eq!(read.unproven, 1);
+    Ok(())
+}
+
+/// Without its row a reader would take the older attestation for the newest.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "Requires packed DNA from Jenkins pipeline (just pack in dna/elohim)"]
+async fn a_withdrawn_newest_attestation_is_still_listed_beside_the_older_one() -> Result<()> {
+    let fixture = IssuedByAlice::new().await?;
+    let later = retitled(&fixture.entry, "Humanness — later")?;
+    let later_hash = EntryHash::with_data_sync(&later);
+    fixture.creates(&fixture.alice_host, later).await;
+    fixture
+        .links(&fixture.alice_host, later_hash.clone().into())
+        .await;
+    let (_, (later_link, _)) =
+        entry_and_subject_link(&fixture.alice_host, &fixture.alice, &later_hash.to_string())
+            .await?;
+    assert_eq!(fixture.reported().await.len(), 2);
+
+    fixture.alice_host.delete_link(later_link).await;
+    assert_eq!(fixture.reported().await, [fixture.alices_row()]);
+    let mut rows = fixture.proven().await.attestations;
+    rows.sort_by_key(|row| row.issued_seq);
+    let rows: Vec<_> = rows
+        .into_iter()
+        .map(|row| (row.cid, row.withdrawn))
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            (fixture.issued.cid.clone(), false),
+            (later_hash.to_string(), true),
+        ]
+    );
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "Requires packed DNA from Jenkins pipeline (just pack in dna/elohim)"]
+async fn creating_an_attestation_again_re_dates_it_only_with_a_new_link() -> Result<()> {
+    let fixture = IssuedByAlice::new().await?;
+    let first = fixture.proven().await.attestations;
+    let later = retitled(&fixture.entry, "Humanness — later")?;
+    let later_hash = EntryHash::with_data_sync(&later);
+    fixture.creates(&fixture.alice_host, later).await;
+    fixture
+        .links(&fixture.alice_host, later_hash.clone().into())
+        .await;
+
+    fixture
+        .creates(&fixture.alice_host, fixture.entry.clone())
+        .await;
+    let read = fixture.proven().await;
+    let seq = |read: &ProvenAttestations, cid: &str| {
+        read.attestations
+            .iter()
+            .find(|row| row.cid == cid)
+            .map(|row| row.issued_seq)
+    };
+    assert_eq!(seq(&read, &fixture.issued.cid), Some(first[0].issued_seq));
+    let later_seq = seq(&read, &later_hash.to_string());
+    assert!(later_seq > Some(first[0].issued_seq), "{read:?}");
+
+    let target = EntryHash::with_data_sync(&fixture.entry);
+    fixture.links(&fixture.alice_host, target.into()).await;
+    let read = fixture.proven().await;
+    assert!(seq(&read, &fixture.issued.cid) > later_seq, "{read:?}");
+    Ok(())
+}
+
+/// The storage reader and the ceremony scripts are tested with rows of one shared file.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "Requires packed DNA from Jenkins pipeline (just pack in dna/elohim)"]
+async fn the_answer_has_the_fields_that_the_vote_counters_test_with() -> Result<()> {
+    let shared: Value = serde_json::from_str(include_str!(
+        "../../../../../elohim-storage/src/services/release_attestation/vote_cases.json"
+    ))?;
+    let fields = |row: &Value| -> Vec<String> {
+        let row = row.as_object().expect("a row is an object");
+        let mut names: Vec<_> = row.keys().cloned().collect();
+        names.sort();
+        names
+    };
+    let mut expected = fields(&shared["row"]);
+    for name in &mut expected {
+        // The file holds the metadata as an object and not as text.
+        if name == "metadata" {
+            *name = "metadata_json".to_string();
+        }
+    }
+    expected.sort();
+
+    let fixture = IssuedByAlice::new().await?;
+    let read: Value = fixture
+        .conductor
+        .call(
+            &fixture.alice.zome("content_store"),
+            "get_proven_attestations_for_subject",
+            fixture.issued.subject_cid.clone(),
+        )
+        .await;
+    assert_eq!(fields(&read["attestations"][0]), expected);
+    assert_eq!(read["unproven"], 0);
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "Requires packed DNA from Jenkins pipeline (just pack in dna/elohim)"]
+async fn a_missing_entry_that_is_linked_several_times_is_counted_once() -> Result<()> {
+    let fixture = IssuedByAlice::new().await?;
+    let missing = EntryHash::with_data_sync(&retitled(&fixture.entry, "never committed")?);
+    for _ in 0..3 {
+        fixture.bob_links(missing.clone().into()).await;
+    }
+
+    assert_eq!(fixture.unproven().await, 1);
+    assert_eq!(fixture.reported().await, [fixture.alices_row()]);
     Ok(())
 }
