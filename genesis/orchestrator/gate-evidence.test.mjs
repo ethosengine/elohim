@@ -28,7 +28,9 @@ import {
   COMPILER_GATE_INPUTS,
   attestationStep,
   attestedOutputParses,
+  buildNoteSlot,
   carryExecutionEnv,
+  changedDuringRun,
   computedBinding,
   ownDerivation,
   emitGateUse,
@@ -4296,4 +4298,132 @@ test('gate-only projects have a tree-bound landing identity but still no reusabl
   assert.equal(at(gate, tree, false).key, undefined);
   assert.equal(at({ ...gate, inputs: {} }, tree).key, undefined);
   assert.equal(at(gate, '').key, undefined);
+});
+
+// ---- F1r-long-gates: the signed build note on the crossing row
+// brit's frozen epoch-3 note as it stores it (brit-epr/tests/fixtures/frozen-v3). The Rust reader's
+// tests verify the signature of this same JSON (epr-cli src/peer/signed_build/tests.rs), so a slot
+// that decodes to it is one that reader can check.
+const FROZEN_NOTE = JSON.parse('{"body":{"agentId":"ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c","buildDurationMs":1200,"builtAt":"2026-11-06T00:00:00Z","commit":"0123456789abcdef0123456789abcdef01234567","hardwareProfile":{"arch":"x86_64"},"inputsHash":"closure-1","manifestCid":[1,85,30,32,13,25,117,33,217,164,135,96,87,109,161,200,125,253,130,138,96,211,151,234,30,22,249,42,91,124,68,180,244,6,12,225],"outputCid":[1,113,18,32,193,154,121,127,161,253,89,12,210,229,180,45,28,245,242,70,226,155,145,104,78,47,135,64,75,129,220,52,92,122,86,160],"stepName":"test:signature-vectors","success":true},"epoch":3,"key":[237,1,234,74,108,99,226,156,82,10,190,245,80,123,19,46,197,249,149,71,118,174,190,190,123,146,66,30,234,105,20,70,210,44],"scheme":0,"sig":[118,212,52,34,248,99,64,127,29,1,241,135,63,162,27,17,107,37,231,202,80,105,27,4,175,12,240,211,254,219,8,90,23,63,189,74,104,246,233,96,202,253,128,139,58,94,254,67,188,61,104,161,219,44,220,11,171,100,56,158,87,11,17,14]}');
+const NOTE_COMMIT = FROZEN_NOTE.body.commit;
+/** The flat view `brit-build-ref build get` prints for a stored note. */
+const viewOf = ({ body, ...envelope }, cid = 'bafyreinote') => ({ ...body, ...envelope, cid });
+const crossedNote = args => {
+  const slot = args.find(arg => arg.startsWith('buildNote='));
+  return slot ? JSON.parse(Buffer.from(slot.slice('buildNote='.length), 'base64url').toString('utf8')) : null;
+};
+
+test('the buildNote slot is the stored note, unflattened, and only ever this verdict\'s own', () => {
+  const step = 'signature-vectors';
+  const view = { ...viewOf(FROZEN_NOTE), stepName: `gate:${step}` };
+  const row = { project: { name: step }, closure: 'closure-1', commit: NOTE_COMMIT, success: true, attestationId: 'bafyreinote' };
+  const slot = buildNoteSlot(viewOf(FROZEN_NOTE), row);
+  assert.match(slot, /^[A-Za-z0-9_-]+$/);
+  assert.deepEqual(JSON.parse(Buffer.from(slot, 'base64url').toString('utf8')), FROZEN_NOTE);
+  assert.ok(buildNoteSlot(view, row));
+  // An older brit prints no \`cid\`; the reader compares the re-encoded note's CID itself.
+  const { cid: _cid, ...uncidded } = view;
+  assert.ok(buildNoteSlot(uncidded, row));
+  for (const [why, note, other] of [
+    ['no note', null, {}],
+    ['a note another put replaced', { ...view, cid: 'bafyreiother' }, {}],
+    ['no attestation id', view, { attestationId: undefined }],
+    ['another closure', view, { closure: 'closure-2' }],
+    ['another commit', view, { commit: 'f'.repeat(40) }],
+    ['a stored green under a red verdict', view, { success: false }],
+    ['a signed red under a green verdict', { ...view, success: false }, {}],
+    ['an epoch that signs no commit', { ...view, epoch: 2 }, {}],
+  ]) assert.equal(buildNoteSlot(note, { ...row, ...other }), null, why);
+});
+
+/** Record one verdict and cross it, with brit answering as it does without --json: a bare CID. */
+function recordAndCross({ success, stored = null, readBack = note => note, help = '--dated-by', forge = put => put }) {
+  let note = stored;
+  const fake = fakeSpawn([
+    [isGet, () => ({ status: 0, stdout: note ? JSON.stringify(readBack(note)) : '', stderr: '' })],
+    [isSigner, { status: 0, stdout: JSON.stringify({ agentId: FROZEN_NOTE.body.agentId }) }],
+    [isPut, (_bin, args) => {
+      note = { ...viewOf(FROZEN_NOTE), stepName: attestationStep(project), success: args[args.indexOf('--success') + 1] === 'true' };
+      return { status: 0, stdout: 'bafyreinote\n', stderr: '' };
+    }],
+    [isRevParse, { status: 0, stdout: `${NOTE_COMMIT}\n` }],
+    [(bin, args) => bin === 'epr' && args[1] === 'leases', { status: 0, stdout: '{"standing":"device"}' }],
+    [(bin, args) => bin === 'epr' && args.includes('--help'), { status: 0, stdout: `usage: epr flow note ${help}\n` }],
+    [(bin, args) => bin === 'epr' && args[1] === 'note', { status: 0, stdout: '' }],
+  ]);
+  const put = recordEvidence(project, 'closure-1', { success, seconds: 2, commit: NOTE_COMMIT, buildRefBin: '/x/brit-build-ref',
+    root: '/repo', dirty: false, spawn: fake.spawn, warn() {} });
+  assert.equal(emitGateVerdict(project, 'closure-1', { success, seconds: 2, commit: 'HEAD', put: forge(put), root: '/repo',
+    env: {}, spawn: fake.spawn, warn() {}, capabilityCache: new Map() }), true);
+  const crossed = fake.calls.find(call => call.bin === 'epr' && call.args[1] === 'note' && !call.args.includes('--help')).args;
+  return { put, crossed };
+}
+
+test('an ordinary green and an ordinary red each cross their own signed note, and the row still names no agentId', () => {
+  for (const success of [true, false]) {
+    const { crossed } = recordAndCross({ success });
+    const note = crossedNote(crossed);
+    assert.equal(note.body.success, success);
+    assert.equal(note.body.stepName, 'gate:elohim-storage');
+    assert.deepEqual(note.sig, FROZEN_NOTE.sig);
+    assert.ok(crossed.includes('attestationId=bafyreinote') && crossed.includes('observedAt=2026-11-06T00:00:00Z'));
+    assert.ok(!crossed.some(arg => arg.startsWith('agentId=')), 'an agentId slot would move carry admission');
+  }
+});
+
+test('a red that kept an earlier green never crosses the stored green\'s note', () => {
+  const stored = { ...viewOf(FROZEN_NOTE), stepName: attestationStep(project) };
+  const { put, crossed } = recordAndCross({ success: false, stored });
+  assert.equal(put.keptGreen, true);
+  assert.equal(put.buildNote, undefined);
+  assert.equal(crossedNote(crossed), null);
+  assert.ok(crossed.includes('success=false'));
+  // Even a caller that handed the stored green on could not put it beside a red.
+  const forged = recordAndCross({ success: false, stored, forge: kept => ({ ...kept, stdout: 'bafyreinote', builtAt: stored.builtAt, buildNote: stored }) });
+  assert.equal(crossedNote(forged.crossed), null);
+});
+
+test('a note that is unverified, unbound to its commit or undated leaves the row as it was', () => {
+  const plain = ({ crossed }) => assert.equal(crossedNote(crossed), null);
+  plain(recordAndCross({ success: true, readBack: note => ({ ...note, epoch: 2 }) }));
+  plain(recordAndCross({ success: true, readBack: note => ({ ...note, inputsHash: 'raced' }) }));
+  // An epr without --dated-by writes no observedAt, and the reader binds the note to that second.
+  plain(recordAndCross({ success: true, help: '' }));
+});
+
+test('no reuse decision moves with the signed build note, whatever the reader said of it', () => {
+  const signedBuild = { note: 'bafyreinote', signer: `ed01${'cd'.repeat(32)}`, signerBinding: 'channel-claim', builtAt: 'x', durationMs: 1 };
+  for (const base of [siblingGreen, { ...siblingGreen, success: false }]) {
+    const decide = extra => {
+      const { row: _row, ...decision } = reusableHit(typedSiblingEvidence, { ...reuseContext, candidates: [{ ...base, ...extra }], admitCandidate: () => true });
+      return decision;
+    };
+    const without = decide({});
+    for (const extra of [{ signedBuild }, { signedBuildRefused: 'signature-invalid' }, { signedBuildRefused: 'held: note epoch 4' },
+      { signedBuildRefused: 'signed-red: the note is authentic' }]) assert.deepEqual(decide(extra), without);
+    assert.equal(without.reuse, base.success);
+  }
+});
+
+test('the check after a run asks for the same paths as the one before it', () => {
+  const inputs = { matcher: undefined, sources: ['elohim/elohim-storage/src/**'], recipePath: 'elohim/elohim-storage/justfile',
+    reads: { scope: 'paths', oids: [{ path: 'docs/read.md' }] } };
+  const evidence = { dirty: false, fenceInputs: inputs };
+  const commit = 'a'.repeat(40);
+  const ask = (reply, { head = commit, was = evidence } = {}) => {
+    const fake = fakeSpawn([[isStatus, reply]]);
+    const why = changedDuringRun(project, was, { root: '/repo', commit, head, spawn: fake.spawn });
+    return { why, status: fake.calls.find(call => isStatus(call.bin, call.args))?.args };
+  };
+  const clean = ask({ status: 0, stdout: '' });
+  assert.equal(clean.why, null);
+  const before = fakeSpawn([[isStatus, { status: 0, stdout: '' }]]);
+  dirtyPaths(project, { root: '/repo', spawn: before.spawn, ...inputs });
+  assert.deepEqual(clean.status, before.calls[0].args);
+  assert.ok(!clean.status.includes('.'), 'never widened to the whole tree');
+  assert.match(ask({ status: 0, stdout: ' M elohim/elohim-storage/src/lib.rs\n' }).why, /1 declared input path changed during the run, first elohim\/elohim-storage\/src\/lib\.rs/);
+  assert.match(ask({ status: 128, stdout: '' }).why, /could not be read after the run/);
+  assert.match(ask({ status: 0, stdout: '' }, { head: 'b'.repeat(40) }).why, /HEAD is bbbbbbbbb, not the gated commit/);
+  assert.match(ask({ status: 0, stdout: '' }, { head: null }).why, /HEAD is unreadable/);
+  assert.match(ask({ status: 0, stdout: '' }, { was: { dirty: true, fenceInputs: null } }).why, /not clean before the run/);
 });

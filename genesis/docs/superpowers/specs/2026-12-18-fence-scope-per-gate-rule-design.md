@@ -256,10 +256,26 @@ The record to check exists: each release in the bin store carries `provenance.so
   asks that only signed rows stand in under SUB, because a signed row's integrity does not depend on
   the daemons that carried it.
 
-Signed rows today. A typed row with a signed derivation is written only by the `orchestrator` gate
-run with `GATE_SOURCE_VIEW=on` (CLAUDE.md, gate knobs, `GATE_EVIDENCE=reuse`; station
-F1r-producer is the work that widens it). So step 2 admits almost nothing until F1r-producer
-spreads. That cost is in section 6 and ruling 3.
+Signed rows today (corrected 2026-12-23). A typed row with a signed derivation is written by two
+producers: a green `orchestrator` run with `GATE_SOURCE_VIEW=on`, and a granted green carry of
+`eprfs-live-corpus` (CLAUDE.md, gate knobs, `GATE_EVIDENCE=reuse`). Every other recorded gate, the
+long ones included, writes an untyped row that carries the signed brit build note its run made
+(station F1r-long-gates). `epr peer verdicts` verifies that note and prints `signedBuild`, or
+`signedBuildRefused` with the cause.
+
+A build note says one key recorded this success or failure for this step, closure key and commit, at
+this time and for this long. It names no method, no projected input and no determinism, so it is not
+a derivation. It does not sign the row's `carry`, `grant`, `hostClass`, `observedAt` or `seconds`; the
+reader refuses a row whose `observedAt` is not the signed time to the whole second, and prints the
+signed duration.
+
+**Open, for the steward.** (a) Does a row with a verified build note count as signed under ruling 3?
+Step 2 of section 2.2 says "typed row", and question 3 was ruled in those words. Until it is
+answered, the shadow admits such a row across a crossing change with its own reason,
+`bound-build-note`, and that reading is not counted toward CD-fence-scope. If the answer is no, step
+2 still admits almost nothing for the long gates; that cost is in section 6 and ruling 3. (b) When a
+row says green and its authentic note says red, the gate prints a warning and the shadow refuses the
+row, but reuse is decided as before. Should that proof veto reuse?
 
 ### 3.4 The sibling's minting commit (F3)
 
