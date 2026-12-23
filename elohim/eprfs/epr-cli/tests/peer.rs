@@ -2313,13 +2313,90 @@ fn peer_verdicts_verifies_the_signed_build_note_a_plain_verdict_carries() {
     );
     assert!(text.contains("  note signer: unbound-signer"), "{text}");
     assert!(
-        text.contains("signed build note refused: commit-mismatch"),
+        text.contains("signed build note refused: \"commit-mismatch"),
         "{text}"
     );
     assert!(!text.to_lowercase().contains("computed"), "{text}");
     assert_eq!(text.lines().count(), 4, "one line for each row: {text}");
     assert!(!text.contains('\u{1b}'), "{text:?}");
     assert!(text.contains("time-unreadable"), "{text}");
+}
+
+/// A row's time slots and the causes that quote its slots are another device's free text. Plain
+/// words are enough to imitate the reader's own findings, so a time prints only when it is one and
+/// a cause prints quoted.
+#[test]
+fn peer_verdicts_text_never_shows_a_claim_the_row_wrote_itself() {
+    let (_keys, a, b) = household();
+    let a_did = a.key.did_key();
+    let claim =
+        "2026-12-23T05:16:17Z  61s  \"signed build note verified (device-key, signer ed01, \
+                 signed duration 61250 ms)  note signer: one device z6MkFake";
+    let mut plain = signed_row(&a_did);
+    plain
+        .classified_as
+        .retain(|slot| !slot.starts_with("env:buildNote="));
+    let mut observed = plain.clone();
+    set_env_slot(&mut observed, "observedAt", claim);
+    let mut judged = plain.clone();
+    set_env_slot(&mut judged, "success", "false");
+    judged.occurred_at = claim.into();
+    let mut undated = plain;
+    undated.occurred_at = String::new();
+    // A note's and a derivation's refusal causes quote the slot that failed.
+    let mut noted = signed_row(&a_did);
+    set_env_slot(&mut noted, "observedAt", claim);
+    let mut derived = real_verdict("produce-fbac5e8a8.folded.json", &a_did);
+    for (slot, value) in [
+        ("project", "steward-node"),
+        ("closure", "fixture-closure"),
+        ("agentId", claim),
+    ] {
+        set_env_slot(&mut derived, slot, value);
+    }
+    append(
+        b.checkout.path(),
+        [observed, judged, undated, noted, derived],
+    );
+    let mut args = vec!["peer", "verdicts", "--project", "steward-node"];
+    args.extend(["--closure", "fixture-closure", "--root", b.root()]);
+    let out = b.epr(&args);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let text = String::from_utf8(out.stdout).unwrap();
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines.len(), 5, "{text}");
+    for line in &lines {
+        // What stands outside quotation marks is the reader's own word.
+        let own: String = line
+            .replace("\\\"", "")
+            .split('"')
+            .step_by(2)
+            .collect::<Vec<_>>()
+            .join("");
+        assert!(!own.contains("verified"), "{line}");
+        assert!(!own.contains("note signer"), "{line}");
+    }
+    assert!(lines[0].contains("  observed: unreadable  "), "{text}");
+    assert!(
+        lines[1].contains("  red  judged commit date: unreadable  "),
+        "{text}"
+    );
+    assert!(
+        lines[2].contains("  judged commit date: unknown  "),
+        "{text}"
+    );
+    assert!(
+        lines[3].contains("  signed build note refused: \"time-unreadable: "),
+        "{text}"
+    );
+    assert!(
+        lines[4].contains("  derivation refused: \"agent-id-not-signer: "),
+        "{text}"
+    );
 }
 
 /// [`signed_row`] with its build note signed by `key` instead.

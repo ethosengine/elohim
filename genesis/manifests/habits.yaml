@@ -2785,9 +2785,9 @@ habits:
       - "node --test genesis/orchestrator/suite-list.test.mjs (the orchestrator suite list holds every test file once; the named half's view holds what its key hashes and its environment is constructed)"
       - "a2o genesis/a2o/features/devflow/native-gate-evidence.feature reuse rule (this workspace's own green stands in; a red or an unadmitted signer never does)"
     evidence: >
-      DELTA 2026-12-23 (F1r-long-gates, whose key signed a build note; status unchanged, nothing flipped). `signedBuild.signerBinding` is now `device-key` or `self-named`, never `channel-claim`, and `signedBuild.signerRead` is this device's roster reading of the signer by the same lookup a derivation gets (one device, contested or unbound). The fence shadow gives `bound-build-note` only when the signer reads as the row's own device; any other signer leaves the row a legacy crossing. Still a shadow, still uncounted; reuse, admission and every `GATE_*` default are unchanged. Checked with fixture households. No real build-signing key is enrolled, so every real note reads `unbound-signer` until its device writes that roster row.
-    evidence-fingerprint: sha256:93eae1cd32c1a80a
-    evidence-bytes: 94216
+      DELTA 2026-12-23 (F1r-long-gates, whose key signed a build note; status unchanged, nothing flipped). `signedBuild.signerBinding` is now `device-key` or `self-named`, never `channel-claim`, and `signedBuild.signerRead` is this device's roster reading of the signer by the same lookup a derivation gets (one device, contested or unbound). The fence shadow gives `bound-build-note` only when the signer reads as the row's own device; any other signer leaves the row a legacy crossing. Still a shadow, still uncounted; reuse, admission and every `GATE_*` default are unchanged. Checked with fixture households. No real build-signing key is enrolled, so every real note reads `unbound-signer` until its device writes that roster row. After an adversarial review, the text line of `epr peer verdicts` shows a sibling's time slot only when it is an RFC 3339 time and prints every refusal cause quoted, because plain words in those slots could imitate a verified note; the `signed-red` warning names the key that signed and no longer calls the note proof.
+    evidence-fingerprint: sha256:5420bfd26b0317f9
+    evidence-bytes: 94535
     evidence-entries: 124
     guard: >
       Regression risks: (1) reusing on a key that omits something the recipe reads — the recipe

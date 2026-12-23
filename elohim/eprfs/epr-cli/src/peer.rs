@@ -29,7 +29,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use chrono::{SecondsFormat, Utc};
+use chrono::{DateTime, SecondsFormat, Utc};
 use elohim_device_runtime::layout::DeviceLayout;
 use elohim_epr_rea::participants::{read_signers, SignerReading};
 use elohim_epr_rea::{FlowEvent, FlowRecord, FlowStore, ParticipantRow};
@@ -2628,6 +2628,19 @@ fn printable(text: &str) -> String {
     shown
 }
 
+/// A time slot another device wrote, for the text line: shown only when it is an RFC 3339 time.
+/// [`printable`] alone is not enough there, because plain words can imitate the findings this
+/// reader prints after it. The JSON row keeps the slot as written.
+fn shown_time(slot: &str) -> String {
+    if slot.is_empty() {
+        "unknown".into()
+    } else if DateTime::parse_from_rfc3339(slot).is_ok() {
+        printable(slot)
+    } else {
+        "unreadable".into()
+    }
+}
+
 pub(crate) mod gate_class;
 
 fn verdict_from_event(
@@ -2852,13 +2865,15 @@ fn verdicts(options: &Options) -> PeerResult<ExitCode> {
         println!("no sibling verdict for {project} closure {closure}");
     } else {
         for row in rows {
-            let observed = row.observed_at.as_deref().unwrap_or("unknown");
+            let observed = row.observed_at.as_deref().unwrap_or_default();
+            // A refusal cause may quote what another device wrote, so it prints as one quoted
+            // string: no words in it can pass for a finding of this reader.
             let derivation = match (&row.derivation, &row.derivation_refused) {
                 (Some(verified), _) => format!(
                     "  derivation verified ({}, output {})",
                     verified.signer_binding, verified.output
                 ),
-                (None, Some(cause)) => format!("  derivation refused: {cause}"),
+                (None, Some(cause)) => format!("  derivation refused: {cause:?}"),
                 (None, None) => String::new(),
             };
             let signer = row
@@ -2882,17 +2897,17 @@ fn verdicts(options: &Options) -> PeerResult<ExitCode> {
                         .unwrap_or_default()
                 ),
                 (None, Some(cause)) if cause.starts_with(signed_build::SIGNED_RED) => {
-                    format!("  WARNING signed build note CONTRADICTS this row: {cause}")
+                    format!("  WARNING signed build note CONTRADICTS this row: {cause:?}")
                 }
-                (None, Some(cause)) => format!("  signed build note refused: {cause}"),
+                (None, Some(cause)) => format!("  signed build note refused: {cause:?}"),
                 (None, None) => String::new(),
             };
             println!(
                 "{}  {}  judged commit date: {}  observed: {}  {}s  commit {}{}{}{}",
                 short(&row.device),
                 if row.success { "green" } else { "red" },
-                printable(&row.at),
-                printable(observed),
+                shown_time(&row.at),
+                shown_time(observed),
                 row.seconds,
                 row.commit,
                 printable(&derivation),
