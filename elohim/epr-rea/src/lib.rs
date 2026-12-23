@@ -42,7 +42,8 @@
 //! consults identity must be able to fail to read it and still decide.
 //! Beside the claim sit two further acts about it — a device's signature over a record and a
 //! present agent's witness of a human — and [`participants`] keeps the tracked roster of which
-//! devices speak for a human handle; none of it ever refuses an unsigned claim.
+//! devices speak for a human handle; none of it ever refuses an unsigned claim. [`standing`] is the
+//! count over such identities: how many principals, not keys, stand behind a set of records.
 //!
 //! Resource is NOT an entity: anything content-addressed is a resource; resource *state*
 //! is a pure fold over event history ([`fold`]). Granularity is scale-free here — what
@@ -79,6 +80,7 @@ pub mod progress;
 pub mod scope;
 #[cfg(feature = "sidecar")]
 mod sidecar;
+pub mod standing;
 pub mod stock;
 pub mod store;
 pub mod walk;

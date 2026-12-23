@@ -590,3 +590,33 @@ decisionPoints:
       - path: elohim/epr-rea/src/actor.rs
         testName: a_tampered_sidecar_line_is_an_integrity_error_not_silent_drift
         kind: unit
+
+  - name: standing::count
+    kind: verdict-fn
+    sourceLocation:
+      file: src/standing.rs
+      modulePath: elohim_epr_rea::standing
+    summary: >
+      How many distinct principals stand behind a set of signed records once the builder and
+      everyone on the builder's side is excluded. Moved here from elohim-storage on 2026-12-23
+      without a change to the rule, when graduation became its second user; storage re-exports it.
+    concernIds:
+      - id: C1
+        status: answered
+        justification: "An unresolved builder refuses the whole count, so nobody promotes their own work through a second key."
+      - id: C3
+        status: answered
+        justification: "One pass over the records given; no retry and no I/O."
+      - id: C4
+        status: answered
+        justification: "A signer that cannot be resolved counts zero under its own closed reason, and stays in the answer."
+      - id: C5
+        status: partial
+        justification: "The count compares principals by exact equality. Joining the several identities of one person, and certifying the reading as complete, is the caller's."
+    contractTests:
+      - path: elohim/epr-rea/src/standing.rs
+        testName: several_keys_of_one_principal_are_one_voice_and_the_builders_side_is_excluded
+        kind: unit
+      - path: elohim/epr-rea/src/standing.rs
+        testName: an_unresolved_builder_refuses_the_whole_count
+        kind: unit
