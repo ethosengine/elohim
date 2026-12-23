@@ -86,6 +86,7 @@ fn tracked_roster_verifies_unedited() {
                 kinds.push("peerEndpoint");
             }
             ParticipantRow::Contest { .. } => kinds.push("contest"),
+            ParticipantRow::SignerBinding { .. } => kinds.push("signerBinding"),
         }
     }
     assert_eq!(
@@ -164,6 +165,7 @@ fn each_tracked_row_with_a_changed_signature_byte_fails() {
                 );
             }
             ParticipantRow::Contest { .. } => panic!("{cid}: no contest row is tracked"),
+            ParticipantRow::SignerBinding { .. } => panic!("{cid}: no signer row is tracked"),
         }
     }
 }

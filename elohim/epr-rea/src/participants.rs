@@ -110,6 +110,29 @@ pub enum ParticipantRow {
         /// `device`'s signature over [`ParticipantRow::signing_message`], lowercase hex.
         signature: String,
     },
+    /// A key that signs build records for `device`: brit keeps one signing key per clone, apart
+    /// from the device key. BOTH keys sign the same body: the device accepts the key as its own,
+    /// and the key's holder agrees to be that device's. One half is no binding. A device may have
+    /// many such keys, so there is no `seq`; the key stops counting when a standing device
+    /// contests the row, and the contest covers every row with the same signed body. Only that
+    /// contest's own author can withdraw it, and retiring the author does not lift it; otherwise
+    /// both keys sign a new row.
+    /// [`read_signer`] is the read, and names the limits.
+    SignerBinding {
+        handle: String,
+        chain_root: String,
+        /// The device the key signs for, `did:key:…`.
+        device: String,
+        /// The key that signs build records, `did:key:…`.
+        signer: String,
+        /// `device`'s signature.
+        sig_a: String,
+        /// `signer`'s signature.
+        sig_b: String,
+        /// Minted per row. A key contested once is bound again only by a row with a new nonce,
+        /// which is a new body that both keys must sign.
+        nonce: String,
+    },
 }
 
 /// The unsigned body of each row kind — the thing its signatures are over. Kept private and
@@ -149,6 +172,13 @@ enum RowBody<'a> {
         seq: u64,
         nonce: &'a str,
     },
+    SignerBinding {
+        handle: &'a str,
+        chain_root: &'a str,
+        device: &'a str,
+        signer: &'a str,
+        nonce: &'a str,
+    },
 }
 
 impl ParticipantRow {
@@ -158,7 +188,8 @@ impl ParticipantRow {
             ParticipantRow::Genesis { handle, .. }
             | ParticipantRow::Binding { handle, .. }
             | ParticipantRow::Contest { handle, .. }
-            | ParticipantRow::PeerEndpoint { handle, .. } => handle,
+            | ParticipantRow::PeerEndpoint { handle, .. }
+            | ParticipantRow::SignerBinding { handle, .. } => handle,
         }
     }
 
@@ -168,7 +199,8 @@ impl ParticipantRow {
         match self {
             ParticipantRow::Genesis { chain_root, .. }
             | ParticipantRow::Binding { chain_root, .. }
-            | ParticipantRow::PeerEndpoint { chain_root, .. } => Some(chain_root),
+            | ParticipantRow::PeerEndpoint { chain_root, .. }
+            | ParticipantRow::SignerBinding { chain_root, .. } => Some(chain_root),
             ParticipantRow::Contest { .. } => None,
         }
     }
@@ -199,6 +231,16 @@ impl ParticipantRow {
                 ("the chain root", chain_root),
                 ("the endpoint's device", device),
             ],
+            ParticipantRow::SignerBinding {
+                chain_root,
+                device,
+                signer,
+                ..
+            } => vec![
+                ("the chain root", chain_root),
+                ("the signer's device", device),
+                ("the signing key", signer),
+            ],
         }
     }
 
@@ -218,7 +260,8 @@ impl ParticipantRow {
     }
 
     /// The exact bytes every signature on this row covers: the domain tag followed by the CID of
-    /// the row's unsigned body. For a binding, A and B sign these same bytes.
+    /// the row's unsigned body. Both halves of a binding or a signer binding sign these same
+    /// bytes.
     pub fn signing_message(&self) -> Result<Vec<u8>> {
         let body = match self {
             ParticipantRow::Genesis {
@@ -273,6 +316,20 @@ impl ParticipantRow {
                 device,
                 node_id,
                 seq: *seq,
+                nonce,
+            },
+            ParticipantRow::SignerBinding {
+                handle,
+                chain_root,
+                device,
+                signer,
+                nonce,
+                ..
+            } => RowBody::SignerBinding {
+                handle,
+                chain_root,
+                device,
+                signer,
                 nonce,
             },
         };
@@ -364,6 +421,31 @@ impl ParticipantRow {
                 }
                 validate_signature("peer endpoint signature", signature)
             }
+            ParticipantRow::SignerBinding {
+                chain_root,
+                device,
+                signer,
+                sig_a,
+                sig_b,
+                nonce,
+                ..
+            } => {
+                validate_did_key_shape(chain_root)?;
+                validate_did_key_shape(device)?;
+                validate_did_key_shape(signer)?;
+                if device == signer {
+                    return Err(FabricError::Decode(
+                        "a signer binding names a key apart from the device key: device and \
+                         signer are the same key"
+                            .into(),
+                    ));
+                }
+                if nonce.trim().is_empty() {
+                    return Err(FabricError::Decode("a signer binding needs a nonce".into()));
+                }
+                validate_signature("signer binding half A (device)", sig_a)?;
+                validate_signature("signer binding half B (signer)", sig_b)
+            }
         }
     }
 }
@@ -415,6 +497,183 @@ pub fn verify_peer_endpoint(row: &ParticipantRow, verifier: &dyn SignatureVerifi
         )));
     }
     Ok(())
+}
+
+/// Verify a signer binding row: BOTH halves present and valid, the device's and the signing key's,
+/// over the same body. The device alone could claim another clone's key, and the key alone could
+/// attach itself to any device.
+///
+/// Whether the device stands on the roster, and whether another row claims the key, is
+/// [`read_signer`]'s question.
+pub fn verify_signer_binding(row: &ParticipantRow, verifier: &dyn SignatureVerifier) -> Result<()> {
+    let ParticipantRow::SignerBinding {
+        device,
+        signer,
+        sig_a,
+        sig_b,
+        ..
+    } = row
+    else {
+        return Err(FabricError::Decode("not a signer binding row".into()));
+    };
+    row.validate_shape()?;
+    let message = row.signing_message()?;
+    if !signature_verifies(verifier, device, &message, sig_a) {
+        return Err(FabricError::Decode(format!(
+            "signer binding half A does not verify as `{device}`'s signature"
+        )));
+    }
+    if !signature_verifies(verifier, signer, &message, sig_b) {
+        return Err(FabricError::Decode(format!(
+            "signer binding half B does not verify as `{signer}`'s signature"
+        )));
+    }
+    Ok(())
+}
+
+/// Which device a signing key belongs to, by the roster alone: [`read_signer`]'s answer. Only
+/// [`SignerReading::OneDevice`] may ever be counted.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(
+    tag = "answer",
+    rename_all = "kebab-case",
+    rename_all_fields = "camelCase"
+)]
+pub enum SignerReading {
+    /// One row claims the key, and its device stands. `row_cid` is that row, or the device's own
+    /// standing row when the key IS the device key.
+    OneDevice { device: String, row_cid: String },
+    /// Two or more rows claim the key. It counts for no device until all but one are contested.
+    Contested {
+        /// The devices the rows name. One device, when it claims its key by two rows.
+        devices: BTreeSet<String>,
+        /// The claiming rows, which are what a contest names.
+        row_cids: BTreeSet<String>,
+    },
+    /// No standing device holds the key by a row that counts. It counts for nobody.
+    UnboundSigner,
+}
+
+/// Which device of the lineage rooted at `chain_root` holds the key `signer` (`did:key:…`), by the
+/// roster `rows` alone. Pure over the rows, and about the roster as it is now: retiring a device
+/// also unbinds the records its keys signed before.
+///
+/// A row claims the key when it is a [`ParticipantRow::SignerBinding`] of this lineage naming it,
+/// both halves verify ([`verify_signer_binding`]) and no effective contest names the row, or
+/// another row with the same signed body ([`Roster::contested`]). A device key that stands claims
+/// itself by its own standing row. Then:
+///
+/// - two or more claiming rows are [`SignerReading::Contested`], whether or not they name the same
+///   device and whether or not each device still stands. Only a device that is or was a member of
+///   the lineage claims, and rows with one signed body are one claim, whoever signed it again. This is ruling S3 to the letter
+///   (`2026-11-22-standing-read-for-counting-principals-design.md`): a retired device's row keeps
+///   its claim until the row itself is contested. Contesting it frees the key: a later row then
+///   binds it, and records it signed for the retired device read as the new one's. The answer is
+///   about the roster now, never about the day a record was signed;
+/// - one claiming row is [`SignerReading::OneDevice`] when its device stands
+///   ([`Roster::device_standing_row`]) and no retired device's contest names it;
+/// - anything else is [`SignerReading::UnboundSigner`]. That includes a device key that no longer
+///   stands, whatever other rows name it: a retired device does not return as another's signer.
+///
+/// The order of the signer rows never changes the answer, and one row stored twice is one claim.
+/// For a device key the device is the same in every order too, but `row_cid` is the last of its
+/// uncontested bindings, as [`Roster::device_standing_row`] has it.
+///
+/// The limits, to be closed before any answer here is counted:
+///
+/// - a contest of a device's own [`ParticipantRow::Binding`] still names one row and not its signed
+///   body, so a retired device that signs that body again stands again, and its signer rows too;
+/// - a retired device can still contest rows, new ones too, and so keep a key from counting. It
+///   can neither pick a winner nor revive a key: the answer fails closed;
+/// - the roster is a file: whoever can delete a contest's line from it lifts that contest.
+pub fn read_signer(
+    rows: &[ParticipantRow],
+    chain_root: &str,
+    signer: &str,
+    verifier: &dyn SignatureVerifier,
+) -> SignerReading {
+    read_signers(rows, chain_root, &BTreeSet::from([signer]), verifier)
+        .remove(signer)
+        .unwrap_or(SignerReading::UnboundSigner)
+}
+
+/// [`read_signer`] for each of `signers`, with the roster's signatures checked once for all.
+pub fn read_signers(
+    rows: &[ParticipantRow],
+    chain_root: &str,
+    signers: &BTreeSet<&str>,
+    verifier: &dyn SignatureVerifier,
+) -> BTreeMap<String, SignerReading> {
+    let Some(roster) = lineage_roster(rows, chain_root, verifier) else {
+        return signers
+            .iter()
+            .map(|signer| (signer.to_string(), SignerReading::UnboundSigner))
+            .collect();
+    };
+    let members = roster.members(verifier);
+    let Settled { contested, clouded } = roster.settle(&members, verifier);
+    let standing = |device: &str| roster.standing_row(device, &members, &contested, verifier);
+    // Key -> signed body -> the smallest CID of the claiming rows with that body, and the device
+    // they name. The smallest, so that line order never decides.
+    let mut claimed: BTreeMap<&str, BTreeMap<Vec<u8>, (String, &str)>> = BTreeMap::new();
+    for (cid, row) in roster.rows() {
+        let ParticipantRow::SignerBinding { device, signer, .. } = row else {
+            continue;
+        };
+        let cid = cid.to_string();
+        if !signers.contains(signer.as_str())
+            || !members.contains(device)
+            || contested.contains(&cid)
+            || verify_signer_binding(row, verifier).is_err()
+        {
+            continue;
+        }
+        let Ok(body) = row.signing_message() else {
+            continue;
+        };
+        let claim = claimed
+            .entry(signer)
+            .or_default()
+            .entry(body)
+            .or_insert_with(|| (cid.clone(), device));
+        if cid < claim.0 {
+            claim.0 = cid;
+        }
+    }
+    let read = |signer: &str| {
+        let own = standing(signer);
+        if own.is_none() && members.contains(signer) {
+            return SignerReading::UnboundSigner;
+        }
+        // Claiming row CID -> the device it names.
+        let mut claims: BTreeMap<String, String> = claimed
+            .get(signer)
+            .into_iter()
+            .flat_map(BTreeMap::values)
+            .map(|(cid, device)| (cid.clone(), device.to_string()))
+            .collect();
+        if let Some(own) = own {
+            claims.insert(own.row_cid, signer.to_string());
+        }
+        if claims.len() > 1 {
+            return SignerReading::Contested {
+                devices: claims.values().cloned().collect(),
+                row_cids: claims.into_keys().collect(),
+            };
+        }
+        match claims.into_iter().next() {
+            Some((row_cid, device))
+                if !clouded.contains(&row_cid) && standing(&device).is_some() =>
+            {
+                SignerReading::OneDevice { device, row_cid }
+            }
+            _ => SignerReading::UnboundSigner,
+        }
+    };
+    signers
+        .iter()
+        .map(|signer| (signer.to_string(), read(signer)))
+        .collect()
 }
 
 /// One admitted endpoint: the device it belongs to and the row it stands on.
@@ -871,7 +1130,11 @@ impl Roster {
     /// human's standing nor void the human's contest by counter-contesting it. A witness agent
     /// signs from the device key, which is a member by genesis or by binding.
     pub fn contested(&self, verifier: &dyn SignatureVerifier) -> BTreeSet<String> {
-        let members = self.members(verifier);
+        self.settle(&self.members(verifier), verifier).contested
+    }
+
+    /// [`Self::contested`] over `members` already settled, with the signer rows it leaves clouded.
+    fn settle(&self, members: &BTreeSet<String>, verifier: &dyn SignatureVerifier) -> Settled {
         // target CID -> the CIDs of the admissible contest rows naming it.
         let mut contests: HashMap<String, Vec<String>> = HashMap::new();
         for (cid, row) in &self.rows {
@@ -916,11 +1179,88 @@ impl Roster {
         // The device-binding plane (spec §3.1: a Contest is valid "only when signed by one of the
         // person's admitted devices") is decided by its own grounded labelling over rows, which
         // the general rule above cannot express: membership ignores contests.
-        let devices = self.device_rows(verifier, &members);
-        let (plane, rejected) = device_plane(&self.rows, &devices, &members, verifier);
+        let devices = self.device_rows(verifier, members);
+        let (plane, rejected) = device_plane(&self.rows, &devices, members, verifier);
         contested.retain(|cid| !plane.contains(cid));
         contested.extend(rejected);
-        contested
+
+        // Signer rows come last: which devices stand is settled above, and it decides what a
+        // contest of a signer row does.
+        let signers = self.signer_plane(members, &contested, &contests, verifier);
+        contested.retain(|cid| !signers.plane.contains(cid));
+        contested.extend(signers.rejected);
+        Settled {
+            contested,
+            clouded: signers.clouded,
+        }
+    }
+
+    /// The signer rows with every admissible contest that leads to one, decided.
+    ///
+    /// A contest whose signer stands ([`Self::standing_row`], with `contested` already settled for
+    /// devices and founding records) rejects the row. One whose signer no longer stands clouds it:
+    /// the row still claims its key, so a retired device picks no winner between two claims, but it
+    /// never counts, so retiring the author of a revocation revives no key. A signer row contests
+    /// nothing, so no device's standing depends on this.
+    ///
+    /// A contest here is undone only by its own author's withdrawal, never by another device's
+    /// counter-contest. Otherwise the way back is a new row, which both keys sign, and a standing
+    /// device's contest of the old one.
+    ///
+    /// A contest rejects every row with the signed body of the row it names. A CID covers the
+    /// signatures, and one Ed25519 key can make many valid signatures over one body. So the holder
+    /// of one key could keep the other's old half, sign again, and append a row with a new CID
+    /// that no contest names. The rows are grouped before any signature is checked: contesting a
+    /// row while one half is still wrong also covers the whole row completed later.
+    fn signer_plane(
+        &self,
+        members: &BTreeSet<String>,
+        contested: &BTreeSet<String>,
+        contests: &HashMap<String, Vec<String>>,
+        verifier: &dyn SignatureVerifier,
+    ) -> SignerPlane {
+        let standing: BTreeSet<&str> = members
+            .iter()
+            .map(String::as_str)
+            .filter(|device| {
+                self.standing_row(device, members, contested, verifier)
+                    .is_some()
+            })
+            .collect();
+        // Contest CID -> its signer.
+        let authors: BTreeMap<String, &str> = self
+            .rows
+            .iter()
+            .filter_map(|(cid, row)| match row {
+                ParticipantRow::Contest { by, .. } => Some((cid.to_string(), by.as_str())),
+                _ => None,
+            })
+            .collect();
+        // Signed body -> the CIDs of the signer rows that carry it.
+        let mut bodies: BTreeMap<Vec<u8>, BTreeSet<String>> = BTreeMap::new();
+        for (cid, row) in &self.rows {
+            if !matches!(row, ParticipantRow::SignerBinding { .. }) {
+                continue;
+            }
+            // A row whose body cannot be encoded verifies for nobody either.
+            if let Ok(body) = row.signing_message() {
+                bodies.entry(body).or_default().insert(cid.to_string());
+            }
+        }
+        let mut decided = SignerPlane::default();
+        for cids in bodies.into_values() {
+            let mut by = Vec::new();
+            for cid in &cids {
+                by.extend(unwithdrawn(cid, None, contests, &authors, &mut decided));
+            }
+            if by.iter().any(|device| standing.contains(device)) {
+                decided.rejected.extend(cids.iter().cloned());
+            } else if !by.is_empty() {
+                decided.clouded.extend(cids.iter().cloned());
+            }
+            decided.plane.extend(cids);
+        }
+        decided
     }
 
     /// Each verifying device-standing row of this lineage, by CID, and the device it stands:
@@ -1043,8 +1383,21 @@ impl Roster {
         if !members.contains(signer_did) {
             return None;
         }
+        self.standing_row(signer_did, &members, &self.contested(verifier), verifier)
+    }
+
+    /// [`Self::device_standing_row`] over `members` and `contested` already settled.
+    fn standing_row(
+        &self,
+        signer_did: &str,
+        members: &BTreeSet<String>,
+        contested: &BTreeSet<String>,
+        verifier: &dyn SignatureVerifier,
+    ) -> Option<RosterStanding> {
+        if !members.contains(signer_did) {
+            return None;
+        }
         let root = self.chain_root(verifier)?;
-        let contested = self.contested(verifier);
         // Any accepted standing row stands the device (a re-binding restores a retired device,
         // whatever the line order); the latest such binding is the one reported.
         let found = if signer_did == root {
@@ -1208,6 +1561,53 @@ fn device_plane(
         .cloned()
         .collect();
     (plane, rejected)
+}
+
+/// What [`Roster::settle`] decides.
+struct Settled {
+    /// As [`Roster::contested`].
+    contested: BTreeSet<String>,
+    /// The signer rows only retired devices contest: they claim their key and never count.
+    clouded: BTreeSet<String>,
+}
+
+/// What [`Roster::signer_plane`] decides: `plane` and `rejected` as [`device_plane`] has them, and
+/// the signer rows left clouded.
+#[derive(Default)]
+struct SignerPlane {
+    plane: BTreeSet<String>,
+    rejected: BTreeSet<String>,
+    clouded: BTreeSet<String>,
+}
+
+/// The signers of the contests of `target` that nobody withdrew. `author` is who signed `target`
+/// when it is itself a contest: then only a contest by the same signer, a withdrawal, counts. Each
+/// contest met on the way joins the plane, and joins the rejected when it is withdrawn or does not
+/// count. A row can only name CIDs that existed before it, so the walk ends; the plane keeps it
+/// from walking a contest twice.
+fn unwithdrawn<'a>(
+    target: &str,
+    author: Option<&str>,
+    contests: &HashMap<String, Vec<String>>,
+    authors: &BTreeMap<String, &'a str>,
+    decided: &mut SignerPlane,
+) -> Vec<&'a str> {
+    let mut found = Vec::new();
+    for contest in contests.get(target).into_iter().flatten() {
+        let Some(&by) = authors.get(contest) else {
+            continue;
+        };
+        if decided.plane.insert(contest.clone()) {
+            let withdrawals = unwithdrawn(contest, Some(by), contests, authors, decided);
+            if !withdrawals.is_empty() || author.is_some_and(|author| author != by) {
+                decided.rejected.insert(contest.clone());
+            }
+        }
+        if !decided.rejected.contains(contest) {
+            found.push(by);
+        }
+    }
+    found
 }
 
 /// How a device stands by the roster alone — see [`Roster::device_standing_row`].
@@ -2594,6 +2994,645 @@ mod tests {
         );
     }
 
+    // ── signer rows: which device a build record's signing key belongs to (S3, link a) ─────
+
+    /// A row binding `key` to `dev`, its halves signed by `by.0` (the device's half) and `by.1`
+    /// (the key's half).
+    fn signer_row_by(
+        root: &Device,
+        (dev, key): (&Device, &Device),
+        nonce: &str,
+        by: (&Device, &Device),
+    ) -> ParticipantRow {
+        let mut row = ParticipantRow::SignerBinding {
+            handle: "matthew".into(),
+            chain_root: root.did.clone(),
+            device: dev.did.clone(),
+            signer: key.did.clone(),
+            sig_a: String::new(),
+            sig_b: String::new(),
+            nonce: nonce.into(),
+        };
+        let message = row.signing_message().unwrap();
+        if let ParticipantRow::SignerBinding { sig_a, sig_b, .. } = &mut row {
+            *sig_a = sign(by.0, &message);
+            *sig_b = sign(by.1, &message);
+        }
+        row
+    }
+
+    fn signer_row(root: &Device, dev: &Device, key: &Device, nonce: &str) -> ParticipantRow {
+        signer_row_by(root, (dev, key), nonce, (dev, key))
+    }
+
+    /// What `rows` say of `key`, under 24 orders: every order must give the same answer.
+    fn read_in_every_order(
+        rows: &[ParticipantRow],
+        root: &Device,
+        key: &Device,
+        v: &dyn SignatureVerifier,
+    ) -> SignerReading {
+        let first = read_signer(rows, &root.did, &key.did, v);
+        for seed in 1..=24 {
+            assert_eq!(
+                read_signer(&shuffled(rows, seed, &[]), &root.did, &key.did, v),
+                first,
+                "order {seed} disagrees"
+            );
+        }
+        first
+    }
+
+    fn one_device(dev: &Device, row: &ParticipantRow) -> SignerReading {
+        SignerReading::OneDevice {
+            device: dev.did.clone(),
+            row_cid: cid_of(row),
+        }
+    }
+
+    fn contested_by(devices: &[&Device], rows: &[&ParticipantRow]) -> SignerReading {
+        SignerReading::Contested {
+            devices: set(devices),
+            row_cids: rows.iter().map(|row| cid_of(row)).collect(),
+        }
+    }
+
+    #[test]
+    fn signer_binding_message_and_wire_shape_are_stable() {
+        let row = |nonce: &str, sig: &str| ParticipantRow::SignerBinding {
+            handle: "matthew".into(),
+            chain_root: "did:key:zDeviceA".into(),
+            device: "did:key:zDeviceB".into(),
+            signer: "did:key:zKeyK".into(),
+            sig_a: sig.into(),
+            sig_b: sig.into(),
+            nonce: nonce.into(),
+        };
+        let message = row("nonce-1", "").signing_message().unwrap();
+        assert_eq!(
+            String::from_utf8(message.clone()).unwrap(),
+            "elohim:participant-roster-row:v1:bafyreibqrkhhydjwg4axnt4gh6acusmfkxmrs422lbu5mi53nqz5avzu5a",
+            "the bytes both keys sign are fixed: changing them orphans every row already written"
+        );
+        assert_eq!(row("nonce-1", ANY_SIG).signing_message().unwrap(), message);
+        assert_ne!(row("nonce-2", "").signing_message().unwrap(), message);
+        let json = serde_json::to_value(row("nonce-1", ANY_SIG)).unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!({
+                "kind": "signerBinding",
+                "handle": "matthew",
+                "chainRoot": "did:key:zDeviceA",
+                "device": "did:key:zDeviceB",
+                "signer": "did:key:zKeyK",
+                "sigA": ANY_SIG,
+                "sigB": ANY_SIG,
+                "nonce": "nonce-1"
+            })
+        );
+    }
+
+    #[test]
+    fn signer_binding_shape_refuses_a_missing_half_and_a_device_naming_itself() {
+        let (a, _, _) = three();
+        let k = device("KeyK", 7);
+        let good = signer_row(&a, &a, &k, "nonce-1");
+        good.validate_shape().expect("a whole row passes");
+        for half in ["half A", "half B"] {
+            let mut row = good.clone();
+            if let ParticipantRow::SignerBinding { sig_a, sig_b, .. } = &mut row {
+                let missing = if half == "half A" { sig_a } else { sig_b };
+                missing.clear();
+            }
+            let err = row.validate_shape().expect_err("one half is no binding");
+            assert!(err.to_string().contains(half), "{half}: {err}");
+            assert!(Roster::new("matthew").unwrap().append(row).is_err());
+        }
+        assert!(signer_row(&a, &a, &k, " ").validate_shape().is_err());
+        assert!(signer_row(&a, &a, &a, "nonce-1").validate_shape().is_err());
+    }
+
+    #[test]
+    fn a_signer_bound_by_both_keys_is_one_devices() {
+        let (a, b, c) = three();
+        let k = device("KeyK", 7);
+        let j = device("KeyJ", 8);
+        let v = verifier(&[&a, &b, &c, &k, &j]);
+        let (mut rows, _) = three_device_rows(&a, &b, &c);
+        let bound = signer_row(&a, &b, &k, "nonce-1");
+        rows.push(bound.clone());
+        // Another key of the same device is another clone, and spoils nothing.
+        let other = signer_row(&a, &b, &j, "nonce-1");
+        rows.push(other.clone());
+        assert_eq!(
+            read_in_every_order(&rows, &a, &j, &v),
+            one_device(&b, &other)
+        );
+        assert_eq!(
+            read_in_every_order(&rows, &a, &k, &v),
+            one_device(&b, &bound)
+        );
+        assert_eq!(
+            serde_json::to_value(one_device(&b, &bound)).unwrap(),
+            serde_json::json!({
+                "answer": "one-device",
+                "device": b.did,
+                "rowCid": cid_of(&bound)
+            })
+        );
+    }
+
+    #[test]
+    fn a_signer_claimed_by_two_standing_devices_is_contested() {
+        let (a, b, c) = three();
+        let k = device("KeyK", 7);
+        let v = verifier(&[&a, &b, &c, &k]);
+        let (mut rows, _) = three_device_rows(&a, &b, &c);
+        let by_a = signer_row(&a, &a, &k, "nonce-1");
+        let by_b = signer_row(&a, &b, &k, "nonce-1");
+        rows.extend([by_a.clone(), by_b.clone()]);
+        assert_eq!(
+            read_in_every_order(&rows, &a, &k, &v),
+            contested_by(&[&a, &b], &[&by_a, &by_b])
+        );
+        // A standing device's contest of one claim leaves the other.
+        rows.push(contest(&cid_of(&by_b), &c));
+        assert_eq!(
+            read_in_every_order(&rows, &a, &k, &v),
+            one_device(&a, &by_a)
+        );
+    }
+
+    #[test]
+    fn a_signer_with_no_row_is_unbound() {
+        let (a, b, c) = three();
+        let (k, x) = (device("KeyK", 7), device("DeviceX", 9));
+        let v = verifier(&[&a, &b, &c, &k, &x]);
+        let (mut rows, _) = three_device_rows(&a, &b, &c);
+        let read = |rows: &[ParticipantRow]| read_in_every_order(rows, &a, &k, &v);
+        assert_eq!(read(&rows), SignerReading::UnboundSigner);
+        // A row of another lineage, and a row of a device this lineage never bound.
+        rows.push(signer_row(&x, &b, &k, "nonce-1"));
+        rows.push(signer_row(&a, &x, &k, "nonce-1"));
+        assert_eq!(read(&rows), SignerReading::UnboundSigner);
+        assert_eq!(
+            read_signer(&rows, &x.did, &k.did, &v),
+            SignerReading::UnboundSigner,
+            "a root with no genesis has no lineage"
+        );
+        assert_eq!(
+            serde_json::to_value(SignerReading::UnboundSigner).unwrap(),
+            serde_json::json!({"answer": "unbound-signer"})
+        );
+    }
+
+    #[test]
+    fn a_half_signed_signer_row_never_counts() {
+        let (a, b, c) = three();
+        let k = device("KeyK", 7);
+        let v = verifier(&[&a, &b, &c, &k]);
+        let (rows, _) = three_device_rows(&a, &b, &c);
+        let good = signer_row(&a, &a, &k, "nonce-1");
+        for (what, by) in [("only the device", (&b, &b)), ("only the key", (&k, &k))] {
+            let half = signer_row_by(&a, (&b, &k), "nonce-1", by);
+            assert!(verify_signer_binding(&half, &v).is_err(), "{what} signed");
+            let mut alone = rows.clone();
+            alone.push(half);
+            assert_eq!(
+                read_in_every_order(&alone, &a, &k, &v),
+                SignerReading::UnboundSigner,
+                "{what} signed"
+            );
+            // Beside a whole row it neither adds a claim nor contests the key.
+            alone.push(good.clone());
+            assert_eq!(
+                read_in_every_order(&alone, &a, &k, &v),
+                one_device(&a, &good),
+                "{what} signed"
+            );
+        }
+    }
+
+    #[test]
+    fn two_rows_of_one_device_are_contested_until_one_is_dropped() {
+        let (a, b, c) = three();
+        let k = device("KeyK", 7);
+        let v = verifier(&[&a, &b, &c, &k]);
+        let (mut rows, _) = three_device_rows(&a, &b, &c);
+        let first = signer_row(&a, &b, &k, "nonce-1");
+        let second = signer_row(&a, &b, &k, "nonce-2");
+        // The same row stored twice is one claim.
+        rows.extend([first.clone(), first.clone()]);
+        assert_eq!(
+            read_in_every_order(&rows, &a, &k, &v),
+            one_device(&b, &first)
+        );
+        rows.push(second.clone());
+        assert_eq!(
+            read_in_every_order(&rows, &a, &k, &v),
+            contested_by(&[&b], &[&first, &second])
+        );
+        rows.push(contest(&cid_of(&first), &b));
+        assert_eq!(
+            read_in_every_order(&rows, &a, &k, &v),
+            one_device(&b, &second)
+        );
+    }
+
+    #[test]
+    fn a_contested_signer_row_is_unbound_until_bound_again() {
+        let (a, b, c) = three();
+        let k = device("KeyK", 7);
+        let v = verifier(&[&a, &b, &c, &k]);
+        let (mut rows, _) = three_device_rows(&a, &b, &c);
+        let bound = signer_row(&a, &b, &k, "nonce-1");
+        let revoked = contest(&cid_of(&bound), &a);
+        rows.extend([bound.clone(), revoked.clone()]);
+        assert_eq!(
+            read_in_every_order(&rows, &a, &k, &v),
+            SignerReading::UnboundSigner
+        );
+        // Withdrawn by its author, the contest counts no longer.
+        let mut withdrawn = rows.clone();
+        withdrawn.push(contest(&cid_of(&revoked), &a));
+        assert_eq!(
+            read_in_every_order(&withdrawn, &a, &k, &v),
+            one_device(&b, &bound)
+        );
+        let again = signer_row(&a, &b, &k, "nonce-2");
+        rows.push(again.clone());
+        assert_eq!(
+            read_in_every_order(&rows, &a, &k, &v),
+            one_device(&b, &again)
+        );
+    }
+
+    /// B's row for K under `nonce-1`, signed again by one key alone: B (seed 2) or K (seed 7). The
+    /// other half is the old one. `proof::sign` always gives the same signature, so the second one
+    /// is fixed here: made outside this crate with another secret nonce, over the message that
+    /// `signer_binding_message_and_wire_shape_are_stable` pins.
+    fn signed_again(row: &ParticipantRow, by_device: bool) -> ParticipantRow {
+        const BY_B: &str = "187482a16ef0bf6a32157a6a27784f26c54732339c27b1f3455643f1eb400d12\
+                            7c50eb051b14e09fb5e29135d97629977a50bd365268cbf9ac7607254831040a";
+        const BY_K: &str = "187482a16ef0bf6a32157a6a27784f26c54732339c27b1f3455643f1eb400d12\
+                            b048a99c0124756539ba0c70fb0019a3bdbfc418ef6759082439ff23a4c54301";
+        let mut again = row.clone();
+        if let ParticipantRow::SignerBinding { sig_a, sig_b, .. } = &mut again {
+            if by_device {
+                *sig_a = BY_B.into();
+            } else {
+                *sig_b = BY_K.into();
+            }
+        }
+        again
+    }
+
+    #[test]
+    fn a_contested_signer_row_signed_again_by_one_key_stays_unbound() {
+        let (a, b, c) = three();
+        let k = device("KeyK", 7);
+        let v = verifier(&[&a, &b, &c, &k]);
+        let (mut rows, _) = three_device_rows(&a, &b, &c);
+        let bound = signer_row(&a, &b, &k, "nonce-1");
+        let revoked = contest(&cid_of(&bound), &a);
+        rows.push(bound.clone());
+        for by_device in [true, false] {
+            let again = signed_again(&bound, by_device);
+            verify_signer_binding(&again, &v).expect("the second signature is a valid one");
+            assert_ne!(cid_of(&again), cid_of(&bound), "a new row, by its CID");
+            let mut both = rows.clone();
+            both.push(again.clone());
+            // Uncontested, it is the same claim signed twice, named by the smaller CID.
+            let first = if cid_of(&again) < cid_of(&bound) {
+                &again
+            } else {
+                &bound
+            };
+            assert_eq!(
+                read_in_every_order(&both, &a, &k, &v),
+                one_device(&b, first)
+            );
+            // One contest covers both, whichever of the two it names.
+            for named in [&bound, &again] {
+                let mut dropped = both.clone();
+                dropped.push(contest(&cid_of(named), &a));
+                assert_eq!(
+                    read_in_every_order(&dropped, &a, &k, &v),
+                    SignerReading::UnboundSigner,
+                    "signed again by the device: {by_device}"
+                );
+            }
+            // A withdrawn contest covers neither.
+            both.extend([revoked.clone(), contest(&cid_of(&revoked), &a)]);
+            assert_eq!(
+                read_in_every_order(&both, &a, &k, &v),
+                one_device(&b, first)
+            );
+        }
+        // Both keys sign a new body: the key is bound again.
+        let fresh = signer_row(&a, &b, &k, "nonce-2");
+        rows.extend([signed_again(&bound, false), revoked, fresh.clone()]);
+        assert_eq!(
+            read_in_every_order(&rows, &a, &k, &v),
+            one_device(&b, &fresh)
+        );
+    }
+
+    #[test]
+    fn a_contest_of_a_half_signed_signer_row_covers_the_whole_row() {
+        let (a, b, c) = three();
+        let k = device("KeyK", 7);
+        let v = verifier(&[&a, &b, &c, &k]);
+        let (mut rows, _) = three_device_rows(&a, &b, &c);
+        let half = signer_row_by(&a, (&b, &k), "nonce-1", (&b, &b));
+        rows.extend([half.clone(), signer_row(&a, &b, &k, "nonce-1")]);
+        rows.push(contest(&cid_of(&half), &a));
+        assert_eq!(
+            read_in_every_order(&rows, &a, &k, &v),
+            SignerReading::UnboundSigner
+        );
+    }
+
+    #[test]
+    fn a_retired_devices_signers_are_unbound_and_its_claim_stays() {
+        let (a, b, c) = three();
+        let k = device("KeyK", 7);
+        let v = verifier(&[&a, &b, &c, &k]);
+        let (mut rows, [_, bind_b, _]) = three_device_rows(&a, &b, &c);
+        let old = signer_row(&a, &b, &k, "nonce-1");
+        rows.extend([old.clone(), contest(&bind_b, &a)]);
+        assert_eq!(
+            read_in_every_order(&rows, &a, &k, &v),
+            SignerReading::UnboundSigner
+        );
+        // C claims the key too: until B's row is contested, what K signed reads as nobody's.
+        let new = signer_row(&a, &c, &k, "nonce-1");
+        rows.push(new.clone());
+        assert_eq!(
+            read_in_every_order(&rows, &a, &k, &v),
+            contested_by(&[&b, &c], &[&old, &new])
+        );
+        rows.push(contest(&cid_of(&old), &a));
+        assert_eq!(read_in_every_order(&rows, &a, &k, &v), one_device(&c, &new));
+    }
+
+    #[test]
+    fn a_retired_device_neither_picks_between_two_claims_nor_revives_one() {
+        let (a, b, c) = three();
+        let k = device("KeyK", 7);
+        let v = verifier(&[&a, &b, &c, &k]);
+        let (mut rows, [_, _, bind_c]) = three_device_rows(&a, &b, &c);
+        rows.push(contest(&bind_c, &a));
+        let by_a = signer_row(&a, &a, &k, "nonce-1");
+        let by_b = signer_row(&a, &b, &k, "nonce-1");
+        // Two claims, and retired C contests one of them: the key stays contested.
+        let mut two = rows.clone();
+        two.extend([by_a.clone(), by_b.clone(), contest(&cid_of(&by_b), &c)]);
+        assert_eq!(
+            read_in_every_order(&two, &a, &k, &v),
+            contested_by(&[&a, &b], &[&by_a, &by_b])
+        );
+        // One claim, revoked by B, and retired C counters the revocation: it stays revoked.
+        let revoked = contest(&cid_of(&by_a), &b);
+        let mut one = rows.clone();
+        one.extend([
+            by_a.clone(),
+            revoked.clone(),
+            contest(&cid_of(&revoked), &c),
+        ]);
+        assert_eq!(
+            read_in_every_order(&one, &a, &k, &v),
+            SignerReading::UnboundSigner
+        );
+        assert_eq!(
+            roster_of(&one).effective_contests_of(&cid_of(&by_a), &v),
+            [cid_of(&revoked)],
+            "the roster names the contest that stands"
+        );
+    }
+
+    /// Only its author withdraws a revocation: neither the key's own device nor a third one does.
+    #[test]
+    fn a_revoked_signer_is_not_brought_back_by_another_devices_counter() {
+        let (a, b, c) = three();
+        let k = device("KeyK", 7);
+        let v = verifier(&[&a, &b, &c, &k]);
+        let (mut rows, _) = three_device_rows(&a, &b, &c);
+        let bound = signer_row(&a, &b, &k, "nonce-1");
+        let revoked = contest(&cid_of(&bound), &a);
+        rows.extend([bound.clone(), revoked.clone()]);
+        for by in [&b, &c] {
+            let mut countered = rows.clone();
+            countered.push(contest(&cid_of(&revoked), by));
+            assert_eq!(
+                read_in_every_order(&countered, &a, &k, &v),
+                SignerReading::UnboundSigner,
+                "{} countered",
+                by.did
+            );
+        }
+        // Nor does another device undo a withdrawal.
+        let withdrawn = contest(&cid_of(&revoked), &a);
+        rows.extend([withdrawn.clone(), contest(&cid_of(&withdrawn), &c)]);
+        assert_eq!(
+            read_in_every_order(&rows, &a, &k, &v),
+            one_device(&b, &bound)
+        );
+    }
+
+    /// The chain root does not stand once its founding record is contested, and then its contests
+    /// decide nothing here either.
+    #[test]
+    fn a_root_with_a_contested_founding_record_picks_no_winner() {
+        let (a, b, c) = three();
+        let k = device("KeyK", 7);
+        let v = verifier(&[&a, &b, &c, &k]);
+        let (mut rows, _) = three_device_rows(&a, &b, &c);
+        let founding = ActorRecord::Witness(witness("s1"))
+            .cid()
+            .unwrap()
+            .to_string();
+        rows.push(contest(&founding, &b));
+        assert_eq!(roster_of(&rows).device_standing_row(&a.did, &v), None);
+        let by_b = signer_row(&a, &b, &k, "nonce-1");
+        let by_c = signer_row(&a, &c, &k, "nonce-1");
+        rows.extend([by_b.clone(), by_c.clone(), contest(&cid_of(&by_c), &a)]);
+        assert_eq!(
+            read_in_every_order(&rows, &a, &k, &v),
+            contested_by(&[&b, &c], &[&by_b, &by_c])
+        );
+    }
+
+    /// B, whose key A revoked, retires A; or retired C has the root's founding record contested.
+    /// Neither brings the key back. A new row does, once a standing device drops the old one.
+    #[test]
+    fn retiring_the_author_of_a_revocation_revives_no_signer() {
+        let (a, b, c) = three();
+        let k = device("KeyK", 7);
+        let v = verifier(&[&a, &b, &c, &k]);
+        let (rows, [gen, _, bind_c]) = three_device_rows(&a, &b, &c);
+        let founding = ActorRecord::Witness(witness("s1"))
+            .cid()
+            .unwrap()
+            .to_string();
+        let bound = signer_row(&a, &b, &k, "nonce-1");
+        let revoked = contest(&cid_of(&bound), &a);
+        for retire in [
+            vec![contest(&gen, &b)],
+            vec![contest(&bind_c, &a), contest(&founding, &c)],
+        ] {
+            let mut rows = rows.clone();
+            rows.extend([bound.clone(), revoked.clone()]);
+            rows.extend(retire);
+            assert_eq!(roster_of(&rows).device_standing_row(&a.did, &v), None);
+            assert_eq!(
+                read_in_every_order(&rows, &a, &k, &v),
+                SignerReading::UnboundSigner
+            );
+            let again = signer_row(&a, &b, &k, "nonce-2");
+            rows.push(again.clone());
+            assert_eq!(
+                read_in_every_order(&rows, &a, &k, &v),
+                contested_by(&[&b], &[&bound, &again])
+            );
+            rows.push(contest(&cid_of(&bound), &b));
+            assert_eq!(
+                read_in_every_order(&rows, &a, &k, &v),
+                one_device(&b, &again)
+            );
+        }
+    }
+
+    #[test]
+    fn a_device_that_was_never_a_member_claims_no_signer() {
+        let (a, b, c) = three();
+        let k = device("KeyK", 7);
+        let x = device("DeviceX", 9);
+        let v = verifier(&[&a, &b, &c, &k, &x]);
+        let (mut rows, _) = three_device_rows(&a, &b, &c);
+        rows.push(signer_row(&a, &x, &k, "nonce-1"));
+        assert_eq!(
+            read_in_every_order(&rows, &a, &k, &v),
+            SignerReading::UnboundSigner
+        );
+        let bound = signer_row(&a, &b, &k, "nonce-1");
+        rows.push(bound.clone());
+        assert_eq!(
+            read_in_every_order(&rows, &a, &k, &v),
+            one_device(&b, &bound)
+        );
+    }
+
+    #[test]
+    fn many_signers_read_together_answer_as_each_alone() {
+        let (a, b, c) = three();
+        let (k, j) = (device("KeyK", 7), device("KeyJ", 8));
+        let v = verifier(&[&a, &b, &c, &k, &j]);
+        let (mut rows, _) = three_device_rows(&a, &b, &c);
+        rows.extend([
+            signer_row(&a, &b, &k, "nonce-1"),
+            signer_row(&a, &b, &j, "nonce-1"),
+            signer_row(&a, &c, &j, "nonce-1"),
+        ]);
+        let asked = BTreeSet::from([a.did.as_str(), &k.did, &j.did, "did:key:nobody"]);
+        let together = read_signers(&rows, &a.did, &asked, &v);
+        assert_eq!(together.len(), asked.len());
+        for signer in asked {
+            assert_eq!(together[signer], read_signer(&rows, &a.did, signer, &v));
+        }
+    }
+
+    /// Two devices that retired each other decide nothing, though neither contest of them is
+    /// accepted.
+    #[test]
+    fn a_device_retired_by_a_cycle_picks_no_winner() {
+        let (a, b, c) = three();
+        let k = device("KeyK", 7);
+        let v = verifier(&[&a, &b, &c, &k]);
+        let (mut rows, [gen, bind_b, _]) = three_device_rows(&a, &b, &c);
+        let by_a = signer_row(&a, &a, &k, "nonce-1");
+        let by_c = signer_row(&a, &c, &k, "nonce-1");
+        rows.extend([contest(&bind_b, &a), contest(&gen, &b)]);
+        rows.extend([by_a.clone(), by_c.clone(), contest(&cid_of(&by_a), &b)]);
+        assert_eq!(
+            read_in_every_order(&rows, &a, &k, &v),
+            contested_by(&[&a, &c], &[&by_a, &by_c])
+        );
+    }
+
+    #[test]
+    fn a_device_key_reads_as_its_own_device_while_it_stands() {
+        let (a, b, c) = three();
+        let v = verifier(&[&a, &b, &c]);
+        let (rows, [gen, bind_b, _]) = three_device_rows(&a, &b, &c);
+        for (dev, row_cid) in [(&a, &gen), (&b, &bind_b)] {
+            assert_eq!(
+                read_in_every_order(&rows, &a, dev, &v),
+                SignerReading::OneDevice {
+                    device: dev.did.clone(),
+                    row_cid: row_cid.clone(),
+                }
+            );
+        }
+        // Claimed by another device as well, it is contested; retired, it is nobody's.
+        let mut claimed = rows.clone();
+        let by_c = signer_row(&a, &c, &b, "nonce-1");
+        claimed.push(by_c.clone());
+        assert_eq!(
+            read_in_every_order(&claimed, &a, &b, &v),
+            SignerReading::Contested {
+                devices: set(&[&b, &c]),
+                row_cids: BTreeSet::from([bind_b.clone(), cid_of(&by_c)]),
+            }
+        );
+        claimed.push(contest(&bind_b, &a));
+        assert_eq!(
+            read_in_every_order(&claimed, &a, &b, &v),
+            SignerReading::UnboundSigner
+        );
+    }
+
+    #[test]
+    fn signer_rows_change_no_admission_and_no_standing() {
+        let (a, b, c) = three();
+        let k = device("KeyK", 7);
+        let v = verifier(&[&a, &b, &c, &k]);
+        let (mut rows, [_, bind_b, _]) = three_device_rows(&a, &b, &c);
+        rows.push(contest(&bind_b, &a));
+        let mut with = rows.clone();
+        with.extend([
+            signer_row(&a, &a, &k, "nonce-1"),
+            signer_row(&a, &c, &k, "nonce-1"),
+        ]);
+        let devices = [&a, &b, &c, &k];
+        assert_eq!(
+            answers(&roster_of(&with), &v, &devices),
+            answers(&roster_of(&rows), &v, &devices)
+        );
+        assert_eq!(
+            endpoint_admission(&with, &a.did, &v),
+            endpoint_admission(&rows, &a.did, &v)
+        );
+    }
+
+    /// Why no signer row may be written before every admitted device reads the kind: one row of an
+    /// unknown kind fails the read of the whole roster.
+    #[test]
+    fn an_unknown_row_kind_fails_the_whole_roster() {
+        let (a, b, c) = three();
+        let (rows, _) = three_device_rows(&a, &b, &c);
+        let text = jsonl(&rows);
+        Roster::from_jsonl("matthew", &text).expect("the known rows read");
+        let later = text
+            .lines()
+            .next()
+            .unwrap()
+            .replace("genesis", "addedLater");
+        let err = Roster::from_jsonl("matthew", &format!("{text}{later}\n"))
+            .expect_err("an unknown kind is refused");
+        assert!(err.to_string().contains("addedLater"), "{err}");
+    }
+
     // ── degenerate keys (RUSTSEC-2026-0620 follow-up) ───────────────────────────────────
 
     /// A real did:key over a degenerate Ed25519 key: the all-zero key (y = 0, order 4) or the
@@ -2635,6 +3674,18 @@ mod tests {
         }
     }
 
+    fn degenerate_signer(root: &Device, device: &str, signer: &str) -> ParticipantRow {
+        ParticipantRow::SignerBinding {
+            handle: "matthew".into(),
+            chain_root: root.did.clone(),
+            device: device.into(),
+            signer: signer.into(),
+            sig_a: ANY_SIG.into(),
+            sig_b: ANY_SIG.into(),
+            nonce: "nonce-1".into(),
+        }
+    }
+
     fn jsonl(rows: &[ParticipantRow]) -> String {
         rows.iter()
             .map(|row| Roster::line_for(row).unwrap() + "\n")
@@ -2673,6 +3724,8 @@ mod tests {
                 ("binding controller", bind),
                 ("contest", refused_contest),
                 ("endpoint device", degenerate_endpoint(&a, &zero)),
+                ("signer's device", degenerate_signer(&a, &zero, &b.did)),
+                ("signing key", degenerate_signer(&a, &a.did, &zero)),
             ] {
                 let mut roster = Roster::new("matthew").unwrap();
                 roster.append(genesis(&w, &a)).unwrap();

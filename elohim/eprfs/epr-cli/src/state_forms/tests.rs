@@ -91,7 +91,16 @@ fn forms() -> Vec<Form> {
             live_host::sample::consent(&device_key(1)),
             read_consent,
         ),
-        written("participant-roster/v1", roster(), read_roster),
+        written(
+            "participant-roster/v1",
+            roster_lines(&roster_rows_v1()),
+            read_roster,
+        ),
+        Form {
+            name: "participant-roster/v2".into(),
+            written: None,
+            read: read_roster,
+        },
         written("serve-statement/v1", statement().to_bytes(), read_statement),
         written("served-stores/v1", served_stores(), read_served_stores),
         written(
@@ -1211,7 +1220,8 @@ fn read_variant_set(sample: &[u8]) -> Result<(), String> {
 
 const HANDLE: &str = "sample";
 
-fn roster() -> Vec<u8> {
+/// One row of every kind. The kinds only `participant-roster/v2` holds come last.
+fn roster_rows() -> Vec<ParticipantRow> {
     let (first, second) = (device_key(1).did_key(), device_key(2).did_key());
     // Filled by `sign_row`: a signature covers every other field of its row.
     let signature = String::new;
@@ -1248,19 +1258,49 @@ fn roster() -> Vec<u8> {
             nonce: "nonce".into(),
             signature: signature(),
         },
+        ParticipantRow::SignerBinding { .. } => ParticipantRow::SignerBinding {
+            handle: HANDLE.into(),
+            chain_root: first.clone(),
+            device: first.clone(),
+            signer: device_key(3).did_key(),
+            sig_a: signature(),
+            sig_b: signature(),
+            nonce: "nonce".into(),
+        },
     ];
     rows.iter_mut().for_each(sign_row);
+    rows
+}
+
+/// The rows this release writes: every kind but the signer binding, which it only reads.
+fn roster_rows_v1() -> Vec<ParticipantRow> {
+    let mut rows = roster_rows();
+    rows.retain(|row| !matches!(row, ParticipantRow::SignerBinding { .. }));
+    rows
+}
+
+fn roster_lines(rows: &[ParticipantRow]) -> Vec<u8> {
     rows.iter()
         .map(|row| Roster::line_for(row).expect("roster line") + "\n")
         .collect::<String>()
         .into_bytes()
 }
 
+/// No release writes `participant-roster/v2` yet, so its sample is held to the rows here.
+#[test]
+fn the_unwritten_roster_form_holds_one_row_of_every_kind() {
+    let sample = std::fs::read(sample_path("participant-roster/v2")).unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&sample),
+        String::from_utf8_lossy(&roster_lines(&roster_rows()))
+    );
+}
+
 /// Sign `row` with the sample keys it names, over the bytes its readers check.
 fn sign_row(row: &mut ParticipantRow) {
     let message = row.signing_message().expect("row to sign");
     let sign = |signer: &str| {
-        let key = [1, 2]
+        let key = [1, 2, 3]
             .map(device_key)
             .into_iter()
             .find(|key| key.did_key() == signer)
@@ -1282,6 +1322,13 @@ fn sign_row(row: &mut ParticipantRow) {
         ParticipantRow::PeerEndpoint {
             device, signature, ..
         } => *signature = sign(device),
+        ParticipantRow::SignerBinding {
+            device,
+            signer,
+            sig_a,
+            sig_b,
+            ..
+        } => (*sig_a, *sig_b) = (sign(device), sign(signer)),
     }
 }
 
@@ -1301,6 +1348,13 @@ fn row_signatures(row: &ParticipantRow) -> Vec<(&str, &str)> {
         ParticipantRow::PeerEndpoint {
             device, signature, ..
         } => vec![(device, signature)],
+        ParticipantRow::SignerBinding {
+            device,
+            signer,
+            sig_a,
+            sig_b,
+            ..
+        } => vec![(device, sig_a), (signer, sig_b)],
     }
 }
 

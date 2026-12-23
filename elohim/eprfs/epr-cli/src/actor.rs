@@ -1944,6 +1944,11 @@ fn signed_row(mut row: ParticipantRow, device: &DeviceKey) -> ActorResult<Partic
                 "a binding is signed by both devices, never by one".into(),
             ))
         }
+        ParticipantRow::SignerBinding { .. } => {
+            return Err(ActorError::InvalidArguments(
+                "a signer binding is signed by the device and the signing key, never by one".into(),
+            ))
+        }
     }
     Ok(row)
 }

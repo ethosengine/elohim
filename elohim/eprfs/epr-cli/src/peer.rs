@@ -31,6 +31,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use chrono::{SecondsFormat, Utc};
 use elohim_device_runtime::layout::DeviceLayout;
+use elohim_epr_rea::participants::{read_signers, SignerReading};
 use elohim_epr_rea::{FlowEvent, FlowRecord, FlowStore, ParticipantRow};
 use eprfs_peer::{
     lease_events, other_devices, peer_from_arg, relay_from_env, roster_rows_from_file, slots,
@@ -2566,6 +2567,29 @@ pub(crate) struct GateVerdict {
     /// caller can name the cause; it is never a verified derivation.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) derivation_refused: Option<String>,
+    /// Whose key signed the verified derivation, by this device's roster alone ([`read_signers`]).
+    /// Apart from `derivation`, which the record proves by itself; its `signerBinding` compares
+    /// the key with `device`, whose channel the record came from. Absent without a verified
+    /// derivation, because then no signer is proven.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    signer_read: Option<SignerReading>,
+}
+
+/// A row's `signerRead` in words.
+fn signer_line(reading: &SignerReading) -> String {
+    match reading {
+        SignerReading::OneDevice { device, .. } => format!("one device {}", short(device)),
+        SignerReading::Contested { devices, row_cids } => format!(
+            "contested by {} roster rows naming {}",
+            row_cids.len(),
+            devices
+                .iter()
+                .map(|device| short(device))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+        SignerReading::UnboundSigner => "unbound-signer".into(),
+    }
 }
 
 fn one_slot<'a>(event: &'a FlowEvent, prefix: &str) -> Option<&'a str> {
@@ -2630,6 +2654,8 @@ fn verdict_from_event(
         head_seq: heads.devices.get(device).map(|head| head.seq),
         derivation,
         derivation_refused,
+        // Read by the caller, which holds the lineage.
+        signer_read: None,
     })
 }
 
@@ -2649,6 +2675,23 @@ pub(crate) fn sibling_verdicts(
     project: &str,
     closure: &str,
 ) -> PeerResult<Vec<(FlowEvent, GateVerdict)>> {
+    admitted_verdicts(root, handle, project, closure).map(|read| read.found)
+}
+
+/// What [`admitted_verdicts`] found, and the one reading of the roster it admitted by.
+struct AdmittedVerdicts {
+    found: Vec<(FlowEvent, GateVerdict)>,
+    roster: Vec<ParticipantRow>,
+    chain_root: String,
+}
+
+/// [`sibling_verdicts`], keeping the roster it was admitted by.
+fn admitted_verdicts(
+    root: &Path,
+    handle: Option<&str>,
+    project: &str,
+    closure: &str,
+) -> PeerResult<AdmittedVerdicts> {
     let table = HeadTable::load(&peer_dir()?)?;
     let root = table
         .store
@@ -2661,7 +2704,7 @@ pub(crate) fn sibling_verdicts(
             place.log.display()
         )));
     }
-    let (device, admission) = match standing(&root, handle)? {
+    let (device, _) = match standing(&root, handle)? {
         Standing::Device(device) => *device,
         Standing::NotADevice(why) => return Err(PeerCliError::InvalidArguments(why)),
         Standing::Revoked(did) => {
@@ -2670,6 +2713,9 @@ pub(crate) fn sibling_verdicts(
             )))
         }
     };
+    // Read once: who is admitted and whose key signed are answered by the same rows.
+    let roster = roster_rows_from_file(&device.lineage.roster)?;
+    let admission = Admission::from_roster(&roster, &device.lineage.chain_root, &verifier());
     let did = device.key.did_key();
     if !admission.admits_device(&did) {
         return Err(PeerCliError::InvalidArguments(
@@ -2685,7 +2731,7 @@ pub(crate) fn sibling_verdicts(
     }
     let store = crate::flow::ledger_view::LocalFlowStore::open(&root)
         .map_err(|e| PeerCliError::Peer(PeerError::FlowStore(e)))?;
-    Ok(store
+    let found = store
         .events()
         .map_err(|e| PeerCliError::Peer(PeerError::FlowStore(e)))?
         .into_iter()
@@ -2693,7 +2739,25 @@ pub(crate) fn sibling_verdicts(
             verdict_from_event(&event, &did, project, closure, &admission, &table)
                 .map(|row| (event, row))
         })
-        .collect())
+        .collect();
+    Ok(AdmittedVerdicts {
+        found,
+        roster,
+        chain_root: device.lineage.chain_root,
+    })
+}
+
+/// Fills [`GateVerdict::signer_read`] on each row with a verified derivation. Only `verdicts`
+/// prints it, so only `verdicts` pays for it.
+fn read_row_signers(rows: &mut [GateVerdict], roster: &[ParticipantRow], chain_root: &str) {
+    let signer_of = |row: &GateVerdict| row.derivation.as_ref().and_then(|d| d.signer_did());
+    let signers: BTreeSet<String> = rows.iter().filter_map(signer_of).collect();
+    let asked = signers.iter().map(String::as_str).collect();
+    let readings = read_signers(roster, chain_root, &asked, &verifier());
+    for row in rows.iter_mut().filter(|row| row.derivation.is_some()) {
+        let reading = signer_of(row).and_then(|signer| readings.get(&signer).cloned());
+        row.signer_read = Some(reading.unwrap_or(SignerReading::UnboundSigner));
+    }
 }
 
 /// `epr peer verdicts`: matching verdicts folded from admitted devices other than this one.
@@ -2712,11 +2776,11 @@ fn verdicts(options: &Options) -> PeerResult<ExitCode> {
         .ok_or_else(|| {
             PeerCliError::InvalidArguments(format!("--closure needs a value\n{}", usage()))
         })?;
-    let mut rows: Vec<GateVerdict> =
-        sibling_verdicts(&options.root, options.handle.as_deref(), project, closure)?
-            .into_iter()
-            .map(|(_, row)| row)
-            .collect();
+    let read = admitted_verdicts(&options.root, options.handle.as_deref(), project, closure)?;
+    let mut rows: Vec<GateVerdict> = read.found.into_iter().map(|(_, row)| row).collect();
+    if rows.iter().any(|row| row.derivation.is_some()) {
+        read_row_signers(&mut rows, &read.roster, &read.chain_root);
+    }
     // Preserve the entire historical wire shape, even in a mixed response.
     if options.json && rows.iter().any(|row| row.host_class.is_some()) {
         let class = gate_class::local();
@@ -2739,15 +2803,21 @@ fn verdicts(options: &Options) -> PeerResult<ExitCode> {
                 (None, Some(cause)) => format!("  derivation refused: {cause}"),
                 (None, None) => String::new(),
             };
+            let signer = row
+                .signer_read
+                .as_ref()
+                .map(|reading| format!("  signer: {}", signer_line(reading)))
+                .unwrap_or_default();
             println!(
-                "{}  {}  judged commit date: {}  observed: {}  {}s  commit {}{}",
+                "{}  {}  judged commit date: {}  observed: {}  {}s  commit {}{}{}",
                 short(&row.device),
                 if row.success { "green" } else { "red" },
                 row.at,
                 observed,
                 row.seconds,
                 row.commit,
-                derivation
+                derivation,
+                signer
             );
         }
     }

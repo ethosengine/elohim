@@ -17,7 +17,9 @@
 //!   its own, so the channel-authenticated record is what claims it for the device), and the
 //!   signature holds under that key;
 //! - whether the signer is also the folded-from device's own key is reported as `signerBinding`
-//!   (`device-key` or `channel-claim`), never refused: its worth is the caller's judgement;
+//!   (`device-key` or `channel-claim`), never refused: its worth is the caller's judgement. Whose
+//!   key the roster says it is needs the roster, so `epr peer verdicts` prints that apart, as
+//!   `signerRead` ([`VerifiedDerivation::signer_did`]);
 //! - the body is a [`DerivationRecord`] in the current epoch, its `computedBy` names the signer
 //!   (ark's `signed_by` rule), its basis is `computed`, and its key is the method and input the
 //!   record names;
@@ -86,6 +88,16 @@ pub(crate) struct VerifiedDerivation {
     pub deterministic: bool,
     /// `result.json`, parsed and uninterpreted.
     pub result: serde_json::Value,
+}
+
+impl VerifiedDerivation {
+    /// The note signer as the roster names keys, `did:key:…`; `None` when [`Self::signer`] is not
+    /// a multikey in lowercase hex, which [`judge`] never returns.
+    pub(crate) fn signer_did(&self) -> Option<String> {
+        let bytes = crate::device_key::hex_decode_lower(&self.signer)?;
+        let key = Multikey::from_bytes(bytes).ok()?;
+        Some(format!("did:key:{key}"))
+    }
 }
 
 /// What a verdict record claims about its derivation.

@@ -2112,6 +2112,24 @@ fn peer_verdicts_carries_a_typed_produce_derivation_and_leaves_legacy_rows_uncha
     assert_eq!(own["signerBinding"], "device-key", "{:#}", rows[2]);
     assert_eq!(own["produce"], own_key_produce);
     assert_eq!(own["note"], env_slot(&own_key, "derivationNote"));
+    // The roster's own answer, beside `signerBinding` and never in its place: no row names the
+    // brit key, and A's device key is A's by its genesis row.
+    assert_eq!(
+        rows[1]["signerRead"],
+        serde_json::json!({"answer": "unbound-signer"})
+    );
+    let genesis = SidecarRoster::open(b.checkout.path(), HANDLE)
+        .unwrap()
+        .read()
+        .unwrap()
+        .rows()[0]
+        .0
+        .to_string();
+    assert_eq!(
+        rows[2]["signerRead"],
+        serde_json::json!({"answer": "one-device", "device": a_did, "rowCid": genesis})
+    );
+    assert_eq!(rows[3].get("signerRead"), None, "{:#}", rows[3]);
     // A typed record that does not hold keeps its row and names why, with no derivation.
     assert_eq!(rows[3].get("derivation"), None, "{:#}", rows[3]);
     assert!(
@@ -2129,6 +2147,90 @@ fn peer_verdicts_carries_a_typed_produce_derivation_and_leaves_legacy_rows_uncha
             "{row:#}"
         );
     }
+}
+
+/// A roster row binding the key `clone` to `device`, signed by both.
+fn signer_binding(root: &DeviceKey, device: &DeviceKey, clone: &DeviceKey) -> ParticipantRow {
+    let mut row = ParticipantRow::SignerBinding {
+        handle: HANDLE.into(),
+        chain_root: root.did_key(),
+        device: device.did_key(),
+        signer: clone.did_key(),
+        sig_a: String::new(),
+        sig_b: String::new(),
+        nonce: "nonce-1".into(),
+    };
+    let message = row.signing_message().unwrap();
+    let sign = |key: &DeviceKey| -> String {
+        key.sign(&message)
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect()
+    };
+    if let ParticipantRow::SignerBinding { sig_a, sig_b, .. } = &mut row {
+        *sig_a = sign(device);
+        *sig_b = sign(clone);
+    }
+    row
+}
+
+/// A clone's own signing key reads as its device's once a roster row binds it, and as contested
+/// once a second device claims it. `signerBinding` says `channel-claim` throughout.
+#[test]
+fn peer_verdicts_says_whose_key_signed_a_derivation() {
+    let (keys, a, b) = household();
+    let (a_did, b_did) = (a.key.did_key(), b.key.did_key());
+    let clone = DeviceKey::load_or_generate(&keys.path().join("clone").join("key.seed")).unwrap();
+    let typed = real_verdict("produce-fbac5e8a8.folded.json", &a_did);
+    append(b.checkout.path(), [resigned_by(typed, &clone)]);
+    let verdicts = |extra: &[&str]| -> String {
+        let mut args = vec!["peer", "verdicts", "--project", "orchestrator"];
+        args.extend(["--closure", REAL_CLOSURE, "--root", b.root()]);
+        args.extend(extra);
+        let out = b.epr(&args);
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let signer_read = || -> serde_json::Value {
+        let rows: serde_json::Value = serde_json::from_str(&verdicts(&["--json"])).unwrap();
+        assert_eq!(rows.as_array().unwrap().len(), 1, "{rows:#}");
+        assert_eq!(rows[0]["derivation"]["signerBinding"], "channel-claim");
+        rows[0]["signerRead"].clone()
+    };
+    let roster = SidecarRoster::open(b.checkout.path(), HANDLE).unwrap();
+
+    assert_eq!(
+        signer_read(),
+        serde_json::json!({"answer": "unbound-signer"})
+    );
+    assert!(verdicts(&[]).contains("  signer: unbound-signer"));
+
+    let by_a = roster
+        .append(signer_binding(&a.key, &a.key, &clone))
+        .unwrap()
+        .to_string();
+    assert_eq!(
+        signer_read(),
+        serde_json::json!({"answer": "one-device", "device": a_did, "rowCid": by_a})
+    );
+    assert!(verdicts(&[]).contains("  signer: one device "));
+
+    let by_b = roster
+        .append(signer_binding(&a.key, &b.key, &clone))
+        .unwrap()
+        .to_string();
+    let (mut devices, mut row_cids) = ([a_did, b_did], [by_a, by_b]);
+    devices.sort();
+    row_cids.sort();
+    assert_eq!(
+        signer_read(),
+        serde_json::json!({"answer": "contested", "devices": devices, "rowCids": row_cids})
+    );
+    assert!(verdicts(&[]).contains("  signer: contested by 2 roster rows naming "));
 }
 
 const REAL_PRODUCE: &str = "bafyreibixmazygouqpmcn3fkn7khrfwctcsughr55htaunuecc7j4c22ye";

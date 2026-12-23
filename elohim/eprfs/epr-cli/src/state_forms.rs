@@ -58,6 +58,9 @@ const READS: &[&str] = &[
     "live-host-consent/v1",
     // `.eprfs/status/participants/<handle>.jsonl`: one roster row and its CID per line.
     "participant-roster/v1",
+    // The same file with `signerBinding` rows. One such row fails the whole roster for a release
+    // that does not list this form, so none is written until every admitted device reads it.
+    "participant-roster/v2",
     // The signed statement at `channel/binding`, in `lane-freeze-v1.json` and
     // `lane-stage-v1.json`, and inside each row of the statement cache.
     "serve-statement/v1",
