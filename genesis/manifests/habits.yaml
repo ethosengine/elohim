@@ -2545,10 +2545,10 @@ habits:
       - "python3 -m unittest genesis/agentic/berth_test.py (status text and status-json@1 unchanged when nothing is held; `berth said` reads only this device's own notes)"
       - "python3 -m unittest discover -s .claude/hooks/tests -p test_held_tool_ensure.py (the hook starts the device runner only when none holds its lock; its own error is one line and exit 0)"
     evidence: >
-      DELTA 2026-11-25 (live cost on shem, still red): the loop's announce pass took 7–11 s, not the scan's 0.14 s: `berth said` asked `epr peer leases` and every pass read the full `berth status --json` (peer leases, peer status, all-journal stasis status), about 10 s of shared lock on the flow store per minute, which delays `epr flow note` past berth's 5 s emit timeout. Now a quiet pass spawns no flow-store reader (moorings and siblings from `--no-peer`, `berth said` at the remembered channel root, the full status only for a first line): 0.9–2.1 s. The `--tail-bytes 8388608` in its argv was the growth cap passed verbatim; only non-default flags are passed now. held_tool_watch_test 43 OK, berth_test 287 OK.
-    evidence-fingerprint: sha256:0a8c390fe582ccd2
-    evidence-bytes: 5196
-    evidence-entries: 7
+      DELTA 2026-12-23 (refused before the prompt, still red): PreToolUse hook `ask-list-pushback` (Claude Code, Bash) reads the `ask` rules of the settings files and refuses a command that one of them would hold, at once, naming the rule and a form that does not open a prompt; a command that really destroys work is said to be that and gets no respelling. A second written line, `# Ask the steward: <reason>`, lets the prompt open on purpose; `ASK_LIST_PUSHBACK=off` turns the hook off. It approves nothing and changes no rule. Cause: two calls waited 290 and 206 minutes on such prompts with the steward asleep. Evidence: 31 tests; a replay of one session's transcript gave 15 distinct true refusals and none false; live on ethosengine since 2026-12-23, where a helper's `git rebase` was refused end to end. Open: `epr-meta-resolver.py` and `sensitive-file-protection.py` still answer `ask` themselves and can hold an unattended session; `brit-first`'s advice can name a form that this hook then refuses; Codex does not register the hook; nothing reads yet whether the steward is away.
+    evidence-fingerprint: sha256:f5cefe72e08f8ba1
+    evidence-bytes: 6279
+    evidence-entries: 8
     refs:
       - "watcher: genesis/agentic/bin/held-tool-watch (scan | observe | announce | run); runner kept alive by hook held-tool-ensure (.claude/settings.json, .codex/hooks.json)"
       - "backlog: genesis/data/timeline/backlog/steward-device-arrival-open-items.md rows 34, 82, 83"
