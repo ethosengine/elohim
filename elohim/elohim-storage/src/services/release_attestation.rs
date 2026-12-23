@@ -95,17 +95,23 @@
 //!
 //! One issuer has one vote: its newest soak report by its own chain order. If it
 //! revoked or deleted that one, it has no vote until it reports again; an older
-//! report never comes back. Two reports at one place are `unresolved`. Other health
+//! report never comes back. A revocation applies to what its issuer made at or before
+//! it, so the same entry created and linked again later is a new report. Other health
 //! rows the issuer wrote about the same subject share that content id and do not
 //! replace the report. A Rust test here and one in `genesis/a2o` run the same cases,
 //! `release_attestation/vote_cases.json`.
+//!
+//! A vote that cannot be told is pending: neither an approval nor a failure. It is
+//! counted as `unresolved`, and the log says whose it is and why. That is so when two
+//! reports share a place, when the issuer later revoked something not known here, and
+//! when it may have reported something later that was not read.
 //!
 //! What the coordinator withholds is reported as `unresolved`, and a copy under
 //! another issuer's id as `provenance_mismatched`. Both explain a short count;
 //! neither changes one that is met by other votes.
 //!
-//! A vote whose issuer linked something later that was not read here is itself
-//! `unresolved`: what is unread may be its revocation. Only the issuer's own link
+//! A vote whose issuer linked something later that was not read here is pending: what
+//! is unread may be its revocation or another report. Only the issuer's own link
 //! does that. When another agent links an entry that the issuer created and is not
 //! known to have linked, that entry is one more `unresolved`, and the issuer's vote
 //! still counts.
@@ -129,10 +135,10 @@
 //! It also counts signing keys, not people: see "Counting principals, not agent
 //! keys" below.
 //!
-//! An older coordinator stored a revocation without its `revocation` block. Such an
-//! entry is a newer copy of the vote it revoked. Its title and description tell, and
-//! the copied evidence shows which report it means. Where two reports fit, the vote is
-//! `unresolved`. See `Revocation`.
+//! An older coordinator stored a revocation without its `revocation` block. Its title
+//! and description have a known shape, but a report can have that shape too. So an entry
+//! with it is never matched to a report: the issuer's vote is pending until it reports
+//! again. See `Revocation`.
 //!
 //! A conductor on an older coordinator lacks the extern. The call then fails and
 //! the threshold stays unchecked; there is no fallback to the unproven read.
@@ -542,9 +548,9 @@ pub struct QualifyingEvidence {
     pub provenance_mismatched: u32,
     /// Two units, as in `total`. First, each linked entry that was not proven: its
     /// issuer's create action or link may not have arrived here, a check of it failed,
-    /// or a limit was reached first. Second, each issuer whose vote cannot be told: its
+    /// or a limit was reached first. Second, each issuer whose vote is pending: its
     /// newest report names another release, shares its place with another report, may
-    /// have been withdrawn, or is a pass followed by a link that was not read.
+    /// have been withdrawn, or may not be its newest.
     pub unresolved: u32,
     /// The threshold this evidence was measured against.
     pub threshold: u32,
@@ -1104,9 +1110,11 @@ enum Verdict {
     Failed,
     /// The entry's id names another issuer or subject: a re-authored copy.
     ProvenanceMismatch,
-    /// The issuer is not proven here, the entry names another release, or it cannot
-    /// be told whether this is the issuer's newest report and still stands.
+    /// The issuer is not proven here, or the entry names another release.
     Unresolved,
+    /// Which report of this issuer is its newest, or whether it still stands, cannot be
+    /// told. Counted as unresolved.
+    Pending { agent: String, why: &'static str },
     /// Resolved, but it is not release evidence at all (a genuine
     /// device-health row, or a `release-build` attestation, which never counts
     /// toward a soak threshold).
@@ -1166,16 +1174,9 @@ struct ResolvedEntry {
     id: String,
     kind: String,
     issuer: String,
-    title: String,
     issued_seq: u32,
     withdrawn: bool,
     newer_unread: bool,
-    /// What an older coordinator copied into a revocation: the proof evidence and
-    /// the summary metric. The numbers 1 and 1.0 differ here. `release-votes.ts` reads
-    /// them as one number, and also some whole numbers above 2^53. Where only that tells
-    /// two reports of one issuer apart, an old revocation can be `unresolved` there and
-    /// clear here.
-    evidence: [serde_json::Value; 2],
     subject_cid: String,
     release_cid: Option<String>,
     discriminator: Option<String>,
@@ -1200,11 +1201,9 @@ impl From<&ProvenAttestationWire> for ResolvedEntry {
             id: wire.content_id.clone(),
             kind: wire.attestation_kind.clone(),
             issuer: wire.issuer_cid.clone(),
-            title: wire.title.clone(),
             issued_seq: wire.issued_seq,
             withdrawn: wire.withdrawn,
             newer_unread: wire.newer_unread,
-            evidence: [pe.clone(), meta["evidence_json"]["summary_metric"].clone()],
             subject_cid: s(&meta, "subject_cid").unwrap_or_default(),
             release_cid: s(pe, "releaseCid"),
             discriminator: s(pe, "kind"),
@@ -1226,10 +1225,11 @@ impl ResolvedEntry {
         self.id == attestation_content_id(RIDDEN_ATTESTATION_KIND, &self.issuer, release_cid)
     }
 
-    /// Whether the entry reports a soak of this release, passing or not.
-    fn is_soak_report(&self, release_cid: &str) -> bool {
+    /// Whether the entry reports a soak, passing or not. One that names no release, or
+    /// another, still decides: [`classify`] calls it unresolved, so an earlier report
+    /// does not speak in its place.
+    fn is_soak_report(&self) -> bool {
         self.discriminator.as_deref() == Some(SOAK_DISCRIMINATOR)
-            && self.release_cid.as_deref() == Some(release_cid)
     }
 }
 
@@ -1250,9 +1250,8 @@ fn judge_issuer(
         .map(|entry| Own {
             cid: &entry.cid,
             seq: entry.issued_seq,
-            title: &entry.title,
-            evidence: &entry.evidence,
             withdrawn: entry.withdrawn,
+            newer_unread: entry.newer_unread,
             revocation: entry.revocation.as_ref(),
         })
         .collect();
@@ -1262,21 +1261,16 @@ fn judge_issuer(
         return Some(classify(copy, release_cid, discipline));
     }
     let by_cid = |cid: &str| entries.iter().find(|entry| entry.cid == cid);
-    let is_report =
-        |row: &Own<'_, _>| by_cid(row.cid).is_some_and(|entry| entry.is_soak_report(release_cid));
+    let is_report = |row: &Own<'_>| by_cid(row.cid).is_some_and(|entry| entry.is_soak_report());
+    let agent = &entries.first()?.issuer;
     match newest(&own, is_report).or_else(|| newest(&own, |_| true))? {
         Newest::Withdrawn => None,
-        Newest::Unresolved if discipline.excludes(&entries.first()?.issuer) => {
-            Some(Verdict::Excluded)
-        }
-        Newest::Unresolved => Some(Verdict::Unresolved),
-        Newest::Stands(cid) => {
-            let entry = by_cid(cid)?;
-            match classify(entry, release_cid, discipline) {
-                Verdict::Qualifies { .. } if entry.newer_unread => Some(Verdict::Unresolved),
-                verdict => Some(verdict),
-            }
-        }
+        Newest::Pending(_) if discipline.excludes(agent) => Some(Verdict::Excluded),
+        Newest::Pending(why) => Some(Verdict::Pending {
+            agent: agent.clone(),
+            why,
+        }),
+        Newest::Stands(cid) => Some(classify(by_cid(cid)?, release_cid, discipline)),
     }
 }
 
@@ -1391,7 +1385,7 @@ fn tally(
             Verdict::Excluded => ev.builder_excluded += 1,
             Verdict::Failed => ev.failed += 1,
             Verdict::ProvenanceMismatch => ev.provenance_mismatched += 1,
-            Verdict::Unresolved => ev.unresolved += 1,
+            Verdict::Unresolved | Verdict::Pending { .. } => ev.unresolved += 1,
             Verdict::NotReleaseSoakEvidence => {
                 // Not evidence about this release at all — do not even count it
                 // in `total`, which is scoped to release attestations.
@@ -1460,6 +1454,11 @@ pub async fn count_qualifying_attestations(
         .map_err(|e| TypedRefusal::WireDecodeFailed(format!("decode ProvenAttestations: {e}")))?;
 
     let verdicts = judge(&read, release_cid, discipline);
+    for verdict in &verdicts {
+        if let Verdict::Pending { agent, why } = verdict {
+            tracing::info!(%release_cid, %agent, why, "a release vote is pending");
+        }
+    }
     let evidence = discipline.tally(verdicts);
     let shadow = evidence.standing_shadow.as_ref();
     tracing::info!(
@@ -1727,6 +1726,11 @@ mod tests {
         let ev = counted_from(vec![vote.clone(), again, revocation], 0, 1);
         assert_eq!(ev.qualifying, 1);
 
+        // What the issuer made after it is a new report, also when it is the same entry.
+        let same = proven("p", "vote", 7, &soak("release-abc", "pass", "x"));
+        let revocation = proven("p", "revocation", 5, &revoking("vote"));
+        assert_eq!(counted_from(vec![same, revocation], 0, 1).qualifying, 1);
+
         // Another issuer's revocation cancels nothing here.
         let foreign = proven("q", "foreign", 9, &revoking("vote"));
         assert_eq!(counted_from(vec![vote, foreign], 0, 1).qualifying, 1);
@@ -1773,6 +1777,30 @@ mod tests {
         let ev = counted_from(vec![doubted, vote("b"), vote("c")], 1, 2);
         assert_eq!((ev.qualifying, ev.unresolved), (2, 2));
         assert!(ev.threshold_met());
+    }
+
+    #[test]
+    fn a_pending_vote_says_whose_it_is_and_why() {
+        let doubted = ProvenAttestationWire {
+            newer_unread: true,
+            ..proven("p", "vote", 3, &soak("release-abc", "fail", "x"))
+        };
+        let read = ProvenAttestationsWire {
+            attestations: vec![doubted],
+            unproven: 0,
+        };
+        assert_eq!(
+            judge(&read, "release-abc", &discipline(1, "uhCAkBuilder")),
+            [Verdict::Pending {
+                agent: "p".to_string(),
+                why: "it may have a later attestation that was not read",
+            }]
+        );
+        // The builder is left out first.
+        assert_eq!(
+            judge(&read, "release-abc", &discipline(1, "p")),
+            [Verdict::Excluded]
+        );
     }
 
     // ---- authoring shape -------------------------------------------------

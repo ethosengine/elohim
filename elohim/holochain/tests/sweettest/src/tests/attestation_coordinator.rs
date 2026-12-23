@@ -41,6 +41,8 @@
 //! `workdir/lamad.dna`). Remove `#[ignore]` once the pipeline's pack-then-test
 //! stage is wired.
 
+use std::collections::BTreeMap;
+
 use anyhow::{anyhow, Result};
 use elohim_sweettest::common::{
     conductors::{load_dna, single_agent_conductor},
@@ -1420,26 +1422,29 @@ async fn creating_an_attestation_again_re_dates_it_only_with_a_new_link() -> Res
 }
 
 /// The storage reader and the ceremony scripts are tested with rows of one shared file.
+/// This compares the names and the JSON types of the fields.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "Requires packed DNA from Jenkins pipeline (just pack in dna/elohim)"]
 async fn the_answer_has_the_fields_that_the_vote_counters_test_with() -> Result<()> {
     let shared: Value = serde_json::from_str(include_str!(
         "../../../../../elohim-storage/src/services/release_attestation/vote_cases.json"
     ))?;
-    let fields = |row: &Value| -> Vec<String> {
+    let kind = |value: &Value| match value {
+        Value::String(_) => "text",
+        Value::Bool(_) => "flag",
+        Value::Number(number) if number.is_u64() => "count",
+        _ => "other",
+    };
+    let fields = |row: &Value| -> BTreeMap<String, &'static str> {
         let row = row.as_object().expect("a row is an object");
-        let mut names: Vec<_> = row.keys().cloned().collect();
-        names.sort();
-        names
+        row.iter()
+            .map(|(name, value)| (name.clone(), kind(value)))
+            .collect()
     };
     let mut expected = fields(&shared["row"]);
-    for name in &mut expected {
-        // The file holds the metadata as an object and not as text.
-        if name == "metadata" {
-            *name = "metadata_json".to_string();
-        }
-    }
-    expected.sort();
+    // The file holds the metadata as an object and not as text.
+    expected.remove("metadata");
+    expected.insert("metadata_json".to_string(), "text");
 
     let fixture = IssuedByAlice::new().await?;
     let read: Value = fixture
@@ -1457,14 +1462,21 @@ async fn the_answer_has_the_fields_that_the_vote_counters_test_with() -> Result<
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "Requires packed DNA from Jenkins pipeline (just pack in dna/elohim)"]
-async fn a_missing_entry_that_is_linked_several_times_is_counted_once() -> Result<()> {
+async fn a_missing_entry_is_counted_once_when_some_of_its_links_are_left_out() -> Result<()> {
     let fixture = IssuedByAlice::new().await?;
-    let missing = EntryHash::with_data_sync(&retitled(&fixture.entry, "never committed")?);
-    for _ in 0..3 {
-        fixture.bob_links(missing.clone().into()).await;
+    let missing = |title: &str| -> Result<AnyLinkableHash> {
+        let entry = retitled(&fixture.entry, title)?;
+        Ok(EntryHash::with_data_sync(&entry).into())
+    };
+    // One read follows 128 links, the newest of each agent first. So it leaves out Bob's
+    // oldest: the only link to the first entry and some links to the second.
+    fixture.bob_links(missing("linked once")?).await;
+    let often = missing("linked often")?;
+    for _ in 0..140 {
+        fixture.bob_links(often.clone()).await;
     }
 
-    assert_eq!(fixture.unproven().await, 1);
+    assert_eq!(fixture.unproven().await, 2, "each entry is counted once");
     assert_eq!(fixture.reported().await, [fixture.alices_row()]);
     Ok(())
 }

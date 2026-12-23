@@ -423,7 +423,8 @@ async function main() {
   if (evidence.unresolved > 0)
     console.log(
       `  - UNRESOLVED: ${evidence.unresolved}. The named issuer is not proven to have made and linked it here ` +
-        `(its action may not have arrived), or an entry failed the release cross-check.`
+        `(its action may not have arrived), an entry failed the release cross-check, or a vote is ` +
+        `pending: the verdicts above say why.`
     );
   console.log(`  authored: ${JSON.stringify(authored)}`);
   console.log(

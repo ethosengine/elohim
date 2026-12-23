@@ -33,6 +33,7 @@ import { mintByteCid } from '../../src/framework/byte-address.js';
 import {
   ADOPTION_PATH,
   assertAdmissibleOverEarnedHead,
+  attestationCount,
   builderOf,
   channelRootRecord,
   doorwayBindPatch,
@@ -914,6 +915,10 @@ function conductorWith(attestations: ProvenAttestation[], unproven = 0) {
   return { calls, call };
 }
 
+const ALICES_PASS = 'pass at 3';
+const BOBS_PASS = "Bob's pass";
+const BUILDERS_PASS = "the builder's pass";
+
 describe('countQualifying', () => {
   for (const { name, attestations, unproven, expected } of VOTE_CASES.cases) {
     it(name, async () => {
@@ -933,15 +938,84 @@ describe('countQualifying', () => {
   });
 
   it('refuses to count without the builder', async () => {
-    const { calls, call } = conductorWith([sent("the builder's pass")]);
-    await assert.rejects(countQualifying(call, RELEASE, ''), /builder/);
+    const { calls, call } = conductorWith([sent(BUILDERS_PASS)]);
+    for (const builder of ['', ' \t', undefined, null, 7])
+      await assert.rejects(countQualifying(call, RELEASE, builder as string), /builder/);
     assert.deepEqual(calls, []);
+  });
+
+  it('refuses a row with a missing field or another type', async () => {
+    const good = sent(ALICES_PASS) as unknown as Json;
+    const wrong: Record<string, unknown[]> = {
+      issued_seq: [undefined, null, '3', -1, 1.5, 2 ** 32],
+      withdrawn: [undefined, null, 0, 'false'],
+      newer_unread: [undefined, null, 0, 'false'],
+    };
+    for (const name of Object.keys(good))
+      for (const value of wrong[name] ?? [undefined, null, 3]) {
+        const row = { ...good, [name]: value } as unknown as ProvenAttestation;
+        const { call } = conductorWith([sent(BOBS_PASS), row]);
+        const refused = new RegExp(String.raw`attestations\[1\]\.${name} .*another version`);
+        await assert.rejects(countQualifying(call, RELEASE, BUILDER), refused);
+        await assert.rejects(countUnfiltered(call, RELEASE), refused);
+      }
+  });
+
+  it('refuses the answer of a coordinator that sent neither description nor withdrawn', async () => {
+    const older = sent(ALICES_PASS) as Partial<ProvenAttestation>;
+    delete older.description;
+    delete older.withdrawn;
+    const { call } = conductorWith([older as ProvenAttestation]);
+    await assert.rejects(countQualifying(call, RELEASE, BUILDER), /another version/);
+  });
+
+  it('refuses an answer that is no list of attestations with a count', async () => {
+    const attestations = [sent(ALICES_PASS)];
+    for (const answer of [
+      null,
+      attestations,
+      {},
+      { attestations },
+      { unproven: 0 },
+      { attestations: {}, unproven: 0 },
+      { attestations: [null], unproven: 0 },
+      { attestations, unproven: -1 },
+    ])
+      await assert.rejects(
+        countQualifying(async () => Promise.resolve(answer), RELEASE, BUILDER),
+        /cannot be counted/
+      );
+  });
+});
+
+describe('attestationCount', () => {
+  it('says that it relies on the builder it was given and is no approval', async () => {
+    // Nothing here can tell that the builder named is the wrong one.
+    const { call } = conductorWith([sent(BUILDERS_PASS), sent(BOBS_PASS)]);
+    const count = await attestationCount(call, RELEASE, 'uhCAkBob');
+    assert.ok('note' in count);
+    assert.match(count.note, /--builder named.*no approval.*Only the count of elohim-storage/s);
+    assert.equal(count.qualifying, 1);
+  });
+
+  it('says why a vote is missing, each reason once', async () => {
+    const rows = [sent('pass at 3, something later unread'), sent("Bob's old revocation at 10")];
+    for (const builder of [BUILDER, null]) {
+      const { call } = conductorWith(rows, 2);
+      const count = await attestationCount(call, RELEASE, builder);
+      assert.equal(count.unresolved, 4);
+      const [alice, bob, unproven, ...others] = count.whyUnresolved;
+      assert.match(alice, /uhCAkAlice is pending: .*not read/);
+      assert.match(bob, /uhCAkBob is pending: .*old revocation/);
+      assert.match(unproven, /not proven/);
+      assert.deepEqual(others, []);
+    }
   });
 });
 
 describe('countUnfiltered', () => {
   it('has no number that a promotion could read', async () => {
-    const { call } = conductorWith([sent("the builder's pass"), sent("Bob's pass")], 1);
+    const { call } = conductorWith([sent(BUILDERS_PASS), sent(BOBS_PASS)], 1);
     const count = await countUnfiltered(call, RELEASE);
     assert.equal(count.diagnosticOnly, true);
     assert.equal(count.passingWithBuilder, 2);
