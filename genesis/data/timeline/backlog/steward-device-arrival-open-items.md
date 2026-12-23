@@ -5258,3 +5258,20 @@ Write a case that fails today for each before changing it.
   and add no second list. Print the file, the line and the kind of match, never the value.
 - Shape: as `doc-cut-guard.mjs`, with a declared exception in the commit message. It changes the pre-push hook and
   the governance list, so it re-keys gates: land it together with other changes of that kind.
+
+## Row 280, delta (2026-12-23): region and household left the report (OPEN; owner: unassigned)
+
+New reports leave out region and household at every network stage, and a test pins it. The row stays open for the
+rest: the report itself still goes out at `community`, with the device, archetype, role and build, before its person
+has chosen. Reports already published cannot be recalled.
+
+## Row 296 — the first real graduation, with a second steward (PARKED; owner: unassigned; build-earns-reach-by-attestation, 2026-12-23)
+
+F6 closes with fixture people: every refusal shown, and one full graduation. No fixture person is written into the
+real roster or onto alpha, so nothing real has graduated when F6 closes.
+
+- **Take it up when** a second steward has arrived with a device of their own, the `derivation` attestation kind is on
+  the network, and the contract's §9.1 (who re-derives the count) is ruled.
+- **Done means** one real result, reproduced by the second steward on their own device, is graduated once by the verb,
+  and somebody outside the act reads it back and checks it.
+- The contract is `genesis/docs/superpowers/specs/2026-12-23-graduation-verb-and-derivation-kind-contract.md`.

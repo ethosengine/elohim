@@ -579,6 +579,11 @@ are recorded in the design's last section. The contextual-authority design faile
 
 State: waits on F6-standing, C and D.
 
+State, 2026-12-23: split over the three devices. The written contract for the verb and the attestation kind is
+`genesis/docs/superpowers/specs/2026-12-23-graduation-verb-and-derivation-kind-contract.md`; one of its rulings, who
+re-derives the count, is still proposed. F6 closes with fixture people. The first real graduation is backlog
+`steward-device-arrival-open-items` row 296.
+
 Two stations stand beside it since 2026-12-22. The first needs no DNA change and comes before F6; the
 second waits for F6.
 
@@ -925,6 +930,8 @@ Measured by ethosengine on the landing head: of 16 selected and enrolled project
 State, 2026-11-25: not built; no landing on dev changes the fence. The measure stands.
 
 State, 2026-12-22: designed and ruled on 2026-12-18 except its question 7, which is held; the build waits for F1r-long-gates. Asked whether F6 and Fence-scope belong to the epic, the steward answered: "Yes let's make F6, and Fence-scope part of the epic, let's someone claim it when a peer has capacity to claim and finish it."
+
+State, 2026-12-23: the larger part is deferred out of this epic at the steward's word: "If it's a good idea, yes not forget to get to it, let's make sure we capture what work's in flight on that so it's easy to pick back up and finish when' all it's prereqs are complete", then "but yes we can defer it for now". The shadow and the tightening of today's fence still finish. The station stays declared and waits for F1r-long-gates; everything needed to resume is in `2026-12-23-fence-scope-build-plan.md`.
 
 Eight stations from the change-detection reading of 2026-11-23. The steward asked that day for
 "the right designs" on change detection to be taken "to our plans and specs so we pickup those
