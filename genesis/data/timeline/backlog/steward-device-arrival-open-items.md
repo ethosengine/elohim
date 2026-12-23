@@ -5281,3 +5281,16 @@ storage builds started cold. The lock protects a slot in use at that second, not
 - `epr flow claim --supersede --json` labels the claim it REPLACED as `superseded_by`; the name says the opposite.
 - `supervise.json` keeps the old process and state after ark restarts a program by itself.
 - The carry watcher moors under its session. It should moor as `carrier:<grant prefix>`, the name its proposals carry.
+
+## Row 297 — before `epr actor device signer --append` is opened (OPEN; owner: Ethosengine; station F6-signer-read, 2026-12-23)
+
+The verb makes the row that binds a clone's Brit key to its device, and writes nothing until `participant-roster/v2` is
+in `WRITES` (`state_forms.rs`). In the change that adds it there:
+
+- Two linked worktrees share one Brit key, but each has its own roster file and its own append lock
+  (`.eprfs/status/signer-binding.lock`). Each could bind the key, and that would show only once their rosters merge.
+  Put the lock beside the key, in the common git directory, and read the rosters of the main checkout too.
+- Two tests fail on purpose and are updated with it: `every_declared_form_has_a_reader_here_and_only_written_forms_are_written`
+  and `append_is_refused_on_a_checkout_and_names_the_station_that_opens_it`.
+- The race and the forged founding record are covered only by unit tests while writing is closed. Try both again on the
+  built program.
