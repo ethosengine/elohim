@@ -24,6 +24,8 @@
 # steward-device-arrival row 29.2), because a sibling draws nothing whose C level is unmeasured.
 # Until that record lists the `elohim` workspace, the release is registered here and not offered.
 set -uo pipefail
+# This script's own rustc, cargo and `describe` never download a toolchain.
+export RUSTUP_AUTO_INSTALL=0
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 repo="$(pwd -P)"
@@ -115,7 +117,7 @@ finding="$(node "$here/c-baseline.mjs" --triple "$triple" 2>"$out/c-baseline.err
   skip "$not_offered" "$(reason_of "$finding")"
 while IFS= read -r name; do
   case "$name" in
-    CARGO_HOME | RUSTUP_HOME | CARGO_TARGET_DIR | CARGO_BUILD_JOBS | RUST_TEST_THREADS | RUST_BACKTRACE | RUST_LOG | RUSTFLAGS) ;;
+    CARGO_HOME | RUSTUP_HOME | CARGO_TARGET_DIR | CARGO_BUILD_JOBS | RUST_TEST_THREADS | RUST_BACKTRACE | RUST_LOG | RUSTFLAGS | RUSTUP_AUTO_INSTALL) ;;
     CARGO_* | RUST*) recorded+=(--env "$name=${!name}") ;;
   esac
 done < <(compgen -e | LC_ALL=C sort)
@@ -126,9 +128,12 @@ said="$("$epr" artifact describe --project elohim-ark --bin ark --rustflags "" \
   --sources "elohim/ark/build-manifest.json#gate-ark" --crate elohim/ark/cli --repo "$repo" \
   --out "$out/method.json" "${target_args[@]}" "${recorded[@]}" 2>&1)" ||
   skip "$not_offered" "describe refused: $(reason_of "$said")"
-input="$("$epr" artifact key --method "$out/method.json" --repo "$repo" --print input 2>"$out/key.err" | tail -n 1)"
+# RUSTUP_AUTO_INSTALL changes no byte, so the method does not record it; `key` and `put` refuse an
+# unrecorded RUST* variable, so they run without it (as in eprfs-produce.sh).
+unguarded=(env -u RUSTUP_AUTO_INSTALL)
+input="$("${unguarded[@]}" "$epr" artifact key --method "$out/method.json" --repo "$repo" --print input 2>"$out/key.err" | tail -n 1)"
 [[ -n "$input" ]] || skip "$not_offered" "key refused: $(reason_of "$(cat "$out/key.err")")"
-said="$(timeout 600 "$epr" artifact put --method "$out/method.json" --input "$input" --bytes "$bytes" \
+said="$(timeout 600 "${unguarded[@]}" "$epr" artifact put --method "$out/method.json" --input "$input" --bytes "$bytes" \
   --project elohim-ark --commit "$landing" --release "$release" --release-bin ark \
   --build-messages "$out/build-messages.json" --cross --repo "$repo" --json 2>"$out/put.err")" ||
   skip "$not_offered" "put refused: $(reason_of "$said

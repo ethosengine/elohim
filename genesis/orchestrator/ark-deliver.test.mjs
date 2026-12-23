@@ -17,7 +17,7 @@ const RELEASE = 'bafkrstubarkrelease';
 const LOG = `const { appendFileSync, writeFileSync, mkdirSync } = require('node:fs');
 const args = process.argv.slice(2);
 appendFileSync(process.env.STUB_LOG, JSON.stringify({ args, commit: process.env.ARK_SOURCE_COMMIT ?? null,
-  cflags: process.env.CFLAGS_x86_64_unknown_linux_gnu ?? null }) + '\\n');
+  cflags: process.env.CFLAGS_x86_64_unknown_linux_gnu ?? null, install: process.env.RUSTUP_AUTO_INSTALL ?? null }) + '\\n');
 const value = flag => args[args.indexOf(flag) + 1];
 `;
 const STUB_EPR = `#!/usr/bin/env node
@@ -124,6 +124,16 @@ test('with the C baseline of the workspace declared the release is offered to th
   assert.equal(flag(put, '--commit'), head);
   assert.ok(put.args.includes('--cross'));
   assert.equal(lines.at(-1), `[ark] release ${RELEASE} offered to this person's other devices`);
+});
+
+test('no cargo downloads a toolchain, and the variable that says so stays out of the method', t => {
+  // The hook and the gate runner export it too, so the script inherits it.
+  const { calls } = deliver(t, { workspaces: ['elohim/eprfs', 'elohim'], env: { RUSTUP_AUTO_INSTALL: '0' } });
+  const seen = name => calls.filter(call => call.args[0] === name || call.args[1] === name).map(call => call.install);
+  assert.deepEqual([...seen('build'), ...seen('fetch'), ...seen('describe')], ['0', '0', '0']);
+  assert.deepEqual([...seen('key'), ...seen('put')], [null, null]);
+  const describe = calls.find(call => call.args[1] === 'describe');
+  assert.equal(describe.args.some(arg => arg.startsWith('RUSTUP_AUTO_INSTALL')), false);
 });
 
 for (const [name, options, said] of [
