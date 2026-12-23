@@ -1023,6 +1023,8 @@ fn a_passport_that_cannot_be_written_after_a_start_leaves_no_child() {
 }
 
 /// The child is up and the passport names it: a later record that fails ends ark, not the child.
+/// This holds for a child WITHOUT a bound, as here: a bounded one has a parent-death signal
+/// (`PR_SET_PDEATHSIG`), and the kernel kills it when its worker's thread ends.
 #[test]
 fn a_recorded_child_outlives_a_later_passport_write_that_fails() {
     let root = tempfile::tempdir().unwrap();
@@ -1042,7 +1044,8 @@ fn a_recorded_child_outlives_a_later_passport_write_that_fails() {
     );
 }
 
-/// A stop whose own intent cannot be written is never begun, so the child stays up.
+/// A stop whose own intent cannot be written is never begun, so the child stays up. As above, this
+/// holds only for a child without a bound.
 #[test]
 fn a_recorded_child_outlives_a_stop_intent_that_cannot_be_written() {
     let root = tempfile::tempdir().unwrap();

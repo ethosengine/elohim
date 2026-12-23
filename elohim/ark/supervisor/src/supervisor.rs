@@ -695,8 +695,8 @@ struct Worker {
     logs: PathBuf,
 
     state: ChildState,
-    /// The child this worker started and has not reaped: set as soon as the driver returns it,
-    /// cleared once it is consumed. What a panic would leave to nobody.
+    /// The child this worker started and has not seen dead: set as soon as the driver returns it,
+    /// cleared before it is reaped and settled. What a panic would leave to nobody.
     held: Option<u32>,
     running: Option<Running>,
     incident: Option<Incident>,
@@ -720,11 +720,19 @@ struct Worker {
     unwritten_intents: Vec<Intent>,
 }
 
+/// A child's start whose passport write failed.
+struct UnwrittenStart {
+    error: SupervisorError,
+    /// The passport on disk names the child all the same.
+    named: bool,
+}
+
 impl Worker {
     /// The whole of a worker's thread. A supervision that panics leaves its child to nobody, so
-    /// that child is ended here. A supervision that returns an error leaves a recorded child
-    /// running: only a later record failed, the child still does its work, and on a full disk
-    /// nothing could start it again.
+    /// that child is ended here. A supervision that returns an error does not end a recorded child:
+    /// only a later record failed, the child still does its work, and on a full disk nothing could
+    /// start it again. This keeps up only a child WITHOUT a bound: the kernel kills a bounded one
+    /// when this thread ends (`PR_SET_PDEATHSIG`, see [`crate::enforce`]).
     fn run_to_end(mut self) -> Result<bool, SupervisorError> {
         // Armed for the whole of `supervise`, including the unwind: `run` would otherwise block
         // forever joining siblings nobody has asked to stop.
@@ -763,6 +771,7 @@ impl Worker {
             exits_within(pid, Duration::from_millis(stop.grace_ms))
         };
         if exited {
+            self.held = None;
             let _ = self.driver.reap_and_settle(pid);
             self.note_ended(pid, why);
         } else {
@@ -802,13 +811,14 @@ impl Worker {
 
     /// Kills an unreaped child through the driver, and by pid as a backstop, then reaps and
     /// settles it. `false`: it had not exited within [`KILLED_CHILD_REAP`].
-    fn kill_and_reap(&self, pid: u32) -> bool {
+    fn kill_and_reap(&mut self, pid: u32) -> bool {
         let _ = self.driver.signal(pid, libc::SIGKILL);
         // SAFETY: plain integers; `pid` is this supervisor's own child, not yet reaped.
         unsafe { libc::kill(pid as libc::pid_t, libc::SIGKILL) };
         if !exits_within(pid, KILLED_CHILD_REAP) {
             return false;
         }
+        self.held = None;
         let _ = self.driver.reap_and_settle(pid);
         true
     }
@@ -1148,6 +1158,7 @@ impl Worker {
         // The zombie's `/proc` first, because `wait4` frees the pid for reuse the instant it
         // returns; `rusage` second, because a zombie has neither peak RSS nor CPU time.
         let live = proc_status_sample(pid).unwrap_or(sample);
+        self.held = None;
         let (settled, accounted) =
             self.driver
                 .reap_and_settle(pid)
@@ -1155,7 +1166,6 @@ impl Worker {
                     process: self.spec.name.clone(),
                     source,
                 })?;
-        self.held = None;
         let class = settled.class;
         let leaf_end = settled.leaf;
         // BC4: a shed child's record says what became of its leaf.
@@ -1536,7 +1546,6 @@ impl Worker {
                 // never waited on.
                 let pid = started.pid;
                 drop(started);
-                self.held = None;
                 if !self.kill_and_reap(pid) {
                     say!(
                         "ark: {} (pid {pid}) was started below its required tier and killed, but was not reaped within {} s",
@@ -1601,7 +1610,7 @@ impl Worker {
         );
         self.running = Some(running);
 
-        let recorded = self.update_passport(|entry| {
+        let recorded = self.record_start(pid, |entry| {
             entry.pid = Some(started.pid);
             entry.started_at_epoch_ms = Some(started.started_at_epoch_ms);
             entry.ready = false;
@@ -1615,12 +1624,16 @@ impl Worker {
                 .unwrap_or_default();
             entry.enforcement = started.enforcement.clone();
         });
-        if let Err(error) = recorded {
-            // No record names this child, so no one could find it: it is not left running.
-            self.end_child(pid, "its start could not be recorded");
-            return Err(error);
+        match recorded {
+            Ok(()) => Ok(pid),
+            Err(UnwrittenStart { error, named }) => {
+                // No record names this child, so no one could find it: it is not left running.
+                if !named {
+                    self.end_child(pid, "its start could not be recorded");
+                }
+                Err(error)
+            }
         }
-        Ok(pid)
     }
 
     fn log_file(&self, stream: &str) -> Result<File, SupervisorError> {
@@ -1860,6 +1873,52 @@ impl Worker {
             process: self.spec.name.clone(),
             source: DriverError::TierRefused(enforcement),
         })
+    }
+
+    /// [`Self::update_passport`] for a child's start. The change is made and written under the
+    /// sink lock, and taken back there when the write fails, so no other worker's passport can
+    /// name a child whose own start is then answered as unrecorded.
+    fn record_start(
+        &self,
+        pid: u32,
+        mutate: impl FnOnce(&mut ProcessPassport),
+    ) -> Result<(), UnwrittenStart> {
+        {
+            let mut sink = self.sink.lock().expect("sink lock");
+            let (at, before, snapshot) = {
+                let mut passport = self.passport.lock().expect("passport lock");
+                let at = passport
+                    .processes
+                    .iter()
+                    .position(|entry| entry.name == self.spec.name)
+                    .expect("every worker has a passport entry");
+                let before = passport.processes[at].clone();
+                mutate(&mut passport.processes[at]);
+                passport.updated_at_epoch_ms = self.clock.now_epoch_ms();
+                (at, before, passport.clone())
+            };
+            if let Err(error) = sink.passport(&snapshot) {
+                // A write can fail after it replaced the file (the directory could not be synced):
+                // what the disk says decides, and one that cannot be read names nobody.
+                let named = matches!(
+                    sink.load_passport(),
+                    Ok(Some(written)) if written.processes.get(at).is_some_and(|entry| {
+                        entry.pid == Some(pid)
+                            && entry.started_at_epoch_ms
+                                == snapshot.processes[at].started_at_epoch_ms
+                    })
+                );
+                if !named {
+                    self.passport.lock().expect("passport lock").processes[at] = before;
+                }
+                return Err(UnwrittenStart {
+                    error: error.into(),
+                    named,
+                });
+            }
+        }
+        self.notify_state();
+        Ok(())
     }
 
     fn update_passport(
@@ -2402,48 +2461,212 @@ mod tests {
         );
     }
 
-    /// A worker thread that cannot be created while an earlier worker's child runs: the run
-    /// returns that error only after the earlier child was stopped and its worker joined.
-    #[test]
-    fn a_worker_that_cannot_be_created_ends_the_ones_already_started() {
-        use ark_core::manifest::ArtifactRef;
-        let root = tempfile::tempdir().unwrap();
+    /// A manifest of shells running `script`, and the berth that runs it under `root`.
+    fn shells(root: &std::path::Path, names: &[&str], script: &str) -> (RuntimeManifest, Berth) {
         let shell = PathBuf::from("/bin/sh");
-        let mark = root.path().join("pid");
-        let spec = |name: &str| {
+        let spec = |name: &&str| {
             let mut spec = ChildSpec {
                 name: name.to_string(),
                 kind: ProcessKind::Native,
-                artifact: ArtifactRef::Pinned {
+                artifact: ark_core::manifest::ArtifactRef::Pinned {
                     cid: None,
                     sha256: crate::sha256_file(&shell).unwrap(),
                     bytes: None,
                 },
-                argv: vec![
-                    "{artifact}".into(),
-                    "-c".into(),
-                    format!(
-                        "echo $$ > {0}.tmp; mv {0}.tmp {0}; exec sleep 300",
-                        mark.display()
-                    ),
-                ],
+                argv: vec!["{artifact}".into(), "-c".into(), script.to_string()],
                 ..ChildSpec::default()
             };
             spec.policy.shutdown.grace_ms = 2_000;
             spec
         };
         let manifest = RuntimeManifest {
-            processes: vec![spec("first"), spec("second")],
+            processes: names.iter().map(spec).collect(),
             ..RuntimeManifest::default()
         };
         let berth = Berth {
             manifest: manifest.cid().unwrap(),
-            data_root: root.path().join("data"),
-            artifacts: ["first", "second"]
+            data_root: root.join("data"),
+            artifacts: names
+                .iter()
                 .map(|name| (name.to_string(), shell.clone()))
-                .into(),
+                .collect(),
             ..Berth::default()
         };
+        (manifest, berth)
+    }
+
+    /// The native driver, whose start says the child's pid and returns when it is told to.
+    struct PausedStart {
+        started: Mutex<std::sync::mpsc::Sender<u32>>,
+        go: Mutex<std::sync::mpsc::Receiver<()>>,
+    }
+
+    impl Driver for PausedStart {
+        fn fingerprint(&self) -> crate::Fingerprint {
+            crate::NativeDriver.fingerprint()
+        }
+        fn start(&self, spec: &ChildSpec, berth: &Berth) -> Result<crate::Started, DriverError> {
+            let started = crate::NativeDriver.start(spec, berth)?;
+            self.started.lock().unwrap().send(started.pid).unwrap();
+            self.go.lock().unwrap().recv().unwrap();
+            Ok(started)
+        }
+        fn signal(&self, pid: u32, signal: i32) -> Result<(), DriverError> {
+            crate::NativeDriver.signal(pid, signal)
+        }
+        fn stats(&self, pid: u32) -> Option<ProcessSample> {
+            crate::NativeDriver.stats(pid)
+        }
+    }
+
+    /// A spool that refuses the first passport by which the child's own worker names its pid.
+    /// `renamed`: that passport is on disk before it is refused, as when the directory cannot be
+    /// synced after the rename.
+    struct RefusedStart {
+        spool: crate::spool::Spool,
+        renamed: bool,
+        refused: bool,
+    }
+
+    impl WitnessSink for RefusedStart {
+        fn intent(&mut self, i: &Intent) -> Result<(), ark_core::SinkError> {
+            self.spool.intent(i)
+        }
+        fn witness(&mut self, w: &DeathWitness) -> Result<String, ark_core::SinkError> {
+            self.spool.witness(w)
+        }
+        fn incident(&mut self, i: &Incident) -> Result<(), ark_core::SinkError> {
+            self.spool.incident(i)
+        }
+        fn passport(&mut self, p: &Passport) -> Result<(), ark_core::SinkError> {
+            let own = thread::current().name() == Some("ark-child");
+            if own && !self.refused && p.processes[0].pid.is_some() {
+                self.refused = true;
+                if self.renamed {
+                    self.spool.passport(p)?;
+                }
+                return Err(ark_core::SinkError::Io("injected: refused".into()));
+            }
+            self.spool.passport(p)
+        }
+        fn tally(&mut self, process: &str, t: &DeathTally) -> Result<(), ark_core::SinkError> {
+            self.spool.tally(process, t)
+        }
+        fn load_tally(&self, process: &str) -> Result<Option<DeathTally>, ark_core::SinkError> {
+            self.spool.load_tally(process)
+        }
+        fn load_passport(&self) -> Result<Option<Passport>, ark_core::SinkError> {
+            self.spool.load_passport()
+        }
+    }
+
+    /// Runs one child whose start is refused by [`RefusedStart`]. While its worker is about to
+    /// record it, another worker's passport write takes place: the sink is held from before the
+    /// start returns until that write is done. Returns the child's pid, whether that other write
+    /// named it, what the child's wait said when the run had returned, and the passport on disk.
+    fn a_refused_start(renamed: bool) -> (u32, bool, Result<WaitEvent, ReapError>, Passport) {
+        let root = tempfile::tempdir().unwrap();
+        let (manifest, berth) = shells(root.path(), &["child"], "exec sleep 300");
+        let scope = Supervisor::scope_for(&manifest, &berth).unwrap();
+        let data_root = berth.data_root.clone();
+        let spool = crate::spool::Spool::open(&data_root, scope.clone()).unwrap();
+        let (started, pid) = std::sync::mpsc::channel();
+        let (go, wait) = std::sync::mpsc::channel();
+        let supervisor = Supervisor::new(
+            manifest,
+            berth,
+            Box::new(PausedStart {
+                started: Mutex::new(started),
+                go: Mutex::new(wait),
+            }),
+            Box::new(RefusedStart {
+                spool,
+                renamed,
+                refused: false,
+            }),
+            Box::new(SystemClock),
+        )
+        .unwrap();
+
+        let ends = std::cell::Cell::new(Some((pid, go)));
+        let other = std::cell::Cell::new(None);
+        let result = supervisor.run_with(|worker| {
+            let (sink, passport) = (Arc::clone(&worker.sink), Arc::clone(&worker.passport));
+            let (pid, go) = ends.take().unwrap();
+            other.set(Some(thread::spawn(move || {
+                let pid = pid.recv().unwrap();
+                let mut sink = sink.lock().unwrap();
+                go.send(()).unwrap();
+                // The child's worker changes the passport now, or waits for the sink first.
+                let deadline = Instant::now() + Duration::from_secs(1);
+                loop {
+                    let snapshot = passport.lock().unwrap().clone();
+                    let named = snapshot.processes[0].pid == Some(pid);
+                    if named || Instant::now() > deadline {
+                        sink.passport(&snapshot).unwrap();
+                        return (pid, named);
+                    }
+                    thread::sleep(Duration::from_millis(5));
+                }
+            })));
+            start_worker(worker)
+        });
+        let (pid, named) = other.take().unwrap().join().unwrap();
+        let left = wait_nowait(pid);
+        if left.is_ok() {
+            // SAFETY: plain integers; this test's own child. Never leave it running.
+            unsafe { libc::kill(pid as libc::pid_t, libc::SIGKILL) };
+            assert!(exits_within(pid, Duration::from_secs(10)));
+            crate::reap_with_rusage(pid).unwrap();
+        }
+        assert!(
+            matches!(&result, Err(SupervisorError::Sink(error)) if error.to_string().contains("refused")),
+            "{result:?}"
+        );
+        let on_disk = crate::spool::Spool::open(&data_root, scope)
+            .unwrap()
+            .load_passport()
+            .unwrap()
+            .unwrap();
+        (pid, named, left, on_disk)
+    }
+
+    /// A child that ark ends because its start could not be recorded was recorded by no one: not
+    /// by a sibling's passport write that ran in between either.
+    #[test]
+    fn a_start_ended_as_unrecorded_was_named_by_no_other_write() {
+        let (pid, named, left, on_disk) = a_refused_start(false);
+        assert!(
+            matches!(left, Err(ReapError::NoSuchChild { .. })),
+            "pid {pid} outlived the run: {left:?}"
+        );
+        assert!(!named, "pid {pid} was ended though a passport named it");
+        assert_eq!(on_disk.processes[0].pid, None);
+    }
+
+    /// A write that failed after its rename has recorded the child, so it is not ended (an
+    /// unbounded one: a bounded one dies with its worker's thread).
+    #[test]
+    fn a_start_whose_failed_write_reached_the_disk_is_left_running() {
+        let (pid, _, left, on_disk) = a_refused_start(true);
+        assert_eq!(on_disk.processes[0].pid, Some(pid));
+        assert!(
+            matches!(left, Ok(WaitEvent::StillRunning)),
+            "pid {pid} was ended though the passport names it: {left:?}"
+        );
+    }
+
+    /// A worker thread that cannot be created while an earlier worker's child runs: the run
+    /// returns that error only after the earlier child was stopped and its worker joined.
+    #[test]
+    fn a_worker_that_cannot_be_created_ends_the_ones_already_started() {
+        let root = tempfile::tempdir().unwrap();
+        let mark = root.path().join("pid");
+        let script = format!(
+            "echo $$ > {0}.tmp; mv {0}.tmp {0}; exec sleep 300",
+            mark.display()
+        );
+        let (manifest, berth) = shells(root.path(), &["first", "second"], &script);
         let scope = Supervisor::scope_for(&manifest, &berth).unwrap();
         let spool = crate::spool::Spool::open(&berth.data_root, scope).unwrap();
         let supervisor = Supervisor::new(

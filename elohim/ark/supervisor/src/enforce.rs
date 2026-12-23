@@ -90,9 +90,10 @@
 //! (which are charged to the supervisor leaf). The same hook calls `setpgid(0, 0)` and sets the
 //! parent-death signal to SIGKILL, checking the parent is still alive after setting it, so a dead
 //! ark leaves no orphan of a bounded child. The parent-death signal fires when the THREAD that
-//! forked exits; the supervisor spawns from the child's own supervision thread, which outlives
-//! the child. Children that declare no bound are started exactly as before: no leaf, no process
-//! group, no parent-death signal.
+//! forked exits; the supervisor spawns from the child's own supervision thread. That thread
+//! outlives the child, except when its supervision returns an error (a record that could not be
+//! written): then the kernel kills a bounded child at once. Children that declare no bound are
+//! started exactly as before: no leaf, no process group, no parent-death signal.
 //!
 //! # Knob order
 //!
