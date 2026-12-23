@@ -727,7 +727,9 @@ fn a_second_concurrent_fold_is_busy_and_writes_nothing() {
     assert!(!store_dir.join("attestations.jsonl").exists());
     assert!(!store_dir.join("attestation.json").exists());
 
-    drop(lock);
+    // Unlocked, not only closed: a child another test forks holds a copy of the descriptor until its
+    // `exec`, and a close alone would leave the lock held through that copy.
+    lock.unlock().unwrap();
     assert_eq!(fold(root).attestation.state, FoldState::Complete);
 }
 
