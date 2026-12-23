@@ -2,6 +2,8 @@
 // Hermetic: the forge, the records, the clock and the run here are all stand-ins.
 import test from "node:test";
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { tsGates } from "../../orchestrator/gate-typescript.mjs";
@@ -410,6 +412,47 @@ test("a failure while asking is told, the request is withdrawn and the feature s
   assert.match(w.said(/^NotCarried/)[0], /asking failed: epr peer status could not be read/);
   assert.deepEqual(w.withdrawn, ["intent-1"]);
   ranHere(w);
+});
+
+/** A real process, signalled when it prints READY from inside `stage`. */
+async function signalled(signal, stage) {
+  const child = spawn(process.execPath, ["--input-type=module", "-e", `
+    import { endOnSignal, measure } from ${JSON.stringify(new URL("./measure-carry.mjs", import.meta.url).href)};
+    const own = {};
+    const block = () => { process.stdout.write("READY\\n"); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1000); throw new Error("the read was interrupted"); };
+    const io = {
+      now: () => Date.now(),
+      sleep: () => { process.stdout.write("READY\\n"); return new Promise((done) => setTimeout(done, 60_000)); },
+      target: () => ({ commit: "${COMMIT}", ref: "${REF}" }), closure: () => ({ closure: "${CLOSURE}" }),
+      post: () => ({ intent: "intent-1", event: "miss-1", waitUntil: Math.floor(Date.now() / 1000) + 60 }),
+      withdraw: (intent) => process.stdout.write("WITHDRAWN " + intent + "\\n"),
+      siblings: ${stage === "read"} ? block : () => ({ admitted: new Set(["${SIBLING}"]), fresh: new Set(["${SIBLING}"]) }),
+      closed: () => null, verdicts: () => [], admit: () => ({ admit: false }),
+      ledger: () => process.env.GRANT, runHere: () => { process.stdout.write("RAN HERE\\n"); return 0; },
+    };
+    endOnSignal(io, own);
+    process.exitCode = await measure("${FEATURE}", { env: { MEASURE_WAIT_S: "60" }, io, own });
+  `, "signalled"], { env: { ...process.env, GRANT: grantLine({ from: Date.now() - 3.6e6, until: Date.now() + 3.6e6 }) }, stdio: ["ignore", "pipe", "inherit"] });
+  let text = "", sent = false;
+  child.stdout.on("data", (chunk) => {
+    text += chunk;
+    if (!sent && text.includes("READY")) { sent = true; child.kill(signal); }
+  });
+  const [code] = await once(child, "close");
+  return { code, text };
+}
+
+test("Ctrl-C during a read ends the command: it does not go on to run the feature here", async () => {
+  const { code, text } = await signalled("SIGINT", "read");
+  assert.equal(code, 130, text);
+  assert.doesNotMatch(text, /RAN HERE/);
+});
+
+test("a closed terminal withdraws the request, so no sibling starts it later", async () => {
+  const { code, text } = await signalled("SIGHUP", "wait");
+  assert.equal(code, 130, text);
+  assert.match(text, /WITHDRAWN intent-1/);
+  assert.doesNotMatch(text, /RAN HERE/);
 });
 
 test("the wait is whole seconds or refused, and a dry run asks nobody", async () => {

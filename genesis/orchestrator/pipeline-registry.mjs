@@ -111,15 +111,17 @@ export function parseRunClassTag(message) {
  * @param {object} args
  * @param {Record<string,string[]>} args.staleSteps  pipeline → stale local step names
  * @param {Record<string,Record<string,string>>} args.stepClasses  pipeline → step → class
+ * @param {Record<string,string[]>} [args.stageless]  pipeline → steps with no executor stage; a tag never selects by them
  * @param {string|null} [args.tag]  a parsed `[run:*]` class
  * @param {string[]} [args.forced]  `[build:*]` pipelines — always build
  * @returns {Record<string,string>} pipeline → run class
  */
-export function planRunClasses({ staleSteps = {}, stepClasses = {}, tag = null, forced = [], triggerFiles = {} }) {
+export function planRunClasses({ staleSteps = {}, stepClasses = {}, stageless = {}, tag = null, forced = [], triggerFiles = {} }) {
   const plan = {};
   if (tag) {
     for (const [pipeline, steps] of Object.entries(stepClasses)) {
-      if (Object.values(steps).some((cls) => classAllows(tag, cls))) plan[pipeline] = tag;
+      const runs = Object.entries(steps).filter(([name]) => !stageless[pipeline]?.includes(name));
+      if (runs.some(([, cls]) => classAllows(tag, cls))) plan[pipeline] = tag;
     }
   } else {
     for (const [pipeline, steps] of Object.entries(staleSteps)) {
@@ -142,7 +144,7 @@ function stepClassesOf(steps) {
  *   manualOnly: boolean, triggersGenesis: boolean, cascades: boolean,
  *   dependsOn: string[], longRunning: boolean,
  *   deploymentCheck: Record<string,string>|null,
- *   stepClasses: Record<string,string>, manifestPath: string}>}
+ *   stepClasses: Record<string,string>, stageless: string[], manifestPath: string}>}
  */
 export function loadPipelineRegistry(rootDir) {
   const manifests = loadManifests(rootDir);
@@ -167,6 +169,8 @@ export function loadPipelineRegistry(rootDir) {
       longRunning: content.longRunning === true,
       deploymentCheck: buildDeploymentCheck(content.deployment),
       stepClasses: stepClassesOf(content.steps),
+      // Steps no pipeline stage runs (`just measure` runs its own).
+      stageless: Object.entries(content.steps || {}).filter(([, s]) => !s.executor?.stage).map(([name]) => name),
       manifestPath: path,
     });
   }

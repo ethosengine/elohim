@@ -537,7 +537,8 @@ def capManifestOnlyRunClasses(Map runClasses, Set manifestOnly) {
 
 /**
  * [run:<cls>] tag → the non-manual pipelines declaring at least one step at or
- * below <cls>. Only the three sub-deploy classes are run tags.
+ * below <cls>. Only the three sub-deploy classes are run tags. A step with no
+ * executor stage is run by no pipeline (`just measure` runs it), so it selects none.
  */
 @NonCPS
 def runClassSelections(Map graph) {
@@ -545,7 +546,7 @@ def runClassSelections(Map graph) {
     ['verify', 'measure', 'profile'].each { tag ->
         def pipelines = [] as LinkedHashSet
         graph.steps.each { name, step ->
-            if (!step.manualOnly && runClassRank(step.runClass) <= runClassRank(tag)) {
+            if (!step.manualOnly && step.executor?.stage && runClassRank(step.runClass) <= runClassRank(tag)) {
                 pipelines.add(step.pipeline.toString())
             }
         }

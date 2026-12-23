@@ -19,7 +19,8 @@
 // carrier's own record of the run, judges the grant's coverage, window, revocation and voids as of
 // that run, and gate-grant.mjs compares the execution root with this repository's own history. The grant
 // itself is audited in full only on a device that holds its Commitment. On any other device its terms
-// are read from the carrier's own signed channel, so they are that device's statement.
+// are read from the carrier's own signed channel, so they are that device's statement. So is the
+// number of scenarios: the reader needs it above zero, and the carrier's launcher needs it exact.
 //
 // Who is "present": a sibling whose head was folded within the freshness bound and which holds a
 // live grant, as runner, for this project and ref. Both are records that sibling publishes. They do
@@ -303,10 +304,22 @@ export async function measure(feature, { env = process.env, io = liveIo({ env })
     try { io.withdraw(own.intent, 'the measurement is over'); } catch (error) { out(`the request was not withdrawn: ${oneLine(error)}`); }
     own.intent = null;
   }
+  // A Ctrl-C that arrived during a synchronous read is handled only now: end there, do not run.
+  await sleep(1);
   out(outcomeLine(result.outcome));
   if (result.outcome.kind === 'carried') return 0;
   out(`running ${row.project} here${result.commit ? ` at ${result.commit.slice(0, 12)}` : ' on the working tree'}`);
   return io.runHere(row.project, result.commit);
+}
+
+/** Ctrl-C, a kill or a closed terminal withdraws the open request, so no sibling starts it later. */
+export function endOnSignal(io, own) {
+  for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
+    process.once(signal, () => {
+      try { if (own.intent) io.withdraw(own.intent, 'the measurement was interrupted'); } catch { /* the miss ends at its own waitUntil */ }
+      process.exit(130);
+    });
+  }
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
@@ -316,12 +329,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   } else {
     const io = liveIo();
     const own = {};
-    for (const signal of ['SIGINT', 'SIGTERM']) {
-      process.once(signal, () => {
-        try { if (own.intent) io.withdraw(own.intent, 'the measurement was interrupted'); } catch { /* the miss ends at its own waitUntil */ }
-        process.exit(130);
-      });
-    }
+    endOnSignal(io, own);
     measure(first, { io, own }).then(code => { process.exitCode = code; }, error => {
       process.stderr.write(`measure: ${oneLine(error)}\n`);
       process.exitCode = 2;

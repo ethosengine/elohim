@@ -171,6 +171,19 @@ describe("planRunClasses — the dispatch set and each pipeline's class", () => 
     });
   });
 
+  test("a step no pipeline runs selects no pipeline: a run tag must not start Genesis, which seeds alpha", () => {
+    const registry = loadPipelineRegistry(ROOT);
+    const of = (field) => Object.fromEntries([...registry].map(([name, meta]) => [name, meta[field]]));
+    assert.deepEqual(registry.get("elohim-genesis").stageless, ["measure-build-forecast"]);
+    for (const tag of ["verify", "measure", "profile"]) {
+      const plan = planRunClasses({ staleSteps: {}, stepClasses: of("stepClasses"), stageless: of("stageless"), tag });
+      assert.equal(plan["elohim-genesis"], undefined, tag);
+    }
+    // One stageless step does not hide a real one beside it.
+    assert.deepEqual(planRunClasses({ stepClasses: { p: { a: "measure", b: "measure" } }, stageless: { p: ["a"] }, tag: "measure" }), { p: "measure" });
+    assert.match(buildGraph, /!step\.manualOnly && step\.executor\?\.stage && runClassRank\(step\.runClass\)/);
+  });
+
   test("[run:*] keeps a [build:*]-forced pipeline at build", () => {
     const plan = planRunClasses({ staleSteps: {}, stepClasses, tag: "verify", forced: ["elohim"] });
     assert.equal(plan.elohim, "build");
