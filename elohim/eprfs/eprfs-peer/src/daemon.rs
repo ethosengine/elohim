@@ -1078,10 +1078,14 @@ type VariantCheck = fn(&FetchRequest, &str) -> Result<(), FetchGap>;
 /// What a private copy leaves free on the disk.
 const KEEP_FREE: u64 = 2 * 1024 * 1024 * 1024;
 
+/// The largest private copy whatever the disk has room for. The largest artifact recorded here on
+/// 2026-12-23 was 543 MB.
+const PRIVATE_COPY_MOST: u64 = 1024 * 1024 * 1024;
+
 /// The largest private copy `free` bytes have room for. Its chunks and the file they make are
 /// here together, and may be on one disk.
 fn private_copy_room(free: u64) -> u64 {
-    free.saturating_sub(KEEP_FREE) / 2
+    (free.saturating_sub(KEEP_FREE) / 2).min(PRIVATE_COPY_MOST)
 }
 
 fn free_bytes(dir: &std::path::Path) -> Result<u64, FetchGap> {
@@ -3250,6 +3254,7 @@ mod tests {
         assert_eq!(private_copy_room(0), 0);
         assert_eq!(private_copy_room(KEEP_FREE), 0);
         assert_eq!(private_copy_room(KEEP_FREE + 10), 5);
+        assert_eq!(private_copy_room(u64::MAX), PRIVATE_COPY_MOST);
         assert!(free_bytes(&std::env::temp_dir()).is_ok());
     }
 

@@ -516,7 +516,8 @@ fn kept_bytes_are_not_run_by_a_look_and_a_follow_takes_them() {
     assert_eq!(device.current(), head);
 }
 
-/// Nobody has to be there to kill it: it ends itself, in a fetch of bytes and in a git command.
+/// Nobody has to be there to kill it: a fetch nobody answers is withdrawn before the limit and
+/// said, and at the limit a run ends with its git command.
 #[test]
 fn a_run_ends_itself_and_its_git_at_its_limit() {
     let device = Device::new(IDLE);
@@ -528,24 +529,26 @@ fn a_run_ends_itself_and_its_git_at_its_limit() {
             .env("EPR_UPDATES_LIMIT_S", limit);
         let mut run = Serving(run.spawn().unwrap());
         within(30, "the run ended", || run.0.try_wait().unwrap().is_some());
-        assert!(!run.0.wait().unwrap().success());
+        let ended = run.0.wait().unwrap();
         drop(
             device
                 .try_hold("updates.lock")
                 .expect("updates.lock is free"),
         );
+        ended.success()
     };
     let daemon = device.silent_daemon();
-    run("8");
-    assert!(device.fetch_is_queued());
-    assert!(device.status().contains("its fetch was interrupted"));
+    assert!(run("8"));
+    assert!(!device.fetch_is_queued());
+    let status = device.status();
+    assert!(status.contains("it was withdrawn"), "{status}");
     drop(daemon);
 
     // A remote that accepts and never answers.
     let remote = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("git://{}/nothing", remote.local_addr().unwrap());
     git(&device.path("repo"), &["remote", "set-url", "origin", &url]);
-    run("4");
+    assert!(!run("4"));
     let (mut connection, _) = remote.accept().unwrap();
     let still_there = fs::read_dir("/proc").unwrap().flatten().any(|entry| {
         fs::read(entry.path().join("cmdline"))

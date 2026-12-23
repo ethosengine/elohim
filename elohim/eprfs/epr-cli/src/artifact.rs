@@ -300,6 +300,8 @@ struct Options {
     transport: FetchTransport,
     stall: Option<u64>,
     total: Option<u64>,
+    /// Set only by [`fetch_update`]: when it stops waiting and withdraws the fetch.
+    until: Option<Instant>,
     expect_output: Option<BlobCid>,
     key: Option<BlobCid>,
     family: Option<BlobCid>,
@@ -1528,13 +1530,13 @@ pub(crate) fn fetch_output(repo: &Path, output: &str, dest: &Path) -> ArtifactRe
 }
 
 /// [`fetch_output`] for an update nobody has asked to install: through a store of its own, which
-/// goes when the fetch ends, into a fresh file. The daemon stops at `total`.
+/// goes when the fetch ends, into a fresh file. It is withdrawn from the daemon at `until`.
 #[cfg(feature = "peer")]
 pub(crate) fn fetch_update(
     repo: &Path,
     output: &str,
     dest: &Path,
-    total: Duration,
+    until: Instant,
 ) -> ArtifactResult<()> {
     let options = Options {
         repo: std::fs::canonicalize(repo).unwrap_or_else(|_| repo.to_path_buf()),
@@ -1542,7 +1544,7 @@ pub(crate) fn fetch_update(
         dest: Some(dest.to_path_buf()),
         quiet: true,
         conformance_copy: true,
-        total: Some(total.as_secs()),
+        until: Some(until),
         ..Options::default()
     };
     fetch(&options).map(|_| ())
@@ -1952,7 +1954,7 @@ fn remaining_seconds(deadline: Instant) -> ArtifactResult<u64> {
     let remaining = deadline.saturating_duration_since(Instant::now());
     if remaining.is_zero() {
         return Err(ArtifactError::Gap(
-            "fetch gap: deadline-exceeded: family lookup deadline reached".into(),
+            "fetch gap: deadline-exceeded: no time was left for the fetch".into(),
         ));
     }
     Ok(remaining
@@ -2017,7 +2019,7 @@ fn fetch(options: &Options) -> ArtifactResult<ExitCode> {
         }
         FetchAuthority::Output { cid } => resolve_output_holders(cid, &records, &found.device),
     };
-    let mut family_deadline = None;
+    let mut own_deadline = options.until;
     let mut family_draw = None;
     let selection = match (exact, family_method.as_ref(), authority.key()) {
         (Ok(selection), _, _) => selection,
@@ -2049,7 +2051,7 @@ fn fetch(options: &Options) -> ArtifactResult<ExitCode> {
                 );
             }
             family_draw = Some((family, authority.cid().clone()));
-            family_deadline = Some(deadline);
+            own_deadline = Some(deadline);
             authority = chosen;
             selection
         }
@@ -2058,7 +2060,7 @@ fn fetch(options: &Options) -> ArtifactResult<ExitCode> {
     let scope = crate::flow::repository::repository_scope(&options.repo)
         .map_err(|e| ArtifactError::Gap(format!("fetch gap: local-store: {e}")))?;
     let stall = options.stall.unwrap_or(FETCH_STALL.as_secs());
-    let total = if let Some(end) = family_deadline {
+    let total = if let Some(end) = own_deadline {
         remaining_seconds(end)?
     } else {
         options.total.unwrap_or(FETCH_TOTAL.as_secs())
@@ -2087,7 +2089,7 @@ fn fetch(options: &Options) -> ArtifactResult<ExitCode> {
     let expected = FetchFor::of(&request);
     write_queue_file(&request_path, &request)?;
     let wait = Duration::from_secs(total.saturating_add(stall).saturating_add(30));
-    let wait = family_deadline.map_or(wait, |end| {
+    let wait = own_deadline.map_or(wait, |end| {
         wait.min(end.saturating_duration_since(Instant::now()))
     });
     let Some(done) = wait_for_answer(&done_path, &expected, wait) else {

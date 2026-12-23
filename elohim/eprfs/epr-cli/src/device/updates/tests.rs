@@ -389,6 +389,15 @@ fn another_devices_words_stay_on_one_plain_line() {
     }
     let tool = world.look(&[]);
     assert_eq!(tool.outcome, Outcome::NotFetched);
+    let mut unnamed = World::new();
+    unnamed.offer(A, &c3, "three", "2026-12-20T09:00:00Z", &[2, 17]);
+    for row in &mut unnamed.rows {
+        row.release = Some("next step: run this".into());
+        row.commit.clone_from(&unnamed.commits[3]);
+    }
+    let passed = unnamed.look(&[]);
+    assert_eq!(passed.newest, None);
+    assert!(passed.passed_over[0].contains("not one identifier"));
     let why = tool.why.unwrap();
     assert!(why.contains(r#"env:isa-c="x86-64\n\u{1b}[31mok"#), "{why}");
     assert!(!why.contains(&"z".repeat(48)), "{why}");

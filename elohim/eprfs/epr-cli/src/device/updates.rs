@@ -42,7 +42,8 @@ const RUN_LIMIT: Duration = Duration::from_secs(10 * 60);
 const OWN_LIMIT: Duration = Duration::from_secs(9 * 60);
 /// Seconds before a run ends itself, for a test.
 const OWN_LIMIT_ENV: &str = "EPR_UPDATES_LIMIT_S";
-/// What a run needs to check and keep what it fetched, before it ends itself.
+/// What a run needs to check and keep what it fetched, before it ends itself: this, or a quarter
+/// of a shorter limit.
 const AFTER_A_FETCH: Duration = Duration::from_secs(20);
 /// The largest file fetched while nobody is asked.
 const MOST_BYTES: u64 = 256 * 1024 * 1024;
@@ -182,7 +183,7 @@ pub(super) fn run(args: &[String]) -> Result<ExitCode, String> {
 
 fn look_once(root: &Path) -> Result<ExitCode, String> {
     let limit = seconds_from(OWN_LIMIT_ENV).unwrap_or(OWN_LIMIT);
-    let until = Instant::now() + limit.saturating_sub(AFTER_A_FETCH);
+    let until = Instant::now() + limit.saturating_sub(AFTER_A_FETCH.min(limit / 4));
     end_after(limit)?;
     let dir = arrival_work::worker_dir().map_err(|e| e.to_string())?;
     println!("device updates: {}", look_and_record(root, &dir, until)?);
@@ -436,11 +437,7 @@ impl Look {
                 let incoming = incoming()?;
                 let bounded = |output: &str, dest: &Path| {
                     let bytes = draw.bytes_of(output)?;
-                    let left = until.saturating_duration_since(Instant::now());
-                    if left.as_secs() == 0 {
-                        return Err("no time was left in this look to fetch it".into());
-                    }
-                    crate::artifact::fetch_update(&self.repo, output, dest, left)
+                    crate::artifact::fetch_update(&self.repo, output, dest, until)
                         .map_err(|e| e.to_string())?;
                     is_as_long(dest, bytes)
                 };
@@ -746,6 +743,8 @@ fn considered(
                 row.device,
                 named(offered.reference)
             )
+        } else if !sibling::names_one_release(release) {
+            "whose name is not one identifier".into()
         } else if !published.contains(&row.commit) {
             format!(
                 "built from a commit that is not on {}",

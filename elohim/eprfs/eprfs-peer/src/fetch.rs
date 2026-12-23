@@ -957,7 +957,7 @@ async fn fetch_within<S: EprfsStorage + ?Sized>(
     if let Some(most) = budget.max_bytes.filter(|most| manifest.byte_len > *most) {
         return Err(FetchGap::ManifestRejected {
             reason: format!(
-                "it names {} bytes and this device has room for {most}; no chunk moved",
+                "it names {} bytes and at most {most} are accepted here now; no chunk moved",
                 manifest.byte_len
             ),
         });

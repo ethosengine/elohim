@@ -1096,10 +1096,10 @@ pub(crate) mod sibling {
     }
 
     /// Whether `release` is one CID-shaped token: non-empty ASCII letters and digits only, so it
-    /// can name a directory without leaving the one it is joined to.
+    /// can name a directory without leaving the one it is joined to, and be printed as it stands.
     #[cfg(feature = "peer")]
     pub(crate) fn names_one_release(release: &str) -> bool {
-        !release.is_empty() && release.bytes().all(|b| b.is_ascii_alphanumeric())
+        (1..=128).contains(&release.len()) && release.bytes().all(|b| b.is_ascii_alphanumeric())
     }
 
     /// The newest offer [`offers`] lists.
@@ -1724,9 +1724,10 @@ pub(crate) mod sibling {
             };
             let Some(doc) = stated.doc else {
                 return Err(format!(
-                    "unmeasured-requirement: {bin} requirement {cid} did not cross with its \
+                    "unmeasured-requirement: {bin} requirement {} did not cross with its \
                      Produce (offer predates requires-doc, or the document is over the inline \
-                     cap); cure: {RE_PUT}"
+                     cap); cure: {RE_PUT}",
+                    as_written(&cid)
                 ));
             };
             let document = crate::artifact::requires_inline_doc(&cid, &doc).map_err(|why| {
