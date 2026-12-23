@@ -18,7 +18,7 @@
 use std::{
     collections::BTreeMap,
     net::TcpListener,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::atomic::Ordering,
     thread,
     time::{Duration, Instant},
@@ -225,6 +225,15 @@ fn sigkill(pid: u32) {
         nix::sys::signal::Signal::SIGKILL,
     )
     .unwrap();
+}
+
+/// Whether `pid` has died: a zombie its supervisor has not read yet, or already gone.
+fn dead(pid: u32) -> bool {
+    let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) else {
+        return true;
+    };
+    stat.rsplit_once(") ")
+        .is_some_and(|(_, rest)| rest.starts_with(['Z', 'X']))
 }
 
 #[test]
@@ -652,8 +661,14 @@ fn a_death_during_the_poll_sleep_is_witnessed_and_never_laundered_into_a_stop() 
 
     // Both happen inside one poll interval, so the loop wakes owing two answers at once: a
     // child that is already dead, and a flag that says stop. The death is the one that cannot
-    // be recovered later, so the death is the one that must be read first.
+    // be recovered later, so the death is the one that must be read first. A SIGKILL is only
+    // asked for when `kill` returns: a flag raised before the child has died stops a living one.
     sigkill(pid);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !dead(pid) {
+        assert!(Instant::now() < deadline, "pid {pid} outlived its SIGKILL");
+        thread::sleep(Duration::from_millis(1));
+    }
     shutdown.store(true, Ordering::SeqCst);
 
     let outcome = running
@@ -1669,6 +1684,9 @@ struct PressureDriver {
     /// Once the script is spent: one reading that waits until this child is a zombie (exited and
     /// not yet reaped), then reads 90% of the limit.
     zombie_gate: std::sync::Mutex<Option<&'static str>>,
+    /// This child's first death is reaped only once the pressure step has said it asked the child to
+    /// shed, so the request always lands for a pid that has died and is not yet judged.
+    reaped_after_ask: std::sync::Mutex<Option<&'static str>>,
     /// The reason a scripted `None` gives.
     unknown_as: ark_core::shed::PressureUnknown,
 }
@@ -1693,6 +1711,34 @@ impl Driver for PressureDriver {
 
     fn stats(&self, pid: u32) -> Option<ProcessSample> {
         NativeDriver.stats(pid)
+    }
+
+    fn reap_and_settle(
+        &self,
+        pid: u32,
+    ) -> Result<(ark_supervisor::driver::Settled, ProcessSample), ark_supervisor::reaper::ReapError>
+    {
+        let name = self.live.lock().unwrap().get(&pid).cloned();
+        let held = self
+            .reaped_after_ask
+            .lock()
+            .unwrap()
+            .take_if(|held| name.as_deref() == Some(*held));
+        if let Some(name) = held {
+            let asked = format!("ark: asked {name} (pid {pid}) to shed");
+            wait_until(
+                "the shed asked of the dead child",
+                Duration::from_secs(15),
+                || {
+                    ark_supervisor::driver::said()
+                        .iter()
+                        .any(|line| line.starts_with(&asked))
+                        .then_some(())
+                },
+            );
+        }
+        let (class, sample) = ark_supervisor::reaper::reap_with_rusage(pid)?;
+        Ok((self.settle(pid, class), sample))
     }
 
     fn settle(&self, pid: u32, class: ExitClass) -> ark_supervisor::driver::Settled {
@@ -1867,6 +1913,7 @@ fn shed_run_family(
         script: std::sync::Mutex::new(script.iter().copied().collect()),
         settle_as,
         zombie_gate: std::sync::Mutex::new(rigging.zombie_gate),
+        reaped_after_ask: std::sync::Mutex::new(rigging.zombie_gate),
         unknown_as: rigging.unknown_as,
     };
     let supervisor = supervisor_with_driver(&manifest, &berth, Box::new(driver));
@@ -2756,6 +2803,7 @@ fn a_shed_survives_a_passport_that_cannot_be_written_at_that_moment() {
         script: Default::default(),
         settle_as: Default::default(),
         zombie_gate: Default::default(),
+        reaped_after_ask: Default::default(),
         unknown_as: ark_core::shed::PressureUnknown::CommittedUnreadable,
     };
     let (supervisor, failed) =
@@ -2793,6 +2841,15 @@ fn bounding_supervisor(
     manifest: &RuntimeManifest,
     berth: &Berth,
 ) -> (Supervisor, tempfile::TempDir) {
+    bounding_supervisor_on(manifest, berth, |fixture| Box::new(fixture))
+}
+
+/// [`bounding_supervisor`], reaching the fixture through the filesystem `wrap` makes of it.
+fn bounding_supervisor_on(
+    manifest: &RuntimeManifest,
+    berth: &Berth,
+    wrap: impl FnOnce(ark_supervisor::enforce::DirFs) -> Box<dyn ark_supervisor::enforce::CgroupFs>,
+) -> (Supervisor, tempfile::TempDir) {
     use ark_core::limits::{CgroupState, CoresSource, Governing, Hard, LimitChain};
     use ark_supervisor::enforce::{BerthLock, BoundingDriver, DirFs, Enclosure};
 
@@ -2810,7 +2867,7 @@ fn bounding_supervisor(
     }
     std::fs::create_dir_all(&berth.data_root).unwrap();
     let enclosure = Enclosure::establish(
-        Box::new(DirFs::fixture(cgroup.path().to_path_buf())),
+        wrap(DirFs::fixture(cgroup.path().to_path_buf())),
         std::process::id(),
         berth,
         BerthLock::take(berth).unwrap().expect("this berth's lock"),
@@ -2869,6 +2926,54 @@ fn bounded_manifest(require: bool) -> RuntimeManifest {
     }
 }
 
+/// A fixture cgroup in which somebody raises `memory.max` each time ark has read its own ceiling
+/// back. A writer on its own clock can land between ark's write and that read, which is a knob
+/// that reads back a different value (`KnobRefused`), not one contested between looks.
+struct Raised(ark_supervisor::enforce::DirFs);
+
+impl ark_supervisor::enforce::CgroupFs for Raised {
+    fn read(&self, rel: &Path) -> std::io::Result<String> {
+        let read = self.0.read(rel)?;
+        if rel.ends_with("memory.max") && read.trim() != "max" {
+            self.0.write(rel, "max\n")?;
+        }
+        Ok(read)
+    }
+    fn write(&self, rel: &Path, value: &str) -> std::io::Result<()> {
+        self.0.write(rel, value)
+    }
+    fn mkdir(&self, rel: &Path) -> std::io::Result<()> {
+        self.0.mkdir(rel)
+    }
+    fn rmdir(&self, rel: &Path) -> std::io::Result<()> {
+        self.0.rmdir(rel)
+    }
+    fn child_dirs(&self, rel: &Path) -> std::io::Result<Vec<String>> {
+        self.0.child_dirs(rel)
+    }
+    fn writable(&self, rel: &Path) -> bool {
+        self.0.writable(rel)
+    }
+    fn open_for_join(&self, rel: &Path) -> std::io::Result<std::os::fd::OwnedFd> {
+        self.0.open_for_join(rel)
+    }
+    fn membership(&self, pid: u32) -> Option<String> {
+        self.0.membership(pid)
+    }
+    fn root(&self) -> Option<PathBuf> {
+        self.0.root()
+    }
+    fn open_at(&self, root: &Path) -> Option<Box<dyn ark_supervisor::enforce::CgroupFs>> {
+        self.0.open_at(root)
+    }
+    fn on_cgroup2(&self, abs: &Path) -> bool {
+        self.0.on_cgroup2(abs)
+    }
+    fn mount(&self) -> Option<PathBuf> {
+        self.0.mount()
+    }
+}
+
 /// BD6 (BB8 through the supervisor): a memory.max raised again before every two-second look is
 /// put back five times running; the resource is lowered as contested and the child, which
 /// required Enforced, is withdrawn and witnessed with that reason.
@@ -2879,7 +2984,8 @@ fn a_contested_knob_on_a_child_that_required_the_tier_ends_in_a_witnessed_withdr
     let root = tempfile::tempdir().unwrap();
     let manifest = bounded_manifest(true);
     let berth = berth_for(&manifest, root.path().join("data"), &["bounded"]);
-    let (supervisor, cgroup) = bounding_supervisor(&manifest, &berth);
+    let (supervisor, _cgroup) =
+        bounding_supervisor_on(&manifest, &berth, |fixture| Box::new(Raised(fixture)));
     let shutdown = supervisor.shutdown_flag();
     let running = thread::spawn(move || supervisor.run());
     let spool = reader(&berth, &manifest);
@@ -2889,25 +2995,9 @@ fn a_contested_knob_on_a_child_that_required_the_tier_ends_in_a_witnessed_withdr
             .into_iter()
             .find(|entry| entry.name == "bounded" && entry.pid.is_some())
     });
-    let knob = child_leaf(cgroup.path()).join("memory.max");
-    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let raiser = {
-        let stop = stop.clone();
-        let knob = knob.clone();
-        thread::spawn(move || {
-            while !stop.load(Ordering::SeqCst) {
-                if knob.exists() {
-                    let _ = std::fs::write(&knob, "max\n");
-                }
-                thread::sleep(Duration::from_millis(50));
-            }
-        })
-    };
     let summary = wait_until("the withdrawal witness", Duration::from_secs(25), || {
         witnesses_of(&spool, "bounded").into_iter().next()
     });
-    stop.store(true, Ordering::SeqCst);
-    raiser.join().unwrap();
     let full = spool.read_witness(&summary.cid).unwrap();
     let contested = NoLeaf::KnobContested {
         knob: CgroupKnob::MemoryMax,
