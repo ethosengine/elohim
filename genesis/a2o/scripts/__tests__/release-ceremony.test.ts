@@ -24,11 +24,15 @@
  */
 import { strict as assert } from 'node:assert';
 import { execFile } from 'node:child_process';
+import { mkdtempSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import {
+  encodeHashToBase64,
   getSigningCredentials,
   setSigningCredentials,
   type CellId,
@@ -45,7 +49,10 @@ import {
   doorwayPublishRefusal,
   doorwayTransportRefusal,
   isCatchingUp,
+  declareBound,
+  electEarned,
   isNotEarnedAuthority,
+  requireStanding,
   mergeReleaseBinding,
   readAdoptedRelease,
   RELEASE_CHANNEL_KEY,
@@ -460,6 +467,8 @@ describe('channel bind --transport doorway — the PATCH body', () => {
   });
 });
 
+const CANONICAL_HEAD_PATH = '/canonical-head';
+
 /** A fake doorway: records every request, answers from a small content table. */
 function fakeDoorway(
   rows: Record<string, Record<string, unknown>>,
@@ -467,6 +476,8 @@ function fakeDoorway(
   override?: (method: string, url: string) => { status: number; body: unknown } | undefined
 ) {
   const requests: { method: string; url: string; key: string; body: string }[] = [];
+  const declaredHeads: Record<string, string> = {};
+  let writes = 0;
   const server = createServer((req, res) => {
     let body = '';
     req.on('data', chunk => (body += chunk));
@@ -490,14 +501,25 @@ function fakeDoorway(
       }
       const m = /^\/db\/content\/([^/]+)(\/head|\/canonical-head)?$/.exec(url);
       if (!m || !rows[m[1]]) return reply(404, { error: 'not found' });
-      if (m[2] === '/head') return reply(200, { headActionHash: `uhCkkHead-${m[1]}` });
-      if (m[2] === '/canonical-head') return reply(200, { canonical: true });
+      if (m[2] === '/head')
+        return reply(200, { headActionHash: declaredHeads[m[1]] ?? `uhCkkHead-${m[1]}` });
+      if (m[2] === CANONICAL_HEAD_PATH) {
+        declaredHeads[m[1]] = (JSON.parse(body) as { headActionHash: string }).headActionHash;
+        return reply(200, { canonical: true });
+      }
       if (req.method === 'PATCH' && patchStatus >= 300) {
         return reply(patchStatus, { error: 'Conductor bridge unavailable' });
       }
       if (req.method === 'PATCH') {
         const patch = JSON.parse(body) as { metadata?: Record<string, unknown> };
         rows[m[1]].metadata = { ...(rows[m[1]].metadata as object), ...(patch.metadata ?? {}) };
+        writes += 1;
+        // The row beside the receipt already describes somebody else's later write.
+        const moved = {
+          dhtAnchorHash: 'uhCkkSomebodyElse',
+          authoredActionHash: `uhCkkWrote-${writes}`,
+        };
+        return reply(200, { ...rows[m[1]], ...moved });
       }
       return reply(200, rows[m[1]]);
     });
@@ -584,6 +606,7 @@ describe('channel create / bind over the doorway — the writes, end to end', ()
         ]
       );
       assert.equal(JSON.parse(bound.stdout).tier, 'staging');
+      assert.equal(JSON.parse(bound.stdout).headActionHash, 'uhCkkWrote-2');
       assert.equal(
         rows[LANDING].metadata && (rows[LANDING].metadata as Record<string, unknown>).serverBlobCid,
         's'
@@ -631,7 +654,7 @@ describe('channel create / bind over the doorway — the writes, end to end', ()
       ]);
       assert.notEqual(bound.code, 0);
       assert.ok(
-        !requests.some(r => r.url.endsWith('/canonical-head')),
+        !requests.some(r => r.url.endsWith(CANONICAL_HEAD_PATH)),
         'no canonical-head is declared after a refused PATCH'
       );
       const last = bound.stderr.trim().split('\n').pop() ?? '';
@@ -920,4 +943,133 @@ it('a device that cannot declare is told so before bind or revert contacts a pee
     assert.notEqual(run.code, 0);
     assert.match(run.stderr, /household device binding not found/);
   }
+});
+
+describe('a declaration is reported only for the version the election took', () => {
+  const MINE = 'uhCkkMINE';
+  const OTHER = 'uhCkkOTHER';
+  const REFUSED = "earned canonical declaration for id 'x' is restricted to the root author, …";
+  const ROOT = new Uint8Array(39).fill(7);
+  const bindingFile = join(mkdtempSync(join(tmpdir(), 'ceremony-binding-')), 'binding.json');
+  writeFileSync(bindingFile, JSON.stringify({ binding: 'uhCkkBINDING' }));
+
+  /** A connection whose earned call answers from `earned`, one entry per attempt. */
+  function connection(earned: (Error | object)[], staged: object = {}) {
+    const calls: string[] = [];
+    return {
+      calls,
+      call: async (fn: string) => {
+        calls.push(fn);
+        return Promise.resolve(fn === 'get_content_lineage' ? { root_action_hash: ROOT } : staged);
+      },
+      callMandated: async (fn: string) => {
+        calls.push(fn);
+        const next = earned.shift();
+        return next instanceof Error ? Promise.reject(next) : Promise.resolve(next);
+      },
+    };
+  }
+  const withBinding = async <T>(act: () => Promise<T>): Promise<T> => {
+    const before = process.env.A2O_DEVICE_BINDING;
+    process.env.A2O_DEVICE_BINDING = bindingFile;
+    try {
+      return await act();
+    } finally {
+      if (before === undefined) delete process.env.A2O_DEVICE_BINDING;
+      else process.env.A2O_DEVICE_BINDING = before;
+    }
+  };
+  const bind = async (conn: ReturnType<typeof connection>) =>
+    withBinding(async () => declareBound(conn, 'matthew', 'channel bind', 'slug', HEAD_CID));
+  const HEAD_CID = encodeHashToBase64(ROOT);
+  const EARNED = { head_action_hash: HEAD_CID, canonical_earned: true };
+
+  it('names the winner when the declared version lost', () => {
+    const lost = { head_action_hash: OTHER, canonical_earned: true, canonical: true };
+    assert.throws(() => requireStanding('revert', lost, MINE, 'earned'), /stands on uhCkkOTHER/);
+    assert.throws(() => requireStanding('publish', lost, MINE, 'staging'), /stands on uhCkkOTHER/);
+    const beneath = { ...lost, staging_candidate: MINE };
+    assert.doesNotThrow(() => requireStanding('publish', beneath, MINE, 'staging'));
+    assert.throws(() => requireStanding('promote', beneath, MINE, 'earned'), /not the earned/);
+    const unearned = { head_action_hash: MINE, canonical_earned: false };
+    assert.throws(() => requireStanding('promote', unearned, MINE, 'earned'), /not the earned/);
+  });
+
+  it('a bind retries a moved chain head, and stages only when the peer lacks the authority', async () => {
+    const moved = connection([new Error('source chain head has moved'), EARNED]);
+    assert.equal((await bind(moved)).tier, 'earned');
+    assert.equal(moved.calls.filter(c => c === 'declare_earned_canonical_head').length, 2);
+
+    const staged = connection([new Error(REFUSED)], { head_action_hash: HEAD_CID });
+    assert.equal((await bind(staged)).tier, 'staging');
+
+    const overtaken = connection([{ head_action_hash: OTHER, canonical_earned: true }]);
+    await assert.rejects(bind(overtaken), /stands on uhCkkOTHER/);
+
+    const broken = connection([new Error('Websocket closed')], { head_action_hash: HEAD_CID });
+    await assert.rejects(bind(broken), /Websocket closed/);
+    assert.ok(!broken.calls.includes('declare_canonical_content_head'));
+  });
+
+  it('a promote or revert that the election decides for another release fails', async () => {
+    const payload = { id: ALPHA_DEV_CHANNEL, head_action_hash: HEAD_CID };
+    const won = connection([EARNED]);
+    assert.equal(await withBinding(async () => electEarned(won, 'promote', payload)), EARNED);
+    const lost = connection([{ head_action_hash: OTHER, canonical_earned: true, canonical: true }]);
+    await assert.rejects(
+      withBinding(async () => electEarned(lost, 'revert', payload)),
+      /revert: .* stands on uhCkkOTHER \(earned\)/
+    );
+  });
+
+  it('a doorway publish sends its own version, and fails when another one is staged', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'ceremony-publish-'));
+    const manifest = join(dir, 'manifest.json');
+    const parent = `uhCkkHead-${ALPHA_DEV_CHANNEL}`;
+    writeFileSync(
+      manifest,
+      JSON.stringify({ channelId: ALPHA_DEV_CHANNEL, envelope: { lineageParentCid: parent } })
+    );
+    const publish = async (overtaken: boolean) => {
+      const { server, requests } = fakeDoorway(
+        { [ALPHA_DEV_CHANNEL]: { id: ALPHA_DEV_CHANNEL, reach: 'commons', metadata: {} } },
+        200,
+        (method, url) =>
+          overtaken && method === 'GET' && url.endsWith('/head')
+            ? { status: 200, body: { headActionHash: parent, stagingCandidate: OTHER } }
+            : undefined
+      );
+      await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+      try {
+        const doorway = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+        const args = ['publish', manifest, TRANSPORT_FLAG, 'doorway', '--doorway', doorway];
+        const run = await ceremony(args, { RELEASE_STAGED_READ_PAUSE_MS: '1' });
+        const declared = requests.find(r => r.url.endsWith(CANONICAL_HEAD_PATH));
+        return { run, declared: JSON.parse(declared?.body ?? '{}') as { headActionHash?: string } };
+      } finally {
+        server.close();
+      }
+    };
+    const own = await publish(false);
+    assert.equal(own.run.code, 0, own.run.stderr);
+    assert.equal(own.declared.headActionHash, 'uhCkkWrote-1');
+    assert.equal(JSON.parse(own.run.stdout).releaseCid, 'uhCkkWrote-1');
+
+    const lost = await publish(true);
+    assert.notEqual(lost.run.code, 0);
+    assert.match(lost.run.stderr, /not the staging version.*uhCkkOTHER staged beneath it/);
+  });
+
+  it('a delegation is refused for a version that is only written now', async () => {
+    for (const args of [
+      ['channel', 'bind', LANDING, ALPHA_DEV_CHANNEL],
+      ['revert', ALPHA_DEV_CHANNEL, bindingFile],
+    ]) {
+      const run = await ceremony([...args, '--delegation', bindingFile], {
+        A2O_DEVICE_BINDING: bindingFile,
+      });
+      assert.notEqual(run.code, 0);
+      assert.match(run.stderr, /nothing was written/);
+    }
+  });
 });

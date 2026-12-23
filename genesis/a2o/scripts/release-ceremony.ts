@@ -389,6 +389,49 @@ export function withSigningCredentials<T>(
   }
 }
 
+/** The two ways of calling the cell that a declaration needs. */
+export interface DeclaringConnection {
+  call(fn_name: string, payload: any): Promise<any>;
+  callMandated(fn_name: string, payload: any, scope: MandateScope): Promise<any>;
+}
+
+/**
+ * Where `cid` stands in an election answer. A declaration that the zome accepts is not yet a won
+ * election: the answer describes the winner, which can be another version.
+ */
+export function standingOf(
+  answer: { winner?: unknown; earned?: unknown; candidate?: unknown },
+  cid: string
+): 'earned' | 'staging' | null {
+  if (answer.winner && toB64(answer.winner) === cid) {
+    return answer.earned === true ? 'earned' : 'staging';
+  }
+  return answer.candidate && toB64(answer.candidate) === cid ? 'staging' : null;
+}
+
+/** Refuse to report success for a version the election did not put where it was asked to. */
+export function requireStanding(
+  verb: string,
+  declared: any,
+  cid: string,
+  tier: 'earned' | 'staging'
+): void {
+  const standing = standingOf(
+    {
+      winner: declared?.head_action_hash,
+      earned: declared?.canonical_earned,
+      candidate: declared?.staging_candidate,
+    },
+    cid
+  );
+  if (standing === tier || (tier === 'staging' && standing === 'earned')) return;
+  const winner = declared?.head_action_hash ? toB64(declared.head_action_hash) : 'nothing';
+  throw new Error(
+    `${verb}: ${cid} was declared but is not the ${tier} version — the election stands on ` +
+      `${winner}${declared?.canonical_earned ? ' (earned)' : ''}`
+  );
+}
+
 function requireDeviceBinding(): string {
   const binding = householdDeviceBinding();
   if (!binding) throw new Error(missingDeviceBindingMessage());
@@ -400,8 +443,8 @@ function requireDeviceBinding(): string {
  * and names the exact content root and a notarized device binding, so each declaration mints
  * its own. A device without a binding cannot make one, and is told so before anything is asked.
  */
-async function callDeclareEarned(
-  conn: Awaited<ReturnType<typeof conductor>>,
+export async function callDeclareEarned(
+  conn: DeclaringConnection,
   payload: { id: string; head_action_hash: string; [key: string]: unknown }
 ): Promise<any> {
   const operation = 'declare_earned_canonical_head';
@@ -418,6 +461,17 @@ async function callDeclareEarned(
       binding,
     })
   );
+}
+
+/** Declare the earned head and require that the election took this version, not another. */
+export async function electEarned(
+  conn: DeclaringConnection,
+  verb: string,
+  payload: { id: string; head_action_hash: string; [key: string]: unknown }
+): Promise<any> {
+  const declared = await callDeclareEarned(conn, payload);
+  requireStanding(verb, declared, payload.head_action_hash, 'earned');
+  return declared;
 }
 
 /** The zome's answer to a peer that is neither the root author, a delegate nor the steward. */
@@ -477,6 +531,15 @@ function parseJsonArg(value: string | undefined): Record<string, unknown> {
       `--discipline: not valid inline JSON nor a readable JSON file: ${value} (${e})`
     );
   }
+}
+
+/** An accepted delegation names one existing version, so it can never cover one written now. */
+function refuseDelegationForNewVersion(verb: string, flags: Flags): void {
+  if (!flags.delegation) return;
+  throw new Error(
+    `${verb}: --delegation covers one version that already exists, and this writes a new one — ` +
+      'nothing was written'
+  );
 }
 
 /** Optional arm-2 authority: a device-ceremony.ts-shaped delegation file, decoded whole
@@ -958,6 +1021,39 @@ export function mergeReleaseBinding(metadataJson: string | null, channelId: stri
   return JSON.stringify({ ...current, [RELEASE_CHANNEL_KEY]: channelId });
 }
 
+/** Declare a bound version earned, or staging when this peer lacks the authority. */
+export async function declareBound(
+  conn: DeclaringConnection,
+  peerName: string,
+  verb: string,
+  slug: string,
+  headActionHash: string
+): Promise<{ tier: 'earned' | 'staging'; declared: any }> {
+  const payload = {
+    id: slug,
+    head_action_hash: headActionHash,
+    carried_record: null,
+    adopt_before_author: false,
+    delegation: null,
+  };
+  let tier: 'earned' | 'staging' = 'earned';
+  let declared: any;
+  try {
+    declared = await callDeclareEarned(conn, payload);
+  } catch (e) {
+    // Only a peer without the authority stages instead; any other failure is the caller's to see.
+    if (!isNotEarnedAuthority(e)) throw e;
+    console.error(
+      `${verb}: ${peerName} cannot declare '${slug}' earned (${String(e).slice(0, 200)}) — ` +
+        'declaring staging; the binding reaches peers once that head is promoted'
+    );
+    tier = 'staging';
+    declared = await conn.call('declare_canonical_content_head', payload);
+  }
+  requireStanding(verb, declared, headActionHash, tier);
+  return { tier, declared };
+}
+
 async function cmdChannelBind(
   slug: string,
   channelId: string | null,
@@ -969,7 +1065,7 @@ async function cmdChannelBind(
   // Everything the declaration needs is checked before a version is written, so a device that
   // cannot declare leaves nothing behind that nobody declared.
   requireDeviceBinding();
-  const delegation = loadDelegation(flags.delegation);
+  refuseDelegationForNewVersion(verb, flags);
   const actingPeer = resolveActingPeer(flags, peers);
   const conn = await conductor(actingPeer.name, actingPeer.admin, actingPeer.app, timeoutMs);
   const existing: any = await conn.call('get_content_by_id', { id: slug });
@@ -983,30 +1079,7 @@ async function cmdChannelBind(
   // The bound version must BECOME the slug's head, or no peer ever projects
   // the binding (a heal preserves the head it already obeys). Earned where
   // this peer holds the authority; otherwise staging, and say so.
-  const declarePayload = {
-    id: slug,
-    head_action_hash: headActionHash,
-    carried_record: null,
-    adopt_before_author: false,
-    delegation,
-  };
-  let tier = 'earned';
-  let declared: any;
-  try {
-    declared = await callDeclareEarned(conn, declarePayload);
-  } catch (e) {
-    // Only a peer without the authority stages instead; any other failure is the caller's to see.
-    if (!isNotEarnedAuthority(e)) throw e;
-    console.error(
-      `${verb}: ${actingPeer.name} cannot declare '${slug}' earned (${String(e).slice(0, 200)}) — ` +
-        'declaring staging; the binding reaches peers once that head is promoted'
-    );
-    tier = 'staging';
-    declared = await conn.call('declare_canonical_content_head', {
-      ...declarePayload,
-      delegation: null,
-    });
-  }
+  const { tier, declared } = await declareBound(conn, actingPeer.name, verb, slug, headActionHash);
   console.log(
     JSON.stringify(
       {
@@ -1339,15 +1412,7 @@ async function cmdChannelBindViaDoorway(
   // The bound version must BECOME the slug's head (a heal preserves the head
   // it already obeys). A doorway holds no earned authority, so it declares
   // staging — the same tier publish --transport doorway declares.
-  const authored = await doorwayRequestWithRetry(
-    verb,
-    `${base}/head`,
-    { method: 'GET' },
-    timeoutMs
-  );
-  const headActionHash: string | undefined = authored.body?.headActionHash;
-  if (!headActionHash)
-    throw new Error(`${verb}: GET ${base}/head named no headActionHash after the PATCH`);
+  const headActionHash = authoredReleaseCid(patched.body, verb);
   const declare = await doorwayRequestWithRetry(
     verb,
     `${base}/canonical-head`,
@@ -1359,6 +1424,7 @@ async function cmdChannelBindViaDoorway(
       `${verb}: POST ${base}/canonical-head returned ${declare.status}: ${JSON.stringify(declare.body)}`
     );
   }
+  await requireStagedBehindDoorway(verb, base, headActionHash, timeoutMs);
   console.log(
     JSON.stringify(
       { verb, transport: 'doorway', doorway, slug, channelId, headActionHash, tier: 'staging' },
@@ -1375,15 +1441,43 @@ async function cmdChannelBindViaDoorway(
  * stays the earned one, so neither says which version is ours. A storage peer that does not
  * report its own write cannot be published through.
  */
-export function authoredReleaseCid(patched: unknown): string {
+export function authoredReleaseCid(patched: unknown, verb = 'publish'): string {
   const cid = (patched as { authoredActionHash?: unknown } | null)?.authoredActionHash;
   if (typeof cid !== 'string' || cid === '') {
     throw new Error(
-      'publish: the PATCH answer names no authoredActionHash, so the version it wrote is unknown ' +
+      `${verb}: the PATCH answer names no authoredActionHash, so the version it wrote is unknown ` +
         'and nothing was declared (a storage peer older than this field answers so)'
     );
   }
   return cid;
+}
+
+const STAGED_READ_ATTEMPTS = 6;
+
+/**
+ * Read back that the election took `cid` as its staging version. The POST's own answer describes
+ * the winner only. The candidate is read from the peer's conductor and can be unavailable for a
+ * moment, so the read is repeated for a bounded time before the publish is called lost.
+ */
+async function requireStagedBehindDoorway(
+  verb: string,
+  base: string,
+  cid: string,
+  timeoutMs: number
+): Promise<void> {
+  const pauseMs = Number(process.env.RELEASE_STAGED_READ_PAUSE_MS ?? '5000');
+  let last: any = null;
+  for (let attempt = 1; attempt <= STAGED_READ_ATTEMPTS; attempt++) {
+    if (attempt > 1) await new Promise(resolve => setTimeout(resolve, pauseMs));
+    const head = await doorwayRequestWithRetry(verb, `${base}/head`, { method: 'GET' }, timeoutMs);
+    last = head.body;
+    const answer = { winner: last?.headActionHash, candidate: last?.stagingCandidate };
+    if (head.status < 300 && standingOf(answer, cid)) return;
+  }
+  throw new Error(
+    `${verb}: ${cid} was declared but is not the staging version — the channel stands on ` +
+      `${last?.headActionHash ?? 'nothing readable'}, with ${last?.stagingCandidate ?? 'none'} staged beneath it`
+  );
 }
 
 async function cmdPublishViaDoorway(manifestPath: string, flags: Flags, timeoutMs: number) {
@@ -1448,6 +1542,7 @@ async function cmdPublishViaDoorway(manifestPath: string, flags: Flags, timeoutM
       `publish: POST ${base}/canonical-head returned ${declare.status}: ${JSON.stringify(declare.body)}`
     );
   }
+  await requireStagedBehindDoorway('publish', base, releaseCid, timeoutMs);
   console.log(
     JSON.stringify(
       {
@@ -1487,6 +1582,7 @@ async function cmdPublish(
     delegation: null,
   };
   const declared: any = await conn.call('declare_canonical_content_head', declarePayload);
+  requireStanding('publish', declared, releaseCid, 'staging');
 
   const result = {
     verb: 'publish',
@@ -1524,7 +1620,7 @@ async function declareEarned(
 
   let declared: any;
   try {
-    declared = await callDeclareEarned(conn, declarePayload);
+    declared = await electEarned(conn, verb, declarePayload);
   } catch (e) {
     // The DoD's negative control: an unauthorized caller (no root-author
     // match, no delegation, no bootstrap steward) is REFUSED — print the
@@ -1609,14 +1705,15 @@ async function cmdRevert(
 
   const manifestPath = priorReleaseCidOrManifest;
   requireDeviceBinding();
-  loadDelegation(flags.delegation);
-  const authored = await authorVersionFromManifest(manifestPath, flags, peers, timeoutMs, false);
-  if (authored.channelId !== channelId) {
+  refuseDelegationForNewVersion('revert from a manifest', flags);
+  const declaredChannel = JSON.parse(readFileSync(manifestPath, 'utf8')).channelId;
+  if (declaredChannel !== channelId) {
     throw new Error(
       `revert: channelId mismatch — command line said '${channelId}' but manifest ` +
-        `'${manifestPath}' declares channelId '${authored.channelId}'`
+        `'${manifestPath}' declares channelId '${declaredChannel}'`
     );
   }
+  const authored = await authorVersionFromManifest(manifestPath, flags, peers, timeoutMs, false);
 
   // Same fields `publish` prints for a freshly authored version (releaseCid
   // greppable); tier/canonical are omitted because revert never calls
