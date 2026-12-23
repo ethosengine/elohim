@@ -60,7 +60,11 @@ const STABLE_SESSION_THRESHOLD: Duration = Duration::from_secs(10);
 const CONNECT_DEADLINE: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 10 });
 
 /// Minimum interval between token re-mint attempts.
-const REMINT_MIN_INTERVAL: Duration = Duration::from_secs(30);
+const REMINT_MIN_INTERVAL: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 30 });
+
+/// How long one mint may take. An admin interface that accepts and never answers
+/// would otherwise hold the reconnect loop.
+const MINT_DEADLINE: Duration = Duration::from_secs(30);
 
 /// How long to watch the conductor socket for an auth rejection after sending
 /// the authenticate frame. Holochain's app-interface auth is fire-and-forget on
@@ -95,17 +99,22 @@ impl ReconnectBackoff {
         current
     }
 
+    /// Next delay after the conductor refused the token. With a fresh one in hand
+    /// the next attempt is made at once: the ladder measured the outage, and the
+    /// outage is over. The ladder itself stands, and tokens are minted at most
+    /// every [`REMINT_MIN_INTERVAL`], so a conductor that refuses every token is
+    /// still backed off from.
+    fn next_after_rejection(&mut self, fresh_token: bool) -> Duration {
+        if fresh_token {
+            return BASE_RECONNECT_DELAY;
+        }
+        self.next_after_connect_failure()
+    }
+
     /// Next delay after a session ended. Stable sessions reset the ladder;
     /// unstable ones (accept-then-drop) escalate exactly like failures.
-    /// `stable_threshold` is [`STABLE_SESSION_THRESHOLD`] in production and
-    /// only ever shortened in tests, to exercise the reset boundary without a
-    /// real multi-second sleep.
-    fn next_after_session(
-        &mut self,
-        session_len: Duration,
-        stable_threshold: Duration,
-    ) -> Duration {
-        if session_len >= stable_threshold {
+    fn next_after_session(&mut self, session_len: Duration) -> Duration {
+        if session_len >= STABLE_SESSION_THRESHOLD {
             self.delay = BASE_RECONNECT_DELAY;
         }
         self.next_after_connect_failure()
@@ -189,33 +198,6 @@ impl ConductorConnection {
         auth_token: Option<Vec<u8>>,
         token_minter: Option<TokenMinter>,
     ) -> Self {
-        Self::spawn_internal(
-            conductor_url,
-            auth_token,
-            token_minter,
-            STABLE_SESSION_THRESHOLD,
-        )
-    }
-
-    /// Test-only entry point that shortens [`STABLE_SESSION_THRESHOLD`] so a
-    /// fixture can exercise the "session outlived the stability threshold but
-    /// never authenticated" boundary without a real multi-second sleep.
-    #[cfg(test)]
-    fn spawn_with_auth_minter_and_threshold(
-        conductor_url: &str,
-        auth_token: Option<Vec<u8>>,
-        token_minter: Option<TokenMinter>,
-        stable_threshold: Duration,
-    ) -> Self {
-        Self::spawn_internal(conductor_url, auth_token, token_minter, stable_threshold)
-    }
-
-    fn spawn_internal(
-        conductor_url: &str,
-        auth_token: Option<Vec<u8>>,
-        token_minter: Option<TokenMinter>,
-        stable_threshold: Duration,
-    ) -> Self {
         let (tx, rx) = mpsc::channel::<(Vec<u8>, oneshot::Sender<Vec<u8>>)>(1000);
         let connected = Arc::new(RwLock::new(false));
 
@@ -225,37 +207,31 @@ impl ConductorConnection {
         };
 
         let url = conductor_url.to_string();
-        let connected_flag = Arc::clone(&connected);
         let token_slot = Arc::new(RwLock::new(auth_token));
         tokio::spawn(async move {
-            connection_loop(
-                url,
-                token_slot,
-                token_minter,
-                rx,
-                connected_flag,
-                stable_threshold,
-            )
-            .await;
+            connection_loop(url, token_slot, token_minter, rx, connected).await;
         });
 
         conn
     }
 
-    /// Send a request to the conductor and wait for response
+    /// Send a request to the conductor and wait for response. The timeout covers
+    /// the wait for room in the queue as well as the wait for the answer.
     pub async fn request(&self, data: Vec<u8>, timeout_ms: u64) -> Result<Vec<u8>> {
         let (response_tx, response_rx) = oneshot::channel();
 
-        self.tx
-            .send((data, response_tx))
+        let answer = async {
+            self.tx
+                .send((data, response_tx))
+                .await
+                .map_err(|_| DoorwayError::Holochain("Conductor connection closed".into()))?;
+            response_rx
+                .await
+                .map_err(|_| DoorwayError::Holochain("Response channel closed".into()))
+        };
+        timeout(Duration::from_millis(timeout_ms), answer)
             .await
-            .map_err(|_| DoorwayError::Holochain("Conductor connection closed".into()))?;
-
-        match timeout(Duration::from_millis(timeout_ms), response_rx).await {
-            Ok(Ok(response)) => Ok(response),
-            Ok(Err(_)) => Err(DoorwayError::Holochain("Response channel closed".into())),
-            Err(_) => Err(DoorwayError::Holochain("Request timeout".into())),
-        }
+            .unwrap_or_else(|_| Err(DoorwayError::Holochain("Request timeout".into())))
     }
 
     /// Check if connected
@@ -269,22 +245,19 @@ impl ConductorConnection {
 /// Runs until every [`ConductorConnection`] handle for this loop is dropped
 /// (the request channel closes). Backoff escalates on connect failures AND on
 /// unstable sessions; it only resets after a session survives
-/// `stable_threshold` ([`STABLE_SESSION_THRESHOLD`] in production).
+/// [`STABLE_SESSION_THRESHOLD`].
 ///
-/// A session that never sent an `authenticate` frame (the pool's
-/// non-blocking-startup case: `auth_token: None` + a `token_minter`) is NEVER
-/// treated as stable, no matter how long the conductor holds the socket open —
-/// a real conductor holds an unauthenticated app-interface socket for ~10s
-/// before dropping it, which can exceed `stable_threshold` and used to read as
-/// "healthy" (backoff reset to base, no re-mint), producing a permanent ~10s
-/// reconnect loop that never acquired a token. See `run_session`.
+/// A connection owed a token it does not have yet (the pool's
+/// non-blocking-startup case: `auth_token: None` + a `token_minter`) opens no
+/// socket: it asks for the token first. A conductor answers nothing on an app
+/// socket that sent no `authenticate` frame, and may hold it for ~10s or for
+/// good, so such a session is neither a connection nor a reason to ask again.
 async fn connection_loop(
     conductor_url: String,
     token_slot: Arc<RwLock<Option<Vec<u8>>>>,
     token_minter: Option<TokenMinter>,
     mut rx: mpsc::Receiver<(Vec<u8>, oneshot::Sender<Vec<u8>>)>,
     connected: Arc<RwLock<bool>>,
-    stable_threshold: Duration,
 ) {
     let mut backoff = ReconnectBackoff::new();
     let mut last_remint: Option<Instant> = None;
@@ -310,9 +283,18 @@ async fn connection_loop(
             return;
         }
 
-        info!("Connecting to conductor at {}", conductor_url);
+        if token_minter.is_some() && token_slot.read().await.is_none() {
+            remint_if_due(&token_minter, &token_slot, &mut last_remint).await;
+        }
+        let owed_token = token_minter.is_some() && token_slot.read().await.is_none();
 
-        let reconnect_delay = match connect_to_conductor(&conductor_url).await {
+        let attempt = if owed_token {
+            Err(DoorwayError::Holochain("no app auth token yet".into()))
+        } else {
+            info!("Connecting to conductor at {}", conductor_url);
+            connect_to_conductor(&conductor_url).await
+        };
+        let reconnect_delay = match attempt {
             Ok((mut ws_sink, mut ws_stream)) => {
                 // Authenticate if a token is configured (Holochain app interface).
                 let token = token_slot.read().await.clone();
@@ -331,8 +313,6 @@ async fn connection_loop(
                                 &token_slot,
                                 &token_minter,
                                 &mut last_remint,
-                                true,
-                                stable_threshold,
                             )
                             .await
                         }
@@ -345,15 +325,13 @@ async fn connection_loop(
                             // so the next reconnect uses a fresh token, and
                             // escalate the backoff like any unstable session.
                             crate::metrics::inc_reconnect(crate::metrics::REASON_WS_ERROR);
-                            remint_if_due(&token_minter, &token_slot, &mut last_remint).await;
-                            Some(backoff.next_after_connect_failure())
+                            let fresh =
+                                remint_if_due(&token_minter, &token_slot, &mut last_remint).await;
+                            Some(backoff.next_after_rejection(fresh))
                         }
                     }
                 } else {
-                    // No token configured yet — the pool's non-blocking-startup
-                    // path (`auth_token: None` + a minter). The socket is sent
-                    // no auth frame at all; `run_session` must not let this
-                    // session's length alone read as "stable".
+                    // An interface that takes no token (the admin one).
                     run_session(
                         ws_sink,
                         ws_stream,
@@ -364,8 +342,6 @@ async fn connection_loop(
                         &token_slot,
                         &token_minter,
                         &mut last_remint,
-                        false,
-                        stable_threshold,
                     )
                     .await
                 }
@@ -406,11 +382,6 @@ async fn connection_loop(
 
 /// Run one connected session to completion and compute the next reconnect
 /// delay. Returns `None` when the owning handle dropped (shut down).
-///
-/// `authenticated` is whether THIS session sent an `authenticate` frame
-/// (false for the pool's non-blocking-startup case, where `token_slot` is
-/// `None` and no frame is ever sent). `stable_threshold` is
-/// [`STABLE_SESSION_THRESHOLD`] in production, shortened only in tests.
 #[expect(
     clippy::too_many_arguments,
     reason = "The reconnect loop lends its channel and session state to one socket pair for exactly one attempt"
@@ -425,13 +396,8 @@ async fn run_session(
     token_slot: &Arc<RwLock<Option<Vec<u8>>>>,
     token_minter: &Option<TokenMinter>,
     last_remint: &mut Option<Instant>,
-    authenticated: bool,
-    stable_threshold: Duration,
 ) -> Option<Duration> {
-    // A session still owed its first token was sent no `authenticate` frame, so
-    // the conductor answers nothing on it: an open socket, not a connection.
-    let never_authenticated = !authenticated && token_minter.is_some();
-    *connected.write().await = !never_authenticated;
+    *connected.write().await = true;
     crate::metrics::inc_sessions(); // M5: live pool-worker session begins.
     info!("Connected to conductor");
     let session_start = Instant::now();
@@ -465,72 +431,52 @@ async fn run_session(
         return None;
     }
 
-    // Re-mint on either of two independent unstable-session signals:
-    //
-    // 1. A confirmed auth-reject: a Close FRAME ending a short session is a
-    //    rejection that landed AFTER the `authenticate` ack window (a slow
-    //    conductor) — re-mint (rate-limited) so a token invalidated by a
-    //    restart self-heals. A transport error / stream-end is a transient
-    //    stall, NOT an auth signal: it escalates the backoff below but must
-    //    not amplify into a mint/reconnect storm. The fast path (rejection
-    //    inside the window) already re-minted in `connection_loop`.
-    // 2. `!authenticated` (with a minter configured): this session never sent
-    //    an `authenticate` frame at all — `token_slot` was `None` the whole
-    //    time. A real conductor holds such a socket open for ~10s before
-    //    dropping it (no close frame), which can make `session_len` clear
-    //    `stable_threshold` — but the session never proved anything healthy,
-    //    so length alone must never suppress the re-mint here. Without this,
-    //    a doorway that started with `auth_token: None` (the non-blocking
-    //    startup path) never acquires a token: every session "reads stable"
-    //    by length, the remint condition below never fires, and the pool
-    //    reconnects at the conductor's timeout cadence forever.
-    let confirmed_auth_reject = session_len < stable_threshold
+    // Re-mint on a confirmed auth-reject: a Close FRAME ending a short session
+    // is a rejection that landed AFTER the `authenticate` ack window (a slow
+    // conductor) — re-mint (rate-limited) so a token invalidated by a restart
+    // self-heals. A transport error / stream-end is a transient stall, NOT an
+    // auth signal: it escalates the backoff but must not amplify into a
+    // mint/reconnect storm. The fast path (rejection inside the window) already
+    // re-minted in `connection_loop`.
+    let confirmed_auth_reject = session_len < STABLE_SESSION_THRESHOLD
         && matches!(
             session_end,
             SessionEnd::ConnectionClosed { reason, .. }
                 if reason == crate::metrics::REASON_CLOSE_FRAME
         );
 
-    if confirmed_auth_reject || never_authenticated {
-        remint_if_due(token_minter, token_slot, last_remint).await;
-    }
-
-    // A session that never authenticated must never reset the backoff ladder
-    // to base, no matter how long the conductor held the socket open — that
-    // length never proved the connection healthy, only that the conductor's
-    // own auth-timeout hadn't fired yet. Escalate exactly like a connect
-    // failure; `remint_if_due`'s own rate limit (not this ladder) is what
-    // keeps re-mint ATTEMPTS from hot-looping when the minter itself fails.
-    let next_delay = if never_authenticated {
-        backoff.next_after_connect_failure()
+    Some(if confirmed_auth_reject {
+        let fresh = remint_if_due(token_minter, token_slot, last_remint).await;
+        backoff.next_after_rejection(fresh)
     } else {
-        backoff.next_after_session(session_len, stable_threshold)
-    };
-
-    Some(next_delay)
+        backoff.next_after_session(session_len)
+    })
 }
 
 /// Re-mint the app auth token if a minter is configured and the rate limit
-/// allows. Updates `token_slot` in place on success.
+/// allows, giving it at most [`MINT_DEADLINE`]. Updates `token_slot` in place on
+/// success, and says whether it did.
 async fn remint_if_due(
     token_minter: &Option<TokenMinter>,
     token_slot: &Arc<RwLock<Option<Vec<u8>>>>,
     last_remint: &mut Option<Instant>,
-) {
+) -> bool {
     let Some(minter) = token_minter else {
-        return;
+        return false;
     };
     let due = last_remint.is_none_or(|t| t.elapsed() >= REMINT_MIN_INTERVAL);
     if !due {
-        return;
+        return false;
     }
     *last_remint = Some(Instant::now());
-    if let Some(new_token) = minter().await {
-        info!("Re-minted app auth token after unstable conductor session");
-        *token_slot.write().await = Some(new_token);
-    } else {
-        warn!("Token re-mint failed after unstable conductor session (will retry)");
-    }
+    let minted = timeout(MINT_DEADLINE, minter()).await.ok().flatten();
+    let Some(new_token) = minted else {
+        warn!("Minting an app auth token failed (will retry)");
+        return false;
+    };
+    info!("Minted a fresh app auth token");
+    *token_slot.write().await = Some(new_token);
+    true
 }
 
 /// Build the official Holochain app-interface authenticate frame for `token`.
@@ -896,9 +842,9 @@ mod tests {
         let mut backoff = ReconnectBackoff::new();
         // A session that died well before the stability threshold must NOT
         // reset the delay — this is the auth-reject storm mode.
-        let d1 = backoff.next_after_session(Duration::from_millis(20), STABLE_SESSION_THRESHOLD);
-        let d2 = backoff.next_after_session(Duration::from_millis(20), STABLE_SESSION_THRESHOLD);
-        let d3 = backoff.next_after_session(Duration::from_millis(20), STABLE_SESSION_THRESHOLD);
+        let d1 = backoff.next_after_session(Duration::from_millis(20));
+        let d2 = backoff.next_after_session(Duration::from_millis(20));
+        let d3 = backoff.next_after_session(Duration::from_millis(20));
         assert_eq!(d1, BASE_RECONNECT_DELAY);
         assert_eq!(d2, BASE_RECONNECT_DELAY * 2);
         assert_eq!(d3, BASE_RECONNECT_DELAY * 4);
@@ -910,10 +856,7 @@ mod tests {
         for _ in 0..5 {
             backoff.next_after_connect_failure();
         }
-        let d = backoff.next_after_session(
-            STABLE_SESSION_THRESHOLD + Duration::from_secs(1),
-            STABLE_SESSION_THRESHOLD,
-        );
+        let d = backoff.next_after_session(STABLE_SESSION_THRESHOLD + Duration::from_secs(1));
         assert_eq!(
             d, BASE_RECONNECT_DELAY,
             "stable session must reset the backoff to base"
@@ -1027,97 +970,105 @@ mod tests {
         );
     }
 
-    /// Reproduces the live-conductor shape of the bug (2026-09-13): a real
-    /// Holochain conductor accepts the WebSocket handshake on an
-    /// unauthenticated app-interface connection, holds it open for ~10s, then
-    /// drops it with NO close frame (a bare TCP teardown, not
-    /// `Message::Close`). This fixture uses a shortened `stable_threshold` so
-    /// the hold time can clear it without a real multi-second sleep, while
-    /// still exercising the exact boundary: `session_len >= stable_threshold`
-    /// AND no close frame — the one combination the OLD remint condition
-    /// (`session_len < STABLE_SESSION_THRESHOLD && reason ==
-    /// REASON_CLOSE_FRAME`) could never catch, because `token_slot` was never
-    /// populated in the first place (`auth_token: None`, matching the pool's
-    /// non-blocking-startup config in main.rs).
+    /// A conductor may hold a socket that sent no `authenticate` frame for as long as it likes, so
+    /// a session opened without the token it is owed can wait there for good while the admin
+    /// interface would answer. The token is asked for first, and asked for again.
     #[tokio::test]
-    async fn missing_initial_token_reminted_after_stable_but_unauthenticated_session() {
-        // Short enough to keep the test fast; the hold time below is chosen to
-        // clear it, matching the real conductor's hold >> its own threshold.
-        let stable_threshold = Duration::from_millis(100);
-        let hold_before_drop = Duration::from_millis(200);
-
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-        let conn_count = Arc::new(AtomicUsize::new(0));
-        let second_conn_got_frame = Arc::new(AtomicUsize::new(0));
-        let conn_count_for_server = Arc::clone(&conn_count);
-        let got_frame_for_server = Arc::clone(&second_conn_got_frame);
-
+    async fn a_missing_token_is_fetched_before_a_socket_is_opened() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let accepted = Arc::new(AtomicUsize::new(0));
+        let framed = Arc::new(AtomicUsize::new(0));
+        let (accepted_by, framed_by) = (Arc::clone(&accepted), Arc::clone(&framed));
         tokio::spawn(async move {
-            loop {
-                let Ok((stream, _)) = listener.accept().await else {
-                    break;
-                };
-                let index = conn_count_for_server.fetch_add(1, Ordering::SeqCst);
-                let got_frame = Arc::clone(&got_frame_for_server);
+            while let Ok((stream, _)) = listener.accept().await {
+                accepted_by.fetch_add(1, Ordering::SeqCst);
+                let framed = Arc::clone(&framed_by);
                 tokio::spawn(async move {
                     let Ok(mut ws) = tokio_tungstenite::accept_async(stream).await else {
                         return;
                     };
-                    if index == 0 {
-                        // First connection: never sent an auth frame by the
-                        // client (auth_token starts None) — hold the socket
-                        // open past `stable_threshold`, then drop it WITHOUT a
-                        // close frame, exactly like the real conductor's
-                        // unauthenticated-socket timeout.
-                        tokio::time::sleep(hold_before_drop).await;
-                        drop(ws);
-                    } else {
-                        // Second connection: the token should have been
-                        // re-minted by now, so the client sends an
-                        // `authenticate` frame. Confirm it arrives, then hold
-                        // the socket open so this session reads as a genuine
-                        // success.
-                        if let Some(Ok(Message::Binary(_))) = ws.next().await {
-                            got_frame.fetch_add(1, Ordering::SeqCst);
-                        }
-                        while let Some(Ok(_)) = ws.next().await {}
+                    if let Some(Ok(Message::Binary(_))) = ws.next().await {
+                        framed.fetch_add(1, Ordering::SeqCst);
                     }
+                    while let Some(Ok(_)) = ws.next().await {}
                 });
             }
         });
-
-        let url = format!("ws://{addr}");
-        let mint_calls = Arc::new(AtomicUsize::new(0));
-        let mint_calls_for_minter = Arc::clone(&mint_calls);
+        // The admin interface is not up for the first ask.
+        let asked = Arc::new(AtomicUsize::new(0));
+        let asked_by = Arc::clone(&asked);
         let minter: TokenMinter = Arc::new(move || {
-            let calls = Arc::clone(&mint_calls_for_minter);
-            Box::pin(async move {
-                calls.fetch_add(1, Ordering::SeqCst);
-                Some(vec![4, 2])
-            })
+            let first = asked_by.fetch_add(1, Ordering::SeqCst) == 0;
+            Box::pin(async move { (!first).then(|| vec![4, 2]) })
         });
-
-        // Mirrors doorway/doorway-service/src/main.rs's per-conductor pool
-        // config exactly: `auth_token: None` + a `token_minter`, so startup
-        // never blocks on a synchronous mint.
-        let _conn = ConductorConnection::spawn_with_auth_minter_and_threshold(
-            &url,
+        let conn = ConductorConnection::spawn_with_auth_minter(
+            &format!("ws://{addr}"),
             None,
             Some(minter),
-            stable_threshold,
         );
-
-        tokio::time::sleep(Duration::from_millis(1500)).await;
-
-        assert!(
-            mint_calls.load(Ordering::SeqCst) >= 1,
-            "a session that never sent an auth frame must trigger a token re-mint \
-             even though it outlived stable_threshold and closed without a close frame"
+        let connected = timeout(Duration::from_secs(8), async {
+            while !conn.is_connected().await {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await;
+        assert!(connected.is_ok(), "the token is never asked for again");
+        assert_eq!(
+            (
+                accepted.load(Ordering::SeqCst),
+                framed.load(Ordering::SeqCst)
+            ),
+            (1, 1),
+            "every socket carries its token"
         );
+    }
+
+    /// A restart refuses the old token. With a fresh one in hand the next attempt is made at once;
+    /// it used to wait the step the outage had climbed to, up to thirty seconds.
+    #[tokio::test]
+    async fn a_fresh_token_is_tried_at_once() {
+        let reserved = TcpListener::bind("127.0.0.1:0").await.expect("reserve");
+        let addr = reserved.local_addr().expect("addr");
+        drop(reserved);
+        let minted_at = Arc::new(Mutex::new(None));
+        let minted = Arc::clone(&minted_at);
+        let minter: TokenMinter = Arc::new(move || {
+            let minted = Arc::clone(&minted);
+            Box::pin(async move {
+                *minted.lock().await = Some(Instant::now());
+                Some(vec![9])
+            })
+        });
+        let conn = ConductorConnection::spawn_with_auth_minter(
+            &format!("ws://{addr}"),
+            Some(vec![1]),
+            Some(minter),
+        );
+        // Long enough for the ladder to climb past two seconds.
+        tokio::time::sleep(Duration::from_millis(3300)).await;
+        let listener = TcpListener::bind(addr).await.expect("return");
+        tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.expect("the old token");
+            if let Ok(ws) = tokio_tungstenite::accept_async(stream).await {
+                drop(ws);
+            }
+            let (stream, _) = listener.accept().await.expect("the new token");
+            if let Ok(mut ws) = tokio_tungstenite::accept_async(stream).await {
+                while let Some(Ok(_)) = ws.next().await {}
+            }
+        });
+        timeout(Duration::from_secs(20), async {
+            while !conn.is_connected().await {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("it comes back");
+        let since = minted_at.lock().await.expect("minted").elapsed();
         assert!(
-            second_conn_got_frame.load(Ordering::SeqCst) >= 1,
-            "the reconnect after re-mint must send an authenticate frame"
+            since < Duration::from_millis(1500),
+            "{since:?} after the token was minted"
         );
     }
 
@@ -1251,26 +1202,19 @@ mod tests {
         );
     }
 
-    /// A session opened before the first token was minted sends no
-    /// `authenticate` frame, so the conductor answers nothing on it. Counting
-    /// it as connected made the readiness probe answer ready.
+    /// Without the token it is owed a connection opens no session, so it never counts as
+    /// connected. Counting one made the readiness probe answer ready.
     #[tokio::test]
-    async fn a_session_still_owed_its_token_is_not_connected() {
+    async fn a_connection_still_owed_its_token_is_not_connected() {
         let (addr, accepted) = ws_test_server(ServerBehavior::Hold).await;
         let url = format!("ws://{addr}");
         let minter: TokenMinter = Arc::new(|| Box::pin(async { None }));
         let owed = ConductorConnection::spawn_with_auth_minter(&url, None, Some(minter));
-        tokio::time::timeout(Duration::from_secs(5), async {
-            while accepted.load(Ordering::SeqCst) == 0 {
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
-        })
-        .await
-        .expect("the session opens");
         for _ in 0..25 {
             assert!(!owed.is_connected().await, "no token was ever sent");
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
+        assert_eq!(accepted.load(Ordering::SeqCst), 0);
 
         let admin = ConductorConnection::connect(&url).await;
         assert!(
