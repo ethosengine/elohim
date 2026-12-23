@@ -9,7 +9,9 @@
 //!
 //! - the epoch, read first, is [`BUILD_EPOCH`], and the scheme is one this build knows; else the
 //!   note is held (`held: …`), neither forged nor authentic here;
-//! - nothing in the note is unknown to this reader;
+//! - nothing in the note is unknown to this reader, and no field of its frame or body repeats. The one
+//!   exception is a repeated key inside `hardwareProfile`, which is free JSON: its last value counts,
+//!   and must be the one that was signed;
 //! - the envelope's key is the key the body names in `agentId`, and the signature holds under it;
 //! - the body's step is `gate:<project>` and its `inputsHash` the row's closure;
 //! - the body's `success`, `commit`, note CID (`env:attestationId`) and build time (to the whole
@@ -22,7 +24,8 @@
 //!
 //! **What it does not cover.** The row's `carry`, `grant`, `hostClass` and `seconds` slots are not
 //! in the signed body; whatever folded the row could have changed or dropped them. `observedAt` is
-//! not signed either, but a row whose `observedAt` is not the signed `builtAt`'s second is refused.
+//! not signed either, but the note is refused on a row whose `observedAt` is not the signed
+//! `builtAt`'s second.
 //! [`SignedBuild`] therefore reports the signed time and duration, never the row's `seconds`.
 //!
 //! **What it does not prove: who the signer is.** The signer is read from the note itself, and a
@@ -51,8 +54,8 @@ use eprfs_core::BlobCid;
 use eprfs_peer::slots;
 use serde::{de::Error as _, Deserialize, Deserializer, Serialize, Serializer};
 
-use super::printable;
 use super::verdict_derivation::{hex, SIGNER_IS_DEVICE_KEY};
+use super::{bounded, printable};
 
 /// The signature domain brit signs an epoch-3 build note body under.
 pub(crate) const BUILD_DOMAIN: &[u8] = b"brit:build@3:";
@@ -66,6 +69,8 @@ pub(crate) const SIGNED_RED: &str = "signed-red";
 
 /// `signerBinding` when the signer is not the folded-from device's own key: only the note names it.
 const SIGNER_IS_SELF_NAMED: &str = "self-named";
+/// The longest time this reader takes; RFC 3339 to the nanosecond with an offset is 35 bytes.
+const TIME_LIMIT: usize = 64;
 const NOTE_SLOT: &str = "env:buildNote=";
 
 /// What a verified build note establishes, as `epr peer verdicts --json` prints it.
@@ -96,7 +101,7 @@ pub(crate) enum SignedBuildClaim {
     None,
     Verified(Box<SignedBuild>),
     /// A note that does not hold for this row, with a short named cause (`<cause>[: detail]`). The
-    /// detail may quote the note, which anyone can write, so it is always [`printable`].
+    /// detail may quote the note, which anyone can write, so it is always [`printable`] and [`bounded`].
     Refused(String),
 }
 
@@ -178,7 +183,7 @@ pub(crate) fn judge(event: &FlowEvent, via: &str) -> SignedBuildClaim {
     }
     match verify(event, via) {
         Ok(verified) => SignedBuildClaim::Verified(Box::new(verified)),
-        Err(cause) => SignedBuildClaim::Refused(printable(&cause)),
+        Err(cause) => SignedBuildClaim::Refused(bounded(&printable(&cause))),
     }
 }
 
@@ -289,6 +294,10 @@ fn bound(event: &FlowEvent, body: &BuildBody, cid: &str) -> Result<(), String> {
     same("note-cid-mismatch", cid, stated(event, "attestationId")?)?;
     let observed = stated(event, "observedAt")?;
     let second = |raw: &str| {
+        // The parser takes any number of digits in a fraction, and a verified time is printed.
+        if raw.len() > TIME_LIMIT {
+            return Err(format!("time-unreadable: {} bytes long", raw.len()));
+        }
         DateTime::parse_from_rfc3339(raw)
             .map(|time| time.timestamp())
             .map_err(|error| format!("time-unreadable: {raw}: {error}"))

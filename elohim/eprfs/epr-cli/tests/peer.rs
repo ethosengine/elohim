@@ -2402,84 +2402,82 @@ fn peer_verdicts_text_never_shows_a_claim_the_row_wrote_itself() {
 /// [`signed_row`] with its build note signed by `key` instead.
 fn build_noted_by(via: &str, key: &DeviceKey) -> FlowEvent {
     use base64::Engine;
-    use eprfs_core::BlobCid;
-    fn as_bytes<S: serde::Serializer>(bytes: &[u8], to: S) -> Result<S::Ok, S::Error> {
-        to.serialize_bytes(bytes)
-    }
-    #[derive(serde::Serialize)]
-    #[serde(rename_all = "camelCase")]
-    struct Body {
-        commit: String,
-        manifest_cid: cid::Cid,
-        step_name: String,
-        inputs_hash: String,
-        output_cid: cid::Cid,
-        agent_id: String,
-        hardware_profile: serde_json::Value,
-        build_duration_ms: u64,
-        built_at: String,
-        success: bool,
-    }
-    #[derive(serde::Serialize)]
-    struct Note {
-        epoch: u16,
-        scheme: u16,
-        #[serde(serialize_with = "as_bytes")]
-        key: Vec<u8>,
-        #[serde(serialize_with = "as_bytes")]
-        sig: Vec<u8>,
-        body: Body,
-    }
     let b64 = base64::engine::general_purpose::URL_SAFE_NO_PAD;
     let mut event = signed_row(via);
-    let mut stored: serde_json::Value =
-        serde_json::from_slice(&b64.decode(env_slot(&event, "buildNote")).unwrap()).unwrap();
-    let multikey = elohim_epr::signature::Multikey::ed25519(&key.public_key_bytes());
-    let agent: String = multikey
-        .key_bytes()
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect();
-    let text = |name: &str| stored["body"][name].as_str().unwrap().to_string();
-    let link = |name: &str| {
-        let bytes: Vec<u8> = serde_json::from_value(stored["body"][name].clone()).unwrap();
-        cid::Cid::try_from(bytes.as_slice()).unwrap()
-    };
-    let body = Body {
-        commit: text("commit"),
-        manifest_cid: link("manifestCid"),
-        step_name: text("stepName"),
-        inputs_hash: text("inputsHash"),
-        output_cid: link("outputCid"),
-        agent_id: agent.clone(),
-        hardware_profile: stored["body"]["hardwareProfile"].clone(),
-        build_duration_ms: stored["body"]["buildDurationMs"].as_u64().unwrap(),
-        built_at: text("builtAt"),
-        success: true,
-    };
-    let (_, signed) = BlobCid::encode_manifest(&body).unwrap();
-    let transcript = elohim_epr::signature::signing_transcript(
-        b"brit:build@3:",
-        3,
-        0,
-        multikey.as_bytes(),
-        &signed,
-    )
-    .unwrap();
-    let note = Note {
-        epoch: 3,
-        scheme: 0,
-        key: multikey.as_bytes().to_vec(),
-        sig: key.sign(&transcript).to_vec(),
-        body,
-    };
-    stored["body"]["agentId"] = agent.into();
-    stored["key"] = serde_json::json!(note.key);
-    stored["sig"] = serde_json::json!(note.sig);
-    let cid = BlobCid::encode_manifest(&note).unwrap().0.to_string();
-    set_env_slot(&mut event, "attestationId", &cid);
-    set_env_slot(&mut event, "buildNote", &b64.encode(stored.to_string()));
+    let stored = b64.decode(env_slot(&event, "buildNote")).unwrap();
+    let note = build_note::resigned(serde_json::from_slice(&stored).unwrap(), key);
+    set_env_slot(&mut event, "attestationId", &note.cid);
+    set_env_slot(&mut event, "buildNote", &note.slot);
     event
+}
+
+/// A device's own key reads as that one device for the chain root and for a device bound to it
+/// alike, so a rule that asks the roster of a `device-key` note loses no genuine one.
+#[test]
+fn a_devices_own_key_on_a_build_note_reads_as_that_one_device() {
+    let (_keys, a, b) = household();
+    for (reader, writer) in [(&b, &a), (&a, &b)] {
+        let did = writer.key.did_key();
+        append(reader.checkout.path(), [build_noted_by(&did, &writer.key)]);
+        let mut args = vec!["peer", "verdicts", "--project", "steward-node"];
+        args.extend(["--closure", "fixture-closure", "--json"]);
+        args.extend(["--root", reader.root()]);
+        let out = reader.epr(&args);
+        let rows: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        let note = &rows[0]["signedBuild"];
+        assert_eq!(note["signerBinding"], "device-key", "{rows:#}");
+        assert_eq!(note["signerRead"]["answer"], "one-device", "{rows:#}");
+        assert_eq!(note["signerRead"]["device"], did.as_str(), "{rows:#}");
+    }
+}
+
+/// A row's free text is another device's to write, so none of it can grow the answer past what a
+/// reader takes in. The row itself is never dropped for it: a red stays a red.
+#[test]
+fn peer_verdicts_bounds_every_field_a_sibling_writes_and_keeps_the_red() {
+    let (_keys, a, b) = household();
+    let a_did = a.key.did_key();
+    let long = "\u{e9}".repeat(20_000);
+    let mut red = signed_row(&a_did);
+    set_env_slot(&mut red, "success", "false");
+    for name in ["attestationId", "observedAt"] {
+        set_env_slot(&mut red, name, &long);
+    }
+    let folded = red.classified_as.pop().unwrap();
+    red.classified_as.push(format!("env:agentId={long}"));
+    red.classified_as.push(folded);
+    red.occurred_at = long.clone();
+    // Both judges quote what they refuse.
+    let mut derived = real_verdict("produce-fbac5e8a8.folded.json", &a_did);
+    for (slot, value) in [
+        ("project", "steward-node"),
+        ("closure", "fixture-closure"),
+        ("agentId", &long),
+    ] {
+        set_env_slot(&mut derived, slot, value);
+    }
+    let mut noted = signed_row(&a_did);
+    set_env_slot(&mut noted, "observedAt", &long);
+    append(b.checkout.path(), [red, derived, noted]);
+    let mut args = vec!["peer", "verdicts", "--project", "steward-node"];
+    args.extend(["--closure", "fixture-closure", "--json"]);
+    args.extend(["--root", b.root()]);
+    let out = b.epr(&args);
+    let rows: Vec<serde_json::Value> = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(rows.len(), 3);
+    assert_eq!(rows[0]["success"], false);
+    assert!(rows[1]["derivationRefused"].is_string());
+    assert!(rows[2]["signedBuildRefused"].is_string());
+    for row in &rows {
+        for (name, value) in row.as_object().unwrap() {
+            let chars = value.as_str().map_or(0, |text| text.chars().count());
+            assert!(chars <= 240, "{name} is {chars} characters long");
+        }
+    }
+    // Cut, and said to be: no cut value can pass for the one that was written.
+    for name in ["attestationId", "agentId", "observedAt", "at"] {
+        assert!(rows[0][name].as_str().unwrap().ends_with("..."), "{name}");
+    }
 }
 
 /// A build note names its own signer, so only the roster can say whose key that is. The answer is
@@ -4565,6 +4563,8 @@ fn lane_freeze_survives_restart_and_never_activates_on_legacy_or_tampered_eviden
     .success());
 }
 
+#[path = "support/build_note.rs"]
+mod build_note;
 #[path = "support/lane_rehearsal.rs"]
 mod lane_rehearsal;
 

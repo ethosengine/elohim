@@ -2626,6 +2626,22 @@ fn printable(text: &str) -> String {
     shown
 }
 
+/// How many characters of another device's free text one field of a verdict row keeps. A refusal
+/// cause that names two keys, or a key and a commit, fits.
+const ROW_TEXT_LIMIT: usize = 240;
+
+/// Free text another device wrote, cut on a character to [`ROW_TEXT_LIMIT`]. A row's text would
+/// otherwise grow the whole answer past what its reader takes in, and hide a red among the rows. A
+/// cut value ends in `...`, so it matches nothing; the row stays, whatever its text.
+fn bounded(text: &str) -> String {
+    if text.chars().nth(ROW_TEXT_LIMIT).is_none() {
+        return text.to_string();
+    }
+    let mut cut: String = text.chars().take(ROW_TEXT_LIMIT - 3).collect();
+    cut.push_str("...");
+    cut
+}
+
 /// A time slot another device wrote, for the text line: shown only when it is an RFC 3339 time.
 /// [`printable`] alone is not enough there, because plain words can imitate the findings this
 /// reader prints after it. The JSON row keeps the slot as written.
@@ -2693,10 +2709,10 @@ fn verdict_from_event(
             .to_string(),
         success,
         seconds,
-        attestation_id: once("attestationId").map(str::to_string),
-        agent_id: once("agentId").map(str::to_string),
-        at: event.occurred_at.clone(),
-        observed_at: once("observedAt").map(str::to_string),
+        attestation_id: once("attestationId").map(bounded),
+        agent_id: once("agentId").map(bounded),
+        at: bounded(&event.occurred_at),
+        observed_at: once("observedAt").map(bounded),
         head_seq: heads.devices.get(device).map(|head| head.seq),
         derivation,
         derivation_refused,

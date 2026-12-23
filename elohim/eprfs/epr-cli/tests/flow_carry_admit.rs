@@ -37,6 +37,8 @@ use tempfile::TempDir;
 )]
 mod support;
 use support::wait_for_stub;
+#[path = "support/build_note.rs"]
+mod build_note;
 
 const SESSION: &str = "covenant-session";
 const MATTHEW: &str = "human:matthew";
@@ -3518,12 +3520,6 @@ fn typed_green(signer: &str) -> FlowEvent {
 
 #[test]
 fn admit_update_answers_each_closed_reason_and_writes_nothing() {
-    let build_note = {
-        use base64::Engine;
-        let note = include_str!("fixtures/build-note-v3.json");
-        let text = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(note);
-        format!("env:buildNote={text}")
-    };
     let (keys, a, b) = household();
     let (signer, receiver) = (a.did(), b.did());
     let stranger = Device::new(&keys, "stranger").did();
@@ -3775,14 +3771,6 @@ fn admit_update_answers_each_closed_reason_and_writes_nothing() {
             ask,
             "candidate-untested",
         ),
-        // The signed build note is evidence `epr peer verdicts` prints: whatever it says, present or
-        // absent, this admission and its basis (`channel`, asserted below) are the same.
-        (
-            "a green that carries a build note",
-            vec![live(), with_slot(green(), build_note.clone())],
-            ask,
-            "admitted",
-        ),
         (
             "a green that carries an unreadable build note",
             vec![live(), with_slot(green(), "env:buildNote=!".into())],
@@ -3917,6 +3905,86 @@ fn admit_update_answers_each_closed_reason_and_writes_nothing() {
     assert_eq!(answer["reason"], "not-a-device", "{answer:#}");
     assert_eq!(answer["admit"], false);
     assert_eq!(answer["receiver"], Value::Null);
+}
+
+/// `row` with a build note that speaks for this gate, closure, commit and time, signed by `key`.
+fn build_noted(row: FlowEvent, success: bool, key: &DeviceKey) -> FlowEvent {
+    let mut stored: Value =
+        serde_json::from_str(include_str!("fixtures/build-note-v3.json")).unwrap();
+    let body = &mut stored["body"];
+    body["stepName"] = json!(format!("gate:{PROJECT}"));
+    body["inputsHash"] = json!(CLOSURE);
+    body["commit"] = json!(COMMIT);
+    body["builtAt"] = json!(OBSERVED);
+    body["success"] = json!(success);
+    let note = build_note::resigned(stored, key);
+    // A row names no signer: `build put` prints a bare CID.
+    let mut row = unstated(restated(row, "attestationId", &note.cid), "agentId");
+    let folded = row.classified_as.pop().unwrap();
+    row.classified_as
+        .push(format!("env:buildNote={}", note.slot));
+    row.classified_as.push(folded);
+    row
+}
+
+/// The signed build note is evidence `epr peer verdicts` prints. The reader is asked first, so each
+/// note here is one it verifies, or a red it finds signed under a green row; both admissions then
+/// answer exactly as they do for the same row without its note.
+#[test]
+fn a_verified_build_note_changes_no_admission() {
+    let (keys, a, b) = household();
+    let (signer, grant) = (a.did(), grant_text());
+    let ask = Ask::of(&signer, &grant);
+    let brit = Device::new(&keys, "brit").key;
+    let green = || green(&signer);
+    b.hears(&signer);
+    let cite = live_grant(&signer);
+    for (name, row, refused, reason) in [
+        (
+            "a green and its green note",
+            build_noted(green(), true, &brit),
+            None,
+            "admitted",
+        ),
+        (
+            "a red and its red note",
+            build_noted(red(green()), false, &brit),
+            None,
+            "candidate-red",
+        ),
+        (
+            "a green and a red note",
+            build_noted(green(), false, &brit),
+            Some("signed-red: "),
+            "admitted",
+        ),
+    ] {
+        b.holds(vec![cite.clone(), row.clone()]);
+        let mut command = b.command();
+        command.args(["peer", "verdicts", "--project", PROJECT]);
+        command.args(["--closure", CLOSURE, "--json", "--root"]);
+        let out = command.arg(b.root()).output().unwrap();
+        let rows: Vec<Value> = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(rows.len(), 1, "{name}");
+        match refused {
+            None => assert!(rows[0]["signedBuild"].is_object(), "{name}: {rows:#?}"),
+            Some(cause) => {
+                let why = rows[0]["signedBuildRefused"].as_str().unwrap();
+                assert!(why.starts_with(cause), "{name}: {why}");
+            }
+        }
+
+        // `asOf` is the time of asking; every other byte is the answer.
+        let answers = || {
+            let mut update = b.admit_update(&ask);
+            assert!(update["asOf"].take().is_string(), "{name}");
+            assert_eq!(update["reason"], reason, "{name}: {update:#}");
+            (update.to_string(), b.admit(&signer).to_string())
+        };
+        let with = answers();
+        b.holds(vec![cite.clone(), unstated(row, "buildNote")]);
+        assert_eq!(answers(), with, "{name}");
+    }
 }
 
 /// The roster is read when the question is asked: the same records stop admitting once the

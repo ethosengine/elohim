@@ -104,7 +104,8 @@ pub(crate) enum DerivationClaim {
     /// A legacy verdict: no Produce, and none of the five slots.
     None,
     Verified(Box<VerifiedDerivation>),
-    /// A typed claim that does not hold, with a short named cause (`<cause>[: detail]`).
+    /// A typed claim that does not hold, with a short named cause (`<cause>[: detail]`). The detail
+    /// may quote the record, so it is cut to a bound.
     Refused(String),
 }
 
@@ -187,7 +188,7 @@ pub(crate) fn judge(event: &FlowEvent, via: &str) -> DerivationClaim {
     }
     match verify(event, via) {
         Ok(verified) => DerivationClaim::Verified(Box::new(verified)),
-        Err(cause) => DerivationClaim::Refused(cause),
+        Err(cause) => DerivationClaim::Refused(super::bounded(&cause)),
     }
 }
 
