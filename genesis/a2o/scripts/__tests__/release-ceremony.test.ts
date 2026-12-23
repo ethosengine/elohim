@@ -34,6 +34,7 @@ import {
   ADOPTION_PATH,
   assertAdmissibleOverEarnedHead,
   attestationCount,
+  soakSecsOf,
   builderOf,
   channelRootRecord,
   doorwayBindPatch,
@@ -874,11 +875,18 @@ const VOTE_CASES = JSON.parse(
 ) as {
   release: string;
   builder: string;
+  soakSecs: number;
   row: Json;
   attestations: Record<string, Json>;
-  cases: { name: string; attestations: string[]; unproven: number; expected: Json }[];
+  cases: {
+    name: string;
+    soakSecs?: number;
+    attestations: string[];
+    unproven: number;
+    expected: Json;
+  }[];
 };
-const { release: RELEASE, builder: BUILDER } = VOTE_CASES;
+const { release: RELEASE, builder: BUILDER, soakSecs: WAIT } = VOTE_CASES;
 
 const isObject = (value: unknown): value is Json =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -920,12 +928,12 @@ const BOBS_PASS = "Bob's pass";
 const BUILDERS_PASS = "the builder's pass";
 
 describe('countQualifying', () => {
-  for (const { name, attestations, unproven, expected } of VOTE_CASES.cases) {
+  for (const { name, soakSecs, attestations, unproven, expected } of VOTE_CASES.cases) {
     it(name, async () => {
       const rows = attestations.map(sent);
       for (const order of [rows, [...rows].reverse()]) {
         const { calls, call } = conductorWith(order, unproven);
-        const { votes } = await countQualifying(call, RELEASE, BUILDER);
+        const { votes } = await countQualifying(call, RELEASE, BUILDER, soakSecs ?? WAIT);
         assert.deepEqual(votes, { linkedCount: rows.length + unproven, ...expected });
         assert.deepEqual(calls, ['get_proven_attestations_for_subject']);
       }
@@ -934,13 +942,20 @@ describe('countQualifying', () => {
 
   it('fails when the coordinator lacks the function', async () => {
     const missing = async () => Promise.reject(new Error('zome function does not exist'));
-    await assert.rejects(countQualifying(missing, RELEASE, BUILDER), /does not exist/);
+    await assert.rejects(countQualifying(missing, RELEASE, BUILDER, WAIT), /does not exist/);
   });
 
   it('refuses to count without the builder', async () => {
     const { calls, call } = conductorWith([sent(BUILDERS_PASS)]);
     for (const builder of ['', ' \t', undefined, null, 7])
-      await assert.rejects(countQualifying(call, RELEASE, builder as string), /builder/);
+      await assert.rejects(countQualifying(call, RELEASE, builder as string, WAIT), /builder/);
+    assert.deepEqual(calls, []);
+  });
+
+  it('refuses to count without the wait', async () => {
+    const { calls, call } = conductorWith([sent(ALICES_PASS)]);
+    for (const wait of [undefined, null, '1800', -1, 1.5, Number.NaN])
+      await assert.rejects(countQualifying(call, RELEASE, BUILDER, wait as number), /wait/);
     assert.deepEqual(calls, []);
   });
 
@@ -956,7 +971,7 @@ describe('countQualifying', () => {
         const row = { ...good, [name]: value } as unknown as ProvenAttestation;
         const { call } = conductorWith([sent(BOBS_PASS), row]);
         const refused = new RegExp(String.raw`attestations\[1\]\.${name} .*another version`);
-        await assert.rejects(countQualifying(call, RELEASE, BUILDER), refused);
+        await assert.rejects(countQualifying(call, RELEASE, BUILDER, WAIT), refused);
         await assert.rejects(countUnfiltered(call, RELEASE), refused);
       }
   });
@@ -966,7 +981,7 @@ describe('countQualifying', () => {
     delete older.description;
     delete older.withdrawn;
     const { call } = conductorWith([older as ProvenAttestation]);
-    await assert.rejects(countQualifying(call, RELEASE, BUILDER), /another version/);
+    await assert.rejects(countQualifying(call, RELEASE, BUILDER, WAIT), /another version/);
   });
 
   it('refuses an answer that is no list of attestations with a count', async () => {
@@ -982,7 +997,7 @@ describe('countQualifying', () => {
       { attestations, unproven: -1 },
     ])
       await assert.rejects(
-        countQualifying(async () => Promise.resolve(answer), RELEASE, BUILDER),
+        countQualifying(async () => Promise.resolve(answer), RELEASE, BUILDER, WAIT),
         /cannot be counted/
       );
   });
@@ -992,17 +1007,27 @@ describe('attestationCount', () => {
   it('says that it relies on the builder it was given and is no approval', async () => {
     // Nothing here can tell that the builder named is the wrong one.
     const { call } = conductorWith([sent(BUILDERS_PASS), sent(BOBS_PASS)]);
-    const count = await attestationCount(call, RELEASE, 'uhCAkBob');
+    const count = await attestationCount(call, RELEASE, 'uhCAkBob', WAIT);
     assert.ok('note' in count);
     assert.match(count.note, /--builder named.*no approval.*Only the count of elohim-storage/s);
     assert.equal(count.qualifying, 1);
+  });
+
+  it('says whether a wait was checked', async () => {
+    const { call } = conductorWith([sent('pass at 8, one second short')]);
+    const checked = await attestationCount(call, RELEASE, BUILDER, WAIT);
+    const unchecked = await attestationCount(call, RELEASE, BUILDER, null);
+    assert.ok('waitChecked' in checked && 'waitChecked' in unchecked);
+    assert.deepEqual([checked.waitChecked, checked.qualifying], [WAIT, 0]);
+    assert.match(checked.whyUnresolved[0], /does not show 1800 s/);
+    assert.deepEqual([unchecked.waitChecked, unchecked.qualifying], [null, 1]);
   });
 
   it('says why a vote is missing, each reason once', async () => {
     const rows = [sent('pass at 3, something later unread'), sent("Bob's old revocation at 10")];
     for (const builder of [BUILDER, null]) {
       const { call } = conductorWith(rows, 2);
-      const count = await attestationCount(call, RELEASE, builder);
+      const count = await attestationCount(call, RELEASE, builder, WAIT);
       assert.equal(count.unresolved, 4);
       const [alice, bob, unproven, ...others] = count.whyUnresolved;
       assert.match(alice, /uhCAkAlice is pending: .*not read/);
@@ -1021,6 +1046,20 @@ describe('countUnfiltered', () => {
     assert.equal(count.passingWithBuilder, 2);
     assert.equal(count.linkedCount, 3);
     assert.ok(!('qualifying' in count));
+  });
+});
+
+describe('soakSecsOf', () => {
+  it('takes whole seconds beside a builder', () => {
+    assert.equal(soakSecsOf({}), null);
+    assert.equal(soakSecsOf({ builder: 'matthew', 'soak-secs': '0' }), 0);
+    assert.equal(soakSecsOf({ builder: 'matthew', 'soak-secs': '1800' }), 1800);
+  });
+
+  it('refuses anything else', () => {
+    for (const given of ['true', '', '-1', '1.5', '30s'])
+      assert.throws(() => soakSecsOf({ builder: 'matthew', 'soak-secs': given }), /--soak-secs/);
+    assert.throws(() => soakSecsOf({ 'soak-secs': '30' }), /needs --builder/);
   });
 });
 

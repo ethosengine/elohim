@@ -1169,6 +1169,12 @@ fn classify(entry: &ResolvedEntry, release_cid: &str, discipline: &AdoptionDisci
     if !has_outcome(SoakVerdict::Pass) {
         return Verdict::Unresolved;
     }
+    if !entry.shows_wait_of(discipline.soak_secs) {
+        return Verdict::Pending {
+            agent: issuer.to_string(),
+            why: "its report does not show the whole wait that the release asks for",
+        };
+    }
 
     Verdict::Qualifies {
         agent: issuer.to_string(),
@@ -1194,6 +1200,9 @@ struct ResolvedEntry {
     discriminator: Option<String>,
     outcome: Option<String>,
     device_archetype: Option<String>,
+    /// Whole seconds from the start to the end of the reported window. `None` when
+    /// either end is missing or is no RFC 3339 time.
+    window_secs: Option<i64>,
     revocation: Option<Revocation>,
 }
 
@@ -1202,6 +1211,11 @@ impl From<&ProvenAttestationWire> for ResolvedEntry {
         let meta: serde_json::Value = serde_json::from_str(&wire.metadata_json).unwrap_or_default();
         let s = |object: &serde_json::Value, key: &str| object[key].as_str().map(str::to_string);
         let pe = &meta["proof_evidence"];
+        let time = |key: &str| {
+            pe["soakWindow"][key]
+                .as_str()
+                .and_then(|text| chrono::DateTime::parse_from_rfc3339(text).ok())
+        };
         // A null block is a malformed one, not a missing one.
         let revocation = meta
             .get("revocation")
@@ -1223,6 +1237,9 @@ impl From<&ProvenAttestationWire> for ResolvedEntry {
             discriminator: s(pe, "kind"),
             outcome: s(pe, "outcome"),
             device_archetype: s(pe, "deviceArchetype"),
+            window_secs: time("start")
+                .zip(time("end"))
+                .map(|(start, end)| end.signed_duration_since(start).num_seconds()),
             revocation: Revocation::read(
                 revocation,
                 &wire.title,
@@ -1244,6 +1261,15 @@ impl ResolvedEntry {
     /// does not speak in its place.
     fn is_soak_report(&self) -> bool {
         self.discriminator.as_deref() == Some(SOAK_DISCRIMINATOR)
+    }
+
+    /// Whether the reported window is at least as long as the wait the release asks for.
+    /// A release that asks for no wait needs no window.
+    ///
+    /// The issuer wrote both times. This finds a report made too early, not a false one.
+    fn shows_wait_of(&self, soak_secs: u64) -> bool {
+        let shown = self.window_secs.and_then(|secs| u64::try_from(secs).ok());
+        soak_secs == 0 || shown.is_some_and(|secs| secs >= soak_secs)
     }
 }
 
@@ -1565,6 +1591,10 @@ mod tests {
                 "releaseCid": release,
                 "deviceArchetype": archetype,
                 "outcome": outcome,
+                "soakWindow": {
+                    "start": "2026-09-01T10:00:00Z",
+                    "end": "2026-09-01T10:30:00Z",
+                },
             },
         })
     }
@@ -1648,11 +1678,13 @@ mod tests {
     fn every_shared_case_gives_the_expected_count_in_both_orders() {
         let shared = vote_cases();
         let text = |value: &serde_json::Value| value.as_str().expect("a text").to_string();
-        let discipline = discipline(1, &text(&shared["builder"]));
+        let mut discipline = discipline(1, &text(&shared["builder"]));
         assert_eq!(shared["release"], "release-abc");
         let cases = shared["cases"].as_array().expect("a list of cases");
         assert!(!cases.is_empty());
         for case in cases {
+            let wait = case.get("soakSecs").unwrap_or(&shared["soakSecs"]);
+            discipline.soak_secs = wait.as_u64().expect("a number of seconds");
             let names = case["attestations"].as_array().expect("a list of names");
             let mut rows: Vec<_> = names
                 .iter()

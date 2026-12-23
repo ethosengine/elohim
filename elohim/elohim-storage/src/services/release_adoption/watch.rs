@@ -1367,7 +1367,7 @@ impl AdoptionController {
                     .get("pendingRestart")
                     .and_then(serde_json::Value::as_bool)
                     .unwrap_or(false);
-                state::record_applied(
+                let application = state::record_applied(
                     channel_id,
                     AppliedRelease {
                         cid: receipt.release_cid.clone(),
@@ -1384,13 +1384,14 @@ impl AdoptionController {
                 // deferred by the channel's own declared soak window rather
                 // than fired here, because an attestation authored at t=apply
                 // would attest a window that never ran.
-                if let Some(soak) = self.soak.as_ref() {
+                if let Some((soak, application)) = self.soak.as_ref().zip(application) {
                     super::apply::spawn_soak_observer(
                         soak.clone(),
                         channel_id.to_string(),
                         receipt.release_cid.clone(),
                         soak_secs,
-                        receipt.clone(),
+                        application,
+                        receipt.applied_at_unix,
                     );
                 }
                 Verdict::Applied {

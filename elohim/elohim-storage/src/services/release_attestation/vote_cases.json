@@ -3,8 +3,9 @@
     "Rows of get_proven_attestations_for_subject and the count they give. The storage reader",
     "and genesis/a2o/scripts/release-votes.ts both run every case, in this order and reversed.",
     "Each row is `row` with the named fields replaced, also inside metadata; metadata is sent as",
-    "the text metadata_json."
+    "the text metadata_json. A case waits `soakSecs` of its own, or else the one of the file."
   ],
+  "soakSecs": 1800,
   "release": "release-abc",
   "builder": "uhCAkBuilder",
   "row": {
@@ -23,7 +24,11 @@
         "kind": "release-soak",
         "releaseCid": "release-abc",
         "deviceArchetype": "home-server",
-        "outcome": "pass"
+        "outcome": "pass",
+        "soakWindow": {
+          "start": "2026-09-01T10:00:00Z",
+          "end": "2026-09-01T10:30:00Z"
+        }
       },
       "evidence_json": {
         "summary_metric": {
@@ -37,6 +42,15 @@
   },
   "attestations": {
     "pass at 3": {},
+    "pass at 8, one second short": {"cid": "pass-8-short", "metadata": {"proof_evidence": {"soakWindow": {"end": "2026-09-01T10:29:59Z"}}}, "issued_seq": 8},
+    "pass at 8, half a second short": {"cid": "pass-8-half", "metadata": {"proof_evidence": {"soakWindow": {"end": "2026-09-01T10:29:59.500Z"}}}, "issued_seq": 8},
+    "pass at 8, the whole wait in another zone": {"cid": "pass-8-zone", "metadata": {"proof_evidence": {"soakWindow": {"end": "2026-09-01T12:30:00+02:00"}}}, "issued_seq": 8},
+    "pass at 8, ends before it starts": {"cid": "pass-8-reversed", "metadata": {"proof_evidence": {"soakWindow": {"end": "2026-09-01T09:00:00Z"}}}, "issued_seq": 8},
+    "pass at 8, no window": {"cid": "pass-8-none", "metadata": {"proof_evidence": {"soakWindow": null}}, "issued_seq": 8},
+    "pass at 8, no end": {"cid": "pass-8-open", "metadata": {"proof_evidence": {"soakWindow": {"end": null}}}, "issued_seq": 8},
+    "pass at 8, an end that is no time": {"cid": "pass-8-text", "metadata": {"proof_evidence": {"soakWindow": {"end": "later"}}}, "issued_seq": 8},
+    "fail at 8, no window": {"cid": "fail-8-none", "metadata": {"proof_evidence": {"outcome": "fail", "soakWindow": null}}, "issued_seq": 8},
+    "the builder's pass, no window": {"cid": "builder-none", "content_id": "attest-attestation:device-health-uhCAkBuilder-release-abc", "issuer_cid": "uhCAkBuilder", "metadata": {"proof_evidence": {"soakWindow": null}}, "issued_seq": 8},
     "pass at 8": {"cid": "pass-8", "issued_seq": 8},
     "fail at 3": {"cid": "fail-3", "metadata": {"proof_evidence": {"outcome": "fail"}}},
     "fail at 8": {"cid": "fail-8", "metadata": {"proof_evidence": {"outcome": "fail"}}, "issued_seq": 8},
@@ -97,6 +111,80 @@
     "pass titled as a revocation, without a description": {"cid": "titled-bare", "title": "Revocation: Release soak: release-abc on home-server", "description": "", "issued_seq": 10}
   },
   "cases": [
+    {
+      "name": "a pass one second short of the wait is pending, and an earlier full one does not speak",
+      "attestations": ["pass at 3", "pass at 8, one second short"],
+      "unproven": 0,
+      "expected": {"qualifying": 0, "total": 1, "builderExcluded": 0, "failed": 0, "provenanceMismatched": 0, "unresolved": 1, "byArchetype": {}}
+    },
+    {
+      "name": "a pass a fraction short of the wait is pending",
+      "attestations": ["pass at 8, half a second short"],
+      "unproven": 0,
+      "expected": {"qualifying": 0, "total": 1, "builderExcluded": 0, "failed": 0, "provenanceMismatched": 0, "unresolved": 1, "byArchetype": {}}
+    },
+    {
+      "name": "times in another zone show the same wait",
+      "attestations": ["pass at 8, the whole wait in another zone"],
+      "unproven": 0,
+      "expected": {"qualifying": 1, "total": 1, "builderExcluded": 0, "failed": 0, "provenanceMismatched": 0, "unresolved": 0, "byArchetype": {"home-server": 1}}
+    },
+    {
+      "name": "a pass that ends before it starts is pending",
+      "attestations": ["pass at 8, ends before it starts"],
+      "unproven": 0,
+      "expected": {"qualifying": 0, "total": 1, "builderExcluded": 0, "failed": 0, "provenanceMismatched": 0, "unresolved": 1, "byArchetype": {}}
+    },
+    {
+      "name": "a pass without a window is pending",
+      "attestations": ["pass at 8, no window"],
+      "unproven": 0,
+      "expected": {"qualifying": 0, "total": 1, "builderExcluded": 0, "failed": 0, "provenanceMismatched": 0, "unresolved": 1, "byArchetype": {}}
+    },
+    {
+      "name": "a pass without an end is pending",
+      "attestations": ["pass at 8, no end"],
+      "unproven": 0,
+      "expected": {"qualifying": 0, "total": 1, "builderExcluded": 0, "failed": 0, "provenanceMismatched": 0, "unresolved": 1, "byArchetype": {}}
+    },
+    {
+      "name": "a pass with an unreadable end is pending",
+      "attestations": ["pass at 8, an end that is no time"],
+      "unproven": 0,
+      "expected": {"qualifying": 0, "total": 1, "builderExcluded": 0, "failed": 0, "provenanceMismatched": 0, "unresolved": 1, "byArchetype": {}}
+    },
+    {
+      "name": "a full pass after a short one counts",
+      "attestations": ["pass at 8, one second short", "pass at 12"],
+      "unproven": 0,
+      "expected": {"qualifying": 1, "total": 1, "builderExcluded": 0, "failed": 0, "provenanceMismatched": 0, "unresolved": 0, "byArchetype": {"home-server": 1}}
+    },
+    {
+      "name": "a fail counts whatever its window",
+      "attestations": ["pass at 3", "fail at 8, no window"],
+      "unproven": 0,
+      "expected": {"qualifying": 0, "total": 1, "builderExcluded": 0, "failed": 1, "provenanceMismatched": 0, "unresolved": 0, "byArchetype": {}}
+    },
+    {
+      "name": "the builder stays excluded whatever its window",
+      "attestations": ["the builder's pass, no window"],
+      "unproven": 0,
+      "expected": {"qualifying": 0, "total": 1, "builderExcluded": 1, "failed": 0, "provenanceMismatched": 0, "unresolved": 0, "byArchetype": {}}
+    },
+    {
+      "name": "a release that asks for no wait needs no window",
+      "soakSecs": 0,
+      "attestations": ["pass at 8, no window"],
+      "unproven": 0,
+      "expected": {"qualifying": 1, "total": 1, "builderExcluded": 0, "failed": 0, "provenanceMismatched": 0, "unresolved": 0, "byArchetype": {"home-server": 1}}
+    },
+    {
+      "name": "a wait over a day is not met by a shorter window",
+      "soakSecs": 172800,
+      "attestations": ["pass at 3"],
+      "unproven": 0,
+      "expected": {"qualifying": 0, "total": 1, "builderExcluded": 0, "failed": 0, "provenanceMismatched": 0, "unresolved": 1, "byArchetype": {}}
+    },
     {
       "name": "a later fail replaces a pass",
       "attestations": ["pass at 3", "fail at 8"],

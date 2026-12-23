@@ -161,6 +161,7 @@ mod tests {
                     release_cid: Some(cid.clone()),
                     discriminator: Some(SOAK_DISCRIMINATOR.into()),
                     outcome: Some("pass".into()),
+                    window_secs: Some(1),
                     ..Default::default()
                 },
                 &cid,

@@ -121,6 +121,8 @@ interface Entry {
   discriminator: string | null;
   outcome: string | null;
   archetype: string | null;
+  /** Whole seconds of the reported window. `null` when an end is missing or is no time. */
+  windowSecs: number | null;
   revocation: Revocation | null;
 }
 
@@ -146,6 +148,17 @@ function readRevocation(metadata: unknown, row: ProvenAttestation): Revocation |
   return hasOldShape ? { ambiguous: true } : null;
 }
 
+const RFC3339 = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?(Z|[+-]\d\d:\d\d)$/;
+
+function readWindow(window: unknown): number | null {
+  const [start, end] = ['start', 'end'].map(key => {
+    const time = text(window, key) ?? '';
+    return RFC3339.test(time) ? Date.parse(time) : Number.NaN;
+  });
+  const secs = Math.trunc((end - start) / 1000);
+  return Number.isNaN(secs) ? null : secs;
+}
+
 function readEntry(row: ProvenAttestation, releaseCid: string): Entry {
   let metadata: unknown = null;
   try {
@@ -163,6 +176,7 @@ function readEntry(row: ProvenAttestation, releaseCid: string): Entry {
     discriminator: text(proof, 'kind'),
     outcome: text(proof, 'outcome'),
     archetype: text(proof, 'deviceArchetype'),
+    windowSecs: readWindow(field(proof, 'soakWindow')),
     revocation: readRevocation(metadata, row),
   };
 }
@@ -211,23 +225,29 @@ function judgeIssuer(
   agent: string,
   entries: Entry[],
   releaseCid: string,
-  builderAgent: string | null
+  builderAgent: string | null,
+  soakSecs: number
 ): Verdict | undefined {
   if (!entries.some(entry => entry.ownId)) {
     // A re-authored copy speaks only when the issuer has nothing under its own id.
     const copy = newestPlace(entries.filter(entry => !entry.row.withdrawn));
-    return copy && classify(copy, releaseCid, builderAgent);
+    return copy && classify(copy, releaseCid, builderAgent, soakSecs);
   }
   // One that names no release, or another, still decides: classify calls it unresolved.
   const isReport = (entry: Entry) => entry.ownId && entry.discriminator === SOAK_DISCRIMINATOR;
   const newest = newestOf(entries, isReport) ?? newestOf(entries, entry => entry.ownId);
   if (newest === undefined || 'withdrawn' in newest) return undefined;
-  if ('entry' in newest) return classify(newest.entry, releaseCid, builderAgent);
+  if ('entry' in newest) return classify(newest.entry, releaseCid, builderAgent, soakSecs);
   if (agent === builderAgent) return { v: 'excluded', agent };
   return { v: 'unresolved', why: `the vote of ${agent} is pending: ${newest.pending}` };
 }
 
-function classify(entry: Entry, releaseCid: string, builderAgent: string | null): Verdict {
+function classify(
+  entry: Entry,
+  releaseCid: string,
+  builderAgent: string | null,
+  soakSecs: number
+): Verdict {
   const agent = entry.row.issuer_cid;
   if (!entry.ownId) return { v: 'provenance-mismatch', agent };
   if (entry.subjectCid !== releaseCid || entry.releaseCid !== releaseCid)
@@ -238,6 +258,12 @@ function classify(entry: Entry, releaseCid: string, builderAgent: string | null)
   if (entry.outcome === 'fail') return { v: 'failed', agent };
   if (entry.outcome !== 'pass')
     return { v: 'unresolved', why: `${entry.row.cid} has no known outcome` };
+  // The issuer wrote both times: this finds a report made too early, not a false one.
+  if (soakSecs > 0 && (entry.windowSecs === null || entry.windowSecs < soakSecs))
+    return {
+      v: 'unresolved',
+      why: `the report of ${agent} does not show ${soakSecs} s of waiting`,
+    };
   return { v: 'qualifies', agent, archetype: entry.archetype ?? 'unknown' };
 }
 
@@ -245,7 +271,8 @@ function classify(entry: Entry, releaseCid: string, builderAgent: string | null)
 export function judge(
   read: ProvenAttestations,
   releaseCid: string,
-  builderAgent: string | null
+  builderAgent: string | null,
+  soakSecs: number
 ): Verdict[] {
   const byIssuer = new Map<string, Entry[]>();
   for (const row of read.attestations) {
@@ -256,7 +283,7 @@ export function judge(
   }
   const verdicts: Verdict[] = [];
   for (const [agent, entries] of byIssuer) {
-    const verdict = judgeIssuer(agent, entries, releaseCid, builderAgent);
+    const verdict = judgeIssuer(agent, entries, releaseCid, builderAgent, soakSecs);
     if (verdict) verdicts.push(verdict);
   }
   for (let i = 0; i < read.unproven; i++)
@@ -346,30 +373,39 @@ async function readProven(call: ZomeCall, releaseCid: string): Promise<ProvenAtt
  * so a wrong name leaves out the wrong agent. The count is no approval: only the count of
  * elohim-storage, which reads the builder from the signed release, approves.
  *
+ * `soakSecs` is the caller's word too: the wait that the release asks for. A passing
+ * report that does not show it is unresolved. 0 looks at no window.
+ *
  * A conductor on an older coordinator lacks the function. The call then fails and
  * so does this: a count from the older, unproven read would be no evidence.
  */
 export async function countQualifying(
   call: ZomeCall,
   releaseCid: string,
-  builderAgent: string
+  builderAgent: string,
+  soakSecs: number
 ): Promise<{ votes: ReleaseVotes; verdicts: Verdict[] }> {
   // A caller in JavaScript can pass anything.
   const named: unknown = builderAgent;
   if (typeof named !== 'string' || named.trim() === '')
     throw new Error('this count needs the builder of the release');
+  if (!Number.isSafeInteger(soakSecs) || soakSecs < 0)
+    throw new Error('this count needs the wait of the release in whole seconds');
   const read = await readProven(call, releaseCid);
-  const verdicts = judge(read, releaseCid, builderAgent);
+  const verdicts = judge(read, releaseCid, builderAgent, soakSecs);
   return { votes: countVotes(read, verdicts), verdicts };
 }
 
-/** Reads through one conductor and counts with nobody excluded. It decides nothing. */
+/**
+ * Reads through one conductor and counts with nobody excluded and no wait checked. It
+ * decides nothing.
+ */
 export async function countUnfiltered(
   call: ZomeCall,
   releaseCid: string
 ): Promise<UnfilteredCount> {
   const read = await readProven(call, releaseCid);
-  const verdicts = judge(read, releaseCid, null);
+  const verdicts = judge(read, releaseCid, null, 0);
   const votes = countVotes(read, verdicts);
   return {
     diagnosticOnly: true,
