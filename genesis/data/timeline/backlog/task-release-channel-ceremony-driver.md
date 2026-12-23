@@ -236,3 +236,15 @@ against without re-running the write path.
   so a caller may declare the other's version. Not seen. Shem's suggestion: also compare the row's
   `dhtAnchorHash` from before the PATCH; a PATCH answer that carried the authored action itself would
   close it.
+- **Smaller limits from Astra's two reviews of the ceremony repairs**, none of them a wrong success:
+  - The script tells "this peer lacks the authority" from the zome's sentence. A stable marker on
+    those refusals would be safer, and `am_i_bootstrap_steward().unwrap_or(false)` in
+    `declare_earned_canonical_head` turns a failed lookup into that same refusal (zome change).
+  - `isSourceChainHeadMovedError` matches a phrase anywhere in an error, so an id containing it
+    costs four needless retries.
+  - The mandate names the lineage root of the version; with two roots under one id the zome expects
+    the canonical one and refuses.
+  - `--delegation` takes one delegation document, not the `grants.json` that `device-ceremony.ts`
+    writes; the help text does not say so.
+  - The browser step of the delivery story checks the build's token in the frame, not the frame's
+    address.
