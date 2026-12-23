@@ -131,7 +131,8 @@ fn row_03_a_result_that_names_no_declaration_cannot_graduate() {
 
 #[test]
 fn row_04_a_policy_that_is_not_the_spaces_own_or_can_never_be_met_is_invalid() {
-    let changes: [(&str, fn(&mut World)); 9] = [
+    type Change = (&'static str, fn(&mut World));
+    let changes: [Change; 9] = [
         ("a real witness policy of another space", |world| {
             world.witness_mut().space = action("another-space");
         }),
@@ -350,6 +351,9 @@ fn row_16_seats_without_a_majority_or_a_person_each_are_weak() {
     let mut world = World::passing();
     world.witness_mut().seats[1] = vec![agent("nobody")];
     assert_eq!(world.codes(), [Code::WitnessPolicyWeak]);
+    // That is a finding of a whole read only. A read cut short does not weaken the policy.
+    world.cut.insert("roots of a key");
+    world.unmeasured();
 }
 
 #[test]

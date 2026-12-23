@@ -135,7 +135,8 @@ fn a_decision_with_one_public_choice_changed_is_not_the_signed_one() {
         signature.check(domain, EPOCH, &bytes),
         SignatureCheck::Verified
     );
-    let changes: [(&str, fn(&mut Decision)); 4] = [
+    type Change = (&'static str, fn(&mut Decision));
+    let changes: [Change; 4] = [
         ("author", |decision| decision.author_agent = agent("eli")),
         ("reach", |decision| decision.target_reach = Reach::Public),
         ("deadline", |decision| decision.mint_by += 1),
