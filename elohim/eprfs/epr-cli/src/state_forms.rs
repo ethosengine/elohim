@@ -59,7 +59,8 @@ const READS: &[&str] = &[
     // `.eprfs/status/participants/<handle>.jsonl`: one roster row and its CID per line.
     "participant-roster/v1",
     // The same file with `signerBinding` rows. One such row fails the whole roster for a release
-    // that does not list this form, so none is written until every admitted device reads it.
+    // that does not list this form, so none is written until every admitted device reads it: the
+    // name in `WRITES` is what lets `epr actor device signer --append` write to a checkout.
     "participant-roster/v2",
     // The signed statement at `channel/binding`, in `lane-freeze-v1.json` and
     // `lane-stage-v1.json`, and inside each row of the statement cache.
@@ -90,6 +91,12 @@ const WRITES: &[&str] = &[
     "statement-cache/v1",
     "storage-variant-set/v1",
 ];
+
+/// Whether this release writes `form`. A writer that must wait for every device's reader asks here
+/// before it writes.
+pub(crate) fn writes(form: &str) -> bool {
+    WRITES.contains(&form)
+}
 
 /// How another epr is asked for its forms.
 const FORMS_QUESTION: [&str; 3] = ["state", "forms", "--json"];

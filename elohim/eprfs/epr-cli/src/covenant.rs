@@ -347,6 +347,12 @@ impl Brit {
     }
 }
 
+/// The public half of the key Brit signs with in the clone of `repo`, in hex, as Brit answers it.
+/// `None` when the clone has no key yet; asking never makes one.
+pub(crate) fn repository_signer(repo: &Path) -> CovResult<Option<String>> {
+    Brit::resolve(repo, "")?.repository_signer()
+}
+
 struct Put {
     kind: &'static str,
     party: String,

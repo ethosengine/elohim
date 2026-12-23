@@ -32,8 +32,10 @@
 //! joins through the three-command ceremony `device enroll | authorize | bind`, in which both
 //! devices sign the same binding row and no key ever crosses. A witness is contestable
 //! (`contest`), and the human may always claim for themselves (`claim --as human:<handle>`, now
-//! signed by the device too). None of it is a gate: the signature is evidence a later reader can
-//! check, and standing only feeds attribution (`standing_on_device`).
+//! signed by the device too). `device signer` makes the row that binds this clone's Brit key to the
+//! device, signed by both keys; it is not written to a checkout yet. None of it is a gate: the
+//! signature is evidence a later reader can check, and standing only feeds attribution
+//! (`standing_on_device`).
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -53,6 +55,9 @@ use sha2::{Digest, Sha256};
 
 use crate::device_key::{self, DeviceKey};
 use crate::flow::{head_commit_provenance, short_cid};
+
+mod signer;
+pub use signer::{device_signer, BritKey, SignerAct, SignerAsk, SignerOutcome};
 
 /// Where the tracked participant rosters live, one `<handle>.jsonl` per human handle.
 pub(crate) const PARTICIPANTS_REL: &str = ".eprfs/status/participants";
@@ -246,7 +251,8 @@ pub fn run(args: &[String]) -> ActorResult<ExitCode> {
 }
 
 /// `epr actor device enroll | authorize | bind` — the three-command ceremony (ruling R-P8) —
-/// `endpoint`, which names this device's iroh node id on the roster (spec §3.1), and
+/// `endpoint`, which names this device's iroh node id on the roster (spec §3.1), `signer`, which
+/// makes the row binding this clone's Brit key to this device ([`device_signer`]), and
 /// `persistence`, which reads (or, with `--declare durable-home`, records) the basis on which this
 /// device's key directory counts as persistent envelope storage.
 ///
@@ -315,6 +321,24 @@ fn run_device(args: &[String]) -> ActorResult<ExitCode> {
             );
             Ok(ExitCode::SUCCESS)
         }
+        "signer" => {
+            // `--append` belongs to this verb alone, so no other verb accepts it.
+            let mut args = args[1..].to_vec();
+            let given = args.len();
+            args.retain(|arg| arg != "--append");
+            let append = args.len() != given;
+            let (opts, rest) = parse_global(&args)?;
+            let again = rest.iter().any(|arg| arg == "--again");
+            let handle = take_opt(&rest, "--handle")?;
+            // Neither key is made here: a key minted now stands on no roster.
+            let device = DeviceKey::load(&device_key::resolve_path()?)?;
+            let brit = BritKey::of_clone(&opts.root)?;
+            let ask = SignerAsk { again, append };
+            let outcome = device_signer(&opts.root, handle.as_deref(), &device, &brit, ask)?;
+            println!("{}", serde_json::to_string_pretty(&outcome)?);
+            eprintln!("{}", outcome.summary());
+            Ok(ExitCode::SUCCESS)
+        }
         "contest" => {
             // `--device` takes a value here (elsewhere in `actor` it is a bare flag).
             let mut args = args[1..].to_vec();
@@ -369,12 +393,12 @@ fn run_device(args: &[String]) -> ActorResult<ExitCode> {
         }
         other => {
             Err(ActorError::InvalidArguments(format!(
-            "unknown device verb `{other}`{} — enroll | authorize | bind | endpoint | contest | \
-             persistence\n{}",
+            "unknown device verb `{other}`{} — enroll | authorize | bind | endpoint | signer | \
+             contest | persistence\n{}",
             crate::hint::did_you_mean(
                 other,
                 "epr actor device",
-                &["enroll", "authorize", "bind", "endpoint", "contest", "persistence"]
+                &["enroll", "authorize", "bind", "endpoint", "signer", "contest", "persistence"]
             ),
             usage()
         )))
@@ -2323,7 +2347,6 @@ pub fn steward_lineage(
     did: &str,
     key_file: &Path,
 ) -> ActorResult<StewardLineage> {
-    let verifier = verifier();
     let handle = match handle {
         Some(handle) => {
             Roster::new(handle)?;
@@ -2337,7 +2360,18 @@ pub fn steward_lineage(
             roster_rel(&handle)
         )));
     }
-    let roster = read_roster(root, &handle)?;
+    let chain_root = lineage_root(&read_roster(root, &handle)?, &handle, did, key_file)?;
+    Ok(StewardLineage {
+        roster: roster_file(root, &handle),
+        handle,
+        chain_root,
+    })
+}
+
+/// The chain root of `handle`'s `roster` as this device may act on it: `did` stands there, and the
+/// root is the one this device pinned (R-P15), if it pinned one.
+fn lineage_root(roster: &Roster, handle: &str, did: &str, key_file: &Path) -> ActorResult<String> {
+    let verifier = verifier();
     if roster.device_standing_row(did, &verifier).is_none() {
         return Err(ActorError::InvalidArguments(format!(
             "this device ({}) does not stand on {handle}'s roster — witness it or bind it first",
@@ -2347,7 +2381,7 @@ pub fn steward_lineage(
     let chain_root = roster
         .chain_root(&verifier)
         .ok_or_else(|| ActorError::InvalidArguments("the roster has no chain root".into()))?;
-    if let Some(pin) = device_key::read_root_pin(key_file, &handle)? {
+    if let Some(pin) = device_key::read_root_pin(key_file, handle)? {
         if pin != chain_root {
             return Err(ActorError::InvalidArguments(format!(
                 "{handle}'s roster here has chain root {} but this device pinned {} — the \
@@ -2357,11 +2391,7 @@ pub fn steward_lineage(
             )));
         }
     }
-    Ok(StewardLineage {
-        roster: roster_file(root, &handle),
-        handle,
-        chain_root,
-    })
+    Ok(chain_root)
 }
 
 /// How this device stands for its steward's channel in the checkout at `root` (spec §3.1, §3.4).
@@ -2996,6 +3026,7 @@ pub fn usage() -> String {
      | device authorize <request-json-or-path> [--root DIR]\n  \
      | device bind <authorization-json-or-path> [--root DIR]\n  \
      | device endpoint --node-id <iroh-node-id> [--handle <handle>] [--root DIR]\n  \
+     | device signer [--handle <handle>] [--again] [--append] [--root DIR]\n  \
      | device contest --device <did:key> --basis \"<line>\" [--handle <handle>] [--root DIR]\n  \
      | device persistence [--declare durable-home]\n\
      >\n\
@@ -3060,6 +3091,7 @@ mod tests {
             "device enroll",
             "authorize",
             "bind",
+            "device signer",
         ] {
             assert!(
                 err.to_string().contains(verb),
