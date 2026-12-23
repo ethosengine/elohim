@@ -17803,10 +17803,11 @@ pub fn get_proven_attestations_for_subject(
     attestation::get_proven_attestations_for_subject(&subject_cid)
 }
 
-/// Query a governance action Content entry and all of its child vote attestations.
+/// Query a governance action Content entry and the votes on it that stand.
 ///
 /// Resolves the parent via its CID (entry hash), then walks the `GovernanceActionChild`
-/// links from the StringAnchor keyed by `parent_cid` and returns the tally-ready struct.
+/// links from the StringAnchor keyed by `parent_cid`. A vote is listed for the issuer
+/// that created and linked it; the others are withheld, logged and counted.
 #[hdk_extern]
 pub fn get_governance_action_with_children(
     parent_cid: String,
