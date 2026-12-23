@@ -115,8 +115,8 @@ pub enum ParticipantRow {
     /// and the key's holder agrees to be that device's. One half is no binding. A device may have
     /// many such keys, so there is no `seq`; the key stops counting when a standing device
     /// contests the row, and the contest covers every row with the same signed body. Only that
-    /// contest's own author can withdraw it, and retiring the author does not lift it; otherwise
-    /// both keys sign a new row.
+    /// contest's own author can withdraw it, and only while it stands; retiring the author does not
+    /// lift it. Otherwise both keys sign a new row.
     /// [`read_signer`] is the read, and names the limits.
     SignerBinding {
         handle: String,
@@ -1203,9 +1203,9 @@ impl Roster {
     /// never counts, so retiring the author of a revocation revives no key. A signer row contests
     /// nothing, so no device's standing depends on this.
     ///
-    /// A contest here is undone only by its own author's withdrawal, never by another device's
-    /// counter-contest. Otherwise the way back is a new row, which both keys sign, and a standing
-    /// device's contest of the old one.
+    /// A contest here is undone only by its own author's withdrawal, while that author stands, and
+    /// never by another device's counter-contest. Otherwise the way back is a new row, which both
+    /// keys sign, and a standing device's contest of the old one.
     ///
     /// A contest rejects every row with the signed body of the row it names. A CID covers the
     /// signatures, and one Ed25519 key can make many valid signatures over one body. So the holder
@@ -1251,7 +1251,14 @@ impl Roster {
         for cids in bodies.into_values() {
             let mut by = Vec::new();
             for cid in &cids {
-                by.extend(unwithdrawn(cid, None, contests, &authors, &mut decided));
+                by.extend(unwithdrawn(
+                    cid,
+                    None,
+                    contests,
+                    &authors,
+                    &standing,
+                    &mut decided,
+                ));
             }
             if by.iter().any(|device| standing.contains(device)) {
                 decided.rejected.extend(cids.iter().cloned());
@@ -1581,15 +1588,16 @@ struct SignerPlane {
 }
 
 /// The signers of the contests of `target` that nobody withdrew. `author` is who signed `target`
-/// when it is itself a contest: then only a contest by the same signer, a withdrawal, counts. Each
-/// contest met on the way joins the plane, and joins the rejected when it is withdrawn or does not
-/// count. A row can only name CIDs that existed before it, so the walk ends; the plane keeps it
+/// when it is itself a contest: then only a contest by the same signer, a withdrawal, counts, and
+/// only while that signer stands: a retired device's key may be in other hands. Each contest met on
+/// the way joins the plane, and joins the rejected when it is withdrawn or does not count. A row can only name CIDs that existed before it, so the walk ends; the plane keeps it
 /// from walking a contest twice.
 fn unwithdrawn<'a>(
     target: &str,
     author: Option<&str>,
     contests: &HashMap<String, Vec<String>>,
     authors: &BTreeMap<String, &'a str>,
+    standing: &BTreeSet<&str>,
     decided: &mut SignerPlane,
 ) -> Vec<&'a str> {
     let mut found = Vec::new();
@@ -1598,8 +1606,10 @@ fn unwithdrawn<'a>(
             continue;
         };
         if decided.plane.insert(contest.clone()) {
-            let withdrawals = unwithdrawn(contest, Some(by), contests, authors, decided);
-            if !withdrawals.is_empty() || author.is_some_and(|author| author != by) {
+            let withdrawals = unwithdrawn(contest, Some(by), contests, authors, standing, decided);
+            if !withdrawals.is_empty()
+                || author.is_some_and(|author| author != by || !standing.contains(by))
+            {
                 decided.rejected.insert(contest.clone());
             }
         }
@@ -3501,6 +3511,27 @@ mod tests {
                 one_device(&b, &again)
             );
         }
+    }
+
+    #[test]
+    fn a_retired_author_does_not_withdraw_its_revocation() {
+        let (a, b, c) = three();
+        let k = device("KeyK", 7);
+        let v = verifier(&[&a, &b, &c, &k]);
+        let (mut rows, [_, _, bind_c]) = three_device_rows(&a, &b, &c);
+        let bound = signer_row(&a, &b, &k, "nonce-1");
+        let revoked = contest(&cid_of(&bound), &c);
+        let withdrawn = contest(&cid_of(&revoked), &c);
+        rows.extend([bound.clone(), revoked, withdrawn]);
+        assert_eq!(
+            read_in_every_order(&rows, &a, &k, &v),
+            one_device(&b, &bound)
+        );
+        rows.push(contest(&bind_c, &a));
+        assert_eq!(
+            read_in_every_order(&rows, &a, &k, &v),
+            SignerReading::UnboundSigner
+        );
     }
 
     #[test]
