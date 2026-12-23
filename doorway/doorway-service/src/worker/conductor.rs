@@ -215,23 +215,20 @@ impl ConductorConnection {
         conn
     }
 
-    /// Send a request to the conductor and wait for response. The timeout covers
-    /// the wait for room in the queue as well as the wait for the answer.
+    /// Send a request to the conductor and wait for response
     pub async fn request(&self, data: Vec<u8>, timeout_ms: u64) -> Result<Vec<u8>> {
         let (response_tx, response_rx) = oneshot::channel();
 
-        let answer = async {
-            self.tx
-                .send((data, response_tx))
-                .await
-                .map_err(|_| DoorwayError::Holochain("Conductor connection closed".into()))?;
-            response_rx
-                .await
-                .map_err(|_| DoorwayError::Holochain("Response channel closed".into()))
-        };
-        timeout(Duration::from_millis(timeout_ms), answer)
+        self.tx
+            .send((data, response_tx))
             .await
-            .unwrap_or_else(|_| Err(DoorwayError::Holochain("Request timeout".into())))
+            .map_err(|_| DoorwayError::Holochain("Conductor connection closed".into()))?;
+
+        match timeout(Duration::from_millis(timeout_ms), response_rx).await {
+            Ok(Ok(response)) => Ok(response),
+            Ok(Err(_)) => Err(DoorwayError::Holochain("Response channel closed".into())),
+            Err(_) => Err(DoorwayError::Holochain("Request timeout".into())),
+        }
     }
 
     /// Check if connected
@@ -285,6 +282,10 @@ async fn connection_loop(
 
         if token_minter.is_some() && token_slot.read().await.is_none() {
             remint_if_due(&token_minter, &token_slot, &mut last_remint).await;
+            // The handle may have been dropped meanwhile; the top of the loop ends it.
+            if rx.is_closed() {
+                continue;
+            }
         }
         let owed_token = token_minter.is_some() && token_slot.read().await.is_none();
 
@@ -348,7 +349,10 @@ async fn connection_loop(
             }
             Err(e) => {
                 error!("Failed to connect to conductor: {}", e);
-                crate::metrics::inc_reconnect(crate::metrics::REASON_CONNECT_REFUSED);
+                // Without a token nothing was dialled, so nothing was refused.
+                if !owed_token {
+                    crate::metrics::inc_reconnect(crate::metrics::REASON_CONNECT_REFUSED);
+                }
                 Some(backoff.next_after_connect_failure())
             }
         };
