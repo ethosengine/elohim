@@ -153,7 +153,8 @@ function readRevocation(metadata: unknown, row: ProvenAttestation): Revocation |
  * writes it. Any other form is `null`: see `whole_second` of the storage reader.
  */
 function wholeSecond(written: string | null): number | null {
-  const millis = Date.parse(written ?? '');
+  if (written?.length !== '2026-09-01T10:00:00Z'.length) return null;
+  const millis = Date.parse(written);
   if (Number.isNaN(millis)) return null;
   return new Date(millis).toISOString().replace('.000Z', 'Z') === written ? millis / 1000 : null;
 }
