@@ -158,7 +158,7 @@ pub fn parse_followed_channels(raw: &str) -> FollowedChannels {
 ///
 /// **C4.** `None` is a real, reportable answer — "this conductor sees no
 /// election for this channel" — and it is NOT "latest", NOT "nothing exists",
-/// and NOT an error. A channel with no earned head leaves the controller idle.
+/// and NOT an error. An `apply` peer waits on it ([`WaitReason::Declaration`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum HeadTier {

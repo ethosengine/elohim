@@ -233,15 +233,30 @@ impl AdoptionController {
     /// behind it would keep authoring on v2 under a release nobody elected.
     ///
     /// Conservative in every direction that matters. `false` unless this peer
-    /// positively READ an election naming a different, non-lineage release:
-    /// a head it could not resolve, a head whose manifest it could not decode,
-    /// and a head that is another `happ-lineage` crossing all answer `false`,
-    /// because none of them is evidence the household went back.
+    /// positively READ an EARNED election naming a different, non-lineage
+    /// release: a head it could not resolve, a head that is only STAGING or
+    /// that no visible declaration covers, a head whose manifest it could not
+    /// decode or that names another channel, and a head that is another
+    /// `happ-lineage` crossing all answer `false`, because none of them is
+    /// evidence the household went back.
+    ///
+    /// A canary crosses on the staging candidate standing BENEATH the earned
+    /// winner. While that release still stands there, the winner is the head it
+    /// crossed away from, declared earlier, and not an election to go back.
+    ///
+    /// The ceremony's revert authors the prior release and then declares it
+    /// earned, so between those two acts the answer is "not yet". The cost: a
+    /// peer whose coordinator reports no `canonical_earned` never reverts by
+    /// election. It still reverts when the path itself is revoked.
     async fn elected_away_from(&self, origin: &crate::lineage_roles::WindowOrigin) -> bool {
         let Answer::Present(head) = self.resolve_head(&origin.channel_id).await else {
             return false;
         };
-        if head.head_action_hash.0 == origin.release_cid {
+        if head.head_action_hash.0 == origin.release_cid || head.canonical_earned != Some(true) {
+            return false;
+        }
+        let candidate = head.staging_candidate.as_ref();
+        if candidate.is_some_and(|c| c.0 == origin.release_cid) {
             return false;
         }
         let Ok(Some(body)) = extract_release_body(&head.content.metadata_json) else {
@@ -253,7 +268,8 @@ impl AdoptionController {
         // Another crossing is a step FORWARD, not a revert. Only a
         // non-lineage head re-elected over an open window is the going-back
         // shape this arm acts on.
-        manifest.artifact_class != ArtifactClass::HappLineage
+        manifest.channel_id == origin.channel_id
+            && manifest.artifact_class != ArtifactClass::HappLineage
     }
 }
 
@@ -391,6 +407,124 @@ mod tests {
 
         assert!(reverter.calls().is_empty());
         assert_eq!(lineage.app_id_for("node_registry"), "elohim@SIDE");
+    }
+
+    const CHANNEL: &str = "runtime:coordinators:elohim:lineage";
+
+    /// Answers with one release that is not a lineage crossing, `uhCkkPRIOR`.
+    #[derive(Clone, Copy)]
+    struct ElectedAway {
+        earned: Option<bool>,
+        candidate: Option<&'static str>,
+        manifest_channel: &'static str,
+    }
+
+    #[async_trait::async_trait]
+    impl head_reader::HeadReader for ElectedAway {
+        async fn resolve(&self, channel_id: &str) -> Answer<ContentHeadWire> {
+            let mut body: serde_json::Value = serde_json::from_str(include_str!(
+                "../../../../../../genesis/a2o/scripts/__tests__/fixtures/release-manifest-config-epr.json"
+            ))
+            .unwrap();
+            body["channelId"] = serde_json::json!(self.manifest_channel);
+            let metadata = serde_json::json!({"kind": RELEASE_MANIFEST_KIND, "manifest": body});
+            let head = serde_json::from_value(serde_json::json!({
+                "content_id": channel_id,
+                "head_action_hash": "uhCkkPRIOR",
+                "declared_at": 1_700_000_000_000_000i64,
+                "canonical": true,
+                "canonical_earned": self.earned,
+                "staging_candidate": self.candidate,
+                "content": {
+                    "id": channel_id,
+                    "content_type": "concept",
+                    "title": "t",
+                    "description": "d",
+                    "content_format": "markdown",
+                    "reach": "commons",
+                    "metadata_json": metadata.to_string(),
+                },
+            }));
+            Answer::Present(head.expect("ContentHeadWire fixture must deserialize"))
+        }
+    }
+
+    /// **Only an EARNED election goes back.** The path stays active throughout,
+    /// so the channel's election is the one thing that can close the window. A
+    /// STAGING head is simply the next release; `None` is a peer that sees no
+    /// declaration yet, or whose coordinator cannot report one.
+    #[tokio::test]
+    async fn the_revert_arm_follows_only_an_earned_election() {
+        let elected = ElectedAway {
+            earned: Some(true),
+            candidate: None,
+            manifest_channel: CHANNEL,
+        };
+        let cases = [
+            ("earned", elected, true),
+            (
+                "staging",
+                ElectedAway {
+                    earned: Some(false),
+                    ..elected
+                },
+                false,
+            ),
+            (
+                "no declaration",
+                ElectedAway {
+                    earned: None,
+                    ..elected
+                },
+                false,
+            ),
+            (
+                "the canary's own release still stands beneath the winner",
+                ElectedAway {
+                    candidate: Some("uhCkkRELEASE"),
+                    ..elected
+                },
+                false,
+            ),
+            (
+                "another candidate has replaced it",
+                ElectedAway {
+                    candidate: Some("uhCkkNEXT"),
+                    ..elected
+                },
+                true,
+            ),
+            (
+                "the release names another channel",
+                ElectedAway {
+                    manifest_channel: "runtime:config:elohim:commons",
+                    ..elected
+                },
+                false,
+            ),
+        ];
+        for (case, head, reverts) in cases {
+            let dir = tempfile::tempdir().unwrap();
+            let lineage = crossed_window();
+            let reverter = FakeReverter::new(Arc::clone(&lineage));
+            let mut controller =
+                controller_with_revert(dir.path(), Arc::clone(&lineage), Arc::clone(&reverter));
+            controller.heads = Some(Arc::new(head));
+
+            controller
+                .revert_open_windows(|_| async { Answer::Present(revert_evidence("active", None)) })
+                .await;
+
+            let expected = if reverts {
+                vec![(
+                    "node_registry".to_string(),
+                    adoption_revert::RevertTrigger::PriorHeadReelected,
+                )]
+            } else {
+                Vec::new()
+            };
+            assert_eq!(reverter.calls(), expected, "{case}");
+        }
     }
 
     /// **C4 — blindness never reverts.** A path this peer could not read
