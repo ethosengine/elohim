@@ -5134,3 +5134,15 @@ a ready peer with nobody acting.
   as Berth notes instead, which takes minutes for about 20 KB.
 - Next: settle which checks a branch owes when it only carries work to a reviewer. This is the steward's to rule
   on, because it changes what a push skips.
+
+## Row 290 — a retired device can stand again by signing its old row a second time (OPEN; owner: unassigned; 2026-12-23)
+
+- Found in review of F6-signer-read; read in the code, not reproduced by a test. A `Contest` in the participant
+  roster names a row by its CID, and that CID covers the row's signatures. Ed25519 allows many valid signatures by
+  one key over one message. So a retired device can sign the same `Binding` body again, keep the authorizer's old
+  half, and append a row that no contest names. It then stands again, with its endpoint and its signer keys.
+- It needs the retired device's key and a write to the tracked roster, which a reviewer of that change can see.
+- The cure is the rule the signer rows now follow (`signer_plane` in `elohim/epr-rea/src/participants.rs`): a contest
+  of one row covers every row with the same signed body. Apply it in `device_rows` and `device_plane`, for `Genesis`
+  rows too, with a test that holds a second valid signature.
+- Close this before any answer about a signer's device is counted toward reach.
