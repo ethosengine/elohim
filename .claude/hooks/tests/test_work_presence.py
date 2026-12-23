@@ -21,7 +21,8 @@ class WorkPresenceTest(unittest.TestCase):
         self.stub = self.root / 'epr'
         self.stub.write_text('''#!/usr/bin/env python3
 import json, os, sys, time
-time.sleep(float(os.environ["SLOW"]))
+while os.environ["HOLD"] and not os.path.exists("go"):
+    time.sleep(0.02)
 with open("calls", "a") as f:
     print(json.dumps(sys.argv[1:]), file=f)
 sys.stdout.write(os.environ["TEXT"])
@@ -30,16 +31,16 @@ sys.exit(int(os.environ["STATUS"]))
         self.stub.chmod(0o755)
 
     def invoke(self, event='PostToolUse', runtime='codex', text='Coordination (test)', status=0,
-               slow=0, **extra):
+               hold='', **extra):
         rel = f'.{runtime}/hooks/work-presence.py'
         hook = self.root / rel
         hook.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(REPO / rel, hook)
         payload = {'hook_event_name': event, 'session_id': 'parent', **extra}
-        env = {**os.environ, 'EPR_BIN': str(self.stub), 'TEXT': text, 'STATUS': str(status), 'SLOW': str(slow),
+        env = {**os.environ, 'EPR_BIN': str(self.stub), 'TEXT': text, 'STATUS': str(status), 'HOLD': hold,
                'CLAUDE_AGENT_TYPE': '', 'ELOHIM_AGENT_ROLE': ''}
         result = subprocess.run([sys.executable, str(hook), runtime], input=json.dumps(payload),
-                                capture_output=True, text=True, timeout=3, env=env)
+                                capture_output=True, text=True, timeout=60, env=env)
         self.assertEqual(result.returncode, 0, result.stderr)
         if not result.stdout:
             return None
@@ -57,7 +58,7 @@ sys.exit(int(os.environ["STATUS"]))
 
     def settle(self, calls):
         """Wait until the background reading number `calls` has ended."""
-        end = time.time() + 10
+        end = time.time() + 60
         while time.time() < end:
             if len(self.calls()) >= calls and not subprocess.run(
                     ['pgrep', '-f', str(self.root)], capture_output=True, check=False).stdout:
@@ -100,10 +101,11 @@ sys.exit(int(os.environ["STATUS"]))
         self.assertIsNone(self.invoke())
 
     def test_a_tool_call_never_waits_for_the_reading(self):
-        started = time.time()
-        self.assertIsNone(self.invoke(slow=2))
-        self.assertLess(time.time() - started, 1.5)
+        # The reading ends only once `go` exists, so a call that waited for it could not return first.
+        self.addCleanup((self.root / 'go').touch)
+        self.assertIsNone(self.invoke(hold='yes'))
         self.assertEqual(self.calls(), [])
+        (self.root / 'go').touch()
         self.settle(1)
         self.assertIn('Coordination', self.invoke())
 
