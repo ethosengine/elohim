@@ -44,6 +44,16 @@ struct Head {
     cid: String,
     base: String,
 }
+/// What a follow does to the pin already declared.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PinEdit {
+    /// Leave it as declared.
+    Keep,
+    /// Require this release.
+    Set(String),
+    /// Remove it. Refused on a channel this device does not follow.
+    Clear,
+}
 /// One steward device's declaration store.
 #[derive(Debug, Clone)]
 pub struct ManifestStore {
@@ -188,6 +198,38 @@ impl ManifestStore {
         self.commit(&next)?;
         self.project(&next)?;
         Ok(next)
+    }
+    /// Follow a channel, keeping the mode and pin the caller does not name; a new channel
+    /// starts in the default mode. Read and written under one lock, as the declaration stands
+    /// once any new base is adopted, so neither a concurrent act nor a replaced base is undone
+    /// by an older reading. The read adopts nothing: a refused `Clear` leaves the chain alone.
+    pub fn follow(
+        &self,
+        channel: String,
+        mode: Option<declaration::FollowMode>,
+        pin: PinEdit,
+    ) -> Result<RuntimeManifest> {
+        let _lock = files::Lock::acquire(&self.chain(), Duration::from_secs(30))?;
+        let current = self.read()?;
+        let standing = match self.adoption(&current)? {
+            Some(adoption) => adoption.manifest,
+            None => current,
+        };
+        let mut follows = standing.follows.into_iter();
+        let declared = follows.find(|f| f.channel == channel);
+        if pin == PinEdit::Clear && declared.is_none() {
+            return Err(Refusal::new("not-followed", channel));
+        }
+        let mode = mode
+            .or(declared.as_ref().map(|f| f.mode))
+            .unwrap_or_default();
+        let pin = match pin {
+            PinEdit::Keep => declared.and_then(|f| f.pin),
+            PinEdit::Set(cid) => Some(cid),
+            PinEdit::Clear => None,
+        };
+        let mode = Some(mode);
+        self.write_act(ManifestAct::Follow { channel, mode, pin }, None)
     }
     /// Legacy callers can change a mode but cannot express removal of a pin.
     pub fn follow_mode(

@@ -1,6 +1,6 @@
 //! Thin adapters for the device-private manifest chain.
 use ark_core::declaration::{self, FollowMode, ManifestAct, RunLaunch};
-use elohim_device_runtime::manifest_store::{self, ManifestStore, Projections};
+use elohim_device_runtime::manifest_store::{self, ManifestStore, PinEdit, Projections};
 use std::{path::PathBuf, process::ExitCode};
 
 pub(crate) fn store(
@@ -82,9 +82,9 @@ pub(super) fn run(args: &[String]) -> Result<ExitCode, String> {
     let mut name = None;
     let mut observed = false;
     let mut channels = None;
-    let mut mode = FollowMode::Observe;
-    let mut mode_given = false;
+    let mut mode = None;
     let mut pin = None;
+    let mut unpin = false;
     let mut stop = false;
     let mut unfollow = false;
     let mut render = None;
@@ -102,6 +102,7 @@ pub(super) fn run(args: &[String]) -> Result<ExitCode, String> {
             }
             "--stop" => stop = true,
             "--unfollow" => unfollow = true,
+            "--unpin" => unpin = true,
             "--observed" => observed = true,
             "--json" => json = true,
             "--preview" => preview = true,
@@ -116,10 +117,7 @@ pub(super) fn run(args: &[String]) -> Result<ExitCode, String> {
                     "--root" => root = Some(PathBuf::from(value)),
                     "--runtime-config" => runtime = Some(PathBuf::from(value)),
                     "--base" => base = Some(PathBuf::from(value)),
-                    "--mode" => {
-                        mode = FollowMode::parse(value)?;
-                        mode_given = true;
-                    }
+                    "--mode" => mode = Some(FollowMode::parse(value)?),
                     "--pin" => pin = Some(value.clone()),
                     "--render" => render = Some(value.as_str()),
                     "--ready-line" => launch.ready_line = Some(value.clone()),
@@ -145,12 +143,18 @@ pub(super) fn run(args: &[String]) -> Result<ExitCode, String> {
     if verb != "run" && launch != RunLaunch::default() {
         return Err("--name, --env, --ready-line, --restart and `-- <args>` belong to run".into());
     }
-    let act_flags = stop || unfollow || channels.is_some() || mode_given || pin.is_some();
+    let act_flags =
+        stop || unfollow || unpin || channels.is_some() || mode.is_some() || pin.is_some();
     if preview && (verb != "apply" || observed || render.is_some() || act_flags) {
         return Err(
             "--preview belongs to apply, without --observed, --render, --stop, \
-                    --unfollow, --channels, --mode or --pin"
+                    --unfollow, --channels, --mode, --pin or --unpin"
                 .into(),
+        );
+    }
+    if unpin && (verb != "follow" || unfollow || channels.is_some() || pin.is_some()) {
+        return Err(
+            "--unpin belongs to follow <channel>, without --pin, --unfollow or --channels".into(),
         );
     }
     if replace_processes && !matches!(verb.as_str(), "follow" | "run" | "apply") {
@@ -182,11 +186,23 @@ pub(super) fn run(args: &[String]) -> Result<ExitCode, String> {
         "follow" if channels.is_some() => {
             store.follow_list(channels.as_deref().unwrap_or_default())
         }
-        "follow" => store.act(ManifestAct::Follow {
-            channel: name.ok_or("follow needs a channel")?,
-            mode: if unfollow { None } else { Some(mode) },
-            pin,
-        }),
+        "follow" => {
+            let channel = name.ok_or("follow needs a channel")?;
+            if unfollow {
+                store.act(ManifestAct::Follow {
+                    channel,
+                    mode: None,
+                    pin: None,
+                })
+            } else {
+                let pin = match pin {
+                    Some(cid) => PinEdit::Set(cid),
+                    None if unpin => PinEdit::Clear,
+                    None => PinEdit::Keep,
+                };
+                store.follow(channel, mode, pin)
+            }
+        }
         "run" => {
             let tool = name.ok_or("run needs a tool")?;
             if !stop {
