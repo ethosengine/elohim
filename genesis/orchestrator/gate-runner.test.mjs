@@ -3526,7 +3526,14 @@ test('fence-scope follows the destination, installed reader, machinery and sibli
   assert.match(result.output, /fence comparison: unpaid candidate=/);
   assert.deepEqual(inspected, [[base, 'gate', true], [current, 'gate', true]]);
   assert.ok(result.calls.some(({ command, args }) => command === reader && args[2] === 'admit-verdict'));
+  assert.match(result.output, /fence comparison: unpaid .* reason=bound\n/);
   assert.equal(result.reused, run({ ...scene, fence: 'off' }).reused);
+  // F1r-long-gates: an admit that rests on a build note says so on its comparison line too, so a
+  // tally of matches toward CD-fence-scope can leave it out.
+  const signedBuild = { note: 'bafyreinote', signer: `ed01${'cd'.repeat(32)}`, signerBinding: 'channel-claim', builtAt: 'x', durationMs: 1 };
+  const noted = run({ ...scene, fence: 'shadow', changed: ['elohim/eprfs/eprfs-peer/src/lib.rs'],
+    siblings: [{ success: true, signedBuild }] });
+  assert.match(noted.output, /fence comparison: unpaid candidate=.* reason=bound-build-note\n/);
 });
 
 test('grade shadow: on, off, failing and over budget keep the same decision, evidence arguments, cycle arguments, exit and recorded seconds', t => {

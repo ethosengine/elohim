@@ -1471,7 +1471,9 @@ measures:
       by observedAt. `epr peer verdicts` verifies it offline and prints signedBuild or
       signedBuildRefused. The signature covers the step, closure, commit, success, output, build time
       and duration; it does not cover carry, grant, hostClass, observedAt or seconds, and it claims no
-      derivation. Two rows have no note: a red whose store kept an earlier green (that red signed
+      derivation. The signer is named only by the note itself, so a verified note shows that some
+      self-named key signed these values: it detects accidental alteration or a stale note, not
+      forgery by whatever relayed the row. Two rows have no note: a red whose store kept an earlier green (that red signed
       nothing), and a typed Produce, which has its own signed derivation. No reuse or admission
       decision reads the note. The event crosses
       only among one steward's admitted devices; sibling verdicts are reuse evidence and never an

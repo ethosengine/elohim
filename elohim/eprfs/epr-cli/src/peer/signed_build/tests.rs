@@ -184,6 +184,22 @@ fn a_flipped_bit_anywhere_signed_is_refused() {
         &|n| n["body"]["agentId"] = json!("ab"),
         "agent-id-not-signer",
     );
+    // An unauthenticated name that is no key is not quoted at all.
+    for name in ["x\nz6MkFake  green\u{1b}[2K".to_string(), "AB".repeat(32)] {
+        let mut note = frozen.clone();
+        note["body"]["agentId"] = json!(name);
+        assert_eq!(
+            authentic(note.to_string().as_bytes()).err().as_deref(),
+            Some("agent-id-not-signer: the note's body names no Ed25519 key")
+        );
+    }
+    // Bytes after a CID are not dropped in silence.
+    for cid in ["outputCid", "manifestCid"] {
+        refuses(
+            &|n| n["body"][cid].as_array_mut().expect("bytes").push(json!(0)),
+            "note-undecodable: bytes that are not the CID's own",
+        );
+    }
     refuses(&|n| n["ext"] = json!(1), "note-undecodable");
     refuses(&|n| n["body"]["ext"] = json!(1), "note-undecodable");
 }
@@ -291,6 +307,46 @@ fn a_note_by_another_signer_verifies_as_that_signer_and_never_as_the_named_one()
         body.agent_id = hex(&runner().public_key_bytes())
     });
     refused(&carrying(&named), "agent-id-not-signer");
+}
+
+#[test]
+fn a_fresh_key_can_sign_a_flipped_row_so_only_the_device_key_names_the_device() {
+    // The limit the module doc states: the sibling signed a red, and whoever relayed the row
+    // replaced the note with a green of their own.
+    let relay = keypair(11);
+    let got = verified(&row(&signed(&relay, |_| {})));
+    assert_eq!(got.signer_binding, SIGNER_IS_CHANNEL_CLAIM);
+    assert_ne!(
+        got.signer,
+        format!("ed01{}", hex(&device().public_key_bytes()))
+    );
+}
+
+#[test]
+fn a_cause_that_quotes_the_note_stays_on_one_printable_line() {
+    let forged = "x\nz6MkFake  green  signed build note verified (device-key)\u{1b}[2K\u{202e}";
+    let commit = |body: &mut BuildBody| body.commit = forged.into();
+    let red = |body: &mut BuildBody| {
+        body.commit = forged.into();
+        body.success = false;
+    };
+    let mut unknown = signed(&runner(), |_| {});
+    unknown[forged] = json!(1);
+    for (event, cause) in [
+        (row(&signed(&runner(), commit)), "commit-mismatch"),
+        (row(&signed(&runner(), red)), SIGNED_RED),
+        (carrying(&unknown), "note-undecodable"),
+    ] {
+        refused(&event, cause);
+        let SignedBuildClaim::Refused(why) = judge(&event, &via()) else {
+            unreachable!("refused above")
+        };
+        assert!(
+            why.chars().all(|c| c == ' ' || c.is_ascii_graphic()),
+            "{why:?}"
+        );
+        assert!(why.contains("z6MkFake"), "the cause still shows it: {why}");
+    }
 }
 
 #[test]
