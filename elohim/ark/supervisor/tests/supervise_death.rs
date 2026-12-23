@@ -36,7 +36,7 @@ use ark_core::{
 use ark_supervisor::{
     driver::{Driver, DriverError, Fingerprint, Recheck, Started},
     native::{sha256_file, NativeDriver},
-    reaper::wait_nowait,
+    reaper::{reap_with_rusage, wait_nowait, ReapError},
     spool::{Spool, WitnessSummary},
     supervisor::{RunOutcome, Supervisor, SupervisorError, SystemClock},
 };
@@ -791,6 +791,7 @@ fn a_panicking_supervision_thread_stops_its_siblings_and_fails_the_run() {
 }
 
 /// A real-time signal is a death like any other: it is witnessed, judged and does not end the run.
+#[cfg(target_os = "linux")]
 #[test]
 fn a_death_by_a_realtime_signal_is_witnessed_and_judged() {
     let root = tempfile::tempdir().unwrap();
@@ -917,10 +918,11 @@ fn run_that_fails(
     let result = running.join().unwrap();
     let pid = *started.lock().unwrap();
     let left = pid.map(wait_nowait);
-    let reaped = left.as_ref().is_none_or(Result::is_err);
+    let reaped = matches!(left, None | Some(Err(ReapError::NoSuchChild { .. })));
     if let Some(pid) = pid.filter(|_| !reaped) {
-        // The test never leaves it running, whichever way the assertions go.
+        // The test leaves it neither running nor a zombie, whichever way the assertions go.
         sigkill(pid);
+        reap_with_rusage(pid).unwrap();
     }
     FailedRun {
         result,

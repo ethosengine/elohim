@@ -58,7 +58,8 @@ use crate::{
     driver::{say, Driver, DriverError, LeafEnd},
     pipes::{spawn_line_reader, StreamTap},
     reaper::{
-        become_subreaper, exits_within, proc_status_sample, wait_nowait, ReapError, WaitEvent,
+        become_subreaper, exits_within, proc_status_sample, wait_nowait, ExitWait, ReapError,
+        WaitEvent,
     },
 };
 
@@ -766,16 +767,15 @@ impl Worker {
     fn end_child(&mut self, pid: u32, why: &str) {
         let stop = &self.spec.policy.shutdown;
         // Asked first whether it has exited: a pid already consumed is never signalled.
-        let exited = exits_within(pid, Duration::ZERO) || {
+        let mut exit = exits_within(pid, Duration::ZERO);
+        if exit == ExitWait::NotYet {
             let _ = self.driver.signal(pid, stop.signal);
-            exits_within(pid, Duration::from_millis(stop.grace_ms))
-        };
-        if exited {
-            self.held = None;
-            let _ = self.driver.reap_and_settle(pid);
-            self.note_ended(pid, why);
-        } else {
+            exit = exits_within(pid, Duration::from_millis(stop.grace_ms));
+        }
+        if exit == ExitWait::NotYet {
             self.kill_child(pid, why);
+        } else if self.reap_exited(pid, exit) {
+            self.note_ended(pid, why);
         }
     }
 
@@ -810,17 +810,32 @@ impl Worker {
     }
 
     /// Kills an unreaped child through the driver, and by pid as a backstop, then reaps and
-    /// settles it. `false`: it had not exited within [`KILLED_CHILD_REAP`].
+    /// settles it. `false`: it had not exited within [`KILLED_CHILD_REAP`], or was not reaped.
     fn kill_and_reap(&mut self, pid: u32) -> bool {
         let _ = self.driver.signal(pid, libc::SIGKILL);
         // SAFETY: plain integers; `pid` is this supervisor's own child, not yet reaped.
         unsafe { libc::kill(pid as libc::pid_t, libc::SIGKILL) };
-        if !exits_within(pid, KILLED_CHILD_REAP) {
-            return false;
-        }
+        let exit = exits_within(pid, KILLED_CHILD_REAP);
+        exit != ExitWait::NotYet && self.reap_exited(pid, exit)
+    }
+
+    /// Reaps and settles a child that has exited, unless somebody else reaped it: then its pid may
+    /// be another process's, and is not waited on again. `false`: the reap failed, which is said.
+    fn reap_exited(&mut self, pid: u32, exit: ExitWait) -> bool {
         self.held = None;
-        let _ = self.driver.reap_and_settle(pid);
-        true
+        if exit == ExitWait::NotOurs {
+            return true;
+        }
+        match self.driver.reap_and_settle(pid) {
+            Ok(_) | Err(ReapError::NoSuchChild { .. }) => true,
+            Err(error) => {
+                say!(
+                    "ark: {} (pid {pid}) exited but was not reaped: {error}",
+                    self.spec.name
+                );
+                false
+            }
+        }
     }
 
     /// Drives `step` until this child reaches a state with nothing left to observe.
@@ -1900,7 +1915,9 @@ impl Worker {
             if let Err(error) = sink.passport(&snapshot) {
                 // A write can fail after it replaced the file (the directory could not be synced):
                 // what the disk says decides. One that cannot be read may name the child, so the
-                // child is not taken for unrecorded, and its entry stays for the next write.
+                // child is not taken for unrecorded, and its entry stays for the next write. If
+                // the write had failed before that, no record names a child that is left running:
+                // chosen, because ending a recorded peer by mistake costs more, and it is said.
                 let started = snapshot.processes[at].started_at_epoch_ms;
                 let may_name = match sink.load_passport() {
                     Ok(Some(written)) => {
@@ -2642,7 +2659,10 @@ mod tests {
         if left.is_ok() {
             // SAFETY: plain integers; this test's own child. Never leave it running.
             unsafe { libc::kill(pid as libc::pid_t, libc::SIGKILL) };
-            assert!(exits_within(pid, Duration::from_secs(10)));
+            assert_eq!(
+                exits_within(pid, Duration::from_secs(10)),
+                ExitWait::Unreaped
+            );
             crate::reap_with_rusage(pid).unwrap();
         }
         assert!(
@@ -2688,15 +2708,18 @@ mod tests {
     #[test]
     fn a_start_that_may_be_recorded_is_left_running() {
         crate::driver::keep_said();
-        let (pid, _, left, _, in_memory) = a_refused_start(true, true);
-        assert!(
-            matches!(left, Ok(WaitEvent::StillRunning)),
-            "pid {pid} was ended though a passport may name it: {left:?}"
-        );
-        assert_eq!(in_memory.processes[0].pid, Some(pid));
-        assert!(crate::driver::said()
-            .iter()
-            .any(|line| line.contains(&format!("child (pid {pid})"))));
+        // Whether or not the failed write reached the disk: ark cannot tell the two apart.
+        for renamed in [true, false] {
+            let (pid, _, left, _, in_memory) = a_refused_start(renamed, true);
+            assert!(
+                matches!(left, Ok(WaitEvent::StillRunning)),
+                "renamed {renamed}: pid {pid} was ended though a passport may name it: {left:?}"
+            );
+            assert_eq!(in_memory.processes[0].pid, Some(pid));
+            assert!(crate::driver::said()
+                .iter()
+                .any(|line| line.contains(&format!("child (pid {pid})"))));
+        }
     }
 
     /// A worker thread that cannot be created while an earlier worker's child runs: the run

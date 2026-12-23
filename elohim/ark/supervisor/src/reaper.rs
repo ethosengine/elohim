@@ -66,17 +66,29 @@ pub enum ReapError {
     },
 }
 
-/// Whether `pid` exits within `patience`, which bounds the wait. Nothing is reaped. A pid that is
-/// no child of this process (it was already reaped) has exited.
-pub fn exits_within(pid: u32, patience: std::time::Duration) -> bool {
+/// What a bounded wait for a child's exit found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExitWait {
+    /// It has exited and is unreaped, so its pid is still its own.
+    Unreaped,
+    /// No child of this process has that pid. It was reaped elsewhere, and the pid may already be
+    /// another process's: it is neither signalled nor waited on again.
+    NotOurs,
+    /// It had not exited when the bound ran out.
+    NotYet,
+}
+
+/// Waits for `pid` to exit, for at most `patience`. Nothing is reaped.
+pub fn exits_within(pid: u32, patience: std::time::Duration) -> ExitWait {
     let begun = std::time::Instant::now();
     loop {
         match wait_nowait(pid) {
-            Ok(WaitEvent::Exited { .. }) | Err(ReapError::NoSuchChild { .. }) => return true,
+            Ok(WaitEvent::Exited { .. }) => return ExitWait::Unreaped,
+            Err(ReapError::NoSuchChild { .. }) => return ExitWait::NotOurs,
             _ if begun.elapsed() < patience => {
                 std::thread::sleep(std::time::Duration::from_millis(20));
             }
-            _ => return false,
+            _ => return ExitWait::NotYet,
         }
     }
 }
@@ -198,20 +210,24 @@ pub fn reap_with_rusage(pid: u32) -> Result<(ExitClass, ProcessSample), ReapErro
     // SAFETY: `rusage` is plain old data with no invalid bit patterns, and zeroing is how a
     // libc caller initializes the out-parameter `wait4` fills.
     let mut usage: libc::rusage = unsafe { std::mem::zeroed() };
-    // SAFETY: `status` and `usage` are live, correctly typed locals owned by this frame, and
-    // `wait4` writes only through those two pointers.
-    let reaped = unsafe { libc::wait4(pid as libc::pid_t, &mut status, 0, &mut usage) };
-
-    if reaped < 0 {
+    loop {
+        // SAFETY: `status` and `usage` are live, correctly typed locals owned by this frame, and
+        // `wait4` writes only through those two pointers.
+        let reaped = unsafe { libc::wait4(pid as libc::pid_t, &mut status, 0, &mut usage) };
+        if reaped >= 0 {
+            break;
+        }
         let error = std::io::Error::last_os_error();
-        return if error.raw_os_error() == Some(libc::ECHILD) {
-            Err(ReapError::NoSuchChild { pid })
-        } else {
-            Err(ReapError::Reap {
-                pid,
-                message: error.to_string(),
-            })
-        };
+        match error.raw_os_error() {
+            Some(libc::EINTR) => {}
+            Some(libc::ECHILD) => return Err(ReapError::NoSuchChild { pid }),
+            _ => {
+                return Err(ReapError::Reap {
+                    pid,
+                    message: error.to_string(),
+                })
+            }
+        }
     }
 
     let sample = ProcessSample {
@@ -297,19 +313,20 @@ mod bounded_reap_tests {
         // PTRACE_TRACEME ignores, and allocates nothing.
         unsafe {
             command.pre_exec(|| {
-                if libc::ptrace(libc::PTRACE_TRACEME, 0, 0, 0) == 0 {
+                let unused = std::ptr::null_mut::<libc::c_void>();
+                if libc::ptrace(libc::PTRACE_TRACEME, 0 as libc::pid_t, unused, unused) == 0 {
                     Ok(())
                 } else {
                     Err(std::io::Error::last_os_error())
                 }
             });
         }
-        let mut child = command.spawn().unwrap();
-        let pid = child.id();
+        let pid = command.spawn().unwrap().id();
         let begun = Instant::now();
         let stopped = loop {
-            let stat = fs::read_to_string(format!("/proc/{pid}/stat")).unwrap();
-            if stat.rsplit(") ").next().unwrap().starts_with('t') {
+            // Unreadable reads as not stopped, so that the child is always ended below.
+            let stat = fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
+            if stat.rsplit(") ").next().is_some_and(|s| s.starts_with('t')) {
                 break true;
             }
             if begun.elapsed() > Duration::from_secs(10) {
@@ -322,11 +339,9 @@ mod bounded_reap_tests {
         unsafe { libc::kill(pid as libc::pid_t, libc::SIGKILL) };
         let died = exits_within(pid, Duration::from_secs(10));
         let class = reap_with_rusage(pid).map(|(class, _)| class);
-        // Reaped above already: its wait then fails harmlessly.
-        let _ = child.wait();
         assert!(stopped, "the child never stopped for its tracer");
         assert_eq!(seen.unwrap(), WaitEvent::StillRunning);
-        assert!(died, "its real death is still seen");
+        assert_eq!(died, ExitWait::Unreaped, "its real death is still seen");
         assert_eq!(
             class.unwrap(),
             ExitClass::Signaled {
@@ -338,11 +353,11 @@ mod bounded_reap_tests {
 
     #[test]
     fn a_child_that_does_not_die_is_not_waited_on_past_the_bound() {
-        let mut child = std::process::Command::new("/bin/sh")
+        let pid = std::process::Command::new("/bin/sh")
             .args(["-c", "exec sleep 30"])
             .spawn()
-            .unwrap();
-        let pid = child.id();
+            .unwrap()
+            .id();
         let begun = Instant::now();
         let exited = exits_within(pid, Duration::from_millis(300));
         let waited = begun.elapsed();
@@ -350,10 +365,19 @@ mod bounded_reap_tests {
         unsafe { libc::kill(pid as libc::pid_t, libc::SIGKILL) };
         let later = exits_within(pid, Duration::from_secs(10));
         let class = reap_with_rusage(pid).map(|(class, _)| class);
-        // Reaped above already: its wait then fails harmlessly.
-        let _ = child.wait();
-        assert!(!exited, "a live child has not exited");
-        assert!(later, "a killed child exits, and is left to be reaped");
+        // Asked once more after the reap: this pid is no child of ours now.
+        let after = exits_within(pid, Duration::ZERO);
+        assert_eq!(exited, ExitWait::NotYet, "a live child has not exited");
+        assert_eq!(
+            later,
+            ExitWait::Unreaped,
+            "a killed child is left to be reaped"
+        );
+        assert_eq!(
+            after,
+            ExitWait::NotOurs,
+            "a reaped child has no zombie left to reap"
+        );
         assert!(waited < Duration::from_secs(5), "waited {waited:?}");
         assert_eq!(
             class.unwrap(),
