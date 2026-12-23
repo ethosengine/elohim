@@ -719,6 +719,14 @@ pub struct HumanRootEvidence {
     pub timestamp: Timestamp,
 }
 
+/// This cell's own store first, the network only when it holds nothing.
+pub(crate) fn details_own_store_first(action_hash: ActionHash) -> ExternResult<Option<Details>> {
+    match get_details(action_hash.clone(), GetOptions::local())? {
+        Some(details) => Ok(Some(details)),
+        None => get_details(action_hash, GetOptions::network()),
+    }
+}
+
 /// The record a Human root names. It must be reported Valid. A delete aimed at
 /// it is ignored: a root is an immutable fact other records are bound to, and
 /// this DNA never deletes a Human.
@@ -737,11 +745,7 @@ fn human_root_record(details: Option<Details>) -> Result<Record, &'static str> {
 
 #[hdk_extern]
 pub fn get_human_root_evidence(action_hash: ActionHash) -> ExternResult<HumanRootEvidence> {
-    // This cell's own store first, the network only when it holds nothing.
-    let details = match get_details(action_hash.clone(), GetOptions::local())? {
-        Some(details) => Some(details),
-        None => get_details(action_hash.clone(), GetOptions::network())?,
-    };
+    let details = details_own_store_first(action_hash.clone())?;
     let record =
         human_root_record(details).map_err(|e| wasm_error!(WasmErrorInner::Guest(e.into())))?;
     let expected: ScopedEntryDefIndex = UnitEntryTypes::Human.try_into()?;

@@ -19,6 +19,7 @@
 //! otherwise). It is proven by the pure-logic property tests below and generalizes
 //! Wave A's degenerate root — for an un-rotated identity the root is the key itself.
 
+use crate::details_own_store_first;
 use hdk::prelude::*;
 use imagodei_integrity::{EntryTypes, KeyRotation, LinkTypes, RecoveryAuthority, StringAnchor};
 
@@ -105,6 +106,20 @@ pub fn chain_head_of(root: &AgentPubKey, edges: &[VersionEdge]) -> AgentPubKey {
 // HDK wrappers (resolve DHT links → delegate to the walk). Read-only.
 // =============================================================================
 
+/// The rotation a link names. It counts only when its record is reported Valid;
+/// a delete aimed at it is ignored, because this DNA never deletes a rotation.
+/// A record not found yet, or of another type, is skipped.
+fn valid_rotation(details: Option<Details>) -> Option<KeyRotation> {
+    match details? {
+        Details::Record(RecordDetails {
+            record,
+            validation_status: ValidationStatus::Valid,
+            ..
+        }) => record.entry().to_app_option().ok().flatten(),
+        _ => None,
+    }
+}
+
 /// Resolve one back-step: the version-parents (superseded keys) of `key`.
 /// `commit_key_rotation` anchors every rotation on `agent_rotation:{new_key}`
 /// via `AgentToKeyRotation`, so a link off that anchor means `key` was the
@@ -118,11 +133,8 @@ fn resolve_version_parents(key: &AgentPubKey) -> ExternResult<Vec<AgentPubKey>> 
     let mut parents = Vec::with_capacity(links.len());
     for link in links {
         if let Some(action_hash) = link.target.clone().into_action_hash() {
-            if let Some(record) = get(action_hash, GetOptions::default())? {
-                if let Some(rotation) = record.entry().to_app_option::<KeyRotation>().ok().flatten()
-                {
-                    parents.push(rotation.superseded_agent_pubkey);
-                }
+            if let Some(rotation) = valid_rotation(details_own_store_first(action_hash)?) {
+                parents.push(rotation.superseded_agent_pubkey);
             }
         }
     }
@@ -172,14 +184,11 @@ pub fn identity_head(human_agent_pubkey: AgentPubKey) -> ExternResult<AgentPubKe
     let mut edges: Vec<VersionEdge> = Vec::with_capacity(links.len());
     for link in links {
         if let Some(action_hash) = link.target.clone().into_action_hash() {
-            if let Some(record) = get(action_hash, GetOptions::default())? {
-                if let Some(rotation) = record.entry().to_app_option::<KeyRotation>().ok().flatten()
-                {
-                    edges.push(VersionEdge {
-                        new_key: rotation.new_agent_pubkey,
-                        superseded_key: rotation.superseded_agent_pubkey,
-                    });
-                }
+            if let Some(rotation) = valid_rotation(details_own_store_first(action_hash)?) {
+                edges.push(VersionEdge {
+                    new_key: rotation.new_agent_pubkey,
+                    superseded_key: rotation.superseded_agent_pubkey,
+                });
             }
         }
     }
@@ -381,6 +390,67 @@ mod tests {
             new_key: key(new),
             superseded_key: key(superseded),
         }
+    }
+
+    #[test]
+    fn a_rotation_counts_only_when_valid_and_a_delete_does_not_remove_it() {
+        let rotation = KeyRotation {
+            human_agent_pubkey: key(1),
+            new_agent_pubkey: key(2),
+            superseded_agent_pubkey: key(1),
+            recovery_request_hash: ActionHash::from_raw_36(vec![3; 36]),
+            authority: RecoveryAuthority::IntimateQuorum {
+                witness_hashes: vec![],
+            },
+            rotated_at: Timestamp::from_micros(1),
+        };
+        let signed = |data| {
+            SignedActionHashed::with_presigned(
+                ActionHashed::with_pre_hashed(
+                    Action {
+                        header: ActionHeader {
+                            author: key(1),
+                            timestamp: Timestamp::from_micros(1),
+                            action_seq: 4,
+                            prev_action: Some(ActionHash::from_raw_36(vec![4; 36])),
+                        },
+                        data,
+                    },
+                    ActionHash::from_raw_36(vec![5; 36]),
+                ),
+                Signature([0; 64]),
+            )
+        };
+        let entry_hash = EntryHash::from_raw_36(vec![6; 36]);
+        let record = Record::new(
+            signed(ActionData::Create(CreateData {
+                entry_type: EntryType::App(AppEntryDef::new(
+                    EntryDefIndex(0),
+                    ZomeIndex(0),
+                    EntryVisibility::Public,
+                )),
+                entry_hash: entry_hash.clone(),
+            })),
+            RecordEntry::Present(Entry::app(rotation.clone().try_into().unwrap()).unwrap()),
+        );
+        let delete = signed(ActionData::Delete(DeleteData {
+            deletes_address: ActionHash::from_raw_36(vec![5; 36]),
+            deletes_entry_address: entry_hash,
+        }));
+        let read = |validation_status, deletes| {
+            valid_rotation(Some(Details::Record(RecordDetails {
+                record: record.clone(),
+                validation_status,
+                deletes,
+                updates: vec![],
+            })))
+            .map(|r| r.new_agent_pubkey)
+        };
+        assert_eq!(read(ValidationStatus::Valid, vec![]), Some(key(2)));
+        assert_eq!(read(ValidationStatus::Valid, vec![delete]), Some(key(2)));
+        assert_eq!(read(ValidationStatus::Rejected, vec![]), None);
+        assert_eq!(read(ValidationStatus::Abandoned, vec![]), None);
+        assert!(valid_rotation(None).is_none());
     }
 
     #[test]
