@@ -823,6 +823,137 @@ fn a_death_by_a_realtime_signal_is_witnessed_and_judged() {
     }
 }
 
+/// The native driver, for a run that fails around a live child. A start returns only once the
+/// child has made its `up` file, so the child is past its own set-up whatever fails next.
+struct WitnessedDriver {
+    up: PathBuf,
+    /// Panic when the running child's executable is asked for (its worker's first look at it).
+    panic_on_look: bool,
+    started: std::sync::Arc<std::sync::Mutex<Option<u32>>>,
+}
+
+impl Driver for WitnessedDriver {
+    fn fingerprint(&self) -> Fingerprint {
+        NativeDriver.fingerprint()
+    }
+
+    fn start(&self, spec: &ChildSpec, berth: &Berth) -> Result<Started, DriverError> {
+        let started = NativeDriver.start(spec, berth)?;
+        *self.started.lock().unwrap() = Some(started.pid);
+        wait_until("the child to be up", Duration::from_secs(10), || {
+            self.up.exists().then_some(())
+        });
+        Ok(started)
+    }
+
+    fn signal(&self, pid: u32, signal: i32) -> Result<(), DriverError> {
+        NativeDriver.signal(pid, signal)
+    }
+
+    fn stats(&self, pid: u32) -> Option<ProcessSample> {
+        NativeDriver.stats(pid)
+    }
+
+    fn running_artifact_sha256(&self, pid: u32) -> Option<String> {
+        assert!(!self.panic_on_look, "driver panicked looking at {pid}");
+        NativeDriver.running_artifact_sha256(pid)
+    }
+}
+
+/// What a run that failed around its one child left behind.
+struct FailedRun {
+    result: Result<RunOutcome, SupervisorError>,
+    /// The child the driver started, if it started one.
+    pid: Option<u32>,
+    /// The child had been reaped when the run returned.
+    reaped: bool,
+    /// The child was still running when the run returned.
+    alive: bool,
+    /// The child was given its own stop signal and acted on it.
+    stopped_itself: bool,
+    entry: ark_core::passport::ProcessPassport,
+}
+
+/// Runs one child under [`WitnessedDriver`] until the run fails by itself. The child leaves a file
+/// when its stop signal reaches it, or ignores that signal when it is `stubborn`.
+fn run_that_fails(
+    stubborn: bool,
+    panic_on_look: bool,
+    root: &std::path::Path,
+    rig: impl FnOnce(&RuntimeManifest, &Berth, Box<dyn Driver>) -> Supervisor,
+) -> FailedRun {
+    let (up, stopped) = (root.join("up"), root.join("stopped"));
+    let on_stop = if stubborn {
+        String::new()
+    } else {
+        format!(": > {}; exit 0", stopped.display())
+    };
+    let script = format!(
+        "trap '{on_stop}' INT; : > {}; while :; do sleep 0.05; done",
+        up.display()
+    );
+    let look = Probe::ExecutableIdentity {
+        patience_ms: 10_000,
+    };
+    let manifest = RuntimeManifest {
+        processes: vec![child("child", &script, vec![look], policy(0, 1_000))],
+        ..RuntimeManifest::default()
+    };
+    let berth = berth_for(&manifest, root.join("data"), &["child"]);
+    let started = std::sync::Arc::default();
+    let supervisor = rig(
+        &manifest,
+        &berth,
+        Box::new(WitnessedDriver {
+            up,
+            panic_on_look,
+            started: std::sync::Arc::clone(&started),
+        }),
+    );
+    let running = thread::spawn(move || supervisor.run());
+    wait_until("the run to end", Duration::from_secs(20), || {
+        running.is_finished().then_some(())
+    });
+    let result = running.join().unwrap();
+    let pid = *started.lock().unwrap();
+    let left = pid.map(wait_nowait);
+    let reaped = left.as_ref().is_none_or(Result::is_err);
+    if let Some(pid) = pid.filter(|_| !reaped) {
+        // The test never leaves it running, whichever way the assertions go.
+        sigkill(pid);
+    }
+    FailedRun {
+        result,
+        pid,
+        reaped,
+        alive: matches!(left, Some(Ok(ark_supervisor::WaitEvent::StillRunning))),
+        stopped_itself: stopped.exists(),
+        entry: passport_of(&reader(&berth, &manifest))
+            .unwrap()
+            .processes
+            .remove(0),
+    }
+}
+
+#[test]
+fn a_log_that_cannot_be_opened_starts_no_child() {
+    let root = tempfile::tempdir().unwrap();
+    let run = run_that_fails(false, false, root.path(), |manifest, berth, driver| {
+        // A directory where the child's log belongs.
+        std::fs::create_dir_all(berth.data_root.join("ark/logs/child.stderr.log")).unwrap();
+        supervisor_with_driver(manifest, berth, driver)
+    });
+    assert!(
+        matches!(&run.result, Err(SupervisorError::Io { path, .. }) if path.ends_with("child.stderr.log")),
+        "{:?}",
+        run.result
+    );
+    assert_eq!(
+        run.pid, None,
+        "a child was started that could not be logged"
+    );
+}
+
 #[test]
 fn a_berth_that_does_not_match_its_manifest_is_refused_before_anything_runs() {
     let data_root = tempfile::tempdir().unwrap();

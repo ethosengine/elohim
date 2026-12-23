@@ -1387,6 +1387,10 @@ impl Worker {
     /// policy that can give up on a child whose artifact has gone missing) needs `ExitClass` to
     /// grow a never-started `SpawnFailed { errno }` variant, which is S1 work.
     fn spawn(&mut self) -> Result<u32, SupervisorError> {
+        // Opened before the start: a log that cannot be opened starts nothing. It stays a condition of
+        // the start: opening one that exists takes no disk space.
+        let stdout_log = self.log_file("stdout")?;
+        let stderr_log = self.log_file("stderr")?;
         let started = match self.driver.start(&self.spec, &self.berth) {
             Ok(started) => started,
             Err(DriverError::TierRefused(enforcement)) => return self.refuse(enforcement),
@@ -1457,8 +1461,6 @@ impl Worker {
             })
             .collect();
         let ring_lines = self.spec.listen.ring_lines;
-        let stdout_log = self.log_file("stdout")?;
-        let stderr_log = self.log_file("stderr")?;
 
         let running = Running {
             pid: started.pid,
