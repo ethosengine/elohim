@@ -1110,7 +1110,8 @@ enum Verdict {
     Failed,
     /// The entry's id names another issuer or subject: a re-authored copy.
     ProvenanceMismatch,
-    /// The issuer is not proven here, or the entry names another release.
+    /// The issuer is not proven here, or the entry names another release or no known
+    /// outcome.
     Unresolved,
     /// Which report of this issuer is its newest, or whether it still stands, cannot be
     /// told. Counted as unresolved.
@@ -1154,8 +1155,12 @@ fn classify(entry: &ResolvedEntry, release_cid: &str, discipline: &AdoptionDisci
         return Verdict::Excluded;
     }
 
-    if entry.outcome.as_deref() != Some(SoakVerdict::Pass.as_str()) {
+    let has_outcome = |verdict: SoakVerdict| entry.outcome.as_deref() == Some(verdict.as_str());
+    if has_outcome(SoakVerdict::Fail) {
         return Verdict::Failed;
+    }
+    if !has_outcome(SoakVerdict::Pass) {
+        return Verdict::Unresolved;
     }
 
     Verdict::Qualifies {
@@ -1190,8 +1195,10 @@ impl From<&ProvenAttestationWire> for ResolvedEntry {
         let meta: serde_json::Value = serde_json::from_str(&wire.metadata_json).unwrap_or_default();
         let s = |object: &serde_json::Value, key: &str| object[key].as_str().map(str::to_string);
         let pe = &meta["proof_evidence"];
-        let revocation = &meta["revocation"];
-        let revocation = (!revocation.is_null()).then(|| s(revocation, "supersedes_cid"));
+        // A null block is a malformed one, not a missing one.
+        let revocation = meta
+            .get("revocation")
+            .map(|block| s(block, "supersedes_cid"));
         // An older coordinator wrote none of these on a revocation.
         let has_other_terms = ["expires_at", "parent_governance_action_cid", "vote_value"]
             .iter()
@@ -1238,15 +1245,15 @@ impl ResolvedEntry {
 /// Its newest soak report decides. The issuer's other health rows about the same
 /// subject share the content id, so they speak only when it has no such report. A
 /// re-authored copy speaks only when the issuer has nothing under its own id, so that
-/// [`classify`] can report it. `None` when the issuer has no vote.
+/// [`classify`] can report it. A revocation counts under any id. `None` when the issuer
+/// has no vote.
 fn judge_issuer(
     entries: &[&ResolvedEntry],
     release_cid: &str,
     discipline: &AdoptionDiscipline,
 ) -> Option<Verdict> {
-    let own: Vec<_> = entries
+    let rows: Vec<_> = entries
         .iter()
-        .filter(|entry| entry.has_own_id(release_cid))
         .map(|entry| Own {
             cid: &entry.cid,
             seq: entry.issued_seq,
@@ -1255,15 +1262,17 @@ fn judge_issuer(
             revocation: entry.revocation.as_ref(),
         })
         .collect();
-    if own.is_empty() {
+    if !entries.iter().any(|entry| entry.has_own_id(release_cid)) {
         let copies = entries.iter().filter(|entry| !entry.withdrawn);
         let copy = copies.max_by_key(|entry| entry.issued_seq)?;
         return Some(classify(copy, release_cid, discipline));
     }
     let by_cid = |cid: &str| entries.iter().find(|entry| entry.cid == cid);
-    let is_report = |row: &Own<'_>| by_cid(row.cid).is_some_and(|entry| entry.is_soak_report());
+    let is_own = |row: &Own<'_>| by_cid(row.cid).is_some_and(|entry| entry.has_own_id(release_cid));
+    let is_report =
+        |row: &Own<'_>| is_own(row) && by_cid(row.cid).is_some_and(|entry| entry.is_soak_report());
     let agent = &entries.first()?.issuer;
-    match newest(&own, is_report).or_else(|| newest(&own, |_| true))? {
+    match newest(&rows, is_report).or_else(|| newest(&rows, is_own))? {
         Newest::Withdrawn => None,
         Newest::Pending(_) if discipline.excludes(agent) => Some(Verdict::Excluded),
         Newest::Pending(why) => Some(Verdict::Pending {

@@ -136,8 +136,9 @@ function text(value: unknown, key: string): string | null {
 }
 
 function readRevocation(metadata: unknown, row: ProvenAttestation): Revocation | null {
-  const block = field(metadata, 'revocation') ?? null;
-  if (block !== null) return { cid: text(block, 'supersedes_cid') };
+  const block = field(metadata, 'revocation');
+  // A null block is a malformed one, not a missing one.
+  if (block !== undefined) return { cid: text(block, 'supersedes_cid') };
   const hasOldShape =
     row.title.startsWith(OLD_REVOCATION_TITLE) &&
     row.description.startsWith(OLD_REVOCATION_DESCRIPTION) &&
@@ -205,22 +206,21 @@ function newestPlace(entries: Entry[]): Entry | undefined {
   return [...entries].sort((a, b) => b.row.issued_seq - a.row.issued_seq).at(0);
 }
 
-/** The verdict on one issuer: its newest soak report decides. */
+/** The verdict on one issuer: its newest soak report decides. A revocation counts under any id. */
 function judgeIssuer(
   agent: string,
   entries: Entry[],
   releaseCid: string,
   builderAgent: string | null
 ): Verdict | undefined {
-  const own = entries.filter(entry => entry.ownId);
-  if (own.length === 0) {
+  if (!entries.some(entry => entry.ownId)) {
     // A re-authored copy speaks only when the issuer has nothing under its own id.
     const copy = newestPlace(entries.filter(entry => !entry.row.withdrawn));
     return copy && classify(copy, releaseCid, builderAgent);
   }
   // One that names no release, or another, still decides: classify calls it unresolved.
-  const isReport = (entry: Entry) => entry.discriminator === SOAK_DISCRIMINATOR;
-  const newest = newestOf(own, isReport) ?? newestOf(own, () => true);
+  const isReport = (entry: Entry) => entry.ownId && entry.discriminator === SOAK_DISCRIMINATOR;
+  const newest = newestOf(entries, isReport) ?? newestOf(entries, entry => entry.ownId);
   if (newest === undefined || 'withdrawn' in newest) return undefined;
   if ('entry' in newest) return classify(newest.entry, releaseCid, builderAgent);
   if (agent === builderAgent) return { v: 'excluded', agent };
@@ -235,7 +235,9 @@ function classify(entry: Entry, releaseCid: string, builderAgent: string | null)
   if (entry.discriminator !== SOAK_DISCRIMINATOR || entry.revocation !== null)
     return { v: 'not-release-evidence' };
   if (agent === builderAgent) return { v: 'excluded', agent };
-  if (entry.outcome !== 'pass') return { v: 'failed', agent };
+  if (entry.outcome === 'fail') return { v: 'failed', agent };
+  if (entry.outcome !== 'pass')
+    return { v: 'unresolved', why: `${entry.row.cid} has no known outcome` };
   return { v: 'qualifies', agent, archetype: entry.archetype ?? 'unknown' };
 }
 
