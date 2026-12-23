@@ -20,7 +20,7 @@ import { COST_FIELDS, classifyFailure, recordCycle, subjectFor } from './gate-cy
 import { CI_BRANCH_PATTERN, costOf, deferDecision, formatExpectation, readCycleUnion } from './gate-cost.mjs';
 import {
   ageOf, attestedOutputParses, buildRefBinOf, changedDuringRun, computedBinding, ownDerivation, deviceRoot, dirtyPaths, emitGateUse, emitGateVerdict, findEvidence, gateEvidence, gateKeyMaterial, gateKeyMaterials, isHabitAtom, isSiblingGovernancePath, patternDigest, recordEvidence, resolveBin, reusableHit,
-  governanceChangeAt, selfAgentId, siblingAnswerRefusal, siblingGovernanceChange, siblingVerdicts, stepFingerprints,
+  governanceChangeAt, rewrittenHistory, selfAgentId, siblingAnswerRefusal, siblingGovernanceChange, siblingVerdicts, stepFingerprints,
   deviceEprRow,
 } from './gate-evidence.mjs';
 import { britAffected, resolveBritBin } from './gate-oracle.mjs';
@@ -2641,12 +2641,16 @@ export function runProject(project, printOnly, namesOnly, {
     return { ...range, modes };
   };
   const fenceScopeStarted = clock();
-  if (fenceScopeOn && observedSiblings?.candidates?.length) {
+  if (fenceScopeOn && observedSiblings?.error && !observedSiblings.candidates.length) {
+    // No row to ask the rule about, and no knowledge that there is none: ledger only.
+    fenceScopeReading = { endedAt: wallClock(), seconds: 0,
+      result: unobservedFence({ env, head: gateCommit, why: `sibling read (${oneLine(observedSiblings.error.detail)})` }) };
+  } else if (fenceScopeOn && observedSiblings?.candidates?.length) {
     let began = false;
     let spentBefore = 0;
     let fenceBudget;
     const observed = result => {
-      write(`${fenceScopeLine(project.name, result)}\n`);
+      write(fenceScopeLine(project.name, result));
       const seconds = began ? Math.max(0, (fenceBudget.spentMs() - spentBefore) / 1000) : 0;
       fenceScopeReading = { result, endedAt: wallClock(), seconds };
     };
@@ -2692,6 +2696,7 @@ export function runProject(project, printOnly, namesOnly, {
               ? { ...answer, stdout: withoutPaths(answer.stdout, governed) } : answer;
           },
         }),
+        rewritten: run => rewrittenHistory(root, run),
         // Only a typed row can be bound. The note on an untyped one is said beside the refusal.
         binding: row => bind(row).ok,
         noted: row => signedBuildBinding(row, selfId).ok,
@@ -2725,7 +2730,7 @@ export function runProject(project, printOnly, namesOnly, {
     const { result, endedAt, seconds } = fenceScopeReading;
     if (result.answer === 'would-admit') {
       const comparison = outcome !== 'ran' ? 'unpaid' : status === 'green' ? 'match' : 'different';
-      write(`[gate] ${project.name} fence comparison: ${comparison} candidate=${gateCommit} mint=${result.mint} key=${evidence.key} reason=${result.reason}\n`);
+      write(`[gate] ${project.name} fence comparison: ${comparison}\n`);
     }
     const dropped = error => dropFenceScope(project.name, error, fenceScopeRecordState, write);
     try {

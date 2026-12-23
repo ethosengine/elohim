@@ -538,3 +538,26 @@ a path of its joined inventory changed (`gate recipe program changed`), and that
 governance file for every gate. Step 3 can find no objection to such a file. The shadow resolves this by
 giving step 5 the push without the paths step 3 has answered. The live check has no such exception, so
 switching the rule on needs the same one there, or step 3 can never admit.
+
+## Proposal, 2026-12-23: the machinery that steps 3 and 4 compare (NOT RULED)
+
+This proposes an amended definition. The ruled text in section 2.1 is unchanged, and Matthew has not ruled on it.
+
+**Ruled text.** M(G) is every path of `gateMachineryInventoryAt` for G, which joins the programs G's recipe runs
+to the shared bootstrap inventory.
+
+**Proposed text.** M(G) is the `programs` half of that inventory: what G's recipe runs. Step 3 asks whether a
+path is in that half, and step 4 compares that half's digest. The bootstrap half must be complete at every commit
+compared. A path that it certifies and the table does not class is DEC.
+
+**Reason.** The bootstrap half certifies a carried execution, so it names every governance file for every gate.
+With the joined inventory, step 3 refuses every gate for any such file, and step 4 refuses every row minted
+before one changed. The rule could then admit nothing. Carry keeps the joined inventory and its digest.
+
+**What it gives up.** A governed test that changed since the row was made is in the bootstrap half and not in
+G's programs, so such a row can stand. By the ruled text it could not. The shadow follows the proposed text, so
+its admissions count toward the ruled design only once this is ruled.
+
+**Pushes outside the rule.** A push with no GOV, DEC or SUB path keeps today's decision, as section 2.2 says. The
+live per-gate check already compares its changed names with the joined inventory, so the shadow reads none there,
+and its `not applicable` is no evidence for the rule.

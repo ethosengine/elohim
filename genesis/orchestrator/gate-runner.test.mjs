@@ -3252,7 +3252,7 @@ function gradeFixture(t, { sources = ['fixture/**'], cargo = null } = {}) {
     grade = 'shadow', fence = 'off', evidence = 'off', budget = null, changed = ['fixture/test.rs'],
     local = [], siblings = [], ci = null, flowLog = '', flowError = null, gateExit = 0, modes = {},
     env = {}, acceptEvidence = false, detachedSpawn, verifyJenkinsExecution, fenceInventoryAt,
-    onSpawn = () => {}, afterRun = null, stopped = null,
+    onSpawn = () => {}, afterRun = null, stopped = null, replaced = false,
   } = {}) => {
     const calls = [];
     const rows = [];
@@ -3297,6 +3297,7 @@ function gradeFixture(t, { sources = ['fixture/**'], cargo = null } = {}) {
       }
       if (acceptEvidence && args[0] === 'peer' && args[1] === 'leases') return ok(JSON.stringify({ standing: 'device' }));
       if (acceptEvidence && args.includes('--help') && args[1] === 'note') return ok('--dated-by');
+      if (replaced && command === 'git' && args[0] === 'for-each-ref') return ok('x\n');
       if (command === env.EPR_BIN && args[2] === 'admit-verdict') {
         return ok(JSON.stringify({ admit: true, reason: 'steward-device' }));
       }
@@ -3317,7 +3318,7 @@ function gradeFixture(t, { sources = ['fixture/**'], cargo = null } = {}) {
         return ok(governance.length ? `${governance.join('\n')}\n` : '');
       }
       if (command === 'git' && args[0] === 'diff') return ok('');
-      if (command === 'git' && args[0] === 'cat-file' && args[1] === '-t') return ok('commit');
+      if (command === 'git' && args[0] === 'cat-file') return ok(args[1] === '--batch-check' ? `${options.input.trim()} commit 1\n` : 'commit');
       if (command === 'git' && args[0] === 'show') {
         if (args[1] === `${base}:${FENCE_SCOPE_TABLE}`) {
           clockNs += 2_000_000_000n;
@@ -3550,11 +3551,10 @@ test('fence-scope follows the destination, installed reader, machinery and sibli
   writeFileSync(record, JSON.stringify({ cid, tool: 'epr', sourceCommit: base, treeClean: true }));
   inspected.length = 0;
   const result = shadow();
-  assert.match(result.fenceLines[0], /would admit \(K: genesis\/orchestrator\/suite-reads\.json\) .*reader=bfixture/);
-  assert.match(result.output, /fence comparison: match candidate=/);
+  assert.match(result.fenceLines[0], /would admit \(K: genesis\/orchestrator\/suite-reads\.json\)$/);
+  assert.match(result.output, /fence comparison: match\n/);
   assert.deepEqual(inspected, [[base, 'gate', true], [current, 'gate', true]]);
   assert.ok(result.calls.some(({ command, args }) => command === reader && args[2] === 'admit-verdict'));
-  assert.match(result.output, /fence comparison: match .* reason=bound\n/);
   assert.equal(result.reused, run({ ...scene, fence: 'off' }).reused);
   // Under crossing code a signed build note is a marker beside the ruled refusal, so no comparison
   // is made for it and a tally of matches toward CD-fence-scope never meets one.
@@ -3564,17 +3564,19 @@ test('fence-scope follows the destination, installed reader, machinery and sibli
       note: 'bafyreinote', signer: `ed01${'cd'.repeat(32)}`, signerBinding: 'self-named', signerRead, builtAt: 'x', durationMs: 1,
     } }] });
   const noted = signedBy({ answer: 'one-device', device, rowCid: 'bafyreirow' });
-  assert.match(noted.fenceLines[0], /would refuse: substrate, legacy row .*\(experimental: /);
+  assert.match(noted.fenceLines[0], /would refuse: substrate, legacy row$/);
   assert.match(noted.fenceRows[0].step, /^fixture:fence-scope:would-refuse:.*;note=bound-build-note$/);
   assert.doesNotMatch(noted.output, /fence comparison:/);
   // A signer the roster binds to no device, or to another one, supplies nothing. Reuse never moves.
   for (const read of [{ answer: 'unbound-signer' }, { answer: 'one-device', device: 'did:key:z6MkOther', rowCid: 'bafyreirow' }]) {
     const other = signedBy(read);
-    assert.doesNotMatch(other.output, /experimental/);
     assert.doesNotMatch(other.fenceRows[0].step, /note=/);
     assert.match(other.fenceLines[0], /would refuse: substrate, legacy row/);
     assert.equal(other.reused, noted.reused);
   }
+  // A replace ref in this checkout: the live fence's own question, asked by the shadow too.
+  const replaced = run({ ...scene, fence: 'shadow', replaced: true });
+  assert.match(replaced.fenceLines[0], /would refuse: this checkout replaces or grafts commits$/);
   // The live fence is today's: it refuses this push whatever the shadow would admit.
   assert.equal(result.reused, false);
   assert.match(result.output, /governance-class change: genesis\/orchestrator\/suite-reads\.json/);
@@ -3582,7 +3584,13 @@ test('fence-scope follows the destination, installed reader, machinery and sibli
   assert.equal(fields, `step=per-gate;T=${base};b=${base};c=${current};mint=${current};reader=bfixture;source=${base}`);
   // A push with no governance path asks nothing of the rule; a cut reading is recorded as unobserved.
   const plain = run({ ...scene, fence: 'shadow', changed: ['docs/readme.md'] });
-  assert.match(plain.fenceLines[0], /not applicable \(no governance path changed\)/);
+  assert.deepEqual(plain.fenceLines, []);
+  assert.match(plain.fenceRows[0].step, /^fixture:fence-scope:not-applicable:none:step=trigger;/);
+  // A sibling read that failed is no knowledge that there is no sibling: the ledger says so, the terminal does not.
+  const unread = run({ ...scene, fence: 'shadow', siblings: null });
+  assert.deepEqual(unread.fenceLines, []);
+  assert.match(unread.fenceRows[0].step, /^fixture:fence-scope:unobserved:none:.*;why=sibling%20read%20\(not%20an%20array\)$/);
+  assert.deepEqual(run({ ...scene, fence: 'shadow', siblings: [] }).fenceRows, []);
   resetFenceScopeCache();
   const cut = run({ ...scene, fence: 'shadow', env: { ...scene.env, GATE_FENCE_SCOPE_BUDGET_MS: '1000' } });
   assert.match(cut.fenceLines[0], /unobserved: budget/);
@@ -3713,10 +3721,10 @@ test('every path the real inventory certifies is the shared judge, crossing code
     return pushFenceReading({ root: ROOT, env: { GATE_PUSH_REFS: `refs/heads/dev ${head} ${tip}` }, head, project: 'doorway', key: 'k',
       inputs, recipe, candidates: [{ source: 'sibling', project: 'doorway', closure: 'k', success: true, commit: head }],
       reader: { cid: 'r', commit: tip }, inventory: () => settled, ordinary: () => ({ changed: false }), eligible: () => true,
-      admit: () => ({ admit: true }), binding: () => false,
+      admit: () => ({ admit: true }), binding: () => false, rewritten: () => false,
       spawn: (_command, args) => ({ status: 0, stdout: args[0] === 'diff' ? `:100644 100644 a b M\0${path}\0`
         : args[0] === 'show' ? readFileSync(resolve(ROOT, args[1].slice(args[1].indexOf(':') + 1)), 'utf8')
-          : args[0] === 'cat-file' ? 'commit' : tip }) });
+          : args[0] === 'cat-file' ? `${head} commit 1` : tip }) });
   };
   assert.equal(reading('genesis/orchestrator/suite-reads.json').answer, 'would-admit');
   assert.equal(reading('genesis/orchestrator/gate-eprfs.sh').answer, 'would-admit');

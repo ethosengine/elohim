@@ -89,37 +89,6 @@ export function certifiedPaths(text) {
 }
 
 /**
- * Whether a path no class names could still be one the bootstrap reader observes as a lookup (a
- * committed `json.py`, a `node_modules`, a cargo or toolchain file). A cheap test of names that asks
- * for the full inventories and never answers for them: it says yes to more than they observe, and to
- * all they do observe. What it cannot see, a file where a directory was, pushFenceReading adds.
- */
-export function certifiedLookups(text) {
-  let lookup;
-  try { ({ lookup } = JSON.parse(text)); } catch { throw new Error('bootstrap declaration is not JSON'); }
-  const { python, node, ark, cargo } = lookup ?? {};
-  if (!Array.isArray(python?.roots) || !Array.isArray(python.auditedModules?._lib) || !Array.isArray(node?.packages)
-      || typeof ark?.familyOverride !== 'string' || !Array.isArray(cargo?.configNames) || !Array.isArray(cargo.toolchainNames)) {
-    throw new Error('bootstrap declaration names no lookups');
-  }
-  const roots = python.roots.map(({ path }) => (path === '.' ? '' : `${path}/`));
-  const helpers = [...new Set(python.auditedModules._lib.map(path => `${posix.dirname(path)}/`))];
-  const segments = new Set(['node_modules', ark.familyOverride, ...cargo.configNames.map(name => name.split('/')[0]), ...cargo.toolchainNames]);
-  const places = [...roots, ...helpers, `${ark.root}/`, `${node.store}/`,
-    ...node.packages.flatMap(pkg => [pkg.link, ...pkg.shadowPaths]).map(path => `${path}/`)];
-  const importable = relative => {
-    const parts = relative.split('/');
-    // Python imports identifiers, so a hook script named `a-b.py` shadows nothing.
-    const file = /^[\p{ID_Start}_][\p{ID_Continue}]*\.(?:.*\.)?(?:py|pyc|so|pyd)$/u.test(parts.at(-1));
-    if (parts.length === 1) return file;
-    if (parts.length === 2) return file && (parts[0] === '__pycache__' || parts[1].startsWith('__init__.'));
-    return parts.length === 3 && file && parts[1] === '__pycache__' && parts[2].startsWith('__init__.');
-  };
-  return path => path.split('/').some(part => segments.has(part)) || places.some(place => place.startsWith(`${path}/`))
-    || helpers.some(dir => path.startsWith(dir)) || roots.some(root => path.startsWith(root) && importable(path.slice(root.length)));
-}
-
-/**
  * The class of one path, or null when no fence question arises for it:
  * DEC, VERIFIER, GRANT, SUB, or GATE (per gate: its own key and machinery decide).
  */
@@ -179,9 +148,8 @@ export function readDestinationFenceScope({
   try { table = parseFenceScopeTable(text); } catch (error) {
     return keep({ state: 'unreadable', ref, table: null, imports: new Set(), why: error.message });
   }
-  const declaration = gitShow(root, ref, BOOTSTRAP_DECLARATION, spawn);
   const imports = literalImportClosure(table.judge.importRoots, path => gitShow(root, ref, path, spawn));
-  return keep({ state: 'read', ref, table, imports, certified: certifiedPaths(declaration), lookups: certifiedLookups(declaration) });
+  return keep({ state: 'read', ref, table, imports, certified: certifiedPaths(gitShow(root, ref, BOOTSTRAP_DECLARATION, spawn)) });
 }
 
 /** Resolve literal relative imports through the caller's read of one revision. */
@@ -209,16 +177,18 @@ export function resetFenceScopeCache() {
 
 const PREFIX = { DEC: 'shared judge', VERIFIER: 'verifier code', GRANT: 'grant policy' };
 
-/** One line per gate: the step that decided, its paths, then what a second device compares. */
-export function fenceScopeLine(project, reading) {
-  const { answer, reason, tip, base, head, mint, reader, source } = reading;
-  const said = answer === 'would-admit' ? `would admit (${reading.why})`
-    : answer === 'would-refuse' ? `would refuse: ${reason}`
-      : answer === 'unobserved' ? `unobserved: ${reason}` : `not applicable (${reason})`;
-  const bound = Object.entries({ T: tip, b: base, c: head, mint, reader, source })
-    .filter(([, value]) => value).map(([name, value]) => `${name}=${value}`).join(' ');
-  return `[gate] ${project} fence-scope (shadow): ${said}${bound ? ` [${bound}]` : ''}`
-    + (reading.note === BOUND_BUILD_NOTE ? ' (experimental: a signed build note binds this untyped row; it is no part of the answer)' : '');
+/**
+ * One short line for a person, or none when the rule had nothing to say. What a second device
+ * compares is in the ledger row (fenceScopeStep). A path here is text from the push, so no control,
+ * format or line-breaking character of it is printed as itself.
+ */
+export function fenceScopeLine(project, { answer, reason, why }) {
+  if (answer === 'not-applicable') return '';
+  const said = answer === 'would-admit' ? `would admit (${why})`
+    : answer === 'would-refuse' ? `would refuse: ${reason}` : `unobserved: ${reason}`;
+  const shown = (said.length > 240 ? `${said.slice(0, 240)}...` : said)
+    .replace(/[\p{C}\p{Zl}\p{Zp}]/gu, char => `\\u{${char.codePointAt(0).toString(16)}}`);
+  return `[gate] ${project} fence-scope (shadow): ${shown}\n`;
 }
 
 /**
@@ -275,6 +245,9 @@ export const BOUND_BUILD_NOTE = 'bound-build-note';
  */
 export const FENCE_ROW_BYTES = 16 * 1024;
 
+/** Percent-encoded; a lone surrogate, as a cut error text can end in, is replaced and not thrown on. */
+const encoded = value => encodeURIComponent(String(value).toWellFormed());
+
 /**
  * The native gate-reading ledger refuses fields it does not know (epr-cli flow/reading.rs), so the
  * whole answer is in the row's free-text `step`: answer, deciding paths, then `name=value` pairs
@@ -286,18 +259,18 @@ export const FENCE_ROW_BYTES = 16 * 1024;
 export function fenceScopeStep(project, reading, row = step => step) {
   const answer = reading.answer;
   const fields = { step: reading.step, T: reading.tip, b: reading.base, c: reading.head, mint: reading.mint,
-    reader: reading.reader, source: reading.source, why: reading.answer === 'unobserved' ? reading.reason : null, note: reading.note };
+    reader: reading.reader, source: reading.source,
+    why: ['unobserved', 'read'].includes(reading.step) ? reading.reason : null, note: reading.note };
   const pairs = Object.entries(fields).filter(([, value]) => value)
-    .map(([name, value]) => `${name}=${encodeURIComponent(value)}`).join(';');
+    .map(([name, value]) => `${name}=${encoded(value)}`).join(';');
   const step = listed => `${project}:fence-scope:${answer}:${listed.join(',') || 'none'}:${pairs}`;
   const total = reading.paths.length;
   // A step is ASCII once encoded, so each path adds its own length and a comma.
   let room = FENCE_ROW_BYTES - Buffer.byteLength(row(step([`+${total}`]))) - 1;
   const listed = [];
   for (const path of reading.paths) {
-    const encoded = encodeURIComponent(path);
-    if ((room -= encoded.length + 1) < 0) break;
-    listed.push(encoded);
+    listed.push(encoded(path));
+    if ((room -= listed.at(-1).length + 1) < 0) { listed.pop(); break; }
   }
   return step(listed.length < total ? [...listed, `+${total - listed.length}`] : listed);
 }
@@ -366,15 +339,25 @@ export function withoutPaths(text, drop) {
  * what the gate runs. `ordinary(base, run, governed)` is today's per-gate governance check with the
  * governance paths taken out of the diff. `recipe` is a root-just gate's recipe name. `binding(row)`
  * is whether a typed row is bound; `noted(row)` is whether an untyped one carries a signed build note
- * that would bind it, which marks a refusal and changes none.
+ * that would bind it, which marks a refusal and changes none. `rewritten(run)` is the live fence's
+ * question whether this checkout replaces or grafts commits.
+ *
+ * A read that did not finish is no refusal of one row (design 2.2 step 6): once `unread` holds its
+ * cause, every answer of this reading is a refusal of step `read`, whatever another row would say.
  */
 export function pushFenceReading({ root, env, spawn, head, project, key, inputs, candidates, recipe = null,
-  reader, inventory, ordinary, eligible, admit, binding, noted }) {
+  reader, inventory, ordinary, eligible, admit, binding, noted, rewritten }) {
   const at = { head, tip: pushDestination(env.GATE_PUSH_REFS, head), reader: reader?.cid, source: reader?.commit };
-  const refuse = (step, reason, paths = [], extra = {}) =>
-    ({ answer: 'would-refuse', step, reason, paths, ...at, ...extra });
+  let unread = null;
+  const refuse = (step, reason, paths = [], extra = {}) => ({ answer: 'would-refuse',
+    ...(unread ? { step: 'read', reason: `a read did not finish: ${unread}`.slice(0, 300) } : { step, reason }), paths, ...at, ...extra });
   if (!at.tip) return refuse('destination', 'destination unavailable');
-  const read = (command, args, options) => spawn(command, args, command !== 'git' ? options : {
+  const watched = (command, args, options) => {
+    const answer = spawn(command, args, options);
+    if (!answer || answer.error || answer.signal) unread ??= `${posix.basename(command)} ${args[0]} (${answer?.error?.message ?? answer?.signal ?? 'no result'})`;
+    return answer;
+  };
+  const read = (command, args, options) => watched(command, args, command !== 'git' ? options : {
     ...options, env: { ...(options?.env ?? process.env), GIT_NO_REPLACE_OBJECTS: '1', GIT_GRAFT_FILE: '/dev/null' },
   });
   function objects(...args) {
@@ -388,14 +371,15 @@ export function pushFenceReading({ root, env, spawn, head, project, key, inputs,
   // A name that is not UTF-8 reads as another name, and rawModes keeps one entry per name, so a range
   // with an undecodable or repeated path is not classed at all.
   const changes = (a, b) => {
-    const text = objects('diff', '--raw', '--no-abbrev', '--no-renames', '--ignore-submodules=none', '-z', a, b);
-    if (text.includes('\uFFFD')) return { why: 'changed path undecodable' };
-    const modes = rawModes(text);
-    if (!modes) return { why: 'range unavailable' };
+    const { status, stdout: text } = read('git', ['diff', '--raw', '--no-abbrev', '--no-renames', '--ignore-submodules=none', '-z', a, b],
+      { cwd: root, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 });
+    if (status === 0 && text.includes('\uFFFD')) return { why: 'changed path undecodable' };
+    const modes = status === 0 ? rawModes(text) : null;
+    if (!modes) return { why: unread ??= `range ${a}..${b} unavailable` };
     return Object.keys(modes).length === text.split('\0').length >> 1 ? { modes } : { why: 'changed path listed twice' };
   };
-  const { modes, why: unread } = changes(at.base, head);
-  if (unread) return refuse('destination', unread);
+  const { modes, why: unclassable } = changes(at.base, head);
+  if (unclassable) return refuse('destination', unclassable);
   const destination = readDestinationFenceScope({ root, ref: at.tip, spawn: read });
   if (!destination.table) {
     return refuse('shared-judge', destination.state === 'absent' ? 'fence table absent at the destination'
@@ -405,38 +389,22 @@ export function pushFenceReading({ root, env, spawn, head, project, key, inputs,
   const classes = diff => Object.entries(diff).map(([path, pair]) => [
     pair.every(mode => ['100644', '100755', '000000'].includes(mode)) ? fenceClass(path, destination) : 'DEC', path]);
   const ruled = classes(modes).filter(([kind]) => kind);
-  const names = Object.keys(modes);
-  const unclassed = names.filter(path => !fenceClass(path, destination));
+  // The rule covers a push that touches the governance list, DEC or SUB. Every other keeps today's
+  // answer, whose per-gate check compares the changed names with the joined inventory itself.
+  if (!ruled.length) return { answer: 'not-applicable', step: 'trigger', reason: 'no governance path changed', paths: [], ...at };
   const snapshots = new Map();
   const machinery = id => {
     if (!snapshots.has(id)) snapshots.set(id, inventory(id, read));
-    return snapshots.get(id);
+    const item = snapshots.get(id);
+    const lost = item?.programs?.unavailable || item?.bootstrap?.unavailable;
+    if (lost) unread ??= `inventory at ${id} (${lost === true ? 'unavailable' : lost})`;
+    return item;
   };
   const complete = item => Boolean(item?.programs?.digest && item.programs.lookupInventory && item.bootstrap?.digest
     && ![item.programs, item.bootstrap].some(half => half.unavailable || half.unresolved.length));
-  const uncovered = item => {
-    const cause = item?.programs?.unresolved?.[0] ?? item?.bootstrap?.unresolved?.[0];
-    return `incomplete coverage${cause ? ` (${cause})` : ''}`;
-  };
   // The declaration at T names what it certifies; what the inventories saw must agree with it.
-  const certifiedIn = (paths, items) => paths.filter(path => items.some(item => item?.bootstrap?.paths?.includes(path)));
-  const range = [...new Set([at.base, at.tip, head])];
-  const covered = () => {
-    const ends = range.map(machinery);
-    const missed = certifiedIn(unclassed, ends);
-    if (missed.length) return refuse('shared-judge', `${PREFIX.DEC} ${missed[0]}`, missed);
-    const open = ends.find(item => !complete(item));
-    return open ? refuse('per-gate', uncovered(open), ruled.length ? ruled.map(([, path]) => path) : unclassed.filter(asks)) : null;
-  };
-  // The inventories cost over a second a commit and gate, so a push that names no governance path
-  // pays for them only when a path could be a lookup by its name, or is a file where a directory was.
-  const asks = path => destination.lookups(path) || names.some(other => other.startsWith(`${path}/`));
-  if (!ruled.length && unclassed.some(asks)) {
-    const refusal = covered();
-    if (refusal) return refusal;
-  }
-  // The rule covers a push that touches the governance list, DEC or SUB. Every other keeps today's answer.
-  if (!ruled.length) return { answer: 'not-applicable', step: 'trigger', reason: 'no governance path changed', paths: [], ...at };
+  const stray = (diff, items) => Object.keys(diff).filter(path => !fenceClass(path, destination)
+    && items.some(item => item?.bootstrap?.paths?.includes(path)));
 
   // Step 1: the shared judge, and the native code held with it.
   for (const kind of ['DEC', 'VERIFIER', 'GRANT']) {
@@ -463,10 +431,15 @@ export function pushFenceReading({ root, env, spawn, head, project, key, inputs,
   if (crossing.length && !matching.some(bound)) return refuse('substrate', unbound(matching[0]), crossing, mark(matching[0]));
 
   // Step 3: each per-gate path against this gate's own key and the programs its recipe runs.
-  const refusal = covered();
-  if (refusal) return refusal;
-  if (!inputs) return refuse('per-gate', 'incomplete coverage', ruled.map(([, path]) => path));
-  const programs = new Set(range.flatMap(id => machinery(id).programs.paths));
+  const ends = [...new Set([at.base, at.tip, head])].map(machinery);
+  const missed = stray(modes, ends);
+  if (missed.length) return refuse('shared-judge', `${PREFIX.DEC} ${missed[0]}`, missed);
+  const open = ends.find(item => !complete(item));
+  if (open || !inputs) {
+    const cause = open?.programs?.unresolved?.[0] ?? open?.bootstrap?.unresolved?.[0];
+    return refuse('per-gate', `incomplete coverage${cause ? ` (${cause})` : ''}`, ruled.map(([, path]) => path));
+  }
+  const programs = new Set(ends.flatMap(item => item.programs.paths));
   const local = ruled.filter(([kind]) => kind === 'GATE').map(([, path]) => [
     keyedPath(path, inputs, recipe) ? 'K' : programs.has(path) ? 'J' : inputs.reads?.scope === 'paths' ? 'U' : '?', path]);
   for (const [kind, why] of [['J', 'machinery outside the key'], ['?', 'incomplete coverage']]) {
@@ -476,37 +449,45 @@ export function pushFenceReading({ root, env, spawn, head, project, key, inputs,
   // Step 5: everything the push changes beside those paths still meets today's per-gate check.
   const today = ordinary(at.base, read, new Set(ruled.map(([, path]) => path)));
   if (today.changed) return refuse('ordinary', today.why, today.paths ?? []);
+  if (rewritten(watched)) return refuse('ordinary', 'this checkout replaces or grafts commits');
 
   const described = [...crossing.map(path => `S:${path}`), ...local.map(([kind, path]) => `${kind}:${path}`)];
   // Step 4, per row: minted where the shared judge and this gate's programs are the candidate's.
-  let last = null;
-  for (const row of matching) {
+  const judge = row => {
     const mint = row.commit;
-    const no = (step, reason, extra) => { last ??= refuse(step, reason, described, { ...(objectId(mint) ? { mint } : {}), ...extra }); };
-    if (crossing.length && !bound(row)) { no('substrate', unbound(row), mark(row)); continue; }
-    if (!objectId(mint) || read('git', ['cat-file', '-t', mint], { cwd: root, encoding: 'utf8' }).stdout?.trim() !== 'commit') {
-      no('mint', `minting commit unavailable ${mint}`);
-      continue;
-    }
+    const no = (step, reason, extra) => refuse(step, reason, described, { ...(objectId(mint) ? { mint } : {}), ...extra });
+    if (crossing.length && !bound(row)) return no('substrate', unbound(row), mark(row));
+    if (!objectId(mint)) return no('mint', `minting commit unavailable ${mint}`);
+    // Git answers `missing`, silently and with exit 0, only for an object it does not have.
+    const kept = read('git', ['cat-file', '--batch-check'], { cwd: root, encoding: 'utf8', input: `${mint}\n` });
+    if (kept.status !== 0 || kept.stderr || !kept.stdout?.startsWith(`${mint} `)) unread ??= `cat-file ${mint}`;
+    if (!kept.stdout?.startsWith(`${mint} commit `)) return no('mint', `minting commit unavailable ${mint}`);
     const diff = changes(mint, head);
-    if (diff.why) { no('mint', `row minted across an unreadable range at ${mint}: ${diff.why}`); continue; }
+    if (diff.why) return no('mint', `row minted across an unreadable range at ${mint}: ${diff.why}`);
     const since = classes(diff.modes).map(([kind]) => kind);
-    if ((crossing.length || since.includes('SUB') || row.derivation != null) && !bound(row)) { no('substrate', unbound(row), mark(row)); continue; }
+    if ((crossing.length || since.includes('SUB') || row.derivation != null) && !bound(row)) return no('substrate', unbound(row), mark(row));
     const judged = since.some(kind => ['DEC', 'VERIFIER', 'GRANT'].includes(kind));
-    const stray = judged ? [] : certifiedIn(Object.keys(diff.modes).filter(path => !fenceClass(path, destination)), [mint, ...range].map(machinery));
-    if (stray.length) { no('mint', `row minted under unclassed certified path ${stray[0]}`); continue; }
+    const [late] = judged ? [] : stray(diff.modes, [machinery(mint), ...ends]);
+    if (late) return no('mint', `row minted under unclassed certified path ${late}`);
     if (judged || !complete(machinery(mint)) || machinery(mint).programs.digest !== machinery(head).programs.digest) {
-      no('mint', `row minted under different machinery at ${mint}`);
-      continue;
+      return no('mint', `row minted under different machinery at ${mint}`);
     }
-    if (!eligible(row, read)) { no('ordinary', 'ordinary reuse checks failed'); continue; }
+    if (!eligible(row, read)) return no('ordinary', 'ordinary reuse checks failed');
     const result = admit(row, read);
-    if (!result.admit) { no('admission', String(result.reason)); continue; }
+    if (result.reason === 'admission-unreadable') unread ??= `admission (${result.detail})`;
+    if (!result.admit) return no('admission', String(result.reason));
     const keyed = local.filter(([kind]) => kind === 'K').map(([, path]) => path);
     const why = [crossing.length && `signed row over substrate: ${crossing[0]}`, keyed.length && `K: ${keyed[0]}`,
       keyed.length < local.length && 'not run or keyed by this gate'].filter(Boolean).join('; ');
     return { answer: 'would-admit', step: crossing.length ? 'substrate' : 'per-gate', why, paths: described,
       reason: 'bound', ...at, mint };
+  };
+  let first = null;
+  for (const row of matching) {
+    const said = judge(row);
+    if (unread) return refuse('read', unread, described, said.mint ? { mint: said.mint } : {});
+    if (said.answer === 'would-admit') return said;
+    first ??= said;
   }
-  return last;
+  return first;
 }
