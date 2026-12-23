@@ -256,3 +256,8 @@ against without re-running the write path.
   `electorSource: live` would turn the App build red.
 - `channel create` through a doorway reports the head it reads afterwards, not the version its own
   PATCH wrote, and an answer from an older coordinator without `canonical_earned` is read as a loss.
+- **Binding an already bound slug again can fail falsely.** For a bound slug `/head` answers
+  `stagingCandidate` from its channel's election (`resolve_bound_slug_candidate`), so the ceremony
+  can read back `elected` there and never `staged`: a re-bind beneath an earned head is reported as
+  not elected although it was staged. It cannot report a success that did not happen. The cure is an
+  answer that names the slug's own candidate.
