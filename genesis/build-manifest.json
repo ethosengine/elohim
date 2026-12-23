@@ -132,7 +132,6 @@
     },
     "measure-build-forecast": {
       "description": "Measurement of the build-forecast feature, run in a private view; a sibling device can carry it. No push selects its gate project",
-      "class": "measure",
       "inputs": {
         "sources": [
           "genesis/a2o/features/devflow/build-forecast.feature",
@@ -145,10 +144,7 @@
         "verify": null
       },
       "depends": [],
-      "executor": {
-        "stage": null,
-        "function": null
-      }
+      "executor": {}
     },
     "gherkin-prepush-lint": {
       "description": "Parse every A2O Gherkin feature before E2E execution",

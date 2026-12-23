@@ -436,12 +436,12 @@ describe('REAL manifests: a class label alone makes no measurement', () => {
     assert.deepEqual(projectsFromStale(manifests, stale, []).map(project => project.name), ['elohim-app']);
   });
 
-  it('a listed measurement whose step is not class measure is selected like a gate', () => {
+  it('a listed measurement is never selected, and with inputs of its own it is a gate', () => {
     const manifests = real();
     const { content } = manifests.find(row => row.content.gate?.projects?.['measure-build-forecast']);
     const stale = new Map([[`${content.pipeline}:measure-build-forecast`, ['source: x']]]);
     assert.deepEqual(projectsFromStale(manifests, stale, []), []);
-    delete content.steps['measure-build-forecast'].class;
+    content.gate.projects['measure-build-forecast'].inputs = { sources: ['x'] };
     assert.deepEqual(projectsFromStale(manifests, stale, []).map(project => project.name), ['measure-build-forecast']);
   });
 });
