@@ -137,7 +137,16 @@ import {
   AppWebsocket,
   encodeHashToBase64,
   decodeHashFromBase64,
+  getSigningCredentials,
+  setSigningCredentials,
 } from '@holochain/client';
+
+import {
+  householdDeviceBinding,
+  mintMandatedCredentials,
+  missingDeviceBindingMessage,
+  type MandateScope,
+} from '../src/framework/dataplane/carried-election.js';
 
 const APP_ID = 'elohim';
 const ROLE = 'lamad'; // the role name carrying the content_store cell — same as the oracle
@@ -341,7 +350,44 @@ async function conductor(name: string, adminPort: number, appPort: number, timeo
   );
   const call = async (fn_name: string, payload: any) =>
     appWs.callZome({ cell_id: lamad, zome_name: ZOME, fn_name, payload });
-  return { name, admin, appWs, call, agent: encodeHashToBase64(lamad[1]) };
+  const broad = getSigningCredentials(lamad);
+  const callMandated = async (fn_name: string, payload: any, scope: MandateScope) => {
+    const mandated = await mintMandatedCredentials(admin, lamad, scope);
+    // callZome signs before its first await, so the credential can be put back at once.
+    setSigningCredentials(lamad, mandated);
+    const pending = appWs.callZome({ cell_id: lamad, zome_name: ZOME, fn_name, payload });
+    if (broad) setSigningCredentials(lamad, broad);
+    return pending;
+  };
+  return { name, admin, appWs, call, callMandated, agent: encodeHashToBase64(lamad[1]) };
+}
+
+/**
+ * Declare the earned head. The zome admits this act only under a grant that lists the function
+ * and names the exact content root and a notarized device binding, so each declaration mints
+ * its own. Without a binding on this device the plain call is made, and the zome's refusal is
+ * what the caller prints.
+ */
+async function callDeclareEarned(
+  conn: Awaited<ReturnType<typeof conductor>>,
+  payload: { id: string; head_action_hash: string; [key: string]: unknown }
+): Promise<any> {
+  const operation = 'declare_earned_canonical_head';
+  const binding = householdDeviceBinding();
+  if (!binding) {
+    console.error(`warning: ${missingDeviceBindingMessage()}`);
+    return conn.call(operation, payload);
+  }
+  const lineage = (await conn.call('get_content_lineage', {
+    action_hash: decodeHashFromBase64(payload.head_action_hash),
+    local: false,
+  })) as { root_action_hash: Uint8Array };
+  const root = encodeHashToBase64(new Uint8Array(lineage.root_action_hash));
+  return conn.callMandated(operation, payload, {
+    operation,
+    subjects: [{ id: payload.id, root }],
+    binding,
+  });
 }
 
 function toB64(v: unknown): string {
@@ -925,7 +971,7 @@ async function cmdChannelBind(
   let tier = 'earned';
   let declared: any;
   try {
-    declared = await conn.call('declare_earned_canonical_head', declarePayload);
+    declared = await callDeclareEarned(conn, declarePayload);
   } catch (e) {
     console.error(
       `${verb}: ${actingPeer.name} cannot declare '${slug}' earned (${String(e).slice(0, 200)}) — ` +
@@ -1446,7 +1492,7 @@ async function declareEarned(
 
   let declared: any;
   try {
-    declared = await conn.call('declare_earned_canonical_head', declarePayload);
+    declared = await callDeclareEarned(conn, declarePayload);
   } catch (e) {
     // The DoD's negative control: an unauthorized caller (no root-author
     // match, no delegation, no bootstrap steward) is REFUSED — print the
