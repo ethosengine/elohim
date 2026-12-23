@@ -46,6 +46,11 @@ export const SIBLING_REUSE_GOVERNANCE_PATHS = Object.freeze([
   'genesis/orchestrator/rust-style.sh',
   'genesis/orchestrator/rust-style-build-env.sh',
   'genesis/orchestrator/rust-style/**',
+  // The hook decides which gates a push runs, the range script names the files it changed, and the
+  // table says which paths the per-gate fence may tell apart.
+  '.husky/**',
+  'genesis/orchestrator/push-changed-files.sh',
+  'genesis/orchestrator/gate-fence-scope.json',
   'genesis/orchestrator/gate-bootstrap-inventory.json',
   'genesis/orchestrator/gate-evidence.mjs',
   'genesis/orchestrator/gate-runner.mjs',

@@ -102,6 +102,8 @@ function fakeSpawn(table) {
     }
     // The device-epr reader scan (finding 6) finds no reader unless a table says otherwise.
     if (bin === 'git' && args[0] === 'grep' && args.includes(DEVICE_EPR_MARKER)) return { status: 1, stdout: '', stderr: '' };
+    // No replaced commits unless a table says otherwise.
+    if (bin === 'git' && args[0] === 'for-each-ref') return { status: 0, stdout: '', stderr: '' };
     return { status: 127, stdout: '', stderr: `no reply for ${bin} ${args.join(' ')}` };
   };
   return { spawn, calls };
@@ -2101,6 +2103,9 @@ test('the sibling governance class covers every added carrier machinery path', (
     'genesis/orchestrator/c-baseline.mjs',
     'genesis/agentic/bin/held-tool-watch',
     '.ci-ignore',
+    '.husky/pre-push.bash',
+    'genesis/orchestrator/push-changed-files.sh',
+    'genesis/orchestrator/gate-fence-scope.json',
   ]) assert.equal(isSiblingGovernancePath(path), true, path);
   assert.equal(isSiblingGovernancePath('justfile'), false, 'the recipe-aware rule is not a path rule');
 });
@@ -2196,6 +2201,58 @@ function justfileGovernanceRepo(t, before, after, file = 'justfile', unchanged =
   git('commit', '-q', '-m', 'candidate');
   return root;
 }
+
+test('a push is held to the destination the remote reported, not to what origin/dev says here', t => {
+  clearSiblingGovernanceCache();
+  t.after(clearSiblingGovernanceCache);
+  const root = justfileGovernanceRepo(t, 'first\n', 'second\n', '.husky/pre-push.bash');
+  const git = (...args) => {
+    const r = spawnSync('git', args, { cwd: root, encoding: 'utf8' });
+    assert.equal(r.status, 0, `${args.join(' ')}: ${r.stderr}`);
+    return r.stdout.trim();
+  };
+  const [destination, hookChange] = [git('rev-parse', 'dev'), git('rev-parse', 'HEAD')];
+  const hook = { changed: true, why: 'governance-class change: .husky/pre-push.bash', paths: ['.husky/pre-push.bash'] };
+  const clear = { changed: false, paths: [] };
+  const ask = pushRefs => siblingGovernanceChange({ root, pushRefs });
+  assert.deepEqual(ask(), hook, 'the hook itself is governance');
+  // This checkout's integration branch already names the hook change; the destination does not hold it.
+  git('branch', '-f', 'dev', 'HEAD');
+  assert.deepEqual(ask(), clear);
+  assert.deepEqual(ask(`refs/heads/dev ${hookChange} ${destination}`), hook);
+  // Several refs: the strictest answer holds, whichever comes first and wherever HEAD is.
+  writeFileSync(join(root, 'notes.txt'), 'later\n');
+  git('add', 'notes.txt');
+  git('commit', '-q', '-m', 'later');
+  const later = git('rev-parse', 'HEAD');
+  const clean = `refs/heads/dev ${later} ${hookChange}`;
+  assert.deepEqual(ask(clean), clear);
+  assert.deepEqual(ask(`${clean}\nrefs/heads/other ${hookChange} ${destination}`), hook);
+  // A new branch is held to the integration branch; a tag and an empty list add nothing.
+  const none = '0'.repeat(40);
+  assert.deepEqual(ask(`refs/heads/new ${later} ${none}`), clear);
+  assert.deepEqual(ask(`refs/tags/v1 ${later} ${none}`), clear);
+  assert.deepEqual(ask(''), clear);
+  // A replace ref or a graft can hide a change, so either refuses until it is gone.
+  const rewritten = { changed: true, why: 'this checkout replaces or grafts commits', paths: [] };
+  clearSiblingGovernanceCache();
+  const blob = git('rev-parse', `${later}:notes.txt`);
+  git('replace', blob, git('rev-parse', `${destination}:.husky/pre-push.bash`));
+  assert.deepEqual(ask(''), rewritten);
+  git('replace', '-d', blob);
+  const grafts = join(root, '.git/info/grafts');
+  mkdirSync(dirname(grafts), { recursive: true });
+  writeFileSync(grafts, '');
+  assert.deepEqual(ask(''), rewritten);
+  rmSync(grafts);
+  assert.deepEqual(ask(''), clear);
+  assert.deepEqual(ask(`refs/heads/dev ${later} ${none}`),
+    { changed: true, why: 'refs/heads/dev has no destination to compare' });
+  // A destination this checkout does not hold, or a list it cannot read, refuses the sibling.
+  assert.deepEqual(ask(`refs/heads/dev ${later} ${'a'.repeat(40)}`),
+    { changed: true, why: 'push destination of refs/heads/dev unavailable' });
+  assert.deepEqual(ask('refs/heads/dev HEAD dev'), { changed: true, why: 'pushed ref list unreadable' });
+});
 
 const JUST_GATE = `gate:\n    @echo gate\n`;
 
@@ -3083,6 +3140,8 @@ const siblingReuseSpawn = (admit = null) => {
     if (isAdmitVerdict(bin, args)) return admit ?? { status: 127, stdout: '' };
     if (isRevParse(bin, args) && args.includes('--verify')) return { status: 0, stdout: 'headsha\n' };
     if (isMergeBase(bin, args)) return { status: 0, stdout: 'base\n' };
+    if (args[0] === 'for-each-ref') return { status: 0, stdout: '' };
+    if (args.includes('--git-path')) return { status: 0, stdout: 'no-grafts\n' };
     if (bin === 'git' && args[0] === 'diff') return { status: 0, stdout: '' };
     return { status: 1, stdout: '' };
   };
@@ -3100,6 +3159,8 @@ test('decideReuse binds a typed sibling row to this gate\'s own derivation, and 
     if (isPeerVerdicts(bin, args)) return { status: 0, stdout: JSON.stringify(rows) };
     if (isRevParse(bin, args) && args.includes('--verify')) return { status: 0, stdout: 'headsha\n' };
     if (isMergeBase(bin, args)) return { status: 0, stdout: 'base\n' };
+    if (args[0] === 'for-each-ref') return { status: 0, stdout: '' };
+    if (args.includes('--git-path')) return { status: 0, stdout: 'no-grafts\n' };
     if (bin === 'git' && args[0] === 'diff') return { status: 0, stdout: '' };
     return { status: 1, stdout: '' };
   };
