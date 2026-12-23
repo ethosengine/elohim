@@ -147,18 +147,28 @@ class Matching(Case):
         for command in (
             "cat > /tmp/note.md <<'EOF'\ngit rebase origin/dev\n$(git stash drop)\nEOF",
             'python3 - <<EOF\nx = """\ngit rebase origin/dev\n"""\nEOF',
-            "git commit -m 'docs: why git rebase --onto is refused'",
-            'git commit -am "stop using git branch -f; git reset --hard"',
             'git commit -m "$(cat <<\'EOF\'\nit\'s about git rebase -i :)\nEOF\n)"',
-            'git commit --message="no rebase --onto here" -- a', 'git tag -a v1 -m "after rebase -i"',
             "echo 'git rebase origin/dev'", 'echo "a;" git rebase x', "echo 'use $(git rebase x)'",
             "berth say --to x 'do not run: git branch -f x y; git rebase x'",
             "grep -rn 'git rebase' .", 'ls # then; git rebase x', "printf '%s\\n' 'a' '&& git rebase x'",
             "node -e 'const x = \"git rebase\";\ngit rebase x'",
-            'git commit --trailer "Note: rebase --onto" -F m', 'arr=( git rebase )', 'command -v git rebase',
+            'arr=( git rebase )', 'command -v git rebase',
         ):
             with self.subTest(command=command):
                 self.passes(command)
+
+    def test_a_message_on_the_command_line_is_refused_with_the_file_form(self):
+        for command, verb in (
+            ("git commit -m 'docs: why git rebase --onto is refused'", "commit"),
+            ('git commit -am "stop using git branch -f; git reset --hard"', "commit"),
+            ('git commit --message="no rebase --onto here" -- a', "commit"),
+            ('git commit --trailer "Note: rebase --onto" -F m', "commit"),
+            ('git -C /x tag -a v1 -m "after rebase -i"', "tag"),
+        ):
+            with self.subTest(command=command):
+                self.assertIn(f"put it in a file, 'git {verb} -F <file>'", self.refused(command))
+        self.passes("git commit -F /tmp/m -- a")
+        self.passes("git commit -m 'docs: an ordinary message' -- a")
 
     def test_what_cannot_be_read_passes(self):
         for command in ("git rebase 'open", 'git rebase "$(x', "cat <<'EOF'\ngit rebase x"):

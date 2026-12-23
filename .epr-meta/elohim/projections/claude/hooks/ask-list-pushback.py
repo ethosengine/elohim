@@ -20,8 +20,8 @@ reads quotes, comments, here-documents, expansions and substitutions only. When 
 lines before that point still count. A script file, a computed word, a shell fed by a here-document and
 a list or case label over several lines are not looked into.
 
-A here-document body and a commit message are data and are never refused for their text. Claude Code
-may still open its prompt for a `-m` text that matches a rule; `git commit -F <file>` avoids that.
+A here-document body is data and is never refused for its text. A message given with `-m` is part of the
+command line the rules are matched against, so it is refused with the form that keeps it in a file.
 
 RETIRE_WHEN: Claude Code can answer an unattended ask rule with a refusal by itself.
 """
@@ -47,7 +47,7 @@ SHOW = {v: k for k, v in HIDE.items()}
 HEREDOC = re.compile(r"<<(-?)[ \t]*(?:'([^'\n]+)'|\"([^\"\n]+)\"|\\?([^\s;&|()<>'\"\\]+))")
 ASSIGNMENT = re.compile(r"[A-Za-z_]\w*(?:\[[^]]*\])?\+?=")
 TIMEOUT_VALUES = {"-k", "--kill-after", "-s", "--signal"}
-MESSAGE_VERBS = {"commit", "tag", "notes", "merge", "stash"}
+MESSAGE_VERBS = {"commit", "tag", "notes", "merge"}
 # Verbs that can do nothing an ask rule guards, so a match can only be a name or a text.
 HARMLESS = {"add", "blame", "cat-file", "clone", "commit", "describe", "diff", "for-each-ref", "grep", "help",
             "log", "ls-files", "ls-tree", "merge-base", "rev-list", "rev-parse", "show", "show-ref", "status"}
@@ -273,7 +273,7 @@ def _forms(words, parser):
     while bare and (bare[0] == "!" or (bare[0] == "xargs" and len(bare) > 1 and bare[1][:1] != "-")):
         bare = _unwrapped(bare[1:], parser)
     if bare:
-        yield _without_message(bare, parser)
+        yield bare
     if words and words != bare:
         yield words
 
@@ -368,15 +368,22 @@ def _advice(pattern, words):
     return ADVICE[verb]
 
 
-def refusal(pattern, words, git=False):
+MESSAGE = "Only the message text matches: put it in a file, 'git {} -F <file>'."
+
+
+def refusal(pattern, words, git=False, text=False):
     """The reason given to the agent: the rule, the form without a prompt, the way to ask on purpose.
 
-    `git` says that another part of the call is a git command, which brit-first.py will want its line for."""
+    `git` says that another part of the call is a git command, which brit-first.py will want its line for;
+    `text`, that only the text of a git message matches."""
+    advice = _advice(pattern, words)
+    if text:
+        advice = MESSAGE.format(_reader()._split_git_global_opts(words[1:])[0])
     shown = pattern if len(pattern) <= MAX_PATTERN else pattern[:MAX_PATTERN - 1] + "…"
     way = f"To ask a person anyway: line 1 '{ASK_LINE}<reason, 12+ characters>'."
     if git or words[0] == "git":
         way = f"To ask a person anyway: line 1 '{BRIT_LINE}<reason>', line 2 '{ASK_LINE}<reason, 12+ characters>'."
-    return f"Ask rule `{shown}` would hold this session at a prompt. {_advice(pattern, words)} {way}"
+    return f"Ask rule `{shown}` would hold this session at a prompt. {advice} {way}"
 
 
 def _declared(line, prefix):
@@ -401,7 +408,8 @@ def decide(command, rules):
         line = " ".join(words)
         for pattern, rule in patterns:
             if rule.fullmatch(line):
-                return refusal(pattern, words, any(other[0] == "git" for other in found))
+                return refusal(pattern, words, any(other[0] == "git" for other in found),
+                               not rule.fullmatch(" ".join(_without_message(words, _reader()))))
     return None
 
 
