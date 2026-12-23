@@ -556,7 +556,11 @@ before one changed. The rule could then admit nothing. Carry keeps the joined in
 
 **What it gives up.** A governed test that changed since the row was made is in the bootstrap half and not in
 G's programs, so such a row can stand. By the ruled text it could not. The shadow follows the proposed text, so
-its admissions count toward the ruled design only once this is ruled.
+it records an admission as `proposed-admit`, prints `proposed admit` where section 7 says `would admit`, and its
+admissions count toward the ruled design only once this is ruled.
+
+**Several siblings.** A no from the ordinary checks, from admission or from an unfinished read ends the shadow's
+reading, so it undercounts on purpose when several siblings hold a row.
 
 **Pushes outside the rule.** A push with no GOV, DEC or SUB path keeps today's decision, as section 2.2 says. The
 live per-gate check already compares its changed names with the joined inventory, so the shadow reads none there,

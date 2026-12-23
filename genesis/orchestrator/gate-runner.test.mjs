@@ -3233,7 +3233,7 @@ function gradeFixture(t, { sources = ['fixture/**'], cargo = null } = {}) {
   writeFileSync(resolve(root, 'genesis/orchestrator/run-local-gate.sh'), '#!/bin/sh\nexit 0\n');
   writeFileSync(resolve(root, 'genesis/agentic/pool-policy.json'), JSON.stringify({ gate_reuse: { projects: ['fixture'] } }));
   writeFileSync(resolve(root, 'build-manifest.json'), JSON.stringify({ pipeline: 'fixture-pipeline', steps: {
-    build: { inputs: { sources } },
+    build: { depends: [], inputs: { sources } },
   } }));
   const brit = resolve(root, 'brit');
   const buildRef = resolve(root, 'brit-build-ref');
@@ -3252,7 +3252,7 @@ function gradeFixture(t, { sources = ['fixture/**'], cargo = null } = {}) {
     grade = 'shadow', fence = 'off', evidence = 'off', budget = null, changed = ['fixture/test.rs'],
     local = [], siblings = [], ci = null, flowLog = '', flowError = null, gateExit = 0, modes = {},
     env = {}, acceptEvidence = false, detachedSpawn, verifyJenkinsExecution, fenceInventoryAt,
-    onSpawn = () => {}, afterRun = null, stopped = null, replaced = false,
+    onSpawn = () => {}, afterRun = null, stopped = null, replaced = false, selected = null, unanswered = false,
   } = {}) => {
     const calls = [];
     const rows = [];
@@ -3314,10 +3314,17 @@ function gradeFixture(t, { sources = ['fixture/**'], cargo = null } = {}) {
       }
       if (command === 'git' && args[0] === 'diff' && args.includes('-z')) return ok(changed.map(path => `${path}\0`).join(''));
       if (command === 'git' && args[0] === 'diff' && args.includes('--name-only')) {
+        if (selected) return ok(selected);
         const governance = changed.filter(path => path.startsWith('genesis/orchestrator/gate-'));
         return ok(governance.length ? `${governance.join('\n')}\n` : '');
       }
       if (command === 'git' && args[0] === 'diff') return ok('');
+      if (command === env.ARK_BIN && args[1] === 'spec') return ok(JSON.stringify({ spec: { s: 1 }, derivation: { method: 'm', input: 'i' } }));
+      if (command === env.ARK_BIN && args[1] === 'run') {
+        appendFileSync(args[args.indexOf('--status') + 1], `${JSON.stringify(unanswered
+          ? { status: 'unanswered', value: { why: 'fixture' } } : { status: 'answered', value: { hit: false } })}\n`);
+        return { status: unanswered ? 143 : 0, stdout: '', stderr: '' };
+      }
       if (command === 'git' && args[0] === 'cat-file') return ok(args[1] === '--batch-check' ? `${options.input.trim()} commit 1\n` : 'commit');
       if (command === 'git' && args[0] === 'show') {
         if (args[1] === `${base}:${FENCE_SCOPE_TABLE}`) {
@@ -3360,7 +3367,7 @@ function gradeFixture(t, { sources = ['fixture/**'], cargo = null } = {}) {
         ...env,
         ...(budget === null ? {} : { GATE_GRADE_BUDGET_MS: budget }),
       },
-      inputsPolicy: { cls: { britArgs: [] } },
+      inputsPolicy: { cls: selected ? LEGACY_ALL : { britArgs: [] } },
       spawn, detachedSpawn, tap: Boolean(stopped), clock: () => clockNs, verifyJenkinsExecution, fenceInventoryAt,
       write: text => { output += text; }, warn: text => { output += text; },
       readingCollector: rows,
@@ -3551,7 +3558,7 @@ test('fence-scope follows the destination, installed reader, machinery and sibli
   writeFileSync(record, JSON.stringify({ cid, tool: 'epr', sourceCommit: base, treeClean: true }));
   inspected.length = 0;
   const result = shadow();
-  assert.match(result.fenceLines[0], /would admit \(K: genesis\/orchestrator\/suite-reads\.json\)$/);
+  assert.match(result.fenceLines[0], /proposed admit \(K: genesis\/orchestrator\/suite-reads\.json\)$/);
   assert.match(result.output, /fence comparison: match\n/);
   assert.deepEqual(inspected, [[base, 'gate', true], [current, 'gate', true]]);
   assert.ok(result.calls.some(({ command, args }) => command === reader && args[2] === 'admit-verdict'));
@@ -3577,7 +3584,24 @@ test('fence-scope follows the destination, installed reader, machinery and sibli
   // A replace ref in this checkout: the live fence's own question, asked by the shadow too.
   const replaced = run({ ...scene, fence: 'shadow', replaced: true });
   assert.match(replaced.fenceLines[0], /would refuse: this checkout replaces or grafts commits$/);
-  // The live fence is today's: it refuses this push whatever the shadow would admit.
+  // An interrupted Task has no verdict: the reading is kept, and nothing is compared with it.
+  const ark = resolve(root, 'ark');
+  writeFileSync(ark, '', { mode: 0o755 });
+  for (const [unanswered, row, line] of [[true, ['skipped', 'none'], 'unpaid'], [false, ['ran', 'green'], 'match']]) {
+    const task = run({ ...scene, fence: 'shadow', unanswered, env: { ...scene.env, GATE_TASK: 'on', GATE_SOURCE_VIEW: 'off', ARK_BIN: ark } });
+    assert.equal(task.gateRuns, 0, 'it ran as a Task');
+    assert.deepEqual(task.fenceRows.map(({ outcome, status }) => [outcome, status]), [row]);
+    assert.match(task.output, new RegExp(`fence comparison: ${line}\\n`));
+  }
+  // The selector is asked inside the shadow alone here, and it has no oracle: nothing is printed for it.
+  const said = [], stderr = process.stderr.write;
+  process.stderr.write = text => said.push(String(text)) > 0;
+  let lost;
+  try { lost = run({ ...scene, fence: 'shadow', selected: 'docs/readme.md\n' }); } finally { process.stderr.write = stderr; }
+  assert.match(lost.fenceLines[0], /would refuse: ordinary reuse checks failed$/);
+  assert.ok(lost.calls.some(({ args }) => args[1] === 'affected'), 'the oracle was asked');
+  assert.deepEqual(said.filter(text => text.includes('[gate]')), []);
+  // The live fence is today's: it refuses this push whatever the shadow proposes.
   assert.equal(result.reused, false);
   assert.match(result.output, /governance-class change: genesis\/orchestrator\/suite-reads\.json/);
   const fields = String(result.fenceRows[0].step).split(':').at(-1);
@@ -3630,7 +3654,7 @@ test('what a fence shadow reads, cuts or spends is not there for the live reads 
       },
     });
     assert.ok(inside > 0);
-    assert.match(result.fenceLines[0], fails ? /unobserved: error \(the shadow failed\)/ : /would admit/);
+    assert.match(result.fenceLines[0], fails ? /unobserved: error \(the shadow failed\)/ : /proposed admit/);
     assert.equal(closure('gate:\n', 'just live').justVersion, 'just live');
     assert.equal(closure('gate:\n\n', 'just live').justVersion, 'just live');
     assert.equal(recipeSelectBudgetExhausted(), false);
@@ -3721,13 +3745,13 @@ test('every path the real inventory certifies is the shared judge, crossing code
     return pushFenceReading({ root: ROOT, env: { GATE_PUSH_REFS: `refs/heads/dev ${head} ${tip}` }, head, project: 'doorway', key: 'k',
       inputs, recipe, candidates: [{ source: 'sibling', project: 'doorway', closure: 'k', success: true, commit: head }],
       reader: { cid: 'r', commit: tip }, inventory: () => settled, ordinary: () => ({ changed: false }), eligible: () => true,
-      admit: () => ({ admit: true }), binding: () => false, rewritten: () => false,
+      admit: () => ({ admit: true }), binding: () => false, rewritten: () => false, versionLost: () => false,
       spawn: (_command, args) => ({ status: 0, stdout: args[0] === 'diff' ? `:100644 100644 a b M\0${path}\0`
         : args[0] === 'show' ? readFileSync(resolve(ROOT, args[1].slice(args[1].indexOf(':') + 1)), 'utf8')
           : args[0] === 'cat-file' ? `${head} commit 1` : tip }) });
   };
-  assert.equal(reading('genesis/orchestrator/suite-reads.json').answer, 'would-admit');
-  assert.equal(reading('genesis/orchestrator/gate-eprfs.sh').answer, 'would-admit');
+  assert.equal(reading('genesis/orchestrator/suite-reads.json').answer, 'proposed-admit');
+  assert.equal(reading('genesis/orchestrator/gate-eprfs.sh').answer, 'proposed-admit');
   assert.equal(reading('genesis/orchestrator/gate-doorway.sh', null).reason, 'machinery outside the key genesis/orchestrator/gate-doorway.sh');
   assert.equal(reading('genesis/orchestrator/gate-evidence.mjs').step, 'shared-judge');
   assert.equal(keyedPath('genesis/orchestrator/gate-doorway.sh', inputs, '_gate-doorway'), true);

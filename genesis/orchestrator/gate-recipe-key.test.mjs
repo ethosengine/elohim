@@ -1318,23 +1318,19 @@ function fakeJust(version) {
 }
 const closureWith = fake => recipeClosureFromText('gate:\n', 'gate', { env, run: fake.run, justBin: '/fixture/just' });
 
-test('a failed or cut `just --version` is asked again, not remembered, with no shadow in play', () => {
+test('a live `just --version` that failed is remembered, and a private state says that one failed', () => {
   clearRecipeKeyCache();
-  const cut = closureWith(fakeJust(null));
-  assert.equal(cut.justVersion, null, 'the answer of the cut read itself is what it was');
-  const whole = closureWith(fakeJust('just 1.2.3'));
-  assert.equal(whole.justVersion, 'just 1.2.3');
-  assert.notEqual(whole.digest, cut.digest);
-  const again = fakeJust('just 9.9.9');
-  assert.equal(closureWith(again).justVersion, 'just 1.2.3');
-  assert.deepEqual(again.calls, [], 'a read that answered is remembered as before');
-  // The closure cache above the model as well.
-  const { run } = fakeJust(null), healthy = fakeJust('just 1.2.3').run;
-  const at = just => recipeClosureAt('/fixture', 'c'.repeat(40), 'gate', { env, justBin: '/fixture/just',
-    run: (bin, args, opts) => (bin === 'git' ? { status: 0, stdout: args[0] === 'rev-parse' ? 'd'.repeat(40) : 'gate:\n' } : just(bin, args, opts)) });
-  clearRecipeKeyCache();
-  assert.equal(at(run).justVersion, null);
-  assert.equal(at(healthy).justVersion, 'just 1.2.3');
+  assert.equal(closureWith(fakeJust(null)).justVersion, null);
+  const again = fakeJust('just 1.2.3');
+  assert.equal(closureWith(again).justVersion, null);
+  assert.deepEqual(again.calls, [], 'the live answer does not change within one process');
+  withPrivateRecipeState(versionLost => {
+    assert.equal(closureWith(fakeJust('just 1.2.3')).justVersion, 'just 1.2.3');
+    assert.equal(versionLost(), false, 'the live failure is not this state\'s');
+    clearRecipeKeyCache();
+    closureWith(fakeJust(null));
+    assert.equal(versionLost(), true);
+  });
   clearRecipeKeyCache();
 });
 

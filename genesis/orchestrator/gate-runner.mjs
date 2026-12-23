@@ -359,7 +359,7 @@ const FULL_COMMIT_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
  * input class the key being reused was computed under (gate-inputs.mjs), so selection and key agree;
  * omitted, the run's policy decides.
  */
-export function reuseSelector(project, gateCommit, { root = ROOT, env = process.env, spawn = spawnSync, inputs = null } = {}) {
+export function reuseSelector(project, gateCommit, { root = ROOT, env = process.env, spawn = spawnSync, inputs = null, log } = {}) {
   return commit => {
     let diff;
     try {
@@ -381,7 +381,7 @@ export function reuseSelector(project, gateCommit, { root = ROOT, env = process.
       let oracleAvailable = false;
       let why = '';
       const projects = projectsForChanges(root, files, {
-        env, spawn, oracle: 'rakia', announce: false, ...(inputs ? { inputs } : {}),
+        env, spawn, oracle: 'rakia', announce: false, log, inputsLog: log, ...(inputs ? { inputs } : {}),
         recipeRanges: [{ base: commit, head: gateCommit }],
         onOracle: (available, reason) => { oracleAvailable = available; why = reason || ''; },
       });
@@ -2678,7 +2678,7 @@ export function runProject(project, printOnly, namesOnly, {
       const bind = row => computedBinding(row, expectDerivation());
       // One private recipe state and one private selection budget around every read the rule makes: a
       // cut or filtered answer in here is then never one a later gate's live decision finds.
-      const result = withPrivateRecipeState(() => withPrivateSelectBudget(() => pushFenceReading({
+      const result = withPrivateRecipeState(versionLost => withPrivateSelectBudget(() => pushFenceReading({
         project: project.name, key: evidence.key, inputs: evidence.fenceInputs, reader,
         head: gateCommit, candidates: observedSiblings.candidates, root, env, spawn: bounded,
         recipe: project.run.kind === 'root-just' ? project.run.recipe : null,
@@ -2696,13 +2696,13 @@ export function runProject(project, printOnly, namesOnly, {
               ? { ...answer, stdout: withoutPaths(answer.stdout, governed) } : answer;
           },
         }),
-        rewritten: run => rewrittenHistory(root, run),
+        rewritten: run => rewrittenHistory(root, run), versionLost,
         // Only a typed row can be bound. The note on an untyped one is said beside the refusal.
         binding: row => bind(row).ok,
         noted: row => signedBuildBinding(row, selfId).ok,
         eligible: (row, run) => reusableHit(evidence, {
           ...reuseContext, candidates: [row], admitCandidate: () => true, bindDerivation: bind,
-          selectorCheck: reuseSelector(project, gateCommit, { root, env: childEnv, spawn: run, inputs: inputsClass }),
+          selectorCheck: reuseSelector(project, gateCommit, { root, env: childEnv, spawn: run, inputs: inputsClass, log: () => {} }),
         }).row === row,
         admit: (row, run) => grantAdmission({ root, project: project.name, closure: evidence.key,
           commit: row.commit, device: row.device, env, spawn: run, epr: peerReader }),
@@ -2728,7 +2728,7 @@ export function runProject(project, printOnly, namesOnly, {
   const recordFenceScope = (outcome, status) => {
     if (!fenceScopeReading) return;
     const { result, endedAt, seconds } = fenceScopeReading;
-    if (result.answer === 'would-admit') {
+    if (result.answer === 'proposed-admit') {
       const comparison = outcome !== 'ran' ? 'unpaid' : status === 'green' ? 'match' : 'different';
       write(`[gate] ${project.name} fence comparison: ${comparison}\n`);
     }
@@ -2746,7 +2746,7 @@ export function runProject(project, printOnly, namesOnly, {
       dropped(error);
     }
   };
-  // The gate ended with no verdict to compare (stopped, envelope refused, no slot): its own readings
+  // The gate ended with no verdict to compare (stopped, interrupted, envelope refused, no slot): its own readings
   // stay unwritten as before, and the fence reading already made is kept as a skipped row.
   const withoutVerdict = exit => {
     recordFenceScope('skipped', 'none');
@@ -3269,7 +3269,8 @@ export function runProject(project, printOnly, namesOnly, {
   } : {}) });
   const completed = complete(status, 'ran', executionSeconds);
   runReadShadow('ran', status === 0 ? 'green' : 'red');
-  recordFenceScope('ran', status === 0 ? 'green' : 'red');
+  if (answer?.unanswered) withoutVerdict();
+  else recordFenceScope('ran', status === 0 ? 'green' : 'red');
   runGrade('ran', status === 0 ? 'green' : 'red', `ran ${status === 0 ? 'green' : 'red'}`);
   runNarrow();
   return completed;

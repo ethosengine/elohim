@@ -5,7 +5,9 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { COMPILER_GATE_INPUTS, RECIPE_PROGRAMS, SIBLING_REUSE_GOVERNANCE_PATHS } from './gate-governance-paths.mjs';
-import { decideReuse, pushRange } from './gate-runner.mjs';
+import { grantAdmission } from './gate-grant.mjs';
+import { LEGACY_ALL } from './gate-inputs.mjs';
+import { decideReuse, pushRange, reuseSelector } from './gate-runner.mjs';
 import { clearRecipeKeyCache, recipeNamesAt } from './gate-recipe-key.mjs';
 import { SUITE_LIST, viewMatcher } from './suite-inventory.mjs';
 import {
@@ -45,7 +47,7 @@ function push(changed, { minted = [], text = TABLE_TEXT, ...extra } = {}) {
   const reading = pushFenceReading({
     head, project, key, inputs, candidates: [{ ...green, commit: mint }], reader: { cid: 'release', commit: tip },
     root: '/binding', env: { GATE_PUSH_REFS: refs }, inventory: () => inventory(), eligible: () => true,
-    ordinary: () => ({ changed: false }), admit: () => ({ admit: true }), binding: () => false, noted: () => false, rewritten: () => false,
+    ordinary: () => ({ changed: false }), admit: () => ({ admit: true }), binding: () => false, noted: () => false, rewritten: () => false, versionLost: () => false,
     spawn: (_, args, options) => {
       asked.push({ args, env: options.env });
       const ok = stdout => ({ status: 0, stdout });
@@ -151,15 +153,15 @@ test('generated files, documents and ordinary sources are not classified and ask
   // Not even a name the bootstrap reader would certify: the live per-gate check compares those itself.
   assert.equal(push(['json.py'], { inventory: () => assert.fail('no inventory is read') }).answer, 'not-applicable');
   const beside = push([...plain, `${O}suite-reads.json`]);
-  assert.deepEqual([beside.answer, beside.paths], ['would-admit', [`U:${O}suite-reads.json`]]);
+  assert.deepEqual([beside.answer, beside.paths], ['proposed-admit', [`U:${O}suite-reads.json`]]);
 });
 
 test('a certified path is this gate\'s machinery only when its own recipe runs it', () => {
   const doorway = `${O}gate-doorway.sh`;
   // Every inventory certifies the script. Only the gate whose recipe runs it, and does not key it, refuses.
-  assert.equal(said(push([doorway])), 'would admit (not run or keyed by this gate)');
+  assert.equal(said(push([doorway])), 'proposed admit (not run or keyed by this gate)');
   assert.equal(said(push([doorway], { inventory: () => inventory([doorway]) })), `would refuse: machinery outside the key ${doorway}`);
-  assert.equal(said(push([doorway], { inventory: () => inventory([doorway]), recipe: '_gate-doorway' })), `would admit (K: ${doorway})`);
+  assert.equal(said(push([doorway], { inventory: () => inventory([doorway]), recipe: '_gate-doorway' })), `proposed admit (K: ${doorway})`);
   assert.equal(said(push([doorway], { inputs: { ...inputs, reads: null } })), `would refuse: incomplete coverage ${doorway}`);
   for (const broken of [{ ...inventory(), programs: { ...inventory().programs, digest: null, unresolved: ['x'] } },
     { digest: 'joined only', paths: [] },     { ...inventory(), bootstrap: { ...inventory().bootstrap, digest: null } },
@@ -176,7 +178,7 @@ test('coverage must be complete at the base, the tip, the head and the minting c
   const lookup = 'committed bootstrap Python lookup: json.py';
   for (const broken of [{ digest: null, unresolved: [lookup] }, { digest: null }, { unresolved: [lookup] }]) {
     for (const [at, why] of [[base, /^would refuse: incomplete coverage/], [tip, /^would refuse: incomplete coverage/],
-      [head, /^would refuse: incomplete coverage/], [mint, /^would refuse: row minted under different machinery/]]) {
+      [head, /^would refuse: incomplete coverage/], [mint, /^would refuse: inventory at c+ incomplete/]]) {
       const read = id => (id === at ? { ...inventory(), bootstrap: { ...inventory().bootstrap, ...broken } } : inventory());
       assert.match(said(push([SUITE_LIST], { inventory: read })), why, JSON.stringify([broken, at[0]]));
     }
@@ -184,7 +186,7 @@ test('coverage must be complete at the base, the tip, the head and the minting c
   // A certified path no class names, in the minting range alone.
   const late = id => (id === mint ? { ...inventory(), bootstrap: { ...inventory().bootstrap, paths: ['tools/late.py'] } } : inventory());
   assert.equal(said(push([SUITE_LIST], { minted: ['tools/late.py'], inventory: late })), 'would refuse: row minted under unclassed certified path tools/late.py');
-  assert.equal(push([SUITE_LIST], { minted: ['tools/other.py'], inventory: late }).answer, 'would-admit');
+  assert.equal(push([SUITE_LIST], { minted: ['tools/other.py'], inventory: late }).answer, 'proposed-admit');
 });
 
 test('an undecodable or twice-listed path is refused before any class is read', () => {
@@ -210,8 +212,8 @@ test('suite-reads.json and the gate tests are per-gate because the orchestrator 
     assert.equal(keyedPath(path, { dir: 'genesis/orchestrator' }, 'gate-tree'), true, `${path} in the tree gate's key`);
     assert.equal(keyedPath(path, inputs, '_gate-doorway'), false, `${path} in no other gate's`);
   }
-  assert.equal(said(push(paths, { inputs: { matcher }, inventory: () => inventory(paths) })), `would admit (K: ${paths[0]})`);
-  assert.equal(said(push(paths)), 'would admit (not run or keyed by this gate)');
+  assert.equal(said(push(paths, { inputs: { matcher }, inventory: () => inventory(paths) })), `proposed admit (K: ${paths[0]})`);
+  assert.equal(said(push(paths)), 'proposed admit (not run or keyed by this gate)');
 });
 
 test('a source glob is not proof that a key binds a program', () => {
@@ -238,15 +240,15 @@ test('a row stands only where the judge and this gate\'s programs are the candid
   assert.equal(said(push([SUITE_LIST], { minted: [`${O}gate-evidence.mjs`] })), different);
   assert.equal(said(push([SUITE_LIST], { minted: ['elohim/eprfs/epr-cli/src/peer/signed_build.rs'] })), different);
   assert.equal(said(push([SUITE_LIST], { minted: [PEER] })), 'would refuse: substrate, legacy row');
-  assert.equal(push([SUITE_LIST], { minted: ['docs/a.md', `${O}gate-tap.test.mjs`] }).answer, 'would-admit');
+  assert.equal(push([SUITE_LIST], { minted: ['docs/a.md', `${O}gate-tap.test.mjs`] }).answer, 'proposed-admit');
   assert.match(said(push([SUITE_LIST], { candidates: [green] })), /minting commit unavailable/);
   // The search goes on past a row that fails, and the first cause is the one said.
   const rows = [{ ...green, commit: local }, { ...green, commit: mint }];
   const second = push([SUITE_LIST], { candidates: rows, inventory: id => inventory([], id === local ? 'other' : 'same') });
-  assert.deepEqual([second.answer, second.mint], ['would-admit', mint]);
+  assert.deepEqual([second.answer, second.mint], ['proposed-admit', mint]);
 });
 
-test('a read that did not finish ends the reading, whatever the next row says', () => {
+test('only a refusal decided from finished reads tries the next row', () => {
   const rows = [{ ...green, commit: local }, { ...green, commit: mint }];
   const git = answer => ({ spawn: (_, args, options) => {
     const asked = answer(args, options);
@@ -267,21 +269,48 @@ test('a read that did not finish ends the reading, whatever the next row says', 
       ? { ...inventory(), bootstrap: { ...inventory().bootstrap, unavailable: true } } : inventory()) },
     'a spawn inside the selector': { ...git(args => args[0] === 'selector' && { status: null, error }),
       eligible: (row, run) => row.commit !== local || run('rakia', ['selector']).status === 0 },
-    admission: { ...git(() => null), admit: row => (row.commit === local
-      ? { admit: false, reason: 'admission-unreadable', detail: 'output is not JSON' } : { admit: true }) },
+    'a bootstrap blob missing at the mint': { ...git(() => null), inventory: id => (id === local
+      ? { ...inventory(), bootstrap: { ...inventory().bootstrap, digest: null, unresolved: ['unreadable bootstrap blob: x'] } } : inventory()) },
+    'a just --version that failed': { ...git(() => null), versionLost: () => true, step: 'read' },
   };
   for (const [name, extra] of Object.entries(lost)) {
     const reading = push([SUITE_LIST], { candidates: rows, ...extra });
     assert.deepEqual([reading.answer, reading.step, reading.mint], ['would-refuse', 'read', local], name);
-    assert.match(reading.reason, /^a read did not finish: ./, name);
-    assert.match(fenceScopeStep(project, reading), /;why=a%20read%20did%20not%20finish/, name);
+    assert.match(fenceScopeStep(project, reading), /:step=read;.*;why=./, name);
   }
-  // A commit this device really does not have refuses its own row only (design 3.4), and so does a decided no.
-  for (const extra of [presence({ status: 0, stdout: `${local} missing\n`, stderr: '' }),
-    { ...git(() => null), admit: row => ({ admit: row.commit !== local, reason: 'denied' }) }]) {
+  // The production selector and admission reader answer no without saying whether they could read. Their
+  // first no ends the reading, as live decideReuse ends at its first grant refusal.
+  const selected = (oracle, status = 0) => ({ eligible: (row, run) => reuseSelector({ name: project }, head, {
+    env: { PATH: '', BRIT_BIN: process.execPath }, inputs: LEGACY_ALL, log: () => {},
+    spawn: (command, args, options) => (command !== 'git' ? oracle
+      : args[1] === '--name-only' ? { status: row.commit === local ? status : 0, stdout: row.commit === local ? 'docs/a.md\n' : '' } : run(command, args, options)),
+  })(row.commit).ok });
+  const cid = `bafyrei${'a'.repeat(52)}`;
+  const asked = answer => ({ admit: row => (row.commit !== local ? { admit: true } : grantAdmission({
+    root: '/binding', project, closure: key, commit: local, device: 'did:key:z', env: { PATH: '' }, epr: '/epr',
+    spawn: command => (command === '/epr' ? { status: 1, stdout: JSON.stringify(answer) } : { status: 128, stdout: '', stderr: 'fatal: bad object' }) })) });
+  const pending = { admit: false, reason: 'exec-root-unverified', grant: cid, clause: cid, asOf: '2026-12-23T00:00:00Z', checks: [],
+    execRoot: { project, closure: key, commit: local, device: 'did:key:z', execRootCommit: base } };
+  for (const [name, step, extra, reason] of [
+    ['selector diff exits 128', 'ordinary', selected({ status: 0, stdout: '{"affected":[]}' }, 128)],
+    ['oracle exits 1', 'ordinary', selected({ status: 1, stdout: '' })],
+    ['oracle prints no JSON', 'ordinary', selected({ status: 0, stdout: '{' })],
+    ['execution root unreadable', 'admission', asked(pending), 'exec-root-unverified'],
+    ['admission answer unreadable', 'admission', asked({}), 'admission-unreadable'],
+    ['admission denied', 'admission', asked({ admit: false, reason: 'no-grant' }), 'no-grant'],
+    ['typed row not bound', 'substrate', { candidates: [{ ...rows[0], derivation: {} }, rows[1]], minted: [] }],
+  ]) {
+    const reading = push([SUITE_LIST], { candidates: rows, ...git(() => null), ...extra });
+    assert.deepEqual([reading.answer, reading.step, reading.mint], ['would-refuse', step, local], name);
+    if (reason) assert.equal(reading.reason, reason, name);
+  }
+  // A commit this device really does not have refuses its own row only (design 3.4), and a healthy selector passes.
+  for (const extra of [presence({ status: 0, stdout: `${local} missing\n`, stderr: '' })]) {
     const reading = push([SUITE_LIST], { candidates: rows, ...extra });
-    assert.deepEqual([reading.answer, reading.mint], ['would-admit', mint]);
+    assert.deepEqual([reading.answer, reading.mint], ['proposed-admit', mint]);
   }
+  const healthy = push([SUITE_LIST], { candidates: rows, ...git(() => null), ...selected({ status: 0, stdout: '{"affected":[]}' }) });
+  assert.deepEqual([healthy.answer, healthy.mint], ['proposed-admit', local]);
 });
 
 test('a checkout that replaces or grafts commits refuses, as the live fence does', () => {
@@ -327,10 +356,10 @@ test('the destination is the one branch pushed: main by its own tip, a new or se
 test('the ledger step carries every field the ruling names, in the one free-text column', () => {
   const reading = push([SUITE_LIST]);
   const [name, kind, answer, paths, pairs, ...rest] = fenceScopeStep(project, reading).split(':');
-  assert.deepEqual([name, kind, answer, decodeURIComponent(paths), rest], [project, 'fence-scope', 'would-admit', `U:${SUITE_LIST}`, []]);
+  assert.deepEqual([name, kind, answer, decodeURIComponent(paths), rest], [project, 'fence-scope', 'proposed-admit', `U:${SUITE_LIST}`, []]);
   assert.deepEqual(Object.fromEntries(pairs.split(';').map(pair => pair.split('=').map(decodeURIComponent))),
     { step: 'per-gate', T: tip, b: base, c: head, mint, reader: 'release', source: tip });
-  assert.equal(fenceScopeLine(project, reading), '[gate] fixture fence-scope (shadow): would admit (not run or keyed by this gate)\n');
+  assert.equal(fenceScopeLine(project, reading), '[gate] fixture fence-scope (shadow): proposed admit (not run or keyed by this gate)\n');
   // Kept by the bytes of the whole row, whatever the count or the encoding: forty of these paths are
   // 73 KB, over the native reader's 64 KiB row limit, and a row over it is lost whole.
   const row = step => JSON.stringify({ measure: 'gate-step-reading@1', run_id: 'r'.repeat(200), step, parent: project });
@@ -339,7 +368,7 @@ test('the ledger step carries every field the ruling names, in the one free-text
     const step = fenceScopeStep(project, { ...reading, paths: all }, row);
     assert.ok(Buffer.byteLength(row(step)) <= FENCE_ROW_BYTES && FENCE_ROW_BYTES < 64 * 1024, `${count}`);
     const [, , said, listed, fields] = step.split(':');
-    assert.deepEqual([said, fields], ['would-admit', pairs], 'the deciding fields stay');
+    assert.deepEqual([said, fields], ['proposed-admit', pairs], 'the deciding fields stay');
     const kept = listed.split(',');
     assert.equal(kept.pop(), `+${count - kept.length}`);
     assert.deepEqual(kept.map(decodeURIComponent), all.slice(0, kept.length));
@@ -381,7 +410,7 @@ test('the shadow leaves decideReuse decision objects unchanged', () => {
   const context = { mode: 'off', enabled: true, selfId: 'self', selectorCheck: () => ({ ok: true }) };
   const before = decideReuse({ name: project }, evidence, context);
   const snapshot = structuredClone(before);
-  assert.equal(push([SUITE_LIST]).answer, 'would-admit');
+  assert.equal(push([SUITE_LIST]).answer, 'proposed-admit');
   assert.deepEqual(before, snapshot);
   assert.deepEqual(decideReuse({ name: project }, evidence, context), snapshot);
 });
@@ -393,7 +422,7 @@ test('under a crossing change only a bound row stands, and a refused build note 
   const typed = push([crossing, SUITE_LIST], { candidates: [{ ...green, commit: local }, { ...green, commit: mint, derivation: {} }],
     binding: row => row.derivation != null });
   assert.deepEqual([typed.reason, typed.mint, said(typed)],
-    ['bound', mint, `would admit (signed row over substrate: ${crossing}; not run or keyed by this gate)`]);
+    ['bound', mint, `proposed admit (signed row over substrate: ${crossing}; not run or keyed by this gate)`]);
 
   // F1r-long-gates: a sibling row that carries a signed brit build note.
   const self = 'aa'.repeat(32);
@@ -422,8 +451,8 @@ test('under a crossing change only a bound row stands, and a refused build note 
   assert.equal(reads([crossing], { signedBuild: { ...signedBuild, signerRead: { answer: 'one-device' } }, device: undefined }).note, undefined);
   // A range that asks for no binding admits as before: the note is not what it rests on.
   const plain = reads([SUITE_LIST], { signedBuild });
-  assert.deepEqual([plain.answer, plain.reason, plain.note], ['would-admit', 'bound', undefined]);
-  assert.equal(fenceScopeStep(project, plain).split(':')[2], 'would-admit');
+  assert.deepEqual([plain.answer, plain.reason, plain.note], ['proposed-admit', 'bound', undefined]);
+  assert.equal(fenceScopeStep(project, plain).split(':')[2], 'proposed-admit');
   // Absent, held and own-key notes mark nothing.
   for (const [extra, selfId] of [[{}, self], [{ signedBuildRefused: 'held: note epoch 4' }, self],
     [{ signedBuild }, 'cd'.repeat(32)], [{ signedBuild }, null], [{ signedBuild: { ...signedBuild, signerBinding: 'new' } }, self],
@@ -439,7 +468,7 @@ test('under a crossing change only a bound row stands, and a refused build note 
     }
   }
   // A held note reads as absent: the K-only range answers exactly as for a row without one.
-  assert.equal(reads([`${O}cargo-lint.mjs`], {}).answer, 'would-admit');
+  assert.equal(reads([`${O}cargo-lint.mjs`], {}).answer, 'proposed-admit');
   assert.deepEqual(reads([`${O}cargo-lint.mjs`], { signedBuildRefused: 'held: note epoch 4' }), reads([`${O}cargo-lint.mjs`], {}));
   assert.equal(signedBuildRefusal({ signedBuildRefused: 'held: x' }), null);
 });

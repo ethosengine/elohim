@@ -26,13 +26,24 @@ A range that holds a path which is not UTF-8, or the same path twice, is refused
 both halves of each inventory resolved, each with its digest. A certified path that no class names refuses
 in the push's own range, and in the range since the row was made.
 
-**A failed read is not a refusal of one row.** A read that errors, is cut or is ended by a signal, a range or an
-inventory that cannot be read, or an admission answer that cannot be parsed, ends the reading as step `read`. No
-other row can turn it into an admission. A commit this device does not have is a decided answer: it refuses its
-own row, and the next row is tried.
+**An admission is named `proposed-admit`.** The shadow compares the recipe half of the machinery, which the
+[design proposes](../docs/superpowers/specs/2026-12-18-fence-scope-per-gate-rule-design.md) and nobody has ruled.
+By the ruled text, which joins both halves, no push that names a governance path could admit.
+
+**Only a finished refusal tries the next row.** The next row is tried when a row is refused by its mint (an absent
+commit, the range, the class, the machinery digest) or as an untyped row under crossing code. Every other refusal
+ends the reading:
+
+- a read that errors, is cut or is ended by a signal, a range that cannot be read, a failed `just --version`, or an
+  inventory that is incomplete at the row's mint ends it as step `read`;
+- the first no from the ordinary reuse checks or from admission ends it under its own step, and so does a typed row
+  that is not bound. These readers do not say whether they could read.
+
+So the shadow undercounts when several siblings hold a row, on purpose.
 
 **What counts.** A push counts toward CD-fence-scope only if no gate of it reads `unobserved` or step `read`. The
-shadow keeps no state between gates, so whoever counts applies this over the ledger rows of the push.
+shadow keeps no state between gates, so whoever counts applies this over the ledger rows of the push. A
+`proposed-admit` is evidence for the proposed definition, and counts toward the station only once that is ruled.
 
 **A checkout that replaces or grafts commits refuses**, by the live fence's own check.
 
@@ -63,7 +74,7 @@ source globs do not count, which can refuse a gate that a closer reading would a
 percent-encoded. The fields after the paths are always kept. Paths are listed while the whole serialized row
 stays under 16 KiB, and `+<count>` stands for the rest; the native reader drops a row over 64 KiB whole. A
 reading cut by its budget or by an error is recorded as `unobserved` with its cause. When the gate ends with
-no verdict (stopped, no slot, envelope refused) the reading is recorded with outcome `skipped`. When the row
+no verdict (stopped, interrupted, no slot, envelope refused) the reading is recorded with outcome `skipped`. When the row
 cannot be written, one line says so. When the sibling read failed and gave no row, the ledger holds `unobserved`.
 
 **What is printed.** One short line with the answer, and none for `not applicable` or for a failed sibling read.
@@ -98,12 +109,12 @@ as separate prerequisites for enforcement.
 Read each row against a candidate and **one** sibling result. The symbols below expand into the proposed log text prefixed by the project name and `fence-scope (shadow): `. These are review expectations. Since 23 December the shadow uses this wording.
 
 - **D** — `would refuse: shared judge <path>` for all enrolled gates, including edits to classification, key computation, signing decisions, hook or table. Compare both ends using installed code. Take T from push stdin for the actual target. An all-zero tip keeps the whole fence. Compute the merge-base range from objects without grafts or replacements and include submodules. Check shared decision paths even if absent from today's governance list.
-- **J** — `would refuse: machinery outside the key <path>` for an unkeyed judge or program in this gate's inventory. For bytes in the key use **K** — `would admit (K: <path>)` only with equal key. An obsolete key misses. A changed recipe still faces the ordinary recipe check, including `gate recipe program changed: <path>`. A keyed file cannot exempt a shared judge.
+- **J** — `would refuse: machinery outside the key <path>` for an unkeyed judge or program in this gate's inventory. For bytes in the key use **K** — `proposed admit (K: <path>)` only with equal key. An obsolete key misses. A changed recipe still faces the ordinary recipe check, including `gate recipe program changed: <path>`. A keyed file cannot exempt a shared judge.
 - **S** — crossing changes require a verified typed derivation. For ordinary rows expect `would refuse: substrate, legacy row`. **S1** identifies orchestrator's native source view. **S2** identifies a successful clean grant-backed eprfs-live-corpus carry with driver and target counts. See gate-task.mjs, gate-runner.mjs and gate-evidence.mjs (recordEvidence and derivation binding). These are conditional producer paths, with no assertion that a qualifying sibling row exists. A signed Brit note alone is insufficient for the rule as ruled; so a row that carries one reads as the same refusal. When the note's signer reads as the row's own device (a roster reading of `one-device` that names it), the ledger step ends with `note=bound-build-note`. That marker is no part of the answer, and no `fence comparison` line follows it. The note names its own signer, so with no roster row for that key the row stays `substrate, legacy row`; no build-signing key was enrolled when this was written. The ordinary eprfs gate and the corpus are separate.
-- **U** — `would admit (not run or keyed by this gate)` only for a path outside both the key and machinery, with complete inventory and audited path reads. A whole-tree key uses K for covered changes. Missing proof gives `would refuse: incomplete coverage <path>`. Recompute for every changed path, including removals under the destination rules.
+- **U** — `proposed admit (not run or keyed by this gate)` only for a path outside both the key and machinery, with complete inventory and audited path reads. A whole-tree key uses K for covered changes. Missing proof gives `would refuse: incomplete coverage <path>`. Recompute for every changed path, including removals under the destination rules.
 - **Run** means outside the reuse list regardless of inventory. **Upstream** means inspect the pin's attestation. Neither reaches a sibling fence or generates a hypothetical admission.
 
-For any possible admission verify the row's minting commit against the candidate. Missing objects give `would refuse: minting commit unavailable <commit>`. Changed decision bytes or machinery digest give `would refuse: row minted under different machinery at <commit>`. Try the next row only where normal selection allows. A failed read is step `read`, or `unobserved: <budget | error>` when the whole reading was lost, and it is a refusal for **every gate in the push** under enforcement (§2.2 step 6). The specific §3.4 exception is an absent minting commit, which eliminates only that row. For mixed changes report all affected paths, with shared refusal first, then crossing, then local checks. Never let an admission cancel a refusal.
+For any possible admission verify the row's minting commit against the candidate. Missing objects give `would refuse: minting commit unavailable <commit>`. Changed decision bytes or machinery digest give `would refuse: row minted under different machinery at <commit>`. Try the next row only past such a refusal. A failed read is step `read`, or `unobserved: <budget | error>` when the whole reading was lost, and it is a refusal for **every gate in the push** under enforcement (§2.2 step 6). The specific §3.4 exception is an absent minting commit, which eliminates only that row. For mixed changes report all affected paths, with shared refusal first, then crossing, then local checks. Never let an admission cancel a refusal.
 
 The snapshot joins loadGateRegistry, pool-policy.json gate_reuse.projects, gateMachineryInventoryAt and execRootExpectation at the revision above. A digest prefix marks a complete execution inventory. A dash marks missing coverage or an upstream check. Of 65 projects, 29 passed the execution check, including all 25 enrolled projects. Four more have coverage without enrollment. The other 33 local projects and three upstream checks are excluded. The recipe is relative to the declared working directory for local justfiles.
 
@@ -202,4 +213,4 @@ The reviewer exercised the path classifier and sibling fallback with controlled 
 
 First demonstrate independent signed results for the expensive gates, including ordinary EPRFS, storage, Doorway and steward-node. Require verifiable result bytes, admitted distinct signer, a signed minting commit, exact method and equivalent candidate inputs and closure (the two commits may differ), and refusal on tampering and missing provenance. Recheck producer and verifier coverage when the registry changes. The corpus path expands the design's one-producer inventory but cannot answer for those gates.
 
-Only after the steward releases the build, run the revised shadow alongside paid execution. Count ten landings with at least one would-admit each, report gate total separately, compare every admitted result and fail on any difference. Report dropped reads separately. Require identical readings on Ethosengine and Shem for the same candidate, destination and rows, independent review of the built code and the outstanding interface ruling. Fence-scope and CD-fence-scope remain open.
+Only after the steward releases the build, run the revised shadow alongside paid execution. Once the machinery definition is ruled, count ten landings with at least one `proposed-admit` each, report gate total separately, compare every admitted result and fail on any difference. Report dropped reads separately. Require identical readings on Ethosengine and Shem for the same candidate, destination and rows, independent review of the built code and the outstanding interface ruling. Fence-scope and CD-fence-scope remain open.
