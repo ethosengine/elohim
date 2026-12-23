@@ -35,7 +35,11 @@
 //!  25. `a_withdrawn_newest_attestation_is_still_listed_beside_the_older_one`
 //!  26. `creating_an_attestation_again_re_dates_it_only_with_a_new_link`
 //!  27. `the_answer_has_the_fields_that_the_vote_counters_test_with`
-//!  28. `a_missing_entry_that_is_linked_several_times_is_counted_once`
+//!  28. `a_missing_entry_is_counted_once_when_some_of_its_links_are_left_out`
+//!  29. `only_votes_their_named_issuer_created_are_listed_on_an_action`
+//!  30. `a_vote_its_issuer_revoked_is_not_listed_on_the_action`
+//!  31. `a_vote_in_doubt_is_not_listed_on_the_action`
+//!  32. `an_action_names_its_proposer_only_when_that_agent_created_it`
 //!
 //! Tests are `#[ignore]` until the DNA is packed by Jenkins (just pack produces
 //! `workdir/lamad.dna`). Remove `#[ignore]` once the pipeline's pack-then-test
@@ -162,6 +166,9 @@ struct VoteOnGovernanceActionInput {
 struct GovernanceActionWithChildren {
     pub parent: GovernanceActionOutput,
     pub children: Vec<AttestationOutput>,
+    /// Absent from a coordinator that does not count them.
+    #[serde(default)]
+    pub unproven: u32,
 }
 
 // ---------------------------------------------------------------------------
@@ -1478,5 +1485,221 @@ async fn a_missing_entry_is_counted_once_when_some_of_its_links_are_left_out() -
 
     assert_eq!(fixture.unproven().await, 2, "each entry is counted once");
     assert_eq!(fixture.reported().await, [fixture.alices_row()]);
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Scenarios 29 to 32: a governance action lists the votes that stand
+// ---------------------------------------------------------------------------
+
+/// An action Alice proposed and voted on. In `votes`, `issued` is her vote and
+/// `subject_link` is the link from the action to it, so Bob links from the action.
+struct ProposedByAlice {
+    action: GovernanceActionOutput,
+    votes: IssuedByAlice,
+}
+
+impl ProposedByAlice {
+    async fn new() -> Result<Self> {
+        let mut votes = IssuedByAlice::new().await?;
+        let action: GovernanceActionOutput = votes
+            .conductor
+            .call(
+                &votes.alice.zome("content_store"),
+                "propose_governance_action",
+                ProposeGovernanceActionInput {
+                    governance_kind: "governance-action:renewal-request".to_string(),
+                    subject_cid: votes.alice.agent_pubkey().to_string(),
+                    title: "Renewal".to_string(),
+                    description: None,
+                    reach: "community".to_string(),
+                    threshold: serde_json::json!({ "type": "m-of-n", "m": 2, "n": 2 }),
+                    eligibility_predicate: None,
+                    ballot_format: "approve-reject".to_string(),
+                    closes_at: "2099-01-01T00:00:00Z".to_string(),
+                    parameters: None,
+                },
+            )
+            .await;
+        votes.issued = vote(&votes.conductor, &votes.alice, &action.cid).await;
+
+        let vote_cid = votes.issued.cid.clone();
+        for (action_hash, record) in records(&votes.bob_host, &votes.alice).await {
+            match &record.action().data {
+                ActionData::Create(create) if create.entry_hash.to_string() == vote_cid => {
+                    votes.entry = record
+                        .entry()
+                        .as_option()
+                        .cloned()
+                        .ok_or_else(|| anyhow!("a vote is a public entry"))?;
+                    votes.entry_action = action_hash;
+                }
+                // The tag tells the link from the action apart from the other one.
+                ActionData::CreateLink(link) if link.tag.0 == b"approve" => {
+                    votes.subject_link = link.clone();
+                    votes.link_action = action_hash;
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(
+            votes.subject_link.target_address.clone().into_entry_hash(),
+            Some(EntryHash::with_data_sync(&votes.entry)),
+            "the link from the action must lead to the vote"
+        );
+        Ok(Self { action, votes })
+    }
+
+    /// The reading that both agents have of the action `cid`.
+    async fn read(&self, cid: &str) -> GovernanceActionWithChildren {
+        let mut readings = Vec::new();
+        for cell in [&self.votes.alice, &self.votes.bob] {
+            let mut read: GovernanceActionWithChildren = self
+                .votes
+                .conductor
+                .call(
+                    &cell.zome("content_store"),
+                    "get_governance_action_with_children",
+                    cid.to_string(),
+                )
+                .await;
+            read.children.sort_by(|a, b| a.cid.cmp(&b.cid));
+            readings.push(read);
+        }
+        assert_eq!(
+            rows(&readings[0].children),
+            rows(&readings[1].children),
+            "both agents must read the same"
+        );
+        readings.remove(0)
+    }
+
+    async fn bob_votes(&self) -> AttestationOutput {
+        vote(&self.votes.conductor, &self.votes.bob, &self.action.cid).await
+    }
+}
+
+async fn vote(conductor: &SweetConductor, voter: &SweetCell, action: &str) -> AttestationOutput {
+    conductor
+        .call(
+            &voter.zome("content_store"),
+            "vote_on_governance_action",
+            VoteOnGovernanceActionInput {
+                parent_governance_action_cid: action.to_string(),
+                vote_value: "approve".to_string(),
+                vote_weight: None,
+                evidence: None,
+            },
+        )
+        .await
+}
+
+/// The `(cid, issuer)` of each attestation.
+fn rows(attestations: &[AttestationOutput]) -> Vec<(String, String)> {
+    attestations
+        .iter()
+        .map(|row| (row.cid.clone(), row.issuer_cid.clone()))
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "Requires packed DNA from Jenkins pipeline (just pack in dna/elohim)"]
+async fn only_votes_their_named_issuer_created_are_listed_on_an_action() -> Result<()> {
+    let proposed = ProposedByAlice::new().await?;
+    let votes = &proposed.votes;
+    votes
+        .bob_creates_and_links(retitled(&votes.entry, "Vote — by Bob")?)
+        .await;
+    // Neither of these links leads to an attestation.
+    votes.bob_links(votes.entry_action.clone().into()).await;
+    votes
+        .bob_links(EntryHash::from(votes.alice.agent_pubkey().clone()).into())
+        .await;
+    let bobs = proposed.bob_votes().await;
+    assert_eq!(bobs.issuer_cid, votes.bob.agent_pubkey().to_string());
+
+    let mut expected = rows(&[votes.issued.clone(), bobs]);
+    expected.sort();
+    let read = proposed.read(&proposed.action.cid).await;
+    assert_eq!(rows(&read.children), expected);
+    assert_eq!(read.unproven, 1, "the entry Bob created names Alice");
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "Requires packed DNA from Jenkins pipeline (just pack in dna/elohim)"]
+async fn a_vote_its_issuer_revoked_is_not_listed_on_the_action() -> Result<()> {
+    let proposed = ProposedByAlice::new().await?;
+    let votes = &proposed.votes;
+    let bobs = proposed.bob_votes().await;
+    // Alice votes twice, and only her newest vote is listed.
+    let again = vote(&votes.conductor, &votes.alice, &proposed.action.cid).await;
+    let mut expected = rows(&[again.clone(), bobs.clone()]);
+    expected.sort();
+    let read = proposed.read(&proposed.action.cid).await;
+    assert_eq!(rows(&read.children), expected);
+
+    let _: AttestationOutput = votes
+        .conductor
+        .call(
+            &votes.alice.zome("content_store"),
+            "revoke_attestation",
+            RevokeAttestationInput {
+                attestation_cid: again.cid,
+                reason: "changed my mind".to_string(),
+            },
+        )
+        .await;
+
+    // Her earlier vote does not take its place.
+    let read = proposed.read(&proposed.action.cid).await;
+    assert_eq!(rows(&read.children), rows(&[bobs]));
+    assert_eq!(read.unproven, 0);
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "Requires packed DNA from Jenkins pipeline (just pack in dna/elohim)"]
+async fn a_vote_in_doubt_is_not_listed_on_the_action() -> Result<()> {
+    let proposed = ProposedByAlice::new().await?;
+    let votes = &proposed.votes;
+    let missing = EntryHash::with_data_sync(&retitled(&votes.entry, "never committed")?);
+
+    // Another agent's unread link says nothing about Alice's vote. Her own might.
+    let listed = rows(std::slice::from_ref(&votes.issued));
+    for (host, children, unproven) in [
+        (&votes.bob_host, listed, 1),
+        (&votes.alice_host, Vec::new(), 2),
+    ] {
+        votes.links(host, missing.clone().into()).await;
+        let read = proposed.read(&proposed.action.cid).await;
+        assert_eq!(rows(&read.children), children);
+        assert_eq!(read.unproven, unproven);
+    }
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "Requires packed DNA from Jenkins pipeline (just pack in dna/elohim)"]
+async fn an_action_names_its_proposer_only_when_that_agent_created_it() -> Result<()> {
+    let proposed = ProposedByAlice::new().await?;
+    let votes = &proposed.votes;
+    let entry = records(&votes.bob_host, &votes.alice)
+        .await
+        .into_iter()
+        .filter_map(|(_, record)| record.entry().as_option().cloned())
+        .find(|entry| EntryHash::with_data_sync(entry).to_string() == proposed.action.cid)
+        .ok_or_else(|| anyhow!("the action must be on Alice's chain"))?;
+    let by_bob = votes
+        .bob_creates_and_links(retitled(&entry, "Renewal — by Bob")?)
+        .await;
+
+    let alice = votes.alice.agent_pubkey().to_string();
+    for (cid, proposer) in [
+        (proposed.action.cid.clone(), alice.as_str()),
+        (by_bob.to_string(), ""),
+    ] {
+        assert_eq!(proposed.read(&cid).await.parent.proposer_cid, proposer);
+    }
     Ok(())
 }
