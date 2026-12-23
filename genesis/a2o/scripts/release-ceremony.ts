@@ -1345,6 +1345,27 @@ async function cmdChannelBindViaDoorway(
   process.exit(0);
 }
 
+/**
+ * The version a publish PATCH authored, read from the PATCH's own answer. The channel's head
+ * cannot say it: over an earned head the storage peer stages the new version beneath the winner
+ * and `/head` keeps naming the winner (4461a8cd5), so declaring what `/head` names would point
+ * the staging tier at the earned release itself, which the zome refuses.
+ */
+export function authoredReleaseCid(patched: unknown, previousHead: string | null | undefined) {
+  const cid = (patched as { dhtAnchorHash?: unknown } | null)?.dhtAnchorHash;
+  if (typeof cid !== 'string' || cid === '') {
+    throw new Error(
+      'publish: the PATCH answer named no dhtAnchorHash, so no release was notarized'
+    );
+  }
+  if (cid === previousHead) {
+    throw new Error(
+      `publish: the PATCH authored no new version, the channel still stands on ${cid}`
+    );
+  }
+  return cid;
+}
+
 async function cmdPublishViaDoorway(manifestPath: string, flags: Flags, timeoutMs: number) {
   const doorway = (flags.doorway ?? process.env.RELEASE_DOORWAY_URL ?? '').replace(/\/$/, '');
   if (!doorway) throw new Error('publish --transport doorway needs --doorway <url>');
@@ -1395,16 +1416,10 @@ async function cmdPublishViaDoorway(manifestPath: string, flags: Flags, timeoutM
       `publish: PATCH ${base} returned ${patch.status}: ${JSON.stringify(patch.body)}`
     );
   }
-  const authored = await doorwayRequestWithRetry(
-    'publish',
-    `${base}/head`,
-    { method: 'GET' },
-    timeoutMs
+  const releaseCid = authoredReleaseCid(
+    patch.body,
+    head.status < 300 ? head.body?.headActionHash : null
   );
-  const releaseCid: string | undefined = authored.body?.headActionHash;
-  if (!releaseCid) {
-    throw new Error(`publish: GET ${base}/head named no headActionHash after the PATCH`);
-  }
   const declare = await doorwayRequestWithRetry(
     'publish',
     `${base}/canonical-head`,

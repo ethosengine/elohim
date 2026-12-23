@@ -34,6 +34,7 @@ import {
   assertAdmissibleOverEarnedHead,
   channelRootRecord,
   doorwayBindPatch,
+  authoredReleaseCid,
   doorwayPublishRefusal,
   doorwayTransportRefusal,
   isCatchingUp,
@@ -849,4 +850,15 @@ describe('channel create --transport doorway — resumes a half-created channel'
       server.close();
     }
   });
+});
+
+it('a doorway publish declares the version its own PATCH authored, not the channel head', () => {
+  assert.equal(authoredReleaseCid({ dhtAnchorHash: 'uhCkkNEW' }, 'uhCkkEARNED'), 'uhCkkNEW');
+  assert.equal(authoredReleaseCid({ dhtAnchorHash: 'uhCkkNEW' }, null), 'uhCkkNEW');
+  assert.throws(() => authoredReleaseCid({ id: 'channel' }, null), /named no dhtAnchorHash/);
+  assert.throws(() => authoredReleaseCid(null, null), /named no dhtAnchorHash/);
+  assert.throws(
+    () => authoredReleaseCid({ dhtAnchorHash: 'uhCkkEARNED' }, 'uhCkkEARNED'),
+    /authored no new version/
+  );
 });
