@@ -49,12 +49,21 @@ siblings hold a row and when an own green sits at another commit.
 A table that could not be read at the destination is not an absent one: that reading is `unobserved`, and the next
 gate asks again.
 
-Each range is read once, and today's checks are shown that answer. They see a renamed file under both names, where the
+**One question has one answer in a reading.** The same command with the same arguments is started once, and whoever
+asks again is shown that answer. A tree listing that is cut, malformed or names a path twice is a failed read. The two
+halves of an inventory must agree on the bytes of every path both name. Today's checks are shown the range the rule
+read. They see a renamed file under both names, where the
 live selector sees the new one. A carried row is refused, because the check that admits one reads inventories the
 shadow does not watch. Both only lower the count.
 
-Not covered: any program that exits 0 with wrong text, such as a rakia selection that exits 0 and leaves a reason out, and a `just --version` that exits 0 with
-empty or damaged text. The live decision trusts the same programs in the same way, so a count of admissions holds only as far as they do.
+Not covered, because the live decision rests on the same ground:
+
+- a program that exits 0 with well-formed but wrong text, such as a rakia selection that leaves a reason out, a damaged
+  `just --version`, or two different questions to Git whose answers contradict each other;
+- a checkout whose files change while the gate decides;
+- the rows and the key, which are the live decision's own.
+
+So a count of admissions holds only as far as they do.
 
 A reading prepares no Task. Whether a typed row is bound is known only when the live decision has already worked out
 this gate's native pair, or for the corpus, whose driver is one file. Otherwise the reading is `unobserved`. A gate that

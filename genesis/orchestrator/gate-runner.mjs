@@ -2690,7 +2690,10 @@ export function runProject(project, printOnly, namesOnly, {
       // One private recipe state and one private selection budget around every read the rule makes: a
       // cut or filtered answer in here is then never one a later gate's live decision finds.
       const result = withPrivateRecipeState(versionLost => withPrivateSelectBudget(() => pushFenceReading({
-        project: project.name, key: evidence.key, inputs: evidence.fenceInputs, reader,
+        project: project.name, key: evidence.key, reader,
+        // The key's own text says which gate programs it was made without: those it does not bind.
+        inputs: evidence.fenceInputs && { ...evidence.fenceInputs,
+          unnamed: (JSON.parse(evidence.material).compilerTools ?? []).filter(row => !row.oid).map(row => row.path) },
         head: gateCommit, candidates: observedSiblings.candidates, root, env, spawn: bounded,
         recipe: project.run.kind === 'root-just' ? project.run.recipe : null,
         inventory: (id, run) => fenceInventoryAt(root, id, project.run.recipe, {

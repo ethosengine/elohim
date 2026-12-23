@@ -195,7 +195,7 @@
     },
     "genesis/orchestrator/gate-fence-scope.mjs": {
       "mode": "100644",
-      "sha256": "e554662c5be6ad83227767b76e457c3ec4fcac97c0fa10073e68d8b057fb5e35",
+      "sha256": "88fe5d7e235cec2952789e00f8c0b5634008efa2d88287fc1a6d7e98b6f15528",
       "site": "relative runtime import from the shared gate bootstrap"
     },
     "genesis/orchestrator/gate-governance-paths.mjs": {
@@ -285,7 +285,7 @@
     },
     "genesis/orchestrator/gate-runner.mjs": {
       "mode": "100755",
-      "sha256": "c1b3011f1b43ddef08125ba96796fce9b1b7d9ec4c8a8ae0382cc63342b684a3",
+      "sha256": "639df156d5e46c3db0ed275f789e4df37b7ac0843e7ae219150597fa6e54cea3",
       "site": "typed gate dispatch, tap, pool source at 735, style runner and measures"
     },
     "genesis/orchestrator/gate-rust-style-once.mjs": {
