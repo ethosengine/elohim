@@ -157,7 +157,7 @@ version: 9
 
   Verify: for one commit, the runner's archived key fields and a device's recorded key fields for eprfs and orchestrator are compared field by field and every difference is named
 
-- **F1r-long-gates** — the long gates (eprfs, elohim-storage, steward-node) write a signed Produce row on a green run, as the orchestrator gate does
+- **F1r-long-gates** — the long gates (eprfs, elohim-storage, steward-node) write a signed record of a green run that a sibling can verify
 
   After: F1r-producer
 

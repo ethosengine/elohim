@@ -513,6 +513,8 @@ and F3-submodules, appended at the end of this section.
 
 - [ ] **F3 — a landing holds dev-integration only for the compare-and-set window, and the forge is a fast-forward-only mirror (S1b with D3)** (serves sprint-lands-each-closure-once)
 
+The ten lease holds of F3-recovery are counted by one rule, agreed by ThinkPad and Ethosengine on 2026-12-23 before the count began: every finished hold of the dev lane counts, on any device, hand claims included, starting with the first landing after ark `095cf2a5b`, until ten have settled. Nothing is dropped, and no landing is split to reach ten. The ten holds before that rule give a p90 of 1,045 s, because three were claimed by hand while a push still ran its gates.
+
 State, 2026-11-25: a dev landing is `brit push` on brit 0.3.4 from a prepared worktree, and the git exception is retired (`410df173`, backlog row 99; four landings, the longest hook 26 minutes). The forge still takes the compare-and-set, and a lease hold time over ten landings has not been read.
 All 21 scenarios of `genesis/a2o/features/devflow/landing-queue.feature` are `@wip`. One step
 toward it is on dev: a `self/<name>` push is a hand-over that runs seconds checks and leaves a
@@ -912,9 +914,9 @@ State, 2026-11-25: landed in `b92c4aff` (a `peer rules` line comparing the daemo
 
 Verified 2026-12-02 on Shem at `da7af436e6`. Two seats independently ran the normal status command against a live loopback daemon serving the earlier committed rules (`416e19b919`). It showed the daemon’s `4c917dfa` and checkout’s `321674cd`, identified the daemon as stale and named `epr device supervise` as the cure. The native rules check reported skew. Whole-device status also reported an unrelated hook failure. EPR fulfilment `bafyreianuslwhaqlfyivrv4rdvxbfcpbkwdzjzdpage6msz5nt5nuj2mqi` and technical review `bafyreibi6icbjqvigrjq5qfwkpmkyogv2n5i62r2u2tqvfae6hlqkjutbu` record the evidence.
 
-- [ ] **F1r-long-gates — the long gates (eprfs, elohim-storage, steward-node) write a signed Produce row on a green run, as the orchestrator gate does** (serves push-gate-pays-once)
+- [ ] **F1r-long-gates — the long gates (eprfs, elohim-storage, steward-node) write a signed record of a green run that a sibling can verify** (serves push-gate-pays-once)
 
-Found between two stations on 2026-12-22 by Ethosengine and checked by Shem against the station files. F1r-producer is accepted, but only the `orchestrator` gate writes signed Produce rows, so a sibling's green for a long gate still rests on an unsigned claim. Fence-scope decides whether such a green stands in, so it comes after this one. Ethosengine is scouting it.
+Found between two stations on 2026-12-22 by Ethosengine and checked by Shem against the station files. F1r-producer is accepted, but only the `orchestrator` gate writes signed Produce rows, so a sibling's green for a long gate still rests on an unsigned claim. Fence-scope decides whether such a green stands in, so it comes after this one. Ethosengine is building it: each gate already signs a build note, and the note is to travel on the verdict row. Whether such a note counts as "signed" in ruling 3 of Fence-scope is the steward's to decide.
 
 - [ ] **Fence-scope — a governance-changing push refuses a sibling verdict only for gates whose own judge or recipe changed, ruled and adversarially reviewed before it is built** (serves push-gate-pays-once)
 
@@ -985,7 +987,7 @@ State, 19 December 2026. Ethosengine fulfilled CD-key-moves under the steward’
 
 - [ ] **CD-jenkins-shadow — beside a gate's real reuse decision the runner prints whether Jenkins holds a green for that exact closure, and admits nothing** (serves push-gate-pays-once)
 
-State: not built; adds no durable record. The Jenkins bridge emits unattested observations and its offer claims and settles nothing. Before anything decides, the steward would rule: which sponsored service agent may carry which gates under whose grant; whether a verified under-grant verdict may stand in for local computation while counting as zero independent witnesses; and the wording `carrier: Jenkins; basis: under-grant; independence: none`.
+State, 2026-12-23: the shadow line is on dev and on by default (`genesis/orchestrator/gate-jenkins-shadow.mjs`), and it admits nothing. No code on dev writes an observation for it to read: the Edge wiring that would is on the branch `self/ethos-1220` and has never run, and the harvest reads only dev runs, whose receipts the reader refuses. So no landing has yet printed a Jenkins green for its closure. The Jenkins bridge emits unattested observations and its offer claims and settles nothing. Before anything decides, the steward would rule: which sponsored service agent may carry which gates under whose grant; whether a verified under-grant verdict may stand in for local computation while counting as zero independent witnesses; and the wording `carrier: Jenkins; basis: under-grant; independence: none`.
 
 - [x] **CD-rust-style-once — every cargo gate in a landing reads the same Rust style comparison, computed once for each baseline and tree** (serves push-gate-pays-once)
 
