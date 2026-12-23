@@ -2233,6 +2233,75 @@ fn peer_verdicts_says_whose_key_signed_a_derivation() {
     assert!(verdicts(&[]).contains("  signer: contested by 2 roster rows naming "));
 }
 
+/// The `env:` slots `emitGateVerdict` wrote for a note the real `brit-build-ref` 0.3.24 signed in a
+/// scratch repository (F1r-long-gates): the whole writer path but the flow append.
+const SIGNED_ROW: &str = include_str!("fixtures/signed-verdict-row.json");
+
+#[test]
+fn peer_verdicts_verifies_the_signed_build_note_a_plain_verdict_carries() {
+    let (_keys, a, b) = household();
+    let a_did = a.key.did_key();
+    let fixture: serde_json::Value = serde_json::from_str(SIGNED_ROW).unwrap();
+    let mut signed = gate_verdict_record("steward-node", "x", LANDING_TREE, true, Some(&a_did));
+    let via = signed.classified_as.pop().unwrap();
+    signed.classified_as.truncate(4);
+    for slot in fixture["slots"].as_array().unwrap() {
+        signed.classified_as.push(slot.as_str().unwrap().into());
+    }
+    signed.classified_as.push(via);
+    let mut plain = signed.clone();
+    plain
+        .classified_as
+        .retain(|slot| !slot.starts_with("env:buildNote="));
+    let mut moved = signed.clone();
+    set_env_slot(&mut moved, "commit", LANDING_TREE);
+    append(b.checkout.path(), [signed.clone(), plain, moved]);
+    let ask = |json: bool| {
+        let mut args = vec!["peer", "verdicts", "--project", "steward-node"];
+        args.extend(["--closure", "fixture-closure", "--root", b.root()]);
+        if json {
+            args.push("--json");
+        }
+        let out = b.epr(&args);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "{stderr}");
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let rows: Vec<serde_json::Value> = serde_json::from_str(&ask(true)).unwrap();
+    assert_eq!(rows.len(), 3, "{rows:#?}");
+    assert_eq!(
+        rows[0]["signedBuild"],
+        serde_json::json!({
+            "note": env_slot(&signed, "attestationId"),
+            "signer": "ed0142ef7ad6057533a8d89264b3b5122daf0e79f8b6460a97ff1146aa40c036f677",
+            "signerBinding": "channel-claim",
+            "builtAt": "2026-12-23T05:16:17.622118623+00:00",
+            "durationMs": 61250,
+        })
+    );
+    // No derivation is claimed, and the row with its note is otherwise the row without one.
+    let mut stripped = rows[0].clone();
+    stripped.as_object_mut().unwrap().remove("signedBuild");
+    assert_eq!(stripped, rows[1]);
+    for absent in ["signedBuild", "signedBuildRefused", "derivation"] {
+        assert!(rows[1].get(absent).is_none(), "{absent}");
+    }
+    // A tampered row stays, unsigned, and names why.
+    assert!(rows[2].get("signedBuild").is_none());
+    let why = rows[2]["signedBuildRefused"].as_str().unwrap();
+    assert!(why.starts_with("commit-mismatch"), "{why}");
+    let text = ask(false);
+    assert!(
+        text.contains("signed build note verified (channel-claim, signer ed0142ef7ad6"),
+        "{text}"
+    );
+    assert!(
+        text.contains("signed build note refused: commit-mismatch"),
+        "{text}"
+    );
+    assert!(!text.to_lowercase().contains("computed"), "{text}");
+}
+
 const REAL_PRODUCE: &str = "bafyreibixmazygouqpmcn3fkn7khrfwctcsughr55htaunuecc7j4c22ye";
 const REAL_OUTPUT: &str = "bafyreiepmk3ibsexkx5fwmbtw5usa2y76olpeddovcdzs742qghc4spy4y";
 const REAL_CLOSURE: &str = "44abca5ba58ab67a8c17453ffd8da44650807bdd895c10d98be8af9d185bd84a";

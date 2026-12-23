@@ -3518,6 +3518,12 @@ fn typed_green(signer: &str) -> FlowEvent {
 
 #[test]
 fn admit_update_answers_each_closed_reason_and_writes_nothing() {
+    let build_note = {
+        use base64::Engine;
+        let note = include_str!("fixtures/build-note-v3.json");
+        let text = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(note);
+        format!("env:buildNote={text}")
+    };
     let (keys, a, b) = household();
     let (signer, receiver) = (a.did(), b.did());
     let stranger = Device::new(&keys, "stranger").did();
@@ -3768,6 +3774,20 @@ fn admit_update_answers_each_closed_reason_and_writes_nothing() {
             vec![live(), with_slot(green(), "measure:gate-use@1".into())],
             ask,
             "candidate-untested",
+        ),
+        // The signed build note is evidence `epr peer verdicts` prints: whatever it says, present or
+        // absent, this admission and its basis (`channel`, asserted below) are the same.
+        (
+            "a green that carries a build note",
+            vec![live(), with_slot(green(), build_note.clone())],
+            ask,
+            "admitted",
+        ),
+        (
+            "a green that carries an unreadable build note",
+            vec![live(), with_slot(green(), "env:buildNote=!".into())],
+            ask,
+            "admitted",
         ),
         (
             "red beside green",
