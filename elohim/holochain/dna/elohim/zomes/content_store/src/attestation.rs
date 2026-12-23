@@ -373,12 +373,12 @@ pub fn get_proven_attestations_for_subject(subject_cid: &str) -> ExternResult<Pr
             link_states.push((link, LinkState::Withdrawn));
             continue;
         }
-        linked.push(place);
+        // Not the act of the agent it names, so it says nothing about that agent.
         if !is_signed(&create) {
             unproven += 1;
-            link_states.push((link, LinkState::Unread));
             continue;
         }
+        linked.push(place);
         link_states.push((link, LinkState::Stands));
         if !seen.insert(entry_hash.clone()) {
             continue;
