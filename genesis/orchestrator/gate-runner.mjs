@@ -2601,11 +2601,12 @@ export function runProject(project, printOnly, namesOnly, {
       if (gradeOn || fenceScopeOn) observedSiblings = read;
     },
   });
-  // A row that says green over an authentic note that says red is proof against that row. It is said
-  // loudly here and changes nothing above: whether it vetoes reuse is the steward's question.
+  // A green row whose signed note says red. Anyone who relays the row can sign such a note, so this
+  // is a warning that names the signing key, not proof. It changes nothing above: whether it vetoes
+  // reuse is the steward's question. The cause quotes the note, so it prints as one quoted string.
   for (const row of siblingRows) {
     if (row.success === true && signedBuildRefusal(row)?.startsWith('signed-red')) {
-      write(`[gate] ${project.name} evidence: WARNING: a sibling's green row is contradicted by its own signed build note (device ${row.device}, commit ${row.commit}): ${oneLine(row.signedBuildRefused)}. The reuse decision does not read this; treat this green as unproven\n`);
+      write(`[gate] ${project.name} evidence: WARNING: a sibling's green row carries a signed build note that says red (device ${row.device}, commit ${row.commit}): ${JSON.stringify(oneLine(row.signedBuildRefused))}. A signature shows which key signed, not whose key it is. The reuse decision does not read this; treat this green as unproven\n`);
     }
   }
   // The reason a reuse was declined, said the moment it is decided and under the evidence line's

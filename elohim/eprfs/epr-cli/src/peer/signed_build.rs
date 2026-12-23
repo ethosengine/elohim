@@ -59,7 +59,9 @@ pub(crate) const BUILD_DOMAIN: &[u8] = b"brit:build@3:";
 /// The one build-note epoch this reader judges: the first whose signed body names its commit.
 pub(crate) const BUILD_EPOCH: u16 = 3;
 /// How the cause begins when the signature holds and the signed verdict is red under a green row.
-/// It has its own name because it is proof against the row, not a defect of the note.
+/// It has its own name because it speaks against the row and is no defect of the note. It is no
+/// proof: whoever relays a green row can attach a red signed with a fresh key, so the cause names
+/// the key that signed.
 pub(crate) const SIGNED_RED: &str = "signed-red";
 
 /// `signerBinding` when the signer is not the folded-from device's own key: only the note names it.
@@ -277,9 +279,9 @@ fn bound(event: &FlowEvent, body: &BuildBody, cid: &str) -> Result<(), String> {
     let row = stated(event, "success")?;
     if !body.success && row == "true" {
         return Err(format!(
-            "{SIGNED_RED}: the note is authentic and says this gate FAILED for this closure at {}, \
+            "{SIGNED_RED}: a note signed by ed01{} says this gate FAILED for this closure at {}, \
              under a row that says it passed",
-            body.commit
+            body.agent_id, body.commit
         ));
     }
     same("success-mismatch", &body.success.to_string(), row)?;

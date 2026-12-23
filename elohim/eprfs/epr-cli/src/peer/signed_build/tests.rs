@@ -248,7 +248,16 @@ fn a_signed_red_under_a_green_row_has_its_own_cause_whatever_else_differs() {
     ] {
         refused(&set(row(&red), name, value), SIGNED_RED);
     }
-    // Proof needs a signature that holds: an edited note is only an invalid one.
+    // Anyone can sign a red with a fresh key, so the cause names the key that did.
+    let SignedBuildClaim::Refused(cause) = judge(&row(&red), &via()) else {
+        panic!("a signed red under a green row is refused");
+    };
+    let signer = red["body"]["agentId"].as_str().unwrap();
+    assert!(
+        cause.contains(&format!("signed by ed01{signer}")),
+        "{cause}"
+    );
+    // It needs a signature that holds: an edited note is only an invalid one.
     let mut forged = signed(&runner(), |_| {});
     forged["body"]["success"] = json!(false);
     refused(&carrying(&forged), "signature-invalid");

@@ -289,8 +289,11 @@ answered, the shadow admits such a row across a crossing change with its own rea
 `one-device` naming that device. A signer that is unbound, contested or another device's supplies
 nothing. That reading is not counted toward CD-fence-scope. If the answer is no, step
 2 still admits almost nothing for the long gates; that cost is in section 6 and ruling 3. (b) When a
-row says green and its authentic note says red, the gate prints a warning and the shadow refuses the
-row, but reuse is decided as before. Should that proof veto reuse?
+row says green and its signed note says red, the gate prints a warning that names the signing key and
+the shadow refuses the row, but reuse is decided as before. Anyone who relays the row can sign such a
+note with a fresh key, so it is a warning and not proof. Should it veto reuse? (c) `device-key`
+supplies the binding whatever `signerRead` says, so a device key the roster reads as `contested` or
+`unbound-signer` still does. Should the roster reading win there?
 
 ### 3.4 The sibling's minting commit (F3)
 

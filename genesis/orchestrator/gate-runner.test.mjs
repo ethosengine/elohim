@@ -3452,8 +3452,8 @@ test('a green row its own signed note calls red is said loudly and reuses exactl
   const { run } = gradeFixture(t);
   const scene = { grade: 'off', evidence: 'reuse' };
   const plain = run({ ...scene, siblings: [{ success: true }] });
-  const proven = run({ ...scene, siblings: [{ success: true, signedBuildRefused: 'signed-red: the note is authentic' }] });
-  assert.match(proven.output, /WARNING: a sibling's green row is contradicted by its own signed build note .*signed-red: the note is authentic/);
+  const proven = run({ ...scene, siblings: [{ success: true, signedBuildRefused: 'signed-red: a note signed by ed01ab says "FAILED"' }] });
+  assert.match(proven.output, /WARNING: a sibling's green row carries a signed build note that says red .*: "signed-red: a note signed by ed01ab says \\"FAILED\\""\. A signature shows which key signed, not whose key it is/);
   assert.doesNotMatch(plain.output, /WARNING/);
   assert.equal(plain.reused, true);
   assert.deepEqual([proven.reused, proven.status, proven.gateRuns], [plain.reused, plain.status, plain.gateRuns]);
