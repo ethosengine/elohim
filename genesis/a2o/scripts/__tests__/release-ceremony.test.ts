@@ -1054,10 +1054,11 @@ describe('soakSecsOf', () => {
     assert.equal(soakSecsOf({}), null);
     assert.equal(soakSecsOf({ builder: 'matthew', 'soak-secs': '0' }), 0);
     assert.equal(soakSecsOf({ builder: 'matthew', 'soak-secs': '1800' }), 1800);
+    assert.equal(soakSecsOf({ builder: 'matthew', 'soak-secs': '1000000000000' }), 1e12);
   });
 
   it('refuses anything else', () => {
-    for (const given of ['true', '', '-1', '1.5', '30s'])
+    for (const given of ['true', '', '-1', '1.5', '30s', '9'.repeat(17)])
       assert.throws(() => soakSecsOf({ builder: 'matthew', 'soak-secs': given }), /--soak-secs/);
     assert.throws(() => soakSecsOf({ 'soak-secs': '30' }), /needs --builder/);
   });

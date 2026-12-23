@@ -2333,7 +2333,9 @@ pub fn spawn_soak_observer(
         tokio::time::sleep(std::time::Duration::from_secs(wait)).await;
         let waited = i64::try_from(started.elapsed().as_secs()).unwrap_or(i64::MAX);
 
-        let Some(pending) = super::state::standing_application(&channel_id, application) else {
+        let followed = super::watch::followed_from_runtime_config();
+        let standing = super::state::standing_application(&followed, &channel_id, application);
+        let Some(pending) = standing else {
             tracing::info!(
                 channel = %channel_id,
                 release_cid = %release_cid,

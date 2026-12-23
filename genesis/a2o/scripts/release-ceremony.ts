@@ -1632,7 +1632,8 @@ export function soakSecsOf(flags: Flags): number | null {
   const { 'soak-secs': given, builder } = flags as Partial<Flags>;
   if (given === undefined) return null;
   if (builder === undefined) throw new Error('--soak-secs needs --builder');
-  if (!/^\d{1,9}$/.test(given)) throw new Error(`--soak-secs "${given}" is no number of seconds`);
+  if (!/^\d+$/.test(given) || !Number.isSafeInteger(Number(given)))
+    throw new Error(`--soak-secs "${given}" is no number of seconds`);
   return Number(given);
 }
 

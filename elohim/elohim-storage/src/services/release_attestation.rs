@@ -1201,9 +1201,19 @@ struct ResolvedEntry {
     outcome: Option<String>,
     device_archetype: Option<String>,
     /// Whole seconds from the start to the end of the reported window. `None` when
-    /// either end is missing or is no RFC 3339 time.
+    /// either end is missing or not written as [`whole_second`] reads it.
     window_secs: Option<i64>,
     revocation: Option<Revocation>,
+}
+
+/// The Unix second of a time written as `2026-09-01T10:00:00Z`, which is how the
+/// observer writes it. Any other form is `None`, so that this reader and the one of the
+/// scripts cannot read one text as two times.
+fn whole_second(text: &str) -> Option<i64> {
+    let unix = chrono::DateTime::parse_from_rfc3339(text).ok()?.timestamp();
+    let written = chrono::DateTime::from_timestamp(unix, 0)?
+        .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    (written == text).then_some(unix)
 }
 
 impl From<&ProvenAttestationWire> for ResolvedEntry {
@@ -1211,11 +1221,7 @@ impl From<&ProvenAttestationWire> for ResolvedEntry {
         let meta: serde_json::Value = serde_json::from_str(&wire.metadata_json).unwrap_or_default();
         let s = |object: &serde_json::Value, key: &str| object[key].as_str().map(str::to_string);
         let pe = &meta["proof_evidence"];
-        let time = |key: &str| {
-            pe["soakWindow"][key]
-                .as_str()
-                .and_then(|text| chrono::DateTime::parse_from_rfc3339(text).ok())
-        };
+        let time = |key: &str| pe["soakWindow"][key].as_str().and_then(whole_second);
         // A null block is a malformed one, not a missing one.
         let revocation = meta
             .get("revocation")
@@ -1239,7 +1245,7 @@ impl From<&ProvenAttestationWire> for ResolvedEntry {
             device_archetype: s(pe, "deviceArchetype"),
             window_secs: time("start")
                 .zip(time("end"))
-                .map(|(start, end)| end.signed_duration_since(start).num_seconds()),
+                .map(|(start, end)| end - start),
             revocation: Revocation::read(
                 revocation,
                 &wire.title,

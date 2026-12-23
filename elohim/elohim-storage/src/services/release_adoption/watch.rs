@@ -1352,6 +1352,8 @@ impl AdoptionController {
             };
         };
         let soak_secs = verified.manifest.adoption_discipline.soak_secs;
+        let roles = verified.manifest.changed_roles();
+        state::begin_application(channel_id, &roles);
         match registry.apply(&verified).await {
             Ok(receipt) => {
                 // Invalidate FIRST, before anything else about this apply is
@@ -1384,6 +1386,9 @@ impl AdoptionController {
                 // deferred by the channel's own declared soak window rather
                 // than fired here, because an attestation authored at t=apply
                 // would attest a window that never ran.
+                if let Some(application) = application {
+                    state::record_changed_roles(channel_id, application, roles);
+                }
                 if let Some((soak, application)) = self.soak.as_ref().zip(application) {
                     super::apply::spawn_soak_observer(
                         soak.clone(),

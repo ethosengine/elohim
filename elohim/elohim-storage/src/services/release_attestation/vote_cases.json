@@ -46,6 +46,14 @@
     "pass at 8, half a second short": {"cid": "pass-8-half", "metadata": {"proof_evidence": {"soakWindow": {"end": "2026-09-01T10:29:59.500Z"}}}, "issued_seq": 8},
     "pass at 8, the whole wait in another zone": {"cid": "pass-8-zone", "metadata": {"proof_evidence": {"soakWindow": {"end": "2026-09-01T12:30:00+02:00"}}}, "issued_seq": 8},
     "pass at 8, ends before it starts": {"cid": "pass-8-reversed", "metadata": {"proof_evidence": {"soakWindow": {"end": "2026-09-01T09:00:00Z"}}}, "issued_seq": 8},
+    "pass at 8, end with a fraction": {"cid": "pass-8-form", "metadata": {"proof_evidence": {"soakWindow": {"end": "2026-09-01T10:30:01.5Z"}}}, "issued_seq": 8},
+    "pass at 8, end with a zero offset": {"cid": "pass-8-form", "metadata": {"proof_evidence": {"soakWindow": {"end": "2026-09-01T10:30:00+00:00"}}}, "issued_seq": 8},
+    "pass at 8, end with small letters": {"cid": "pass-8-form", "metadata": {"proof_evidence": {"soakWindow": {"end": "2026-09-01t10:30:00z"}}}, "issued_seq": 8},
+    "pass at 8, end with a space": {"cid": "pass-8-form", "metadata": {"proof_evidence": {"soakWindow": {"end": "2026-09-01 10:30:00Z"}}}, "issued_seq": 8},
+    "pass at 8, end with a leap second": {"cid": "pass-8-form", "metadata": {"proof_evidence": {"soakWindow": {"end": "2026-12-31T23:59:60Z"}}}, "issued_seq": 8},
+    "pass at 8, end with a day that does not exist": {"cid": "pass-8-form", "metadata": {"proof_evidence": {"soakWindow": {"end": "2027-02-29T10:30:00Z"}}}, "issued_seq": 8},
+    "pass at 8, end with hour 24": {"cid": "pass-8-form", "metadata": {"proof_evidence": {"soakWindow": {"end": "2026-09-01T24:00:00Z"}}}, "issued_seq": 8},
+    "pass at 8, end with a second line": {"cid": "pass-8-form", "metadata": {"proof_evidence": {"soakWindow": {"end": "2026-09-01T10:30:00Z\n"}}}, "issued_seq": 8},
     "pass at 8, no window": {"cid": "pass-8-none", "metadata": {"proof_evidence": {"soakWindow": null}}, "issued_seq": 8},
     "pass at 8, no end": {"cid": "pass-8-open", "metadata": {"proof_evidence": {"soakWindow": {"end": null}}}, "issued_seq": 8},
     "pass at 8, an end that is no time": {"cid": "pass-8-text", "metadata": {"proof_evidence": {"soakWindow": {"end": "later"}}}, "issued_seq": 8},
@@ -112,6 +120,54 @@
   },
   "cases": [
     {
+      "name": "an end with a fraction is not read",
+      "attestations": ["pass at 8, end with a fraction"],
+      "unproven": 0,
+      "expected": {"qualifying": 0, "total": 1, "builderExcluded": 0, "failed": 0, "provenanceMismatched": 0, "unresolved": 1, "byArchetype": {}}
+    },
+    {
+      "name": "an end with a zero offset is not read",
+      "attestations": ["pass at 8, end with a zero offset"],
+      "unproven": 0,
+      "expected": {"qualifying": 0, "total": 1, "builderExcluded": 0, "failed": 0, "provenanceMismatched": 0, "unresolved": 1, "byArchetype": {}}
+    },
+    {
+      "name": "an end with small letters is not read",
+      "attestations": ["pass at 8, end with small letters"],
+      "unproven": 0,
+      "expected": {"qualifying": 0, "total": 1, "builderExcluded": 0, "failed": 0, "provenanceMismatched": 0, "unresolved": 1, "byArchetype": {}}
+    },
+    {
+      "name": "an end with a space is not read",
+      "attestations": ["pass at 8, end with a space"],
+      "unproven": 0,
+      "expected": {"qualifying": 0, "total": 1, "builderExcluded": 0, "failed": 0, "provenanceMismatched": 0, "unresolved": 1, "byArchetype": {}}
+    },
+    {
+      "name": "an end with a leap second is not read",
+      "attestations": ["pass at 8, end with a leap second"],
+      "unproven": 0,
+      "expected": {"qualifying": 0, "total": 1, "builderExcluded": 0, "failed": 0, "provenanceMismatched": 0, "unresolved": 1, "byArchetype": {}}
+    },
+    {
+      "name": "an end with a day that does not exist is not read",
+      "attestations": ["pass at 8, end with a day that does not exist"],
+      "unproven": 0,
+      "expected": {"qualifying": 0, "total": 1, "builderExcluded": 0, "failed": 0, "provenanceMismatched": 0, "unresolved": 1, "byArchetype": {}}
+    },
+    {
+      "name": "an end with hour 24 is not read",
+      "attestations": ["pass at 8, end with hour 24"],
+      "unproven": 0,
+      "expected": {"qualifying": 0, "total": 1, "builderExcluded": 0, "failed": 0, "provenanceMismatched": 0, "unresolved": 1, "byArchetype": {}}
+    },
+    {
+      "name": "an end with a second line is not read",
+      "attestations": ["pass at 8, end with a second line"],
+      "unproven": 0,
+      "expected": {"qualifying": 0, "total": 1, "builderExcluded": 0, "failed": 0, "provenanceMismatched": 0, "unresolved": 1, "byArchetype": {}}
+    },
+    {
       "name": "a pass one second short of the wait is pending, and an earlier full one does not speak",
       "attestations": ["pass at 3", "pass at 8, one second short"],
       "unproven": 0,
@@ -124,10 +180,10 @@
       "expected": {"qualifying": 0, "total": 1, "builderExcluded": 0, "failed": 0, "provenanceMismatched": 0, "unresolved": 1, "byArchetype": {}}
     },
     {
-      "name": "times in another zone show the same wait",
+      "name": "a time in another form than the observer writes is not read",
       "attestations": ["pass at 8, the whole wait in another zone"],
       "unproven": 0,
-      "expected": {"qualifying": 1, "total": 1, "builderExcluded": 0, "failed": 0, "provenanceMismatched": 0, "unresolved": 0, "byArchetype": {"home-server": 1}}
+      "expected": {"qualifying": 0, "total": 1, "builderExcluded": 0, "failed": 0, "provenanceMismatched": 0, "unresolved": 1, "byArchetype": {}}
     },
     {
       "name": "a pass that ends before it starts is pending",
