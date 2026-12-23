@@ -4,7 +4,7 @@
 // It asks this person's other devices to run the feature, and runs it here when none does. It takes
 // no berth lease and needs no household. The four outcomes, one line each:
 //
-//   carried: <device> under grant <cid>   a sibling ran it, and this device checked the grant itself
+//   carried: <device> under grant <cid>   a sibling ran it, and its result passed the checks below
 //   NotCarried: <reason>                  nobody claimed it and nobody declined it
 //   Declined: <device> <reason>           a sibling answered no
 //   Unfinished: <device> (<reason>)       a sibling claimed it and gave no result that counts
@@ -12,6 +12,14 @@
 // After the last three the feature runs here, and the exit code is that run's own. Only a carried
 // green is taken instead. A sibling's red is told and then run again here: a red has no signed grant.
 // An older result for the same inputs is shown with its age and never decides anything.
+//
+// What is checked before a green counts. The native reader (`epr peer verdicts`) verifies the
+// signature on the result and that the signed grant and claim are the ones its row names; they must
+// also be the ones of the claim on this request. `epr flow carry admit-verdict` then needs the
+// carrier's own record of the run, judges the grant's coverage, window, revocation and voids as of
+// that run, and gate-grant.mjs compares the execution root with this repository's own history. The grant
+// itself is audited in full only on a device that holds its Commitment. On any other device its terms
+// are read from the carrier's own signed channel, so they are that device's statement.
 //
 // Who is "present": a sibling whose head was folded within the freshness bound and which holds a
 // live grant, as runner, for this project and ref. Both are records that sibling publishes. They do
@@ -44,6 +52,19 @@ export function waitSeconds(env) {
 }
 
 const oneLine = value => String(value?.message ?? value).split('\n')[0];
+
+/**
+ * Why `epr peer intents --json` does not offer this request to siblings: a cause, '' when the
+ * records only say that it is not open, null when it is open or the answer is no reading of them.
+ */
+export function closedCause(text, miss) {
+  let view;
+  try { view = JSON.parse(text); } catch { return null; }
+  if (view?.error || !Array.isArray(view?.misses) || !Array.isArray(view.settledMisses)) return null;
+  if (view.misses.some(row => row.event === miss.event)) return null;
+  const by = view.settledMisses.find(row => row.miss?.event === miss.event)?.by;
+  return { landing: 'its commit is already on dev or main', waitUntil: 'its wait is over' }[by] ?? '';
+}
 
 /** The landing events admitted siblings published, each with its device and its named fields. */
 export function siblingEvents(text, admitted) {
@@ -97,7 +118,7 @@ export function answersTo(events, miss) {
 
 /**
  * What one verdict row says about one claim on this run's miss.
- * `{ carried }`, `{ refused, final }`, or null when the row is about something else.
+ * `{ carried }`, `{ refused, final, red }`, or null when the row is about something else.
  */
 export function judgeRow(row, claim, miss, admit) {
   if (row.device !== claim.device || row.project !== miss.project || row.closure !== miss.closure || row.commit !== miss.commit) return null;
@@ -113,30 +134,35 @@ export function judgeRow(row, claim, miss, admit) {
   }
   // No signed grant, so only the time ties the row to this claim. Such a row never counts.
   if (!(Date.parse(row.observedAt) >= Math.floor(claim.at / 1000) * 1000)) return null;
-  if (row.success !== true) return { refused: 'it reported a red', final: true };
+  if (row.success !== true) return { refused: 'it reported a red', final: true, red: true };
   return { refused: `its green has no verified grant signature${row.underGrantRefused ? `: ${oneLine(row.underGrantRefused)}` : ''}`, final: true };
 }
 
 /**
  * One reading of the records: an outcome, or null to keep waiting. `present` is who could answer.
- * `last` keeps the reason of a refusal that may still change.
+ * All claims on the request are judged before any decides, so the order of the records does not
+ * matter: a red from any of them comes first, then an admitted green. A claim with a final refusal
+ * is over, and the wait goes on while another claim can still deliver.
+ * `last` keeps, by claim, the reason of a refusal that may still change.
  */
 export function readOutcome({ events, rows, miss, present, now, admit, last }) {
   const answers = answersTo(events, miss);
   const claims = answers.filter(answer => !answer.declined);
-  for (const claim of claims) {
-    for (const row of rows) {
-      const judged = judgeRow(row, claim, miss, admit);
-      if (judged?.carried) return { kind: 'carried', device: claim.device, grant: claim.grant };
-      if (judged?.final) return { kind: 'unfinished', device: claim.device, reason: judged.refused };
-      if (judged) last.reason = judged.refused;
-    }
-  }
+  const judged = claims.flatMap(claim => rows.map(row => ({ claim, ...judgeRow(row, claim, miss, admit) })));
+  const unfinished = ({ claim, refused }) => ({ kind: 'unfinished', device: claim.device, reason: refused });
+  const red = judged.find(each => each.red);
+  if (red) return unfinished(red);
+  const carried = judged.find(each => each.carried);
+  if (carried) return { kind: 'carried', device: carried.claim.device, grant: carried.claim.grant };
+  const final = judged.filter(each => each.final);
+  for (const { claim, refused } of judged) if (refused) last[claim.carry] = refused;
   const over = now >= miss.waitUntil * 1000;
-  const held = claims.filter(claim => !claim.ended);
+  const held = claims.filter(claim => !claim.ended && !final.some(each => each.claim === claim));
+  if (!over && held.some(claim => now < claim.until)) return null;
+  if (final.length) return unfinished(final[0]);
   if (held.length) {
-    if (!over && held.some(claim => now < claim.until)) return null;
-    return { kind: 'unfinished', device: held.at(-1).device, reason: last.reason ?? 'it claimed the run and returned no result in time' };
+    const claim = held.findLast(each => last[each.carry]) ?? held.at(-1);
+    return unfinished({ claim, refused: last[claim.carry] ?? 'it claimed the run and returned no result in time' });
   }
   const declines = answers.filter(answer => answer.declined);
   // Given back with no decline: that device, or another, may still claim it inside the wait.
@@ -202,11 +228,11 @@ export function liveIo({ root = ROOT, env = process.env, spawn = spawnSync } = {
       return { admitted: new Set(status.devices.map(row => row.device)),
         fresh: new Set(status.devices.filter(row => Number.isFinite(row.ageS) && row.ageS <= bound).map(row => row.device)) };
     },
-    // The native fold decides whether a request is offered to siblings. Unreadable is not "closed".
-    open: miss => {
+    // The native fold decides whether a request is offered to siblings.
+    closed: miss => {
       const { epr: bin, store: at } = device();
       const r = spawn(bin, ['peer', 'intents', '--root', at, '--json'], { cwd: at, encoding: 'utf8', timeout: 20_000, maxBuffer: 64 << 20 });
-      try { return JSON.parse(r.stdout).misses.some(row => row.event === miss.event); } catch { return true; }
+      return closedCause(r.stdout, miss);
     },
     ledger: () => readFileSync(join(device().store, '.eprfs/status/flows.jsonl'), 'utf8'),
     verdicts: (project, closure) => siblingVerdicts({ name: project }, closure, { root, env, spawn }).candidates,
@@ -239,8 +265,9 @@ async function ask({ project, seconds, waitS, io, say, own }) {
   say(`asked: miss ${miss.event}, commit ${commit.slice(0, 12)}, ${ref}`);
 
   const { admitted, fresh } = io.siblings();
-  if (!io.open(miss)) {
-    return { commit, outcome: { kind: 'not-carried', reason: 'the request is not offered to siblings: its commit is already on dev or main, or its wait is over' } };
+  const closed = io.closed(miss);
+  if (closed !== null) {
+    return { commit, outcome: { kind: 'not-carried', reason: `the request is not open to siblings${closed && `: ${closed}`}` } };
   }
   const read = () => siblingEvents(io.ledger(), admitted);
   const present = presentCarriers(read(), { fresh, project, ref, now: io.now() });

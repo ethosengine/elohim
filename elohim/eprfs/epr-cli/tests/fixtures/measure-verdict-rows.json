@@ -1,0 +1,51 @@
+{
+  "green": {
+    "agentId": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+    "at": "2026-12-23T17:00:00Z",
+    "attestationId": "the-attestation",
+    "closure": "abababababababababababababababababababababababababababababababab",
+    "commit": "c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0",
+    "derivationRefused": "basis-not-computed: UnderGrant { grant: \"the-grant\" }",
+    "device": "did:key:zCarrier",
+    "observedAt": "2026-12-23T18:00:01Z",
+    "project": "measure-build-forecast",
+    "seconds": 1.5,
+    "success": true,
+    "underGrant": {
+      "carry": "the-carry",
+      "grant": "the-grant",
+      "signer": "ed01a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+      "signerBinding": "device-key"
+    }
+  },
+  "otherCarry": {
+    "agentId": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+    "at": "2026-12-23T17:00:00Z",
+    "attestationId": "the-attestation",
+    "closure": "abababababababababababababababababababababababababababababababab",
+    "commit": "c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0",
+    "derivationRefused": "basis-not-computed: UnderGrant { grant: \"the-grant\" }",
+    "device": "did:key:zCarrier",
+    "headSeq": 7,
+    "observedAt": "2026-12-23T18:00:01Z",
+    "project": "measure-build-forecast",
+    "seconds": 1.5,
+    "success": true,
+    "underGrantRefused": "signed measure-build-forecast carry differs from verdict"
+  },
+  "otherGrant": {
+    "agentId": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+    "at": "2026-12-23T17:00:00Z",
+    "attestationId": "the-attestation",
+    "closure": "abababababababababababababababababababababababababababababababab",
+    "commit": "c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0",
+    "derivationRefused": "basis-not-computed: UnderGrant { grant: \"the-grant\" }",
+    "device": "did:key:zCarrier",
+    "headSeq": 7,
+    "observedAt": "2026-12-23T18:00:01Z",
+    "project": "measure-build-forecast",
+    "seconds": 1.5,
+    "success": true,
+    "underGrantRefused": "grant-mismatch: signed the-grant, the row names another"
+  }
+}

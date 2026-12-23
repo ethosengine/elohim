@@ -421,6 +421,31 @@ describe('Cargo integration-test selection in the real manifests', () => {
   });
 });
 
+// ── A measurement is one by name ─────────────────────────────────────────────────────────────────
+
+describe('REAL manifests: a class label alone makes no measurement', () => {
+  const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
+  const real = () => loadManifests(root);
+
+  it('elohim-app stays selected when both of its gate steps are labelled measure', () => {
+    const manifests = real();
+    const { content } = manifests.find(row => row.content.gate?.projects?.['elohim-app']);
+    const { steps } = content.gate.projects['elohim-app'];
+    for (const step of steps) content.steps[step].class = 'measure';
+    const stale = new Map(steps.map(step => [`${content.pipeline}:${step}`, ['source: x']]));
+    assert.deepEqual(projectsFromStale(manifests, stale, []).map(project => project.name), ['elohim-app']);
+  });
+
+  it('a listed measurement whose step is not class measure is selected like a gate', () => {
+    const manifests = real();
+    const { content } = manifests.find(row => row.content.gate?.projects?.['measure-build-forecast']);
+    const stale = new Map([[`${content.pipeline}:measure-build-forecast`, ['source: x']]]);
+    assert.deepEqual(projectsFromStale(manifests, stale, []), []);
+    delete content.steps['measure-build-forecast'].class;
+    assert.deepEqual(projectsFromStale(manifests, stale, []).map(project => project.name), ['measure-build-forecast']);
+  });
+});
+
 // ── Row 169: a test-only change to a path crate selects the crate's own test step ────────────────
 
 describe('REAL manifests: a change under elohim/epr-rea/tests selects its own test step and no consumer', () => {

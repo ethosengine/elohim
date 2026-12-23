@@ -757,12 +757,16 @@ test('default read-set options preserve the five device-runtime gate outputs byt
   // build-note-v3.{cid,json,preimage.bin} and signed-verdict-row.json under elohim/eprfs/epr-cli/tests/fixtures,
   // which epr-cli's tests embed. Each read set without those four equals the digest it had at c450a494a;
   // nothing is unresolved, and elohim-storage, steward-node and elohim-ark did not move.
+  // 2026-12-23 (carried measurement rows): cargo-bridge and jenkins-bridge each gained one read,
+  // elohim/eprfs/epr-cli/tests/fixtures/measure-verdict-rows.json, the printed verdict rows epr-cli's
+  // flow_gate_produce test embeds. Each read set without it equals the digest it had; nothing is
+  // unresolved, and the other three did not move.
   const expected = new Map([
     ['elohim-storage', '0cca6f8cb4f28b136437661c39b1f203b663bf40050bf48383bdb8479ce004fa'],
     ['steward-node', '6f4afe1b788c8424298b2f67720add0885509959b82412e5dd3792b38f8b56e6'],
     ['elohim-ark', '9391ec9f8eebaacca2cfad5c23e7e0e3af6a0d3d3fc6ae60d6763dc1b7b5d9fd'],
-    ['cargo-bridge', 'bdb4009329e41c89521bc4f36b2bf4311c7287c61c9db34923830492dd50342f'],
-    ['jenkins-bridge', '42a618b5188c8c3313d6647d3dbda0edb10c6bbd6781f8d38ce1e4602d578908'],
+    ['cargo-bridge', '1e52086080529cee169fb3fc9deda34adeaeb5faeb46b8d384f04d2af8387d45'],
+    ['jenkins-bridge', '5d78d7fe293527629223b16f70e6683c1061b69ea2339cfedfe8a98503c4f057'],
   ]);
   for (const [name, digest] of expected) {
     const bytes = JSON.stringify(realReadSet(name));

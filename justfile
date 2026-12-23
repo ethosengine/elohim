@@ -996,11 +996,12 @@ _gate-epr-app-package:
     node --test "{{ root }}/elohim/sdk/scripts/package-app.test.mjs"
     bash "{{ root }}/scripts/ci/stage-spa-blob.test.sh"
 
-# Measure-class work leaves the dev berth: author ONE feature path as a peer-executed stage,
-# submit it to the provider that holds the stores, detach, and read the receipt back into the
-# ledger. Wraps genesis/agentic/compute/measure.sh (grant | worker | <feature-path> | status |
-# poll | fixture). The dev berth refuses `berth claim mesh --class measure`; this is the verb the
-# refusal names. MEASURE_DRY_RUN=1 prints the env block and the commands without running them.
+# Measure one feature (genesis/agentic/compute/measure.sh). With no `--on`: a feature listed in
+# carried-features.json is asked of this person's other devices, and runs here when none carries it;
+# any other feature is refused. With `--on jessica|adam`: the feature is submitted as a stage to that
+# household provider and the command returns; jessica is a guest on this same host. The other
+# sub-verbs are grant | worker | status | poll | fixture. The dev berth refuses `berth claim mesh
+# --class measure`; this is the verb the refusal names. MEASURE_DRY_RUN=1 prints what would be done.
 measure *args:
     #!/usr/bin/env bash
     set -euo pipefail

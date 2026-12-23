@@ -415,10 +415,26 @@ durable), parallel to `genesis/a2o/reports/compute/`.
 
 ## The developer verb: `just measure`
 
-`just measure <feature-path> [--on jessica|adam] [--gap <id>]` is the one command that sends a
-measure-class run to a peer and returns immediately (`genesis/agentic/compute/measure.sh`). It
-refuses before launch, naming the fix, when the provider's grant file, the executor, or a live
-worker is absent; it takes ONE feature path (a tag expression is refused: one stage = one feature,
+`just measure` has two forms (`genesis/agentic/compute/measure.sh`). They share no code path after
+the feature path is read.
+
+`just measure <feature-path>`, with no `--on`, is for a feature listed in `carried-features.json`;
+any other feature is refused with exit 2. It asks the person's other devices to run the feature and
+waits in the foreground, for at most `MEASURE_WAIT_S` seconds (default 900), and only when one of
+them holds a live grant. Its answer is one line:
+
+- `carried: <device> under grant <cid>`: a sibling's green passed the checks and is the result;
+- `NotCarried: <reason>`, `Declined: <device> <reason>` or `Unfinished: <device> (<reason>)`: the
+  feature then runs on this device, and the exit code is that run's own.
+
+The checks, and what they do not establish, are in the header of `measure-carry.mjs`. This form takes
+no berth lease and reads no household. The one feature listed so far,
+`features/devflow/build-forecast.feature`, needs no household, so carrying it takes no load off one.
+
+`just measure <feature-path> --on jessica|adam [--gap <id>]` sends one feature to a household
+provider as a stage and returns immediately. `--on jessica` is a same-host run: jessica is a guest on
+this device, so it moves no load off it. This form refuses before launch, naming
+the fix, when the provider's grant file, the executor, or a live worker is absent; it takes ONE feature path (a tag expression is refused: one stage = one feature,
 tags reserved), accepting either the `just test mesh` grammar (relative to `genesis/a2o`) or a
 `genesis/a2o/`- or repo-root-prefixed path, refusing (exit 2, naming the resolved path) before
 anything else prints when the file doesn't exist; it derives the task's cpu/memory/timeout bound

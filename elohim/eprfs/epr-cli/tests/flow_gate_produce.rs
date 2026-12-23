@@ -37,6 +37,11 @@ use carry_local::{Local, EXEC_ROOT, MATTHEW, MISS_REF};
 
 const MEASURE: &str = "measure-build-forecast";
 const HANDLE: &str = "matthew";
+/// What `epr peer verdicts --json` prints for one carried green and for the same row naming another
+/// grant or claim, with this run's own identities replaced by fixed names ([`Carrier::named`]).
+/// `genesis/agentic/compute/measure-carry.test.mjs` judges these same rows, so a change of the
+/// printed row fails here and a reader that no longer fits it fails there.
+const VERDICT_ROWS: &str = include_str!("fixtures/measure-verdict-rows.json");
 const BUILT_AT: &str = "2026-12-23T18:00:01.454480670+00:00";
 
 /// brit for this suite: `covenant` goes to the carry fixture's stand-in; the build note and the
@@ -339,6 +344,29 @@ impl Carrier {
             .collect()
     }
 
+    /// `row` with everything that differs between two runs of this suite replaced by a fixed name,
+    /// and without the CPU classes of the machine it runs on.
+    fn named(&self, row: &Value, event: &FlowEvent, other: &str) -> Value {
+        let mut text = row.to_string();
+        for (found, name) in [
+            (self.f.did.as_str(), "did:key:zCarrier"),
+            (&agent(&self.f).1, &"a1".repeat(32)),
+            (&self.grant, "the-grant"),
+            (&self.carry, "the-carry"),
+            (other, "another"),
+            (&self.commit, &"c0".repeat(20)),
+            (slot(event, "attestationId"), "the-attestation"),
+            (&event.occurred_at, "2026-12-23T17:00:00Z"),
+        ] {
+            text = text.replace(found, name);
+        }
+        let mut named: Value = serde_json::from_str(&text).unwrap();
+        for class in ["hostClass", "consumerClass"] {
+            named.as_object_mut().unwrap().remove(class);
+        }
+        named
+    }
+
     /// Nothing was signed and no Produce was written.
     fn wrote_nothing(&self) -> bool {
         !self.tool("signed-body").exists() && self.produced().is_empty()
@@ -516,6 +544,7 @@ fn a_carried_green_is_signed_under_its_grant_and_no_reader_reuses_it() {
         json!({
             "grant": carrier.grant,
             "signer": format!("ed01{}", agent(&carrier.f).1),
+            "signerBinding": "device-key",
             "carry": carrier.carry,
         }),
         "{row:#}"
@@ -575,13 +604,20 @@ fn a_carried_green_is_signed_under_its_grant_and_no_reader_reuses_it() {
 
     // Another grant or claim on the row is not the one that was signed.
     let other = atom_cid(&"another grant".to_string()).unwrap().to_string();
-    for name in ["grant", "carry"] {
+    let mut printed = json!({"green": carrier.named(row, event, &other)});
+    for (name, key) in [("grant", "otherGrant"), ("carry", "otherCarry")] {
         let rows = carrier.read_by_sibling(&[restated(event, name, &other)]);
         let row = &rows[0];
         assert_eq!(row.get("underGrant"), None, "{name}: {row:#}");
         let refused = row["underGrantRefused"].as_str().unwrap();
         assert!(refused.contains(name), "{refused}");
+        printed[key] = carrier.named(row, event, &other);
     }
+    let pinned: Value = serde_json::from_str(VERDICT_ROWS).unwrap();
+    assert_eq!(
+        printed, pinned,
+        "the printed rows moved; they are now\n{printed:#}"
+    );
 }
 
 fn event_cid(event: &FlowEvent) -> String {

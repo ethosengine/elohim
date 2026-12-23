@@ -122,6 +122,8 @@ pub(crate) struct UnderGrant {
     pub grant: String,
     /// The note signer's canonical multikey, hex, as [`VerifiedDerivation::signer`].
     pub signer: String,
+    /// As [`VerifiedDerivation::signer_binding`].
+    pub signer_binding: String,
     pub carry: String,
 }
 
@@ -237,6 +239,7 @@ pub(crate) fn judge_under_grant(
         Ok(UnderGrant {
             grant: grant.into(),
             signer: verified.signer,
+            signer_binding: verified.signer_binding,
             carry: carry.into(),
         })
     };

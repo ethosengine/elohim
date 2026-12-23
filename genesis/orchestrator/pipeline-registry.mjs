@@ -220,10 +220,18 @@ export function gateTriggerSteps(config, content) {
 }
 
 /**
- * Whether a gate project is a measurement: it triggers on steps, and every one is class `measure`.
- * A change set never selects one. It runs when someone names it, and for a carrier.
+ * The gate projects that may be measurements: the `measure` rows of gate-typescript.mjs `tsGates`.
+ * The list is code, so that a class label in a manifest cannot take a gate out of selection.
  */
-export function isMeasureProject(config, content) {
+export const MEASURE_PROJECTS = Object.freeze(['measure-build-forecast']);
+
+/**
+ * Whether a gate project is a measurement: it is in MEASURE_PROJECTS, it triggers on steps, and
+ * every one is class `measure`. A change set never selects one. It runs when someone names it, and
+ * for a carrier. Every other project is a gate, whatever its steps' class.
+ */
+export function isMeasureProject(name, config, content) {
+  if (!MEASURE_PROJECTS.includes(name)) return false;
   const steps = gateTriggerSteps(config, content);
   return !config.inputs && steps.length > 0 && steps.every(step => stepClass(content.steps[step]) === 'measure');
 }
@@ -262,7 +270,7 @@ export function loadGateRegistry(rootDir) {
         inputs: config.inputs || null,
         run: config.run,
         manifestPath: path,
-        ...(isMeasureProject(config, content) ? { measure: true } : {}),
+        ...(isMeasureProject(name, config, content) ? { measure: true } : {}),
       });
     }
   }

@@ -680,6 +680,13 @@ fn a_signed_grant_shows_only_when_it_is_the_rows_own() {
     assert_eq!(got.grant, NOTE);
     assert_eq!(got.carry, ORIGINAL);
     assert_eq!(got.signer, format!("ed01{}", hex(&kp.public_key_bytes())));
+    // Whose key signed is said as for a derivation: the device's own, or one its channel names.
+    assert_eq!(got.signer_binding, SIGNER_IS_DEVICE_KEY);
+    let relayed = judge_under_grant(&measured(&kp, VIA, under(NOTE)), VIA);
+    assert_eq!(
+        relayed.unwrap().unwrap().signer_binding,
+        SIGNER_IS_CHANNEL_CLAIM
+    );
     // The one judge every reuse reader asks refuses it.
     assert_cause(&event, &via, "basis-not-computed");
 

@@ -34,13 +34,18 @@ export function treePackages(root, lock) {
   return { closure, digest: closureDigest(closure, root, { omitBin: true }) };
 }
 
-function installed(root, lock) {
-  const all = [treePackages(root, lock), ...tsGates.map(gate => tsPackages(root, gate, lock))];
-  const pins = [packagesPin, ...tsGates.map(gate => gate.packages)];
-  for (const [i, graph] of all.entries()) {
-    if (graph.digest !== pins[i]) throw new Error('unreviewed tree dependency graph ' + i);
+/**
+ * The installed package graphs this view copies, each held to its pin. A measurement's packages are
+ * not among them: no tree test runs one, and its launcher holds them to their pin when it runs.
+ */
+export function treeGraphs(root, lock) {
+  const graphs = [{ project: 'orchestrator-tree', pin: packagesPin, ...treePackages(root, lock) },
+    ...tsGates.filter(gate => !gate.measure)
+      .map(gate => ({ project: gate.project, pin: gate.packages, ...tsPackages(root, gate, lock) }))];
+  for (const { project, pin, digest } of graphs) {
+    if (digest !== pin) throw new Error('unreviewed tree dependency graph of ' + project);
   }
-  return all;
+  return graphs;
 }
 
 const lib = dir + '/node_modules/npm-groovy-lint/lib/java/groovy/lib';
@@ -84,7 +89,7 @@ export function treeViewInventory(root, commit) {
       entry.type === 'blob' && entry.mode !== '120000' && /(^|\/)build-manifest\.json$/.test(entry.path));
     return { path, oid, store, manifests };
   });
-  const graphs = installed(root, blobAt(root, commit, 'pnpm-lock.yaml', env));
+  const graphs = treeGraphs(root, blobAt(root, commit, 'pnpm-lock.yaml', env));
   for (const path of Object.keys(shims)) shimBytes(root, path);
   jars(root);
   return { entries, graphs, pins, digest: sha(JSON.stringify({
@@ -123,7 +128,7 @@ export function stageTree(root, dest, commit) {
   mkdirSync(join(dest, lib), { recursive: true });
   for (const [name, bytes] of jars(root)) writeFileSync(join(dest, lib, name), bytes, { flag: 'wx' });
   if (linksOutside(dest).length) throw new Error('dependency outside tree view');
-  installed(dest, readFileSync(join(dest, 'pnpm-lock.yaml'), 'utf8'));
+  treeGraphs(dest, readFileSync(join(dest, 'pnpm-lock.yaml'), 'utf8'));
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

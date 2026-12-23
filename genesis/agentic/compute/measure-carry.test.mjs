@@ -2,10 +2,10 @@
 // Hermetic: the forge, the records, the clock and the run here are all stand-ins.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { tsGates } from "../../orchestrator/gate-typescript.mjs";
-import { answersTo, carriedFeatures, judgeRow, measure, presentCarriers, siblingEvents, waitSeconds } from "./measure-carry.mjs";
+import { answersTo, carriedFeatures, closedCause, judgeRow, liveIo, measure, presentCarriers, siblingEvents, waitSeconds } from "./measure-carry.mjs";
 
 const FEATURE = "features/devflow/build-forecast.feature";
 const PROJECT = "measure-build-forecast";
@@ -34,7 +34,7 @@ const green = (at, more = {}) => ({ device: SIBLING, project: PROJECT, closure: 
 const ADMIT = { admit: true, reason: "exec-root", answer: { grant: "grant-1" } };
 
 /** One device's world. `events` maps seconds after the ask to what crosses then (it is given the miss). */
-function world({ grants = [grantLine()], fresh = [SIBLING], rows = [], events = [], admit = () => ADMIT, target, open = true, here = 0 } = {}) {
+function world({ grants = [grantLine()], fresh = [SIBLING], rows = [], events = [], admit = () => ADMIT, target, closed = null, here = 0 } = {}) {
   const w = { clock: START, ledger: [...grants], rows: [...rows], posts: [], withdrawn: [], runs: [], admits: [], asked: [], lines: [], slept: 0 };
   w.io = {
     now: () => w.clock,
@@ -48,7 +48,7 @@ function world({ grants = [grantLine()], fresh = [SIBLING], rows = [], events = 
     },
     withdraw: (intent) => w.withdrawn.push(intent),
     siblings: () => ({ admitted: new Set([SIBLING, OTHER]), fresh: new Set(fresh) }),
-    open: () => open,
+    closed: () => closed,
     ledger: () => {
       w.cross();
       return [...w.ledger, '{"half a line'].join("\n");
@@ -203,6 +203,48 @@ test("unfinished: a claim with no result ends at the bound, or when the claim la
   assert.ok(lapsed.slept < 25_000);
 });
 
+/** Two carriers under two grants, both claiming the one miss. `order` is the order their claims cross in. */
+const twoClaims = (order, rows, more = {}) => world({ grants: [grantLine(), grantLine({ device: OTHER, grant: "grant-2" })], fresh: [SIBLING, OTHER],
+  admit: (row) => ({ ...ADMIT, answer: { grant: row.underGrant.grant } }), ...more,
+  events: [...order.map((device, i) => [3 + i, (miss, at) => claimLine({ miss, at, device, ...(device === OTHER && { grant: "grant-2", carry: "carry-2" }) })]), ...rows] });
+const otherGreen = (at, more = {}) => green(at, { device: OTHER, underGrant: { grant: "grant-2", signer: "ed01bb", carry: "carry-2" }, ...more });
+
+test("two claims on one miss: a red from either is told and measured here, whatever the order", async () => {
+  const red = (at) => green(at, { success: false, underGrant: undefined });
+  for (const claims of [[SIBLING, OTHER], [OTHER, SIBLING]]) for (const rows of [[red, otherGreen], [otherGreen, red]]) {
+    const w = twoClaims(claims, rows.map((make) => [8, (_m, at) => make(at)]), { here: 1 });
+    assert.equal(await w.measure(), 1);
+    assert.deepEqual(w.said(/^(carried|Unfinished)/), [`Unfinished: ${SIBLING} (it reported a red)`]);
+    ranHere(w);
+  }
+});
+
+test("two claims on one miss: one device's final refusal does not end the wait for the other", async () => {
+  const unsigned = (at) => green(at, { underGrant: undefined });
+  for (const claims of [[SIBLING, OTHER], [OTHER, SIBLING]]) for (const [first, second] of [[8, 20], [20, 8], [8, 8]]) {
+    const w = twoClaims(claims, [[first, (_m, at) => unsigned(at)], [second, (_m, at) => otherGreen(at)]]);
+    assert.equal(await w.measure(), 0);
+    assert.deepEqual(w.said(/^(carried|Unfinished)/), [`carried: ${OTHER} under grant grant-2`]);
+    assert.deepEqual(w.runs, []);
+  }
+  // When the other claim lapses with no result, the refusal is what is told, before the bound.
+  const lapsing = world({ grants: [grantLine(), grantLine({ device: OTHER, grant: "grant-2" })], fresh: [SIBLING, OTHER], events: [
+    [3, (miss, at) => claimLine({ miss, at })], [4, (miss, at) => claimLine({ miss, at, until: at + 16_000, device: OTHER, grant: "grant-2", carry: "carry-2" })],
+    [8, (_m, at) => unsigned(at)]] });
+  await lapsing.measure();
+  assert.match(lapsing.said(/^Unfinished/)[0], new RegExp(`${SIBLING} \\(its green has no verified grant signature`));
+  assert.ok(lapsing.slept >= 20_000 && lapsing.slept < 30_000, `waited ${lapsing.slept} ms`);
+  ranHere(lapsing);
+});
+
+test("an unfinished wait names the device whose own check was refused, with that reason", async () => {
+  for (const claims of [[SIBLING, OTHER], [OTHER, SIBLING]]) {
+    const w = twoClaims(claims, [[8, (_m, at) => green(at)]], { admit: () => ({ admit: false, reason: "no-carrier-record" }) });
+    await w.measure();
+    assert.deepEqual(w.said(/^Unfinished/), [`Unfinished: ${SIBLING} (the grant check answered no-carrier-record)`]);
+  }
+});
+
 test("a carried red is told and then measured here: the exit code is this device's own", async () => {
   for (const here of [0, 1]) {
     const w = world({ here, events: [[5, (miss, at) => claimLine({ miss, at })],
@@ -256,6 +298,35 @@ test("a verdict for another commit, closure, project, device or claim is not thi
   }
 });
 
+test("the rows the native reader prints are judged as they are: this grant and claim, or nothing", () => {
+  // epr-cli's tests/flow_gate_produce.rs signs a green, reads it with `epr peer verdicts --json` and
+  // holds what is printed to this file, so the two halves cannot drift apart unseen.
+  const printed = JSON.parse(readFileSync(join(import.meta.dirname, "../../../elohim/eprfs/epr-cli/tests/fixtures/measure-verdict-rows.json"), "utf8"));
+  const { green: row } = printed;
+  const miss = { event: "miss-1", project: PROJECT, closure: row.closure, commit: row.commit };
+  const claim = { device: row.device, carry: row.underGrant.carry, grant: row.underGrant.grant, at: Date.parse(row.observedAt) - 5000 };
+  const spawn = (bin, args) => ({ status: 0, stderr: "", stdout: args.includes("verdicts") ? JSON.stringify(Object.values(printed)) : "" });
+  const rows = liveIo({ root: "/r", env: { EPR_BIN: "/epr" }, spawn }).verdicts(PROJECT, row.closure);
+  assert.equal(rows.length, 3);
+  const { green, otherGrant, otherCarry } = Object.fromEntries(Object.keys(printed).map((name, i) => [name, rows[i]]));
+  const asked = [];
+  const admit = (_row, carry) => { asked.push(carry); return { admit: true, reason: "exec-root", answer: { grant: claim.grant } }; };
+  assert.deepEqual(judgeRow(green, claim, miss, admit), { carried: claim });
+  assert.deepEqual(asked, [claim.carry]);
+  assert.equal(row.underGrant.signerBinding, "device-key");
+  // The claim on this ask is under another grant, or is another claim.
+  assert.match(judgeRow(green, { ...claim, grant: "grant-9" }, miss, admit).refused, /not the one it claimed under/);
+  assert.equal(judgeRow(green, { ...claim, carry: "carry-9" }, miss, admit), null);
+  // The row itself names a grant or claim that was not signed.
+  for (const [bad, cause] of [[otherGrant, /grant-mismatch/], [otherCarry, /carry differs from verdict/]]) {
+    const { refused, final } = judgeRow(bad, claim, miss, admit);
+    assert.match(refused, /no verified grant signature/);
+    assert.match(refused, cause);
+    assert.equal(final, true);
+  }
+  assert.equal(asked.length, 1, "nothing but the good row reaches the grant check");
+});
+
 test("wrong commit end to end: the claim's result for another commit is ignored to the bound", async () => {
   const w = world({ events: [[5, (miss, at) => claimLine({ miss, at })], [8, (_m, at) => green(at, { commit: "b".repeat(40) })]] });
   await w.measure();
@@ -299,12 +370,26 @@ test("a second ask is carried beside the first ask's result, on its own claim", 
   assert.deepEqual(w.asked, ["carry-1", "carry-2"]);
 });
 
-test("a request this device's records do not offer is said, and the feature runs here with no wait", async () => {
-  const w = world({ open: false });
-  await w.measure();
-  assert.match(w.said(/^NotCarried/)[0], /the request is not offered to siblings/);
-  assert.equal(w.slept, 0);
-  ranHere(w);
+test("a request that is not open to siblings is said with its cause, and the feature runs here with no wait", async () => {
+  const miss = { event: "miss-1" };
+  const read = (view) => closedCause(JSON.stringify({ misses: [], settledMisses: [], error: null, ...view }), miss);
+  const settled = (by, event = "miss-1") => ({ settledMisses: [{ miss: { event }, by }] });
+  assert.equal(read({ misses: [miss] }), null);
+  assert.equal(read(settled("landing")), "its commit is already on dev or main");
+  assert.equal(read(settled("waitUntil")), "its wait is over");
+  // Withdrawn, superseded or answered: the records say that it is closed and not why.
+  for (const view of [{}, settled("landing", "miss-0"), settled("another cause")]) assert.equal(read(view), "");
+  // An answer that is no reading of the records does not close the request.
+  assert.equal(read({ error: "this device has no flow store" }), null);
+  for (const text of ["", "{", "[]", "{}"]) assert.equal(closedCause(text, miss), null, text);
+  for (const [closed, says] of [["its wait is over", /^NotCarried: the request is not open to siblings: its wait is over$/],
+    ["", /^NotCarried: the request is not open to siblings$/]]) {
+    const w = world({ closed });
+    await w.measure();
+    assert.match(w.said(/^NotCarried/)[0], says);
+    assert.equal(w.slept, 0);
+    ranHere(w);
+  }
 });
 
 test("a commit no sibling can fetch, or a changed tree, posts nothing and runs here", async () => {

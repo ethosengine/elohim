@@ -260,7 +260,7 @@
     },
     "genesis/orchestrator/gate-tree-view.mjs": {
       "mode": "100644",
-      "sha256": "5a3c355cd450da9b40e4e851e3763d8c7a3e46cc8edf5001ccba69c5af60a185",
+      "sha256": "ab612ea23bbfe37d72d7b628d8e8aaf98282bf1d8c9a562597034d13e04aa878",
       "site": "fresh index and committed tree, device object stores and pinned packages for tree fixtures"
     },
     "genesis/orchestrator/gate-typescript.mjs": {
@@ -275,7 +275,7 @@
     },
     "genesis/orchestrator/gate-recipe-key.mjs": {
       "mode": "100644",
-      "sha256": "9609a14a26d0bf82fe5cf4709cdac3b06069b147e5edc0940441e4b43df44e16",
+      "sha256": "af391d51413d64f5a4a73ad7cf744f1c5d6541bf8a230d614cb394a56a70b35e",
       "site": "typed recipe handoff; per-recipe programs are independently inventoried"
     },
     "genesis/orchestrator/gate-recipe-select.mjs": {
@@ -325,7 +325,7 @@
     },
     "genesis/orchestrator/graph-walker.mjs": {
       "mode": "100644",
-      "sha256": "ba66c3c41891df748e543d2bd6ed1a5208e2700f2d4c07678895073b7cfbe6e4",
+      "sha256": "c0354ad7159cca45c1622a06042099a66fea384b11aeddbd87e919fcbfacfead",
       "site": "relative runtime import from the shared gate bootstrap"
     },
     "genesis/orchestrator/manifest-utils.mjs": {
@@ -340,7 +340,7 @@
     },
     "genesis/orchestrator/pipeline-registry.mjs": {
       "mode": "100644",
-      "sha256": "b71aa0e7ad60cb33ded147df013d8f4421ec59854d56db741d34355324880ac8",
+      "sha256": "cfe5f923b7099cb5dcde2006d6b926546dabdfe791c13ff1a3b33fb1ea8ca2b8",
       "site": "relative runtime import from the shared gate bootstrap"
     },
     "genesis/orchestrator/run-local-gate.sh": {

@@ -9,7 +9,8 @@
  */
 import { test } from 'node:test';
 import { pyLauncher, pythonEntries, pythonMatcher } from './gate-python.mjs';
-import { shimBytes, treeViewInventory } from './gate-tree-view.mjs';
+import { MEASURE_PROJECTS } from './pipeline-registry.mjs';
+import { shimBytes, treeGraphs, treeViewInventory } from './gate-tree-view.mjs';
 import { checkTsAncestors, passedScenarios, tsGates, tsLauncher, tsMatcher, tsPackages, tsViewDigest } from './gate-typescript.mjs';
 import assert from 'node:assert/strict';
 import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -1738,6 +1739,16 @@ test('F3b empty commit changes tree fixture history at the carrier and lander', 
   assert.equal(answer.ok, false);
   assert.match(answer.why, /require the execution root commit/);
   assert.equal(execRootRefusal({ root, base, head, project, deadline: performance.now() + 1000 }), answer.why);
+});
+
+test('the closed list of measurements is the measure rows of the TypeScript launcher', () => {
+  assert.deepEqual([...MEASURE_PROJECTS], tsGates.filter(gate => gate.measure).map(gate => gate.project));
+});
+
+test('the tree view reviews the packages of its own two TypeScript gates and of no measurement', () => {
+  const root = join(import.meta.dirname, '../..');
+  const names = treeGraphs(root, readFileSync(join(root, 'pnpm-lock.yaml'), 'utf8')).map(graph => graph.project);
+  assert.deepEqual(names, ['orchestrator-tree', 'epr-ts', 'genesis']);
 });
 
 test('F3b a carrier needs no local hook installation and rejects a substituted Husky distribution', t => {
