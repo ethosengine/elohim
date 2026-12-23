@@ -33,7 +33,8 @@ const FETCH = 'elohim/eprfs/eprfs-peer/src/fetch.rs';
 const head = 'a'.repeat(40), tip = 'b'.repeat(40), mint = 'c'.repeat(40), base = 'd'.repeat(40), local = 'e'.repeat(40);
 const refs = `refs/heads/dev ${head} ${tip}`;
 const inputs = { dir: 'fixture', recipePath: 'justfile', reads: { scope: 'paths', oids: [] } };
-const raw = names => names.map(p => `:100644 100644 a b M\0${p}\0`).join('');
+const OIDS = `${'1'.repeat(40)} ${'2'.repeat(40)}`;
+const raw = names => names.map(p => `:100644 100644 ${OIDS} M\0${p}\0`).join('');
 const inventory = (programs = [], digest = 'same') => ({
   programs: { digest, paths: programs, lookupInventory: {}, unresolved: [], unavailable: false },
   // The certified half names every governance file, as the real one does.
@@ -127,7 +128,7 @@ test('a push that edits the table, the fence, any judge module or the hook gets 
   assert.equal(said(push(['elohim/eprfs/epr-cli/src/peer/signed_build.rs'], whole)),
     'would refuse: verifier code elohim/eprfs/epr-cli/src/peer/signed_build.rs');
   // A module pin and a link are certified by mode.
-  const pin = push([], { spawn: (_, args) => ({ status: 0, stdout: args[0] === 'diff' ? ':160000 160000 a b M\0elohim/brit\0'
+  const pin = push([], { spawn: (_, args) => ({ status: 0, stdout: args[0] === 'diff' ? `:160000 160000 ${OIDS} M\0elohim/brit\0`
     : args[0] === 'show' ? (args[1].endsWith(FENCE_SCOPE_TABLE) ? TABLE_TEXT : DECLARATION_TEXT) : tip }) });
   assert.equal(said(pin), 'would refuse: shared judge elohim/brit');
 });
@@ -204,8 +205,8 @@ test('an undecodable or twice-listed path is refused before any class is read', 
     : args[0] === 'show' ? (args[1].endsWith(FENCE_SCOPE_TABLE) ? TABLE_TEXT : DECLARATION_TEXT)
       : args[0] === 'cat-file' ? `${mint} commit 1\n` : tip });
   // What the process returns for a name that is not UTF-8, decoded as every reader here decodes it.
-  const undecodable = Buffer.concat([Buffer.from(':100644 100644 a b M\0docs/'), Buffer.from([0xff, 0xfe]), Buffer.from('.md\0')]).toString('utf8');
-  const link = `:120000 120000 a b M\0docs/a.md\0${raw(['docs/a.md'])}`;
+  const undecodable = Buffer.concat([Buffer.from(`:100644 100644 ${OIDS} M\0docs/`), Buffer.from([0xff, 0xfe]), Buffer.from('.md\0')]).toString('utf8');
+  const link = `:120000 120000 ${OIDS} M\0docs/a.md\0${raw(['docs/a.md'])}`;
   for (const [text, why] of [[undecodable, 'changed path undecodable'], [link, 'changed path listed twice']]) {
     // In the push's range, and in the range since a row was made, where a healthy second row must not be tried.
     for (const [ranged, minted] of [[text, ''], [raw([SUITE_LIST]), text]]) {
@@ -312,11 +313,15 @@ test('only a refusal decided from finished reads tries the next row', () => {
     assert.deepEqual([reading.answer, count], ['proposed-admit', 1]);
     assert.deepEqual(eligible, [at === base ? `${SUITE_LIST}\n` : '']);
   }
-  const letter = push([SUITE_LIST], git(args => args[0] === 'diff' && { status: 0, stdout: raw([SUITE_LIST]).replace(' M\0', ' Z999\0') }));
-  assert.equal(letter.step, 'read', 'no such change');
+  for (const [from, to] of [[' M\0', ' Z999\0'], [' M\0', ' A\0'], [':100644', ':777777'], ['1'.repeat(40), 'a']]) {
+    const damaged = push([SUITE_LIST], git(args => args[0] === 'diff' && { status: 0, stdout: raw([SUITE_LIST]).replace(from, to) }));
+    assert.equal(damaged.step, 'read', `no such change: ${to}`);
+  }
   // A listing that is cut, malformed or names a path twice is a failed read, whatever its reader makes of it.
   const entry = `100644 blob ${'a'.repeat(40)}\tdocs/a.md\0`;
-  for (const [text, whole] of [[entry, true], ['', true], [`${entry}garbage`, false], [`${entry}garbage\0`, false], [entry + entry, false]]) {
+  for (const [text, whole] of [[entry, true], ['', true], [`${entry}garbage`, false], [`${entry}garbage\0`, false], [entry + entry, false],
+    [entry.replace('a'.repeat(40), 'a'), false], [entry.replace('100644', '777777'), false], [entry.replace('blob', 'tree'), false],
+    [`040000 tree ${'a'.repeat(64)}\tdocs\0`, true], [`160000 commit ${'a'.repeat(40)}\tsophia\0`, true]]) {
     const listed = push([SUITE_LIST], { ...git(args => args[0] === 'ls-tree' && args[1] === '-r' && { status: 0, stdout: text }),
       inventory: (id, run) => (run('git', ['ls-tree', '-r', '-z', id], {}), inventory()) });
     assert.equal(listed.answer, whole ? 'proposed-admit' : 'would-refuse', JSON.stringify(text));
