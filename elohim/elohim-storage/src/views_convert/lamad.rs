@@ -167,7 +167,19 @@ impl From<ContentWithTags> for ContentWithTagsView {
     fn from(c: ContentWithTags) -> Self {
         // Through `From<ContentWithTags> for ContentView`, so the row's tags land in the one
         // field that carries them.
-        Self { content: c.into() }
+        Self {
+            content: c.into(),
+            authored_action_hash: None,
+        }
+    }
+}
+
+/// The answer to a PATCH that authored a version: the row, and that version's action hash.
+/// Never read from the row, which another write can have moved in between.
+pub fn authored_content_view(row: ContentWithTags, action_hash: String) -> ContentWithTagsView {
+    ContentWithTagsView {
+        authored_action_hash: Some(action_hash),
+        ..row.into()
     }
 }
 

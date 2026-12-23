@@ -772,6 +772,21 @@ impl ContentService {
         view: crate::views::UpdateContentInputView,
         election: content_diesel::HeadElection,
     ) -> Result<crate::db::models::ContentWithTags, StorageError> {
+        self.update_via_conductor_with_receipt(hc, id, view, election)
+            .await
+            .map(|(row, _)| row)
+    }
+
+    /// [`Self::update_via_conductor`], and the action hash of the version it wrote. The hash comes
+    /// from the conductor's own output: the row is read again afterwards and can name another
+    /// version by then.
+    pub async fn update_via_conductor_with_receipt(
+        &self,
+        hc: &Arc<HcClient>,
+        id: &str,
+        view: crate::views::UpdateContentInputView,
+        election: content_diesel::HeadElection,
+    ) -> Result<(crate::db::models::ContentWithTags, String), StorageError> {
         let existing = {
             let mut conn = self.conn()?;
             content_diesel::get_content_with_tags(
@@ -1009,7 +1024,7 @@ impl ContentService {
             self.events
                 .emit(StorageEvent::ContentUpdated { id: id.to_string() });
         }
-        Ok(updated)
+        Ok((updated, action_hash_str))
     }
 
     /// Recover and project the DHT anchor for content that is ALREADY committed
@@ -2098,6 +2113,46 @@ mod tests {
         assert_eq!(row.dht_anchor_hash.as_deref(), Some("winner"));
         assert_eq!(row.declared_head_action_hash.as_deref(), Some("winner"));
         assert_eq!(row.reach, "community");
+    }
+
+    /// Another write lands between the author's own projection and the read that answers the PATCH.
+    /// The row then names the other version; the answer must still name the author's.
+    #[test]
+    fn a_patch_answer_names_its_own_version_when_a_later_write_moved_the_row() {
+        let pool = crate::test_util::test_pool();
+        let ctx = AppContext::default_lamad();
+        let mut conn = pool.get().unwrap();
+        for (body, action) in [("mine", "my-version"), ("theirs", "other-version")] {
+            content_diesel::upsert_with_anchor(
+                &mut conn,
+                &ctx,
+                "channel",
+                committed_projection_patch(&committed_entry("channel", body)),
+                action,
+                content_diesel::HeadElection::Declare,
+            )
+            .unwrap();
+        }
+        let row = content_diesel::get_content_with_tags(
+            &mut conn,
+            &ctx,
+            "channel",
+            content_diesel::MinTrust::Invisible,
+        )
+        .unwrap()
+        .unwrap();
+
+        let answer = serde_json::to_value(crate::views::authored_content_view(
+            row.clone(),
+            "my-version".into(),
+        ))
+        .unwrap();
+        assert_eq!(answer["authoredActionHash"], "my-version");
+        assert_eq!(answer["dhtAnchorHash"], "other-version");
+
+        // A patch that wrote no version says so by leaving the field out.
+        let plain = serde_json::to_value(crate::views::ContentWithTagsView::from(row)).unwrap();
+        assert!(plain.get("authoredActionHash").is_none());
     }
 
     // ── Receiver guard: only a local author mints a content root ────────────

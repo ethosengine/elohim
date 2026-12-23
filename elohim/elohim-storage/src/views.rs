@@ -39,7 +39,8 @@ pub use crate::views_convert::infrastructure::{
     report_custodian_metrics_into_upsert,
 };
 pub use crate::views_convert::lamad::{
-    content_head_view_from_content, content_view_from_epr_head, with_staging_candidate,
+    authored_content_view, content_head_view_from_content, content_view_from_epr_head,
+    with_staging_candidate,
 };
 pub use crate::views_convert::qahal::{ranked_vote_view_from_ranked_vote, vote_view_from_vote};
 pub use crate::views_convert::shefa::node_stewardship_view_from_with_name;

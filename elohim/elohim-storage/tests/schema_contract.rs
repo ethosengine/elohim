@@ -6694,6 +6694,24 @@ fn content_view_carries_tags_and_conforms() {
     validate_against_schema("views/content-view.schema.json", &untagged);
 }
 
+/// The PATCH answer is a content row and, when the request authored a version, that version's
+/// action hash. Both shapes conform to the one content schema.
+#[test]
+fn content_patch_answer_conforms_with_and_without_its_authored_version() {
+    for authored in [Some("uhCkkAuthored".to_string()), None] {
+        let answer = elohim_views::ContentWithTagsView {
+            content: sample_content_view(None),
+            authored_action_hash: authored.clone(),
+        };
+        let json = serde_json::to_value(&answer).unwrap();
+        assert_eq!(
+            json.get("authoredActionHash").and_then(Value::as_str),
+            authored.as_deref()
+        );
+        validate_against_schema("views/content-view.schema.json", &json);
+    }
+}
+
 // ── Observation write path (attention-witnessed-privately, plan task A3) ──
 
 /// True when `instance` validates against the schema at `relative`.

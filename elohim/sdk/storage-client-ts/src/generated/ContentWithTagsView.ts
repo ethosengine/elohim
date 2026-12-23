@@ -8,9 +8,19 @@ import type { JsonValue } from "./JsonValue";
  * row's tags (ruling R-S5, so `/db/content` stops dropping them), a second declaration emitted
  * `tags` TWICE on the wire and generated a TypeScript type with a duplicate identifier. The
  * tags field belongs to `ContentView`; this type stays as the name its one write surface
- * (`PATCH /db/content/{id}`) and the TS consumers already use, and the wire shape is unchanged.
+ * (`PATCH /db/content/{id}`) and the TS consumers already use. Beside the row it can name the
+ * version that the PATCH wrote ([`Self::authored_action_hash`]).
  */
-export type ContentWithTagsView = { id: string, hAppId: string, title: string, description: string | null, contentType: string, contentFormat: string, 
+export type ContentWithTagsView = { 
+/**
+ * The action hash of the version this request itself wrote. The rest of the answer is the row
+ * as it stood a moment later: another write can have moved `dhtAnchorHash`, and beneath an
+ * earned head the body stays the earned one, so neither says which version is the caller's.
+ *
+ * It says that the version was written, not that an election chose it. Absent when the
+ * request wrote no version through the conductor.
+ */
+authoredActionHash?: string, id: string, hAppId: string, title: string, description: string | null, contentType: string, contentFormat: string, 
 /**
  * Byte CID of the *browser* bundle (raw 0x55 + blake3-256 0x1e).
  */
