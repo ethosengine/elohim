@@ -105,7 +105,7 @@
  *   revert <channelId> <priorReleaseCid | manifest.json> [--delegation <file>]
  *   status <channelId>
  *   attestations <releaseCid> [--builder <peerName|agentKey>]
- *                          without --builder the count is diagnostic only
+ *                          a diagnostic count: it trusts the name given, and approves nothing
  *
  * Common flags:
  *   --as <peerName>        act as this configured peer (default: first, "matthew")
@@ -140,7 +140,7 @@ import {
   decodeHashFromBase64,
 } from '@holochain/client';
 
-import { countQualifying, countUnfiltered } from './release-votes.js';
+import { countQualifying, countUnfiltered, whyUnresolved, type ZomeCall } from './release-votes.js';
 
 const APP_ID = 'elohim';
 const ROLE = 'lamad'; // the role name carrying the content_store cell — same as the oracle
@@ -203,9 +203,10 @@ Verbs:
   revert <channelId> <priorReleaseCid | manifest.json> [--delegation <file>]
   status <channelId>
   attestations <releaseCid> [--builder <peerName|agentKey>]
-                        count the soak reports that qualify the release, without its
-                        builder's own. Without --builder nobody is excluded: the answer then
-                        has diagnosticOnly and no qualifying, and decides nothing
+                        count the passing soak reports on the release, without those of the
+                        agent that --builder names. Nobody checks that name, so the count is
+                        no approval: only elohim-storage's count approves. Without --builder
+                        nobody is excluded: the answer then has diagnosticOnly and no qualifying
 
 Options:
   --as <peerName>       act as this configured peer (default: first configured, "matthew")
@@ -1602,6 +1603,22 @@ export function builderOf(
   throw new Error(`--builder "${builder}" is neither a configured peer nor an agent key`);
 }
 
+/** What the answer says when it leaves out the agent that `--builder` named. */
+const BUILDER_NOTE =
+  'This count leaves out the agent that --builder named. Nothing here checked that this agent ' +
+  'built the release, so the count is no approval. Only the count of elohim-storage approves.';
+
+/** What `attestations` answers beside who read it. `null` excludes nobody. */
+export async function attestationCount(
+  call: ZomeCall,
+  releaseCid: string,
+  builderAgent: string | null
+) {
+  if (builderAgent === null) return countUnfiltered(call, releaseCid);
+  const { votes, verdicts } = await countQualifying(call, releaseCid, builderAgent);
+  return { note: BUILDER_NOTE, ...votes, whyUnresolved: whyUnresolved(verdicts) };
+}
+
 /** The agent key of a configured peer, read from its conductor. */
 async function agentOf(peer: PeerConfig, timeoutMs: number): Promise<string> {
   const conn = await conductor(peer.name, peer.admin, peer.app, timeoutMs);
@@ -1625,7 +1642,8 @@ async function agentOf(peer: PeerConfig, timeoutMs: number): Promise<string> {
  * read — "no evidence yet" is `qualifying: 0`, an answer, never an error.
  *
  * Without `--builder` nobody is excluded, so the answer carries `diagnosticOnly` and
- * no `qualifying`. A `--builder` that names nobody is refused before any read.
+ * no `qualifying`. A `--builder` that names nobody is refused before any read. The
+ * answer relies on that name and says so in `note`: it is no approval.
  *
  * A conductor on a coordinator without `get_proven_attestations_for_subject`
  * fails the read: the exit is non-zero and there is no count.
@@ -1647,10 +1665,7 @@ async function cmdAttestations(
   let builderAgent: string | null = null;
   if (builder)
     builderAgent = 'peer' in builder ? await agentOf(builder.peer, timeoutMs) : builder.agent;
-  const evidence =
-    builderAgent === null
-      ? await countUnfiltered(conn.call, releaseCid)
-      : (await countQualifying(conn.call, releaseCid, builderAgent)).votes;
+  const evidence = await attestationCount(conn.call, releaseCid, builderAgent);
   console.log(
     JSON.stringify(
       {

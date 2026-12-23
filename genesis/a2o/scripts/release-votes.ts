@@ -13,6 +13,9 @@
  * agent, so a forged pass that names an issuer would stand in for the issuer's
  * own report.
  *
+ * The newest report of an issuer is its vote. A vote that cannot be told is pending:
+ * neither an approval nor a failure. It is counted as unresolved.
+ *
  * The count is what one conductor holds at this moment. A later failing report or
  * a revocation lowers it only after it has arrived there. One read follows a limited
  * number of links, and other agents' links use up the same room: an entry left out is
@@ -20,8 +23,6 @@
  * fails and there is no count at all. A slow peer can cause that, and so can many links on
  * the release, which any agent can add.
  */
-
-import { isDeepStrictEqual } from 'node:util';
 
 /** The generated attestation kind that release soak evidence rides. */
 export const RIDDEN_ATTESTATION_KIND = 'attestation:device-health';
@@ -75,7 +76,7 @@ export interface ReleaseVotes {
   builderExcluded: number;
   failed: number;
   provenanceMismatched: number;
-  /** Two units, as in `total`: issuers whose vote cannot be told, and unproven entries. */
+  /** Two units, as in `total`: issuers whose vote is pending, and unproven entries. */
   unresolved: number;
   byArchetype: Record<string, number>;
 }
@@ -92,6 +93,8 @@ export interface UnfilteredCount {
   failed: number;
   provenanceMismatched: number;
   unresolved: number;
+  /** Why votes are missing, each reason once. */
+  whyUnresolved: string[];
   byArchetype: Record<string, number>;
 }
 
@@ -103,7 +106,12 @@ export function attestationContentId(kind: string, issuer: string, subject: stri
   return `attest-${kind}-${issuer}-${subject}`;
 }
 
-type Revocation = { cid: string | null } | { title: string };
+/**
+ * What an entry that revokes, or may revoke, says about it. `cid` is what its block names,
+ * or `null` when the block is malformed. `ambiguous` has no block and the shape that an
+ * older coordinator gave a revocation: an ordinary report can have that shape too.
+ */
+type Revocation = { cid: string | null } | { ambiguous: true };
 
 interface Entry {
   row: ProvenAttestation;
@@ -113,13 +121,6 @@ interface Entry {
   discriminator: string | null;
   outcome: string | null;
   archetype: string | null;
-  /**
-   * What an older coordinator copied into a revocation. JSON.parse reads 1 and 1.0 as one
-   * number, and also some whole numbers above 2^53; the storage reader tells them apart.
-   * Where only that tells two reports of one issuer apart, an old revocation can be
-   * unresolved here and clear there.
-   */
-  evidence: unknown[];
   revocation: Revocation | null;
 }
 
@@ -141,7 +142,7 @@ function readRevocation(metadata: unknown, row: ProvenAttestation): Revocation |
     row.title.startsWith(OLD_REVOCATION_TITLE) &&
     row.description.startsWith(OLD_REVOCATION_DESCRIPTION) &&
     OTHER_TERMS.every(term => (field(metadata, term) ?? null) === null);
-  return hasOldShape ? { title: row.title.slice(OLD_REVOCATION_TITLE.length) } : null;
+  return hasOldShape ? { ambiguous: true } : null;
 }
 
 function readEntry(row: ProvenAttestation, releaseCid: string): Entry {
@@ -161,62 +162,43 @@ function readEntry(row: ProvenAttestation, releaseCid: string): Entry {
     discriminator: text(proof, 'kind'),
     outcome: text(proof, 'outcome'),
     archetype: text(proof, 'deviceArchetype'),
-    evidence: [proof ?? null, field(field(metadata, 'evidence_json'), 'summary_metric') ?? null],
     revocation: readRevocation(metadata, row),
   };
 }
 
-interface Newest {
-  entry: Entry;
-  state: 'stands' | 'withdrawn' | 'unresolved';
-}
-
-/** What one revocation by the same issuer does to its newest entry. */
-function effectOf(
-  revoking: Entry,
-  newest: Entry,
-  own: Entry[]
-): 'none' | 'withdrawn' | 'unresolved' {
-  const { revocation } = revoking;
-  if (revocation === null) return 'none';
-  const isLater = revoking.row.issued_seq > newest.row.issued_seq;
-  const isEarlier = revoking.row.issued_seq < newest.row.issued_seq;
-  if ('cid' in revocation) {
-    if (revocation.cid === null) return 'none';
-    if (revocation.cid === newest.row.cid) return 'withdrawn';
-    // What it revoked is not known here, and may be newer than `newest`. At one place the
-    // order of the two cannot be told.
-    const isKnown = own.some(entry => entry.row.cid === revocation.cid);
-    return isEarlier || isKnown ? 'none' : 'unresolved';
-  }
-  // An old one may mean each entry with its title and the evidence it copied that is not
-  // after it.
-  const meant = own.filter(
-    entry =>
-      entry.revocation === null &&
-      entry.row.issued_seq <= revoking.row.issued_seq &&
-      entry.row.title === revocation.title &&
-      isDeepStrictEqual(entry.evidence, revoking.evidence)
-  );
-  if (meant.includes(newest)) return meant.length === 1 && isLater ? 'withdrawn' : 'unresolved';
-  return meant.length > 0 || isEarlier ? 'none' : 'unresolved';
-}
+type Newest = { entry: Entry } | { withdrawn: true } | { pending: string };
 
 /**
- * The newest of one issuer's candidates. When the issuer withdrew it, an earlier one
- * never takes its place. A withdrawn revocation still revokes.
+ * What the newest of one issuer's candidates is worth. When the issuer withdrew it, an
+ * earlier one never takes its place.
+ *
+ * A revocation applies to what the issuer made at or before it. What it made later, the
+ * same entry included, is a new report. A withdrawn revocation still revokes.
  */
 function newestOf(own: Entry[], isCandidate: (entry: Entry) => boolean): Newest | undefined {
-  const candidates = own.filter(entry => entry.revocation === null && isCandidate(entry));
+  const candidates = own.filter(entry => {
+    if (entry.revocation === null) return isCandidate(entry);
+    // It may be a report, so an earlier one never speaks in its place.
+    return 'ambiguous' in entry.revocation;
+  });
   const newest = newestPlace(candidates);
   if (newest === undefined) return undefined;
-  const { issued_seq: place, cid } = newest.row;
+  const { issued_seq: place, cid, newer_unread, withdrawn } = newest.row;
   if (candidates.some(({ row }) => row.issued_seq === place && row.cid !== cid))
-    return { entry: newest, state: 'unresolved' };
-  const effects = new Set(own.map(revoking => effectOf(revoking, newest, own)));
-  if (newest.row.withdrawn || effects.has('withdrawn'))
-    return { entry: newest, state: 'withdrawn' };
-  return { entry: newest, state: effects.has('unresolved') ? 'unresolved' : 'stands' };
+    return { pending: 'two entries are at one place on its chain' };
+  if (newest.revocation !== null)
+    return { pending: 'its newest entry may be a report or an old revocation' };
+  if (newer_unread) return { pending: 'it may have a later attestation that was not read' };
+  const revoked = own
+    .filter(entry => entry.row.issued_seq >= place)
+    .flatMap(({ revocation }) =>
+      revocation !== null && 'cid' in revocation ? [revocation.cid] : []
+    );
+  if (withdrawn || revoked.includes(cid)) return { withdrawn: true };
+  const known = new Set<string | null>(own.map(entry => entry.row.cid));
+  if (revoked.some(target => !known.has(target)))
+    return { pending: 'it later revoked something that is not known here' };
+  return { entry: newest };
 }
 
 function newestPlace(entries: Entry[]): Entry | undefined {
@@ -236,13 +218,13 @@ function judgeIssuer(
     const copy = newestPlace(entries.filter(entry => !entry.row.withdrawn));
     return copy && classify(copy, releaseCid, builderAgent);
   }
-  const isReport = (entry: Entry) =>
-    entry.discriminator === SOAK_DISCRIMINATOR && entry.releaseCid === releaseCid;
+  // One that names no release, or another, still decides: classify calls it unresolved.
+  const isReport = (entry: Entry) => entry.discriminator === SOAK_DISCRIMINATOR;
   const newest = newestOf(own, isReport) ?? newestOf(own, () => true);
-  if (newest === undefined || newest.state === 'withdrawn') return undefined;
-  if (newest.state === 'stands') return classify(newest.entry, releaseCid, builderAgent);
+  if (newest === undefined || 'withdrawn' in newest) return undefined;
+  if ('entry' in newest) return classify(newest.entry, releaseCid, builderAgent);
   if (agent === builderAgent) return { v: 'excluded', agent };
-  return { v: 'unresolved', why: `which report of ${agent} is its newest cannot be told` };
+  return { v: 'unresolved', why: `the vote of ${agent} is pending: ${newest.pending}` };
 }
 
 function classify(entry: Entry, releaseCid: string, builderAgent: string | null): Verdict {
@@ -254,8 +236,6 @@ function classify(entry: Entry, releaseCid: string, builderAgent: string | null)
     return { v: 'not-release-evidence' };
   if (agent === builderAgent) return { v: 'excluded', agent };
   if (entry.outcome !== 'pass') return { v: 'failed', agent };
-  if (entry.row.newer_unread)
-    return { v: 'unresolved', why: `${agent} has a later attestation that was not read` };
   return { v: 'qualifies', agent, archetype: entry.archetype ?? 'unknown' };
 }
 
@@ -306,13 +286,63 @@ export function countVotes(read: ProvenAttestations, verdicts: Verdict[]): Relea
   };
 }
 
+/** Why votes are missing from the count, each reason once. */
+export function whyUnresolved(verdicts: Verdict[]): string[] {
+  const reasons = verdicts.flatMap(verdict => (verdict.v === 'unresolved' ? [verdict.why] : []));
+  return [...new Set(reasons)];
+}
+
+const READ_FUNCTION = 'get_proven_attestations_for_subject';
+
+const isCount = (value: unknown) =>
+  Number.isInteger(value) && Number(value) >= 0 && Number(value) <= 0xffffffff;
+const isText = (value: unknown) => typeof value === 'string';
+const isFlag = (value: unknown) => typeof value === 'boolean';
+
+const ROW_FIELDS: Record<keyof ProvenAttestation, (value: unknown) => boolean> = {
+  cid: isText,
+  content_id: isText,
+  attestation_kind: isText,
+  issuer_cid: isText,
+  title: isText,
+  description: isText,
+  metadata_json: isText,
+  issued_seq: isCount,
+  withdrawn: isFlag,
+  newer_unread: isFlag,
+};
+
+/**
+ * Checks every field of an answer. An older coordinator leaves out fields that a vote
+ * depends on, and a missing one must not read as "not withdrawn".
+ */
+function checkedAnswer(answer: unknown): ProvenAttestations {
+  const refuse = (what: string): never => {
+    throw new Error(
+      `the answer of ${READ_FUNCTION} cannot be counted: ${what} is missing or has another type. ` +
+        'The coordinator on this conductor may be of another version.'
+    );
+  };
+  const rows = field(answer, 'attestations');
+  if (!Array.isArray(rows)) return refuse('attestations');
+  if (!isCount(field(answer, 'unproven'))) return refuse('unproven');
+  for (const [i, row] of rows.entries())
+    for (const [name, fits] of Object.entries(ROW_FIELDS))
+      if (!fits(field(row, name))) return refuse(`attestations[${i}].${name}`);
+  return answer as ProvenAttestations;
+}
+
 async function readProven(call: ZomeCall, releaseCid: string): Promise<ProvenAttestations> {
-  return (await call('get_proven_attestations_for_subject', releaseCid)) as ProvenAttestations;
+  return checkedAnswer(await call(READ_FUNCTION, releaseCid));
 }
 
 /**
  * Reads and counts through one conductor. The builder's own report never counts (C1),
  * so a count without the builder is refused.
+ *
+ * `builderAgent` is the caller's word. Nothing here checks it against the signed release,
+ * so a wrong name leaves out the wrong agent. The count is no approval: only the count of
+ * elohim-storage, which reads the builder from the signed release, approves.
  *
  * A conductor on an older coordinator lacks the function. The call then fails and
  * so does this: a count from the older, unproven read would be no evidence.
@@ -322,7 +352,10 @@ export async function countQualifying(
   releaseCid: string,
   builderAgent: string
 ): Promise<{ votes: ReleaseVotes; verdicts: Verdict[] }> {
-  if (builderAgent === '') throw new Error('a count that decides needs the builder of the release');
+  // A caller in JavaScript can pass anything.
+  const named: unknown = builderAgent;
+  if (typeof named !== 'string' || named.trim() === '')
+    throw new Error('this count needs the builder of the release');
   const read = await readProven(call, releaseCid);
   const verdicts = judge(read, releaseCid, builderAgent);
   return { votes: countVotes(read, verdicts), verdicts };
@@ -334,7 +367,8 @@ export async function countUnfiltered(
   releaseCid: string
 ): Promise<UnfilteredCount> {
   const read = await readProven(call, releaseCid);
-  const votes = countVotes(read, judge(read, releaseCid, null));
+  const verdicts = judge(read, releaseCid, null);
+  const votes = countVotes(read, verdicts);
   return {
     diagnosticOnly: true,
     linkedCount: votes.linkedCount,
@@ -342,6 +376,7 @@ export async function countUnfiltered(
     failed: votes.failed,
     provenanceMismatched: votes.provenanceMismatched,
     unresolved: votes.unresolved,
+    whyUnresolved: whyUnresolved(verdicts),
     byArchetype: votes.byArchetype,
   };
 }

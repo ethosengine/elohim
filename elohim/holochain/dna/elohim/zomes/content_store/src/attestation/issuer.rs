@@ -660,9 +660,20 @@ mod tests {
     }
 
     #[test]
-    fn two_acts_at_one_place_never_make_a_standing_report() {
-        for links in [[(5, Stands), (5, Withdrawn)], [(5, Withdrawn), (5, Stands)]] {
-            assert_eq!(report(&acts([(3, Stands)]), &acts(links)), withdrawn(3, 5));
+    fn of_two_acts_at_one_place_the_less_certain_one_decides() {
+        let unchecked = Report::Unchecked { linked_seq: 5 };
+        for (one, other, expected) in [
+            (Stands, Stands, made(3, 5)),
+            (Stands, Withdrawn, withdrawn(3, 5)),
+            (Stands, Open, unchecked),
+            (Withdrawn, Open, unchecked),
+        ] {
+            for states in [[one, other], [other, one]] {
+                let twice = |seq| acts(states.map(|state| (seq, state)));
+                let once = |seq| acts([(seq, Stands)]);
+                assert_eq!(report(&once(3), &twice(5)), expected, "{states:?}");
+                assert_eq!(report(&twice(3), &once(5)), expected, "{states:?}");
+            }
         }
     }
 
@@ -963,6 +974,28 @@ mod tests {
         assert_eq!(settled(linked, read), (vec![("a", 3, false, true)], 1));
     }
 
+    /// "a" was made, revoked by "r" and made again. A count has to leave the second "a"
+    /// alone when it reads "r", because an unread "r" puts it in no doubt.
+    #[test]
+    fn a_report_made_again_is_dated_after_its_revocation_read_or_not() {
+        let made_again = || ("a", by(ISSUER, [(3, Stands), (12, Stands)]));
+        let links = |of_revocation| {
+            linked([
+                ("a", ISSUER, 5, Some(Stands)),
+                ("r", ISSUER, 8, Some(of_revocation)),
+                ("a", ISSUER, 14, Some(Stands)),
+            ])
+        };
+        let a = ("a", 12, false, false);
+        let r = ("r", by(ISSUER, [(6, Stands)]));
+        let read = settled(links(Stands), [made_again(), r]);
+        assert_eq!(read, (vec![("r", 6, false, false), a], 0));
+        for state in [Stands, Open] {
+            let unread = settled(links(state), [made_again()]);
+            assert_eq!(unread, (vec![a], 1), "{state:?}");
+        }
+    }
+
     #[test]
     fn a_link_that_its_author_did_not_sign_is_counted_and_holds_back_nobody() {
         let links = || {
@@ -980,16 +1013,17 @@ mod tests {
 
     #[test]
     fn an_entry_that_was_not_read_holds_back_only_the_agents_that_linked_it() {
-        for read in [
-            None,
-            Some(EntryRead::of(Err("host"))),
-            Some(EntryRead::NotFound),
-            Some(EntryRead::TooLarge),
+        for (link, read) in [
+            (Open, None),
+            (Stands, None),
+            (Stands, Some(EntryRead::of(Err("host")))),
+            (Stands, Some(EntryRead::NotFound)),
+            (Stands, Some(EntryRead::TooLarge)),
         ] {
             let linked = linked([
                 ("a", ISSUER, 5, Some(Stands)),
                 ("b", OTHER, 5, Some(Stands)),
-                ("c", ISSUER, 8, Some(Open)),
+                ("c", ISSUER, 8, Some(link)),
             ]);
             let mut all = vec![
                 ("a", by(ISSUER, [(3, Stands)])),
@@ -1037,9 +1071,9 @@ mod tests {
     fn one_entry_is_counted_once_however_often_it_is_linked() {
         for read in [None, Some(EntryRead::NotFound)] {
             let mut linked = linked([("other", OTHER, 900, Some(Stands))]);
-            for seq in 0..200 {
+            for seq in 0..200_u32 {
                 // Some links were read and others were left out.
-                let state = if seq % 2 == 0 { Stands } else { Open };
+                let state = if seq.is_multiple_of(2) { Stands } else { Open };
                 linked.add("missing", OTHER.to_string(), seq, Some(state));
             }
             let read = Vec::from_iter(read.map(|read| ("missing", read)));
@@ -1152,7 +1186,7 @@ mod tests {
     }
 
     #[test]
-    fn a_read_gets_no_more_time_than_is_left() {
+    fn time_left_ms_is_at_most_what_is_left() {
         assert_eq!(time_left_ms(0, 10_000, 2_000), Some(2_000));
         assert_eq!(time_left_ms(9_500, 10_000, 2_000), Some(500));
         assert_eq!(time_left_ms(10_000, 10_000, 2_000), None);

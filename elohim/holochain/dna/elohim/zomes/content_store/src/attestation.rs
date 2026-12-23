@@ -78,8 +78,9 @@ pub struct ProvenAttestation {
     pub attestation_kind: String,
     pub issuer_cid: String,
     /// `Content.title`. A revocation issued by an older coordinator has no
-    /// `revocation` block in the metadata. It is told by its title, `Revocation: ` and
-    /// the title of what it revokes, together with its description.
+    /// `revocation` block in the metadata. Its title is `Revocation: ` and the title of
+    /// what it revokes. With its description that is a sign and no proof: an ordinary
+    /// attestation can have both.
     pub title: String,
     /// `Content.description`. An older coordinator began that of a revocation with
     /// `Revoked: `.
@@ -88,7 +89,7 @@ pub struct ProvenAttestation {
     /// Where the create action of this report is on the issuer's chain. It is the one
     /// that the issuer's newest link follows, so another creation without a link does
     /// not re-date the report. It orders one issuer's attestations; it says nothing
-    /// between issuers.
+    /// between issuers. A revocation is not about an entry dated after it.
     pub issued_seq: u32,
     /// Whether the issuer deleted that create action or that link. A withdrawn
     /// attestation is still listed, because it may be its issuer's newest: an older
