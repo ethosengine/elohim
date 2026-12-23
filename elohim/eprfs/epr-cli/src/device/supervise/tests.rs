@@ -783,8 +783,12 @@ fn a_deferred_worker_is_a_child_of_ark_scoped_or_not() {
         .unwrap();
         let worker = proc_tree(&[("self", &own, 100), ("100", &arks, 1)]);
         as_self(worker.path(), 300, 100, 300);
-        let (chosen, said) =
-            landing_ark(data_root.path(), Some(named.clone().into_os_string()), None).unwrap();
+        let (chosen, said) = landing_ark(
+            data_root.path(),
+            Some(named.clone().into_os_string()),
+            Ok(None),
+        )
+        .unwrap();
         assert_eq!(chosen.path, recorded, "scoped={scoped}");
         assert!(
             said.as_deref()
@@ -2364,7 +2368,7 @@ fn a_landing_restart_ignores_an_inherited_ark_bin_and_says_so() {
     write_record(data_root.path(), &started).unwrap();
     let choose = |release| {
         let inherited = Some(named.clone().into_os_string());
-        landing_ark(data_root.path(), inherited, release).unwrap()
+        landing_ark(data_root.path(), inherited, Ok(release)).unwrap()
     };
     let (chosen, said) = choose(None);
     assert_eq!(chosen.path, recorded);
@@ -2995,7 +2999,7 @@ fn an_unreadable_passport_refuses_to_reset_the_incarnation() {
 fn the_recorded_ark_is_reused_only_while_it_is_executable() {
     use std::os::unix::fs::PermissionsExt;
     let dir = tempfile::tempdir().unwrap();
-    assert!(recorded_ark(dir.path()).is_none(), "no record");
+    assert!(recorded_ark(dir.path(), false).is_none(), "no record");
     let ark = dir.path().join("ark-bin");
     fs::write(&ark, "#!/bin/sh\n").unwrap();
     let record = Started {
@@ -3012,15 +3016,15 @@ fn the_recorded_ark_is_reused_only_while_it_is_executable() {
     )
     .unwrap();
     fs::set_permissions(&ark, fs::Permissions::from_mode(0o644)).unwrap();
-    assert!(recorded_ark(dir.path()).is_none(), "not executable");
+    assert!(recorded_ark(dir.path(), false).is_none(), "not executable");
     fs::set_permissions(&ark, fs::Permissions::from_mode(0o755)).unwrap();
     assert_eq!(
-        recorded_ark(dir.path()),
+        recorded_ark(dir.path(), false),
         Some(ark.clone()),
         "read although that ark no longer runs"
     );
     fs::remove_file(&ark).unwrap();
-    assert!(recorded_ark(dir.path()).is_none(), "gone");
+    assert!(recorded_ark(dir.path(), false).is_none(), "gone");
 }
 
 /// The mark of a stop crosses versions of epr both ways: a record without it reads as never
@@ -3269,7 +3273,7 @@ fn the_current_ark_release_is_chosen_until_it_is_set_aside() {
         let choice = ark_bin_from(
             dir.path(),
             explicit.map(|p| p.as_os_str().to_owned()),
-            release,
+            Ok(release),
         )
         .unwrap();
         (choice.path, choice.rule)
@@ -3312,7 +3316,8 @@ fn the_launcher_is_never_taken_for_an_ark() {
     let (launcher, kept) = (file("bin-launch"), file("kept"));
     let ark = dir.path().join("ark");
     std::os::unix::fs::symlink(&launcher, &ark).unwrap();
-    let refused = ark_bin_from(dir.path(), Some(ark.clone().into_os_string()), None).unwrap_err();
+    let refused =
+        ark_bin_from(dir.path(), Some(ark.clone().into_os_string()), Ok(None)).unwrap_err();
     assert!(refused.contains("the bin store's launcher"), "{refused}");
     let record = Started {
         ark,
@@ -3321,5 +3326,47 @@ fn the_launcher_is_never_taken_for_an_ark() {
     };
     assert_eq!(record.way_back(), Some(kept.clone()));
     write_record(dir.path(), &record).unwrap();
-    assert_eq!(recorded_ark(dir.path()), Some(kept));
+    assert_eq!(recorded_ark(dir.path(), false), Some(kept));
+}
+
+/// With the current release refused, no file of the store is started: the copy kept of it is, while
+/// it holds the bytes it is filed under, and so is an ark somebody put elsewhere.
+#[test]
+fn a_refused_release_leaves_the_kept_copy_or_an_ark_from_elsewhere() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let bytes = b"\x7fELF the ark";
+    let cid = eprfs_core::BlobCid::compute_bytes(bytes).to_string();
+    let file = |below: &str, bytes: &[u8]| {
+        let path = dir.path().join(below).join("ark");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, bytes).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+        path
+    };
+    let installed = file(&format!("bins/{cid}"), bytes);
+    let kept = file(&format!("{KEPT_ARKS}/{cid}"), bytes);
+    let elsewhere = file("by-hand", bytes);
+    let refused = || Err("no verified device current".to_owned());
+    let record = |ark: &Path| {
+        let started = Started {
+            ark: ark.to_owned(),
+            kept: Some(kept.clone()),
+            ..Started::default()
+        };
+        write_record(dir.path(), &started).unwrap();
+    };
+    let choose = |release| ark_bin_from(dir.path(), None, release).map(|choice| choice.path);
+
+    record(&installed);
+    assert_eq!(choose(refused()), Ok(kept.clone()));
+    assert_eq!(choose(Ok(None)), Ok(installed.clone()));
+    // Without a refusal a file that no longer holds its bytes is passed over just the same.
+    fs::write(&installed, b"\x7fELF other bytes").unwrap();
+    assert_eq!(choose(Ok(None)), Ok(kept.clone()));
+    record(&elsewhere);
+    assert_eq!(choose(refused()), Ok(elsewhere));
+    record(&installed);
+    fs::write(&kept, b"\x7fELF other bytes").unwrap();
+    assert_eq!(recorded_ark(dir.path(), true), None);
 }

@@ -266,7 +266,7 @@ impl Started {
 
     /// The ark a new release falls back to: the one before an unfinished trial, else this one.
     fn way_back(&self) -> Option<PathBuf> {
-        let usable = |ark: &&PathBuf| executable(ark) && !is_launcher(ark);
+        let usable = |ark: &&PathBuf| startable(ark);
         match &self.trial {
             Some(trial) => Some(&trial.before).filter(usable),
             None => (self.kept.as_ref().filter(usable)).or(Some(&self.ark).filter(usable)),
@@ -1286,12 +1286,22 @@ pub(crate) const ARK_TOOL: &str = "ark";
 const THE_ARK: &str = "the ark";
 
 /// The device's current `bin:ark` release: its CID and the file to run. `None` on a device whose
-/// manifest declares no `ark` tool, or that has landed no release of it.
-fn ark_release(head: &RuntimeManifest) -> Option<(String, PathBuf)> {
-    let registry = manifest_store::registry(head).ok()?;
-    Store::from_environment(ARK_TOOL, &registry)
-        .and_then(|store| store.current_artifact())
-        .ok()
+/// manifest declares no `ark` tool, or that has landed no release of it. An error when it has one
+/// and that does not verify.
+fn ark_release(head: &RuntimeManifest) -> Outcome<Option<(String, PathBuf)>> {
+    let store = manifest_store::registry(head)
+        .and_then(|registry| Store::from_environment(ARK_TOOL, &registry));
+    let Ok(store) = store else {
+        return Ok(None);
+    };
+    let landed = ["current", "current.json"]
+        .iter()
+        .any(|head| fs::symlink_metadata(store.root().join(head)).is_ok());
+    match store.current_artifact() {
+        Ok(current) => Ok(Some(current)),
+        Err(_) if !landed => Ok(None),
+        Err(error) => Err(error.to_string()),
+    }
 }
 
 /// The ark a hand supervise names with `ARK_BIN`. Only the hand command restarts a running ark
@@ -1317,7 +1327,8 @@ fn ark_behind(
     let exe = PathBuf::from(format!("/proc/{}/exe", started.pid));
     let (cid, path) = match named {
         Some(named) => (None, PathBuf::from(named)),
-        None => match ark_release(head) {
+        // A release that does not verify is nothing to restart onto.
+        None => match ark_release(head).unwrap_or_default() {
             Some((cid, _))
                 if started
                     .set_aside
@@ -3720,7 +3731,7 @@ fn note_stop(
         else {
             return Ok(());
         };
-        if !recorded.kept.as_deref().is_some_and(executable) {
+        if !recorded.kept.as_deref().is_some_and(startable) {
             recorded.kept = Some(keep_ark(data_root, started.pid)?);
         }
         if !recorded.was_asked_to_stop() {
@@ -3817,8 +3828,16 @@ fn keep_ark(data_root: &Path, pid: u32) -> Outcome<PathBuf> {
     Ok(kept)
 }
 
-/// Remove the kept arks `recorded` does not name.
+/// Remove the kept arks `recorded` does not name, once the record that says so is on the disk.
 fn forget_arks(data_root: &Path, recorded: &Started) {
+    let on_disk = |path: &Path| {
+        fs::File::open(path)
+            .and_then(|file| file.sync_all())
+            .is_ok()
+    };
+    if !(on_disk(&data_root.join("supervise.json")) && on_disk(data_root)) {
+        return;
+    }
     let named = [
         recorded.kept.as_deref(),
         Some(recorded.ark.as_path()),
@@ -3941,6 +3960,12 @@ fn start_ark_by(
         return Err(format!(
             "REFUSED: {name} (pid {pid}) from an earlier ark still runs without it; a second \
              ark would start a second {name} — stop pid {pid}, then supervise again"
+        ));
+    }
+    if !intact(ark) {
+        return Err(format!(
+            "REFUSED: {} does not hold the bytes its directory names",
+            ark.display()
         ));
     }
     create_private_dir(data_root)?;
@@ -4227,7 +4252,7 @@ fn asked_decline(proc_root: &Path, started: &Started, decline: Option<Decline>) 
 fn landing_ark(
     data_root: &Path,
     explicit: Option<OsString>,
-    release: Option<(String, PathBuf)>,
+    release: Outcome<Option<(String, PathBuf)>>,
 ) -> Outcome<(ArkChoice, Option<String>)> {
     let ark = ark_bin_from(data_root, None, release)?;
     let said = explicit.filter(|v| !v.is_empty()).map(|named| {
@@ -5499,16 +5524,42 @@ fn executable(path: &Path) -> bool {
     fs::metadata(path).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
 }
 
-/// The ark this data root last started, while that file is still executable. It is read
-/// whether or not that ark still runs: a follow driven by a hook carries no `ARK_BIN`, and the
-/// ark a steward chose once must not silently fall back to an older pool build.
-fn recorded_ark(data_root: &Path) -> Option<PathBuf> {
-    recorded_start(data_root).and_then(|started| {
-        [Some(started.ark), started.kept]
-            .into_iter()
-            .flatten()
-            .find(|ark| executable(ark) && !is_launcher(ark))
-    })
+/// The CID a file is filed under: a kept ark and a release in the bin store each lie in a
+/// directory named by the CID of their bytes. `None` for an ark somebody put elsewhere.
+fn filed_under(path: &Path) -> Option<String> {
+    let real = fs::canonicalize(path).ok()?;
+    let name = real.parent()?.file_name()?.to_str()?;
+    eprfs_core::BlobCid::parse(name).ok()?;
+    Some(name.to_owned())
+}
+
+/// Whether `path` still holds the bytes it is filed under.
+fn intact(path: &Path) -> bool {
+    filed_under(path).is_none_or(|cid| file_cid(path).is_ok_and(|held| held == cid))
+}
+
+/// Whether `path` may be started as an ark that ran before.
+fn startable(path: &Path) -> bool {
+    executable(path) && !is_launcher(path) && intact(path)
+}
+
+/// The ark this data root last started, while that file is still executable and intact, else the
+/// copy kept of it. It is read whether or not that ark still runs: a follow driven by a hook
+/// carries no `ARK_BIN`, and the ark a steward chose once must not silently fall back to an older
+/// pool build. For a release on trial it is the ark before. With the store's release `refused`,
+/// no file of the store is taken, only a kept copy or an ark from elsewhere.
+fn recorded_ark(data_root: &Path, refused: bool) -> Option<PathBuf> {
+    let started = recorded_start(data_root)?;
+    if started.trial.is_some() {
+        return started.way_back();
+    }
+    let kept_here = data_root.join(KEPT_ARKS);
+    let ark = Some(started.ark)
+        .filter(|ark| !refused || ark.starts_with(&kept_here) || filed_under(ark).is_none());
+    [ark, started.kept]
+        .into_iter()
+        .flatten()
+        .find(|ark| startable(ark))
 }
 
 /// This data root's `supervise.json`, whether or not the ark it records still runs.
@@ -5543,8 +5594,12 @@ const RULE_SET_ASIDE: &str = "recorded in supervise.json; the current bin:ark re
 fn ark_bin_from(
     data_root: &Path,
     explicit: Option<OsString>,
-    release: Option<(String, PathBuf)>,
+    release: Outcome<Option<(String, PathBuf)>>,
 ) -> Outcome<ArkChoice> {
+    let (release, refused) = match release {
+        Ok(release) => (release, None),
+        Err(why) => (None, Some(why)),
+    };
     let chosen = |path, rule| ArkChoice {
         path,
         rule,
@@ -5553,7 +5608,10 @@ fn ark_bin_from(
     if let Some(explicit) = explicit.filter(|v| !v.is_empty()) {
         return explicit_ark(PathBuf::from(explicit)).map(|path| chosen(path, "ARK_BIN"));
     }
-    let recorded = recorded_ark(data_root);
+    if let Some(why) = &refused {
+        say!("device ark: the current bin:ark release is refused and not started: {why}");
+    }
+    let recorded = recorded_ark(data_root, refused.is_some());
     if let Some((cid, path)) = &release {
         let instead = recorded_start(data_root).and_then(|started| {
             let aside = started

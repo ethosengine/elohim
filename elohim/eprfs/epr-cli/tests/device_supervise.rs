@@ -5660,3 +5660,33 @@ fn an_ark_that_cannot_be_kept_is_not_stopped_for_another() {
     assert!(!by_hand.status.success(), "{}", text(&by_hand));
     assert_eq!(fx.status()["pid"].as_u64(), Some(ark));
 }
+
+/// An installed release whose file was damaged is refused and never runs: the copy kept of it
+/// brings the device up, and the refusal is said.
+#[test]
+fn a_damaged_release_never_runs_and_its_kept_copy_does() {
+    let lane = lane(None, None);
+    let fx = &lane.fx;
+    let (_, release) = next_ark(fx, "next", &fx.ark);
+    follow_ark(fx, &release);
+    ready_child(fx, "the resident under the landed ark");
+    fx.ok(&["device", "supervise", "--stop"]);
+    let installed = fx.base.join("bins/ark").join(&release).join("ark");
+    let own = fs::read(&installed).unwrap();
+    let marker = fx.base.join("damaged-ark-ran");
+    fs::set_permissions(&installed, fs::Permissions::from_mode(0o755)).unwrap();
+    fs::write(
+        &installed,
+        format!("#!/bin/sh\n: > {}\nsleep 60\n", marker.display()),
+    )
+    .unwrap();
+
+    let supervised = fx.epr_with(&["device", "supervise"], &[("ARK_BIN", OsStr::new(""))]);
+    let said = text(&supervised);
+    assert!(!marker.exists(), "{said}");
+    assert!(supervised.status.success(), "{said}");
+    assert!(said.contains("release is refused"), "{said}");
+    let (ark, _) = ready_child(fx, "the resident under the kept copy");
+    assert!(fs::read(format!("/proc/{ark}/exe")).unwrap() == own);
+    assert!(!marker.exists(), "{said}");
+}
