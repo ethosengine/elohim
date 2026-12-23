@@ -1,7 +1,7 @@
 ---
 epr-stations-version: 1
 habit: push-gate-pays-once
-version: 8
+version: 9
 ---
 
 - **A** — eprfs-core slice 4 is what the gate keys on: a component's view can be asked for by its `.epr-meta` root, and ark's closure-metadata projection is retired
@@ -18,6 +18,8 @@ version: 8
   Verify: a `basis: Computed` sibling row with its `Use` event, from a gate that ran as an ark task.
 
 - **Fence-scope** — a governance-changing push refuses a sibling verdict only for gates whose own judge or recipe changed, ruled and adversarially reviewed before it is built
+
+  After: F1r-long-gates
 
   Verify: a push that changes only a governance path reuses a sibling's green for each gate whose judge and recipe did not change, and the lander's log names each refusal's own cause.
 
@@ -154,3 +156,9 @@ version: 8
 - **Jenkins-key-shadow** — a shadow stage archives each Jenkins runner's gate-key material as build artifacts, so each field can be compared byte for byte with a device's
 
   Verify: for one commit, the runner's archived key fields and a device's recorded key fields for eprfs and orchestrator are compared field by field and every difference is named
+
+- **F1r-long-gates** — the long gates (eprfs, elohim-storage, steward-node) write a signed Produce row on a green run, as the orchestrator gate does
+
+  After: F1r-producer
+
+  Verify: one signed row for each of the three gates, from a real run, that `epr peer verdicts` on another device reads and verifies.

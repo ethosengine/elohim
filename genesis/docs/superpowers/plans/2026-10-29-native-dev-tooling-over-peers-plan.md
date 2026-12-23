@@ -912,11 +912,17 @@ State, 2026-11-25: landed in `b92c4aff` (a `peer rules` line comparing the daemo
 
 Verified 2026-12-02 on Shem at `da7af436e6`. Two seats independently ran the normal status command against a live loopback daemon serving the earlier committed rules (`416e19b919`). It showed the daemon’s `4c917dfa` and checkout’s `321674cd`, identified the daemon as stale and named `epr device supervise` as the cure. The native rules check reported skew. Whole-device status also reported an unrelated hook failure. EPR fulfilment `bafyreianuslwhaqlfyivrv4rdvxbfcpbkwdzjzdpage6msz5nt5nuj2mqi` and technical review `bafyreibi6icbjqvigrjq5qfwkpmkyogv2n5i62r2u2tqvfae6hlqkjutbu` record the evidence.
 
+- [ ] **F1r-long-gates — the long gates (eprfs, elohim-storage, steward-node) write a signed Produce row on a green run, as the orchestrator gate does** (serves push-gate-pays-once)
+
+Found between two stations on 2026-12-22 by Ethosengine and checked by Shem against the station files. F1r-producer is accepted, but only the `orchestrator` gate writes signed Produce rows, so a sibling's green for a long gate still rests on an unsigned claim. Fence-scope decides whether such a green stands in, so it comes after this one. Ethosengine is scouting it.
+
 - [ ] **Fence-scope — a governance-changing push refuses a sibling verdict only for gates whose own judge or recipe changed, ruled and adversarially reviewed before it is built** (serves push-gate-pays-once)
 
 Measured by ethosengine on the landing head: of 16 selected and enrolled projects, 1 had its own judge changed and 15 were refused only by the whole-push fence. This is an integrity-rule change and needs a ruling and an adversarial review first.
 
 State, 2026-11-25: not built; no landing on dev changes the fence. The measure stands.
+
+State, 2026-12-22: designed and ruled on 2026-12-18 except its question 7, which is held; the build waits for F1r-long-gates. Asked whether F6 and Fence-scope belong to the epic, the steward answered: "Yes let's make F6, and Fence-scope part of the epic, let's someone claim it when a peer has capacity to claim and finish it."
 
 Eight stations from the change-detection reading of 2026-11-23. The steward asked that day for
 "the right designs" on change detection to be taken "to our plans and specs so we pickup those

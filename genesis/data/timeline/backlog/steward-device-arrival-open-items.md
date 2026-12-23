@@ -5076,3 +5076,61 @@ any code is written.
 
 Closes when, on a device that does not carry, one good and one bad release have each been handled from fetch to
 a ready peer with nobody acting.
+
+## Row 283 — ark stops when it cannot write a record, and a healthy peer can stop with it (RULED, OPEN; owner: Shem, after the epic; runtime-upgrade-propagation, 2026-12-23)
+
+- What is the case: a failed write of a passport, a tally or an intent ends ark's supervision with an error. A
+  child without a bound keeps running with nobody watching it. A child with a memory limit dies at once, because
+  the kernel kills it when its worker's thread ends (`PR_SET_PDEATHSIG`, `elohim/ark/supervisor/src/enforce.rs`).
+- Ruling: Shem recommended that ark keep a running peer up when it cannot write a record, and write that record
+  later. The steward answered on 2026-12-23: "Yes accept your recommendations and trust your judgement."
+- Open: how long a record may stay unwritten, and what `just status device` says meanwhile.
+
+## Row 284 — a main checkout behind dev stops a device from reviewing or accepting (OPEN; owner: unassigned; agents-arrive-briefed, 2026-12-22)
+
+- What is the case: `epr` refuses a verdict on a crossed commitment when the local main checkout predates the
+  station's declaration. ThinkPad and Ethosengine both reported it. A current worktree knows the station, but
+  records made there do not cross.
+- The other half, met on Shem: a note recorded from a worktree with `--root` stays local and nothing says so. Two
+  appointments stayed behind this way until `epr flow station cross --repair`.
+- Next: say "this record does not cross" when it is written. Then read whether the refusal can rest on the
+  crossed commitment itself; that was not checked.
+
+## Row 285 — a push from a worktree without a built ark is refused in preflight (OPEN; owner: Shem; careless-reds-cost-seconds, 2026-12-22)
+
+- It cost two pushes on 2026-12-22, one on Shem and one on Ethosengine. Setting `ARK_BIN` by hand was the way out.
+- Next: fall back to the ark that the device has installed (`bin:ark`).
+
+## Row 286 — an ark task that leaves processes behind does not name them (OPEN; owner: Shem; 2026-12-22)
+
+- Exit 65 says "left surviving descendants" and no more (`task_native.rs`). On 2026-12-22 that meant one refused
+  landing and a hunt for three sleeping test processes. Print the pid and command line of each survivor.
+- To check at the same time: whether the task's own wait for adopted children can misread a death by a real-time
+  signal, as the supervisor's wait did.
+
+## Row 287 — small ends of the ark follow work (OPEN; owner: Shem; runtime-upgrade-propagation, 2026-12-23)
+
+- The policy text for `device_restart.on_landing: off` should say that arrival still finishes a restart that was cut off.
+- An existing device gains `bin:ark` only through `epr device apply --base …/workspace-device.manifest.json`, and
+  that replaces its own follow modes and pins with the base's.
+- Any change under ark's declared sources, documents there included, makes a new ark release and so a device restart.
+- The user-unit route was not tried on a device that has a user manager.
+- One short write to a flow log blocks every later ark until a person repairs the file. The rule to change is in
+  the shared `epr-rea` crate, so its owner has to agree.
+- Two passports can disagree after a crash: the newest should win, and the grace should use a monotonic clock.
+
+## Row 288 — brit 0.4.4: a rebase is slow, and its journal blocks other worktrees (OPEN; owner: brit; 2026-12-23)
+
+- Replaying 18 commits took 18 minutes to the first conflict (4 minutes of CPU, 7 GB read). After the conflict was
+  resolved by hand, `rebase --stage` and `rebase --continue` both refused with "checkout changed during child
+  preparation". The fallback, git's own rebase, replayed 25 commits in seconds.
+- A pending, finished or aborted journal in one worktree makes `brit fetch` and `brit push` refuse in every other.
+  `brit rebase --retire` clears a finished one in about 3 seconds.
+- Verbs missed that day: `bundle`, `range-diff`, `format-patch`, and creating a branch while switching to it.
+
+## Row 289 — handing a branch to a sibling can cost a push of more than 30 minutes (OPEN; owner: unassigned; 2026-12-22)
+
+- A `self/` branch is read by a peer and lands nowhere, yet its push runs the hook. On 2026-12-22 and 23 diffs went
+  as Berth notes instead, which takes minutes for about 20 KB.
+- Next: settle which checks a branch owes when it only carries work to a reviewer. This is the steward's to rule
+  on, because it changes what a push skips.
