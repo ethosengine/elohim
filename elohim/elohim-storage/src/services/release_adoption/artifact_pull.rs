@@ -583,6 +583,7 @@ mod tests {
             role: None,
             app: None,
             kind: None,
+            derivation: None,
         }
     }
 

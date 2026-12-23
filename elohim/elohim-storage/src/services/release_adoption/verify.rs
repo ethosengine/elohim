@@ -1960,6 +1960,47 @@ mod tests {
         }
     }
 
+    /// Every manifest signed before the graduation fields existed reads as it did, and is written
+    /// back without them.
+    #[test]
+    fn a_manifest_signed_before_the_graduation_fields_reads_and_writes_without_them() {
+        for (name, body) in all_fixtures() {
+            let manifest = verify_shape(&body).unwrap_or_else(|e| panic!("{name}: {e}"));
+            assert_eq!(manifest.declaration, None, "{name}");
+            assert!(manifest.artifacts.iter().all(|a| a.derivation.is_none()));
+            let written = serde_json::to_value(&manifest).expect("a manifest is JSON");
+            assert!(written.get("declaration").is_none(), "{name}");
+            assert!(written["artifacts"][0].get("derivation").is_none());
+        }
+    }
+
+    /// The graduation fields are read, and an artifact's `derivation` is the shape a graduation
+    /// reads strictly. A derivation this peer cannot parse, and a key it does not know, do not
+    /// stop the adoption.
+    #[test]
+    fn the_graduation_fields_are_read_and_never_decide_adoption() {
+        let method = elohim_epr::address::compute_bytes_cid(b"method").to_string();
+        let input = elohim_epr::address::compute_bytes_cid(b"input").to_string();
+        let mut body = fixture("release-manifest-coordinator-bundle.json");
+        body["declaration"] = serde_json::json!("uhCkkDeclaration");
+        body["artifacts"][0]["derivation"] =
+            serde_json::json!({ "method": method, "input": { "form": "raw", "cid": input } });
+        let manifest = verify_shape(&body).expect("the fields are optional additions");
+        assert_eq!(manifest.declaration.as_deref(), Some("uhCkkDeclaration"));
+        let derivation = manifest.artifacts[0].derivation.as_ref().expect("read");
+        let strict: eprfs_core::DerivationKey =
+            serde_json::from_value(serde_json::to_value(derivation).expect("JSON"))
+                .expect("one shape on both sides");
+        assert_eq!(strict.method.to_string(), method);
+        assert_eq!(strict.input.cid().to_string(), input);
+
+        body["artifacts"][0]["derivation"] = serde_json::json!({
+            "method": "not a CID",
+            "input": { "form": "a later form", "cid": input, "later": true },
+        });
+        verify_shape(&body).expect("adoption does not judge a derivation");
+    }
+
     /// The mirror and T1's schema agree on the same fixtures. Two genuinely
     /// independent sources — the schema is loaded from disk and applied by a
     /// real JSON-Schema validator — so neither can be measuring the other.
