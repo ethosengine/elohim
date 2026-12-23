@@ -2078,13 +2078,16 @@ fn child_state_name(state: &ChildState) -> &'static str {
     }
 }
 
-/// Writes the passport without holding both locks at once.
+/// Writes the passport as it stands once the sink is held. Lock order: the sink, then the passport.
+/// A snapshot taken before the sink could wait there while a newer one is written, and then land
+/// over it. Nothing may take the sink while holding the passport lock.
 fn write_passport(
     sink: &SharedSink,
     passport: &Arc<Mutex<Passport>>,
 ) -> Result<(), SupervisorError> {
+    let mut sink = sink.lock().expect("sink lock");
     let snapshot = passport.lock().expect("passport lock").clone();
-    sink.lock().expect("sink lock").passport(&snapshot)?;
+    sink.passport(&snapshot)?;
     Ok(())
 }
 
@@ -2282,6 +2285,42 @@ mod tests {
             !clean.load(Ordering::SeqCst),
             "a clean return — GaveUp included — leaves the siblings running"
         );
+    }
+
+    /// A write that waited for the sink carries what became true while it waited, so an older
+    /// passport never lands over a newer one.
+    #[test]
+    fn a_passport_write_carries_what_changed_while_it_waited_for_the_sink() {
+        let data_root = tempfile::tempdir().unwrap();
+        let scope = RuntimeScope::new(elohim_epr::cid::compute_cid(b"runtime-manifest"));
+        let spool = crate::spool::Spool::open(data_root.path(), scope).unwrap();
+        let sink: SharedSink = Arc::new(Mutex::new(Box::new(spool)));
+        let passport = Arc::new(Mutex::new(Passport {
+            schema: RECORD_SCHEMA,
+            kind: PASSPORT_KIND.to_string(),
+            manifest: String::new(),
+            node: None,
+            incarnation: 1,
+            ark_version: String::new(),
+            processes: Vec::new(),
+            follows: Vec::new(),
+            tools: Vec::new(),
+            last_verdict: None,
+            updated_at_epoch_ms: 1,
+        }));
+
+        let held = sink.lock().unwrap();
+        let writer = {
+            let (sink, passport) = (Arc::clone(&sink), Arc::clone(&passport));
+            thread::spawn(move || write_passport(&sink, &passport))
+        };
+        thread::sleep(Duration::from_millis(500));
+        passport.lock().unwrap().updated_at_epoch_ms = 2;
+        drop(held);
+        writer.join().unwrap().unwrap();
+
+        let written = sink.lock().unwrap().load_passport().unwrap().unwrap();
+        assert_eq!(written.updated_at_epoch_ms, 2, "an older passport landed");
     }
 
     #[test]
