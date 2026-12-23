@@ -149,6 +149,12 @@ function readRevocation(metadata: unknown, row: ProvenAttestation): Revocation |
 }
 
 /**
+ * The longest that a peer watches a release before it reports: a day. The same number as
+ * `MAX_SOAK_WAIT_SECS` of elohim-storage.
+ */
+export const MAX_WAIT_SECS = 24 * 60 * 60;
+
+/**
  * The Unix second of a time written as `2026-09-01T10:00:00Z`, which is how the observer
  * writes it. Any other form is `null`: see `whole_second` of the storage reader.
  */
@@ -265,10 +271,11 @@ function classify(
   if (entry.outcome !== 'pass')
     return { v: 'unresolved', why: `${entry.row.cid} has no known outcome` };
   // The issuer wrote both times: this finds a report made too early, not a false one.
-  if (soakSecs > 0 && (entry.windowSecs === null || entry.windowSecs < soakSecs))
+  const asked = Math.min(soakSecs, MAX_WAIT_SECS);
+  if (asked > 0 && (entry.windowSecs === null || entry.windowSecs < asked))
     return {
       v: 'unresolved',
-      why: `the report of ${agent} does not show ${soakSecs} s of waiting`,
+      why: `the report of ${agent} does not show ${asked} s of waiting`,
     };
   return { v: 'qualifies', agent, archetype: entry.archetype ?? 'unknown' };
 }
@@ -380,7 +387,8 @@ async function readProven(call: ZomeCall, releaseCid: string): Promise<ProvenAtt
  * elohim-storage, which reads the builder from the signed release, approves.
  *
  * `soakSecs` is the caller's word too: the wait that the release asks for. A passing
- * report that does not show it is unresolved. 0 looks at no window.
+ * report that does not show it is unresolved. 0 looks at no window, and more than
+ * `MAX_WAIT_SECS` counts as that.
  *
  * A conductor on an older coordinator lacks the function. The call then fails and
  * so does this: a count from the older, unproven read would be no evidence.

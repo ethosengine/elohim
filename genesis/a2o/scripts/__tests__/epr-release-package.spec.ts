@@ -350,6 +350,18 @@ void describe('epr-release-package.ts CLI — happ-lineage flags', () => {
     );
   });
 
+  void it('refuses a wait longer than any peer watches, and takes the longest one', () => {
+    const args = (secs: string): string[] =>
+      happLineageArgs(tempArtifact(), NOTARIZED_EMIT_ARGS).map((arg, index, all) =>
+        all[index - 1] === FLAG_SOAK_SECS ? secs : arg
+      );
+    assert.equal(validateManifest(JSON.parse(runPackager(args('86400')))).ok, true);
+    assert.throws(
+      () => runPackager(args('86401')),
+      (error: { status?: number }) => error.status === 64
+    );
+  });
+
   void it('a coordinator-bundle manifest never gains a path field', () => {
     const stdout = runPackager([
       FLAG_ARTIFACT,

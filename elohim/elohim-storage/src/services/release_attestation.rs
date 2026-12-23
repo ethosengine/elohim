@@ -1270,12 +1270,14 @@ impl ResolvedEntry {
     }
 
     /// Whether the reported window is at least as long as the wait the release asks for.
-    /// A release that asks for no wait needs no window.
+    /// A release that asks for no wait needs no window. One that asks for more than a day
+    /// gets a day, because no observer waits longer.
     ///
     /// The issuer wrote both times. This finds a report made too early, not a false one.
     fn shows_wait_of(&self, soak_secs: u64) -> bool {
+        let asked = crate::services::release_adoption::apply::bounded_soak_wait(soak_secs);
         let shown = self.window_secs.and_then(|secs| u64::try_from(secs).ok());
-        soak_secs == 0 || shown.is_some_and(|secs| secs >= soak_secs)
+        asked == 0 || shown.is_some_and(|secs| secs >= asked)
     }
 }
 

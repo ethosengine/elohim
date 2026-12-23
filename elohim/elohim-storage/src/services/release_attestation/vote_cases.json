@@ -57,6 +57,8 @@
     "pass at 8, end with a day that does not exist": {"cid": "pass-8-form", "metadata": {"proof_evidence": {"soakWindow": {"end": "2027-02-29T10:30:00Z"}}}, "issued_seq": 8},
     "pass at 8, end with hour 24": {"cid": "pass-8-form", "metadata": {"proof_evidence": {"soakWindow": {"end": "2026-09-01T24:00:00Z"}}}, "issued_seq": 8},
     "pass at 8, end with a second line": {"cid": "pass-8-form", "metadata": {"proof_evidence": {"soakWindow": {"end": "2026-09-01T10:30:00Z\n"}}}, "issued_seq": 8},
+    "pass at 8, a day": {"cid": "pass-8-day", "metadata": {"proof_evidence": {"soakWindow": {"start": "2026-09-01T10:00:00Z", "end": "2026-09-02T10:00:00Z"}}}, "issued_seq": 8},
+    "pass at 8, a second under a day": {"cid": "pass-8-under", "metadata": {"proof_evidence": {"soakWindow": {"start": "2026-09-01T10:00:00Z", "end": "2026-09-02T09:59:59Z"}}}, "issued_seq": 8},
     "pass at 8, no window": {"cid": "pass-8-none", "metadata": {"proof_evidence": {"soakWindow": null}}, "issued_seq": 8},
     "pass at 8, no end": {"cid": "pass-8-open", "metadata": {"proof_evidence": {"soakWindow": {"end": null}}}, "issued_seq": 8},
     "pass at 8, an end that is no time": {"cid": "pass-8-text", "metadata": {"proof_evidence": {"soakWindow": {"end": "later"}}}, "issued_seq": 8},
@@ -256,9 +258,16 @@
       "expected": {"qualifying": 1, "total": 1, "builderExcluded": 0, "failed": 0, "provenanceMismatched": 0, "unresolved": 0, "byArchetype": {"home-server": 1}}
     },
     {
-      "name": "a wait over a day is not met by a shorter window",
+      "name": "a wait over a day is met by a day, the longest that a peer waits",
       "soakSecs": 172800,
-      "attestations": ["pass at 3"],
+      "attestations": ["pass at 8, a day"],
+      "unproven": 0,
+      "expected": {"qualifying": 1, "total": 1, "builderExcluded": 0, "failed": 0, "provenanceMismatched": 0, "unresolved": 0, "byArchetype": {"home-server": 1}}
+    },
+    {
+      "name": "a wait over a day is not met by less than a day",
+      "soakSecs": 172800,
+      "attestations": ["pass at 8, a second under a day"],
       "unproven": 0,
       "expected": {"qualifying": 0, "total": 1, "builderExcluded": 0, "failed": 0, "provenanceMismatched": 0, "unresolved": 1, "byArchetype": {}}
     },
