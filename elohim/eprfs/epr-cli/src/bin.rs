@@ -1722,12 +1722,19 @@ pub(crate) mod sibling {
                     offer.release, offer.device
                 ));
             };
+            // Every message below may name it as it stands.
+            if !names_one_release(&cid) {
+                return Err(format!(
+                    "unmeasured-requirement: {bin} records env:requires={}, which is not a CID; \
+                     cure: {RE_PUT}",
+                    as_written(&cid)
+                ));
+            }
             let Some(doc) = stated.doc else {
                 return Err(format!(
-                    "unmeasured-requirement: {bin} requirement {} did not cross with its \
+                    "unmeasured-requirement: {bin} requirement {cid} did not cross with its \
                      Produce (offer predates requires-doc, or the document is over the inline \
-                     cap); cure: {RE_PUT}",
-                    as_written(&cid)
+                     cap); cure: {RE_PUT}"
                 ));
             };
             let document = crate::artifact::requires_inline_doc(&cid, &doc).map_err(|why| {

@@ -398,6 +398,19 @@ fn another_devices_words_stay_on_one_plain_line() {
     let passed = unnamed.look(&[]);
     assert_eq!(passed.newest, None);
     assert!(passed.passed_over[0].contains("not one identifier"));
+    let mut prose = World::new();
+    let c3 = prose.commits[3].clone();
+    prose.offer(A, &c3, "three", "2026-12-20T09:00:00Z", &[2, 17]);
+    for row in &mut prose.rows {
+        row.requires = Some(words.clone());
+    }
+    let refused = prose.look(&[]).why.unwrap();
+    assert!(
+        refused.contains(r#"env:requires="x86-64\n\u{1b}[31mok"#),
+        "{refused}"
+    );
+    assert!(!refused.contains(&"z".repeat(48)), "{refused}");
+
     let why = tool.why.unwrap();
     assert!(why.contains(r#"env:isa-c="x86-64\n\u{1b}[31mok"#), "{why}");
     assert!(!why.contains(&"z".repeat(48)), "{why}");
