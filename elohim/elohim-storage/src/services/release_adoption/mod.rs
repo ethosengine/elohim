@@ -505,21 +505,51 @@ pub struct ReleaseManifest {
     pub notes: Option<String>,
 }
 
+/// What applying a release changes on this peer. Two applications that overlap cannot
+/// both be what the peer still runs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Change {
+    /// Cells of any role. A coordinator bundle changes every role it carries, which can
+    /// be more than its manifest names.
+    AnyRole,
+    /// The cells of one role.
+    Role(String),
+    Settings,
+    Program,
+    /// The apps behind these content slugs.
+    Apps(std::collections::BTreeSet<String>),
+}
+
+impl Change {
+    pub(crate) fn overlaps(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::AnyRole, Self::AnyRole | Self::Role(_)) | (Self::Role(_), Self::AnyRole) => true,
+            (Self::Role(one), Self::Role(two)) => one == two,
+            (Self::Settings, Self::Settings) | (Self::Program, Self::Program) => true,
+            (Self::Apps(one), Self::Apps(two)) => !one.is_disjoint(two),
+            _ => false,
+        }
+    }
+}
+
 impl ReleaseManifest {
-    /// The roles whose cells applying this release changes. Empty for a class that
-    /// changes no cell, although such a release may name roles it fits.
-    pub(crate) fn changed_roles(&self) -> std::collections::BTreeSet<String> {
+    pub(crate) fn change(&self) -> Change {
         match self.artifact_class {
-            ArtifactClass::CoordinatorBundle
-            | ArtifactClass::HappBundle
-            | ArtifactClass::HappLineage => {}
-            ArtifactClass::ConfigEpr | ArtifactClass::StorageBinary | ArtifactClass::AppBundle => {
-                return std::collections::BTreeSet::new();
+            ArtifactClass::CoordinatorBundle | ArtifactClass::HappBundle => Change::AnyRole,
+            ArtifactClass::HappLineage => {
+                let roles = self.applies_to.roles.iter();
+                let mut crossed = roles.filter(|(_, binding)| binding.migrate_from.is_some());
+                match (crossed.next(), crossed.next()) {
+                    (Some((role, _)), None) => Change::Role(role.clone()),
+                    _ => Change::AnyRole,
+                }
+            }
+            ArtifactClass::ConfigEpr => Change::Settings,
+            ArtifactClass::StorageBinary => Change::Program,
+            ArtifactClass::AppBundle => {
+                Change::Apps(self.applies_to.apps.keys().cloned().collect())
             }
         }
-        let named = self.applies_to.roles.keys();
-        let carried = self.artifacts.iter().filter_map(|a| a.role.as_ref());
-        named.chain(carried).cloned().collect()
     }
 }
 

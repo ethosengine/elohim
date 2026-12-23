@@ -47,6 +47,9 @@
     "pass at 8, the whole wait in another zone": {"cid": "pass-8-zone", "metadata": {"proof_evidence": {"soakWindow": {"end": "2026-09-01T12:30:00+02:00"}}}, "issued_seq": 8},
     "pass at 8, ends before it starts": {"cid": "pass-8-reversed", "metadata": {"proof_evidence": {"soakWindow": {"end": "2026-09-01T09:00:00Z"}}}, "issued_seq": 8},
     "pass at 8, end with a fraction": {"cid": "pass-8-form", "metadata": {"proof_evidence": {"soakWindow": {"end": "2026-09-01T10:30:01.5Z"}}}, "issued_seq": 8},
+    "pass at 8, end with a longer year": {"cid": "pass-8-form", "metadata": {"proof_evidence": {"soakWindow": {"end": "+010000-01-01T00:00:00Z"}}}, "issued_seq": 8},
+    "pass at 8, end with zero milliseconds": {"cid": "pass-8-form", "metadata": {"proof_evidence": {"soakWindow": {"end": "2026-09-01T10:30:00.000Z"}}}, "issued_seq": 8},
+    "pass at 8, end with milliseconds": {"cid": "pass-8-form", "metadata": {"proof_evidence": {"soakWindow": {"end": "2026-09-01T10:30:00.500Z"}}}, "issued_seq": 8},
     "pass at 8, end with a zero offset": {"cid": "pass-8-form", "metadata": {"proof_evidence": {"soakWindow": {"end": "2026-09-01T10:30:00+00:00"}}}, "issued_seq": 8},
     "pass at 8, end with small letters": {"cid": "pass-8-form", "metadata": {"proof_evidence": {"soakWindow": {"end": "2026-09-01t10:30:00z"}}}, "issued_seq": 8},
     "pass at 8, end with a space": {"cid": "pass-8-form", "metadata": {"proof_evidence": {"soakWindow": {"end": "2026-09-01 10:30:00Z"}}}, "issued_seq": 8},
@@ -122,6 +125,24 @@
     {
       "name": "an end with a fraction is not read",
       "attestations": ["pass at 8, end with a fraction"],
+      "unproven": 0,
+      "expected": {"qualifying": 0, "total": 1, "builderExcluded": 0, "failed": 0, "provenanceMismatched": 0, "unresolved": 1, "byArchetype": {}}
+    },
+    {
+      "name": "an end with a longer year is not read",
+      "attestations": ["pass at 8, end with a longer year"],
+      "unproven": 0,
+      "expected": {"qualifying": 0, "total": 1, "builderExcluded": 0, "failed": 0, "provenanceMismatched": 0, "unresolved": 1, "byArchetype": {}}
+    },
+    {
+      "name": "an end with zero milliseconds is not read",
+      "attestations": ["pass at 8, end with zero milliseconds"],
+      "unproven": 0,
+      "expected": {"qualifying": 0, "total": 1, "builderExcluded": 0, "failed": 0, "provenanceMismatched": 0, "unresolved": 1, "byArchetype": {}}
+    },
+    {
+      "name": "an end with milliseconds is not read",
+      "attestations": ["pass at 8, end with milliseconds"],
       "unproven": 0,
       "expected": {"qualifying": 0, "total": 1, "builderExcluded": 0, "failed": 0, "provenanceMismatched": 0, "unresolved": 1, "byArchetype": {}}
     },

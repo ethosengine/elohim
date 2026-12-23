@@ -217,6 +217,8 @@ impl ApplyRegistry {
                 ),
             ));
         };
+        // After the refusals above, which leave this peer as it was.
+        super::state::begin_application(&verified.channel_id, &verified.manifest.change());
         vehicle.apply(verified).await
     }
 }

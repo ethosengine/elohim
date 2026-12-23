@@ -27,7 +27,7 @@
 //!    ceiling, because only a NEW release can change it and re-asking the
 //!    conductor about a decided question is pure cost.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{LazyLock, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -35,7 +35,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::ser::SerializeMap;
 use serde::{Serialize, Serializer};
 
-use super::{AdoptionRefusal, RefusalReason};
+use super::{AdoptionRefusal, Change, RefusalReason};
 use crate::services::release_attestation::QualifyingEvidence;
 
 /// Runtime-config key naming the channels this peer follows.
@@ -445,9 +445,9 @@ pub struct ChannelAdoptionState {
     /// been taken back.
     #[serde(skip)]
     application: Option<u64>,
-    /// The roles whose cells that application changed.
+    /// What that application changed on this peer.
     #[serde(skip)]
-    changed_roles: BTreeSet<String>,
+    change: Option<Change>,
 }
 
 /// The number the next application gets.
@@ -468,7 +468,7 @@ impl ChannelAdoptionState {
             pending_restart: false,
             attestations: None,
             application: None,
-            changed_roles: BTreeSet::new(),
+            change: None,
         }
     }
 
@@ -573,16 +573,16 @@ impl ChannelAdoptionState {
         (self.application == Some(application)).then_some(self.pending_restart)
     }
 
-    /// Ends the application here when it changed one of `roles`.
-    fn end_application_on(&mut self, roles: &BTreeSet<String>) {
-        if !self.changed_roles.is_disjoint(roles) {
+    /// Ends the application here when `change` overlaps what it changed.
+    fn end_application_under(&mut self, change: &Change) {
+        if self.change.as_ref().is_some_and(|own| own.overlaps(change)) {
             self.end_application();
         }
     }
 
     fn end_application(&mut self) {
         self.application = None;
-        self.changed_roles.clear();
+        self.change = None;
     }
 }
 
@@ -837,34 +837,34 @@ pub fn record_applied(
 }
 
 /// Call this before a vehicle starts on `channel_id`. It ends the application there, and
-/// on every other channel the one that changed one of `roles`.
+/// on every other channel the one that `change` overlaps.
 ///
 /// Before and not after, because a vehicle that fails halfway has changed this peer too.
-pub fn begin_application(channel_id: &str, roles: &BTreeSet<String>) {
+pub(crate) fn begin_application(channel_id: &str, change: &Change) {
     let mut channels = REGISTRY.channels.lock().unwrap();
     for (id, state) in channels.iter_mut() {
         if id == channel_id {
             state.end_application();
         } else {
-            state.end_application_on(roles);
+            state.end_application_under(change);
         }
     }
 }
 
-/// Names the roles whose cells `application` changed.
-pub fn record_changed_roles(channel_id: &str, application: u64, roles: BTreeSet<String>) {
+/// Names what `application` changed.
+pub(crate) fn record_change(channel_id: &str, application: u64, change: Change) {
     if let Some(state) = REGISTRY.channels.lock().unwrap().get_mut(channel_id) {
         if state.application == Some(application) {
-            state.changed_roles = roles;
+            state.change = Some(change);
         }
     }
 }
 
 /// Call this before the lineage window of `role` goes back.
 pub fn begin_revert(role: &str) {
-    let roles = BTreeSet::from([role.to_string()]);
+    let change = Change::Role(role.to_string());
     for state in REGISTRY.channels.lock().unwrap().values_mut() {
-        state.end_application_on(&roles);
+        state.end_application_under(&change);
     }
 }
 
@@ -1742,7 +1742,7 @@ mod tests {
             vehicle: "a vehicle".to_string(),
             carry: None,
         };
-        let roles = |role: &str| BTreeSet::from([role.to_string()]);
+        let role = |role: &str| Change::Role(role.to_string());
         let first = state.record_applied(release("A"), false);
         assert_eq!(state.standing(first), Some(false));
 
@@ -1751,17 +1751,38 @@ mod tests {
         assert_eq!(state.standing(other), Some(false));
 
         let again = state.record_applied(release("A"), false);
-        state.changed_roles = roles("lamad");
+        state.change = Some(role("lamad"));
         assert_eq!(state.standing(first), None, "a later A is not the first A");
-        state.end_application_on(&roles("imagodei"));
+        state.end_application_under(&role("imagodei"));
         assert_eq!(state.standing(again), Some(false), "another role changed");
-        state.end_application_on(&roles("lamad"));
+        state.end_application_under(&role("lamad"));
         assert_eq!(state.standing(again), None, "its own role changed");
 
         let staged = state.record_applied(release("C"), true);
         assert_eq!(state.standing(staged), Some(true));
         state.end_application();
         assert_eq!(state.standing(staged), None, "a vehicle started here");
+    }
+
+    #[test]
+    fn changes_overlap_when_the_second_can_replace_what_the_first_put() {
+        let role = |role: &str| Change::Role(role.to_string());
+        let apps = |slug: &str| Change::Apps([slug.to_string()].into());
+        for (one, two, expected) in [
+            (Change::AnyRole, Change::AnyRole, true),
+            (Change::AnyRole, role("lamad"), true),
+            (role("lamad"), role("lamad"), true),
+            (role("lamad"), role("imagodei"), false),
+            (Change::Settings, Change::Settings, true),
+            (Change::Program, Change::Program, true),
+            (apps("home"), apps("home"), true),
+            (apps("home"), apps("lamad"), false),
+            (Change::Settings, Change::AnyRole, false),
+            (Change::Program, apps("home"), false),
+        ] {
+            assert_eq!(one.overlaps(&two), expected, "{one:?} {two:?}");
+            assert_eq!(two.overlaps(&one), expected, "{two:?} {one:?}");
+        }
     }
 
     #[test]
