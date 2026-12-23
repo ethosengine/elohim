@@ -3310,6 +3310,7 @@ function gradeFixture(t, { sources = ['fixture/**'], cargo = null, name = 'fixtu
       }
       if (command === 'git' && args[0] === 'merge-base') return ok(`${base}\n`);
       if (command === 'git' && args[0] === 'diff' && args.includes('--raw')) {
+        if (args.at(-2) === args.at(-1) && !selected) return ok('');
         return ok(changed.map(path => `:${(modes[path] || ['100644', '100644']).join(' ')} ${'1'.repeat(40)} ${'2'.repeat(40)} M\0${path}\0`).join(''));
       }
       if (command === 'git' && args[0] === 'diff' && args.includes('-z')) return ok(changed.map(path => `${path}\0`).join(''));
@@ -3601,6 +3602,8 @@ test('fence-scope follows the destination, installed reader, machinery and sibli
   assert.match(lost.fenceLines[0], /would refuse: ordinary reuse checks failed$/);
   assert.ok(lost.calls.some(({ args }) => args[1] === 'affected'), 'the oracle was asked');
   assert.deepEqual(said.filter(text => text.includes('[gate]')), []);
+  // A names-only list that disagrees with the range the rule read is not what the selector is shown.
+  assert.match(run({ ...scene, fence: 'shadow', selected: '\n' }).fenceLines[0], /would refuse: ordinary reuse checks failed$/);
   // The same no about this workspace's own older green: the shadow does not go on to the sibling at this commit.
   const own = run({ ...scene, fence: 'shadow', local: [{ success: true, commit: base }],
     selected: args => (args.includes(base) ? 'docs/readme.md\n' : '') });

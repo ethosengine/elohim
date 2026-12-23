@@ -301,6 +301,13 @@ test('only a refusal decided from finished reads tries the next row', () => {
       ordinary: (from, run) => { shown = run('git', ['diff', '--raw', from, head], {}).stdout; return { changed: false }; } });
     assert.deepEqual([shown, ranges], [raw([SUITE_LIST]), 1]);
   }
+  // The selector asks for the names in the row's range, and is shown those, whatever a second answer would be.
+  let names = null;
+  const select = asked => ({ candidates: [rows[1]], ...git(args => args[0] === 'diff' && args[1] === '--raw' && args.at(-2) === mint && { status: 0, stdout: raw(['docs/a.md', ...asked]) }),
+    eligible: (row, run) => { names = run('git', ['diff', '--name-only', '--end-of-options', row.commit, head], {}).stdout; return true; } });
+  assert.equal(push([SUITE_LIST], select(['docs/b c.md'])).answer, 'proposed-admit');
+  assert.equal(names, 'docs/a.md\ndocs/b c.md\n');
+  assert.equal(push([SUITE_LIST], select(['docs/a\nb.md'])).step, 'read', 'a name the list cannot carry');
   const another = push([SUITE_LIST], { candidates: rows, ...git(() => null),
     ordinary: (_base, run) => (run('git', ['diff', '--raw', 'x', 'y'], {}), { changed: false }) });
   assert.deepEqual([another.answer, another.step], ['would-refuse', 'read']);
@@ -323,6 +330,7 @@ test('only a refusal decided from finished reads tries the next row', () => {
     ['oracle prints no JSON', 'ordinary', selected({ status: 0, stdout: '{' })],
     ['execution root unreadable', 'admission', asked(pending), 'exec-root-unverified'],
     ['admission answer unreadable', 'admission', asked({}), 'admission-unreadable'],
+    ['carried row', 'admission', { admit: () => ({ admit: true, reason: 'exec-root' }) }, 'carried row, which a reading does not judge'],
     ['admission denied', 'admission', asked({ admit: false, reason: 'no-grant' }), 'no-grant'],
     ['typed row not bound', 'substrate', { candidates: [{ ...rows[0], derivation: {} }, rows[1]], minted: [] }],
   ]) {

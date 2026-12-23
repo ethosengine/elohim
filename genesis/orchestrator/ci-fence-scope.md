@@ -47,7 +47,13 @@ Signed rows are tried before the others, as live reuse tries them. So the shadow
 siblings hold a row and when an own green sits at another commit.
 
 A table that could not be read at the destination is not an absent one: that reading is `unobserved`, and the next
-gate asks again. Not covered: a rakia selection that exits 0 and leaves a reason out, and a `just --version` that exits 0 with
+gate asks again.
+
+Each range is read once, and today's checks are shown that answer. They see a renamed file under both names, where the
+live selector sees the new one. A carried row is refused, because the check that admits one reads inventories the
+shadow does not watch. Both only lower the count.
+
+Not covered: any program that exits 0 with wrong text, such as a rakia selection that exits 0 and leaves a reason out, and a `just --version` that exits 0 with
 empty or damaged text. The live decision trusts the same programs in the same way, so a count of admissions holds only as far as they do.
 
 A reading prepares no Task. Whether a typed row is bound is known only when the live decision has already worked out
