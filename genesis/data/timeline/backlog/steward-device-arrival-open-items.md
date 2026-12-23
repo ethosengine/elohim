@@ -5066,6 +5066,8 @@ where that locale exists. Until then a landing from such a device sets `LC_ALL=C
   37 to 95 s each, and every one came up ready.
 - **Why parked.** An update with a person present does not need it. An unattended install does. It also needs
   something outside ark that starts ark again while the old release is owed.
+- **A limit ark has today, whatever its record says.** A peer with a memory limit dies with ark, because the
+  thread that started it asked the system for that. So such a peer cannot outlive an ark restart (found by Shem).
 - **Not parked:** faults that ark has today without trials. Shem repairs those on their own branch.
 
 The steward's answer to Shem on 2026-12-22, as Shem reported it: "yes let's close f5 with fetching. We add
