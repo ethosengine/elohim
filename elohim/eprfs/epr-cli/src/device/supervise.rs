@@ -3453,6 +3453,8 @@ fn conclude(
             continue;
         };
         let verdict = trial.failed.clone().map_or(verdict, Err);
+        // The ark may have ended after the last look at it.
+        let verdict = verdict.and_then(|()| now.as_ref().map(|_| ()).ok_or("ark exited".into()));
         if verdict.is_err() && now.is_none() && recorded.was_asked_to_stop() {
             return Err(STOPPED.into());
         }

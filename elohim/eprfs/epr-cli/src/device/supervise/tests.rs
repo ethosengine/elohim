@@ -2247,6 +2247,91 @@ fn a_hand_restart_waits_only_for_the_children_ark_keeps_running() {
     }
 }
 
+/// A release that ends between the last look at it and the verdict did not pass: the ark before
+/// it starts again. The turn is held here from before the wait until the ark has ended, so the
+/// verdict is always the late one.
+#[test]
+fn a_release_that_ends_before_its_verdict_is_written_gives_way() {
+    let fixture = fixture(PARENT_ARK);
+    let mut started = start_ark_in(
+        &mut Vec::new(),
+        &fixture.data_root,
+        &fixture.head,
+        &fixture.head_cid,
+        &fixture.ark,
+        StartPlan {
+            scope: Err("declined by the test".to_owned()),
+            decline: Decline::default(),
+            marks: Marks::default(),
+        },
+        false,
+    )
+    .unwrap();
+    let mut pids = vec![started.pid.to_string()];
+    let child_of = |not: Option<u32>| -> u32 {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let read = fs::read_to_string(fixture.data_root.join("child")).unwrap_or_default();
+            match read.trim().parse() {
+                Ok(pid) if Some(pid) != not => break pid,
+                _ => assert!(Instant::now() < deadline, "the stand-in never spawned"),
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+    };
+    let child = child_of(None);
+    pids.push(child.to_string());
+    let name = fixture.head.processes[0].name.clone();
+    write_passport_rows(
+        &fixture.data_root,
+        &[(name.as_str(), Some(child), true, epoch_ms())],
+    );
+    started.trial = Some(Trial {
+        release: "next".into(),
+        before: fixture.ark.clone(),
+        judged: vec![name],
+        began_at_epoch_ms: started.started_at_epoch_ms,
+        failed: None,
+    });
+    write_record(&fixture.data_root, &started).unwrap();
+
+    let turn = RestartTurn::take(&fixture.data_root).unwrap();
+    let concluded = thread::scope(|scope| {
+        let waiting = scope.spawn(|| {
+            conclude(
+                &mut Vec::new(),
+                &fixture.data_root,
+                &fixture.head,
+                &fixture.head_cid,
+                Brought::plain(started.clone()),
+            )
+        });
+        // The child is ready, so the wait ends at once and only the turn is waited for.
+        thread::sleep(Duration::from_secs(2));
+        let _ = Command::new("kill").args(["-9", &pids[0]]).status();
+        while is_same_process(started.pid, started.start_ticks) {
+            thread::sleep(Duration::from_millis(20));
+        }
+        drop(turn);
+        waiting.join().unwrap()
+    });
+    if let Ok(brought) = &concluded {
+        if brought.started.pid != started.pid {
+            pids.push(brought.started.pid.to_string());
+            pids.push(child_of(Some(child)).to_string());
+        }
+    }
+    for pid in &pids {
+        let _ = Command::new("kill").args(["-9", pid]).status();
+    }
+    let brought = concluded.unwrap();
+    assert_eq!(
+        brought.fell_back.map(|fell| (fell.release, fell.why)),
+        Some(("next".to_owned(), "ark exited".to_owned()))
+    );
+    assert_ne!(brought.started.pid, started.pid, "the ark before it runs");
+}
+
 /// T: `--data-root` is absolute from parse on, a relative one resolved against the working
 /// directory.
 #[test]
