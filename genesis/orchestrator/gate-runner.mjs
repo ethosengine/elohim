@@ -20,7 +20,7 @@ import { COST_FIELDS, classifyFailure, recordCycle, subjectFor } from './gate-cy
 import { CI_BRANCH_PATTERN, costOf, deferDecision, formatExpectation, readCycleUnion } from './gate-cost.mjs';
 import {
   ageOf, attestedOutputParses, buildRefBinOf, changedDuringRun, computedBinding, ownDerivation, deviceRoot, dirtyPaths, emitGateUse, emitGateVerdict, findEvidence, gateEvidence, gateKeyMaterial, gateKeyMaterials, isHabitAtom, isSiblingGovernancePath, patternDigest, recordEvidence, resolveBin, reusableHit,
-  selfAgentId, siblingGovernanceChange, siblingVerdicts, stepFingerprints,
+  selfAgentId, siblingAnswerRefusal, siblingGovernanceChange, siblingVerdicts, stepFingerprints,
   deviceEprRow,
 } from './gate-evidence.mjs';
 import { britAffected, resolveBritBin } from './gate-oracle.mjs';
@@ -242,7 +242,8 @@ export function projectsForChanges(root, changedFiles, opts = {}) {
  * The one reuse decision, for the Task path and the direct path alike. The sibling channel is
  * asked first, so a red from either device for the same closure runs the gate before this
  * workspace's own green is accepted; a sibling green stands in only when the push leaves the
- * sibling-reuse governance paths alone.
+ * sibling-reuse governance paths alone. A sibling answer that came back and could not be read refuses
+ * the own green too (siblingAnswerRefusal).
  *
  * The lander's grant check (GATE_CARRY_ADMIT, gate-grant.mjs) is asked last on each path: for a
  * sibling green that every check above has already accepted, and for this workspace's own green
@@ -260,10 +261,12 @@ export function decideReuse(project, evidence, reuseContext, {
   carryAdmit = carryAdmitMode(env), admitSibling = null, admitOwn = null, expectDerivation = null,
 } = {}) {
   let candidates = [];
+  let unread = null;
   let governance = { changed: false };
   if (reuseContext.mode === 'reuse' && reuseContext.enabled && reuseContext.selfId && evidence.key) {
     const read = siblingVerdicts(project, evidence.key, { root, env, spawn });
     candidates = read.candidates;
+    unread = siblingAnswerRefusal(read);
     // GATE_GRADE's shadow reads the same answer instead of asking the flow store a second time.
     // The observer is handed a copy after the read and can change nothing decided below.
     if (observe) {
@@ -289,6 +292,7 @@ export function decideReuse(project, evidence, reuseContext, {
     });
   }
   if (!decision.reuse) return decision;
+  if (unread) return { reuse: false, why: unread };
   // Just before this workspace's green is accepted: its attested output parses as a CID, as ark
   // required, and a fresh read of this closure's rows holds no newer local red.
   if (!attestedOutputParses(decision.row)) return { reuse: false, why: 'the attested output is not a CID' };
@@ -2613,7 +2617,7 @@ export function runProject(project, printOnly, namesOnly, {
   // own name, so a reader of `evidence: miss` finds the why beside it (arrival backlog row 101).
   // The decision above is untouched, and the `not reused:` line where the gate starts is kept.
   if (env.GATE_EVIDENCE === 'reuse' && !decision.reuse) {
-    write(`[gate] ${project.name} evidence: not reused: ${decision.why}${admitTook(decision)}\n`);
+    write(`[gate] ${project.name} evidence: not reused: ${oneLine(decision.why)}${admitTook(decision)}\n`);
   }
   // The decision is final. Exclude the observation from recorded gate time.
   if (jenkinsShadowMode(env) === 'shadow' && evidence.key) {
@@ -2768,7 +2772,7 @@ export function runProject(project, printOnly, namesOnly, {
       const siblingRead = observedSiblings
         ?? siblingVerdicts(project, evidence.key, { root, env, spawn: bounded });
       check();
-      if (siblingRead.error) unread.push(`sibling verdicts (${siblingRead.error})`);
+      if (siblingRead.error) unread.push(`sibling verdicts (${oneLine(siblingRead.error.detail)})`);
       const device = deviceRoot(root, bounded);
       check();
       const enriched = gradeEnrichments(device, gradeDeps);
@@ -2881,7 +2885,7 @@ export function runProject(project, printOnly, namesOnly, {
     });
     return completed;
   }
-  if (env.GATE_EVIDENCE === 'reuse') write(`[gate] ${project.name} not reused: ${decision.why}${admitTook(decision)}\n`);
+  if (env.GATE_EVIDENCE === 'reuse') write(`[gate] ${project.name} not reused: ${oneLine(decision.why)}${admitTook(decision)}\n`);
   if (['genesis', 'epr-ts'].includes(project.name) && (carried || (evidence.key && evidence.dirty === false))) {
     childEnv.GATE_TS_COMMIT = gateCommit;
   }

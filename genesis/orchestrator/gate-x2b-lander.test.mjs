@@ -350,7 +350,7 @@ if (args.includes('signer')) { console.log(JSON.stringify({ agentId: '${F3_SIGNE
 if (args.includes('put')) {
   appendFileSync(log + '/puts.jsonl', JSON.stringify(args) + '\\n');
   notes[at('--step') + ' ' + at('--commit')] = {
-    epoch: Number(process.env.BRIT_BUILD_EPOCH), scheme: 0, key: [1], sig: [2], commit: at('--commit'),
+    epoch: Number(process.env.BRIT_BUILD_EPOCH), scheme: 0, key: [1], sig: [2], commit: at('--commit'), stepName: at('--step'),
     inputsHash: at('--inputs-hash'), success: at('--success') === 'true',
     builtAt: new Date().toISOString(), agentId: '${F3_SIGNER}', durationMs: Number(at('--duration-ms')) };
   writeFileSync(notesFile, JSON.stringify(notes));

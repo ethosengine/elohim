@@ -1468,15 +1468,16 @@ measures:
       success and seconds, plus attestationId and agentId when brit returns them. When the run's own
       signed brit.build@3 note was read back and the gated commit was still clean and checked out
       after the run, env buildNote carries that note (unpadded base64url of its stored JSON), dated
-      by observedAt. `epr peer verdicts` verifies it offline and prints signedBuild or
-      signedBuildRefused. The signature covers the step, closure, commit, success, output, build time
+      by observedAt; otherwise the row crosses without one. `epr peer verdicts` verifies a note
+      offline and prints signedBuild or signedBuildRefused: it is the note that is refused, and the
+      row stays. The signature covers the step, closure, commit, success, output, build time
       and duration; it does not cover carry, grant, hostClass, observedAt or seconds, and it claims no
       derivation. The signer is named only by the note itself, so signerBinding is device-key (the
       device's own key) or self-named, and a verified self-named note shows only that some key signed
       these values: it detects accidental alteration or a stale note, not forgery by whatever relayed
       the row. signedBuild.signerRead is what this device's roster says of that key: one-device
-      (which may be another device than the row's), contested or unbound-signer. Two rows have no note: a red whose store kept an earlier green (that red signed
-      nothing), and a typed Produce, which has its own signed derivation. No reuse or admission
+      (which may be another device than the row's), contested or unbound-signer. Two rows never have a note: a red whose store kept an earlier green (that red
+      signed nothing), and a typed Produce, which has its own signed derivation. No reuse or admission
       decision reads the note. The event crosses
       only among one steward's admitted devices; sibling verdicts are reuse evidence and never an
       independent witness or a k-of-n vote.

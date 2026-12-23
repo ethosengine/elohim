@@ -1248,6 +1248,12 @@ export function deviceRoot(root, spawn = spawnSync) {
   return dirname(common);
 }
 
+/**
+ * How much of one `epr peer verdicts` answer is read. A row is about 2 KB, so an honest answer stays
+ * far below it, where node's default of 1 MiB is near. It is no cure: a larger limit is only a limit
+ * further away. The cure is that an answer past it refuses reuse (siblingAnswerRefusal).
+ */
+export const SIBLING_READ_MAX_BUFFER = 64 * 1024 * 1024;
 const DEFAULT_SIBLING_READ_TIMEOUT_MS = 5_000;
 const MAX_SIBLING_READ_RETRY_TIMEOUT_MS = 30_000;
 
@@ -1276,13 +1282,17 @@ function readSiblingVerdicts(project, key, { device, env, spawn, timeout }) {
     // A device read: sibling verdicts are read by the device's head epr, not the session's pin.
     const r = spawn(deviceEpr({ env }), [
       'peer', 'verdicts', '--project', project.name, '--closure', key, '--json', '--root', device,
-    ], { cwd: device, encoding: 'utf8', timeout });
+    ], { cwd: device, encoding: 'utf8', timeout, maxBuffer: SIBLING_READ_MAX_BUFFER });
     // Only spawnSync's own timeout is a timeout. A signal kill without it (an OOM kill, a segfault)
     // is an exit: retrying it would mislabel the failure and spend the longer bound for nothing.
     if (r?.error?.code === 'ETIMEDOUT') {
       return siblingReadFailure('timeout', `timeout after ${seconds(timeout)}`);
     }
     if (!r || typeof r !== 'object') return siblingReadFailure('spawn', 'spawn returned no result');
+    // The child ran and answered with more than was read: an answer cut short, not a failed spawn.
+    if (r.error?.code === 'ENOBUFS') {
+      return siblingReadFailure('overflow', `the answer is over ${SIBLING_READ_MAX_BUFFER / (1024 * 1024)} MiB`);
+    }
     if (r.error) return siblingReadFailure('spawn', shortLine(r.error.message ?? r.error.code ?? r.error, 'spawn error'));
     if (r.status === null && r.signal) return siblingReadFailure('exit', `killed by ${r.signal}`);
     if (r.status !== 0) {
@@ -1303,7 +1313,20 @@ function readSiblingVerdicts(project, key, { device, env, spawn, timeout }) {
   }
 }
 
-/** Admitted sibling verdict rows from the native device-channel read. Any failure is a miss. */
+/**
+ * Why a sibling read refuses this workspace's own green too, or null. The reader answered and the
+ * answer was lost (too long, not JSON, not an array), so it may have held a red that vetoes the
+ * reuse. A sibling that could not be asked at all (a timeout, no epr, a nonzero exit) is a miss.
+ */
+export function siblingAnswerRefusal(read) {
+  if (!['overflow', 'parse'].includes(read?.error?.kind)) return null;
+  return `sibling verdicts unreadable (${read.error.detail}), so a sibling red could be hidden`;
+}
+
+/**
+ * Admitted sibling verdict rows from the native device-channel read. Any failure is a miss for a
+ * sibling's green; siblingAnswerRefusal says which ones refuse the own green as well.
+ */
 export function siblingVerdicts(project, key, { root, env = process.env, spawn = spawnSync }) {
   const device = deviceRoot(root, spawn);
   const timeout = siblingReadTimeout(env);
@@ -2069,6 +2092,7 @@ function buildPutIdentity(stdout) {
  */
 export function buildNoteSlot(note, { project, closure, commit, success, attestationId }) {
   if (!note || !attestationId || (note.cid && note.cid !== attestationId)
+    || note.stepName !== attestationStep(project)
     || note.inputsHash !== closure || note.success !== success
     || !commitBound(attestationStep(project), note, commit)) return null;
   const { cid: _cid, epoch, scheme, key, sig, ...body } = note;
