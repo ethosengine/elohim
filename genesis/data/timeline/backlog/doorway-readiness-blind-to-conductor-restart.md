@@ -118,8 +118,8 @@ Left as they are, found in the review of the fix:
 A second review by another model (GPT-6.3 Astra, 2026-12-22) called the first version not sound.
 Repaired from it, each with a test that failed first: a session opened before its first token was
 minted no longer counts as connected; a connection attempt now has a deadline (10 s), so a peer that
-accepts and never answers cannot stop the reconnect loop; a request whose caller has given up is
-dropped, where it used to run once the conductor returned; and a pool dropped while disconnected
+accepts and never answers cannot stop the reconnect loop; a request whose caller gave up while
+it still waited for a worker is dropped, where it used to run once the conductor returned; and a pool dropped while disconnected
 ends its workers. The staging, staging-read and prod doorway manifests dialled port 4445 on a
 Service that no longer has it, and now name the `-conductor` Service, as alpha does.
 
