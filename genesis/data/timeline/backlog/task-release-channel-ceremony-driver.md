@@ -248,3 +248,11 @@ against without re-running the write path.
     writes; the help text does not say so.
   - The browser step of the delivery story checks the build's token in the frame, not the frame's
     address.
+- **The App pipeline skips a bind on the row's text alone.** `slug_bound` in
+  `scripts/ci/app-release-stage.sh` reads `metadata.releaseChannel` and skips, so a slug whose bind
+  was refused reads as bound on the next build. The ceremony's own shortcut now asks the peer's live
+  election; the cure here is to let the ceremony decide. Before that, read `GET
+  /db/content/<slug>/head?election=live` for each bound slug on alpha: any slug without
+  `electorSource: live` would turn the App build red.
+- `channel create` through a doorway reports the head it reads afterwards, not the version its own
+  PATCH wrote, and an answer from an older coordinator without `canonical_earned` is read as a loss.
