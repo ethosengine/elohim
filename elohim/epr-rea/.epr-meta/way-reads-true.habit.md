@@ -1,0 +1,42 @@
+---
+epr-habit-version: 1
+id: way-reads-true
+invariant: >-
+  A reading made through a way never says more than the records behind it. Every line it prints
+  opens to a record this device holds; a question no record answers reads open; a record this
+  device could not read reads unread and never open; a declared promise without current evidence
+  reads said and never shown; a promise whose own record says it does not hold is never counted as
+  kept; and a line resting on one party's own word, a device's attestation about itself included,
+  is never printed as vouched for by the stewards who tend the network. A reading is computed, never stored, carries no score, and changes nothing it reads.
+status: green
+active: false
+checks:
+  - "cargo test -p elohim-epr-rea --lib way:: (the fold: every answer state, whose word a line rests on, two ways over one record, no score in the output)"
+  - "cargo test -p elohim-epr-cli --features blob-store --test way (the command over real directories: missing, unreadable, failed and borrowed promises, a signature that gives no standing, a read that leaves nothing behind)"
+  - "cargo test -p elohim-epr-cli --features blob-store --lib way:: (arguments refused by name; record text cannot start a line of its own)"
+first_move: >-
+  Wire the steps of way-reads-the-whole.feature, which is still @wip, so a person's reading is proved
+  end to end and not only by the crates' own tests.
+refs:
+  - genesis/docs/superpowers/specs/2026-12-24-ways-and-means-lens-design.md
+  - genesis/docs/superpowers/specs/2026-12-24-ways-and-means-graduation-design.md
+  - genesis/a2o/features/devflow/way-reads-the-whole.feature
+retire-when: >-
+  every surface that prints a reading obtains it from the one fold, and a property test over that
+  fold refuses a line without a record and a state above its evidence, so an untrue reading cannot
+  be constructed.
+---
+
+DELTA 2026-12-24 (born UNWIRED): declared with the design, before the fold exists. The steward asked
+for a lens over the existing primitives rather than a new record, so the thing worth keeping is that
+the lens does not flatter what it reads. The same day the steward named the drift to watch: the root is
+the network of stewards, not the device, so each line also says whose word it rests on.
+
+DELTA 2026-12-24 (GREEN, on crate tests only): the fold, `epr way show | check | diff | sign` and their
+tests exist, and `just gate elohim-epr` and `just gate eprfs` run them. The landing process answers 6 of
+9 questions and `app/lamad` answers 4 of 9; its open ones were checked by hand. With no network the
+landing reading was byte-identical. One shared meal, read with real files, kept all nine questions and
+found three faults in the reader, now fixed. Two fresh writers given only the guide each wrote a Way that
+`epr way check` accepted; the first found 12 gaps in the guide, the second 7 smaller ones. Two blind-reader
+rounds ended READY on the epic and the story; small edits since then have not been re-read. Not shown: the
+a2o scenario (@wip), a second device's reading, and a Way approved by a second steward.

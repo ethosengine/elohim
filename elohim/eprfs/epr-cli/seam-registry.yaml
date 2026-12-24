@@ -3775,3 +3775,23 @@ decisionPoints:
   - {path: elohim/eprfs/epr-cli/src/flow/graduate/tests/people.rs, testName: row_14_one_person_with_three_keys_is_one_voice, kind: unit}
   - {path: elohim/eprfs/epr-cli/src/flow/graduate/tests/people.rs, testName: representation_the_exclusion_is_written_in_the_groups_name, kind: unit}
   - {path: elohim/eprfs/epr-cli/src/flow/graduate/tests/frames.rs, testName: the_decision_is_the_vectors_bytes, kind: unit}
+- name: way::sign::verify
+  kind: verdict-fn
+  sourceLocation: {file: src/way/sign.rs, modulePath: elohim_epr_cli::way::sign}
+  summary: 'Whether an EPR is a way signed by the key it names. It re-derives the address, the signer, two couplings and the declaration. The answer names a device and gives the way no standing.'
+  concernIds:
+  - {id: C0, status: answered, justification: 'Device-local. Nothing is published and no DHT entry is made.'}
+  - {id: C4, status: answered, justification: 'A kept file that does not verify is named and never skipped or read as unsigned.'}
+  - {id: C5, status: answered, justification: 'The signature is evidence of which device spoke. No path here makes it a steward''s word.'}
+  - {id: C6a, status: partial, justification: 'A payload above 256 KiB is refused, after the file has been read whole. Reading every kept way is linear in how many there are.'}
+  - {id: C6b, status: answered, justification: 'A way is kept under its own address and written whole, so keeping it twice is the same file.'}
+  - {id: C9, status: partial, justification: 'The signer slot is derived from the key. Which person a device acts for is not joined here.'}
+  - {id: C10, status: answered, justification: 'Another kind, schema key or schema address is refused.'}
+  - {id: C14, status: partial, justification: 'The governance coupling can be checked only for presence: a reader elsewhere cannot re-derive the collective.'}
+  contractTests:
+  - {path: elohim/eprfs/epr-cli/src/way/sign.rs, testName: a_signed_way_verifies_after_being_kept_and_read_back, kind: unit}
+  - {path: elohim/eprfs/epr-cli/src/way/sign.rs, testName: changed_words_are_refused, kind: unit}
+  - {path: elohim/eprfs/epr-cli/src/way/sign.rs, testName: a_signer_the_key_does_not_derive_is_refused, kind: unit}
+  - {path: elohim/eprfs/epr-cli/src/way/sign.rs, testName: another_kind_of_content_is_not_a_way, kind: unit}
+  - {path: elohim/eprfs/epr-cli/src/way/sign.rs, testName: a_kept_file_that_does_not_verify_is_named_not_skipped, kind: unit}
+  - {path: elohim/eprfs/epr-cli/tests/way.rs, testName: a_signature_says_which_device_spoke_and_gives_no_standing, kind: integration}

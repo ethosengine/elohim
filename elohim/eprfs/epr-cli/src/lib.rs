@@ -49,6 +49,7 @@ pub mod setup;
 #[cfg(feature = "peer")]
 pub mod state_forms;
 pub mod view;
+pub mod way;
 
 pub use error::{Error, Result};
 pub use report::{Finding, FindingStatus, Report};

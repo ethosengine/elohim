@@ -378,6 +378,15 @@ impl DeviceKey {
         did_bridge::codec::core32_to_did_key(&self.public_key_bytes())
     }
 
+    /// Complete and sign an EPR envelope as this device. The key stays inside this type.
+    pub fn sign_epr(
+        &self,
+        draft: elohim_epr::epr::EprBuilder,
+        signer: cid::Cid,
+    ) -> elohim_epr::Result<elohim_epr::Epr> {
+        draft.sign(&self.keypair, signer)
+    }
+
     /// Sign `message`; returns the 64 raw ed25519 signature bytes.
     pub fn sign(&self, message: &[u8]) -> Vec<u8> {
         proof::sign(&self.keypair, message)

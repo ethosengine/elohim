@@ -1,0 +1,479 @@
+//! `epr way`: read a directory through an authored list of questions.
+//!
+//! - `show <dir>` answers the Way's questions from records this device already holds.
+//! - `check <file>` says whether a `.way.md` file is one, and which of its sources this reader
+//!   knows.
+//! - `sign <file>` signs a way as this device and keeps it here. A signature is not standing.
+//! - `diff <dir>` compares what the directory makes with what this device follows and runs, and
+//!   prints the command a person would run. It runs none.
+//!
+//! Only `sign` writes, and nothing here connects or decides. A reading is computed each time, says what this
+//! device can see, and opens to the record behind each line. The fold is
+//! [`elohim_epr_rea::way::read`]; `evidence` gathers what it folds.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
+use std::path::{Component, Path, PathBuf};
+use std::process::ExitCode;
+
+use elohim_epr_rea::way::{self, Drift, Reading, Source, Standing, State, Word};
+use elohim_epr_rea::{WayDeclaration, WayDocument};
+
+mod evidence;
+mod sign;
+
+use evidence::{Gatherer, Scope};
+
+const USAGE: &str = "usage: epr way show <dir> [--way <id|file>] [--json]\n       \
+                     epr way check <file.way.md | signed file>\n       \
+                     epr way sign <file.way.md>\n       \
+                     epr way diff <dir> [--json]\n       \
+                     (each takes --root <checkout> and --ledger <checkout>)";
+const WAYS: &str = ".epr-meta/ways";
+const SUFFIX: &str = ".way.md";
+/// The way read when a directory holds several and the reader names none. A starting place only:
+/// the reading names the others.
+const FIRST: &str = "common-life";
+
+type Outcome<T> = Result<T, String>;
+
+#[derive(Default)]
+struct Args {
+    verb: String,
+    target: Option<String>,
+    way: Option<String>,
+    root: Option<PathBuf>,
+    ledger: Option<PathBuf>,
+    json: bool,
+}
+
+fn parse(raw: &[String]) -> Outcome<Args> {
+    let mut args = Args::default();
+    let mut rest = raw.iter();
+    args.verb = rest.next().ok_or(USAGE)?.clone();
+    while let Some(arg) = rest.next() {
+        let mut value = || {
+            rest.next()
+                .cloned()
+                .ok_or_else(|| format!("{arg} needs a value\n{USAGE}"))
+        };
+        match arg.as_str() {
+            "--way" => args.way = Some(value()?),
+            "--root" => args.root = Some(value()?.into()),
+            "--ledger" => args.ledger = Some(value()?.into()),
+            "--json" => args.json = true,
+            flag if flag.starts_with("--") => {
+                return Err(format!("unknown argument {flag}\n{USAGE}"))
+            }
+            target if args.target.is_none() => args.target = Some(target.into()),
+            extra => return Err(format!("unexpected argument {extra}\n{USAGE}")),
+        }
+    }
+    Ok(args)
+}
+
+pub fn run(raw: &[String]) -> Outcome<ExitCode> {
+    let args = parse(raw)?;
+    match args.verb.as_str() {
+        "show" => show(&args),
+        "check" => check(&args),
+        "sign" => sign_way(&args),
+        "diff" => diff(&args),
+        "help" | "--help" | "-h" => {
+            println!("{USAGE}");
+            Ok(ExitCode::SUCCESS)
+        }
+        other => Err(format!("unknown verb {other}\n{USAGE}")),
+    }
+}
+
+fn root_of(args: &Args) -> Outcome<PathBuf> {
+    let root = match &args.root {
+        Some(root) => root.clone(),
+        None => crate::git::discover_root(Path::new(".")).map_err(|e| e.to_string())?,
+    };
+    root.canonicalize()
+        .map_err(|e| format!("{}: {e}", root.display()))
+}
+
+/// A linked worktree has no ledger of its own, so its main checkout's is read. The reading names
+/// the checkout it used.
+fn ledger_of(args: &Args, root: &Path) -> Outcome<PathBuf> {
+    if let Some(named) = &args.ledger {
+        return named
+            .canonicalize()
+            .map_err(|e| format!("{}: {e}", named.display()));
+    }
+    crate::flow::plane::store_root(root).map_err(|e| e.to_string())
+}
+
+fn scope_of(args: &Args) -> Outcome<Scope> {
+    let root = root_of(args)?;
+    let ledger = ledger_of(args, &root)?;
+    let target = args.target.as_deref().ok_or(USAGE)?;
+    // `.` and `..` are said from where the person stands; any other path is the repository's.
+    let from_here = args.root.is_none()
+        && matches!(
+            Path::new(target).components().next(),
+            Some(Component::CurDir | Component::ParentDir)
+        );
+    let named = if from_here {
+        PathBuf::from(target)
+    } else {
+        root.join(target)
+    };
+    let dir = named.canonicalize().map_err(|e| format!("{target}: {e}"))?;
+    let rel = dir
+        .strip_prefix(&root)
+        .map_err(|_| format!("{target} is outside {}", root.display()))?
+        .to_string_lossy()
+        .into_owned();
+    if !dir.is_dir() {
+        return Err(format!(
+            "{target} is a file; a way reads a directory, and `epr flow context {target}` reads a \
+             file"
+        ));
+    }
+    Ok(Scope { root, ledger, rel })
+}
+
+fn load(root: &Path, path: &Path) -> Outcome<WayDocument> {
+    let shown = path.strip_prefix(root).unwrap_or(path).to_string_lossy();
+    let text = std::fs::read_to_string(path).map_err(|e| format!("{shown}: {e}"))?;
+    document(&shown, &text)
+}
+
+fn document(shown: &str, text: &str) -> Outcome<WayDocument> {
+    let front = WayDocument::frontmatter(shown, text).map_err(|e| e.to_string())?;
+    let declared: WayDeclaration =
+        serde_yaml::from_str(front).map_err(|e| format!("{shown}: {e}"))?;
+    WayDocument::new(shown, text, declared).map_err(|e| e.to_string())
+}
+
+/// The ways one directory holds, by id.
+fn ways_in(dir: &Path) -> Vec<String> {
+    let mut ids: Vec<String> = std::fs::read_dir(dir.join(WAYS))
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+        .filter_map(|name| name.strip_suffix(SUFFIX).map(str::to_string))
+        .collect();
+    ids.sort();
+    ids
+}
+
+/// The way to read with, and the ids of the others at the same place.
+fn choose(scope: &Scope, named: Option<&str>) -> Outcome<(WayDocument, Vec<String>)> {
+    if let Some(file) = named.filter(|n| n.ends_with(SUFFIX)) {
+        let here = Path::new(file);
+        let path = if here.is_file() {
+            here.canonicalize().map_err(|e| format!("{file}: {e}"))?
+        } else {
+            scope.root.join(file)
+        };
+        return Ok((load(&scope.root, &path)?, Vec::new()));
+    }
+    let start = scope.root.join(&scope.rel);
+    for dir in start
+        .ancestors()
+        .take_while(|dir| dir.starts_with(&scope.root))
+    {
+        let mut ids = ways_in(dir);
+        let at = match named {
+            Some(id) => ids.iter().position(|have| have == id),
+            None if ids.is_empty() => None,
+            None => Some(ids.iter().position(|have| have == FIRST).unwrap_or(0)),
+        };
+        if let Some(at) = at {
+            let id = ids.remove(at);
+            let way = load(&scope.root, &dir.join(WAYS).join(format!("{id}{SUFFIX}")))?;
+            return Ok((way, ids));
+        }
+    }
+    Err(match named {
+        Some(id) => format!("no way `{id}` in this directory or above it"),
+        None => format!("no way in this directory or above it ({WAYS}/<id>{SUFFIX})"),
+    })
+}
+
+fn show(args: &Args) -> Outcome<ExitCode> {
+    let scope = scope_of(args)?;
+    let (way, others) = choose(&scope, args.way.as_deref())?;
+    let ledger = scope.ledger.clone();
+    let rel = scope.rel.clone();
+    let wanted: BTreeSet<Source> = way
+        .declaration()
+        .questions
+        .iter()
+        .flat_map(|q| q.from.iter().flatten())
+        .filter_map(|name| Source::parse(name))
+        .collect();
+    let evidence = Gatherer::new(scope).gather(&wanted);
+    let reading = way::read(way.declaration(), &evidence).map_err(|e| e.to_string())?;
+    if args.json {
+        let out = serde_json::json!({
+            "scope": rel,
+            "ledger": ledger,
+            "otherWays": others,
+            "reading": reading,
+        });
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&out).map_err(|e| e.to_string())?
+        );
+    } else {
+        print!("{}", render(&rel, &ledger, &others, &reading));
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+/// Record text on one terminal line: a control character could start a line of its own.
+fn plain(text: &str) -> String {
+    text.chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect()
+}
+
+fn state_words(state: State) -> &'static str {
+    match state {
+        State::Shown => "shown",
+        State::Said => "only said",
+        State::Open => "open: nobody has answered",
+        State::Unread => "unread: this device could not read the record",
+        State::NA => "not ours to answer",
+    }
+}
+
+fn render(scope: &str, ledger: &Path, others: &[String], reading: &Reading) -> String {
+    let mut out = String::new();
+    let mut line = |text: String| {
+        // Writing to a String cannot fail.
+        let _ = writeln!(out, "{}", plain(&text));
+    };
+    let scope = if scope.is_empty() { "." } else { scope };
+    line(format!(
+        "{scope}, read with `{}` ({})",
+        reading.way, reading.way_cid
+    ));
+    line(format!(
+        "What this device can see in its own records ({}), not what the network holds.",
+        ledger.display()
+    ));
+    line("A line is the word of whoever wrote it unless it says who vouched for it.".into());
+    for answer in &reading.answers {
+        line(String::new());
+        line(format!("{}  [{}]", answer.ask, state_words(answer.state)));
+        for found in &answer.lines {
+            let standing = match found.line.standing {
+                Standing::Shown => "shown",
+                Standing::Said => "said",
+                Standing::Contrary => "NOT HOLDING",
+            };
+            line(format!("  {standing}: {}", found.line.statement));
+            let mut about = vec![found.source.to_string()];
+            if let Word::Tended { by } = &found.word {
+                let by: Vec<&str> = by.iter().map(|s| s.as_str()).collect();
+                about.push(format!("vouched for by {}", by.join(", ")));
+            } else if let Some(author) = &found.line.author {
+                about.push(format!("the word of its author, {author}"));
+            }
+            about.extend(
+                found
+                    .line
+                    .inherited_from
+                    .iter()
+                    .map(|wider| format!("from {wider}")),
+            );
+            about.extend(found.line.as_of.iter().map(|at| format!("as of {at}")));
+            about.extend(found.line.at.clone());
+            about.push(found.line.record.to_string());
+            line(format!("      {}", about.join(" · ")));
+        }
+        for gap in &answer.gaps {
+            let kind = if gap.unread { "unread" } else { "open" };
+            line(format!("  {kind}: {}: {}", gap.source, gap.reason));
+        }
+        if let Some(reason) = &answer.not_ours {
+            line(format!("  {reason}"));
+        }
+    }
+    if !others.is_empty() {
+        line(String::new());
+        line(format!(
+            "Other ways to read it, none above another: {} (--way <id>)",
+            others.join(", ")
+        ));
+    }
+    out
+}
+
+/// A way named as a file, relative to where the person is or to the checkout.
+fn named_file(root: &Path, target: &str) -> PathBuf {
+    let here = PathBuf::from(target);
+    if here.exists() {
+        here.canonicalize().unwrap_or(here)
+    } else {
+        root.join(target)
+    }
+}
+
+fn check(args: &Args) -> Outcome<ExitCode> {
+    let target = args.target.as_deref().ok_or(USAGE)?;
+    let root = root_of(args)?;
+    let path = named_file(&root, target);
+    if !target.ends_with(SUFFIX) {
+        let signed = sign::read(&path)?;
+        describe(&signed.way)?;
+        println!("{}", signed_words(&signed));
+        return Ok(ExitCode::SUCCESS);
+    }
+    let way = load(&root, &path)?;
+    describe(&way)?;
+    let (signed, refused) = sign::kept_for(&ledger_of(args, &root)?, &way);
+    for one in &signed {
+        println!("{}", signed_words(one));
+    }
+    for why in &refused {
+        println!("  a kept signature does not verify: {}", plain(why));
+    }
+    if signed.is_empty() {
+        println!("  this device keeps no signature over this text");
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn describe(way: &WayDocument) -> Outcome<()> {
+    let declared = way.declaration();
+    println!(
+        "{}: a way with {} questions ({})",
+        plain(&declared.id),
+        declared.questions.len(),
+        declared.identity_cid().map_err(|e| e.to_string())?
+    );
+    for source in declared.unknown_sources() {
+        println!(
+            "  {}: this reader does not know this source, so it will read as unread",
+            plain(source)
+        );
+    }
+    Ok(())
+}
+
+fn signed_words(signed: &sign::Signed) -> String {
+    format!(
+        "  signed {} by the device {} ({}). That says which device spoke; it is not a steward's \
+         word, and nobody is bound by it.",
+        signed.at.to_rfc3339(),
+        signed.device,
+        signed.cid
+    )
+}
+
+fn sign_way(args: &Args) -> Outcome<ExitCode> {
+    let target = args.target.as_deref().ok_or(USAGE)?;
+    if !target.ends_with(SUFFIX) {
+        return Err(format!("{target}: a way's file name ends in {SUFFIX}"));
+    }
+    let root = root_of(args)?;
+    let home = ledger_of(args, &root)?;
+    let way = load(&root, &named_file(&root, target))?;
+    let place = Path::new(way.path())
+        .parent()
+        .unwrap_or_else(|| Path::new(""))
+        .to_string_lossy();
+    let collective = crate::flow::memory::offer::tending_collective(&home, &place)
+        .map_err(|e| e.to_string())?
+        .reference
+        .cid;
+    let collective = cid::Cid::try_from(collective.as_str()).map_err(|e| e.to_string())?;
+    let at = crate::device_key::resolve_path().map_err(|e| e.to_string())?;
+    // `load` and not `open`: signing with a key made this second would name a device nobody knows.
+    let key = crate::device_key::DeviceKey::load(&at).map_err(|e| {
+        format!(
+            "this device has no key it can sign with ({}: {e}). Nothing was signed. If somebody \
+             else holds your key, signing waits until they can be reached; the file is unchanged.",
+            at.display()
+        )
+    })?;
+    let epr = sign::sign(&way, collective, &key, chrono::Utc::now())?;
+    // Read it back the way a stranger would before saying it is signed.
+    let path = sign::keep(&home, &epr)?;
+    let signed = sign::read(&path)?;
+    println!(
+        "{}: signed and kept on this device",
+        plain(&way.declaration().id)
+    );
+    println!("{}", signed_words(&signed));
+    println!("  {}", path.display());
+    Ok(ExitCode::SUCCESS)
+}
+
+fn diff(args: &Args) -> Outcome<ExitCode> {
+    let scope = scope_of(args)?;
+    let rel = scope.rel.clone();
+    let mut gatherer = Gatherer::new(scope);
+    let makes = gatherer.makes()?;
+    let device = gatherer.device()?;
+    let mut follows = BTreeMap::new();
+    let mut channels = BTreeMap::new();
+    for made in &makes {
+        if let Some(found) = device.follow_of(made) {
+            follows.insert(made.name(), found.observed.clone());
+            channels.insert(made.name(), found.channel.clone());
+        }
+    }
+    let names: Vec<String> = makes.iter().map(evidence::Made::name).collect();
+    let drift = way::drift(&names, &follows);
+    if args.json {
+        let out = serde_json::json!({
+            "scope": rel, "device": device.manifest.to_string(), "drift": drift,
+        });
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&out).map_err(|e| e.to_string())?
+        );
+        return Ok(ExitCode::SUCCESS);
+    }
+    println!(
+        "What this device follows of what is made here (its own manifest {}).",
+        device.manifest
+    );
+    if drift.is_empty() {
+        println!("Nothing here is made for a device to follow.");
+    }
+    for item in &drift {
+        println!("{}", drift_words(item, &channels));
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn drift_words(item: &Drift, channels: &BTreeMap<String, String>) -> String {
+    let channel = |name: &str| {
+        channels.get(name).cloned().unwrap_or_else(|| {
+            if name.starts_with("app:") {
+                format!("{}<name>", evidence::APP_CHANNEL)
+            } else {
+                name.to_string()
+            }
+        })
+    };
+    match item {
+        Drift::NotFollowed { name } => format!(
+            "{name}: not followed. To choose it: epr device follow {}",
+            channel(name)
+        ),
+        Drift::NotObserved { name } => format!(
+            "{name}: followed ({}); which version runs is not observed",
+            channel(name)
+        ),
+        Drift::Behind {
+            name,
+            chosen,
+            running,
+        } => format!("{name}: this device chose {chosen} and runs {running}"),
+        Drift::Settled { name, running } => format!("{name}: followed, running {running}"),
+    }
+}
+
+#[cfg(test)]
+mod tests;

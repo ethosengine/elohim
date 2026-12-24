@@ -151,6 +151,16 @@ fn main() -> ExitCode {
             }
         };
     }
+    // `way` reads a directory through an authored list of questions. It renders its own lines.
+    if raw.first().map(String::as_str) == Some("way") {
+        return match elohim_epr_cli::way::run(&raw[1..]) {
+            Ok(code) => code,
+            Err(error) => {
+                eprintln!("epr way: {error}");
+                ExitCode::from(2)
+            }
+        };
+    }
     // `peer` is this device on its person's steward channel: `id`, the long-running `serve`, and
     // `status`. It renders its own lines, not a Report.
     #[cfg(feature = "peer")]

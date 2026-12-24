@@ -32,6 +32,9 @@
 //! lowest reach, the governing offer's CID), and the offer declaration that governs it — pure
 //! shapes; the offer's standing is read by `epr flow` from Steward verdicts.
 //!
+//! **Reading the whole** ([`way`]) is a lens over all of the above: authored questions, answered
+//! from records that already exist, each answer opening to its record. Computed, never stored.
+//!
 //! **Who is acting** ([`actor`]) is a fourth, orthogonal record: an [`actor::ActorClaim`] is an
 //! honor-system identity an agent registers *for itself, in flight*, session-scoped, superseded
 //! by appending rather than by mutation. It is deliberately not a field on the records above —
@@ -84,6 +87,7 @@ pub mod standing;
 pub mod stock;
 pub mod store;
 pub mod walk;
+pub mod way;
 
 #[cfg(feature = "sidecar")]
 pub use actor::{decode_actor_records, SidecarActorStore};
@@ -129,6 +133,7 @@ pub use stock::{
 pub use store::{decode_flow_records, SidecarFlowStore};
 pub use store::{FlowRecord, FlowStore, MemoryFlowStore};
 pub use walk::{FlowWalk, Frontier, Lineage};
+pub use way::{WayDeclaration, WayDocument};
 
 // Re-export the shared vocabulary so consumers need no direct elohim-epr dep for it.
 pub use elohim_epr::algedonic::{AlgedonicEvidence, AlgedonicKind};
