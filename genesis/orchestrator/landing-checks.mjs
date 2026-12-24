@@ -114,6 +114,10 @@ export const NOT_ASKED = Object.freeze({
   'epr-landing': 'an act of the pushing device after its gates; it never refuses',
   'ark-release': 'an act of the pushing device after its gates; it never refuses',
   'handover-record': 'only for a push to refs/heads/self/',
+  'lane-and-flow-store': 'whether berth and the flow store are there to take the lane: it belongs to a push to a shared branch, which landing-move.mjs refuses',
+  'lane-readiness': 'whether the lane would be confirmed now: it belongs to a push to a shared branch, which landing-move.mjs refuses',
+  'gate-stop': 'a stop asked for against the live gate run of a push: a receiver runs no gate, and landing-move.mjs refuses a shared branch',
+  'integration-lease': 'the lease on the lane: it belongs to a push to a shared branch, which landing-move.mjs refuses',
 });
 
 /**

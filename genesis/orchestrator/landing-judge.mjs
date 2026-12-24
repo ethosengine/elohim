@@ -1,10 +1,13 @@
 // What may a landing on a receiving device change? (Station F3-ready-off, rule 5.)
 //
-// Only the documents named here. A landing is judged by programs, rules and policy the receiving
-// device already holds, so nothing that is run, read as a rule or read as configuration may arrive
-// this way: it goes by the ordinary push. The list says what is allowed, not what is dangerous,
-// because nobody can finish a list of what is dangerous. To allow more, add one line and have it
-// reviewed: does any program run or obey such a file?
+// Only the documents named here. The list keeps programs, rules and configuration out: those go by the
+// ordinary push, because a landing is judged by the ones the receiving device already holds. The list
+// says what is allowed, not what is dangerous, because nobody can finish a list of what is dangerous.
+// To allow more, add one line and have it reviewed: does any program run or obey such a file?
+//
+// An allowed document can still have an effect. Gate tests quote some of these documents, and other
+// files cite them, so a landing can turn a gate red. Whether the gates still pass is not asked here:
+// it is the admission's question.
 //
 // The changed paths are read from Git's trees, never from a checkout: the pair's own difference, and
 // what each commit between the two changed, because some of a push's checks read single commits.
