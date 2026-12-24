@@ -5366,7 +5366,7 @@ None of these lets wrong bytes be kept, run or installed.
 - The axis name in the refusal of `admit_on` is not quoted.
 - No one test joins the look, the daemon's fetch and the status line.
 
-## Row 299 — berth says that a stored note was lost (OPEN; owner: unassigned; 2026-12-24)
+## Row 302 — berth says that a stored note was lost (OPEN; owner: unassigned; 2026-12-24)
 
 On 2026-12-23, with Shem's load average between 15 and 40, `berth say` printed "said here, but the note record did not
 reach this device's channel store: `epr flow note` did not write it" for notes the store did hold: part 1 of one file
@@ -5377,7 +5377,7 @@ likely cause is that the emit gives up before the store answers; that is not pro
 **Done when** berth, after a failed emit, reads the store for the note's dseq before it says that the note was lost,
 with a test that delays the store.
 
-## Row 300 — storage does not tally a vote that arrives from the network (OPEN; owner: Shem; 2026-12-24)
+## Row 303 — storage does not tally a vote that arrives from the network (OPEN; owner: Shem; 2026-12-24)
 
 Storage files a governance action under its content id and a vote names the action by its entry hash, so the vote is
 stored and no tally follows. The counts that the conductor's own functions give are not affected. The projector tests
