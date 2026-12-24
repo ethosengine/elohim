@@ -3447,6 +3447,8 @@ decisionPoints:
   - { path: elohim/eprfs/epr-cli/tests/flow_carry_admit.rs, testName: a_stop_that_looks_like_a_station_envelope_still_refuses, kind: integration }
   - { path: elohim/eprfs/epr-cli/tests/flow_halt.rs, testName: a_halt_reaches_the_other_device_which_may_lift_it, kind: integration }
   - { path: elohim/eprfs/epr-cli/tests/flow_halt.rs, testName: a_one_shot_fold_cut_short_lifts_no_stop, kind: integration }
+  - { path: elohim/eprfs/epr-cli/tests/flow_halt.rs, testName: after_a_one_shot_fold_cut_short_no_view_is_clear_until_a_whole_fold, kind: integration }
+  - { path: elohim/eprfs/epr-cli/tests/flow_halt.rs, testName: halt_says_who_has_not_answered_and_halts_shows_a_later_refusal, kind: integration }
 - name: mapping::map / mapping::readings
   kind: verdict-fn
   sourceLocation:

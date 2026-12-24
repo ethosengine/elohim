@@ -248,6 +248,58 @@ fn an_old_head_sent_again_leaves_the_last_fold_complete() {
     assert_eq!(channel.table().channel.advertised[&h.b.did], 9);
 }
 
+/// A device's clock ran fast, was set back, and the device went on. The head folded while it ran fast
+/// changes nothing when it is sent again after any later fold, or after this device restarts.
+#[test]
+fn a_folded_head_sent_again_after_a_clock_was_set_back_changes_nothing() {
+    let h = household();
+    let admission = h.admission();
+    let signed = |seq, label: &str, at| {
+        ChannelHead::sign(
+            h.b.did.clone(),
+            root(label),
+            seq,
+            at,
+            BTreeMap::new(),
+            &h.b.signer(),
+        )
+        .expect("signs")
+    };
+    let mut table = HeadTable::default();
+    let fold = |table: HeadTable, head: &ChannelHead| {
+        let mut channel = Channel::new(h.a.did.clone(), table);
+        assert_eq!(
+            channel.judge(head, &admission, &*h.verify),
+            HeadVerdict::Fold
+        );
+        channel.folded(head, 0, None, Default::default(), 1, Instant::now());
+        channel
+    };
+    let fast = signed(5, "r5", 1_000_000);
+    table = fold(table, &fast).table().clone();
+    let dir = tempfile::tempdir().expect("tempdir");
+    for seq in 6..30 {
+        let mut channel = fold(table, &signed(seq, &format!("r{seq}"), 1_000 - seq));
+        assert_eq!(
+            channel.judge(&fast, &admission, &*h.verify),
+            HeadVerdict::Rollback
+        );
+        assert_eq!(channel.table().channel.advertised[&h.b.did], seq);
+        channel.table().save(dir.path()).expect("saves");
+        table = HeadTable::load(dir.path()).expect("loads");
+    }
+    // One that counts again is still noticed, once its clock is above all that were folded.
+    let mut channel = Channel::new(h.a.did.clone(), table);
+    for (at, advertised) in [(1_000_000, 29), (1_000_001, 30)] {
+        channel.judge(&signed(1, "a new count", at), &admission, &*h.verify);
+        assert_eq!(channel.table().channel.advertised[&h.b.did], advertised);
+    }
+    // Once a head has that time or a later one, it alone is kept.
+    let caught_up = signed(31, "r31", 1_000_002);
+    let device = fold(channel.table().clone(), &caught_up).table().devices[&h.b.did].clone();
+    assert_eq!((device.at, device.highest_at), (1_000_002, None));
+}
+
 #[test]
 fn a_completed_head_and_its_coverage_share_one_atomic_table_write() {
     let h = household();

@@ -258,6 +258,7 @@ fn head() -> DeviceHead {
         seq: 7,
         root: BlobCid::compute(b"a root"),
         at: 1,
+        highest_at: None,
         folded: BTreeMap::new(),
         folded_at: NOW,
         events_folded: 2,
@@ -631,11 +632,6 @@ fn a_record_nobody_is_known_to_take_is_not_sent() {
     assert!(why(Some("me"), &[], 0).contains("no other device"));
     assert!(why(Some("me"), &["waiting", "waiting"], 2).contains("cut off"));
     assert_eq!(why(Some("me"), &["waiting", "waiting"], 1), "sent");
-    // Every device that could take it now has refused it, the first one silent or not.
-    assert!(why(Some("me"), &["refused", "refused"], 0).contains("refused the record"));
-    assert!(why(Some("me"), &["waiting", "refused"], 1).contains("refused the record"));
-    assert_eq!(why(Some("me"), &["waiting", "refused"], 0), "sent");
-    assert_eq!(why(Some("me"), &["refused", "folded"], 0), "sent");
 }
 
 /// Sent, and one device is asleep: the person reads that it is not stopped yet.

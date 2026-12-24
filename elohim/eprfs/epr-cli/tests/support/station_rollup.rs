@@ -133,6 +133,7 @@ mod household {
                 seq: 1,
                 root: channel,
                 at: folded_at - 1,
+                highest_at: None,
                 folded_at,
                 events_folded: 4,
                 folded: Default::default(),

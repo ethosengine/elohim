@@ -318,8 +318,10 @@ pub struct FoldStats {
     pub tasks: u64,
     /// Calls to `folded_from` made to build a device's lazy held-CID index.
     pub store_parses: u64,
-    /// Folds that listed a sibling's whole channel because the rules changed (design §9).
+    /// Folds that listed a sibling's whole channel and trusted nothing remembered of it.
     pub relists: u64,
+    /// Times a running daemon read the flow log to see which siblings' records it still holds.
+    pub coverage_checks: u64,
 }
 
 #[derive(Debug, Default)]
@@ -327,6 +329,7 @@ struct RunStats {
     tasks: AtomicU64,
     store_parses: AtomicU64,
     relists: AtomicU64,
+    coverage_checks: AtomicU64,
     #[cfg(feature = "testing")]
     index_flow_reads: AtomicU64,
     #[cfg(feature = "testing")]
@@ -502,11 +505,18 @@ pub struct PeerDaemon {
 ///
 /// The recorded coverage stays as it is until a whole fold completes, so a daemon that stops before
 /// then finds the same siblings again. A log that is unreadable, or no longer holds this device's
-/// own announced records, vouches for none of them.
-fn siblings_not_covered(flow: &SidecarFlowStore, table: &HeadTable) -> Vec<String> {
-    let store = lease_events(flow)
-        .ok()
-        .filter(|store| store.holds_own(table))
+/// own announced records, vouches for none of them. `own_lost` keeps that finding: only a person
+/// ends it, so while it lasts each sibling is judged by its own records again.
+fn siblings_not_covered(
+    flow: &SidecarFlowStore,
+    table: &HeadTable,
+    own_lost: &mut bool,
+) -> Vec<String> {
+    let store = lease_events(flow).ok();
+    let holds_own = store.as_ref().is_some_and(|store| store.holds_own(table));
+    let known_lost = std::mem::replace(own_lost, !holds_own);
+    let store = store
+        .filter(|_| holds_own || known_lost)
         // The default store was read from no log, so it covers nobody.
         .unwrap_or_default();
     table
@@ -743,11 +753,14 @@ impl PeerDaemon {
         } else {
             HashSet::new()
         };
-        relist.extend(siblings_not_covered(&flow, &table));
+        let mut own_lost = false;
+        relist.extend(siblings_not_covered(&flow, &table, &mut own_lost));
         let stats = Arc::new(RunStats::default());
         let run = Run {
             variant_check,
             relist,
+            own_lost,
+            coverage_checked: HashSet::new(),
             channel: Channel::new(config.device.clone(), table),
             admission,
             book,
@@ -832,6 +845,7 @@ impl PeerDaemon {
             tasks: self.stats.tasks.load(Ordering::Relaxed),
             store_parses: self.stats.store_parses.load(Ordering::Relaxed),
             relists: self.stats.relists.load(Ordering::Relaxed),
+            coverage_checks: self.stats.coverage_checks.load(Ordering::Relaxed),
         }
     }
 
@@ -1106,9 +1120,10 @@ fn ended(reason: impl Into<String>) -> PeerError {
 /// A fold task's result, back on the loop.
 struct FoldDone {
     head: ChannelHead,
-    /// Whether this fold listed the whole tree because the rules changed (design §9).
+    /// Whether this fold listed the whole tree because the device was in [`Run::relist`].
     relisted: bool,
-    recheck: bool,
+    /// Whether the index of what is held from the device was built from the log for this fold.
+    rebuilt: bool,
     /// The rules used inside this fold, which may no longer be current when it finishes.
     rules_digest: RulesDigest,
     result: Result<FoldReport, PeerError>,
@@ -1170,10 +1185,15 @@ fn conformance_store() -> Result<ConformanceStore, FetchGap> {
 
 struct Run {
     variant_check: Option<VariantCheck>,
-    /// The devices whose next fold lists their whole channel because the rules digest changed
-    /// since their last fold (design §9). Only the fold base is reset: `seq` and rollback state
-    /// are kept, and the held-CID filter still fetches only leaves not appended before.
+    /// The devices whose folds list their whole channel until one is whole: the rules digest
+    /// changed since their last fold (design §9), or the flow log may have lost their records. Only
+    /// the fold base is reset: `seq` and rollback state are kept, and the held-CID filter still
+    /// fetches only leaves not appended before.
     relist: HashSet<String>,
+    /// Whether the last coverage check found that the flow log lost this device's own records.
+    own_lost: bool,
+    /// The devices whose coverage was checked since the start or since their last failed fold.
+    coverage_checked: HashSet<String>,
     config: PeerConfig,
     channel: Channel,
     admission: SharedAdmission,
@@ -2885,11 +2905,20 @@ impl Run {
             return;
         }
         // The index of what is held from this device is built from the log again: after a start, or
-        // after a fold that failed. The log may be another one by now.
+        // after a fold that failed. The log may be another one by now, which is asked once: a
+        // device that repeats an unchanged head builds no index.
         let rebuilt = !self.held.contains_key(&head.device);
-        if rebuilt && !self.relist.contains(&head.device) {
-            self.relist
-                .extend(siblings_not_covered(&self.flow, self.channel.table()));
+        if rebuilt
+            && !self.relist.contains(&head.device)
+            && self.coverage_checked.insert(head.device.clone())
+        {
+            self.stats.coverage_checks.fetch_add(1, Ordering::Relaxed);
+            let table = self.channel.table();
+            let lost = siblings_not_covered(&self.flow, table, &mut self.own_lost);
+            self.relist.extend(lost);
+            if self.own_lost {
+                self.relist.insert(head.device.clone());
+            }
         }
         let relisted = self.relist.contains(&head.device);
         // Even an unchanged head needs one coverage check after restart if
@@ -3020,7 +3049,7 @@ impl Run {
             let _ = done.send(FoldDone {
                 head,
                 relisted,
-                recheck,
+                rebuilt,
                 rules_digest,
                 result,
             });
@@ -3034,7 +3063,7 @@ impl Run {
         FoldDone {
             head,
             relisted,
-            recheck,
+            rebuilt,
             rules_digest,
             result,
         }: FoldDone,
@@ -3071,12 +3100,11 @@ impl Run {
                 if rules_digest == self.config.rules.digest() {
                     self.reproject |= self.channel.unnack(&head.device, &report.outcome.held_cids);
                 }
-                if recheck && !report.complete {
-                    // Revisit prior refusals when the remaining batches are covered.
-                    self.held.remove(&head.device);
-                } else {
-                    self.held
-                        .insert(head.device.clone(), Arc::new(report.known.clone()));
+                self.held
+                    .insert(head.device.clone(), Arc::new(report.known.clone()));
+                if rebuilt && !report.complete {
+                    // What the log lost, and what was refused before, may be in the rest.
+                    self.relist.insert(head.device.clone());
                 }
                 let coverage = if report.complete {
                     Some(FoldCoverage {
@@ -3152,6 +3180,7 @@ impl Run {
             }
             Err(e) => {
                 self.held.remove(&head.device);
+                self.coverage_checked.remove(&head.device);
                 record_fold_failure(
                     self.channel.counters_mut(),
                     &head.device,
@@ -3237,6 +3266,7 @@ mod tests {
                 seq: 1,
                 root: root.clone(),
                 at: 1,
+                highest_at: None,
                 folded: Default::default(),
                 folded_at: 1,
                 events_folded: 0,
@@ -3247,7 +3277,7 @@ mod tests {
                 }),
             },
         );
-        let asked_again = |table: &HeadTable| siblings_not_covered(&flow, table).len();
+        let asked_again = |table: &HeadTable| siblings_not_covered(&flow, table, &mut false).len();
         assert_eq!(asked_again(&table), 0);
 
         // This device announced, and the table no longer says from which log.
@@ -3275,7 +3305,24 @@ mod tests {
         // It announced a record this log does not hold.
         table.own_log.push(announced(1, Some("lost".into())));
         assert_eq!(asked_again(&table), 1);
+        // Found once, that asks again only for a device whose own records are not all there.
+        let mut own_lost = false;
+        for asked in [1, 0, 0] {
+            let lost = siblings_not_covered(&flow, &table, &mut own_lost);
+            assert_eq!((lost.len(), own_lost), (asked, true));
+        }
+        let covered = |events| {
+            Some(FoldCoverage {
+                events,
+                log_offset: 0,
+            })
+        };
+        table.devices.get_mut("did:key:b").expect("b").coverage = covered(1);
+        assert_eq!(siblings_not_covered(&flow, &table, &mut own_lost).len(), 1);
+        table.devices.get_mut("did:key:b").expect("b").coverage = covered(0);
         table.own_log.pop();
+        assert!(siblings_not_covered(&flow, &table, &mut own_lost).is_empty());
+        assert!(!own_lost);
 
         std::fs::write(flow.log_path(), "{not a record\n").expect("the log is damaged");
         assert_eq!(asked_again(&table), 1);

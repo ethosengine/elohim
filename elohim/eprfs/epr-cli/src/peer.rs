@@ -4057,10 +4057,17 @@ pub fn fold(options: &Options, from: &str, root: &str) -> PeerResult<eprfs_peer:
     for line in missing_shape_lines(&allow) {
         eprintln!("epr flow fold: {line}");
     }
-    let since = HeadTable::load(&device.peer_dir)?
-        .devices
-        .get(from)
-        .map(|head| head.root.clone());
+    let mut table = HeadTable::load(&device.peer_dir)?;
+    let last = table.devices.get(from);
+    let since = last.map(|head| head.root.clone());
+    // Said before any row reaches the log: a fold that is killed, fails or is cut short leaves
+    // records of that device's missing here. No head folded so far is this number, so only the
+    // daemon's next whole fold ends it.
+    let unfolded = last.map_or(0, |head| head.seq).saturating_add(1);
+    let advertised = &mut table.channel.advertised;
+    let heard = advertised.get(from).copied();
+    advertised.insert(from.into(), heard.unwrap_or(0).max(unfolded));
+    table.save(&device.peer_dir)?;
     let key = PeerKey::load_or_generate(&device.peer_dir)?;
     let store = crate::flow::ledger_view::open_raw_for_crossing(&options.root)
         .map_err(|e| PeerCliError::Peer(PeerError::FlowStore(e)))?;
@@ -4101,6 +4108,12 @@ pub fn fold(options: &Options, from: &str, root: &str) -> PeerResult<eprfs_peer:
     nacks
         .quarantined
         .extend(report.quarantined.iter().map(|entry| entry.cid.to_string()));
+    if report.complete {
+        match heard {
+            Some(seq) => table.channel.advertised.insert(from.into(), seq),
+            None => table.channel.advertised.remove(from),
+        };
+    }
     table.save(&device.peer_dir)?;
     // Review of 592cddbc25, finding 9: a one-shot fold has no verified head sequence to cache a
     // statement under, so it says the binding still waits for the daemon.

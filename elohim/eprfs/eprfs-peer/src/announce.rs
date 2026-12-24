@@ -190,14 +190,18 @@ impl Channel {
     /// checked before the order, so a forged head with a high `seq` counts as forged.
     ///
     /// A device whose head table was lost counts from 1 again, and what it announces then is news
-    /// though its `seq` is not above the last folded. Such a head names another root and a later
-    /// `at`, and it leaves that device's last fold incomplete until a head of its is folded. `at`
-    /// is signed and is compared only with the same device's `at`, never with this clock.
+    /// though its `seq` is not above the last folded. Such a head names another root and an `at`
+    /// above every one folded from that device, and it leaves that device's last fold incomplete
+    /// until a head of its is folded. `at` is signed and is compared only with the same device's
+    /// `at`, never with this clock.
     ///
-    /// Whoever resends a head cannot change it. An old head was signed before the last folded one,
-    /// so resending it changes nothing here. It can count only where the device's clock was set back
-    /// between the two, and then only until that device's next fold. A device whose clock reads
-    /// earlier after the loss than its last folded head is not noticed until its `seq` climbs.
+    /// Whoever resends a head cannot change it, and one folded here before is never above the
+    /// highest `at`, so resending it changes nothing. A head never folded here can count after that
+    /// device's clock was set back, if it was signed before that with a higher `at`. Each time it is
+    /// resent it counts until the next fold, and that ends when a head with a higher `at` is folded.
+    /// A device that counts again with a clock below the highest `at` is not noticed until its
+    /// `seq` or its clock has climbed past. One that counts again while an older head of its with a
+    /// higher `seq` is being folded leaves no mark once that fold ends, until it announces again.
     pub fn judge(
         &mut self,
         head: &ChannelHead,
@@ -230,7 +234,8 @@ impl Channel {
                 .or_default();
             *advertised = (*advertised).max(head.seq);
             if let Some(last) = self.table.devices.get(&head.device) {
-                if head.seq <= last.seq && head.root != last.root && head.at > last.at {
+                let highest_at = last.highest_at.unwrap_or(last.at);
+                if head.seq <= last.seq && head.root != last.root && head.at > highest_at {
                     // One past the last folded, which only a fold can reach.
                     *advertised = (*advertised).max(last.seq.saturating_add(1));
                 }
@@ -284,6 +289,9 @@ impl Channel {
         let previous = self.table.devices.get(&head.device);
         let moved = previous.is_none_or(|previous| previous.root != head.root);
         let events_folded = previous.map_or(0, |previous| previous.events_folded) + appended;
+        let highest_at = previous
+            .map(|previous| previous.highest_at.unwrap_or(previous.at))
+            .filter(|highest| *highest > head.at);
         // An unchanged-root announcement names the same complete event set, so retain its prefix.
         // A moved root receives coverage only from the successful fold that verified it.
         let coverage = coverage.or_else(|| {
@@ -297,6 +305,7 @@ impl Channel {
                 seq: head.seq,
                 root: head.root.clone(),
                 at: head.at,
+                highest_at,
                 folded: head.folded.clone(),
                 folded_at,
                 events_folded,

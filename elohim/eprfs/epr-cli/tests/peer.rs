@@ -336,6 +336,7 @@ async fn flow_fold_folds_a_devices_channel_root_once_and_status_reads_it() {
             seq: 4,
             root: b_root.clone(),
             at: 1,
+            highest_at: None,
             folded: Default::default(),
             folded_at: 1,
             events_folded: 1,
@@ -534,6 +535,7 @@ fn peer_status_names_duplicate_sender_records_that_disable_coverage() {
             seq: 1,
             root: eprfs_core::BlobCid::compute(b"duplicate-covered-root"),
             at: 1,
+            highest_at: None,
             folded: Default::default(),
             folded_at: 1,
             events_folded: 1,
@@ -3121,6 +3123,7 @@ fn save_served_table(device: &Device, root: &Path, sibling: Option<(&str, u64)>)
                 .root()
                 .clone(),
                 at: folded_at - 1,
+                highest_at: None,
                 folded: Default::default(),
                 folded_at,
                 events_folded: 1,

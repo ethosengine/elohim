@@ -202,6 +202,7 @@ fn table(
                 seq: 9,
                 root: BlobCid::compute(device.as_bytes()),
                 at: folded_at,
+                highest_at: None,
                 folded,
                 folded_at,
                 events_folded: 1,

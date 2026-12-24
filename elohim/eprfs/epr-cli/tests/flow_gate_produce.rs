@@ -414,6 +414,7 @@ impl Carrier {
                 seq: 7,
                 root: BlobCid::compute(b"the carrier's channel root"),
                 at: 1,
+                highest_at: None,
                 folded: std::collections::BTreeMap::new(),
                 folded_at: 1,
                 events_folded: 1,

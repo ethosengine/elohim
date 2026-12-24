@@ -192,6 +192,25 @@ impl Device {
             .unwrap()
     }
 
+    /// `epr flow fold` of `root` from `other`, which serves at `port`.
+    fn folds_once(&self, other: &Device, port: u16, root: &str) -> Output {
+        self.command(&["flow", "fold", "--from", &other.key.did_key()])
+            .args(["--root", root, "--repo"])
+            .arg(self.root())
+            .arg("--policy")
+            .arg(self.policy(1))
+            .args(["--peer", &format!("{}@127.0.0.1:{port}", other.node_id())])
+            .output()
+            .unwrap()
+    }
+
+    /// Whether this device has folded whole at least `events` records from `other`.
+    fn holds(&self, other: &Device, events: u64) -> Option<()> {
+        let table = HeadTable::load(&self.peer_dir()).unwrap();
+        let coverage = table.devices.get(&other.key.did_key())?.coverage?;
+        (coverage.events >= events).then_some(())
+    }
+
     fn serve(&self, port: u16, other: &Device, remote: u16) -> Serving {
         let policy = self.policy(30);
         let mut child = self
@@ -650,21 +669,7 @@ fn a_one_shot_fold_cut_short_lifts_no_stop() {
         (last.last.as_ref() == Some(&second_cid)).then(|| last.root.to_string())
     });
 
-    let policy = b.policy(1);
-    let fold = b.epr(&[
-        "flow",
-        "fold",
-        "--from",
-        &a.key.did_key(),
-        "--root",
-        &root,
-        "--repo",
-        b.root().to_str().unwrap(),
-        "--policy",
-        policy.to_str().unwrap(),
-        "--peer",
-        &format!("{}@127.0.0.1:{pa}", a.node_id()),
-    ]);
+    let fold = b.folds_once(&a, pa, &root);
     let from_a = b.events();
     let from_a = from_a
         .iter()
@@ -688,6 +693,134 @@ fn a_one_shot_fold_cut_short_lifts_no_stop() {
         (standing(&b.halts().1) == [second_cid.clone()]).then_some(())
     });
     stops_in_status();
+}
+
+fn two_ports() -> [u16; 2] {
+    let ports = [0; 2].map(|_| UdpSocket::bind("127.0.0.1:0").unwrap());
+    ports.map(|port| port.local_addr().unwrap().port())
+}
+
+/// A one-shot fold that was cut short may have missed a stop, though this device knows of none.
+#[test]
+fn after_a_one_shot_fold_cut_short_no_view_is_clear_until_a_whole_fold() {
+    let (_keys, a, b) = household();
+    let [pa, pb] = two_ports();
+    let claim = |n: usize| {
+        let (_, mut event) = a.events().remove(0);
+        event.classified_as = vec![
+            "dev-landing:claim".into(),
+            String::new(),
+            "reason:claim".into(),
+            "measure:dev-berth-events@1".into(),
+            format!("env:dseq={n}"),
+        ];
+        FlowRecord::Event(event)
+    };
+    let _a_serves = a.serve(pa, &b, pb);
+    let (_, lifted) = a.halt("only to have one record");
+    let lifted = text(&lifted, "cid").to_string();
+    assert_eq!(code(&a.unhalt(&lifted, last(&lifted))), 3);
+    {
+        let _b_serves = b.serve(pb, &a, pa);
+        until("B has folded A whole", || b.holds(&a, 2));
+    }
+    assert_eq!(b.halts().0, 0);
+
+    let more: Vec<_> = (0..MAX_FOLD_EVENTS + 100).map(claim).collect();
+    let crossing = more.len() as u64 + 2;
+    SidecarFlowStore::open(a.root())
+        .unwrap()
+        .append_batch(more)
+        .unwrap();
+    // The device's own services may write records too.
+    let events = a.events().len() as u64;
+    let root = until("A announces them", || {
+        let table = HeadTable::load(&a.peer_dir()).unwrap();
+        let last = table.own_log.last()?;
+        (last.events >= events).then(|| last.root.to_string())
+    });
+    let fold = b.folds_once(&a, pa, &root);
+    assert!(said(&fold).contains("more remain"), "{}", said(&fold));
+    let (exit, halts) = b.halts();
+    assert_eq!(
+        (exit, &halts["answer"]),
+        (1, &"unknown".into()),
+        "{halts:#}"
+    );
+    assert_eq!(halts["unknown"][0]["device"], a.key.did_key());
+
+    {
+        let _b_serves = b.serve(pb, &a, pa);
+        until("B has folded the rest", || b.holds(&a, crossing));
+        let (exit, halts) = b.halts();
+        assert_eq!((exit, &halts["answer"]), (0, &"clear".into()), "{halts:#}");
+    }
+
+    // One that ends with an error says so too: the mark is there before the fold begins.
+    let absent = eprfs_core::BlobCid::compute_bytes(b"no root of A's").to_string();
+    assert_ne!(code(&b.folds_once(&a, pa, &absent)), 0);
+    let (exit, halts) = b.halts();
+    assert_eq!(
+        (exit, &halts["answer"]),
+        (1, &"unknown".into()),
+        "{halts:#}"
+    );
+}
+
+/// `halt` cannot know yet whether a device takes the record. `halts` says so once that device has
+/// answered. B announces a refusal such as an older `epr` would record: this one refuses no stop.
+#[test]
+fn halt_says_who_has_not_answered_and_halts_shows_a_later_refusal() {
+    let (_keys, a, b) = household();
+    let [pa, pb] = two_ports();
+    let _a_serves = a.serve(pa, &b, pb);
+    {
+        let _b_serves = b.serve(pb, &a, pa);
+        until("A has folded B's head", || a.holds(&b, 0));
+        until("B has folded A's head", || b.holds(&a, 0));
+    }
+    let out = a.epr(&["flow", "halt", "--why", "a red ref moved"]);
+    assert_eq!(code(&out), 0, "{}", said(&out));
+    let waiting = format!(
+        "  {}  waiting\n    it has not answered yet; ",
+        b.key.did_key()
+    );
+    let later = "`epr flow halts` shows later whether it took or refused the record";
+    assert!(said(&out).contains(&(waiting + later)), "{}", said(&out));
+    let halt = text(&a.halts().1["halts"][0], "cid").to_string();
+
+    let mut table = HeadTable::load(&b.peer_dir()).unwrap();
+    let nacks = table.nacks.entry(a.key.did_key()).or_default();
+    // Listed so, it stays refused though this `epr` could take it.
+    nacks.quarantined.insert(halt.clone());
+    table.save(&b.peer_dir()).unwrap();
+    let _b_serves = b.serve(pb, &a, pa);
+    let halts = until("A hears the refusal", || {
+        let halts = a.halts().1;
+        (halts["halts"][0]["devices"][0]["state"] == "refused").then_some(halts)
+    });
+    assert_eq!(halts["halts"][0]["cid"], halt);
+    assert_eq!(halts["halts"][0]["devices"][0]["device"], b.key.did_key());
+    let told = said(&a.epr(&["flow", "halts"]));
+    let refused = format!("  {}  refused\n", b.key.did_key());
+    assert!(told.contains(&refused), "{told}");
+
+    // An unhalt ends the halt here, so only the other device can say how it stands there.
+    let mut lift = a.command(&["flow", "unhalt", &halt, "--why", "looked at it"]);
+    let (mut person, terminal) = terminal();
+    let child = lift
+        .stdin(Stdio::from(terminal))
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    writeln!(person, "{}", last(&halt)).unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert!(
+        said(&out).contains("`epr flow halts` on that device shows whether the stop still stands"),
+        "{}",
+        said(&out)
+    );
 }
 
 /// One device stops the other, and the other lifts it, under a policy that lists neither kind.

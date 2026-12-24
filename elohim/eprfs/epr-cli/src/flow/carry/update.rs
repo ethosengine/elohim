@@ -1246,6 +1246,7 @@ mod tests {
             seq,
             root: eprfs_core::BlobCid::compute(root),
             at: 1,
+            highest_at: None,
             folded: BTreeMap::new(),
             folded_at,
             events_folded: 1,

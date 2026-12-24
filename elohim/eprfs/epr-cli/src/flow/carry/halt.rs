@@ -55,8 +55,8 @@ use crate::flow::{
 
 pub(in crate::flow) const HALT_USAGE: &str = "epr flow halt --why <one line> [--json] \
     (stop peer landing on every device of yours; exit 0 `epr peer serve` took it into a head it \
-    signed to announce, 3 recorded here and not sent, 2 not recorded. The answer says which devices \
-    hold it. A device that is cut off stops when it next hears this one)";
+    signed to announce, 3 recorded here and not sent, 2 not recorded. `epr flow halts` says later \
+    which devices hold it. A device that is cut off stops when it next hears this one)";
 pub(in crate::flow) const HALTS_USAGE: &str = "epr flow halts [--json] \
     (exit 0 clear, 3 halted, 1 unknown, 2 unreadable)";
 pub(in crate::flow) const UNHALT_USAGE: &str =
@@ -74,24 +74,29 @@ const NO_ROSTER: &str =
     "this workspace stands on no roster, so it cannot say which devices to hear";
 const NO_STORE: &str = "this device's head table names no served store, so the log read here may not \
     be the one that holds a stop; this ends when `epr peer serve` has run on this device's checkout";
-const NO_LOG: &str = "the flow log this device serves is gone. Put it back if there is a copy. If \
-    not, start `epr peer serve`: it begins an empty one and asks the other devices for their records";
+const NO_LOG: &str = "the flow log this device serves is gone. If there is a copy, put it in \
+    that place, never joined to another log. If not, start `epr peer serve`: it begins an empty one and asks the other devices for their records";
 const NO_POLICY: &str = "the pool policy this device uses cannot be read, or names no \
     `berth.channel.freshness_s`, so it cannot say which devices are silent; this ends when it can";
 const REFUSED_HERE: &str = "a record of its was refused or quarantined here, and `nacks` in this \
-    device's heads.json lists it. A refused one clears by itself only when this device's rules admit \
-    it, that device still offers it, and `epr peer serve`, restarted under those rules, lists that \
-    device's records again. Any other stays until a person at this device acts: look at it, on that \
-    device or, if quarantined, in `quarantine` beside heads.json; stop `epr peer serve`; remove its \
-    CID from `nacks`; start it again";
+    device's heads.json lists it. Look at it, on that device or, if quarantined, in `quarantine` \
+    beside heads.json. While that device still offers it, do not take it out of `nacks`: that only \
+    hides the doubt until the device's next record, and then it is back, until this device's rules \
+    admit it. A refused one then clears by itself \
+    when `epr peer serve` next folds from that device. One that device no longer offers, or a \
+    quarantined one this epr can read by now, stays until a person at this device acts: stop \
+    `epr peer serve`; remove its CID from `nacks`; start it again";
 const NOT_FOLDED: &str =
-    "a head heard from it is not folded here. This ends when that device is on, \
-    this one reaches it and the fold completes, or when the roster no longer admits that device";
+    "a head heard from it is not folded here, or `epr flow fold` from it did not \
+    finish. This ends when that device is on, this one reaches it and `epr peer serve` completes the \
+    fold, or when the roster no longer admits that device";
 const NOT_COVERED: &str = "this device's flow log does not hold what its last fold from that \
-    device recorded; restarting `epr peer serve` lists that device's records again";
+    device recorded; restarting `epr peer serve` lists that device's records again. If that does not \
+    end it, a record of that device's is in the log twice, as when two logs were joined: a person must \
+    stop `epr peer serve`, take the second copy out of the log and start it again";
 const OWN_LOG_LOST: &str = "this device's flow log does not hold what this device announced from \
     it, so a stop recorded here may be lost. A person at this device must act, in this order: stop \
-    `epr peer serve`; put the lost log back if there is one; record again with `epr flow halt` any \
+    `epr peer serve`; if there is a copy of the lost log, put it in place of this one, never joined to it; record again with `epr flow halt` any \
     stop the log in place lacks; remove `own_log` from heads.json; start `epr peer serve`. Left \
     alone, this check stops seeing the loss after 1,024 more announced roots, and the stop is still \
     lost";
@@ -539,6 +544,14 @@ impl Recorded {
         ];
         for device in &self.devices {
             lines.push(format!("  {}  {}", device.device, device.state));
+            if device.state == "waiting" {
+                let later = if self.kind == "halt" {
+                    "`epr flow halts` shows later whether it took or refused the record"
+                } else {
+                    "`epr flow halts` on that device shows whether the stop still stands there"
+                };
+                lines.push(format!("    it has not answered yet; {later}"));
+            }
         }
         for silent in &self.not_heard {
             lines.push(format!(
@@ -743,17 +756,13 @@ fn recorded(root: &Path, kind: &'static str, cid: &Cid) -> Recorded {
     }
 }
 
-/// Why an announced record still reaches no other device, as far as this one can tell.
+/// Why an announced record still reaches no other device, as far as this one can tell. Whether one
+/// refuses it cannot be known yet: `epr flow halts` shows that once the device has answered.
 fn nobody_takes_it(
     me: Option<&str>,
     devices: &[Reception],
     not_heard: &[NotHeard],
 ) -> Option<&'static str> {
-    let mut heard = devices.iter().filter(|device| {
-        not_heard
-            .iter()
-            .all(|silent| silent.device != device.device)
-    });
     if me.is_none() {
         Some(
             "this device stands on no roster it can read, so no other device is known to accept its \
@@ -765,11 +774,6 @@ fn nobody_takes_it(
         Some(
             "this device has not heard any of your other devices of late, so it may be cut off; the \
              record takes effect on each when that device next hears this one",
-        )
-    } else if heard.all(|device| device.state == "refused") {
-        Some(
-            "every other device heard of late refused the record; run the same command on each of \
-             them",
         )
     } else {
         None

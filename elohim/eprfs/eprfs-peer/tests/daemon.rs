@@ -3378,6 +3378,18 @@ async fn both_stops_come_back(three: Three, stops: [cid::Cid; 2]) {
     }
 }
 
+/// Another record of `via`'s, as long as `line`, which holds a halt with `env`.
+fn in_place_of(line: &str, via: &str, env: Vec<String>) -> String {
+    let mut event = event_with("dev-landing@1", "land", env);
+    event.classified_as.push(format!("via:{via}"));
+    let scratch = Checkout::new();
+    scratch.append(event);
+    let other = std::fs::read_to_string(scratch.store().log_path()).unwrap();
+    let other = other.trim_end().to_string();
+    assert_eq!(other.len(), line.len());
+    other
+}
+
 /// B's fold failed and C's did not. The log lost both their stops, so both are asked again.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_log_replaced_under_a_running_daemon_brings_every_siblings_stop_back() {
@@ -3395,19 +3407,407 @@ async fn a_replaced_log_whose_count_agrees_still_brings_the_stop_back() {
                 if !(line.contains(&format!("via:{b_did}")) && line.contains("reason:halt")) {
                     return line.clone();
                 }
-                let mut event = event_with("dev-landing@1", "land", Vec::new());
-                event.classified_as.push(format!("via:{b_did}"));
-                let scratch = Checkout::new();
-                scratch.append(event);
-                let other = std::fs::read_to_string(scratch.store().log_path()).unwrap();
-                let other = other.trim_end().to_string();
-                assert_eq!(other.len(), line.len());
-                other
+                in_place_of(line, b_did, Vec::new())
             })
             .collect()
     })
     .await;
     both_stops_come_back(three, stops).await;
+}
+
+/// A sibling moved by hand: it serves the roots it projects and announces only what it is told to.
+struct ByHand {
+    device: Device,
+    checkout: Checkout,
+    store: Arc<ChannelStore>,
+    _router: Router,
+    gossip: iroh_gossip::Gossip,
+    topic: Option<(iroh_gossip::GossipSender, iroh_gossip::GossipReceiver)>,
+    _key: tempfile::TempDir,
+}
+
+impl ByHand {
+    /// Serve what the checkout holds now, and give its root.
+    fn root(&self) -> eprfs_core::BlobCid {
+        let mut allow = policy();
+        allow["berth"]["channel"]["crosses"]["gate-verdict@1"] = serde_json::json!(["verdict"]);
+        let allow = CrossingAllowList::from_policy(&allow, &eprfs_peer::ShapeRegistry::none())
+            .expect("policy");
+        let tree = eprfs_peer::project_channel(&self.checkout.store(), &allow).expect("projects");
+        self.store.install(&tree);
+        tree.root().clone()
+    }
+
+    async fn says(&self, seq: u64, root: &eprfs_core::BlobCid) {
+        let head = ChannelHead::sign(
+            self.device.did.clone(),
+            root.clone(),
+            seq,
+            seq,
+            Default::default(),
+            &self.device.signer(),
+        )
+        .expect("signs");
+        let (sender, _) = self.topic.as_ref().expect("on the topic");
+        sender
+            .broadcast(head.to_wire().expect("wire").into())
+            .await
+            .expect("the head is sent");
+    }
+}
+
+/// A's daemon with siblings B and C moved by hand. `prepare` gives A the state it starts with.
+async fn with_siblings_by_hand(
+    prepare: impl FnOnce(&Side, &[ByHand; 2]),
+) -> (Side, PeerDaemon, [ByHand; 2]) {
+    let a = device("DeviceA", 1);
+    let key_dir = tempfile::tempdir().expect("A key dir");
+    let key_a = load_key(key_dir.path());
+    let id_a = key_a.node_id();
+    let names = [("DeviceB", 2), ("DeviceC", 3)];
+    let dirs = [(); 2].map(|()| tempfile::tempdir().expect("key dir"));
+    let mut rows = vec![genesis(&a), endpoint_row(&a, &a, &key_a)];
+    for ((name, seed), dir) in names.iter().zip(&dirs) {
+        let sibling = device(name, *seed);
+        rows.push(binding(&a, &sibling));
+        rows.push(endpoint_row(&a, &sibling, &load_key(dir.path())));
+    }
+    let siblings = names.map(|(name, seed)| device(name, seed));
+    let known = verifier(&[&a, &siblings[0], &siblings[1]]);
+    let admission = Arc::new(RwLock::new(eprfs_peer::Admission::from_roster(
+        &rows, &a.did, &*known,
+    )));
+    let port = free_port();
+    let mut by_hand = Vec::new();
+    let mut addrs = Vec::new();
+    for (device, dir) in siblings.into_iter().zip(dirs) {
+        let endpoint = eprfs_peer::bind(
+            &load_key(dir.path()),
+            None,
+            vec![TIER_ALPN.to_vec(), iroh_gossip::ALPN.to_vec()],
+        )
+        .await
+        .expect("bind");
+        addrs.push(support::loopback(&endpoint));
+        endpoint.address_lookup().expect("open endpoint").add(
+            iroh::address_lookup::MemoryLookup::from_endpoint_info([
+                iroh::EndpointAddr::new(id_a).with_ip_addr(std::net::SocketAddr::V4(local(port)))
+            ]),
+        );
+        let gossip = iroh_gossip::Gossip::builder().spawn(endpoint.clone());
+        let store = Arc::new(ChannelStore::default());
+        let tier = TierProtocol::new(
+            eprfs_peer::channel_tier_id(),
+            store.clone(),
+            admission.clone(),
+            TierLimits::default(),
+        )
+        .expect("tier");
+        by_hand.push(ByHand {
+            device,
+            checkout: Checkout::new(),
+            store,
+            _router: Router::builder(endpoint)
+                .accept(TIER_ALPN, tier)
+                .accept(iroh_gossip::ALPN, gossip.clone())
+                .spawn(),
+            gossip,
+            topic: None,
+            _key: dir,
+        });
+    }
+    let Ok(mut by_hand): Result<[ByHand; 2], _> = by_hand.try_into() else {
+        panic!("two siblings");
+    };
+    let side = Side::new(&rows);
+    prepare(&side, &by_hand);
+    let devices = [&a, &by_hand[0].device, &by_hand[1].device];
+    let cfg = config(&a, &a.did, key_a, &side, &devices, addrs, local(port));
+    let daemon = PeerDaemon::start(cfg).await.expect("A starts");
+    for sibling in &mut by_hand {
+        let (sender, mut receiver) = sibling
+            .gossip
+            .subscribe(eprfs_peer::topic_for(&a.did), vec![id_a])
+            .await
+            .expect("joins")
+            .split();
+        tokio::time::timeout(WITHIN, async {
+            while !receiver.neighbors().any(|node| node == id_a) {
+                receiver
+                    .next()
+                    .await
+                    .expect("the topic stays open")
+                    .expect("an event");
+            }
+        })
+        .await
+        .expect("A is a neighbour");
+        sibling.topic = Some((sender, receiver));
+    }
+    (side, daemon, by_hand)
+}
+
+async fn heard_whole(a: &Side, sibling: &ByHand, seq: u64) {
+    eventually("A folds the head", || {
+        a.table()
+            .devices
+            .get(&sibling.device.did)
+            .is_some_and(|head| head.seq == seq)
+    })
+    .await;
+}
+
+/// A already folded one record of `sibling`'s, and served root, as its head `seq` 1.
+fn folded_before(a: &Side, sibling: &ByHand, mut held: elohim_epr_rea::FlowEvent) {
+    let root = sibling.root();
+    held.classified_as
+        .push(format!("via:{}", sibling.device.did));
+    a.checkout.append(held);
+    let mut table = HeadTable::default();
+    let end = std::fs::metadata(a.checkout.store().log_path())
+        .unwrap()
+        .len();
+    table.devices.insert(
+        sibling.device.did.clone(),
+        eprfs_peer::DeviceHead {
+            seq: 1,
+            root,
+            at: 1,
+            highest_at: None,
+            folded: Default::default(),
+            folded_at: 1,
+            events_folded: 1,
+            nack: Default::default(),
+            coverage: Some(eprfs_peer::FoldCoverage {
+                events: 1,
+                log_offset: end,
+            }),
+        },
+    );
+    table.save(a.state.path()).unwrap();
+}
+
+/// B has nothing new after A's restart. A looks through its log once, not at each head B repeats.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_quiet_siblings_repeated_heads_cost_one_reading_of_the_log() {
+    let (a, daemon, [b, _c]) = with_siblings_by_hand(|a, [b, _]| {
+        let record = berth_event("claim", "cargo", "sb", "1.0");
+        b.checkout.append(record.clone());
+        folded_before(a, b, record);
+    })
+    .await;
+    let root = b.root();
+    for seq in 2..6 {
+        b.says(seq, &root).await;
+        heard_whole(&a, &b, seq).await;
+    }
+    let stats = daemon.fold_stats();
+    assert_eq!((stats.coverage_checks, stats.tasks), (1, 0));
+    // A fold that fails has it looked through once more.
+    b.says(6, &eprfs_core::BlobCid::compute(b"a root nobody serves"))
+        .await;
+    eventually("the fold fails", || a.table().channel.fold_failures == 1).await;
+    for seq in 7..9 {
+        b.says(seq, &root).await;
+        heard_whole(&a, &b, seq).await;
+    }
+    let stats = daemon.fold_stats();
+    assert_eq!((stats.coverage_checks, stats.tasks), (2, 1));
+    daemon.shutdown().await;
+}
+
+/// A's log lost a record of A's own, which only a person can repair. Until then B's folds fail now
+/// and again. Each failure lists B whole once more, and C, listed whole already, never again.
+#[tokio::test(flavor = "multi_thread")]
+async fn while_the_own_log_is_lost_only_the_sibling_that_fails_is_listed_again() {
+    let (a, daemon, [b, c]) = with_siblings_by_hand(|a, siblings| {
+        for sibling in siblings {
+            sibling
+                .checkout
+                .append(berth_event("claim", "cargo", "s", "1.0"));
+        }
+        let mut table = HeadTable::default();
+        table.own_log.push(eprfs_peer::OwnAnnounce {
+            seq: 1,
+            root: eprfs_core::BlobCid::compute(b"an own root"),
+            at: 1,
+            events: 1,
+            last: Some("lost".into()),
+        });
+        table.save(a.state.path()).unwrap();
+    })
+    .await;
+    let (root_b, root_c) = (b.root(), c.root());
+    let relists = || daemon.fold_stats().relists;
+    b.says(1, &root_b).await;
+    heard_whole(&a, &b, 1).await;
+    c.says(1, &root_c).await;
+    heard_whole(&a, &c, 1).await;
+    assert_eq!(relists(), 2, "each is listed whole once");
+    for round in 1..4 {
+        let seq = 2 * round;
+        b.says(seq, &eprfs_core::BlobCid::compute(b"a root nobody serves"))
+            .await;
+        eventually("B's fold fails", || {
+            a.table().channel.fold_failures == round
+        })
+        .await;
+        b.says(seq + 1, &root_b).await;
+        heard_whole(&a, &b, seq + 1).await;
+        assert_eq!(relists(), 2 + round, "B is listed whole again");
+        c.says(round + 1, &root_c).await;
+        heard_whole(&a, &c, round + 1).await;
+        assert_eq!(relists(), 2 + round, "C is not");
+    }
+    daemon.shutdown().await;
+}
+
+/// A failed fold makes A build its index of B's records again, from a log that lost B's stop and
+/// holds another record in its place, so its count agrees. The first fold after that is cut short
+/// before it reaches the stop. The stop still comes.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_first_fold_cut_short_still_brings_the_lost_record() {
+    let name =
+        |event: &elohim_epr_rea::FlowEvent| elohim_epr_rea::atom_cid(event).unwrap().to_string();
+    let claims = |resource: &'static str| {
+        (0..).map(move |n| berth_event("claim", resource, "sb", &format!("{n}.0")))
+    };
+    // Of many, the one whose name comes last, so that a fold cut short does not reach it.
+    let env = |n: u32| vec![format!("env:n={n}")];
+    let (n, stop) = (100..600)
+        .map(|n| (n, event_with("dev-landing@1", "halt", env(n))))
+        .max_by_key(|(_, event)| name(event))
+        .unwrap();
+    // It is written after the stop, so A never announces a log that ends with the stop.
+    let after = claims("after")
+        .find(|event| name(event) > name(&stop))
+        .unwrap();
+    let (a, daemon, [b, _c]) = with_siblings_by_hand(|_, _| {}).await;
+    b.checkout.append(stop.clone());
+    b.checkout.append(after);
+    b.says(1, &b.root()).await;
+    heard_whole(&a, &b, 1).await;
+    let log = a.checkout.store().log_path().to_path_buf();
+    let replaced: String = std::fs::read_to_string(&log)
+        .unwrap()
+        .lines()
+        .map(|line| {
+            if line.contains("reason:halt") {
+                in_place_of(line, &b.device.did, env(n)) + "\n"
+            } else {
+                line.to_string() + "\n"
+            }
+        })
+        .collect();
+    write_atomically(&log, replaced.as_bytes());
+    b.says(2, &eprfs_core::BlobCid::compute(b"a root nobody serves"))
+        .await;
+    eventually("the fold fails", || a.table().channel.fold_failures == 1).await;
+
+    let more: Vec<_> = claims("cargo")
+        .filter(|event| name(event) < name(&stop))
+        .take(eprfs_peer::MAX_FOLD_EVENTS + 10)
+        .map(FlowRecord::Event)
+        .collect();
+    b.checkout.store().append_batch(more).unwrap();
+    let held = || eprfs_peer::folded_from(&a.checkout.store(), &b.device.did).unwrap();
+    let stop = elohim_epr_rea::atom_cid(&stop).unwrap();
+    b.says(3, &b.root()).await;
+    eventually("the next fold is cut short", || {
+        held().len() == 2 + eprfs_peer::MAX_FOLD_EVENTS
+    })
+    .await;
+    assert!(!held().contains(&stop));
+    assert_eq!(daemon.fold_stats().relists, 0, "the log seemed whole");
+    b.checkout
+        .append(berth_event("release", "cargo", "sb", "9.0"));
+    // A head heard while a fold is in flight waits for it, so one is enough.
+    b.says(4, &b.root()).await;
+    heard_whole(&a, &b, 4).await;
+    assert!(held().contains(&stop));
+    daemon.shutdown().await;
+}
+
+/// What `epr flow halts` tells a person to do about a refused or quarantined record: stop the
+/// daemon, take the record out of `nacks`, start it again.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refused_record_taken_out_of_nacks_comes_back_while_it_is_offered() {
+    let mut s = skewed();
+    let policy_b = s.cfg_b.as_ref().unwrap().policy.clone().unwrap();
+    let (mut daemon_a, daemon_b, verdict) = refused_under_narrow_rules(&mut s).await;
+    let too_large = "x".repeat(eprfs_peer::MAX_EVENT_BYTES);
+    let unread = s.side_b.checkout.append(event_with(
+        "gate-verdict@1",
+        "verdict",
+        vec![format!("env:large={too_large}")],
+    ));
+    let b_did = s.b.did.clone();
+    let nacks = || {
+        s.side_a
+            .table()
+            .nacks
+            .get(&b_did)
+            .cloned()
+            .unwrap_or_default()
+    };
+    let both = || {
+        let nacks = nacks();
+        nacks.refused.contains(&verdict.to_string())
+            && nacks.quarantined.contains(&unread.to_string())
+    };
+    eventually("A quarantines the other", both).await;
+    let mut said = 1;
+    let mut appended = |resource: &str| {
+        said += 1;
+        s.side_b
+            .checkout
+            .append(berth_event("claim", resource, "sb", &format!("{said}.0")))
+    };
+    let folded = |cid: cid::Cid| {
+        eprfs_peer::folded_from(&s.side_a.checkout.store(), &b_did)
+            .unwrap()
+            .contains(&cid)
+    };
+    for offered in [true, false] {
+        if !offered {
+            write_atomically(
+                &policy_b,
+                &serde_json::to_vec_pretty(&narrow_policy()).unwrap(),
+            );
+            let digest = Rules::from_policy(&narrow_policy(), &eprfs_peer::ShapeRegistry::none())
+                .unwrap()
+                .digest();
+            eventually("B no longer offers them", || {
+                s.side_b
+                    .table()
+                    .rules
+                    .is_some_and(|rules| rules.digest == digest)
+            })
+            .await;
+        }
+        daemon_a.shutdown().await;
+        let mut table = s.side_a.table();
+        table.nacks.remove(&b_did);
+        table.save(s.side_a.state.path()).unwrap();
+        let mut cfg = load_key_again(&s);
+        cfg.rules =
+            Rules::from_policy_file(s.policy_a.path(), &eprfs_peer::ShapeRegistry::none()).unwrap();
+        daemon_a = PeerDaemon::start(cfg).await.expect("A restarts");
+        let next = appended("cargo");
+        eventually("A folds B's next record", || folded(next)).await;
+        if offered {
+            eventually("both are back", both).await;
+        } else {
+            eventually("A's fold is whole", || {
+                let table = s.side_a.table();
+                table.channel.advertised.get(&b_did) == Some(&table.devices[&b_did].seq)
+            })
+            .await;
+            assert_eq!(nacks(), Default::default());
+        }
+    }
+    daemon_a.shutdown().await;
+    daemon_b.shutdown().await;
 }
 
 /// A's restart configuration: the same key, state, checkout and port.

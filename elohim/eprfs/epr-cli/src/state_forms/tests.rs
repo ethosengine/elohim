@@ -590,6 +590,7 @@ fn head_table() -> Vec<u8> {
                     seq: 7,
                     root: blob("other root"),
                     at: 1_700_000_000_000,
+                    highest_at: None,
                     folded: folded(),
                     folded_at: 1_700_000_000_000,
                     events_folded: 5,

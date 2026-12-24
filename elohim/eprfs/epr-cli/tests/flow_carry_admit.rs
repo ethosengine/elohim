@@ -3542,6 +3542,7 @@ fn whole_view(signer: &str, folded_at: DateTime<Utc>) -> eprfs_peer::HeadTable {
             seq: 7,
             root: eprfs_core::BlobCid::compute(b"the signer's channel root"),
             at: 1,
+            highest_at: None,
             folded: BTreeMap::new(),
             folded_at: u64::try_from(folded_at.timestamp_millis()).unwrap(),
             events_folded: 1,
