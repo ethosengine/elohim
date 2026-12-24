@@ -294,16 +294,19 @@ fn the_bundle_is_held_by_two_of_the_spaces_sources_before_anyone_signs() {
 #[test]
 fn what_is_handed_over_is_what_its_address_says_and_decodes() {
     let proposal = World::passing().proposal();
+    // Both are well formed, and neither is what lives at the address.
+    let mut bundle = proposal.bundle.clone();
+    bundle.observed_k += 1;
     let mut world = World::passing().handed(&proposal);
     let held = world.bundles.get_mut(&proposal.bundle_cid).expect("held");
-    held.bytes.push(0);
-    assert_eq!(
-        unmeasured(world.signs("eli", &proposal)).source,
-        "the bundle".into()
-    );
+    held.bytes = encode(&bundle).expect("encodes").1;
+    let short = unmeasured(world.signs("eli", &proposal));
+    assert_eq!(short.source, "the bundle".into());
 
+    let mut decision = proposal.decision.clone();
+    decision.read_at -= 1;
+    let other = encode(&decision).expect("encodes").1;
     let mut world = World::passing().handed(&proposal);
-    let other = proposal.bundle_bytes.clone();
     world.decisions.insert(proposal.decision_cid.clone(), other);
     let short = unmeasured(world.signs("eli", &proposal));
     assert_eq!(short.source, "the decision".into());
