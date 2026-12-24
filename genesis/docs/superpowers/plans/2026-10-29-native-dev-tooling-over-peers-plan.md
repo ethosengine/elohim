@@ -513,6 +513,20 @@ and F3-submodules, appended at the end of this section.
 
 - [ ] **F3 — a landing holds dev-integration only for the compare-and-set window, and the forge is a fast-forward-only mirror (S1b with D3)** (serves sprint-lands-each-closure-once)
 
+State, 2026-12-24: F3-recovery is accepted. On two machines it rehearsed the partition and the fast-forward mirror on
+disposable refs, and ten holds of the real lane give a p90 of 61.3 s. Still missing: a landing made while the forge is
+unreachable, and a live tool that applies the mirror rule, which today is fixture code. The remaining build is its own
+station, F3-ready-off, and everything in it stays switched off. F3 closes after the steward switches live landing on and
+one real landing on `dev` is made that way.
+
+- [ ] **F3-ready-off — every part a live landing needs is built, tried on disposable refs and switched off** (serves sprint-lands-each-closure-once)
+
+Agreed split, 2026-12-24. ThinkPad: the script that moves the ref, the gate selection, the mirror rule in a live tool and
+the landing with the forge unreachable. Shem: the admission rules in `flow/carry/update.rs`, with a grant's Commitment and
+a revocation made to cross between devices, which neither does today. Ethosengine: the stop any device can pull. Each part
+is reviewed by a session that did not write it. Gates are selected from the predecessor and the candidate together, so a
+candidate cannot drop a gate by editing its own manifest.
+
 The ten lease holds of F3-recovery are counted by one rule, agreed by ThinkPad and Ethosengine on 2026-12-23 before the count began: every finished hold of the dev lane counts, on any device, hand claims included, starting with the first landing after ark `095cf2a5b`, until ten have settled. Nothing is dropped, and no landing is split to reach ten. The ten holds before that rule give a p90 of 1,045 s, because three were claimed by hand while a push still ran its gates.
 
 State, 2026-11-25: a dev landing is `brit push` on brit 0.3.4 from a prepared worktree, and the git exception is retired (`410df173`, backlog row 99; four landings, the longest hook 26 minutes). The forge still takes the compare-and-set, and a lease hold time over ten landings has not been read.
