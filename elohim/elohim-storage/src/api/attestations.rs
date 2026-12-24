@@ -17,13 +17,17 @@
 //! removed alongside the dropped table.
 
 use bytes::Bytes;
+use diesel::sqlite::SqliteConnection;
 use http_body_util::Full;
 use hyper::{body::Incoming, Method, Request, Response};
 use serde::Deserialize;
 
-use crate::db::{attestations as unified_attestations, AppContext, DbPool};
+use crate::db::{
+    attestations as unified_attestations, governance_actions, models::AttestationRow, AppContext,
+    DbPool,
+};
 use crate::error::StorageError;
-use crate::services::response;
+use crate::services::{response, tally_projector};
 use crate::views::AttestationView;
 
 use super::{get_conn, parse_body};
@@ -67,6 +71,34 @@ fn extract_id(path: &str) -> Option<&str> {
     } else {
         Some(id)
     }
+}
+
+/// Records that `caller` revoked its own attestation, and recomputes the tally
+/// that counted it.
+fn record_revocation(
+    conn: &mut SqliteConnection,
+    id: &str,
+    caller: &str,
+    input: RevokeUnifiedInput,
+) -> Result<AttestationRow, StorageError> {
+    let mut row = unified_attestations::get_by_id(conn, id)?
+        .ok_or_else(|| StorageError::NotFound(format!("Attestation {id} not found")))?;
+    if row.issuer_cid != caller {
+        return Err(StorageError::Forbidden(format!(
+            "attestation {id} was not issued by the caller"
+        )));
+    }
+    row.revocation_reason = Some(input.reason);
+    row.revoked_at = Some(input.revoked_at);
+    unified_attestations::upsert(conn, &row)?;
+
+    // A parent this node has not projected has no tally to recompute.
+    if let Some(parent) = &row.parent_governance_action_cid {
+        if governance_actions::get_by_id(conn, parent)?.is_some() {
+            tally_projector::recompute(conn, parent)?;
+        }
+    }
+    Ok(row)
 }
 
 // ---------------------------------------------------------------------------
@@ -161,14 +193,16 @@ async fn handle_unified(
             let id = extract_id(id_part.trim_start_matches('/')).ok_or_else(|| {
                 StorageError::InvalidInput("Attestation CID required".to_string())
             })?;
+            let caller = {
+                let mut conn = get_conn(pool)?;
+                super::account::resolve_account_caller(&req, &mut conn)?
+            };
+            let Some(caller) = caller.filter(|caller| !caller.is_empty()) else {
+                return Ok(super::account::unauthorized_no_caller(&req));
+            };
             let input: RevokeUnifiedInput = parse_body(req).await?;
             let mut conn = get_conn(pool)?;
-            // Fetch, apply revocation fields, upsert back.
-            let mut row = unified_attestations::get_by_id(&mut conn, id)?
-                .ok_or_else(|| StorageError::NotFound(format!("Attestation {} not found", id)))?;
-            row.revocation_reason = Some(input.reason);
-            row.revoked_at = Some(input.revoked_at);
-            unified_attestations::upsert(&mut conn, &row)?;
+            let row = record_revocation(&mut conn, id, &caller, input)?;
             Ok(response::ok(&AttestationView::from(row)))
         }
 
@@ -182,7 +216,7 @@ async fn handle_unified(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::db::models::AttestationRow;
+    use crate::db::{governance_action_tally, models::GovernanceActionRow};
     use diesel::prelude::*;
     use diesel_migrations::{embed_migrations, EmbeddedMigrations, MigrationHarness};
 
@@ -217,6 +251,72 @@ mod tests {
             title: "Test attestation".to_string(),
             description: None,
         }
+    }
+
+    fn revocation() -> RevokeUnifiedInput {
+        RevokeUnifiedInput {
+            reason: "changed my mind".to_string(),
+            revoked_at: "2026-05-12T11:00:00Z".to_string(),
+        }
+    }
+
+    fn vote_on(parent: &str, id: &str, issuer: &str) -> AttestationRow {
+        AttestationRow {
+            attestation_kind: "attestation:governance-vote".to_string(),
+            parent_governance_action_cid: Some(parent.to_string()),
+            vote_value: Some("approve".to_string()),
+            ..make_attestation_row(id, parent, issuer)
+        }
+    }
+
+    #[test]
+    fn only_the_issuer_revokes_an_attestation_and_the_tally_follows() {
+        let mut conn = setup();
+        let action = GovernanceActionRow {
+            id: "gov-1".to_string(),
+            dht_anchor_hash: Vec::new(),
+            governance_kind: "governance-action:proposal".to_string(),
+            subject_cid: "subject".to_string(),
+            proposer_cid: "proposer".to_string(),
+            threshold_json: r#"{"m":2}"#.to_string(),
+            eligibility_predicate_json: None,
+            ballot_format: "approve-reject".to_string(),
+            closes_at: "2099-01-01T00:00:00Z".to_string(),
+            parameters_json: None,
+            title: "Proposal".to_string(),
+            description: None,
+            created_at: "2026-05-12T10:00:00Z".to_string(),
+        };
+        governance_actions::upsert(&mut conn, &action).unwrap();
+        for (id, issuer) in [("vote-1", "alice"), ("vote-2", "bob")] {
+            unified_attestations::upsert(&mut conn, &vote_on("gov-1", id, issuer)).unwrap();
+        }
+        tally_projector::recompute(&mut conn, "gov-1").unwrap();
+        let approvals = |conn: &mut SqliteConnection| {
+            governance_action_tally::get_by_parent_cid(conn, "gov-1")
+                .unwrap()
+                .unwrap()
+                .current_approve_count
+        };
+
+        let refused = record_revocation(&mut conn, "vote-1", "bob", revocation());
+        assert!(matches!(refused, Err(StorageError::Forbidden(_))));
+        let kept = unified_attestations::get_by_id(&mut conn, "vote-1").unwrap();
+        assert!(kept.unwrap().revoked_at.is_none());
+        assert_eq!(approvals(&mut conn), 2);
+
+        let revoked = record_revocation(&mut conn, "vote-1", "alice", revocation()).unwrap();
+        assert!(revoked.revoked_at.is_some());
+        assert_eq!(approvals(&mut conn), 1);
+    }
+
+    #[test]
+    fn a_vote_whose_action_is_not_projected_here_is_still_revoked() {
+        let mut conn = setup();
+        unified_attestations::upsert(&mut conn, &vote_on("elsewhere", "vote-1", "alice")).unwrap();
+        record_revocation(&mut conn, "vote-1", "alice", revocation()).unwrap();
+        let row = unified_attestations::get_by_id(&mut conn, "vote-1").unwrap();
+        assert!(row.unwrap().revoked_at.is_some());
     }
 
     #[test]
