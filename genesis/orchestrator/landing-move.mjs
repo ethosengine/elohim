@@ -28,12 +28,13 @@
 // Once `commit` has gone to Git, the answer is one of four:
 //   moved          Git said that it is done. This run moved the branch, even when somebody has moved it
 //                  on since or it cannot be read; `tip` is what was read afterwards, or null.
-//   already-there  Git's word was lost, and the branch is at the candidate.
+//   already-there  Git's word was lost, and the branch is at the candidate. `moved` is null, because this
+//                  run or another may have put it there.
 //   refused        Git reported a failure, and the branch is still at the predecessor.
 //   unknown        anything else, with `moved: null`. The move may have happened, and `why` says what
 //                  was seen. A person has to look, for example in the branch's reflog.
 // A second run looks only at where the branch is now, and not at what a run before it did. At the
-// candidate it answers `already-there`. At the predecessor it starts afresh, also when somebody took a
+// candidate it answers `already-there` with `moved: false`, and no `why`. At the predecessor it starts afresh, also when somebody took a
 // finished landing back. Anywhere else it refuses, although the first run may have moved the branch.
 //
 // It moves the branch and nothing else. A worktree that has the branch checked out would keep its old
@@ -194,7 +195,7 @@ export async function move({ root, ref, predecessor, candidate, receiver, device
         const unread = readRef();
         if (!done) {
           const why = `Git did not say that the move is done: ${last}`;
-          if (!unread && result.tip === candidate) return { ...result, state: 'already-there', why };
+          if (!unread && result.tip === candidate) return { ...result, state: 'already-there', moved: null, why };
           if (!unread && result.tip === predecessor && failed) return refuse(why);
           return { ...result, state: 'unknown', moved: null, why: `${why}. The move may have happened: ${unread || `the branch is at ${result.tip} now`}` };
         }

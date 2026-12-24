@@ -60,7 +60,7 @@ ${body}`));
   const land = async (options = {}) => {
     const answer = await move({ ...input, ...options });
     if (answer.tip) assert.equal(answer.tip, tip(answer.ref));
-    assert.equal(answer.moved, answer.state === 'unknown' ? null : answer.state === 'moved');
+    assert.equal(answer.moved, answer.state === 'unknown' || (answer.state === 'already-there' && answer.why) ? null : answer.state === 'moved');
     return answer;
   };
   /** Lands, and expects a refusal that moved nothing and left no lock. */
@@ -360,7 +360,7 @@ test('without a word from Git, only the branch at the candidate says that the la
   const { repo, A, B, C, at, land, tip, asked } = world(t);
   whenThrough(repo, LOSE);
   const lost = await land();
-  assert.deepEqual([lost.state, lost.moved, tip()], ['already-there', false, B]);
+  assert.deepEqual([lost.state, lost.moved, tip()], ['already-there', null, B]);
   assert.match(lost.why, /did not say that the move is done/);
   // The move happened, and the branch does not show it: somebody went on, took it back or removed it.
   for (const [then, there] of [[`update-ref ${REF} ${C}`, C], [`update-ref ${REF} ${A}`, A], [`update-ref -d ${REF}`, null]]) {
@@ -374,7 +374,7 @@ test('without a word from Git, only the branch at the candidate says that the la
   const before = asked().length;
   at(B);
   const again = await land();
-  assert.deepEqual([again.state, again.tip, again.why, asked().length], ['already-there', B, undefined, before]);
+  assert.deepEqual([again.state, again.moved, again.tip, again.why, asked().length], ['already-there', false, B, undefined, before]);
   assert.equal((await land({ candidate: C })).state, 'refused');
 });
 
@@ -431,7 +431,7 @@ test('by hand, the exit code tells the outcomes apart', async t => {
   };
   assert.deepEqual(cli(), [0, 'moved', true]);
   whenThrough(repo, LOSE);
-  assert.deepEqual(cli(), [0, 'already-there', false]);
+  assert.deepEqual(cli(), [0, 'already-there', null]);
   whenThrough(repo, `git update-ref ${REF} ${A}\n${LOSE}`);
   assert.deepEqual(cli(), [4, 'unknown', null]);
   epr("refuse('candidate-red');");
