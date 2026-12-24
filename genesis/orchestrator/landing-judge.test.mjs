@@ -1,19 +1,18 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
-import { join, posix } from 'node:path';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import { SIBLING_REUSE_GOVERNANCE_PATHS } from './gate-governance-paths.mjs';
-import { scratchDir, scratchRepo } from './landing-fixture.mjs';
+import { ownPrograms, scratchDir, scratchRepo } from './landing-fixture.mjs';
 import { changedEntries, judgePath, judgeTouched } from './landing-judge.mjs';
 
 const HERE = import.meta.dirname;
-const TOP = join(HERE, '../..');
 
 /** What one change to a small tree answers: null, or why the one path is the judge. */
 function world(t) {
   const repo = scratchRepo(scratchDir(t));
-  const base = repo.commit(null, { 'genesis/data/plain.md': 'plain\n', 'genesis/orchestrator/tool.mjs': 'tool\n', 'app/link': { mode: '120000', content: 'x' } });
+  const base = repo.commit(null, { ...ownPrograms(), 'genesis/data/plain.md': 'plain\n', 'genesis/orchestrator/tool.mjs': 'tool\n', 'app/link': { mode: '120000', content: 'x' } });
   const ask = (changes, from = base) => judgeTouched({ root: repo.dir, predecessor: from, candidate: repo.commit(from, changes) });
   return { repo, base, ask };
 }
@@ -32,6 +31,17 @@ test('one path of each class of the judge is the judge', () => {
     'doorway/.cargo/config.toml', 'genesis/docs/.epr-meta/manifest.md', 'genesis/docs/.epr-meta/deep/x.habit.md', 'genesis/data/.gitattributes',
     'steward/rust-toolchain.toml', 'doorway/deny.toml', '.gitmodules', 'justfile',
   ]) assert.ok(judgePath(path), path);
+  // The registry both compose-gate hosts read: with every validator out of scope, no rule refuses.
+  assert.equal(judgePath('elohim/sdk/schemas/v1/registries/governance-validators.json'), 'in elohim/sdk/schemas/');
+  // What the rules, the lints and the test runners are configured by, and programs a manifest names.
+  for (const path of [
+    'elohim/sdk/schemas/v1/frames/frame-ontology.json', 'elohim/sdk/schemas/v1/gate-live-event.schema.json',
+    'elohim/sdk/schemas/v1/manifest/producer-declaration.schema.json', 'genesis/data/rakia/compute-capacity.json',
+    'genesis/data/devices/archetype-resource-budgets.json', 'doorway/doorway-service/clippy.toml', 'doorway/doorway-service/rustfmt.toml',
+    'doorway/doorway-service/Cargo.toml', 'app/elohim-app/eslint.config.js', 'app/elohim-app/vite.config.ts', 'app/elohim-app/.prettierrc.js',
+    'app/elohim-app/.prettierignore', 'app/elohim-app/tsconfig.spec.json', 'app/elohim-elements/.stylelintrc.json', 'genesis/a2o/cucumber.mjs',
+    'elohim/holochain/Jenkinsfile', 'app/scripts/check-cem-fresh.mjs', 'app/elohim-app/scripts/__tests__/hc-test-report.sh', 'steward/device/flake.nix',
+  ]) assert.ok(judgePath(path), path);
   // Named, and not only left out of the free areas.
   assert.equal(judgePath('.eprfs/status/participants/x.jsonl'), 'in .eprfs/');
 });
@@ -43,32 +53,8 @@ test('what no rule places is the judge', () => {
 
 test('documents, data, application code and habit ledgers are free of the judge', () => {
   for (const path of ['genesis/data/timeline/backlog/x.md', 'genesis/docs/superpowers/plans/x.md', 'app/elohim-app/src/main.ts', 'doorway/src/lib.rs',
+    'genesis/data/devices/x.json', 'elohim/sdk/domains/lamad/x.md', 'app/elohim-app/src/scripts.ts',
     'genesis/orchestrator/.epr-meta/x.habit.md', 'genesis/orchestrator/.epr-meta/x.stations.md', 'genesis/manifests/habits.yaml']) assert.equal(judgePath(path), null, path);
-});
-
-test('the crates that admission, the roster and ark are built from are all in the judge', () => {
-  // Follows `path` dependencies, direct or through the workspace, but not those only tests use.
-  const manifest = dir => readFileSync(join(TOP, dir, 'Cargo.toml'), 'utf8');
-  const sections = text => text.split(/^(?=\[)/m).filter(part => !/^\[[^\]]*dev-dependencies/.test(part)).join('');
-  const seen = new Set();
-  const visit = dir => {
-    if (seen.has(dir)) return;
-    seen.add(dir);
-    const text = sections(manifest(dir));
-    const follow = (from, path) => { const at = posix.join(from, path); if (!path.endsWith('.rs')) visit(at); };
-    if (dir !== 'elohim') for (const [, path] of text.matchAll(/^[\w-]+\s*=\s*\{[^}]*\bpath\s*=\s*"([^"]+)"/gm)) follow(dir, path);
-    for (const [, name] of text.matchAll(/^([\w-]+)(?:\.workspace\s*=\s*true|\s*=\s*\{[^}]*\bworkspace\s*=\s*true)/gm)) {
-      for (let root = dir; root !== '.'; root = posix.dirname(root)) {
-        if (!existsSync(join(TOP, root, 'Cargo.toml')) || !/^\[workspace\]/m.test(manifest(root))) continue;
-        const path = new RegExp(`^${name}\\s*=\\s*\\{[^}]*\\bpath\\s*=\\s*"([^"]+)"`, 'm').exec(manifest(root))?.[1];
-        if (path) follow(root, path);
-        break;
-      }
-    }
-  };
-  for (const dir of ['elohim/eprfs/epr-cli', 'elohim/eprfs/eprfs-peer', 'elohim/ark/cli']) visit(dir);
-  assert.ok(seen.size > 15, [...seen].join(' '));
-  for (const dir of seen) assert.ok(judgePath(`${dir}/src/lib.rs`), dir);
 });
 
 test('the pair is read from the two trees: both sides of a move, a removal, a mode, a link and a pin', t => {
@@ -104,10 +90,20 @@ test('only two full commit ids are a pair', t => {
   }
 });
 
+test('the reader answers only with the predecessor\'s own programs', t => {
+  const { repo, base, ask } = world(t);
+  assert.equal(ask({ 'genesis/data/x.md': 'x' }).judge, false);
+  // An older or edited list beside it, a program that is gone, and one it loads from scripts/.
+  for (const change of [{ 'genesis/orchestrator/landing-judge.mjs': 'other\n' }, { 'genesis/orchestrator/doc-cut-guard.mjs': null },
+    { 'genesis/orchestrator/scripts/brit-attest.mjs': 'other\n' }]) {
+    const other = repo.commit(base, change);
+    assert.throws(() => ask({ 'genesis/data/x.md': 'x' }, other), /here is not the predecessor's/, Object.keys(change)[0]);
+  }
+});
+
 test('the command judges only with the predecessor\'s own programs', t => {
   const repo = scratchRepo(scratchDir(t));
-  const programs = readdirSync(HERE).filter(name => name.endsWith('.mjs') && !name.endsWith('.test.mjs'));
-  const base = repo.commit(null, Object.fromEntries(programs.map(name => [`genesis/orchestrator/${name}`, readFileSync(join(HERE, name), 'utf8')])));
+  const base = repo.commit(null, ownPrograms());
   const cli = (...args) => {
     const r = spawnSync(process.execPath, [join(HERE, 'landing-judge.mjs'), '--root', repo.dir, ...args], { encoding: 'utf8' });
     return [r.status, JSON.parse(r.stdout)];

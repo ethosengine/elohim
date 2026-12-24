@@ -1,6 +1,6 @@
 // Throwaway repositories for the landing tests, each under a fresh temporary directory. Commits are
 // made from an index alone, so a test can hold any path, mode or pin without a checkout.
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { git, gitEnv } from './suite-inventory.mjs';
@@ -12,6 +12,14 @@ export function scratchDir(t) {
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   return dir;
 }
+
+/**
+ * The orchestrator programs of this checkout, as `changes` for a commit: a predecessor holds them, or
+ * the landing tools refuse to judge from here.
+ */
+export const ownPrograms = () => Object.fromEntries(['', 'scripts/'].flatMap(dir => readdirSync(join(import.meta.dirname, dir))
+  .filter(name => name.endsWith('.mjs') && !name.endsWith('.test.mjs'))
+  .map(name => [`genesis/orchestrator/${dir}${name}`, readFileSync(join(import.meta.dirname, dir, name), 'utf8')])));
 
 /**
  * `commit(parent, changes, message)` returns the new commit id. In `changes`, a string is a file's

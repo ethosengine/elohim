@@ -28,23 +28,36 @@ const DIR = 'genesis/orchestrator';
 /** Directories and files that judge a landing, beyond the sibling-reuse list. A `/` ends a directory. */
 export const JUDGE_AREAS = Object.freeze([
   // The selector, the gate programs, the push's own checks, these tools and their tests.
-  'genesis/orchestrator/', 'genesis/agentic/', 'scripts/', 'genesis/seeder/', 'genesis/a2o/scripts/',
-  'elohim/sdk/schemas/scripts/', 'elohim/sdk/domains/elohim-agent/', 'bridges/k8s/',
+  'genesis/orchestrator/', 'genesis/agentic/', 'genesis/seeder/', 'elohim/sdk/domains/elohim-agent/', 'bridges/k8s/',
+  // What the rules are written against: the validator registry both compose-gate hosts read, the
+  // frames, and the schemas compiled into epr; and the two ledgers a validator compares a change with.
+  'elohim/sdk/schemas/', 'genesis/data/devices/archetype-resource-budgets.json', 'genesis/data/rakia/compute-capacity.json',
   // The roster this device reads.
   '.eprfs/',
   // Admission, the stop, grants and every crate the epr and ark binaries are built from
-  // (landing-judge.test.mjs walks their path dependencies and fails when one is missing here).
+  // (landing-judge-closure.test.mjs walks their path dependencies, the files they include and the
+  // files named above, and fails when one is missing here).
   'elohim/eprfs/', 'elohim/epr/', 'elohim/epr-index/', 'elohim/epr-rea/', 'elohim/ark/', 'elohim/placement/',
   'elohim/elohim-cache-core/', 'elohim/elohim-compute/', 'elohim/elohim-live-session/', 'elohim/elohim-settings/',
   'elohim/Cargo.toml', 'elohim/Cargo.lock', 'crates/consent-grant/', 'crates/elohim-address/',
   'crates/elohim-blob-store/', 'crates/elohim-host-contract/', 'crates/seam-contracts/', 'bridges/did/',
 ]);
 
-/** File names that are part of the judge wherever they lie: they say what a gate runs. */
+/** Lower-case file names that are part of the judge wherever they lie: they say what a gate runs, or how. */
 export const JUDGE_NAMES = Object.freeze([
-  'justfile', '.justfile', 'package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', '.npmrc',
-  'rust-toolchain', 'rust-toolchain.toml', 'deny.toml', '.gitattributes', '.gitmodules',
+  // What runs, and with which packages, compilers and lints.
+  'justfile', '.justfile', 'package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'cargo.toml', 'cargo.lock', 'deny.toml',
+  'rust-toolchain', 'rust-toolchain.toml', 'clippy.toml', '.clippy.toml', 'rustfmt.toml', '.rustfmt.toml', 'nextest.toml',
+  'flake.nix', 'flake.lock', 'angular.json', 'pyproject.toml', 'setup.cfg', 'pytest.ini', 'conftest.py',
+  '.gitattributes', '.gitmodules', '.editorconfig',
 ]);
+
+/**
+ * The same for families of names: `eslint.config.js`, `vite.config.ts`, `cucumber.mjs`, `.prettierrc.js`,
+ * `.prettierignore`, `tsconfig.spec.json`, `Jenkinsfile`. An application's own `app.config.ts` is
+ * caught too, and refused here: the name does not say which it is.
+ */
+const JUDGE_NAME = /\.just$|\.config\.[a-z]+$|^cucumber\.|^\.[\w-]+rc(\.|$)|^\.[\w-]+ignore$|^tsconfig[\w.-]*\.json$|^jenkinsfile|\.groovy$/;
 
 /** The areas a candidate may change without changing the judge, unless a rule above names the path. */
 export const FREE_AREAS = Object.freeze([
@@ -73,7 +86,8 @@ export function judgePath(path) {
     if (area) return `in ${area}`;
     const parts = name.split('/');
     const base = parts.at(-1);
-    if (JUDGE_NAMES.includes(base) || base.endsWith('.just')) return 'a file that says what a gate runs';
+    if (JUDGE_NAMES.includes(base) || JUDGE_NAME.test(base)) return 'a file that says what a gate runs';
+    if (parts.slice(0, -1).includes('scripts')) return 'in a directory of scripts';
     if (parts.includes('.cargo')) return 'cargo configuration';
     if (parts.includes('.epr-meta')) return 'governance rules';
   }
@@ -83,8 +97,8 @@ export function judgePath(path) {
 const OID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const PLAIN = new Set(['100644', '100755']);
 
-/** The environment every read here uses: no caller GIT_*, no grafts or replacements, no transport. */
-export const objectEnv = () => ({ ...gitEnv(), GIT_GRAFT_FILE: '/dev/null', GIT_ALLOW_PROTOCOL: '' });
+/** The environment every read here uses: no caller GIT_*, no grafts, replacements or system attributes, no transport. */
+export const objectEnv = () => ({ ...gitEnv(), GIT_GRAFT_FILE: '/dev/null', GIT_ATTR_NOSYSTEM: '1', GIT_ALLOW_PROTOCOL: '' });
 
 /** `[{ path, before, after }]` for every entry that differs between the two commits' trees. */
 export function changedEntries({ root, predecessor, candidate }) {
@@ -124,28 +138,36 @@ export function judgeEntry({ path, before, after }) {
   return judgePath(path);
 }
 
-/** The reader. `judge` is true when any change is one to the judge; each is named with its reason. */
+/**
+ * The reader. `judge` is true when any change is one to the judge; each is named with its reason.
+ * It throws, and the caller refuses, when this list is not the predecessor's or the pair cannot be read.
+ */
 export function judgeTouched({ root, predecessor, candidate }) {
+  requireOwnCode({ root, predecessor });
   const entries = changedEntries({ root, predecessor, candidate });
   const touched = entries.map(entry => ({ path: entry.path, why: judgeEntry(entry) })).filter(entry => entry.why);
   return { predecessor, candidate, changed: entries.length, judge: touched.length > 0, touched };
 }
 
+/** The programs beside this file, and those they load from `scripts/`. */
+const ownPrograms = () => ['', 'scripts/'].flatMap(dir => readdirSync(join(HERE, dir))
+  .filter(file => file.endsWith('.mjs') && !file.endsWith('.test.mjs')).sort().map(file => dir + file));
+
 /**
- * Why the code running here is not the predecessor's, or null when it is. Every program beside this
- * file is compared with the predecessor's tree, so a checkout that holds the candidate, or an edit,
- * never judges a landing.
+ * Throws unless the code running here is the predecessor's: every program is compared with the
+ * predecessor's tree, so a checkout that holds the candidate, an older commit or an edit never judges
+ * a landing. judgeTouched and runChecks both ask it first, so no caller can forget to.
  */
-export function foreignCode({ root, predecessor }) {
-  const held = new Map(git(['ls-tree', '-z', predecessor, '--', `${DIR}/`], { cwd: root, env: objectEnv() }).split('\0').filter(Boolean)
+export function requireOwnCode({ root, predecessor }) {
+  if (!OID.test(String(predecessor))) throw new Error(`not a full commit id: ${predecessor}`);
+  const held = new Map(git(['ls-tree', '-r', '-z', '--full-tree', predecessor, '--', `${DIR}/`], { cwd: root, env: objectEnv() }).split('\0').filter(Boolean)
     .map(entry => [entry.slice(entry.indexOf('\t') + 1), entry.slice(0, entry.indexOf('\t')).split(' ')[2]]));
-  for (const name of readdirSync(HERE).filter(file => file.endsWith('.mjs') && !file.endsWith('.test.mjs')).sort()) {
+  for (const name of ownPrograms()) {
     const bytes = readFileSync(join(HERE, name));
     const oid = held.get(`${DIR}/${name}`);
     const own = createHash(oid?.length === 64 ? 'sha256' : 'sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex');
-    if (own !== oid) return `${name} here is not the predecessor's: run this from a checkout of ${predecessor.slice(0, 12)}`;
+    if (own !== oid) throw new Error(`${name} here is not the predecessor's: run this from a checkout of ${predecessor.slice(0, 12)}`);
   }
-  return null;
 }
 
 /** `{ root, predecessor, candidate }` from argv, or a usage error. */
@@ -162,8 +184,6 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   let answer;
   try {
     const pair = pairFrom(process.argv.slice(2), 'landing-judge.mjs');
-    const foreign = foreignCode(pair);
-    if (foreign) throw new Error(foreign);
     answer = judgeTouched(pair);
     process.exitCode = answer.judge ? 3 : 0;
   } catch (error) {

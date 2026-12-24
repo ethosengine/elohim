@@ -4,26 +4,30 @@
 // A push runs checks outside its project gates (.husky/pre-push.bash). A receiver has no push, so
 // this runs every one that applies on exactly one predecessor and one candidate, given as full
 // commit ids, and answers one row each: `pass`, `refuse`, or `cannot-run` with its cause. Only a list
-// of passes admits. Nothing here reads a checkout, a remote-tracking ref or the network: a check that
-// walks files walks the candidate's tree, written out from Git objects into a scratch directory.
+// of passes admits. Nothing here reads a checkout, a remote-tracking ref or the network. A check that
+// asks Git asks a fresh bare repository that borrows the objects and holds no ref, no configuration
+// and no attributes of `root`. A check that walks files walks the candidate's tree, written out from
+// Git objects into a scratch directory.
 //
-// The candidate's version of a check never runs. The programs beside this file must be the
-// predecessor's bytes (foreignCode). The scratch tree is walked only by programs in the judge list
-// (landing-judge.mjs), and only when the candidate changes nothing on that list, so the programs in
-// it are the predecessor's.
+// The candidate's version of a check never runs. runChecks throws unless the programs beside this
+// file are the predecessor's bytes (requireOwnCode), whoever calls it. The scratch tree is walked only
+// by programs in the judge list (landing-judge.mjs), and only when the candidate changes nothing on
+// that list, so the programs in it are the predecessor's.
 //
-// CHECKS names every place the hook, or the preflight it calls, can turn a push away. `hookSites`
-// reads those places from the two files. A place the table does not name is a `cannot-run` row here
-// and a red in landing-checks.test.mjs, so a new check cannot be left out in silence.
+// CHECKS was written by reading the hook and the preflight it calls. REVIEWED holds the digests of
+// the text that was read. Any other text is a `cannot-run` row here and a red in
+// landing-checks.test.mjs, until a person has read the change and brought the table up to date.
+// `hookSites` names the places it can recognise, to say where to look; it does not find every kind.
 //
 // By hand: node genesis/orchestrator/landing-checks.mjs [--root <repo>] <predecessor> <candidate>
 // prints one JSON object. Exit 0: every row passes. 3: at least one does not. 2: no answer, which is
 // a refusal too. Nothing calls this by default.
 //
-// For the move that will use it (rule 10, not built here): call runChecks for the pair, require `ok`,
-// and only then take the locks and ask the final question. This answer says nothing about gates, the
+// For the move that will use it (rule 10, not built here): call runChecks for the pair, from a checkout
+// of the predecessor, require `ok`, and only then take the locks and ask the final question. This answer says nothing about gates, the
 // lane or a stop.
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
@@ -31,7 +35,7 @@ import { fileURLToPath } from 'node:url';
 import { checkDocCut } from './doc-cut-guard.mjs';
 import { checkFleetRoll } from './fleet-roll-guard.mjs';
 import { cargoInputChange } from './gate-preflight.mjs';
-import { changedEntries, foreignCode, judgeEntry, objectEnv, pairFrom } from './landing-judge.mjs';
+import { changedEntries, judgeEntry, objectEnv, pairFrom, requireOwnCode } from './landing-judge.mjs';
 import { checkStationHistory } from './station-check-guard.mjs';
 import { blobAt, git, linksOutside, treeEntries, writeBlobs } from './suite-inventory.mjs';
 
@@ -103,10 +107,7 @@ export const CHECKS = Object.freeze([
     run: ({ guardEnv, root, spawn }) => fromGuard(checkStationHistory({ env: guardEnv, root, spawn })) },
   { id: 'rust-style', sites: ['leg:rust-style'], run: rustStyle },
   { id: 'epr-meta-compose', sites: ['leg:epr-meta-compose'],
-    // For a push this gate passes on its own errors. Here an answer it did not give is no pass.
-    run: ({ walk, predecessor, candidate }) => answer(
-      walk(['python3', '.claude/scripts/epr-meta-git-gate.py', '--range', `${predecessor}..${candidate}`]),
-      /internal error|native evaluator (?:bootstrapping|\(`epr`\) could not)|ModuleNotFoundError/) },
+    run: composeGate },
   { id: 'habit-register', sites: ['leg:habit-register'],
     trigger: String.raw`\.habit\.md$|(^|/)\.epr-meta(/|$)|^genesis/manifests/habits\.yaml$|^\.claude/scripts/habits-project\.py$|^\.claude/scripts/_lib/epr_habits\.py$`,
     run: walks('python3', '.claude/scripts/habits-project.py', '--check') },
@@ -169,22 +170,31 @@ export const CHECKS = Object.freeze([
       'exit:Station check end'] },
 ]);
 
-/** How many statements in each hook section end the push, as reviewed when the table was written. */
-export const HOOK_EXITS = Object.freeze({
-  'Anchor Git context before gates change directory': 1, 'Device epr: end': 1, 'Gate step reading helper': 1,
-  'Attested submodules checked out': 3, 'Berth: integration claims': 3, 'Read-shadow push ledger end': 8,
-  'Phase L: land in the CAS window': 15, 'Brit advisory (Stage 1a)': 7, 'Live run open': 3, 'Rust style range end': 4,
-  'Fleet roll end': 2, 'Doc cut end': 2, 'Station check end': 1,
-  "agentic-library harnesses (the governance instruments' own tests)": 4, 'Project Detection (manifest-driven)': 1,
-  'T2 receipt (mandatory for serving paths on a push to dev or main)': 1, 'Carry: collected': 2,
+/**
+ * The text the table above was written from: the whole hook, and the body of the preflight's
+ * runPreflight, without blank lines and lines that are only a comment. When one changes, read what
+ * changed, give CHECKS a row for any new or wider refusal, and then put the new digest here.
+ * What this does not see: a program the hook already calls that starts to refuse for a new reason.
+ */
+export const REVIEWED = Object.freeze({
+  hook: '9212a6cd152aefd6e98108df38ec4d96c97c0b2c0473f5cf08447c537c2e336c',
+  preflight: '5f6aadec221046455191598c18ce895447dab073a2558016ea2b61196c592daa',
 });
 
-/** Every place the two files can turn a push away: `{ sites, exits }`. */
+const preflightBody = preflight => /^export function runPreflight\([\s\S]*?^}/m.exec(preflight)?.[0];
+
+/** The digests REVIEWED holds, of these two texts. */
+export function reviewedDigests(hook, preflight) {
+  const digest = (text, comment) => createHash('sha256')
+    .update(String(text).split('\n').filter(line => line.trim() && !comment.test(line)).join('\n')).digest('hex');
+  return { hook: digest(hook, /^\s*#/), preflight: digest(preflightBody(preflight), /^\s*\/\//) };
+}
+
+/** The places in the two files that this reader recognises as able to turn a push away. */
 export function hookSites(hook, preflight) {
   const sites = new Set();
-  const exits = {};
   const legs = /^GATE_READING_LEGS=\$'(.*)'$/m.exec(hook)?.[1];
-  const body = /^export function runPreflight\([\s\S]*?^}/m.exec(preflight)?.[0];
+  const body = preflightBody(preflight);
   if (!legs || !body) throw new Error("the push's own list of checks could not be read");
   for (const leg of legs.split(String.raw`\n`)) sites.add(`leg:${leg.split(String.raw`\t`)[0]}`);
   let section = '(top)';
@@ -193,21 +203,35 @@ export function hookSites(hook, preflight) {
     if (/^\s*#/.test(line)) continue;
     const named = /\b(?:leg_red|gate_step_reading (?:\d+|"\$\w+")) ([a-z][\w-]*)/.exec(line);
     if (named) sites.add(`leg:${named[1]}`);
-    const ends = line.match(/\bexit [1-9]\d*\b|\bphase_l_refuse "|\bexit "?\$/g)?.length ?? 0;
-    if (ends) { exits[section] = (exits[section] ?? 0) + ends; sites.add(`exit:${section}`); }
+    if (/\bexit [1-9]\d*\b|\bphase_l_refuse "|\bexit "?\$/.test(line)) sites.add(`exit:${section}`);
   }
   for (const [, name] of body.matchAll(/timed\(\(\) => (\w+)\(/g)) if (name !== 'check') sites.add(`preflight:${name}`);
   for (const [, name] of body.matchAll(/\.\.\.(\w+)\.flatMap/g)) sites.add(`preflight:${name}`);
-  return { sites, exits };
+  return sites;
 }
 
-/** The places the table does not answer for, each as one line. */
+/** What the table does not answer for, each as one line: a place it does not name, or a text nobody reviewed. */
 export function unnamedSites(hook, preflight) {
-  const { sites, exits } = hookSites(hook, preflight);
   const named = new Set(CHECKS.flatMap(check => check.sites));
-  return [...[...sites].filter(site => !named.has(site)),
-    ...Object.entries(HOOK_EXITS).filter(([name, count]) => (exits[name] ?? 0) !== count)
-      .map(([name, count]) => `exit:${name} (${exits[name] ?? 0} statements end the push, ${count} were reviewed)`)];
+  const digests = reviewedDigests(hook, preflight);
+  return [...[...hookSites(hook, preflight)].filter(site => !named.has(site)),
+    ...Object.keys(REVIEWED).filter(name => digests[name] !== REVIEWED[name]).map(name => `unreviewed:${name}`)];
+}
+
+/**
+ * The compose gate, with its count of the files the native evaluator answered for. For a push this
+ * gate passes on its own errors, and on a file that evaluator timed out or crashed on. Here an answer
+ * it did not give is no pass, so the count must be every file the pair adds or changes.
+ */
+function composeGate({ walk, predecessor, candidate, entries }) {
+  const result = walk(['python3', '.claude/scripts/epr-meta-git-gate.py', '--count-native', '--range', `${predecessor}..${candidate}`]);
+  const row = answer(result, /internal error|native evaluator (?:bootstrapping|\(`epr`\) could not)|ModuleNotFoundError/);
+  if (row.status !== 'pass') return row;
+  const expected = entries.filter(entry => entry.after).length;
+  const count = /^native evaluator answered for (\d+) of (\d+) changed files$/m.exec(result.stdout);
+  if (count && Number(count[1]) === expected && Number(count[2]) === expected) return row;
+  return cannot(count ? `the native evaluator answered for ${count[1]} of ${count[2]} files, and the pair adds or changes ${expected}`
+    : 'it did not say how many files the native evaluator answered for');
 }
 
 /** The hook's own question, asked with the predecessor's hook text: does the range change a style input? */
@@ -227,13 +251,22 @@ function cargoInput(extra) {
   };
 }
 
-/** The candidate's whole tree in a fresh repository that borrows the objects and holds no other ref. */
-function writeTree({ root, candidate, dest, env }) {
+/** A fresh repository that borrows the objects of `root`, and nothing else: no ref, configuration or attributes. */
+function borrowingRepo({ root, dest, bare, env }) {
   mkdirSync(dest);
-  git(['init', '-q', '--template='], { cwd: dest, env });
+  git(['init', '-q', '--template=', ...(bare ? ['--bare'] : [])], { cwd: dest, env });
+  // Without this, Git reads the caller's own attributes file, which can hide a document from a diff.
+  git(['config', 'core.attributesFile', '/dev/null'], { cwd: dest, env });
   const objects = git(['rev-parse', '--path-format=absolute', '--git-path', 'objects'], { cwd: root, env }).trim();
-  mkdirSync(join(dest, '.git/objects/info'), { recursive: true });
-  writeFileSync(join(dest, '.git/objects/info/alternates'), `${objects}\n`);
+  const info = join(dest, bare ? 'objects/info' : '.git/objects/info');
+  mkdirSync(info, { recursive: true });
+  writeFileSync(join(info, 'alternates'), `${objects}\n`);
+  return dest;
+}
+
+/** The candidate's whole tree in such a repository, with the candidate as its HEAD. */
+function writeTree({ root, candidate, dest, env }) {
+  borrowingRepo({ root, dest, bare: false, env });
   git(['update-ref', '--no-deref', 'HEAD', candidate], { cwd: dest, env });
   git(['read-tree', candidate], { cwd: dest, env });
   const entries = treeEntries(root, candidate, env);
@@ -262,9 +295,11 @@ function checkEnv(outer) {
 
 /**
  * Every row for one pair: `{ predecessor, candidate, ok, rows, notApplicable }`. `ok` is true only
- * when each row is a pass. A pair that cannot be read throws, and the caller refuses.
+ * when each row is a pass. It throws, and the caller refuses, when the programs here are not the
+ * predecessor's or the pair cannot be read.
  */
 export function runChecks({ root, predecessor, candidate, env: outer = process.env }) {
+  requireOwnCode({ root, predecessor });
   const entries = changedEntries({ root, predecessor, candidate });
   const changed = entries.map(entry => entry.path);
   const touched = entries.map(entry => ({ path: entry.path, why: judgeEntry(entry) })).filter(entry => entry.why);
@@ -285,9 +320,9 @@ export function runChecks({ root, predecessor, candidate, env: outer = process.e
     return spawn(argv[0], argv.slice(1), { cwd: tree, encoding: 'utf8' });
   };
   const context = {
-    root, predecessor, candidate, changed, touched, hook, spawn, walk,
+    root: join(scratch, 'pair.git'), predecessor, candidate, entries, changed, touched, hook, spawn, walk,
     list: (name, lines) => { const file = join(scratch, name); writeFileSync(file, `${lines.join('\n')}\n`); return file; },
-    spawnGit: (...args) => spawn('git', args, { cwd: root, encoding: 'utf8' }),
+    spawnGit: (...args) => spawn('git', args, { cwd: context.root, encoding: 'utf8' }),
     guardEnv: { ...env, GATE_PUSH_REFS: `${REF} ${candidate} ${predecessor}`, GATE_PUSH_TARGETS: REF },
   };
   const rowOf = check => {
@@ -297,8 +332,9 @@ export function runChecks({ root, predecessor, candidate, env: outer = process.e
     try { return check.run(context, hit); } catch (error) { return cannot(String(error?.message || error).split('\n')[0]); }
   };
   try {
+    borrowingRepo({ root, dest: context.root, bare: true, env });
     const rows = [
-      ...unnamed.map(site => ({ check: site, ...cannot("the predecessor's push can stop here, and this list does not say for what") })),
+      ...unnamed.map(site => ({ check: site, ...cannot("the predecessor's push holds a check, or a text, that this list was not written from") })),
       ...CHECKS.filter(check => !check.skip).map(check => ({ check: check.id, ...rowOf(check) })),
     ];
     return { predecessor, candidate, ok: rows.every(row => row.status === 'pass'), rows,
@@ -312,8 +348,6 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   let out;
   try {
     const pair = pairFrom(process.argv.slice(2), 'landing-checks.mjs');
-    const foreign = foreignCode(pair);
-    if (foreign) throw new Error(foreign);
     out = runChecks(pair);
     process.exitCode = out.ok ? 0 : 3;
   } catch (error) {
