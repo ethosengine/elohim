@@ -16,7 +16,7 @@ use std::str::FromStr;
 use content_store_integrity::{Content, ATTESTATION_KINDS};
 use hdk::prelude::*;
 
-use crate::attestation::{self, AttestationOutput, IssueAttestationInput, ProvenAttestation};
+use crate::attestation::{self, AttestationOutput, IssueAttestationInput, ProvenAttestations};
 
 /// The kind that only [`graduate_derivation`] issues.
 pub(crate) const KIND: &str = "attestation:derivation";
@@ -323,7 +323,23 @@ impl Signed {
             bytes,
         })
     }
+
+    /// The first signer whose signature is not over this decision. A check that fails says nothing
+    /// about the signature, so then nobody can say.
+    fn not_signed_by(&self, verifies: &Verifies) -> Result<Option<&AgentPubKey>, Refusal> {
+        for (signer, raw) in &self.signatures {
+            let checked = verifies(signer, raw, &self.bytes);
+            let at = format!("the signature of {signer} could not be checked");
+            if !checked.map_err(|_| Refusal::new("unmeasured", at))? {
+                return Ok(Some(signer));
+            }
+        }
+        Ok(None)
+    }
 }
+
+/// Whether a signature is by a key and over some bytes. The host answers; an error is no answer.
+type Verifies<'a> = dyn Fn(&AgentPubKey, &[u8; 64], &[u8]) -> ExternResult<bool> + 'a;
 
 /// The witness policy that a decision names.
 struct WitnessPolicy {
@@ -334,15 +350,15 @@ struct WitnessPolicy {
     max_age_secs: u64,
 }
 
-/// Rows 4, 5 and 16 to 20, as far as public records and the entry itself show them. `reach` is what
-/// the result has already, as a place in [`REACHES`], and `now` is in seconds since 1970.
+/// Rows 4, 5 and 16 to 20, as far as public records and the entry itself show them. `reach` reads
+/// what the result has already, as a place in [`REACHES`], and `now` is in seconds since 1970.
 fn check(
     signed: &Signed,
     author: &AgentPubKey,
     policy: &WitnessPolicy,
-    reach: usize,
+    reach: impl FnOnce() -> Result<usize, Refusal>,
     now: u64,
-    verifies: impl Fn(&AgentPubKey, &[u8; 64], &[u8]) -> bool,
+    verifies: &Verifies,
 ) -> Result<(), Refusal> {
     let decision = &signed.decision;
     let seats = policy.seats.len();
@@ -356,9 +372,14 @@ fn check(
         return Err(Refusal::new("policy-invalid", at));
     }
     let target = decision.target_reach;
-    if target < NARROWEST_TARGET || target <= reach {
+    if target < NARROWEST_TARGET {
+        let at = format!("`{}` is no reach that a graduation gives", REACHES[target]);
+        return Err(Refusal::new("no-wider-reach", at));
+    }
+    let reach = reach()?;
+    if target <= reach {
         let at = format!(
-            "the result already reaches `{}`; `{}` is not wider or is no reach a graduation gives",
+            "the result already reaches `{}`, and `{}` is not wider",
             REACHES[reach], REACHES[target]
         );
         return Err(Refusal::new("no-wider-reach", at));
@@ -385,11 +406,8 @@ fn check(
         return Err(Refusal::new("witness-quorum-unmet", at));
     }
     let mismatch = |at: String| Refusal::new("decision-mismatch", at);
-    let unverified = signed.signatures.iter();
-    let mut unverified = unverified.filter(|(key, raw)| !verifies(key, raw, &signed.bytes));
-    if let Some((signer, _)) = unverified.next() {
-        let at = format!("the signature of {signer} is not shown to be over this decision");
-        return Err(mismatch(at));
+    if let Some(signer) = signed.not_signed_by(verifies)? {
+        return Err(mismatch(format!("{signer} signed something else")));
     }
     if decision.author_agent != *author {
         return Err(mismatch(format!("{author} is not the author it names")));
@@ -408,36 +426,62 @@ fn check(
     Ok(())
 }
 
-/// The reaches that graduations give the result of `result_action`, among the attestations about
-/// its output: every graduation without those whose decision its author revoked.
+/// The widest reach that live graduations give the result of `asked`, or `private`, among the
+/// attestations about its output. A graduation lives until its author revokes its decision. A
+/// delete ends nothing (§6), so a withdrawn graduation still counts.
 ///
-/// A delete ends nothing (§6), so a withdrawn graduation still counts. This is what this conductor
-/// could prove; each witness read them whole before signing.
-fn live_reaches(rows: &[ProvenAttestation], result_action: &ActionHash) -> Vec<usize> {
-    let of_kind = rows.iter().filter(|row| row.attestation_kind == KIND);
+/// One that is missing here, or whose end is, could change the answer either way. So the answer is
+/// `unmeasured` when an entry about the output was not proven, or when an issuer has a later act
+/// that was not read, of whatever kind this conductor holds from them.
+fn given_reach(
+    about: &ProvenAttestations,
+    asked: &Decision,
+    verifies: &Verifies,
+) -> Result<usize, Refusal> {
+    let rows = &about.attestations;
+    let unread = rows.iter().filter(|row| row.newer_unread).count();
+    if about.unproven > 0 || unread > 0 {
+        let at = format!(
+            "{} entries about {} are not proven, and {unread} have a later act that was not read",
+            about.unproven, asked.output_cid
+        );
+        return Err(Refusal::new("unmeasured", at));
+    }
     let mut given = Vec::new();
     let mut revoked = HashSet::new();
-    for row in of_kind {
+    for row in rows.iter().filter(|row| row.attestation_kind == KIND) {
         let metadata: serde_json::Value =
             serde_json::from_str(&row.metadata_json).unwrap_or_default();
         let revocation = &metadata["revocation"];
         if !revocation.is_null() {
-            let named = revocation["decision_cid"].as_str();
-            revoked.extend(named.map(|decision| (row.issuer_cid.clone(), decision.to_string())));
-        } else if let Some(Signed {
-            bytes, decision, ..
-        }) = signed_in(&metadata)
-        {
-            if decision.result_action == *result_action {
-                let named = (row.issuer_cid.clone(), decision_cid(&bytes));
-                given.push((named, decision.target_reach));
-            }
+            revoked.extend(ended_by(revocation).map(|decision| (&row.issuer_cid, decision)));
+            continue;
+        }
+        let Some(signed) = signed_in(&metadata) else {
+            continue;
+        };
+        let decision = &signed.decision;
+        let is_asked = decision.result_action == asked.result_action
+            && decision.output_cid == asked.output_cid
+            && decision.author_agent.to_string() == row.issuer_cid;
+        if is_asked && signed.not_signed_by(verifies)?.is_none() {
+            let named = (&row.issuer_cid, decision_cid(&signed.bytes));
+            given.push((named, decision.target_reach));
         }
     }
-    let live = given
-        .into_iter()
-        .filter(|(named, _)| !revoked.contains(named));
-    live.map(|(_, reach)| reach).collect()
+    let live = given.iter().filter(|(named, _)| !revoked.contains(named));
+    Ok(live.map(|(_, reach)| *reach).max().unwrap_or_default())
+}
+
+/// The decision that `revocation` ends, if it names all three: an entry, the action that created it
+/// and its decision. That they belong together is the integrity zome's check.
+fn ended_by(revocation: &serde_json::Value) -> Option<String> {
+    let named = |field: &str| revocation[field].as_str();
+    let entry = named("supersedes_cid").filter(|text| is_printed_hash(text, "uhCEk"))?;
+    let action = named("supersedes_action").filter(|text| is_printed_hash(text, "uhCkk"))?;
+    let hashes = EntryHash::try_from(entry).is_ok() && ActionHash::try_from(action).is_ok();
+    let decision = named("decision_cid").filter(|text| hashes && is_cid(text));
+    decision.map(str::to_string)
 }
 
 /// The signed decision that a graduation's metadata carries, read as an input is, and for a reach
@@ -501,12 +545,29 @@ fn read_witness_policy(action: &ActionHash) -> Result<WitnessPolicy, Refusal> {
     Err(Refusal::new("policy-invalid", at))
 }
 
-/// The reach that the result's own signed record gives it.
-fn own_reach(action: &ActionHash) -> ExternResult<usize> {
-    let record = get(action.clone(), GetOptions::network())?;
-    let content = record.and_then(|record| record.entry().to_app_option::<Content>().ok()?);
-    let reach = content.and_then(|content| REACHES.iter().position(|one| *one == content.reach));
-    reach.ok_or_else(|| Refusal::new("result-unnamed", format!("{action} is no result")).into())
+/// The reach that the result's own signed record gives it: `self` when it names none. A record that
+/// was not read, or that names a reach this program does not know, is `unmeasured`; whether it is a
+/// result at all is the witnesses' question.
+///
+/// It is read with its details, because a delete ends nothing (§6). The details also show a record
+/// that the network's rules rejected, which counts as not read.
+fn own_reach(action: &ActionHash) -> Result<usize, Refusal> {
+    let details = get_details(action.clone(), GetOptions::network());
+    let at = format!("the record of {action} or its reach");
+    reach_of(details.ok().flatten()).ok_or_else(|| Refusal::new("unmeasured", at))
+}
+
+fn reach_of(details: Option<Details>) -> Option<usize> {
+    let Some(Details::Record(details)) = details else {
+        return None;
+    };
+    if details.validation_status != ValidationStatus::Valid {
+        return None;
+    }
+    let content: Content = details.record.entry().to_app_option().ok()??;
+    let reach = Some(content.reach.as_str()).filter(|reach| !reach.is_empty());
+    let reach = reach.unwrap_or("self");
+    REACHES.iter().position(|one| *one == reach)
 }
 
 /// Writes one graduation at the decision's target reach.
@@ -517,16 +578,21 @@ pub(crate) fn graduate_derivation(
     may_graduate(ACTIVATED, &dna_info()?.modifiers.properties)?;
     let decision = &signed.decision;
     let policy = read_witness_policy(&decision.witness_policy_action)?;
-    let about = attestation::get_proven_attestations_for_subject(&decision.output_cid)?;
-    let live = live_reaches(&about.attestations, &decision.result_action);
-    let reach = live.into_iter().max().unwrap_or_default();
-    let reach = reach.max(own_reach(&decision.result_action)?);
+    let verifies = |key: &AgentPubKey, raw: &[u8; 64], bytes: &[u8]| {
+        verify_signature_raw(key.clone(), Signature(*raw), bytes.to_vec())
+    };
+    let reach = || -> Result<usize, Refusal> {
+        let about = attestation::get_proven_attestations_for_subject(&decision.output_cid);
+        let about = about.map_err(|_| {
+            let at = format!("the attestations about {}", decision.output_cid);
+            Refusal::new("unmeasured", at)
+        })?;
+        let given = given_reach(&about, decision, &verifies)?;
+        Ok(given.max(own_reach(&decision.result_action)?))
+    };
     let author = agent_info()?.agent_initial_pubkey;
     let now = u64::try_from(sys_time()?.as_seconds_and_nanos().0).unwrap_or_default();
-    check(&signed, &author, &policy, reach, now, |key, raw, bytes| {
-        let checked = verify_signature_raw(key.clone(), Signature(*raw), bytes.to_vec());
-        checked.unwrap_or(false)
-    })?;
+    check(&signed, &author, &policy, reach, now, &verifies)?;
     attestation::issue(entry(input, decision)?, None)
 }
 
