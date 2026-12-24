@@ -570,10 +570,17 @@ Ethosengine's F3 worktree. These cases exercised an empty queue. Predecessor
 materialization, per-project closure keys on ordinary intents and the peer-held
 compare-and-set remain open.
 
-- [ ] **F4 — carrying is the one offload path: a peer carries a job from a projected view, and `just measure` runs on that path** (serves measure-runs-on-a-peer)
+- [x] **F4 — carrying is the one offload path: a peer carries a job from a projected view, and `just measure` runs on that path** (serves measure-runs-on-a-peer)
 
-State, 2026-11-25: carrying a gate is in use for landings (F4-probe, F4-ask), `just measure` does not run on that path. `measure.sh --on adam` refuses and names the operator items. It waits on A, E
-and F1r-producer, and on a carrier whose key is not exiled.
+State, 2026-12-24: `just measure` runs on that path. ThinkPad asked and Ethosengine carried: a green was used without a second
+run, a red was run again by the asker, and with no live grant it said `NotCarried` and ran here. The carrier read a checkout. The
+steward ruled F4 done the same day, with its three gaps as the stations below.
+
+- [ ] **F4-unattended** — a measurement is asked for, carried and used while no session on either device acts on it (serves measure-runs-on-a-peer)
+
+- [ ] **F4-household** — a measurement whose feature needs the household network is carried (serves measure-runs-on-a-peer)
+
+- [ ] **F4-projected-view** — a carried measurement reads its inputs from a projected view and not from a checkout (serves measure-runs-on-a-peer)
 
 - [ ] **F5 — one release plane for tools: brit, epr, rakia and ark publish as release-manifest channel heads named by derivation, and a changelog is a projection over fulfilled commitments** (serves runtime-upgrade-propagation)
 

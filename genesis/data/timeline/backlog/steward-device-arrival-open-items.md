@@ -4911,6 +4911,11 @@ Closes when a grant revoked on one device makes `admit-verdict` on another admit
 - Met by hand: the acceptor sends the report and the files it pins, and the home device puts them at the same paths.
 - Why the tests did not catch it: not established. The first thing to check is whether the peer test's two checkouts hold the same report file.
 - Beside it: an approval recorded before the devices ran `station-record@2` crossed as a v1 record, which names no reviewer seat. An acceptance on another device cannot pin it (`the review … is not observed on this device yet`), so the acceptor recorded its own review of `push-gate-pays-once/A` and `sprint-lands-each-closure-once/F4-ask` and pinned that. The refusal says nothing about the format; it should.
+- 2026-12-24, a third device: Ethosengine never counts an acceptance made on one sibling for a claim whose home is another, even
+  with the report file in place. `replay` in `epr-cli/src/flow/station_crossing.rs` leaves such a record to the claim's home
+  device. Seen for `sprint-lands-each-closure-once/C` and `/C-ark-reuse` (ThinkPad's claims, accepted by Shem) and
+  `push-gate-pays-once/CD-rust-style-scopes` and `/F5` (Shem's claims, accepted by ThinkPad): all four read `fulfilled` there, so
+  each device gives a different total for one plan. The home device's own reading should cross and be shown as that device's.
 - Next: let the home device say "accepted there, report not held here" apart from an unreadable or altered report, then have the report's bytes cross by content id with the record. Whichever comes first, an acceptance whose report the home device has not read stays uncounted.
 
 ## Row 274 — a bridge's key holds Python programs only a dependency's tests run (OPEN; owner: unassigned; 2026-12-22)
@@ -5446,3 +5451,18 @@ A higher limit for gertrude and eve is the steward's decision and was asked on 2
 
 **Done when** the swap defers a peer whose free memory is below a measured need, a stopped rollout shows in the build result,
 and a measurement says what the peak is made of. Trying one coordinator at a time is a cheap first test.
+
+## Row 309 — a conductor that panics leaves no cause behind (OPEN; owner: unassigned; 2026-12-24)
+
+matthew's alpha conductor panicked at 12:39:37Z on 2026-12-24 while it created the cells of its 20 installed apps, after a
+restart that had followed an out-of-memory stop (see `doorway-hosted-capacity-bound-from-pod-memory.md`). The pod's log holds
+Holochain's crash banner and no cause. The cause was written only to `/tmp/report-*.toml` inside the pod, and the next restart
+removed it. No other such banner stands in seven days of the alpha conductors' logs. The cause of the panic is not known.
+
+The container then stood without a working conductor until 13:14:41Z, 35 minutes, where the liveness probe allows about five.
+`/health` tried a lock once and answered `restarting` (200) whenever another task held it. In the counts read at 12:56:54Z, 26
+liveness checks had failed and 9 had passed. That this delayed the restart is a strong inference and was not reproduced on the
+fleet. The repair is 9744905bb on `self/health-lock-1224`; it waits for the next planned roll.
+
+**Done when** a conductor's panic message reaches its standard error and so the pod's log, and a killed conductor on the fleet is
+restarted within the time the probe declares.
