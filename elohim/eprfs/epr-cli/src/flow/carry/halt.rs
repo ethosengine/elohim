@@ -15,9 +15,8 @@
 //! Even a whole fold counts records that an unfinished fold of another root left. So nothing is
 //! clear until each admitted device whose records were folded, or that named another root, has
 //! itself said that the root recorded here is its latest. `epr peer serve` asks, and keeps the
-//! devices that have not said so in `channel.unsettled` of the head table. Two kinds are not in that
-//! list and may never have said it: a device whose numbers agreed when the list was begun, from a
-//! table without one, and a device that a person took out of it.
+//! devices that have not said so in `channel.unsettled` of the head table. Only a device that a
+//! person took out of that list may never have said it.
 //!
 //! Two pure readings decide, over records already read, so a caller can run them under a lock just
 //! before a ref moves: [`standing`] and [`view`]. Read the head table before the log: a log read

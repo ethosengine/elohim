@@ -625,6 +625,9 @@ impl PeerDaemon {
         now: Arc<dyn Fn() -> Instant + Send + Sync>,
         #[cfg(unix)] live_options: Option<crate::live::Options>,
     ) -> Result<PeerDaemon, PeerError> {
+        // Taken before the roster is read, so a roster replaced meanwhile is read again.
+        let roster_stamp = stamp(&config.roster);
+        let policy_stamp = config.policy.as_deref().and_then(stamp);
         let rows = roster_rows_from_file(&config.roster)?;
         let admission: SharedAdmission = Arc::new(RwLock::new(Admission::from_roster(
             &rows,
@@ -635,7 +638,14 @@ impl PeerDaemon {
         // Empty until this run announces: the saved head may be older than a record in the log, and
         // answering with it would confirm a root that lacks that record.
         let served_head = Arc::new(RwLock::new(None));
-        let first_marks = table.begin_unsettled();
+        table.begin_unsettled();
+        // The roster may have dropped a device while this daemon was down, and the first reload
+        // compares with the file as it is now.
+        table.forget_unadmitted(&config.device, |device| {
+            admission
+                .read()
+                .is_ok_and(|admission| admission.admits_device(device))
+        });
         let flow = crate::open_transport_store(&config.flow_root).map_err(PeerError::FlowStore)?;
         // Rules that differ from the ones the table recorded last relist every sibling once: a
         // leaf refused under the old rules is otherwise never offered again (design §9).
@@ -812,8 +822,8 @@ impl PeerDaemon {
             resubscribe_requested: None,
             resubscriptions: 0,
             served_head,
-            roster_stamp: stamp(&config.roster),
-            policy_stamp: config.policy.as_deref().and_then(stamp),
+            roster_stamp,
+            policy_stamp,
             flow_stamp: None,
             reproject: true,
             retry: ProjectionRetry::default(),
@@ -845,7 +855,7 @@ impl PeerDaemon {
             config,
         };
         let (stop, stopped) = oneshot::channel();
-        let task = tokio::spawn(run.run(receiver, folds_rx, answers_rx, first_marks, stopped));
+        let task = tokio::spawn(run.run(receiver, folds_rx, answers_rx, stopped));
         Ok(PeerDaemon {
             router,
             #[cfg(unix)]
@@ -1159,12 +1169,13 @@ struct FoldDone {
 
 /// The question to a device that is out: what is its latest head?
 struct Question {
-    /// Only the answer with this number counts, so none from before the device left the roster and
-    /// came back does.
+    /// Only the answer with this number can settle the device, so none from before it left the
+    /// roster and came back does.
     number: u64,
     /// The recorded root it was asked about.
     root: eprfs_core::BlobCid,
-    /// Whether no head with another root than the recorded one was heard since it was asked.
+    /// Whether nothing since it was asked says that the device has another root, or that more is
+    /// held of it than it was asked about.
     clean: bool,
     /// Whether there was a reason to ask again meanwhile.
     owed: bool,
@@ -1345,17 +1356,8 @@ impl Run {
         receiver: GossipReceiver,
         mut folds: mpsc::UnboundedReceiver<FoldDone>,
         mut answers: mpsc::UnboundedReceiver<Answered>,
-        first_marks: bool,
         mut stopped: oneshot::Receiver<()>,
     ) -> Result<(), PeerError> {
-        if first_marks {
-            // The marks were begun from the numbers, which can hide an older doubt. Each device is
-            // asked once, and one that is away stays as it is.
-            let recorded: Vec<String> = self.channel.table().devices.keys().cloned().collect();
-            for device in recorded {
-                self.ask(&device);
-            }
-        }
         let mut tick = tokio::time::interval(TICK);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         let mut receiver = Some(receiver);
@@ -1757,6 +1759,20 @@ impl Run {
         });
     }
 
+    /// The question that is out to `device`, if any, settles nothing any more.
+    fn unclean(&mut self, device: &str) {
+        if let Some(question) = self.asking.get_mut(device) {
+            question.clean = false;
+        }
+    }
+
+    /// `device` itself said that its latest root is another than the recorded one, or did not
+    /// confirm it.
+    fn contradicted(&mut self, device: &str) {
+        self.channel.doubt(device);
+        self.unclean(device);
+    }
+
     fn ask_if_marked(&mut self, device: &str) {
         if self.channel.is_unsettled(device) {
             self.ask(device);
@@ -1782,6 +1798,9 @@ impl Run {
 
     /// Hold a device's answer against what is recorded of it. Its mark goes only when it signed that
     /// its latest root is the recorded one, and nothing heard since the question says otherwise.
+    ///
+    /// Only the answer to the question that is out can do that. An answer that does not confirm marks
+    /// the device whatever its number, for the same devices as a head does ([`Channel::judge`]).
     fn answered(
         &mut self,
         Answered {
@@ -1790,15 +1809,6 @@ impl Run {
             result,
         }: Answered,
     ) -> Result<(), PeerError> {
-        if self.asking.get(&device).map(|question| question.number) != Some(number)
-            || !self.admitted(&device)
-        {
-            return Ok(());
-        }
-        let Some(question) = self.asking.remove(&device) else {
-            return Ok(());
-        };
-        let mut again = question.owed;
         // Another device's signature, or none that holds, is no answer of this one.
         let answer = match result {
             TierProbe::Answered(None) => Some(None),
@@ -1808,6 +1818,33 @@ impl Run {
                 .map(|head| Some((head, bytes))),
             TierProbe::Unsupported(_) | TierProbe::Unreachable { .. } => None,
         };
+        let admitted = self.admitted(&device);
+        let against = match &answer {
+            None => false,
+            Some(None) => true,
+            Some(Some((head, _))) => self.channel.names_another_root(head),
+        };
+        if against && (admitted || self.channel.last_folded(&device).is_some()) {
+            self.contradicted(&device);
+            self.save()?;
+        }
+        if !admitted {
+            return Ok(());
+        }
+        let question = match self.asking.remove(&device) {
+            Some(question) if question.number == number => question,
+            other => {
+                // A late answer. It settles nothing, and what it says against the device is asked.
+                if let Some(question) = other {
+                    self.asking.insert(device.clone(), question);
+                }
+                if against {
+                    self.ask_if_marked(&device);
+                }
+                return Ok(());
+            }
+        };
+        let mut again = question.owed;
         match answer {
             None => {
                 let now = (self.now)();
@@ -1820,14 +1857,10 @@ impl Run {
                 // It is there and does not confirm: it has not announced since its start, cannot
                 // project its log, or does not admit this device.
                 self.ask_again.remove(&device);
-                self.channel.doubt(&device);
-                self.save()?;
             }
             Some(Some((head, bytes))) => {
                 self.ask_again.remove(&device);
-                if self.channel.names_another_root(&head) {
-                    self.channel.doubt(&device);
-                    self.save()?;
+                if against {
                     let newer = self
                         .channel
                         .last_folded(&device)
@@ -1839,7 +1872,8 @@ impl Run {
                     && question.root == head.root
                     && !self.in_flight.contains_key(&device)
                 {
-                    // A fold that runs lists the device again and marks it when it ends.
+                    // `clean` alone decides today: whatever moves the recorded root takes it away. The
+                    // root and the running fold are a second line, and no test fails without them.
                     self.channel.settle(&device);
                     self.save()?;
                 } else {
@@ -1972,6 +2006,9 @@ impl Run {
                     // rollback and replay judgment, then fold only on HeadVerdict::Fold.
                     matches!(self.heard(&head, now)?, Some(HeadVerdict::Fold))
                 } else {
+                    // It is there and does not confirm, as in [`Run::answered`].
+                    self.contradicted(&device);
+                    self.save()?;
                     false
                 };
                 if folded_new {
@@ -2148,7 +2185,7 @@ impl Run {
     }
 
     async fn tick(&mut self) -> Result<(), PeerError> {
-        self.reload_roster().await;
+        self.reload_roster().await?;
         self.reload_rules()?;
         self.reindex().await;
         self.record_serves();
@@ -2237,10 +2274,10 @@ impl Run {
     /// Re-read admission when the roster file changed. A roster that no longer reads admits
     /// nobody (fail closed) until it does. A marked device is asked at once when it is admitted
     /// again.
-    async fn reload_roster(&mut self) {
+    async fn reload_roster(&mut self) -> Result<(), PeerError> {
         let now = stamp(&self.config.roster);
         if now == self.roster_stamp {
-            return;
+            return Ok(());
         }
         self.roster_stamp = now;
         let (rows, read) = match roster_rows_from_file(&self.config.roster) {
@@ -2274,7 +2311,7 @@ impl Run {
         self.asking.retain(|device, _| admitted_device(device));
         self.ask_again.retain(|device, _| admitted_device(device));
         if read {
-            self.forget_unadmitted_heads();
+            self.forget_unadmitted_heads()?;
         }
         let me = self.endpoint.id();
         let admitted = others(&self.admission, me);
@@ -2323,7 +2360,7 @@ impl Run {
             .filter(|node| !self.joined.contains(node))
             .collect();
         if fresh.is_empty() {
-            return;
+            return Ok(());
         }
         let now = (self.now)();
         for node in fresh {
@@ -2332,6 +2369,7 @@ impl Run {
                 .or_insert_with(|| RejoinState::immediate(now));
             self.join_node(node, now).await;
         }
+        Ok(())
     }
 
     /// Re-read the enforced rule sets when their policy file changed. A bad replacement keeps
@@ -2966,7 +3004,7 @@ impl Run {
 
     /// Drop from the head table every device the roster no longer admits, and persist it: its
     /// last seq is no longer carried in this device's heads (spent of `MAX_HEAD_BYTES`) or kept.
-    fn forget_unadmitted_heads(&mut self) {
+    fn forget_unadmitted_heads(&mut self) -> Result<(), PeerError> {
         let admission = self.admission.clone();
         let admitted = |device: &str| {
             admission
@@ -2975,16 +3013,14 @@ impl Run {
         };
         let forgotten = self.channel.forget_unadmitted(admitted);
         if forgotten.is_empty() {
-            return;
+            return Ok(());
         }
         self.log(&format!(
             "forgot the last head of {} device(s) no longer admitted: {}",
             forgotten.len(),
             forgotten.join(", ")
         ));
-        if let Err(e) = self.save() {
-            self.log(&format!("head table not saved after forgetting: {e}"));
-        }
+        self.save()
     }
 
     /// Re-project the channel tree when the flow store changed. A failure is recorded where
@@ -3095,9 +3131,7 @@ impl Run {
         ) {
             self.heard_device(&head.device, now);
             if self.channel.names_another_root(&head) {
-                if let Some(question) = self.asking.get_mut(&head.device) {
-                    question.clean = false;
-                }
+                self.unclean(&head.device);
             }
         }
         let device = head.device.clone();
@@ -3375,6 +3409,10 @@ impl Run {
                             root: &head.root,
                             bytes,
                         });
+                    }
+                    if coverage.is_some() {
+                        // An answer from before this fold does not speak for all it counts.
+                        self.unclean(&head.device);
                     }
                     self.channel.folded(
                         &head,

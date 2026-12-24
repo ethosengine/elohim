@@ -380,30 +380,15 @@ impl Channel {
 
     /// Forget the last head of every device `admitted` no longer admits, returning their
     /// did:keys: a contested device's seq is no longer recorded or carried in this device's
-    /// heads. Called after a roster reload that read the roster (an unreadable roster admits
-    /// nobody, and forgetting every device on it would cost every acknowledgement).
+    /// heads. Done after a roster reload that read the roster (an unreadable roster admits
+    /// nobody, and forgetting every device on it would cost every acknowledgement), and at the
+    /// start, for a roster that changed while the daemon was down.
     ///
     /// Each device forgotten is marked: with no recorded root, what it announces while it is off
     /// the roster leaves no trace. If it is admitted again it stays in doubt until it is folded and
     /// asked.
     pub fn forget_unadmitted(&mut self, admitted: impl Fn(&str) -> bool) -> Vec<String> {
-        let forgotten: Vec<String> = self
-            .table
-            .devices
-            .keys()
-            .filter(|device| !admitted(device))
-            .cloned()
-            .collect();
-        let own = &self.device;
-        self.table
-            .channel
-            .event_lists
-            .retain(|device, _| device == own || admitted(device));
-        for device in &forgotten {
-            self.table.devices.remove(device);
-            self.table.doubt(device);
-        }
-        forgotten
+        self.table.forget_unadmitted(&self.device, admitted)
     }
 
     /// This device's channel root is now `root`; a change is announced after the debounce.

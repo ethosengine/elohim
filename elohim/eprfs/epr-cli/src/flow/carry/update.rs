@@ -15,7 +15,7 @@
 //! 1. this workspace stands on its roster; no stop on peer landing stands ([`super::halt`]), and
 //!    this device can tell: its head table names the served store, nothing an admitted device sent
 //!    is known to be unreadable here, each admitted device that was heard has said that the root
-//!    folded here is its latest (or is one of the two exceptions below), and the log still holds
+//!    folded here is its latest (or is the exception below), and the log still holds
 //!    this device's own records; and the roster admits the signer;
 //! 2. the ref is a branch other than `dev` and `main`;
 //! 3. nothing this device has heard ends the grant: no void names it, no grant `Cite` recorded here
@@ -52,9 +52,8 @@
 //! - A device whose own log lost a stop still confirms its latest root, which lacks that stop, so the
 //!   stop can be missed here. So can one of any device after this device's own head table was lost or
 //!   put back from an older copy.
-//! - Two kinds of device count as confirmed and may never have answered: one whose numbers agreed when
-//!   `epr peer serve` first began the list of unconfirmed devices, and one that a person took out of
-//!   that list.
+//! - A device that a person took out of the list of unconfirmed devices counts as confirmed and may
+//!   never have answered.
 //! - A stop pulled on a silent device is not known here until that device is next heard.
 //! - A signer that lost its head table and whose clock now reads earlier is not noticed by checks 3 to 7
 //!   until it has announced further. The stop's check notices it at its first head.

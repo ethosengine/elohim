@@ -385,6 +385,21 @@ async fn mute_receiver_reachable_tier_probes_resubscribes_and_folds_probe_head()
     })
     .await;
 
+    // B confirms its root and is settled. Then it can no longer, and a probe hears that.
+    let marked = || side_a.table().channel.unsettled.unwrap().contains(&b.did);
+    eventually("B is settled", || !marked()).await;
+    *peer.head.write().expect("head") = None;
+    advance_until(
+        &daemon,
+        &clock,
+        Duration::from_secs(30),
+        Duration::from_secs(30),
+        "a probe without a head marks B",
+        marked,
+        || format!("recovery_status: {:#?}", daemon.recovery_status()),
+    )
+    .await;
+
     daemon.shutdown().await;
     peer.router.shutdown().await.expect("probe peer stops");
 }
@@ -4034,32 +4049,30 @@ async fn a_head_with_another_root_heard_before_the_answer_keeps_the_mark() {
     daemon.shutdown().await;
 }
 
-/// The question is the one of a first start, which is asked of an unmarked device too.
+/// Each device begins marked, and a head on the recorded root brings the question.
 #[tokio::test(flavor = "multi_thread")]
 async fn each_answer_does_what_it_says_and_no_more() {
     type Answer = fn(&ByHand) -> Reply;
-    /// The answer, whether the device was marked before and is after, and how many folds failed.
-    type Case = (&'static str, Answer, bool, bool, u64);
+    /// The answer, whether the device is marked after it, and how many folds failed.
+    type Case = (&'static str, Answer, bool, u64);
     let cases: [[Case; 2]; 4] = [
         [
             (
                 "another root with a higher number",
                 |b| Reply::Head(b.head(2, &unserved("another root"))),
-                false,
                 true,
                 1,
             ),
             (
                 "another root with no higher number",
                 |b| Reply::Head(b.head(1, &unserved("another root"))),
-                false,
                 true,
                 0,
             ),
         ],
         [
-            ("no head", |_| Reply::NoHead, false, true, 0),
-            ("no answer", |_| Reply::Refuse, false, false, 0),
+            ("no head", |_| Reply::NoHead, true, 0),
+            ("no answer", |_| Reply::Refuse, true, 0),
         ],
         [
             (
@@ -4069,8 +4082,7 @@ async fn each_answer_does_what_it_says_and_no_more() {
                     let root = unserved("another root");
                     Reply::Head(signed_head(&b.device.did, &stranger, 2, &root))
                 },
-                false,
-                false,
+                true,
                 0,
             ),
             (
@@ -4080,7 +4092,6 @@ async fn each_answer_does_what_it_says_and_no_more() {
                     Reply::Head(signed_head(&b.device.did, &stranger, 2, &b.root()))
                 },
                 true,
-                true,
                 0,
             ),
         ],
@@ -4088,7 +4099,6 @@ async fn each_answer_does_what_it_says_and_no_more() {
             (
                 "the recorded root",
                 |b| Reply::Head(b.head(9, &b.root())),
-                true,
                 false,
                 0,
             ),
@@ -4099,38 +4109,37 @@ async fn each_answer_does_what_it_says_and_no_more() {
                     Reply::Head(signed_head(&own.did, &own, 9, &b.root()))
                 },
                 true,
-                true,
                 0,
             ),
         ],
     ];
     for pair in cases {
         let (a, daemon, siblings) = with_siblings_by_hand(|a, siblings| {
-            for (sibling, (_, answer, marked, ..)) in siblings.iter().zip(&pair) {
-                recorded(a, sibling, false);
+            for (sibling, (_, answer, ..)) in siblings.iter().zip(&pair) {
+                recorded(a, sibling, true);
                 sibling.desk.answer(answer(sibling));
                 let mut table = a.table();
-                // As an older daemon leaves it: the mark is what the numbers say.
-                table.channel.unsettled = None;
-                let heard = 1 + u64::from(*marked);
                 let did = sibling.device.did.clone();
-                table.channel.advertised.insert(did, heard);
+                table.channel.advertised.insert(did, 2);
                 table.save(a.state.path()).unwrap();
             }
         })
         .await;
-        let failures: u64 = pair.iter().map(|case| case.4).sum();
+        for sibling in &siblings {
+            sibling.says(1, &sibling.root()).await;
+        }
+        let failures: u64 = pair.iter().map(|case| case.3).sum();
         eventually("both are asked", || {
             siblings.iter().all(|sibling| sibling.desk.asked() >= 1)
         })
         .await;
         a_moment().await;
-        for (sibling, (name, _, before, after, _)) in siblings.iter().zip(&pair) {
+        for (sibling, (name, _, after, _)) in siblings.iter().zip(&pair) {
             assert_eq!(is_marked(&a, sibling), *after, "{name}");
             assert_eq!(sibling.desk.asked(), 1, "{name}");
             let table = a.table();
             assert_eq!(table.devices[&sibling.device.did].seq, 1, "{name}");
-            if *before && !*after {
+            if !*after {
                 assert_eq!(table.channel.advertised[&sibling.device.did], 1, "{name}");
             }
         }
@@ -4339,6 +4348,57 @@ async fn a_stop_announced_while_the_device_is_off_the_roster_leaves_it_in_doubt(
     }
 }
 
+/// The roster dropped a device while A's daemon was down, and no reload follows at the start.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_device_dropped_while_the_daemon_was_down_is_forgotten_and_marked_at_the_start() {
+    let dropped = device("Dropped", 9).did;
+    let (a, daemon, [b, _c]) = with_siblings_by_hand(|a, [b, _]| {
+        recorded(a, b, false);
+        let mut table = a.table();
+        let head = table.devices[&b.device.did].clone();
+        table.devices.insert(dropped.clone(), head);
+        table.channel.advertised.insert(dropped.clone(), 1);
+        table.save(a.state.path()).unwrap();
+    })
+    .await;
+    let table = a.table();
+    assert!(!table.devices.contains_key(&dropped));
+    assert!(table.channel.unsettled.unwrap().contains(&dropped));
+    assert!(table.devices.contains_key(&b.device.did));
+    assert!(!is_marked(&a, &b), "it stayed on the roster");
+    daemon.shutdown().await;
+}
+
+/// B answered the first question with a root that A has heard nothing of, and that answer is slow.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_late_answer_with_another_root_keeps_the_mark() {
+    let (a, daemon, [b, _c]) = with_siblings_by_hand(|a, [b, _]| recorded(a, b, true)).await;
+    let root = b.root();
+    b.desk.release(0);
+    b.answers(9, &unserved("a root with a stop"));
+    b.says(2, &root).await;
+    eventually("the first question is out", || b.desk.asked() == 1).await;
+    let rows = std::fs::read(a.roster_path()).unwrap();
+    write_atomically(&a.roster_path(), b"not a roster\n");
+    eventually("A admits nobody", || {
+        daemon.recovery_status().devices.is_empty()
+    })
+    .await;
+    b.answers(3, &root);
+    write_atomically(&a.roster_path(), &rows);
+    says_until(&b, 3, &root, || b.desk.asked() == 2).await;
+    b.desk.answer(Reply::NoHead);
+    b.desk.release(1);
+    a_moment().await;
+    b.desk.release(2);
+    eventually("it is asked again", || b.desk.asked() == 3).await;
+    b.desk.release(3);
+    a_moment().await;
+    assert!(is_marked(&a, &b));
+    assert_eq!(a.table().devices[&b.device.did].root, root);
+    daemon.shutdown().await;
+}
+
 /// The fold wanted a question while another was out. No head follows, and it is asked all the same.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_question_wanted_while_another_is_out_is_asked_after_it() {
@@ -4436,30 +4496,27 @@ async fn a_device_that_cannot_project_its_log_does_not_say_which_root_is_its_lat
     daemon.shutdown().await;
 }
 
-/// The numbers of an older table can hide a doubt, so whoever is there is asked. Nobody who is away
-/// is held to it.
+/// The numbers of an older table can agree and hide a doubt, so every device begins marked, and a
+/// device that is away stays so.
 #[tokio::test(flavor = "multi_thread")]
-async fn at_the_first_start_every_recorded_device_is_asked_once() {
+async fn at_the_first_start_every_recorded_device_is_marked_until_it_answers() {
     let (a, daemon, [b, c]) = with_siblings_by_hand(|a, siblings| {
         for sibling in siblings {
             recorded(a, sibling, false);
         }
-        let [b, c] = siblings;
-        b.answers(1, &b.root());
-        c.desk.answer(Reply::Refuse);
         let mut table = a.table();
         table.channel.unsettled = None;
         table.save(a.state.path()).unwrap();
     })
     .await;
-    eventually("both are asked", || {
-        b.desk.asked() == 1 && c.desk.asked() == 1
-    })
-    .await;
-    // Past the first wait after no answer.
-    tokio::time::sleep(Duration::from_secs(7)).await;
-    assert_eq!((b.desk.asked(), c.desk.asked()), (1, 1));
-    assert!(!is_marked(&a, &b) && !is_marked(&a, &c));
+    assert!(is_marked(&a, &b) && is_marked(&a, &c));
+    let root = b.root();
+    b.answers(1, &root);
+    b.says(1, &root).await;
+    settled(&a, &b).await;
+    a_moment().await;
+    assert!(is_marked(&a, &c), "it has said nothing");
+    assert_eq!((b.desk.asked(), c.desk.asked()), (1, 0));
     daemon.shutdown().await;
 }
 

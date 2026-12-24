@@ -513,23 +513,36 @@ impl HeadTable {
     /// The table's file name inside the peer state dir.
     pub const FILE_NAME: &'static str = "heads.json";
 
-    /// Begin the list of unsettled devices in a table that has none: each device whose highest
-    /// number heard is not the one recorded. That is all an older table can say. Whether the list
-    /// was begun now.
-    pub(crate) fn begin_unsettled(&mut self) -> bool {
-        if self.channel.unsettled.is_some() {
-            return false;
+    /// Begin the list of unsettled devices in a table that has none, with every device it knows: the
+    /// numbers of an older table can agree and hide a doubt. Each answer then takes one out.
+    pub(crate) fn begin_unsettled(&mut self) {
+        if self.channel.unsettled.is_none() {
+            let known = self.devices.keys().chain(self.channel.advertised.keys());
+            self.channel.unsettled = Some(known.cloned().collect());
         }
-        let recorded = |device: &String| self.devices.get(device).map(|head| head.seq);
-        let unsettled = self
+    }
+
+    /// Forget the last head of every device `admitted` does not admit and mark it, returning their
+    /// did:keys. `own` is this device ([`crate::Channel::forget_unadmitted`]).
+    pub(crate) fn forget_unadmitted(
+        &mut self,
+        own: &str,
+        admitted: impl Fn(&str) -> bool,
+    ) -> Vec<String> {
+        let forgotten: Vec<String> = self
             .devices
             .keys()
-            .chain(self.channel.advertised.keys())
-            .filter(|device| self.channel.advertised.get(*device).copied() != recorded(device))
+            .filter(|device| !admitted(device))
             .cloned()
             .collect();
-        self.channel.unsettled = Some(unsettled);
-        true
+        self.channel
+            .event_lists
+            .retain(|device, _| device == own || admitted(device));
+        for device in &forgotten {
+            self.devices.remove(device);
+            self.doubt(device);
+        }
+        forgotten
     }
 
     /// Mark `device`: this device may lack a record of its until it is asked.
@@ -912,7 +925,7 @@ mod tests {
     }
 
     #[test]
-    fn a_table_without_the_list_begins_it_from_the_numbers_and_only_once() {
+    fn a_table_without_the_list_begins_it_with_every_device_and_only_once() {
         let mut table = numbers(
             &[("same", 7), ("ahead", 7), ("unsaid", 7)],
             &[("same", 7), ("ahead", 8), ("never folded", 3)],
@@ -923,27 +936,27 @@ mod tests {
         assert!(!text.contains("unsettled"), "{text}");
         assert_eq!(HeadTable::load(dir.path()).expect("loads"), table);
 
-        assert!(table.begin_unsettled());
-        let marked = ["ahead", "never folded", "unsaid"].map(str::to_string);
+        table.begin_unsettled();
+        let marked = ["ahead", "never folded", "same", "unsaid"].map(str::to_string);
         assert_eq!(table.channel.unsettled, Some(BTreeSet::from(marked)));
         table.save(dir.path()).expect("saves");
         let mut table = HeadTable::load(dir.path()).expect("loads");
-        // A person took one out by hand. The numbers still differ, and it stays out.
+        // A person took one out by hand, and it stays out.
         let list = table.channel.unsettled.as_mut().expect("a list");
         assert!(list.remove("ahead"));
         table.save(dir.path()).expect("saves");
         let mut table = HeadTable::load(dir.path()).expect("loads");
-        assert!(!table.begin_unsettled());
-        let marked = ["never folded", "unsaid"].map(str::to_string);
+        table.begin_unsettled();
+        let marked = ["never folded", "same", "unsaid"].map(str::to_string);
         assert_eq!(table.channel.unsettled, Some(BTreeSet::from(marked)));
     }
 
-    /// One mark in a table without the list does not hide the doubts its numbers show.
+    /// One mark in a table without the list does not hide that nobody else has confirmed.
     #[test]
-    fn a_first_mark_keeps_what_the_numbers_say() {
-        let mut table = numbers(&[("ahead", 7)], &[("ahead", 8)]);
+    fn a_first_mark_marks_every_known_device() {
+        let mut table = numbers(&[("same", 7)], &[("same", 7)]);
         table.doubt("another");
-        let marked = ["ahead", "another"].map(str::to_string);
+        let marked = ["another", "same"].map(str::to_string);
         assert_eq!(table.channel.unsettled, Some(BTreeSet::from(marked)));
     }
 }

@@ -102,8 +102,9 @@ A periodic head on the recorded root marks nothing. It is recorded at once, as t
 - After a whole fold, and after each head of A that started no fold, if A is marked.
 - Only if a head of A is recorded, no fold of A runs, and no question to A is out. If one is out, it is **owed**: ask when it returns.
 - After no answer: ask again with a growing wait, only while A is marked. This bounds it; it cannot run in a loop.
-- Each question has a number. An answer counts only for the question that is out, so an answer from before A left the roster and
-  returned settles nothing. The recorded root must still be the one the question was asked about.
+- Each question has a number. Only the answer to the question that is out can **settle**, so an answer from before A left the roster and
+  returned settles nothing. An answer that does not confirm marks A whatever its number, and makes the question that is out not clean.
+  The recorded root must still be the one the question was asked about.
 
 ### When the answer comes
 | Answer | Effect |
@@ -113,9 +114,10 @@ A periodic head on the recorded root marks nothing. It is recorded at once, as t
 | signed by A, names another root | mark. If its number is above the recorded one, give it to `heard()`, so it is folded now |
 | A answers "no head" | stays marked, or is marked: A is there and does not confirm (it does not admit B, or it has not announced since its start) |
 | no connection, no answer in time or bad signature | nothing; ask again after the wait |
-| A is no longer admitted, or the number is not the one out | drop it |
+| A is no longer admitted, or the number is not the one out | it settles nothing. If it names another root or is "no head", mark as `judge()` does (not admitted: only with a row), and ask again if A is admitted |
 
-Any head with another root than the recorded one makes the question that is out not clean.
+Any head with another root than the recorded one makes the question that is out not clean, and so does a fold that writes a new coverage.
+A recovery probe that is answered "no head" marks as well.
 
 Setting `advertised` closes gap 3 for the signer check and the contact part of presence with no edit there. For them it is stronger
 evidence than the numbers: A itself named the recorded root as its latest. **It does not mend the lane check and the station part of
@@ -140,10 +142,11 @@ open: a settled device should be able to replace its statement.
 | the answer, before its save | mark | the same |
 
 ### First start, and two versions of epr
-- When the daemon starts and finds None, it marks each device whose `advertised` differs from its recorded number, or that has a number and
-  no recorded head. That is what today's reader calls doubt. A device that is only away is not marked. The price: a doubt that gap 2
-  had already hidden stays hidden for a device that went off in that same half minute. Tell the steward. At that start B also **asks every
-  admitted device with a row once**, marked or not. That blocks nobody and finds a hidden doubt of every device that is on.
+- When the daemon starts and finds None, it marks **every** device it knows, in the first save. The numbers of an older table can agree
+  and hide a doubt (gap 2). Each device's next head brings the question, and its answer ends the mark. The price: a device that is away
+  at that start reads unknown until it is back, or until a person acts.
+- A device that the loaded roster does not admit is forgotten and marked at every start, as by a reload. The stamps of the roster and
+  the policy are taken before the files are read, so a file replaced during the start is read again.
 - Old daemon after a new one: it drops the field when it saves, so the new reader says unknown. Safe, and it names the cure.
 - Old CLI beside a new daemon: it ignores the field and reads the numbers, as today.
 - Old sender: `Head` exists since 5e17e03e8 (2026-11-26); an epr before it never settles. An epr between that and this landing can answer
@@ -202,7 +205,7 @@ Edit 1 can land alone. Edits 2 to 6 are one landing.
 Tests, smallest first (each must fail when its line is taken out):
 1. head.rs: gap 2 as listed: still marked after the late 8. A periodic head on the recorded root marks nothing and keeps a mark.
 2. head.rs: a whole fold marks, also of the recorded root. `settle` puts `advertised` to the recorded number, also from 100,000.
-3. head_table.rs: save and load; None is not written; the first start marks by the numbers; a device removed by hand stays gone.
+3. head_table.rs: save and load; None is not written; the first start marks every known device; a device removed by hand stays gone.
 4. state_forms: the installed form still reads a table with the field; the sample is unchanged.
 5. halt/tests.rs: gap 1 step 4: A off the roster and still in the table: U does not count, H1 stands. A admitted and settled: it counts.
 6. halt/tests.rs: marked is unknown; None is unknown; a stop lifted long ago does not show as standing while A is marked.
@@ -220,9 +223,12 @@ Tests, smallest first (each must fail when its line is taken out):
 18. daemon.rs: a head that arrives while the roster cannot be read, then a roster that reads: that device is marked and asked,
     and a device that was silent meanwhile is not marked.
 19. daemon.rs: after a failed projection `Head` answers "no head"; after the next one that succeeds and is announced it answers again.
-20. daemon.rs: at the first start each admitted device with a row is asked once; an unmarked one that is away stays unmarked.
+20. daemon.rs: at the first start every recorded device is marked; one that answers is settled, one that is away stays marked.
 21. head.rs, daemon.rs: a settled device leaves the roster, or the roster file is missing for a moment; it announces a new root meanwhile
     and is admitted again: it is marked, and its next confirmed fold ends that.
+22. daemon.rs: a late answer with another root, to a question from before the roster failed for a moment, keeps the mark.
+23. daemon.rs: a device that left the roster while the daemon was down is forgotten and marked at the start.
+24. daemon.rs: a recovery probe answered "no head" marks.
 17. update.rs: `heads_moved` is true when only `unsettled` changed; the clock is read after the third read of the table.
 
 In test 8 the recorded root must stay the same between question and answer, or it passes for another reason. Test 9 starts unmarked.
@@ -251,8 +257,12 @@ It lasts only while one of the last 1,024 announced roots names the old log, abo
 - In one double fault a device looks silent. When its gossip is mute, a recovery probe used to get its saved head, and that kept its
   record fresh. If it also cannot project its log, it now answers "no head". A lease or a lane then confirms less, never more.
 - A receiver's log replaced by one with equal counts, or a sender's log changed in the middle: without end. Both need an edit by hand.
-- A fall back to an old daemon and forward again loses a mark whose numbers already agree. This needs a stop of the daemon between a
-  whole fold and its answer.
+- A fall back to an old daemon and forward again marks every known device, as a first start does.
+- The first save of a mark fails, for example on a full disk. The daemon stops, and the old table stays readable until its heads are older
+  than the freshness limit. That is no worse than a daemon that was off and heard nothing.
+- A very busy sender can stay marked: with a new root every 1.25 s and a fold of 2 s it never settles. The answer is unknown, never a
+  wrong clear.
+- Between the record of a stop and its announcement the stopping device still answers with its older root.
 - Not measured: how long a busy device stays marked (it needs one round trip with no new root and no waiting fold), and what one more connection per changed root costs. Measure both in the two-machine trial,
   under real load, with a number that counts as failure, written down before the trial.
 
@@ -269,8 +279,6 @@ It lasts only while one of the last 1,024 announced roots names the old log, abo
 ## Open choices for the steward
 1. A command for step 4 of section 5, with a typed code as for `unhalt`: about 80 lines. My advice: yes, before the switch, because a hand edit
    is easy to get wrong. It records who accepted the doubt and when. The rule does not need it.
-2. The first start marks by the numbers (this design) or marks everybody. Everybody is a little safer and makes each device that is away
-   unknown until it is back.
 
 ## Findings and what became of them
 | # | Finding | Outcome |
@@ -282,7 +290,7 @@ It lasts only while one of the last 1,024 announced roots names the old log, abo
 | 5 | After a restart the question is a whole listing | True. Gone: the question is outside the fold |
 | 6 | Acknowledgements wait while a mark stands | True. Gone: an unchanged root is recorded as today; test 11 |
 | 7 | The landing breaks the rule for shared forms | True. Decided: left out when None, the sample stays, one release |
-| 8 | First start marks too many | True. Marks by the numbers. The second part needs no early "forget": off the roster, an unhalt never counts |
+| 8 | First start marks too many | Not taken in the end: every known device is marked, see the review of the code. The second part needs no early "forget": off the roster, an unhalt never counts |
 | 9 | Settling by root trusts a clean start | True. Gone: always ask, and every new coverage marks again |
 | 10 | The question is asked at the wrong end | True. Accepted: after the fold |
 | 11 | Smaller claims | Accepted: failed projection in section 2, lines 55-56 stay in part, date of `Head`, the answer goes to `heard()` |
@@ -296,3 +304,7 @@ question's number. Also taken: the owed question, the version floor, the two lim
 projection fails, the root in the question, one question to everybody at the first start, and tests 18 to 20. Their point that an answer to a
 question that is not clean must leave the device marked is met by marking every head with another root. If a busy sender fails the trial, one way is
 an answer that carries the stops that stand on A. That changes the wire and is not proposed now.
+
+**The code read by the ThinkPad session, GPT-6.3 Astra and a separate reader (2026-12-24, on e63fde56b).** Taken: a late answer that does not
+confirm marks, a probe answered "no head" marks, every known device is marked at the first start, the start forgets as a reload does and
+takes its stamps first, a failed save after forgetting stops the daemon, and a new coverage makes the question that is out not clean.
