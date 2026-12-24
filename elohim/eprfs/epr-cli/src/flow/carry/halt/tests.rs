@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use elohim_epr_rea::{atom_cid, AgentRef, Magnitude};
 use eprfs_core::BlobCid;
@@ -55,8 +55,12 @@ fn halt_of(why: &str, via: Option<&str>) -> (Cid, FlowRecord) {
     )
 }
 
-/// The halts that stand in a log of `records`, each 10 bytes, by `heads`.
+/// The halts that stand in a log of `records`, each 10 bytes, by `heads`, with [`A`] admitted.
 fn standing_of(records: &[(Cid, FlowRecord)], heads: &HeadTable) -> Vec<Halt> {
+    standing_with(records, heads, &[A])
+}
+
+fn standing_with(records: &[(Cid, FlowRecord)], heads: &HeadTable, admitted: &[&str]) -> Vec<Halt> {
     let records: Vec<_> = (0..)
         .step_by(10)
         .zip(records)
@@ -64,7 +68,7 @@ fn standing_of(records: &[(Cid, FlowRecord)], heads: &HeadTable) -> Vec<Halt> {
         .collect();
     let end = u64::try_from(records.len()).unwrap() * 10;
     let log = LeaseStore::from_records_with_offsets(end, records.iter().cloned());
-    standing(&records, &log, heads)
+    standing(&records, &log, heads, admitted)
 }
 
 fn stands(records: &[(Cid, FlowRecord)]) -> Vec<String> {
@@ -143,6 +147,73 @@ fn a_folded_unhalt_counts_only_inside_the_whole_fold_it_came_with() {
     // Beyond the whole fold a halt still halts.
     let late = [lift, halt_of("late", Some(A))];
     assert_eq!(standing_of(&late, &fold(Some((1, 10)))).len(), 1);
+}
+
+/// A's unhalt and its own stop came in one root, and the stop did not arrive. A late head of an older
+/// root was then folded whole, so its coverage counts the unhalt. The roster drops A, and the daemon
+/// has not read that yet.
+#[test]
+fn an_unhalt_of_a_device_off_the_roster_does_not_count() {
+    let halt = halt_of("one", None);
+    let log = [
+        halt.clone(),
+        event(halt.0, &[UNHALT[0], UNHALT[1], "via:did:key:a"]),
+    ];
+    let table = heads(Some(DeviceHead {
+        coverage: Some(FoldCoverage {
+            events: 1,
+            log_offset: 20,
+        }),
+        ..head()
+    }));
+    let stands = standing_with(&log, &table, &[]);
+    assert_eq!(stands.len(), 1);
+    let said = line(&stands[0]);
+    assert!(said.contains("the roster does not admit"), "{said}");
+    // Its own stop still counts.
+    let own = [halt_of("its own", Some(A))];
+    assert_eq!(standing_with(&own, &table, &[]).len(), 1);
+    // Admitted and settled, it lifts.
+    assert_eq!(standing_with(&log, &table, &[A]), []);
+}
+
+/// A mark leaves the device unknown and changes nothing about which stops stand.
+#[test]
+fn a_marked_device_is_unknown_and_a_stop_lifted_long_ago_stays_lifted() {
+    let halt = halt_of("one", None);
+    let log = [
+        halt.clone(),
+        event(halt.0, &[UNHALT[0], UNHALT[1], "via:did:key:a"]),
+    ];
+    let mut table = heads(Some(DeviceHead {
+        coverage: Some(FoldCoverage {
+            events: 1,
+            log_offset: 20,
+        }),
+        ..head()
+    }));
+    let unknown = |table: &HeadTable| {
+        let records = (0..).step_by(10).zip(log.clone());
+        let store = LeaseStore::from_records_with_offsets(
+            20,
+            records.map(|(at, (cid, record))| (at, cid, record)),
+        );
+        view(&store, table, &[A], NOW, FRESH).unknown
+    };
+    assert_eq!(unknown(&table), []);
+    mark(&mut table);
+    let marked = Unknown {
+        device: Some(A.into()),
+        cause: NOT_FOLDED,
+    };
+    assert_eq!(unknown(&table), [marked]);
+    // Such a device answers that it has no head, for as long as that lasts.
+    assert!(NOT_FOLDED.contains("cannot project its log"));
+    assert_eq!(standing_of(&log, &table), []);
+    // Removed by hand, as the text says: what the numbers say does not bring the doubt back.
+    table.channel.unsettled = Some(BTreeSet::new());
+    table.channel.advertised.insert(A.into(), 8);
+    assert_eq!(unknown(&table), []);
 }
 
 #[test]
@@ -278,11 +349,16 @@ fn heads(head: Option<DeviceHead>) -> HeadTable {
         }),
         ..HeadTable::default()
     };
+    table.channel.unsettled = Some(BTreeSet::new());
     if let Some(head) = head {
         table.channel.advertised.insert(A.into(), head.seq);
         table.devices.insert(A.into(), head);
     }
     table
+}
+
+fn mark(table: &mut HeadTable) {
+    table.channel.unsettled = Some(BTreeSet::from([A.to_string()]));
 }
 
 fn see(heads: &HeadTable) -> View {
@@ -364,21 +440,22 @@ fn what_was_heard_and_cannot_be_read_is_unknown() {
             REFUSED_HERE,
         ),
         (
-            "a later head heard",
-            |table| {
-                table.channel.advertised.insert(A.into(), 8);
-            },
+            "another root heard, or a whole fold not confirmed",
+            mark,
             NOT_FOLDED,
         ),
         (
             "a head heard and none ever folded",
-            |table| table.devices.clear(),
+            |table| {
+                table.devices.clear();
+                mark(table);
+            },
             NOT_FOLDED,
         ),
         (
-            "a head folded and none said to be heard",
-            |table| table.channel.advertised.clear(),
-            NOT_FOLDED,
+            "a table of a daemon that does not know the rule",
+            |table| table.channel.unsettled = None,
+            OLD_SERVE,
         ),
         (
             "no coverage",

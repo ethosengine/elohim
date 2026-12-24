@@ -189,6 +189,13 @@ impl Channel {
     /// Judge a head heard on the topic, counting every refusal in the table. The signature is
     /// checked before the order, so a forged head with a high `seq` counts as forged.
     ///
+    /// Each verified head that names another root than the recorded one marks its device as
+    /// unsettled ([`ChannelCounters::unsettled`]), whatever its `seq`, its `at` and the verdict: a
+    /// number cannot say which root is in doubt. Only [`Channel::settle`] takes the mark away. A
+    /// device that is not admitted but still recorded gets that mark and nothing else: while the
+    /// roster cannot be read nobody is admitted, and its news would be dropped without a trace. The
+    /// rest of this text is about `advertised`, which readers other than the stop's compare.
+    ///
     /// A device whose head table was lost counts from 1 again, and what it announces then is news
     /// though its `seq` is not above the last folded. Such a head names another root and an `at`
     /// above every one folded from that device, and it leaves that device's last fold incomplete
@@ -200,8 +207,9 @@ impl Channel {
     /// device's clock was set back, if it was signed before that with a higher `at`. Each time it is
     /// resent it counts until the next fold, and that ends when a head with a higher `at` is folded.
     /// A device that counts again with a clock below the highest `at` is not noticed until its
-    /// `seq` or its clock has climbed past. One that counts again while an older head of its with a
-    /// higher `seq` is being folded leaves no mark once that fold ends, until it announces again.
+    /// `seq` or its clock has climbed past, by `advertised`. One that counts again while an older
+    /// head of its with a higher `seq` is being folded leaves no trace there once that fold ends,
+    /// until it announces again. The mark notices both.
     pub fn judge(
         &mut self,
         head: &ChannelHead,
@@ -211,6 +219,12 @@ impl Channel {
         let verdict = if head.device == self.device {
             HeadVerdict::Own
         } else if !admission.admits_device(&head.device) {
+            if self.last_folded(&head.device).is_some()
+                && self.names_another_root(head)
+                && head.verify(&head.device, verifier).is_ok()
+            {
+                self.doubt(&head.device);
+            }
             HeadVerdict::Unadmitted
         } else if head.verify(&head.device, verifier).is_err() {
             HeadVerdict::Forged
@@ -226,6 +240,9 @@ impl Channel {
             HeadVerdict::Fold | HeadVerdict::Rollback | HeadVerdict::Replayed
         ) {
             self.acknowledged(head);
+            if self.names_another_root(head) {
+                self.doubt(&head.device);
+            }
             let advertised = self
                 .table
                 .channel
@@ -250,6 +267,43 @@ impl Channel {
             HeadVerdict::Fold | HeadVerdict::Own => {}
         }
         verdict
+    }
+
+    /// Whether `head` names another root than the one recorded of its device, or none is recorded.
+    pub(crate) fn names_another_root(&self, head: &ChannelHead) -> bool {
+        self.last_folded(&head.device)
+            .is_none_or(|(_, root)| *root != head.root)
+    }
+
+    /// Whether `device` has yet to say that its recorded root is its latest.
+    pub(crate) fn is_unsettled(&self, device: &str) -> bool {
+        self.table
+            .channel
+            .unsettled
+            .as_ref()
+            .is_none_or(|unsettled| unsettled.contains(device))
+    }
+
+    /// Mark `device` as unsettled: this device may lack a record of its.
+    pub fn doubt(&mut self, device: &str) {
+        self.table.doubt(device);
+    }
+
+    /// `device` answered that its recorded root is its latest, and no head with another root was
+    /// heard since it was asked: take its mark away. The highest number heard becomes the recorded
+    /// one, so that a device that counts again from 1 is not in doubt until it passes its old
+    /// number.
+    pub fn settle(&mut self, device: &str) {
+        let Some(seq) = self.table.devices.get(device).map(|head| head.seq) else {
+            return;
+        };
+        if let Some(unsettled) = &mut self.table.channel.unsettled {
+            unsettled.remove(device);
+        }
+        self.table
+            .channel
+            .advertised
+            .insert(device.to_string(), seq);
     }
 
     /// A verified head from another device acknowledges this device up to `folded[me]`. When that
@@ -277,6 +331,9 @@ impl Channel {
     /// Record that `head` (judged [`HeadVerdict::Fold`]) was folded, appending `appended` events,
     /// at `folded_at` (this device's clock, unix milliseconds). When its root moved, a
     /// re-announce is scheduled so the acknowledgement reaches its device.
+    ///
+    /// A new `coverage` counts every record held from the device, also one that an unfinished fold
+    /// of another root left, so it marks the device as unsettled until that is asked.
     pub fn folded(
         &mut self,
         head: &ChannelHead,
@@ -286,6 +343,9 @@ impl Channel {
         folded_at: u64,
         now: Instant,
     ) {
+        if coverage.is_some() {
+            self.doubt(&head.device);
+        }
         let previous = self.table.devices.get(&head.device);
         let moved = previous.is_none_or(|previous| previous.root != head.root);
         let events_folded = previous.map_or(0, |previous| previous.events_folded) + appended;
@@ -321,8 +381,11 @@ impl Channel {
     /// Forget the last head of every device `admitted` no longer admits, returning their
     /// did:keys: a contested device's seq is no longer recorded or carried in this device's
     /// heads. Called after a roster reload that read the roster (an unreadable roster admits
-    /// nobody, and forgetting every device on it would cost every acknowledgement). What it last
-    /// announced is kept, so if it is admitted again its unfolded head still reads as unfolded.
+    /// nobody, and forgetting every device on it would cost every acknowledgement).
+    ///
+    /// Each device forgotten is marked: with no recorded root, what it announces while it is off
+    /// the roster leaves no trace. If it is admitted again it stays in doubt until it is folded and
+    /// asked.
     pub fn forget_unadmitted(&mut self, admitted: impl Fn(&str) -> bool) -> Vec<String> {
         let forgotten: Vec<String> = self
             .table
@@ -338,6 +401,7 @@ impl Channel {
             .retain(|device, _| device == own || admitted(device));
         for device in &forgotten {
             self.table.devices.remove(device);
+            self.table.doubt(device);
         }
         forgotten
     }

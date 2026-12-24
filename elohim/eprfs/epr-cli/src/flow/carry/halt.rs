@@ -7,10 +7,17 @@
 //! author, silence or retirement ends one. Whether one stands is derived on every read.
 //!
 //! A halt counts wherever it stands in the log. An unhalt counts only when it was recorded here, or
-//! when it lies inside the last whole fold of the device it came from. A fold cut short may have
-//! brought a device's unhalt and not yet the halt that device pulled beside it. When a device leaves
-//! the roster its fold is forgotten, so a halt that only its unhalt had lifted stands again, until
-//! it is lifted here.
+//! when the roster admits the device it came from and it lies inside the last whole fold of that
+//! device. A fold cut short may have brought a device's unhalt and not yet the halt that device
+//! pulled beside it. When a device leaves the roster, a halt that only its unhalt had lifted stands
+//! again, until it is lifted here. Its own halts still count.
+//!
+//! Even a whole fold counts records that an unfinished fold of another root left. So nothing is
+//! clear until each admitted device whose records were folded, or that named another root, has
+//! itself said that the root recorded here is its latest. `epr peer serve` asks, and keeps the
+//! devices that have not said so in `channel.unsettled` of the head table. Two kinds are not in that
+//! list and may never have said it: a device whose numbers agreed when the list was begun, from a
+//! table without one, and a device that a person took out of it.
 //!
 //! Two pure readings decide, over records already read, so a caller can run them under a lock just
 //! before a ref moves: [`standing`] and [`view`]. Read the head table before the log: a log read
@@ -20,6 +27,9 @@
 //!
 //! - A device that is only silent blocks nothing. It is named in `notHeard`, and a halt it holds
 //!   takes effect here when it is next heard.
+//! - A device whose own log lost a stop says that its latest root is recorded here, and it is right:
+//!   that root lacks the stop too.
+//! - A head table that was lost, or put back from an older copy, has lost its marks as well.
 //! - An unhalt asks for a terminal and a typed code. A program can drive a terminal, and any program
 //!   that can write the log can append either record, so neither proves that a person acted.
 //! - Ordinary pushes, gates, hooks and the mirror push never ask.
@@ -41,7 +51,7 @@ use eprfs_peer::{
 };
 use serde::Serialize;
 
-use super::update::{heads_moved, read_fold};
+use super::update::{heads_moved, last_look, read_fold};
 use super::{unix_ms, DeviceFold};
 use crate::flow::intend::{self, event_env, event_record, next_dseq, EventCommon};
 use crate::flow::ledger_view::{decode_for_crossing, LocalFlowStore};
@@ -89,9 +99,20 @@ const REFUSED_HERE: &str = "a record of its was refused or quarantined here, and
     `epr peer serve`, remove its CID from `nacks` and nothing else, start it again. The record itself \
     may not be offered again, so first ask at that device whether it was a stop; if it was, or nobody \
     can say, record your own with `epr flow halt`";
-const NOT_FOLDED: &str =
-    "a head heard from it is not folded here. This ends when that device is on, this one reaches it and `epr peer serve` completes the \
-    fold, or when the roster no longer admits that device";
+const NOT_FOLDED: &str = "this device may lack a record of its: it has not yet said that the \
+    last root folded here is its latest. (1) Turn that device on and let both hear each other, with \
+    `epr peer serve` running on both: this ends it, usually within a minute. (2) If it is on and \
+    this stays, put right which of these is so: its epr is too old to answer, its roster does not \
+    admit this device, it cannot project its log (`epr peer status` there says NOT PROJECTING), or \
+    this device cannot open a connection to it. (3) If it is lost or will be away for long, take it off the roster; its own stops \
+    here still count. (4) If it stays admitted and cannot come back soon, ask its user whether it \
+    pulled a stop. If yes, or if nobody knows, run `epr flow halt` here. Then stop `epr peer \
+    serve`, remove that device and nothing else from `channel.unsettled` in this device's \
+    heads.json, and start it again. That accepts only what was heard so far: its next new root \
+    brings the doubt back";
+const OLD_SERVE: &str = "the `epr peer serve` that wrote this device's head table is older than this \
+    epr and does not say which devices have confirmed what is folded here. Restart `epr peer serve` \
+    with this epr; it takes about a minute";
 const NEVER_WHOLE: &str =
     "this device's flow log holds records of its, and no whole fold of it is on \
     record, so some may be missing. This ends when that device is on, this one reaches it and \
@@ -132,9 +153,9 @@ impl Halt {
     pub(super) fn why_not_lifted(&self) -> Option<String> {
         self.lift_not_counted.as_ref().map(|device| {
             format!(
-                "an unhalt from {device} names it and does not count yet: this device has not folded \
-                 whole what {device} announced with it. It counts when `epr peer serve` has, or lift \
-                 the stop here with `epr flow unhalt`"
+                "an unhalt from {device} names it and does not count yet: the roster does not admit \
+                 {device}, or this device has not folded whole what {device} announced with it. It \
+                 counts when neither is so, or lift the stop here with `epr flow unhalt`"
             )
         })
     }
@@ -182,12 +203,15 @@ pub(super) fn named(device: Option<&str>) -> &str {
 /// Every halt in `records` that no unhalt names.
 ///
 /// Whatever names the measure and the kind `halt` halts, however malformed. An unhalt counts only
-/// with exactly one measure and one kind, and only when it is this device's own or lies inside the
-/// whole fold that `heads` records of the device it came from. `log` is `records`, indexed.
+/// with exactly one measure and one kind, and only when it is this device's own, or came from one of
+/// the `admitted` devices and lies inside the whole fold that `heads` records of it. `heads` may
+/// still hold a device that the roster dropped, so it cannot say who is admitted. `log` is
+/// `records`, indexed.
 pub(crate) fn standing(
     records: &[(u64, Cid, FlowRecord)],
     log: &LeaseStore,
     heads: &HeadTable,
+    admitted: &[&str],
 ) -> Vec<Halt> {
     let mut halts = BTreeMap::new();
     let mut lifted = BTreeSet::new();
@@ -212,7 +236,8 @@ pub(crate) fn standing(
         } else if measures.len() == 1 && kinds == ["unhalt"] {
             match via_device(event) {
                 Some(device)
-                    if whole_until(log, heads, device).is_none_or(|end| *offset >= end) =>
+                    if !admitted.contains(&device)
+                        || whole_until(log, heads, device).is_none_or(|end| *offset >= end) =>
                 {
                     not_counted.insert(event.resource, device);
                 }
@@ -358,26 +383,35 @@ fn unreadable(log: &LeaseStore, heads: &HeadTable, device: &str) -> Option<&'sta
     if nacked {
         return Some(REFUSED_HERE);
     }
-    let heard = heads.channel.advertised.get(device);
+    let Some(unsettled) = &heads.channel.unsettled else {
+        return Some(OLD_SERVE);
+    };
+    // The mark and no number: a number cannot say which root is in doubt.
+    if unsettled.contains(device) {
+        return Some(NOT_FOLDED);
+    }
     match heads.devices.get(device) {
-        None if heard.is_some() => Some(NOT_FOLDED),
         // Neither heard nor held is silence.
         None => log.holds_from(device).then_some(NEVER_WHOLE),
-        Some(head) if heard != Some(&head.seq) => Some(NOT_FOLDED),
         Some(head) => (!is_covered(log.fold_coverage(device, head))).then_some(NOT_COVERED),
     }
 }
 
 /// The stops that stand and what is in doubt, by the head table in `fold` and `log`, which was read
-/// after it from the store that table names. `indexed` is `log`, indexed.
+/// after it from the store that table names. `indexed` is `log`, indexed. `now` is the one time the
+/// whole answer is given for.
 pub(super) fn reading(
     fold: &DeviceFold,
     log: &FlowRecordPrefix,
     indexed: &LeaseStore,
+    now: DateTime<Utc>,
 ) -> (Vec<Halt>, View) {
     let none = HeadTable::default();
     let heads = fold.heads.as_ref().unwrap_or(&none);
-    let mut view = view(indexed, heads, &fold.others(), unix_ms(), fold.freshness_s);
+    let others = fold.others();
+    // A clock before 1970 hears nobody.
+    let now_ms = u64::try_from(now.timestamp_millis()).unwrap_or(0);
+    let mut view = view(indexed, heads, &others, now_ms, fold.freshness_s);
     if heads
         .store
         .as_ref()
@@ -396,7 +430,7 @@ pub(super) fn reading(
             cause: NO_ROSTER,
         });
     }
-    (standing(&log.records, indexed, heads), view)
+    (standing(&log.records, indexed, heads, &others), view)
 }
 
 /// The flow log at `root` as it stands on disk, envelopes and all, since offsets and positions count
@@ -837,7 +871,7 @@ pub(in crate::flow) fn run_unhalt(args: &[String]) -> FlowResult<ExitCode> {
     let why = checked_why(why)?;
     let fold = served(&global.root)?;
     let log = read_log(&fold.root)?;
-    let Some(halt) = reading(&fold, &log, &indexed(&log))
+    let Some(halt) = reading(&fold, &log, &indexed(&log), Utc::now())
         .0
         .into_iter()
         .find(|halt| halt.cid == *target)
@@ -918,8 +952,9 @@ pub(in crate::flow) fn run_halts(args: &[String]) -> FlowResult<ExitCode> {
     let heads = fold.heads.clone().unwrap_or_default();
     let log = read_log(&fold.root)?;
     let store = indexed(&log);
-    let (halts, mut view) = reading(&fold, &log, &store);
-    if heads_moved(&fold, &read_fold(&global.root)?) {
+    let (last, now) = last_look(|| read_fold(&global.root), Utc::now)?;
+    let (halts, mut view) = reading(&fold, &log, &store, now);
+    if heads_moved(&fold, &last) {
         view.moved();
     }
     let halts: Vec<Standing> = halts

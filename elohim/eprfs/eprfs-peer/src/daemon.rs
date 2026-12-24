@@ -20,7 +20,14 @@
 //! of its own, at most one per device: a newer head for a device whose fold is in flight waits,
 //! coalesced to the newest, and the result comes back to the loop to be recorded. A slow or
 //! silent device therefore never holds back another device's fold, this device's announce, or a
-//! roster reload. The head table is persisted after every change so `epr peer status` and the
+//! roster reload.
+//!
+//! A device whose records may be incomplete here is marked ([`Channel::doubt`]). It is asked for its
+//! latest head on its own tier, also on a task, and the mark goes only when that head names the root
+//! recorded here ([`Run::ask`], [`Run::answered`]). This device answers the same question with the
+//! head it announced in this run, and with none while it cannot project its log.
+//!
+//! The head table is persisted after every change so `epr peer status` and the
 //! steward lease view read what the daemon knows. Nothing here logs a key: the log sink sees
 //! device did:keys, seqs, roots and counts only.
 
@@ -104,6 +111,16 @@ const TOPIC_SILENCE_AFTER: Duration = Duration::from_secs(10 * 60);
 const PROBE_DEADLINE: Duration = Duration::from_secs(5);
 #[cfg(feature = "testing")]
 const PROBE_DEADLINE: Duration = Duration::from_millis(250);
+/// How long a device has to answer what its latest head is ([`Run::ask`]).
+#[cfg(not(feature = "testing"))]
+const ASK_DEADLINE: Duration = Duration::from_secs(5);
+/// Longer than any test holds an answer back, also on a slow machine.
+#[cfg(feature = "testing")]
+const ASK_DEADLINE: Duration = Duration::from_secs(30);
+/// The first and the longest wait before a marked device that did not answer is asked again. Each
+/// head heard from it asks too, so this matters only where its heads are lost.
+const ASK_RETRY_FIRST: Duration = Duration::from_secs(5);
+const ASK_RETRY_MAX: Duration = Duration::from_secs(10 * 60);
 const RESET_RETRY_FIRST: Duration = Duration::from_secs(90);
 const RESET_RETRY_MAX: Duration = Duration::from_secs(15 * 60);
 
@@ -615,7 +632,10 @@ impl PeerDaemon {
             &*config.verifier,
         )));
         let mut table = HeadTable::load(&config.state_dir)?;
-        let served_head = Arc::new(RwLock::new(table.own.clone()));
+        // Empty until this run announces: the saved head may be older than a record in the log, and
+        // answering with it would confirm a root that lacks that record.
+        let served_head = Arc::new(RwLock::new(None));
+        let first_marks = table.begin_unsettled();
         let flow = crate::open_transport_store(&config.flow_root).map_err(PeerError::FlowStore)?;
         // Rules that differ from the ones the table recorded last relist every sibling once: a
         // leaf refused under the old rules is otherwise never offered again (design §9).
@@ -721,6 +741,7 @@ impl PeerDaemon {
         let topic = topic_for(&config.chain_root);
         let (sender, receiver) = subscribe(&gossip, topic, bootstrap.clone()).await?;
         let (folds_tx, folds_rx) = mpsc::unbounded_channel();
+        let (answers_tx, answers_rx) = mpsc::unbounded_channel();
 
         let clock_now = now();
         let mut recovery = HashMap::new();
@@ -799,6 +820,10 @@ impl PeerDaemon {
             list_warnings: ListWarnings::default(),
             tree: limits.tree,
             folds_tx,
+            answers_tx,
+            asking: HashMap::new(),
+            questions: 0,
+            ask_again: HashMap::new(),
             in_flight: HashMap::new(),
             waiting: HashMap::new(),
             held: HashMap::new(),
@@ -820,7 +845,7 @@ impl PeerDaemon {
             config,
         };
         let (stop, stopped) = oneshot::channel();
-        let task = tokio::spawn(run.run(receiver, folds_rx, stopped));
+        let task = tokio::spawn(run.run(receiver, folds_rx, answers_rx, first_marks, stopped));
         Ok(PeerDaemon {
             router,
             #[cfg(unix)]
@@ -1132,6 +1157,26 @@ struct FoldDone {
     result: Result<FoldReport, PeerError>,
 }
 
+/// The question to a device that is out: what is its latest head?
+struct Question {
+    /// Only the answer with this number counts, so none from before the device left the roster and
+    /// came back does.
+    number: u64,
+    /// The recorded root it was asked about.
+    root: eprfs_core::BlobCid,
+    /// Whether no head with another root than the recorded one was heard since it was asked.
+    clean: bool,
+    /// Whether there was a reason to ask again meanwhile.
+    owed: bool,
+}
+
+/// What came of a [`Question`], back on the loop.
+struct Answered {
+    device: String,
+    number: u64,
+    result: TierProbe,
+}
+
 type VariantCheck = fn(&FetchRequest, &str) -> Result<(), FetchGap>;
 
 /// What a private copy leaves free on the disk.
@@ -1244,6 +1289,13 @@ struct Run {
     list_warnings: ListWarnings,
     tree: TreeLimits,
     folds_tx: mpsc::UnboundedSender<FoldDone>,
+    answers_tx: mpsc::UnboundedSender<Answered>,
+    /// Per device, the one question that is out.
+    asking: HashMap<String, Question>,
+    /// How many questions were asked in this run: the number of the last.
+    questions: u64,
+    /// Per marked device that did not answer, when to ask it again.
+    ask_again: HashMap<String, RetryBackoff>,
     /// Per device, the seq of the head whose fold is in flight, and its task (aborted when a
     /// reload drops the device).
     in_flight: HashMap<String, (u64, tokio::task::AbortHandle)>,
@@ -1292,8 +1344,18 @@ impl Run {
         mut self,
         receiver: GossipReceiver,
         mut folds: mpsc::UnboundedReceiver<FoldDone>,
+        mut answers: mpsc::UnboundedReceiver<Answered>,
+        first_marks: bool,
         mut stopped: oneshot::Receiver<()>,
     ) -> Result<(), PeerError> {
+        if first_marks {
+            // The marks were begun from the numbers, which can hide an older doubt. Each device is
+            // asked once, and one that is away stays as it is.
+            let recorded: Vec<String> = self.channel.table().devices.keys().cloned().collect();
+            for device in recorded {
+                self.ask(&device);
+            }
+        }
         let mut tick = tokio::time::interval(TICK);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         let mut receiver = Some(receiver);
@@ -1360,6 +1422,11 @@ impl Run {
                 }
                 Some(done) = folds.recv() => {
                     if let Err(e) = self.fold_done(done) {
+                        break Err(e);
+                    }
+                }
+                Some(answer) = answers.recv() => {
+                    if let Err(e) = self.answered(answer) {
                         break Err(e);
                     }
                 }
@@ -1634,52 +1701,156 @@ impl Run {
         })
     }
 
-    async fn probe(&self, node: NodeId) -> TierProbe {
-        let deadline = tokio::time::Instant::now() + PROBE_DEADLINE;
-        let connection = match tokio::time::timeout_at(
-            deadline,
-            self.endpoint.connect(self.peer_addr(node), TIER_ALPN),
-        )
-        .await
-        {
-            Ok(Ok(connection)) => connection,
-            Ok(Err(error)) => {
-                return TierProbe::Unreachable {
-                    error: error.to_string(),
-                    connection: None,
-                }
-            }
-            Err(_) => {
-                return TierProbe::Unreachable {
-                    error: format!("no tier connection within {PROBE_DEADLINE:?}"),
-                    connection: None,
-                }
-            }
-        };
-        match tokio::time::timeout_at(
-            deadline,
-            tier_request(&connection, &TierRequest::Head, &self.tree),
-        )
-        .await
-        {
-            Ok(Ok(TierAnswer::Head { head })) => {
-                connection.close(VarInt::from_u32(0), b"");
-                TierProbe::Answered(head.map(|head| head.to_vec()))
-            }
-            Ok(Ok(_)) => TierProbe::Unreachable {
-                error: "the tier answered the head probe with another answer".into(),
-                connection: Some(connection),
-            },
-            Ok(Err(error)) if is_peer_stream_refusal(&error) => TierProbe::Unsupported(connection),
-            Ok(Err(error)) => TierProbe::Unreachable {
-                error: error.to_string(),
-                connection: Some(connection),
-            },
-            Err(_) => TierProbe::Unreachable {
-                error: format!("no tier answer within {PROBE_DEADLINE:?}"),
-                connection: Some(connection),
-            },
+    /// Ask `device` what its latest head is, on a task of its own. Only when a head of its is
+    /// recorded and no fold of its runs: the answer is held against the recorded root. While a
+    /// question is out the next one is owed to it.
+    fn ask(&mut self, device: &str) {
+        if self.in_flight.contains_key(device) {
+            return;
         }
+        if let Some(question) = self.asking.get_mut(device) {
+            question.owed = true;
+            return;
+        }
+        let Some(root) = self
+            .channel
+            .last_folded(device)
+            .map(|(_, root)| root.clone())
+        else {
+            return;
+        };
+        let node = self
+            .admission
+            .read()
+            .ok()
+            .and_then(|admission| admission.node_for(device));
+        let Some(node) = node else {
+            return;
+        };
+        self.questions = self.questions.saturating_add(1);
+        let number = self.questions;
+        self.asking.insert(
+            device.to_string(),
+            Question {
+                number,
+                root,
+                clean: true,
+                owed: false,
+            },
+        );
+        if let Some(retry) = self.ask_again.get_mut(device) {
+            retry.requested();
+        }
+        let endpoint = self.endpoint.clone();
+        let peer = self.peer_addr(node);
+        let tree = self.tree;
+        let device = device.to_string();
+        let answers = self.answers_tx.clone();
+        tokio::spawn(async move {
+            let result = probe(&endpoint, peer, &tree, ASK_DEADLINE).await;
+            // The loop has stopped when nobody receives.
+            let _ = answers.send(Answered {
+                device,
+                number,
+                result,
+            });
+        });
+    }
+
+    fn ask_if_marked(&mut self, device: &str) {
+        if self.channel.is_unsettled(device) {
+            self.ask(device);
+        }
+    }
+
+    /// Ask again each marked device whose wait after no answer is over.
+    fn ask_due(&mut self) {
+        let now = (self.now)();
+        let channel = &self.channel;
+        self.ask_again
+            .retain(|device, _| channel.is_unsettled(device));
+        let due: Vec<String> = self
+            .ask_again
+            .iter()
+            .filter(|(_, retry)| retry.due(now))
+            .map(|(device, _)| device.clone())
+            .collect();
+        for device in due {
+            self.ask(&device);
+        }
+    }
+
+    /// Hold a device's answer against what is recorded of it. Its mark goes only when it signed that
+    /// its latest root is the recorded one, and nothing heard since the question says otherwise.
+    fn answered(
+        &mut self,
+        Answered {
+            device,
+            number,
+            result,
+        }: Answered,
+    ) -> Result<(), PeerError> {
+        if self.asking.get(&device).map(|question| question.number) != Some(number)
+            || !self.admitted(&device)
+        {
+            return Ok(());
+        }
+        let Some(question) = self.asking.remove(&device) else {
+            return Ok(());
+        };
+        let mut again = question.owed;
+        // Another device's signature, or none that holds, is no answer of this one.
+        let answer = match result {
+            TierProbe::Answered(None) => Some(None),
+            TierProbe::Answered(Some(bytes)) => ChannelHead::from_wire(&bytes)
+                .ok()
+                .filter(|head| head.verify(&device, &*self.config.verifier).is_ok())
+                .map(|head| Some((head, bytes))),
+            TierProbe::Unsupported(_) | TierProbe::Unreachable { .. } => None,
+        };
+        match answer {
+            None => {
+                let now = (self.now)();
+                self.ask_again
+                    .entry(device.clone())
+                    .or_insert_with(|| RetryBackoff::new(ASK_RETRY_FIRST, ASK_RETRY_MAX))
+                    .schedule(now);
+            }
+            Some(None) => {
+                // It is there and does not confirm: it has not announced since its start, cannot
+                // project its log, or does not admit this device.
+                self.ask_again.remove(&device);
+                self.channel.doubt(&device);
+                self.save()?;
+            }
+            Some(Some((head, bytes))) => {
+                self.ask_again.remove(&device);
+                if self.channel.names_another_root(&head) {
+                    self.channel.doubt(&device);
+                    self.save()?;
+                    let newer = self
+                        .channel
+                        .last_folded(&device)
+                        .is_none_or(|(seq, _)| head.seq > seq);
+                    if newer {
+                        self.heard(&bytes, (self.now)())?;
+                    }
+                } else if question.clean
+                    && question.root == head.root
+                    && !self.in_flight.contains_key(&device)
+                {
+                    // A fold that runs lists the device again and marks it when it ends.
+                    self.channel.settle(&device);
+                    self.save()?;
+                } else {
+                    again = true;
+                }
+            }
+        }
+        if again {
+            self.ask_if_marked(&device);
+        }
+        Ok(())
     }
 
     fn close_outbound_probe(connection: Option<Connection>) -> usize {
@@ -1770,7 +1941,14 @@ impl Run {
         let Some(device) = self.recovery.get(&node).map(|state| state.device.clone()) else {
             return Ok(false);
         };
-        match self.probe(node).await {
+        let probed = probe(
+            &self.endpoint,
+            self.peer_addr(node),
+            &self.tree,
+            PROBE_DEADLINE,
+        )
+        .await;
+        match probed {
             TierProbe::Answered(head) => {
                 let status = self
                     .recovery_status
@@ -1976,6 +2154,7 @@ impl Run {
         self.record_serves();
         self.fetch_queued();
         self.maintain_rejoins().await?;
+        self.ask_due();
         #[cfg(feature = "testing")]
         {
             *self
@@ -2023,11 +2202,20 @@ impl Run {
         };
         // Persisted before it is sent: a seq that did not reach the disk is never announced.
         self.save()?;
-        if let Ok(mut served) = self.served_head.write() {
-            *served = Some(head.clone());
+        // While the log cannot be projected the root announced is an older one, and this device
+        // must not say that it is its latest.
+        if self.channel.table().channel.last_projection_error.is_none() {
+            self.serve_head(Some(head.clone()));
         }
         self.broadcast(&head).await;
         Ok(())
+    }
+
+    /// What this device answers when it is asked for its latest head.
+    fn serve_head(&self, head: Option<ChannelHead>) {
+        if let Ok(mut served) = self.served_head.write() {
+            *served = head;
+        }
     }
 
     async fn broadcast(&self, head: &ChannelHead) {
@@ -2047,7 +2235,8 @@ impl Run {
     }
 
     /// Re-read admission when the roster file changed. A roster that no longer reads admits
-    /// nobody (fail closed) until it does.
+    /// nobody (fail closed) until it does. A marked device is asked at once when it is admitted
+    /// again.
     async fn reload_roster(&mut self) {
         let now = stamp(&self.config.roster);
         if now == self.roster_stamp {
@@ -2082,6 +2271,8 @@ impl Run {
         };
         self.held.retain(|device, _| admitted_device(device));
         self.last_heard.retain(|device, _| admitted_device(device));
+        self.asking.retain(|device, _| admitted_device(device));
+        self.ask_again.retain(|device, _| admitted_device(device));
         if read {
             self.forget_unadmitted_heads();
         }
@@ -2122,6 +2313,11 @@ impl Run {
             &admitted,
             &self.peers,
         );
+        // A head heard while its device was not admitted left a mark and no question.
+        let recorded: Vec<String> = self.channel.table().devices.keys().cloned().collect();
+        for device in recorded {
+            self.ask_if_marked(&device);
+        }
         let fresh: Vec<NodeId> = admitted
             .into_iter()
             .filter(|node| !self.joined.contains(node))
@@ -2847,6 +3043,7 @@ impl Run {
                 }
             }
             Err(e) => {
+                self.serve_head(None);
                 // Counted and saved once per state of the log, though retried.
                 if self.retry.failed(now, Instant::now()) {
                     self.log(&format!("channel not projected: {e}"));
@@ -2897,7 +3094,13 @@ impl Run {
             HeadVerdict::Fold | HeadVerdict::Rollback | HeadVerdict::Replayed
         ) {
             self.heard_device(&head.device, now);
+            if self.channel.names_another_root(&head) {
+                if let Some(question) = self.asking.get_mut(&head.device) {
+                    question.clean = false;
+                }
+            }
         }
+        let device = head.device.clone();
         match verdict {
             HeadVerdict::Fold => {
                 self.reset_probe_backoff(&head.device);
@@ -2914,6 +3117,9 @@ impl Run {
             )),
         }
         self.save()?;
+        if !matches!(verdict, HeadVerdict::Unadmitted | HeadVerdict::Forged) {
+            self.ask_if_marked(&device);
+        }
         Ok(Some(verdict))
     }
 
@@ -3116,6 +3322,7 @@ impl Run {
                 unix_ms(),
             );
         }
+        let whole = result.as_ref().is_ok_and(|report| report.complete);
         match result {
             Ok(report) => {
                 fold_succeeded(self.channel.counters_mut(), &head.device);
@@ -3236,12 +3443,70 @@ impl Run {
             .channel
             .last_folded(&head.device)
             .map_or(0, |(seq, _)| seq);
-        if let Some(next) = self.waiting.remove(&head.device) {
+        let next = self.waiting.remove(&head.device);
+        let waited = next.is_some();
+        if let Some(next) = next {
             if next.seq > folded {
                 self.fold(next);
             }
         }
-        self.save()
+        self.save()?;
+        // Not after a fold that failed or was cut short: the answer would start the same fold again
+        // at once. The device's next head does that.
+        if whole || waited {
+            self.ask_if_marked(&head.device);
+        }
+        Ok(())
+    }
+}
+
+/// Ask the tier at `peer` for its latest head, within `within`.
+async fn probe(
+    endpoint: &Endpoint,
+    peer: NodeAddr,
+    tree: &TreeLimits,
+    within: Duration,
+) -> TierProbe {
+    let deadline = tokio::time::Instant::now() + within;
+    let connection =
+        match tokio::time::timeout_at(deadline, endpoint.connect(peer, TIER_ALPN)).await {
+            Ok(Ok(connection)) => connection,
+            Ok(Err(error)) => {
+                return TierProbe::Unreachable {
+                    error: error.to_string(),
+                    connection: None,
+                }
+            }
+            Err(_) => {
+                return TierProbe::Unreachable {
+                    error: format!("no tier connection within {within:?}"),
+                    connection: None,
+                }
+            }
+        };
+    match tokio::time::timeout_at(
+        deadline,
+        tier_request(&connection, &TierRequest::Head, tree),
+    )
+    .await
+    {
+        Ok(Ok(TierAnswer::Head { head })) => {
+            connection.close(VarInt::from_u32(0), b"");
+            TierProbe::Answered(head.map(|head| head.to_vec()))
+        }
+        Ok(Ok(_)) => TierProbe::Unreachable {
+            error: "the tier answered the head probe with another answer".into(),
+            connection: Some(connection),
+        },
+        Ok(Err(error)) if is_peer_stream_refusal(&error) => TierProbe::Unsupported(connection),
+        Ok(Err(error)) => TierProbe::Unreachable {
+            error: error.to_string(),
+            connection: Some(connection),
+        },
+        Err(_) => TierProbe::Unreachable {
+            error: format!("no tier answer within {within:?}"),
+            connection: Some(connection),
+        },
     }
 }
 

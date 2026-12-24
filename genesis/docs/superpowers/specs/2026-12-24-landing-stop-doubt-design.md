@@ -91,6 +91,10 @@ asking: HashMap<did, {number, clean, owed}>   in memory; one question is out. cl
    While the roster cannot be read B admits nobody and keeps the rows on purpose (`reload_roster`), so such a head was dropped without a
    trace. It gets a mark and nothing else: no number, no fold, no question until the device is admitted again. Marking every device after a
    failed read would let a sleeping one block.
+4. In `forget_unadmitted()`: each device whose recorded head is dropped because a roster that was read does not admit it. Without a row,
+   what it announces while it is off the roster leaves no trace, and a stop in that would read as clear once it is admitted again. A
+   roster file that is missing for a moment reads as an empty one and marks every recorded device. One that is away then stays unknown
+   until it is back.
 
 A periodic head on the recorded root marks nothing. It is recorded at once, as today, also while A is marked.
 
@@ -173,7 +177,8 @@ open: a settled device should be able to replace its statement.
 ## 5. The way out for a person
 `epr flow halts` names the device and the cause. For the mark the text should say:
 1. Turn that device on and let both hear each other. This ends it, usually within a minute.
-2. If it is on and this stays: its epr is too old to answer, or its roster does not admit this device. Put that right there.
+2. If it is on and this stays, put right which of these is so: its epr is too old to answer, its roster does not admit this device, it
+   cannot project its log (`epr peer status` there says NOT PROJECTING), or this device cannot open a connection to it.
 3. If it is lost or will be away for long: take it off the roster. Its own stops here still count.
 4. If it stays admitted and cannot come back soon: ask its user whether it pulled a stop. If yes, or if nobody knows, run
    `epr flow halt` here. Then stop `epr peer serve`, remove that device, and nothing else, from `channel.unsettled` in heads.json, and
@@ -216,6 +221,8 @@ Tests, smallest first (each must fail when its line is taken out):
     and a device that was silent meanwhile is not marked.
 19. daemon.rs: after a failed projection `Head` answers "no head"; after the next one that succeeds and is announced it answers again.
 20. daemon.rs: at the first start each admitted device with a row is asked once; an unmarked one that is away stays unmarked.
+21. head.rs, daemon.rs: a settled device leaves the roster, or the roster file is missing for a moment; it announces a new root meanwhile
+    and is admitted again: it is marked, and its next confirmed fold ends that.
 17. update.rs: `heads_moved` is true when only `unsettled` changed; the clock is read after the third read of the table.
 
 In test 8 the recorded root must stay the same between question and answer, or it passes for another reason. Test 9 starts unmarked.
@@ -235,7 +242,14 @@ It lasts only while one of the last 1,024 announced roots names the old log, abo
   close it, and would block on every device that is away, which was decided against.
 - **A stop its own device lost**, when A also lost its head table, was restored from a backup, or announced 1,024 more roots.
 - A stop on a device not heard since. It is named in `notHeard` and blocks nothing, as decided before.
-- A device whose event list is over the size limit announces its old root. B cannot know more than that root holds.
+- **A device that cannot project its log**, for example with an event list over the size limit, goes on announcing its old root and answers
+  "no head". If it is marked here, it stays marked: B says unknown until the projection succeeds. If it was settled before, B hears only the
+  root it has recorded, asks nothing, and says **clear**: it cannot know more than that root holds. A stop pulled there in that time is
+  not sent, and `epr flow halt` there says so (exit 3).
+- **A device heard only while the roster cannot be read, with no recorded head and no mark**, leaves no trace. If it goes off before the
+  roster reads again, B says clear, with the device in `notHeard`. A mark for every stranger would let the list grow without a bound.
+- In one double fault a device looks silent. When its gossip is mute, a recovery probe used to get its saved head, and that kept its
+  record fresh. If it also cannot project its log, it now answers "no head". A lease or a lane then confirms less, never more.
 - A receiver's log replaced by one with equal counts, or a sender's log changed in the middle: without end. Both need an edit by hand.
 - A fall back to an old daemon and forward again loses a mark whose numbers already agree. This needs a stop of the daemon between a
   whole fold and its answer.

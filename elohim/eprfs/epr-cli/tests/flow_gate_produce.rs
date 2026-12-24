@@ -427,6 +427,7 @@ impl Carrier {
             },
         );
         table.channel.advertised.insert(self.f.did.clone(), 7);
+        table.channel.unsettled = Some(Default::default());
         table
             .save(&self.sibling.dir.path().join("config/epr/peer"))
             .unwrap();
