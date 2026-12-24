@@ -949,7 +949,7 @@ export function clearSiblingGovernanceCache() {
  * could hide a change from the reads here and from the per-process recipe caches filled before them,
  * so no sibling verdict stands in while one exists.
  */
-function rewrittenHistory(root, spawn) {
+export function rewrittenHistory(root, spawn) {
   if (process.env.GIT_GRAFT_FILE || process.env.GIT_REPLACE_REF_BASE) return true;
   const replaced = gitRead(root, ['for-each-ref', '--count=1', 'refs/replace/'], spawn);
   const grafts = gitRead(root, ['rev-parse', '--git-path', 'info/grafts'], spawn)?.trim();
