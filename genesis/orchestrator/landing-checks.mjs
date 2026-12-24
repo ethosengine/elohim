@@ -130,16 +130,21 @@ export const REVIEWED = Object.freeze({
 export const reviewedDigest = (path, text) => createHash('sha256').update(text.split('\n')
   .filter(line => line.trim() && !line.trim().startsWith(path.endsWith('.mjs') ? '//' : '#')).join('\n')).digest('hex');
 
+// Beside the one setting that objectEnv gives Git in the same way.
+const NO_RENAMES = { GIT_CONFIG_COUNT: '2', GIT_CONFIG_KEY_1: 'diff.renames', GIT_CONFIG_VALUE_1: 'false' };
+
 /**
  * The compose gate, with its count of the files the native evaluator answered for. For a push this
  * gate passes on its own errors, and on a file that evaluator timed out or crashed on. Here an answer
  * it did not give is no pass, so the count must be every file the pair adds or changes. The count is
  * enough: an allowed name is spelled alike by Git, Python and epr, so an answer is for the file it names.
+ * Git finds no renames for it, or a document that moves into another directory would escape the rules
+ * for a new one there. An ordinary push still does find them.
  */
 function composeGate({ writeFor, spawn, repo, predecessor, candidate, entries }) {
   writeFor(entries);
   const { status, error, signal, stdout, stderr } = spawn('python3',
-    ['.claude/scripts/epr-meta-git-gate.py', '--count-native', '--range', `${predecessor}..${candidate}`], { cwd: repo, encoding: 'utf8' });
+    ['.claude/scripts/epr-meta-git-gate.py', '--count-native', '--range', `${predecessor}..${candidate}`], { cwd: repo, encoding: 'utf8' }, NO_RENAMES);
   if (error || status === null) return cannot(`it did not finish: ${error?.message ?? signal}`);
   if (/internal error|native evaluator (?:bootstrapping|\(`epr`\) could not)|ModuleNotFoundError|No such file or directory/.test(stderr)) return cannot(`it gave no full answer: ${tail(stderr)}`);
   if (status !== 0) return refuse(tail(stderr) || tail(stdout));
@@ -217,7 +222,7 @@ export async function runChecks({ root, predecessor, candidate, env: outer = pro
   }
 
   const env = checkEnv(objectEnv(), outer);
-  const spawn = (bin, args, options = {}) => spawnSync(bin, args, { timeout: 300_000, maxBuffer: 256 * 1024 * 1024, ...options, env });
+  const spawn = (bin, args, options = {}, more = {}) => spawnSync(bin, args, { timeout: 300_000, maxBuffer: 256 * 1024 * 1024, ...options, env: { ...env, ...more } });
   const repo = mkdtempSync(join(outer.TMPDIR || tmpdir(), 'landing-checks-'));
   /** The files the compose gate reads: its programs and registries, and beside and above each document, files and rules. */
   const writeFor = documentsChanged => {

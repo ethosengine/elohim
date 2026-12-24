@@ -25,6 +25,7 @@ rust_style_range_untouched() {
 const reviewedForTests = { [HOOK_PATH]: reviewedDigest(HOOK_PATH, HOOK) };
 
 // A stand-in compose gate. A document named `compose.md` says how it ends, and it needs the rule files.
+// Like the real one it asks Git for the changes with no word about renames, and has a rule for a new spec.
 const RULES = ['.epr-meta/manifest.md', 'genesis/data/timeline/.epr-meta/x.md', `${BACKLOG}.epr-meta`, '.claude/epr-meta/policies.yaml',
   'elohim/sdk/schemas/v1/registries/governance-validators.json', 'genesis/data/beside.txt'];
 const COMPOSE = `import os, subprocess, sys
@@ -34,7 +35,9 @@ if os.path.exists(says):
 missing = [rule for rule in ${JSON.stringify(RULES)} if not os.path.exists(rule)]
 if missing: sys.exit('missing ' + ' '.join(missing))
 if os.path.exists('doorway'): sys.exit('more than it needs was written out')
-changed = subprocess.run(['git', 'diff', '--name-only', '--no-renames', '--diff-filter=d', sys.argv[-1]], capture_output=True, text=True, check=True).stdout.split('\\n')[:-1]
+changed = [line.split('\\t') for line in subprocess.run(['git', 'diff', '--name-status', '--diff-filter=ACMR', sys.argv[-1]], capture_output=True, text=True, check=True).stdout.splitlines()]
+bare = [entry[-1] for entry in changed if entry[0] == 'A' and entry[-1].startswith('${SPECS}') and not open(entry[-1]).read().startswith('---')]
+if bare: sys.exit('a new spec without its header: ' + ' '.join(bare))
 if '--count-native' in sys.argv and not os.path.exists('${BACKLOG}uncounted.md'):
     print(f"native evaluator answered for {len(changed) - os.path.exists('${BACKLOG}unanswered.md')} of {len(changed)} changed files")
 if os.path.exists('${BACKLOG}broken.md'): sys.stderr.write('internal error after the count')
@@ -67,7 +70,7 @@ function world(t, extra) {
 
 test('a document edit passes, with one row for each check that ran', async t => {
   const { ask } = world(t);
-  const answer = await ask({ [`${BACKLOG}plain.md`]: 'more\n', [`${SPECS}new.md`]: 'x\n', [`${BACKLOG}long.md`]: null });
+  const answer = await ask({ [`${BACKLOG}plain.md`]: 'more\n', [`${SPECS}new.md`]: '---\n', [`${BACKLOG}long.md`]: null });
   assert.deepEqual(answer.bad, {});
   assert.deepEqual(answer.rows.map(row => row.check), ['documents-only', ...Object.keys(CHECKS)]);
   assert.deepEqual(answer.notApplicable.map(row => row.check), [...Object.keys(NEVER), ...Object.keys(NOT_ASKED)]);
@@ -101,6 +104,8 @@ test('each check refuses what it is for, or says that it cannot answer', async t
   // One file the native evaluator did not answer for, among others it did.
   assert.deepEqual(await bad({ [`${BACKLOG}unanswered.md`]: 'x', ...plain }), { 'epr-meta-compose': 'cannot-run' });
   assert.deepEqual(await bad({ [`${BACKLOG}uncounted.md`]: 'x' }), { 'epr-meta-compose': 'cannot-run' });
+  // Git calls a document that only moved a rename, and the rule for a new spec would pass it.
+  assert.deepEqual(await bad({ [`${BACKLOG}plain.md`]: null, [`${SPECS}moved.md`]: 'plain\n' }), { 'epr-meta-compose': 'refuse' });
   const beside = await runChecks({ root: repo.dir, predecessor: repo.commit(base, plain), candidate: repo.commit(base, { [`${SPECS}new.md`]: 'x' }), reviewedForTests });
   assert.deepEqual([beside.ok, beside.rows.find(row => row.check === 'fast-forward').status], [false, 'refuse']);
 });
