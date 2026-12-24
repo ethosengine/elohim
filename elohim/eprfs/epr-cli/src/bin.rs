@@ -1536,7 +1536,8 @@ pub(crate) mod sibling {
     }
 
     /// Fetch and check the first admissible offer as [`draw_first`] does, but run nothing: its
-    /// bytes go to `not_run`, in place of any kept there before, and cannot be executed there.
+    /// bytes go to `not_run` and cannot be executed there. What was kept before stays, so a move
+    /// that fails loses nothing; the caller removes it with [`keep_only`] once this one is named.
     #[cfg(feature = "peer")]
     pub(crate) fn keep_first<'a>(
         store: &Store,
@@ -1549,6 +1550,7 @@ pub(crate) mod sibling {
         use std::os::unix::fs::PermissionsExt;
         let offer = first_admissible(commit, offers, judges)?;
         let (staging, _) = stage(store, commit, incoming, offer, judges.fetch, judges.staged)?;
+        let kept = not_run.join(&offer.release);
         offer
             .outputs
             .keys()
@@ -1557,8 +1559,11 @@ pub(crate) mod sibling {
                 std::fs::set_permissions(staging.path().join(bin), not_executable)
             })
             .and_then(|()| std::fs::create_dir_all(not_run))
-            .and_then(|()| keep_only(not_run, None))
-            .and_then(|()| std::fs::rename(staging.path(), not_run.join(&offer.release)))
+            // Only a damaged copy of this same release is in the way: a whole one is not fetched.
+            .and_then(|()| match std::fs::remove_dir_all(&kept) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+                _ => std::fs::rename(staging.path(), &kept),
+            })
             .map_err(|e| Draw::Gap(format!("local-store: {}: {e}", not_run.display())))?;
         Ok(offer)
     }

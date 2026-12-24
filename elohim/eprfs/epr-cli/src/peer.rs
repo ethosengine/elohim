@@ -1230,7 +1230,11 @@ fn serve(options: Options) -> PeerResult<ExitCode> {
         peers,
         signer: Arc::new(move |message: &[u8]| signer_key.sign(message)),
         verifier: Arc::new(verifier()),
-        log: Arc::new(|line: &str| eprintln!("epr peer: {line}")),
+        // Never `eprintln!`: it panics when the line cannot be written, as on a full disk.
+        log: Arc::new(|line: &str| {
+            use std::io::Write as _;
+            let _ = writeln!(std::io::stderr(), "epr peer: {line}");
+        }),
         payload_store: Some(payload),
         install,
         shapes: crate::flow::station_crossing::shape_registry(),
