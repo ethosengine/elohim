@@ -82,8 +82,9 @@ install -m 0755 "$node" "$tools/node" || none 'NODE_INCOMPATIBLE'
 # The commit and what it adds to dev, as objects: no workspace file and no Git configuration of this
 # checkout. The gate's Rust style check compares with the merge base of origin/dev, which a pull
 # request checkout does not hold. The forge serves this repository publicly, so no credential is used.
+# A submodule can be private, so a pin that moved on dev must not be followed.
 repo="$stage/context/src"
-git fetch -q --no-tags https://github.com/ethosengine/elohim.git \
+git fetch -q --no-tags --recurse-submodules=no https://github.com/ethosengine/elohim.git \
     +refs/heads/dev:refs/doorway-observation/dev || none 'DEV_UNAVAILABLE'
 base=$(git merge-base refs/doorway-observation/dev HEAD) || none 'BASE_UNAVAILABLE'
 depth=$(( $(git rev-list --count "$base..HEAD") + 1 ))

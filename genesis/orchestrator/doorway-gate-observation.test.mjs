@@ -204,3 +204,10 @@ exit 1
   }
   assert.equal(existsSync(env.get('CARGO_TARGET_POOL_ROOT')), false, 'the build output must not become a layer');
 });
+
+test('the baseline fetch follows no submodule: a private pin that moved on dev would cost the run', () => {
+  const script = readFileSync(new URL('./scripts/doorway-gate-observation.sh', import.meta.url), 'utf8');
+  const fetches = script.split('\n').filter(line => /^\s*git fetch .*https:/.test(line));
+  assert.equal(fetches.length, 1);
+  assert.match(fetches[0], / --recurse-submodules=no /);
+});
