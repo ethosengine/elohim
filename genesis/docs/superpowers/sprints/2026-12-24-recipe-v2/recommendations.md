@@ -81,11 +81,15 @@ Keep a floor under the diner and the people who made lunch. Show the farm paymen
 
 Two meals weekly for 52 weeks cost $934.96. The $900 example divides a separate pool after inputs, rent and utilities. This interpretation preserves the 60/30/10 comparison and leaves room to pay the farm. It is an illustration. A feasibility check would need sales volume, paid hours, supplier bills, overhead and the former shareholder distribution.
 
-### Which dollars are the workers dividing?
+## 7. Which dollars are the workers dividing? — author decision
 
-The author delegated the choice of a defensible meal price. The accounting treatment is my proposal for review. The [individual](../../../content/elohim-protocol/autonomous_entity/customer/scenarios/individual.feature) and [community](../../../content/elohim-protocol/autonomous_entity/customer/scenarios/community.feature) examples now use the same post-cost pool. The earlier community example assigned 30% of all revenue to programs. That left no way to pay suppliers once the other two percentages were included.
+The author delegated the choice of a defensible meal price. The author approved separate operating and surplus accounts. The [individual](../../../content/elohim-protocol/autonomous_entity/customer/scenarios/individual.feature) and [community](../../../content/elohim-protocol/autonomous_entity/customer/scenarios/community.feature) examples now use the same post-cost pool. The earlier community example assigned 30% of all revenue to programs. That left no way to pay suppliers once the other two percentages were included.
 
-The restaurant epic also describes a 40/30/20/10 vote that includes network support. Keep the 60/30/10 example as a budgeting exercise. Reserve the four-way vote for a surplus after wages and operating costs, if the workers agree. Label the period and the base in both accounts. Never allocate the same money twice. The epic’s 20% competitive discount is a separate ambition. The special in the customer story falls by about 10%.
+In the [restaurant epic](../../../content/elohim-protocol/autonomous_entity/epic.md), the kitchen budgets the full $900 at 60/30/10. Only an additional $100 left after all obligations goes to a 40/30/20/10 vote. Both splits are local choices. No vote can bargain away the dignity floor.
+
+Over generations, the hope is that money plays a smaller part in deciding who can enjoy the essentials of an abundant life. It may still help people speak honestly about their desires and limits when they choose what to do together.
+
+The epic’s 20% competitive discount is a separate ambition. The special in the customer story falls by about 10%.
 
 ### Two more checks before a pilot
 

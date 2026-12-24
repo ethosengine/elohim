@@ -32,7 +32,8 @@ Feature: Ethical Consumption and Dignified Service for Customer
     And Ms. Johnson cares about supporting fair wages but had no information
     When democratic business provides complete value distribution transparency
     Then she sees what the restaurant paid the farm and what remains after inputs, rent and utilities
-    And the example divides the remaining pool into 60% for worker wages and benefits, 30% for community programs and 10% for sustainability
+    And this kitchen budgets 60% of that pool for wages and benefits, 30% for community programs and 10% for sustainability
+    And Ms. Johnson can see that workers receive their wages before any vote on surplus
     And workers earn $18/hour minimum vs. previous corporate $11/hour
     And her $8.99 meal supports specific visible outcomes
     And transparency enables ethical consumption through informed choice

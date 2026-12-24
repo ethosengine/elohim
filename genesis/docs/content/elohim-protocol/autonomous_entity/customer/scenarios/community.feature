@@ -24,6 +24,9 @@ Feature: Community Institution Participation and Wealth Circulation for Customer
     Then $540 goes to wages and benefits for workers who spend in the neighborhood
     And $270 supports community programs benefiting neighbors
     And $90 funds environmental stewardship protecting local health
+    And none of that $900 remains available for a surplus vote
+    When extra sales leave another $100 after all costs and commitments for the same period
+    Then the team votes to allocate $40 to workers, $30 to community programs, $20 to sustainability and $10 to the network
     And the restaurant accounts separately for gross spending of $200K or more a year from regulars
     And community_elohim documents wealth circulation vs. previous corporate extraction
 

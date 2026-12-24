@@ -232,13 +232,28 @@ Ms. Johnson has seen an example where sixty cents of every dollar left after sup
 
 “Are my wages in that forty percent,” DeShawn asks, “or did you pay me before you started counting?”
 
-The team could use this second split for a surplus after payroll and other costs. They would have to show both accounts for the same period before anyone could tell whether they’d counted a dollar twice. Here’s the proposal they’re weighing.
+“You’ve been paid,” Maria says. She puts the two accounts side by side. “We budgeted $900 after supplies, rent and utilities. That’s $540 for wages and benefits, $270 for community programs and $90 for stewardship. Every dollar has a job.”
+
+She points to the second sheet. “We sold more meals than we expected. After we paid for the extra ingredients and hours and covered every commitment on that first sheet, we had another $100. That’s what we’re voting on.”
+
+The team chooses this split for the extra $100.
+
 - 40% to workers (weighted by REA contributions)
 - 30% to community programs (addressing witnessed needs)
 - 20% to sustainability (responding to witnessed degradation)
 - 10% to Elohim network (funding next liberation)
 
 Maria remembers the fryer. A worker who says no to observation could lose twice here. A lesson the camera misses might count for nothing when the team votes and again when it divides the workers' share. Could the person who learned the job vouch for the teacher? Who would hear a challenge to the count? Until the team settles that, “your voice matters” is a promise they still owe each other.
+
+**A generation later**
+
+A girl who used to eat here after school now runs the kitchen. She finds Maria’s two sheets in an old recipe book. What surprises her is how much work it took to make sure a neighbor on a pension could afford lunch.
+
+Her crew still keeps accounts. This spring they want a longer table under the sycamore and a second oven so they can bake their own bread. They have the money for one. The baker has time to teach on Thursdays. The shade will be gone by the time the summer crew gets its break.
+
+“Let’s eat outside today,” she says. “Then tell me which one you’d miss more.”
+
+Maybe that’s what money becomes over a few generations. It helps us tell the truth about what we want and what we can spare. Everyone who came to lunch has already eaten.
 
 ### **The Cultural Evolution**
 
