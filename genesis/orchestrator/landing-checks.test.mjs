@@ -8,7 +8,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync
 import { dirname, isAbsolute, join, normalize } from 'node:path';
 import { test } from 'node:test';
 import { CHECKS, NEVER, NOT_ASKED, REVIEWED, fromGuard, reviewedDigest, runChecks } from './landing-checks.mjs';
-import { ownPrograms, scratchDir, scratchRepo } from './landing-fixture.mjs';
+import { ownPrograms, scratchDir, sharedRepo } from './landing-fixture.mjs';
 import { ALLOWED_AREAS, judgePath } from './landing-judge.mjs';
 
 const HERE = import.meta.dirname;
@@ -40,15 +40,16 @@ if '--count-native' in sys.argv and not os.path.exists('${BACKLOG}uncounted.md')
 if os.path.exists('${BACKLOG}broken.md'): sys.stderr.write('internal error after the count')
 `;
 
-function world(t, extra = {}) {
-  const dir = scratchDir(t);
-  mkdirSync(join(dir, 'repo'));
+const predecessor = sharedRepo(repo => repo.commit(null, { ...ownPrograms(), ...Object.fromEntries(RULES.map(rule => [rule, 'rule\n'])),
+  [HOOK_PATH]: HOOK, 'genesis/orchestrator/scripts/t2-receipt.sh': 'true\n', '.claude/scripts/epr-meta-git-gate.py': COMPOSE, 'doorway/lib.rs': 'x',
+  'elohim/holochain/build-manifest.json': JSON.stringify({ pipeline: 'elohim-edge', jenkinsPath: 'e', steps: { 'build-edge-image': { inputs: { sources: [`${PLANS}edge.md`] } } } }),
+  [`${BACKLOG}long.md`]: 'line\n'.repeat(400), [`${BACKLOG}plain.md`]: 'plain\n' }));
+
+/** A copy of that repository. `extra` is one more commit, and then that is the predecessor. */
+function world(t, extra) {
+  const { dir, repo, made } = predecessor(t);
   mkdirSync(join(dir, 'tmp'));
-  const repo = scratchRepo(join(dir, 'repo'));
-  const base = repo.commit(null, { ...ownPrograms(), ...Object.fromEntries(RULES.map(rule => [rule, 'rule\n'])),
-    [HOOK_PATH]: HOOK, 'genesis/orchestrator/scripts/t2-receipt.sh': 'true\n', '.claude/scripts/epr-meta-git-gate.py': COMPOSE, 'doorway/lib.rs': 'x',
-    'elohim/holochain/build-manifest.json': JSON.stringify({ pipeline: 'elohim-edge', jenkinsPath: 'e', steps: { 'build-edge-image': { inputs: { sources: [`${PLANS}edge.md`] } } } }),
-    [`${BACKLOG}long.md`]: 'line\n'.repeat(400), [`${BACKLOG}plain.md`]: 'plain\n', ...extra });
+  const base = extra ? repo.commit(made, extra) : made;
   const ask = async (changes, { from = base, message, env, reviewed = reviewedForTests } = {}) => {
     const candidate = repo.commit(from, changes, message);
     const answer = await runChecks({ root: repo.dir, predecessor: from, candidate, reviewedForTests: reviewed, env: { ...process.env, TMPDIR: join(dir, 'tmp'), ...env } });
@@ -166,11 +167,10 @@ test('no document a landing may change selects a check that is left out for its 
   assert.throws(() => literals('a.*b'), /not plain/);
 });
 
-test('every program this loads is one it compares first', () => {
+/** What the entry file loads after it compared: the programs it names, and further ones that those import. */
+function loadedPrograms() {
   const held = ownPrograms();
   const imports = name => [...held[`genesis/orchestrator/${name}`].matchAll(/(?:^(?:import|export)\b[^;'"]*?\bfrom|^import|\bimport\()\s*['"]([^'"]+)['"]/gm)].map(match => match[1]);
-  const own = held['genesis/orchestrator/landing-checks.mjs'];
-  assert.deepEqual(imports('landing-checks.mjs').filter(from => !from.startsWith('node:')), [], 'the entry file loads something before it compares');
   const seen = new Set();
   const walk = name => {
     if (seen.has(name)) return;
@@ -178,31 +178,40 @@ test('every program this loads is one it compares first', () => {
     assert.ok(held[`genesis/orchestrator/${name}`], `${name} is loaded and not compared`);
     for (const from of imports(name)) if (from.startsWith('.')) walk(normalize(join(dirname(name), from)));
   };
-  const loaded = [.../\[([^\]]*)\]\.map\(name => import\(name\)\)/.exec(own)[1].matchAll(/'\.\/([^']+)'/g)].map(match => match[1]);
-  assert.equal(loaded.length, 4);
-  loaded.forEach(walk);
-  assert.ok(seen.has('graph-walker.mjs'), 'the walk goes past the first step');
+  const own = held['genesis/orchestrator/landing-checks.mjs'];
+  const named = [.../\[([^\]]*)\]\.map\(name => import\(name\)\)/.exec(own)[1].matchAll(/'\.\/([^']+)'/g)].map(match => match[1]);
+  named.forEach(walk);
+  return { named, further: [...seen].filter(name => !named.includes(name)), before: imports('landing-checks.mjs') };
+}
+
+test('every program this loads is one it compares first', () => {
+  const { named, further, before } = loadedPrograms();
+  assert.deepEqual(before.filter(from => !from.startsWith('node:')), [], 'the entry file loads something before it compares');
+  assert.equal(named.length, 4);
+  assert.ok(further.length, 'the walk goes past the first step');
 });
 
 test('a program that is not the predecessor\'s stops the answer before it is loaded', async t => {
   const { dir, repo, base, ask, cli } = world(t);
   const plain = { [`${BACKLOG}plain.md`]: 'x\n' };
-  const other = repo.commit(base, { 'genesis/orchestrator/gate-runner.mjs': 'other\n' });
-  await assert.rejects(ask(plain, { from: other }), /gate-runner\.mjs here is not the predecessor's/);
-  await assert.rejects(ask(plain, { from: repo.commit(base, { 'genesis/orchestrator/scripts/serving-receipt.mjs': null }) }), /serving-receipt\.mjs here is not/);
+  const { named: [named], further: [further] } = loadedPrograms();
+  const stops = (from, name) => assert.rejects(ask(plain, { from }), error => error.message.startsWith(`${name} here is not the predecessor's`));
+  const other = repo.commit(base, { [`genesis/orchestrator/${further}`]: 'other\n' });
+  await stops(other, further);
+  await stops(repo.commit(base, { [`genesis/orchestrator/${named}`]: null }), named);
   const answer = cli(other, repo.commit(other, plain));
   assert.deepEqual([answer.status, answer.ok], [2, false]);
   assert.match(answer.error, /not the predecessor's/);
   // A copy of the programs, one of which leaves a mark as soon as it is loaded.
   const mark = join(dir, 'ran');
   const changed = { ...ownPrograms() };
-  changed['genesis/orchestrator/doc-cut-guard.mjs'] += `\nimport { writeFileSync as leave } from 'node:fs';\nleave(${JSON.stringify(mark)}, '');\n`;
+  changed[`genesis/orchestrator/${named}`] += `\nimport { writeFileSync as leave } from 'node:fs';\nleave(${JSON.stringify(mark)}, '');\n`;
   for (const [path, text] of Object.entries(changed)) {
     mkdirSync(dirname(join(dir, 'copy', path)), { recursive: true });
     writeFileSync(join(dir, 'copy', path), text);
   }
   const run = predecessor => spawnSync(process.execPath, [join(dir, 'copy/genesis/orchestrator/landing-checks.mjs'), '--root', repo.dir, predecessor, repo.commit(predecessor, plain)], { encoding: 'utf8' });
-  assert.match(run(base).stdout, /doc-cut-guard\.mjs here is not the predecessor's/);
+  assert.ok(JSON.parse(run(base).stdout).error.startsWith(`${named} here is not the predecessor's`));
   assert.equal(existsSync(mark), false, 'it was loaded before it was compared');
   run(repo.commit(base, changed));
   assert.equal(existsSync(mark), true, 'with the predecessor\'s own programs it is loaded');

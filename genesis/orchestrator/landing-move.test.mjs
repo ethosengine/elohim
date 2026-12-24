@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { setTimeout as pause } from 'node:timers/promises';
-import { ownPrograms, scratchDir, scratchRepo } from './landing-fixture.mjs';
+import { ownPrograms, sharedRepo } from './landing-fixture.mjs';
 import { move } from './landing-move.mjs';
 
 const HERE = import.meta.dirname;
@@ -21,14 +21,17 @@ process.stdout.write(typeof answer === 'string' ? answer : JSON.stringify(answer
 process.exitCode = code;
 `;
 
-/** A line A, B, C of commits that hold this checkout's programs. The branch is at A. */
-function world(t) {
-  const dir = scratchDir(t);
-  for (const name of ['bin', 'repo']) mkdirSync(join(dir, name));
-  const repo = scratchRepo(join(dir, 'repo'));
+/** A line A, B, C of commits that hold this checkout's programs. */
+const line = sharedRepo(repo => {
   const A = repo.commit(null, { ...ownPrograms(), 'README.md': '1' });
   const B = repo.commit(A, { 'README.md': '2' });
-  const C = repo.commit(B, { 'README.md': '3' });
+  return { A, B, C: repo.commit(B, { 'README.md': '3' }) };
+});
+
+/** A copy of that repository, with the branch at A. */
+function world(t) {
+  const { dir, repo, made: { A, B, C } } = line(t);
+  mkdirSync(join(dir, 'bin'));
   const at = (oid, ref = REF) => repo.run(['update-ref', '--no-deref', ref, oid]);
   at(A);
   const [checks, log, lock] = [join(dir, 'checks.cjs'), join(dir, 'asked'), join(repo.dir, '.git', `${REF}.lock`)];
@@ -199,15 +202,21 @@ test('an epr that cannot be started refuses', async t => {
   await refused(/no answer/);
 });
 
-test('only an unknown view is asked again, and the lock is let go meanwhile', async t => {
-  const { epr, land, asked, lock } = world(t);
+test('only an unknown view is asked again, and another writer gets the branch meanwhile', async t => {
+  const { repo, epr, land, asked, at, A, C, tip } = world(t);
   epr("if (turn < 3) refuse('halt-view-unknown', 'did:key:other');");
-  const seen = [];
-  const watch = setInterval(() => { if (asked().length) seen.push(existsSync(lock)); }, 10);
   const answer = await land();
-  clearInterval(watch);
   assert.deepEqual([answer.state, answer.asked, asked().length], ['moved', 3, 3]);
-  assert.ok(seen.filter(held => !held).length > 2 * seen.filter(held => held).length, 'the lock is free in the pauses');
+  // While Git holds the lock this writer fails and tries again. It gets through in the first pause.
+  at(A);
+  epr("refuse('halt-view-unknown', 'did:key:other');");
+  const writer = setInterval(() => {
+    if (asked().length > 3 && spawnSync('git', ['update-ref', REF, C, A], { cwd: repo.dir }).status === 0) clearInterval(writer);
+  }, 10);
+  t.after(() => clearInterval(writer));
+  const late = await land();
+  assert.deepEqual([late.state, late.asked, tip()], ['refused', 1, C]);
+  assert.match(late.why, /did not lock the branch at the predecessor/);
 });
 
 test('all questions together end within 15 seconds', async t => {
