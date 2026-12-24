@@ -8,13 +8,16 @@ Feature: One reading says what a thing is for, what it promises and what nobody 
 
   A "way" is a short list of questions somebody cares about. Anyone can write one. Reading
   an app with a way answers its questions from records the work already keeps, such as the
-  app's stated purpose, its promises and their checks. The reading is worked out each time
+  app's stated purpose, its promises and their checks, and any offer to share it. The reading is worked out each time
   and is not saved.
 
   Every answer says how well it is backed. "Shown" means there is current evidence. "Only said"
   means somebody declared it and this device has seen nothing that backs it up. "Not holding" means
-  a check failed, or the promise's own record says it is broken or not proven yet. "Open" means nobody has answered, and "unread" means this device could not read the
-  record. An answer also says whose word it is: its author's own, or vouched for by a steward,
+  a check failed, or the promise's own record says it is broken or not proven yet. "Open" means
+  nobody has answered, and "unread" means this device could not read the record.
+  When several lines answer one question, it is only as well backed as the weakest of them.
+
+  An answer also says whose word it is: its author's own, or vouched for by a steward,
   who is someone the community trusts to tend a thing and answer for it.
 
   # These scenarios use a throwaway repository with invented records. They prove how
@@ -24,7 +27,7 @@ Feature: One reading says what a thing is for, what it promises and what nobody 
     Given a throwaway repository with a small app that states its purpose and declares two promises
     And one promise has a check that ran on the app as it is now and passed, on this device's record
     And the other promise has no check
-    And the "common way", which comes with the tool and asks these questions among others:
+    And the "common way", which is kept in that repository and asks these questions among others:
       | What is it for?                          |
       | What does it promise to keep doing?      |
       | How do we know?                          |
