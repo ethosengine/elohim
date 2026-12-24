@@ -138,7 +138,8 @@ record for one dependency does not show that there is only one.
 
 The reader answers two questions about identities, and each answer says whether it is whole:
 
-- `roots_of(key)`: the `Human` this key itself created, and **every** standing binding of the key;
+- `roots_of(key)`: the `Human` this key itself created, and **every** standing binding of the key. It also says whether the key is current: a key that was closed,
+  revoked or rotated away is a former key, also when it once created the `Human` itself;
 - `keys_of(root)`: every key bound to that root, now or before, with rotations and shared chain roots (S5).
 
 It starts from the builder, the actor, every signer whose signature verified (also when the record was then set aside) and every witness seat, and asks both in turn until no new key or root
@@ -227,7 +228,7 @@ the batched DNA move. **V** and **W** can always be built and tested now, with f
 | 5 | `no-wider-reach` | the target is `private`, `self` or `intimate`, or is not wider than what this result already has | V W C; I for the names | I | To `intimate`; twice to `community` |
 | 6 | `not-a-steward` | the actor is not a current steward of the space | V W | no | An agent session with no steward behind it |
 | 7 | `builder-conflict` | the content record names a builder agent key that is not its signer. A legacy `user@host` is only shown | V W | no | Both forms: the key refuses, the legacy string does not |
-| 8 | `builder-unresolved` | the builder cannot be shown to be one person (§3.4), which includes two roster rows for the builder's signer (`Contested`) | V W | no | A builder with no `Human` and no binding; one with a binding alone |
+| 8 | `builder-unresolved` | the builder cannot be shown to be one person or one collective (§3.4), which includes two roster rows for the builder's signer (`Contested`) | V W | no | A builder with no `Human` and no binding; one with a binding alone |
 | 9 | `closure-uncertified` | all reads were whole, and the complete key set of the builder, the actor, a witness seat or a counted principal, or the overlap of people and collectives (collectives inside collectives too), is missing (`NoCertifiedClosure`) | V W | no | Ben counted, his second agent known, his key set not shown |
 | 10 | `builder-is-actor` | the actor is in the builder's excluded set | V W | no | A builder who is a steward and has two honest outside reproductions |
 | 11 | `inherited-debt` | the input closure holds a check read as `claimed` and not settled, or a pin that settled red and is still contested | V W | no | Both: the unsettled pin, and the pin that settled red |
@@ -244,8 +245,9 @@ the batched DNA move. **V** and **W** can always be built and tested now, with f
 | 22 | `not-activated` | `mint`, or a reader acting on a graduation, outside a fixture while the switch of §8 is off | V (`mint`) C, and every reader | C | A complete, signed decision on alpha |
 
 **Not refusals.** `unmeasured`: a source could not be read whole; the verb says which, exits with its own code and writes nothing. A single
-record that is not authentic, or a signer who does not count, is listed in the bundle with its reason and stops nothing. A bundle above
-its size limit is `unmeasured`, not cut.
+record that is not authentic, or a signer who does not count, is listed in the bundle with its reason and stops nothing. Evidence or a bundle above
+the size limit, and a walk past 4096 keys and identities together, are `unmeasured`, never cut. The size of the evidence is taken as it was read, before a record is
+opened. Both limits are first values; nobody has measured them against a real space.
 
 **The first test.** Ana builds. Ben signs with two devices and an agent of his. `observed_k` is 1: with `required_k: 2` the
 answer is `too-few-principals`. Then Cleo signs once, and it is 2.
@@ -504,6 +506,17 @@ them (S5). A collective has no `Human`: its principal key is its own `Collective
    `governance` has no effect yet.
 5. **A steward acting for a collective**, told apart from that steward acting for themselves (open in S4).
 6. **Two collectives that share a member.** S4 settles a collective and its own member. Whether two collectives with a member in common are two voices is not ruled.
+   Until it is, both count, which is the larger number, so it has to be ruled before activation (§8). The same question covers a second collective that holds a member of a
+   collective builder: it counts today, while it would be excluded if that member had built in person. Proposed: collectives that share a member have one voice between them, and
+   one that holds anyone inside the builder is on the builder's side. Both can only lower k.
+7. **A former key as a reproducer.** Former keys join groups, exclude, and give no authority. Whether a record signed by a key that is no longer current still gives its
+   person's voice is not ruled. It gives one today.
+8. **A grant that ended after the build.** A grant counts for the exclusion if it stands at the snapshot, so one that lapsed after the build excludes nobody. Whether the time of
+   the build should decide instead is not ruled.
+9. **A seat holder outside the space.** §5 asks for the membership proof of the actor and of each seat, but no row refuses a seat holder who is not a member. Either row 16 gains
+   that case, or §5 allows the proof to be absent.
+
+The release-manifest schema in rakia does not yet declare the result's `declaration` or an artifact's `derivation`. It has to, before anything writes them.
 
 ## 11. Order of building
 
