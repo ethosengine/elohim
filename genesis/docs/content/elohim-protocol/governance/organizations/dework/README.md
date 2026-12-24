@@ -33,52 +33,12 @@ edge_types:
 
 # Dework
 
-## Description
+[Open the saved source](<https://dework.xyz/>) · Primary reading list **Governance**
 
-The task manager for DAOs and decentralized work
+### Reading question
 
-**Publisher:** N/A
+Who can propose work and who decides whether it is complete?
 
-## Vision Alignment
+### Saved source excerpt
 
-How this organization's work aligns with the Elohim Protocol vision:
-
-- [Alignment point 1 - to be filled in]
-- [Alignment point 2 - to be filled in]
-
-## Multi-Epic Inspiration
-
-### Primary Epic: governance
-
-[Detailed explanation of how Dework relates to and inspires the governance epic]
-
-**Parallel Work:**
-- [What they're doing that parallels this epic]
-
-## Demonstrations of Principles
-
-### [Principle 1]
-How this organization demonstrates this principle in practice
-
-### [Principle 2]  
-How this organization demonstrates this principle in practice
-
-## Key Resources
-
-- **Website:** https://dework.xyz/
-- **Key reading:** [Links to important content]
-- **People:** [Key figures]
-
-## Graph Connections
-
-### Inspires Epics
-- `governance` - Primary focus and location
-
-### Inspires Users
-- `[epic:user_type]` - [how/why]
-
-### Demonstrates Principles
-- `[principle_name]` - [how they demonstrate it]
-
-### Operates At Layers
-- `[layer_name]` - [what they do at this layer]
+> The task manager for DAOs and decentralized work

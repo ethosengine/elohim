@@ -33,52 +33,14 @@ edge_types:
 
 # Jacque Fresco | The Venus Project
 
-## Description
+[Open the saved source](<https://www.thevenusproject.com/the-venus-project/jacque-fresco/>) · Primary reading list **Governance**
 
-Jacque Fresco is an industrial designer and social engineer. He’s also active in the field of Human Factors, where he developed an integrated social system.
+**Publisher** The Venus Project
 
-**Publisher:** The Venus Project
+### Reading question
 
-## Vision Alignment
+Who could revise a plan for a whole community once people had tried living with it?
 
-How this organization's work aligns with the Elohim Protocol vision:
+### Saved source excerpt
 
-- [Alignment point 1 - to be filled in]
-- [Alignment point 2 - to be filled in]
-
-## Multi-Epic Inspiration
-
-### Primary Epic: governance
-
-[Detailed explanation of how Jacque Fresco | The Venus Project relates to and inspires the governance epic]
-
-**Parallel Work:**
-- [What they're doing that parallels this epic]
-
-## Demonstrations of Principles
-
-### [Principle 1]
-How this organization demonstrates this principle in practice
-
-### [Principle 2]  
-How this organization demonstrates this principle in practice
-
-## Key Resources
-
-- **Website:** https://www.thevenusproject.com/the-venus-project/jacque-fresco/
-- **Key reading:** [Links to important content]
-- **People:** [Key figures]
-
-## Graph Connections
-
-### Inspires Epics
-- `governance` - Primary focus and location
-
-### Inspires Users
-- `[epic:user_type]` - [how/why]
-
-### Demonstrates Principles
-- `[principle_name]` - [how they demonstrate it]
-
-### Operates At Layers
-- `[layer_name]` - [what they do at this layer]
+> Jacque Fresco is an industrial designer and social engineer. He’s also active in the field of Human Factors, where he developed an integrated social system.

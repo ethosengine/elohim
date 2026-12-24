@@ -33,52 +33,12 @@ edge_types:
 
 # Foundations of Humane Technology Course
 
-## Description
+[Open the saved source](<https://www.humanetech.com/course>) · Primary reading list **Social Medium**
 
-A free online course for product teams building technology that strengthens human capacity.
+### Reading question
 
-**Publisher:** Home
+How would a designer know when a conversation should be left alone?
 
-## Vision Alignment
+### Saved source excerpt
 
-How this organization's work aligns with the Elohim Protocol vision:
-
-- [Alignment point 1 - to be filled in]
-- [Alignment point 2 - to be filled in]
-
-## Multi-Epic Inspiration
-
-### Primary Epic: social_medium
-
-[Detailed explanation of how Foundations of Humane Technology Course relates to and inspires the social_medium epic]
-
-**Parallel Work:**
-- [What they're doing that parallels this epic]
-
-## Demonstrations of Principles
-
-### [Principle 1]
-How this organization demonstrates this principle in practice
-
-### [Principle 2]  
-How this organization demonstrates this principle in practice
-
-## Key Resources
-
-- **Website:** https://www.humanetech.com/course
-- **Key reading:** [Links to important content]
-- **People:** [Key figures]
-
-## Graph Connections
-
-### Inspires Epics
-- `social_medium` - Primary focus and location
-
-### Inspires Users
-- `[epic:user_type]` - [how/why]
-
-### Demonstrates Principles
-- `[principle_name]` - [how they demonstrate it]
-
-### Operates At Layers
-- `[layer_name]` - [what they do at this layer]
+> A free online course for product teams building technology that strengthens human capacity.

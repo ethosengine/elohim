@@ -36,60 +36,14 @@ edge_types:
 
 # Responsible Tech Guide
 
-## Description
+[Open the saved source](<https://alltechishuman.org>) · Primary reading list **Public Observer** · Also listed under Social Medium
 
-There is a vibrant community focused on reducing the harms of technology, diversifying the tech pipeline, and ensuring that technology is aligned with the public interest.
+**Publisher** All Tech Is Human
 
-**Publisher:** All Tech Is Human
+### Reading question
 
-## Vision Alignment
+What should a public body ask a technology provider before it approves a purchase?
 
-How this organization's work aligns with the Elohim Protocol vision:
+### Saved source excerpt
 
-- [Alignment point 1 - to be filled in]
-- [Alignment point 2 - to be filled in]
-
-## Multi-Epic Inspiration
-
-### Primary Epic: public_observer
-
-[Detailed explanation of how Responsible Tech Guide relates to and inspires the public_observer epic]
-
-**Parallel Work:**
-- [What they're doing that parallels this epic]
-
-### Related Epic: social_medium
-
-[How Responsible Tech Guide also inspires the social_medium epic]
-
-**Parallel Work:**
-- [What relates to this epic]
-
-## Demonstrations of Principles
-
-### [Principle 1]
-How this organization demonstrates this principle in practice
-
-### [Principle 2]  
-How this organization demonstrates this principle in practice
-
-## Key Resources
-
-- **Website:** https://alltechishuman.org
-- **Key reading:** [Links to important content]
-- **People:** [Key figures]
-
-## Graph Connections
-
-### Inspires Epics
-- `public_observer` - Primary focus and location
-- `social_medium` - [Connection description]
-
-### Inspires Users
-- `[epic:user_type]` - [how/why]
-
-### Demonstrates Principles
-- `[principle_name]` - [how they demonstrate it]
-
-### Operates At Layers
-- `[layer_name]` - [what they do at this layer]
+> There is a vibrant community focused on reducing the harms of technology, diversifying the tech pipeline, and ensuring that technology is aligned with the public interest.

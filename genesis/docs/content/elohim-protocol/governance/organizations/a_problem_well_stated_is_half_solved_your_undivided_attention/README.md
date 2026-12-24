@@ -39,68 +39,14 @@ edge_types:
 
 # A Problem Well-Stated is Half-Solved | Your Undivided Attention
 
-## Description
+[Open the saved source](<https://your-undivided-attention.simplecast.com/episodes/a-problem-well-stated-is-half-solved-0nI8m2G3>) · Primary reading list **Governance** · Also listed under Public Observer, Social Medium
 
-Jun 25, 2021 ... We've explored many different problems on Your Undivided Attention — addiction, disinformation, polarization, climate change, and more.
+**Publisher** Your Undivided Attention
 
-**Publisher:** Your Undivided Attention
+### Reading question
 
-## Vision Alignment
+Who gets to frame the problem before a council starts weighing solutions?
 
-How this organization's work aligns with the Elohim Protocol vision:
+### Saved source excerpt
 
-- [Alignment point 1 - to be filled in]
-- [Alignment point 2 - to be filled in]
-
-## Multi-Epic Inspiration
-
-### Primary Epic: governance
-
-[Detailed explanation of how A Problem Well-Stated is Half-Solved | Your Undivided Attention relates to and inspires the governance epic]
-
-**Parallel Work:**
-- [What they're doing that parallels this epic]
-
-### Related Epic: public_observer
-
-[How A Problem Well-Stated is Half-Solved | Your Undivided Attention also inspires the public_observer epic]
-
-**Parallel Work:**
-- [What relates to this epic]
-
-### Related Epic: social_medium
-
-[How A Problem Well-Stated is Half-Solved | Your Undivided Attention also inspires the social_medium epic]
-
-**Parallel Work:**
-- [What relates to this epic]
-
-## Demonstrations of Principles
-
-### [Principle 1]
-How this organization demonstrates this principle in practice
-
-### [Principle 2]  
-How this organization demonstrates this principle in practice
-
-## Key Resources
-
-- **Website:** https://your-undivided-attention.simplecast.com/episodes/a-problem-well-stated-is-half-solved-0nI8m2G3
-- **Key reading:** [Links to important content]
-- **People:** [Key figures]
-
-## Graph Connections
-
-### Inspires Epics
-- `governance` - Primary focus and location
-- `public_observer` - [Connection description]
-- `social_medium` - [Connection description]
-
-### Inspires Users
-- `[epic:user_type]` - [how/why]
-
-### Demonstrates Principles
-- `[principle_name]` - [how they demonstrate it]
-
-### Operates At Layers
-- `[layer_name]` - [what they do at this layer]
+> Jun 25, 2021 ... We've explored many different problems on Your Undivided Attention — addiction, disinformation, polarization, climate change, and more.

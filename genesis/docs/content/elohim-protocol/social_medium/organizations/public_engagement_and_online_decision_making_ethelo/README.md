@@ -39,68 +39,14 @@ edge_types:
 
 # Public Engagement and Online Decision-Making | Ethelo
 
-## Description
+[Open the saved source](<https://ethelo.com/>) · Primary reading list **Social Medium** · Also listed under Public Observer, Governance
 
-Make big decisions better. Ethelo is an online group decision-making platform that enables communities to solve complex problems and build consensus in a transparent way.
+**Publisher** Ethelo
 
-**Publisher:** Ethelo
+### Reading question
 
-## Vision Alignment
+How can a group hear participants who disagree with its leading proposal?
 
-How this organization's work aligns with the Elohim Protocol vision:
+### Saved source excerpt
 
-- [Alignment point 1 - to be filled in]
-- [Alignment point 2 - to be filled in]
-
-## Multi-Epic Inspiration
-
-### Primary Epic: social_medium
-
-[Detailed explanation of how Public Engagement and Online Decision-Making | Ethelo relates to and inspires the social_medium epic]
-
-**Parallel Work:**
-- [What they're doing that parallels this epic]
-
-### Related Epic: public_observer
-
-[How Public Engagement and Online Decision-Making | Ethelo also inspires the public_observer epic]
-
-**Parallel Work:**
-- [What relates to this epic]
-
-### Related Epic: governance
-
-[How Public Engagement and Online Decision-Making | Ethelo also inspires the governance epic]
-
-**Parallel Work:**
-- [What relates to this epic]
-
-## Demonstrations of Principles
-
-### [Principle 1]
-How this organization demonstrates this principle in practice
-
-### [Principle 2]  
-How this organization demonstrates this principle in practice
-
-## Key Resources
-
-- **Website:** https://ethelo.com/
-- **Key reading:** [Links to important content]
-- **People:** [Key figures]
-
-## Graph Connections
-
-### Inspires Epics
-- `social_medium` - Primary focus and location
-- `public_observer` - [Connection description]
-- `governance` - [Connection description]
-
-### Inspires Users
-- `[epic:user_type]` - [how/why]
-
-### Demonstrates Principles
-- `[principle_name]` - [how they demonstrate it]
-
-### Operates At Layers
-- `[layer_name]` - [what they do at this layer]
+> Make big decisions better. Ethelo is an online group decision-making platform that enables communities to solve complex problems and build consensus in a transparent way.

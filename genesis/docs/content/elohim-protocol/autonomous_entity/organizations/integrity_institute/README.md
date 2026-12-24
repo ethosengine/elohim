@@ -36,60 +36,12 @@ edge_types:
 
 # Integrity Institute
 
-## Description
+[Open the saved source](<https://integrityinstitute.org/>) · Primary reading list **Autonomous Entity** · Also listed under Social Medium
 
-We are a community of integrity professionals, who want a social internet that helps individuals, societies, and democracies thrive. We are here to explore, research, and tech - each other, the platforms, and the world - how to do that best.
+**Publisher** Integrity Institute
 
-**Publisher:** Integrity Institute
+Integrity professionals describe a shared interest in how social platforms affect people and communities.
 
-## Vision Alignment
+### Reading question
 
-How this organization's work aligns with the Elohim Protocol vision:
-
-- [Alignment point 1 - to be filled in]
-- [Alignment point 2 - to be filled in]
-
-## Multi-Epic Inspiration
-
-### Primary Epic: autonomous_entity
-
-[Detailed explanation of how Integrity Institute relates to and inspires the autonomous_entity epic]
-
-**Parallel Work:**
-- [What they're doing that parallels this epic]
-
-### Related Epic: social_medium
-
-[How Integrity Institute also inspires the social_medium epic]
-
-**Parallel Work:**
-- [What relates to this epic]
-
-## Demonstrations of Principles
-
-### [Principle 1]
-How this organization demonstrates this principle in practice
-
-### [Principle 2]  
-How this organization demonstrates this principle in practice
-
-## Key Resources
-
-- **Website:** https://integrityinstitute.org/
-- **Key reading:** [Links to important content]
-- **People:** [Key figures]
-
-## Graph Connections
-
-### Inspires Epics
-- `autonomous_entity` - Primary focus and location
-- `social_medium` - [Connection description]
-
-### Inspires Users
-- `[epic:user_type]` - [how/why]
-
-### Demonstrates Principles
-- `[principle_name]` - [how they demonstrate it]
-
-### Operates At Layers
-- `[layer_name]` - [what they do at this layer]
+How could a worker raise an integrity concern about a system their employer controls?

@@ -36,60 +36,12 @@ edge_types:
 
 # B Lab Global Site
 
-## Description
+[Open the saved source](<https://www.bcorporation.net/en-us/>) · Primary reading list **Value Scanner** · Also listed under Governance
 
-B Lab is a global nonprofit network transforming the global economy to benefit all people, communities, and the planet. We won’t stop until all business is a force for good.
+### Reading question
 
-**Publisher:** Home Link
+Which claims about a business could a shopper verify before buying?
 
-## Vision Alignment
+### Saved source excerpt
 
-How this organization's work aligns with the Elohim Protocol vision:
-
-- [Alignment point 1 - to be filled in]
-- [Alignment point 2 - to be filled in]
-
-## Multi-Epic Inspiration
-
-### Primary Epic: value_scanner
-
-[Detailed explanation of how B Lab Global Site relates to and inspires the value_scanner epic]
-
-**Parallel Work:**
-- [What they're doing that parallels this epic]
-
-### Related Epic: governance
-
-[How B Lab Global Site also inspires the governance epic]
-
-**Parallel Work:**
-- [What relates to this epic]
-
-## Demonstrations of Principles
-
-### [Principle 1]
-How this organization demonstrates this principle in practice
-
-### [Principle 2]  
-How this organization demonstrates this principle in practice
-
-## Key Resources
-
-- **Website:** https://www.bcorporation.net/en-us/
-- **Key reading:** [Links to important content]
-- **People:** [Key figures]
-
-## Graph Connections
-
-### Inspires Epics
-- `value_scanner` - Primary focus and location
-- `governance` - [Connection description]
-
-### Inspires Users
-- `[epic:user_type]` - [how/why]
-
-### Demonstrates Principles
-- `[principle_name]` - [how they demonstrate it]
-
-### Operates At Layers
-- `[layer_name]` - [what they do at this layer]
+> B Lab is a global nonprofit network transforming the global economy to benefit all people, communities, and the planet. We won’t stop until all business is a force for good.

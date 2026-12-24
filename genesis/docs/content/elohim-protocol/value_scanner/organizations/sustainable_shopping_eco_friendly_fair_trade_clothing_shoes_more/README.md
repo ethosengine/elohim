@@ -33,53 +33,15 @@ edge_types:
 
 # Sustainable Shopping – Eco-Friendly, Fair Trade Clothing, Shoes & More
 
-## Description
+[Open the saved source](<https://donegood.co/>) · Primary reading list **Value Scanner**
 
-With a DoneGood gift card your giftee can shop thousands of unique and purposeful goods—and know that no matter what they choose, they’re doing good for the planet and for the person who made their gift.
-If you know someone really nice who likes to do good, you can send them a DoneGood gift card and…
+**Publisher** DoneGood
 
-**Publisher:** DoneGood
+### Reading question
 
-## Vision Alignment
+What would let a shopper check the labor conditions behind a garment?
 
-How this organization's work aligns with the Elohim Protocol vision:
+### Saved source excerpt
 
-- [Alignment point 1 - to be filled in]
-- [Alignment point 2 - to be filled in]
-
-## Multi-Epic Inspiration
-
-### Primary Epic: value_scanner
-
-[Detailed explanation of how Sustainable Shopping – Eco-Friendly, Fair Trade Clothing, Shoes & More relates to and inspires the value_scanner epic]
-
-**Parallel Work:**
-- [What they're doing that parallels this epic]
-
-## Demonstrations of Principles
-
-### [Principle 1]
-How this organization demonstrates this principle in practice
-
-### [Principle 2]  
-How this organization demonstrates this principle in practice
-
-## Key Resources
-
-- **Website:** https://donegood.co/
-- **Key reading:** [Links to important content]
-- **People:** [Key figures]
-
-## Graph Connections
-
-### Inspires Epics
-- `value_scanner` - Primary focus and location
-
-### Inspires Users
-- `[epic:user_type]` - [how/why]
-
-### Demonstrates Principles
-- `[principle_name]` - [how they demonstrate it]
-
-### Operates At Layers
-- `[layer_name]` - [what they do at this layer]
+> With a DoneGood gift card your giftee can shop thousands of unique and purposeful goods—and know that no matter what they choose, they’re doing good for the planet and for the person who made their gift.
+> If you know someone really nice who likes to do good, you can send them a DoneGood gift card and…

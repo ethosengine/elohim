@@ -33,52 +33,14 @@ edge_types:
 
 # The Ministry for the Future
 
-## Description
+[Open the saved source](<https://www.google.com/books/edition/_/VHZGzQEACAAJ?sa=X&ved=2ahUKEwi_pvnGhYL2AhUYhHIEHayKCDcQre8FegQIKBAb>) · Primary reading list **Public Observer**
 
-ONE OF BARACK OBAMA’S FAVORITE BOOKS OF THE YEAR “The best science-fiction nonfiction novel I’ve ever read.” --Jonathan Lethem “If I could get policymakers, and citizens, everywhere to read just one book this year, it would be Kim Stanley Robinson’s The Ministry for the Future.” --Ezra Klein (…
+**Publisher** Google Books
 
-**Publisher:** Google Books
+### Reading question
 
-## Vision Alignment
+Who could speak for future residents at a public hearing today?
 
-How this organization's work aligns with the Elohim Protocol vision:
+### Saved source excerpt
 
-- [Alignment point 1 - to be filled in]
-- [Alignment point 2 - to be filled in]
-
-## Multi-Epic Inspiration
-
-### Primary Epic: public_observer
-
-[Detailed explanation of how The Ministry for the Future relates to and inspires the public_observer epic]
-
-**Parallel Work:**
-- [What they're doing that parallels this epic]
-
-## Demonstrations of Principles
-
-### [Principle 1]
-How this organization demonstrates this principle in practice
-
-### [Principle 2]  
-How this organization demonstrates this principle in practice
-
-## Key Resources
-
-- **Website:** https://www.google.com/books/edition/_/VHZGzQEACAAJ?sa=X&ved=2ahUKEwi_pvnGhYL2AhUYhHIEHayKCDcQre8FegQIKBAb
-- **Key reading:** [Links to important content]
-- **People:** [Key figures]
-
-## Graph Connections
-
-### Inspires Epics
-- `public_observer` - Primary focus and location
-
-### Inspires Users
-- `[epic:user_type]` - [how/why]
-
-### Demonstrates Principles
-- `[principle_name]` - [how they demonstrate it]
-
-### Operates At Layers
-- `[layer_name]` - [what they do at this layer]
+> ONE OF BARACK OBAMA’S FAVORITE BOOKS OF THE YEAR “The best science-fiction nonfiction novel I’ve ever read.” --Jonathan Lethem “If I could get policymakers, and citizens, everywhere to read just one book this year, it would be Kim Stanley Robinson’s The Ministry for the Future.” --Ezra Klein (…

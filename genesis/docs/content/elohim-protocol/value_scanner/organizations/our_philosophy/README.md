@@ -37,70 +37,16 @@ edge_types:
   - operates_at_layer
 ---
 
-# Our Philosophy
+# The MetaCurrency Project — Our Philosophy
 
-## Description
+[Open the saved source](<https://metacurrency.org/about/>) · Primary reading list **Value Scanner** · Also listed under Governance, Social Medium
 
-We are building the technological tools and social patterns and practices to enable the next economy — one that is distributed, equitable, and regenerative.
+**Publisher** The MetaCurrency Project
 
-**Publisher:** The MetaCurrency Project
+### Reading question
 
-## Vision Alignment
+How could a community recognize care that has no market price?
 
-How this organization's work aligns with the Elohim Protocol vision:
+### Saved source excerpt
 
-- [Alignment point 1 - to be filled in]
-- [Alignment point 2 - to be filled in]
-
-## Multi-Epic Inspiration
-
-### Primary Epic: value_scanner
-
-[Detailed explanation of how Our Philosophy relates to and inspires the value_scanner epic]
-
-**Parallel Work:**
-- [What they're doing that parallels this epic]
-
-### Related Epic: governance
-
-[How Our Philosophy also inspires the governance epic]
-
-**Parallel Work:**
-- [What relates to this epic]
-
-### Related Epic: social_medium
-
-[How Our Philosophy also inspires the social_medium epic]
-
-**Parallel Work:**
-- [What relates to this epic]
-
-## Demonstrations of Principles
-
-### [Principle 1]
-How this organization demonstrates this principle in practice
-
-### [Principle 2]  
-How this organization demonstrates this principle in practice
-
-## Key Resources
-
-- **Website:** https://metacurrency.org/about/
-- **Key reading:** [Links to important content]
-- **People:** [Key figures]
-
-## Graph Connections
-
-### Inspires Epics
-- `value_scanner` - Primary focus and location
-- `governance` - [Connection description]
-- `social_medium` - [Connection description]
-
-### Inspires Users
-- `[epic:user_type]` - [how/why]
-
-### Demonstrates Principles
-- `[principle_name]` - [how they demonstrate it]
-
-### Operates At Layers
-- `[layer_name]` - [what they do at this layer]
+> We are building the technological tools and social patterns and practices to enable the next economy — one that is distributed, equitable, and regenerative.

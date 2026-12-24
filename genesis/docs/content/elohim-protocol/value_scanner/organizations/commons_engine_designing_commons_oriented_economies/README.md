@@ -36,60 +36,12 @@ edge_types:
 
 # Commons Engine – Designing Commons-Oriented Economies
 
-## Description
+[Open the saved source](<https://commonsengine.org>) · Primary reading list **Value Scanner** · Also listed under Governance
 
-Commons Engine solves real-world problems through helping to generate commons-resource sharing organizations
+### Reading question
 
-**Publisher:** Logo
+How could a household recognize contributions to a shared resource?
 
-## Vision Alignment
+### Saved source excerpt
 
-How this organization's work aligns with the Elohim Protocol vision:
-
-- [Alignment point 1 - to be filled in]
-- [Alignment point 2 - to be filled in]
-
-## Multi-Epic Inspiration
-
-### Primary Epic: value_scanner
-
-[Detailed explanation of how Commons Engine – Designing Commons-Oriented Economies relates to and inspires the value_scanner epic]
-
-**Parallel Work:**
-- [What they're doing that parallels this epic]
-
-### Related Epic: governance
-
-[How Commons Engine – Designing Commons-Oriented Economies also inspires the governance epic]
-
-**Parallel Work:**
-- [What relates to this epic]
-
-## Demonstrations of Principles
-
-### [Principle 1]
-How this organization demonstrates this principle in practice
-
-### [Principle 2]  
-How this organization demonstrates this principle in practice
-
-## Key Resources
-
-- **Website:** https://commonsengine.org
-- **Key reading:** [Links to important content]
-- **People:** [Key figures]
-
-## Graph Connections
-
-### Inspires Epics
-- `value_scanner` - Primary focus and location
-- `governance` - [Connection description]
-
-### Inspires Users
-- `[epic:user_type]` - [how/why]
-
-### Demonstrates Principles
-- `[principle_name]` - [how they demonstrate it]
-
-### Operates At Layers
-- `[layer_name]` - [what they do at this layer]
+> Commons Engine solves real-world problems through helping to generate commons-resource sharing organizations

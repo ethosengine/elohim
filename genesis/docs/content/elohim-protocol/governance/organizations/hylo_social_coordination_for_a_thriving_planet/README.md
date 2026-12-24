@@ -39,68 +39,14 @@ edge_types:
 
 # Hylo — Social Coordination for a Thriving Planet
 
-## Description
+[Open the saved source](<https://www.hylo.com/>) · Primary reading list **Governance** · Also listed under Value Scanner, Autonomous Entity
 
-Hylo amplifies cooperation among people regenerating our communities and our planet, enabling collective action through emergent, decentralized collaboration.
+**Publisher** Social Coordination for a Thriving Planet
 
-**Publisher:** Social Coordination for a Thriving Planet
+### Reading question
 
-## Vision Alignment
+How could a neighborhood turn an offer of help into a shared commitment?
 
-How this organization's work aligns with the Elohim Protocol vision:
+### Saved source excerpt
 
-- [Alignment point 1 - to be filled in]
-- [Alignment point 2 - to be filled in]
-
-## Multi-Epic Inspiration
-
-### Primary Epic: governance
-
-[Detailed explanation of how Hylo — Social Coordination for a Thriving Planet relates to and inspires the governance epic]
-
-**Parallel Work:**
-- [What they're doing that parallels this epic]
-
-### Related Epic: value_scanner
-
-[How Hylo — Social Coordination for a Thriving Planet also inspires the value_scanner epic]
-
-**Parallel Work:**
-- [What relates to this epic]
-
-### Related Epic: autonomous_entity
-
-[How Hylo — Social Coordination for a Thriving Planet also inspires the autonomous_entity epic]
-
-**Parallel Work:**
-- [What relates to this epic]
-
-## Demonstrations of Principles
-
-### [Principle 1]
-How this organization demonstrates this principle in practice
-
-### [Principle 2]  
-How this organization demonstrates this principle in practice
-
-## Key Resources
-
-- **Website:** https://www.hylo.com/
-- **Key reading:** [Links to important content]
-- **People:** [Key figures]
-
-## Graph Connections
-
-### Inspires Epics
-- `governance` - Primary focus and location
-- `value_scanner` - [Connection description]
-- `autonomous_entity` - [Connection description]
-
-### Inspires Users
-- `[epic:user_type]` - [how/why]
-
-### Demonstrates Principles
-- `[principle_name]` - [how they demonstrate it]
-
-### Operates At Layers
-- `[layer_name]` - [what they do at this layer]
+> Hylo amplifies cooperation among people regenerating our communities and our planet, enabling collective action through emergent, decentralized collaboration.

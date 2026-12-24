@@ -33,52 +33,12 @@ edge_types:
 
 # Humane by Design
 
-## Description
+[Open the saved source](<https://humanebydesign.com>) · Primary reading list **Social Medium**
 
-A resource that provides guidance for designing ethically humane digital products through patterns focused on user well-being.
+### Reading question
 
-**Publisher:** N/A
+What would help someone leave a conversation when they want to?
 
-## Vision Alignment
+### Saved source excerpt
 
-How this organization's work aligns with the Elohim Protocol vision:
-
-- [Alignment point 1 - to be filled in]
-- [Alignment point 2 - to be filled in]
-
-## Multi-Epic Inspiration
-
-### Primary Epic: social_medium
-
-[Detailed explanation of how Humane by Design relates to and inspires the social_medium epic]
-
-**Parallel Work:**
-- [What they're doing that parallels this epic]
-
-## Demonstrations of Principles
-
-### [Principle 1]
-How this organization demonstrates this principle in practice
-
-### [Principle 2]  
-How this organization demonstrates this principle in practice
-
-## Key Resources
-
-- **Website:** https://humanebydesign.com
-- **Key reading:** [Links to important content]
-- **People:** [Key figures]
-
-## Graph Connections
-
-### Inspires Epics
-- `social_medium` - Primary focus and location
-
-### Inspires Users
-- `[epic:user_type]` - [how/why]
-
-### Demonstrates Principles
-- `[principle_name]` - [how they demonstrate it]
-
-### Operates At Layers
-- `[layer_name]` - [what they do at this layer]
+> A resource that provides guidance for designing ethically humane digital products through patterns focused on user well-being.
