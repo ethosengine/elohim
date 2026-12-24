@@ -66,6 +66,8 @@ export interface Device {
   extraEnv?: Record<string, string>;
   /** Seen by the peer daemon alone. */
   daemonEnv?: Record<string, string>;
+  /** Where its daemon listens and is dialled, when not on this host's loopback. */
+  address?: string;
 }
 export interface HouseholdOptions {
   prefix?: string;
@@ -274,6 +276,9 @@ export function freePort(): Promise<number> {
 
 export function startDaemon(f: Fixture, d: Device, extraAddresses: Device[] = []): void {
   const peer = f.devices[other(d.label)];
+  const at = (p: Device) => p.address ?? `127.0.0.1:${p.port}`;
+  // A peer with neither a port nor an address is on another machine and reached through the relay.
+  const direct = [peer, ...extraAddresses].filter(p => p.address !== undefined || p.port > 0);
   const log = openSync(d.log, 'a');
   d.daemon = spawn(
     EPR,
@@ -283,8 +288,8 @@ export function startDaemon(f: Fixture, d: Device, extraAddresses: Device[] = []
       '--root',
       d.repo,
       '--listen',
-      `127.0.0.1:${d.port}`,
-      ...[peer, ...extraAddresses].flatMap(p => ['--peer', `${p.node}@127.0.0.1:${p.port}`]),
+      at(d),
+      ...direct.flatMap(p => ['--peer', `${p.node}@${at(p)}`]),
       '--policy',
       d.policy ?? POLICY,
     ],

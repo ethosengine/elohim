@@ -27,6 +27,7 @@ import {
   type Label,
   leases,
   must,
+  other,
   type Outcome,
   peerStatus,
   repository,
@@ -130,19 +131,21 @@ export async function landingHousehold(): Promise<LandingFixture> {
   })) as LandingFixture;
   f.worktrees = {};
   f.pendingPushes = new Set();
-  for (const d of Object.values(f.devices)) {
-    installLandingHooks(d);
-    d.extraEnv = {
-      ...d.extraEnv,
-      TMPDIR: d.dir,
-      // The fixture HOME hides a toolchain kept under the host's; the gate looks for its pin.
-      ...(process.env.RUSTUP_HOME ? { RUSTUP_HOME: process.env.RUSTUP_HOME } : {}),
-      BRIT_STUB_AGENT: `${'a'.repeat(63)}${d.label === 'A' ? 'a' : 'b'}`,
-    };
-    symlinkSync(join(repository, 'node_modules'), join(d.dir, 'node_modules'));
-    symlinkSync('../node_modules', join(d.repo, 'node_modules'));
-  }
+  for (const d of Object.values(f.devices)) prepareLandingDevice(d);
   return f;
+}
+
+export function prepareLandingDevice(d: Device): void {
+  installLandingHooks(d);
+  d.extraEnv = {
+    ...d.extraEnv,
+    TMPDIR: d.dir,
+    // The fixture HOME hides a toolchain kept under the host's; the gate looks for its pin.
+    ...(process.env.RUSTUP_HOME ? { RUSTUP_HOME: process.env.RUSTUP_HOME } : {}),
+    BRIT_STUB_AGENT: `${'a'.repeat(63)}${d.label === 'A' ? 'a' : 'b'}`,
+  };
+  symlinkSync(join(repository, 'node_modules'), join(d.dir, 'node_modules'));
+  symlinkSync('../node_modules', join(d.repo, 'node_modules'));
 }
 
 export function identity(label: Label): Record<string, string> {
@@ -391,18 +394,26 @@ export function assertConfined(): void {
   );
 }
 
+/** Refuse to kill anything unless this process table is a bwrap box's own. */
+export function assertOwnProcesses(): void {
+  const first = readFileSync('/proc/1/comm', 'utf8').trim();
+  assert.equal(first, 'bwrap', `not in a box of its own (pid 1: ${first})`);
+}
+
 /** The path of a tool the fixture runs for real, not through a stand-in. */
 export function realTool(name: string): string {
   return must(runSync(['bash', '-c', `command -v ${name}`]), `find ${name} on PATH`).stdout.trim();
 }
 
-// Loaded into the daemons alone. While $LINK_CUT exists their IP datagrams vanish and the sender
-// sees success, as with an unplugged cable. The file grows one byte per datagram dropped.
+// Loaded into the daemons alone. While $LINK_CUT exists what they send over IP vanishes and the
+// sender sees success, as with an unplugged cable. TCP is covered because a relay is reached over it.
+// The file grows one byte per send dropped.
 const LINK_SHIM = String.raw`#define _GNU_SOURCE
 #include <dlfcn.h>
 #include <fcntl.h>
 #include <stdlib.h>
 #include <sys/socket.h>
+#include <sys/uio.h>
 #include <unistd.h>
 static int cut(int fd) {
   const char *flag = getenv("LINK_CUT");
@@ -411,7 +422,8 @@ static int cut(int fd) {
   if (!flag || access(flag, F_OK)) return 0;
   getsockopt(fd, SOL_SOCKET, SO_TYPE, &type, &n);
   getsockopt(fd, SOL_SOCKET, SO_DOMAIN, &dom, &m);
-  if (type != SOCK_DGRAM || (dom != AF_INET && dom != AF_INET6)) return 0;
+  if (type != SOCK_DGRAM && type != SOCK_STREAM) return 0;
+  if (dom != AF_INET && dom != AF_INET6) return 0;
   int log = open(flag, O_WRONLY | O_APPEND);
   if (log >= 0) { (void)!write(log, ".", 1); close(log); }
   return 1;
@@ -429,19 +441,38 @@ ssize_t sendto(int fd, const void *b, size_t len, int flags, const struct sockad
   if (!real) real = dlsym(RTLD_NEXT, "sendto");
   return cut(fd) ? (ssize_t)len : real(fd, b, len, flags, to, tl);
 }
+ssize_t send(int fd, const void *b, size_t len, int flags) {
+  static ssize_t (*real)(int, const void *, size_t, int);
+  if (!real) real = dlsym(RTLD_NEXT, "send");
+  return cut(fd) ? (ssize_t)len : real(fd, b, len, flags);
+}
+ssize_t writev(int fd, const struct iovec *iov, int n) {
+  static ssize_t (*real)(int, const struct iovec *, int);
+  if (!real) real = dlsym(RTLD_NEXT, "writev");
+  if (!cut(fd)) return real(fd, iov, n);
+  ssize_t sent = 0;
+  for (int i = 0; i < n; i++) sent += iov[i].iov_len;
+  return sent;
+}
 `;
 
 const linkFlag = (f: Fixture) => join(f.base, 'link-cut');
 
-/** Restart both daemons behind a link this fixture can cut while they keep running. */
-export async function wireLink(f: Fixture): Promise<void> {
+/** Build the shim; returns what a daemon's environment needs for its link to be cut later. */
+export function linkEnv(f: Fixture): Record<string, string> {
   const source = join(f.base, 'link.c');
   const shim = join(f.base, 'link.so');
   writeFileSync(source, LINK_SHIM);
   must(runSync(['cc', '-shared', '-fPIC', '-O2', '-o', shim, source, '-ldl']), 'build link shim');
+  return { LD_PRELOAD: shim, LINK_CUT: linkFlag(f) };
+}
+
+/** Restart both daemons behind a link this fixture can cut while they keep running. */
+export async function wireLink(f: Fixture): Promise<void> {
+  const daemonEnv = linkEnv(f);
   for (const d of Object.values(f.devices)) {
     await stopDaemon(d);
-    d.daemonEnv = { LD_PRELOAD: shim, LINK_CUT: linkFlag(f) };
+    d.daemonEnv = daemonEnv;
     startDaemon(f, d);
   }
 }
@@ -450,7 +481,7 @@ export function cutLink(f: Fixture): void {
   writeFileSync(linkFlag(f), '');
 }
 
-/** Restore the link; returns how many datagrams the cut dropped. */
+/** Restore the link; returns how many sends the cut dropped. */
 export function joinLink(f: Fixture): number {
   const dropped = statSync(linkFlag(f)).size;
   rmSync(linkFlag(f));
@@ -512,10 +543,10 @@ function procStrings(pid: string, what: 'environ' | 'cmdline'): string[] {
  * Kill every process of device `d` at once: its pusher, hook, landing agent and daemon. Each is
  * stopped before any is killed, so none can act on another's death. Returns their command lines.
  */
-export function killDevice(f: Fixture, d: Device): string[] {
+export function killDevice(f: Fixture, d: Device, guard = assertConfined): string[] {
   const home = join(d.dir, 'home');
   assert.ok(home.startsWith(`${f.base}/`), `refused: ${home} is outside the fixture ${f.base}`);
-  assertConfined();
+  guard();
   const stopped = new Map<string, string>();
   const next = () =>
     readdirSync('/proc').filter(
@@ -552,6 +583,96 @@ export function startLanding(
       ...extra,
     }),
   });
+}
+
+/** Device `d`'s own record of the change `commit` carries. */
+export function ownIntent(d: Device, commit: string): LandingIntent {
+  const change = /^Change-Id: (I[0-9a-f]{40})$/m.exec(
+    must(git(d.repo, ['log', '-1', '--format=%B', commit]), 'read change').stdout
+  )?.[1];
+  const row = intents(d, { all: true }).intents.find(x => x.own && x.change === change);
+  assert.ok(row, `device ${d.label} holds no intent for ${commit}`);
+  return row;
+}
+
+/** Record by hand that `commit` landed. The command takes his word; it does not read the server. */
+export function settleByHand(d: Device, commit: string, session: string): Outcome {
+  const row = ownIntent(d, commit);
+  return runSync(
+    [
+      'node',
+      'genesis/orchestrator/landing-intent.mjs',
+      ...['--head', commit, '--root', d.repo],
+      ...['--settle', String(row.intent), '--change', String(row.change)],
+    ],
+    {
+      cwd: d.repo,
+      env: env(d, {
+        ...identity(d.label),
+        ELOHIM_SESSION_ID: session,
+        ELOHIM_SESSION_OWNER_PID: String(process.pid),
+      }),
+    }
+  );
+}
+
+export interface Receipt {
+  state: string;
+  node?: { commit: string; epoch: number; inputsHash: string; success: boolean; agentId: string };
+}
+
+/** Read signed verdicts of the check from `owner`'s notes, in a clone with no key of its own. */
+export async function receiptsOf(f: Fixture, owner: Device) {
+  const { readBuildNote } = (await import(
+    pathToFileURL(join(repository, 'genesis/orchestrator/scripts/brit-attest.mjs')).href
+  )) as { readBuildNote: (step: string, commit: string, options: object) => Receipt };
+  const reader = join(f.base, `reader-${owner.label}`);
+  if (!existsSync(reader)) must(git(f.base, ['init', '-q', reader]), 'receipt reader');
+  must(
+    git(reader, ['fetch', '-q', owner.repo, `+HEAD:refs/heads/seen`, '+refs/notes/*:refs/notes/*']),
+    'carry receipts'
+  );
+  const read = (at: string) =>
+    readBuildNote('gate:app', at, {
+      buildRefBin: realTool('brit-build-ref'),
+      root: reader,
+      env: env(f.devices[other(owner.label)]),
+    });
+  /** Copy every note of `from` onto `to`, as someone passing off a receipt would. */
+  const copy = (from: string, to: string) => {
+    const refs = must(git(reader, ['for-each-ref', '--format=%(refname)', 'refs/notes']), 'notes');
+    const holding = refs.stdout
+      .split('\n')
+      .filter(ref => ref && git(reader, ['notes', '--ref', ref, 'show', from]).status === 0);
+    assert.ok(holding.length > 0);
+    for (const ref of holding) {
+      must(git(reader, ['notes', '--ref', ref, 'copy', '-f', from, to]), 'copy receipt');
+    }
+  };
+  return { read, copy };
+}
+
+export const PIN = 'tools/fixture-pin';
+export const ANY_FILE = ['-c', 'protocol.file.allow=always'];
+
+/** Check out the pinned submodule of `commit` afresh, with its source gone; returns the pin. */
+export async function pinOffline(d: Device, commit: string): Promise<string> {
+  const { pinOf, submoduleCommand } = (await import(
+    pathToFileURL(join(repository, 'genesis/orchestrator/worktree-prep.mjs')).href
+  )) as {
+    pinOf: (root: string, module: string) => string | null;
+    submoduleCommand: (module: string, from: { main: string }) => string[];
+  };
+  const tree = join(d.dir, `pin-${commit.slice(0, 12)}`);
+  must(git(d.repo, ['worktree', 'add', '-q', '--detach', tree, commit]), 'fresh worktree');
+  const run = (argv: string[]) => runSync(argv, { cwd: tree, env: env(d) });
+  const plain = run(['git', ...ANY_FILE, 'submodule', 'update', '--init', '--', PIN]);
+  assert.notEqual(plain.status, 0, 'the source of the pin is still reachable');
+  must(run(submoduleCommand(PIN, { main: d.repo })), 'check out the pin offline');
+  const pinned = String(pinOf(tree, PIN));
+  assert.match(pinned, /^[0-9a-f]{40}$/);
+  assert.equal(must(git(join(tree, PIN), ['rev-parse', 'HEAD']), 'pin').stdout.trim(), pinned);
+  return pinned;
 }
 
 export interface MirrorView {
@@ -644,6 +765,18 @@ export function mirrorOnce(
   );
   if (refusal === null) must(pushMirror(f, mirror, candidate, head), 'mirror push');
   return refusal;
+}
+
+/** A copy of `mirror` that gained a commit of its own on top of `old`. */
+export function divergedMirror(f: Fixture, mirror: string, old: string) {
+  const copy = join(f.base, 'diverged.git');
+  must(git(f.base, ['clone', '-q', '--bare', mirror, copy]), 'copy mirror');
+  const foreign = must(
+    git(copy, ['commit-tree', `${old}^{tree}`, '-p', old, '-m', 'foreign'], identity('B')),
+    'foreign commit'
+  ).stdout.trim();
+  must(git(copy, ['update-ref', 'refs/heads/dev', foreign]), 'diverge');
+  return { copy, foreign };
 }
 
 export interface LeaseHold {
