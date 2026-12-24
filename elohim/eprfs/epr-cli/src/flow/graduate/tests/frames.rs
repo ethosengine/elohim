@@ -1,8 +1,7 @@
 //! §5: the exact bytes of the bundle and the decision.
 
 use base64::Engine;
-use elohim_epr::signature::{SignatureCheck, SignatureEnvelope};
-use elohim_epr::{AgentKeypair, Reach};
+use elohim_epr::Reach;
 use eprfs_core::{AttestationDraft, AttestationKind, BlobCid, EprRef};
 use serde_json::{json, Value};
 
@@ -139,38 +138,6 @@ fn a_decision_is_read_in_the_one_form_that_every_program_reads() {
             let read = Decision::decode(&bytes);
             assert_eq!(read.is_ok(), reads, "{}: {read:?}", vector["what"]);
         }
-    }
-}
-
-/// One variant for each changed author, reach, deadline and bundle: none is what was signed.
-#[test]
-fn a_decision_with_one_public_choice_changed_is_not_the_signed_one() {
-    // The witness's signature domain is a later part's; any domain shows the binding.
-    let domain = b"fixture:graduation-decision:";
-    let witness = AgentKeypair::from_secret(&[9; 32]).expect("a keypair");
-    let (signed_cid, bytes) = encode(&decision()).expect("encodes");
-    let signature = SignatureEnvelope::sign_ed25519(&witness, domain, EPOCH, &bytes);
-    assert_eq!(
-        signature.check(domain, EPOCH, &bytes),
-        SignatureCheck::Verified
-    );
-    type Change = (&'static str, fn(&mut Decision));
-    let changes: [Change; 4] = [
-        ("author", |decision| decision.author_agent = agent("eli")),
-        ("reach", |decision| decision.target_reach = Reach::Public),
-        ("deadline", |decision| decision.mint_by += 1),
-        ("bundle", |decision| decision.bundle_cid = output("bundle")),
-    ];
-    for (what, change) in changes {
-        let mut changed = decision();
-        change(&mut changed);
-        let (cid, bytes) = encode(&changed).expect("encodes");
-        assert_ne!(cid, signed_cid, "{what}");
-        assert_eq!(
-            signature.check(domain, EPOCH, &bytes),
-            SignatureCheck::Invalid,
-            "{what}"
-        );
     }
 }
 

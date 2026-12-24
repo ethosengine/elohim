@@ -6,6 +6,7 @@ use std::collections::BTreeSet;
 use base64::Engine;
 use elohim_epr::AgentKeypair;
 use elohim_epr::Reach;
+use serde::Deserialize;
 use serde_json::{json, Value};
 
 use super::super::evidence::{Actor, Contest, Sought};
@@ -17,7 +18,7 @@ use super::super::request::{decision_from_args, AgentKey};
 use super::super::witness::{witness, HeldBundle, Statement, WitnessKey};
 use super::super::{as_json, as_text, exit_code, run_mint, run_witness};
 use super::world::{
-    action, agent, brit, holochain, keypair, output, rostered, World, NOON, WITNESS_READS,
+    action, agent, brit, brit_hex, holochain, keypair, output, rostered, World, NOON, WITNESS_READS,
 };
 
 /// The agent key called `name`, able to sign.
@@ -114,6 +115,31 @@ fn a_witness_who_finds_the_same_evidence_signs_the_decisions_bytes() {
             (0, json!("witnessed"))
         );
         assert!(as_text(&answer).contains("it confers nothing"));
+    }
+}
+
+/// One variant for each changed author, reach, deadline and bundle: none is what was signed.
+#[test]
+fn a_decision_with_one_public_choice_changed_is_not_the_one_a_witness_signed() {
+    let (proposal, statements) = signed_by(&["eli"]);
+    let signature = &statements[0].signature;
+    let decision = || Decision::decode(&proposal.decision_bytes).expect("a decision");
+    let (cid, bytes) = encode(&decision()).expect("it encodes");
+    assert_eq!(cid, proposal.decision_cid);
+    assert!(agent("eli").signed(&bytes, signature));
+    type Change = (&'static str, fn(&mut Decision));
+    let changes: [Change; 4] = [
+        ("author", |decision| decision.author_agent = agent("eli")),
+        ("reach", |decision| decision.target_reach = Reach::Public),
+        ("deadline", |decision| decision.mint_by += 1),
+        ("bundle", |decision| decision.bundle_cid = output("bundle")),
+    ];
+    for (what, change) in changes {
+        let mut changed = decision();
+        change(&mut changed);
+        let (cid, bytes) = encode(&changed).expect("it encodes");
+        assert_ne!(cid, proposal.decision_cid, "{what}");
+        assert!(!agent("eli").signed(&bytes, signature), "{what}");
     }
 }
 
@@ -436,12 +462,58 @@ fn the_passing_case_is_the_bytes_the_other_two_sides_read() {
         },
     });
     assert_eq!(made, held["signed"], "{made:#}");
-    // Nothing public names who reproduced the result.
-    for name in ["ben", "cleo"] {
-        let entry = held["minted"].to_string();
-        assert!(!entry.contains(agent(name).as_str()), "{name}");
-        assert!(!entry.contains(action(name).as_str()), "{name}");
-        let decision = String::from_utf8_lossy(&proposal.decision_bytes).into_owned();
-        assert!(!decision.contains(action(name).as_str()), "{name}");
+}
+
+/// What is published has the contract's sixteen fields and no other, and names nobody who
+/// reproduced the result, not in the entries and not in the bytes they carry.
+#[test]
+fn nothing_public_names_who_reproduced_the_result() {
+    let file = include_str!("../../../../tests/fixtures/graduation-passing-case.json");
+    let held: Value = serde_json::from_str(file).expect("the fixture is JSON");
+    let mut public = Vec::new();
+    for name in ["graduation", "again"] {
+        let entry = &held["minted"][name];
+        let metadata = entry["metadataJson"].as_str().expect("a text");
+        let metadata: Value = serde_json::from_str(metadata).expect("JSON");
+        let decision = &metadata["evidence_json"]["summary_metric"]["decision"];
+        let base64 = base64::engine::general_purpose::STANDARD;
+        let decision = base64.decode(decision.as_str().expect("a text"));
+        let decision = decision.expect("base64");
+        let read = elohim_epr::cbor::decode_strict(&decision).expect("canonical");
+        let read = Value::deserialize(read).expect("a map with texts and numbers");
+        let fields: BTreeSet<&str> = read
+            .as_object()
+            .expect("a map")
+            .keys()
+            .map(String::as_str)
+            .collect();
+        let expected = [
+            "epoch",
+            "author_agent",
+            "method_cid",
+            "input_form",
+            "input_cid",
+            "output_cid",
+            "bundle_cid",
+            "result_action",
+            "declaration_action",
+            "graduation_policy_action",
+            "witness_policy_action",
+            "space_action",
+            "target_reach",
+            "required_k",
+            "read_at",
+            "mint_by",
+        ];
+        assert_eq!(fields, BTreeSet::from(expected));
+        public.push(String::from_utf8_lossy(&decision).into_owned());
+    }
+    public.push(held["minted"].to_string());
+    for text in public {
+        for name in ["ben", "cleo"] {
+            assert!(!text.contains(agent(name).as_str()), "{name}");
+            assert!(!text.contains(action(name).as_str()), "{name}");
+            assert!(!text.contains(&brit_hex(name)), "{name}");
+        }
     }
 }
