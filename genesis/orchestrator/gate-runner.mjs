@@ -2649,8 +2649,6 @@ export function runProject(project, printOnly, namesOnly, {
     return { ...range, modes };
   };
   const fenceScopeStarted = clock();
-  // The grade below reads what the live decision found out about the native pair, and only that.
-  const liveDerivation = expectedDerivation;
   if (fenceScopeOn && observedSiblings?.error && !observedSiblings.candidates.length) {
     // No row to ask the rule about, and no knowledge that there is none: ledger only.
     fenceScopeReading = { endedAt: wallClock(), seconds: 0,
@@ -2685,7 +2683,16 @@ export function runProject(project, printOnly, namesOnly, {
           }
         }
       } catch { /* missing release evidence refuses the shadow */ }
-      const bind = row => computedBinding(row, expectDerivation());
+      // A reading prepares no Task: that writes into the live runs' folder, prunes it and starts programs
+      // nobody here watches. The pair is the one the live decision found, or the corpus driver's, which is
+      // one file read. With neither, whether a typed row is bound was not observed, and is not guessed.
+      let pair = expectedDerivation;
+      const bind = row => {
+        if (project.name === CORPUS) pair ??= { driver: corpusDriver(root), closure: evidence.key };
+        else if (!taskOn || sourceViewMode(env) !== 'on') pair ??= { why: 'this gate does not run as a native source-view Task here' };
+        else if (!pair || pair.why) throw new Error('typed row: its native Task was not prepared for a reading');
+        return computedBinding(row, pair);
+      };
       // One private recipe state and one private selection budget around every read the rule makes: a
       // cut or filtered answer in here is then never one a later gate's live decision finds.
       const result = withPrivateRecipeState(versionLost => withPrivateSelectBudget(() => pushFenceReading({
@@ -2745,7 +2752,6 @@ export function runProject(project, printOnly, namesOnly, {
       }
     }
   }
-  expectedDerivation = liveDerivation;
   started += clock() - fenceScopeStarted;
   const fenceScopeRecordState = { dropped: false };
   const recordFenceScope = (outcome, status) => {

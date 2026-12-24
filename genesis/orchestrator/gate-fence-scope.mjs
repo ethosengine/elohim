@@ -352,8 +352,8 @@ export function withoutPaths(text, drop) {
  * reading admits nothing and every refusal of it is of step `read`. After the destination is read, any
  * non-zero exit is such a failure, whatever the helper that asked makes of it. A healthy reading has
  * none (0 in 3373 reads over 65 gates, 2026-12-23) but the admission reader's 1, which is its no.
- * Not covered: a program that exits 0 and prints a wrong but well-formed answer. The live decision trusts
- * the same programs (rakia, just) in the same way.
+ * Not covered: a rakia selection that exits 0 without a reason it should name, and a `just --version` that
+ * exits 0 with empty or damaged text. The live decision trusts the same programs in the same way.
  */
 export function pushFenceReading({ root, env, spawn, head, project, key, inputs, candidates, recipe = null,
   reader, inventory, ordinary, eligible, admit, binding, noted, rewritten, versionLost }) {
@@ -462,7 +462,12 @@ export function pushFenceReading({ root, env, spawn, head, project, key, inputs,
     if (hit.length) return refuse('per-gate', `${why} ${hit[0]}`, hit);
   }
   // Step 5: everything the push changes beside those paths still meets today's per-gate check.
-  const today = ordinary(at.base, read, new Set(ruled.map(([, path]) => path)), machinery);
+  const compared = (command, args, options) => {
+    const answer = read(command, args, options);
+    if (command === 'git' && args[0] === 'diff' && args[1] === '--raw' && !rawModes(answer?.stdout)) unread ??= 'git diff (no raw answer)';
+    return answer;
+  };
+  const today = ordinary(at.base, compared, new Set(ruled.map(([, path]) => path)), machinery);
   if (today.changed) return refuse('ordinary', today.why, today.paths ?? []);
   if (rewritten(watched)) return refuse('ordinary', 'this checkout replaces or grafts commits');
 
@@ -475,7 +480,7 @@ export function pushFenceReading({ root, env, spawn, head, project, key, inputs,
     if (!objectId(mint)) return no('mint', `minting commit unavailable ${mint}`);
     // Git answers `missing`, silently and with exit 0, only for an object it does not have.
     const kept = read('git', ['cat-file', '--batch-check'], { cwd: root, encoding: 'utf8', input: `${mint}\n` });
-    if (kept.status !== 0 || kept.stderr || !(kept.stdout === `${mint} missing\n` || /^[0-9a-f]+ [a-z]+ [0-9]+\n$/.test(kept.stdout ?? ''))
+    if (kept.status !== 0 || kept.stderr || !(kept.stdout === `${mint} missing\n` || /^[0-9a-f]+ (?:blob|commit|tag|tree) [0-9]+\n$/.test(kept.stdout ?? ''))
         || !kept.stdout.startsWith(`${mint} `)) unread ??= `cat-file ${mint}`;
     if (!kept.stdout?.startsWith(`${mint} commit `)) return no('mint', `minting commit unavailable ${mint}`);
     const diff = changes(mint, head);

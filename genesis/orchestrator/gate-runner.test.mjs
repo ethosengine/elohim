@@ -3693,6 +3693,31 @@ test('a fence shadow leaves the recorded grade as it is without it, and does not
   assert.match(run({ ...scene, fence: 'shadow' }).fenceLines[0], /would refuse: gate recipe program changed: docs\/readme\.md$/);
 });
 
+test('a fence shadow prepares no Task for a typed row, and says it did not observe the binding', t => {
+  const { run, root, current, base } = gradeFixture(t);
+  mkdirSync(resolve(root, 'bfixture'));
+  const reader = resolve(root, 'bfixture/epr'), ark = resolve(root, 'ark');
+  writeFileSync(resolve(root, 'current.json'), JSON.stringify({ cid: 'bfixture' }));
+  writeFileSync(reader, '', { mode: 0o755 });
+  writeFileSync(ark, '', { mode: 0o755 });
+  writeFileSync(resolve(root, 'bfixture/record.json'), JSON.stringify({ cid: 'bfixture', tool: 'epr', sourceCommit: base, treeClean: true }));
+  const tasks = resolve(root, 'genesis/local-dev/ark/tasks');
+  const old = Array.from({ length: 20 }, (_, i) => `20260101T0000${String(i).padStart(2, '0')}000Z-fixture-1`);
+  for (const name of old) mkdirSync(resolve(tasks, name), { recursive: true });
+  const typed = { success: true, derivation: { basis: 'computed', deterministic: true, signerBinding: 'device-key', method: 'm', input: 'i' } };
+  const scene = {
+    evidence: 'reuse', local: [{ success: true }], siblings: [typed], changed: ['genesis/orchestrator/suite-reads.json'],
+    env: { EPR_STORE: root, EPR_BIN: reader, ARK_BIN: ark, GATE_TASK: 'on', GATE_SOURCE_VIEW: 'on', GATE_PUSH_REFS: `refs/heads/dev ${current} ${base}` },
+    fenceInventoryAt: () => ({ paths: [], programs: { paths: [], digest: 'same', lookupInventory: true, unresolved: [], unavailable: false },
+      bootstrap: { paths: [], digest: 'certified', unresolved: [], unavailable: false } }),
+  };
+  const beside = run({ ...scene, fence: 'shadow' });
+  assert.equal(beside.reused, true, 'the own green stood in, so no Task was prepared for the gate itself');
+  assert.match(beside.fenceLines[0], /unobserved: error \(typed row: its native Task was not prepared for a reading\)/);
+  assert.deepEqual(readdirSync(tasks).sort(), old);
+  assert.ok(!beside.calls.some(({ command }) => command === ark), 'ark was not started');
+});
+
 test('what a fence shadow reads, cuts or spends is not there for the live reads after it', t => {
   const { run, root, current, base } = gradeFixture(t);
   const cid = 'bfixture';
@@ -3819,7 +3844,7 @@ test('every path the real inventory certifies is the shared judge, crossing code
       admit: () => ({ admit: true }), binding: () => false, rewritten: () => false, versionLost: () => false,
       spawn: (_command, args) => ({ status: 0, stdout: args[0] === 'diff' ? `:100644 100644 a b M\0${path}\0`
         : args[0] === 'show' ? readFileSync(resolve(ROOT, args[1].slice(args[1].indexOf(':') + 1)), 'utf8')
-          : args[0] === 'cat-file' ? `${head} commit 1` : tip }) });
+          : args[0] === 'cat-file' ? `${head} commit 1\n` : tip }) });
   };
   assert.equal(reading('genesis/orchestrator/suite-reads.json').answer, 'proposed-admit');
   assert.equal(reading('genesis/orchestrator/gate-eprfs.sh').answer, 'proposed-admit');

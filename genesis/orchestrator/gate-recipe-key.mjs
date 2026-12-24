@@ -1584,7 +1584,7 @@ export function recipeProgramInventoryAt(root, commit, recipe, options = {}) {
       paths.add(binding.manifest);
       reviewed.set(binding.manifest, 'binding');
       for (const name of ['NODE_OPTIONS', 'NODE_PATH', 'BASH_ENV', 'ENV']) refusedEnv.add(name);
-      try { suiteView = tsInventory(root, commit, binding, immutableEnv); }
+      try { suiteView = tsInventory(root, commit, binding, immutableEnv, options.run ?? spawn); }
       catch (error) { unresolved.add(binding.project + ': ' + error.message.split('\n')[0]); }
     }
     const steps = closure.programs.steps;
@@ -1672,7 +1672,7 @@ export function recipeProgramInventoryAt(root, commit, recipe, options = {}) {
             if (sha(sources.get(file) ?? '') !== 'e93ccaad91d47eee83407ed4fb566fc1d9c5bcd0777345f70f20ef8c7c847cf2') {
               throw new Error('unreviewed tree gate recipe');
             }
-            suiteView = treeViewInventory(root, commit, run);
+            suiteView = treeViewInventory(root, commit, options.run ?? spawn);
           }
         } catch (error) { unresolved.add(side + ' suite: ' + error.message.split('\n')[0]); }
       }

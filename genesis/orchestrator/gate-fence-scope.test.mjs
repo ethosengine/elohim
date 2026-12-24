@@ -276,6 +276,7 @@ test('only a refusal decided from finished reads tries the next row', () => {
     'presence, damaged object': presence({ status: 0, stdout: `${local} missing\n`, stderr: 'error: inflate: data stream error' }),
     'presence, no size': presence({ status: 0, stdout: `${local} commit ` }),
     'presence, no such answer': presence({ status: 0, stdout: `${local} bad\n` }),
+    'presence, no such type': presence({ status: 0, stdout: `${local} bad 123\n` }),
     'minting range': git(args => args[0] === 'diff' && args.at(-2) === local && { status: 128, stdout: '' }),
     'inventory at the mint': { ...git(() => null), inventory: id => (id === local
       ? { ...inventory(), bootstrap: { ...inventory().bootstrap, unavailable: true } } : inventory()) },
@@ -290,6 +291,10 @@ test('only a refusal decided from finished reads tries the next row', () => {
     assert.deepEqual([reading.answer, reading.step, reading.mint], ['would-refuse', 'read', local], name);
     assert.match(fenceScopeStep(project, reading), /:step=read;.*;why=./, name);
   }
+  // Today's per-gate check reads its own range: garbled text there is a failed read, not a refusal.
+  const garbled = push([SUITE_LIST], { candidates: rows, ...git(args => args.at(-1) === 'ordinary' && { status: 0, stdout: 'garbage' }),
+    ordinary: (_base, run) => (run('git', ['diff', '--raw', 'ordinary'], {}), { changed: true, why: 'unreadable' }) });
+  assert.deepEqual([garbled.answer, garbled.step], ['would-refuse', 'read']);
   // The production selector and admission reader answer no without saying whether they could read. Their
   // first no ends the reading, as live decideReuse ends at its first grant refusal.
   const selected = (oracle, status = 0) => ({ eligible: (row, run) => reuseSelector({ name: project }, head, {
