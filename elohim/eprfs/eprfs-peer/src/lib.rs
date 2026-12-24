@@ -53,6 +53,7 @@ mod connections;
 mod daemon;
 mod endpoint;
 mod error;
+mod event_list;
 mod family;
 mod fetch;
 mod fold;
@@ -105,6 +106,7 @@ pub use daemon::{
 pub use endpoint::{bind, bind_on, peer_from_arg, relay_from_env, relay_from_value, RELAY_ENV};
 pub use eprfs_storage::{TierBlobChunk, TierBlobStreamDraw};
 pub use error::PeerError;
+pub use event_list::{EventList, Pace};
 pub use family::{family_variants, Requires, RequiresClaim, Variant};
 pub use fetch::{
     ensure_queue_dir, fetch_artifact, fetch_artifact_until, fetch_authorized_until,

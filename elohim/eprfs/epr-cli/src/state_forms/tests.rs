@@ -664,6 +664,8 @@ fn head_table() -> Vec<u8> {
                 over_budget_folds: 1,
                 refused_connections: BTreeMap::from([("node".to_string(), 1)]),
                 refused_strangers: 1,
+                // Written only once a list was measured, and ignored by a release without it.
+                event_lists: BTreeMap::new(),
             },
         };
         let dir = private_dir();

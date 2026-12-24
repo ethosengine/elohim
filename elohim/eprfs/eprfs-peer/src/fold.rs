@@ -18,7 +18,9 @@ use std::time::Duration;
 use cid::Cid;
 use elohim_epr_rea::model::canonical_bytes;
 use elohim_epr_rea::{atom_cid, FlowEvent, FlowRecord, FlowStore, SidecarFlowStore};
-use eprfs_core::{BlobCid, TreeEntry, TreeEntryKind, TreeLimits, TreePath, View};
+use eprfs_core::{
+    encode_tree, BlobCid, TreeEntry, TreeEntryKind, TreeLimits, TreeNode, TreePath, View,
+};
 use iroh::endpoint::{Connection, VarInt};
 use iroh::{Endpoint, EndpointAddr as NodeAddr};
 use tokio::task::JoinSet;
@@ -636,6 +638,7 @@ async fn diff(
             root: new.clone(),
             cid: previous.cid,
             entries: previous.entries,
+            bytes: previous.bytes,
         });
         return Ok(Some(Vec::new()));
     }
@@ -668,10 +671,13 @@ async fn list(
 ) -> Result<Vec<(Cid, BlobCid)>, PeerError> {
     let listing = verified_listing(connection, root, events_dir, events_cid, tree).await?;
     let offered = event_entries(listing.entries.clone())?;
+    let node = TreeNode::new(listing.entries).map_err(|e| integrity(e.to_string()))?;
+    let (_, bytes) = encode_tree(&node, tree).map_err(|e| integrity(e.to_string()))?;
     remember_events_node(VerifiedEventsNode {
         root: root.clone(),
         cid: listing.cid,
-        entries: listing.entries.clone(),
+        entries: node.entries,
+        bytes: bytes.len(),
     });
     Ok(offered)
 }

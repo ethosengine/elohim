@@ -347,6 +347,17 @@ async fn flow_fold_folds_a_devices_channel_root_once_and_status_reads_it() {
     // Connections A refused: three of B's (say after a Contest), and strangers' in one total.
     table.channel.refused_connections.insert(b.node_id(), 3);
     table.channel.refused_strangers = 2;
+    // B's event list as A verified it, over half full.
+    table.channel.event_lists.insert(
+        b_did.clone(),
+        eprfs_peer::EventList {
+            events: 17_310,
+            bytes: 2_371_491,
+            limit: 4_194_304,
+            at: 1,
+            pace: Default::default(),
+        },
+    );
     // The store the daemon served from: status reads the artifact gate's counts from it.
     table.store = Some(StorePlace {
         root: a.checkout.path().to_path_buf(),
@@ -409,6 +420,7 @@ async fn flow_fold_folds_a_devices_channel_root_once_and_status_reads_it() {
     let devices = json["devices"].as_array().unwrap();
     assert_eq!(devices.len(), 1, "{json}");
     assert_eq!(devices[0]["device"], b_did);
+    assert!(!json.to_string().contains("17310"), "{json}");
     assert_eq!(devices[0]["seq"], 4);
     assert_eq!(devices[0]["eventsFolded"], 1);
     assert_eq!(devices[0]["probeOk"], true);
@@ -440,6 +452,13 @@ async fn flow_fold_folds_a_devices_channel_root_once_and_status_reads_it() {
     let text = String::from_utf8_lossy(&text.stdout).to_string();
     assert!(text.contains("artifact gate since"), "{text}");
     assert!(text.contains("head seq 4"), "{text}");
+    assert!(
+        text.contains("event list 56% full: 2,371,491 of 4,194,304 bytes, 17,310 events;"),
+        "{text}"
+    );
+    assert!(text.contains("Send fewer `berth say` notes"), "{text}");
+    // A's own daemon has not measured A's list.
+    assert!(text.contains("event list not measured yet"), "{text}");
     assert!(text.contains("HEARD "), "{text}");
     assert!(text.contains("FOLDED "), "{text}");
     assert!(text.contains("probe unsupported (older peer)"), "{text}");

@@ -27,7 +27,8 @@
 //!   "evicted_totals": { "<author-did>": { "count", "last_seen" } },
 //!   "channel": { "projection_failures", "last_projection_error", "fold_failures",
 //!                "fold_failures_ours", "fold_failures_invalid", "last_fold_failure",
-//!                "oversized_events", "over_budget_folds" }
+//!                "oversized_events", "over_budget_folds",
+//!                "event_lists": { "<did>": { "events", "bytes", "limit", "at", "pace" } } }
 //! }
 //! ```
 //!
@@ -62,6 +63,7 @@ use eprfs_core::BlobCid;
 use serde::{Deserialize, Serialize};
 
 use crate::error::PeerError;
+use crate::event_list::EventList;
 use crate::head::ChannelHead;
 use crate::rules::RulesState;
 
@@ -258,6 +260,10 @@ pub struct ChannelCounters {
     /// Connections refused from node ids the roster does not name, in one total.
     #[serde(default)]
     pub refused_strangers: u64,
+    /// How full the event list of each device is, this one's included, by did:key. An older epr
+    /// ignores this field.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub event_lists: BTreeMap<String, EventList>,
 }
 
 /// Which side of the fold boundary caused a failure.

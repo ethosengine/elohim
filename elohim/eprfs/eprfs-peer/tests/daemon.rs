@@ -1332,6 +1332,7 @@ async fn two_daemons_fold_each_others_heads_and_drop_a_contested_device() {
     })
     .await;
     let b_seq = side_a.table().devices[&b.did].seq;
+    assert!(side_a.table().channel.event_lists.contains_key(&b.did));
     eventually("B sees A acknowledge its claim", || {
         side_b
             .table()
@@ -1355,6 +1356,12 @@ async fn two_daemons_fold_each_others_heads_and_drop_a_contested_device() {
         !side_a.table().devices.contains_key(&b.did)
     })
     .await;
+    let lists = side_a.table().channel.event_lists;
+    assert_eq!(
+        lists.keys().collect::<Vec<_>>(),
+        [&a.did],
+        "only its own is kept"
+    );
     side_b
         .checkout
         .append(berth_event("claim", "alpha-fleet", "sb", "2.0"));
@@ -1584,6 +1591,9 @@ async fn changed_then_unchanged_heads_reuse_the_index_and_skip_idle_fold_work() 
     })
     .await;
     assert_eq!(daemon_a.fold_stats().store_parses, 1);
+    // B's list as A verified it: 137 bytes an event, and 19.
+    let b_list = || side_a.table().channel.event_lists[&b.did];
+    assert_eq!((b_list().events, b_list().bytes), (1, 156));
 
     b_checkout.append(berth_event("release", "dev-integration", "sb", "2.0"));
     let second = eprfs_peer::project_channel(&b_checkout.store(), &allow).expect("projects");
@@ -1600,6 +1610,9 @@ async fn changed_then_unchanged_heads_reuse_the_index_and_skip_idle_fold_work() 
             .is_some_and(|head| head.seq >= 2)
     })
     .await;
+    // This head was folded from a diff, not from a listing.
+    let measured = b_list();
+    assert_eq!((measured.events, measured.bytes), (2, 293));
     let after_changed = daemon_a.fold_stats();
     assert_eq!(
         after_changed.store_parses, 1,
@@ -1623,8 +1636,51 @@ async fn changed_then_unchanged_heads_reuse_the_index_and_skip_idle_fold_work() 
         after_changed,
         "an unchanged root starts no task and parses no store"
     );
+    assert_eq!(b_list().at, measured.at, "nothing was measured again");
 
     daemon_a.shutdown().await;
+    // After a restart that hears nothing from B, its size is still there with the time it had. It
+    // is over half full here, and many ticks log that once.
+    let mut table = side_a.table();
+    let own_seq = table.own.as_ref().map_or(0, |own| own.seq);
+    let filling = eprfs_peer::EventList {
+        events: 17_310,
+        bytes: 2_371_491,
+        ..measured
+    };
+    table.channel.event_lists.insert(b.did.clone(), filling);
+    table.save(side_a.state.path()).expect("saved");
+    let warned = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let log = warned.clone();
+    let mut again = config(
+        &a,
+        &a.did,
+        load_key(key_dir_a.path()),
+        &side_a,
+        &[&a, &b],
+        Vec::new(),
+        local(free_port()),
+    );
+    again.log = Arc::new(move |line: &str| {
+        if line.contains("WARN") {
+            log.lock().expect("log").push(line.to_string());
+        }
+    });
+    let restarted = PeerDaemon::start(again).await.expect("A starts again");
+    eventually("A announces again", || {
+        side_a.table().own.is_some_and(|own| own.seq > own_seq)
+    })
+    .await;
+    let kept = b_list();
+    assert_eq!((kept.events, kept.at), (17_310, measured.at));
+    assert_eq!(kept.pace.held, 2, "read from the records held here");
+    let warned = warned.lock().expect("log").clone();
+    assert_eq!(warned.len(), 1, "{warned:?}");
+    assert!(
+        warned[0].contains(&b.did) && warned[0].contains("event list 56% full"),
+        "{warned:?}"
+    );
+    restarted.shutdown().await;
     router_b.shutdown().await.expect("shutdown B");
 }
 

@@ -28,6 +28,7 @@ use eprfs_core::{
 
 use crate::allow::CrossingAllowList;
 use crate::error::PeerError;
+use crate::event_list::{EventList, ListReading};
 use crate::head_table::NackLeaf;
 
 /// Where the events sit in a channel tree.
@@ -210,14 +211,27 @@ where
     S: FlowStore + ?Sized,
 {
     let events = store.events().map_err(PeerError::FlowStore)?;
-    project_events(events, allow, nacks, binding)
+    let mut unread = ListReading::at(std::time::SystemTime::now());
+    project_events(
+        events,
+        allow,
+        nacks,
+        binding,
+        &TreeLimits::default(),
+        &mut unread,
+    )
 }
 
+/// [`project_channel_with`] for the daemon of `device`. How full its event list is goes to `lists`,
+/// also when the projection fails because the list is over the limit.
 pub(crate) fn project_bound(
     store: &impl FlowStore,
     allow: &CrossingAllowList,
     nacks: &BTreeMap<String, NackLeaf>,
     slot: Option<&BindingSlot>,
+    limits: &TreeLimits,
+    device: &str,
+    lists: &mut BTreeMap<String, EventList>,
 ) -> Result<ChannelTree, PeerError> {
     let records = store.records().map_err(PeerError::FlowStore)?;
     let binding = slot.and_then(|s| s.project(&records));
@@ -228,7 +242,17 @@ pub(crate) fn project_bound(
             _ => None,
         })
         .collect();
-    project_events(events, allow, nacks, binding.as_deref())
+    let mut reading = ListReading::at(std::time::SystemTime::now());
+    let projected = project_events(
+        events,
+        allow,
+        nacks,
+        binding.as_deref(),
+        limits,
+        &mut reading,
+    );
+    reading.record(lists, device, limits, crate::daemon::unix_ms());
+    projected
 }
 
 fn project_events(
@@ -236,6 +260,8 @@ fn project_events(
     allow: &CrossingAllowList,
     nacks: &BTreeMap<String, NackLeaf>,
     binding: Option<&[u8]>,
+    limits: &TreeLimits,
+    reading: &mut ListReading,
 ) -> Result<ChannelTree, PeerError> {
     let tree_error = |reason: String| PeerError::ChannelTree { reason };
     let mut leaves = Vec::new();
@@ -244,9 +270,11 @@ fn project_events(
     let read = u64::try_from(events.len()).unwrap_or(u64::MAX);
     let last = events.last().map(|(cid, _)| *cid);
     for (cid, event) in events {
+        reading.sibling(&event);
         if !allow.admits(&event) || !seen.insert(cid) {
             continue;
         }
+        reading.own(&event);
         let bytes = canonical_bytes(&event).map_err(PeerError::FlowStore)?;
         if BlobCid::compute(&bytes).as_cid() != &cid {
             return Err(tree_error(format!(
@@ -267,7 +295,7 @@ fn project_events(
     }
     let mut nodes = Vec::with_capacity(4);
     let events = leaves.len();
-    let events_node = node(entries, &mut nodes)?;
+    let events_node = events_node(entries, limits, &mut nodes, reading)?;
     let mut nack_entries = Vec::new();
     for (device, nack) in nacks {
         if nack.refused_total == 0 {
@@ -333,6 +361,37 @@ fn project_events(
         read,
         last,
     })
+}
+
+/// The node of `channel/events`. Its size is read before the limit is applied.
+fn events_node(
+    entries: Vec<TreeEntry>,
+    limits: &TreeLimits,
+    nodes: &mut Vec<(BlobCid, Bytes)>,
+    reading: &mut ListReading,
+) -> Result<BlobCid, PeerError> {
+    let tree_error = |reason: String| PeerError::ChannelTree { reason };
+    let events = entries.len();
+    let node = TreeNode::new(entries).map_err(|e| tree_error(e.to_string()))?;
+    let unbounded = TreeLimits {
+        max_node_bytes: usize::MAX,
+        ..*limits
+    };
+    let (cid, bytes) = encode_tree(&node, &unbounded).map_err(|e| tree_error(e.to_string()))?;
+    reading.own_size = Some((size(events), size(bytes.len())));
+    if bytes.len() > limits.max_node_bytes {
+        return Err(tree_error(format!(
+            "the event list is {} bytes ({events} events), over its {}-byte limit",
+            bytes.len(),
+            limits.max_node_bytes
+        )));
+    }
+    nodes.push((cid.clone(), Bytes::from(bytes)));
+    Ok(cid)
+}
+
+fn size(n: usize) -> u64 {
+    u64::try_from(n).unwrap_or(u64::MAX)
 }
 
 fn node(entries: Vec<TreeEntry>, nodes: &mut Vec<(BlobCid, Bytes)>) -> Result<BlobCid, PeerError> {
@@ -458,5 +517,117 @@ impl EprfsStorage for ChannelStore {
         Err(EprfsError::Storage(
             "the channel store publishes nothing".into(),
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entries(events: usize) -> Vec<TreeEntry> {
+        (0..events)
+            .map(|n| {
+                let bytes = n.to_le_bytes();
+                TreeEntry {
+                    name: BlobCid::compute(&bytes).to_string().into_bytes(),
+                    kind: TreeEntryKind::File {
+                        blob: BlobCid::compute_raw(&bytes).into(),
+                        executable: false,
+                    },
+                }
+            })
+            .collect()
+    }
+
+    /// A projection that fails on the limit replaces the size that fitted, and says what it is.
+    #[test]
+    fn a_list_over_its_limit_is_recorded_at_the_size_that_was_refused() {
+        use elohim_epr_rea::{AgentRef, FlowEvent, Magnitude, ReaVerb, SidecarFlowStore};
+        let dir = tempfile::tempdir().expect("tempdir");
+        let store = SidecarFlowStore::open(dir.path()).expect("store");
+        let allow = CrossingAllowList::from_policy(
+            &serde_json::json!({"berth": {"channel": {"crosses": {"note@1": ["note"]}}}}),
+            &crate::ShapeRegistry::none(),
+        )
+        .expect("policy");
+        let event = |n: u64, via: Option<&str>| {
+            let mut slots = vec!["run:observation".to_string(), format!("subject:{n}")];
+            slots.extend(["reason:note", "measure:note@1"].map(String::from));
+            slots.extend(via.map(|via| format!("via:{via}")));
+            let at = *BlobCid::compute(b"subject").as_cid();
+            FlowRecord::Event(FlowEvent {
+                action: ReaVerb::Cite,
+                provider: AgentRef("own".into()),
+                receiver: AgentRef("own".into()),
+                resource: at,
+                quantity: Magnitude::Count {
+                    value: 1.0,
+                    unit: "note".into(),
+                },
+                process: None,
+                in_scope_of: at,
+                fulfills: Vec::new(),
+                satisfies: Vec::new(),
+                occurred_at: "2026-12-24T00:00:00Z".into(),
+                classified_as: slots,
+            })
+        };
+        let limits = TreeLimits {
+            max_node_bytes: 2 * 137 + 19,
+            ..TreeLimits::default()
+        };
+        let mut lists = BTreeMap::new();
+        let project = |lists: &mut _| {
+            project_bound(
+                &store,
+                &allow,
+                &BTreeMap::new(),
+                None,
+                &limits,
+                "own",
+                lists,
+            )
+        };
+        let append = |record| store.transaction().expect("tx").append_batch(vec![record]);
+        append(event(1, None)).expect("append");
+        append(event(2, None)).expect("append");
+        project(&mut lists).expect("two fit");
+        assert_eq!((lists["own"].events, lists["own"].bytes), (2, 293));
+        append(event(3, None)).expect("append");
+        append(event(4, Some("sibling"))).expect("append");
+        let _ = project(&mut lists).expect_err("three do not fit");
+        assert_eq!((lists["own"].events, lists["own"].bytes), (3, 430));
+        assert_eq!(
+            lists["own"].pace.held, 3,
+            "a sibling's event is not in this list"
+        );
+        assert!(lists["own"].is_full());
+    }
+
+    /// One event is 137 bytes of the list and the rest is 21 (19 in a list under 24 events), so
+    /// 30,615 fit in 4 MiB. The size of a list that does not fit is read too, and is what the
+    /// error states.
+    #[test]
+    fn the_list_is_measured_on_both_sides_of_its_limit() {
+        let limits = TreeLimits::default();
+        let measure = |events| {
+            let mut reading = ListReading::at(std::time::SystemTime::now());
+            let made = events_node(entries(events), &limits, &mut Vec::new(), &mut reading);
+            (made, reading.own_size)
+        };
+        for events in [300, 10_888] {
+            let (_, size) = measure(events);
+            assert_eq!(size, Some((events as u64, events as u64 * 137 + 21)));
+        }
+        let (fits, size) = measure(30_615);
+        assert!(fits.is_ok());
+        assert_eq!(size, Some((30_615, 4_194_276)));
+        let (refused, size) = measure(30_616);
+        assert_eq!(size, Some((30_616, 4_194_413)));
+        let error = refused.expect_err("over the limit").to_string();
+        assert!(
+            error.contains("the event list is 4194413 bytes (30616 events), over its 4194304-byte"),
+            "{error}"
+        );
     }
 }

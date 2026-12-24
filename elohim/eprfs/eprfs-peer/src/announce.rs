@@ -331,6 +331,11 @@ impl Channel {
             .filter(|device| !admitted(device))
             .cloned()
             .collect();
+        let own = &self.device;
+        self.table
+            .channel
+            .event_lists
+            .retain(|device, _| device == own || admitted(device));
         for device in &forgotten {
             self.table.devices.remove(device);
         }

@@ -53,6 +53,7 @@ use crate::channel::{channel_tier_id, project_bound, BindingSlot, ChannelStore};
 use crate::connections::{ConnectionBook, RECOVERY_RESET};
 use crate::endpoint::bind_on;
 use crate::error::PeerError;
+use crate::event_list::{record_size, ListWarnings};
 use crate::fetch::{
     admitted_holders, ensure_queue_dir, fetch_authorized_until, fetch_cancel_path, fetch_done_path,
     fetch_queue_dir, queue_dir_is_private, read_queue_file, write_queue_file, FetchDone, FetchFor,
@@ -66,6 +67,7 @@ use crate::head_table::{FoldCoverage, FoldFailureClass, HeadTable, StorePlace};
 use crate::key::PeerKey;
 use crate::lease_view::{lease_events, FoldCoverageState};
 use crate::local_blob::LocalBlobContext;
+use crate::proof::verified_list_size;
 use crate::rules::{Rules, RulesDigest, RulesState};
 use crate::shape::ShapeRegistry;
 use crate::tier::{
@@ -794,6 +796,7 @@ impl PeerDaemon {
             flow_stamp: None,
             reproject: true,
             retry: ProjectionRetry::default(),
+            list_warnings: ListWarnings::default(),
             tree: limits.tree,
             folds_tx,
             in_flight: HashMap::new(),
@@ -1237,6 +1240,8 @@ struct Run {
     /// The state of the log the last failed projection read, counted once and retried with a
     /// growing wait rather than re-parsed every tick.
     retry: ProjectionRetry<Stamp>,
+    /// When each device's event list was last logged as filling.
+    list_warnings: ListWarnings,
     tree: TreeLimits,
     folds_tx: mpsc::UnboundedSender<FoldDone>,
     /// Per device, the seq of the head whose fold is in flight, and its task (aborted when a
@@ -2004,6 +2009,7 @@ impl Run {
         }
         self.reproject()?;
         let now = Instant::now();
+        self.warn_lists(now);
         if !self.channel.due(now) {
             return Ok(());
         }
@@ -2816,6 +2822,9 @@ impl Run {
             self.config.rules.allow(),
             &nacks,
             self.config.binding.own.as_deref(),
+            &self.tree,
+            &self.config.device,
+            &mut self.channel.counters_mut().event_lists,
         ) {
             Ok(tree) => {
                 // Only a projection that succeeded settles this state of the log; a failed one
@@ -2849,6 +2858,24 @@ impl Run {
             }
         }
         Ok(())
+    }
+
+    /// Log each device's event list that is filling. It reads what is held in memory, so it costs
+    /// nothing on a tick.
+    fn warn_lists(&mut self, now: Instant) {
+        let mut lines = Vec::new();
+        for (device, list) in &self.channel.table().channel.event_lists {
+            if self.list_warnings.due(device, list, now) {
+                lines.push(format!(
+                    "WARN {device}: {}. {}",
+                    list.line(unix_ms()),
+                    list.advice().unwrap_or_default()
+                ));
+            }
+        }
+        for line in lines {
+            self.log(&line);
+        }
     }
 
     fn heard(&mut self, bytes: &[u8], now: Instant) -> Result<Option<HeadVerdict>, PeerError> {
@@ -3077,6 +3104,17 @@ impl Run {
                 head.device, head.seq
             ));
             return Ok(());
+        }
+        // Read even from a fold that failed or stopped short: the whole list was verified before any
+        // event was fetched. A head whose list was not listed leaves the last size and its time.
+        if let Some(size) = verified_list_size(&head.root) {
+            record_size(
+                &mut self.channel.counters_mut().event_lists,
+                &head.device,
+                size,
+                &self.tree,
+                unix_ms(),
+            );
         }
         match result {
             Ok(report) => {

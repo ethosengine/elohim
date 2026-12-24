@@ -1501,6 +1501,9 @@ struct DeviceStatus {
     /// Whether this head's sender events have a usable complete-fold boundary.
     #[serde(skip)]
     coverage: Option<FoldCoverageState>,
+    /// How full its event list is. The status schema does not hold it.
+    #[serde(skip)]
+    event_list: Option<eprfs_peer::EventList>,
 }
 
 #[derive(Debug, Serialize)]
@@ -1549,6 +1552,9 @@ struct StatusOutcome {
     /// so the status schema does not.
     #[serde(skip)]
     landing_halts: usize,
+    /// How full this device's own event list is. The status schema does not hold it.
+    #[serde(skip)]
+    event_list: Option<eprfs_peer::EventList>,
 }
 
 #[derive(Debug, Default, Serialize)]
@@ -1910,6 +1916,7 @@ fn status(options: &Options) -> PeerResult<ExitCode> {
                         store.fold_coverage(member, head)
                     })
             }),
+            event_list: table.channel.event_lists.get(member).copied(),
         });
     }
     let rows = roster_rows_from_file(&device.lineage.roster)?;
@@ -1984,7 +1991,9 @@ fn status(options: &Options) -> PeerResult<ExitCode> {
     let follow_outcomes = follow_status::follow_outcomes(&crate::bin::daemon_proc_root());
     let crossing_drops = crossing_drop_status(&table);
     let channel = ChannelStatus::from(&table.channel);
+    let event_list = table.channel.event_lists.get(&did).copied();
     let outcome = StatusOutcome {
+        event_list,
         follow_outcomes,
         artifact_gate,
         withheld_crossings: withheld,
@@ -2046,6 +2055,11 @@ fn render(outcome: &StatusOutcome) {
             "peer landing HALTED: {} stop(s) stand; `epr flow halts` names each",
             outcome.landing_halts
         );
+    }
+    let now = unix_ms();
+    let stopped = outcome.channel.last_projection_error.is_some();
+    for line in event_list_lines(&outcome.device, outcome.event_list.as_ref(), stopped, now) {
+        println!("{line}");
     }
     match &outcome.rules {
         Some(rules) if rules.state == "loaded" => {
@@ -2135,6 +2149,11 @@ fn render(outcome: &StatusOutcome) {
         if let Some(line) = fold_coverage_line(device) {
             println!("{line}");
         }
+        if device.seq.is_some() {
+            for line in event_list_lines(&device.device, device.event_list.as_ref(), false, now) {
+                println!("{line}");
+            }
+        }
     }
     let d = outcome.dropped;
     println!(
@@ -2180,9 +2199,35 @@ fn render(outcome: &StatusOutcome) {
             c.projection_failures
         );
     }
-    if let Some(line) = folds_line(c, unix_ms()) {
+    if let Some(line) = folds_line(c, now) {
         println!("{line}");
     }
+}
+
+/// How full `device`'s event list is and, when it is filling, what to do. `stopped` says this
+/// device's channel is not projecting, so a size that fits may be older than the list is.
+fn event_list_lines(
+    device: &str,
+    list: Option<&eprfs_peer::EventList>,
+    stopped: bool,
+    now_ms: u64,
+) -> Vec<String> {
+    let device = short(device);
+    let Some(list) = list else {
+        return vec![format!(
+            "{device}: event list not measured yet; this device's peer daemon does it at the next \
+             new record of that device"
+        )];
+    };
+    let mut line = format!("{device}: {}", list.line(now_ms));
+    if stopped && !list.is_full() {
+        line.push_str(" (the channel is not projecting, so the list may be larger now)");
+    }
+    let mut lines = vec![line];
+    if let Some(advice) = list.advice() {
+        lines.push(format!("WARN {device}: {advice}"));
+    }
+    lines
 }
 
 fn folds_line(counters: &ChannelStatus, now_ms: u64) -> Option<String> {
@@ -4142,6 +4187,66 @@ mod withheld_contract {
 
 #[cfg(test)]
 mod status_contract {
+    fn filling() -> eprfs_peer::EventList {
+        eprfs_peer::EventList {
+            events: 17_310,
+            bytes: 2_371_491,
+            limit: 4_194_304,
+            at: 1_000_000,
+            pace: eprfs_peer::Pace {
+                held: 17_310,
+                week: 5_397,
+                fortnight: 8_456,
+                span_days: 14,
+            },
+        }
+    }
+
+    #[test]
+    fn each_device_line_says_how_full_how_old_and_what_to_do() {
+        use super::*;
+        let device = "did:key:z6MkLaptopDevice1234567890";
+        let list = filling();
+        let lines = event_list_lines(device, Some(&list), false, 1_012_000);
+        assert_eq!(
+            lines[0],
+            format!(
+                "{}: event list 56% full: 2,371,491 of 4,194,304 bytes, 17,310 events; 17 to 22 \
+                 days left at the rate of the last 7 and 14 days; measured 12s ago",
+                short(device)
+            )
+        );
+        assert!(
+            lines[1].contains("Send fewer `berth say` notes"),
+            "{lines:?}"
+        );
+
+        // A failing projection whose size fits is not shown as the size now; one that is over the
+        // limit is, since that is the size that was just refused.
+        let failing = event_list_lines(device, Some(&list), true, 1_012_000);
+        assert!(failing[0].ends_with("the list may be larger now)"));
+        let over = eprfs_peer::EventList {
+            events: 30_620,
+            bytes: 4_194_961,
+            ..list
+        };
+        let lines = event_list_lines(device, Some(&over), true, 1_012_000);
+        assert!(lines[0].contains("event list FULL: 4,194,961 of 4,194,304 bytes"));
+        assert!(!lines[0].contains("days left") && !lines[0].contains("may be larger"));
+        assert!(
+            lines[1].contains("Do not restart its peer daemon"),
+            "{lines:?}"
+        );
+
+        let quiet = eprfs_peer::EventList {
+            events: 100,
+            bytes: 13_721,
+            ..list
+        };
+        assert_eq!(event_list_lines(device, Some(&quiet), false, 0).len(), 1);
+        assert!(event_list_lines(device, None, false, 0)[0].contains("not measured yet"));
+    }
+
     fn rules_state(digit: char) -> eprfs_peer::RulesState {
         let digest = digit.to_string().repeat(64);
         eprfs_peer::RulesState {
@@ -4405,6 +4510,7 @@ mod status_contract {
                 acked: None,
                 sent_drops: None,
                 coverage: None,
+                event_list: Some(filling()),
             }],
             dropped: Default::default(),
             crossing_drops: CrossingDropStatus::default(),
@@ -4430,6 +4536,7 @@ mod status_contract {
             }),
             follow_outcomes: follow_outcome_fixtures(),
             landing_halts: 1,
+            event_list: Some(filling()),
         })
         .expect("serialize status");
         let schema: serde_json::Value = serde_json::from_str(include_str!(
@@ -4440,6 +4547,10 @@ mod status_contract {
         validator
             .validate(&value)
             .expect("serialized status matches schema");
+        assert!(
+            !value.to_string().contains("17310"),
+            "the list stays out of --json"
+        );
         for field in ["cliCid", "daemonCids", "daemonDiffers"] {
             let mut bad = value.clone();
             bad.as_object_mut().expect("object").remove(field);
