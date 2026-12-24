@@ -23,7 +23,7 @@ Key characteristics:
 
 ## Core Needs
 
-- **Protected Communication**: Ability to organize without surveillance or suppression, with sanctuary protocols when threatened by state or corporate actors
+- **Protected Communication**: Organizers need to know who can read a conversation or see who took part. If a government or company threatens them, their household can use the [sanctuary plan](../epic.md#political-risk-and-sanctuary) to protect its records. That backup cannot hide a live conversation.
 - **Earned Reach for Change**: Evidence-based messaging that can travel beyond immediate circles when validated by community trust and factual verification
 - **Cross-Layer Coordination**: Tools to organize at neighborhood level while connecting to district, national, and global movements
 - **Solidarity Networks**: Connection with other activists across cultural, linguistic, and geographic boundaries through affinity networks
