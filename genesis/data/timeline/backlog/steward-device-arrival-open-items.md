@@ -5407,3 +5407,17 @@ the runner had done the work.
 (`BERTH_TIMEOUT_S`) and then shows nothing, by design. That this limit was the cause is inferred, not captured.
 
 - **Done means** the test can give berth more time, by a setting that is read only under the test, and passes under load.
+
+## Row 306 — after a kill and restart, a peer sometimes does not hear its sibling again (OPEN; owner: unassigned; 2026-12-24)
+
+On 2026-12-22 a probe for F3-recovery killed one device's peer daemon with SIGKILL and started it again, 16 times, with
+two device identities on one host. In 2 of the 16 the other device could not fold the restarted device's new events
+("timed out connecting"), once for more than 120 s. In one of those runs the restarted device's next push was refused
+because its claim was not acknowledged; in the other a second kill and restart cleared it. The cause is not known. A
+stale path to the old daemon's port is a guess that was not tested. The epr was an unreleased build (sha256 d2d13cc6).
+
+It did not happen in the recorded runs since, nor in the one run on two machines on 2026-12-24. Those runs are too few
+to show that it is gone. The probe's logs were in a temporary folder and are not kept.
+
+**Done when** a test on the released epr kills and restarts a peer at least 50 times and every sibling folds a new event
+within 60 s of each restart, or the cause of a failure is found and repaired.
