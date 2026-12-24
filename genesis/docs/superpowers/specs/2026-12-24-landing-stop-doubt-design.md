@@ -87,8 +87,10 @@ asking: HashMap<did, {number, clean, owed}>   in memory; one question is out. cl
    **whatever its number, its time and the verdict**. The table is saved before a fold can add a row (P/daemon.rs:2877-2881). An ignored
    head marks too: its question can be lost, and then nothing would ask again before A's next head.
 2. In `folded()`: whenever a fold wrote a new coverage. That coverage counts all rows held from A, so it needs a new answer.
-3. When the roster reads again after a reload that failed: every admitted device with a row. While it could not be read, B admitted nobody
-   and dropped each head without a trace (`reload_roster` keeps the rows on purpose). The question follows at once.
+3. In `judge()`: a head that verifies, from a device that is **not admitted but still has a row**, and that names another root than the row.
+   While the roster cannot be read B admits nobody and keeps the rows on purpose (`reload_roster`), so such a head was dropped without a
+   trace. It gets a mark and nothing else: no number, no fold, no question until the device is admitted again. Marking every device after a
+   failed read would let a sleeping one block.
 
 A periodic head on the recorded root marks nothing. It is recorded at once, as today, also while A is marked.
 
@@ -210,7 +212,8 @@ Tests, smallest first (each must fail when its line is taken out):
 14. daemon.rs: with an older table on disk, `Head` answers "no head" until the first announcement of this run.
 15. daemon.rs: an answer to an earlier question, after the device left and returned, settles nothing.
 16. daemon.rs: a fold that ends while a question that is not clean is out is followed by a question without a new head.
-18. daemon.rs: a head that arrives while the roster cannot be read, then a roster that reads: the device is marked, and asked.
+18. daemon.rs: a head that arrives while the roster cannot be read, then a roster that reads: that device is marked and asked,
+    and a device that was silent meanwhile is not marked.
 19. daemon.rs: after a failed projection `Head` answers "no head"; after the next one that succeeds and is announced it answers again.
 20. daemon.rs: at the first start each admitted device with a row is asked once; an unmarked one that is away stays unmarked.
 17. update.rs: `heads_moved` is true when only `unsettled` changed; the clock is read after the third read of the table.
@@ -275,7 +278,7 @@ It lasts only while one of the last 1,024 announced roots names the old log, abo
 in the first text, and all are taken: a head served from before the start, an ignored head that only asked, and an answer without its
 question's number. Also taken: the owed question, the version floor, the two limits in section 7 and tests 14 to 17.
 
-**Read by the Shem session and a Codex reader (2026-12-24, on cd58ffc8b).** Taken: the mark after an unreadable roster, "no head" while the
+**Read by the Shem session and a Codex reader (2026-12-24, on cd58ffc8b).** Taken: the mark for a head heard while the roster is unreadable (in the narrower form ThinkPad proposed), "no head" while the
 projection fails, the root in the question, one question to everybody at the first start, and tests 18 to 20. Their point that an answer to a
 question that is not clean must leave the device marked is met by marking every head with another root. If a busy sender fails the trial, one way is
 an answer that carries the stops that stand on A. That changes the wire and is not proposed now.
