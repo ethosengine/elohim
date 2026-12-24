@@ -511,6 +511,17 @@ struct Running {
 
 async fn scripted(held: &Held, faults: Faults) -> Running {
     let (dir, key) = peer_key();
+    let (tier, addr, router) = scripted_as(&key, held, faults).await;
+    Running {
+        tier,
+        addr,
+        _router: router,
+        _key: dir,
+    }
+}
+
+/// A scripted holder at the node `key` names, as an admitted device's own.
+async fn scripted_as(key: &PeerKey, held: &Held, faults: Faults) -> (Scripted, NodeAddr, Router) {
     let tier = Scripted {
         store: held.store.clone(),
         manifest: (held.manifest_cid.clone(), held.manifest_bytes.clone()),
@@ -523,19 +534,14 @@ async fn scripted(held: &Held, faults: Faults) -> Running {
         manifest_answered: Arc::default(),
         manifest_answered_at: Arc::default(),
     };
-    let endpoint = bind(&key, None, vec![TIER_ALPN.to_vec()])
+    let endpoint = bind(key, None, vec![TIER_ALPN.to_vec()])
         .await
         .expect("bind scripted");
     let addr = loopback(&endpoint);
     let router = Router::builder(endpoint)
         .accept(TIER_ALPN, tier.clone())
         .spawn();
-    Running {
-        tier,
-        addr,
-        _router: router,
-        _key: dir,
-    }
+    (tier, addr, router)
 }
 
 impl Running {
@@ -2065,6 +2071,69 @@ async fn conformance_copy_leaves_a_queued_expected_fetch_of_retained_output_cold
     assert_eq!(std::fs::read(&dest).unwrap(), bytes.to_vec());
     c_daemon.shutdown().await;
     a_daemon.shutdown().await;
+}
+
+/// The updater's fetch, which nobody waits for, is slow; then a session asks for a file.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_private_copy_in_flight_gives_way_to_a_fetch_somebody_waits_for() {
+    let t = three();
+    let key = key_for("gives-way");
+    let held = held_artifact(&key, artifact_bytes(113, 1024 * 1024)).await;
+    let output = held.manifest.record.output.clone();
+    let node = |n: usize| PeerKey::load_or_generate(t._dirs[n].path()).expect("key");
+    let slow = Faults {
+        delay_chunks: Some(Duration::from_secs(600)),
+        ..Faults::default()
+    };
+    let (a_tier, a_addr, _a) = scripted_as(&node(0), &held, slow).await;
+    let (_, b_addr, _b) = scripted_as(&node(1), &held, Faults::default()).await;
+    let c_side = Side::new(&t.rows);
+    let c_daemon = c_side
+        .start(&t, &t.c, node(2), free_port(), vec![a_addr, b_addr])
+        .await;
+    let queue = c_side.queue();
+    let from = |device: &str| {
+        vec![eprfs_peer::RequestedHolder {
+            device: device.into(),
+            manifest: held.manifest_cid.clone(),
+        }]
+    };
+
+    let private = c_side.install_root().join("private");
+    let mut unasked = request_for(&key, &output, from(&t.a.did), private.clone());
+    unasked.authority = eprfs_peer::FetchAuthority::Output {
+        cid: output.clone(),
+    };
+    unasked.conformance_copy = true;
+    (unasked.stall_s, unasked.total_s) = (500, 520);
+    let unasked = {
+        let queue = queue.clone();
+        tokio::spawn(async move { queue_and_wait(&queue, &unasked).await })
+    };
+    within("the slow fetch to begin", async {
+        while a_tier.chunk_asks().is_empty() {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await;
+
+    let dest = c_side.install_root().join("elohim-storage");
+    let asked = request_for(&key, &output, from(&t.b.did), dest.clone());
+    let done = queue_and_wait(&queue, &asked).await;
+    assert!(
+        matches!(done, eprfs_peer::FetchDone::Installed { .. }),
+        "{done:?}"
+    );
+    assert_eq!(std::fs::read(&dest).unwrap(), held.bytes.to_vec());
+    match unasked.await.expect("the slow request is answered") {
+        eprfs_peer::FetchDone::Gap {
+            gap: FetchGap::InstallRefused { reason, .. },
+            ..
+        } => assert!(reason.contains("gave way"), "{reason}"),
+        other => panic!("{other:?}"),
+    }
+    assert!(!private.exists());
+    c_daemon.shutdown().await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

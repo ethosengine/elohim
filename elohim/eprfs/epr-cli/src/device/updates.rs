@@ -457,23 +457,27 @@ impl Look {
             }
         }
         save(&self.tools)?;
-        // What is kept is at most the one release reported as fetched.
         for (name, tool) in &self.tools {
-            if matches!(
-                tool.outcome,
-                Outcome::Skipped | Outcome::NoneNewer | Outcome::Fetched
-            ) {
-                let fetched = tool.fetched.as_ref().map(|build| build.release.as_str());
-                let removed = sibling::not_run_dir(name).and_then(|dir| {
-                    sibling::keep_only(&dir, fetched).map_err(|e| format!("{}: {e}", dir.display()))
-                });
-                if let Err(why) = removed {
-                    say_on_stderr(&format!("an old fetched {name} was not removed: {why}"));
-                }
+            let removed = sibling::not_run_dir(name).and_then(|dir| keep_what_is_named(&dir, tool));
+            if let Err(why) = removed {
+                say_on_stderr(&format!("an old fetched {name} was not removed: {why}"));
             }
         }
         Ok(())
     }
+}
+
+/// Keep at most the one release `tool` is reported as having fetched. A look that failed, or
+/// fetched nothing, removes nothing.
+fn keep_what_is_named(not_run: &Path, tool: &Tool) -> Result<(), String> {
+    if !matches!(
+        tool.outcome,
+        Outcome::Skipped | Outcome::NoneNewer | Outcome::Fetched
+    ) {
+        return Ok(());
+    }
+    let fetched = tool.fetched.as_ref().map(|build| build.release.as_str());
+    sibling::keep_only(not_run, fetched).map_err(|e| format!("{}: {e}", not_run.display()))
 }
 
 /// Asked before the file is read into memory.

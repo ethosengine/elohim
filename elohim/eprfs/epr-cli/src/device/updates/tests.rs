@@ -146,6 +146,7 @@ impl World {
         let incoming = self.tmp.path().join("incoming");
         let fetched = fetch(&self.store, &incoming, &self.not_run(), &draw, &judges);
         draw.ended(&mut tool, fetched);
+        keep_what_is_named(&self.not_run(), &tool)?;
         Ok(tool)
     }
 
@@ -314,6 +315,15 @@ fn a_newer_release_replaces_the_one_kept_before_it() {
     assert_eq!(tool.fetched.unwrap().release, two);
     assert!(world.is_kept(&two));
     world.served = served;
+
+    // The newer one is fetched but cannot be moved in: the older one is still here.
+    let in_the_way = world.not_run().join(&three);
+    fs::write(&in_the_way, "not a directory").unwrap();
+    let tool = world.look(&[]);
+    assert_eq!(tool.outcome, Outcome::NotFetched);
+    assert_eq!(tool.fetched.unwrap().release, two);
+    assert!(world.is_kept(&two));
+    fs::remove_file(&in_the_way).unwrap();
 
     let tool = world.look(&[]);
 
@@ -698,6 +708,24 @@ fn what_could_not_be_seen_never_reads_as_up_to_date() {
             said.line
         );
     }
+}
+
+#[test]
+fn a_fetched_release_whose_files_are_gone_is_not_called_fetched() {
+    let mut record = seen(Outcome::Fetched);
+    super::report::forget_what_is_gone(&mut record, &|_, _| true);
+    assert_eq!(record.tools["epr"].outcome, Outcome::Fetched);
+
+    super::report::forget_what_is_gone(&mut record, &|tool, release| {
+        assert_eq!((tool, release), ("epr", "new"));
+        false
+    });
+    let said = say(&Ok(Some(record)), at("2026-12-22T10:05:00Z"), &|_| {
+        Some("old".into())
+    });
+    assert_eq!(said.state, State::Degraded);
+    assert!(said.line.contains("its files are gone"), "{}", said.line);
+    assert!(said.detail.join("\n").contains("fetched: no"));
 }
 
 /// Two tools are fetched one after the other, and the run is killed in the first.
