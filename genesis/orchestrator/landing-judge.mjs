@@ -23,7 +23,7 @@ export const ALLOWED_AREAS = Object.freeze([
 // alike, and no hidden or governance directory (`.epr-meta`) fits.
 const DOCUMENT = /^(?:[A-Za-z0-9_-]+\/)?[A-Za-z0-9_-]+\.md$/;
 /** Names that an agent's runtime or a build obeys, wherever they lie. */
-const OBEYED = new Set(['claude.md', 'agents.md', 'skill.md', 'scripts', 'node_modules']);
+const OBEYED = new Set(['claude.md', 'agents.md', 'gemini.md', 'skill.md', 'scripts', 'node_modules']);
 
 /** Why a landing may not change `path`, or null when it may. */
 export function judgePath(path) {

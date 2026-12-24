@@ -21,7 +21,7 @@ test('documents in the named directories may land, and one directory below them'
 test('everything else is refused', () => {
   for (const area of ALLOWED_AREAS) {
     for (const name of ['', '.md', 'x', 'x.mjs', 'x.json', 'x.MD', 'x.md/', 'x.md/y', 'x.habit.md', 'x.md\n', 'a/b/x.md', '../x.md', './x.md', '/x.md', '.epr-meta', '.epr-meta/manifest.md', '.hidden.md',
-      'CLAUDE.md', 'claude.md', 'sub/AGENTS.md', 'SKILL.md', 'scripts/x.md', 'Scripts/x.md', 'node_modules/x.md',
+      'CLAUDE.md', 'claude.md', 'GEMINI.md', 'sub/gemini.md', 'sub/AGENTS.md', 'SKILL.md', 'scripts/x.md', 'Scripts/x.md', 'node_modules/x.md',
       'a b.md', 'r\u00e9sum\u00e9.md', 'a"b.md', 'a\\b.md', 'a\tb.md', '\ufffd.md']) assert.ok(judgePath(area + name), area + name);
     assert.ok(judgePath(area.slice(0, -1)));
     assert.ok(judgePath(`x/${area}x.md`));
