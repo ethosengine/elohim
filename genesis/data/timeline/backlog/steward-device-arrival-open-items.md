@@ -5481,3 +5481,29 @@ and not reproduced. None lets an unsigned or refused result count.
 - No test runs the real `runHere` or the scenario count inside `runMeasure`.
 
 **Done when** each is repaired with a test, or written here as intended with its reason.
+
+## Row 312 — what the stop on peer landing cannot yet tell (OPEN; owner: Ethosengine; part of sprint-lands-each-closure-once/F3-ready-off, 2026-12-24)
+
+Four readings by ThinkPad and GPT-6.3 Astra found these. Live landing is off, so none decides anything today. **The first four
+need one design and must close before the steward is asked to switch live landing on.**
+
+- A whole fold of one root vouches for every record held from that device, also one that an unfinished fold of another root left.
+- What was heard is kept as a number, which cannot say which root is in doubt. A device that loses its head table starts again at
+  1, and a delayed older head can then end the doubt. One rule may close both: keep the root in doubt, and let a fold vouch only
+  for records in the listing it just completed. A sender that stops offering a record must not then be blocked for good.
+- A device that leaves the roster, loses its head table and returns reads unknown until its new number passes the old one. That is
+  safe, and at one head in 30 seconds 100,000 numbers take about 35 days. It needs a way out.
+- The signer's silence is judged by an earlier clock than the decision.
+
+Smaller, and also safe:
+
+- `admit-update` can answer "ask again" to a busy device many times in a row. Measure it in the two-machine trial.
+- About 137 refused records of 60 KiB fill one device's budget for refused records and block it.
+- After a rules change, a daemon stopped before it has listed every record again does not start over at its next start.
+- After a failed fold the daemon reads the whole flow log again for each head of that device.
+- An acknowledgement of an older head can still be shown after a device starts its numbers again.
+- A record that is in the log twice reads unknown until a person takes one copy out.
+- Two branches have no test: a device off the roster in `epr flow halts` without a roster, and a flow log named by `own` alone.
+
+**Done when** the first four have a design read by another device, a repair and a test for each case named here, and the rest are
+repaired or written here as accepted.
