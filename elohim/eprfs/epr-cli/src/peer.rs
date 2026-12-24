@@ -45,7 +45,7 @@ use crate::actor::{
     channel_standing, steward_lineage, ActorError, ChannelStanding, StewardLineage,
 };
 use crate::device_key::{self, DeviceKey};
-use crate::flow::carry::halt::standing as standing_halts;
+use crate::flow::carry::halt;
 use crate::flow::carry::{live_carries, own_declines, sibling_declines, LiveCarry};
 use crate::flow::intend::{
     own_state, parse_joined_closures, unix_slot_ms, INTENT_TAG, KINDS, LANDING_MEASURE,
@@ -1864,9 +1864,10 @@ fn status(options: &Options) -> PeerResult<ExitCode> {
         })
         .map(|(member, h)| (member.as_str(), sent_drops(&h.nack, records)))
         .collect();
-    let landing_halts = standing_halts(records.iter().map(|(_, cid, record)| (cid, record))).len();
-    let coverage_store =
-        prefix.map(|p| eprfs_peer::LeaseStore::from_records_with_offsets(p.end_offset, p.records));
+    let coverage_store = prefix.as_ref().map(halt::indexed);
+    let landing_halts = coverage_store
+        .as_ref()
+        .map_or(0, |log| halt::standing(records, log, &table).len());
     let mut devices = Vec::new();
     let mut node_id = None;
     for node in admission.nodes() {

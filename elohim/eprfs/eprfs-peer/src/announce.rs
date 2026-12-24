@@ -52,9 +52,10 @@ pub enum HeadVerdict {
     Unadmitted,
     /// Its signature does not verify against the device it names: dropped and counted.
     Forged,
-    /// A lower `seq` than the last folded from that device: dropped and counted.
+    /// A lower `seq` than the last folded from that device: dropped and counted. Not a replay when
+    /// it is newer by that device's own clock: see [`Channel::judge`].
     Rollback,
-    /// The same `seq` as the last folded: dropped and counted.
+    /// The same `seq` as the last folded: dropped and counted, on the same condition.
     Replayed,
 }
 
@@ -187,6 +188,16 @@ impl Channel {
 
     /// Judge a head heard on the topic, counting every refusal in the table. The signature is
     /// checked before the order, so a forged head with a high `seq` counts as forged.
+    ///
+    /// A device whose head table was lost counts from 1 again, and what it announces then is news
+    /// though its `seq` is not above the last folded. Such a head names another root and a later
+    /// `at`, and it leaves that device's last fold incomplete until a head of its is folded. `at`
+    /// is signed and is compared only with the same device's `at`, never with this clock.
+    ///
+    /// Whoever resends a head cannot change it. An old head was signed before the last folded one,
+    /// so resending it changes nothing here. It can count only where the device's clock was set back
+    /// between the two, and then only until that device's next fold. A device whose clock reads
+    /// earlier after the loss than its last folded head is not noticed until its `seq` climbs.
     pub fn judge(
         &mut self,
         head: &ChannelHead,
@@ -218,6 +229,12 @@ impl Channel {
                 .entry(head.device.clone())
                 .or_default();
             *advertised = (*advertised).max(head.seq);
+            if let Some(last) = self.table.devices.get(&head.device) {
+                if head.seq <= last.seq && head.root != last.root && head.at > last.at {
+                    // One past the last folded, which only a fold can reach.
+                    *advertised = (*advertised).max(last.seq.saturating_add(1));
+                }
+            }
         }
         let dropped = &mut self.table.dropped;
         match verdict {

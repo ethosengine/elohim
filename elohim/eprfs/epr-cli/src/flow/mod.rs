@@ -3901,8 +3901,8 @@ fn usage() -> String {
      flow log)\n  \
      | halt --why <line> [--json] | halts [--json] | unhalt <halt-cid> --why <line> [--json] \
      (stop peer landing on every device of yours, read whether a stop stands, lift one. halt and \
-     unhalt: exit 0 sent, 3 recorded here and not sent, 2 not recorded; halts: 0 clear, 3 halted, \
-     1 unknown. Ordinary pushes never ask. unhalt asks at a terminal, which does not prove that a \
+     unhalt: exit 0 taken by epr peer serve to announce, 3 recorded here and not sent, 2 not \
+     recorded; halts: 0 clear, 3 halted, 1 unknown. Ordinary pushes never ask. unhalt asks at a terminal, which does not prove that a \
      person acted)\n  \
      | claim --on <intent-cid|gap-id|path> [--as agent:<role>@<model>] [--brief <path>] \
      [--serves <habit-id|gitlink-path#habit-id>] [--session <id>] [--supersede] [--json] [--root DIR] \

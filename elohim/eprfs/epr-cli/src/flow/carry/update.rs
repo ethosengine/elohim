@@ -41,7 +41,13 @@
 //! records name no folding device, and the head table has no entry for this device to be complete.
 //!
 //! An admission says `halts: "clear"`, and a caller requires it, so that an `epr` from before the stop
-//! cannot stand in for this one. `notHeard` names each admitted device that is silent now.
+//! cannot stand in for this one. No refusal says it. `notHeard` names each admitted device that is
+//! silent now, and `notAdmitted` each device in the head table that the roster does not admit; neither
+//! refuses.
+//!
+//! **This answer alone must not open a real landing.** A signer last heard long ago can still be
+//! admitted, and so can any signer while this device is cut off from every other. A rule that asks for
+//! a fresh signer is owed before landing is switched on.
 //!
 //! What an admission does not say:
 //!
@@ -86,7 +92,6 @@ use std::process::ExitCode;
 use chrono::{DateTime, Utc};
 use cid::Cid;
 use elohim_epr_rea::{FlowEvent, FlowRecord};
-use eprfs_peer::{DeviceHead, HeadTable};
 use serde::Serialize;
 
 use super::admit::{
@@ -94,7 +99,7 @@ use super::admit::{
     Failures, VerdictSource, GATE_VERDICT_MEASURE, HEADS_PREFIX, SHARED_BRANCHES, WINDOW_CHECK,
 };
 use super::grant::{grant_is_voided, inspect_grant, one_slot, GrantCheckBasis};
-use super::{halt, unix_ms, DeviceFold};
+use super::{halt, DeviceFold};
 use crate::artifact::gate_produce::is_measure;
 use crate::artifact::gate_use::drawable;
 use crate::covenant::glob_matches;
@@ -222,11 +227,13 @@ pub(crate) struct UpdateDecision {
     pub basis: Option<Basis>,
     /// The failed checks when refused; empty when admitted.
     pub checks: Vec<String>,
-    /// `clear` when no stop stands and this device can tell; absent otherwise.
+    /// `clear` on an admission, which no standing or unknown stop allows; absent on every refusal.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub halts: Option<&'static str>,
     /// The admitted devices that are silent now, whose stops may not be known here.
     pub not_heard: Vec<halt::NotHeard>,
+    /// The devices in the head table that the roster does not admit.
+    pub not_admitted: Vec<String>,
 }
 
 impl UpdateDecision {
@@ -241,6 +248,7 @@ impl UpdateDecision {
             println!("refused: {reason} ({})", self.checks.join("; "));
         }
         halt::print_not_heard(&self.not_heard);
+        halt::print_not_admitted(&self.not_admitted);
     }
 }
 
@@ -257,9 +265,7 @@ pub(crate) fn admit_update(
     records: &[(Cid, FlowRecord)],
     request: &UpdateRequest<'_>,
 ) -> UpdateDecision {
-    let halts = no_halt_stands(request.halts, request.halt_view);
-    let clear = request.me.is_some() && halts.is_ok();
-    let (reason, basis, checks) = match decide(records, request, halts) {
+    let (reason, basis, checks) = match decide(records, request) {
         Ok(basis) => (UpdateReason::Admitted, Some(basis), Vec::new()),
         Err((reason, checks)) => (reason, None, checks),
     };
@@ -276,8 +282,9 @@ pub(crate) fn admit_update(
         as_of: stamp(request.now),
         basis,
         checks,
-        halts: clear.then_some("clear"),
+        halts: basis.is_some().then_some("clear"),
         not_heard: request.halt_view.not_heard.clone(),
+        not_admitted: request.halt_view.not_admitted.clone(),
     }
 }
 
@@ -286,10 +293,13 @@ fn no_halt_stands(standing: &[halt::Halt], view: &halt::View) -> Result<(), Refu
     if !standing.is_empty() {
         let checks = standing.iter().map(|halt| {
             format!(
-                "no stop on peer landing stands ({} on {}: {})",
+                "no stop on peer landing stands ({} on {}: {}{})",
                 halt.cid,
                 halt::named(halt.device.as_deref()),
-                halt.why
+                halt.why,
+                halt.why_not_lifted()
+                    .map(|why| format!("; {why}"))
+                    .unwrap_or_default()
             )
         });
         return Err((UpdateReason::LandingHalted, checks.collect()));
@@ -307,18 +317,14 @@ fn no_halt_stands(standing: &[halt::Halt], view: &halt::View) -> Result<(), Refu
     Ok(())
 }
 
-fn decide(
-    records: &[(Cid, FlowRecord)],
-    request: &UpdateRequest<'_>,
-    halts: Result<(), Refusal>,
-) -> Result<Basis, Refusal> {
+fn decide(records: &[(Cid, FlowRecord)], request: &UpdateRequest<'_>) -> Result<Basis, Refusal> {
     let Some(me) = request.me else {
         return Err(refusal(
             UpdateReason::NotADevice,
             "this workspace stands on its roster",
         ));
     };
-    halts?;
+    no_halt_stands(request.halts, request.halt_view)?;
     if !(request.admits)(request.signer) {
         return Err(refusal(
             UpdateReason::SignerNotAdmitted,
@@ -806,12 +812,13 @@ pub(super) fn read_fold(root: &Path) -> FlowResult<DeviceFold> {
 }
 
 /// When the signer's head was last folded, if the view of it was complete on both sides of the log
-/// read and names one channel root; `None` otherwise. A head whose root moved between the two may
-/// have been folded in part when the log was read, a green before the red beside it. A head announced
-/// again on an unchanged root names the same events, so it is no reason to refuse.
-fn unmoved(before: Option<&DeviceHead>, after: Option<&DeviceHead>) -> Option<u64> {
-    let (before, after) = (before?, after?);
-    (before.root == after.root).then_some(after.folded_at)
+/// read, over one store, and names one channel root; `None` otherwise. A head whose root moved
+/// between the two may have been folded in part when the log was read, a green before the red beside
+/// it. A head announced again on an unchanged root names the same events, so it is no reason to
+/// refuse.
+fn unmoved(before: &DeviceFold, after: &DeviceFold, signer: &str) -> Option<u64> {
+    let (first, last) = (before.station_head(signer)?, after.station_head(signer)?);
+    (before.root == after.root && first.root == last.root).then_some(last.folded_at)
 }
 
 /// `epr flow carry admit-update`. The clock is read last, after every record it is held against.
@@ -819,34 +826,21 @@ pub(in crate::flow) fn run(args: &[String]) -> FlowResult<ExitCode> {
     let (global, rest) = parse_global(args)?;
     let options = Options::parse(&rest)?;
     let before = read_fold(&global.root)?;
-    let log = halt::read_log(&before.root)?;
-    let indexed = halt::indexed(&log);
-    let halts = halt::standing_in(&log);
+    let mut log = halt::read_log(&before.root)?;
     let records = local_records(
         log.records
-            .into_iter()
-            .map(|(_, cid, record)| (cid, record))
+            .iter()
+            .map(|(_, cid, record)| (*cid, record.clone()))
             .collect(),
     );
     let clauses = read_clauses(&before.root, &records, &options.grant, before.me.as_deref())?;
     // Read again: the daemon folds while this runs, and the roster may have changed too.
     let fold = read_fold(&global.root)?;
-    let signer_folded_at = (fold.root == before.root)
-        .then(|| {
-            unmoved(
-                before.station_head(options.signer),
-                fold.station_head(options.signer),
-            )
-        })
-        .flatten();
-    // The table read before the log: the log then holds every record that table counts.
-    let halt_view = halt::view(
-        &indexed,
-        before.heads.as_ref().unwrap_or(&HeadTable::default()),
-        &fold.others(),
-        unix_ms(),
-        fold.freshness_s,
-    );
+    let signer_folded_at = unmoved(&before, &fold, options.signer);
+    // The stop is asked of the second table and of the log read after it, so one that arrived
+    // meanwhile counts. If that table names another store, `unmoved` has refused the signer.
+    halt::read_on(&before.root, &mut log)?;
+    let (halts, halt_view) = halt::reading(&fold, &log, &halt::indexed(&log));
     let decision = admit_update(
         &records,
         &UpdateRequest {
@@ -881,6 +875,7 @@ pub(in crate::flow) fn run(args: &[String]) -> FlowResult<ExitCode> {
 mod tests {
     use chrono::TimeDelta;
     use elohim_epr_rea::{atom_cid, AgentRef, Magnitude, ReaVerb};
+    use eprfs_peer::DeviceHead;
     use serde_json::json;
 
     use super::*;
@@ -1257,8 +1252,30 @@ mod tests {
             nack: eprfs_peer::NackLeaf::default(),
             coverage: None,
         };
+        // A fold of the store at `root`, with `head` the last one heard from the signer.
+        let fold = |root: &str, head: Option<&DeviceHead>| {
+            let mut heads = eprfs_peer::HeadTable::default();
+            if let Some(head) = head {
+                heads.channel.advertised.insert(SIGNER.into(), head.seq);
+                heads.devices.insert(SIGNER.into(), head.clone());
+            }
+            DeviceFold {
+                root: root.into(),
+                me: None,
+                admission: None,
+                heads: Some(heads),
+                freshness_s: None,
+                max_skew_s: None,
+            }
+        };
+        let unmoved = |before, after| {
+            super::unmoved(&fold("/served", before), &fold("/served", after), SIGNER)
+        };
         let first = head(7, b"one root", 100);
         assert_eq!(unmoved(Some(&first), Some(&first)), Some(100));
+        // The daemon serves another store by the second read: its log was not the one read.
+        let (here, there) = (fold("/served", Some(&first)), fold("/other", Some(&first)));
+        assert_eq!(super::unmoved(&here, &there, SIGNER), None);
         // Announced again on the same root: the same events, folded later.
         let again = head(8, b"one root", 200);
         assert_eq!(unmoved(Some(&first), Some(&again)), Some(200));

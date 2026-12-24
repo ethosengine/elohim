@@ -180,6 +180,74 @@ fn lower_seq_head_refused_as_rollback() {
     );
 }
 
+/// A device whose head table was lost counts from 1 again. Until its numbers climb past the last
+/// folded one, only the number it is marked with says that it has news.
+#[test]
+fn a_device_that_starts_counting_again_is_heard_and_not_folded_until_it_is() {
+    let h = household();
+    let admission = h.admission();
+    let signed = |seq, label, at| {
+        ChannelHead::sign(
+            h.b.did.clone(),
+            root(label),
+            seq,
+            at,
+            BTreeMap::new(),
+            &h.b.signer(),
+        )
+        .expect("signs")
+    };
+    for (seq, verdict) in [(1, HeadVerdict::Rollback), (9, HeadVerdict::Replayed)] {
+        let mut channel = Channel::new(h.a.did.clone(), HeadTable::default());
+        let judge = |channel: &mut Channel, head: &ChannelHead| {
+            let verdict = channel.judge(head, &admission, &*h.verify);
+            (verdict, channel.table().channel.advertised[&h.b.did])
+        };
+        let nine = signed(9, "r9", 100);
+        assert_eq!(judge(&mut channel, &nine), (HeadVerdict::Fold, 9));
+        channel.folded(&nine, 0, None, Default::default(), 1, Instant::now());
+
+        // Announced again on the root folded here, it has no news.
+        let same = signed(seq, "r9", 101);
+        assert_eq!(judge(&mut channel, &same), (verdict, 9));
+        let news = signed(seq, "a new count", 102);
+        assert_eq!(judge(&mut channel, &news), (verdict, 10));
+        // The folded head heard once more does not clear that.
+        assert_eq!(judge(&mut channel, &nine), (HeadVerdict::Replayed, 10));
+        // B hears that A folded 9 of its, and goes on from there.
+        let ten = signed(10, "a new count", 103);
+        assert_eq!(judge(&mut channel, &ten), (HeadVerdict::Fold, 10));
+        channel.folded(&ten, 1, None, Default::default(), 2, Instant::now());
+        assert_eq!(channel.table().devices[&h.b.did].seq, 10);
+    }
+}
+
+/// Whoever resends what a device once signed changes nothing here, however often: it was signed
+/// before the head folded last. Nor can they give it a later time.
+#[test]
+fn an_old_head_sent_again_leaves_the_last_fold_complete() {
+    let h = household();
+    let admission = h.admission();
+    let mut channel = Channel::new(h.a.did.clone(), HeadTable::default());
+    let last = head_of(&h, true, 9, "r9");
+    channel.judge(&last, &admission, &*h.verify);
+    channel.folded(&last, 0, None, Default::default(), 1, Instant::now());
+    for _ in 0..3 {
+        // Folded here once, or never seen here at all: both are old.
+        for old in (1..9).map(|seq| head_of(&h, true, seq, &format!("r{seq}"))) {
+            channel.judge(&old, &admission, &*h.verify);
+            let mut later = old;
+            later.at = last.at + 1;
+            assert_eq!(
+                channel.judge(&later, &admission, &*h.verify),
+                HeadVerdict::Forged
+            );
+        }
+    }
+    assert_eq!(channel.table().dropped.rollback, 24);
+    assert_eq!(channel.table().channel.advertised[&h.b.did], 9);
+}
+
 #[test]
 fn a_completed_head_and_its_coverage_share_one_atomic_table_write() {
     let h = household();

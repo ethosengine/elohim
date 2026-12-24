@@ -3557,9 +3557,13 @@ fn whole_view(signer: &str, folded_at: DateTime<Utc>) -> eprfs_peer::HeadTable {
     table
 }
 
-/// `table` as a daemon that serves the checkout at `root` would keep it.
+/// `table` as a daemon that serves the checkout at `root` would keep it, beside a policy there that
+/// says when a device is silent.
 fn serving(root: &Path, mut table: eprfs_peer::HeadTable) -> eprfs_peer::HeadTable {
     let root = root.canonicalize().unwrap();
+    let policy = root.join("genesis/agentic/pool-policy.json");
+    std::fs::create_dir_all(policy.parent().unwrap()).unwrap();
+    std::fs::write(&policy, r#"{"berth":{"channel":{"freshness_s":90}}}"#).unwrap();
     table.store = Some(eprfs_peer::StorePlace {
         log: root.join(".eprfs/status/flows.jsonl"),
         root,
@@ -3578,6 +3582,27 @@ impl Device {
     /// Have folded everything `signer` announced, just now.
     fn hears(&self, signer: &str) {
         self.views(&whole_view(signer, Utc::now()));
+    }
+
+    /// Have folded whole, just now, all that the log holds from each of `devices`.
+    fn hears_whole(&self, devices: &[&str]) {
+        let log = SidecarFlowStore::open(self.root()).unwrap();
+        let mut table = eprfs_peer::HeadTable::default();
+        for device in devices {
+            let mut one = whole_view(device, Utc::now());
+            one.devices.get_mut(*device).unwrap().coverage = Some(eprfs_peer::FoldCoverage {
+                events: log
+                    .events()
+                    .unwrap()
+                    .iter()
+                    .filter(|(_, event)| eprfs_peer::via_device(event) == Some(*device))
+                    .count() as u64,
+                log_offset: log.end_offset().unwrap(),
+            });
+            table.devices.append(&mut one.devices);
+            table.channel.advertised.append(&mut one.channel.advertised);
+        }
+        self.views(&table);
     }
 
     fn update_command(&self, tail: &[&str]) -> Command {
@@ -4442,9 +4467,11 @@ fn an_incomplete_view_of_the_signer_refuses() {
             "a refused record known to be no lease",
             |table, signer| {
                 let nacks = table.nacks.entry(signer.into()).or_default();
+                nacks.refused.insert("bafyunrelated".into());
                 nacks.unrelated.insert("bafyunrelated".into());
             },
-            "halt-view-unknown",
+            // No stop, but it may be something else that this question asks of the signer.
+            "signer-view-incomplete",
         ),
         (
             "a head announced after the folded one",
@@ -4507,8 +4534,13 @@ fn a_stop_from_any_device_refuses_a_tip_that_otherwise_admits() {
         b.admit_update(&ask)
     };
 
+    // A device in the head table that the roster does not admit is named, and blocks nothing.
+    let mut table = whole_view(&signer, Utc::now());
+    table.channel.advertised.insert(stranger.clone(), 3);
+    b.views(&table);
     let clear = ask_with(vec![]);
     assert_reason(&clear, true, "admitted");
+    assert_eq!(clear["notAdmitted"], json!([stranger]), "{clear:#}");
     assert_eq!(clear["halts"], "clear", "{clear:#}");
     // The third device was never heard. It is named and blocks nothing.
     assert!(
@@ -4537,8 +4569,11 @@ fn a_stop_from_any_device_refuses_a_tip_that_otherwise_admits() {
         let one = ask_with([&both[..], &[lift(1)]].concat());
         assert_reason(&one, false, "landing-halted");
         // Folded before the halt it names, an unhalt lifts it all the same.
-        let neither = ask_with([&[lift(1), lift(2)], &both[..]].concat());
-        assert_reason(&neither, true, "admitted");
+        let lifted = || [&[lift(1), lift(2)], &both[..]].concat();
+        assert_reason(&ask_with(lifted()), false, "landing-halted");
+        b.hears_whole(&[&signer, &third]);
+        assert_reason(&ask_with(lifted()), true, "admitted");
+        b.views(&table);
     }
 }
 
@@ -4589,7 +4624,7 @@ fn a_known_stop_is_reported_before_an_unknown_view_and_both_before_the_rest() {
     b.holds(vec![live_grant(&signer), green(&signer)]);
     let other = b.admit_update(&ask);
     assert_eq!(other["admit"], false);
-    assert_eq!(other["halts"], "clear", "{other:#}");
+    assert!(other.get("halts").is_none(), "{other:#}");
 
     // A head of the third device was heard and never folded: any device's gap counts.
     let mut table = whole_view(&signer, Utc::now());
@@ -4668,9 +4703,13 @@ fn a_log_that_lost_this_devices_own_records_refuses() {
     }
 }
 
-/// A stop folded after the head table is read is still seen, because the log is read second.
-#[test]
-fn a_stop_folded_between_the_two_reads_refuses() {
+/// A stop, or a doubt, that arrives while the question is answered still counts. The answer reads the
+/// head table twice, and the log after each. `meanwhile` acts just before the table is read for the
+/// `nth` time, and says what table is read then.
+fn arrives_during_the_question(
+    nth: usize,
+    meanwhile: impl FnOnce(&Device, &str, eprfs_peer::HeadTable) -> eprfs_peer::HeadTable,
+) -> Value {
     use std::io::Write;
     use std::os::unix::ffi::OsStrExt;
 
@@ -4678,31 +4717,119 @@ fn a_stop_folded_between_the_two_reads_refuses() {
     let (signer, grant) = (a.did(), grant_text());
     b.hears(&signer);
     b.holds(vec![live_grant(&signer), green(&signer)]);
-    let table = b.config.path().join("epr/peer/heads.json");
-    let bytes = std::fs::read(&table).unwrap();
-    // The first read of the table waits on a pipe. Every later one finds the plain file again.
-    let plain = b.config.path().join("plain.json");
-    std::fs::rename(&table, &plain).unwrap();
-    let path = std::ffi::CString::new(table.as_os_str().as_bytes()).unwrap();
-    // SAFETY: `path` is a NUL-terminated string that outlives the call.
-    assert_eq!(unsafe { libc::mkfifo(path.as_ptr(), 0o600) }, 0);
+    let dir = b.config.path().join("epr/peer");
+    let table = dir.join("heads.json");
+    let whole = eprfs_peer::HeadTable::load(&dir).unwrap();
+    let bytes = |table: &eprfs_peer::HeadTable| serde_json::to_vec(table).unwrap();
+    // Each read of the table up to the nth waits on a pipe of its own, put in place before the one
+    // before it is let go. Every later read finds a plain file.
+    let pipe = |n: usize| {
+        let path = dir.join(format!("pipe-{n}"));
+        let raw = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
+        // SAFETY: `raw` is a NUL-terminated string that outlives the call.
+        assert_eq!(unsafe { libc::mkfifo(raw.as_ptr(), 0o600) }, 0);
+        path
+    };
+    std::fs::rename(pipe(1), &table).unwrap();
     let child = b
         .update_command(&Ask::of(&signer, &grant).args())
         .stdout(std::process::Stdio::piped())
         .spawn()
         .unwrap();
-    // Opens once the command opens the table to read it.
-    let mut pipe = std::fs::OpenOptions::new()
-        .write(true)
-        .open(&table)
-        .unwrap();
-    append(b.root(), [stop("halt", scope_cid(), 1, Some(&signer))]);
-    std::fs::rename(&plain, &table).unwrap();
-    pipe.write_all(&bytes).unwrap();
-    drop(pipe);
+    let mut meanwhile = Some(meanwhile);
+    for n in 1..=nth {
+        // Opens once the command opens the table to read it.
+        let mut open = std::fs::OpenOptions::new()
+            .write(true)
+            .open(&table)
+            .unwrap();
+        let mut read = whole.clone();
+        if n == nth {
+            read = meanwhile.take().unwrap()(&b, &signer, read);
+            let plain = dir.join("plain.json");
+            std::fs::write(&plain, bytes(&read)).unwrap();
+            std::fs::rename(&plain, &table).unwrap();
+        } else {
+            std::fs::rename(pipe(n + 1), &table).unwrap();
+        }
+        open.write_all(&bytes(&read)).unwrap();
+    }
     let out = child.wait_with_output().unwrap();
-    let answer: Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert_reason(&answer, false, "landing-halted");
+    serde_json::from_slice(&out.stdout).unwrap()
+}
+
+#[test]
+fn a_stop_that_arrives_while_the_question_is_answered_refuses() {
+    for nth in [1, 2] {
+        let halted = arrives_during_the_question(nth, |b, signer, table| {
+            append(b.root(), [stop("halt", scope_cid(), 1, Some(signer))]);
+            table
+        });
+        assert_reason(&halted, false, "landing-halted");
+        let quiet = arrives_during_the_question(nth, |_, _, table| table);
+        assert_reason(&quiet, true, "admitted");
+    }
+    // A record of the signer's was refused between the two reads: it could be a stop.
+    let unknown = arrives_during_the_question(2, |_, signer, mut table| {
+        let nacks = table.nacks.entry(signer.into()).or_default();
+        nacks.refused.insert("bafyrefused".into());
+        table
+    });
+    assert_reason(&unknown, false, "halt-view-unknown");
+}
+
+/// A device's records were folded in part: its unhalt is here and the stop it pulled beside it is
+/// not. The table still tells of its last whole fold. `epr flow fold`, cut short, leaves the same.
+#[test]
+fn an_unhalt_from_a_part_finished_fold_lifts_nothing_yet() {
+    let (keys, a, b) = household();
+    let third = Device::new(&keys, "third");
+    bind_device(a.root(), &a.key, &third);
+    carry_roster(a.root(), &b);
+    let (signer, third, grant) = (a.did(), third.did(), grant_text());
+    let ask = Ask::of(&signer, &grant);
+    let first = stop("halt", scope_cid(), 1, Some(&third));
+    let written = FlowRecord::Event(stop("halt", scope_cid(), 1, None))
+        .cid()
+        .unwrap();
+    b.holds(vec![live_grant(&signer), green(&signer), first]);
+    b.hears_whole(&[&signer, &third]);
+    assert_reason(&b.admit_update(&ask), false, "landing-halted");
+
+    append(b.root(), [stop("unhalt", written, 2, Some(&third))]);
+    let part = b.admit_update(&ask);
+    assert_reason(&part, false, "landing-halted");
+    assert!(
+        checks(&part)[0].contains(&format!("an unhalt from {third} names it")),
+        "{part:#}"
+    );
+
+    b.hears_whole(&[&signer, &third]);
+    assert_reason(&b.admit_update(&ask), true, "admitted");
+}
+
+/// Which device is silent cannot be told without a policy, nor any stop without the log.
+#[test]
+fn a_missing_log_or_an_unreadable_policy_leaves_the_stop_unknown() {
+    let (_keys, a, b) = household();
+    let (signer, grant) = (a.did(), grant_text());
+    let ask = Ask::of(&signer, &grant);
+    b.hears(&signer);
+    b.holds(vec![live_grant(&signer), green(&signer)]);
+    assert_reason(&b.admit_update(&ask), true, "admitted");
+
+    let policy = b.root().join("genesis/agentic/pool-policy.json");
+    let good = std::fs::read(&policy).unwrap();
+    std::fs::write(&policy, "{").unwrap();
+    let unread = b.admit_update(&ask);
+    assert_reason(&unread, false, "halt-view-unknown");
+    assert!(checks(&unread)[0].contains("policy"), "{unread:#}");
+    std::fs::write(&policy, good).unwrap();
+
+    std::fs::remove_file(b.root().join(".eprfs/status/flows.jsonl")).unwrap();
+    let gone = b.admit_update(&ask);
+    assert_reason(&gone, false, "halt-view-unknown");
+    assert!(checks(&gone)[0].contains("is gone"), "{gone:#}");
 }
 
 /// The only clock is this device's. A window judged by one that has gone back behind the last fold

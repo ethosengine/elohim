@@ -375,7 +375,7 @@ decisionPoints:
     sourceLocation:
       file: src/announce.rs
       modulePath: eprfs_peer::Channel::judge
-    summary: "What a device does with a channel head heard on its steward topic: its own head is ignored; a head from a device admission does not admit now is dropped as unadmitted; a head whose signature (over device, root, seq, at and the folded acknowledgement vector) does not verify against the did:key it names is dropped as forged; a head whose seq is lower than, or equal to, the last folded from that device is dropped as rollback or replay. Every drop is counted in the persisted head table; only a Fold verdict is folded, and only a folded head whose root moved schedules the re-announce that acknowledges it."
+    summary: "What a device does with a channel head heard on its steward topic: its own head is ignored; a head from a device admission does not admit now is dropped as unadmitted; a head whose signature (over device, root, seq, at and the folded acknowledgement vector) does not verify against the did:key it names is dropped as forged; a head whose seq is lower than, or equal to, the last folded from that device is dropped as rollback or replay, and leaves that device's last fold incomplete when it names another root and a later time by that device's own clock (its head table was lost). Every drop is counted in the persisted head table; only a Fold verdict is folded, and only a folded head whose root moved schedules the re-announce that acknowledges it."
     concernIds:
       - id: C0
         status: answered
@@ -385,7 +385,7 @@ decisionPoints:
         justification: "No election."
       - id: C2
         status: answered
-        justification: "Per-device seq, strictly increasing and persisted across restarts; a lower or equal seq is refused and counted. No decision compares two devices' clocks."
+        justification: "Per-device seq, strictly increasing and persisted across restarts; a lower or equal seq is refused and counted. No decision compares two devices' clocks; a device's signed time is compared only with its own last folded one, so an old head sent again changes nothing (an_old_head_sent_again_leaves_the_last_fold_complete)."
       - id: C3
         status: answered
         justification: "A fold is bounded by a deadline and retried on the next head; a silent device is simply not folded."
@@ -434,6 +434,12 @@ decisionPoints:
         kind: integration
       - path: elohim/eprfs/eprfs-peer/tests/head.rs
         testName: lower_seq_head_refused_as_rollback
+        kind: integration
+      - path: elohim/eprfs/eprfs-peer/tests/head.rs
+        testName: a_device_that_starts_counting_again_is_heard_and_not_folded_until_it_is
+        kind: integration
+      - path: elohim/eprfs/eprfs-peer/tests/head.rs
+        testName: an_old_head_sent_again_leaves_the_last_fold_complete
         kind: integration
       - path: elohim/eprfs/eprfs-peer/tests/head.rs
         testName: folding_a_newer_head_reannounces_with_updated_ack

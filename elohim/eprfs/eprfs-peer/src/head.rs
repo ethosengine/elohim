@@ -2,8 +2,8 @@
 //!
 //! `ChannelHead { device, root, seq, at, folded, signature }`. `seq` strictly increases per
 //! device; `folded` is the device's acknowledgement vector, `{device → highest seq folded}`;
-//! `at` is the announcing device's own clock in unix milliseconds, carried for display only (no
-//! decision compares two devices' clocks). The signature is the device's did:key signature over
+//! `at` is the announcing device's own clock in unix milliseconds, for display and to tell a
+//! device's later head from an earlier one (no decision compares two devices' clocks). The signature is the device's did:key signature over
 //! a domain tag and the canonical dag-cbor of every other field, `folded` included, so an
 //! acknowledgement cannot be forged or altered in transit.
 

@@ -20,8 +20,8 @@ use elohim_epr_cli::actor::{
 };
 use elohim_epr_cli::device_key::{self, DeviceKey};
 use elohim_epr_cli::flow::station_crossing::shape_registry;
-use elohim_epr_rea::{FlowEvent, FlowStore, SidecarFlowStore};
-use eprfs_peer::{HeadTable, Rules, RulesState, StorePlace};
+use elohim_epr_rea::{FlowEvent, FlowRecord, FlowStore, SidecarFlowStore};
+use eprfs_peer::{via_device, HeadTable, Rules, RulesState, StorePlace, MAX_FOLD_EVENTS};
 use serde_json::{json, Value};
 use tempfile::TempDir;
 
@@ -132,7 +132,11 @@ impl Device {
         let policy = self.policy(1);
         let rules = Rules::from_policy_file(&policy, &shape_registry()).unwrap();
         if stale {
-            std::fs::write(&policy, r#"{"berth":{"channel":{"crosses":{}}}}"#).unwrap();
+            std::fs::write(
+                &policy,
+                r#"{"berth":{"channel":{"crosses":{},"freshness_s":90}}}"#,
+            )
+            .unwrap();
         }
         let log = self.root().join(LOG);
         std::fs::create_dir_all(log.parent().unwrap()).unwrap();
@@ -317,6 +321,18 @@ fn a_halt_with_no_served_store_is_not_recorded() {
     }
 }
 
+/// A log begun again by the halt itself would hold it, and the daemon would not be serving that log.
+#[test]
+fn a_halt_where_the_served_log_is_gone_is_not_recorded() {
+    let (_keys, a, _b) = household();
+    a.served(false);
+    let log = a.root().join(LOG);
+    std::fs::remove_file(&log).unwrap();
+    let out = a.epr(&["flow", "halt", "--why", "a red ref moved"]);
+    assert_eq!(code(&out), 2, "{}", said(&out));
+    assert!(!log.exists());
+}
+
 #[test]
 fn a_halt_that_is_not_announced_is_recorded_and_says_so() {
     let (_keys, a, _b) = household();
@@ -344,7 +360,10 @@ fn a_halt_that_is_not_announced_is_recorded_and_says_so() {
     let halt = &events[0].1;
     assert_eq!(halt.resource, halt.in_scope_of);
     assert_eq!(halt.provider.0, "human:matthew");
+    // Two devices that write the same words in the same millisecond still write two records.
+    let device = format!("env:device={}", a.key.did_key());
     for slot in [
+        device.as_str(),
         "reason:halt",
         "measure:dev-landing@1",
         "env:why=a red ref moved",
@@ -436,6 +455,23 @@ fn halts_says_unknown_when_this_device_cannot_tell_and_writes_nothing() {
     assert_eq!(unknown["unknown"][0]["device"], b.key.did_key());
     assert_eq!(a.events().len(), 0);
     assert!(!a.config.path().join("cache").exists());
+
+    // Without the log no stop can be ruled out, and without the policy no silent device be named.
+    let whole = HeadTable {
+        channel: Default::default(),
+        ..table.clone()
+    };
+    whole.save(&a.peer_dir()).unwrap();
+    assert_eq!(a.halts().0, 0);
+    for lost in [a.root().join(LOG), a.config.path().join("pool-policy.json")] {
+        let kept = std::fs::read(&lost).unwrap();
+        std::fs::remove_file(&lost).unwrap();
+        let (exit, unknown) = a.halts();
+        assert_eq!((exit, &unknown["answer"]), (1, &"unknown".into()));
+        assert!(!lost.exists());
+        std::fs::write(&lost, kept).unwrap();
+    }
+    table.save(&a.peer_dir()).unwrap();
 
     // A stop stands in the served store. With no table to name that store, another checkout's empty
     // log says nothing about it, though its roster is whole.
@@ -541,6 +577,117 @@ fn a_record_no_other_device_would_take_is_not_sent() {
     device_endpoint(lone.root(), None, &lone.node_id(), &lone.key).unwrap();
     let _lone_serves = lone.serve(port(), &b, port());
     refused_both(&lone, "no other device");
+}
+
+/// `epr flow fold`, cut short at its event limit, brings the other device's unhalt and not the halt it
+/// pulled beside it. The first halt stands until the daemon folds the rest, and then the second does.
+#[test]
+fn a_one_shot_fold_cut_short_lifts_no_stop() {
+    let (_keys, a, b) = household();
+    let ports: Vec<UdpSocket> = (0..2)
+        .map(|_| UdpSocket::bind("127.0.0.1:0").unwrap())
+        .collect();
+    let [pa, pb] = [0, 1].map(|n: usize| ports[n].local_addr().unwrap().port());
+    drop(ports);
+    let _a_serves = a.serve(pa, &b, pb);
+    let (_, first) = a.halt("the first");
+    let first = text(&first, "cid");
+    let standing = |halts: &Value| -> Vec<String> {
+        let halts = halts["halts"].as_array().unwrap();
+        halts.iter().map(|halt| text(halt, "cid").into()).collect()
+    };
+    {
+        let _b_serves = b.serve(pb, &a, pa);
+        until("B has folded the first halt whole", || {
+            let table = HeadTable::load(&b.peer_dir()).unwrap();
+            let head = table.devices.get(&a.key.did_key())?;
+            head.coverage.filter(|coverage| coverage.events == 1)
+        });
+    }
+
+    // More than one fold takes, in the order of their names: the unhalt early, the second halt late.
+    let template = a.events().remove(0).1;
+    let named = |kind: &str, on: Cid, n: usize| {
+        let mut event = template.clone();
+        event.resource = on;
+        event.classified_as = vec![
+            format!("dev-landing:{kind}"),
+            String::new(),
+            format!("reason:{kind}"),
+            "measure:dev-landing@1".into(),
+            format!("env:dseq={n}"),
+        ];
+        event
+    };
+    let cid = |event: &FlowEvent| elohim_epr_rea::atom_cid(event).unwrap().to_string();
+    let others: Vec<FlowEvent> = (0..MAX_FOLD_EVENTS + 100)
+        .map(|n| {
+            let mut event = named("claim", template.in_scope_of, n);
+            event.classified_as[3] = "measure:dev-berth-events@1".into();
+            event
+        })
+        .collect();
+    let mut names: Vec<String> = others.iter().map(cid).collect();
+    names.sort();
+    let unhalt = (0..)
+        .map(|n| named("unhalt", first.parse().unwrap(), n))
+        .find(|event| cid(event) < names[100])
+        .unwrap();
+    let second = (0..)
+        .map(|n| named("halt", template.in_scope_of, n))
+        .find(|event| cid(event) > names[MAX_FOLD_EVENTS + 20])
+        .unwrap();
+    let second_cid = cid(&second);
+    let mut all = others;
+    all.extend([unhalt, second]);
+    SidecarFlowStore::open(a.root())
+        .unwrap()
+        .append_batch(all.into_iter().map(FlowRecord::Event).collect())
+        .unwrap();
+    let root = until("A announces them", || {
+        let table = HeadTable::load(&a.peer_dir()).unwrap();
+        let last = table.own_log.last()?;
+        (last.last.as_ref() == Some(&second_cid)).then(|| last.root.to_string())
+    });
+
+    let policy = b.policy(1);
+    let fold = b.epr(&[
+        "flow",
+        "fold",
+        "--from",
+        &a.key.did_key(),
+        "--root",
+        &root,
+        "--repo",
+        b.root().to_str().unwrap(),
+        "--policy",
+        policy.to_str().unwrap(),
+        "--peer",
+        &format!("{}@127.0.0.1:{pa}", a.node_id()),
+    ]);
+    let from_a = b.events();
+    let from_a = from_a
+        .iter()
+        .filter(|(_, event)| via_device(event).is_some());
+    assert_eq!(from_a.count(), 1 + MAX_FOLD_EVENTS, "{}", said(&fold));
+    let (exit, halts) = b.halts();
+    assert_eq!(
+        (exit, standing(&halts)),
+        (3, vec![first.into()]),
+        "{halts:#}"
+    );
+    assert_eq!(halts["halts"][0]["liftNotCounted"], a.key.did_key());
+    let stops_in_status = || {
+        let status = said(&b.epr(&["peer", "status", "--root", b.root().to_str().unwrap()]));
+        assert!(status.contains("1 stop(s) stand"), "{status}");
+    };
+    stops_in_status();
+
+    let _b_serves = b.serve(pb, &a, pa);
+    until("the rest is folded, and the second halt stands", || {
+        (standing(&b.halts().1) == [second_cid.clone()]).then_some(())
+    });
+    stops_in_status();
 }
 
 /// One device stops the other, and the other lifts it, under a policy that lists neither kind.

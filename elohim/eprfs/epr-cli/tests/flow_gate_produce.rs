@@ -392,9 +392,15 @@ impl Carrier {
         )
     }
 
-    /// The sibling's head table says it has folded all this carrier announced.
+    /// The sibling's head table says it has folded all this carrier announced, and its policy says
+    /// when a device is silent.
     fn sibling_hears_all(&self) {
         let root = self.sibling.checkout.path().canonicalize().unwrap();
+        carry_local::write(
+            &root,
+            "genesis/agentic/pool-policy.json",
+            r#"{"berth":{"channel":{"freshness_s":90}}}"#,
+        );
         let mut table = eprfs_peer::HeadTable {
             store: Some(eprfs_peer::StorePlace {
                 log: root.join(".eprfs/status/flows.jsonl"),

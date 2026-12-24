@@ -8,7 +8,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
-use elohim_epr_rea::{ParticipantRow, SidecarRoster};
+use elohim_epr_rea::{FlowRecord, FlowStore as _, ParticipantRow, SidecarRoster};
 use eprfs_peer::{
     via_device, ChannelHead, ChannelStore, CrossingAllowList, HeadTable, PeerConfig, PeerDaemon,
     PeerKey, PeerRecoveryStatus, Rules, TierLimits, TierProtocol, INDEX_RETRY_FIRST,
@@ -3241,6 +3241,173 @@ async fn a_restart_on_a_replaced_log_brings_a_siblings_stop_back() {
     assert_eq!(daemon_a.fold_stats().relists, 0);
     daemon_a.shutdown().await;
     daemon_b.shutdown().await;
+}
+
+/// Three devices that hear one another, A's daemon first.
+struct Three {
+    sides: [Side; 3],
+    dids: [String; 3],
+    daemons: Vec<PeerDaemon>,
+    _keys: Vec<tempfile::TempDir>,
+}
+
+async fn three() -> Three {
+    let devices = [
+        device("DeviceA", 1),
+        device("DeviceB", 2),
+        device("DeviceC", 3),
+    ];
+    let [a, b, c] = &devices;
+    let dirs: Vec<_> = (0..3).map(|_| tempfile::tempdir().unwrap()).collect();
+    let keys: Vec<_> = dirs.iter().map(|dir| load_key(dir.path())).collect();
+    let ports = [free_port(), free_port(), free_port()];
+    let mut rows = vec![genesis(a), binding(a, b), binding(a, c)];
+    rows.extend(
+        devices
+            .iter()
+            .zip(&keys)
+            .map(|(dev, key)| endpoint_row(a, dev, key)),
+    );
+    let addrs: Vec<_> = keys
+        .iter()
+        .zip(ports)
+        .map(|(key, port)| {
+            iroh::EndpointAddr::new(key.node_id())
+                .with_ip_addr(std::net::SocketAddr::V4(local(port)))
+        })
+        .collect();
+    let sides = [(); 3].map(|()| Side::new(&rows));
+    let mut daemons = Vec::new();
+    for (n, key) in keys.into_iter().enumerate() {
+        let peers = addrs
+            .iter()
+            .enumerate()
+            .filter(|(other, _)| *other != n)
+            .map(|(_, addr)| addr.clone())
+            .collect();
+        let cfg = config(
+            &devices[n],
+            &a.did,
+            key,
+            &sides[n],
+            &[a, b, c],
+            peers,
+            local(ports[n]),
+        );
+        daemons.push(PeerDaemon::start(cfg).await.expect("a daemon starts"));
+    }
+    Three {
+        sides,
+        dids: devices.map(|dev| dev.did),
+        daemons,
+        _keys: dirs,
+    }
+}
+
+/// One failed fold makes A build its index of B's records again, from whatever log stands there by
+/// then. `replace` gives that log, from the lines of the old one.
+async fn replaced_under_a_running_daemon(
+    replace: impl Fn(&[String], &[String; 3]) -> Vec<String>,
+) -> (Three, [cid::Cid; 2]) {
+    let three = three().await;
+    let [a, b, c] = &three.sides;
+    let [_, b_did, c_did] = &three.dids;
+    // Each stop crosses in one batch with a record that comes after it, so A never announces a log
+    // that ends with a stop, and its own-log check does not see that a stop was replaced.
+    let stops = [b, c].map(|side| {
+        let stop = event_with("dev-landing@1", "halt", Vec::new());
+        let cid = elohim_epr_rea::atom_cid(&stop).unwrap();
+        let after = (0..)
+            .map(|n| berth_event("claim", "after", "s", &format!("{n}.0")))
+            .find(|event| elohim_epr_rea::atom_cid(event).unwrap().to_string() > cid.to_string())
+            .unwrap();
+        let both = [stop, after].map(FlowRecord::Event).to_vec();
+        side.checkout.store().append_batch(both).unwrap();
+        cid
+    });
+    let whole = |did: &String| {
+        a.table()
+            .devices
+            .get(did)
+            .is_some_and(|head| head.coverage.is_some_and(|coverage| coverage.events == 2))
+            && folded_via(a, did).len() == 2
+    };
+    eventually("A folds both stops", || whole(b_did) && whole(c_did)).await;
+
+    let log = a.checkout.store().log_path().to_path_buf();
+    let old: Vec<String> = std::fs::read_to_string(&log)
+        .unwrap()
+        .lines()
+        .map(str::to_string)
+        .collect();
+    write_atomically(&log, b"{not a record\n");
+    b.checkout
+        .append(berth_event("claim", "cargo", "sb", "1.0"));
+    eventually("A's fold from B fails", || {
+        a.table().channel.fold_failures > 0
+    })
+    .await;
+    let new: String = replace(&old, &three.dids)
+        .into_iter()
+        .map(|line| line + "\n")
+        .collect();
+    write_atomically(&log, new.as_bytes());
+    for side in [b, c] {
+        side.checkout
+            .append(berth_event("release", "cargo", "s", "2.0"));
+    }
+    (three, stops)
+}
+
+/// A holds `stops` from B and C again, and says so of a log that has them.
+async fn both_stops_come_back(three: Three, stops: [cid::Cid; 2]) {
+    let a = &three.sides[0];
+    for (did, stop) in three.dids[1..].iter().zip(stops) {
+        eventually("A holds the older stop again, and a whole fold", || {
+            let held = eprfs_peer::folded_from(&a.checkout.store(), did).unwrap();
+            let events = held.len() as u64;
+            held.contains(&stop)
+                && a.table().devices[did]
+                    .coverage
+                    .is_some_and(|coverage| coverage.events == events)
+        })
+        .await;
+    }
+    for daemon in three.daemons {
+        daemon.shutdown().await;
+    }
+}
+
+/// B's fold failed and C's did not. The log lost both their stops, so both are asked again.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_log_replaced_under_a_running_daemon_brings_every_siblings_stop_back() {
+    let (three, stops) = replaced_under_a_running_daemon(|_, _| Vec::new()).await;
+    both_stops_come_back(three, stops).await;
+}
+
+/// The log in place holds as many of B's records as the lost one, ending where they ended, so its
+/// count agrees with the recorded fold. B's stop is asked for all the same.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_replaced_log_whose_count_agrees_still_brings_the_stop_back() {
+    let (three, stops) = replaced_under_a_running_daemon(|old, [_, b_did, _]| {
+        old.iter()
+            .map(|line| {
+                if !(line.contains(&format!("via:{b_did}")) && line.contains("reason:halt")) {
+                    return line.clone();
+                }
+                let mut event = event_with("dev-landing@1", "land", Vec::new());
+                event.classified_as.push(format!("via:{b_did}"));
+                let scratch = Checkout::new();
+                scratch.append(event);
+                let other = std::fs::read_to_string(scratch.store().log_path()).unwrap();
+                let other = other.trim_end().to_string();
+                assert_eq!(other.len(), line.len());
+                other
+            })
+            .collect()
+    })
+    .await;
+    both_stops_come_back(three, stops).await;
 }
 
 /// A's restart configuration: the same key, state, checkout and port.

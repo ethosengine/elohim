@@ -501,11 +501,14 @@ pub struct PeerDaemon {
 /// peer landing could be missing with nothing to show it.
 ///
 /// The recorded coverage stays as it is until a whole fold completes, so a daemon that stops before
-/// then finds the same siblings again. An unreadable log vouches for none of them.
+/// then finds the same siblings again. A log that is unreadable, or no longer holds this device's
+/// own announced records, vouches for none of them.
 fn siblings_not_covered(flow: &SidecarFlowStore, table: &HeadTable) -> Vec<String> {
-    let Ok(store) = lease_events(flow) else {
-        return table.devices.keys().cloned().collect();
-    };
+    let store = lease_events(flow)
+        .ok()
+        .filter(|store| store.holds_own(table))
+        // The default store was read from no log, so it covers nobody.
+        .unwrap_or_default();
     table
         .devices
         .iter()
@@ -2881,10 +2884,17 @@ impl Run {
             }
             return;
         }
+        // The index of what is held from this device is built from the log again: after a start, or
+        // after a fold that failed. The log may be another one by now.
+        let rebuilt = !self.held.contains_key(&head.device);
+        if rebuilt && !self.relist.contains(&head.device) {
+            self.relist
+                .extend(siblings_not_covered(&self.flow, self.channel.table()));
+        }
         let relisted = self.relist.contains(&head.device);
         // Even an unchanged head needs one coverage check after restart if
         // a refusal survived the append of the corresponding event.
-        let recheck = (relisted || !self.held.contains_key(&head.device))
+        let recheck = (relisted || rebuilt)
             && self
                 .channel
                 .table()
@@ -2922,7 +2932,9 @@ impl Run {
                 None => addr,
             }
         });
-        let since = if relisted {
+        // The last root vouches only for the index it was folded with. A rebuilt index may lack a
+        // record that root held, so it is compared with everything the device offers.
+        let since = if relisted || rebuilt {
             None
         } else {
             self.channel
@@ -2940,7 +2952,8 @@ impl Run {
         let rules_digest = self.config.rules.digest();
         let tree = self.tree;
         let done = self.folds_tx.clone();
-        let known = self.held.get(&device).cloned();
+        // A relist trusts nothing remembered: the index may count records the log has lost.
+        let known = self.held.get(&device).filter(|_| !relisted).cloned();
         let pending = recheck.then(|| self.channel.table().nacks[&device].clone());
         self.stats.tasks.fetch_add(1, Ordering::Relaxed);
         if relisted {
@@ -3208,6 +3221,65 @@ fn roster_named_nodes(rows: &[ParticipantRow], chain_root: &str) -> Vec<String> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Whichever log stands where the one that was folded into stood, it is asked for again unless
+    /// it holds both what the siblings' folds recorded and what this device announced.
+    #[test]
+    fn a_log_that_is_not_the_one_folded_into_covers_no_sibling() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let flow = SidecarFlowStore::open(dir.path()).expect("store");
+        let root = eprfs_core::BlobCid::compute(b"a root");
+        let signer = |_: &[u8]| Vec::new();
+        let mut table = HeadTable::default();
+        table.devices.insert(
+            "did:key:b".into(),
+            crate::head_table::DeviceHead {
+                seq: 1,
+                root: root.clone(),
+                at: 1,
+                folded: Default::default(),
+                folded_at: 1,
+                events_folded: 0,
+                nack: Default::default(),
+                coverage: Some(FoldCoverage {
+                    events: 0,
+                    log_offset: 0,
+                }),
+            },
+        );
+        let asked_again = |table: &HeadTable| siblings_not_covered(&flow, table).len();
+        assert_eq!(asked_again(&table), 0);
+
+        // This device announced, and the table no longer says from which log.
+        table.own = Some(
+            ChannelHead::sign(
+                "did:key:a".into(),
+                root.clone(),
+                1,
+                1,
+                Default::default(),
+                &signer,
+            )
+            .expect("signs"),
+        );
+        assert_eq!(asked_again(&table), 1);
+        let announced = |events, last| crate::head_table::OwnAnnounce {
+            seq: 1,
+            root: root.clone(),
+            at: 1,
+            events,
+            last,
+        };
+        table.own_log = vec![announced(0, None)];
+        assert_eq!(asked_again(&table), 0);
+        // It announced a record this log does not hold.
+        table.own_log.push(announced(1, Some("lost".into())));
+        assert_eq!(asked_again(&table), 1);
+        table.own_log.pop();
+
+        std::fs::write(flow.log_path(), "{not a record\n").expect("the log is damaged");
+        assert_eq!(asked_again(&table), 1);
+    }
 
     #[test]
     fn unreachable_fold_failure_records_ours_with_its_reason() {

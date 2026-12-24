@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use elohim_epr_rea::{atom_cid, AgentRef, Magnitude};
 use eprfs_core::BlobCid;
 use eprfs_peer::{
-    CrossingAllowList, DeviceHead, FoldCoverage, NackLeaf, ShapeRegistry, StorePlace,
+    CrossingAllowList, DeviceHead, FoldCoverage, NackLeaf, OwnAnnounce, ShapeRegistry, StorePlace,
 };
 
 use super::*;
@@ -55,8 +55,20 @@ fn halt_of(why: &str, via: Option<&str>) -> (Cid, FlowRecord) {
     )
 }
 
+/// The halts that stand in a log of `records`, each 10 bytes, by `heads`.
+fn standing_of(records: &[(Cid, FlowRecord)], heads: &HeadTable) -> Vec<Halt> {
+    let records: Vec<_> = (0..)
+        .step_by(10)
+        .zip(records)
+        .map(|(at, (cid, record))| (at, *cid, record.clone()))
+        .collect();
+    let end = u64::try_from(records.len()).unwrap() * 10;
+    let log = LeaseStore::from_records_with_offsets(end, records.iter().cloned());
+    standing(&records, &log, heads)
+}
+
 fn stands(records: &[(Cid, FlowRecord)]) -> Vec<String> {
-    standing(records.iter().map(|(cid, record)| (cid, record)))
+    standing_of(records, &HeadTable::default())
         .into_iter()
         .map(|halt| halt.cid)
         .collect()
@@ -85,13 +97,52 @@ fn a_folded_halt_is_known_by_the_cid_its_own_device_gave_it() {
     let written = halt_of("one", None);
     let folded = halt_of("one", Some(A));
     assert_ne!(written.0, folded.0);
-    let halts = standing([(&folded.0, &folded.1)]);
+    let halts = standing_of(std::slice::from_ref(&folded), &HeadTable::default());
     assert_eq!(halts[0].cid, written.0.to_string());
     assert_eq!(halts[0].device.as_deref(), Some(A));
     let by_folded = event(folded.0, &UNHALT);
     assert_eq!(stands(&[folded.clone(), by_folded]).len(), 1);
-    let by_written = event(written.0, &[UNHALT[0], UNHALT[1], "via:did:key:other"]);
+    let by_written = event(written.0, &UNHALT);
     assert_eq!(stands(&[folded, by_written]), Vec::<String>::new());
+}
+
+/// A fold cut short may have brought a device's unhalt and not the halt that device pulled beside
+/// it. So a folded unhalt counts only inside its device's last whole fold.
+#[test]
+fn a_folded_unhalt_counts_only_inside_the_whole_fold_it_came_with() {
+    let halt = halt_of("one", Some("did:key:third"));
+    let written = halt_of("one", None).0;
+    let lift = event(written, &[UNHALT[0], UNHALT[1], "via:did:key:a"]);
+    let fold = |coverage: Option<(u64, u64)>| {
+        heads(Some(DeviceHead {
+            coverage: coverage.map(|(events, log_offset)| FoldCoverage { events, log_offset }),
+            ..head()
+        }))
+    };
+    let log = [halt.clone(), lift.clone()];
+    assert_eq!(standing_of(&log, &fold(Some((1, 20)))), []);
+    for (name, table) in [
+        ("beyond the whole fold", fold(Some((0, 10)))),
+        ("a count the log does not hold", fold(Some((2, 20)))),
+        ("no coverage", fold(None)),
+        ("no head of that device", HeadTable::default()),
+    ] {
+        let stands = standing_of(&log, &table);
+        assert_eq!(stands.len(), 1, "{name}");
+        assert_eq!(stands[0].lift_not_counted.as_deref(), Some(A), "{name}");
+        let said = line(&stands[0]);
+        assert!(
+            said.contains("an unhalt from did:key:a names it and does not count yet"),
+            "{said}"
+        );
+        assert!(said.contains("lift the stop here"), "{said}");
+        // This device's own counts wherever it stands.
+        let own = [halt.clone(), lift.clone(), event(written, &UNHALT)];
+        assert_eq!(standing_of(&own, &table), [], "{name}");
+    }
+    // Beyond the whole fold a halt still halts.
+    let late = [lift, halt_of("late", Some(A))];
+    assert_eq!(standing_of(&late, &fold(Some((1, 10)))).len(), 1);
 }
 
 #[test]
@@ -133,9 +184,14 @@ fn a_malformed_halt_halts_and_a_malformed_unhalt_lifts_nothing() {
 #[test]
 fn another_devices_words_reach_the_terminal_without_control_characters() {
     let (cid, record) = halt_of("a\u{1b}[2Jb\nc", Some(A));
-    assert_eq!(standing([(&cid, &record)])[0].why, "a[2Jbc");
+    let why = |cid, record| {
+        standing_of(&[(cid, record)], &HeadTable::default())[0]
+            .why
+            .clone()
+    };
+    assert_eq!(why(cid, record), "a[2Jbc");
     let (cid, record) = halt_of(&"x".repeat(9000), Some(A));
-    assert_eq!(standing([(&cid, &record)])[0].why.len(), WHY_MAX);
+    assert_eq!(why(cid, record).len(), WHY_MAX);
 }
 
 #[test]
@@ -165,6 +221,20 @@ fn a_note_refuses_every_kind_that_always_crosses() {
         };
         assert!(nothing.admits(&event));
     }
+}
+
+/// A stop that no other device would be sent is not written at all.
+#[test]
+fn a_stop_that_would_not_cross_is_not_recorded() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = LocalFlowStore::open(dir.path()).unwrap();
+    for extra in ["reason:landed", "measure:other@1", "via:did:key:a"] {
+        let (_, record) = event(cid("scope"), &[HALT[0], HALT[1], extra]);
+        assert!(append_crossing(&mut store, record).is_err(), "{extra}");
+    }
+    assert_eq!(store.records().unwrap().len(), 0);
+    append_crossing(&mut store, halt_of("one", None).1).unwrap();
+    assert_eq!(store.records().unwrap().len(), 1);
 }
 
 /// A log of `folded` events from [`A`] and then one of this device's own. Every record is 10 bytes.
@@ -240,13 +310,35 @@ fn a_silent_device_is_named_and_leaves_nothing_unknown() {
             since: None
         }]
     );
-    // An unreadable budget vouches for nobody and blocks nothing.
+    // An unreadable policy cannot tell a silent device from another.
     let old = heads(Some(DeviceHead {
         folded_at: NOW - 1,
         ..head()
     }));
     let seen = view(&log(2), &old, &[A], NOW, None);
-    assert_eq!((seen.unknown.len(), seen.not_heard.len()), (0, 1));
+    let expected = Unknown {
+        device: None,
+        cause: NO_POLICY,
+    };
+    assert_eq!(seen.unknown, [expected]);
+    assert_eq!(seen.not_heard.len(), 1);
+}
+
+/// Refused station records cannot be stops, whatever else was refused beside them can.
+#[test]
+fn only_a_refused_record_that_could_be_a_stop_is_in_doubt() {
+    let mut table = heads(Some(head()));
+    let nacks = table.nacks.entry(A.into()).or_default();
+    nacks.refused.insert("a station record".into());
+    nacks.unrelated.insert("a station record".into());
+    assert_eq!(see(&table).unknown, []);
+    let nacks = table.nacks.entry(A.into()).or_default();
+    nacks.refused.insert("something else".into());
+    assert_eq!(see(&table).unknown.len(), 1);
+    // A one-shot fold may leave only that of a device. It is still named once the roster drops it.
+    table.devices.clear();
+    table.channel.advertised.clear();
+    assert_eq!(view(&log(2), &table, &[], NOW, FRESH).not_admitted, [A]);
 }
 
 #[test]
@@ -258,14 +350,6 @@ fn what_was_heard_and_cannot_be_read_is_unknown() {
             |table| {
                 let nacks = table.nacks.entry(A.into()).or_default();
                 nacks.refused.insert("x".into());
-            },
-            REFUSED_HERE,
-        ),
-        (
-            "refused and no lease",
-            |table| {
-                let nacks = table.nacks.entry(A.into()).or_default();
-                nacks.unrelated.insert("x".into());
             },
             REFUSED_HERE,
         ),
@@ -287,6 +371,11 @@ fn what_was_heard_and_cannot_be_read_is_unknown() {
         (
             "a head heard and none ever folded",
             |table| table.devices.clear(),
+            NOT_FOLDED,
+        ),
+        (
+            "a head folded and none said to be heard",
+            |table| table.channel.advertised.clear(),
             NOT_FOLDED,
         ),
         (
@@ -336,8 +425,12 @@ fn what_was_heard_and_cannot_be_read_is_unknown() {
         // Silence does not excuse what is known to be unreadable.
         let later = view(&log(2), &table, &[A], NOW + 86_400_000, FRESH);
         assert_eq!(later.unknown.len(), 1, "{name}");
-        // A device that is not admitted is not asked about.
-        assert_eq!(view(&log(2), &table, &[], NOW, FRESH), View::default());
+        // A device that is not admitted is named and blocks nothing.
+        let named = View {
+            not_admitted: vec![A.into()],
+            ..View::default()
+        };
+        assert_eq!(view(&log(2), &table, &[], NOW, FRESH), named);
     }
     // Which log holds the stops is not known, whoever is admitted.
     let mut nowhere = heads(Some(head()));
@@ -386,6 +479,27 @@ fn this_devices_own_log_must_still_hold_what_it_announced() {
         assert_eq!(own(vec![entry.clone(), good.clone()]), lost, "{name}");
         assert_eq!(own(vec![good.clone(), entry]), lost, "{name}");
     }
+    // It announced, and the table no longer says from which log.
+    let mut table = heads(Some(head()));
+    let signer = |_: &[u8]| Vec::new();
+    table.own = Some(
+        eprfs_peer::ChannelHead::sign(
+            "me".into(),
+            BlobCid::compute(b"own root"),
+            1,
+            1,
+            BTreeMap::new(),
+            &signer,
+        )
+        .unwrap(),
+    );
+    let unsaid = [Unknown {
+        device: None,
+        cause: OWN_LOG_UNSAID,
+    }];
+    assert_eq!(view(&store, &table, &[A], NOW, FRESH).unknown, unsaid);
+    table.own_log = vec![good];
+    assert_eq!(view(&store, &table, &[A], NOW, FRESH).unknown, []);
 }
 
 /// The offsets and positions are the ones the daemon counts, envelopes and blank lines included.
@@ -420,6 +534,37 @@ fn the_log_is_read_with_the_stores_own_offsets_and_creates_nothing() {
     assert_eq!(ours.records.len(), 3);
     assert_eq!(starts(&ours), starts(&theirs));
     assert_eq!(ours.end_offset, theirs.end_offset);
+
+    // What is written later is read from where the first read ended.
+    let mut ours = ours;
+    store.append(halt_of("three", None).1).unwrap();
+    read_on(dir.path(), &mut ours).unwrap();
+    assert_eq!(starts(&ours), starts(&read_log(dir.path()).unwrap()));
+    assert_eq!(ours.records.len(), 4);
+    // A log cut short meanwhile is another log.
+    std::fs::write(&path, "").unwrap();
+    assert!(read_on(dir.path(), &mut ours).is_err());
+}
+
+/// A record is read whole or not at all: its writer holds the lock until the last byte.
+#[test]
+fn a_log_is_not_read_in_the_middle_of_a_write() {
+    use std::io::Write as _;
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = LocalFlowStore::open(dir.path()).unwrap();
+    store.append(halt_of("one", None).1).unwrap();
+    let text = std::fs::read_to_string(store.log_path()).unwrap();
+    let (first, rest) = text.split_at(text.len() / 2);
+    let mut file = File::create(store.log_path()).unwrap();
+    file.lock().unwrap();
+    file.write_all(first.as_bytes()).unwrap();
+    let root = dir.path().to_path_buf();
+    let reader = std::thread::spawn(move || read_log(&root).map(|log| log.records.len()));
+    std::thread::sleep(Duration::from_millis(300));
+    file.write_all(rest.as_bytes()).unwrap();
+    file.unlock().unwrap();
+    assert_eq!(reader.join().unwrap().unwrap(), 1);
 }
 
 /// `folded` is a claim that the device holds the record, so every doubt reads as something else.
@@ -465,11 +610,32 @@ fn a_device_holds_a_record_only_when_it_acknowledged_it_and_refused_nothing_unna
 
 #[test]
 fn a_record_nobody_is_known_to_take_is_not_sent() {
-    let why = |me, others, silent| nobody_takes_it(me, others, silent).unwrap_or("sent");
-    assert!(why(None, 0, 0).contains("no roster"));
-    assert!(why(Some("me"), 0, 0).contains("no other device"));
-    assert!(why(Some("me"), 2, 2).contains("cut off"));
-    assert_eq!(why(Some("me"), 2, 1), "sent");
+    let why = |me, states: &[&'static str], silent: usize| {
+        let named = |n: usize| format!("did:key:{n}");
+        let devices: Vec<_> = (0..)
+            .zip(states)
+            .map(|(n, state)| Reception {
+                device: named(n),
+                state,
+            })
+            .collect();
+        let silent: Vec<_> = (0..silent)
+            .map(|n| NotHeard {
+                device: named(n),
+                since: None,
+            })
+            .collect();
+        nobody_takes_it(me, &devices, &silent).unwrap_or("sent")
+    };
+    assert!(why(None, &[], 0).contains("no roster"));
+    assert!(why(Some("me"), &[], 0).contains("no other device"));
+    assert!(why(Some("me"), &["waiting", "waiting"], 2).contains("cut off"));
+    assert_eq!(why(Some("me"), &["waiting", "waiting"], 1), "sent");
+    // Every device that could take it now has refused it, the first one silent or not.
+    assert!(why(Some("me"), &["refused", "refused"], 0).contains("refused the record"));
+    assert!(why(Some("me"), &["waiting", "refused"], 1).contains("refused the record"));
+    assert_eq!(why(Some("me"), &["waiting", "refused"], 0), "sent");
+    assert_eq!(why(Some("me"), &["refused", "folded"], 0), "sent");
 }
 
 /// Sent, and one device is asleep: the person reads that it is not stopped yet.
@@ -487,7 +653,7 @@ fn a_sent_record_names_the_device_it_has_not_reached() {
         }],
     }
     .text();
-    assert!(text.contains("announced to your other devices"), "{text}");
+    assert!(text.contains("a head it signed to announce"), "{text}");
     assert!(
         text.contains("not heard: did:key:a (last folded never); this record takes effect there"),
         "{text}"

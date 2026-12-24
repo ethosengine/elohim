@@ -1919,7 +1919,7 @@ fn short(raw: &str) -> String {
 }
 
 #[cfg(feature = "peer")]
-pub(crate) use device::{complete_head, DeviceFold};
+pub(crate) use device::DeviceFold;
 
 /// This device as its fold knows it: its did, its admission, the heads it folded and the policy
 /// budgets. Read for the CLI only; the decisions above stay pure over records.
@@ -1999,7 +1999,7 @@ mod device {
 
     /// The head last folded from `device`, when it is the last one heard and nothing of the
     /// device's was refused or quarantined.
-    pub(crate) fn complete_head<'a>(table: &'a HeadTable, device: &str) -> Option<&'a DeviceHead> {
+    fn complete_head<'a>(table: &'a HeadTable, device: &str) -> Option<&'a DeviceHead> {
         let head = table.devices.get(device)?;
         // A refused station record might be a withdrawal. Quarantine cannot
         // establish its class. Neither is a complete view of that origin.

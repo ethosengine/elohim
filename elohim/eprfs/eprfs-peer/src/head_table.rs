@@ -43,7 +43,7 @@
 //! steward channel reads (and berth writes its steward records to). A file written before these
 //! fields existed loads with an empty log and no store.
 //! `devices` holds, per other device, the last head folded: its `seq`, `root`, `at` (that
-//! device's clock, display only) and `folded` (its acknowledgement vector), with `folded_at`
+//! device's clock, compared only with itself) and `folded` (its acknowledgement vector), with `folded_at`
 //! (this device's clock, unix milliseconds) and the running count of events appended from it.
 //! A device's optional `coverage` is in that SAME JSON object and atomic file replacement as its
 //! head. It names the complete fold's flow-log prefix: a sender event whose JSONL line starts below
@@ -225,7 +225,8 @@ pub struct HeadTable {
 /// than only the daemon's log.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChannelCounters {
-    /// Highest verified announcement per admitted peer. An older fold may still be in flight.
+    /// Highest verified announcement per admitted peer. An older fold may still be in flight. One
+    /// above the last folded where the peer announced again from a lower one.
     #[serde(default)]
     pub advertised: BTreeMap<String, u64>,
     /// Projections of the channel tree that failed. While failing, the last good root is still
@@ -400,7 +401,8 @@ pub struct StorePlace {
 pub struct DeviceHead {
     pub seq: u64,
     pub root: BlobCid,
-    /// The device's own clock when it announced, unix milliseconds. Display only.
+    /// The device's own clock when it announced, unix milliseconds. Compared only with the same
+    /// device's.
     pub at: u64,
     /// Its acknowledgement vector: for each device, the highest seq it has folded from it.
     pub folded: BTreeMap<String, u64>,

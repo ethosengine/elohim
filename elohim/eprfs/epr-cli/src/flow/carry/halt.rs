@@ -6,9 +6,15 @@
 //! ([`eprfs_peer::LANDING_STOP_KINDS`]). A halt stands until an unhalt names it: no clock, order,
 //! author, silence or retirement ends one. Whether one stands is derived on every read.
 //!
+//! A halt counts wherever it stands in the log. An unhalt counts only when it was recorded here, or
+//! when it lies inside the last whole fold of the device it came from. A fold cut short may have
+//! brought a device's unhalt and not yet the halt that device pulled beside it. When a device leaves
+//! the roster its fold is forgotten, so a halt that only its unhalt had lifted stands again, until
+//! it is lifted here.
+//!
 //! Two pure readings decide, over records already read, so a caller can run them under a lock just
 //! before a ref moves: [`standing`] and [`view`]. Read the head table before the log: a log read
-//! first may lack a halt whose fold the table already counts.
+//! first may lack a halt whose fold the table already counts. [`reading`] is both, for one device.
 //!
 //! What this does not do:
 //!
@@ -19,7 +25,8 @@
 //! - Ordinary pushes, gates, hooks and the mirror push never ask.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::{BufRead, IsTerminal};
+use std::fs::File;
+use std::io::{BufRead, IsTerminal, Read as _, Seek as _, SeekFrom};
 use std::path::Path;
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
@@ -29,13 +36,13 @@ use cid::Cid;
 use elohim_epr_rea::store::FlowRecordPrefix;
 use elohim_epr_rea::{FlowEvent, FlowRecord, FlowStore, ReaVerb};
 use eprfs_peer::{
-    slots, via_device, FoldCoverageState, HeadTable, LeaseStore, OwnAnnounce, Rules,
-    LANDING_MEASURE, VIA_SLOT,
+    slots, via_device, CrossingAllowList, FoldCoverageState, HeadTable, LeaseStore, Rules,
+    ShapeRegistry, LANDING_MEASURE, VIA_SLOT,
 };
 use serde::Serialize;
 
 use super::update::read_fold;
-use super::{complete_head, unix_ms, DeviceFold};
+use super::{unix_ms, DeviceFold};
 use crate::flow::intend::{self, event_env, event_record, next_dseq, EventCommon};
 use crate::flow::ledger_view::{decode_for_crossing, LocalFlowStore};
 use crate::flow::measures::{default_measures, MeasureRef, Registry};
@@ -47,14 +54,15 @@ use crate::flow::{
 };
 
 pub(in crate::flow) const HALT_USAGE: &str = "epr flow halt --why <one line> [--json] \
-    (stop peer landing on every device of yours; exit 0 sent, 3 recorded here and not sent, 2 not \
-    recorded. A device that is cut off stops when it next hears this one)";
+    (stop peer landing on every device of yours; exit 0 `epr peer serve` took it into a head it \
+    signed to announce, 3 recorded here and not sent, 2 not recorded. The answer says which devices \
+    hold it. A device that is cut off stops when it next hears this one)";
 pub(in crate::flow) const HALTS_USAGE: &str = "epr flow halts [--json] \
     (exit 0 clear, 3 halted, 1 unknown, 2 unreadable)";
 pub(in crate::flow) const UNHALT_USAGE: &str =
     "epr flow unhalt <halt-cid> --why <one line> [--json] \
     (lift one stop, by the CID `epr flow halts` prints; asks at a terminal for a typed code, which \
-    does not prove that a person acted; exit 0 sent, 3 recorded here and not sent, 2 refused)";
+    does not prove that a person acted; exit 0, 3 and 2 as for halt)";
 
 const HALTED: u8 = 3;
 const NOT_SENT: u8 = 3;
@@ -66,20 +74,30 @@ const NO_ROSTER: &str =
     "this workspace stands on no roster, so it cannot say which devices to hear";
 const NO_STORE: &str = "this device's head table names no served store, so the log read here may not \
     be the one that holds a stop; this ends when `epr peer serve` has run on this device's checkout";
+const NO_LOG: &str = "the flow log this device serves is gone. Put it back if there is a copy. If \
+    not, start `epr peer serve`: it begins an empty one and asks the other devices for their records";
+const NO_POLICY: &str = "the pool policy this device uses cannot be read, or names no \
+    `berth.channel.freshness_s`, so it cannot say which devices are silent; this ends when it can";
 const REFUSED_HERE: &str = "a record of its was refused or quarantined here, and `nacks` in this \
-    device's heads.json lists it. A refused one clears when this device's rules admit it and \
-    `epr peer serve`, restarted under them, lists that device's records again. A quarantined one \
-    stays until a person at this device acts: look at it in `quarantine` beside heads.json, stop \
-    `epr peer serve`, remove its CID from `nacks` and start it again";
-const NOT_FOLDED: &str = "the last head heard from it is not folded here; this ends when it is";
+    device's heads.json lists it. A refused one clears by itself only when this device's rules admit \
+    it, that device still offers it, and `epr peer serve`, restarted under those rules, lists that \
+    device's records again. Any other stays until a person at this device acts: look at it, on that \
+    device or, if quarantined, in `quarantine` beside heads.json; stop `epr peer serve`; remove its \
+    CID from `nacks`; start it again";
+const NOT_FOLDED: &str =
+    "a head heard from it is not folded here. This ends when that device is on, \
+    this one reaches it and the fold completes, or when the roster no longer admits that device";
 const NOT_COVERED: &str = "this device's flow log does not hold what its last fold from that \
     device recorded; restarting `epr peer serve` lists that device's records again";
 const OWN_LOG_LOST: &str = "this device's flow log does not hold what this device announced from \
-    it, so a stop recorded here may be lost. Only a person at this device ends this, in this order: \
-    stop `epr peer serve`; put the lost log back if there is one; record again with `epr flow halt` \
-    any stop the log in place lacks; remove `own_log` from heads.json; start `epr peer serve`. The \
-    table keeps the last 1,024 announced roots, so after that many more this check no longer sees \
-    the loss";
+    it, so a stop recorded here may be lost. A person at this device must act, in this order: stop \
+    `epr peer serve`; put the lost log back if there is one; record again with `epr flow halt` any \
+    stop the log in place lacks; remove `own_log` from heads.json; start `epr peer serve`. Left \
+    alone, this check stops seeing the loss after 1,024 more announced roots, and the stop is still \
+    lost";
+const OWN_LOG_UNSAID: &str = "this device has announced records, and its head table does not say \
+    from which flow log, so a stop recorded here may be lost; this ends when `epr peer serve` next \
+    announces";
 
 /// A stop that no unhalt names.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -92,6 +110,22 @@ pub(crate) struct Halt {
     pub why: String,
     /// When its device says it was recorded.
     pub at: Option<String>,
+    /// A device whose unhalt names it and does not count yet.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lift_not_counted: Option<String>,
+}
+
+impl Halt {
+    /// Why it stands although an unhalt names it, and what ends that.
+    pub(super) fn why_not_lifted(&self) -> Option<String> {
+        self.lift_not_counted.as_ref().map(|device| {
+            format!(
+                "an unhalt from {device} names it and does not count yet: this device has not folded \
+                 whole what {device} announced with it. It counts when `epr peer serve` has, or lift \
+                 the stop here with `epr flow unhalt`"
+            )
+        })
+    }
 }
 
 /// An admitted device whose last fold is not fresh.
@@ -115,6 +149,8 @@ pub(crate) struct Unknown {
 pub(crate) struct View {
     pub unknown: Vec<Unknown>,
     pub not_heard: Vec<NotHeard>,
+    /// The devices in the head table that the roster does not admit. They block nothing.
+    pub not_admitted: Vec<String>,
 }
 
 pub(super) fn named(device: Option<&str>) -> &str {
@@ -124,13 +160,17 @@ pub(super) fn named(device: Option<&str>) -> &str {
 /// Every halt in `records` that no unhalt names.
 ///
 /// Whatever names the measure and the kind `halt` halts, however malformed. An unhalt counts only
-/// with exactly one measure and one kind.
-pub(crate) fn standing<'a>(
-    records: impl IntoIterator<Item = (&'a Cid, &'a FlowRecord)>,
+/// with exactly one measure and one kind, and only when it is this device's own or lies inside the
+/// whole fold that `heads` records of the device it came from. `log` is `records`, indexed.
+pub(crate) fn standing(
+    records: &[(u64, Cid, FlowRecord)],
+    log: &LeaseStore,
+    heads: &HeadTable,
 ) -> Vec<Halt> {
     let mut halts = BTreeMap::new();
     let mut lifted = BTreeSet::new();
-    for (cid, record) in records {
+    let mut not_counted = BTreeMap::new();
+    for (offset, cid, record) in records {
         let FlowRecord::Event(event) = record else {
             continue;
         };
@@ -148,11 +188,38 @@ pub(crate) fn standing<'a>(
             let cid = original_cid(cid, event);
             halts.entry(cid).or_insert_with(|| halt(&cid, event));
         } else if measures.len() == 1 && kinds == ["unhalt"] {
-            lifted.insert(event.resource);
+            match via_device(event) {
+                Some(device)
+                    if whole_until(log, heads, device).is_none_or(|end| *offset >= end) =>
+                {
+                    not_counted.insert(event.resource, device);
+                }
+                _ => {
+                    lifted.insert(event.resource);
+                }
+            }
         }
     }
     halts.retain(|cid, _| !lifted.contains(cid));
+    for (cid, halt) in &mut halts {
+        halt.lift_not_counted = not_counted.get(cid).map(ToString::to_string);
+    }
     halts.into_values().collect()
+}
+
+/// Where in the log the last whole fold of `device` ends, when the log still agrees with it.
+fn whole_until(log: &LeaseStore, heads: &HeadTable, device: &str) -> Option<u64> {
+    let head = heads.devices.get(device)?;
+    let end = head.coverage?.log_offset;
+    is_covered(log.fold_coverage(device, head)).then_some(end)
+}
+
+/// Whether the log holds what the fold recorded. Incomplete only means that more has arrived since.
+fn is_covered(coverage: FoldCoverageState) -> bool {
+    matches!(
+        coverage,
+        FoldCoverageState::Complete | FoldCoverageState::Incomplete
+    )
 }
 
 /// The CID the event had on its own device, before a fold here added `via:`.
@@ -187,6 +254,7 @@ fn halt(cid: &Cid, event: &FlowEvent) -> Halt {
             .get("at")
             .and_then(|raw| intend::unix_slot_ms(raw))
             .and_then(rfc3339_ms),
+        lift_not_counted: None,
     }
 }
 
@@ -211,6 +279,12 @@ pub(crate) fn view(
             cause: NO_STORE,
         });
     }
+    if freshness_s.is_none() {
+        view.unknown.push(Unknown {
+            device: None,
+            cause: NO_POLICY,
+        });
+    }
     // An unreadable budget vouches for nobody.
     let fresh_ms = freshness_s.unwrap_or(0).saturating_mul(1000);
     for &device in others {
@@ -232,81 +306,130 @@ pub(crate) fn view(
             });
         }
     }
-    if !heads.own_log.iter().all(|logged| counted(log, logged)) {
+    if !log.holds_own(heads) {
         view.unknown.push(Unknown {
             device: None,
-            cause: OWN_LOG_LOST,
+            cause: if heads.own_log.is_empty() {
+                OWN_LOG_UNSAID
+            } else {
+                OWN_LOG_LOST
+            },
         });
     }
+    let in_table = heads.devices.keys().chain(heads.channel.advertised.keys());
+    let in_table: BTreeSet<_> = in_table.chain(heads.nacks.keys()).collect();
+    view.not_admitted = in_table
+        .into_iter()
+        .filter(|device| !others.contains(&device.as_str()))
+        .cloned()
+        .collect();
     view
-}
-
-/// Whether `logged` counted this log: the log holds the event it names where it says.
-fn counted(log: &LeaseStore, logged: &OwnAnnounce) -> bool {
-    let Some(at) = logged.events.checked_sub(1) else {
-        return true;
-    };
-    usize::try_from(at)
-        .ok()
-        .and_then(|at| log.events.get(at))
-        .is_some_and(|cid| logged.last.as_deref() == Some(cid.to_string().as_str()))
 }
 
 /// Why something `device` sent, or announced, is known not to be readable here.
 fn unreadable(log: &LeaseStore, heads: &HeadTable, device: &str) -> Option<&'static str> {
+    // `unrelated` holds only valid station records. Their one measure is the station's, so none can
+    // be a stop, which names the landing measure.
     let nacked = heads.nacks.get(device).is_some_and(|nacks| {
-        !(nacks.refused.is_empty() && nacks.unrelated.is_empty() && nacks.quarantined.is_empty())
+        !nacks.refused.is_subset(&nacks.unrelated) || !nacks.quarantined.is_empty()
     });
     if nacked {
         return Some(REFUSED_HERE);
     }
-    match complete_head(heads, device) {
+    let heard = heads.channel.advertised.get(device);
+    match heads.devices.get(device) {
         // Never heard at all is silence. Heard and not folded is not.
-        None => (heads.devices.contains_key(device)
-            || heads.channel.advertised.contains_key(device))
-        .then_some(NOT_FOLDED),
-        Some(head) => match log.fold_coverage(device, head) {
-            // Incomplete only means that more has arrived since.
-            FoldCoverageState::Complete | FoldCoverageState::Incomplete => None,
-            FoldCoverageState::Legacy | FoldCoverageState::Inapplicable { .. } => Some(NOT_COVERED),
-        },
+        None => heard.is_some().then_some(NOT_FOLDED),
+        Some(head) if heard != Some(&head.seq) => Some(NOT_FOLDED),
+        Some(head) => (!is_covered(log.fold_coverage(device, head))).then_some(NOT_COVERED),
     }
+}
+
+/// The stops that stand and what is in doubt, by the head table in `fold` and `log`, which was read
+/// after it from the store that table names. `indexed` is `log`, indexed.
+pub(super) fn reading(
+    fold: &DeviceFold,
+    log: &FlowRecordPrefix,
+    indexed: &LeaseStore,
+) -> (Vec<Halt>, View) {
+    let none = HeadTable::default();
+    let heads = fold.heads.as_ref().unwrap_or(&none);
+    let mut view = view(indexed, heads, &fold.others(), unix_ms(), fold.freshness_s);
+    if heads
+        .store
+        .as_ref()
+        .is_some_and(|store| !store.log.is_file())
+    {
+        view.unknown.push(Unknown {
+            device: None,
+            cause: NO_LOG,
+        });
+    }
+    if fold.me.is_none() {
+        // Without a roster no device can be said to be off it.
+        view.not_admitted.clear();
+        view.unknown.push(Unknown {
+            device: None,
+            cause: NO_ROSTER,
+        });
+    }
+    (standing(&log.records, indexed, heads), view)
 }
 
 /// The flow log at `root` as it stands on disk, envelopes and all, since offsets and positions count
 /// every record. Creates nothing and advances no cache. An absent log is an empty one.
 pub(super) fn read_log(root: &Path) -> FlowResult<FlowRecordPrefix> {
+    let mut log = FlowRecordPrefix {
+        end_offset: 0,
+        records: Vec::new(),
+    };
+    read_on(root, &mut log)?;
+    Ok(log)
+}
+
+/// Add to `log` what was written to the flow log at `root` since it was read.
+pub(super) fn read_on(root: &Path, log: &mut FlowRecordPrefix) -> FlowResult<()> {
     let path = plane::flows_path(root)?;
-    let text = match std::fs::read_to_string(&path) {
+    let text = match since(&path, log.end_offset) {
         Ok(text) => text,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(source) => return Err(FlowError::Read { path, source }),
     };
-    let mut end_offset = 0_u64;
     let mut starts = Vec::new();
     for line in text.split_inclusive('\n') {
         if !line.trim().is_empty() {
-            starts.push(end_offset);
+            starts.push(log.end_offset);
         }
-        end_offset = end_offset.saturating_add(u64::try_from(line.len()).unwrap_or(u64::MAX));
+        let length = u64::try_from(line.len()).unwrap_or(u64::MAX);
+        log.end_offset = log.end_offset.saturating_add(length);
     }
-    let records = starts
-        .into_iter()
-        .zip(decode_for_crossing(&text)?)
-        .map(|(start, (cid, record))| (start, cid, record))
-        .collect();
-    Ok(FlowRecordPrefix {
-        end_offset,
-        records,
-    })
+    log.records.extend(
+        starts
+            .into_iter()
+            .zip(decode_for_crossing(&text)?)
+            .map(|(start, (cid, record))| (start, cid, record)),
+    );
+    Ok(())
 }
 
-pub(super) fn indexed(log: &FlowRecordPrefix) -> LeaseStore {
+/// The text of the file at `path` from `start` to its end. A writer holds the file's lock for its
+/// whole batch, so an end taken under the shared lock is never inside a line.
+fn since(path: &Path, start: u64) -> std::io::Result<String> {
+    let mut file = File::open(path)?;
+    file.lock_shared()?;
+    let end = file.metadata()?.len();
+    file.unlock()?;
+    let length = end
+        .checked_sub(start)
+        .ok_or_else(|| std::io::Error::other("the flow log was cut short while it was read"))?;
+    file.seek(SeekFrom::Start(start))?;
+    let mut text = String::new();
+    file.take(length).read_to_string(&mut text)?;
+    Ok(text)
+}
+
+pub(crate) fn indexed(log: &FlowRecordPrefix) -> LeaseStore {
     LeaseStore::from_records_with_offsets(log.end_offset, log.records.iter().cloned())
-}
-
-pub(super) fn standing_in(log: &FlowRecordPrefix) -> Vec<Halt> {
-    standing(log.records.iter().map(|(_, cid, record)| (cid, record)))
 }
 
 /// The head this device first announced with `record` in it.
@@ -319,8 +442,7 @@ fn first_announced(log: &LeaseStore, heads: &HeadTable, record: &str) -> Option<
         .own_log
         .iter()
         .find(|logged| {
-            usize::try_from(logged.events).is_ok_and(|events| events > index)
-                && counted(log, logged)
+            usize::try_from(logged.events).is_ok_and(|events| events > index) && log.counted(logged)
         })
         .map(|logged| logged.seq)
 }
@@ -380,6 +502,8 @@ struct Recorded {
     kind: &'static str,
     /// The new record's CID.
     cid: String,
+    /// Whether `epr peer serve` took it into a head it signed to announce, and some other device may
+    /// take it. Whether one has is in `devices`.
     sent: bool,
     /// Why it is not sent.
     not_sent: Option<String>,
@@ -405,7 +529,11 @@ impl Recorded {
         let mut lines = vec![
             format!("{} recorded here: {}", self.kind, self.cid),
             match &self.not_sent {
-                None => "announced to your other devices".into(),
+                None => {
+                    "`epr peer serve` took it into a head it signed to announce; the devices that \
+                         hold it read `folded`"
+                        .into()
+                }
                 Some(why) => format!("NOT SENT: {why}"),
             },
         ];
@@ -430,6 +558,15 @@ pub(super) fn print_not_heard(devices: &[NotHeard]) {
             "not heard: {} (last folded {}); a stop it holds is not known here yet",
             silent.device,
             silent.since.as_deref().unwrap_or("never")
+        );
+    }
+}
+
+pub(super) fn print_not_admitted(devices: &[String]) {
+    for device in devices {
+        println!(
+            "not admitted: {device} is in this device's head table and the roster does not admit it; \
+             a stop it holds that was never folded here is not known"
         );
     }
 }
@@ -462,8 +599,9 @@ fn checked_why(raw: &str) -> FlowResult<&str> {
     Ok(raw)
 }
 
-/// Append one `halt` or `unhalt` to the store at `root`; `on` is the halt an unhalt names.
-fn append(root: &Path, kind: &'static str, on: Option<Cid>, why: &str) -> FlowResult<Cid> {
+/// Append one `halt` or `unhalt` to the store `fold` serves; `on` is the halt an unhalt names.
+fn append(fold: &DeviceFold, kind: &'static str, on: Option<Cid>, why: &str) -> FlowResult<Cid> {
+    let root = fold.root.as_path();
     let receiver = repository_agent(root)?;
     let scope = repository_scope(root)?;
     let author =
@@ -479,18 +617,23 @@ fn append(root: &Path, kind: &'static str, on: Option<Cid>, why: &str) -> FlowRe
         .and_then(|(registry, measure)| registry.declared_unit(&measure));
 
     let mut store = LocalFlowStore::open(root)?.transaction()?;
-    // `dseq` and `at` keep two halts with the same words apart, so that no unhalt names both.
+    // `device`, `dseq` and `at` keep two halts with the same words apart, on one device or on two, so
+    // that no unhalt names both.
     let dseq = next_dseq(&store.records()?);
+    let own = fold.heads.as_ref().and_then(|heads| heads.own.as_ref());
+    let device = fold.me.as_ref().or(own.map(|head| &head.device));
+    let env = [
+        ("at".to_string(), intend::unix_seconds_millis()),
+        ("dseq".to_string(), dseq.to_string()),
+        ("why".to_string(), why.to_string()),
+    ];
     let event = event_record(
         kind,
         ReaVerb::Cite,
         on.unwrap_or(scope),
         Vec::new(),
-        [
-            ("at".to_string(), intend::unix_seconds_millis()),
-            ("dseq".to_string(), dseq.to_string()),
-            ("why".to_string(), why.to_string()),
-        ],
+        env.into_iter()
+            .chain(device.map(|device| ("device".to_string(), device.clone()))),
         &EventCommon {
             provider: &provider,
             receiver: &receiver,
@@ -500,7 +643,22 @@ fn append(root: &Path, kind: &'static str, on: Option<Cid>, why: &str) -> FlowRe
             attribution: &attribution,
         },
     );
-    Ok(store.append(event)?)
+    append_crossing(&mut store, event)
+}
+
+/// Append a stop, or an unhalt, only when it crosses whatever the policy says. One that stayed here
+/// would stop this device and no other.
+fn append_crossing(store: &mut impl FlowStore, record: FlowRecord) -> FlowResult<Cid> {
+    let no_policy = CrossingAllowList::new(
+        std::iter::empty::<(String, Vec<String>)>(),
+        &ShapeRegistry::none(),
+    );
+    if !matches!(&record, FlowRecord::Event(event) if no_policy.admits(event)) {
+        return Err(FlowError::Unavailable(
+            "nothing was recorded: the record would not cross to your other devices".into(),
+        ));
+    }
+    Ok(store.append(record)?)
 }
 
 /// Wait until this device has announced `record`, or say why it is not on its way to the others.
@@ -567,7 +725,7 @@ fn recorded(root: &Path, kind: &'static str, cid: &Cid) -> Recorded {
             let log = indexed(&log);
             not_heard = view(&log, heads, &fold.others(), unix_ms(), fold.freshness_s).not_heard;
             devices = receptions(&log, heads, &fold, &cid);
-            if let Some(why) = nobody_takes_it(fold.me.as_deref(), devices.len(), not_heard.len()) {
+            if let Some(why) = nobody_takes_it(fold.me.as_deref(), &devices, &not_heard) {
                 not_sent.get_or_insert_with(|| why.into());
             }
         }
@@ -586,18 +744,32 @@ fn recorded(root: &Path, kind: &'static str, cid: &Cid) -> Recorded {
 }
 
 /// Why an announced record still reaches no other device, as far as this one can tell.
-fn nobody_takes_it(me: Option<&str>, others: usize, not_heard: usize) -> Option<&'static str> {
+fn nobody_takes_it(
+    me: Option<&str>,
+    devices: &[Reception],
+    not_heard: &[NotHeard],
+) -> Option<&'static str> {
+    let mut heard = devices.iter().filter(|device| {
+        not_heard
+            .iter()
+            .all(|silent| silent.device != device.device)
+    });
     if me.is_none() {
         Some(
             "this device stands on no roster it can read, so no other device is known to accept its \
              records",
         )
-    } else if others == 0 {
+    } else if devices.is_empty() {
         Some("the roster admits no other device of yours, so there is none to send it to")
-    } else if not_heard == others {
+    } else if not_heard.len() == devices.len() {
         Some(
             "this device has not heard any of your other devices of late, so it may be cut off; the \
              record takes effect on each when that device next hears this one",
+        )
+    } else if heard.all(|device| device.state == "refused") {
+        Some(
+            "every other device heard of late refused the record; run the same command on each of \
+             them",
         )
     } else {
         None
@@ -622,9 +794,9 @@ pub(in crate::flow) fn run_halt(args: &[String]) -> FlowResult<ExitCode> {
         return Err(usage_error("halt needs --why and nothing else", HALT_USAGE));
     }
     let why = checked_why(why)?;
-    let root = served(&global.root)?.root;
-    let cid = append(&root, "halt", None, why)?;
-    recorded(&root, "halt", &cid).answer(global.json)
+    let fold = served(&global.root)?;
+    let cid = append(&fold, "halt", None, why)?;
+    recorded(&fold.root, "halt", &cid).answer(global.json)
 }
 
 /// `epr flow unhalt`.
@@ -641,9 +813,10 @@ pub(in crate::flow) fn run_unhalt(args: &[String]) -> FlowResult<ExitCode> {
         return Err(usage_error("unhalt needs one CID and --why", UNHALT_USAGE));
     }
     let why = checked_why(why)?;
-    let root = served(&global.root)?.root;
-    let log = read_log(&root)?;
-    let Some(halt) = standing_in(&log)
+    let fold = served(&global.root)?;
+    let log = read_log(&fold.root)?;
+    let Some(halt) = reading(&fold, &log, &indexed(&log))
+        .0
         .into_iter()
         .find(|halt| halt.cid == *target)
     else {
@@ -672,8 +845,8 @@ pub(in crate::flow) fn run_unhalt(args: &[String]) -> FlowResult<ExitCode> {
             "nothing was lifted: the typed characters are not the halt's".into(),
         ));
     }
-    let cid = append(&root, "unhalt", Some(cid), why)?;
-    recorded(&root, "unhalt", &cid).answer(global.json)
+    let cid = append(&fold, "unhalt", Some(cid), why)?;
+    recorded(&fold.root, "unhalt", &cid).answer(global.json)
 }
 
 fn line(halt: &Halt) -> String {
@@ -683,7 +856,10 @@ fn line(halt: &Halt) -> String {
         named(halt.device.as_deref()),
         halt.at.as_deref().unwrap_or("an unstated time"),
         halt.why
-    )
+    ) + &halt
+        .why_not_lifted()
+        .map(|why| format!("\n  {why}"))
+        .unwrap_or_default()
 }
 
 /// One standing halt, and how the others stand with it when it was recorded here.
@@ -703,6 +879,7 @@ struct HaltsAnswer {
     halts: Vec<Standing>,
     unknown: Vec<Unknown>,
     not_heard: Vec<NotHeard>,
+    not_admitted: Vec<String>,
 }
 
 /// `epr flow halts`. Writes nothing.
@@ -719,14 +896,8 @@ pub(in crate::flow) fn run_halts(args: &[String]) -> FlowResult<ExitCode> {
     let heads = fold.heads.clone().unwrap_or_default();
     let log = read_log(&fold.root)?;
     let store = indexed(&log);
-    let mut view = view(&store, &heads, &fold.others(), unix_ms(), fold.freshness_s);
-    if fold.me.is_none() {
-        view.unknown.push(Unknown {
-            device: None,
-            cause: NO_ROSTER,
-        });
-    }
-    let halts: Vec<Standing> = standing_in(&log)
+    let (halts, view) = reading(&fold, &log, &store);
+    let halts: Vec<Standing> = halts
         .into_iter()
         .map(|halt| Standing {
             devices: if halt.device.is_none() {
@@ -749,6 +920,7 @@ pub(in crate::flow) fn run_halts(args: &[String]) -> FlowResult<ExitCode> {
         halts,
         unknown: view.unknown,
         not_heard: view.not_heard,
+        not_admitted: view.not_admitted,
     };
     if global.json {
         println!("{}", serde_json::to_string_pretty(&answer)?);
@@ -769,6 +941,7 @@ pub(in crate::flow) fn run_halts(args: &[String]) -> FlowResult<ExitCode> {
         );
     }
     print_not_heard(&answer.not_heard);
+    print_not_admitted(&answer.not_admitted);
     Ok(code)
 }
 
