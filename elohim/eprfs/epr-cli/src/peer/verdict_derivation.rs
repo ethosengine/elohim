@@ -42,11 +42,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::artifact::gate_produce::{carried_key, carried_project, is_measure};
 use crate::artifact::gate_use::full_keyed_pass;
-
-/// The signature domain brit signs a derivation note body under.
-pub(crate) const DERIVATION_DOMAIN: &[u8] = b"brit:derivation@2:";
-/// The only note epoch this reader knows.
-pub(crate) const DERIVATION_EPOCH: u16 = 2;
+pub(super) use crate::derivation_note::hex;
+use crate::derivation_note::{
+    computed_by_names, FrameEpoch, SignedNote, DERIVATION_DOMAIN, DERIVATION_EPOCH,
+};
 
 const METHOD_SLOT: &str = "env:derivationMethod=";
 const INPUT_SLOT: &str = "env:derivationInput=";
@@ -125,59 +124,6 @@ pub(crate) struct UnderGrant {
     /// As [`VerifiedDerivation::signer_binding`].
     pub signer_binding: String,
     pub carry: String,
-}
-
-/// A CBOR byte string, refusing any other major type.
-struct NoteBytes(Vec<u8>);
-
-impl<'de> Deserialize<'de> for NoteBytes {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        struct Visitor;
-        impl serde::de::Visitor<'_> for Visitor {
-            type Value = NoteBytes;
-            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-                f.write_str("a byte string")
-            }
-            fn visit_bytes<E: serde::de::Error>(self, v: &[u8]) -> Result<NoteBytes, E> {
-                Ok(NoteBytes(v.to_vec()))
-            }
-            fn visit_byte_buf<E: serde::de::Error>(self, v: Vec<u8>) -> Result<NoteBytes, E> {
-                Ok(NoteBytes(v))
-            }
-        }
-        deserializer.deserialize_byte_buf(Visitor)
-    }
-}
-
-/// A note frame read for its epoch alone, whatever else it carries: a newer writer's frame may
-/// carry fields this reader does not know, and is held for that epoch, never refused as invalid.
-#[derive(Deserialize)]
-struct FrameEpoch {
-    epoch: u64,
-}
-
-/// The stored derivation note at the current epoch. Unknown fields are refused: a field this
-/// reader cannot see may narrow what the note means, and the frame is outside the signature, so it
-/// has no `ext` namespace (a frame-level `ext` is refused too).
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct SignedNote {
-    epoch: u16,
-    scheme: u16,
-    key: NoteBytes,
-    sig: NoteBytes,
-    body: NoteBytes,
-}
-
-pub(super) fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
-}
-
-/// ark's `signed_by`: `computedBy` names the signer as its multikey hex (`ed01` + key) or as the
-/// bare public key hex, case ignored.
-fn computed_by_names(computed_by: &str, signer: &Multikey) -> bool {
-    let agent = computed_by.to_ascii_lowercase();
-    agent == hex(signer.as_bytes()) || agent == hex(signer.key_bytes())
 }
 
 /// The CID of the tree whose one entry is `result.json` holding `result`.
