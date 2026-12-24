@@ -41,3 +41,9 @@ Keep unresolved human choices with their authors. Can a worker decline filming w
 Package verification passed 2,534 checks. The three focused scan tests passed. The Gherkin gate parsed 319 features and the seam-guidance contracts passed. Values Forward passed citation verification in both checkouts. The exercise links to an unregistered story section, checked directly. Sealing the exercise found zero outgoing citation envelopes.
 
 The wider genesis-a2o gate stopped at lint with 296 errors and 563 warnings outside these revisions. The workspace lacked a package-local node_modules directory. No lint rules were changed. The Values Forward path has ambiguous project coverage and the relay path has no assigned gate. No overall gate or publication approval is claimed.
+
+## Final review record
+
+The independent Librarian cleared the branch through `d648ddfc01` after rechecking the restored seeder guide, the corrected CPU shares and the links to their tests. The [runtime evidence](guides.md#why-cpu-requests-and-limits-differ) explains why the scheduler request and the throttle limit differ. The six preservation cases include one deliberately absent section. All other local destinations in this report package resolved.
+
+The main checkout’s memory-ceremony gate passed. It ran 349 Rust tests, the hook suite (289 tests with two skips), ten audit assertions and eleven Cucumber scenarios covering 57 steps. Its 2,425 seconds exceeded the 1,200-second cycle threshold. This software check and the historical handoff scores answer different questions. The existing memory ceremony stays in place.
