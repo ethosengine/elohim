@@ -1586,7 +1586,10 @@ export function recipeProgramInventoryAt(root, commit, recipe, options = {}) {
       paths.add(binding.manifest);
       reviewed.set(binding.manifest, 'binding');
       for (const name of ['NODE_OPTIONS', 'NODE_PATH', 'BASH_ENV', 'ENV']) refusedEnv.add(name);
-      try { suiteView = tsInventory(root, commit, binding, immutableEnv, options.inventorySpawn); }
+      try {
+        const view = tsInventory(root, commit, binding, immutableEnv, options.inventorySpawn);
+        suiteView = { ...view, digest: view.judge };
+      }
       catch (error) { unresolved.add(binding.project + ': ' + error.message.split('\n')[0]); }
     }
     const steps = closure.programs.steps;

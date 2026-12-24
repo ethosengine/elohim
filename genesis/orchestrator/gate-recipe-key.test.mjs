@@ -11,7 +11,7 @@ import { test } from 'node:test';
 import { pyLauncher, pythonEntries, pythonMatcher } from './gate-python.mjs';
 import { MEASURE_PROJECTS } from './pipeline-registry.mjs';
 import { shimBytes, treeGraphs, treeViewInventory } from './gate-tree-view.mjs';
-import { checkTsAncestors, passedScenarios, tsGates, tsLauncher, tsMatcher, tsPackages, tsViewDigest } from './gate-typescript.mjs';
+import { checkTsAncestors, judgeEntries, passedScenarios, tsGates, tsLauncher, tsMatcher, tsPackages, tsViewDigest } from './gate-typescript.mjs';
 import assert from 'node:assert/strict';
 import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
@@ -1689,6 +1689,21 @@ test('a measurement has one package digest whether or not esbuild ran its instal
   assert.equal(digests[0], digests[1]);
   writeFileSync(join(root, store('esbuild'), 'esbuild/package.json'), JSON.stringify({ name: 'esbuild', version: '1.0.0', main: 'x' }));
   assert.notEqual(tsPackages(root, gate, lock).digest, digests[0]);
+});
+
+test('a measured feature may change under one judge, and nothing else in its view may', () => {
+  const gate = tsGates.find(row => row.measure);
+  const measured = [gate.measure.feature, gate.measure.steps].map(name => gate.dir + '/' + name);
+  const paths = [...measured, 'genesis/a2o/cucumber.mjs', 'genesis/orchestrator/gate-typescript.mjs', 'genesis/orchestrator/sprint-forecast.mjs', 'pnpm-lock.yaml'];
+  const rows = changed => paths.map(path => ({ path, mode: '100644', oid: path === changed ? 'b' : 'a' }));
+  const judge = changed => tsViewDigest(gate, judgeEntries(gate, rows(changed)), gate.packages);
+  const key = changed => tsViewDigest(gate, rows(changed), gate.packages);
+  for (const path of paths) {
+    assert.equal(judge(path) === judge(), measured.includes(path), path);
+    assert.notEqual(key(path), key(), path);
+  }
+  const typed = tsGates.find(row => row.project === 'epr-ts');
+  assert.deepEqual(judgeEntries(typed, rows()), rows());
 });
 
 test('a measurement counts only the declared number of passed scenarios', () => {

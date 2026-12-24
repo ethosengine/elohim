@@ -138,7 +138,18 @@ export function tsInventory(root, commit, gate, env = gitEnv(), spawn = spawnSyn
     }
   }
   const { closure, digest } = tsPackages(root, gate, blobAt(root, commit, 'pnpm-lock.yaml', env, spawn));
-  return { entries, closure, digest: verifyTools(gate, entries, digest) };
+  return { entries, closure, digest: verifyTools(gate, entries, digest), judge: verifyTools(gate, judgeEntries(gate, entries), digest) };
+}
+
+/**
+ * The view's rows that decide how a result is reached. A measurement's feature and step file are what
+ * it measures, as a crate's sources are for its tests: a carrier may run a candidate that changes
+ * them, and nothing else in the view. `digest`, which keys the result, still covers both files.
+ */
+export function judgeEntries(gate, entries) {
+  if (!gate.measure) return entries;
+  const measured = new Set([gate.measure.feature, gate.measure.steps].map(name => a2o + '/' + name));
+  return entries.filter(row => !measured.has(row.path));
 }
 
 /**
