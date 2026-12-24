@@ -5421,3 +5421,28 @@ to show that it is gone. The probe's logs were in a temporary folder and are not
 
 **Done when** a test on the released epr kills and restarts a peer at least 50 times and every sibling folds a new event
 within 60 s of each restart, or the cause of a failure is found and repaired.
+
+## Row 307 — new coordinators can exhaust the memory of a small alpha peer (OPEN; owner: Ethosengine; 2026-12-24)
+
+gertrude, eve and susan run a conductor with a limit of 1.875 GiB. When DNA build 1578 brought two new coordinators, the
+kernel stopped a conductor for memory three times that morning:
+
+- **Live swap.** gertrude applied both at 09:36:24Z and was stopped about 09:37:41Z. Her next start put the old ones back.
+  susan and eve were not reached. The swap stage only warns, so the build read SUCCESS while the fleet ran two versions.
+- **First start after Edge 2022.** gertrude (about 11:04Z) and eve (about 11:06Z) had started and swapped, and were stopped
+  as their cells came up. gertrude's own meter read 1.42 GiB, still rising, within 27 s of the stop.
+- **Second start.** Both passed. gertrude peaked at 1.76 GiB at 11:38Z and fell to 1.23; eve peaked at 1.42 and fell to 1.10.
+  All seven peers were healthy at 11:46Z.
+
+The margin was small before this change: gertrude read 1.80 GiB in ordinary running on 2026-12-23 at about 20:15Z.
+
+What is not known is the cause of the peak. Two readings fit and neither is proven. The first load of a new coordinator may
+compile it, and the compiled form may be kept for the next start. The two peers that were stopped also hold the full arc;
+susan (arc 0, same limit) and jessica (full arc, 2.5 GiB) passed. Arc alone does not explain it, because gertrude passed
+the same step at 10:10Z with the old coordinators at about 1.2 GiB. `arc-shrink-ineffective-memory-soak.md` records that
+arc 0 did not bound memory in a soak, so this row does not propose it.
+
+A higher limit for gertrude and eve is the steward's decision and was asked on 2026-12-24. Node shem had about 65 GiB available.
+
+**Done when** the swap defers a peer whose free memory is below a measured need, a stopped rollout shows in the build result,
+and a measurement says what the peak is made of. Trying one coordinator at a time is a cheap first test.
