@@ -5385,3 +5385,25 @@ use one id for both and do not show it.
 
 **Done when** the projected action can be found by the entry hash that the signal already carries, stored rows are
 brought along, and a test uses the two ids that the coordinator really writes.
+
+## Row 304 — a declined carried run does not tell the asker why (OPEN; owner: Ethosengine; measure-runs-on-a-peer/F4, 2026-12-24)
+
+When a runner declines a carried run, the asker reads one word, such as `key`. On 2026-12-24 at 02:13Z the cause was "module
+tsx is not installed", and it stood only in the runner's job log on the other device. Both sides spent a round comparing
+keys. The ThinkPad asked for the cause in the record.
+
+In the same way, an asker whose restricted path held no `just` learned it only when the finished answer was judged, after
+the runner had done the work.
+
+- **Done means** the decline record carries one bounded, printable line: the reason, or the name of the first key field that
+  differs. An ask refuses at its start when a tool it needs is not on its restricted path. Each has a test.
+- A rehearsal that runs install, key, start check, preflight, measure and end check in the runner's own stripped
+  environment found one defect before a live round did. It is a scratch script; consider a `carry rehearse` command.
+
+## Row 305 — a berth note test fails when the device is busy (OPEN; owner: Ethosengine; 2026-12-24)
+
+`test_a_malformed_proposal_is_an_ordinary_note` in `.claude/hooks/tests/test_berth_note_inject.py` failed once inside
+`just gate agentic-tools` with a load of 14, and passed 12 of 12 times alone. The hook gives berth 0.9 s
+(`BERTH_TIMEOUT_S`) and then shows nothing, by design. That this limit was the cause is inferred, not captured.
+
+- **Done means** the test can give berth more time, by a setting that is read only under the test, and passes under load.
