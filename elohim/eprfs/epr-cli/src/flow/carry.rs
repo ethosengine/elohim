@@ -1481,7 +1481,7 @@ pub(crate) fn carried_by(
                     && claim.carrier.as_deref() == carrier
                     && claim.project == project
                     && claim.closure == closure
-                    && miss_event_commit(records, &claim.miss) == Some(commit)
+                    && miss_event_commit(records, me, &claim.miss) == Some(commit)
             })
         }
         _ => false,
@@ -1511,13 +1511,21 @@ pub fn sibling_declines(
     project: &str,
     closure: &str,
 ) -> Vec<SiblingDecline> {
+    // A sibling names the miss by the id its folded copy has.
+    let folded = me.and_then(|me| {
+        records.iter().find_map(|(cid, record)| match record {
+            FlowRecord::Event(event) if cid.to_string() == miss => misses::folded_id(event, me),
+            _ => None,
+        })
+    });
     let mut declines: Vec<(Option<u64>, SiblingDecline)> = records
         .iter()
         .filter_map(|(cid, record)| match record {
             FlowRecord::Event(event) => claim_from_event(*cid, event, admits, me),
             _ => None,
         })
-        .filter(|claim| claim.miss == miss && claim.project == project && claim.closure == closure)
+        .filter(|claim| claim.miss == miss || Some(&claim.miss) == folded.as_ref())
+        .filter(|claim| claim.project == project && claim.closure == closure)
         .filter_map(|claim| {
             Some((
                 claim.dseq,
@@ -1637,14 +1645,21 @@ pub(crate) fn check_publication(
 }
 
 /// The one commit named by the miss event `miss`, or `None` when the event is absent or its commit
-/// slot is absent or ambiguous. Carry readers and carrier writers share this resolution so a claim
+/// slot is absent or ambiguous. A sibling's claim names this device's own miss by its folded id, so
+/// `me` finds that one too. Carry readers and carrier writers share this resolution so a claim
 /// cannot bind to one interpretation of its miss while admission reads another.
 pub(crate) fn miss_event_commit<'a>(
     records: &'a [(Cid, FlowRecord)],
+    me: Option<&str>,
     miss: &str,
 ) -> Option<&'a str> {
+    let named = |cid: &Cid, event: &FlowEvent| {
+        cid.to_string() == miss
+            || (event.classified_as.first().map(String::as_str) == Some("dev-landing:misses")
+                && me.and_then(|me| misses::folded_id(event, me)).as_deref() == Some(miss))
+    };
     records.iter().find_map(|(cid, record)| match record {
-        FlowRecord::Event(event) if cid.to_string() == miss => {
+        FlowRecord::Event(event) if named(cid, event) => {
             let prefix = format!("{ENV_SLOT_PREFIX}commit=");
             let mut commits = event
                 .classified_as
