@@ -34,7 +34,7 @@ import {
   planAttestations,
   rawCid,
   readBuildNote,
-  britWriterEnv, WRITER_BUILD_EPOCH,
+  britWriterEnv, ciHardware, WRITER_BUILD_EPOCH,
   readCommitNote,
   unverifiableNotes,
 } from './scripts/brit-attest.mjs';
@@ -771,6 +771,79 @@ test('only a gate branch relays a bounded receipt and later build provenance ref
   writeFileSync(w.graphPath, JSON.stringify(input));
   assert.equal(run(hardware), false);
 });
+
+/** The graphs of one commit's feature run and of its later dev run, as Jenkins archives them. */
+function runGraph(w, branch, number, result, observed) {
+  return { commitSha: w.sha, branch, buildNumber: number, results: { 'elohim-edge': {
+    result, duration: 1000, buildNumber: number + 1,
+    url: `https://jenkins/job/elohim-edge/job/${branch}/${number + 1}/`,
+    ...(observed ? { sponsoredGate: { receipt: '{"key":"k"}', branch } } : {}),
+  } } };
+}
+
+test('a feature run never replaces the verdict of dev or of an unnamed run, and dev replaces a feature verdict', async t => {
+  const w = workspace();
+  const stub = installStub(t);
+  const tree = w.git('rev-parse', `${w.sha}^{tree}`);
+  const over = async (incoming, held, note = {}) => {
+    const { args } = planAttestations(held, { ...ctx, commit: w.sha, tree }).planned[0];
+    stub.set({ GET: 'hit', PUT: 'ok' });
+    stub.getJson(getJson({ ...signedAt(w.sha), inputsHash: tree, success: flag(args, '--success') === 'true',
+      hardwareProfile: flag(args, '--hardware'), ...note }));
+    writeFileSync(w.graphPath, JSON.stringify(incoming));
+    const { report, text } = await attest(w, stub);
+    return { puts: puts(stub).length, present: report.present.length, deferred: report.deferred.length, text };
+  };
+  const feature = runGraph(w, 'PR-220', 1, 'SUCCESS', true);
+  for (const result of ['FAILURE', 'SUCCESS']) {
+    const held = await over(feature, runGraph(w, 'dev', 2800, result));
+    assert.deepEqual([held.puts, held.present, held.deferred], [0, 0, 1], held.text);
+    assert.match(held.text, /holds the verdict of https:.*\/job\/dev\/2801\/; a run of PR-220 does not replace it/);
+  }
+  const unnamed = await over(feature, feature, { hardwareProfile: '{"runner":"jenkins"}' });
+  assert.deepEqual([unnamed.puts, unnamed.deferred], [0, 1], unnamed.text);
+
+  // Dev's note already keeps this observation: nothing to add, whatever verdict it holds.
+  const { sponsoredGate } = JSON.parse(flag(planAttestations(feature, ctx).planned[0].args, '--hardware'));
+  const dev = runGraph(w, 'dev', 2800, 'FAILURE');
+  const kept = { ...JSON.parse(flag(planAttestations(dev, ctx).planned[0].args, '--hardware')), sponsoredGate };
+  const again = await over(feature, dev, { hardwareProfile: JSON.stringify(kept) });
+  assert.deepEqual([again.puts, again.present, again.deferred], [0, 1, 0], again.text);
+
+  const same = await over(feature, feature);
+  assert.deepEqual([same.puts, same.present], [0, 1], same.text);
+  const later = await over(runGraph(w, 'PR-220', 2, 'SUCCESS', true), feature);
+  assert.equal(later.puts, 1, later.text);
+  // The same green verdict still moves to dev's run, with the feature observation kept.
+  const landed = await over(runGraph(w, 'dev', 2800, 'SUCCESS'), feature);
+  assert.equal(landed.puts, 1, landed.text);
+  const put = stub.argv().find(a => a.includes(' build put '));
+  assert.match(put, /"orchestratorBuild":2800/);
+  assert.match(put, /"sponsoredGate":\{"row":\{"key":"k"\},"branch":"PR-220","build":2\}/);
+});
+
+test('with the real brit, dev\'s verdict stands on the commit whichever run is harvested first',
+  { skip: !realBuildRef && 'brit-build-ref unavailable' }, () => {
+    for (const devFirst of [true, false]) {
+      const w = workspace();
+      const env = fixtureGitEnv(w.dir);
+      delete env.BRIT_BUILD_REF_BIN;
+      const runs = [runGraph(w, 'dev', 2800, 'FAILURE'), runGraph(w, 'PR-220', 1, 'SUCCESS', true)];
+      if (!devFirst) runs.reverse();
+      const reports = runs.map(run => {
+        writeFileSync(w.graphPath, JSON.stringify(run));
+        const r = invoke(w, realBuildRef);
+        return { ...JSON.parse(r.stdout), stderr: r.stderr };
+      });
+      const { node } = readBuildNote('ci:elohim-edge', w.sha, { buildRefBin: realBuildRef, root: w.dir, env });
+      const hardware = ciHardware(node);
+      assert.equal(node.success, false, reports[1].stderr);
+      assert.equal(hardware.orchestratorBuild, 2800);
+      assert.match(hardware.provenance, /\/job\/dev\/2801\/$/);
+      assert.equal(hardware.sponsoredGate?.build, devFirst ? undefined : 2);
+      assert.equal(reports[1].deferred.length, devFirst ? 1 : 0, reports[1].stderr);
+    }
+  });
 
 test('CI and gate commit lookups require a signed matching commit even after signature verification', () => {
   const commit = 'a'.repeat(40);
