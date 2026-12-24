@@ -5,7 +5,8 @@
  *
  * The steps below must be found in this order. Each is looked for from the end of the file
  * backwards, so what counts is its last try before the next step, and an old success does not cover
- * a later failure. No clause is shown unless every step is there and showed what it had to.
+ * a later failure. So do not repeat a step that succeeded. No clause is shown unless every step is
+ * there and showed what it had to.
  */
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
@@ -22,6 +23,8 @@ const RUN = 'one run, from one old commit';
 const CUT =
   'cut apart, this role landed on the old commit under an override of its own lease claim';
 const CRASH = 'a died after its dev moved, was heard again, and its landing was still open';
+// All that b can see of it.
+const AGAIN = 'a was heard again after the cut, with its landing still open';
 const SETTLED = "a's landing was settled once";
 const TIPS = 'both tips survive';
 const PIN = "the pinned submodule checks out at each of this role's landings, without its source";
@@ -179,8 +182,8 @@ const chains: Record<string, Step[]> = {
     ...start('a-2'),
     ['land', 'land', { [CUT]: (x, c) => landed(x, c) && x.hold.seconds > 0 }],
     ...apart,
-    ['heard', 'status', { [CRASH]: heard }],
-    ['open', 'mirror own', { [CRASH]: (x, c) => stillOpen(x, c, c.theirs.intent) }],
+    ['heard', 'status', { [AGAIN]: heard }],
+    ['open', 'mirror own', { [AGAIN]: (x, c) => stillOpen(x, c, c.theirs.intent) }],
     ['tips', 'tips 2', { [TIPS]: bothTips }],
     ['alone', 'mirror own', { [LACKING]: alone }],
     ['receipt', 'receipt', { [RECEIPTS]: (x, c) => x.tip === c.land.tip }],

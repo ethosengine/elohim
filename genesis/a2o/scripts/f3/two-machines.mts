@@ -21,6 +21,8 @@
  *   receipt               export this role's landings and signed receipts
  *   verify-receipt        verify the receipts of all landings, and that a copied one does not verify
  *   report | down
+ *
+ * A step that failed may be repeated. Do not repeat one that succeeded: the report judges the last try.
  */
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
@@ -103,6 +105,9 @@ type Facts = Record<string, unknown>;
 /** Digests and versions, by tool. */
 type Tools = Record<string, string>;
 interface State {
+  /** What `init` ran with. A box with anything else refuses to start. */
+  checkout: string;
+  tools: Tools;
   /** Made by a at `init`, and carried in every file that crosses. */
   run: string;
   base: string;
@@ -122,6 +127,7 @@ interface State {
 const DIR = String(process.env.F3_DIR);
 /** This box's own folder in it, with `queue` and `in`. */
 const NOW = String(process.env.F3_NOW);
+const checkout = String(process.env.F3_COMMIT);
 const role = process.env.F3_ROLE === 'a' ? 'a' : 'b';
 const farRole = role === 'a' ? 'b' : 'a';
 const label = role === 'a' ? 'A' : 'B';
@@ -311,7 +317,7 @@ async function setUp(run: string, base: string, old: string): Promise<void> {
   must(git(base, ['clone', '-q', '--bare', mirror, dir]), 'room for what the other role lands');
   must(git(dir, ['symbolic-ref', 'HEAD', 'refs/heads/dev']), 'name its head');
   const far: Device = { ...me, label: role === 'a' ? 'B' : 'A', dir, repo: dir, port: 0 };
-  s = { run, base, old, me, far, pins: {} };
+  s = { checkout, tools, run, base, old, me, far, pins: {} };
   me.daemonEnv = linkEnv(fixture());
   privateRemote(fixture(), me);
 }
@@ -418,6 +424,13 @@ async function push(tool: 'git' | 'brit'): Promise<void> {
   await waitFor('the lease is released', 60_000, released);
 }
 
+/** The hold of the one claim this landing made; there were `before` claims until then. */
+function newHold(before: number) {
+  const made = leaseHolds(ledger(s.me)).slice(before);
+  assert.equal(made.length, 1, 'this landing made not one claim');
+  return made[0];
+}
+
 async function land(flag?: string): Promise<Facts> {
   const die = flag === '--die';
   assert.ok(!die || role === 'a', 'refused: role b never kills its processes');
@@ -435,9 +448,7 @@ async function land(flag?: string): Promise<Facts> {
   let crash: Facts = {};
   if (die) crash = await crashAfterMove(bare);
   else await push('git');
-  const made = leaseHolds(ledger(s.me)).slice(claims);
-  assert.equal(made.length, 1, 'this landing made not one claim');
-  const [hold] = made;
+  const hold = newHold(claims);
   const override = ledger(s.me).find(
     x => x.kind === 'override' && x.resource === DEV && x.session === hold.session
   );
@@ -518,8 +529,9 @@ async function merge(): Promise<Facts> {
   must(git(repo, join2, identity(label)), 'merge');
   s.merge = must(git(repo, ['rev-parse', 'HEAD']), 'merge').stdout.trim();
   const { refusal: beforeLanding } = mirror('merge');
+  const claims = leaseHolds(ledger(s.me)).length;
   await push('brit');
-  const hold = leaseHolds(ledger(s.me)).at(-1);
+  const hold = newHold(claims);
   const parents = must(git(repo, ['log', '-1', '--format=%P']), 'parents').stdout.trim();
   return { merge: s.merge, parents, beforeLanding, hold, dev: devOf(barePath()) };
 }
@@ -577,15 +589,15 @@ function report(): Facts {
   const text = readFileSync(evidencePath, 'utf8').trim();
   const lines = text.split('\n').map(line => JSON.parse(line) as Facts);
   const far = s.farTools ?? {};
-  const differ = Object.keys(tools).filter(name => tools[name] !== far[name]);
+  const differ = Object.keys(tools).filter(name => s.tools[name] !== far[name]);
   const facts = {
     role,
     ...judge(role, text),
     from: lines[0].at,
     to: lines.at(-1)?.at,
     box: process.env.F3_BOX,
-    checkout: process.env.F3_COMMIT,
-    tools: { [role]: tools, [farRole]: far },
+    checkout: s.checkout,
+    tools: { [role]: s.tools, [farRole]: far },
     toolsCompared: differ.length ? `THE TWO SIDES DIFFER: ${differ.join(', ')}` : 'the same',
     notInThisRun: 'p90 over ten lease holds, measured before',
   };
@@ -656,7 +668,11 @@ async function answer(file: string): Promise<void> {
 }
 
 checkEpr();
-if (existsSync(statePath)) s = JSON.parse(readFileSync(statePath, 'utf8')) as State;
+if (existsSync(statePath)) {
+  s = JSON.parse(readFileSync(statePath, 'utf8')) as State;
+  const then = { checkout: s.checkout, tools: s.tools };
+  assert.deepEqual({ checkout, tools }, then, 'refused: not the checkout and tools of `init`');
+}
 assertDisposable();
 process.stdout.write('ready\n');
 for (;;) {
