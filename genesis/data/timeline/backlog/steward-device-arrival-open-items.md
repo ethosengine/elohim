@@ -5543,8 +5543,12 @@ Smaller, and also safe:
 - An acknowledgement of an older head can still be shown after a device starts its numbers again.
 - A record that is in the log twice reads unknown until a person takes one copy out.
 - Two branches have no test: a device off the roster in `epr flow halts` without a roster, and a flow log named by `own` alone.
+- `admit-update` does not name the epr release that answers, and the launcher keeps a session on the release it began with. A session
+  older than the doubt check could still be told clear. Before the switch every landing session starts again after that release, and no
+  device goes back to an older daemon. A release field in the answer would let the landing program check it (found by ThinkPad).
+- A read of the roster or the policy that fails is not tried again while the file keeps its length and time. It refuses more, never less.
 
-**Design, not yet read by a peer:** `genesis/docs/superpowers/specs/2026-12-24-landing-stop-doubt-design.md`. A device is in doubt until
+**Design, read by ThinkPad and GPT-6.3 Astra:** `genesis/docs/superpowers/specs/2026-12-24-landing-stop-doubt-design.md`. A device is in doubt until
 it names, when asked, the root this device holds whole. It also rejects the rule in the second point above.
 
 **Done when** the first four have a design read by another device, a repair and a test for each case named here, and the rest are
@@ -5563,3 +5567,23 @@ peer landing included. After a restart it announces nothing. Measured on 2026-12
 - **If time runs out**: stop offering old berth records. Dropping those over 7 days old takes Shem's list to about 8,800 events.
 
 **Done when** a list over 30,616 events crosses between two devices, and a stop recorded after that arrives.
+
+## Row 314 — a sibling that is on line but whose heads never arrive is not probed (OPEN; owner: Ethosengine; devices-share-one-berth, 2026-12-24)
+
+Found by ThinkPad and GPT-6.3 Astra by reading; not seen happening. The recovery probe of `epr peer serve` runs for a device only when it
+was rejoined several times without a head **and** no `NeighborUp` came after the last join (`elohim/eprfs/eprfs-peer/src/daemon.rs`). If
+each rejoin gives a `NeighborUp`, its heads still do not arrive and a third device keeps the topic busy, there is no probe. Nothing of that
+device is taken in then, its stop on peer landing included, which reads unknown and never clear.
+
+**Repair:** probe also after a number of rejoins without a head, whatever the neighbour flag says. The head goes through the normal
+admission, as today.
+
+**Done when** a test with three devices, neighbour events and no heads from one of them shows that it is probed and folded.
+
+## Row 315 — some tests of the doubt rule can pass by timing (OPEN; owner: Ethosengine; part of sprint-lands-each-closure-once/F3-ready-off, 2026-12-24)
+
+In `elohim/eprfs/eprfs-peer/tests/daemon.rs`, on a slow machine, these can pass without the line they hold: the answer during a running fold,
+the owed question (the 5 s retry can stand in for it), the retry after "no head", and the head from before the start (it can begin watching
+after the first announcement). Each does go red here when its line is taken out, except the last, which was not tried.
+
+**Done when** they run on the injected clock.

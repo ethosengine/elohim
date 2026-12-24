@@ -1871,9 +1871,10 @@ fn status(options: &Options) -> PeerResult<ExitCode> {
         .map(|(member, h)| (member.as_str(), sent_drops(&h.nack, records)))
         .collect();
     let coverage_store = prefix.as_ref().map(halt::indexed);
-    let landing_halts = coverage_store
-        .as_ref()
-        .map_or(0, |log| halt::standing(records, log, &table).len());
+    let admitted: Vec<&str> = admission.devices().into_iter().collect();
+    let landing_halts = coverage_store.as_ref().map_or(0, |log| {
+        halt::standing(records, log, &table, &admitted).len()
+    });
     let mut devices = Vec::new();
     let mut node_id = None;
     for node in admission.nodes() {
@@ -4104,8 +4105,8 @@ pub fn fold(options: &Options, from: &str, root: &str) -> PeerResult<eprfs_peer:
         eprintln!("epr flow fold: {line}");
     }
     let table = HeadTable::load(&device.peer_dir)?;
-    // A fold cut short beside the daemon's own could hide a stop: the daemon cannot tell which root
-    // it was of, so a head older than that root would end the doubt.
+    // A fold beside the daemon's own could hide a stop: both write the head table, and the one
+    // that saves last can drop a mark or a refusal the other saved.
     if table.store.is_some() {
         return Err(PeerCliError::InvalidArguments(
             "`epr peer serve` has run on this device, and from then on nothing is folded by hand, \

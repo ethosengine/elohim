@@ -666,6 +666,8 @@ fn head_table() -> Vec<u8> {
                 refused_strangers: 1,
                 // Written only once a list was measured, and ignored by a release without it.
                 event_lists: BTreeMap::new(),
+                // Written by a daemon that knows the rule, and dropped by a release without it.
+                unsettled: None,
             },
         };
         let dir = private_dir();
@@ -695,6 +697,24 @@ fn read_head_table(sample: &[u8]) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// The sample does not hold `channel.unsettled`, because an epr that does not know the field reads
+/// the table all the same and drops it. This build stands in for it with a field that no epr knows.
+#[test]
+fn a_head_table_with_the_list_of_unsettled_devices_is_still_read() {
+    let sample: Value = serde_json::Deserializer::from_slice(&head_table())
+        .into_iter()
+        .next()
+        .expect("one table")
+        .expect("json");
+    assert_eq!(sample["channel"].get("unsettled"), None);
+    for field in ["unsettled", "a field from a later epr"] {
+        let mut table = sample.clone();
+        table["channel"][field] = json!(["did:key:other"]);
+        let bytes = serde_json::to_vec(&table).expect("bytes");
+        read_head_table(&bytes).expect("the table is read");
+    }
 }
 
 // --- the serve statement, its cache and the served stores ---------------------------------------
