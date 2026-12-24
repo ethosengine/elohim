@@ -593,6 +593,21 @@ def runQualityGates() {
         env.STORAGE_GATE_DONE = 'true'
     }
     parallel gates
+    observeDoorwayGate()
+}
+
+// Advisory (CD-jenkins-shadow): the gate a device runs, once, for a gate-only commit that carries
+// [edge:gate-only]. It runs after the paid gates, so it never compiles beside them, and it leaves
+// sponsored-gate.json or nothing. The time limit is the shell's: running out is an exit status.
+def observeDoorwayGate() {
+    if (!isGateOnly() || env.OBSERVE_DOORWAY_GATE != 'true') return
+    try {
+        int status = sh(returnStatus: true, script: "timeout -k 30 45m bash '${env.WORKSPACE}/genesis/orchestrator/scripts/doorway-gate-observation.sh'")
+        if (status != 0) echo "[doorway-observation] ended with exit ${status}; the build result is unchanged"
+    } catch (Exception e) {
+        if (e.toString().contains('Interrupted')) throw e
+        echo '[doorway-observation] could not run; the build result is unchanged'
+    }
 }
 
 /**
@@ -2575,6 +2590,7 @@ def computeValidateOnly() {
         runClass == 'verify' || runClass == 'measure' || runClass == 'profile' ||
         commitMsg.contains('[edge:validate-only]')) ? 'true' : 'false'
     checkGateOnlyRequest(commitMsg)
+    env.OBSERVE_DOORWAY_GATE = (isGateOnly() && commitMsg.toLowerCase().contains('[edge:gate-only]')) ? 'true' : 'false'
     boolean packageTag = commitMsg.contains('[compute-worker:package]')
     // The automatic verify sibling sees the same HEAD. It must measure, not
     // package again: only a literal isolated tag or deploy-only selects assembly.
@@ -3064,7 +3080,7 @@ pipeline {
                     script {
                         if (isGateOnly()) {
                             try {
-                                archiveArtifacts artifacts: 'gate-execution.txt', allowEmptyArchive: true, followSymlinks: false
+                                archiveArtifacts artifacts: 'gate-execution.txt,sponsored-gate.json', allowEmptyArchive: true, followSymlinks: false
                             } catch (Exception e) {
                                 if (e.toString().contains('Interrupted')) throw e
                                 echo '[gate-execution] optional receipt could not be archived'
