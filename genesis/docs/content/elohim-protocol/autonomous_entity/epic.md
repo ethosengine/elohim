@@ -226,7 +226,13 @@ Every morning, she sees what corporate never could—the actual story of value c
 - Customer patterns emerge from aggregated visits
 - Elohim balances all witnessed flows against sustainability
 
-**Value Distribution** (based on witnessed patterns):
+**What are we dividing?**
+
+Ms. Johnson has seen an example where sixty cents of every dollar left after supplies, rent and utilities goes toward wages and benefits. Now the team puts a different split on the board.
+
+“Are my wages in that forty percent,” DeShawn asks, “or did you pay me before you started counting?”
+
+The team could use this second split for a surplus after payroll and other costs. They would have to show both accounts for the same period before anyone could tell whether they’d counted a dollar twice. Here’s the proposal they’re weighing.
 - 40% to workers (weighted by REA contributions)
 - 30% to community programs (addressing witnessed needs)
 - 20% to sustainability (responding to witnessed degradation)
@@ -348,6 +354,18 @@ Traditional power won't surrender without a fight. They'll deploy:
 ### **A Disputed Defense**
 
 One camp argues that a restaurant run through ordinary apps could become too hard to classify and too useful to shut down. What follows is their pitch. The team has another proposal in Part VII that calls for a legal entity, licenses, taxes and ordinary books. The two accounts disagree about what the restaurant owes. Neither establishes permission to operate.
+
+Maria draws two columns on the whiteboard. “Say the pay is short on Friday. What does each plan let me do?”
+
+| Question | The app proposal in this part | The two sets of books in Part VII |
+| --- | --- | --- |
+| Where is my work recorded? | The team points to schedules, tips and witnessed contributions. | Payroll records wages. The care record also shows who taught a new cook. |
+| Who answers for missing pay? | Calling Maria a volunteer leaves her without a name to take her complaint to. | The team proposes a legal entity. They still have to identify who answers for payroll and corrects an error. |
+| What would we tell the inspector? | The pitch calls the cameras safety recorders. The volunteer promised they kept no video. | A set of accounts cannot settle what a camera does. The workers need to see what it keeps. |
+
+“Write down who I can call,” she says. “Leave the space blank if you don’t know.”
+
+The space stays blank. As you read the pitch, watch for the moment confidence takes the place of an answer.
 
 ### **The P2P Gray Zone Defense**
 
@@ -546,7 +564,7 @@ It just needs to make it irrelevant
 
 ---
 
-## **Part V: The Competitive Advantage**
+## **Part V, continued: The Competitive Advantage**
 
 ### **Why EAE Wins Against Traditional Business**
 
@@ -618,7 +636,7 @@ Organize your liberation:
 
 ## **Part VII: The Constitutional Reality**
 
-Here is the competing proposal. It puts the ordinary obligations of running a restaurant beside the work of recognizing care. The team still needs an answer about who holds each duty and a review of the conflicting proposals before anyone relies on them.
+Maria points to the blank on the whiteboard. The second proposal gives her a payroll record she can challenge. It still owes her the name of someone who will put the money back in her check. The team needs that answer and a review of both proposals before anyone relies on them.
 
 ### **What Humans Cannot Do**
 
