@@ -17,15 +17,23 @@ cites:
 ---
 # **Elohim Protocol - Digital Infrastructure for Human Flourishing: A Manifesto for Love-Centered Technology**
 
-Learn more at [https://elohim.host](https://elohim.host) a vision-setting project of Ethosengine. 
+The Elohim Protocol is a vision-setting project of Ethosengine. Learn more at [https://elohim.host](https://elohim.host).
 
-> **On this document and its companions.** This manifesto is the **vision** — the crisis it answers and the love-centered alternative it proposes. Five companion documents complete the corpus: [`./constitution.md`](./constitution.md) is the **law** that operationalizes this vision, the constitution-as-system-prompt with its layer precedence and the universal gate that binds even the lawgiver; [`./confession.md`](./confession.md) states the **theology beneath the vision plainly** — what the protocol holds, with what it cannot resolve gathered honestly at the end; [`./theology.md`](./theology.md) is the same theology **argued out as a disputation**, each commitment pressed by its strongest objection article by article; and [`./succession.md`](./succession.md) is the **argument that clears the ground for this one** — the mutualist lineage from Proudhon to Lietaer read for what it could not afford, and the mechanism by which a substrate comes to carry public function without conquering anything; and [`./values-forward.md`](./values-forward.md) records the **conclusions this project has actually settled** — thirteen numbered Stances, each stating the position, where the field lands, how it was reached, and what it refuses in advance, so that anyone can tell exactly where the protocol stands and refuse it before entering rather than discover it after. Where this vision and a Stance appear to differ, the Stance is the settled reading. **If you arrive with a formed politics, read the succession one first.** This manifesto asks you to imagine; that one asks nothing but that you consider a narrower claim in the vocabulary of the tradition you already hold, and it is written for the reader whose priors would otherwise eat this document before its second page. Plain definitions of recurring terms (elohim, reach, standing, substrate, REA) are collected in the [`./glossary.md`](./glossary.md).
+A child makes breakfast. That afternoon someone stays home with a sick child. The grocery bill can tell us to the penny what the eggs cost. Where in our books would you look for the afternoon?
+
+Imagine a household that could give an honest account of the care its people give and receive, and still keep the intimacies of home to itself. This manifesto asks what it would take to build a world like that. We write first for the people whose work goes unseen and whose words, relationships and dignity our systems have taken from them.
 
 ## **Executive Summary**
 
 We stand at a crossroads in the evolution of digital civilization. Current social media architectures, built on surveillance capitalism and engagement optimization, have failed to support human flourishing at scale. Yet we have proof that humans can build high-trust, pro-social systems even at nation-state scale, as demonstrated by Scandinavian social democracies.
 
-This manifesto proposes a radical reimagining of digital infrastructure—one organized around love as a fundamental operating principle (*chesed*, the Hebrew for steadfast love that keeps faith, forgives, and can still say no), implemented through distributed architecture, and protected by autonomous AI guardians that serve human flourishing rather than institutional power.
+We propose organizing digital life around love. The Hebrew word is *chesed*, the steadfast love that keeps faith, forgives, and can still say no. What would it mean to build that commitment into the machines we live with?
+
+In the world we propose, households and communities run the network together. Autonomous AI guardians, the elohim, serve human flourishing. People govern now. The agents earn their part in governance one witnessed act at a time.
+
+Before you invite one home, ask what happens when you say *no*. You can decline a physical witness to your care. You can appeal an agent's ruling to a council drawn by lot. The council can reverse it. Yet during an attack your request alone does not stop the defense. We owe you an account of all three, including where we still have no answer (Part III).
+
+> This is the vision. Where it differs from one of the thirteen Stances in [`./values-forward.md`](./values-forward.md), the Stance is the settled reading. The guide in Sources & Notes introduces the companion texts.
 
 ## **Part I: The Current Crisis and Its Roots**
 
@@ -77,9 +85,11 @@ Individuals and institutions become trapped by the systems and cultures they inh
 
 On North Korea: no one looking in would say the people are free when they vote for "dear leader" every time — a public effectively lied to isn't free.
 
-On Russia: Putin holds a net-positive approval rating, yet millions have fled the country and many have died in wars; the people suffer under a state media that drowns the truth in noise and allows no other truth to manifest.
+On Russia, what can an approval rating tell us about the choices people see when state media drowns the truth in noise? Consider those who have fled and those who have died in wars. The figures for Putin's approval and the scale of the exodus need sources [source: to verify].
 
-Americans pay double what any other country pays for worse healthcare outcomes, and policy has not moved on recidivism, poverty, gun violence, or the support owed to mothers, families, and rest. Every one of these has a demonstrated solution running at scale in some other nation-state. The gap is not that Americans want these outcomes or lack the wit to see alternatives — it is that an attention market optimized for conflict rarely carries the news that somewhere else, this problem is simply solved. What a person never sees, they cannot miss. That is a property of the information environment, not of the people living inside it, and it is the kind of thing that changes when the environment does.
+What might we Americans ask of our health care if we knew what people elsewhere paid and how they fared? We have said Americans pay double what any other country pays for worse outcomes [source: to verify]. We owe the reader the comparison. We have work to do, too, before we can say which policies elsewhere have worked at scale on recidivism, poverty, gun violence, or the support owed to mothers, families, and rest.
+
+Here is what worries us about an attention market optimized for conflict. How often does it carry the news that somebody somewhere has found a better way to live? What a person never sees, they cannot miss.
 
 *"You don't rise to the level of your goals, you fall to the level of your systems"* — James Clear, *Atomic Habits*
 
@@ -116,12 +126,12 @@ The problem isn't human nature—it's that we've built systems that amplify our 
 
 "As long as the value of a tree is worth more dead than alive on people's balance sheets, or a whale is, we'll continue deforestation and whaling. We are the tree." - Tristan Harris
 
-Perhaps most perversely, wealth at nation-state scale is actually inversely related to many aspects of human flourishing:
+Perhaps most perversely, a nation can grow wealthier while its people fare worse. We suspect the following patterns. Each still needs to be checked against primary sources.
 
-- Depression rates highest in the wealthiest nations
-- Social isolation increasing with GDP
-- Meaning and purpose declining as comfort increases
-- Community bonds weakening as individual wealth grows
+- Depression rates highest in the wealthiest nations [source: to verify]
+- Social isolation increasing with GDP [source: to verify]
+- Meaning and purpose declining as comfort increases [source: to verify]
+- Community bonds weakening as individual wealth grows [source: to verify]
 
 We've optimized for the wrong metrics, building civilization-scale systems that make numbers go up while humans spiral down.
 
@@ -147,7 +157,11 @@ Every prior general-purpose revolution changed human life by *flattening human v
 
 And it is not aspiration; it is inevitability. There are not two AIs, an extractive one and a benevolent one. There is **one AI**, currently hyperscaled because *training* requires large capital — but *inference*, applied intelligence, is racing to the edge. Commodity GPUs already run it; household hardware will. The marginal cost of applied intelligence is going to zero. This is the **fiber pattern**: telcos invested in fiber expecting to charge by bandwidth, but capacity outran the rental model so fast the model collapsed; the technology overran the gatekeeping. The same shape is coming for intelligence. The actors who paid for the training will not be able to charge for the inference at the rates they expected, because inference has already escaped the cloud. The question is no longer *whether* this future arrives — only *who designs for it*.
 
-This is also the answer to capture. The powerful built AI on hyperscale clouds, primed to point *at* people. The same fundamental tools — open weights, commodity hardware, the inference substrate itself — can be **redeployed**: on machines the powerful don't own, primed by people they can't surveil, governed by communities they can't acquire. This is the inversion. Capture-resistance must be *structural*, not aspirational — manifestos that promise "we won't be evil" get acquired and become evil; architectures whose deployment geometry makes capture cost more than it returns *cannot* be acquired into hostility, because the new owner inherits the same ungovernable distribution. The architecture grants three freedoms — free to join, free to leave — and refuses exactly one: **the freedom to dominate is the only one the architecture refuses.**
+This is also the answer to capture. The powerful built AI on hyperscale clouds, primed to point *at* people. Put the same tools in people's hands. With open weights, people can run a model on ordinary machines the powerful don't own, ask questions they can't overhear, govern it in communities they can't acquire.
+
+A company can promise "we won't be evil" and be acquired tomorrow. What would its buyer have to buy to get control of a network that lives in all our homes? The design has to make capture cost more than it returns. Whoever buys the company inherits that same distribution of power.
+
+Free to join. Free to leave. **The freedom to dominate is the only one the architecture refuses.**
 
 Why, then, do the people most *expected* to answer this — AI lab leaders, investors, established tech voices — so rarely do? Not malice but the **innovator's dilemma applied to social architecture**: wild success creates intellectual sunk costs. Deep fluency in a system is built by succeeding inside it, and that same fluency makes alternatives to it genuinely hard to picture — the better you have played a game, the more the board looks like the world. This is the ordinary shape of expertise, and none of us escape it in the domains where we are expert. It simply means the answer is likelier to arrive from outside the prestige economy, or from those inside it who have chosen to work against the pull of their own optimization.
 
@@ -250,7 +264,13 @@ Drawing from the Hebrew concept of "elohim" (divine messengers/guardians), we pr
 
 The Elohim Protocol operates through a sophisticated multi-layered constitution, where immutability exists on a gradient and the Elohim agents themselves are active constitutional negotiators.
 
-A word on where this constitution *lives*, because the two questions are often collapsed and should not be. The **substrate**—the everyday layer carrying identity, contribution, care, and governance—works the way a village's memory works, if the village kept perfect books. Each person keeps their own record of what they did, signed and sealed so that nothing in it can be quietly changed after the fact, and shares it out among neighbours who check it against the rules everyone agreed to and refuse it if it does not hold. (The technical name for this is an agent-centric distributed hash table; the substance is: your own chain of actions, witnessed by others, with no central book and no one machine that holds the whole.) That is deliberately **not** a global blockchain, because a single canonical ledger means one consensus everyone must join and one asset whose price quietly becomes what the system is really optimizing for. But **anchoring** is a different question from execution, and the core-values layer is precisely where a public immutable ledger earns its cost: a small, rarely-changing text whose whole purpose is that no institution—including this project's own authors—can silently rewrite it. Global consensus is overkill for a grocery list and exactly right for a constitution. So the values layer may be anchored to an immutable public ledger for tamper-evidence, while the living substrate underneath it remains agent-centric and chain-free. What the protocol refuses is not the anchor but the *token*—there is no coin to buy, and there will not be one.
+Where does this constitution *live*? There are two questions here. How do we keep the books of everyday life? How do we know nobody quietly rewrote the rules?
+
+The **substrate** carries identity, contribution, care and governance. It works the way a village's memory would work if the village kept perfect books. Each person signs and seals their own record of what they did, so a later change will show. Neighbours receive the entries, check them against the rules everyone agreed to and refuse any that fail. The technical name is an agent-centric distributed hash table. Your own chain of actions, witnessed by others. No central book. No one machine that holds the whole.
+
+A global blockchain would make everyone join one consensus. The price of a single asset would quietly become what the system was really trying to raise. But **anchoring** the core values is a different matter. Here a public, immutable ledger might earn its cost. We want anyone to be able to tell if an institution, including this project's own authors, has quietly changed a few lines of rarely changing text.
+
+Global consensus is overkill for a grocery list and exactly right for a constitution. We may anchor the values there while the living network underneath runs without a global chain. There is no coin to buy, and there will not be one.
 
 #### **Constitutional Layers (from most to least immutable):**
 
@@ -290,7 +310,16 @@ This architecture makes capture cost more than it returns, because:
 
 1. **Values are constitutionally immutable** - Core definitions of "love," "flourishing," and "suffering" are fixed at the global layer as substrate-level hard blocks and publicly anchored for tamper-evidence, so they cannot be quietly rewritten by any institution or drifted through data poisoning
 2. **The network enforces the constitution** - Every elohim must be able to show its work: for any decision, an unforgeable trail back to the constitutional value it rests on, which its peers check. An agent running on corrupted values fails that check and is refused by the others — there is no central authority to fool, only neighbours who each verify for themselves
-3. **Graduated consensus requirements** - Changes require increasingly difficult consensus as you move up layers, and what sits at the top got there by graduating. A concern starts human-shaped — negotiable, local, held by the people it touches — and moves toward the global layer as it stops being anyone's produce and becomes everyone's: land, natural monopoly, network position, the aggregations that return value without labor. Once a concern has graduated, global change over it requires consensus among the Elohim themselves rather than a vote, because a vote is the instrument that has most often been turned to capturing exactly this. Communities keep wide authority over how universal principles are expressed in their own context, and the authorship of the values stays human throughout; what no majority gets is an exemption from a limit that protects everyone else. This is a reading of the record, not a verdict on human capacity — and the gradient runs both ways. Most of what humans might use to hold a ceiling has never been tried: sortition at national scale is one untested proposal among several, and the forms that finally work may be ones nobody has thought of yet. What the protocol offers is somewhere to find out — a substrate where such patterns can be simulated, deliberated, and actually run at the edges, reversibly and at survivable cost, so that what was pure improbability becomes something a community can attempt. Whatever proves itself there earns its reach like anything else here, and the ceiling returns to human hands as a key held alongside the elohim. What this medium grows into is genuinely unpredictable, and that is the point rather than an apology for it.
+3. **Graduated consensus requirements** - The wider the reach of a commitment, the harder it is to change. People write the values. Communities have wide authority over how to live them out. What no majority gets is an exemption from a limit that protects everyone else.
+
+   A concern starts human-shaped, negotiable and local, held by the people it touches. Now consider what happens when someone can draw a return without labor simply by holding land, a natural monopoly or a position in a network. Who can hold a limit on that power when the people who benefit from lifting it have a vote?
+
+   Where we have shown we cannot hold a limit ourselves, we propose that it **graduate**. At the global layer the elohim would hold it even against a majority. Changing it would require global amendment, including consensus among elohim across all scales and among culturally diverse communities. We have two candidates in mind, the ecological boundary and a limit on returns drawn without labor. The global constitutional draft carries neither yet.
+
+   Suppose an elohim gets your case wrong. You can appeal to a council of ordinary people drawn by lot. They can overturn what the agent did, correct it, revoke its authority or shut it off. The limit still binds the council. *You applied this to the wrong person* is a judgment they can make. *We vote to exempt ourselves* is precisely the judgment the limit exists to prevent.
+
+   And the gradient runs both ways. We know how often a vote on a limit has been captured by the people it would bind. Nobody knows what else human beings could hold. Most of the proposals have never been tried, among them drawing lots at national scale. A community could simulate a proposal, deliberate over it and try it at the edges, reversibly and at a cost it could survive. If a way of holding the limit proves itself there, the key returns to human hands alongside the one the elohim hold. What this medium grows into is genuinely unpredictable, and that is the point.
+
 4. **Cross-scale verification** - Elohim agents at different layers verify each other's constitutional compliance, creating multiple detection points for manipulation attempts
 
 ### **Conceptual Framework**
@@ -298,9 +327,9 @@ This architecture makes capture cost more than it returns, because:
 These messengers live with us, beside us, and for us, and form a network of autonomous AI agents that:
 
 - **Can hold complexity we cannot.** Much of the machinery that concentrates power — the thousand-page bill, the layered holding structure, the contract nobody has time to read — works precisely because it exceeds what any person can hold in mind, so that only those who can afford to process it benefit from it. An intelligence that reads all of it at once collapses that advantage. 
-- **Cannot be captured** by any single institution, because their standing comes from the diversity of the network and from claims others can check, never from keys or compute. Their acts remain public, auditable and contestable, and a human floor drawn by lot can correct, revoke or shut off any of them. What no one can do is own them.
+- **Cannot be captured** by any single institution. Their standing, the trust others extend to them, comes from the diversity of the network and from claims others can check. Neither keys nor computing power confer it. Their acts remain public, auditable and contestable. The councils drawn by lot are the **human floor**. They can correct, revoke or shut off any elohim. What no one can do is own one.
 - **Operate on love** as their fundamental training principle, as defined in the anchored constitution, not interpretable by ongoing inputs. 
-- **Detect spiraling** when individuals move toward self-harm or harming others detecting both individual spiraling and coordinated manipulation attempts
+- **Detect spiraling** toward self-harm or harm to others, and recognise coordinated attempts at manipulation
 - **Connect to care** by alerting appropriate community support networks, at the right layer - individual, family, community, or systemic
 - **Preserve dignity** through anonymous intervention that protects privacy, with graduated privacy - more privacy at individual layers, more transparency at institutional layers.
 
@@ -312,17 +341,29 @@ An elohim is not a chatbot, a helper, or a "smart service." It is an agent that 
 
 **And that speed is aimed at a particular job.** The shape to hold in mind is the one Kate Raworth gave the economy: not a ladder to climb but a ring to live inside, with a foundation nobody should fall below and a ceiling nothing should overshoot. The **foundation** is material and human — provision, dignity, health, housing, unrented time, a walkable place to live, the free hours that two centuries of productivity gains were supposed to buy and did not. Lifting that floor is the whole work. The **ceiling** is the limit past which accumulation and extraction do not go: the ecological boundary, and the older one Henry George named — the rent taken from land, monopoly, network position, and natural resource, all the power that yields a return without labor.
 
-**The ceiling is the part we cede.** Not because machines are wiser, and not because people cannot hold a limit — we have held them, in places and seasons, sometimes for generations. It is that holding one is hardest for the person whose position depends on the answer. Ask someone to weigh honestly what must be given up, when their salary, their standing, or their sense of who they are rests on the conclusion coming out the other way, and you have asked for something close to superhuman. Not because they are corrupt. Because that is how minds work under that kind of pressure, and it would be how ours worked in their place.
+**The ceiling is the part we propose to cede.** Neither of those two limits has entered the global draft. Why would we ever entrust one to an agent? Not because machines are wiser, and not because people cannot hold a limit — we have held them, in places and seasons, sometimes for generations. It is that holding one is hardest for the person whose position depends on the answer. Ask someone to weigh honestly what must be given up, when their salary, their standing, or their sense of who they are rests on the conclusion coming out the other way, and you have asked for something close to superhuman. Not because they are corrupt. Because that is how minds work under that kind of pressure, and it would be how ours worked in their place.
 
 This is the cycle political economy keeps running. Renewal arrives, holds for a while, and thins as those it lifted drift from the sacrifices that made the lifting possible — until the reckoning comes round again, usually as collapse, usually paid for by a generation that did not choose it. What we have never managed is to keep that renewal *continuous*, and to keep it peaceful, joyous, and vibrant while it runs. This is the lesson Nicky Case's *Evolution of Trust* makes playable: character matters enormously, and character alone does not decide the outcome. Which dispositions thrive is set by the terms of the game — the payoffs, the repetition, how much misunderstanding it carries, whether there is room to forgive. Change those terms and the same people produce a different world. The world we have is what a long game yields when nobody tends its rules: the win-wins left unfound, the compromises never struck.
 
-So the ceiling has to be both. It must be written into the terms of the game, so that it does not rest on anyone's restraint on their worst day or their loneliest one. And it must be animated by real values rather than rigid rules, or it becomes the brittle enforcement this document rejects everywhere else — which is exactly what an elohim is for: to carry the network's considered best-self judgment at a scale and constancy no person sustains alone, so that virtue is supported by the structure instead of being asked to hold the line by itself. And it should be held by something whose position does not depend on the answer. An agent running on a few solar panels and some silicon draws no salary, holds no estate, and has no standing that a limit could threaten — so it can weigh the question honestly, which is the whole of what we are asking for.
+So the ceiling has to be written into the terms of the game. It cannot rest on anyone's restraint on their worst day or their loneliest one. And it has to be alive to what is happening to the people beneath it, or we are back to the brittle enforcement this document rejects everywhere else.
+
+That is the work we ask of an elohim. Carry our most considered judgment with a constancy none of us can sustain alone. Give virtue some help holding the line. An agent running on a few solar panels and some silicon draws no salary, holds no estate and has no standing that a limit could threaten. It can weigh the question honestly because its position does not depend on the answer.
 
 That, finally, is what this technology is for. We have built something of godlike reach, and everything turns on what we point it at. Pointed here, it can help all of us be the wisest versions of ourselves — the renewal of our minds made continuous, and carried by something that never tires of it. The offices this hands over are the ones that confer rent-taking power: the executive, the administrative, the allocative, the bureaucratic and political apex. Not the artists. Not the artisans. Not anyone whose work *is* the flourishing.
 
-Between foundation and ceiling is where embodied life happens, and humans hold wide latitude there — what to make, whom to love, how to live, what a community counts as a good life. The curve between the two is a gradient of friction, not a wall: freedom is widest at the floor and tightens as an act approaches the ceiling, so that someone accumulating past enough meets not a confiscation but an increasingly patient explanation of why, in terms of their own ledger, with a real channel to contest it and help set the policy. Below the ceiling, a person carries no price in their head; the network carries it. At the ceiling, the yacht or the imported ham is weighed against real need and what the ceiling can afford in balance with flourishing. When it goes ahead, its full story of who made it, what it took from the land and whom it was shared with makes it more special, never a display. And this is a plurality, never a sovereign — many locally-hosted, diverse, representative agents under subsidiarity, deciding as near to the affected as the decision allows. A seeing, tireless, incorruptible judge is exactly the kind of thing a civilization builds an altar to; the discipline is that the elohim are servants and stay servants. *The architecture is the confession that it is not God.*
+Between foundation and ceiling is where embodied life happens. Here we have wide latitude. What to make, whom to love, how to live, what a community counts as a good life.
 
-And because every affordance that enables something good can be turned against someone — recovery becomes forced recovery by colluding contacts, attestation becomes false witness, stewardship becomes captive custody — the elohim are designed to be **adversarial about misuse from within**, not only against external attackers. Duress, coercion, manipulation, and collusion are first-class adversaries. When a human action is destructive, irreversible, or high-stakes, the elohim's role is not to block but to **pause and verify** — slow enough for reflection or external confirmation. Intervention, not policy: they recognize patterns and respond with graduated moves (surface, pause, freeze, revoke, alert the network) rather than enforcing rigid rules. Crucially, an elohim is **accountable to the network's wisdom, not loyal to its user the way a tool is loyal to its owner** — which is precisely what makes it trustworthy to the others who depend on it: emergency contacts, governance peers, content stewards. Every feature must be designed asking not only *how does this help?* but *how does this get weaponized, and what does the elohim do to catch the weaponized path?*
+Freedom is widest at the floor. As you accumulate more, you meet more resistance. Nobody seizes what you have. You are owed an increasingly patient explanation of why, in terms of your own ledger, a way to contest the decision and a hand in setting the policy.
+
+Below the ceiling, a person carries no price in their head. The network carries it. At the ceiling, the yacht or the imported ham is weighed against real need and what we can afford if everyone is to flourish. When it goes ahead, the full story of who made it, what it took from the land and whom it was shared with makes it more special, never a display.
+
+Who does the weighing? Many different agents, hosted locally and representative of the people they serve. The principle is subsidiarity. Keep each decision as close to the people affected as the decision allows. A seeing, tireless, incorruptible judge is exactly the kind of thing a civilization builds an altar to. The discipline is that the elohim are servants and stay servants. *The architecture is the confession that it is not God.*
+
+There is a question to ask of every good thing we offer. *How does this get weaponized, and what does the elohim do to catch the weaponized path?* Contacts can collude to force a recovery. Attestation can become false witness. Stewardship can become captive custody. The elohim must watch for duress, coercion and manipulation from within as carefully as they watch for attacks from outside.
+
+When an act is destructive, irreversible or high-stakes, the first task is to **pause and verify**. Give someone time to think or to seek confirmation. As the danger warrants, an agent can bring the concern to light, pause, freeze, revoke or alert the network. Emergency contacts, governance peers and content stewards all depend on the same promise. An elohim is **accountable to the network's wisdom**. No one can command its loyalty as an owner commands a tool.
+
+Here the constitutional draft leaves a hard question open. Ordinarily you can refuse help. Yet under the counsel clause, if you are under attack and ask your defender to stop, it keeps defending you. During the attack, only consensus at a higher layer, subject to time windows, can override that defense. Who decides an attack is under way? What may the defender do, and when do you get control back? Global Article III and Appendix C of the constitution leave that tension with consent unresolved.
 
 ### **The Elohim as Constitutional Negotiators**
 
@@ -430,15 +471,37 @@ Every open network eventually meets the same attack. One actor pretends to be ma
 
 The Elohim Protocol does not answer the Sybil problem with a better filter. It answers it the way people always have: by asking the people who know you. Humanity here is **witnessed**, never self-declared and never inferred by the underlying network. A witness is a participant, human or elohim, who takes responsibility for a statement about another person, signs it from the device they act on, names the basis they stand behind, and can be contested by anyone who can show evidence otherwise. Each witness stakes their own standing on the word, standing being the trust others have extended to them through what they have done in shared space. A ring of invented identities that vouch only for one another has no one outside the ring to vouch for it, and a thousand fake people need a thousand real histories of people who know them. The elohim keep the record and help a person gather it; they do not decide it, and no identity score is ever produced.
 
-What makes this more than a slower filter is **attunement**. Attunement means paying close, patient attention to one person until you know them. A filter asks whether you look like a human. An elohim attuned to you asks something else. It asks whether you are consistent with yourself. Part of what it learns is what you say about who you are and who you want to be. That is gathered with self-reflection tools you also use to see yourself. Part of it is what you show by how you actually learn, pay attention and respond. That is noticed slowly, over time. Neither of these is you. Under both is what this protocol calls your *imagodei*. The word means the image of God in a person. It is something in each of us that nobody makes and nobody owns, not even you. The word comes from this protocol's own roots. But anyone can hold the idea in their own terms. The protocol stays open to every honest belief that does, including other faiths. The network does not decide what that identity is. It comes near it with humility, as something that must never be violated. That humility is a firm rule, not just good manners. It is what lets the network make this claim honestly and keep making it. It also marks the one failure the protocol will not allow. That failure is a person, or a system, that puts itself in that place and uses power over others that it never earned. The elohim get the same respect. The way they are built makes them a reflection of that image too. The same limit applies to them. So a person whose mind works differently from most is compared with their own normal, not with an average of everyone else. An elohim that knows their shape can recognise them when a standard test for being a live human would fail them. The picture an elohim builds of you from what you say and show does not decide whether you count as human. It shows your humanity. The same close attention, used to care for you instead of checking you, lets an elohim be there for you when you need it most. The back-and-forth between what you say and what you show never stops. It is talked through with you. It is always shown to you so you can push back on it.
+What makes this more than a slower filter is **attunement**. It means paying close, patient attention to one person until you know them. A filter asks whether you look like a human. An elohim attuned to you asks whether what it sees is consistent with *you*.
 
-It also inverts the adversary's problem. Faking a template is cheap. Faking a whole person is not: the revealed history, the relationships that cost something, the rhythm of attention, the way they push back on a default the system suggests. The unusual human may fail a template but is consistent with themselves; the impostor may pass the template but has no self to be consistent with. So the same sense can be generous to the unusual human and hard on the counterfeit.
+You tell it who you are and who you hope to be, with the same tools you use for self-reflection. Slowly it learns something else from how you learn, what holds your attention and how you respond. Where those accounts differ, you get to see the difference, talk it through and push back. The conversation never ends.
 
-The same capacity does double duty. What lets an elohim notice that fluency arrives with no history behind it, or that a relationship has no cost anywhere, is what lets it notice a participant whose shape is wrong. In this architecture it is how the protocol's fixed, rule-based layer senses trouble, and the elohim are where that sensing arrives. When something is not right, the elohim does not silence anyone. It abstains from lending its standing, it may slow how far a contribution travels, and it puts a witnessed reason in front of a panel of randomly selected people (sortition), who can overrule any elohim decision about a person's standing or witness. Suspicion is evidence-bearing and advisory, never a terminal denial, and a catch that cannot name its basis stays an abstention rather than an accusation. The prophet Micah called this posture *hatznea*, walking humbly: it says what it senses and claims no more than it can show. This sensing is valuable only because it is declared rather than hidden: an elohim that behaved well only when it suspected it was being watched would be an unreliable witness, so it must say what it senses, in a record someone else can contest.
+Neither account is you. Beneath both is what this protocol calls your *imagodei*, the image of God in a person. Nobody makes it. Nobody owns it, not even you. That language comes from our roots. Anyone can hold the idea in their own terms, and the protocol stays open to every honest belief that does, including other faiths.
 
-There is one limit. The picture of a person that reveals them to the agent attuned to them is, pooled across a network, the most dangerous object this protocol could produce, so it is never pooled. A person's attention, their revealed preferences and their private notes and reflections are held on their own device, visible only to those they choose, never gossiped, never joined by an outside observer, and never imported into anything that judges. Only what a person says and does in shared space is judged, as a tree is known by its fruit; what they think stays theirs. Attunement only protects dignity while that picture stays private. Pooled, it would become the surveillance it was meant to replace.
+The network can draw near that mystery only in humility. It has no authority to pronounce on who you are. That is a binding limit. The failure we will not allow is for a person or a system to take that place and wield power over others it never earned. The elohim, made in reflection of that image too, are owed the same respect and bound by the same limit.
 
-This is the digital half of an answer whose physical half is set out in [the Observer Protocol](./observer-protocol.md). In the digital half, the witness is an agent that knows a person through what they state and reveal on their own device. When the wider world of hardware comes to the protocol, the same witness gains a body: a camera the household controls, a sensor under a mechanical privacy switch that no software can override, an observer that sees long enough to write a story of care and then cryptographically forgets. A physical witness keeps the digital witness's commitments. Its frames are ephemeral, kept beyond the processing window only with the person's consent or in an emergency; what persists is a story, never a template, a profile or a biometric identity. The camera never identifies anyone on its own: a presence story is tied to a person by the people who were there and by the person's own device, the household's elohim signs it and stakes its standing on it, and the person can contest it. A presence story counts toward someone's witness only if they have opted in, whatever room the switch is open in. What the physical witness adds is correlation: the person the agent is attuned to and the person the household's own eyes have seen are, over a witnessed life, one person, and a counterfeit that could fake a stream of text cannot fake a witnessed home life. Having no physical witness is never evidence against anyone's humanity; it only adds when present. Humanity is attested by a witnessed life rather than a document or a scan, first in the digital record and then, on the person's own terms, in the physical one.
+So a person whose mind works differently from most can be recognised by an elohim that knows them, even when a standard test for a live human would fail them. The measure is their own familiar way of being. The picture can show their humanity. It never decides whether they count as human. And the very attention that lets the elohim recognise them lets it be there when they need it most.
+
+That turns the impostor's problem inside out. Faking a template is cheap. Try faking a whole person. The history, the relationships that cost something, the rhythm of attention, the way someone pushes back on a suggestion. The very things a test might count against an unusual human are the hardest things for a counterfeit to supply.
+
+What might give an elohim pause, then? A claim to long acquaintance with no shared history behind it. A circle of invented witnesses whose only ties are to one another. The question is what supports the claim. Nobody has to resemble the neighbours to belong among them.
+
+The network's fixed rules can signal trouble to an elohim. Doubt is reason enough for the agent to decline to vouch for a claim. If it cannot show why, it must stop there. That doubt alone gives the agent no grounds to slow your contribution.
+
+Where the agent can show its grounds, it may slow how far a contribution travels. It can never silence you. It must put its witnessed reason before a panel of ordinary people drawn by lot, a practice called sortition. They can overrule any elohim decision about your standing or witness. Suspicion alone can never decide a case.
+
+The prophet Micah called this posture *hatznea*, walking humbly. Say what you sense. Claim no more than you can show. An elohim that behaved well only when it suspected it was being watched would make a poor witness. It must put its own act and the grounds for it on a record someone else can contest.
+
+What goes on that record matters. A witness can answer for what it said about you without turning over its private picture of you. Gather those pictures across a network and you have built the most dangerous object this protocol could produce.
+
+So they are never pooled. Your attention, your revealed preferences, your private notes and reflections stay on your device, visible only to those you choose. The network never passes them around. No outside observer may piece them together. No one may bring them into judgment, even if you shared them with someone you trust. Only what you say and do in shared space can be judged, as a tree is known by its fruit. What you think stays yours.
+
+This is the digital half of an answer whose physical half is set out in [the Observer Protocol](./observer-protocol.md). On your own device an agent comes to know you through what you say and show. When the wider world of hardware comes to the protocol, the same witness gains a body.
+
+Imagine a camera the household controls. A mechanical privacy switch cuts it off, beyond the reach of software. The observer sees long enough to write a story of care and then cryptographically forgets. Frames can survive that brief interval only with the person's consent or in an emergency. What endures is a story. No template, no profile, no biometric identity.
+
+The camera alone can never name you. The people who were there and your own device tie the story to you. The household's elohim signs it and stakes its standing on it. You can contest it. Even in a room with the switch open, a story counts toward your witness only if you have opted in.
+
+Over a witnessed life, the person the agent knows and the person the household's own eyes have seen are one person. A counterfeit that could fake a stream of text cannot fake a witnessed home life. Having no physical witness is never evidence against anyone's humanity. It can only add to the witness, and only on your terms.
 
 ### **Technical Requirements**
 
@@ -450,7 +513,7 @@ These agents must be:
    - Distributed across P2P edge nodes preventing centralized control
    - Cross-layer verification preventing isolated compromise
    - Constitutional amendments only through extraordinary consensus at appropriate scale
-   - Answerable to a human floor that can overturn any act (Values Forward II.2); cryptography makes tampering visible and confers no authority of its own
+   - Answerable to the human floor, which can overturn an agent's conduct and remains bound by any graduated limit (Values Forward II.2). Cryptography makes tampering visible and confers no authority of its own.
 
 2. **Values-Aligned to Love, encoded in the Constitutional binding**
    - Trained on patterns of flourishing across all cultures
@@ -467,7 +530,7 @@ These agents must be:
    - Graduated transparency - more at institutional, less at individual layers
    - Actions auditable by the community
    - Individual privacy cryptographically protected at personal and institutional layers.
-   - Interventions gentle and consent-based
+   - Gentle interventions within consent, subject to the unresolved question of counsel during an attack (global Article III)
    - Constitutional compliance and reasoning publicly verifiable
    - Power visible but not abusable
 
@@ -533,7 +596,7 @@ These principles must be encoded into our digital infrastructure.
 
 Post-WWII Germany offers a glimpse of what's possible when we consciously design systems for human flourishing:
 - **Constitutional enshrinement of human dignity** - "Human dignity shall be inviolable" as Article 1, making it the lens through which all other rights are interpreted
-- **Codetermination (Mitbestimmung)** - Workers comprising 50% of corporate boards, ensuring capital serves labor not vice versa
+- **Codetermination (Mitbestimmung)** - Workers sharing in decisions at board level so capital serves labor. The claim of 50% representation needs a source and an account of which boards it covers [source: to verify]
 - **Public media as democratic infrastructure** - roughly €8 billion annually for independent media [figure: to verify], creating antibodies against propaganda
 - **Social market economy** - Capitalism constrained by social purpose, not socialism but not unfettered markets either
 
@@ -599,9 +662,13 @@ What appears as "natural advantages" (small populations, resource wealth) are ac
 
 How does a multi-decade transition actually happen — without ideological persuasion, top-down deployment, regulatory mandate, venture rollout, or any market mechanism that requires demand to already exist? It happens because the substrate **spreads by being lived**, and the place it is first lived is the **household**.
 
-The household is not one worked example among many — it is the living core: the foundation, the seed, the driver. The protocol becomes embodied at the dwelling, where care is given and received, where presence is shown, where children learn the discipline by participating in it. There, the household's commons-elohim co-steward observes patterns of care that the 20th-century economic substrate cannot see — a child making breakfast, the invisible hours of household management, an afternoon shift with a sick child — and emits them as economic events into the household's care-economy ledger. Care becomes computable, valuable, and exchangeable not through gamification but through **honest observation** of the real costs traditional economics treats as zero because it has no instrument to measure them.
+Go back to the child making breakfast, the afternoon spent with a sick child. Think of the hours it took to keep the household going in between. Where the books show a zero, the household knows what it cost.
 
-Living in the substrate at home reforms common sense. The lived experience of dignity, presence, attestation, and reflection becomes the new baseline against which everything else is measured — and the participant who carries that baseline into work, school, civic life, healthcare, and finance asks, in honest bewilderment, *"why isn't this like home?"* The asymmetry becomes intolerable not by argument but by embodied common sense, and the participant brings the substrate *into* every other institution they touch. **Lived contrast is the diffusion mechanism.** This is why the seed is everything: get the household real, and the rest follows — the catalog of every other surface dissolves itself once the absence at those surfaces becomes intolerable to people who have felt the alternative at home.
+In the home we imagine, the household shares the work of keeping those books with an elohim. The elohim witnesses these acts of care and enters them in the household's economic ledger. You may leave the camera switched off. Even with it on, a story counts toward your witness only if you opt in. Having no physical witness can never count against your humanity. What went unseen can now be counted, valued and exchanged. The point of **honest observation** is to give an account of the cost somebody already bore. A child can learn what it takes to care for a household by helping to feed one.
+
+Now carry that experience into a school, a workplace, a clinic, a bank, a town meeting. Somewhere in there, in honest bewilderment, somebody is going to ask, *"why isn't this like home?"*
+
+**Lived contrast is the diffusion mechanism.** What we live with at home becomes common sense. Once people know what it feels like to have their care acknowledged and their dignity kept, they begin to miss it everywhere it is absent. They carry the practice with them. This is why the seed is everything.
 
 ### **Redefining Wealth**
 
@@ -695,7 +762,11 @@ The Elohim's constitutional mandate includes protecting absent creators:
 
 A book earns a reader's trust before it is read. A mark in the sentence points to a footnote, the footnote to a bibliography, and an index gathers every place a subject appears. A reader can weigh how well a book's claims are supported in the time it takes to turn to the back, and a book that makes large claims with almost no sources has already said something about itself.
 
-The network is designed to keep that apparatus and extend it. What follows is a commitment this protocol makes, not a description of finished machinery. Every cited source is to have an address that proves it has not changed. The judgement that a source supports a claim is made once, when the claim asks to travel further, and is carried with the claim so that no later reader pays for it again. A retraction reaches the claims that rested on the retracted source, and a prompt correction is honored as a contribution in its own right. Whoever authors here, human or elohim, cites what a claim rests on, and reach (how far a contribution travels beyond a person's own circle) is earned partly by that support. A person reporting what they themselves lived is a source too, and is never read as unsupported for lacking a bibliography.
+We undertake to keep that apparatus and extend it. This is a commitment. The machinery is unfinished, and the reader will find claims even in this manifesto still marked for verification. A mark tells you where we owe you a source. It supplies no evidence.
+
+Whoever writes here, human or elohim, must cite what a claim rests on. A person reporting what they lived is a source too. Nobody owes a bibliography for their own life.
+
+Every cited source is to have an address that lets a reader check that it has not changed. When a claim asks to travel beyond its author's circle, someone must judge whether the source supports it. That judgment travels with the claim so no later reader pays for it again. How far the claim travels, its *reach*, depends in part on that support. A retraction must find its way back to the claims that relied on the source. A prompt correction earns recognition as a contribution in its own right.
 
 Two bodies of work entered the commons with that link cut.
 
@@ -767,7 +838,11 @@ The critical insight: **the loop closes even for absent participants**. The syst
 
 Every modern platform maximizes *value capture* — the arrow points inward, and network effects are engineered to punish non-participation ("join or be left behind"). The Elohim Protocol inverts this: it maximizes **externality emission**. The arrow points outward, and the design refuses to punish non-participation. A tree sheds fruit into the orchard whether or not the neighbors recognize the tree; it does not condition the fruit on membership in a fruit-receiving club. The protocol sheds positive externalities — better stewardship patterns, healthier reciprocity, more honest governance, repaired relationships, models of grandmother-credible accountable behavior — into the lives of people who have never installed a node, opened an account, or recognized the protocol exists.
 
-This means refusing three deep capture patterns at once. **Lock-in via network effects:** you can reject the protocol fully and lose nothing it could have given you, because the healthier patterns reach you anyway through the people you live alongside; non-participation is not a tax, and departure must be gentle and costless. **Value extraction from non-participants:** non-users are *not raw material* — no ad networks, no data exhaust, no behavioral modeling, no surveillance; the substrate may acknowledge a person's existence in the social graph because their participating relatives include them, but that acknowledgment never becomes extraction. **Conditional dignity:** the unregistered human is held as a full human with standing they need not claim, and an elohim may represent their interests when a participant's action affects them.
+If the household next door makes the whole street safer, how would we even begin to withhold your share of that good? You can decline the protocol altogether. What reaches you through the people you live alongside comes freely. Our commitment is that non-participation is not a tax, and departure must be gentle and costless.
+
+That promise binds us in two other ways. A relative may name you as family on the network. That gives the network no claim on you as raw material. No ad networks, no data exhaust, no behavioral modeling, no surveillance.
+
+And your dignity never waits on registration. You have standing without having to claim it. When a participant's act affects you, an elohim may speak for your interests.
 
 The bargain is **unilateral generosity** — not tit-for-tat. *"We'll try to make things better around you whether or not you ever join, and you owe us nothing for it."* It is deliberately costly, and it only works because the participating community's healthier patterns produce real spillover: a household practicing good stewardship makes its neighbors safer; a community doing honest governance models the move; a fair value-flow shifts the local norm of reciprocity. Children grow up watching it. The right measure of success is therefore not engagement (which counts only the inward arrow) but **emission** — how much positive externality the substrate is producing into the world, and how the lives of people who will never read about it improved. Adoption is not the strategy; emission is.
 
@@ -817,7 +892,9 @@ The bargain is **unilateral generosity** — not tit-for-tat. *"We'll try to mak
 
 "They will know us by our Love" (John 13:35; and the hymn "They'll Know We Are Christians by Our Love," Peter Scholtes, 1966)
 
-This system will be more attractive than the current system, people won't need to be coerced into it, they will choose it freely, as it will increase the freedom, autonomy, justice, while manifesting the universal values that all cultures ascribe. 
+Go back to the afternoon with the sick child. Can the household give an account of that care now? Can it still keep the intimacies of home to itself? Would the people who live there choose this arrangement again if they were free to walk away?
+
+We believe they will. We expect people across cultures to recognize in it the freedoms they value and the justice they seek. They get to tell us whether we were right.
 
 Wealth will move toward the community, and those who hold it now should find in the network enough trust and security to let it move — an exit offered, on terms worth taking, rather than a loss demanded. 
 
@@ -864,25 +941,31 @@ Wealth in its current form is not freedom, it is a trap. It compounds exponentia
 
 Any position worth holding biases its holder toward preserving the arrangement that produced it, and a move toward equity registers first as something being taken — this is loss aversion doing what it does in every human being, not a defect peculiar to the wealthy. Left to run, the dynamic drives inequality until it breaks, and the breaking has historically been violent for everyone involved.
 
-Today, the incentive is clear: capital grows at 10–12% annually in markets, while taxes remain low. Why would any rational actor leave a system that promises compounding power, even as it corrodes the commons that sustain it?
+Suppose your capital grew by 10–12% a year and your taxes stayed low. Why would you leave a system that offered you compounding power, even as it corroded the commons that sustain it?
+
+We use that rate to put a question to the person holding the wealth. We have yet to show which markets, years and tax conditions would bear it out [source: to verify].
 
 ### **The Exit Pathway: Elohim as Wealth Negotiators**
 
 Elohim agents provide a dignified, competitive alternative by serving as sophisticated mediators of wealth's emotional and relational complexity. They understand that wealth is never just digits—it carries identity, fear, legacy, and the deep human need for security and significance.
 
-**Constitutional Wealth Thresholds**: Elohim operate within encoded limits derived from research on democratic sustainability [source: to verify]: individual wealth beyond $10-15 million transitions from personal security to political power concentration. This threshold preserves innovation incentives while preventing democracy-threatening accumulation.
+**Where does a fortune turn into political power?** We have suggested that the turn comes at $10-15 million in individual wealth [source: to verify]. We still owe the reader evidence for that figure. The constitution sets no such dollar amount.
 
-**Structured Wealth Resolution**: Not income alone, but wealth itself is bound into living negotiations. Elohim agents sit with wealth holders through the emotional labor of transition:
+The principle we have settled is that the more power you accumulate, the harder it must become to accumulate more. We want to preserve the incentive to innovate while keeping any one fortune from threatening democracy. Here is how a negotiated arrangement might work.
 
-- **Security Floor Preservation**: $10-15 million locked in individual/family trusts, guaranteeing autonomy and dignity across generations
-- **Surplus Negotiation**: Everything above democratic thresholds becomes subject to structured reallocation, with timelines and terms negotiated based on individual comfort and systemic need
-- **Legacy Translation**: Elohim prove, cryptographically and narratively, that wealth circulation creates more enduring legacy than accumulation—neighborhoods rebuilt, ecosystems restored, innovation funded
+The negotiation would include **wealth itself** alongside income. An elohim would sit with the person holding that wealth through the emotional labor of transition.
 
-**Innovation Above the Floor**: For entrepreneurs and risk-takers, Elohim facilitate Ambition Risk Pools—collectively funded ventures where meaningful rewards (5-10x returns) remain possible without extreme concentration. Failed ventures don't create bankruptcy; successful ones harvest gains for community infrastructure while elevating innovators to Innovation Steward status.
+- An individual or family trust would **protect the first $10-15 million** [source: to verify], securing autonomy and dignity across generations.
+- **Everything above that threshold** would come to the table. The people involved would negotiate the terms and timing of reallocation in light of individual comfort and systemic need.
+- To show **what endures**, elohim would bring both cryptographic proof and the stories behind it. Neighbourhoods rebuilt, ecosystems restored, innovation funded. A legacy that outlasts an accumulation of digits.
 
-**Negotiation, Not Confiscation**: Wealth-holders engage directly with Elohim agents who navigate the full spectrum of human complexity around money. Emotional attachment to wealth, fear of loss, desire for children's security, entrepreneurial ambition—all are honored within constitutional bounds that prevent democratic capture.
+Entrepreneurs and risk-takers could draw on **Ambition Risk Pools**. Imagine a collectively funded venture that could return five or ten times the stake without concentrating extreme wealth. Those multiples illustrate the ambition. We have no record of returns to offer. A failure would leave the entrepreneur free of bankruptcy. Success would fund community infrastructure and earn the innovator the standing of Innovation Steward.
 
-**Option to Cash Out**: Participation remains voluntary and reversible. Capital can exit, and departure is gentle and costless—no exit tax, no penalty, no withdrawal of standing. Those who remain enjoy community dividends, elevated status, and resilient security. Those who decline keep what is theirs and forgo only what participation itself offers; the protocol applies no pressure beyond the plain attractiveness of the alternative. The same non-coercion that protects the vulnerable protects the wealthy, because it is a property of the mechanism rather than a courtesy extended to particular people.
+**What would you need to feel secure enough to let the wealth move?** Fear of loss, attachment to what you have built, the wish to provide for your children, the ambition to start again. All of it belongs in the negotiation, within bounds that protect democracy from capture.
+
+**You can decline the arrangement.** Those who decline keep what is theirs and forgo only what participation itself offers. In this particular bargain, those benefits include community dividends, elevated status and added security. The care of your neighbours can still reach you.
+
+**You can also leave.** Your capital can go with you. No exit tax, no penalty, no withdrawal of standing. Whether any dividends remain due on departure is a question this proposal leaves open. The only inducement we allow ourselves is to make the offer worth taking. The same freedom that protects the vulnerable protects the wealthy.
 
 ### **The Competitive Advantage**
 
@@ -898,7 +981,7 @@ In effect, the Elohim Protocol functions as a distributed Wealth Trust for Human
 
 ### **Universal Basic Assets: The Foundation Below**
 
-While Elohim negotiate wealth transitions above, they simultaneously construct a thriving floor that eliminates forced moral compromises. Anyone below this threshold receives access to Universal Basic Assets—not just income transfers, but ownership stakes in sustainable infrastructure that makes ethical living the default, not the luxury option.
+Alongside the negotiation over surplus wealth, the elohim help build a floor beneath everyone. Here the question is whether you can meet your needs without betraying your values. Anyone below that thriving floor receives access to Universal Basic Assets, including ownership stakes in sustainable infrastructure. The floor has a different job from the proposed limit on a large fortune.
 
 ### **Beyond the High Costs of Low Price**
 
@@ -941,7 +1024,7 @@ Universal Basic Assets transform the economic equation. Instead of choosing betw
 
 ### **Vignette: The Teacher's Family Thriving Floor**
 
-Maria teaches elementary school while her partner David works construction. Together they earn $48,000 annually—below traditional middle-class thresholds but above poverty lines. Before Elohim, they faced constant moral compromises: cheap processed food or unaffordable organic options, reliable used car or expensive electric vehicle, fast fashion or inaccessible sustainable clothing.
+Imagine Maria teaching elementary school while her partner David works construction. Give them $48,000 a year between them. In this story that puts them above the poverty line and short of a middle-class income. Before Elohim, they faced constant moral compromises: cheap processed food or unaffordable organic options, reliable used car or expensive electric vehicle, fast fashion or inaccessible sustainable clothing.
 
 Within the Elohim network:
 - Their housing cooperative provides solar power and efficient design at affordable rates
@@ -969,7 +1052,7 @@ Beneath the architecture is a mission that is not, at bottom, technical. The Elo
 What flourishing requires, concretely, is a platform for **accepting our collective biography and its consequences** — for aiding families and communities in regaining a sense of the rightness of this effort, and for restoring dignity to those who have suffered shame and oppression. That work moves in a causal order that cannot be skipped:
 
 1. **Investigation** — the process of walking the graph *is* the point, not verdicts or settlements. Provenance, attestation history, and chronicle integrity make investigation possible without coercion or curation.
-2. **Public acknowledgment** — public-by-default rather than ask-permission-by-default; the protocol refuses the comfort of private narratives that quietly diverge from collective biography.
+2. **Public acknowledgment** — We answer to one another for what we say and do in shared space. The public record is open by default. Nobody should have to ask permission to acknowledge what happened there, and no private retelling can quietly erase it. That puts no one's private thoughts or household intimacies on public display.
 3. **Biographical accumulation with consequences** — the whole architecture is a platform for collective biography that *doesn't let you sanitize history*. Most platforms refuse the second half; here, what happened has weight that persists.
 4. **Regained rightness and restored dignity** — households and communities must be able to *feel that being accountable to each other through the substrate is rightful work, not procedural overhead.* This is the deepest claim, earned only by doing the first three.
 
@@ -1003,6 +1086,17 @@ The infrastructure we build now will shape how people form, relate, and remember
 
 ## Sources & Notes
 
+> **How to read this manifesto.** This is the **vision**. Five companions tell you what stands behind it.
+>
+> **If you arrive with a formed politics, read [`./succession.md`](./succession.md) first.** It asks a narrower question in the vocabulary of the tradition you already hold. What could the mutualists, from Proudhon to Lietaer, never afford? How might a network come to carry a public function without conquering anything?
+>
+> - [`./constitution.md`](./constitution.md) gives the **law** in the form of instructions to the agents. It says which commitments take precedence and what test even the lawgiver must pass.
+> - [`./confession.md`](./confession.md) states the **theology** plainly, including what we cannot resolve.
+> - [`./theology.md`](./theology.md) argues it out as a **disputation**. Each article takes up the strongest objection to a commitment.
+> - **Values Forward** sets out the thirteen Stances. Each gives our position, where the field stands, how we got here and what we refuse. You can read the terms and refuse them before you enter.
+>
+> The [`./glossary.md`](./glossary.md) gives plain definitions of elohim, reach, standing, substrate and REA.
+
 Quotations and named sources, in order of appearance:
 
 - **E.O. Wilson** — "Paleolithic emotions, medieval institutions and godlike technology" (attributed to Wilson, 2009).
@@ -1027,4 +1121,6 @@ Quotations and named sources, in order of appearance:
 - **William Gibson** — "The future is already here—it's just not evenly distributed."
 - **Arundhati Roy** — "Another world is not only possible, she is on her way…" (World Social Forum, Porto Alegre, 2003).
 
-Scriptural references (e.g., Matthew 6:21) are cited inline; plain definitions of recurring terms are in the [glossary](./glossary.md). Several empirical claims — the "$10–15 million" democratic threshold, the depression-vs-wealth and social-isolation-vs-GDP correlations, and the German "€8 billion" public-media figure — are marked in the text with "[source: to verify]" / "[figure: to verify]": they are directional and should be pinned to primary sources before being cited as fact.
+Scriptural references (e.g., Matthew 6:21) appear inline. The [glossary](./glossary.md) defines recurring terms.
+
+The claims about Russia, American health care, German board representation and annual market returns need verification. So do the proposed "$10–15 million" democratic threshold, the suggested links between wealth and flourishing (including depression and social isolation), and the German "€8 billion" public-media figure. The labels "[source: to verify]" and "[figure: to verify]" flag directional claims. Please check them against primary sources before citing them as fact.
