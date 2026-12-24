@@ -17,7 +17,17 @@ candidate. A table it cannot read, or one of another version, refuses for the wh
 lands version 2 meets version 1 at its destination and reads as a refusal.
 
 **What starts it.** A push that changes a path on the governance list, in DEC or in SUB. Every other push
-reads `not applicable (no governance path changed)`.
+reads `not applicable (no governance path changed)`, with one check first. A path no class names can still
+change what an interpreter loads: a committed `json.py`, a `node_modules` entry, a cargo or toolchain file.
+When a changed name could be such a lookup, the gate's inventories are read at both ends. If they certify
+the path, the reading is `would refuse: shared judge <path>`; if they are incomplete, it is
+`would refuse: incomplete coverage`. A push with no such name reads no inventory.
+
+A range that holds a path which is not UTF-8, or the same path twice, is refused before any path is classed.
+
+**Coverage must be complete** at the merge base, the tip, the candidate and the commit that made the row:
+both halves of each inventory resolved, each with its digest. A certified path that no class names refuses
+in the range since the row was made, too.
 
 **The class of a path**, first match wins:
 
@@ -43,8 +53,14 @@ source globs do not count, which can refuse a gate that a closer reading would a
 
 **What is recorded.** The ledger row refuses unknown fields, so everything is inside its free-text `step`:
 `<gate>:fence-scope:<answer>:<paths>:step=…;T=…;b=…;c=…;mint=…;reader=…;source=…`, each value
-percent-encoded, at most 40 paths and then a count. A reading cut by its budget or by an error is recorded
-as `unobserved` with its cause.
+percent-encoded. The fields after the paths are always kept. Paths are listed while the whole serialized row
+stays under 16 KiB, and `+<count>` stands for the rest; the native reader drops a row over 64 KiB whole. A
+reading cut by its budget or by an error is recorded as `unobserved` with its cause. When the gate ends with
+no verdict (stopped, no slot, envelope refused) the reading is recorded with outcome `skipped`. When the row
+cannot be written, one line says so.
+
+**Its own state.** The reading runs with its own recipe caches and its own budgets, and the live ones are put
+back after it. What it reads, cuts or spends is not there for a later gate's decision.
 
 ## Advisory implementation, 20 December
 
@@ -73,7 +89,7 @@ Read each row against a candidate and **one** sibling result. The symbols below 
 
 - **D** — `would refuse: shared judge <path>` for all enrolled gates, including edits to classification, key computation, signing decisions, hook or table. Compare both ends using installed code. Take T from push stdin for the actual target. An all-zero tip keeps the whole fence. Compute the merge-base range from objects without grafts or replacements and include submodules. Check shared decision paths even if absent from today's governance list.
 - **J** — `would refuse: machinery outside the key <path>` for an unkeyed judge or program in this gate's inventory. For bytes in the key use **K** — `would admit (K: <path>)` only with equal key. An obsolete key misses. A changed recipe still faces the ordinary recipe check, including `gate recipe program changed: <path>`. A keyed file cannot exempt a shared judge.
-- **S** — crossing changes require a verified typed derivation. For ordinary rows expect `would refuse: substrate, legacy row`. **S1** identifies orchestrator's native source view. **S2** identifies a successful clean grant-backed eprfs-live-corpus carry with driver and target counts. See gate-task.mjs, gate-runner.mjs and gate-evidence.mjs (recordEvidence and derivation binding). These are conditional producer paths, with no assertion that a qualifying sibling row exists. A signed Brit note alone is insufficient for the rule as ruled; since F1r-long-gates the shadow reads one as `bound-build-note` when its signer reads as the row's own device (`device-key`, or a roster reading of `one-device` that names it). That is not counted, and its `fence comparison` line ends `reason=bound-build-note`. The note names its own signer, so with no roster row for that key the row stays `substrate, legacy row`; no build-signing key was enrolled when this was written. The ordinary eprfs gate and the corpus are separate.
+- **S** — crossing changes require a verified typed derivation. For ordinary rows expect `would refuse: substrate, legacy row`. **S1** identifies orchestrator's native source view. **S2** identifies a successful clean grant-backed eprfs-live-corpus carry with driver and target counts. See gate-task.mjs, gate-runner.mjs and gate-evidence.mjs (recordEvidence and derivation binding). These are conditional producer paths, with no assertion that a qualifying sibling row exists. A signed Brit note alone is insufficient for the rule as ruled; so a row that carries one reads as the same refusal. When the note's signer reads as the row's own device (a roster reading of `one-device` that names it), the line ends with `(experimental: …)` and the ledger step with `note=bound-build-note`. That marker is no part of the answer, and no `fence comparison` line follows it. The note names its own signer, so with no roster row for that key the row stays `substrate, legacy row`; no build-signing key was enrolled when this was written. The ordinary eprfs gate and the corpus are separate.
 - **U** — `would admit (not run or keyed by this gate)` only for a path outside both the key and machinery, with complete inventory and audited path reads. A whole-tree key uses K for covered changes. Missing proof gives `would refuse: incomplete coverage <path>`. Recompute for every changed path, including removals under the destination rules.
 - **Run** means outside the reuse list regardless of inventory. **Upstream** means inspect the pin's attestation. Neither reaches a sibling fence or generates a hypothetical admission.
 

@@ -3,7 +3,7 @@ import { test } from 'node:test';
 
 import {
   SELECT_BUDGET, recipeSelectBudgetExhausted, recipeSelectProjects, recipeSelectSpawn, recipeSelectionRanges,
-  resetRecipeSelectBudget,
+  resetRecipeSelectBudget, withPrivateSelectBudget,
 } from './gate-recipe-select.mjs';
 import { recipeClosureAt } from './gate-recipe-key.mjs';
 
@@ -229,4 +229,22 @@ test('selection spends its own budget, not the recipe-key shadow\'s, and a refus
   resetRecipeSelectBudget();
   assert.equal(recipeSelectBudgetExhausted(), false);
   assert.deepEqual(SELECT_BUDGET, { totalMs: 5000, callMs: 2000 });
+});
+
+test('a private selection budget is spent alone, and the live one is back after it, a throw included', () => {
+  resetRecipeSelectBudget();
+  const spend = () => {
+    resetRecipeSelectBudget({ totalMs: 0 });
+    recipeSelectSpawn(() => ({ status: 0 }))('git', []);
+    return recipeSelectBudgetExhausted();
+  };
+  assert.equal(withPrivateSelectBudget(spend), true);
+  assert.equal(recipeSelectBudgetExhausted(), false);
+  assert.throws(() => withPrivateSelectBudget(() => { spend(); throw new Error('cut'); }), /cut/);
+  assert.equal(recipeSelectBudgetExhausted(), false);
+  // And a live budget that is spent stays spent.
+  spend();
+  assert.equal(withPrivateSelectBudget(recipeSelectBudgetExhausted), false);
+  assert.equal(recipeSelectBudgetExhausted(), true);
+  resetRecipeSelectBudget();
 });

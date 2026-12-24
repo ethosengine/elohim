@@ -26,6 +26,13 @@ export function resetRecipeSelectBudget({ totalMs = SELECT_BUDGET.totalMs, callM
   selectBudget = { totalMs, callMs, spentMs: 0, exhausted: false };
 }
 
+/** Run `fn` (synchronous) with a selection budget of its own, and put the live one back, also when it throws. */
+export function withPrivateSelectBudget(fn) {
+  const live = selectBudget;
+  resetRecipeSelectBudget();
+  try { return fn(); } finally { selectBudget = live; }
+}
+
 /** Whether selection's own budget is spent. */
 export function recipeSelectBudgetExhausted() {
   return selectBudget.exhausted;

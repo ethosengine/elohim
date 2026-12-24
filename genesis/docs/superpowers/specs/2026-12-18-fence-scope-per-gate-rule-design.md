@@ -286,11 +286,11 @@ device, `contested` or `unbound-signer`. A key bound to another device than the 
 That ruling's reason is that a signed row's integrity does not depend on the daemons that carried it.
 For these rows it still does, as said above, unless the signer reads as the row's own device.
 Step 2 of section 2.2 says "typed row", and question 3 was ruled in those words. Until it is
-answered, the shadow admits such a row across a crossing change with its own reason,
-`bound-build-note`, only when `signerRead` is `one-device` and names the row's own device. That rule
-holds for a `device-key` note too: a device key the roster reads as contested or unbound supplies
-nothing, and nor does a missing reading or another device's key. Such an admission is not counted
-toward CD-fence-scope. If the answer is no, step 2 still admits almost nothing for the long gates;
+answered, the shadow gives the ruled answer for such a row across a crossing change, `would refuse:
+substrate, legacy row`. Beside it, and as no part of it, it marks the row `bound-build-note`, only when
+`signerRead` is `one-device` and names the row's own device. That rule holds for a `device-key` note
+too: a device key the roster reads as contested or unbound marks nothing, and nor does a missing
+reading or another device's key. A marked refusal is not counted toward CD-fence-scope. If the answer is no, step 2 still admits almost nothing for the long gates;
 that cost is in section 6 and ruling 3. (b) When a row says green and its signed note says red, the gate prints a warning that names the signing key and
 the shadow refuses the row, but reuse is decided as before. Anyone who relays the row can sign such a
 note with a fresh key, so it is a warning and not proof. Should it veto reuse?

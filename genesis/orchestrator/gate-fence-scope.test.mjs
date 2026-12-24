@@ -1,5 +1,6 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { strict as assert } from 'node:assert';
+import { spawnSync } from 'node:child_process';
 import { test } from 'node:test';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -7,9 +8,10 @@ import { fileURLToPath } from 'node:url';
 import { COMPILER_GATE_INPUTS, RECIPE_PROGRAMS, SIBLING_REUSE_GOVERNANCE_PATHS } from './gate-governance-paths.mjs';
 import { decideReuse, pushRange } from './gate-runner.mjs';
 import { clearRecipeKeyCache, recipeNamesAt } from './gate-recipe-key.mjs';
+import { bootstrapInventoryAt } from './gate-bootstrap-inventory.mjs';
 import { SUITE_LIST, viewMatcher } from './suite-inventory.mjs';
 import {
-  BOOTSTRAP_DECLARATION, FENCE_SCOPE_TABLE, certifiedPaths, fenceClass, fenceScopeLine, fenceScopeStep, keyedPath,
+  BOOTSTRAP_DECLARATION, FENCE_ROW_BYTES, FENCE_SCOPE_TABLE, certifiedLookups, certifiedPaths, fenceClass, fenceScopeLine, fenceScopeStep, keyedPath,
   literalImportClosure, parseFenceScopeTable, pushDestination, pushFenceReading, readDestinationFenceScope,
   cutAsBudget, resetFenceScopeCache, signedBuildBinding, signedBuildRefusal, unobservedFence, withoutPaths,
 } from './gate-fence-scope.mjs';
@@ -35,7 +37,7 @@ const raw = names => names.map(p => `:100644 100644 a b M\0${p}\0`).join('');
 const inventory = (programs = [], digest = 'same') => ({
   programs: { digest, paths: programs, lookupInventory: {}, unresolved: [], unavailable: false },
   // The certified half names every governance file, as the real one does.
-  bootstrap: { paths: [...programs, `${O}suite-reads.json`, `${O}gate-doorway.sh`], unavailable: false },
+  bootstrap: { paths: [...programs, `${O}suite-reads.json`, `${O}gate-doorway.sh`], digest: 'certified', unresolved: [], unavailable: false },
 });
 
 /** One push through the rule, every object read answered from the arguments. */
@@ -45,7 +47,7 @@ function push(changed, { minted = [], text = TABLE_TEXT, ...extra } = {}) {
   const reading = pushFenceReading({
     head, project, key, inputs, candidates: [{ ...green, commit: mint }], reader: { cid: 'release', commit: tip },
     root: '/binding', env: { GATE_PUSH_REFS: refs }, inventory: () => inventory(), eligible: () => true,
-    ordinary: () => ({ changed: false }), admit: () => ({ admit: true }), binding: () => false,
+    ordinary: () => ({ changed: false }), admit: () => ({ admit: true }), binding: () => false, noted: () => false,
     spawn: (_, args, options) => {
       asked.push({ args, env: options.env });
       const ok = stdout => ({ status: 0, stdout });
@@ -160,13 +162,98 @@ test('a certified path is this gate\'s machinery only when its own recipe runs i
   assert.equal(said(push([doorway], { inventory: () => inventory([doorway]), recipe: '_gate-doorway' })), `would admit (K: ${doorway})`);
   assert.equal(said(push([doorway], { inputs: { ...inputs, reads: null } })), `would refuse: incomplete coverage ${doorway}`);
   for (const broken of [{ ...inventory(), programs: { ...inventory().programs, digest: null, unresolved: ['x'] } },
-    { digest: 'joined only', paths: [] }, { ...inventory(), bootstrap: { paths: [], unavailable: true } }]) {
+    { digest: 'joined only', paths: [] }, { ...inventory(), bootstrap: { ...inventory().bootstrap, unavailable: true } },
+    { ...inventory(), bootstrap: { ...inventory().bootstrap, digest: null } },
+    { ...inventory(), bootstrap: { ...inventory().bootstrap, unresolved: ['committed bootstrap Python lookup: json.py'] } }]) {
     assert.match(said(push([doorway], { inventory: () => broken })), /^would refuse: incomplete coverage/);
   }
   // An inventory that certifies a path the declaration at T did not name: the shared judge.
   const late = inventory();
   late.bootstrap.paths.push('tools/new-launcher.py');
   assert.equal(said(push([doorway, 'tools/new-launcher.py'], { inventory: () => late })), 'would refuse: shared judge tools/new-launcher.py');
+});
+
+test('coverage must be complete at the base, the tip, the head and the minting commit', () => {
+  const lookup = 'committed bootstrap Python lookup: json.py';
+  for (const broken of [{ digest: null, unresolved: [lookup] }, { digest: null }, { unresolved: [lookup] }]) {
+    for (const [at, why] of [[base, /^would refuse: incomplete coverage/], [tip, /^would refuse: incomplete coverage/],
+      [head, /^would refuse: incomplete coverage/], [mint, /^would refuse: row minted under different machinery/]]) {
+      const read = id => (id === at ? { ...inventory(), bootstrap: { ...inventory().bootstrap, ...broken } } : inventory());
+      assert.match(said(push([SUITE_LIST], { inventory: read })), why, JSON.stringify([broken, at[0]]));
+    }
+  }
+  // A certified path no class names, in the minting range alone.
+  const late = id => (id === mint ? { ...inventory(), bootstrap: { ...inventory().bootstrap, paths: ['tools/late.py'] } } : inventory());
+  assert.equal(said(push([SUITE_LIST], { minted: ['tools/late.py'], inventory: late })), 'would refuse: row minted under unclassed certified path tools/late.py');
+  assert.equal(push([SUITE_LIST], { minted: ['tools/other.py'], inventory: late }).answer, 'would-admit');
+});
+
+test('an unclassed certified path alone in a push is not "not applicable", and an ordinary push pays nothing', () => {
+  const lookup = { ...inventory().bootstrap, paths: ['json.py'], digest: null, unresolved: ['committed bootstrap Python lookup: json.py'] };
+  // Added (seen at the head) and removed (seen at the base only).
+  for (const at of [head, base]) {
+    const reading = push(['json.py', 'docs/a.md'], { inventory: id => (id === at ? { ...inventory(), bootstrap: lookup } : inventory()) });
+    assert.deepEqual([reading.answer, reading.step, reading.paths], ['would-refuse', 'shared-judge', ['json.py']]);
+  }
+  // A lookup name whose reading is incomplete is no answer either.
+  assert.match(said(push(['json.py'], { inventory: () => ({ ...inventory(), bootstrap: { ...inventory().bootstrap, digest: null } }) })),
+    /^would refuse: incomplete coverage/);
+  // The name asks the question; the inventories answer it.
+  let asked = 0;
+  const counted = () => { asked += 1; return inventory(); };
+  assert.equal(push(['rust-toolchain.toml'], { inventory: counted }).answer, 'not-applicable');
+  assert.equal(asked, 3);
+  // A file where a directory was can hide any lookup under it.
+  assert.equal(push(['crates/a', 'crates/a/src/lib.rs'], { inventory: counted }).answer, 'not-applicable');
+  assert.equal(asked, 6);
+  assert.equal(push(['app/a.ts', 'scripts/ci/x.py', 'docs/a.md', 'elohim/a/src/lib.rs'], { inventory: counted }).answer, 'not-applicable');
+  assert.equal(asked, 6);
+});
+
+test('every lookup the real bootstrap reader observes by name is one the cheap name test asks about', () => {
+  const root = resolve(HERE, '../..');
+  const env = { ...process.env, GIT_NO_REPLACE_OBJECTS: '1', GIT_GRAFT_FILE: '/dev/null' };
+  const id = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8', env }).stdout.trim();
+  const certified = certifiedPaths(DECLARATION_TEXT), asks = certifiedLookups(DECLARATION_TEXT);
+  const dirs = ['', '.claude/', '.claude/hooks/', '.claude/scripts/', '.claude/scripts/_lib/', '.codex/hooks/', 'genesis/', 'genesis/agentic/bin/',
+    O, 'elohim/', 'elohim/elohim-storage/', 'elohim/holochain/', 'node_modules/', 'node_modules/.pnpm/', 'docs/'];
+  const names = ['json.py', 'json.so', 'json.pyc', 'json.cpython-312-x86_64-linux-gnu.so', 'json/__init__.py', 'json/__init__.pyc',
+    'json/__pycache__/__init__.cpython-312.pyc', '__pycache__/json.cpython-312.pyc', '__pycache__', 'session.so', 'deadline/__init__.py', 'json/a.py',
+    'node_modules', 'node_modules/x', 'node_modules/tsx/a.js', 'node_modules/picomatch', 'node_modules/yaml/index.js', '.pnpm', 'picomatch/index.js',
+    '.cargo', '.cargo/config', '.cargo/config.toml', '.cargo/config.toml/x', 'rust-toolchain', 'rust-toolchain.toml', 'rust-toolchain/x',
+    '.family', '.family/x', 'a.md', 'src/lib.rs', 'README'];
+  const extra = [...new Set([...dirs.flatMap(dir => names.map(name => dir + name)), '.claude', '.claude/scripts', '.codex', 'genesis', 'elohim', 'elohim/ark'])];
+  const project = { name: 'orchestrator-tree', dir: 'genesis/orchestrator', run: { kind: 'root-just', recipe: 'gate',
+    cargo: { workspace: 'elohim/elohim-storage', env: { RUSTUP_TOOLCHAIN: '1.100.0' } } } };
+  const read = add => new Set(bootstrapInventoryAt(root, id, { project, cargoCwds: ['elohim/holochain/tools/hc-dbtool'],
+    env: { PATH: process.env.PATH, HOME: process.env.HOME },
+    run: (bin, args, options) => {
+      const answer = spawnSync(bin, args, options);
+      return args[0] === 'ls-tree' && args.at(-1) === id && options.cwd === root
+        ? { ...answer, stdout: answer.stdout + add.map(path => `100644 blob ${'1'.repeat(40)}\t${path}\0`).join('') } : answer;
+    } }).paths);
+  const before = read([]);
+  const observed = [...read(extra)].filter(path => !before.has(path));
+  assert.ok(observed.length > 60, `the reader observed ${observed.length}`);
+  // Two of them stand for a directory a tracked tree holds; pushFenceReading asks about those by the
+  // files that had to go for them to exist.
+  assert.deepEqual(observed.filter(path => !certified(path) && !asks(path) && !extra.some(other => other.startsWith(`${path}/`))), []);
+  for (const path of ['docs/a.md', 'elohim/eprfs/epr-cli/src/main.rs', 'scripts/ci/x.py', 'app/elohim-app/src/main.ts', 'Cargo.toml']) assert.equal(asks(path), false, path);
+});
+
+test('an undecodable or twice-listed path is refused before any class is read', () => {
+  const diff = (ranged, minted = '') => (_, args) => ({ status: 0, stdout: args[0] === 'diff' ? (args.at(-2) === mint ? minted : ranged)
+    : args[0] === 'show' ? (args[1].endsWith(FENCE_SCOPE_TABLE) ? TABLE_TEXT : DECLARATION_TEXT)
+      : args[0] === 'cat-file' ? 'commit' : tip });
+  // What the process returns for a name that is not UTF-8, decoded as every reader here decodes it.
+  const undecodable = Buffer.concat([Buffer.from(':100644 100644 a b M\0docs/'), Buffer.from([0xff, 0xfe]), Buffer.from('.md\0')]).toString('utf8');
+  const link = `:120000 120000 a b M\0docs/a.md\0${raw(['docs/a.md'])}`;
+  for (const [text, why] of [[undecodable, 'changed path undecodable'], [link, 'changed path listed twice']]) {
+    const reading = push([], { spawn: diff(text) });
+    assert.deepEqual([reading.answer, reading.step, reading.reason], ['would-refuse', 'destination', why]);
+    assert.deepEqual([push([], { spawn: diff(raw([SUITE_LIST]), text) }).step, push([], { spawn: diff(raw([SUITE_LIST]), text) }).reason],
+      ['mint', `row minted across an unreadable range at ${mint}: ${why}`]);
+  }
 });
 
 test('suite-reads.json and the gate tests are per-gate because the orchestrator keys bind them', () => {
@@ -245,8 +332,20 @@ test('the ledger step carries every field the ruling names, in the one free-text
   assert.deepEqual(Object.fromEntries(pairs.split(';').map(pair => pair.split('=').map(decodeURIComponent))),
     { step: 'per-gate', T: tip, b: base, c: head, mint, reader: 'release', source: tip });
   assert.match(fenceScopeLine(project, reading), new RegExp(`\\[T=${tip} b=${base} c=${head} mint=${mint} reader=release source=${tip}\\]$`));
-  const many = fenceScopeStep(project, { ...reading, paths: Array.from({ length: 5000 }, (_, i) => `${O}${'x'.repeat(200)}${i}`) });
-  assert.ok(many.length < 32 * 1024 && many.includes(',+4960:'), 'a row over the ledger limit would be lost');
+  // Kept by the bytes of the whole row, whatever the count or the encoding: forty of these paths are
+  // 73 KB, over the native reader's 64 KiB row limit, and a row over it is lost whole.
+  const row = step => JSON.stringify({ measure: 'gate-step-reading@1', run_id: 'r'.repeat(200), step, parent: project });
+  for (const [count, name] of [[5000, 'x'.repeat(200)], [40, '\u00e9'.repeat(300)], [1, '\u00e9'.repeat(20_000)]]) {
+    const all = Array.from({ length: count }, (_, i) => `K:${name}${i}`);
+    const step = fenceScopeStep(project, { ...reading, paths: all }, row);
+    assert.ok(Buffer.byteLength(row(step)) <= FENCE_ROW_BYTES && FENCE_ROW_BYTES < 64 * 1024, `${count}`);
+    const [, , said, listed, fields] = step.split(':');
+    assert.deepEqual([said, fields], ['would-admit', pairs], 'the deciding fields stay');
+    const kept = listed.split(',');
+    assert.equal(kept.pop(), `+${count - kept.length}`);
+    assert.deepEqual(kept.map(decodeURIComponent), all.slice(0, kept.length));
+    assert.equal(kept.length > 0, count > 1);
+  }
   const cut = unobservedFence({ env: { GATE_PUSH_REFS: refs }, head, why: 'budget (15000 ms exhausted)' });
   assert.equal(fenceScopeLine(project, cut), `[gate] fixture fence-scope (shadow): unobserved: budget (15000 ms exhausted) [T=${tip} c=${head}]`);
   assert.match(fenceScopeStep(project, cut), /^fixture:fence-scope:unobserved:none:step=unobserved;T=b+;c=a+;why=budget/);
@@ -303,30 +402,36 @@ test('under a crossing change only a bound row stands, and a refused build note 
   const own = { answer: 'one-device', device, rowCid: 'bafyreirow' };
   const signedBuild = { note: 'bafyreinote', signer: `ed01${'cd'.repeat(32)}`, signerBinding: 'self-named', signerRead: own, builtAt: 'x', durationMs: 1 };
   const reads = (changed, extra, selfId = self) => push(changed, {
-    candidates: [{ ...green, device, commit: mint, ...extra }], binding: row => signedBuildBinding(row, selfId).ok,
+    candidates: [{ ...green, device, commit: mint, ...extra }], noted: row => signedBuildBinding(row, selfId).ok,
   });
+  // The ruled answer is a refusal (only a typed row stands); the note is a marker beside it.
   const bound = reads([crossing], { signedBuild });
-  assert.deepEqual([bound.answer, bound.reason], ['would-admit', 'bound-build-note']);
-  assert.match(fenceScopeLine(project, bound), /would admit .* not counted toward CD-fence-scope until the steward rules/);
-  assert.equal(fenceScopeStep(project, bound).split(':').slice(0, 3).join(':'), `${project}:fence-scope:would-admit-bound-build-note`);
+  assert.deepEqual([bound.answer, bound.reason, bound.note], ['would-refuse', 'substrate, legacy row', 'bound-build-note']);
+  assert.match(fenceScopeLine(project, bound), /would refuse: substrate, legacy row .*\(experimental: .* no part of the answer\)$/);
+  assert.match(fenceScopeStep(project, bound), new RegExp(`^${project}:fence-scope:would-refuse:.*;note=bound-build-note$`));
+  // The same where only the minting range crosses.
+  const behind = push([SUITE_LIST], { minted: [crossing], candidates: [{ ...green, device, commit: mint, signedBuild }], noted: row => signedBuildBinding(row, self).ok });
+  assert.deepEqual([behind.answer, behind.reason, behind.note], ['would-refuse', 'substrate, legacy row', 'bound-build-note']);
   // Every signer must read as the row's own device, the device's own key included.
-  const signedAs = patch => reads([crossing], { signedBuild: { ...signedBuild, ...patch } }).reason;
-  assert.equal(signedAs({ signerBinding: 'device-key' }), 'bound-build-note');
+  const signedAs = patch => reads([crossing], { signedBuild: { ...signedBuild, ...patch } });
+  assert.equal(signedAs({ signerBinding: 'device-key' }).note, 'bound-build-note');
   for (const signerBinding of ['device-key', 'self-named']) for (const signerRead of [undefined, null, { answer: 'unbound-signer' }, { ...own, device: 'did:key:z6MkOther' }, { ...own, device: undefined },
     { answer: 'contested', devices: [device], rowCids: ['a', 'b'] }, { ...own, answer: 'new' }]) {
-    assert.equal(signedAs({ signerBinding, signerRead }), 'substrate, legacy row', `${signerBinding} ${JSON.stringify(signerRead)}`);
+    const read = signedAs({ signerBinding, signerRead });
+    assert.deepEqual([read.reason, read.note], ['substrate, legacy row', undefined], `${signerBinding} ${JSON.stringify(signerRead)}`);
   }
-  assert.equal(signedAs({ signerBinding: 'channel-claim' }), 'substrate, legacy row', 'a derivation label is no reading of a note');
-  assert.equal(reads([crossing], { signedBuild: { ...signedBuild, signerRead: { answer: 'one-device' } }, device: undefined }).reason, 'substrate, legacy row');
+  assert.equal(signedAs({ signerBinding: 'channel-claim' }).note, undefined, 'a derivation label is no reading of a note');
+  assert.equal(reads([crossing], { signedBuild: { ...signedBuild, signerRead: { answer: 'one-device' } }, device: undefined }).note, undefined);
   // A range that asks for no binding admits as before: the note is not what it rests on.
   const plain = reads([SUITE_LIST], { signedBuild });
-  assert.equal(plain.reason, 'bound');
+  assert.deepEqual([plain.answer, plain.reason, plain.note], ['would-admit', 'bound', undefined]);
   assert.equal(fenceScopeStep(project, plain).split(':')[2], 'would-admit');
-  // Absent, held and own-key notes bind nothing across a crossing change.
+  // Absent, held and own-key notes mark nothing.
   for (const [extra, selfId] of [[{}, self], [{ signedBuildRefused: 'held: note epoch 4' }, self],
     [{ signedBuild }, 'cd'.repeat(32)], [{ signedBuild }, null], [{ signedBuild: { ...signedBuild, signerBinding: 'new' } }, self],
     [{ signedBuild: { ...signedBuild, signer: 'ed01' } }, self]]) {
-    assert.equal(reads([crossing], extra, selfId).reason, 'substrate, legacy row', JSON.stringify([extra, selfId]));
+    const read = reads([crossing], extra, selfId);
+    assert.deepEqual([read.reason, read.note], ['substrate, legacy row', undefined], JSON.stringify([extra, selfId]));
   }
   // A refused note contests the row on every range; cargo-lint.mjs is in every key.
   for (const changed of [[`${O}cargo-lint.mjs`], [SUITE_LIST], [crossing]]) {

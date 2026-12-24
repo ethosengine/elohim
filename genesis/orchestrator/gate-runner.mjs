@@ -30,8 +30,8 @@ import {
   shadowsOwn, shadowsSibling,
 } from './gate-grant.mjs';
 import { deviceEpr, deviceHead } from './device-epr.mjs';
-import { recipeKeyShadow, gateMachineryInventoryAt } from './gate-recipe-key.mjs';
-import { recipeSelectMode, recipeSelectProjects } from './gate-recipe-select.mjs';
+import { recipeKeyShadow, gateMachineryInventoryAt, withPrivateRecipeState } from './gate-recipe-key.mjs';
+import { recipeSelectMode, recipeSelectProjects, withPrivateSelectBudget } from './gate-recipe-select.mjs';
 import { enrichmentsIn, gradeLine, gradeMode, gradeOf, gradeStep, rawModes } from './gate-grade.mjs';
 import { narrowLine, narrowMode, narrowProject, narrowReading } from './gate-read-narrow.mjs';
 import {
@@ -1395,16 +1395,17 @@ export function gateReadingRow(row) {
   };
 }
 
-/** Collect only. The native writer is called once when this runner process exits. */
+/** Collect only. The native writer is called once when this runner process exits. `dropped` hears of a
+ * row the scratch file did not take, which is otherwise silent. */
 export function emitGateReading(row, {
   env = process.env, collector = invocationGateReadings,
-  append = appendFileSync,
+  append = appendFileSync, dropped = null,
 } = {}) {
   if (!gateRecordingEnabled(env) || env.GATE_READING === 'off' || !row.runId) return;
   const reading = gateReadingRow(row);
   if (env.GATE_READING_ROWS) {
     try { append(env.GATE_READING_ROWS, `${JSON.stringify(reading)}\n`, { mode: 0o600 }); }
-    catch { /* shadow telemetry never changes a gate verdict */ }
+    catch (error) { dropped?.(error); /* shadow telemetry never changes a gate verdict */ }
     return;
   }
   // Under a push without a scratch file the hook reports the drop once; this runner keeps nothing.
@@ -2679,7 +2680,9 @@ export function runProject(project, printOnly, namesOnly, {
         }
       } catch { /* missing release evidence refuses the shadow */ }
       const bind = row => computedBinding(row, expectDerivation());
-      const result = pushFenceReading({
+      // One private recipe state and one private selection budget around every read the rule makes: a
+      // cut or filtered answer in here is then never one a later gate's live decision finds.
+      const result = withPrivateRecipeState(() => withPrivateSelectBudget(() => pushFenceReading({
         project: project.name, key: evidence.key, inputs: evidence.fenceInputs, reader,
         head: gateCommit, candidates: observedSiblings.candidates, root, env, spawn: bounded,
         recipe: project.run.kind === 'root-just' ? project.run.recipe : null,
@@ -2697,15 +2700,16 @@ export function runProject(project, printOnly, namesOnly, {
               ? { ...answer, stdout: withoutPaths(answer.stdout, governed) } : answer;
           },
         }),
-        // A typed row by its derivation; an untyped one by the signed build note it carries.
-        binding: row => (row.derivation != null ? bind(row) : signedBuildBinding(row, selfId)).ok,
+        // Only a typed row can be bound. The note on an untyped one is said beside the refusal.
+        binding: row => bind(row).ok,
+        noted: row => signedBuildBinding(row, selfId).ok,
         eligible: (row, run) => reusableHit(evidence, {
           ...reuseContext, candidates: [row], admitCandidate: () => true, bindDerivation: bind,
           selectorCheck: reuseSelector(project, gateCommit, { root, env: childEnv, spawn: run, inputs: inputsClass }),
         }).row === row,
         admit: (row, run) => grantAdmission({ root, project: project.name, closure: evidence.key,
           commit: row.commit, device: row.device, env, spawn: run, epr: peerReader }),
-      });
+      })));
       fenceBudget.check('fence-scope');
       observed(result);
     } catch (error) {
@@ -2731,16 +2735,25 @@ export function runProject(project, printOnly, namesOnly, {
       const comparison = outcome !== 'ran' ? 'unpaid' : status === 'green' ? 'match' : 'different';
       write(`[gate] ${project.name} fence comparison: ${comparison} candidate=${gateCommit} mint=${result.mint} key=${evidence.key} reason=${result.reason}\n`);
     }
+    const dropped = error => dropFenceScope(project.name, error, fenceScopeRecordState, write);
     try {
-      emitGateReading({
-        ...reading, step: fenceScopeStep(project.name, result), parent: project.name,
+      const row = {
+        ...reading, parent: project.name,
         key: evidence.key, keyChanged: 'unknown', outcome, status, synthesized: false,
         waitedSeconds: 0, leaseWaitedSeconds: 0, seconds,
-        startedAt: new Date(new Date(endedAt).getTime() - seconds * 1000), endedAt,
-      }, { env, collector: readingCollector });
+        startedAt: new Date(new Date(endedAt).getTime() - seconds * 1000), endedAt, at: new Date(),
+      };
+      const step = fenceScopeStep(project.name, result, text => JSON.stringify(gateReadingRow({ ...row, step: text })));
+      emitGateReading({ ...row, step }, { env, collector: readingCollector, dropped });
     } catch (error) {
-      dropFenceScope(project.name, error, fenceScopeRecordState, write);
+      dropped(error);
     }
+  };
+  // The gate ended with no verdict to compare (stopped, envelope refused, no slot): its own readings
+  // stay unwritten as before, and the fence reading already made is kept as a skipped row.
+  const withoutVerdict = exit => {
+    recordFenceScope('skipped', 'none');
+    return exit;
   };
   // GATE_READ_NARROW=shadow (default; `off` adds no read, spawn or write; there is no `on`): beside the
   // real key of a gate that declares elohim/eprfs/device-runtime whole, what its key would be with that
@@ -3069,22 +3082,22 @@ export function runProject(project, printOnly, namesOnly, {
     material: evidence.material, root, commit: gateCommit, spawn, env,
   });
   const { result, tapped } = ran;
-  if (tapped?.stopped) return stoppedGate(tapped.stopped);
+  if (tapped?.stopped) return withoutVerdict(stoppedGate(tapped.stopped));
   if (result.status === GATE_SLOT_BUSY_EXIT && ENVELOPE_LISTS[project.name] && !carriedNotRunFact(tapped, slotWait)) {
     // A declared envelope refused after the early check passed (the tests stage's own check in
     // suite-run.mjs, when a tool went away between them): NOT RUN, never a verdict, and for a carrier
     // a staged decline, never a veto. The runner builds the envelope again itself, so the reason is
     // its own, not the recipe's text.
     const again = gateEnvelope(project, env, root, { cargoEnv: (() => { try { return JSON.parse(childEnv.GATE_CARGO_ENV || 'null'); } catch { return null; } })() });
-    return envelopeRefusedGate(again?.refused
-      || `${REFUSAL_PREFIX}: the recipe's tests stage refused its envelope after the gate's check passed, and it builds again now (rerun: just gate ${project.name})`);
+    return withoutVerdict(envelopeRefusedGate(again?.refused
+      || `${REFUSAL_PREFIX}: the recipe's tests stage refused its envelope after the gate's check passed, and it builds again now (rerun: just gate ${project.name})`));
   }
   if (result.status === GATE_SLOT_BUSY_EXIT) {
     const fact = carriedNotRunFact(tapped, slotWait);
     if (carried && fact) {
       stageCarried({ outcome: 'not-run', reason: fact, project: project.name, commit: gateCommit, closure: evidence.key || null });
     }
-    return notRunGate(slotWait, childEnv);
+    return withoutVerdict(notRunGate(slotWait, childEnv));
   }
   emitSlotWaitReading(slotWait, 'ran');
   const cost = tapped ? Object.fromEntries(COST_FIELDS.map(k => [k, tapped[k] ?? null])) : undefined;
