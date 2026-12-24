@@ -43,3 +43,17 @@ The shem trio is the multi-tenant canvas (`@requires:shem`); a peer that segfaul
   compare. It needs a restart, so take it along with another one.
 - Starts per pod over seven days, rolls included: eve 9, james 9, gertrude 7, matthew 5, jessica 4, susan 4, adam 3. It
   is no longer only the shem trio.
+
+## 2026-12-24: about six more in one morning, and the profiler is switched off as the test
+
+The cluster operator read exit code 139 from the cluster for `elohim-node`: jessica at 11:14:51Z, susan at about 11:00Z and
+11:42Z, gertrude at 12:07Z and once earlier, eve at 12:15:00Z. jessica is not a shem machine.
+
+- jessica's last line is "starting cpu profiler". susan and eve died 0.5 s and 1.6 s after a sample began, gertrude 11 s after.
+  With the two from 2026-12-23 (4.1 s and 0.5 s), three of the five deaths with a known offset fall within two seconds of a
+  start. Samples begin every 15 seconds, so chance alone would put about 0.7 there. A strong lead, and still not proof.
+- The test: the shared template now sets `ELOHIM_PPROF_ENABLED` to `false` and turns its scrape off, for six peers. adam, on
+  its own manifest, keeps the profiler; no crash of adam's is recorded here, so adam is no control for the others. The
+  comparison is each peer against its own past.
+- **Read after a week.** No exit 139 on the six: the sampler is the cause to fix or replace, and CPU profiles stay off until
+  then. Any exit 139 with the profiler off: the lead is wrong; switch it back on.

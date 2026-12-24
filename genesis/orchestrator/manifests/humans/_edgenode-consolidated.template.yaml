@@ -167,7 +167,7 @@ spec:
         # serves on the storage-http port (env-gated by ELOHIM_PPROF_ENABLED
         # below; the binary defaults OFF so non-alpha deployments stay silent).
         # port_name (not port) so the target follows the named containerPort.
-        profiles.grafana.com/cpu.scrape: "true"
+        profiles.grafana.com/cpu.scrape: "false"
         profiles.grafana.com/cpu.port_name: "storage-http"
         profiles.grafana.com/cpu.path: "/debug/pprof/profile"
       labels:
@@ -494,12 +494,17 @@ spec:
             # CPU profiling exposition — arms GET /debug/pprof/profile?seconds=N
             # on the storage-http port for the Alloy/Pyroscope scraper (see the
             # profiles.grafana.com/cpu.* annotations on this pod template).
-            # Default OFF in the binary; ON here because the alpha fleet IS the
+            # Default OFF in the binary; it was ON here because the alpha fleet IS the
             # profiling target — the profile is what discriminates the shem
             # host-starvation remedy (gossip-n² vs corpus-size vs write-backlog).
             # Sampling is 100Hz for the requested window only, no steady-state cost.
+            # OFF since 2026-12-24 to test a crash lead: elohim-storage died with
+            # exit 139 about six times that morning on susan, eve, gertrude and
+            # jessica, some within two seconds of a sampler start. adam keeps it on.
+            # If the crashes go on without it, turn it back on. Backlog:
+            # runtime-shem-edgenode-container-exit-139-chronic.
             - name: ELOHIM_PPROF_ENABLED
-              value: "true"
+              value: "false"
           ports:
             # Conductor admin/app WS (8444/8445) are NOT served here since
             # rung 2 — they belong to the conductor StatefulSet's ws-proxy.
