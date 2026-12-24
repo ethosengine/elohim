@@ -19,6 +19,7 @@ pub use manifest::*;
 // Attestation consolidation: consolidated attestation coordinator.
 pub mod attestation;
 pub mod governance_action;
+mod graduation;
 pub use attestation::{
     AttestationOutput as ConsolidatedAttestationOutput, IssueAttestationInput, ProvenAttestation,
     ProvenAttestations, RevokeAttestationInput,
@@ -27,6 +28,8 @@ pub use governance_action::{
     GovernanceActionOutput, GovernanceActionWithChildren, ProposeGovernanceActionInput,
     ProposeRecoveryGovernanceActionInput, VoteOnGovernanceActionInput,
 };
+
+pub use graduation::{GraduateDerivationInput, SignerSignature};
 
 // EPR Phase 3.5 T8: FeedbackSignal coordinator functions.
 pub mod feedback_signal;
@@ -2577,6 +2580,8 @@ pub fn update_content(input: UpdateContentInput) -> ExternResult<ContentOutput> 
                 "update_content: no entry in record".to_string(),
             ))
         })?;
+
+    graduation::not_updated(&content.content_type, input.content_type.as_deref())?;
 
     // 3. Apply the patch. None preserves the existing value.
     if let Some(v) = input.blob_cid {
@@ -17721,6 +17726,17 @@ pub fn issue_attestation(
     input: IssueAttestationInput,
 ) -> ExternResult<ConsolidatedAttestationOutput> {
     attestation::issue_attestation(input)
+}
+
+/// Graduate one output of one derivation to a wider reach: write the `attestation:derivation` entry
+/// that carries a decision as its witnesses signed it. The one door for this kind.
+///
+/// Refuses on every network today; see [`graduation`].
+#[hdk_extern]
+pub fn graduate_derivation(
+    input: GraduateDerivationInput,
+) -> ExternResult<ConsolidatedAttestationOutput> {
+    graduation::graduate_derivation(&input)
 }
 
 /// Revoke an attestation by issuing a superseding Content entry of proof_class "revocation".

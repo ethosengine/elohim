@@ -1,0 +1,465 @@
+//! The coordinator's rows on the bytes that the native verb's fixture people signed.
+//!
+//! The fixture is one file for three programs. `signed` is made by the verb's own test; this one
+//! mints from it and holds `minted`; the projector's test in elohim-storage projects that.
+
+use super::*;
+
+const FIXTURE: &str =
+    include_str!("../../../../../../../eprfs/epr-cli/tests/fixtures/graduation-passing-case.json");
+
+/// Dov's proposal, signed: what the coordinator is handed, and what it would read beside it.
+struct Case {
+    input: GraduateDerivationInput,
+    /// The same decision with other witnesses' signatures.
+    again: GraduateDerivationInput,
+    author: AgentPubKey,
+    policy: WitnessPolicy,
+    read_at: u64,
+    minted: serde_json::Value,
+    decision_cid: String,
+}
+
+impl Case {
+    fn passing() -> Self {
+        let file: serde_json::Value = serde_json::from_str(FIXTURE).expect("the fixture is JSON");
+        let signed = &file["signed"];
+        let input =
+            |name: &str| serde_json::from_value(signed[name].clone()).expect("a coordinator input");
+        let policy = &signed["policy"];
+        let seats = policy["seats"].as_array().expect("seats");
+        let keys = |seat: &serde_json::Value| -> Vec<AgentPubKey> {
+            let keys = seat.as_array().expect("keys").iter();
+            keys.map(|key| key_of(key.as_str().expect("a key")))
+                .collect()
+        };
+        Self {
+            input: input("input"),
+            again: input("again"),
+            author: key_of(signed["author"].as_str().expect("an author")),
+            policy: WitnessPolicy {
+                space: ActionHash::try_from(policy["space"].as_str().expect("a space"))
+                    .expect("an action hash"),
+                seats: seats.iter().map(keys).collect(),
+                quorum: u32::try_from(policy["quorum"].as_u64().expect("a quorum"))
+                    .expect("a small one"),
+                max_age_secs: policy["maxAgeSecs"].as_u64().expect("an age"),
+            },
+            read_at: signed["readAt"].as_u64().expect("a time"),
+            minted: file["minted"].clone(),
+            decision_cid: signed["decisionCid"].as_str().expect("a CID").to_string(),
+        }
+    }
+
+    fn signed(&self) -> Signed {
+        Signed::read(&self.input).expect("the fixture reads")
+    }
+
+    /// What the coordinator says when the result has `reach` and it is `later` seconds after the
+    /// reading.
+    fn check(&self, reach: &str, later: u64) -> Result<(), &'static str> {
+        let reach = REACHES
+            .iter()
+            .position(|one| *one == reach)
+            .expect("a reach");
+        let signed = Signed::read(&self.input).map_err(|refusal| refusal.code)?;
+        // The verb's test verified the fixture's signatures. The host checks them on a conductor.
+        let genuine = Self::passing().signed();
+        let verifies = |key: &AgentPubKey, raw: &[u8; 64], bytes: &[u8]| {
+            let mut made = genuine.signatures.iter();
+            genuine.bytes == bytes && made.any(|(signer, one)| signer == key && one == raw)
+        };
+        let now = self.read_at + later;
+        check(&signed, &self.author, &self.policy, reach, now, verifies)
+            .map_err(|refusal| refusal.code)
+    }
+
+    /// The decision's bytes with one change.
+    fn rewrite(&mut self, change: impl Fn(&mut Vec<u8>)) {
+        let mut bytes = from_base64(&self.input.decision).expect("base64");
+        change(&mut bytes);
+        self.input.decision = to_base64(&bytes);
+    }
+
+    /// The decision's target is `reach`, in canonical form.
+    fn retarget(&mut self, reach: &str) {
+        let written = |reach: &str| {
+            let mut text = vec![0x60 + u8::try_from(reach.len()).expect("a short name")];
+            text.extend(reach.as_bytes());
+            text
+        };
+        self.rewrite(|bytes| splice(bytes, &written("community"), &written(reach)));
+    }
+
+    /// The number of the seat that `key` holds.
+    fn seat_of(&self, key: &AgentPubKey) -> usize {
+        let mut seats = self.policy.seats.iter();
+        seats.position(|keys| keys.contains(key)).expect("a seat")
+    }
+}
+
+fn key_of(text: &str) -> AgentPubKey {
+    agent_key(text).expect("an agent key")
+}
+
+/// An agent key that is nobody's in the fixture.
+fn stranger(n: u8) -> AgentPubKey {
+    AgentPubKey::from_raw_32(vec![n; 32])
+}
+
+fn some_action(n: u8) -> ActionHash {
+    ActionHash::from_raw_32(vec![n; 32])
+}
+
+fn splice(bytes: &mut Vec<u8>, old: &[u8], new: &[u8]) {
+    let at = bytes.windows(old.len()).position(|part| part == old);
+    let at = at.expect("it is there");
+    bytes.splice(at..at + old.len(), new.iter().copied());
+}
+
+fn to_base64(bytes: &[u8]) -> String {
+    const DIGITS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut text = String::new();
+    for group in bytes.chunks(3) {
+        let mut padded = [0u8; 4];
+        padded[1..=group.len()].copy_from_slice(group);
+        let bits = u32::from_be_bytes(padded);
+        for place in 0..4 {
+            let digit = DIGITS[(bits >> (18 - 6 * place)) as usize & 63];
+            text.push(if place > group.len() {
+                '='
+            } else {
+                digit.into()
+            });
+        }
+    }
+    text
+}
+
+#[test]
+fn the_passing_case_is_accepted_and_minted_as_the_fixture_says() {
+    let case = Case::passing();
+    assert_eq!(case.check("intimate", 300), Ok(()));
+    let signed = case.signed();
+    assert_eq!(decision_cid(&signed.bytes), case.decision_cid);
+
+    let author = case.author.to_string();
+    let mint = |input: &GraduateDerivationInput, at: &str| {
+        let issued = entry(input, &signed.decision).expect("an entry");
+        attestation::content_of(&issued, None, &author, at).expect("content")
+    };
+    let graduation = mint(&case.input, "12:05");
+    let again = mint(&case.again, "12:07");
+
+    let metadata = serde_json::from_str(&graduation.metadata_json).expect("JSON");
+    let (action, decision) = revoked(&metadata, Some(&some_action(5))).expect("a graduation");
+    let block = serde_json::json!({
+        "reason": "withdrawn",
+        "revoked_at": "12:06",
+        "supersedes_cid": EntryHash::from_raw_32(vec![6; 32]).to_string(),
+        "supersedes_action": action,
+        "decision_cid": decision,
+    });
+    let ending = IssueAttestationInput {
+        metadata: serde_json::json!({}),
+        ..entry(&case.input, &signed.decision).expect("an entry")
+    };
+    let ended = attestation::content_of(&ending, Some(block), &author, "12:06").expect("content");
+
+    let held = |content: &Content| {
+        serde_json::json!({
+            "id": content.id,
+            "contentType": content.content_type,
+            "authorId": content.author_id,
+            "reach": content.reach,
+            "metadataJson": content.metadata_json,
+        })
+    };
+    let made = serde_json::json!({
+        "graduation": held(&graduation),
+        "again": held(&again),
+        "revocation": held(&ended),
+    });
+    assert_eq!(made, case.minted, "{made:#}");
+}
+
+/// The common fields of the contract's §6.
+#[test]
+fn the_envelope_is_the_one_of_the_contract() {
+    let case = Case::passing();
+    let decision = case.signed().decision;
+    let issued = entry(&case.input, &decision).expect("an entry");
+    let author = case.author.to_string();
+    let content = attestation::content_of(&issued, None, &author, "now").expect("content");
+    let metadata: serde_json::Value = serde_json::from_str(&content.metadata_json).expect("JSON");
+    assert_eq!(content.content_type, KIND);
+    assert_eq!(content.reach, "community");
+    assert_eq!(content.author_id.as_deref(), Some(author.as_str()));
+    // Nothing else: no parent, no vote, no time at which it lapses.
+    let expected = serde_json::json!({
+        "attestation_kind": KIND,
+        "subject_kind": "computation",
+        "subject_cid": decision.output_cid,
+        "validation_method": "M-of-N-vote",
+        "proof_evidence": { "class": "witness" },
+        "evidence_json": { "summary_metric": serde_json::to_value(&case.input).expect("JSON") },
+    });
+    assert_eq!(metadata, expected);
+}
+
+#[test]
+fn row_1_an_input_in_another_form_is_malformed() {
+    type Change = fn(&mut Case);
+    let changes: [(&str, Change); 12] = [
+        ("no base64", |case| case.input.decision.insert(0, '!')),
+        ("no signature", |case| case.input.signatures.clear()),
+        ("one signer twice", |case| {
+            let first = case.input.signatures[0].clone();
+            case.input.signatures.insert(0, first);
+        }),
+        ("another order", |case| case.input.signatures.reverse()),
+        ("another spelling of a key", |case| {
+            let signer = &mut case.input.signatures[0].signer;
+            let last = signer.pop().expect("a character");
+            signer.push(if last == 'A' { 'B' } else { 'A' });
+        }),
+        ("a key that is not ASCII", |case| {
+            case.input.signatures[0].signer = format!("{}u", "é".repeat(26));
+        }),
+        ("a short signature", |case| {
+            case.input.signatures[0].signature = to_base64(&[1; 63]);
+        }),
+        ("something after it", |case| {
+            case.rewrite(|bytes| bytes.push(0))
+        }),
+        ("an end too early", |case| {
+            case.rewrite(|bytes| bytes.truncate(bytes.len() - 1));
+        }),
+        ("another epoch", |case| {
+            case.rewrite(|bytes| splice(bytes, b"epoch\x01", b"epoch\x02"));
+        }),
+        ("a longer form of a number", |case| {
+            case.rewrite(|bytes| splice(bytes, b"epoch\x01", b"epoch\x18\x01"));
+        }),
+        ("a field with another name", |case| {
+            case.rewrite(|bytes| splice(bytes, b"required_k", b"required_x"));
+        }),
+    ];
+    for (what, change) in changes {
+        let mut case = Case::passing();
+        change(&mut case);
+        assert_eq!(case.check("intimate", 0), Err("malformed-input"), "{what}");
+    }
+    let field = serde_json::json!({ "decision": "", "signatures": [], "space": "mine" });
+    assert!(serde_json::from_value::<GraduateDerivationInput>(field).is_err());
+}
+
+#[test]
+fn rows_4_and_16_a_policy_of_another_space_or_without_a_majority_is_refused() {
+    type Change = fn(&mut WitnessPolicy);
+    let changes: [(&str, Change); 5] = [
+        ("policy-invalid", |policy| policy.space = some_action(9)),
+        ("policy-invalid", |policy| policy.quorum = 4),
+        ("policy-invalid", |policy| {
+            policy.seats.extend((100..200).map(|n| vec![stranger(n)]));
+            policy.quorum = 65;
+        }),
+        // Two of four.
+        ("witness-policy-weak", |policy| {
+            policy.seats.push(vec![stranger(9)])
+        }),
+        // Two seats, one key.
+        ("witness-policy-weak", |policy| {
+            policy.seats[2] = policy.seats[0].clone();
+        }),
+    ];
+    for (code, change) in changes {
+        let mut case = Case::passing();
+        change(&mut case.policy);
+        assert_eq!(case.check("intimate", 0), Err(code));
+    }
+}
+
+#[test]
+fn row_5_a_second_mint_and_a_narrow_target_widen_nothing() {
+    let mut case = Case::passing();
+    for reach in ["community", "public", "commons"] {
+        assert_eq!(case.check(reach, 0), Err("no-wider-reach"), "{reach}");
+    }
+    // Wider than `private`, and still below every reach that a graduation gives.
+    case.retarget("intimate");
+    assert_eq!(case.check("private", 0), Err("no-wider-reach"));
+}
+
+#[test]
+fn row_17_a_signer_without_a_seat_and_the_author_are_refused() {
+    let mut case = Case::passing();
+    let second = case.signed().signatures[1].0.clone();
+    let seat = case.seat_of(&second);
+    case.policy.seats[seat] = vec![stranger(9)];
+    assert_eq!(case.check("intimate", 0), Err("witness-ineligible"));
+
+    // The first signer has a seat, and is the author too.
+    let mut case = Case::passing();
+    let first = case.signed().signatures[0].0.to_string();
+    let author = case.author.to_string();
+    case.rewrite(|bytes| splice(bytes, author.as_bytes(), first.as_bytes()));
+    assert_eq!(case.check("intimate", 0), Err("witness-ineligible"));
+}
+
+#[test]
+fn row_18_seats_are_counted_and_not_signatures() {
+    let mut case = Case::passing();
+    case.input.signatures.pop();
+    assert_eq!(case.check("intimate", 0), Err("witness-quorum-unmet"));
+
+    let mut case = Case::passing();
+    let signers = case.signed().signatures.into_iter().map(|(key, _)| key);
+    case.policy.seats = vec![signers.collect(), vec![stranger(8)], vec![stranger(9)]];
+    assert_eq!(case.check("intimate", 0), Err("witness-quorum-unmet"));
+}
+
+#[test]
+fn row_19_what_was_signed_is_what_is_minted_and_by_its_author() {
+    // The target is widened after signing.
+    let mut case = Case::passing();
+    case.retarget("commons");
+    assert_eq!(case.check("intimate", 0), Err("decision-mismatch"));
+
+    // Another steward mints it.
+    let mut case = Case::passing();
+    case.author = stranger(9);
+    assert_eq!(case.check("intimate", 0), Err("decision-mismatch"));
+
+    // Its time to mint is not the one the policy allows.
+    let mut case = Case::passing();
+    case.policy.max_age_secs += 60;
+    assert_eq!(case.check("intimate", 0), Err("decision-mismatch"));
+}
+
+#[test]
+fn row_20_it_is_minted_between_its_reading_and_its_end() {
+    let mut case = Case::passing();
+    let end = case.policy.max_age_secs;
+    assert_eq!(case.check("intimate", 0), Ok(()));
+    assert_eq!(case.check("intimate", end), Ok(()));
+    assert_eq!(case.check("intimate", end + 1), Err("decision-stale"));
+    case.read_at -= 1;
+    assert_eq!(case.check("intimate", 0), Err("decision-stale"));
+}
+
+#[test]
+fn row_21_there_is_one_door_for_this_kind() {
+    let case = Case::passing();
+    let offered = entry(&case.input, &case.signed().decision).expect("an entry");
+    let refused = attestation::issue_attestation(offered).expect_err("another door");
+    assert!(refused.to_string().contains("wrong-door"), "{refused}");
+    assert!(not_issued_here("attestation:device-health").is_ok());
+
+    for (kind, into) in [
+        (KIND, None),
+        (KIND, Some("concept")),
+        ("concept", Some(KIND)),
+    ] {
+        let refused = not_updated(kind, into).expect_err("an update");
+        assert_eq!(refused.code, "wrong-door");
+    }
+    assert!(not_updated("concept", None).is_ok());
+}
+
+#[test]
+fn row_22_no_network_writes_one_while_the_switch_is_off() {
+    let fixture = |graduation_fixture| {
+        SerializedBytes::try_from(FixtureProperties { graduation_fixture }).expect("they encode")
+    };
+    let none = SerializedBytes::try_from(()).expect("they encode");
+    for properties in [none, fixture(false)] {
+        let refused = may_graduate(ACTIVATED, &properties).expect_err("the switch is off");
+        assert_eq!(refused.code, "not-activated");
+        assert!(refused.at.contains("whose a key is"), "{}", refused.at);
+    }
+    // A fixture network gets past the switch, and to whether its DNA knows the kind.
+    let answer = may_graduate(ACTIVATED, &fixture(true));
+    assert_eq!(
+        answer.is_ok(),
+        ATTESTATION_KINDS.contains(&KIND),
+        "{answer:?}"
+    );
+}
+
+/// One attestation about the output, as this conductor proves it.
+fn row(minted: &serde_json::Value) -> ProvenAttestation {
+    let text = |field: &str| minted[field].as_str().expect("a text").to_string();
+    ProvenAttestation {
+        cid: String::new(),
+        content_id: text("id"),
+        attestation_kind: text("contentType"),
+        issuer_cid: text("authorId"),
+        title: String::new(),
+        description: String::new(),
+        metadata_json: text("metadataJson"),
+        issued_seq: 0,
+        withdrawn: false,
+        newer_unread: false,
+    }
+}
+
+#[test]
+fn a_revocation_ends_its_decision_in_every_entry_and_a_delete_ends_nothing() {
+    let case = Case::passing();
+    let decision = case.signed().decision;
+    let result = &decision.result_action;
+    let given = vec![decision.target_reach];
+    let graduation = || row(&case.minted["graduation"]);
+    let again = || row(&case.minted["again"]);
+    let revocation = || row(&case.minted["revocation"]);
+
+    assert_eq!(live_reaches(&[graduation()], result), given);
+    let withdrawn = ProvenAttestation {
+        withdrawn: true,
+        ..graduation()
+    };
+    assert_eq!(live_reaches(&[withdrawn], result), given);
+    for rows in [
+        [graduation(), revocation(), again()],
+        [revocation(), again(), graduation()],
+    ] {
+        assert!(live_reaches(&rows, result).is_empty());
+    }
+
+    // A revocation by someone else ends nothing, and another result or kind gives nothing.
+    let foreign = ProvenAttestation {
+        issuer_cid: stranger(9).to_string(),
+        ..revocation()
+    };
+    assert_eq!(live_reaches(&[graduation(), foreign], result), given);
+    assert!(live_reaches(&[graduation()], &some_action(9)).is_empty());
+    let another_kind = ProvenAttestation {
+        attestation_kind: "attestation:device-health".to_string(),
+        ..graduation()
+    };
+    assert!(live_reaches(&[another_kind], result).is_empty());
+}
+
+#[test]
+fn only_a_graduation_that_its_issuer_created_is_revoked_as_one() {
+    let case = Case::passing();
+    let metadata = |name: &str| -> serde_json::Value {
+        let text = case.minted[name]["metadataJson"].as_str().expect("a text");
+        serde_json::from_str(text).expect("JSON")
+    };
+    let action = some_action(5);
+    assert!(revoked(&metadata("graduation"), Some(&action)).is_ok());
+    assert!(revoked(&metadata("graduation"), None).is_err());
+    assert!(revoked(&metadata("revocation"), Some(&action)).is_err());
+}
+
+#[test]
+fn base64_has_one_spelling() {
+    for bytes in [&b""[..], b"a", b"ab", b"abc", &[0xff; 64]] {
+        assert_eq!(from_base64(&to_base64(bytes)).as_deref(), Some(bytes));
+    }
+    for wrong in ["YQ", "YR==", "YQ=", "Y===", "YQ==YQ==", "Y Q=", "_w=="] {
+        assert_eq!(from_base64(wrong), None, "{wrong}");
+    }
+}

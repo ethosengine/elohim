@@ -48,5 +48,27 @@
     "readAt": 1798027200,
     "resultAction": "uhCkkcmVzdWx0AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADqrDRI"
   },
-  "minted": null
+  "minted": {
+    "graduation": {
+      "id": "attest-attestation:derivation-uhCAk30pebWp-hUaGfBk_RIQpbK37IgoZ0f0OVU5qWT28kMJtjoCF-bafkreiha52f3kbuf4bp2b5d62bbahluvh7p5avpvxuujf2qymucckt4mhi",
+      "contentType": "attestation:derivation",
+      "authorId": "uhCAk30pebWp-hUaGfBk_RIQpbK37IgoZ0f0OVU5qWT28kMJtjoCF",
+      "reach": "community",
+      "metadataJson": "{\"attestation_kind\":\"attestation:derivation\",\"subject_cid\":\"bafkreiha52f3kbuf4bp2b5d62bbahluvh7p5avpvxuujf2qymucckt4mhi\",\"subject_kind\":\"computation\",\"validation_method\":\"M-of-N-vote\",\"proof_evidence\":{\"class\":\"witness\"},\"evidence_json\":{\"summary_metric\":{\"decision\":\"sGVlcG9jaAFnbWludF9ieRprK7oYZ3JlYWRfYXQaayu3wGlpbnB1dF9jaWR4O2JhZmtyZWlnam5yd3Z4Mmdxcmlqb3Bub255Z3phcDZ0bGVxeWpvdGVncWE2eXJlbGhsejNwM2dqbWVhamJ1bmRsZV9jaWR4O2JhZnlyZWlmd2Fuc3JuYXQ0czZqYTJpZ2V3emt5ZWdpbnNncDVncTdvbmdxZ3FzdXYyaXg2aWh3bjVlamlucHV0X2Zvcm1jcmF3am1ldGhvZF9jaWR4O2JhZnlyZWlobnNzbGxhdDJoMmdoZW1xdnhiaDV0MzVxZDdycG9leXZ3eGs2enhoaGxvZWZtdHhoZHB1am91dHB1dF9jaWR4O2JhZmtyZWloYTUyZjNrYnVmNGJwMmI1ZDYyYmJhaGx1dmg3cDVhdnB2eHV1amYycXltdWNja3Q0bWhpanJlcXVpcmVkX2sCbGF1dGhvcl9hZ2VudHg1dWhDQWszMHBlYldwLWhVYUdmQmtfUklRcGJLMzdJZ29aMGYwT1ZVNXFXVDI4a01KdGpvQ0Zsc3BhY2VfYWN0aW9ueDV1aENra2MzQmhZMlVBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUNLb1ctWWx0YXJnZXRfcmVhY2hpY29tbXVuaXR5bXJlc3VsdF9hY3Rpb254NXVoQ2trY21WemRXeDBBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBRHFyRFJJcmRlY2xhcmF0aW9uX2FjdGlvbng1dWhDa2taR1ZqYkdGeVlYUnBiMjRBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFER0F4a2V1d2l0bmVzc19wb2xpY3lfYWN0aW9ueDV1aENra2QybDBibVZ6Y3kxd2IyeHBZM2tBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFjbWJNdXgYZ3JhZHVhdGlvbl9wb2xpY3lfYWN0aW9ueDV1aENra1ozSmhaSFZoZEdsdmJpMXdiMnhwWTNrQUFBQUFBQUFBQUFBQUFBQUFBQUJodFVVYw==\",\"signatures\":[{\"signer\":\"uhCAkH5C_11PlwKx1MI2VsOQAWQTeMVQk5zoQtwWTLutTYirdDm71\",\"signature\":\"Izo2zmWjQwoL0qmx2r0wyE3d9Y47rG8FHo9q0PnUGpaA6PYcKodJDBMdMmwFD5FzFbfoTfQfgheQ9YDb3+7YDQ==\"},{\"signer\":\"uhCAke5ohscLfvNXJ6aOtQLsz-dBCQmrmzRHJJ_ay8mA-mei3QQYw\",\"signature\":\"IFliYzQGxEF4SVepKoHBW7bUah76Fz/0OvQsOORx7n9/4FhrTezXGN1WayZKQSoE8A7jWHMOXk73yJdF7yqgDQ==\"}]}}}"
+    },
+    "again": {
+      "id": "attest-attestation:derivation-uhCAk30pebWp-hUaGfBk_RIQpbK37IgoZ0f0OVU5qWT28kMJtjoCF-bafkreiha52f3kbuf4bp2b5d62bbahluvh7p5avpvxuujf2qymucckt4mhi",
+      "contentType": "attestation:derivation",
+      "authorId": "uhCAk30pebWp-hUaGfBk_RIQpbK37IgoZ0f0OVU5qWT28kMJtjoCF",
+      "reach": "community",
+      "metadataJson": "{\"attestation_kind\":\"attestation:derivation\",\"subject_cid\":\"bafkreiha52f3kbuf4bp2b5d62bbahluvh7p5avpvxuujf2qymucckt4mhi\",\"subject_kind\":\"computation\",\"validation_method\":\"M-of-N-vote\",\"proof_evidence\":{\"class\":\"witness\"},\"evidence_json\":{\"summary_metric\":{\"decision\":\"sGVlcG9jaAFnbWludF9ieRprK7oYZ3JlYWRfYXQaayu3wGlpbnB1dF9jaWR4O2JhZmtyZWlnam5yd3Z4Mmdxcmlqb3Bub255Z3phcDZ0bGVxeWpvdGVncWE2eXJlbGhsejNwM2dqbWVhamJ1bmRsZV9jaWR4O2JhZnlyZWlmd2Fuc3JuYXQ0czZqYTJpZ2V3emt5ZWdpbnNncDVncTdvbmdxZ3FzdXYyaXg2aWh3bjVlamlucHV0X2Zvcm1jcmF3am1ldGhvZF9jaWR4O2JhZnlyZWlobnNzbGxhdDJoMmdoZW1xdnhiaDV0MzVxZDdycG9leXZ3eGs2enhoaGxvZWZtdHhoZHB1am91dHB1dF9jaWR4O2JhZmtyZWloYTUyZjNrYnVmNGJwMmI1ZDYyYmJhaGx1dmg3cDVhdnB2eHV1amYycXltdWNja3Q0bWhpanJlcXVpcmVkX2sCbGF1dGhvcl9hZ2VudHg1dWhDQWszMHBlYldwLWhVYUdmQmtfUklRcGJLMzdJZ29aMGYwT1ZVNXFXVDI4a01KdGpvQ0Zsc3BhY2VfYWN0aW9ueDV1aENra2MzQmhZMlVBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUNLb1ctWWx0YXJnZXRfcmVhY2hpY29tbXVuaXR5bXJlc3VsdF9hY3Rpb254NXVoQ2trY21WemRXeDBBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBRHFyRFJJcmRlY2xhcmF0aW9uX2FjdGlvbng1dWhDa2taR1ZqYkdGeVlYUnBiMjRBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFER0F4a2V1d2l0bmVzc19wb2xpY3lfYWN0aW9ueDV1aENra2QybDBibVZ6Y3kxd2IyeHBZM2tBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFjbWJNdXgYZ3JhZHVhdGlvbl9wb2xpY3lfYWN0aW9ueDV1aENra1ozSmhaSFZoZEdsdmJpMXdiMnhwWTNrQUFBQUFBQUFBQUFBQUFBQUFBQUJodFVVYw==\",\"signatures\":[{\"signer\":\"uhCAk-UftniQT8xkjYHcZtBodYcqz_DCcMRnZmuME8f_b_ZHso612\",\"signature\":\"ySOFhbTgw+JfAjmFfZSHgn+hlqhRr6nURaIPqifDqSK1XmkCs07ZRxqRGjmnW/trPG3MV+IxyDA3NV1yyo5VCg==\"},{\"signer\":\"uhCAke5ohscLfvNXJ6aOtQLsz-dBCQmrmzRHJJ_ay8mA-mei3QQYw\",\"signature\":\"IFliYzQGxEF4SVepKoHBW7bUah76Fz/0OvQsOORx7n9/4FhrTezXGN1WayZKQSoE8A7jWHMOXk73yJdF7yqgDQ==\"}]}}}"
+    },
+    "revocation": {
+      "id": "attest-attestation:derivation-uhCAk30pebWp-hUaGfBk_RIQpbK37IgoZ0f0OVU5qWT28kMJtjoCF-bafkreiha52f3kbuf4bp2b5d62bbahluvh7p5avpvxuujf2qymucckt4mhi",
+      "contentType": "attestation:derivation",
+      "authorId": "uhCAk30pebWp-hUaGfBk_RIQpbK37IgoZ0f0OVU5qWT28kMJtjoCF",
+      "reach": "community",
+      "metadataJson": "{\"attestation_kind\":\"attestation:derivation\",\"subject_cid\":\"bafkreiha52f3kbuf4bp2b5d62bbahluvh7p5avpvxuujf2qymucckt4mhi\",\"subject_kind\":\"computation\",\"validation_method\":\"M-of-N-vote\",\"proof_evidence\":{\"class\":\"witness\"},\"revocation\":{\"reason\":\"withdrawn\",\"revoked_at\":\"12:06\",\"supersedes_cid\":\"uhCEkBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgZtAXdC\",\"supersedes_action\":\"uhCkkBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQXgLsOE\",\"decision_cid\":\"bafyreihhopq5ai3n7gh4ubesxpjsnv5675hphbdbyz7xa4edrhidrez53i\"},\"evidence_json\":{\"summary_metric\":{}}}"
+    }
+  }
 }
