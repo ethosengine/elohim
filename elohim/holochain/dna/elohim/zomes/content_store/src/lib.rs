@@ -2581,7 +2581,11 @@ pub fn update_content(input: UpdateContentInput) -> ExternResult<ContentOutput> 
             ))
         })?;
 
-    graduation::not_updated(&content.content_type, input.content_type.as_deref())?;
+    let update = graduation::ContentUpdate::of(
+        prev_action_hash,
+        &content.content_type,
+        input.content_type.as_deref(),
+    )?;
 
     // 3. Apply the patch. None preserves the existing value.
     if let Some(v) = input.blob_cid {
@@ -2650,7 +2654,7 @@ pub fn update_content(input: UpdateContentInput) -> ExternResult<ContentOutput> 
     // 5. Write the update. Integrity allows updates on Content entries
     //    (content_store_integrity validate_update_entry falls through to
     //    validate_create_entry for all non-FeedbackSignal types).
-    let new_action_hash = update_entry(prev_action_hash, &EntryTypes::Content(content.clone()))?;
+    let new_action_hash = update.write(&content)?;
     let entry_hash = hash_entry(&EntryTypes::Content(content.clone()))?;
 
     // 6. Add the id_anchor → action link for the new version. Old links
@@ -5701,10 +5705,21 @@ pub fn declare_content_head(input: DeclareContentHeadInput) -> ExternResult<Cont
             ))
         })?;
 
-    let new_action_hash = update_entry(
+    let current_content: Content = current_head
+        .entry()
+        .to_app_option()
+        .map_err(|e| wasm_error!(e))?
+        .ok_or_else(|| {
+            wasm_error!(WasmErrorInner::Guest(
+                "declare_content_head: current head carries no Content entry".to_string(),
+            ))
+        })?;
+    let new_action_hash = graduation::ContentUpdate::of(
         current_head_action,
-        &EntryTypes::Content(target_content.clone()),
-    )?;
+        &current_content.content_type,
+        Some(&target_content.content_type),
+    )?
+    .write(&target_content)?;
     // Refresh the id anchor → action link so subsequent resolves/updates find
     // the new head (same pattern as update_content step 6).
     create_id_to_content_link(&input.id, &new_action_hash)?;

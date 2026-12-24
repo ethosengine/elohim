@@ -506,6 +506,12 @@ pub fn amend_content(input: AmendContentInput) -> ExternResult<ContentOutput> {
             ))
         })?;
 
+    let update = crate::graduation::ContentUpdate::of(
+        input.predecessor_action_hash.clone(),
+        &content.content_type,
+        None,
+    )?;
+
     // Root Create identity — the ONLY source of the amendment authority.
     let root = resolve_root_create(input.predecessor_action_hash.clone(), strategy)?.ok_or_else(
         || {
@@ -595,10 +601,7 @@ pub fn amend_content(input: AmendContentInput) -> ExternResult<ContentOutput> {
     let content = crate::healing_integration::prepare_content_for_storage(content)?;
 
     // Write against the NAMED predecessor.
-    let new_action_hash = update_entry(
-        input.predecessor_action_hash,
-        &EntryTypes::Content(content.clone()),
-    )?;
+    let new_action_hash = update.write(&content)?;
     let entry_hash = hash_entry(&EntryTypes::Content(content.clone()))?;
     crate::create_id_to_content_link(&content.id, &new_action_hash)?;
 

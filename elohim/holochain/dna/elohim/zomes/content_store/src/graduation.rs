@@ -13,7 +13,7 @@ use std::collections::HashSet;
 use std::fmt::Display;
 use std::str::FromStr;
 
-use content_store_integrity::{Content, ATTESTATION_KINDS};
+use content_store_integrity::{Content, EntryTypes, ATTESTATION_KINDS};
 use hdk::prelude::*;
 
 use crate::attestation::{self, AttestationOutput, IssueAttestationInput, ProvenAttestations};
@@ -502,11 +502,32 @@ pub(crate) fn not_issued_here(kind: &str) -> Result<(), Refusal> {
 }
 
 /// Row 21, updated: neither an entry of this kind nor another entry into it.
-pub(crate) fn not_updated(kind: &str, into: Option<&str>) -> Result<(), Refusal> {
+fn not_updated(kind: &str, into: Option<&str>) -> Result<(), Refusal> {
     let at = "no entry is updated that is or would be an attestation:derivation";
     (kind != KIND && into != Some(KIND))
         .then_some(())
         .ok_or_else(|| Refusal::new("wrong-door", at))
+}
+
+/// The one way a `Content` entry is updated. It is opened when the entry it replaces has been read,
+/// and row 21 is asked then, before anything else is said of either version.
+pub(crate) struct ContentUpdate(ActionHash);
+
+impl ContentUpdate {
+    /// `replaced` holds an entry of `kind`. `into` is the kind of the next version, where the
+    /// caller may change it.
+    pub(crate) fn of(
+        replaced: ActionHash,
+        kind: &str,
+        into: Option<&str>,
+    ) -> Result<Self, Refusal> {
+        not_updated(kind, into)?;
+        Ok(Self(replaced))
+    }
+
+    pub(crate) fn write(self, next: &Content) -> ExternResult<ActionHash> {
+        update_entry(self.0, &EntryTypes::Content(next.clone()))
+    }
 }
 
 /// What a fixture network says of itself in its DNA properties. They are part of the DNA hash, so no

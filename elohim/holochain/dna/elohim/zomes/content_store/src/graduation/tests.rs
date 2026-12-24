@@ -7,6 +7,8 @@ use crate::attestation::ProvenAttestation;
 
 use super::*;
 
+mod doors;
+
 const FIXTURE: &str =
     include_str!("../../../../../../../eprfs/epr-cli/tests/fixtures/graduation-passing-case.json");
 
