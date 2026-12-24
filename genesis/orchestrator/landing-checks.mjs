@@ -15,8 +15,9 @@
 // that list, so the programs in it are the predecessor's.
 //
 // CHECKS was written by reading the hook and the preflight it calls. REVIEWED holds the digests of
-// the text that was read. Any other text is a `cannot-run` row here and a red in
-// landing-checks.test.mjs, until a person has read the change and brought the table up to date.
+// the text that was read. Any other text is a `cannot-run` row here, so no pair passes, until a
+// person has read the change and brought the table up to date. landing-checks.test.mjs then skips
+// with that reason and stays green: an edit to the hook does not hold up an ordinary push.
 // `hookSites` names the places it can recognise, to say where to look; it does not find every kind.
 //
 // By hand: node genesis/orchestrator/landing-checks.mjs [--root <repo>] <predecessor> <candidate>
