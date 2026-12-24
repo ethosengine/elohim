@@ -206,19 +206,28 @@ test('an epr that cannot be started refuses', async t => {
 });
 
 test('only an unknown view is asked again, and another writer gets the branch meanwhile', async t => {
-  const { repo, epr, land, asked, at, A, C, tip } = world(t);
+  const { dir, repo, epr, land, asked, at, A, C, tip } = world(t);
   epr("if (turn < 3) refuse('halt-view-unknown', 'did:key:other');");
   const answer = await land();
   assert.deepEqual([answer.state, answer.asked, asked().length], ['moved', 3, 3]);
-  // While Git holds the lock this writer fails and tries again. It gets through in the first pause.
+  // Git's hook says when the lock was let go. 200 ms later the other writer tries once, and does not wait.
   at(A);
   epr("refuse('halt-view-unknown', 'did:key:other');");
-  const writer = setInterval(() => {
-    if (asked().length > 3 && spawnSync('git', ['update-ref', REF, C, A], { cwd: repo.dir }).status === 0) clearInterval(writer);
-  }, 10);
-  t.after(() => clearInterval(writer));
-  const late = await land();
-  assert.deepEqual([late.state, late.asked, tip()], ['refused', 1, C]);
+  const freed = join(dir, 'freed');
+  mkdirSync(join(repo.dir, '.git/hooks'), { recursive: true });
+  writeFileSync(join(repo.dir, '.git/hooks/reference-transaction'), `#!/bin/sh\n[ "$1" != aborted ] || echo >> '${freed}'\n`, { mode: 0o755 });
+  const times = () => (existsSync(freed) ? readFileSync(freed, 'utf8').length : 0);
+  let [late, wrote, seen] = [null, false, 0];
+  const landing = land().then(answer => { late = answer; });
+  while (!late && !wrote) {
+    await pause(10);
+    if (times() === seen) continue;
+    seen = times();
+    await pause(200);
+    wrote = spawnSync('git', ['-c', 'core.filesRefLockTimeout=0', 'update-ref', REF, C, A], { cwd: repo.dir }).status === 0;
+  }
+  await landing;
+  assert.deepEqual([wrote, late.state, tip()], [true, 'refused', C]);
   assert.match(late.why, /did not lock the branch at the predecessor/);
 });
 
