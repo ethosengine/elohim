@@ -11,7 +11,7 @@ related_users: [displaced_person, activist, community_moderator, content_creator
 
 ## Archetype
 
-A refugee is someone who has fled their country due to persecution, war, or violence and has been granted international protection. In the Social Medium context, refugees need to maintain connections with family and culture left behind, build new community connections in their host country, navigate complex legal and resettlement systems, and preserve cultural identity across displacement. The system must work across borders, support multiple languages, and protect vulnerable people from exploitation.
+A refugee is someone who has fled their country due to persecution, war, or violence and has been granted international protection. Someone waiting for recognition still has access to emergency help. In the Social Medium context, refugees need to maintain connections with family and culture left behind, build new community connections in their host country, navigate complex legal and resettlement systems, and preserve cultural identity across displacement. The system must work across borders, support multiple languages, and protect vulnerable people from exploitation.
 
 Key characteristics:
 - Age range: All ages, from children to elders
@@ -59,7 +59,7 @@ Key characteristics:
 - **Cross-Border Architecture**: System must work reliably across different nations and internet infrastructures
 - **Multi-Language Support**: Seamless translation and multilingual content access
 - **Enhanced Protection**: Extra safeguards against exploitation given vulnerability
-- **Legal Documentation**: Secure storage of critical documents with sanctuary backup
+- **Legal Documentation**: A household can choose sanctuary institutions in advance and split an emergency backup among them and trusted relatives. No single fragment reveals the documents. To recover them on a new device, the person proves their identity in person and through people who know them. The institutions check that the request is safe and voluntary before returning their fragments.
 - **Cultural Community**: Strong support for maintaining language and cultural connections
 - **Trauma-Informed**: Design considers trauma, loss, and healing processes
 - **Privacy Critical**: Protection from persecution in home country remains essential
