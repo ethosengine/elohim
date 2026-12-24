@@ -107,8 +107,8 @@ field answers `no-declaration` before artifact matching. Otherwise rows 2–5 ap
 rehearses a memory contribution. Before `mint` calls the coordinator it asks the network whether its content DNA knows the
 kind. Where it does not, as on today's alpha, `mint` says so. `propose` and `witness` work on any network: what they write confers nothing.
 
-**The draft.** D5 keeps `to_attestation` as the draft constructor. The verb calls it once, on the first record in byte order that was counted, with the *adopted head* of the
-release channel, read at the evidence snapshot; no adopted head is `unmeasured`. The draft stays in the bundle as a cross-check of the derivation and the output. Its subject (the head) and its
+**The draft.** D5 keeps `to_attestation` as the draft constructor. The verb calls it once, on the first record in the order of §5 that was counted, with the *adopted head* of the
+release channel that the result's own record names, read at the evidence snapshot; no adopted head is `unmeasured`. The draft stays in the bundle as a cross-check of the derivation and the output. Its subject (the head) and its
 agent (`computed_by`) are **not** carried over: the graduation's subject is the output and its issuer is the acting steward.
 
 **The reach a result already has** is the reach of its own signed record, widened by its live graduations, read whole. With no reach on the record it is `self`.
@@ -125,8 +125,13 @@ the reader records the head it read to. A read is **whole** when every listed so
 or left unverified for want of data. A whole read can establish that something does not exist: a grant that is absent after a whole read is
 `grant-invalid`. A read that is not whole establishes no absence, and the answer is `unmeasured`: this also holds for the result's own record. (`closure-uncertified`, row 9, is the other case: every read was whole, and a certificate that should exist does not.)
 
+An answer that names a proof without giving it is not whole: a membership said to be signed with no signed record, or a key said to belong to someone with no proof, is `unmeasured`.
+
+**A refusal once established stands.** If a later read comes back short, the verb still returns that refusal: more evidence could not take it back. A refusal that rests on something being
+absent is established only by a whole read. `unmeasured` is the answer when no refusal is established.
+
 Three things go into the bundle, kept apart: the **candidate records** of the requested derivation; the **input closure** itself, as the material it
-is rebuilt from with every pinned version; and the **dependency records** that settle or contest a check of that closure. A green
+is rebuilt from with every pinned version, and it must contain the requested input's own CID, or the act is `unmeasured`: an empty closure, or another result's, shows nothing; and the **dependency records** that settle or contest a check of that closure. A green
 record for one dependency does not show that there is only one.
 
 ### 3.2 What the identity reader must supply
@@ -136,7 +141,7 @@ The reader answers two questions about identities, and each answer says whether 
 - `roots_of(key)`: the `Human` this key itself created, and **every** standing binding of the key;
 - `keys_of(root)`: every key bound to that root, now or before, with rotations and shared chain roots (S5).
 
-It starts from the builder, the actor, every candidate's signer and every witness seat, and asks both in turn until no new key or root
+It starts from the builder, the actor, every signer whose signature verified (also when the record was then set aside) and every witness seat, and asks both in turn until no new key or root
 appears. A key that joins two roots counts for this even if it never signed a result. If one answer is not whole, the act is `unmeasured`.
 A shortened list must never give a larger count.
 
@@ -170,6 +175,9 @@ the same person the space admitted (link d). The step from that roster row to a 
 fact, `(chain root, handle) → identity_root`, which the reader supplies and which must agree with the membership; without it the signer is `no-agent-binding`. A binding without that gives a relationship of representation and no voice. Being a controller in a steward
 set or a recovery quorum is never such evidence.
 
+**Then and now.** `keys_of` returns former keys too, because they join groups and exclude. They give no authority: whether someone may act as a steward or hold a seat is judged only by
+the bindings that stand at the snapshot.
+
 **A key can be tied to more than one root.** A node that began its own identity can later join another person's as a device and keep its own. The
 reader takes all of them, never the first it finds:
 
@@ -191,12 +199,12 @@ join a stranger's group alone; but two people who share a device do lose one voi
 2. build the groups, and give each a canonical name (its lowest root in byte order). **From here on every principal is written by its group's name**: the builder, the actor, the
    seats, and both ends of every representation. A root left under its own name would slip past the exclusion;
 3. resolve the builder to a principal of their own, and list everyone excluded with them: the builder's group, and whoever the builder represents or is
-   represented by under a grant, from non-counting records too;
+   represented by under a grant, from non-counting records too. If the builder is a collective, its members are on its side, and so are the members of a collective inside it;
 4. apply S4's overlap: if a collective and one of its members both have a supporting record, set the collective's aside. A collective whose members hold the builder is excluded with
    the builder;
 5. call `count` with a resolver over that snapshot, which returns the group's name as the principal and step 3's list as the builder's `represents`.
 
-A missing complete set for the builder **or for any counted principal** refuses the whole act. The bundle shows what steps 1 and 4 set aside beside `count`'s own
+A missing complete set for the builder, the actor, a witness seat **or any counted principal** refuses the whole act (row 9). The bundle shows what steps 1 and 4 set aside beside `count`'s own
 uncounted list, so that nothing disappears.
 
 **The least number.** The builder is never counted, so `required_k: 1` already needs two people. This page sets no higher floor; a
@@ -220,14 +228,14 @@ the batched DNA move. **V** and **W** can always be built and tested now, with f
 | 6 | `not-a-steward` | the actor is not a current steward of the space | V W | no | An agent session with no steward behind it |
 | 7 | `builder-conflict` | the content record names a builder agent key that is not its signer. A legacy `user@host` is only shown | V W | no | Both forms: the key refuses, the legacy string does not |
 | 8 | `builder-unresolved` | the builder cannot be shown to be one person (§3.4), which includes two roster rows for the builder's signer (`Contested`) | V W | no | A builder with no `Human` and no binding; one with a binding alone |
-| 9 | `closure-uncertified` | all reads were whole, and the complete key set of the builder or a counted principal, or the overlap of people and collectives, is missing (`NoCertifiedClosure`) | V W | no | Ben counted, his second agent known, his key set not shown |
+| 9 | `closure-uncertified` | all reads were whole, and the complete key set of the builder, the actor, a witness seat or a counted principal, or the overlap of people and collectives (collectives inside collectives too), is missing (`NoCertifiedClosure`) | V W | no | Ben counted, his second agent known, his key set not shown |
 | 10 | `builder-is-actor` | the actor is in the builder's excluded set | V W | no | A builder who is a steward and has two honest outside reproductions |
 | 11 | `inherited-debt` | the input closure holds a check read as `claimed` and not settled, or a pin that settled red and is still contested | V W | no | Both: the unsettled pin, and the pin that settled red |
 | 12 | `output-diverges` | an admitted record of this derivation has another output | V W | no | Two agree and a third differs. All three outputs are shown |
 | 13 | `contested` | an admitted `recomputed` record of this derivation with `matched: false`, or a standing contest | V W | no | One failed recomputation blocks an otherwise full count |
 | 14 | `too-few-principals` | `observed_k` is below `required_k` | V W | no | **First test, below** |
 | 15 | `evidence-omitted` | the witness holds something that bears on the result and the bundle lacks it | W | no | A second record by Ben, who is counted already, reaches the witness and not the actor. It is refused, although k would stay the same |
-| 16 | `witness-policy-weak` | the witness policy asks for a quorum with `2 × quorum <= seats`, or gives two seats to one principal | V W C; I for the number | I | Two of four; two seats, one person |
+| 16 | `witness-policy-weak` | the witness policy asks for a quorum with `2 × quorum <= seats`, or gives two seats to one principal, or a seat to a collective: a seat is one person | V W C; I for the number | I | Two of four; two seats, one person |
 | 17 | `witness-ineligible` | a signature is by a key with no seat, by the author, or by someone in the actor's or builder's sets | W; C I for seats and the author's key | C I | Two of three signed, one of them the actor |
 | 18 | `witness-quorum-unmet` | signatures from fewer different seats than the policy asks were handed in | C I | C I | Three are asked, one signs three times |
 | 19 | `decision-mismatch` | a signature does not verify over the decision's bytes, or the envelope or its author differs from the decision | C I | C I | The target reach is widened after signing; another steward mints it |
@@ -262,7 +270,8 @@ is back where it was, also when Dov mints the same decision again before 12:10 w
 
 ## 5. The bundle and the decision
 
-Both are canonical DAG-CBOR with `epoch: 1`: map keys in canonical order, lists sorted by the bytes of their items, times as whole seconds since 1970, UTC.
+Both are canonical DAG-CBOR with `epoch: 1`: map keys in canonical order, lists sorted by the encoded DAG-CBOR bytes of their items, times as whole seconds since 1970, UTC. Where this page orders action hashes, as for a group's lowest root, it orders their printed
+text, byte by byte.
 Part 4 ships one test vector of each, with its bytes, and one variant for each changed author, reach, deadline and bundle that must fail.
 
 - **Bundle**, private, at the space's reach, addressed by its CID: the content record; the input closure's material; candidate and dependency records as signed bytes; every
@@ -435,8 +444,9 @@ S6 asks two things that cannot both hold on an open network. The validator, whic
 re-derives each principal from the bundle; and the bundle stays inside the space, with only its digest public. A validator may
 read the entry and what it can fetch by address on its own DNA, and nothing else.
 
-*State: proposed, all of it.* The steward agreed on 2026-12-23 to a version with a shorter account of the cost (relayed by another working session), and was then given the fuller account
-below. Build it as written with fixtures; nothing real rests on it before the answer is recorded.
+*State: ruled.* On 2026-12-24 the steward of record, given the fuller account below and asked first-hand "Do you agree that the
+witnesses vouch for signatures, memberships, sponsorship and excluding the builder, as well as the count?", answered "yes."
+(session 25dd1752). Other passages of this page marked *proposed* keep that mark.
 
 > **Before (S6):** "The validator re-derives the principal from the bundle. It refuses the act when any link is not authentic,
 > when a `Membership.collective_cid` is not the space the result's prior declaration names (S1), when two proofs resolve to one
@@ -493,6 +503,7 @@ them (S5). A collective has no `Human`: its principal key is its own `Collective
 4. **Narrowing by the space.** The integrity rule accepts a revocation only from the original issuer, so the manifest's
    `governance` has no effect yet.
 5. **A steward acting for a collective**, told apart from that steward acting for themselves (open in S4).
+6. **Two collectives that share a member.** S4 settles a collective and its own member. Whether two collectives with a member in common are two voices is not ruled.
 
 ## 11. Order of building
 

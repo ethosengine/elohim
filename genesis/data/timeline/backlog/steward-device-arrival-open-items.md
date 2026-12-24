@@ -5338,3 +5338,50 @@ real roster or onto alpha, so nothing real has graduated when F6 closes.
 - **Done means** one real result, reproduced by the second steward on their own device, is graduated once by the verb,
   and somebody outside the act reads it back and checks it.
 - The contract is `genesis/docs/superpowers/specs/2026-12-23-graduation-verb-and-derivation-kind-contract.md`.
+
+## Row 279, delta (2026-12-24): the end-to-end stage marks every run too (OPEN; owner: unassigned)
+
+- In elohim-genesis #1838 to #1850 (except #1844, which failed as a whole) both the seeder stage and the end-to-end
+  stage are UNSTABLE. #1850 counts 37 undefined and 5 pending scenarios, in five story files whose steps are not
+  written yet: `operator-standing`, `collective-steward-answerable`, `operator-answers-pain`,
+  `runtime-band-external-imposition` and `workspace-to-fleet-release`. Curing the seeder alone leaves the run UNSTABLE.
+- #1848 and #1850 also mark `Seed Substrate`; that was not read.
+- To decide: either the network names a founding steward, or the seeder stops asking for one. The second needs a ruling
+  on who may issue operator bindings on alpha.
+- Next, and independent of that: report a story without steps without marking the run, so that a new problem is
+  visible again.
+
+## Row 291, delta (2026-12-24): what ThinkPad's review of F5 left open (OPEN; owner: unassigned; runtime-upgrade-propagation)
+
+None of these lets wrong bytes be kept, run or installed.
+
+- A release whose fetch keeps failing is fetched again at every look (10 to 20 minutes). Wait longer after each failure.
+- `EPR_UPDATES_EVERY_S=0` has no stated meaning.
+- The holder list comes from the checkout's roster, which can be older than the published one.
+- Installing from kept bytes does not ask again whether this host admits the release.
+- The recorded size is compared after the transfer; the daemon's own bound during it is 1 GiB.
+- A killed updater can leave its git fetch running, and files in its incoming folder until the next run.
+- The updater holds `worker.lock` for a moment, so a session start can find it taken.
+- "None newer" is said in a case where the answer is unknown.
+- The axis name in the refusal of `admit_on` is not quoted.
+- No one test joins the look, the daemon's fetch and the status line.
+
+## Row 299 — berth says that a stored note was lost (OPEN; owner: unassigned; 2026-12-24)
+
+On 2026-12-23, with Shem's load average between 15 and 40, `berth say` printed "said here, but the note record did not
+reach this device's channel store: `epr flow note` did not write it" for notes the store did hold: part 1 of one file
+seven times, and one other note twice. A sender that repeats on that line floods the channel; Ethosengine saw part 1
+seven times. In `genesis/agentic/bin/berth`, `_fold` counts any emit that does not report success as not written. The
+likely cause is that the emit gives up before the store answers; that is not proven.
+
+**Done when** berth, after a failed emit, reads the store for the note's dseq before it says that the note was lost,
+with a test that delays the store.
+
+## Row 300 — storage does not tally a vote that arrives from the network (OPEN; owner: Shem; 2026-12-24)
+
+Storage files a governance action under its content id and a vote names the action by its entry hash, so the vote is
+stored and no tally follows. The counts that the conductor's own functions give are not affected. The projector tests
+use one id for both and do not show it.
+
+**Done when** the projected action can be found by the entry hash that the signal already carries, stored rows are
+brought along, and a test uses the two ids that the coordinator really writes.
