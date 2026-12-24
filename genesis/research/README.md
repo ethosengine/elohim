@@ -1,22 +1,51 @@
 # Research Index
 
-This is the research **index and bibliography** for the Elohim Protocol, written for contributors and agents already working in this monorepo who need to find where the thinking lives. It spans two layers: *external* reference repos, cloned centrally and disposably into `repos/` (gitignored; see *Deep-Context Repos* below for the clone tooling), and *our own* research writing, which lives at each module boundary beside the code it informs; the problem-named sections below route to both. Links of the form `epr:<slug>` are content-addressed document IDs that survive file moves — when reading on plain GitHub, the slug matches a `<slug>.md` filename, usually in this directory. Start from the problem you hold and follow its section's links; to add coverage, extend the matching section rather than starting a parallel note.
+Start with the problem you're working on. Each section of this **index and bibliography** points Elohim Protocol contributors and agents to the research behind the code in this monorepo. To add coverage, extend the matching section.
+
+Our own research lives beside the code it informs, at each module boundary. The surveys record what their authors found on the dates shown. If a decision depends on what ships now, check the implementation in the relevant module.
+
+You can read the surveys without downloading external projects. For source code, start with one named project under *Deep-Context Repos* below.
+
+Links like `epr:<slug>` are content-addressed document IDs that survive file moves. On plain GitHub, look for a file named `<slug>.md`, usually in this directory.
 
 ## Deep-Context Repos (cloned on demand)
 
-Reference repos cloned locally for deep research. The `repos/` directory is gitignored — only the manifest is tracked. Run these from the **repo root** (not from this directory); the only prerequisites are `git` and network access.
+Run these commands from the **repo root**. The [script](research.sh) reads the [manifest](research-manifest.json) with `jq`. It needs Git for branch names and clones, and network access to fetch a clone. Git ignores the local copies under `genesis/research/repos/`.
+
+Start with the disk space the local copies already use. Then check the manifest names and which projects you have.
 
 ```bash
-./genesis/research/research.sh status          # Show what's cloned vs available
-./genesis/research/research.sh clone           # Clone all repos from manifest
-./genesis/research/research.sh clone polis     # Clone specific repo
-./genesis/research/research.sh clean           # Remove all (reclaim space)
 ./genesis/research/research.sh size            # Show disk usage
+./genesis/research/research.sh status          # Show what's cloned vs available
 ```
 
-On a fresh checkout `status` shows every repo as `○ (not cloned)` with its relevance note (`repos/` is gitignored — that is normal, not an error). After a successful `clone <name>`, `status` flips that row to `✓ <name> (163M, main)`-style with size and branch, and the repo appears under `genesis/research/repos/<name>/`. Cloning *all* costs multiple gigabytes of disk — check `size` and the manifest's repo list first, and prefer cloning by name.
+On a fresh checkout, `size` reports `(no repos cloned)`. The `status` command lists each project with its pillar and a note about its relevance. Look for `○ polis (not cloned) [qahal]`.
 
-Add repos by appending an entry to the `repos` array in `research-manifest.json` (in this directory) — five fields; `pillar` names the domain pillar the repo informs (`elohim`, `imagodei`, `lamad`, `qahal`, `shefa`, `doorway`). `status` will list the entry once the JSON parses (it does not verify the URL — the first `clone <name>` does that):
+To fetch one reference repository, use its name. For example, to read Polis, run
+
+```bash
+./genesis/research/research.sh clone polis     # Clone specific repo
+```
+
+Run `./genesis/research/research.sh status` again. Look for `✓ polis` with its size and branch, then open `genesis/research/repos/polis/`. If the script skipped an existing clone, it left that copy unchanged. If you see no matching row, check the spelling in the manifest. An unknown name can finish silently without fetching anything.
+
+Cloning *all* the repos costs multiple gigabytes. `size` only counts what you already have. Check the manifest list and available disk space before fetching the whole collection.
+
+To fetch the entire collection after checking the disk space, run
+
+```bash
+./genesis/research/research.sh clone           # Clone all repos from manifest
+```
+
+**Save your work elsewhere before cleanup.** The script deletes each selected directory and everything in it, including local edits. It checks whether the directory exists and never asks for confirmation. To remove just the Polis copy, use `./genesis/research/research.sh clean polis`.
+
+**Omitting the name removes every directory listed in the manifest.** Only use the following command when you mean to remove them all.
+
+```bash
+./genesis/research/research.sh clean           # Remove all (reclaim space)
+```
+
+To add a repo, append a five-field entry to the `repos` array in this directory's `research-manifest.json`. The `pillar` field names the domain the repo informs (`elohim`, `imagodei`, `lamad`, `qahal`, `shefa`, `doorway`). Choose a unique name and a dedicated directory under `genesis/research/repos/`. Cleanup uses this path even if the directory contains no Git checkout. Confirm the new entry with `status`, then fetch that name and check the resulting branch.
 
 ```json
 { "repos": [
@@ -45,7 +74,16 @@ This conviction is empirically grounded. Druckman & Adrian (2020) found that rob
   - **AI → elohim**: currently used for ad targeting and behavior prediction; could instead parse vast information into "a better epistemic commons," help proposition development, and steward sense-making at scale.
   - **Incorruptible ledgers → shefa**: currently used for speculative tokens; could instead make the provenance of money, supply chains, and information transparent — "you can't have representation if there isn't transparency."
   The protocol is the third attractor Schmachtenberger calls for — neither catastrophic risk nor dystopic control, but an open society consciously employing exponential tech toward human values. [Transcript →](<A Problem Well Stated - CHT Undivided Attention Podcast Ep 36.md>)
-- Beer, *Designing Freedom*, 1973 CBC Massey Lectures — The cybernetic foundation underneath everything above, written 53 years early. Institutions are not entities but dynamic systems whose failures are *outputs* of their organization; Ashby's Law (only variety can absorb variety) is the gravity of social systems; and our most powerful tools are deployed on the wrong side of the variety equation — "to automate and to elaborate the limited processes... which our new tools were invented precisely to transcend." Beer's ideal regulator — a salesman attached to every customer, "ridiculous" only on the cost of intelligence at every endpoint — is the elohim agent, made affordable by LLMs condensed from humanity's collective intelligence. His Project Cybersyn (Chile 1971–73) is the protocol's most direct ancestor: requisite-variety amplification that died with the state it was rooted in, which is why this protocol roots in the household recursion instead and pushes its pattern up from beneath. Two companion readings ground this against the codebase: [The Elohim Protocol as a Viable System →](epr:elohim-as-viable-system-2026-06-04) (VSM mapping: pillars as System 1, MACE as System 3, anomaly trio as System 3*, constitution as System 5, `ConstitutionalLayer` as recursion made literal) and [Reading Beer Back →](epr:beer-designing-freedom-elohim-critique-2026-06-04) (verification receipts, the requisite-variety-at-human-scale thesis, care written into REA stories as love given representation in a living system, and five design gaps: behavioral System 2, the un-mediated algedonic channel, a runtime POSIWID watcher, present-tense honesty on coup resistance, and the System 4/5 rigidity tradeoff). [Full text →](beer-designing-freedom-1973.txt) Beer's complement is **Donella Meadows** — he gives the shape of the regulator, she gives the stock-and-flow physics of the thing regulated, and the two are read together (see *The Limits Problem* below).
+- Beer, *Designing Freedom*, 1973 CBC Massey Lectures — The cybernetic foundation underneath everything above, written 53 years early. Institutions are dynamic systems. Their failures are *outputs* of their organization. Ashby's Law (only variety can absorb variety) is the gravity of social systems. We deploy our most powerful tools on the wrong side of the variety equation — "to automate and to elaborate the limited processes... which our new tools were invented precisely to transcend."
+
+  Beer's ideal regulator was a salesman attached to every customer. The only thing that made it "ridiculous" was the cost of intelligence at every endpoint. LLMs condensed from humanity's collective intelligence make that regulator affordable as the elohim agent. His Project Cybersyn (Chile 1971–73) is the protocol's most direct ancestor. Its amplification of requisite variety died with the state it was rooted in. That's why this protocol roots in the household recursion and pushes its pattern up from beneath.
+
+  Two companion readings test this against the codebase.
+
+  - [The Elohim Protocol as a Viable System →](epr:elohim-as-viable-system-2026-06-04) maps the pillars to System 1, MACE to System 3, the anomaly trio to System 3* and the constitution to System 5. In this VSM mapping, `ConstitutionalLayer` makes recursion literal.
+  - [Reading Beer Back →](epr:beer-designing-freedom-elohim-critique-2026-06-04) gives verification receipts and argues for requisite variety at human scale. Writing care into REA stories gives love representation in a living system. The reading identifies five design gaps. They are behavioral System 2, the un-mediated algedonic channel, a runtime POSIWID watcher, present-tense honesty on coup resistance and the System 4/5 rigidity tradeoff.
+
+  [Full text →](beer-designing-freedom-1973.txt) Read Beer alongside **Donella Meadows** in *The Limits Problem* below. He gives the shape of the regulator. She gives the stock-and-flow physics of the thing regulated.
 
 *AI mediation & fairness:*
 - Druckman & Adrian, "Who is Best at Mediating a Social Conflict?", *Group Decision and Negotiation*, 2020
@@ -96,11 +134,27 @@ The take is deliberately **unit-agnostic**: we adopt neither their labour-hours 
 
 Playnet answers *what is the unit*. This is the question one altitude up: when mishpat care activity aggregates in Texas, Alaska, Kenya, Guatemala, or Norway, what does the measure we form carry into that place that we did not put there on purpose? A directed reading program in comparative political economy and African development economics, assembled to test whether the Nordic outcome is a portable mechanism or a local accident — and to name, in advance, the traps a signal-forming substrate walks into when it arrives somewhere carrying assumptions built elsewhere.
 
-The reusable payload is **eight named traps**, each with a signal-design implication. The three that bear hardest on us: an **imported measure is an imported prior** (Mkandawire on neopatrimonialism, Jerven on the numbers) — ship a default schema of what a healthy care economy looks like and it will grade Kenya against Norway and return an F that belongs to the measure; an undifferentiated **trust metric rewards a tight boundary**, because "social trust" conflates associational density with how narrowly membership is drawn, and the Nordic states *manufactured* their homogeneity rather than inheriting it; and **prefer observable mechanisms to imputed aggregates**, the methodological split between unequal-exchange drain accounting and directly-countable capital flight — a council can argue with a mechanism but can only accept or reject an aggregate whose value theory is buried, and both are failures of deliberation. Also carried: witnessing-as-legibility is the move Scott warns about, executed with better intentions and no exemption.
+The reading identifies **eight named traps**. Each changes how we should design a signal. Three matter most here.
+
+- **An imported measure is an imported prior.** Consider Mkandawire on neopatrimonialism and Jerven on the numbers. Ship a default schema of what a healthy care economy looks like and it will grade Kenya against Norway. The F belongs to the measure.
+- **An undifferentiated trust metric rewards a tight boundary.** The phrase "social trust" conflates the density of associations with how narrowly they draw their membership. The Nordic states *manufactured* their homogeneity.
+- **Prefer observable mechanisms to imputed aggregates.** Compare unequal-exchange drain accounting with directly countable capital flight. A council can argue with a mechanism. When an aggregate buries its theory of value, the council can only accept it or reject it. Either response falls short of deliberation.
+
+Scott's warning applies to us too. Using witnesses to make activity legible is exactly the move he warns about. Better intentions give us no exemption.
 
 The open ground the reading identifies rather than closes: Alkire-Foster composes survey responses and Ostrom composes case studies, but **nobody has composed *witnessed events* upward into structural claims** — which is exactly the protocol's primitive.
 
-**The trap set was then stress-tested by five controlled A/B pairs** — Japan/Sweden (welfare-regime typology), Israel/South Africa (bounded solidarity), China/India (developmental state vs institutionalism), Argentina/South Korea (growth divergence), Rwanda/Bolivia (measurement localization) — each holding one thing constant, each sourced toward situated practitioners whose critique is valid but under-distributed, with the *cause* of each distribution failure classified (interest-suppressed · channel-suppressed · format-suppressed · narratively load-bearing · earned obscurity). Five of the eight traps were amended and **Trap 1 was falsified outright**: Korea's land reform was executed by a state with almost no capacity, so the variable is not capacity-before-windfall but **whether an organized claimant holds a veto over the allocation rule at the moment of allocation** — which, unlike arrival order, is time-varying and observable.
+**Five controlled A/B pairs put the traps to the test.** Each comparison held one thing constant.
+
+- Japan/Sweden tested welfare-regime typology.
+- Israel/South Africa tested bounded solidarity.
+- China/India tested the developmental state against institutionalism.
+- Argentina/South Korea tested growth divergence.
+- Rwanda/Bolivia tested measurement localization.
+
+Each pair drew on practitioners close to the setting whose valid critiques had travelled little. The study classified the *cause* in each case as interest-suppressed, channel-suppressed, format-suppressed, narratively load-bearing or earned obscurity.
+
+Five of the eight traps changed. **Trap 1 was falsified outright.** Korea's land reform went ahead under a state with almost no capacity. The question had been whether capacity came before the windfall. What matters is **whether an organized claimant holds a veto over the allocation rule at the moment of allocation**. Unlike arrival order, that can change over time and we can observe it.
 
 The successor document converts the survivors from a design-time checklist into a **detector library**: each trap a context-relative Mishpat policy candidate carrying a *signature* (what the substrate observes), a *naive optimizer* (what maximizing the obvious quantity does with that signal), and a *redirect* (what the signal is actually evidence for). It also names the traps this substrate **amplifies** — portable contribution records intensify the kibbutz's positive-selection exit; cheap acknowledgment outruns expensive restoration; conferred description scales — and the **tensions** between traps, which are council business rather than architecture. The relocation it forces: Devaki Jain measured the care economy in Indian villages in 1976, six years before Waring, and the measurements did not travel — so the scarce thing was never the observation but the *claim attached to it*.
 
@@ -116,7 +170,14 @@ Playnet asks what the unit is; the trap detectors ask what a measure carries int
 
 **The monetary sibling** takes the same argument to the unit. **Inward**, a currency is a Mishpat *lens* — the shipped `author-lens` Commitment, six required fields, `role ∈ {lens, floor, ceiling}`, a deterministic `rule` and a declared `telos`, superseded rather than amended, plural by school — so the protocol supplies the grammar and detectors while a community supplies the currency, with **zero new DHT entry types and zero new commitment actions**. Eight never-rules arrive as floor/ceiling lenses, including the constraint canon already fixed: *the issuance of currency and credit* is common inheritance, so seigniorage is nobody's to privatise. It answers the tension no monetary authority is structurally permitted to name — medium of exchange versus store of value, held adversarially at the apex with one instrument and a technical register — by **decomposing rather than resolving** it, one lens per function, each with its declared limit, the sharpest being **preservation is legitimate; accretion is not** (George's unearned-increment line applied to time rather than place). **Outward**, the posture is **selective legibility**: maximally legible where a state's concerns are legitimate, structurally uncapturable where its instincts are acquisitive — refusing both illegibility and obsolescence-by-hyperinflation, the latter because its harm lands on exactly the non-participants the manifesto's emission posture exists to serve. The tax gate is the **bridge**, not the wall, and canon already calls money that.
 
-The evidence bridge adjudicates hard against build state, and both canon and the monetary paper inherit its findings. The Rust token plane ships and is dormant, never DHT-anchored, zero consumers, `Float` balances, with an unauthenticated `discernment-mint` re-verified open; `binds-policy` — the arm that would let an authored lens actually *govern* — is absent, so a currency can be described but not enacted; mutual credit has zero implementation; and there is **no economy habit and not one `@concern:` tag** in the shefa or qahal feature sets, so the whole layer has no habit-bound proof by construction. The first deliverable is therefore the red, not the spec.
+The evidence bridge checks those claims against what we have built. Both canon and the monetary paper inherit its findings.
+
+- The Rust token plane ships but lies dormant. It has no consumers, has never been DHT-anchored and uses `Float` balances. The review confirmed again that `discernment-mint` was open without authentication.
+- We can describe a currency. To enact it, an authored lens needs `binds-policy` to *govern*. That piece is missing.
+- Mutual credit has no implementation.
+- There is **no economy habit and not one `@concern:` tag** in the shefa or qahal feature sets. The layer has no habit-bound proof by construction.
+
+The first deliverable is therefore a red check. The spec comes after it.
 
 [Succession without conquest (canon) →](epr:succession) · [Evidence bridge →](epr:succession-without-conquest-mutualist-lineage-2026-08-23) · [The monetary posture →](epr:monetary-posture-internal-currencies-external-fiat-2026-08-23)
 
@@ -138,7 +199,17 @@ Canon states Gesell's mechanism (*money can wait, goods cannot*) and the monetar
 
 We arrived at limits through philosophy — Robeyns' limitarianism, Georgist common inheritance, the Donut's floor and ceiling — and built governors accordingly: friction-gradient limitarianism, the per-substrate limitarian governor, Mishpat bounds. What we never wrote down is the *physics* underneath: the stock-and-flow model of the thing being bounded. **Donella Meadows** is the complement to the Beer reading in Foundations above — where Beer gives the shape of the regulator (variety, recursion, algedonic channels), Meadows gives the units the regulated system must be denominated in. The two are read together or neither is complete.
 
-The survey covers the whole corpus — *Limits to Growth* and its 1992/2004 updates, *Thinking in Systems*, the twelve-rung leverage-point ladder, "Dancing with Systems", and the under-read 1998 Balaton Group report *Indicators and Information Systems for Sustainable Development*, which is where the stock/flow vocabulary becomes indicator design. The concepts we had no word for: **regeneration rate** (harvest ÷ regeneration > 1.0 is unsustainable, and it fires as a *leading* signal long before a stock is visibly depleted), **sinks as well as sources**, **erodible carrying capacity** (overshoot degrades the limit itself), **resilience as redundancy of balancing loops** — strippable without immediate cost until the crisis that needs it — and the sharpest borrow, the **respite-time / response-time ratio**: any system generating problems faster than it can respond to them is, in her words, "quite simply, out of control", and the only two cures are quickening the response or slowing the growth. Effort is not on the list. Also carried: her "forbidden numeraire" — that *power* should be published as a stock, a flow, and a distribution, which our governors act on but never show.
+The survey covers *Limits to Growth* and its 1992/2004 updates, *Thinking in Systems*, the twelve-rung leverage-point ladder and "Dancing with Systems". It also takes up the under-read 1998 Balaton Group report *Indicators and Information Systems for Sustainable Development*. That's where the language of stocks and flows becomes a way to design indicators.
+
+Meadows gives us names for what we had missed.
+
+- **Regeneration rate.** A ratio of harvest ÷ regeneration > 1.0 is unsustainable. It's a *leading* signal, visible long before the stock looks depleted.
+- **Sinks as well as sources.** We need to account for both.
+- **Erodible carrying capacity.** Overshoot degrades the limit itself.
+- **Resilience as redundancy of balancing loops.** We can strip out that redundancy with no immediate cost until the crisis that needs it.
+- **The respite-time / response-time ratio** is the sharpest borrow. A system that generates problems faster than it can respond is, in her words, "quite simply, out of control". The only cures are to quicken the response or slow the growth. Effort is not on the list.
+
+We also take her "forbidden numeraire". Publish *power* as a stock, a flow and a distribution. Our governors act on it but never show it.
 
 Adjudicated against build state, the ladder reading is a barbell: strong at information flows, rules, goals, and paradigm; near-empty at buffers, stock-and-flow structure, and delays — precisely the middle rungs that require a dynamics model. The concrete find is a live unit error in `spatial_capacity.rs`, which compares an all-time cumulative sum to a sustainable *yield* (a rate), so utilization rises monotonically and every Place eventually reads as overshot.
 
@@ -170,23 +241,45 @@ The closest external mirror of the doorway's job is **Distributed Press** (Hypha
 
 ## The Trust Substrate
 
-Why Holochain and not a blockchain? Because agent-centric architecture means your data lives with you, validation is intrinsic to the data type, and there's no global consensus bottleneck. But the DHT brings its own questions — gossip protocol tuning, sharding strategies for content-heavy networks, entry validation patterns that enforce constitutional constraints without central authority. The research here is about making the substrate invisible while keeping it trustworthy. On modeling reach/visibility as a derived, evidence-backed ontology (Palantir Foundry, REA/ValueFlows lineage, Zanzibar/ReBAC, semantic-web survivorship, Cyc's centralized-reasoner failure re-read for distributed inference): [July 2026 ontology-systems survey →](epr:ontology-systems-survey-reach-reconciliation-2026-07-22). The arc continues in three companions: a [letter to REA practitioners →](epr:letter-to-rea-practitioners-observed-presence-2026-07-22) naming the three organs REA lacks (a check algebra, a clock, and the observer); a [graduation evaluation of W3C OWL 2 →](epr:owl2-graduation-floor-ceiling-ontology-2026-07-23) — what we take from the field's most serious ontology attempt, what we refuse, and why the capability we most need (a first-class term for *where the ontology's judgment ends and a person's begins*) exists in no formalism and has already been authored three times in our own corpus; and a [letter to the shapes and policy practitioners →](epr:letter-to-shapes-practitioners-where-rule-ends-2026-07-23) — the contribution-back position, timed to SHACL 1.2 Core's Working Draft and the ODRL CG's in-flight evaluator semantics: the *refer* verdict, the positive witness, the derived-vocabulary declaration (all running code here), and the clock (named honestly as a gap, not a practice).
+Why Holochain and not a blockchain? In an agent-centric architecture your data lives with you. Validation is intrinsic to the data type, and there's no global consensus bottleneck. The DHT raises its own questions. How should we tune gossip and shard a content-heavy network? How can entry validation enforce constitutional constraints without central authority? The aim is to make the substrate invisible while keeping it trustworthy.
 
-[elohim/holochain/research/](../../elohim/holochain/research/)
+The [July 2026 ontology-systems survey →](epr:ontology-systems-survey-reach-reconciliation-2026-07-22) asks how to derive reach and visibility from evidence. It traces the ontology through Palantir Foundry, the REA/ValueFlows lineage, Zanzibar/ReBAC and what survived of the semantic web. It revisits the failure of Cyc's centralized reasoner for what it teaches about distributed inference.
 
-**Letter to Holo and Holochain core (2026-10-08)** — written in reply to a one-paragraph question about our conductor Prometheus exporter, it carries the whole arc: how core observes itself today (Influx, built for Wind Tunnel; a real Nomad cluster for thirty minutes on Thursdays), why our fleet is on k8s and what duration measures that breadth cannot, what core should take and the label audit that is the real risk for production users, upgrade and rollback as the defence of DHT integrity, arcs and our dataplane as two halves of one scaling story, and the finding that capture is an undeclared stewardship relationship on both sides — the Observability epic's opening claim. [Letter →](epr:letter-to-holochain-observability-capture-2026-10-08)
+Three companions follow that argument.
+
+- The [letter to REA practitioners →](epr:letter-to-rea-practitioners-observed-presence-2026-07-22) names three organs REA lacks. They are a check algebra, a clock and the observer.
+- The [graduation evaluation of W3C OWL 2 →](epr:owl2-graduation-floor-ceiling-ontology-2026-07-23) weighs what we take and refuse from the field's most serious ontology attempt. We most need a first-class term for *where the ontology's judgment ends and a person's begins*. No formalism has one. Our own corpus has already authored it three times.
+- The [letter to the shapes and policy practitioners →](epr:letter-to-shapes-practitioners-where-rule-ends-2026-07-23) sets out what we can offer back. It coincides with SHACL 1.2 Core's Working Draft and the ODRL CG's work on evaluator semantics. The *refer* verdict, the positive witness and the derived-vocabulary declaration all run here. The clock remains a gap.
+
+[Holochain implementation guide](../../elohim/holochain/README.md)
+
+**Letter to Holo and Holochain core (2026-10-08)**
+
+A one-paragraph question about our conductor Prometheus exporter prompted this reply. It starts with how core observes itself today. Core uses Influx, built for Wind Tunnel, and a real Nomad cluster for thirty minutes on Thursdays. The letter explains why our fleet runs on k8s and what duration measures that breadth cannot.
+
+Read it for what core should adopt and why the label audit is the real risk for production users. It covers upgrade and rollback as defences of DHT integrity, then brings arcs and our dataplane together as two halves of one scaling story. It closes on the Observability epic's opening claim. On both sides, capture is an undeclared stewardship relationship. [Letter →](epr:letter-to-holochain-observability-capture-2026-10-08)
 
 ---
 
 ## The Content Addressing Problem
 
-EPR content has three tiers — Head (gossipped metadata), Document (peer-cached body), Bytes (steward-delivered shards). IPFS gives us content-addressed delivery and verified fetch, but mapping EPR tiers to IPLD primitives (DAG-CBOR encoding, CID resolution) is non-trivial. The rust-ipfs fork (tracking `dariusc93/rust-ipfs` with connexa) is the vehicle; the research is about making content-addressed delivery feel instant while remaining verifiable. Adjacent prior art: **Distributed Press** seeds content to IPFS and **Hypercore**, and Hypercore's signed-merkle append-only log (sparse, content-addressed delivery) is a comparator for verified fetch — both in the [June 2026 cross-pollination →](epr:hypha-distributed-press-cross-pollination-2026-06-23).
+How can a reader open a document quickly and still verify the bytes? EPR separates the **Head** (metadata peers announce), the **Document** (the body peers cache) and the **Bytes** (shards stewards deliver). The earlier `rust-ipfs` investigation explored how to map those tiers to IPLD, encode documents with DAG-CBOR and resolve their content identifiers. It followed `dariusc93/rust-ipfs` with connexa.
 
-[elohim/rust-ipfs/research/](../../elohim/rust-ipfs/research/)
+For two approaches to delivery, read the [23 June 2026 survey of Distributed Press and Hypercore](hypha-distributed-press-cross-pollination-2026-06-23.md). Distributed Press let publishers seed a site to IPFS and Hypercore. Hypercore's signed Merkle tree let a peer fetch and verify selected blocks from an append-only log.
 
 ### The Encoding Half — canonical bytes vs. schema-relative compactness
 
-Content addressing names bytes; something has to *produce* those bytes identically on peers that share no code. dag-cbor buys that byte-identity (RFC 8949 §4.2.1) and pays for it by repeating every map key as a string in every value. The [August 2026 survey →](epr:serialization-canonicality-cross-pollination-2026-08-11) adjudicates whether a schema-relative format (schemaboi, Borsh, SSZ) is the more native route, and finds the framing mis-located twice: `serde` is not a wire format, and serde *derive* is not on the canonical-hash path anywhere in `elohim/epr` — every `canonical_bytes()` is a hand-built `BTreeMap<String, Ipld>`, so swapping the framework changes zero content-addressed bytes. **Canonicality and schema-relative compactness are separable properties**, and the survey maps who mastered each: Borsh and SSZ for canonical-binary-for-hashing (SSZ especially — many independently-written Ethereum clients agreeing byte-for-byte is the production answer to *peer diversity*), Avro for schema evolution via a content-addressed schema fingerprint. Cap'n Proto/FlatBuffers/rkyv are structurally disqualified — fast, but not byte-stable. The survey's second axis is **schema evolution**, where [Cambria](https://github.com/inkandswitch/cambria-project) (Ink & Switch) supplies the half Avro and SSZ don't — *transformation* rather than mere identity: a graph of schema versions with invertible edges, composed along the shortest path. Adopt the model, not the dependency (TypeScript-only, dormant since 2024, self-declared pre-production), and mind two traps it surfaces — translation must be a read-time projection rather than a re-notarization (a translated doc has a different CID, signed by nobody), and **"lens" is already taken** by Mishpat governance standing (`find_lenses_governing_epr`), so schema work must say *migration*. Verdict: keep dag-cbor; the real question is *should schemas be content-addressed EPRs?*, which is a substrate redesign sharing one migration story with the DNA-upgrade path. The drill-in also found a live defect — eprfs tags non-CBOR bytes with the dag-cbor codec, so the same file gets two different CIDs depending on which code path addresses it.
+Two peers that share no code still need to produce identical bytes for the same content. The [11 August 2026 survey](epr:serialization-canonicality-cross-pollination-2026-08-11) asked whether a schema could spare DAG-CBOR the cost of repeating map keys while preserving canonical encoding (RFC 8949 §4.2.1).
+
+The survey found that `serde` supplied traits, while the encoder determined the wire format. In the `elohim/epr` code it examined, every `canonical_bytes()` built a `BTreeMap<String, Ipld>` by hand. Swapping a derive framework would have changed none of the bytes being hashed.
+
+**Canonicality and compactness are separate questions.** The survey compared schemaboi, Borsh and SSZ. Borsh and SSZ offered canonical binary encoding. Independently written Ethereum clients agreeing on SSZ bytes showed why that matters. The authors set aside Cap'n Proto, FlatBuffers and rkyv because speed alone could not guarantee byte stability.
+
+A third question is how readers handle a changed schema. Avro identified schemas by a content fingerprint. [Cambria](https://github.com/inkandswitch/cambria-project) supplied a way to translate between versions by composing reversible steps along the shortest path. In August 2026 the authors recommended borrowing that model. They held off on the dependency because it was TypeScript-only, dormant since 2024 and described itself as pre-production.
+
+Keep the original signed document. Translate it when reading, since the translated bytes have a different CID and nobody signed them. Call that operation a *migration*. Mishpat already uses *lens* for governance standing (`find_lenses_governing_epr`).
+
+The survey recommended keeping DAG-CBOR. It left open whether schemas should themselves be content-addressed EPRs, a question shared with the DNA upgrade path. It also reported that eprfs tagged some non-CBOR bytes as DAG-CBOR, so the same file could receive two CIDs. Check today's encoding paths before relying on that August finding.
 
 ---
 
@@ -194,7 +287,11 @@ Content addressing names bytes; something has to *produce* those bytes identical
 
 Content addressing answers *how bytes get named and verified*. It does not answer *whether they survive a decade*. The protocol's hot path is steward-delivered shards on a trust-weighted mesh — fast, pluralistic, governed by relationship. But what about cold storage? What about content that has graduated past active stewardship and needs a substrate that will still answer in twenty years, even if no household-cluster steward chooses to keep carrying it?
 
-The DDS Working Group has converged on a trio — **Arweave**, **Filecoin**, and **Logos** — as their archival/storage substrate options. These communities have spent a decade building exactly the layer the protocol does *not* try to build natively. The survey question is whether (a) any of them are aligned enough that doorway projection makes sense as an optional cold-path bridge, (b) any are divergent enough that they're better treated as informative comparison points than interop targets, and (c) whether our working thesis holds: that **Elohim Protocol may be the comprehensive target for what these orgs say they are trying to do** — civil-society infrastructure, sovereign computation, permanent legibility — assembled around a stewardship model rather than a market or a token.
+The DDS Working Group has narrowed its options for archival storage to **Arweave**, **Filecoin** and **Logos**. These communities have spent a decade building exactly the layer the protocol leaves to others. The survey asks three questions.
+
+1. Where is there enough alignment to justify doorway projection as an optional bridge to cold storage?
+2. Which projects are different enough that we should study them for comparison alone?
+3. Does our working thesis hold? **Elohim Protocol may be the comprehensive target for what these orgs say they are trying to do**. Can stewardship bring civil-society infrastructure, sovereign computation and permanent legibility together without organizing them around a market or a token?
 
 That thesis is worth testing rather than asserted. The survey is the test.
 
@@ -206,7 +303,7 @@ That thesis is worth testing rather than asserted. The survey is the test.
 
 The deliverable from this survey is not a comparison matrix. It is a decision: which of these belongs in our doorway's projection layer as an optional cold-path archival target, and which are simply prior art we should learn from before deciding our cold path doesn't need their help at all.
 
-[genesis/research/repos/arweave/](repos/arweave/) · [genesis/research/repos/filecoin/](repos/filecoin/) · [genesis/research/repos/logos/](repos/logos/)
+To inspect the source locally, use the names `arweave`, `filecoin` and `logos` in [Deep-Context Repos](#deep-context-repos-cloned-on-demand).
 
 ---
 
@@ -214,7 +311,7 @@ The deliverable from this survey is not a comparison matrix. It is a decision: w
 
 Steward nodes don't form flat peer networks — they form trust-weighted meshes where affinity to content determines topology. libp2p gives us the protocol primitives (request-response, gossipsub, Kademlia), but the research questions are about NAT traversal at scale (tx5, sbd relay), peer discovery that respects affinity, and how the steward topology emerges from individual stewardship decisions rather than being centrally planned.
 
-[steward/node/research/](../../steward/node/research/) — `hypercore-holepunch-prior-art.md` (the Hypercore/Holepunch stack as data-plane + NAT-traversal prior art)
+[Hypercore and Holepunch for data delivery and NAT traversal](hypercore-holepunch-prior-art.md)
 
 **Key references:**
 
@@ -240,7 +337,19 @@ The sharpest mutual finding is a shared pathology rather than a difference: **de
 
 [WeAll](https://github.com/errol1swaby2-bit/WeAll-Protocol) is a one-author Python HotStuff-BFT Layer 1 for constitutional governance — public-only civic state, direct-democracy proposals as replayable records, two-tier native Proof-of-Humanity that production deliberately refuses to run, deterministic dispute panels, group-scoped electorates, a frozen consensus profile with a ten-path governance whitelist, and an evidence discipline (NO-GO tables, generated blocker reports, truth-boundary linters) that is the closest sibling of our habit register we have met. Its author asked the peer-review channel for critique of *governance capture resistance while the participant population is small*; this is the review, in the Freenet confrontation's shape. **WeAll buys closure and pays in flatness; we buy gradient and pay in closure** — they can say exactly who decided and cannot express a decision binding on fewer than everyone; we can scope a decision to a household and cannot yet hand two strangers one artifact proving it was made.
 
-The small-N answer the code gives is that capture at small N is a **parameter-ordering problem before it is a threshold problem**: the defaults are strong (two-thirds of the whole electorate) and three contests let the contestant set the rules after reading the field — the *proposer* sets the quorum (`quorum_bps = 1` → one vote passes a validator-set change), the *reporter* fixes the dispute-panel seed (a sha256 over inputs the reporter chooses; no randomness), the *enrolee* overrides the juror reputation floor. All latent behind a ballot launch gate that fails closed on production and new to the authors' own audit ledgers. The reverse confrontation stands too: our mishpat integrity validators never read the author, so any agent can commit a `constitutional` Precedent, and our vote path has no one-vote check — minted into the authority cluster. The review closes at the level of premises (§8, *a hash or a story*): WeAll's floor is the teacher; a fully replicated DHT already is a global consensus and nobody should want one; a hash will never establish a human and witnessed humanity (attunement, not filters) is our bet; and we share their Art. X refusal of client authority more than "ceiling" suggests — no device or agent makes an unchallengeable stand, neither keys nor compute confer sovereignty, and the difference is only what "the network" is: one chain's validator set for them, the plurality of validators across holons for us.
+The code suggests that capture at small N is a **parameter-ordering problem before it is a threshold problem**. The default threshold is strong (two-thirds of the whole electorate). In three contests a participant can set the rules after reading the field.
+
+- The *proposer* sets the quorum (`quorum_bps = 1` → one vote passes a validator-set change).
+- The *reporter* fixes the dispute-panel seed. It's a sha256 over inputs the reporter chooses, with no randomness.
+- The *enrolee* overrides the juror reputation floor.
+
+All three remain latent behind a ballot launch gate that fails closed on production. All three were new to the authors' own audit ledgers.
+
+The reverse confrontation stands too. Our mishpat integrity validators never read the author, so any agent can commit a `constitutional` Precedent. Our vote path has no one-vote check. Both findings went into the authority cluster.
+
+The review closes on premises (§8, *a hash or a story*). WeAll's floor is the teacher. A fully replicated DHT already is a global consensus and nobody should want one. A hash will never establish a human. Our bet is witnessed humanity through attunement instead of filters.
+
+We share their Art. X refusal of client authority more than "ceiling" suggests. No device or agent makes an unchallengeable stand. Neither keys nor compute confer sovereignty. We differ only in what we mean by "the network". They mean one chain's validator set. We mean the plurality of validators across holons.
 
 [Peer review →](epr:weall-protocol-peer-review-2026-10-10) · [Letter to the author →](epr:letter-to-weall-peer-review-2026-10-10) · manifest clone: `weall-protocol` · minted into [arch-authority-in-integrity-backlog](epr:arch-authority-in-integrity-backlog), [commons-holonic-stewardship-backlog](epr:commons-holonic-stewardship-backlog), [measure-family-borrows-backlog](epr:measure-family-borrows-backlog). Prior art it should sit beside and we had not surveyed: Kleros (stake-weighted sortition, *p + ε*), the Proof-of-Humanity registry / BrightID / Idena (vouch-and-challenge), Ford 2020 on proofs of personhood, Keidar–Lewis-Pye–Shapiro–Talmon *Constitutional Consensus* (2025).
 
@@ -256,7 +365,15 @@ The small-N answer the code gives is that capture at small N is a **parameter-or
 
 ## The Ancestor — Secure Scuttlebutt
 
-Secure Scuttlebutt (2014–~2024) is the offline-first, gossip-replicated social protocol that most of today's local-first field descends from: identity was a bare cryptographic keypair, each identity published one append-only signed feed, replication followed the friendship graph, and everything hard — account recovery, moderation, economics, deletion, using two devices — was deliberately left out of the protocol for the social layer to absorb. We engaged it because it is a *completed* experiment whose own architects wrote the post-mortem before moving on: its refusals are, item for item, this protocol's feature list, which makes SSB the control group for our whole design. The retrospective (surveyed August 2026, from five cloned ssbc repos and the successor ecosystem) compares ten axes and sorts the results into what we **take** (they shipped private-message encryption for a decade while our encryption layer remains unbuilt — the one axis where they are decisively ahead; their replication-bandwidth disciplines; their USB-stick offline story, which we lack entirely), what we **watch** (their volunteer relay servers were designed to fade in importance and became de-facto infrastructure anyway — the same trap our doorway gateways face; their hour-long gigabytes-heavy first sync capped growth at tens of thousands of users, a ceiling our full-replication conductors share the shape of), and what we **leave** (key-as-identity with no recovery path, feeds that break permanently when two devices write at once, permanence so absolute that users feared their own posts).
+Most of today's local-first field descends from Secure Scuttlebutt (2014–~2024), an offline-first social protocol that replicated by gossip. An identity was a bare cryptographic keypair. Each identity published one signed, append-only feed. Replication followed the friendship graph.
+
+SSB deliberately left the hard work to the social layer. People had to work out account recovery, moderation, economics, deletion and how to use two devices. Those omissions match our feature list item for item. SSB gives us a control group for the whole design because the experiment is *complete* and its own architects wrote the post-mortem before moving on.
+
+The August 2026 retrospective compares ten axes across five cloned ssbc repos and the successor ecosystem.
+
+- **What we take.** SSB shipped private-message encryption for a decade. Our encryption layer remains unbuilt, the one axis where SSB is decisively ahead. We also take their disciplines for limiting replication bandwidth and their way of working offline with a USB stick. We have no equivalent for that.
+- **What we watch.** Volunteer relays were supposed to fade in importance. They became de facto infrastructure, a risk our doorway gateways share. First sync took an hour and moved gigabytes, capping growth at tens of thousands of users. Our full-replication conductors face a similar ceiling.
+- **What we leave.** A key stood for identity with no recovery path. Two devices writing at once could break a feed permanently. Posts were so permanent that people feared their own words.
 
 [Ancestor retrospective →](epr:ssb-scuttlebutt-ancestor-retrospective-2026-08-03) · manifest clones: `ssb-protocol-guide`, `ssb-db2`, `ssb-server`, `ssb-ebt`, `ssb2-discussion-forum`.
 
@@ -264,7 +381,13 @@ Secure Scuttlebutt (2014–~2024) is the offline-first, gossip-replicated social
 
 ## The Sibling Craftsman — p2panda
 
-p2panda is the SSB descendant that took the ancestor's post-mortem seriously: a three-person Berlin team (same CCC/solarpunk milieu SSB came from) that deprecated its own monolithic node (aquadoggo) in 2024 and rebuilt as ten data-type-agnostic Rust building blocks over iroh — an I/O-free core, trait-per-domain stores, pluggable sync protocols, a research-grounded group-encryption crate, bring-your-own-CRDT — with a shipped GNOME collaborative editor (Reflection) as the worked proof. It is materially the closest stack to ours in the whole field (Rust, iroh, CBOR, Ed25519, BLAKE3, SQLite, append-only logs), which makes it the one project whose *engineering discipline* transfers almost without translation — and that discipline is what the survey (August 2026) extracts: workspace-declared lints, feature-matrix CI, changelog/release runbooks, and above all the proof that a team can dissolve its own monolith into blocks that outlive the framework. The survey adjudicates this against a grounded audit of our own workspace (the building-blocks-vs-services gap), sorts a seven-item adoption program (manifest-declared lint contracts through a ranked crate-extraction sequence), flags `p2panda-encryption` as a serious candidate for our unbuilt encryption layer (audit status unresolved), and holds the same cardinal line as the Holepunch and SSB engagements: writer-signed validity, key-as-identity, and ACL-as-authority never cross into the truth plane.
+p2panda is the SSB descendant that took its ancestor's post-mortem seriously. The three-person Berlin team comes from the same CCC/solarpunk milieu as SSB. In 2024 they deprecated their own monolithic node (aquadoggo) and rebuilt it as ten Rust building blocks over iroh, independent of data type.
+
+They offer an I/O-free core, trait-per-domain stores, pluggable sync protocols and a group-encryption crate grounded in research. You bring your own CRDT. The team shipped Reflection, a collaborative GNOME editor, as the worked proof.
+
+No other stack in the field comes as close to ours. We share Rust, iroh, CBOR, Ed25519, BLAKE3, SQLite and append-only logs. That makes this the one project whose *engineering discipline* transfers almost without translation. The August 2026 survey covers workspace-declared lints, feature-matrix CI and changelog and release runbooks. Above all, the team proved it could dissolve its own monolith into blocks that outlive the framework.
+
+An audit of our own workspace found a gap between building blocks and services. The survey uses that audit to order seven items for adoption, from lint contracts in the manifest to a ranked sequence for extracting crates. It flags `p2panda-encryption` as a serious candidate for our unbuilt encryption layer. Audit status remains unresolved. As with Holepunch and SSB, writer-signed validity, key-as-identity and ACL-as-authority never cross into the truth plane.
 
 [Cross-pollination survey →](epr:p2panda-cross-pollination-2026-08-04) · manifest clones: `p2panda`, `p2panda-aquadoggo`, `p2panda-reflection`.
 
@@ -276,7 +399,7 @@ p2panda is the SSB descendant that took the ancestor's post-mortem seriously: a 
 
 The one-line verdict: it is the most architecturally-aligned external P2P stack we have surveyed, having independently rebuilt our entire data plane — **and that is exactly why the integrity-vs-validity line must be drawn most carefully here. Alignment is the seduction, not the safety.** Borrow the transport and the blind-hosting patterns; the trust layer stays ours. Compressed for outreach: *Holepunch trusts the writer's key; Elohim trusts the network's validation — integrity is what a Hypercore proves, validity is what only the DHT can.*
 
-Note this survey **supersedes in scope** (not replaces) the two earlier Holepunch notes: `steward/node/research/hypercore-holepunch-prior-art.md` is a single-primitive capture, and the Distributed Press survey saw Hypercore through the publishing lens. This one is org-wide, gate-adjudicated, and seam-routed against grounded build-state.
+Note this survey **supersedes in scope** (not replaces) the two earlier Holepunch notes: [the Hypercore note](hypercore-holepunch-prior-art.md) is a single-primitive capture, and the Distributed Press survey saw Hypercore through the publishing lens. This one is org-wide, gate-adjudicated, and seam-routed against grounded build-state.
 
 [Cross-pollination survey →](epr:holepunch-p2p-dataplane-cross-pollination-2026-06-24)
 
@@ -326,7 +449,17 @@ The one-line verdict: **Hypha is the closest philosophical fellow-traveler the p
 
 [Permaculture DAO / Prometheus](https://github.com/Permaculture-DAO) is a one-steward, verification-first project recording regenerative land evidence (soil, water, biomass, 27 MRV indicators from a Sicily pilot in pre-registration) on a single-DNA Holochain 0.6.1 hApp behind a GPG-signed canon. It is the closest external mirror for the *evidence ladder* itself: claim → observation → evidence → provenance → integrity → verified indicator → admissibility → value, with the lowest unresolved gate controlling the permitted claim.
 
-The one-line verdict: **a sibling in discipline and a stranger in substrate.** Their honesty rails are small and exact — a `TEST|REAL` evidence class the integrity zome refuses to blur (`REAL_DATA_PERSISTENCE_GATE_CLOSED`), capture that cannot self-review, an ordered claim tier that refuses investor-facing overclaims, a prose linter that fails "guaranteed return", a ratification note naming what is unmet — and every one is a cheap lift into a tree that already has the observation plane, consolidated attestation, the reach ladder, release manifests with thresholds and the household-to-fleet evidence ladder they are still building toward. Their runtime (one cell, one key, `validate` that accepts every link) is left behind. The survey closes in outreach: the partnership shape is a consuming app on the bridges seam (they bring the domain, devices and reviewers; we bring the plane), and a context-isolated agent reads the survey from their side and amends the who-takes-what table.
+The verdict is **a sibling in discipline and a stranger in substrate.** Five small checks keep their claims honest.
+
+- The integrity zome keeps the `TEST|REAL` evidence classes distinct (`REAL_DATA_PERSISTENCE_GATE_CLOSED`).
+- Whoever captures the evidence cannot review their own work.
+- Ordered claim tiers prevent overclaims to investors.
+- A prose linter fails "guaranteed return".
+- A ratification note names unmet conditions.
+
+Each would cost us little to adopt. We already have the observation plane, consolidated attestation, the reach ladder and release manifests with thresholds. We also have the household-to-fleet evidence ladder they're still building toward. We leave their runtime behind. It has one cell, one key and a `validate` that accepts every link.
+
+The survey closes with a possible partnership. Their app would consume our plane at the bridges seam. They would bring the domain, devices and reviewers. An agent isolated from our context reads the survey from their side and amends the table of who takes what.
 
 **⚠ Name guard** — their "Prometheus" is not the metrics system our conductors export to; their DNA "hearth" is not `topeuph-ai/hearth` on hAppRadar; their "Genesis" line is not our `genesis/` tree; "DAO" is a name, there is no token or chain.
 
@@ -350,7 +483,7 @@ What we take is discipline, not mechanism: a **direction test** for any evidence
 
 "Take it with you" means a desktop app that runs a Holochain conductor, stores your data locally, and works offline. Tauri gives us the native shell; the hard problems are conductor embedding lifecycle, identity handoff between web and native contexts, deep link routing across cold and warm starts, and making offline-first feel seamless rather than degraded. This is where stewardship stops being a principle and becomes a UX.
 
-[steward/device/research/](../../steward/device/research/)
+[Steward desktop guide](../../steward/device/README.md)
 
 ---
 
@@ -358,7 +491,7 @@ What we take is discipline, not mechanism: a **direction test** for any evidence
 
 How do you measure human growth without reducing it to a score? Sophia renders assessments in three modes — mastery (graded), discovery (psychometric), and reflection (open-ended). The research is about what makes each mode work: IRT for adaptive difficulty, instrument design that surfaces authentic values rather than socially desirable answers, and scoring models that inform the learning path without flattening the learner.
 
-[sophia/research/](../../sophia/research/)
+[Sophia assessment guide](../../sophia/README.md)
 
 ---
 
@@ -378,23 +511,87 @@ The recent surge of AI-mediated deliberation tools (DeepMind's Habermas Machine,
 
 ## The Discovery Problem — search, indexing, recommendation, and the commons aggregate
 
-What is the power that is Search made of, and what does a reach-first substrate do with it? The answer minted 2026-09-11 decomposes it into four instruments — the crawl (coverage without consent), the index (sub-second recall over everything), the ranker (learned from what people *do*), and the behavior log (the moat and the surveillance) — and names each one's protocol home: reach earned at authoring makes discoverability a property of standing rather than of a crawler's reach; the index is a rebuildable projection and, above the household, a **commons pool** — contributed to, drawn from, and governed by its members, run by elohim as a utility, and the hot path for the map, the directions, and the street; the recipe is an artifact whose CID prints on every result and standing prints as a shape, never a score; the question is a private act whose receipt stays home. The two aggregates the incumbents are built on are *taken* — pages never offered to the crawler, looking never offered to the log — and those never exist here. But the operator's felt loss of Street View names the other half: a map of the world is an aggregate too, and a good one is what the commons is for. A global aggregate stays legitimate when its units are contributed under declared reach, provenanced per unit, tended as counted care, and explorer-blind — and under those four conditions crawling becomes tending. Anything public is stewarded and can be assumed commons, at any scale; the public face is free for the legacy web to crawl and rank (the regenerative offering), while the fruits — the value leg of the EPR triad — are held in trust by the network and settled with fair third parties across a bridge. The vision is set in the [search epic](../docs/content/elohim-protocol/search/epic.md) *first*, deliberately; the research follows it, so the bar is set by the vision rather than by what the incumbents made thinkable. Every decentralized search before us (YaCy, SSB's local indexes, Nostr relays, Mastodon's opt-in search, Bluesky feed generators) recentralized at the same joint — indexing is cheap to run centrally and the crawler asks nothing of authors — and the protocol's bet is that consent-to-be-found that *is* publication escapes that joint; the bet is stated, and unproven above the local rung. MemPalace stays in the room as the shape of an *unpooled* index, a declared provider with `ranking_known: false`, so the pools' own discipline is tested against a real opponent.
+What gives Search its power? Where does that power belong when reach comes first? The answer minted on 2026-09-11 follows four instruments from incumbent search into the protocol.
 
-[Research companion →](epr:search-discovery-incumbent-power-and-p2p-inversion-2026-09-11) — the sourced primer on how web search, PageRank, recommenders and the semantic web actually work; what the 2024 US v. Google ruling found; the commons precedents (OpenStreetMap, Panoramax, Wikidata, Common Crawl); the point-by-point intersection with the ontology arc's decision (no ontology language; demarcation not decision; explanation as a metered API) and the six nuances revived from it; the thirteen-row red team with a test per mitigation; and the open questions written for co-authoring, each with a recommended answer. [Commons data pools →](epr:commons-data-pools-hot-path-and-external-tooling-2026-09-11) — the second pass: what the tree already has (compute grants notarized as `delegates-compute`, the constitutional-donut device share, the Patron-CDN, per-agent tool allowlists), the fourteen things to build in dependency order, the six-part admission contract for external tooling (MemPalace as the instance), how AI commons pools live on committed device compute and the eleven emergent risks, and three horizon ledgers grading adjacent work (Panoramax and PMTiles as near-verbatim takes; Wikimedia Enterprise's revenue cap as the settle-never-scrape precedent; every token-incentivized commons project surveyed failed while the governance-first ones endured), plus the data-broker pass: the elohim as a broker in the EU Data Governance Act's *data intermediation service* sense internally and India's *Account Aggregator* sense outward — compute-to-data with a safe-outputs check as the only query shape, consent artifacts kept per-holon because the CJEU ruled the consent string itself is personal data, and the fruits held as commons value never as an individual data dividend (every cash-for-your-data model failed). Design carrier: the governed-discovery spec (`genesis/docs/superpowers/specs/2026-09-11-governed-discovery-journey-lens-graduation-design.md`) — rings, lenses, providers, the honesty floor, graduation from local recall to native search.
+- **The crawl** gets coverage without consent. Here, authors earn reach when they publish. Standing determines discoverability, however far a crawler can travel.
+- **The index** recalls anything in less than a second. Here it's a rebuildable projection. Above the household it becomes a **commons pool**. Members contribute to it, draw from it and govern it. Elohim runs it as a utility. It's the hot path for the map, the directions and the street.
+- **The ranker** learns from what people *do*. Here the recipe is an artifact. Every result shows its CID and displays standing as a shape. There is no standing score.
+- **The behavior log** gives incumbents their moat through surveillance. Here the question is a private act. Its receipt stays home.
 
-[From one machine to the council →](epr:local-first-to-council-memory-search-seams-2026-09-12) — the transitional pass between the native memory work and the pools: the same seven recall stages drawn at four sizes (one machine, household, collective, council pool) with what stores, what discovers, where reach is checked, and who stewards the index bounds at each; the direct answer to whether an EPR-native memory layer is worth building beside MemPalace (it is, and the palace stays as a watched visitor and second opinion — an index *is* a middot measure, so the native layer is providers behind the declared trait plus the lens bound at retrieval, not a new palace); SuperLocalMemory 4.0 read closely (AGPL Python, so pattern not code: SQLite + FTS5 + sqlite-vec canonical, scopes enforced at write admission and as query predicates, bi-temporal `as_of`, per-owner completion proofs, and two mechanical invariants — with all ten of its own negative results sitting in the learned-from-behavior layer we already refuse); the seam-2 finding that reach is enforced at authoring and at serving but never at replication, and the field's answer (Meadowcap sub-range capabilities, Keyhive/Beelay blind relays, p2panda group keys) applied as patterns under the DHT's own unused private entries and capability grants; the pool index as a council-stewarded measure sharded along DHT arcs under compute grants; fourteen builds in order, the smallest being a viewer parameter in reach evaluation; and two horizon ledgers appended verbatim.
+Incumbents rely on two aggregates they *take*. One collects pages their authors never offered to the crawler. The other records looking that people never offered to the log. Neither aggregate exists here.
+
+The operator's felt loss of Street View points to the other half of the problem. A map of the world is an aggregate too, and a good one is what the commons is for. Four conditions keep a global aggregate legitimate. People contribute each unit under declared reach. Each unit carries provenance. Tending counts as care. The aggregate stays blind to who explores it. Under those conditions, crawling becomes tending.
+
+At any scale we can assume anything public is commons because it is stewarded. The legacy web is free to crawl and rank the public face. That's the regenerative offering. The network holds the fruits in trust and settles with fair third parties across a bridge. Those fruits are the value leg of the EPR triad.
+
+Read the [search epic](../docs/content/elohim-protocol/search/epic.md) *first*. We wrote the vision before the research so that the incumbents wouldn't set the limits of what we could imagine. Every previous attempt at decentralized search recentralized at the same point. That includes YaCy, SSB's local indexes, Nostr relays, Mastodon's opt-in search and Bluesky feed generators. Central indexing is cheap and the crawler asks nothing of authors.
+
+We're betting that making consent to be found *the act of publication itself* breaks that pattern. The bet is unproven above the local rung. MemPalace gives us a real *unpooled* index to test the pools' discipline against. It's a declared provider with `ranking_known: false`.
+
+[Research companion →](epr:search-discovery-incumbent-power-and-p2p-inversion-2026-09-11) explains how web search, PageRank, recommenders and the semantic web actually work. This sourced primer covers the 2024 US v. Google ruling and four commons precedents (OpenStreetMap, Panoramax, Wikidata and Common Crawl).
+
+It compares search point by point with the ontology decision and revives six nuances from it. The decision rules out an ontology language, draws the boundary without making the decision and treats explanation as a metered API. The thirteen-row red team gives a test for each mitigation. Each question left open for co-authors comes with a recommended answer.
+
+[Commons data pools →](epr:commons-data-pools-hot-path-and-external-tooling-2026-09-11) starts with what the tree already has. Compute grants are notarized as `delegates-compute`. The constitutional-donut device share, the Patron-CDN and per-agent tool allowlists are already there too. This second pass puts fourteen builds in dependency order and walks MemPalace through the six-part admission contract for external tooling. It explains how AI commons pools run on committed device compute and identifies eleven emergent risks.
+
+Three horizon ledgers grade adjacent work. Panoramax and PMTiles offer patterns we can take almost verbatim. Wikimedia Enterprise's revenue cap sets a precedent for settlement without scraping. Every token-incentivized commons project surveyed failed. The ones that put governance first endured.
+
+The data-broker pass reads the elohim's internal role through the EU Data Governance Act's *data intermediation service*. Outwardly the model is India's *Account Aggregator*. The only query allowed brings compute to the data and checks for safe outputs. Each holon keeps its own consent artifacts because the CJEU ruled that the consent string itself is personal data. The fruits stay in the commons. People receive no individual data dividend. Every cash-for-your-data model failed.
+
+The governed-discovery spec (`genesis/docs/superpowers/specs/2026-09-11-governed-discovery-journey-lens-graduation-design.md`) carries the design for rings, lenses, providers, the honesty floor and graduation from local recall to native search.
+
+[From one machine to the council →](epr:local-first-to-council-memory-search-seams-2026-09-12) connects the work on native memory to the pools. Follow the same seven stages of recall on one machine, in a household, across a collective and in a council pool. At each scale the study shows which components handle storage and discovery, where reach is checked and who stewards the bounds of the index.
+
+**Is an EPR-native memory layer worth building beside MemPalace?** Yes. An index *is* a middot measure. The native layer puts providers behind the declared trait and binds the lens at retrieval. There's no need to build another palace. MemPalace stays as a watched visitor and a second opinion.
+
+**What can we learn from SuperLocalMemory 4.0?** It's AGPL Python, so we borrow patterns and leave the code. Its canonical store combines SQLite, FTS5 and sqlite-vec. It enforces scopes at write admission and as query predicates. The reading covers bi-temporal `as_of`, per-owner completion proofs and two mechanical invariants. All ten of the project's own negative results concern the layer that learns from behavior, which we already refuse.
+
+**Where does reach go unchecked?** The seam-2 finding is replication. We enforce reach at authoring and serving only. The field offers Meadowcap sub-range capabilities, Keyhive/Beelay blind relays and p2panda group keys. The paper applies those patterns under the DHT's own unused private entries and capability grants.
+
+The proposed pool index is a measure under council stewardship, sharded along DHT arcs under compute grants. The paper puts fourteen builds in order. The smallest adds a viewer parameter to reach evaluation. Two horizon ledgers follow verbatim.
 
 ### The Dreaming Problem — a learned memory and a scheduled consolidator
 
-Two things arrived in November 2026 that bear on how we keep agent memory. Memorilla (Stanford SNAP) replaces retrieved text with sixteen learned vectors. Dreaming is Anthropic's name for a scheduled pass in which Claude rewrites its own memory files from past sessions. The note reads both from the manifesto's living memory and the attunement limit, and answers three questions: why our memory ceremony is hard to prioritise (we run consolidation as cleanup, so the work produces nothing a person can see), which channel should carry memory between workspaces (the bytes may travel; the join that ties them to a person is what must be carried with care), and where a person's own memory ends and crafted, shared context begins. Its verdicts take six things, among them a thin `/dream` that only proposes (T1) and usefulness parity as a stated aim (T6).
+Two developments in November 2026 bear on how we keep agent memory. Memorilla (Stanford SNAP) replaces retrieved text with sixteen learned vectors. Dreaming is Anthropic's name for a scheduled pass in which Claude rewrites its own memory files from past sessions.
+
+The note reads both in light of the manifesto's living memory and the attunement limit. It takes up three questions.
+
+- Why is our memory ceremony hard to prioritise? We run consolidation as cleanup, so it produces nothing a person can see.
+- Which channel should carry memory between workspaces? The bytes may travel. The join that ties them to a person needs care.
+- Where does a person's own memory end and crafted, shared context begin?
+
+The note answers all three and takes six things, among them a thin `/dream` that only proposes (T1) and usefulness parity as a stated aim (T6).
 
 [Memorilla and Claude's dreaming →](epr:memorilla-claude-dreaming-cross-pollination-2026-11-18)
 
 ## The Commons Problem — Ostrom's design principles, read at the source
 
-Two surveys above cited Ostrom's eight design principles from secondary summaries and marked the debt (⚠ "a primary-source pass is owed before the checklist is canon"). The 2026-10-10 pass pays it: it reads the principles in the wording Ostrom adopted last (her Nobel lecture, taking Cox, Arnold & Villamayor-Tomás's 2010 split into eleven: user and resource boundaries, congruence and proportionality, collective choice, monitoring users and monitoring the resource, graduated sanctions, conflict resolution, recognition, nesting), the evidence record (91 and 112 studies; "every one had at least twice as many supportive cases as unsupportive"; congruence the linchpin; the set is *configural*, with absence of proportionality, resource monitoring or graduated sanctions predicting failure), the critiques Ostrom herself accepted (incomplete: "the real 'glue'... trust, legitimacy, and transparency"; not a blueprint: "each design principle stipulates a range of conditions... rather than a particular rule"; "perhaps I should have used the term 'best practices'"), and the three places the principles were carried into digital commons (Wikipedia, open data, blockchain), where the same bend appears each time: the subtractable resource is capacity and maintenance labor, an outsider who reads is not a free rider, and growing commons *formalize* to decentralize. Hess & Ostrom's knowledge-commons framework does not reuse the eight at all; it supplies the threefold facility/artifact/idea split and a seven-right bundle (access, contribution, extraction, removal, management, exclusion, alienation) that a pool here needs beside them.
+Two surveys above cited Ostrom's eight design principles from secondary summaries and marked the debt (⚠ "a primary-source pass is owed before the checklist is canon"). The 2026-10-10 pass returns to the last wording Ostrom adopted, in her Nobel lecture. She used Cox, Arnold & Villamayor-Tomás's 2010 split into eleven principles.
 
-Walked against the tree, five of eleven principles are present for a pool today (user boundaries, congruence grammar, user monitoring, external recognition, nesting) and the four the field says predict failure are the ones missing: **nothing relates a member's draw to what they provided** (the draw check never reads contribution; carrying is recorded only on the fetcher's side), **a pool's members cannot change its rules** (no charter-update path on `Collective`), **no measure of a pool's condition exists**, and **no consequence ladder** is authored anywhere. The adversarial pass turns on our own canon: "owned by no one" is Hardin's phrase, not Ostrom's — her commons are *held by their members, alienable by no one* — and the substrate supplies every microsituational condition Ostrom names except "communication with the full set of participants," so **a pool is sized to the communication condition or it nests**. The deliverable is an eleven-question checklist that asks for functions and declarations, never mechanisms, planted as the consultable skill `elohim-commons-design`. A second pass (2026-10-11, §6) reads the principles against the elohim's place in the architecture: Ostrom's commons stayed small because every principle's labor was paid in members' attention, and here an elohim at every member's endpoint pays most of it, so the skill says per principle what the elohim absorbs (sensing, reading, carrying, drafting, the first-rung notice before the act) and what must surface to the person (the vote, admission, any rung past notice, settlement, recognition); no pool-elohim, and a fourth presupposed condition, plurality of judgment, because authority is vested in the network's diversity.
+The eleven cover user boundaries, resource boundaries, congruence, proportionality, collective choice, monitoring users, monitoring the resource, graduated sanctions, conflict resolution, recognition and nesting.
+
+**What does the evidence support?** Across reviews of 91 and 112 studies, "every one had at least twice as many supportive cases as unsupportive". Congruence was the linchpin. The set is *configural*. The absence of proportionality, resource monitoring or graduated sanctions predicts failure.
+
+**Which criticisms did Ostrom accept?** The principles were incomplete. They left out "the real 'glue'... trust, legitimacy, and transparency". She cautioned against reading them as a blueprint because "each design principle stipulates a range of conditions... rather than a particular rule". She even suggested "perhaps I should have used the term 'best practices'".
+
+**What changes in a digital commons?** Wikipedia, open data and blockchain all show the same pattern. Capacity and maintenance labor are what one member can use up at another's expense. An outsider who reads is no free rider. Growing commons *formalize* to decentralize.
+
+Hess & Ostrom's knowledge-commons framework sets the eight aside entirely. A pool here needs what that framework adds alongside them. It distinguishes facility, artifact and idea, then names seven rights — access, contribution, extraction, removal, management, exclusion and alienation.
+
+**Which principles can a pool use today?** The review found five of eleven in the tree. They are user boundaries, congruence grammar, user monitoring, external recognition and nesting. The four gaps below are the ones the field associates with failure.
+
+- **Nothing relates a member's draw to what they provided.** The draw check never reads contribution. Only the fetcher records carrying.
+- **Members cannot change their pool's rules.** `Collective` has no charter-update path.
+- **No measure of a pool's condition exists.**
+- **Nobody has authored a consequence ladder** anywhere.
+
+The adversarial pass turns on our own canon. The words "owned by no one" are Hardin's. Ostrom's commons are *held by their members, alienable by no one*. The substrate supplies every microsituational condition Ostrom names except "communication with the full set of participants," so **a pool is sized to the communication condition or it nests**.
+
+The result is an eleven-question checklist, planted as the consultable skill `elohim-commons-design`. It asks what functions a pool needs and what it declares. It leaves the mechanisms open.
+
+**What work can an elohim carry?** A second pass (2026-10-11, §6) considers where the elohim sits in the architecture. Ostrom's commons stayed small because members paid for every principle in attention. Here an elohim at each member's endpoint can carry most of that work.
+
+For each principle, the skill distinguishes what the elohim absorbs from what must reach the person. The elohim handles sensing, reading, carrying, drafting and the first-rung notice before the act. The person must see the vote, admission, any rung past notice, settlement and recognition. There is no pool-elohim. The design assumes a fourth condition, plurality of judgment. Authority rests in the network's diversity.
 
 [Primary-source pass →](epr:ostrom-design-principles-commons-governance-2026-10-10) · skill: `.claude/skills/elohim-commons-design/` · minted into [commons-holonic-stewardship-backlog](epr:commons-holonic-stewardship-backlog) rows 34–38 and [measure-family-borrows-backlog](epr:measure-family-borrows-backlog) row 34 · design home: [commons pool as collective party](epr:commons-pool-as-collective-party-design).
 
@@ -438,9 +635,22 @@ Read in source at `c9d5848a`, beads' answer is structural and small. A work item
 
 Read against our own ledger the same day, the drift is one inversion: the plan file is the source and the ledger is its projection, where epr-rea and eprfs both say the reverse. A station's address includes three things a write touches (the document's bytes, its own ticked state, and its position in the file), the author's own stable name for it is ignored, station records do not cross between the steward's devices, and the cheapest mark of progress (a tick) produces a commitment that can never be accepted. About 27 stations were ticked for each one claimed through a verb. The house already holds the right pattern twice, in the landing intent and the habit atom. On the steward's question of whether `.epr-meta` has been converging on beads: the convergence is real and is with the flow ledger, berth and the habit register together; `.epr-meta` is the part beads has no counterpart to.
 
-Eight takes are proposed and none is ruled: a station's identity is its declared name in a named container; state leaves the intent and the tick is rendered; the first rung is one session-attributed verb and a typed tick becomes it; one flow store per repository through git's common directory; station records cross the steward channel; projection per document at the write; arrival and close name the session's open stations; a record made after the fact says so. Seven things are declined, among them mutable rows settled by timestamp, a typed-string actor, close on the implementer's word, and adopting `bd` itself.
+The initial reading proposed eight changes. None had a ruling at that point.
 
-The same note carries two further readings made that day. Read from the seat of an invoked agent, beads answers "what am I for" from the agent's own claim and keeps in-flight state as notes on the work item, and it leaves out why and who decides, which are the parts we hold; one of our own sessions, read as the sample, held no claim, no recorded purpose and a per-prompt intent line that named a different task. Read through the local-first, design-gate and gradient lenses and the viable system model, the translation is that a plan is a working version, a station is a published thing keyed to its habit atom, and a commitment cites its station as a cite does, by name and fingerprint. Three more takes follow from those readings, eleven in all.
+1. Identify a station by its declared name in a named container.
+2. Remove state from the intent and render the tick from state.
+3. Make the first rung one verb attributed to the session. A typed tick becomes that verb.
+4. Keep one flow store per repository through git's common directory.
+5. Carry station records across the steward channel.
+6. Project each document at the time of the write.
+7. Name the session's open stations on arrival and at close.
+8. Mark a record made after the fact as such.
+
+The reading declines seven things, including mutable rows settled by timestamp, a typed-string actor, closure on the implementer's word and adopting `bd` itself.
+
+The same note adds two readings from that day. From an invoked agent's seat, beads answers "what am I for" from the agent's own claim. Notes on the work item hold the state of work in flight. It leaves out why and who decides, the parts we hold. Yet the one session sampled on our side had no claim and no recorded purpose. Its per-prompt intent line named a different task.
+
+The second reading brings together the local-first, design-gate and gradient lenses with the viable system model. A plan is a working version. A station is a published thing keyed to its habit atom. A commitment cites its station by name and fingerprint, just as a cite does. The two readings add three more takes, eleven in all.
 
 Minted 2026-12-08: the steward ruled that the `.epr-meta` scope is the seat of a station. Seven takes became one slice in the drift entry (`plan-ledger-drift-station-records-orphan-on-every-edit`), four became rows 18 to 20 of `agentic-harness-borrows-backlog`, and rows 21 and 22 hold what the slice leaves.
 
