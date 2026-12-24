@@ -215,7 +215,7 @@
     },
     "genesis/orchestrator/gate-input-audit.mjs": {
       "mode": "100644",
-      "sha256": "b8704f623cd30cf12f1e6d0d31b43d8245f590c3454a3040c38fcb4e23870ef0",
+      "sha256": "96d947529b80e6e5dfb9af987c429fd0874904159e149cd5cefe1252798e32c4",
       "site": "relative runtime import from the shared gate bootstrap"
     },
     "genesis/orchestrator/gate-inputs.mjs": {
