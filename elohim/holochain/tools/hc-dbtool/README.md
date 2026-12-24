@@ -1,6 +1,39 @@
 # hc-dbtool
 
-See a Holochain 0.7 cell block, read the warrant (the accusation record) and the rejected op behind it, and lift it.
+A peer has stopped exchanging data. Before restarting anything, check
+whether another conductor has recorded a block against its cell.
+`hc-dbtool` lets a Holochain 0.7 operator read the reason, identify the
+operation behind it and decide whether the block still belongs there.
+
+## First check on the development household
+
+Start at the repository root with the native Rust toolchain, Cargo pool
+tools and an existing household. If you need the binary, build it first.
+
+```bash
+cd elohim/holochain/tools/hc-dbtool
+cargo-pool key
+```
+
+Use the absolute `slot_dev` path from that output for `CARGO_TARGET_DIR`.
+In the same shell, from the tool directory, run
+
+```bash
+RUSTFLAGS="" CARGO_TARGET_DIR="${CARGO_TARGET_DIR:?set the native pool slot}" cargo build
+export DBTOOL_BIN="$CARGO_TARGET_DIR/debug/hc-dbtool"
+cd ../../../..
+./app/elohim-app/scripts/hc-mesh.sh blocks james
+```
+
+Substitute the name of the peer whose **local decision** you want to
+inspect. The script looks for the tool in the default pool slot and then
+on your path. Setting `DBTOOL_BIN` selects the build you just made.
+
+Check the database path and the identity under `THIS CONDUCTOR`.
+Under `BLOCKS`, `(none)` means this database has no block rows.
+A missing directory or a failed read tells you nothing about blocks.
+A block on Jessica’s conductor against James may explain why James
+cannot reach her even when his own list is empty.
 
 ## Why this exists
 
@@ -14,7 +47,7 @@ rejected op per author is enough to partition a household **permanently**, and
 from the outside it is indistinguishable from an unreachable peer — the log says
 nothing, the peer's storage arc stays null and its completed gossip rounds stay at
 zero (both are read from the conductor's `dump_network_metrics`, shown at the end
-of "Lifting a block").
+of "Confirm the peer rejoined").
 
 A household has to be able to see the refusal, read the evidence behind it, and
 decide. That is the whole tool.
@@ -29,129 +62,98 @@ on the warrantee; if the warrant was rejected it lands on the warrant's own auth
 network (`app/elohim-app/scripts/hc-mesh.sh`); the tool itself works on any 0.7
 conductor's data directory.
 
-**Prerequisites:** a built `hc-dbtool` binary (see "Building" — build first, then
-come back; `hc-mesh.sh blocks` finds it for you on the household mesh), the peer's
-`databases/` directory, its `db.key` passphrase, for the household-mesh path the
-mesh script itself, and for the confirm step a `genesis/a2o` with its Node
-dependencies installed (`pnpm install` once). Hashes written `uhC0k…` / `uhCAk…` in the examples are
-truncated placeholders — paste the full hash the tool prints.
+## Reading one conductor
 
-The sections "Verbs", "Lifting a block" and "Building" are how to use the tool.
-Everything after them is how it works inside, for when the output needs interpreting.
+For the default development household, James’s directory is
+`genesis/local-dev/household-dowell/conductors/james/databases`.
+If you changed the mesh root, use the path printed by the script.
+For another installation, check the conductor’s configured data root.
+The directory must contain `conductor.db`, `db.key` and the relevant
+`dht-<dna>.db` files. The tool needs the passphrase for that peer’s
+`db.key`. The default applies to the local test fixture only.
 
-## Verbs
+The CLI takes a nondefault passphrase as an argument. Arguments can
+appear in process listings and shell history. Keep real credentials out
+of examples and logs. If your operator’s secret-handling procedure
+cannot support this interface, stop here and ask the operator for help.
 
-Every command takes `--databases <dir>` — the peer's data root holding
-`conductor.db`, `db.key` and one `dht-<dna>.db` per DNA (a real peer's is the
-`data_root_path` in its `conductor-config.yaml`, `databases/` beneath it) — and
-`--passphrase <text>` for `db.key` (default `test`, the household mesh's; a real peer
-passes the lair passphrase piped to `holochain --piped` at launch, held by whoever
-launched it — a unit file or secret store — and not recoverable from disk; without it
-no verb can open the databases).
-
-All reads open the database `SQLITE_OPEN_READ_ONLY`, so they are safe against a
-running conductor:
+The three inspection commands open databases read-only. They can run
+while the conductor is up. Run these examples from the repository root
+in the shell where you set `DBTOOL_BIN`.
 
 ```bash
-DB=elohim/holochain/local-dev/james/databases   # substitute your own peer's directory
-
-hc-dbtool --databases $DB apps
-#   this conductor's own agent key per installed app, and each role's DNA hash
-#   (the --dna value the next verb takes)
-
-hc-dbtool --databases $DB blocks
-#   every BlockSpan row, decoded to dna:agent + reason + interval, each joined
-#   through the DNA's DHT database to the WARRANT it cites and to the rejected ops
-#   of whichever party the block landed on (the warrantee when the warrant validated,
-#   the warrant's author when it did not — the output says which); the dna:agent
-#   pair is what `unblock --cell` takes
-
-hc-dbtool --databases $DB rejected --dna uhC0k…
-#   rejected ops in that DNA (ChainOp = integrated, LimboChainOp = still in
-#   validation limbo), joined to their authors, plus the Warrant rows that
-#   carry the accusation
+DB=genesis/local-dev/household-dowell/conductors/james/databases
+"$DBTOOL_BIN" --databases "$DB" apps
+"$DBTOOL_BIN" --databases "$DB" blocks
 ```
+
+`apps` shows installed roles and their DNA hashes. `blocks` connects a
+block to its warrant and the rejected operations. For a closer look,
+set `DNA` to the full hash from `apps`. The shortened hashes in this
+guide are placeholders.
+
+```bash
+"$DBTOOL_BIN" --databases "$DB" rejected --dna "${DNA:?use the full DNA hash}"
+```
+
+`ChainOp` means the operation integrated. `LimboChainOp` means it is
+still in validation limbo. Look for the accusation in the warrant rows.
 
 ## Lifting a block
 
-`BlockSpan` is the **only** table this tool ever writes; source chains, `Action`,
-`ChainOp`, `LimboChainOp`, `Warrant` and every other DHT row are read-only at every
-code path. The one write verb, `unblock`, refuses while any live process holds
-`conductor.db` open and refuses without `--yes` — run it first WITHOUT `--yes` to see
-what would be deleted. `--cell '<dna>:*'` (quoted, so the shell keeps the `*`) lifts
-every agent blocked in that DNA.
+First correct the writer that produced the invalid operation. In the
+first observed incident, a client wrote a `CapGrant` after a chain close.
+Another such write could bring the block right back. Use the operation
+type, author, sequence and timestamp to identify the writer.
 
-**On the household mesh.** Only the blocked peer's own conductor needs to be down;
-`hc-mesh.sh stop` is the mesh's lifecycle script and stops all three, which is the
-convenient way here (to stop just one, use the single-peer sequence below against
-that peer's conductor).
+A household decision to lift a block concerns only the matching
+`BlockSpan` rows. Source chains, actions, warrants and both kinds of DHT
+operation remain intact.
 
-```bash
-DB=elohim/holochain/local-dev/james/databases        # this peer's databases/ (james = your peer's mesh name)
-./app/elohim-app/scripts/hc-mesh.sh blocks james    # 1. see it — prints the dna:agent pair step 3 takes
-./app/elohim-app/scripts/hc-mesh.sh stop            # 2. stop the conductors
-hc-dbtool --databases $DB unblock --cell <dna>:<agent>          # 3a. preview: what would be deleted
-hc-dbtool --databases $DB unblock --cell <dna>:<agent> --yes    # 3b. lift it
-./app/elohim-app/scripts/hc-mesh.sh start           # 4. bring the mesh back
-./app/elohim-app/scripts/hc-mesh.sh blocks james    # 5. confirm: no rows — then the check below
-```
+1. Identify the conductor **holding the block** and record the exact
+   DNA and agent pair. Check its service configuration before stopping
+   anything. Coordinate with the household. The mesh stop command stops
+   the whole household. For a single peer, use its own service manager.
+2. Stop that conductor gracefully and keep it stopped through the review
+   and any approved change. The tool checks for processes holding
+   `conductor.db` before opening it. That check cannot prevent a restart
+   between the check and the write.
+3. Review the `unblock` preview with the exact `--cell` selector. Without
+   `--yes` it prints the matching rows and count without deleting them.
+   A wildcard selects every blocked agent in that DNA. Stop if the scope
+   differs from the household’s decision.
+4. Only the operator should confirm a reviewed change. Check the
+   reported count and rows. Restore the service with the same identity,
+   configuration and credential source. Read `blocks` again to verify
+   that the intended rows are gone.
 
-**On a single peer** (no mesh script), the same sequence — run it in one shell so
-`$DB`, `$ARGS` and `$PID` persist:
+## Confirm the peer rejoined
 
-```bash
-DB=<your peer's data_root_path>/databases            # from its conductor-config.yaml
-ARGS=$(ps -o args= -p "$(pgrep -f 'holochain --piped')")   # the running conductor's full argv —
-[ -n "$ARGS" ] || echo "no running holochain found: take the argv from the unit file that launches it"
-#   capture it NOW: step 4 relaunches with exactly this argv and step 2 kills the process
-hc-dbtool --databases $DB --passphrase '<lair passphrase>' blocks                                  # 1. see it
-PID=$(pgrep -f 'holochain --piped'); kill -INT "$PID"   # 2. stop THIS peer's conductor (SIGINT = graceful)
-while kill -0 "$PID" 2>/dev/null; do sleep 1; done   #    …and wait until it has exited (unblock refuses while it holds the db)
-hc-dbtool --databases $DB --passphrase '<lair passphrase>' unblock --cell <dna>:<agent>            # 3a. preview
-hc-dbtool --databases $DB --passphrase '<lair passphrase>' unblock --cell <dna>:<agent> --yes      # 3b. lift it
-nohup $ARGS <<< '<lair passphrase>' >> conductor.log 2>&1 &   # 4. start it again with the same argv, in the
-                                                              #    background (foreground would hold this shell)
-hc-dbtool --databases $DB --passphrase '<lair passphrase>' blocks                                  # 5. no rows — then the check below
-```
+A cleared row alone cannot show that gossip resumed. Compare the
+agent’s storage arc and completed rounds twice, about a minute apart.
+An arc can be null before gossip starts. Look for the arc to fill and
+the round count for the relevant peer to rise.
 
-**Confirm the peer rejoined** (both cases): the admin interface's `dump_network_metrics`
-shows, per DNA, the local agent's `storage_arc` — the single-call signal: null while
-blocked-out, a full range once a gossip round has completed — and, on a second call
-a minute later, `peer_meta[*].completed_rounds` climbing. One
-literal call, run from `genesis/a2o` because the `@holochain/client` dependency is
-installed there (`ADMIN` = the peer's admin websocket port — household mesh: matthew
-4444, jessica 4454, james 4464; elsewhere the `admin_interfaces` port in
-`conductor-config.yaml`; `DNA` = the hash from `apps`):
+Install the repository’s Node dependencies first with `pnpm install`.
+The example uses James’s default admin port. Matthew uses 4444 and
+Jessica uses 4454 in the default household. For a different configuration
+check `admin_interfaces` in `conductor-config.yaml`. Replace the abbreviated
+DNA hash before running this from the repository root.
 
 ```bash
-cd genesis/a2o && ADMIN=4464 DNA=uhC0k… npx tsx -e '
+(cd genesis/a2o && ADMIN=4464 DNA=uhC0k… npx tsx -e '
 import { AdminWebsocket, decodeHashFromBase64 } from "@holochain/client";
+async function inspectMetrics() {
 const a = await AdminWebsocket.connect({ url: new URL(`ws://127.0.0.1:${process.env.ADMIN}`), wsClientOptions: { origin: "elohim" } });
 const m = await a.dumpNetworkMetrics({ dna_hash: decodeHashFromBase64(process.env.DNA), include_dht_summary: false });
 const s = (typeof m === "string" ? JSON.parse(m) : m)[process.env.DNA];
-console.log("storage_arc", s.local_agents[0].storage_arc, "completed_rounds", Object.values(s.gossip_state_summary.peer_meta).map(p => p.completed_rounds));
-process.exit(0);'
+console.log("local_agents", s.local_agents);
+for (const [peer, info] of Object.entries(s.gossip_state_summary.peer_meta)) {
+  console.log(peer, "completed_rounds", info.completed_rounds);
+}
+}
+inspectMetrics().then(() => process.exit(0)).catch(error => { console.error(error); process.exit(1); });')
 ```
-
-Lifting is not a cure by itself: whatever wrote the rejected op (in the first
-observed case, a `CapGrant` written after a chain close) re-earns the block on its
-next write. Fix the writer first: `rejected --dna <hash>` names the op's type,
-author, sequence and time, which is enough to find the client or service that
-committed it.
-
-## Building
-
-The `crates/` siblings are each their own workspace root, so this crate has its
-own pool slot:
-
-```bash
-cd crates/hc-dbtool
-CARGO_TARGET_DIR=/projects/.cargo-target-pool/family/dev/crates/dev \
-  RUSTFLAGS="" cargo build
-```
-
-`hc-mesh.sh blocks` picks the binary up from that slot automatically
-(`DBTOOL_BIN` overrides it).
 
 ## How it reads an encrypted database
 

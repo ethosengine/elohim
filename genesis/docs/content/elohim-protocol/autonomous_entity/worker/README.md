@@ -11,11 +11,15 @@ related_users: [manager, customer, supplier, small_business_owner, franchise_ope
 
 ## Archetype
 
-Maria has managed ChickenMax #247 for eight years. She arrives before dawn to prep, stays late to close, covers shifts when people call out sick, and trains every new hire with patience her corporate supervisors never valued. She makes $11/hour while corporate cameras watch her every move—not to document her care, but to catch her stealing. When customers harass her staff, the footage "isn't clear enough" for action. When she works through breaks, it's called dedication. When she takes one, it's monitored for length. The surveillance serves extraction, not protection.
+Maria has managed ChickenMax #247 for eight years. She earns $11 an hour. She arrives before dawn to prep, stays late to close and covers shifts when people call in sick. She trains every new hire. Corporate cameras catch the minute she takes a break. When a customer harasses someone on her team, the footage somehow “isn’t clear enough.”
 
-The transformation begins the morning she sees a new notice: "This establishment has been acquired by EAE-Local-Food-17." The same cameras that watched for theft now witness for dignity. For three weeks, the Observer network learns what she actually does—not corporate's fantasy of "restaurant management" but the real work: 847 perfect batches showing deep fryer mastery, 47 hours of training she gave freely, 12 conflicts she prevented before they escalated, $3,400 in waste she eliminated through supply optimization. The system sees her comforting Ms. Johnson after her husband's death. It sees her covering 14 shifts for sick colleagues. It sees her mentoring struggling teenagers whom corporate would have fired.
+One morning a notice on the door says EAE-Local-Food-17 has acquired the restaurant. The cameras are still there. Workers now control the footage together. They can use it to support a worker’s safety claim or vote to investigate harassment or other violations. Managers can’t use it to watch how fast Maria works.
 
-When the REA profile appears on her phone, Maria cries. Not because of the immediate raise to $28/hour (though that matters). Because someone finally *sees* her. Corporate measured her by speed and compliance. The Elohim witnesses her value across dimensions: economic contribution, care work, cultural preservation, community building. The cameras haven't changed. Their constitutional purpose has. Surveillance becomes witness when workers control the data, when dignity is the design goal, when power flows from documented value rather than hierarchical position. Maria becomes a co-owner, her voice weighted by witnessed contribution, her path from exploitation to democratic participation carved by making the invisible visible.
+Before the Observer network can use footage to document her contributions, Maria can say no. She agrees. Over three weeks the record grows to include 847 perfect batches of chicken, 47 hours training new hires, 12 conflicts she headed off and $3,400 saved by cutting waste. She covered 14 shifts for sick colleagues. She mentored teenagers corporate would have fired. When Ms. Johnson lost her husband, Maria took time to comfort her.
+
+Maria cries when she opens her REA profile on her phone. The raise to $28 an hour matters. So does seeing the work she did for people finally count. She owns that record and can take it with her if she leaves.
+
+As a co-owner, Maria now votes on workplace decisions. Her years of experience and documented contributions both carry weight. That leaves a question for the workers who set the rules. If Maria declines to use footage, how can she get the same credit for the hours she spends training a new hire?
 
 ## Core Needs
 
@@ -91,7 +95,7 @@ Workers connect across businesses through EAE network. Maria's ChickenMax shares
 ### Geographic/Political
 
 #### Individual Layer
-Maria as person with dignity, rights, needs. Her safety matters. Her expertise deserves recognition. Her voice carries weight. The transformation makes individual dignity architecturally inevitable—not dependent on managerial goodwill but enforced by constitutional constraints. Personal data (REA profile) belongs to her. Surveillance footage used only for her protection. Growth trajectory visible and owned. Individual agency expanded through collective empowerment.
+Maria owns her personal REA profile. The workers jointly control the footage. Maria decides whether they may use it to document her work, a separate choice from bringing a safety claim.
 
 **Power**: Control over own data, participation in governance, right to exit
 **Constraints**: Cannot sell ownership stake to extractive entities, must participate in good faith, subject to community standards
@@ -137,11 +141,11 @@ As EAE entities multiply, workers participate in building parallel economy. Mari
 ## Implementation Notes
 
 ### Technical Infrastructure
-- **Worker-Controlled Surveillance**: Cameras remain in place but feed converted to Elohim Observer network. Footage belongs to workers collectively, accessed only for worker protection or by democratic decision. Privacy protocols prevent management surveillance while enabling safety documentation.
+- **Worker-Controlled Cameras**. Workers collectively control the Observer network’s footage. The privacy rules below limit what they may use it for, even when a majority agrees.
 
 - **REA Pattern Recognition**: AI observes work patterns to document contributions across dimensions (economic, care, time, learning, cultural preservation). System learns what corporate never saw—informal training, conflict prevention, community relationship building. Outputs personal REA profiles showing witnessed value.
 
-- **Democratic Decision Algorithms**: Governance weight calculated from witnessed contributions, not just seniority or capital. Voting systems accommodate different decision types—consensus for values, majority for operations, proportional for resource allocation. Transparent vote weighting builds legitimacy.
+- **Democratic Decisions**. Workers can review and change how seniority and documented contributions affect voting weight. They use consensus for values, majority votes for operations and proportional voting for resource allocation. The rules leave open how declining video documentation affects a worker’s voting weight.
 
 - **Transparent Value Distribution**: Real-time visibility into how value flows. Workers see exactly how revenue converts to wages, reinvestment, community benefit, sustainability initiatives. Algorithms distributing tips, profit shares, governance tokens are fully auditable and democratically modifiable.
 
