@@ -21,7 +21,7 @@ People may need this kind of support after a job loss, a medical or mental healt
 
 ## Core Needs
 
-- **Immediate crisis support with dignity.** On their first evening at the shelter, Tanya asks whether she needs to sign up before the children can eat. “How many plates?” the volunteer asks. Tanya holds up three fingers. The universal dignity floor gives everyone access to emergency assistance, including people who never join the network. Nobody has to claim an identity, earn tokens or produce a witness to their care.
+- **Immediate crisis support with dignity.** The family needs quick access to food, housing, childcare, legal help, medical care and trauma services. On their first evening at the shelter, Tanya asks whether she needs to sign up before the children can eat. “How many plates?” the volunteer asks. Tanya holds up three fingers. The universal dignity floor gives everyone access to emergency assistance, including people who never join the network. Nobody has to claim an identity, earn tokens or produce a witness to their care.
 
 - **Coordinating Overwhelming Complexity**: Tanya is navigating impossible complexity—legal system (protective orders, custody, divorce), social services (TANF, SNAP, housing assistance), employment search (with gaps in resume and childcare constraints), children's needs (trauma responses, school stability, emotional support), her own trauma recovery, and daily survival logistics. Her personal_agent needs to function as genuine cognitive partner—tracking appointments and deadlines, coordinating across systems, surfacing important information, providing decision support, and preventing things from falling through cracks. Without sophisticated coordination support, crisis complexity can become overwhelming and retraumatizing.
 
@@ -47,7 +47,7 @@ People may need this kind of support after a job loss, a medical or mental healt
 
 **To Family**: Tanya's family relationships might be complicated—some family members supportive, others aligned with abuser, still others unavailable or toxic. The family_elohim could help her coordinate support from safe family connections while maintaining boundaries with harmful family dynamics.
 
-**To Personal Agent**. Tanya’s `personal_agent` keeps track of appointments and deadlines. If the family is running out of food, it shows her emergency food resources immediately. Looking at the list sends no request. If she wants to ask a neighbor for help, she chooses the neighbor and approves what to share before the agent contacts them.
+**To Personal Agent**. Tanya’s `personal_agent` keeps track of appointments and deadlines. If the family is running out of food, it shows her emergency food resources immediately. Looking at the list sends no request. Tanya chooses whom to ask, what to share and when to send it. She can also leave a standing instruction naming a trusted person and the circumstances in which to reach them. She can withdraw it. Without an applicable instruction, the agent asks first.
 
 ## Relevant Governance Layers
 
@@ -84,6 +84,6 @@ Tanya is seeking employment—the protocol should support her employment search 
 
 - **Interface**. Make the next appointment and the most urgent task easy to find. Distinguish an option to read about a service from an action that contacts it. Keep the screen calm, ask as little of Tanya as possible and acknowledge small successes. Give her room to decide without pressure.
 
-- **Constraints**. The agent must watch for threats, trauma crises and severe shortages. When it detects danger, it must show emergency resources immediately. A threat from Tanya’s former partner, the loss of housing or a risk to the children can make that urgent. A warning alone never authorizes a call or message. Tanya knows which contacts could put her family at risk.
+- **Constraints**. The agent must watch for threats, trauma crises and severe shortages. When it detects danger, it must show emergency resources immediately. A threat from Tanya’s former partner, the loss of housing or a risk to the children can make that urgent. A warning alone never authorizes a call or message. One question remains open. If Tanya cannot respond and there is credible evidence of imminent severe harm, who could authorize outreach without her prior consent? Tanya knows which contacts could put her family at risk.
 
 - **Opportunities**. Tanya can ask for help with groceries while she’s caring for two children and helping other residents. Her experience offers a test for the care economy. Can she get help promptly, keep her family’s whereabouts private and still see the work she does for others recognized?

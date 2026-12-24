@@ -13,25 +13,27 @@ related_users: [manager, customer, supplier, small_business_owner, franchise_ope
 
 Maria has managed ChickenMax #247 for eight years. She earns $11 an hour. She arrives before dawn to prep, stays late to close and covers shifts when people call in sick. She trains every new hire. Corporate cameras catch the minute she takes a break. When a customer harasses someone on her team, the footage somehow “isn’t clear enough.”
 
-One morning a notice on the door says EAE-Local-Food-17 has acquired the restaurant. The cameras are still there. Workers now control the footage together. They can use it to support a worker’s safety claim or vote to investigate harassment or other violations. Managers can’t use it to watch how fast Maria works.
+One morning a notice on the door says EAE-Local-Food-17 has acquired the restaurant. The cameras are still there. Maria can refuse video documentation and keep her station. The crew limits the view, processes images locally and redacts them in real time. Someone may still cross a frame. Managers can’t replay a shift to see how fast she works.
 
 Before the Observer network can use footage to document her contributions, Maria can say no. She agrees. Over three weeks the record grows to include 847 perfect batches of chicken, 47 hours training new hires, 12 conflicts she headed off and $3,400 saved by cutting waste. She covered 14 shifts for sick colleagues. She mentored teenagers corporate would have fired. When Ms. Johnson lost her husband, Maria took time to comfort her.
 
 Maria cries when she opens her REA profile on her phone. The raise to $28 an hour matters. So does seeing the work she did for people finally count. She owns that record and can take it with her if she leaves.
 
-As a co-owner, Maria now votes on workplace decisions. Her years of experience and documented contributions both carry weight. That leaves a question for the workers who set the rules. If Maria declines to use footage, how can she get the same credit for the hours she spends training a new hire?
+As a co-owner, Maria votes on workplace decisions. Her years of experience and agreed contributions carry weight. On a day she declines video, the new cook can vouch for the hours she spent teaching him. They reconcile the account with the crew. The lesson enters her record. The crew still needs to decide how to weigh different accounts and hear a challenge before it affects a vote or a payment.
 
 ## Core Needs
 
 ### Safety and Dignity
 Current reality: Workplace surveillance monitors workers for corporate benefit while ignoring actual threats. Cameras catch "time theft" but not assault. Footage protects management from liability, not workers from harm. When customers become aggressive, when managers harass, when safety violations occur—the surveillance system serves power, not people.
 
-Transformation: The Autonomous Entity converts surveillance to witness infrastructure constitutionally bound to worker protection. The same cameras that watched for compliance now document dignity violations, harassment, safety issues. Footage belongs to workers, not management. The assault is captured and management cannot delete it. Unsafe customers are documented and barred by democratic decision. The technology hasn't changed—the ownership and governance have. Workers are protected because the system architecturally *must* protect them, not because bosses feel generous.
+**Transformation.** The kitchen discards routine raw video. When an incident meets the kitchen’s threshold for severe harm, it must retain the relevant raw clip. Management cannot erase evidence of an assault. Workers can bring a safety claim even when there’s no clip. They can vote to investigate a violation or bar an unsafe customer. A vote to investigate gives nobody a general right to browse the footage.
+
+Before the cameras go live the crew must settle who determines that the threshold is met, who can see the evidence, how long it stays and when it must be disclosed. A daycare would need to weigh its own duties to children.
 
 ### Fair Compensation and Value Recognition
 Current reality: Corporate extracts value through opacity. Workers create wealth but receive wages determined by "market rates" that mysteriously never rise with productivity. Tips are algorithmically adjusted for management benefit. Invisible work—training, care, community building—goes uncompensated because it's unmeasured. Efficiency gains become speedup demands, not shared prosperity.
 
-Transformation: REA accounting makes every contribution visible and valuable. Maria's training (47 hours) appears in her profile. Her conflict resolution (12 incidents) generates documented value. Her efficiency improvements (2.3 hours saved daily) are recognized, not exploited. DeShawn's joy (1,247 genuine smiles) becomes quantified social capital. Emma's invisible optimization (23% waste reduction) finally surfaces. Transparent algorithms distribute value based on witnessed contributions across multiple dimensions—monetary compensation, ownership tokens, governance weight, skill development. Workers see exactly how value flows and participate democratically in distribution decisions.
+Transformation: REA accounting makes every contribution visible and valuable. Maria's training (47 hours) appears in her profile. Her conflict resolution (12 incidents) generates documented value. Her efficiency improvements (2.3 hours saved daily) are recognized, not exploited. The Observer labels 1,247 smiles “genuine.” DeShawn challenges the label. A count can’t tell the crew how he felt. He asks them to look at what customers said about his help. Emma's invisible optimization (23% waste reduction) finally surfaces. Transparent algorithms distribute value based on witnessed contributions across multiple dimensions—monetary compensation, ownership tokens, governance weight, skill development. Workers see exactly how value flows and participate democratically in distribution decisions.
 
 ### Voice in Governance
 Current reality: Hierarchical management excludes workers from decisions affecting their lives. Schedules change at management whim. Corporate mandates arrive from distant headquarters. Workers have no say in workflow, no input on safety protocols, no vote on business direction. "Participation" means suggestion boxes that go unread, employee surveys that change nothing.
@@ -145,7 +147,7 @@ As EAE entities multiply, workers participate in building parallel economy. Mari
 
 - **REA Pattern Recognition**: AI observes work patterns to document contributions across dimensions (economic, care, time, learning, cultural preservation). System learns what corporate never saw—informal training, conflict prevention, community relationship building. Outputs personal REA profiles showing witnessed value.
 
-- **Democratic Decisions**. Workers can review and change how seniority and documented contributions affect voting weight. They use consensus for values, majority votes for operations and proportional voting for resource allocation. The rules leave open how declining video documentation affects a worker’s voting weight.
+- **Democratic Decisions**. Workers can review and change how seniority and documented contributions affect voting weight. They use consensus for values, majority votes for operations and proportional voting for resource allocation. The choice to decline video leaves her on the same shift. An unclaimed Contributor Presence can accumulate credit and governance influence before a worker joins. The worker can generally exercise that influence on the network upon claiming it. A traditional wage or continuous settlement can reach the worker according to their relationship with the network.
 
 - **Transparent Value Distribution**: Real-time visibility into how value flows. Workers see exactly how revenue converts to wages, reinvestment, community benefit, sustainability initiatives. Algorithms distributing tips, profit shares, governance tokens are fully auditable and democratically modifiable.
 
@@ -154,7 +156,7 @@ As EAE entities multiply, workers participate in building parallel economy. Mari
 ### Privacy Considerations
 - **Worker Protection from Retaliation**: During transition from corporate to EAE, workers organizing for conversion must be protected from corporate retaliation. Organizing communication encrypted. Participation in conversion discussions private until critical mass achieved.
 
-- **Surveillance for Dignity Not Control**: Clear constitutional limits on Observer network usage. Footage used only for: worker-initiated safety claims, democratically authorized investigations of harassment/violations, documenting worker value (with individual consent). Cannot be used for: management surveillance, speed-up pressure, disciplinary fishing expeditions.
+- **Limits on camera use.** Document a worker’s contribution only with their consent. Restrict safety evidence to the claim or authorized investigation that needs it. Keep it out of productivity reviews and disciplinary fishing expeditions.
 
 - **Individual Data Sovereignty**: Each worker owns their REA profile. Can choose what to share, with whom, for what purposes. Profile portability—if worker leaves, their documented expertise travels with them. No centralized data extraction.
 

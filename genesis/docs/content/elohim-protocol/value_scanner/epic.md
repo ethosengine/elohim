@@ -31,7 +31,7 @@ Consider what parents are actually paying for:
 - **FamZoo**: $2.50-5/month for virtual family banking
 - **Acorns Early**: $5/month for kids' investment accounts
 
-That's up to $300 per year, per family, just for the privilege of teaching kids about money in a digital world. And what do kids learn? That every transaction is surveilled, that spending is the primary economic act, and that value equals dollars.
+A family paying all three top rates would spend $25 a month, or $300 a year. A family choosing just one would spend less. And what do kids learn? That every transaction is surveilled, that spending is the primary economic act, and that value equals dollars.
 
 ### The Coordination Burden
 

@@ -124,7 +124,7 @@ Elohim Mutual decides coverage through constitutional governance:
 
 **Global layer:** What coverage is constitutional—not just contractual? What does "love as flourishing" require that no community can opt out of?
 
-The graduated governance model you've already designed applies directly. Coverage decisions flow to the lowest competent level. Subsidiarity protects against both local capture and distant bureaucracy.
+Who decides what the mutual owes you? Coverage decisions flow to the lowest competent level. Subsidiarity protects against both local capture and distant bureaucracy.
 
 ---
 
@@ -171,7 +171,7 @@ Anyone can audit patterns of claims, settlements and denials. Did the mutual rou
 
 The Martinez family and their adjuster can inspect the evidence behind that settlement. Suppose the family disputes the repair estimate. An appointed reviewer asks to see the roof damage around the chimney and explains which part of the estimate turns on it. The family’s Elohim can show them the proposed excerpt at home. They can offer a closer view or object to what the reviewer wants to see.
 
-Only a constitutionally authorized council can compel inspection over that objection when justice requires it. The council hears the appeal, records its reasons and sets the scope and timing. Each inspection leaves a record. Neighbors can learn whether the mutual corrected a pattern of underpayment without seeing inside the Martinez home.
+Only a constitutionally authorized council can compel inspection over that objection when justice requires it. The independently selected council notifies the parties, hears the appeal and records its reasons. It limits inspection to the smallest relevant excerpt and sets the timing. A wider inspection needs fresh authority. Each inspection leaves a record. Neighbors can learn whether the mutual corrected a pattern of underpayment without seeing inside the Martinez home.
 
 ---
 

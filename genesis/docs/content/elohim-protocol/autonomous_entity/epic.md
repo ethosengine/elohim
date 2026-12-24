@@ -73,15 +73,19 @@ The Elohim representative (a local tech volunteer) explains: "Those cameras are 
 **The volunteer's plan for this week**
 - Corporate surveillance feed disconnected
 - Cameras networked to local Elohim node
-- Privacy protocols activated (see but don't record)
+- Routine images processed locally, redacted live and discarded
 - REA pattern recognition initialized
-- Worker consent obtained individually
+- Each worker chooses whether the camera may document their work
 
 "Say I don't want it over the fryer," Maria asks. "Can I still work that station when somebody else says yes?"
 
-The volunteer looks from the fryer to the register. What if one camera takes in both? A separate conversation with each worker leaves a very public problem on the kitchen floor. The plan has no answer yet.
+“Yes.” The volunteer turns the monitor toward Maria. “Let’s see what it can actually pick up.”
 
-"For now," the tech explains, "just work normally. The system needs to learn what you actually do, not what corporate thinks you do. In a few weeks, you'll see your real contributions for the first time."
+One camera takes in both stations. They narrow its view, then mask the fryer on the local feed. Maria watches her coworker reach across the counter. A hand still crosses the frame. They can limit what the camera sees and redact it as it happens. They can’t promise she’ll stay out of every frame.
+
+When an incident meets the kitchen’s threshold for severe harm, the system must preserve the relevant raw clip. Before the crew switches it on, they need to settle who makes that call, who can inspect the clip, when disclosure is required and when the clip expires. Before asking anyone to agree, the volunteer shows the crew how to switch the camera off. A worker can report harm with or without a recording.
+
+“Show me how you’d count my teaching with the camera off,” Maria says.
 
 ### **2:00 PM - The Transition Funding Explanation**
 
@@ -109,11 +113,11 @@ Maria adds up the three monthly figures. They come to $7,500. How many hours of 
 
 ### **5:00 PM - The First Day Under New Management**
 
-As Maria closes the register, she notices the cameras' LED lights have changed from red to green. They're no longer corporate's eyes—they're becoming something else. For now, ChickenMax operates almost normally, except:
+Maria closes the register. The corporate feed is dark. The crew can change the pay rates now while they work through the camera rules.
 
 - Every worker makes $18/hour minimum (Maria at $28)
 - No franchise fees leave the community
-- Cameras witness but don't surveil
+- The cameras stay off until the crew agrees on the safety rules
 - The transformation has begun
 
 ---
@@ -122,7 +126,7 @@ As Maria closes the register, she notices the cameras' LED lights have changed f
 
 ### **The Morning REA Becomes Visible**
 
-Three weeks of Observer network documentation. Three weeks of the converted surveillance system learning what actually happens here. This morning, for the first time, workers can see their witnessed value.
+For three weeks the crew has been sharing accounts of the work they do for one another. Once they agreed on the safety rules and checked the equipment together, workers who wanted camera documentation could add it. This morning, for the first time, workers can see their witnessed value.
 
 **Maria checks her phone**:
 
@@ -150,7 +154,7 @@ Corporate never saw this. We see you.
 
 **DeShawn's joy becomes valuable**:
 For the first time, he sees what the Observer witnessed:
-- 1,247 genuine smiles documented
+- 1,247 smiles labeled “genuine” by the Observer. DeShawn disputes that judgment.
 - 94% customer satisfaction rate
 - 37 difficult customers transformed
 - 8 employees inspired daily
@@ -243,7 +247,9 @@ The team chooses this split for the extra $100.
 - 20% to sustainability (responding to witnessed degradation)
 - 10% to Elohim network (funding next liberation)
 
-Maria remembers the fryer. A worker who says no to observation could lose twice here. A lesson the camera misses might count for nothing when the team votes and again when it divides the workers' share. Could the person who learned the job vouch for the teacher? Who would hear a challenge to the count? Until the team settles that, “your voice matters” is a promise they still owe each other.
+The new cook tells the crew who stood beside him until his first batch came out right. DeShawn and the cook compare their accounts with the crew. Once they agree on the lesson, it goes into the shared record. “Would you give it the same weight as a lesson on camera?” Maria asks. “Who hears a challenge before we divide the money?” The record can affect both DeShawn’s share and the weight of his voice.
+
+What if DeShawn hasn’t joined the network? The kitchen still pays him. His unclaimed Contributor Presence holds the credit for the lesson and the influence that goes with it. He can generally exercise that influence on the network when he claims his presence. Nobody casts a vote for him in the meantime.
 
 **A generation later**
 
@@ -376,7 +382,7 @@ Maria draws two columns on the whiteboard. “Say the pay is short on Friday. Wh
 | --- | --- | --- |
 | Where is my work recorded? | The team points to schedules, tips and witnessed contributions. | Payroll records wages. The care record also shows who taught a new cook. |
 | Who answers for missing pay? | Calling Maria a volunteer leaves her without a name to take her complaint to. | The team proposes a legal entity. They still have to identify who answers for payroll and corrects an error. |
-| What would we tell the inspector? | The pitch calls the cameras safety recorders. The volunteer promised they kept no video. | A set of accounts cannot settle what a camera does. The workers need to see what it keeps. |
+| What would we tell the inspector? | The pitch gives different answers depending on who asks. | Show workers and inspectors the same live redaction and the rule for retaining evidence of severe harm. |
 
 “Write down who I can call,” she says. “Leave the space blank if you don’t know.”
 
@@ -413,9 +419,9 @@ The converted surveillance system becomes the perfect camouflage:
 **To corporate**: "Surveillance system intact" (accurate)
 **To authorities**: "Recording for safety" (not false)
 
-"Stop there," Maria says. "On Monday you told us those cameras never record. Now you're telling the inspector they record for safety. Which is it?"
+“Stop there,” Maria says. “Show the inspector what you showed us on Monday. Show them what happens at the fryer.”
 
-If there's footage, the workers agreed to something different. If there isn't, the inspector just heard a false account. The pitch can't keep both claims. Before anyone consents, the team needs to see what the equipment keeps, who can see it and how to turn it off.
+The crew rejects the pitch. A routine shift leaves no raw video to replay. A severe incident can leave a protected clip. Neither gives a manager permission to time Maria’s breaks.
 
 ### **The Hollow Corporation Strategy**
 
@@ -655,7 +661,7 @@ Maria taps the blank on the whiteboard. “Who fixes my check?”
 
 The crew chooses the cooperative as the restaurant’s operator and employer. They turn down the plan that calls Maria a volunteer. Before the first shift under the new arrangement, they post the cooperative’s name and three contacts. Rosa handles payroll. DeShawn can take unsafe equipment out of service and arrange repairs. Jo takes complaints in confidence. The cooperative remains responsible for wages and safety whoever is on duty. Workers keep their legal protections and can take a complaint outside the cooperative.
 
-On Friday Maria’s check shows 38 hours. She worked 40. Rosa checks the closing schedule with Maria and the cook she trained. The two hours they spent together after the last order never made it onto the timesheet. Rosa issues the missing $36 and shows Maria the corrected record. The care record can recognize her teaching separately. Her wages were due either way.
+On Friday Maria’s check shows 38 hours. She worked 40. Rosa checks the closing schedule with Maria and the cook she trained. The two hours they spent together after the last order never made it onto the timesheet. Rosa issues the missing $56 at her $28 hourly rate and shows Maria the corrected record. The care record can recognize her teaching separately. Her wages were due either way.
 
 **What happens the next time?**
 
@@ -711,7 +717,7 @@ Sale: $8.99 chicken meal  →   Event: Nourishment provided
                                        8 care tokens (comfort food for grieving widow)
                                Story: "Ms. Johnson's first meal out after husband's passing"
 
-Payroll: $18/hour         →   Participation Bundle:
+Wage floor: $18/hour         →   Participation Bundle:
                                Base sustenance: $18
                                Care contributions: +5 tokens/hour
                                Skills developed: frying mastery +2
@@ -724,7 +730,7 @@ Payroll: $18/hour         →   Participation Bundle:
 Every traditional transaction gets **enriched metadata** visible to workers and customers:
 
 When Maria checks her pay:
-- Shows not just "$720 gross"
+- Shows not just "$1,120 gross for 40 hours at $28"
 - But also: "This week you created 2,400 meals, saved 47 community hours, trained 2 new workers, maintained cultural tradition"
 
 When customer views receipt:
@@ -839,14 +845,14 @@ It's whether to transition gracefully or desperately.
 
 Ask DeShawn what changed. He'd been teaching all along. Somebody finally gave him time on the schedule to do it.
 
-Now take the camera away. The new cook can still tell you who stood beside him until he got the first batch right. Can that testimony carry the same weight? That's the test Maria brings back to the promise on the door.
+Take the camera away. The new cook still knows who taught him.
 
 Every surveillance camera can become a witness.
 Every monitored workplace can document dignity.
 Every watched worker can be seen, not surveilled.
 Every extracted profit can circulate as care.
 
-And if you say no to the camera, what happens to your share and your say?
+Maria can keep her station. She wants the crew to settle how it weighs the evidence before it votes on anyone’s share.
 
 ---
 

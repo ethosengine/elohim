@@ -270,7 +270,7 @@ The **substrate** carries identity, contribution, care and governance. It works 
 
 A global blockchain would make everyone join one consensus. The price of a single asset would quietly become what the system was really trying to raise. But **anchoring** the core values is a different matter. Here a public, immutable ledger might earn its cost. We want anyone to be able to tell if an institution, including this project's own authors, has quietly changed a few lines of rarely changing text.
 
-Global consensus is overkill for a grocery list and exactly right for a constitution. We may anchor the values there while the living network underneath runs without a global chain. There is no coin to buy, and there will not be one.
+Global consensus is overkill for a grocery list and exactly right for a constitution. The design calls for a public anchor so people can detect a change to the values. A global ledger is one way to provide it. The network underneath can run without a global chain. There is no coin to buy, and there will not be one.
 
 #### **Constitutional Layers (from most to least immutable):**
 
@@ -367,9 +367,9 @@ The best defense often begins while everyone can still walk away. If a family di
 
 Ordinarily you can refuse help. You can understand a risk and choose to take it. Your disagreement with your elohim is no evidence that someone is coercing you.
 
-Under the counsel clause in Global Article III, your defender stays with you through an active attack even if you ask it to stop. To act over your objection, the defender must show credible evidence of an attack, silencing or coercion. It must record what it saw, what it did, why that action was necessary and when the action expires. The network witnesses the defense. You keep every choice the defense can safely leave in your hands. Authority to defend you gives no automatic permission to disclose your location.
+Under the counsel clause in Global Article III, your defender stays with you through an active attack even if you ask it to stop. The constitutional draft leaves open who declares an attack, whether prior authorization is needed and how control returns. Here is the standard we seek. To act over your objection, the defender must show credible evidence of an attack, silencing or coercion. It must record what it saw, what it did, why a narrower action would not have sufficed and when the action expires. The network witnesses the defense. You keep every choice the defense can safely leave in your hands. Authority to defend you gives no automatic permission to disclose your location.
 
-You can challenge the finding immediately. Independent reviewers at a higher layer hear the challenge. While the attack continues, only higher-layer consensus within the constitutional time windows can override the defense. Extending a protective action requires fresh evidence and independent review. As soon as the attack ends, your ordinary authority returns.
+You can challenge the finding immediately. Independent reviewers at a higher layer hear the challenge. While the attack continues, only higher-layer consensus within the constitutional time windows can override the defense. Extending a protective action requires fresh evidence and independent review at the higher layer. As soon as the attack ends, your ordinary authority returns.
 
 ### **The Elohim as Constitutional Negotiators**
 
@@ -734,6 +734,8 @@ The Elohim Protocol doesn't use traditional licensing because licensing is a mec
 - For unclaimed presences, this is held in constitutional trust
 - For claimed presences, this flows directly
 - The bounds are governed by the constitutional layer, not market negotiation — though the protocol deliberately records the facts and defers the valuation, so what a contribution was worth stays computable in hindsight rather than fixed in advance
+
+Consider a cook who teaches a new hire before joining the network. The two can bring that lesson to the crew for recognition. Once they agree on what happened, the cook’s unclaimed Contributor Presence holds the credit. Governance influence can accumulate there too. The cook can generally exercise it on the network upon claiming that presence. A claim casts no vote. The cook’s dignity depends on none of these steps.
 
 **Relationship Mapping**: The network maintains a map of how each creator's work has connected to others:
 - Who has been helped by this work

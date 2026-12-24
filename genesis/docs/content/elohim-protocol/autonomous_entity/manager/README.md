@@ -44,7 +44,7 @@ Marcus and the workers can all see the same figures on the dashboard. They can s
 ### Skill Evolution and Growth
 **Current reality**: Corporate management training teaches extraction: minimize labor costs, maximize productivity, surveil for compliance, discipline resistance. Marcus learned to read surveillance for inefficiency, schedule for profit, implement speedup. These skills serve exploitation and nowhere else. When he leaves corporate, his expertise is valued only by other extractive enterprises. Career growth means managing more locations, extracting from more workers, implementing exploitation at larger scale.
 
-**Transformation**. Marcus learns to run meetings, mediate disputes and explain the tradeoffs behind a schedule. The shared dashboard shows him when the team needs help. The Observer shows the team patterns in how people share skills and work together. Marcus asks workers what helped them learn. He can pass those skills on to coordinators at other restaurants as the network grows.
+**Transformation**. Marcus learns to run meetings, mediate disputes and explain the tradeoffs behind a schedule. The shared dashboard shows him when the team needs help. The Observer groups teaching accounts the workers agreed to share. That helps the team see which skills only one person can teach. Shift totals alone couldn’t tell them that. Marcus asks workers what helped them learn. He can pass those skills on to coordinators at other restaurants as the network grows.
 
 ## Key Relationships
 
@@ -131,7 +131,11 @@ Marcus participates in food service sector coordination among EAE entities. He l
 
 - **Transparent Coordination Data**: Information Marcus uses for coordination (aggregate sales patterns, inventory levels, scheduling needs) is visible to all workers. No secret metrics, no hidden monitoring, no information asymmetry that could enable manipulation.
 
-- **Mediation Records**. The people involved keep the record confidential. It stays off the shared operations dashboard and out of permanent disciplinary files. The record stays with the people involved unless a collective decision requires wider sharing. Which group can authorize wider access? What would it have to show to justify sharing the record?
+- **Mediation records.** Marcus can tell the crew how many people asked to swap shifts. The reasons two coworkers gave in mediation stay with them, off the operations dashboard and out of permanent disciplinary files. They ordinarily decide what to share.
+
+  If someone objects, a constitutionally authorized, independently selected council can compel a limited inspection when justice requires it. The council hears the objection, notifies the parties and records why it needs the smallest relevant excerpt. Each inspection leaves an audit record. The crew can learn the outcome while testimony stays private.
+
+  The council also decides when to proceed. It can allow time to correct a record, wait for evidence or give someone room to absorb the decision. The council explains the delay and says when it will revisit the request or permit inspection. Its ruling stands within that scope and time. Material new evidence or changed circumstances can reopen the appeal. Wider inspection requires fresh authority. Duties to protect people from severe harm still apply.
 
 ### Interface Design
 - **Coordination Tools Not Control Systems**: Scheduling interfaces facilitate negotiation, not impose assignments. Supply management enables ordering efficiency without extractive pressure. Customer feedback surfaces patterns without targeting individuals.

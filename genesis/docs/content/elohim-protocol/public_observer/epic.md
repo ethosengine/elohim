@@ -239,7 +239,7 @@ The Observer publishes its daily analysis:
 JEFFERSON EDUCATION INFRASTRUCTURE ANALYSIS
 
 THE SITUATION:
-- 230 families losing 90min daily
+- 230 families affected by delays. The proposed change could add 90 minutes a day for Route 17 riders.
 - 47 teachers at breaking point
 - 3 developers circling
 

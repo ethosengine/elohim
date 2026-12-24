@@ -16,7 +16,7 @@ The previous epics built the foundation:
 
 **Epic III (Public Observer)**: Communities gain civic clarity, democratic participation becomes real-time and informed
 
-**Epic V (Global Orchestra)** brings these flows together so communities can coordinate across borders.
+These examples are all you need to follow the next step. **Epic V (Global Orchestra)** brings these flows together so communities can coordinate across borders.
 
 What emerges is not world government but **world coherence** - the ability to coordinate at planetary scale without centralized power.
 
@@ -77,6 +77,8 @@ No WTO needed. The protocol itself ensures fair trade through transparency.
 **Traditional**: Borders, walls, detention, bureaucracy
 
 Maria's cousin is moving from El Salvador. She's a nurse. She wants a clinic in her new town to know what she can do. Should finding work mean letting strangers follow her journey?
+
+She chooses which stories from her household Observer to share. Even a series of small disclosures can let someone trace her route by putting them together.
 
 The clinic needs a nurse who can supervise a shift. Her Elohim finds a former supervisor’s account of her work and shows her which details would identify her old neighborhood. She asks the supervisor to confirm just the responsibility she held. The clinic gets a claim it can check. She keeps her travel dates, route and home address private.
 
