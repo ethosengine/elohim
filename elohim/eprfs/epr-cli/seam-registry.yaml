@@ -126,6 +126,94 @@ decisionPoints:
   - path: elohim/eprfs/epr-cli/tests/feedback_readings.rs
     testName: live_corpus_every_emitted_term_matches_the_draft_schema
     kind: integration
+- name: way::fold::read
+  kind: pure-decision-predicate
+  sourceLocation:
+    file: src/way/fold.rs
+    modulePath: elohim_epr_cli::way::fold
+  summary: >
+    Folds one way's questions over supplied evidence into a reading: how well each line is backed,
+    whose word it rests on, and what nobody has answered. No total and no score.
+  concernIds:
+    - id: C0
+      status: answered
+      justification: "Device-local and pure: it reads the lines it is given and touches no store or transport."
+    - id: C1
+      status: n-a
+      justification: "It elects nothing and approves nothing."
+    - id: C2
+      status: n-a
+      justification: "It moves no recorded state."
+    - id: C3
+      status: answered
+      justification: "One pass over the evidence given; no wait and no retry. By reading, not by a test."
+    - id: C4
+      status: answered
+      justification: "A source read and found empty is open; one that could not be read is unread; one this reader does not know is unread."
+    - id: C5
+      status: answered
+      justification: "A line without a steward other than its author stays its own word. A voucher is a participant by type, so a key or a device is refused."
+    - id: C6a
+      status: answered
+      justification: "Work is bounded by the lines supplied. By reading, not by a test."
+    - id: C6b
+      status: answered
+      justification: "It has no effects."
+    - id: C7
+      status: answered
+      justification: "An unknown source is carried and reads unread instead of being dropped."
+    - id: C8
+      status: answered
+      justification: "Every line carries the address of its record."
+    - id: C9
+      status: n-a
+      justification: "It joins no identities."
+    - id: C10
+      status: answered
+      justification: "wayVersion is checked and an unknown field is refused."
+    - id: C11
+      status: n-a
+      justification: "It calls nothing that could push back."
+    - id: C12
+      status: n-a
+      justification: "It decides no access; the caller supplies only what the device can already open."
+    - id: C13
+      status: n-a
+      justification: "A reading confers no authority."
+    - id: C14
+      status: answered
+      justification: "Gaps are listed by source even when another source answered, and nothing is totalled."
+  contractTests:
+    - path: elohim/eprfs/epr-cli/src/way/fold.rs
+      testName: an_answer_is_as_strong_as_its_weakest_line
+      kind: unit
+    - path: elohim/eprfs/epr-cli/src/way/fold.rs
+      testName: what_does_not_hold_is_never_folded_into_only_said
+      kind: unit
+    - path: elohim/eprfs/epr-cli/src/way/fold.rs
+      testName: nothing_there_is_open_and_not_looking_is_unread
+      kind: unit
+    - path: elohim/eprfs/epr-cli/src/way/fold.rs
+      testName: an_unknown_source_is_kept_and_reads_unread
+      kind: unit
+    - path: elohim/eprfs/epr-cli/src/way/fold.rs
+      testName: an_empty_source_is_named_even_when_another_answered
+      kind: unit
+    - path: elohim/eprfs/epr-cli/src/way/fold.rs
+      testName: a_device_is_not_a_steward
+      kind: unit
+    - path: elohim/eprfs/epr-cli/src/way/fold.rs
+      testName: nobody_vouches_for_themselves
+      kind: unit
+    - path: elohim/eprfs/epr-cli/src/way/fold.rs
+      testName: a_way_that_could_not_be_read_honestly_is_refused
+      kind: unit
+    - path: elohim/eprfs/epr-cli/src/way/fold.rs
+      testName: an_unknown_field_is_refused
+      kind: unit
+    - path: elohim/eprfs/epr-cli/src/way/fold.rs
+      testName: a_reading_serialises_with_its_record_and_word_and_no_score
+      kind: unit
 - name: feedback::readings::gather
   kind: verdict-fn
   sourceLocation:
