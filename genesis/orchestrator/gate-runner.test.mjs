@@ -10,6 +10,7 @@ import { createHash } from 'node:crypto';
 import { resolve, dirname, join } from 'path';
 import { fileURLToPath } from 'url';
 import { loadGateRegistry } from './pipeline-registry.mjs';
+import { gateMachineryInventoryAt } from './gate-recipe-key.mjs';
 import { clearAdmitNote, prepareTask } from './gate-task.mjs';
 import { discoverManifests, loadManifests } from './manifest-utils.mjs';
 import {
@@ -35,7 +36,9 @@ import {
   eprObservationRed,
   withHalves,
 } from './gate-runner.mjs';
-import { FENCE_SCOPE_TABLE } from './gate-fence-scope.mjs';
+import {
+  BOOTSTRAP_DECLARATION, FENCE_SCOPE_TABLE, certifiedPaths, fenceClass, keyedPath, parseFenceScopeTable, pushFenceReading, resetFenceScopeCache,
+} from './gate-fence-scope.mjs';
 import { LEGACY_ALL } from './gate-inputs.mjs';
 import { suiteInventory } from './suite-inventory.mjs';
 
@@ -3345,11 +3348,15 @@ function gradeFixture(t, { sources = ['fixture/**'], cargo = null } = {}) {
         if (args[1] === `${base}:${FENCE_SCOPE_TABLE}`) {
           clockNs += 2_000_000_000n;
           return ok(JSON.stringify({
-            version: 1,
-            judge: { importRoots: ['genesis/orchestrator/fixture-judge.mjs'], exact: [FENCE_SCOPE_TABLE] },
-            keyed: { exact: [] },
-            substrate: { prefixes: ['elohim/eprfs/eprfs-peer/'], exact: [] },
+            version: 2,
+            judge: { importRoots: ['genesis/orchestrator/fixture-judge.mjs'], globs: ['genesis/orchestrator/**'], except: [] },
+            verifier: { globs: [] }, grant: { globs: [] },
+            substrate: { globs: ['elohim/eprfs/eprfs-peer/**'] },
+            perGate: { globs: ['genesis/orchestrator/suite-reads.json'] },
           }));
+        }
+        if (args[1] === `${base}:${BOOTSTRAP_DECLARATION}`) {
+          return ok(readFileSync(resolve(ROOT, BOOTSTRAP_DECLARATION), 'utf8'));
         }
         if (args[1] === `${base}:genesis/orchestrator/fixture-judge.mjs`) {
           clockNs += 2_000_000_000n;
@@ -3553,11 +3560,12 @@ test('fence-scope follows the destination, installed reader, machinery and sibli
   const record = resolve(release, 'record.json');
   const inspected = [];
   const scene = {
-    grade: 'off', evidence: 'reuse', siblings: [{ success: true }], changed: ['docs/readme.md'],
+    grade: 'off', evidence: 'reuse', siblings: [{ success: true }], changed: ['genesis/orchestrator/suite-reads.json', 'docs/readme.md'],
     env: { EPR_STORE: root, EPR_BIN: reader, GATE_PUSH_REFS: `refs/heads/dev ${current} ${base}` },
     fenceInventoryAt: (_root, id, recipe, options) => {
       inspected.push([id, recipe, options.fresh]);
-      return { paths: [], digest: 'same', lookupInventory: true, unresolved: [] };
+      return { programs: { paths: [], digest: 'same', lookupInventory: true, unresolved: [], unavailable: false },
+        bootstrap: { paths: [], unavailable: false } };
     },
   };
   const shadow = () => run({ ...scene, fence: 'shadow' });
@@ -3565,11 +3573,11 @@ test('fence-scope follows the destination, installed reader, machinery and sibli
   writeFileSync(record, JSON.stringify({ cid, tool: 'epr', sourceCommit: base, treeClean: true }));
   inspected.length = 0;
   const result = shadow();
-  assert.match(result.fenceLines[0], /would admit .*"reader":"bfixture"/);
-  assert.match(result.output, /fence comparison: unpaid candidate=/);
+  assert.match(result.fenceLines[0], /would admit \(K: genesis\/orchestrator\/suite-reads\.json\) .*reader=bfixture/);
+  assert.match(result.output, /fence comparison: match candidate=/);
   assert.deepEqual(inspected, [[base, 'gate', true], [current, 'gate', true]]);
   assert.ok(result.calls.some(({ command, args }) => command === reader && args[2] === 'admit-verdict'));
-  assert.match(result.output, /fence comparison: unpaid .* reason=bound\n/);
+  assert.match(result.output, /fence comparison: match .* reason=bound\n/);
   assert.equal(result.reused, run({ ...scene, fence: 'off' }).reused);
   // F1r-long-gates: an admit that rests on a build note says so on its comparison line too, so a
   // tally of matches toward CD-fence-scope can leave it out.
@@ -3579,14 +3587,81 @@ test('fence-scope follows the destination, installed reader, machinery and sibli
       note: 'bafyreinote', signer: `ed01${'cd'.repeat(32)}`, signerBinding: 'self-named', signerRead, builtAt: 'x', durationMs: 1,
     } }] });
   const noted = signedBy({ answer: 'one-device', device, rowCid: 'bafyreirow' });
-  assert.match(noted.output, /fence comparison: unpaid candidate=.* reason=bound-build-note\n/);
+  assert.match(noted.output, /fence comparison: match candidate=.* reason=bound-build-note\n/);
   // A signer the roster binds to no device, or to another one, supplies nothing. Reuse never moves.
   for (const read of [{ answer: 'unbound-signer' }, { answer: 'one-device', device: 'did:key:z6MkOther', rowCid: 'bafyreirow' }]) {
     const other = signedBy(read);
     assert.doesNotMatch(other.output, /bound-build-note/);
-    assert.match(other.fenceLines[0], /would refuse.*legacy crossing/);
+    assert.match(other.fenceLines[0], /would refuse: substrate, legacy row/);
     assert.equal(other.reused, noted.reused);
   }
+  // The live fence is today's: it refuses this push whatever the shadow would admit.
+  assert.equal(result.reused, false);
+  assert.match(result.output, /governance-class change: genesis\/orchestrator\/suite-reads\.json/);
+  const fields = String(result.fenceRows[0].step).split(':').at(-1);
+  assert.equal(fields, `step=per-gate;T=${base};b=${base};c=${current};mint=${current};reader=bfixture;source=${base}`);
+  // A push with no governance path asks nothing of the rule; a cut reading is recorded as unobserved.
+  const plain = run({ ...scene, fence: 'shadow', changed: ['docs/readme.md'] });
+  assert.match(plain.fenceLines[0], /not applicable \(no governance path changed\)/);
+  resetFenceScopeCache();
+  const cut = run({ ...scene, fence: 'shadow', env: { ...scene.env, GATE_FENCE_SCOPE_BUDGET_MS: '1000' } });
+  assert.match(cut.fenceLines[0], /unobserved: budget/);
+  assert.match(cut.fenceRows[0].step, /^fixture:fence-scope:unobserved:none:step=unobserved;/);
+  assert.equal(cut.reused, result.reused);
+});
+
+// The separation, on the inventory of this repository's own commit and its real declaration.
+test('every path the real inventory certifies is the shared judge, crossing code or one gate\'s machinery', t => {
+  const env = { ...process.env, GIT_NO_REPLACE_OBJECTS: '1', GIT_GRAFT_FILE: '/dev/null' };
+  const id = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: ROOT, encoding: 'utf8', env }).stdout.trim();
+  const table = parseFenceScopeTable(readFileSync(resolve(ROOT, FENCE_SCOPE_TABLE), 'utf8'));
+  const destination = { table, imports: new Set(), certified: certifiedPaths(readFileSync(resolve(ROOT, BOOTSTRAP_DECLARATION), 'utf8')) };
+  const registry = loadGateRegistry(ROOT);
+  const read = name => {
+    const project = registry.get(name);
+    return gateMachineryInventoryAt(ROOT, id, project.run.recipe, { project, env: { PATH: process.env.PATH, HOME: process.env.HOME },
+      file: project.run.kind === 'just' ? `${project.dir}/justfile` : 'justfile' });
+  };
+  const gates = new Map(['doorway', 'elohim-storage', 'eprfs', 'eprfs-live-corpus', 'memory-ceremony', 'steward-node',
+    'rust-style-checker', 'orchestrator', 'orchestrator-tree', 'hc-dbtool'].map(name => [name, read(name)]));
+  const pins = new Set(gates.get('doorway').bootstrap.inputs.filter(([, mode]) => mode === '160000').map(([path]) => path));
+  const certified = new Set([...gates.values()].flatMap(item => item.bootstrap.paths));
+  const run = new Map([...gates].flatMap(([name, item]) => item.programs.paths.map(path => [path, name])));
+  const counts = {};
+  for (const path of certified) {
+    // The mode rule: a module pin is DEC whatever its name.
+    const cls = pins.has(path) ? 'DEC' : fenceClass(path, destination);
+    assert.ok(['DEC', 'SUB', 'GATE'].includes(cls), `${path} left every class`);
+    if (cls === 'GATE') assert.ok(run.has(path), `${path} is called per-gate and no gate runs it`);
+    counts[cls] = (counts[cls] || 0) + 1;
+  }
+  assert.ok(certified.size > 300 && counts.DEC > counts.SUB && counts.SUB > 30 && counts.GATE > 30);
+  t.diagnostic(`certified ${certified.size}: ${JSON.stringify(counts)}`);
+
+  // Carry's joined inventory still names every certified file for every gate; the recipe half does not.
+  const doorway = gates.get('doorway');
+  for (const path of ['genesis/orchestrator/suite-reads.json', 'genesis/orchestrator/gate-eprfs.sh', 'genesis/orchestrator/gate-evidence.mjs']) {
+    assert.ok(doorway.paths.includes(path) && !doorway.programs.paths.includes(path), path);
+  }
+  assert.ok(doorway.programs.paths.includes('genesis/orchestrator/gate-doorway.sh'));
+
+  // The rule over those real inventories: ruling 2 can admit, and a gate's own script still refuses.
+  const head = 'a'.repeat(40), tip = 'b'.repeat(40), inputs = { dir: 'doorway', recipePath: 'justfile', reads: { scope: 'paths', oids: [] } };
+  const reading = (path, recipe = '_gate-doorway') => {
+    resetFenceScopeCache();
+    return pushFenceReading({ root: ROOT, env: { GATE_PUSH_REFS: `refs/heads/dev ${head} ${tip}` }, head, project: 'doorway', key: 'k',
+      inputs, recipe, candidates: [{ source: 'sibling', project: 'doorway', closure: 'k', success: true, commit: head }],
+      reader: { cid: 'r', commit: tip }, inventory: () => doorway, ordinary: () => ({ changed: false }), eligible: () => true,
+      admit: () => ({ admit: true }), binding: () => false,
+      spawn: (_command, args) => ({ status: 0, stdout: args[0] === 'diff' ? `:100644 100644 a b M\0${path}\0`
+        : args[0] === 'show' ? readFileSync(resolve(ROOT, args[1].slice(args[1].indexOf(':') + 1)), 'utf8')
+          : args[0] === 'cat-file' ? 'commit' : tip }) });
+  };
+  assert.equal(reading('genesis/orchestrator/suite-reads.json').answer, 'would-admit');
+  assert.equal(reading('genesis/orchestrator/gate-eprfs.sh').answer, 'would-admit');
+  assert.equal(reading('genesis/orchestrator/gate-doorway.sh', null).reason, 'machinery outside the key genesis/orchestrator/gate-doorway.sh');
+  assert.equal(reading('genesis/orchestrator/gate-evidence.mjs').step, 'shared-judge');
+  assert.equal(keyedPath('genesis/orchestrator/gate-doorway.sh', inputs, '_gate-doorway'), true);
 });
 
 test('grade shadow: on, off, failing and over budget keep the same decision, evidence arguments, cycle arguments, exit and recorded seconds', t => {

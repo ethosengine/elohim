@@ -20,7 +20,7 @@ import { COST_FIELDS, classifyFailure, recordCycle, subjectFor } from './gate-cy
 import { CI_BRANCH_PATTERN, costOf, deferDecision, formatExpectation, readCycleUnion } from './gate-cost.mjs';
 import {
   ageOf, attestedOutputParses, buildRefBinOf, changedDuringRun, computedBinding, ownDerivation, deviceRoot, dirtyPaths, emitGateUse, emitGateVerdict, findEvidence, gateEvidence, gateKeyMaterial, gateKeyMaterials, isHabitAtom, isSiblingGovernancePath, patternDigest, recordEvidence, resolveBin, reusableHit,
-  selfAgentId, siblingAnswerRefusal, siblingGovernanceChange, siblingVerdicts, stepFingerprints,
+  governanceChangeAt, selfAgentId, siblingAnswerRefusal, siblingGovernanceChange, siblingVerdicts, stepFingerprints,
   deviceEprRow,
 } from './gate-evidence.mjs';
 import { britAffected, resolveBritBin } from './gate-oracle.mjs';
@@ -35,7 +35,7 @@ import { recipeSelectMode, recipeSelectProjects } from './gate-recipe-select.mjs
 import { enrichmentsIn, gradeLine, gradeMode, gradeOf, gradeStep, rawModes } from './gate-grade.mjs';
 import { narrowLine, narrowMode, narrowProject, narrowReading } from './gate-read-narrow.mjs';
 import {
-  fenceScopeLine, fenceScopeMode, pushFenceReading, fenceScopeStep, signedBuildBinding, signedBuildRefusal,
+  fenceScopeLine, fenceScopeMode, pushFenceReading, fenceScopeStep, signedBuildBinding, signedBuildRefusal, unobservedFence, cutAsBudget, withoutPaths,
 } from './gate-fence-scope.mjs';
 import { sponsoredReceipt, jenkinsLine, jenkinsShadowMode } from './gate-jenkins-shadow.mjs';
 import { readCommitNote } from './scripts/brit-attest.mjs';
@@ -1245,11 +1245,7 @@ function dropGrade(project, error, state, write) {
 function dropFenceScope(project, error, state, write) {
   if (state.dropped) return;
   state.dropped = true;
-  if (error instanceof ShadowBudgetExhausted) {
-    write(`[gate] ${project} fence-scope (shadow): skipped for budget (${oneLine(error.message)})\n`);
-  } else {
-    write(`[gate] ${project} fence-scope (shadow): dropped (${oneLine(error?.message || error)})\n`);
-  }
+  write(`[gate] ${project} fence-scope (shadow): reading not recorded (${oneLine(error?.message || error)})\n`);
 }
 
 // The flow log's enrichment rows, read once per log state per process. A plain read: no `epr`
@@ -2637,8 +2633,8 @@ export function runProject(project, printOnly, namesOnly, {
     started += clock() - observedAt;
   }
   // GATE_FENCE_SCOPE=shadow (default; `off` adds no read, spawn or write; there is no `on`):
-  // beside the already-made reuse decision, classify the destination tip's J/K/S fence and say
-  // what it would have done. It receives only the observer copy decideReuse already exposes. The
+  // beside the already-made reuse decision, apply the ruled per-gate fence and say what it would
+  // have done. A cut or failed reading is written and recorded as `unobserved`. It receives only the observer copy decideReuse already exposes. The
   // paid verdict is added to its child gate-reading row only after this gate finishes.
   let fenceScopeReading = null;
   // Grade retains its integration-base diff and budget.
@@ -2653,10 +2649,14 @@ export function runProject(project, printOnly, namesOnly, {
   };
   const fenceScopeStarted = clock();
   if (fenceScopeOn && observedSiblings?.candidates?.length) {
-    const state = { dropped: false };
     let began = false;
     let spentBefore = 0;
     let fenceBudget;
+    const observed = result => {
+      write(`${fenceScopeLine(project.name, result)}\n`);
+      const seconds = began ? Math.max(0, (fenceBudget.spentMs() - spentBefore) / 1000) : 0;
+      fenceScopeReading = { result, endedAt: wallClock(), seconds };
+    };
     try {
       const settings = { ...env, GATE_READ_SHADOW_BUDGET_MS: env.GATE_FENCE_SCOPE_BUDGET_MS };
       delete settings.GATE_READ_SHADOW_LEDGER;
@@ -2666,8 +2666,8 @@ export function runProject(project, printOnly, namesOnly, {
       spentBefore = fenceBudget.spentMs();
       fenceBudget.begin();
       began = true;
-      const bounded = (command, args, options) =>
-        fenceBudget.spawn(spawn, 'fence-scope', command, args, options);
+      const bounded = cutAsBudget((command, args, options) =>
+        fenceBudget.spawn(spawn, 'fence-scope', command, args, options));
       let reader = null;
       try {
         const installed = deviceHead({ env });
@@ -2682,9 +2682,20 @@ export function runProject(project, printOnly, namesOnly, {
       const result = pushFenceReading({
         project: project.name, key: evidence.key, inputs: evidence.fenceInputs, reader,
         head: gateCommit, candidates: observedSiblings.candidates, root, env, spawn: bounded,
+        recipe: project.run.kind === 'root-just' ? project.run.recipe : null,
         inventory: (id, run) => fenceInventoryAt(root, id, project.run.recipe, {
           file: project.run.kind === 'just' ? join(project.dir, 'justfile') : 'justfile',
           project, env: childEnv, spawn: run, fresh: true,
+        }),
+        // Today's per-gate check on the rest of the push: the same function the live fence runs, shown
+        // the diff without the governance paths the per-gate rule has already answered for.
+        ordinary: (base, run, governed) => governanceChangeAt({
+          root, base, head: gateCommit, env, project,
+          spawn: (command, args, options) => {
+            const answer = run(command, args, options);
+            return command === 'git' && args[0] === 'diff' && args[1] === '--raw' && typeof answer?.stdout === 'string'
+              ? { ...answer, stdout: withoutPaths(answer.stdout, governed) } : answer;
+          },
         }),
         // A typed row by its derivation; an untyped one by the signed build note it carries.
         binding: row => (row.derivation != null ? bind(row) : signedBuildBinding(row, selfId)).ok,
@@ -2696,14 +2707,12 @@ export function runProject(project, printOnly, namesOnly, {
           commit: row.commit, device: row.device, env, spawn: run, epr: peerReader }),
       });
       fenceBudget.check('fence-scope');
-      if (result) {
-        write(`${fenceScopeLine(project.name, result)}\n`);
-        const endedAt = wallClock();
-        const seconds = Math.max(0, (fenceBudget.spentMs() - spentBefore) / 1000);
-        fenceScopeReading = { result, endedAt, seconds };
-      }
+      observed(result);
     } catch (error) {
-      dropFenceScope(project.name, error, state, write);
+      try {
+        observed(unobservedFence({ env, head: gateCommit,
+          why: `${error instanceof ShadowBudgetExhausted || error?.code === 'EBUDGET' ? 'budget' : 'error'} (${oneLine(error?.message || error)})` }));
+      } catch { /* a shadow is never a red */ }
     } finally {
       if (began) {
         try {

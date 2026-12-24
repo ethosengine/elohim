@@ -6,9 +6,45 @@ cites: []
 
 # When can a sibling green cover a governance change?
 
-**Earlier design decision.** The [18 December design](../docs/superpowers/specs/2026-12-18-fence-scope-per-gate-rule-design.md) records yes on questions 1–6, 8 and 9. Question 7 remains for Matthew at build time. Should the native decision be a leg of `epr flow carry admit-verdict` or a dedicated verb? Prefer the existing admission call if it can pin the same reader and remote objects and explain each row. A separate verb would need to prove identical bindings at the point of use.
+**Earlier design decision.** The [18 December design](../docs/superpowers/specs/2026-12-18-fence-scope-per-gate-rule-design.md) records yes on questions 1–6, 8 and 9. Question 7 (a leg of `epr flow carry admit-verdict`, or a dedicated verb) is not ruled. The design now carries a proposal, a verb named `epr flow gate-fence`, on which both peer sessions agree.
 
-At `d831c60040d1`, `governanceChangeAt` still rejects sibling reuse across the push with `governance-class change: <path>`. The J/K/S shadow reads local origin/dev, uses a literal import walk and recognizes an admitted reader head. It cannot certify remote ancestry. Its answers never authorize reuse. Even the proposed rule leaves the ordinary manifest, pin, recipe, selector, red, dirt, grant and derivation checks intact. A refusal means run the selected gate if no other valid evidence survives. An upstream check stays upstream.
+At `d831c60040d1`, `governanceChangeAt` still rejects sibling reuse across the push with `governance-class change: <path>`. The J/K/S shadow of that revision read local origin/dev, used a literal import walk and recognized an admitted reader head. The next section describes the shadow that replaced it. A shadow's answers never authorize reuse. Even the proposed rule leaves the ordinary manifest, pin, recipe, selector, red, dirt, grant and derivation checks intact. A refusal means run the selected gate if no other valid evidence survives. An upstream check stays upstream.
+
+## The shadow since 23 December: table version 2
+
+The shadow reads the ruled classes from `gate-fence-scope.json` at the destination tip, never from the
+candidate. A table it cannot read, or one of another version, refuses for the whole push. So the push that
+lands version 2 meets version 1 at its destination and reads as a refusal.
+
+**What starts it.** A push that changes a path on the governance list, in DEC or in SUB. Every other push
+reads `not applicable (no governance path changed)`.
+
+**The class of a path**, first match wins:
+
+| Class | What | Effect on the reading |
+|---|---|---|
+| DEC | module pins and links, by their mode | the whole-push answer |
+| `verifier`, `grant` | native code that checks signatures and derivations, or decides grants | the whole-push answer, named apart |
+| SUB | the two ruled entries, `eprfs-peer/**` and `peer.rs` | only a bound row can stand |
+| DEC | the table's `judge` globs, less its exceptions and the per-gate files | the whole-push answer |
+| per gate | the files the table names one by one, and the governed orchestrator tests | the gate's own key and programs decide |
+| DEC by default | any other path on the governance list or certified by the bootstrap declaration | the whole-push answer |
+| none | generated files, documents, ordinary sources | no fence question; today's checks still apply |
+
+**Two meanings of "machinery" are kept apart.** The bootstrap inventory certifies a carried execution, so
+it names every governance file for every gate. Carry uses it whole, unchanged. The shadow asks a different
+question, whether this gate runs the file, and only the recipe half (`programs` in
+`gateMachineryInventoryAt`) answers it. Before this, every governance file was machinery for every gate and
+no per-gate answer could admit.
+
+**A key counts only where it certainly binds the file**: the runner, the compiler gate inputs, the gate's
+own recipe programs, its directory, its recipe file, an audited read, or the named suite's view. A step's
+source globs do not count, which can refuse a gate that a closer reading would admit.
+
+**What is recorded.** The ledger row refuses unknown fields, so everything is inside its free-text `step`:
+`<gate>:fence-scope:<answer>:<paths>:step=…;T=…;b=…;c=…;mint=…;reader=…;source=…`, each value
+percent-encoded, at most 40 paths and then a count. A reading cut by its budget or by an error is recorded
+as `unobserved` with its cause.
 
 ## Advisory implementation, 20 December
 
@@ -33,11 +69,11 @@ as separate prerequisites for enforcement.
 
 ## Decision table for a selected gate
 
-Read each row against a candidate and **one** sibling result. The symbols below expand into the proposed log text prefixed by the project name and `fence-scope (shadow): `. These are review expectations. The current shadow has different output.
+Read each row against a candidate and **one** sibling result. The symbols below expand into the proposed log text prefixed by the project name and `fence-scope (shadow): `. These are review expectations. Since 23 December the shadow uses this wording, followed by the compared commits and the reader in brackets.
 
 - **D** — `would refuse: shared judge <path>` for all enrolled gates, including edits to classification, key computation, signing decisions, hook or table. Compare both ends using installed code. Take T from push stdin for the actual target. An all-zero tip keeps the whole fence. Compute the merge-base range from objects without grafts or replacements and include submodules. Check shared decision paths even if absent from today's governance list.
 - **J** — `would refuse: machinery outside the key <path>` for an unkeyed judge or program in this gate's inventory. For bytes in the key use **K** — `would admit (K: <path>)` only with equal key. An obsolete key misses. A changed recipe still faces the ordinary recipe check, including `gate recipe program changed: <path>`. A keyed file cannot exempt a shared judge.
-- **S** — crossing changes require a verified typed derivation. For ordinary rows expect `would refuse: substrate, legacy row`. **S1** identifies orchestrator's native source view. **S2** identifies a successful clean grant-backed eprfs-live-corpus carry with driver and target counts. See gate-task.mjs, gate-runner.mjs and gate-evidence.mjs (recordEvidence and derivation binding). These are conditional producer paths, with no assertion that a qualifying sibling row exists. A signed Brit note alone is insufficient for the rule as ruled; since F1r-long-gates the shadow reads one as `bound-build-note` when its signer reads as the row's own device (`device-key`, or a roster reading of `one-device` that names it). That is not counted, and its `fence comparison` line ends `reason=bound-build-note`. The note names its own signer, so with no roster row for that key the row stays `legacy crossing`; no build-signing key was enrolled when this was written. The ordinary eprfs gate and the corpus are separate.
+- **S** — crossing changes require a verified typed derivation. For ordinary rows expect `would refuse: substrate, legacy row`. **S1** identifies orchestrator's native source view. **S2** identifies a successful clean grant-backed eprfs-live-corpus carry with driver and target counts. See gate-task.mjs, gate-runner.mjs and gate-evidence.mjs (recordEvidence and derivation binding). These are conditional producer paths, with no assertion that a qualifying sibling row exists. A signed Brit note alone is insufficient for the rule as ruled; since F1r-long-gates the shadow reads one as `bound-build-note` when its signer reads as the row's own device (`device-key`, or a roster reading of `one-device` that names it). That is not counted, and its `fence comparison` line ends `reason=bound-build-note`. The note names its own signer, so with no roster row for that key the row stays `substrate, legacy row`; no build-signing key was enrolled when this was written. The ordinary eprfs gate and the corpus are separate.
 - **U** — `would admit (not run or keyed by this gate)` only for a path outside both the key and machinery, with complete inventory and audited path reads. A whole-tree key uses K for covered changes. Missing proof gives `would refuse: incomplete coverage <path>`. Recompute for every changed path, including removals under the destination rules.
 - **Run** means outside the reuse list regardless of inventory. **Upstream** means inspect the pin's attestation. Neither reaches a sibling fence or generates a hypothetical admission.
 
@@ -130,7 +166,7 @@ At the snapshot, 280 tests passed across gate-fence-scope, gate-evidence, gate-g
 
 The reviewer exercised the path classifier and sibling fallback with controlled inputs. The following findings are incorporated. Probe output is in Ethosengine’s ci-six/fence-probes.txt.
 
-1. **Scope gap, open for Matthew.** The current list matches peer.rs but misses peer/verdict_derivation.rs, whose judge peer.rs calls. The approved crossing list names peer.rs and eprfs-peer/**. A change confined to the judge module escapes it. Propose covering the verifier and its transitive inputs as crossing code before any build. Until ruled, give no readiness credit for this case. The hook also misses today's list. Ruling 6 already adds .husky/** to DEC. The proposed ordering above resolves the tension with §2.2's governance-only precondition by including DEC in the trigger. Check this explicitly before implementation.
+1. **Scope gap, open for Matthew.** The current list matches peer.rs but misses peer/verdict_derivation.rs, whose judge peer.rs calls. The approved crossing list names peer.rs and eprfs-peer/**. A change confined to the judge module escapes it. Propose covering the verifier and its transitive inputs as crossing code before any build. Until ruled, give no readiness credit for this case. Since 23 December the shadow holds the verifier as strictly as DEC, names it apart, and has DEC in its trigger. The hook also misses today's list. Ruling 6 already adds .husky/** to DEC. The proposed ordering above resolves the tension with §2.2's governance-only precondition by including DEC in the trigger. Check this explicitly before implementation.
 2. **Scope of failure, corrected.** Read failures affect the entire push apart from the missing-commit exception above.
 3. **Separate legacy fallback, corrected.** reusableHit accepted a separate legacy green alongside an unbound or held typed result, and rejected signature refusal and red. Under crossing changes reject **every** legacy candidate before fallback. The unbound typed row and the separate legacy row each get their own reason.
 4. **Commit equivalence, corrected.** Compare machinery and inputs at both commits. Requiring identical commit IDs would exclude legitimate reuse.
