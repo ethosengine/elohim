@@ -26,7 +26,9 @@
 set -euo pipefail
 [ $# -ge 3 ] || { sed -n '2,25s/^# \{0,1\}//p' "$0"; exit 2; }
 fail() { echo "two-machines: $*" >&2; exit 2; }
-dir=$(cd "$(dirname "$1")" && pwd -P)/$(basename "$1") role=$2 command=$3
+parent=$(cd "$(dirname "$1")" 2>/dev/null && pwd -P) || fail "there is no directory to hold $1"
+[ "$parent" != / ] || fail "$1 is directly under /"
+dir=$parent/$(basename "$1") role=$2 command=$3
 shift 3
 a2o=$(cd "$(dirname "$0")/../.." && pwd -P)
 root=$(cd "$a2o/../.." && pwd -P)
