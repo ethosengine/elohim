@@ -245,12 +245,17 @@ impl People {
             .is_some_and(|ties| ties.current && own_ties(ties).contains(root))
     }
 
+    /// The identity that `key` is today, by its own records alone, or why it is nobody's.
+    pub(super) fn current_person(&self, key: &Signer) -> Result<ActionHash, Uncounted> {
+        let own = self.keys.get(key).map(own_ties).unwrap_or_default();
+        self.one_person(key, &own)
+    }
+
     /// The group of the one person who holds the witness seat under `key`, or why nobody does. The
     /// person is found by what the key's own records say today; what it was tied to before is in
     /// the group, which shows two seats of one person.
     pub(super) fn seat_holder(&self, key: &Signer) -> Result<ActionHash, &'static str> {
-        let own = self.keys.get(key).map(own_ties).unwrap_or_default();
-        let root = self.one_person(key, &own).map_err(Uncounted::as_str)?;
+        let root = self.current_person(key).map_err(Uncounted::as_str)?;
         if self.is_collective(&root) {
             Err("a collective holds it")
         } else if !self.acts_for(key, &root) {

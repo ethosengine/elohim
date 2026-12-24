@@ -8,7 +8,7 @@ use eprfs_core::DerivationBasis;
 use serde::Deserialize;
 
 use super::super::evidence::{KeyHolder, KeyTies, MemberStanding, Members, RosterTie, Sought};
-use super::super::frame::{encode, Bundle};
+use super::super::frame::{encode, Bundle, Raw};
 use super::super::people::MAX_IDENTITY_READS;
 use super::super::refusal::Code;
 use super::world::{
@@ -325,7 +325,14 @@ fn a_seat_is_judged_by_what_stands_now_and_its_group_by_everything() {
     world.admit("hal");
     let hals = world.roots.get_mut(&action("hal")).expect("Hal's keys");
     hals.keys.insert(holochain("eli"));
-    world.proposal();
+    let proposal = world.proposal();
+    // Whoever reads the bundle finds that the seat's holder is a member.
+    let bundle = Bundle::decode(&proposal.bundle_bytes).expect("a bundle");
+    let mut identities = bundle.identities.iter();
+    let elis = identities.find(|one| one.root == action("eli"));
+    let shown = elis.expect("Eli's identity").membership.as_ref();
+    let record = format!("membership of {}", action("eli")).into_bytes();
+    assert_eq!(shown, Some(&Raw(record)));
     // The former tie still makes the two one group, so Hal holds no other seat.
     world.witness_mut().seats[1] = vec![agent("hal")];
     let (code, at) = world.refused();
