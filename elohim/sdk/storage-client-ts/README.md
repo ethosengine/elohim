@@ -12,18 +12,12 @@ npm install @elohim/storage-client
 
 ### Basic HTTP Client
 
-Point `baseUrl` at a running elohim-storage sync API and set `hAppId` to the
-namespace you want to read. You can try the reads before creating
-`graph:my-doc`. A missing document returns empty heads and changes.
-Even for an existing document, asking for changes since the heads you just
-read usually returns none. Pass `[]` to fetch its full change history.
-
 ```typescript
 import { StorageClient } from '@elohim/storage-client';
 
 const client = new StorageClient({
   baseUrl: 'http://localhost:8080',
-  hAppId: 'lamad',
+  appId: 'lamad',
   apiKey: process.env.STORAGE_API_KEY, // optional
   timeout: 30000, // optional, default 30s
 });
@@ -35,16 +29,13 @@ const { documents, total } = await client.listDocuments({
 });
 
 // Get document heads
-const { heads: knownHeads } = await client.getHeads('graph:my-doc');
+const { heads } = await client.getHeads('graph:my-doc');
 
 // Get changes since known heads
-const { changes, newHeads } = await client.getChangesSince('graph:my-doc', knownHeads);
+const { changes, new_heads } = await client.getChangesSince('graph:my-doc', knownHeads);
 
-// Send local Automerge changes when you have them.
-// The server returns base64 strings, but applyChanges takes bytes.
-async function sendLocalChanges(changesBytes: Uint8Array[]) {
-  return client.applyChanges('graph:my-doc', changesBytes);
-}
+// Apply changes (base64-encoded from server, or Uint8Array)
+await client.applyChanges('graph:my-doc', [changesBytes]);
 ```
 
 ### Automerge Sync Helper
@@ -60,7 +51,7 @@ interface MyDoc {
   items: string[];
 }
 
-const client = new StorageClient({ baseUrl: 'http://localhost:8080', hAppId: 'lamad' });
+const client = new StorageClient({ baseUrl: 'http://localhost:8080', appId: 'lamad' });
 const sync = new AutomergeSync(client);
 
 // Load document (creates empty if doesn't exist)
@@ -69,7 +60,6 @@ let doc = await sync.load<MyDoc>('graph:my-doc');
 // Make local changes
 doc = Automerge.change(doc, d => {
   d.title = 'Updated Title';
-  d.items ??= [];
   d.items.push('new item');
 });
 
@@ -83,18 +73,18 @@ const { doc: synced, changed, heads } = await sync.sync('graph:my-doc', doc);
 ### Blob Storage
 
 ```typescript
-// Use the client above and supply your PNG bytes as imageData (Uint8Array).
+// Store a blob
 const manifest = await client.putBlob(imageData, 'image/png');
-console.log('Stored with CID:', manifest.blobCid);
+console.log('Stored with CID:', manifest.blob_cid);
 
 // Get a blob
-const data = await client.getBlob(manifest.blobCid);
+const data = await client.getBlob(manifest.blob_hash);
 
 // Check if blob exists
-const exists = await client.blobExists(manifest.blobCid);
+const exists = await client.blobExists(hashOrCid);
 
 // Get manifest
-const info = await client.getManifest(manifest.blobCid);
+const info = await client.getManifest(hashOrCid);
 ```
 
 ## API Reference

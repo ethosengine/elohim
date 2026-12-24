@@ -14,11 +14,11 @@ Holochain, a framework for peer-to-peer applications, gives us agent-centric ide
 
 But a bridge can become a bottleneck — or worse, a chokepoint. Traditional federated systems (Mastodon, email) solve this by making instances authoritative for their users. If your instance goes down, you lose access to your data. If your admin decides to censor you, your content disappears.
 
-Doorway refuses this bargain. A doorway is a **projection** of the distributed hash table (DHT) and peer fabric, not an authority over it. Your identity is your cryptographic key, not your doorway account. The DHT holds signed records that peers check against DNA rules (Holochain's name for an app's validation logic) that no single operator controls. Household storage peers hold the files. If your household goes offline, another doorway can still serve a file only if it has access to a copy and the reader has permission. A signed record alone cannot supply a missing photo. If a doorway misbehaves, you walk to the next one — or configure your own.
+Doorway refuses this bargain. A doorway is a **projection** of the distributed hash table (DHT) and peer fabric, not an authority over it. Your identity is your cryptographic key, not your doorway account. Your content lives in the distributed hash table, validated by DNA rules (Holochain's name for an app's validation logic) that no single operator controls. If a doorway misbehaves, you walk to the next one — or configure your own.
 
 Running your own sounds like freedom until you're the one on call. Anyone who has self-hosted or run a fediverse instance knows three things wear you down: keeping it up, keeping it running, and answering for what it serves. Doorway is designed so that none of them falls on you alone.
 
-**Uptime without the datacenter.** Your blog just has to work. But when your power flickers, your internet drops, or lightning finds your house, you go dark, and so does everything you host. That's why most people rent from a cloud provider. It's how a handful of companies turned high availability into rent and took the web's sovereignty along with it. Now the datacenters that sell it are going up in our neighborhoods, drawing on the same power grid our homes and communities depend on. With Doorway, your box is one of many. The peers you're connected to keep supplying what you'd otherwise rent: backup, failover, recovery, content delivery, and defense. When you go offline, your absence is felt, and the network moves to restore you. Defense works the same way. Several doorways can answer for the same name. If a flood overwhelms one doorway or a firewall blocks a domain, readers still need a route they can reach, a doorway with access to a copy and permission to read it.
+**Uptime without the datacenter.** Your blog just has to work. But when your power flickers, your internet drops, or lightning finds your house, you go dark, and so does everything you host. That's why most people rent from a cloud provider. It's how a handful of companies turned high availability into rent and took the web's sovereignty along with it. Now the datacenters that sell it are going up in our neighborhoods, drawing on the same power grid our homes and communities depend on. With Doorway, your box is one of many. The peers you're connected to keep supplying what you'd otherwise rent: backup, failover, recovery, content delivery, and defense. When you go offline, your absence is felt, and the network moves to restore you. Defense works the same way. Many doorways can answer for the same name, so anything held on the mesh has plural DNS. A flood aimed at one doorway, or a firewall that blocks one domain, doesn't take the content down with it.
 
 **Operations without the toil.** Every doorway runs with an [elohim operator](../genesis/docs/content/elohim-protocol/resilience/README.md): an AI agent that does the job a household IT person would do, if the household had one. Its inference doesn't have to run on the doorway's own box. It tells you when a disk is wearing out, when to order more RAM, when a service tech should come out, and when a disaster means the whole box needs replacing. When your doorway is carrying more than its share, it renegotiates the balance with your neighbors. Hosting becomes a joy, not a chore.
 
@@ -60,7 +60,7 @@ Doorways federate with each other, but the federation is fundamentally different
 
 | | Traditional Fediverse | Doorway Federation |
 |-|----------------------|-------------------|
-| **Authority** | Instance owns user data | Peers validate shared records under common rules |
+| **Authority** | Instance owns user data | DHT owns all data |
 | **Lock-in** | Users tied to home instance | Users switch doorways freely |
 | **Replication** | Instance-to-instance only (O(n^2)) | Hybrid: DHT gossip carries authority and trust up from the holons below; doorway-to-doorway projection meets the scale of the legacy web |
 | **Validation** | Trust between instances | Cryptographic, edge-enforced |
@@ -72,7 +72,7 @@ Peers can register with multiple doorways for redundancy, account recovery, and 
 ## The Escape Hatch
 
 If a doorway misbehaves, users can:
-1. **Switch to another doorway** — choose one that can reach a copy you’re allowed to read
+1. **Switch to another doorway** — any doorway can serve any content from the DHT
 2. **Run their own** — doorway is open source, runs anywhere
 3. **Go direct** — connect to Holochain without any doorway at all
 4. **Verify independently** — all data is content-addressed and signed
@@ -85,7 +85,7 @@ This is the design constraint that keeps doorway honest: it's useful *because* i
 
 Everything above is a promise a doorway makes, and the doorway can keep it only because of what lies behind the door: the house, and the neighborhood it belongs to.
 
-**The house holds the stuff.** A household is what it sounds like: the people who share a home and the devices they keep together, usually including one always-on box on a shelf. That box runs the household's storage peer, which keeps the actual bytes, the photos, videos, and pages, and passes them to other households over the peer fabric (peer-to-peer connections built on libp2p and iroh, two open networking toolkits), the way neighbors stock and share a pantry. When a doorway needs a fresh copy of a page, it reads from one of these households.
+**The house holds the stuff.** A household is what it sounds like: the people who share a home and the devices they keep together, usually including one always-on box on a shelf. That box runs the household's storage peer, which keeps the actual bytes, the photos, videos, and pages, and passes them to other households over the peer fabric (peer-to-peer connections built on libp2p and iroh, two open networking toolkits), the way neighbors stock and share a pantry. When a doorway serves a page, it reads from one of these households.
 
 **The neighborhood keeps it honest.** No household vouches for itself. Integrity comes from the distributed hash tables that households share with their neighbors. There is not one table but many, one for each group that shares rules: a family's own devices, a church or co-op, the commons of the whole network. In each, the members check every record against the rules they hold in common and keep a small signed record of who said what and what each household has promised to keep, never the bytes themselves. That shared ground is the true commons: no single house owns it, and no single operator can rewrite it.
 

@@ -24,12 +24,7 @@ This metaphor extends Holochain's biological naming: just as DNA stores genetic 
 
 But RNA isn't just a technical utility. Understanding *why* Holochain makes migration difficult reveals something deeper about what this architecture is for.
 
-Changing the integrity rules changes the DNA hash. Existing participants stay on
-the old network until they migrate. **No one can unilaterally change the rules everyone operates under.**
-
-Collective agreement is the governance goal for the process below. The RNA
-orchestrator itself checks no vote or community approval before import. The people
-coordinating the release must establish that agreement before running the migration.
+Holochain's DNA immutability isn't a limitation to work around—it's a governance primitive. The network topology itself enforces constitutional governance: upgrades require collective agreement, not administrative fiat. **No one can unilaterally change the rules everyone operates under.**
 
 ```
 Traditional systems:  Admin pushes update → Everyone gets it
@@ -80,7 +75,7 @@ This module isn't about bypassing the upgrade constraint—it's tooling for the 
 
 The DNA hash change isn't a bug or a barrier—it's the **constitutional checkpoint** that makes agreement legible and verifiable.
 
-Can you leave the network? Yes (export). Can you join? Yes (import). Can you force everyone to change from outside? No. How should the network evolve? Through the governance process the elohim collectively define.
+Can you leave the network? Yes (export). Can you join? Yes (import). Can you force everyone to change from outside? No. Can the network evolve? Yes—but only through the governance process the elohim collectively define.
 
 The elohim find the path. Then they walk it *with* each person, at the pace that person can manage.
 
@@ -224,7 +219,7 @@ use hc_rna::bridge_call;
 
 // Call export function on previous DNA version
 let data: Vec<Content> = bridge_call(
-    "my-dna-previous", // Role name in happ.yaml
+    "my-dna-v1",      // Role name in happ.yaml
     "coordinator",     // Zome name
     "export_all",      // Function name
     ()                 // Payload
@@ -285,51 +280,49 @@ println!("Success: {}", report.is_success());
 
 ## TypeScript API
 
-### Connection and orchestrator (Polymerase)
-
-Install both roles shown in the hApp example below. Use the installed app ID for
-`hAppId`. **The current connection helper has a mismatch** in `typescript/src/connection.ts`.
-It looks up the app with `config.hAppId` but requests the token with `config.appId`,
-which its input type lacks. Resolve that mismatch before running this example.
-
-Even a preview connects to the conductor. The helper requests a token, authorizes
-signing for the target and may attach an app interface. The orchestrator calls the
-source version and export functions. Review the export summary. A dry run stops
-before transformation, import and verification.
+### Connection
 
 ```typescript
-import { connect, disconnect, MigrationOrchestrator, formatReport } from '@holochain/rna';
+import { connect, disconnect } from '@holochain/rna';
 
 const conn = await connect({
   adminUrl: 'ws://localhost:4444',
-  hAppId: 'my-app',
-  sourceRole: 'my-dna-previous',
-  targetRole: 'my-dna',
+  appId: 'my-app',
+  sourceRole: 'my-dna-v1',
+  targetRole: 'my-dna-v2',
 });
 
-try {
-  const orchestrator = new MigrationOrchestrator(
-    conn.appWs,
-    conn.sourceCellId,
-    conn.targetCellId,
-    { sourceZome: 'coordinator', targetZome: 'coordinator' }
-  );
+// Use conn.appWs, conn.sourceCellId, conn.targetCellId
 
-  await orchestrator.migrate({ dryRun: true });
-} finally {
-  await disconnect(conn);
-}
+await disconnect(conn);
 ```
 
-After reviewing the export, replace the preview call inside `try` with the
-following lines to **write to the target and verify**. If the schema changed,
-pass your transform as the second argument instead, as shown in the comment.
+### Orchestrator (Polymerase)
 
 ```typescript
+import { MigrationOrchestrator, formatReport } from '@holochain/rna';
+
+const orchestrator = new MigrationOrchestrator(
+  conn.appWs,
+  conn.sourceCellId,
+  conn.targetCellId,
+  {
+    sourceZome: 'coordinator',
+    targetZome: 'coordinator',
+  }
+);
+
+// Full migration
 const report = await orchestrator.migrate({ dryRun: false });
-// Alternative with a custom transform:
-// const report = await orchestrator.migrate({ dryRun: false }, data => transformData(data));
 console.log(formatReport(report));
+
+// Dry run (preview)
+const preview = await orchestrator.migrate({ dryRun: true });
+
+// With custom transform
+const report = await orchestrator.migrate({}, (data) => {
+  return transformData(data);
+});
 ```
 
 ## hApp Configuration
@@ -370,9 +363,9 @@ roles:
 ```
 User → Browser → Node
                    │
-                   ├─► my-dna (primary)
+                   ├─► my-dna-v2 (primary)
                    │      │
-                   │      ├─ bridge ─► my-dna-previous
+                   │      ├─ bridge ─► my-dna-v1
                    │      │               │
                    │      └─ import ◄─────┘
                    │
@@ -389,15 +382,11 @@ curl -O https://releases.example.com/my-app-migration.happ
 # Install with both DNAs
 hc sandbox call install-app my-app-migration.happ
 
-# Preview with the customized CLI template
-npx tsx migrate.ts --source=my-dna-previous --target=my-dna --dry-run
-```
+# Run migration
+npx tsx migrate.ts --source my-dna-v1 --target my-dna-v2
 
-After reviewing the export, run the migration and check the verification report.
-
-```bash
-npx tsx migrate.ts --source=my-dna-previous --target=my-dna
-npx tsx migrate.ts --source=my-dna-previous --target=my-dna --verify-only
+# Verify
+npx tsx migrate.ts --verify-only
 ```
 
 ## Safe vs Breaking Changes
@@ -477,7 +466,7 @@ fn init_healing() -> ExternResult<()> {
 
     let orchestrator = FlexibleOrchestrator::new(
         FlexibleOrchestratorConfig {
-            v1_role_name: Some("my-dna-previous".to_string()),
+            v1_role_name: Some("my-dna-v1".to_string()),
             healing_strategy: Arc::new(BridgeFirstStrategy),
             allow_degradation: true,
             ..Default::default()

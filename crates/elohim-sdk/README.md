@@ -57,8 +57,8 @@ thing it describes.
 
 Do not skip *How URLs are built* even if you are skimming. It contains one rule that
 shapes every content type you will ever declare: **reads derive their URL from your Rust
-struct's lowercased name and writes from `content_type()`.** If they differ, the two
-requests target different resources. Either can fail if the endpoint lacks that route. The quickstart names its struct `Content` because of that rule.
+struct's name, writes from `content_type()`, and if the two disagree only your writes
+land.** The quickstart names its struct `Content` because of that rule.
 
 ---
 
@@ -331,11 +331,10 @@ curl -s -o /dev/null -w '%{http_code}\n' \
 ```
 
 The SDK misses it because of a casing mismatch (rough edge 1): the doorway indexes the
-type as `Content` and this crate always lowercases it to `content`. If you see
-`request/response failed`, a `200` from curl tells you only that the uppercase
-`Content` route answered curl. Check the SDK error details for a transport or
-decode failure on the lowercase `content` request. If curl also fails, check
-your connection and the alpha doorway.
+type as `Content` and this crate always lowercases it to `content`. If instead you see
+`request/response failed`, run the `curl` above. A failed curl points to your network or
+the alpha doorway; a `200` means the SDK reached the endpoint but could not decode its
+response. A doorway outage is not a crate defect.
 
 ### Step 3 — a real round trip against your own peer
 
@@ -578,8 +577,8 @@ wrong app scope does: reads return `Ok(None)` and a rejected write returns an er
 **What to do about it:** name your struct so that its lowercased name equals the
 resource you want to read. For `elohim-storage`'s content table that is `content`, so a
 struct named `Content` lines up on both paths — which is why the quickstart uses that
-name. Return `"content"` from `content_type()` too. A successful write to one resource
-does not tell you whether the read route points to it.
+name. Name it anything else, or return a different string from `content_type()`, and
+only the write path lands. Keep the two in sync yourself.
 
 A `404` from a reachable endpoint becomes `Ok(None)`. A `200` deserializes the body as
 `T`.

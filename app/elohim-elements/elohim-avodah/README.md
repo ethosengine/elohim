@@ -1,6 +1,6 @@
 # elohim-avodah
 
-Avodah shows how people organize work and contribute through the protocol. This package reserves a place for styles from screens such as the project board and task list. Its `index.scss` is still a placeholder.
+Avodah meta-pillar styles. Protocol-as-process reference implementation — work and contribution flowing as a protocol participant.
 
 ## Source
 

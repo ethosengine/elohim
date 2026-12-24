@@ -13,13 +13,6 @@ elohim-storage-client = { path = "../elohim-storage-client" }
 
 ### Basic HTTP Client
 
-This example assumes a Tokio runtime and an existing document named `graph:my-doc`.
-For a read-only check, omit the call under `// Apply changes`. To write,
-supply `changes_bytes` from your local Automerge document. Capture
-`let before = doc.get_heads();` before editing the document, commit the edit,
-then use `let changes_bytes = doc.save_after(&before);`. The preceding
-`get_changes_since` call downloads server changes. It does not produce your local edit.
-
 ```rust
 use elohim_storage_client::{StorageClient, StorageConfig, ListOptions};
 

@@ -16,7 +16,7 @@ cargo run -q --manifest-path bridges/k8s/Cargo.toml --bin k8s-bridge -- verify -
 echo EXIT=$?
 ```
 
-Look for a `Fresh` verdict for each active human and `EXIT=0`. To inspect one envelope, use the same
+Success prints seven `Fresh` verdicts and `EXIT=0`. To inspect one envelope, use the same
 environment and replace the arguments after `--` with `render
 genesis/orchestrator/manifests/runtime/adam.manifest.json --human adam`. JSON goes to stdout;
 the rendered manifest CID goes to stderr.
@@ -25,7 +25,7 @@ V1 declares `headroom_bytes: 0`: no extra reservation is inferred. The conductor
 was copied from the live Matthew household manifest on 2026-09-05. It is provenance for the
 declaration, not a new Kubernetes executable pin.
 
-The archetype manifests use the canonical limit budgets in
+The five archetype manifests use the canonical limit budgets in
 `genesis/data/devices/archetype-resource-budgets.json`. Human exceptions supersede their archetype
 CID: Adam (8000m CPU), Jessica (1Gi memory request and 4Gi limit), James (8Gi memory and 2000m
 CPU limits), Susan (3750m CPU limit), and Gertrude/Eve (4Gi memory and 3750m CPU limits). Their existing justifications remain in
@@ -33,22 +33,11 @@ CPU limits), Susan (3750m CPU limit), and Gertrude/Eve (4Gi memory and 3750m CPU
 exception; absent request dimensions use the archetype floor. Request exceptions below that
 floor or above a declared limit are refused.
 
-The renderer expresses memory in Mi and CPU in millicores (m).
-Verification compares equivalent quantities (8Gi equals 8192Mi) and
-leaves the fleet’s original spelling and dollar-prefixed comments intact.
-
-The renderer subtracts delegated quotas from the limits before dividing
-what remains. Requests come from the archetype floor or a pinned override.
-Check all eight fields against `render_envelope` in `bridges/k8s/src/lib.rs`.
-
-| Resource | Conductor request | Conductor limit |
-| --- | --- | --- |
-| Memory | 5/8 of the request | 5/8 of the remaining limit |
-| CPU | 1/2 of the request | 3/4 of the remaining limit |
-
-The conductor’s share rounds down. Storage gets the remainder in each
-case. A missing limit yields an empty string. A manifest without an
-envelope emits `{}`.
+Rendering emits Mi/m strings. Verification compares equivalent quantities (8Gi equals 8192Mi),
+preserving the fleet's existing spellings and all dollar-prefixed comments. The eight split
+fields use floor arithmetic, 5/8 memory and 1/2 CPU for conductor, remainder for storage, checked
+byte-for-byte against the existing bash splitter. Missing limits pass through as empty strings;
+a manifest without any envelope emits `{}`.
 
 When changing resources, edit the manifest, run `render`, update the deployment's CID and
 resource values deliberately, then run `verify` and `just gate k8s-bridge`. Use a superseding
@@ -56,16 +45,4 @@ human manifest for a justified exception. Do not regenerate deployments.json who
 A semantic manifest change invalidates its pin; whitespace alone does not change a DAG-CBOR CID.
 Since 2026-09-05 all active humans are pinned: missing pins, CID mismatch, or resource drift refuse
 with exit 65. Suspended humans are skipped. The pre-push leg runs this verification when its
-inputs change.
-
-## Before you run observe
-
-Use `verify` for the local comparison above. The separate `observe` command
-contacts Prometheus and **writes the ledger by default**. It reads the
-existing file given by `--ledger` and takes the server address from
-`--prometheus-url` or `PROMETHEUS_URL`. Confirm both destinations first.
-
-With `--dry-run`, the command still fetches measurements and prints proposed
-changes, but leaves the file untouched. Review the warnings on stderr too.
-Without that flag a successful run writes the updated ledger. See
-`observe_with` in `bridges/k8s/src/main.rs` for the write condition.
+inputs change. `observe` is reserved for Station 3b and exits 64 without observing or writing.

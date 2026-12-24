@@ -4,22 +4,22 @@ Implementation artifacts for the Elohim Protocol design system.
 
 ## What this is
 
-This directory holds the **build product** of `app/graphos/elohim-protocol-design-spec.md` — the spec round-tripped through [claude.ai/design](https://claude.ai/design) and exported as a handoff bundle.
+This directory holds the **build product** of `genesis/graphos/elohim-protocol-design-spec.md` — the spec round-tripped through [claude.ai/design](https://claude.ai/design) and exported as a handoff bundle.
 
 ```
-app/graphos/
+genesis/graphos/
 ├── elohim-protocol-design-spec.md    ← canonical spec (source of truth)
 ├── vocabulary.md                     ← canonical vocabulary swap rules
+├── fonts/                            ← canonical font files (.ttf)
 └── design-assets/
     ├── README.md                     ← you are here
-    ├── raw/                          ← optional local export, ignored by version control
-    ├── vision/                       ← visual references
+    ├── raw/                          ← claude.ai/design output (regenerable)
     └── curated/                      ← hand-corrected overrides
 ```
 
 ## raw/ — the round-trip output
 
-A fresh checkout can lack this directory. The original export contained the following files.
+Verbatim extraction of the design tool's tarball. Contains:
 
 - `raw/README.md` — bundle's "coding agents read this first"
 - `raw/project/README.md` — design system canonical README
@@ -36,19 +36,13 @@ A fresh checkout can lack this directory. The original export contained the foll
 
 ### Regenerating
 
-1. From the repository root, locate `app/graphos/design-assets/`. Check that `curated/` and `vision/` are safe. Save any local work in `raw/` separately. Version control ignores that directory.
-2. Download the latest `*-handoff.tar.gz` from claude.ai/design. Extract it outside the checkout. Check that `elohim-protocol-design-system/project/colors_and_type.css` exists in the export.
-3. Copy the exported tree into a **new, empty staging directory** outside the checkout. Replace both placeholders in this example before running it.
-
-   ```sh
-   rsync -a --exclude='fonts/' <extracted>/elohim-protocol-design-system/ <staging>/
-   ```
-
-4. Compare the staged files with the previous export if you have one. Check the tokens against the spec. Once satisfied, move the old `raw/` aside if present and put the staged tree at `app/graphos/design-assets/raw/`. Keep the backup until you have checked the new previews.
+1. Download the latest tarball from claude.ai/design (the project URL produces a `*-handoff.tar.gz`)
+2. `rm -rf raw/` then `rsync -a --exclude='fonts/' <extracted>/elohim-protocol-design-system/ raw/`
+3. Diff to see what the design tool changed
 
 ### Fonts are de-duplicated
 
-The original bundle repeated the same fonts in `project/fonts/` and `project/elohim-state-icons/fonts/`. The copy command excludes both to avoid duplication and drift. Preview HTML uses relative font paths. For local previews, confirm the canonical font source with the designer, then link or copy the approved files into the expected locations. This checkout has no `app/graphos/fonts/` directory.
+The bundle ships `.ttf` files inside `project/fonts/` and `project/elohim-state-icons/fonts/`. Both are duplicates of canonical fonts at `genesis/graphos/fonts/`. They are excluded on extraction (see `.gitignore`) to avoid bloat and drift. Preview HTML files reference fonts via relative paths; if you need to render previews locally, symlink or copy the canonical fonts into the expected paths.
 
 ## curated/ — hand-corrected overrides
 
@@ -77,4 +71,4 @@ Tokens flow one direction: spec → raw → curated (override) → production. N
 
 ## Vocabulary discipline
 
-`app/graphos/vocabulary.md` and the README §1 vocabulary swap (household not user, neighbors not network, etc.) want to graduate from documentation into a content-lint rule. Track separately.
+`genesis/graphos/vocabulary.md` and the README §1 vocabulary swap (household not user, neighbors not network, etc.) want to graduate from documentation into a content-lint rule. Track separately.

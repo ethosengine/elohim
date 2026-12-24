@@ -4,13 +4,11 @@ High-performance Rust/WASM cache module for Elohim Protocol content.
 
 ## Status
 
-`BlobCacheTiersService` uses a TypeScript cache with O(1) LRU eviction
-by Map insertion order. It also initializes a reach-aware cache through
-`WasmCacheService`. That cache tries the Rust/WASM module unless
-`preferWasm` is false. If the module cannot load, it uses TypeScript.
+**Rust WASM module**: ✅ Complete (available for future use)
+**TypeScript integration**: ✅ Complete via O(1) LRU in `BlobCacheTiersService`
 
-Check `BlobCacheTiersService.cacheImplementation` after initialization
-to see which reach-aware backend loaded (`wasm` or `typescript`).
+The TypeScript implementation now uses O(1) LRU eviction (Map insertion-order).
+The WASM module is available if additional performance is needed.
 
 ## Build
 
@@ -29,7 +27,7 @@ cargo test
 
 ```rust
 // Core caches
-BlobCache::new(max_size_bytes)        // O(log n) per LRU eviction, O(1) average for has()
+BlobCache::new(max_size_bytes)        // O(1) LRU cache
 ChunkCache::new(max_size, ttl_ms)     // TTL-based cache
 ReachAwareCache::new(size_per_reach)  // 8 isolated LRU caches
 

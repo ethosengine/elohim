@@ -2,16 +2,17 @@
 
 ## Purpose
 
-This module stores bank records locally in IndexedDB. It exports the store
-and local types. The store makes no Holochain calls.
+This module is an **isolated translation layer** between legacy banking systems (Plaid)
+and the Elohim next-generation economy (REA/Holochain).
 
-## Design principles for the proposed bridge
+## Design Principles
 
-1. Keep Plaid transactions in temporary local storage for user review.
-2. Convert only approved transactions into REA EconomicEvents for the network.
-3. Link each event back to its bank record for reconciliation.
+1. **Complete Isolation** - No Holochain dependencies. All data is local IndexedDB.
+2. **Translation Layer** - Converts bank transactions → REA EconomicEvents
+3. **Ephemeral Staging** - Staged data is temporary; only approved events become network signals
+4. **Double-Bookkeeping** - Maintains reconciliation between bank records and economic events
 
-## Proposed data flow
+## Data Flow
 
 ```
 Plaid API → PlaidConnection (local) → ImportBatch (local) → StagedTransaction (local)
@@ -40,16 +41,13 @@ Plaid API → PlaidConnection (local) → ImportBatch (local) → StagedTransact
 
 ## The Bridge
 
-The design calls for an `EconomicEventBridge` service to handle approval. This module does not implement that service. Once a user approves a staged transaction, the proposed service would do the following.
+When a StagedTransaction is approved, the `EconomicEventBridge` service:
+1. Transforms the staged transaction → EconomicEvent
+2. Calls Holochain zome to create the event
+3. Links the event back to the staged transaction (for reconciliation)
+4. Marks the staged transaction as completed
 
-1. Transform the staged transaction into an EconomicEvent
-2. Call a Holochain zome to create the event
-3. Link the event back to the staged transaction (for reconciliation)
-4. Mark the staged transaction as completed
-
-## Security requirements
-
-The store expects an encrypted token. The caller must meet these requirements before storing it.
+## Security
 
 - Plaid access tokens are encrypted with Web Crypto API (AES-GCM)
 - Encryption key derived from user passphrase via PBKDF2

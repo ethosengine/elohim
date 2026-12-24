@@ -21,19 +21,17 @@ tamper-evident-by-construction principle, applied to economics rather than to co
   ([`fold::resource_state`], [`fold::fulfillment`]), never a mutable struct — P1
   (storage as reconciliation controller) applied to economics.
 - **Fulfillment and Satisfaction are edges, not atoms.** `fulfills: [Cid]`
-  (event → commitments it discharges) and `satisfies: [Cid]` (commitment or
-  event → intents it answers) are fields inside the hashed bytes — restating an edge changes
+  (commitment → discharging event) and `satisfies: [Cid]` (intent → answering
+  commitment/event) are fields inside the hashed bytes — restating an edge changes
   the atom's own CID, so the edge is tamper-evident the same way lineage is.
 - **Scale-free substrate, governed granularity.** Nothing in the type layer bounds
   what may be modeled — an agent *can* meter molecules. What *should* be metered is a
   governance decision expressed as policy (a recipe edge's `meaningful: bool`), bound
   per scope via `.epr-meta`, never a constant baked into this crate.
-- **Each scope answers to its parent.** Every event
+- **The EPR is the container, and container-appropriateness is fractal.** Every event
   and commitment carries `in_scope_of: Cid` — the accountable container. A container
   is itself a resource in its parent's scope; whether it's the right boundary at the
-  right instrumentation level is judged one level up, recursively. For example,
-  a lesson could count minutes watched. The course that contains it could ask
-  whether to count time for each lesson or only for the course as a whole.
+  right instrumentation level is judged one level up, recursively.
 - **One action vocabulary.** REA actions are `elohim_epr::witness::ReaVerb`, re-exported
   here — deliberately no fourth enum alongside storage actions and the schema enum
   (reconciling those three is a tracked follow-on, spec §8).

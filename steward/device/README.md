@@ -27,51 +27,56 @@ Users graduate through deepening levels of participation and responsibility:
 | App + Node Steward | Self-custodied | Steward app + elohim-node | Resilient peer: two nodes backing each other up |
 | Doorway Host | Self-custodied | elohim-node + doorway gateway | Serving the wider community: Web 2.0 on-ramps for those still graduating |
 
-The steward app is full participation. It runs a conductor, validates peers, holds DHT shards - it is a complete node in the network. The practical reality is that laptops close. An [elohim-node](../node/) is a peer stewarded by the same person, providing internal resilience - when the app sleeps, the node carries the load, and vice versa.
+The steward app is full participation. It runs a conductor, validates peers, holds DHT shards - it is a complete node in the network. The practical reality is that laptops close. An [elohim-node](../elohim-node/) is a peer stewarded by the same person, providing internal resilience - when the app sleeps, the node carries the load, and vice versa.
 
 A doorway is not a separate category. It's a node steward who goes above and beyond by running a federated gateway that provides Web 2.0 conveniences (HTTP access, custodial keys, bootstrap/signal) for users who haven't graduated yet. Consider if you want to become a doorway host one day.
 
-## Run the desktop app from source
+## Prerequisites
 
-Start at the repository root with [Nix](https://nixos.org/download/) and
-flakes enabled. Review the flake settings before accepting them. Use the
-desktop shell for its Rust, Node.js, Holochain and Tauri tooling.
+- [Nix](https://nixos.org/download/) with flakes enabled
+- The steward nix devshell provides all build tooling (Rust, Node.js, Holochain, Tauri CLI)
 
-```bash
-nix develop ./steward/device
-pnpm install
-```
-
-**Check for `steward/device/workdir/elohim.happ` before you compile.**
-Rust embeds the bundle even in development. The checked-in `happ.yaml`
-alone cannot supply it. Use a matching hApp build from your project’s
-build pipeline. The [desktop pipeline](Jenkinsfile) shows how it retrieves
-or packs that bundle.
-
-In one terminal, follow the [Angular development guide](../../app/elohim-app/README.md).
-Wait for the page at `http://localhost:4200`. In the desktop shell,
-start Tauri from its own package.
+## Quick Start
 
 ```bash
-cd steward/device
-pnpm run tauri:dev
+# Enter the nix development shell
+nix develop ./steward --accept-flake-config
+
+# Start the app in dev mode (connects to Angular dev server)
+just steward-dev
+
+# Or equivalently:
+npm run tauri:dev
 ```
 
-Check the desktop log for an existing storage service or a ready
-`elohim-storage` sidecar. The window can open even when local storage
-failed to start. If the binary is missing, check the search paths in
-[`find_binary`](src-tauri/src/storage.rs) before testing local data.
+Dev mode expects the Angular dev server running on `localhost:4200`. Start it in another terminal:
 
-## Build a Debian package
+```bash
+just app-dev
+```
 
-Keep the same hApp in place. Build the Angular app for production and
-copy the **contents** of `app/elohim-app/dist/elohim-app/browser/` into
-`steward/device/ui/`. Check for `ui/index.html` from the device directory.
-The packaged app reads those files instead of connecting to port 4200.
+## Build
 
-Run `pnpm run tauri:build` from `steward/device` in a provisioned native
-build environment. The [Tauri configuration](src-tauri/tauri.conf.json)
-selects the Debian bundle. Check the build output for the `.deb` file.
+```bash
+nix develop ./steward --accept-flake-config
+
+# Production build (outputs .deb package)
+just steward-build
+```
+
+### Build Prerequisites
+
+The hApp bundle (`workdir/elohim.happ`) and UI assets (`ui/`) must be present:
+
+```bash
+# Build Holochain DNAs
+just dna-build
+
+# Build Angular UI (outputs to ui/)
+just app-build
+```
+
+In CI, these are built and placed automatically before `tauri build`.
 
 ## Doorway Integration
 
@@ -86,20 +91,33 @@ The steward app can operate standalone or connected to a doorway:
 ## Project Structure
 
 ```
-steward/device/
+steward/
   src-tauri/
     src/
       lib.rs        # App setup, conductor, IPC commands, WebSocket interceptor
       doorway.rs    # Doorway HTTP client (auth, handoff, stewardship)
       identity.rs   # Key bundle crypto (Argon2id + ChaCha20)
-      storage.rs    # Find and manage local storage
       main.rs       # Entry point
     Cargo.toml
     tauri.conf.json
-  ui/               # Angular build output (required for packaging)
-  workdir/          # hApp bundle (required for packaging)
+  ui/               # Angular build output (populated by CI)
+  workdir/          # hApp bundle (populated by CI)
   flake.nix         # Nix devShell (Holochain + Tauri + P2P toolchain)
   package.json      # npm scripts (tauri:dev, tauri:build)
 ```
 
-For repository workflows and service status, run `just --list` from the repository root. The desktop scripts above belong to the device package.
+## Dev Workflows
+
+All commands are available from the project root via `just`:
+
+| Command | Description |
+|---------|-------------|
+| `just steward-dev` | Build + run in dev mode |
+| `just steward-build` | Production build |
+| `just dna-build` | Build Holochain DNAs |
+| `just storage-build` | Build elohim-storage |
+| `just app-dev` | Start Angular dev server |
+| `just status` | Check all service health |
+| `just session` | Check local session state |
+
+Run `just --list` from the project root for the full list.

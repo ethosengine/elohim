@@ -24,12 +24,9 @@ unless something actively republishes the WAN IP:
 ## Prerequisites and first successful run
 
 Builds require a current Rust toolchain and outbound access to the locked crate
-registry. Cloudflare, pkarr and coturn need a public address. Allow outbound
-HTTPS to at least one configured echo endpoint for address discovery and to
-any selected remote sink. With `--sink file` alone, the beacon skips address
-discovery. It still needs to reach the configured serving probe, which can
-run on the same machine. The state file and any coturn output path must be
-writable by the beacon process.
+registry. Runtime needs outbound HTTPS to at least one configured egress echo
+endpoint plus the selected remote sink. The state file and any coturn output
+path must be writable by the beacon process.
 
 Sink-specific requirements:
 
@@ -39,7 +36,7 @@ Sink-specific requirements:
   `--on-change-exec` restart additionally needs the process privileges described
   in the coturn section below.
 
-From the repository’s `doorway/` directory, build the native binary with the WASM-only flag
+From the repository root, build the native binary with the WASM-only flag
 cleared:
 
 ```
@@ -100,13 +97,10 @@ Precedence is **flag > env > default**.
   This is std-only — no interface-enumeration dependency. Override with
   `--lan-ip`.
 
-On an address change, or with `--once`, the beacon runs the configured
-address sinks. It saves the snapshot to `--state-file` only if they all
-succeed, so it can retry a failed update on the next cycle.
-
-With an unchanged address, the beacon still checks Cloudflare records if
-configured. Serving probes run on their own schedule and can change shared
-membership in Cloudflare or a file even when the address stays the same.
+Only on a **change** from the last-published snapshot (persisted to
+`--state-file`) are the sinks invoked. `--once` always runs them. State is
+persisted **only when every sink succeeds**, so a transient failure retries on
+the next cycle instead of being suppressed.
 
 ### Sinks
 
@@ -208,10 +202,12 @@ For each configured shared lane and enabled record type (A, and AAAA with
   mutates the record it can prove is its own, and only ever deletes a record
   it can prove is a stale peer's.
 
-**Main-loop interaction.** On an unchanged cycle the Cloudflare freshness
-pass verifies the exclusive lane and visits each configured shared lane.
-It can refresh stamps and reap stale siblings without running the other
-address sinks (see the `cycle` doc comment in `src/main.rs`).
+**Main-loop interaction.** The address-detect loop normally skips every sink
+when the WAN address is unchanged. When shared mode is configured, an
+unchanged cycle runs the Cloudflare freshness pass, which verifies the
+exclusive lane and iterates every shared lane; other sinks remain untouched.
+That is enough to keep freshness stamps and stale-sibling reap active without
+reintroducing churn elsewhere (see the `cycle` doc comment in `src/main.rs`).
 
 #### `file` (household-ownable membership projection)
 
@@ -402,14 +398,14 @@ unknown), then optionally runs `--on-change-exec`.
 >   see coturn's process.
 > - The beacon image must contain `pkill` — provided by the `procps` package,
 >   which this crate's `Dockerfile` installs.
-> - The beacon needs permission to signal `turnserver`. The alpha manifests
->   grant the beacon **`CAP_KILL`**.
-> - When `turnserver` receives `SIGTERM`, its exit must end the coturn
->   container. With `restartPolicy: Always`, the kubelet restarts that
->   container and coturn reads the new `external-ip` at startup.
+> - coturn must be **PID 1** of its container and handle `SIGTERM` (exit
+>   cleanly) so the container restarts and re-reads `external-ip`.
+> - The beacon must run as **root** or hold **`CAP_KILL`** to signal a process
+>   in another container.
 >
-> Do **not** use `kill -TERM 1`. In a [shared process namespace](https://kubernetes.io/docs/tasks/configure-pod-container/share-process-namespace/),
-> PID 1 belongs to the pod sandbox. Target `turnserver` by name.
+> Do **not** use `kill -TERM 1` — with `shareProcessNamespace: true` PID 1 is the
+> shared pause/namespace process, and even without it that signals the beacon
+> itself, not coturn.
 
 ## Examples
 
@@ -462,14 +458,12 @@ relay-addr-beacon --sink cloudflare \
   --shared-record doorway-canary.elohim.host=operations
 ```
 
-**The apex two-lane shape** follows the 2026-09-12 ruling that both doorways
-should serve `elohim.host`. Give each leg two `--shared-record` values, one
-per shared name, with the same owner slug on both.
-
-Keep each leg’s exclusive `--record-name` distinct from **both** shared
-names. Startup rejects a collision only when a serving probe is configured.
-The commands below omit `--serving-probe-url`. Unless you set
-`BEACON_SERVING_PROBE_URL`, check the names yourself before starting either leg.
+**The apex two-lane shape** (2026-09-12 ruling: the apex `elohim.host` is
+served by BOTH doorways, so each beacon leg contributes an owner record to two
+shared names). Copy this into a manifest's `args` — two `--shared-record`
+values, one per name, the same owner slug on both, and the apex name must NOT
+also be that leg's exclusive `--record-name` (validation refuses it: a shared
+lane and an exclusive owner cannot both own one name):
 
 ```
 # leg "operations"
@@ -525,42 +519,37 @@ just gate    # cargo fmt --check && cargo clippy -D warnings && cargo test
   parse/format round-trip (tolerant of unknown keys, reordering, and garbled
   input), and coturn config rendering (`<wan>/<lan>`, bare `<wan>`, newline
   handling). Tests do **not** touch the real network.
-- Cloudflare shared-lane integration tests run a local mock HTTP server
-  using `wiremock` (a `dev-dependency` only). They check these cases:
-  - Create a missing record. Given our record, a fresh sibling and an
-    unowned record, patch only ours. Leave a garbled comment alone.
-  - If the IP is unchanged and the stamp fresh, make no mutating calls.
-    If just the stamp is stale, refresh it.
-  - Reap only the stale sibling’s record using `modified_on`. Keep a sibling
-    with a recent `modified_on` even if its comment’s `ts` is hours behind.
-    Skip siblings with no `modified_on` and duplicates bearing our owner slug
-    during the reap pass.
-  - On an AAAA lane, check both the type filter on the list call and the
-    AAAA create body. Check multi-lane PATCH order and ownership stamps
-    on the exclusive lane.
-- Two tests drive `serving_cycle` with two Cloudflare lanes. Both join
-  on the second serving probe and withdraw on the third non-serving probe.
-  The sibling’s apex record stays untouched. If removal fails on one lane,
-  that lane retries the withdrawal on the next probe. The other lane’s
-  successful withdrawal stands.
-- Unit tests for the `file` membership sink cover document creation,
-  corrupt-document recovery and abandoned locks. A withdrawal changes
-  only the exact owner’s entry. The sibling’s bytes stay identical. A
-  rejoin creates no duplicate, and hand-edited duplicates collapse.
-  Changing the origin affects only our entry. A withdrawal leaves no lock
-  or temporary file. After 25 rounds of concurrent writes by two legs,
-  the document contains both owners and the lock is gone.
-- Production-cycle tests for the same sink drive `serving_cycle` directly:
-  - Two legs share a document and follow join2/leave3. A restarted leg
-    withdraws and re-adopts exactly one entry. An unreachable probe
-    endpoint triggers the same withdrawal as a shedding endpoint.
-  - One leg with two lanes writes two derived documents. It withdraws
-    from both together and preserves the sibling’s bytes in each.
-    The `{name}` placeholder derives the same pair.
-  - A single lane writes the configured document verbatim and creates
-    no derived neighbor.
-- Config tests check per-lane path derivation. They reject two lanes
-  targeting one named document and a lane name containing a path separator.
+- The Cloudflare shared lane additionally has `wiremock`-backed integration
+  tests (a `dev-dependency` only) driving a local mock HTTP server: create when
+  absent, patch-only-mine among mine/fresh-sibling/unowned, zero mutating
+  calls on unchanged-IP-plus-fresh-stamp, stamp-refresh on unchanged-IP-plus
+  stale-stamp, exact-record reap of a stale sibling (per `modified_on`), no
+  reap of a fresh sibling, a garbled-comment record never touched, a
+  clock-skew regression proving an hours-stale comment `ts` with a FRESH
+  `modified_on` is not reaped, a missing-`modified_on` sibling treated as
+  fail-safe not-reapable, a same-owner duplicate record never reaped, an
+  AAAA-lane create proving the shared list call is type-scoped with a correct
+  AAAA body, ordered multi-lane PATCH fan-out, and exclusive-lane ownership
+  stamping. Two further production-cycle tests drive `serving_cycle` with TWO
+  Cloudflare lanes: both lanes join on the second serving probe and withdraw on
+  the third non-serving one with a sibling's apex record untouched, and — with
+  record removal broken for one lane only — the failing lane neither marks
+  itself applied nor suppresses the lane that succeeded.
+- The `file` membership sink has unit tests (document materialisation,
+  exact-owner writes with a byte-identical sibling entry across a withdrawal, no
+  duplicate owner on rejoin, hand-edited duplicate collapse, corrupt-document
+  rebuild, an origin change touching only our own entry, 25 rounds of concurrent
+  two-leg writes leaving a complete document and no lock/temp residue, and an
+  abandoned lock being broken) plus production-cycle tests that drive
+  `serving_cycle` itself: join2/leave3 across two legs sharing one document, a
+  restarted leg withdrawing then re-adopting exactly one entry, a dead probe
+  endpoint withdrawing the same way a shedding one does, two lanes on one leg
+  writing two derived documents and withdrawing from both together (with the
+  sibling leg's entries byte-identical in both), the `{name}` placeholder
+  deriving the same pair, and a single-lane leg still writing the verbatim
+  configured document with nothing derived beside it. Config tests cover the
+  per-lane path derivation, the refusal of two lanes into one named document,
+  and the refusal of a lane name carrying a path separator.
 - The `Dockerfile` and live DNS/coturn integration are **not** exercised by the
   test gate; they are provided for the operator to build and deploy.
 

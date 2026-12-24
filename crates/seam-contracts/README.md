@@ -1,14 +1,14 @@
 # elohim-seam-contracts
 
-A local lookup finds no record. Can you tell the caller it’s absent everywhere?
-On a full-arc fleet, `Answer::from_local_get(None)` returns `Unreachable`. The
-miss alone cannot tell you whether the record exists.
-
-A **seam** is a place in a crate or module where code makes a decision like
-this. This crate gives Rust developers reusable types and tests for those
-decisions. They cover part of the protocol’s **concern canon** (`C0`–`C14`),
-including C4 honest absence and C8 observability per decision. See
-`.claude/epr-meta/{policies,concerns}.yaml` and the seam-concern plan below.
+Executable seam contracts for the Elohim Protocol **concern canon** — the small
+set of concern classes (`C0`–`C14`: a fixed vocabulary of cross-cutting
+correctness properties such as C4 honest-absence and C8 observability-per-decision,
+defined in `.claude/epr-meta/{policies,concerns}.yaml` and detailed in the
+seam-concern plan linked below) that keep being rediscovered bespoke at every
+new boundary. This crate carries the ones that have a *type* form or a *property*
+form, so a concern solved once at one **seam** (a seam is a crate or module locus
+where a decision predicate answers one of these concerns) becomes a compile
+shape or a harness that every other seam can adopt.
 
 **Who this is for:** a Rust developer writing a decision point — any function that
 answers "is it there," "who wins," or "should this apply again" — in a peer runtime,
@@ -75,13 +75,12 @@ elohim-seam-contracts = { path = "../../crates/seam-contracts" }
 
 The library name is `seam_contracts` — that is what you `use`.
 
-A **conductor** is Holochain’s local peer process. This crate calls anything
-that runs a check without a human in the loop a **"fleet"**. That can be a
-set of peers, a service or even a single process.
-
-On a **full-arc fleet**, every node holds the whole DHT arc. A local read
-makes no network request. If it misses, gossip may simply have yet to
-deliver the record. The miss alone cannot tell you whether the record exists.
+**Vocabulary, once, up front:** a **conductor** is Holochain's local peer
+process; **"fleet"** throughout this crate just means whatever runs a check
+without a human in the loop (a peer set, a service, a single process); on a
+**full-arc fleet** every node holds the whole DHT arc, so a local read has no
+network fetch behind it — a miss means gossip hasn't delivered the record yet,
+not that it doesn't exist.
 
 ## First use
 
@@ -126,9 +125,10 @@ decision-point registry (`seam-registry.yaml` per crate).
 | **C6b** idempotent effect | `harness::quiescent` — replay against settled state mints nothing |
 | **C3** liveness | `harness::liveness` — every reachable non-terminal state has an *automated* move |
 
-These five rows cover the examples in this guide. See [the crate
-overview](src/lib.rs) for other contracts, including freshness checks and
-the status cursor. The plan above also covers process and review disciplines.
+These five rows are the **complete set** this crate carries today. Not every
+`C0`–`C14` concern class has a type or property form (some are process or
+review disciplines instead); the plan linked above is the map of which is
+which.
 
 ## Leaf by construction
 
@@ -155,12 +155,12 @@ same series despite the resemblance.
 | Feature | Default | What it adds |
 |---|---|---|
 | `serde` | off | `Serialize`/`Deserialize` derives on `Answer<T>` and `AnswerState` (the non-generic, payload-free sibling of `Answer<T>` — same three states, for call sites that need the discriminant without the generic). **Convenience only — not the wire contract:** these derives are for internal/test use; the monomorphic, schema-first `answer` envelope (`elohim/sdk/schemas/v1/objects/answer.schema.json`) is what a service should map to at its own HTTP boundary — this crate ships no (de)serializer for that envelope. |
-| `ts` | off | ts-rs derives on `AnswerState` and `AnswerReason`. Implies `serde`. |
-| `harness` | off | Checks for arbitration, quiescence, liveness and status cursors. Enable in `[dev-dependencies]` for tests. |
+| `ts` | off | ts-rs derives on `AnswerState` (the only non-generic vocabulary type today). Implies `serde`. |
+| `harness` | off | The `Arbitrated`, `Quiescent`, and `Liveness` harnesses. Enable in `[dev-dependencies]`; a runtime consumer never links them. |
 
 ## `Answer<T>` — the full-arc law
 
-For an `Option<T>`, choose the constructor by where the answer came from.
+The two constructors — the **complete** set today:
 
 ```rust
 fn observed_absence<T>(responder_said: Option<T>) -> seam_contracts::Answer<T> { unimplemented!() }
@@ -178,9 +178,8 @@ let a = Answer::observed_absence(responder_result);
 assert_eq!(a, Answer::Absent);
 
 // A conductor-local get on a FULL-ARC fleet — every node holds the whole DHT
-// arc, so there is no network fetch behind a local read. A miss leaves two
-// possibilities open. The record may not exist, or gossip may not have
-// delivered it yet.
+// arc, so there is no network fetch behind a local read. A miss here means
+// gossip has not delivered the record, NOT that it does not exist.
 let local_get_result: Option<u8> = None;
 let b = Answer::from_local_get(local_get_result);
 assert_eq!(b, Answer::Unreachable);
@@ -188,9 +187,6 @@ assert_eq!(b, Answer::Unreachable);
 
 **Picking a constructor:**
 
-- **A responder call returned a `Result<Option<T>, E>`**. Use `from_result`
-  to keep a transport error (`Unreachable`) distinct from a confirmed
-  `Ok(None)` (`Absent`).
 - **A responder answered you at all** (HTTP, a zome remote call, any peer
   that replied): use `observed_absence`. Its `None` means "the responder said
   no such thing."
@@ -290,16 +286,17 @@ iterate; the compiler cannot verify it lists every variant, so a forgotten one
 is the one mistake these checks cannot catch — review `ALL` by eye against the
 enum whenever you touch either.
 
-When an outcome fits no known class, capture its diagnostic context in
-`ResidualWitness`, the capsule this crate provides for **C14's residual
-channel**. Keep those details out of metric labels. A new label for every
-distinct input can create an unbounded number of time series.
+A reason that wants to carry context is not a label — it is a *capsule*, and its
+home is **C14's residual channel** (the canon's diagnostic/detail channel for
+context that must never become a metric dimension — not itself carried by this
+crate). Mixing the two produces an unbounded-cardinality metric, which is a
+different way of having no metric.
 
 ## Harnesses (`--features harness`)
 
-Each harness comes in two forms. `check_*` returns a `Result` for your own
-error-propagating code, and `assert_*` calls the matching `check_*` and
-panics on failure — reach for
+Each harness comes in two forms sharing one name stem: `check_*` returns
+`Result<Report, Failure>` for your own error-propagating code, and `assert_*`
+calls the matching `check_*` and panics with every finding — reach for
 `assert_*` inside a `#[test]`. Every form is callable two ways — at
 `seam_contracts::harness::assert_arbitration(..)` (root) or
 `seam_contracts::harness::arbitrated::assert_arbitration(..)` (its own
@@ -341,8 +338,6 @@ is not one uniform knob — check `Report::exhaustive` where it applies:
   it — that is the whole reason it is a table harness instead of a
   `proptest`-style search; its budget guards the table's *size*, not a
   proof/sample tradeoff.
-- **Status cursors** run through the supplied script of poll times and input
-  changes. The harness checks every step in that script.
 
 An instrument that silently degraded from proof to evidence — reporting green
 while actually having sampled, i.e. **advertising more coverage than it
@@ -394,21 +389,17 @@ assert!(report.progress_checked);
      crates/seam-contracts/src/harness/liveness.rs — a real, currently-passing
      `cargo test --doc` case, not illustrative pseudocode. -->
 
-Swap the `Exhausted` arm for `Transition::human("operator DELETE /pins/{id}")`
-and the check fails, naming `Exhausted`. A state whose only exit requires
-a human or a deploy leaves the fleet stuck.
+Swap that `Exhausted` arm for `Transition::human("operator DELETE /pins/{id}")` and
+the check fails, naming the state: the machine is *complete* and the fleet is
+still stuck. **A human hand — or a deploy — as the only exit is a liveness hole,
+not an escape hatch.** When every transition declares where it lands, the harness
+also proves the moves *end*: a cycle of perfectly legal automated transitions
+that never reaches a terminal state is the failure that reads as health on a
+dashboard.
 
-**A passing progress check means a finish is possible.** In this example,
-every live state has an automated path to `Filled`. A run can still cycle
-through `Queued`, `InFlight` and `Exhausted` indefinitely. The check would
-fail if the cycle had no automated path out to `Filled`.
-
-Check `report.progress_checked` before drawing that conclusion. The harness
-skips the path check if the table has no terminal state or a transition
-omits its target. The report gives the reason in `progress_skipped`.
-
-On failure, `total_violations` counts all findings. The report lists up to
-`LivenessBudget::max_violations_reported` of them (32 by default).
+The failure lists **every** dead-ended state at once, not the first — a stuck
+state machine usually has more than one wall, and finding them serially is what
+turns a bug into a week.
 
 ## What this crate deliberately does not do
 

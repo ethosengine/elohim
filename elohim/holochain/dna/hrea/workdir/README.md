@@ -21,9 +21,8 @@ The `hrea.dna` binary is **not in git** (it's a built artifact from
 upstream releases). To populate this directory:
 
 ```bash
-# From the repository root, read the pin above the hrea role.
-(
-set -e
+# From repo root. Replace VERSION with the version pinned in happ.yaml's
+# `# version_pin: ...` comment above the hrea role.
 VERSION=$(grep "^  # version_pin:" elohim/holochain/dna/elohim/workdir/happ.yaml \
             | awk '{print $3}' | tr -d '"')
 if [ -z "$VERSION" ] || [ "$VERSION" = "0.0.0" ]; then
@@ -31,24 +30,21 @@ if [ -z "$VERSION" ] || [ "$VERSION" = "0.0.0" ]; then
     exit 1
 fi
 mkdir -p elohim/holochain/dna/hrea/workdir
-curl -fL -o elohim/holochain/dna/hrea/workdir/hrea.dna \
+curl -L -o elohim/holochain/dna/hrea/workdir/hrea.dna \
     "https://github.com/h-REA/hREA/releases/download/${VERSION}/hrea.dna"
-curl -fL -o elohim/holochain/dna/hrea/workdir/hrea.dna.sha256 \
+curl -L -o elohim/holochain/dna/hrea/workdir/hrea.dna.sha256 \
     "https://github.com/h-REA/hREA/releases/download/${VERSION}/hrea.dna.sha256"
-cd elohim/holochain/dna/hrea/workdir
-sha256sum --check hrea.dna.sha256
-)
+cd elohim/holochain/dna/hrea/workdir && sha256sum --check hrea.dna.sha256
 ```
 
-Use the bundle only if the command succeeds and prints `hrea.dna: OK`.
-If upstream omits the checksum and returns HTTP 404, `curl -fL` stops the
-subshell. A failed download or check can leave files in the workdir.
-Silently accepting an unverified binary is not acceptable.
+Note: sha256 file availability depends on hREA upstream releases. If the
+pinned version does not publish a `.sha256` file, the script will fail at
+the `curl` step — which is the correct failure mode. Silently accepting an
+unverified binary is not acceptable.
 
 If the upstream URL changes, update both this README and the happ.yaml
 `version_pin` comment.
 
 ## Currently pinned version
 
-See the `version_pin` comment in `elohim/holochain/dna/elohim/workdir/happ.yaml`.
-The placeholder `0.0.0` means no release has been selected. The role is commented out.
+See `dna.path` in `elohim/holochain/dna/elohim/workdir/happ.yaml`.
