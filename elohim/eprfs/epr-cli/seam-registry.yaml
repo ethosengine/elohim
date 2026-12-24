@@ -3757,13 +3757,13 @@ decisionPoints:
 - name: flow::graduate::propose::propose
   kind: verdict-fn
   sourceLocation: {file: src/flow/graduate/propose.rs, modulePath: elohim_epr_cli::flow::graduate::propose}
-  summary: 'Graduation, first stage (F6 part 4a). Judges whether one output of one derivation may reach further, from what two readers supply: rows 1 to 14 and 16 of the graduation contract, in its order, as closed codes. Records are admitted by signature, key, determinism and signer; the identities they touch are read to a fixpoint, joined into groups and named by their lowest root; and elohim_epr_rea::standing::count, the rule release promotion counts by, counts the groups outside the builder''s side. A read that is not whole answers unmeasured, which is not a refusal; a refusal already established stands over it. Every answer names the records that did not count and the keys that joined identities. Success is a private bundle and a decision in canonical DAG-CBOR, which confer nothing. No reader or store exists yet, so the command answers unmeasured.'
+  summary: 'Graduation, first stage (F6 part 4). Judges whether one output of one derivation may reach further, from what two readers supply: rows 1 to 14 and 16 of the graduation contract, in its order, as closed codes. Records are admitted by signature, key, determinism and signer; the identities they touch are read to a fixpoint, joined into groups and named by their lowest root; and elohim_epr_rea::standing::count, the rule release promotion counts by, counts the groups outside the builder''s side. A read that is not whole answers unmeasured, which is not a refusal; a refusal already established stands over it. Every answer names the records that did not count and the keys that joined identities. Success is a private bundle and a decision in canonical DAG-CBOR, which confer nothing. No reader or store exists yet, so the command answers unmeasured.'
   concernIds:
   - {id: C0, status: answered, justification: 'Pure over its readers, the time and the salt. No DHT entry, conductor, store or transport is touched.'}
   - {id: C1, status: answered, justification: 'The builder, the members of a building collective, whoever the builder represents or is represented by, and every collective that holds them are excluded under one canonical name.'}
   - {id: C4, status: answered, justification: 'A short read is unmeasured and never a smaller or larger count; a record that cannot count is set aside with its reason and stays in the bundle.'}
   - {id: C5, status: partial, justification: 'Whether a read is whole, and whether a declaration, policy or grant is authentic, is the reader''s word. Only a fixture reader exists.'}
-  - {id: C6a, status: answered, justification: 'Evidence above the bundle''s 4 MiB, or more than 4096 joined keys and identities, is unmeasured. Printed texts and lists are cut with a count.'}
+  - {id: C6a, status: answered, justification: 'Evidence above the bundle''s 4 MiB, or more than 4096 joined keys and identities, is unmeasured. Printed lines are cut with a count, and the JSON answer is whole.'}
   - {id: C7, status: answered, justification: 'Refused, unmeasured and proposed have their own exit codes, and a refusal names its code, what is at fault and its cure.'}
   contractTests:
   - {path: elohim/eprfs/epr-cli/src/flow/graduate/tests/rows.rs, testName: refusals_come_in_the_contracts_order_with_the_others_already_established, kind: unit}
@@ -3775,3 +3775,20 @@ decisionPoints:
   - {path: elohim/eprfs/epr-cli/src/flow/graduate/tests/people.rs, testName: row_14_one_person_with_three_keys_is_one_voice, kind: unit}
   - {path: elohim/eprfs/epr-cli/src/flow/graduate/tests/people.rs, testName: representation_the_exclusion_is_written_in_the_groups_name, kind: unit}
   - {path: elohim/eprfs/epr-cli/src/flow/graduate/tests/frames.rs, testName: the_decision_is_the_vectors_bytes, kind: unit}
+  - {path: elohim/eprfs/epr-cli/src/flow/graduate/tests/rows.rs, testName: everything_the_evidence_says_has_its_record_whether_it_stands_or_not, kind: unit}
+- name: flow::graduate::witness::witness
+  kind: verdict-fn
+  sourceLocation: {file: src/flow/graduate/witness.rs, modulePath: elohim_epr_cli::flow::graduate::witness}
+  summary: 'Graduation, second stage (F6 part 4b). Judges whether one witness signs a proposed decision. The witness runs the judgement of propose again with their own readers, for the decision''s author and at the source heads the bundle names, and compares the bytes: evidence the bundle lacks, a bundle or decision the reading does not lead to, a time that has not begun or has run out, a signer without a seat, or a seat on the actor''s or the builder''s side each refuse with their own code. A bundle that fewer than two of the space''s sources hold, or a reading that ends before the bundle''s heads, is unmeasured. The signature is over the decision''s bytes and confers nothing.'
+  concernIds:
+  - {id: C0, status: answered, justification: 'Pure over its readers, the clock and the key it is given. No DHT entry, conductor, store or transport is touched.'}
+  - {id: C1, status: answered, justification: 'The author never signs, and no seat may be on the actor''s or the builder''s side.'}
+  - {id: C4, status: answered, justification: 'Whatever could not be read whole is unmeasured, and nothing is signed.'}
+  - {id: C5, status: partial, justification: 'Whether a later head includes an earlier one, and who holds the bundle, is the reader''s word. Only a fixture reader exists.'}
+  - {id: C7, status: answered, justification: 'Refused, unmeasured and witnessed have their own exit codes, and a refusal names its code and what differs.'}
+  contractTests:
+  - {path: elohim/eprfs/epr-cli/src/flow/graduate/tests/witness.rs, testName: a_witness_judges_every_row_again_with_their_own_reading, kind: unit}
+  - {path: elohim/eprfs/epr-cli/src/flow/graduate/tests/witness.rs, testName: row_15_evidence_the_bundle_lacks_is_refused_although_the_count_stays_the_same, kind: unit}
+  - {path: elohim/eprfs/epr-cli/src/flow/graduate/tests/witness.rs, testName: row_17_who_signs_has_a_seat_and_no_seat_is_on_the_actors_or_the_builders_side, kind: unit}
+  - {path: elohim/eprfs/epr-cli/src/flow/graduate/tests/witness.rs, testName: a_witness_who_read_less_than_the_actor_signs_nothing, kind: unit}
+  - {path: elohim/eprfs/epr-cli/src/flow/graduate/tests/witness.rs, testName: the_passing_case_is_the_bytes_the_other_two_sides_read, kind: unit}

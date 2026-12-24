@@ -5,10 +5,10 @@ use elohim_epr::{AgentKeypair, Reach};
 use eprfs_core::{AttestationDraft, AttestationKind, BlobCid, EprRef};
 use serde_json::{json, Value};
 
-use super::super::evidence::SourceHead;
+use super::super::evidence::{CheckState, SourceHead};
 use super::super::frame::{
-    encode, Bundle, CheckEntry, CountedEntry, Decision, KeyEntry, MaterialEntry, Raw, RootEntry,
-    UncountedEntry, EPOCH,
+    encode, Bundle, CheckEntry, CountedEntry, Decision, InputForm, KeyEntry, MaterialEntry, Raw,
+    RootEntry, UncountedEntry, EPOCH,
 };
 use super::world::{action, agent, output, World, NOON};
 use crate::derivation_note::hex;
@@ -40,7 +40,7 @@ fn bundle() -> Bundle {
     };
     let check = |name: &str| CheckEntry {
         name: name.to_string(),
-        state: "green",
+        state: CheckState::Green,
     };
     Bundle {
         epoch: EPOCH,
@@ -95,7 +95,7 @@ fn decision() -> Decision {
         epoch: EPOCH,
         author_agent: agent("dov"),
         method_cid: output("method"),
-        input_form: "raw",
+        input_form: InputForm::Raw,
         input_cid: output("input"),
         output_cid: output("output"),
         bundle_cid: BlobCid::parse(&vector("bundle").0).expect("the bundle's CID"),

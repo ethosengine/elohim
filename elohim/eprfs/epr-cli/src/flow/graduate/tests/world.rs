@@ -26,6 +26,7 @@ use super::super::location;
 use super::super::propose::{Moment, Proposal};
 use super::super::refusal::{Code, Halt, Refused, Short};
 use super::super::request::{ActionHash, AgentKey, Request};
+use super::super::witness::{HeldBundle, WitnessReader};
 use super::super::{propose_and_keep, ProposalStore};
 use crate::derivation_note::{hex, DERIVATION_DOMAIN, DERIVATION_EPOCH};
 
@@ -145,6 +146,12 @@ pub(super) struct World {
     /// The people whose membership record the reader names and hands over empty.
     pub(super) empty: BTreeSet<ActionHash>,
     pub(super) salt: [u8; 32],
+    /// The decisions that were handed over, by address.
+    pub(super) decisions: BTreeMap<BlobCid, Vec<u8>>,
+    /// The bundles, by address, and who holds them.
+    pub(super) bundles: BTreeMap<BlobCid, HeldBundle>,
+    /// The registered claim behind an agent key.
+    pub(super) claims: BTreeMap<AgentKey, Actor>,
 }
 
 /// Every read a proposal makes.
@@ -164,6 +171,10 @@ pub(super) const READS: [&str; 14] = [
     "keys of a root",
     "members of a root",
 ];
+
+/// The reads that only a witness makes.
+pub(super) const WITNESS_READS: [&str; 4] =
+    ["decision", "bundle", "claim of the author", "two heads"];
 
 impl World {
     /// The contract's full passing case, up to the proposal: Ana builds, Ben and Cleo each
@@ -274,6 +285,9 @@ impl World {
             unshown: BTreeSet::new(),
             empty: BTreeSet::new(),
             salt: [7; 32],
+            decisions: BTreeMap::new(),
+            bundles: BTreeMap::new(),
+            claims: BTreeMap::new(),
         };
         for name in ["ana", "ben", "cleo", "dov", "eli", "fay", "gus"] {
             world.admit(name);
@@ -446,7 +460,8 @@ impl World {
     }
 
     fn answer<T>(&self, name: &'static str, answer: T) -> Reading<T> {
-        assert!(READS.contains(&name), "{name} is not listed in READS");
+        let listed = READS.contains(&name) || WITNESS_READS.contains(&name);
+        assert!(listed, "{name} is not listed");
         if self.cut.contains(name) {
             Reading::Short(Short::new(name, "the reader stopped at its limit"))
         } else {
@@ -591,6 +606,33 @@ impl EvidenceReader for World {
 
     fn adopted_head(&self, channel: &str) -> Reading<Option<AdoptedHead>> {
         self.answer("adopted head", self.heads.get(channel).cloned())
+    }
+}
+
+impl WitnessReader for World {
+    fn decision(&self, cid: &BlobCid) -> Reading<Vec<u8>> {
+        self.answer("decision", self.decisions[cid].clone())
+    }
+
+    fn bundle(&self, cid: &BlobCid) -> Reading<HeldBundle> {
+        self.answer("bundle", self.bundles[cid].clone())
+    }
+
+    fn claim_of(&self, author: &AgentKey) -> Reading<Actor> {
+        self.answer("claim of the author", self.claims[author].clone())
+    }
+
+    /// The fixture's heads are `<source>@<number>`, and a source only grows.
+    fn includes(&self, later: &SourceHead, earlier: &SourceHead) -> Reading<bool> {
+        let number = |head: &SourceHead| -> Option<u32> {
+            head.head
+                .strip_prefix(&format!("{}@", head.source))?
+                .parse()
+                .ok()
+        };
+        let known = number(later).zip(number(earlier));
+        let later_holds = known.is_some_and(|(later, earlier)| later >= earlier);
+        self.answer("two heads", later_holds)
     }
 }
 

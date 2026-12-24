@@ -10,7 +10,7 @@ use elohim_epr::Reach;
 use elohim_epr_rea::participants::SignerReading;
 use elohim_epr_rea::standing::{Signer, Uncounted};
 use eprfs_core::{AdoptedHead, BlobCid, DerivationKey, MethodDescriptor};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use super::refusal::Short;
 use super::request::{ActionHash, AgentKey, Request};
@@ -147,7 +147,8 @@ pub struct WitnessPolicy {
 }
 
 /// One evidence source and the head it was read to.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SourceHead {
     pub source: String,
     pub head: String,
@@ -190,7 +191,8 @@ pub struct ClosureCheck {
     pub settled_by: Option<BlobCid>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum CheckState {
     /// Settled green.
     Green,
