@@ -1177,26 +1177,13 @@ fn feedback_recorder_check(fact: &FeedbackRecorderFact) -> Check {
     check(State::Degraded, detail, Some(cure))
 }
 
-/// Unicode's `Bidi_Control` characters: the marks, and the embedding, override and isolate
-/// controls.
-const BIDI_CONTROLS: [std::ops::RangeInclusive<char>; 4] = [
-    '\u{061C}'..='\u{061C}',
-    '\u{200E}'..='\u{200F}',
-    '\u{202A}'..='\u{202E}',
-    '\u{2066}'..='\u{2069}',
-];
-
 /// A path as one word of a POSIX shell command, so a printed cure can be pasted: bare when
 /// every byte is plain, otherwise in single quotes with an embedded quote written `'\''`.
-/// A path that is not UTF-8, or holds a control character or one of Unicode's bidirectional
-/// controls (U+061C, U+200E, U+200F, U+202A to U+202E, U+2066 to U+2069), cannot be printed
-/// safely: what a person reads would not be what a paste runs.
+/// A path that is not UTF-8, or holds a character that [`crate::printable::misleads`], cannot be
+/// printed safely: what a person reads would not be what a paste runs.
 fn shell_word(path: &Path) -> Option<String> {
     let text = path.to_str()?;
-    if text
-        .chars()
-        .any(|c| c.is_control() || BIDI_CONTROLS.iter().any(|range| range.contains(&c)))
-    {
+    if text.chars().any(crate::printable::misleads) {
         return None;
     }
     let plain = !text.is_empty()

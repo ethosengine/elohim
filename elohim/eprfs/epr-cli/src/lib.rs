@@ -36,6 +36,7 @@ pub mod payload;
 #[cfg(feature = "peer")]
 pub mod peer;
 pub mod policy_reason;
+pub(crate) mod printable;
 #[cfg(feature = "peer")]
 pub(crate) mod private_probe;
 pub mod process;
