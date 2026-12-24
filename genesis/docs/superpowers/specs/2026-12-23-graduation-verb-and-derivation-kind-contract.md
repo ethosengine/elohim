@@ -437,6 +437,9 @@ alone would protect nothing. Switching release promotion over stays the steward'
    Each record they return is checked as §6 asks of the validator.
 5. A space has a declaration, a graduation policy with its sources, and a witness policy, on the content DNA.
 6. The rulings of §9.
+7. (Proposed.) Whoever acts on a projected graduation first reconciles that projection with the network, which may hold a revocation that has not arrived.
+8. (Proposed.) The verb's reader authenticates each answer itself, and passes on none that only a storage peer vouches for.
+9. (Proposed.) The coordinator checks the graduation policy's own chain, from the declaration to the policy to `required_k`; it needs the storage form that §10, item 1 leaves open.
 
 ## 9. Rulings
 
