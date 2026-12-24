@@ -29,12 +29,19 @@ Governance influence accumulates with the contributions credited to an unclaimed
 
 Suppose the team agrees to credit DeShawn’s teaching while his presence is still unclaimed. When he claims it, the teaching already counts toward his influence. The claim itself casts no vote.
 
+## 3. Confidential mediation records — author decision
+
+The people involved ordinarily control disclosure. In the [manager story](../../../content/elohim-protocol/autonomous_entity/manager/README.md), Marcus can explain staffing pressures from aggregate figures without opening a coworker’s mediation notes.
+
+When justice requires it, an independently selected council with constitutional authority can compel a limited inspection over a participant’s objection. The council must record why inspection is necessary, notify the parties and limit access to the smallest relevant excerpt. Each access leaves an auditable record. The collective can learn the outcome while the testimony stays private. Severe harm invokes the protective duties appropriate to the setting.
+
+**Open question about a repeat veto.** The parties can challenge disclosure. If a council has already decided an appeal over a veto, what effect does that ruling have on a renewed objection to the same inspection?
+
 ## Proposals still under review
 
 | Where the stories disagree | Recommended decision | How a reader could check it |
 | --- | --- | --- |
 | How should the team weigh work established through different witnesses? | Once the contribution is agreed and reconciled, give it the same weight regardless of how it was witnessed. Keep a worker’s basic vote regardless of documentation. Allow a challenge before a disputed count affects pay or a vote. | DeShawn teaches the same skill on two shifts. Only one has a camera. The same accepted contribution earns the same credit. |
-| The [manager](../../../content/elohim-protocol/autonomous_entity/manager/README.md) sees aggregate information. A collective decision may open a private mediation record. | Give the people involved control of routine disclosure. For a contested appeal, name an independent panel in advance. Require a recorded reason, the smallest relevant excerpt and notice to the parties. Publish the outcome without the file. | Marcus can explain staffing pressure without reading a coworker’s mediation notes. Parties can challenge a disclosure. |
 | [Tanya](../../../content/elohim-protocol/value_scanner/vulnerable_temporary/README.md) needs urgent help. Revealing her location could expose her children. Marcus’s agent has a designated care contact in a different story. | Show saved resources offline. Let Tanya choose the recipient, content and timing of each request. Offer an optional, revocable advance instruction with a named contact and specific trigger. Without one, ask first. A risk score alone gives no permission. | Looking up a shelter sends nothing. Requesting food reveals no address. A cancelled instruction cannot trigger an alert. Check that the neighbor chose Tommy before sending him a warning. |
 | [Sarah’s phone](../../../content/elohim-protocol/public_observer/epic.md) recognizes Emma’s bus before Sarah joins other parents. | Match an expressly selected route on the family device. Show how it got there. Ask separately before sharing anything with other parents. | Declining coordination still lets Sarah follow the agenda and speak. The meeting service never needs Emma’s name. |
 | The [mutual](../../../content/elohim-protocol/autonomous_entity/mutual/epic-elohim-mutual.md) promises an audit. A migrant in [Global Orchestra](../../../content/elohim-protocol/global-orchestra.md) wants to share skills. Both could expose a private history. | Publish aggregate patterns. Show individuals which evidence a reviewer or prospective employer requests and why. Let a nurse show a qualification without publishing a journey. | A neighbor can question settlement patterns without seeing a roof claim. A clinic can verify a skill without learning a home address. |
