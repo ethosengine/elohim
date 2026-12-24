@@ -5517,7 +5517,7 @@ peer landing included. After a restart it announces nothing. Measured on 2026-12
 
 - **First, the warning**: `epr peer status` and the daemon log say how full each list is, from 50 % what to do.
 - **Second, readers** that fold a list split by age. **Third, writers** that split it, behind a switch that starts off. Readers must be
-  on every device before any writer is switched on. A stop is always kept in the part each fold reads.
+  on every device before any writer is switched on.
 - **If time runs out**: stop offering old berth records. Dropping those over 7 days old takes Shem's list to about 8,800 events.
 
 **Done when** a list over 30,616 events crosses between two devices, and a stop recorded after that arrives.
