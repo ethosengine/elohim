@@ -31,6 +31,38 @@ fn valid_record(details: Option<Details>) -> Result<Option<Record>, &'static str
     }
 }
 
+/// The oldest valid Commitment record with this content. A delete aimed at one is
+/// ignored, as in [`read_valid_record`].
+pub(crate) fn read_commitment_entry(entry_hash: &EntryHash) -> ExternResult<Option<Record>> {
+    let expected: ScopedEntryDefIndex = UnitEntryTypes::Commitment.try_into()?;
+    for options in [GetOptions::local(), GetOptions::network()] {
+        let details = get_details(entry_hash.clone(), options)?;
+        let record = oldest_commitment(details, expected.zome_index, expected.zome_type);
+        if record.is_some() {
+            return Ok(record);
+        }
+    }
+    Ok(None)
+}
+
+fn oldest_commitment(
+    details: Option<Details>,
+    zome: ZomeIndex,
+    index: EntryDefIndex,
+) -> Option<Record> {
+    let Some(Details::Entry(EntryDetails { entry, actions, .. })) = details else {
+        return None;
+    };
+    actions
+        .into_iter()
+        .map(|create| Record::new(create, RecordEntry::Present(entry.clone())))
+        .filter(|record| is_commitment_create(record, zome, index))
+        .min_by_key(|record| {
+            let written = record.action().timestamp();
+            (written, record.action_address().clone())
+        })
+}
+
 /// Resolve one exact action, preserving its signature and entry bytes.
 #[hdk_extern]
 pub fn get_commitment_record(action_hash: ActionHash) -> ExternResult<Option<Record>> {
@@ -145,6 +177,56 @@ mod tests {
             ZomeIndex(0),
             EntryDefIndex(8)
         ));
+    }
+
+    #[test]
+    fn content_is_read_from_its_oldest_valid_create_and_a_delete_does_not_hide_it() {
+        let bytes = AppEntryBytes::try_from(SerializedBytes::from(UnsafeBytes::from(vec![0xc0])));
+        let entry = Entry::App(bytes.unwrap());
+        let create = |index, at: i64| {
+            let data = ActionData::Create(CreateData {
+                entry_type: EntryType::App(AppEntryDef::new(
+                    EntryDefIndex(index),
+                    ZomeIndex(0),
+                    EntryVisibility::Public,
+                )),
+                entry_hash: EntryHash::from_raw_32(vec![4; 32]),
+            });
+            let mut action = fixture(data, RecordEntry::NotStored).action().clone();
+            action.header.timestamp = Timestamp::from_micros(at);
+            let hash = ActionHash::from_raw_32(vec![at as u8; 32]);
+            SignedActionHashed::with_presigned(
+                ActionHashed::with_pre_hashed(action, hash),
+                Signature([0; 64]),
+            )
+        };
+        let read = |actions, rejected_actions, deletes| {
+            let details = Details::Entry(EntryDetails {
+                entry: entry.clone(),
+                actions,
+                rejected_actions,
+                deletes,
+                updates: vec![],
+                entry_dht_status: EntryDhtStatus::Dead,
+            });
+            oldest_commitment(Some(details), ZomeIndex(0), EntryDefIndex(8))
+                .map(|record| record.action().timestamp().as_micros())
+        };
+        let delete = fixture(
+            ActionData::Delete(DeleteData {
+                deletes_address: ActionHash::from_raw_32(vec![5; 32]),
+                deletes_entry_address: EntryHash::from_raw_32(vec![4; 32]),
+            }),
+            RecordEntry::NotStored,
+        );
+        let deletes = vec![delete.signed_action().clone()];
+        let creates = vec![create(8, 7), create(8, 5), create(7, 3)];
+        assert_eq!(read(creates, vec![create(8, 1)], deletes), Some(5));
+        assert_eq!(read(vec![], vec![create(8, 1)], vec![]), None);
+        assert_eq!(
+            oldest_commitment(None, ZomeIndex(0), EntryDefIndex(8)),
+            None
+        );
     }
 
     #[test]

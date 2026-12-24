@@ -529,22 +529,11 @@ pub fn get_human_by_agent_key(agent_key: AgentPubKey) -> ExternResult<Option<Hum
                 invalid_binding = true;
                 continue;
             }
-            if let Some(record) = get(action_hash.clone(), GetOptions::default())? {
-                if let Some(human) = record.entry().to_app_option::<Human>().ok().flatten() {
-                    return Ok(Some(HumanOutput {
-                        action_hash,
-                        human: imagodei_types::Human {
-                            id: human.id,
-                            display_name: human.display_name,
-                            bio: human.bio,
-                            affinities: human.affinities,
-                            profile_reach: human.profile_reach,
-                            location: human.location,
-                            created_at: human.created_at,
-                            updated_at: human.updated_at,
-                        },
-                    }));
-                }
+            // A verified link whose Human cannot be read is an error, never "no
+            // Human": the caller would create a second one.
+            match human_output(action_hash)? {
+                Some(human) => return Ok(Some(human)),
+                None => invalid_binding = true,
             }
         }
     }
@@ -771,6 +760,27 @@ pub fn get_human_root_evidence(action_hash: ActionHash) -> ExternResult<HumanRoo
     })
 }
 
+/// The Human a root names, or `None` when no valid record of one can be read.
+fn human_output(action_hash: ActionHash) -> ExternResult<Option<HumanOutput>> {
+    let details = details_own_store_first(action_hash.clone())?;
+    let human = human_root_record(details)
+        .ok()
+        .and_then(|record| record.entry().to_app_option::<Human>().ok().flatten());
+    Ok(human.map(|human| HumanOutput {
+        action_hash,
+        human: imagodei_types::Human {
+            id: human.id,
+            display_name: human.display_name,
+            bio: human.bio,
+            affinities: human.affinities,
+            profile_reach: human.profile_reach,
+            location: human.location,
+            created_at: human.created_at,
+            updated_at: human.updated_at,
+        },
+    }))
+}
+
 /// Get Human by ID
 #[hdk_extern]
 pub fn get_human_by_id(id: String) -> ExternResult<Option<HumanOutput>> {
@@ -782,23 +792,7 @@ pub fn get_human_by_id(id: String) -> ExternResult<Option<HumanOutput>> {
 
     if let Some(link) = links.first() {
         if let Some(action_hash) = link.target.clone().into_action_hash() {
-            if let Some(record) = get(action_hash.clone(), GetOptions::default())? {
-                if let Some(human) = record.entry().to_app_option::<Human>().ok().flatten() {
-                    return Ok(Some(HumanOutput {
-                        action_hash,
-                        human: imagodei_types::Human {
-                            id: human.id,
-                            display_name: human.display_name,
-                            bio: human.bio,
-                            affinities: human.affinities,
-                            profile_reach: human.profile_reach,
-                            location: human.location,
-                            created_at: human.created_at,
-                            updated_at: human.updated_at,
-                        },
-                    }));
-                }
-            }
+            return human_output(action_hash);
         }
     }
 

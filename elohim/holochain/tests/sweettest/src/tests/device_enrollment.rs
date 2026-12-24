@@ -297,6 +297,10 @@ impl Attacks {
                 ops.push(ChainOp::CreateLink(signed));
             }
             ActionData::DeleteLink(_) => ops.push(ChainOp::DeleteLink(signed)),
+            ActionData::Delete(_) => {
+                ops.push(ChainOp::DeleteRecord(signed.clone()));
+                ops.push(ChainOp::DeleteEntry(signed));
+            }
             _ => unreachable!(),
         }
         let store = c.get_dht_store(cell.dna_hash()).unwrap();
@@ -413,6 +417,25 @@ impl Attacks {
             deleted += 1;
         }
         deleted
+    }
+    /// Deletes `target`, a record that another agent wrote.
+    async fn delete_record(
+        &mut self,
+        c: &SweetConductor,
+        attacker: &SweetCell,
+        target: ActionHash,
+        content: EntryHash,
+    ) {
+        self.write(
+            c,
+            attacker,
+            ActionData::Delete(DeleteData {
+                deletes_address: target,
+                deletes_entry_address: content,
+            }),
+            None,
+        )
+        .await;
     }
 }
 
@@ -2279,5 +2302,54 @@ async fn device_enrollment_proof() -> Result<()> {
         )
         .await
         .is_err());
+
+    // Another agent's delete hides neither a Human nor a Commitment.
+    attacks
+        .delete_record(
+            &c,
+            &cells[1].1,
+            second_binding.action_hash.clone(),
+            second_binding.entry_hash.clone(),
+        )
+        .await;
+    let read: Option<serde_json::Value> = c
+        .call(
+            &cells[0].1.zome("mishpat"),
+            "get_commitment",
+            second_binding.entry_hash.to_string(),
+        )
+        .await;
+    assert!(read.is_some());
+    let chain = c
+        .get_agent_source_chain(cells[0].0.agent_pubkey(), cells[0].0.dna_hash())
+        .await;
+    let records = chain.query(ChainQueryFilter::default()).await.unwrap();
+    let root = records
+        .iter()
+        .find(|record| record.action_address() == &human)
+        .unwrap();
+    Attacks::default()
+        .delete_record(
+            &c,
+            &cells[1].0,
+            human.clone(),
+            root.action().entry_hash().unwrap().clone(),
+        )
+        .await;
+    let mine: Option<HumanOutput> = c
+        .call(&cells[0].0.zome("imagodei"), "get_my_human", ())
+        .await;
+    assert_eq!(mine.unwrap().action_hash, human);
+    let again: ActionHash = c
+        .call(
+            &cells[0].0.zome("imagodei"),
+            "create_human",
+            serde_json::json!({
+                "id": "a-second-human", "display_name": "Matthew", "bio": null,
+                "affinities": [], "profile_reach": "public", "location": null
+            }),
+        )
+        .await;
+    assert_eq!(again, human);
     Ok(())
 }

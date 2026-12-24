@@ -484,8 +484,8 @@ pub struct GetCommitmentOutput {
 /// record together with its `action_hash` — the anchor elohim-storage writes as
 /// `dht_anchor_hash`. Used by `ConductorCommitmentFetcher::fetch` (Slice 2b T1).
 ///
-/// `get(EntryHash, ..)` returns the oldest live record for the content address;
-/// Immutability does not imply one authoring act: different authors may create
+/// Returns the oldest valid record for the content address, whatever delete is
+/// aimed at it: this DNA never deletes a Commitment. Immutability does not imply one authoring act: different authors may create
 /// identical bytes. Use `get_commitment_record` for exact provenance.
 /// `None` when the entry is not yet on this conductor's DHT view.
 #[hdk_extern]
@@ -496,7 +496,7 @@ pub fn get_commitment(cid: String) -> ExternResult<Option<GetCommitmentOutput>> 
         )))
     })?;
 
-    let Some(record) = get(entry_hash.clone(), GetOptions::default())? else {
+    let Some(record) = commitment_record::read_commitment_entry(&entry_hash)? else {
         return Ok(None);
     };
 

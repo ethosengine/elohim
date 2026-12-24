@@ -9,7 +9,7 @@ decisionPoints:
   sourceLocation:
     file: src/commitment_record.rs
     modulePath: commitment_record::get_commitment_record
-    line: 35
+    line: 68
   summary: Exact ActionHash coordinator read preserving signed Record for independent acting-node authentication.
     No new entries, heads or authority.
   concernIds:
@@ -80,12 +80,15 @@ decisionPoints:
   - path: elohim/holochain/dna/mishpat/zomes/mishpat/src/commitment_record.rs
     testName: a_read_requires_valid_and_ignores_deletes
     kind: unit
+  - path: elohim/holochain/dna/mishpat/zomes/mishpat/src/commitment_record.rs
+    testName: content_is_read_from_its_oldest_valid_create_and_a_delete_does_not_hide_it
+    kind: unit
 - name: is_commitment_create
   kind: pure-decision-predicate
   sourceLocation:
     file: src/commitment_record.rs
     modulePath: commitment_record::is_commitment_create
-    line: 78
+    line: 110
   summary: 'Private shape predicate bound only inside exact signed readback: Create, current scoped Commitment
     app type, public visibility and present app entry. This shape check alone proves no signature or authority.'
   concernIds:

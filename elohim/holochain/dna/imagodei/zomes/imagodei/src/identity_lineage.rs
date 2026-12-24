@@ -21,7 +21,9 @@
 
 use crate::details_own_store_first;
 use hdk::prelude::*;
-use imagodei_integrity::{EntryTypes, KeyRotation, LinkTypes, RecoveryAuthority, StringAnchor};
+use imagodei_integrity::{
+    EntryTypes, KeyRotation, LinkTypes, RecoveryAuthority, StringAnchor, UnitEntryTypes,
+};
 
 // =============================================================================
 // Pure logic (unit-testable without an HDK runtime) — mirrors the recovery_v2
@@ -88,14 +90,21 @@ pub fn chain_root_of(start: &AgentPubKey, edges: &[VersionEdge]) -> AgentPubKey 
 /// merge-reconcile follow-on (dormant until real rotation produces multi-tip
 /// DAGs): genesis/data/timeline/backlog/identity-chain-merge-reconcile-kinship-lineage.md
 pub fn chain_head_of(root: &AgentPubKey, edges: &[VersionEdge]) -> AgentPubKey {
-    if edges.is_empty() {
-        return root.clone();
+    // An edge that does not connect to the root says nothing about this chain.
+    let mut reached = vec![root.clone()];
+    let mut next = 0;
+    while let Some(key) = reached.get(next).cloned() {
+        for edge in edges.iter().filter(|e| e.superseded_key == key) {
+            if !reached.contains(&edge.new_key) {
+                reached.push(edge.new_key.clone());
+            }
+        }
+        next += 1;
     }
-    // Tips = new_keys never appearing as a superseded_key.
-    let mut tips: Vec<AgentPubKey> = edges
-        .iter()
-        .filter(|e| !edges.iter().any(|o| o.superseded_key == e.new_key))
-        .map(|e| e.new_key.clone())
+    // Tips = reached keys never appearing as a superseded_key.
+    let mut tips: Vec<AgentPubKey> = reached
+        .into_iter()
+        .filter(|key| !edges.iter().any(|o| &o.superseded_key == key))
         .collect();
     tips.sort_by(|a, b| a.get_raw_39().cmp(b.get_raw_39()));
     tips.dedup();
@@ -106,16 +115,42 @@ pub fn chain_head_of(root: &AgentPubKey, edges: &[VersionEdge]) -> AgentPubKey {
 // HDK wrappers (resolve DHT links → delegate to the walk). Read-only.
 // =============================================================================
 
+/// The valid rotations that links of `link_type` on `anchor` name. Deletes of the
+/// links are ignored like deletes of the rotations: this DNA makes neither.
+fn linked_rotations(anchor: StringAnchor, link_type: LinkTypes) -> ExternResult<Vec<KeyRotation>> {
+    let anchor_hash = hash_entry(&EntryTypes::StringAnchor(anchor))?;
+    let query = LinkQuery::try_new(anchor_hash, link_type)?;
+    let expected: ScopedEntryDefIndex = UnitEntryTypes::KeyRotation.try_into()?;
+    let mut rotations = Vec::new();
+    for (create, _) in get_links_details(query, GetStrategy::default())?.into_inner() {
+        let ActionData::CreateLink(link) = &create.action().data else {
+            continue;
+        };
+        if let Some(action_hash) = link.target_address.clone().into_action_hash() {
+            rotations.extend(valid_rotation(
+                details_own_store_first(action_hash)?,
+                &expected,
+            ));
+        }
+    }
+    Ok(rotations)
+}
+
 /// The rotation a link names. It counts only when its record is reported Valid;
 /// a delete aimed at it is ignored, because this DNA never deletes a rotation.
 /// A record not found yet, or of another type, is skipped.
-fn valid_rotation(details: Option<Details>) -> Option<KeyRotation> {
+fn valid_rotation(details: Option<Details>, expected: &ScopedEntryDefIndex) -> Option<KeyRotation> {
     match details? {
         Details::Record(RecordDetails {
             record,
             validation_status: ValidationStatus::Valid,
             ..
-        }) => record.entry().to_app_option().ok().flatten(),
+        }) if matches!(&record.action().data, ActionData::Create(CreateData {
+            entry_type: EntryType::App(def), ..
+        }) if def.zome_index == expected.zome_index && def.entry_index == expected.zome_type) =>
+        {
+            record.entry().to_app_option().ok().flatten()
+        }
         _ => None,
     }
 }
@@ -126,19 +161,11 @@ fn valid_rotation(details: Option<Details>) -> Option<KeyRotation> {
 /// `new_agent_pubkey` of a rotation — its `superseded_agent_pubkey` is the parent.
 fn resolve_version_parents(key: &AgentPubKey) -> ExternResult<Vec<AgentPubKey>> {
     let anchor = StringAnchor::new("agent_rotation", &key.to_string());
-    let anchor_hash = hash_entry(&EntryTypes::StringAnchor(anchor))?;
-    let query = LinkQuery::try_new(anchor_hash, LinkTypes::AgentToKeyRotation)?;
-    let links = get_links(query, GetStrategy::default())?;
-
-    let mut parents = Vec::with_capacity(links.len());
-    for link in links {
-        if let Some(action_hash) = link.target.clone().into_action_hash() {
-            if let Some(rotation) = valid_rotation(details_own_store_first(action_hash)?) {
-                parents.push(rotation.superseded_agent_pubkey);
-            }
-        }
-    }
-    Ok(parents)
+    Ok(linked_rotations(anchor, LinkTypes::AgentToKeyRotation)?
+        .into_iter()
+        .filter(|rotation| &rotation.new_agent_pubkey == key)
+        .map(|rotation| rotation.superseded_agent_pubkey)
+        .collect())
 }
 
 /// The immediate version-parents (superseded keys) of `agent`. Empty ⇒ genesis.
@@ -177,21 +204,14 @@ pub fn identity_chain_root(agent: AgentPubKey) -> ExternResult<AgentPubKey> {
 #[hdk_extern]
 pub fn identity_head(human_agent_pubkey: AgentPubKey) -> ExternResult<AgentPubKey> {
     let anchor = StringAnchor::new("current_agent", &human_agent_pubkey.to_string());
-    let anchor_hash = hash_entry(&EntryTypes::StringAnchor(anchor))?;
-    let query = LinkQuery::try_new(anchor_hash, LinkTypes::HumanToCurrentAgent)?;
-    let links = get_links(query, GetStrategy::default())?;
-
-    let mut edges: Vec<VersionEdge> = Vec::with_capacity(links.len());
-    for link in links {
-        if let Some(action_hash) = link.target.clone().into_action_hash() {
-            if let Some(rotation) = valid_rotation(details_own_store_first(action_hash)?) {
-                edges.push(VersionEdge {
-                    new_key: rotation.new_agent_pubkey,
-                    superseded_key: rotation.superseded_agent_pubkey,
-                });
-            }
-        }
-    }
+    let edges: Vec<VersionEdge> = linked_rotations(anchor, LinkTypes::HumanToCurrentAgent)?
+        .into_iter()
+        .filter(|rotation| rotation.human_agent_pubkey == human_agent_pubkey)
+        .map(|rotation| VersionEdge {
+            new_key: rotation.new_agent_pubkey,
+            superseded_key: rotation.superseded_agent_pubkey,
+        })
+        .collect();
     Ok(chain_head_of(&human_agent_pubkey, &edges))
 }
 
@@ -437,20 +457,30 @@ mod tests {
             deletes_address: ActionHash::from_raw_36(vec![5; 36]),
             deletes_entry_address: entry_hash,
         }));
-        let read = |validation_status, deletes| {
-            valid_rotation(Some(Details::Record(RecordDetails {
-                record: record.clone(),
-                validation_status,
-                deletes,
-                updates: vec![],
-            })))
+        let of_type = |index| ScopedEntryDefIndex {
+            zome_index: ZomeIndex(0),
+            zome_type: EntryDefIndex(index),
+        };
+        let read_as = |validation_status, deletes, expected| {
+            valid_rotation(
+                Some(Details::Record(RecordDetails {
+                    record: record.clone(),
+                    validation_status,
+                    deletes,
+                    updates: vec![],
+                })),
+                &expected,
+            )
             .map(|r| r.new_agent_pubkey)
         };
+        let read = |status, deletes| read_as(status, deletes, of_type(0));
         assert_eq!(read(ValidationStatus::Valid, vec![]), Some(key(2)));
         assert_eq!(read(ValidationStatus::Valid, vec![delete]), Some(key(2)));
         assert_eq!(read(ValidationStatus::Rejected, vec![]), None);
         assert_eq!(read(ValidationStatus::Abandoned, vec![]), None);
-        assert!(valid_rotation(None).is_none());
+        // An entry of another type that also decodes is not a rotation.
+        assert_eq!(read_as(ValidationStatus::Valid, vec![], of_type(1)), None);
+        assert!(valid_rotation(None, &of_type(0)).is_none());
     }
 
     #[test]
@@ -477,6 +507,13 @@ mod tests {
         let edges = vec![edge(2, 1), edge(3, 2)];
         // From the stable anchor (genesis), head is the tip K2(3).
         assert_eq!(chain_head_of(&key(1), &edges), key(3));
+    }
+
+    #[test]
+    fn an_edge_that_does_not_connect_to_the_root_moves_no_head() {
+        assert_eq!(chain_head_of(&key(9), &[edge(2, 1)]), key(9));
+        // Byte order would choose 2; it is no part of the chain 8 → 9.
+        assert_eq!(chain_head_of(&key(8), &[edge(9, 8), edge(2, 1)]), key(9));
     }
 
     #[test]
