@@ -24,13 +24,13 @@ The historical memory replay gave the ordinary handoff 11/12 and the rebalanced 
 
 ## Low-scoring guides
 
-Two independent readers preferred each of the four adopted revisions. These pairs used new reading copies in opposite orders. The first three guides in the table kept the same ease score. The concrete gains appear in the task ratings below.
+Two independent readers preferred each of the four adopted revisions. These pairs used new reading copies in opposite orders. The first two guides in the table kept the same ease score. The concrete gains appear in the task ratings below.
 
 | Guide | Ease, first and reverse | Task, first and reverse | First reading and limit |
 | --- | --- | --- | --- |
 | Design assets | 4 → 4, 4 → 4 | 2 → 4, 3 → 4 | Stage the export elsewhere and compare tokens before replacing anything. Keep the backup through preview checks. The designer still needs to confirm the font source. |
 | Conductor image | 3 → 3, 3 → 3 | 3 → 4, 3 → 4 | Follow the same pin across all three hops. A feature branch cannot establish rollout. The reader could prepare the change but needed a pointer to the landing procedure. |
-| Runtime manifests | 4 → 4, 4 → 4 | 3 → 5, 3 → 5 | The reader could distinguish local verification from a preview that contacts Prometheus. Checking the active count still takes a lookup. |
+| Runtime manifests | 3 → 4, 3 → 4 | 3 → 5, 2 → 5 | A reader recovered all eight fields and the rounding rule. The comparison readers could distinguish CPU requests from limits and local verification from a network preview. The shared budget edit order remains unclear. |
 | Sweettest | 3 → 4, 3 → 4 | 3 → 5, 3 → 5 | The first proposal lost the packing procedure. After repair a fresh reader could select Lamad and check that its cross-agent case ran. All three readers wanted the example to carry the single-suite flag through to the command. |
 
 The first Sweettest reading exposed the missing way to locate the pool slot. We discarded that draft’s comparison and restarted with the repaired text. The other guides still have tradeoffs. A shorter procedure was easier to copy, especially on a clean machine. It also made it easier to overlook local changes, the actual destination or the difference between preparing and deploying a build.

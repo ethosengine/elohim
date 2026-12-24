@@ -33,11 +33,22 @@ CPU limits), and Gertrude/Susan/Eve (3000m CPU limits). Their existing justifica
 exception; absent request dimensions use the archetype floor. Request exceptions below that
 floor or above a declared limit are refused.
 
-Rendering emits Mi/m strings. Verification compares equivalent quantities (8Gi equals 8192Mi),
-preserving the fleet's existing spellings and all dollar-prefixed comments. The eight split
-fields use floor arithmetic, 5/8 memory and 1/2 CPU for conductor, remainder for storage, checked
-byte-for-byte against the existing bash splitter. Missing limits pass through as empty strings;
-a manifest without any envelope emits `{}`.
+The renderer expresses memory in Mi and CPU in millicores (m).
+Verification compares equivalent quantities (8Gi equals 8192Mi) and
+leaves the fleet’s original spelling and dollar-prefixed comments intact.
+
+The renderer subtracts delegated quotas from the limits before dividing
+what remains. Requests come from the archetype floor or a pinned override.
+Check all eight fields against `render_envelope` in `bridges/k8s/src/lib.rs`.
+
+| Resource | Conductor request | Conductor limit |
+| --- | --- | --- |
+| Memory | 5/8 of the request | 5/8 of the remaining limit |
+| CPU | 1/2 of the request | 3/4 of the remaining limit |
+
+The conductor’s share rounds down. Storage gets the remainder in each
+case. A missing limit yields an empty string. A manifest without an
+envelope emits `{}`.
 
 When changing resources, edit the manifest, run `render`, update the deployment's CID and
 resource values deliberately, then run `verify` and `just gate k8s-bridge`. Use a superseding

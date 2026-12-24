@@ -24,7 +24,7 @@ We froze the 266 files in the December 23 inventory from the main checkout. The 
 
 We measured each frozen file with the same EPR reading-load profile, version 1. We rescanned changed files and checked unchanged bytes by digest. Seven peaks fell. Four stayed level. The only peak above five in either inventory was a directory listing in the DTPR guide. The reader could build the page. We kept the listing.
 
-The [epic review](epics.md) records the choices that survived and the points that need authors. The [guide review](guides.md) follows instructions into the implementation. Two readers preferred each adopted edition in opposite orders. Across the 22 comparisons, ease rose 15 times and held steady seven times. Equal ease required a concrete improvement. Five works used prior ballots on identical texts. Six received new comparisons. No preference vote establishes that a service works.
+The [epic review](epics.md) records the choices that survived and the points that need authors. The [guide review](guides.md) follows instructions into the implementation. Two readers preferred each adopted edition in opposite orders. Across the 22 comparisons, ease rose 17 times and held steady five times. Equal ease required a concrete improvement. Five works used prior ballots on identical texts. Six received new comparisons. No preference vote establishes that a service works.
 
 ## Where review changed the outcome
 
