@@ -359,9 +359,10 @@ export function withoutPaths(text, drop) {
  * what the gate runs. `ordinary(base, run, governed, inventoryAt)` is today's per-gate governance check with the
  * governance paths taken out of the diff. `recipe` is a root-just gate's recipe name. `binding(row)`
  * is whether a typed row is bound; `noted(row)` is whether an untyped one carries a signed build note
- * that would bind it, which marks a refusal and changes none. `rewritten(run)` is the live fence's
- * question whether this checkout replaces or grafts commits; `versionLost()` whether a `just --version`
- * failed. The `programs` half compared here is a proposal, not ruled, so an admission is `proposed-admit`.
+ * that would bind it, which marks a refusal and changes none. `held(row)` is heldDerivation (gate-evidence.mjs):
+ * the native reader could not judge that typed row, so it is absent here as it is for reusableHit.
+ * `rewritten(run)` is the live fence's question whether this checkout replaces or grafts commits;
+ * `versionLost()` whether a `just --version` failed. The `programs` half compared here is a proposal, not ruled, so an admission is `proposed-admit`.
  *
  * A read that failed is no refusal of one row (design 2.2 step 6): once `unread` holds its cause, this
  * reading admits nothing and every refusal of it is of step `read`. After the destination is read, any
@@ -371,7 +372,7 @@ export function withoutPaths(text, drop) {
  * exits 0 with empty or damaged text. The live decision trusts the same programs in the same way.
  */
 export function pushFenceReading({ root, env, spawn, head, project, key, inputs, candidates, recipe = null,
-  reader, inventory, ordinary, eligible, admit, binding, noted, rewritten, versionLost }) {
+  reader, inventory, ordinary, eligible, admit, binding, noted, held, rewritten, versionLost }) {
   const at = { head, tip: pushDestination(env.GATE_PUSH_REFS, head), reader: reader?.cid, source: reader?.commit };
   let unread = null;
   let strict = false;
@@ -434,8 +435,11 @@ export function pushFenceReading({ root, env, spawn, head, project, key, inputs,
     if (ends.every(objectId) && !ranges.has(ends.join(' '))) changes(...ends);
     const known = ranges.get(ends.join(' '));
     if (known && args[1] === '--raw') return { status: 0, stdout: known.text, stderr: '' };
-    if (known && args[1] === '--name-only' && !args.includes('-z') && !known.names.some(name => name.includes('\n'))) {
-      return { status: 0, stdout: known.names.map(name => `${name}\n`).join(''), stderr: '' };
+    if (known && args[1] === '--name-only' && !args.includes('-z')) {
+      // The live selector's own read: Git quotes some names there, and spawnSync cuts it at its default
+      // 1 MiB. Where that text may differ from this one, the range has no answer here.
+      const stdout = known.names.map(name => `${name}\n`).join('');
+      if (stdout.length <= 1024 * 1024 && !known.names.some(name => /[^ -~]|["\\]/.test(name))) return { status: 0, stdout, stderr: '' };
     }
     unread ??= 'git diff (a range that has no full answer)';
     return { status: 1, stdout: '', stderr: '' };
@@ -481,8 +485,10 @@ export function pushFenceReading({ root, env, spawn, head, project, key, inputs,
     return refuse('reader', `${over}reader release ${reader.cid} from ${reader.commit} not on the destination`, crossing);
   }
   // Signed rows first, as reusableHit tries them; the rest keep the order of the store.
-  const matching = candidates.filter(row => row.source === 'sibling' && row.project === project && row.closure === key)
+  const listed = candidates.filter(row => row.source === 'sibling' && row.project === project && row.closure === key)
     .sort((a, b) => (b.derivation != null) - (a.derivation != null));
+  // A held row that is red, or whose build note is refused, is still evidence against the closure.
+  const matching = listed.filter(row => row.success !== true || signedBuildRefusal(row) || !held(row));
   // A refused build note contests the row on every range, not only where a binding is asked for: the
   // reader holds evidence against it. A held one reads as absent.
   if (!matching.length || matching.some(row => row.success !== true || row.derivationRefused != null || signedBuildRefusal(row))) {

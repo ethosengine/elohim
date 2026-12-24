@@ -44,7 +44,7 @@ ends the reading:
   counts as one, although live reuse would go on to the sibling.
 
 Signed rows are tried before the others, as live reuse tries them. So the shadow undercounts on purpose, when several
-siblings hold a row and when an own green sits at another commit.
+siblings hold a row and when live reuse did not take an own green.
 
 A table that could not be read at the destination is not an absent one: that reading is `unobserved`, and the next
 gate asks again.
@@ -57,7 +57,8 @@ bytes of every path both name.
 
 Today's checks are shown the range the rule read. They see a renamed file under both names, where the live selector sees
 the new one. A carried row is refused, because the check that admits one reads inventories the shadow does not watch.
-Both only lower the count.
+Both only lower the count. A range with a name Git would quote, or with more names than the live selector can read
+(1 MiB), is a failed read here, because the live selector would see other text or none.
 
 Not covered, because the live decision rests on the same ground:
 
@@ -68,14 +69,15 @@ Not covered, because the live decision rests on the same ground:
 
 So a count of admissions holds only as far as they do.
 
-Two readings are too strict, so a count of refusals is too high until they are repaired:
+**A usable green of this workspace's own is no answer about the sibling's row.** When the live decision reused such a
+green, the ordinary checks are asked about the sibling's row without it. A local red still refuses the row, and so does
+the selector at the row's own commit. An own green that live reuse did not take is left in, so its refusal still counts:
+where live accepts it and then refuses it, live runs the gate whatever a sibling holds.
 
-- when this workspace has a usable green of its own, the sibling's row is recorded as refused by the ordinary reuse
-  checks, though none refused it;
-- a typed row that is held, not refused, blocks another sibling's healthy green here. Live reuse treats it as absent.
-
-Three guards are right and have no test of their own: the private `reads` and `closures` maps of the shadow's recipe
-state, and the watched process handed to the tree view's inventory.
+**A typed row that is held is absent**, as it is for live reuse: the native reader does not know its note epoch or
+signature scheme. It neither blocks another sibling's green nor stands as one, so a reading with only held rows refuses as
+`no uncontested sibling green`. A row that is refused or red still ends the reading, and so does a held row that is red or
+whose signed build note is refused.
 
 A reading prepares no Task. Whether a typed row is bound is known only when the live decision has already worked out
 this gate's native pair, or for the corpus, whose driver is one file. Otherwise the reading is `unobserved`. A gate that

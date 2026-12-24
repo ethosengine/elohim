@@ -19,7 +19,7 @@ import { filterChanged } from './ci-ignore.mjs';
 import { COST_FIELDS, classifyFailure, recordCycle, subjectFor } from './gate-cycle.mjs';
 import { CI_BRANCH_PATTERN, costOf, deferDecision, formatExpectation, readCycleUnion } from './gate-cost.mjs';
 import {
-  ageOf, attestedOutputParses, buildRefBinOf, changedDuringRun, computedBinding, ownDerivation, deviceRoot, dirtyPaths, emitGateUse, emitGateVerdict, findEvidence, gateEvidence, gateKeyMaterial, gateKeyMaterials, isHabitAtom, isSiblingGovernancePath, patternDigest, recordEvidence, resolveBin, reusableHit,
+  ageOf, attestedOutputParses, buildRefBinOf, changedDuringRun, computedBinding, ownDerivation, deviceRoot, dirtyPaths, emitGateUse, emitGateVerdict, findEvidence, gateEvidence, gateKeyMaterial, gateKeyMaterials, heldDerivation, isHabitAtom, isSiblingGovernancePath, patternDigest, recordEvidence, resolveBin, reusableHit,
   governanceChangeAt, rewrittenHistory, selfAgentId, siblingAnswerRefusal, siblingGovernanceChange, siblingVerdicts, stepFingerprints,
   deviceEprRow,
 } from './gate-evidence.mjs';
@@ -2695,6 +2695,12 @@ export function runProject(project, printOnly, namesOnly, {
         else if (!pair || pair.why) throw new Error('typed row: its native Task was not prepared for a reading');
         return computedBinding(row, pair);
       };
+      // The question is about the sibling's row. An own green the live decision reused says nothing of that
+      // row, so the greens here are left out; a local red stays and refuses. An own green live did not
+      // reuse stays too: where live refused it last, live runs the gate whatever the sibling holds.
+      const ownStands = decision.reuse && decision.independence !== 'sibling';
+      const aboutSibling = ownStands
+        ? { ...evidence, rows: evidence.rows.filter(own => own.attestation?.success !== true) } : evidence;
       // One private recipe state and one private selection budget around every read the rule makes: a
       // cut or filtered answer in here is then never one a later gate's live decision finds.
       const result = withPrivateRecipeState(versionLost => withPrivateSelectBudget(() => pushFenceReading({
@@ -2723,12 +2729,13 @@ export function runProject(project, printOnly, namesOnly, {
         // Only a typed row can be bound. The note on an untyped one is said beside the refusal.
         binding: row => bind(row).ok,
         noted: row => signedBuildBinding(row, selfId).ok,
-        // Any no of the selector refuses, the one about this workspace's own green included: it does not
-        // say whether it could read, and reusableHit would go on to the sibling.
+        held: row => heldDerivation(row) != null,
+        // Any no of the selector refuses, one about an own green that live did not reuse included: it does
+        // not say whether it could read, and reusableHit would go on to the sibling.
         eligible: (row, run) => {
           const select = reuseSelector(project, gateCommit, { root, env: quiet(childEnv), spawn: run, inputs: inputsClass, log: () => {} });
           let refused = false;
-          const hit = reusableHit(evidence, {
+          const hit = reusableHit(aboutSibling, {
             ...reuseContext, candidates: [row], admitCandidate: () => true, bindDerivation: bind,
             selectorCheck: commit => {
               const answer = select(commit);

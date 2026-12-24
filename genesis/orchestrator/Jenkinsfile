@@ -309,6 +309,24 @@ boolean commitPresent(String sha) {
     sh(script: "git cat-file -t ${sha} 2>/dev/null || echo missing", returnStdout: true).trim() == 'commit'
 }
 
+/**
+ * Where a change request left its target branch, or null when this job is not one.
+ * Only a whole history can say: a shallow one can name a commit that is common but
+ * not the last, and changes that cancel out since then would be missing.
+ */
+def changeRequestBase() {
+    String target = env.CHANGE_TARGET ?: ''
+    if (!(target ==~ /[A-Za-z0-9._\/-]+/)) return null
+    String shallow = 'git rev-parse --is-shallow-repository 2>/dev/null || true'
+    if (sh(script: shallow, returnStdout: true).trim() != 'false') {
+        sh 'git fetch --no-tags --quiet --unshallow origin || true'
+        if (sh(script: shallow, returnStdout: true).trim() != 'false') return null
+    }
+    String base = sh(script: "git merge-base HEAD refs/remotes/origin/${target} 2>/dev/null || true",
+                     returnStdout: true).trim()
+    return base ==~ /[0-9a-f]{40}/ ? base : null
+}
+
 /** Compare against the operator's explicit base or the recovered dispatch checkpoint. */
 def analyzeChangeset(storedGlobalBaseline = null) {
     def baseCommit = params.FORCE_COMMIT?.trim() ?: storedGlobalBaseline
@@ -468,7 +486,7 @@ def groupByDependencyLevel(pipelineList) {
  * leave no archive (#2542), then a legacy run can advance only __global__
  * (#2543). Neither proves the lost interval was dispatched.
  */
-def loadPipelineBaselines() {
+def loadPipelineBaselines(boolean analyzing = false) {
     def file = 'pipeline-baselines.json'
     def newer = [:]
     def metadata = [:]
@@ -524,6 +542,15 @@ def loadPipelineBaselines() {
     } else if (params.FORCE_COMMIT?.trim()) {
         echo "[baseline] #${currentBuild.number}: no usable checkpoint in up to 10 prior completed builds; using explicit FORCE_COMMIT"
     } else {
+        // A change request whose first run ended red saved no cut, and nobody can
+        // pass FORCE_COMMIT to a push. Its whole range against the target is known.
+        // Asked only while analyzing: post runs on another node, without this checkout,
+        // and a run that stopped earlier must not record a cut for work it never did.
+        String changeBase = analyzing ? changeRequestBase() : null
+        if (changeBase) {
+            echo "[baseline] #${currentBuild.number}: no usable checkpoint; comparing the whole change request from ${changeBase.take(8)}"
+            return metadata + newer + ['__global__': changeBase]
+        }
         env.BASELINE_RECOVERY_UNAVAILABLE = 'true'
         error "[baseline] #${currentBuild.number}: no usable checkpoint in up to 10 prior completed builds; supply FORCE_COMMIT with the last verified dispatch base"
     }
@@ -1428,7 +1455,7 @@ def triggerPipeline(String name, String branch, Object wait = null, List changed
  * @return Map [pipelines, analysis, changedFiles]
  */
 def autoModeAnalyze() {
-    def pipelineBaselines = loadPipelineBaselines()
+    def pipelineBaselines = loadPipelineBaselines(true)
     echo "🔍 Analyzing changesets since last build..."
     def changedFiles = analyzeChangeset(pipelineBaselines['__global__'])
 

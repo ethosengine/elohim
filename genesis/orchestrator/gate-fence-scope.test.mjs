@@ -5,10 +5,11 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { COMPILER_GATE_INPUTS, RECIPE_PROGRAMS, SIBLING_REUSE_GOVERNANCE_PATHS } from './gate-governance-paths.mjs';
+import { heldDerivation } from './gate-evidence.mjs';
 import { grantAdmission } from './gate-grant.mjs';
 import { LEGACY_ALL } from './gate-inputs.mjs';
 import { decideReuse, pushRange, reuseSelector } from './gate-runner.mjs';
-import { clearRecipeKeyCache, recipeNamesAt } from './gate-recipe-key.mjs';
+import { clearRecipeKeyCache, recipeClosureAt, recipeNamesAt, withPrivateRecipeState } from './gate-recipe-key.mjs';
 import { SUITE_LIST, viewMatcher } from './suite-inventory.mjs';
 import {
   BOOTSTRAP_DECLARATION, FENCE_ROW_BYTES, FENCE_SCOPE_TABLE, certifiedPaths, fenceClass, fenceScopeLine, fenceScopeStep, keyedPath,
@@ -48,7 +49,7 @@ function push(changed, { minted = [], text = TABLE_TEXT, ...extra } = {}) {
   const reading = pushFenceReading({
     head, project, key, inputs, candidates: [{ ...green, commit: mint }], reader: { cid: 'release', commit: tip },
     root: '/binding', env: { GATE_PUSH_REFS: refs }, inventory: () => inventory(), eligible: () => true,
-    ordinary: () => ({ changed: false }), admit: () => ({ admit: true }), binding: () => false, noted: () => false, rewritten: () => false, versionLost: () => false,
+    ordinary: () => ({ changed: false }), admit: () => ({ admit: true }), binding: () => false, noted: () => false, held: row => heldDerivation(row) != null, rewritten: () => false, versionLost: () => false,
     spawn: (_, args, options) => {
       asked.push({ args, env: options.env });
       const ok = stdout => ({ status: 0, stdout });
@@ -213,6 +214,18 @@ test('an undecodable or twice-listed path is refused before any class is read', 
       const reading = push([], { spawn: diff(ranged, minted), candidates: [{ ...green, commit: mint }, { ...green, commit: local }] });
       assert.deepEqual([reading.answer, reading.step, reading.reason], ['would-refuse', 'read', `a read did not finish: git diff (${why})`]);
     }
+  }
+});
+
+test('a names list the live selector would read otherwise is no answer', () => {
+  const asks = minted => push([SUITE_LIST], { minted,
+    eligible: (row, run) => run('git', ['diff', '--name-only', '--end-of-options', row.commit, head], {}).status === 0 });
+  const long = n => Array.from({ length: n }, (_, i) => `docs/${String(i).padStart(1018, '0')}`); // 1024 bytes a line
+  for (const minted of [['docs/a b.md'], long(1024)]) assert.equal(asks(minted).answer, 'proposed-admit');
+  for (const minted of [['.github/a"b.md'], ['docs/a\\b.md'], ['docs/caf\u00e9.md'], ['docs/a\tb.md'], ['docs/a\nb.md'], [...long(1024), 'x']]) {
+    const reading = asks(minted);
+    assert.deepEqual([reading.answer, reading.step, reading.reason],
+      ['would-refuse', 'read', 'a read did not finish: git diff (a range that has no full answer)'], minted.at(-1));
   }
 });
 
@@ -409,6 +422,30 @@ test('only a refusal decided from finished reads tries the next row', () => {
   assert.deepEqual([healthy.answer, healthy.mint], ['proposed-admit', local]);
 });
 
+test('a held typed row is absent, and a refused, red or contested one still ends the reading', () => {
+  const healthy = { ...green, commit: mint };
+  const held = { ...green, commit: local, derivationRefused: 'held: note epoch 4' };
+  for (const candidates of [[held, healthy], [healthy, held]]) {
+    const reading = push([SUITE_LIST], { candidates });
+    assert.deepEqual([reading.answer, reading.mint], ['proposed-admit', mint]);
+  }
+  // Under crossing code the row beside it is judged as it is alone.
+  assert.deepEqual(push([PEER], { candidates: [held, healthy] }), push([PEER], { candidates: [healthy] }));
+  const signed = { ...healthy, derivation: {} };
+  assert.equal(push([PEER], { candidates: [held, signed], binding: row => row.derivation != null }).answer, 'proposed-admit');
+  for (const [name, candidates] of Object.entries({
+    'only held rows': [held, { ...held, commit: mint }],
+    'a refused row': [held, healthy, { ...green, commit: base, derivationRefused: 'signature-invalid' }],
+    'a cause that only mentions held': [healthy, { ...held, derivationRefused: 'not held: x' }],
+    'a red row': [held, healthy, { ...green, commit: base, success: false }],
+    'a held row whose own verdict is red': [{ ...held, success: false }, healthy],
+    'a held row whose build note is refused': [{ ...held, signedBuildRefused: 'signed-red: x' }, healthy],
+  })) {
+    const reading = push([SUITE_LIST], { candidates });
+    assert.deepEqual([reading.answer, reading.step, reading.reason], ['would-refuse', 'row', 'no uncontested sibling green'], name);
+  }
+});
+
 test('a checkout that replaces or grafts commits refuses, as the live fence does', () => {
   assert.equal(said(push([SUITE_LIST], { rewritten: () => true })), 'would refuse: this checkout replaces or grafts commits');
   // The question is asked in the checkout's own view: the reads that switch grafts off would answer it wrongly.
@@ -498,6 +535,37 @@ test('a shadow cut is never remembered as a fact the live fence would read', () 
       assert.deepEqual(names(run), { names: ['gate'] });
     }
   }
+  clearRecipeKeyCache();
+});
+
+// Git and `just` from memory: `text` is the justfile at every commit, and each recipe in it is one line `<name>:`.
+const recipes = (text, version = 'just 1', blob = local) => (command, args) => ({ status: 0, stdout: command === 'git'
+  ? (args[0] === 'rev-parse' ? blob : text)
+  : args[0] === '--version' ? version
+    : JSON.stringify({ recipes: Object.fromEntries([...readFileSync(args[1], 'utf8').matchAll(/^(\w+):$/gm)].map(([, name]) => [name, { body: [], dependencies: [] }])) }) });
+
+test('a git read made in the shadow\'s recipe state is no live read, nor the other way round', () => {
+  clearRecipeKeyCache();
+  const names = (commit, text) => recipeNamesAt('/reads', commit, { run: recipes(text), justBin: 'just' }).names;
+  assert.deepEqual(names(head, 'live:\n'), ['live']);
+  withPrivateRecipeState(() => {
+    assert.deepEqual(names(head, 'shadow:\n'), ['shadow'], 'the live read is not found inside');
+    assert.deepEqual(names(tip, 'shadow:\n'), ['shadow']);
+  });
+  assert.deepEqual(names(tip, 'live:\n'), ['live'], 'the private read is not found outside');
+  assert.deepEqual(names(head, 'later:\n'), ['live'], 'the live read is still remembered');
+  clearRecipeKeyCache();
+});
+
+test('a recipe closure made in the shadow\'s recipe state is no live closure, nor the other way round', () => {
+  clearRecipeKeyCache();
+  const version = (blob, said) => recipeClosureAt('/closures', blob, 'gate', { env: {}, run: recipes('gate:\n', said, blob), justBin: 'just' }).justVersion;
+  assert.equal(version(head, 'just live'), 'just live');
+  withPrivateRecipeState(() => {
+    assert.equal(version(head, 'just shadow'), 'just shadow', 'the live closure is not found inside');
+    assert.equal(version(tip, 'just shadow'), 'just shadow');
+  });
+  assert.equal(version(tip, 'just live'), 'just live', 'the private closure is not found outside');
   clearRecipeKeyCache();
 });
 
