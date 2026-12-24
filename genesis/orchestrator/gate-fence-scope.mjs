@@ -385,15 +385,32 @@ export function pushFenceReading({ root, env, spawn, head, project, key, inputs,
   if (!objectId(at.base)) return refuse('destination', 'merge base unavailable');
   // A name that is not UTF-8 reads as another name, and rawModes keeps one entry per name, so a range
   // with an undecodable or repeated path is not classed at all: it counts as a read that failed.
+  const ranges = new Map();
   const changes = (a, b) => {
     const { status, stdout: text } = read('git', ['diff', '--raw', '--no-abbrev', '--no-renames', '--ignore-submodules=none', '-z', a, b],
       { cwd: root, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 });
     if (status === 0 && text.includes('\uFFFD')) return { why: unread ??= 'git diff (changed path undecodable)' };
     const modes = status === 0 ? rawModes(text) : null;
     if (!modes) return { why: unread ??= `range ${a}..${b} unavailable` };
-    return Object.keys(modes).length === text.split('\0').length >> 1 ? { modes, text } : { why: unread ??= 'git diff (changed path listed twice)' };
+    if (Object.keys(modes).length !== text.split('\0').length >> 1) return { why: unread ??= 'git diff (changed path listed twice)' };
+    ranges.set(`${a} ${b}`, { names: Object.keys(modes), text });
+    return { modes };
   };
-  const { modes, text: range, why: unclassable } = changes(at.base, head);
+  // The helpers below ask for ranges too. Each range is read once, strictly, by the function above, so a second
+  // answer that differs cannot admit. A rename shows under both names.
+  const ranged = (command, args, options) => {
+    if (command !== 'git' || args[0] !== 'diff') return read(command, args, options);
+    const ends = args.slice(-2);
+    if (ends.every(objectId) && !ranges.has(ends.join(' '))) changes(...ends);
+    const known = ranges.get(ends.join(' '));
+    if (known && args[1] === '--raw') return { status: 0, stdout: known.text, stderr: '' };
+    if (known && args[1] === '--name-only' && !args.includes('-z') && !known.names.some(name => name.includes('\n'))) {
+      return { status: 0, stdout: known.names.map(name => `${name}\n`).join(''), stderr: '' };
+    }
+    unread ??= 'git diff (a range that has no full answer)';
+    return { status: 1, stdout: '', stderr: '' };
+  };
+  const { modes, why: unclassable } = changes(at.base, head);
   if (unclassable) return refuse('destination', unclassable);
   const destination = readDestinationFenceScope({ root, ref: at.tip, spawn: read });
   if (!destination.table) {
@@ -462,14 +479,7 @@ export function pushFenceReading({ root, env, spawn, head, project, key, inputs,
     if (hit.length) return refuse('per-gate', `${why} ${hit[0]}`, hit);
   }
   // Step 5: everything the push changes beside those paths still meets today's per-gate check.
-  // It is shown the range that was classed above, not a second answer to the same question.
-  const compared = (command, args, options) => {
-    if (command !== 'git' || args[0] !== 'diff' || args[1] !== '--raw') return read(command, args, options);
-    if (args.at(-2) === at.base && args.at(-1) === head) return { status: 0, stdout: range, stderr: '' };
-    unread ??= 'git diff (another range than the push)';
-    return { status: 1, stdout: '', stderr: '' };
-  };
-  const today = ordinary(at.base, compared, new Set(ruled.map(([, path]) => path)), machinery);
+  const today = ordinary(at.base, ranged, new Set(ruled.map(([, path]) => path)), machinery);
   if (today.changed) return refuse('ordinary', today.why, today.paths ?? []);
   if (rewritten(watched)) return refuse('ordinary', 'this checkout replaces or grafts commits');
 
@@ -496,9 +506,11 @@ export function pushFenceReading({ root, env, spawn, head, project, key, inputs,
     if (judged || machinery(mint).programs.digest !== machinery(head).programs.digest) {
       return no('mint', `row minted under different machinery at ${mint}`);
     }
-    if (!eligible(row, read)) return no('ordinary', 'ordinary reuse checks failed');
+    if (!eligible(row, ranged)) return no('ordinary', 'ordinary reuse checks failed');
     const result = admit(row, read);
     if (!result.admit || lost()) return no('admission', String(result.reason));
+    // A carried row is admitted by a check that reads whole inventories of its own, which `read` does not see.
+    if (result.reason === 'exec-root') return no('admission', 'carried row, which a reading does not judge');
     const keyed = local.filter(([kind]) => kind === 'K').map(([, path]) => path);
     const why = [crossing.length && `signed row over substrate: ${crossing[0]}`, keyed.length && `K: ${keyed[0]}`,
       keyed.length < local.length && 'not run or keyed by this gate'].filter(Boolean).join('; ');
