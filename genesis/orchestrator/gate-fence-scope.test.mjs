@@ -231,6 +231,7 @@ test('a source glob is not proof that a key binds a program', () => {
   const globbed = { ...inputs, sources: ['scripts/**/*.json', 'scripts/**'], steps: [{ sources: ['**'] }] };
   assert.equal(keyedPath('scripts/ci/publish_eprfs.py', globbed, 'gate'), false);
   assert.equal(keyedPath('scripts/ci/publish_eprfs.py', globbed, '_gate-eprfs'), true);
+  assert.equal(keyedPath(COMPILER_GATE_INPUTS[0], { ...globbed, unnamed: [COMPILER_GATE_INPUTS[0]] }, 'gate'), false, 'keyed without its bytes');
   assert.equal(keyedPath('scripts/ci/publish_eprfs.py', { ...inputs, reads: { scope: 'paths', oids: [{ path: 'scripts/ci' }] } }, null), true);
 });
 
@@ -301,6 +302,31 @@ test('only a refusal decided from finished reads tries the next row', () => {
       ordinary: (from, run) => { shown = run('git', ['diff', '--raw', from, head], {}).stdout; return { changed: false }; } });
     assert.deepEqual([shown, ranges], [raw([SUITE_LIST]), 1]);
   }
+  // A row minted at the merge base asks for the push's own range again, and two rows share a mint.
+  for (const [again, at] of [[args => args[0] === 'diff' && args.at(-2) === base, base], [args => args[0] === 'cat-file', mint]]) {
+    let count = 0;
+    const row = { ...green, commit: at };
+    const eligible = [];
+    const reading = push([SUITE_LIST], { candidates: [row, { ...row }], ...git(args => again(args) && (count += 1) > 1 && { status: 0, stdout: '' }),
+      eligible: (_row, run) => eligible.push(run('git', ['diff', '--name-only', '--end-of-options', at, head], {}).stdout) > 0 });
+    assert.deepEqual([reading.answer, count], ['proposed-admit', 1]);
+    assert.deepEqual(eligible, [at === base ? `${SUITE_LIST}\n` : '']);
+  }
+  const letter = push([SUITE_LIST], git(args => args[0] === 'diff' && { status: 0, stdout: raw([SUITE_LIST]).replace(' M\0', ' Z999\0') }));
+  assert.equal(letter.step, 'read', 'no such change');
+  // A listing that is cut, malformed or names a path twice is a failed read, whatever its reader makes of it.
+  const entry = `100644 blob ${'a'.repeat(40)}\tdocs/a.md\0`;
+  for (const [text, whole] of [[entry, true], ['', true], [`${entry}garbage`, false], [`${entry}garbage\0`, false], [entry + entry, false]]) {
+    const listed = push([SUITE_LIST], { ...git(args => args[0] === 'ls-tree' && args[1] === '-r' && { status: 0, stdout: text }),
+      inventory: (id, run) => (run('git', ['ls-tree', '-r', '-z', id], {}), inventory()) });
+    assert.equal(listed.answer, whole ? 'proposed-admit' : 'would-refuse', JSON.stringify(text));
+  }
+  const halves = push([SUITE_LIST], { inventory: () => ({ ...inventory(), unresolved: ['inconsistent machinery input x'] }) });
+  assert.match(said(halves), /would refuse: .*inconsistent machinery input x/);
+  // A release built from the candidate cannot vouch for it by a second answer about the same two commits.
+  const vouch = push([SUITE_LIST], { reader: { cid: 'release', commit: head },
+    ...git(args => args[0] === 'merge-base' && args[1] === head && { status: 0, stdout: head }) });
+  assert.equal(vouch.step, 'reader');
   // The selector asks for the names in the row's range, and is shown those, whatever a second answer would be.
   let names = null;
   const select = asked => ({ candidates: [rows[1]], ...git(args => args[0] === 'diff' && args[1] === '--raw' && args.at(-2) === mint && { status: 0, stdout: raw(['docs/a.md', ...asked]) }),

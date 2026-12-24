@@ -305,6 +305,8 @@ export function pushDestination(refs, head) {
  * a program they alone cover reads as unkeyed, which refuses.
  */
 export function keyedPath(path, inputs, recipe) {
+  // The key was made without this program's bytes: its object could not be named.
+  if (inputs.unnamed?.includes(path)) return false;
   if (path === 'genesis/orchestrator/run-local-gate.sh' || COMPILER_GATE_INPUTS.includes(path)
       || (Object.hasOwn(RECIPE_PROGRAMS, recipe ?? '') && RECIPE_PROGRAMS[recipe].includes(path))) return true;
   if (inputs.matcher) return inputs.matcher.has(path);
@@ -327,6 +329,14 @@ export function cutAsBudget(run) {
       return answer?.error?.code === 'ETIMEDOUT' ? cut(answer.error) : answer;
     } catch (error) { return cut(error); }
   };
+}
+
+/** Whether a tree listing is whole: every record ended, of the listed shape, and no path named twice. */
+export function wholeListing(args, text) {
+  const records = String(text ?? '').split(args.includes('-z') ? '\0' : '\n');
+  if (records.pop() !== '') return false;
+  const shape = args.includes('--name-only') ? /^[^]+$/ : /^[0-7]{6} (?:blob|tree|commit) [0-9a-f]+\t[^]+$/;
+  return records.every(record => shape.test(record)) && new Set(records.map(record => record.slice(record.indexOf('\t') + 1))).size === records.length;
 }
 
 /** Raw `-z` diff text without the named paths; text that is no such diff is left for its reader to refuse. */
@@ -364,8 +374,23 @@ export function pushFenceReading({ root, env, spawn, head, project, key, inputs,
   const refuse = (step, reason, paths = [], extra = {}) => ({ answer: 'would-refuse',
     ...(lost() ? { step: 'read', reason: `a read did not finish: ${unread}`.slice(0, 300) } : { step, reason }), paths, ...at, ...extra });
   if (!at.tip) return refuse('destination', 'destination unavailable');
+  // One question has one answer in a reading, whoever asks it again: a second answer that differs could let one
+  // step check what another step did not see. The two commits of a merge base are one question in either order.
+  const answers = new Map();
+  const once = (command, args, options) => {
+    const asked = command === 'git' && args[0] === 'merge-base' && args.length === 3 ? [args[0], ...args.slice(1).sort()] : args;
+    const question = JSON.stringify([command, asked, options?.cwd, options?.input, options?.encoding, command === 'git' ? null : options?.env]);
+    if (!answers.has(question)) {
+      const answer = spawn(command, args, options);
+      if (command === 'git' && args[0] === 'ls-tree' && answer?.status === 0 && !wholeListing(args, answer.stdout)) {
+        unread ??= 'git ls-tree (listing cut, malformed or naming a path twice)';
+      }
+      answers.set(question, answer);
+    }
+    return answers.get(question);
+  };
   const watched = (command, args, options) => {
-    const answer = spawn(command, args, options);
+    const answer = once(command, args, options);
     const no = args[0] === 'flow' && args[1] === 'carry' && args[2] === 'admit-verdict' && answer?.status === 1;
     if (!answer || answer.error || answer.signal || (strict && answer.status !== 0 && !no)) {
       unread ??= `${posix.basename(command)} ${args[0]} (${answer?.error?.message ?? answer?.signal ?? `exit ${answer?.status}`})`;
@@ -390,7 +415,7 @@ export function pushFenceReading({ root, env, spawn, head, project, key, inputs,
     const { status, stdout: text } = read('git', ['diff', '--raw', '--no-abbrev', '--no-renames', '--ignore-submodules=none', '-z', a, b],
       { cwd: root, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 });
     if (status === 0 && text.includes('\uFFFD')) return { why: unread ??= 'git diff (changed path undecodable)' };
-    const modes = status === 0 ? rawModes(text) : null;
+    const modes = status === 0 && text.split('\0').every((field, i) => i % 2 || !field || / [ADMT]$/.test(field)) ? rawModes(text) : null;
     if (!modes) return { why: unread ??= `range ${a}..${b} unavailable` };
     if (Object.keys(modes).length !== text.split('\0').length >> 1) return { why: unread ??= 'git diff (changed path listed twice)' };
     ranges.set(`${a} ${b}`, { names: Object.keys(modes), text });
@@ -431,6 +456,8 @@ export function pushFenceReading({ root, env, spawn, head, project, key, inputs,
     return snapshots.get(id);
   };
   const complete = item => Boolean(item?.programs?.digest && item.programs.lookupInventory && item.bootstrap?.digest
+    // The joined list adds one finding of its own: the halves saw different bytes for one path.
+    && !item.unresolved?.length
     && ![item.programs, item.bootstrap].some(half => half.unavailable || half.unresolved.length));
   // The declaration at T names what it certifies; what the inventories saw must agree with it.
   const stray = (diff, items) => Object.keys(diff).filter(path => !fenceClass(path, destination)
@@ -468,7 +495,7 @@ export function pushFenceReading({ root, env, spawn, head, project, key, inputs,
   if (missed.length) return refuse('shared-judge', `${PREFIX.DEC} ${missed[0]}`, missed);
   const open = ends.find(item => !complete(item));
   if (open || !inputs) {
-    const cause = open?.programs?.unresolved?.[0] ?? open?.bootstrap?.unresolved?.[0];
+    const cause = open?.unresolved?.[0] ?? open?.programs?.unresolved?.[0] ?? open?.bootstrap?.unresolved?.[0];
     return refuse(ends.some(item => item?.programs?.unavailable || item?.bootstrap?.unavailable) ? 'read' : 'per-gate', `incomplete coverage${cause ? ` (${cause})` : ''}`, ruled.map(([, path]) => path));
   }
   const programs = new Set(ends.flatMap(item => item.programs.paths));

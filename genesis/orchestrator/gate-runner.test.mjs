@@ -3279,7 +3279,7 @@ function gradeFixture(t, { sources = ['fixture/**'], cargo = null, name = 'fixtu
     grade = 'shadow', fence = 'off', evidence = 'off', budget = null, changed = ['fixture/test.rs'],
     local = [], siblings = [], ci = null, flowLog = '', flowError = null, gateExit = 0, modes = {},
     env = {}, acceptEvidence = false, detachedSpawn, verifyJenkinsExecution, fenceInventoryAt,
-    onSpawn = () => {}, afterRun = null, stopped = null, replaced = false, selected = null, unanswered = false,
+    onSpawn = () => {}, afterRun = null, stopped = null, replaced = false, selected = null, unanswered = false, unnamed = null,
   } = {}) => {
     const calls = [];
     const rows = [];
@@ -3362,7 +3362,7 @@ function gradeFixture(t, { sources = ['fixture/**'], cargo = null, name = 'fixtu
             judge: { importRoots: ['genesis/orchestrator/fixture-judge.mjs'], globs: ['genesis/orchestrator/**'], except: [] },
             verifier: { globs: [] }, grant: { globs: [] },
             substrate: { globs: ['elohim/eprfs/eprfs-peer/**'] },
-            perGate: { globs: ['genesis/orchestrator/suite-reads.json'] },
+            perGate: { globs: ['genesis/orchestrator/suite-reads.json', 'genesis/orchestrator/cargo-lint.mjs'] },
           }));
         }
         if (args[1] === `${base}:${BOOTSTRAP_DECLARATION}`) {
@@ -3376,6 +3376,7 @@ function gradeFixture(t, { sources = ['fixture/**'], cargo = null, name = 'fixtu
       }
       if (command === 'git' && args[0] === 'ls-tree') return ok('');
       if (command === 'git' && args[0] === 'status') return ok('');
+      if (unnamed && command === 'git' && args[0] === 'rev-parse' && args.at(-1).endsWith(`:${unnamed}`)) return { status: 128, stdout: '', stderr: '' };
       if (command === 'git' && args[0] === 'rev-parse' && args.includes('--verify')) return ok(`${current}\n`);
       if (command === 'git' && args[0] === 'rev-parse' && args.includes('--git-common-dir')) return ok(`${root}/.git\n`);
       if (command === 'git' && args[0] === 'rev-parse') return ok('blob1\n');
@@ -3609,6 +3610,11 @@ test('fence-scope follows the destination, installed reader, machinery and sibli
     assert.match(other.fenceLines[0], /would refuse: substrate, legacy row/);
     assert.equal(other.reused, noted.reused);
   }
+  // A gate program whose object the key could not name is not bound by that key.
+  const lint = 'genesis/orchestrator/cargo-lint.mjs';
+  const programs = unnamed => run({ ...scene, fence: 'shadow', changed: [lint], unnamed }).fenceLines[0];
+  assert.match(programs(null), /proposed admit \(K: genesis\/orchestrator\/cargo-lint\.mjs\)$/);
+  assert.match(programs(lint), /would refuse: /);
   // A replace ref in this checkout: the live fence's own question, asked by the shadow too.
   const replaced = run({ ...scene, fence: 'shadow', replaced: true });
   assert.match(replaced.fenceLines[0], /would refuse: this checkout replaces or grafts commits$/);
