@@ -5505,7 +5505,7 @@ Smaller, and also safe:
 - A record that is in the log twice reads unknown until a person takes one copy out.
 - Two branches have no test: a device off the roster in `epr flow halts` without a roster, and a flow log named by `own` alone.
 
-**Design, not yet read by a peer:** `genesis/docs/superpowers/specs/2026-12-24-landing-stop-doubt-design.md`. A device is in doubt until
+**Design, read by ThinkPad and GPT-6.3 Astra:** `genesis/docs/superpowers/specs/2026-12-24-landing-stop-doubt-design.md`. A device is in doubt until
 it names, when asked, the root this device holds whole. It also rejects the rule in the second point above.
 
 **Done when** the first four have a design read by another device, a repair and a test for each case named here, and the rest are

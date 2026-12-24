@@ -61,52 +61,58 @@ and counts from 1. B folds every head whole and still says **unknown**, for abou
 
 ## 2. What must be true
 > B says "clear" only if, for every admitted device, the recorded root is held whole here, and that device has itself named it as its
-> latest root after every head with another root that B heard and did not ignore.
-
-(An ignored head is one with an old number and an old time. It causes a question; see section 3 and the first limit in section 7.)
+> latest root after every head with another root that B heard.
 
 Why this is enough:
 - **The latest root has every stop of the older ones.** No policy can withhold a stop (P/allow.rs:295-298), and a root is made from the
   whole log (P/channel.rs:216-232). Two exceptions: A lost records (section 7), or A cannot build a new root, and then it goes on
   announcing the old one (P/daemon.rs:2840-2848).
 - **The answer is never older than a head heard before the question.** A saves a head, then puts it where the question is answered,
-  then sends it (P/daemon.rs:2018-2023).
+  then sends it (P/daemon.rs:2025-2029).
+- **The answer is never from before A's present start.** Today it can be: the answered head is filled from heads.json before the log is
+  read (P/daemon.rs:618). An older heads.json with a whole log would then confirm a root without the newest stop. So it starts empty,
+  and only the first head announced in this run fills it. Until then A answers "no head".
 
 ## 3. The rule
 ### State
 ```
 channel.unsettled: Option<BTreeSet<did>>     in heads.json; None = written by a daemon that does not know this rule
-asking: HashMap<did, bool>                   in memory; a question is out; true = no head with another root was heard since
+asking: HashMap<did, {number, clean, owed}>   in memory; one question is out. clean = no head with another root was heard since;
+                                             owed = something asked for another question meanwhile
 ```
 
 ### Mark (put the device in `unsettled`)
-1. In `judge()`: the head names another root than the recorded one, or none is recorded, and the verdict is Fold; or today's test for
-   a device that counts again holds (P/announce.rs:236-242). `heard()` already saves the table before a fold can add a row
-   (P/daemon.rs:2877-2881).
+1. In `judge()`: any verified head of an admitted device that names another root than the recorded one, or when none is recorded,
+   **whatever its number, its time and the verdict**. The table is saved before a fold can add a row (P/daemon.rs:2877-2881). An ignored
+   head marks too: its question can be lost, and then nothing would ask again before A's next head.
 2. In `folded()`: whenever a fold wrote a new coverage. That coverage counts all rows held from A, so it needs a new answer.
 
 A periodic head on the recorded root marks nothing. It is recorded at once, as today, also while A is marked.
 
 ### Ask (one `Head` request, on a task of its own, at most 5 s)
-- After a whole fold, and after each head of A that started no fold, if A is marked **or that head named another root**.
-- Only if a head of A is recorded, no fold of A runs, and no question to A is out.
-- A head that `judge()` ignores as old (lower number, `at` not above the highest) therefore causes a question and no mark. So a late
-  old head of a device that has just gone off does not block for weeks, and a sender that lost its table is still noticed.
+- After a whole fold, and after each head of A that started no fold, if A is marked.
+- Only if a head of A is recorded, no fold of A runs, and no question to A is out. If one is out, it is **owed**: ask when it returns.
+- After no answer: ask again with a growing wait, only while A is marked. This bounds it; it cannot run in a loop.
+- Each question has a number. An answer counts only for the question that is out, so an answer from before A left the roster and
+  returned settles nothing.
 
 ### When the answer comes
 | Answer | Effect |
 |---|---|
-| signed by A, names the recorded root, `asking` still true | **settled**: remove the mark, set `advertised[A]` to the recorded `seq`, save |
-| the same, but `asking` is false | nothing; the next head asks again |
+| signed by A, names the recorded root, the question still clean | **settled**: remove the mark, set `advertised[A]` to the recorded `seq`, save |
+| the same, but not clean | nothing; ask again |
 | signed by A, names another root | mark. If its number is above the recorded one, give it to `heard()`, so it is folded now |
-| A answers "no head" | mark: A is there and does not confirm (it does not admit B, or it has not announced since it lost its table) |
-| no connection, no answer in time, bad signature, or A is no longer admitted | nothing |
+| A answers "no head" | stays marked, or is marked: A is there and does not confirm (it does not admit B, or it has not announced since its start) |
+| no connection, no answer in time or bad signature | nothing; ask again after the wait |
+| A is no longer admitted, or the number is not the one out | drop it |
 
-Any head with another root than the recorded one, ignored or not, sets `asking` to false. An answer is never the reason to ask again:
-only a new head or a finished fold is. So this cannot run in a loop.
+Any head with another root than the recorded one makes the question that is out not clean.
 
-Setting `advertised` closes gap 3 for all five readers with no edit in the other four. For them it is stronger evidence than the
-numbers: A itself named the recorded root as its latest.
+Setting `advertised` closes gap 3 for the signer check and the contact part of presence with no edit there. For them it is stronger
+evidence than the numbers: A itself named the recorded root as its latest. **It does not mend the lane check and the station part of
+presence.** They also compare a cached statement (epr-cli/src/peer/lane.rs:294-296, C/presence/read.rs:148-150), and the cache refuses a
+lower number (`cache_statement`). After A counts again from 1, both keep refusing until the old number is passed. That is safe and stays
+open: a settled device should be able to replace its statement.
 
 ### Read (only the stop reader changes)
 - `unsettled` is None: unknown for this device, with the cure "restart `epr peer serve` with this epr". It takes a minute.
@@ -130,8 +136,9 @@ numbers: A itself named the recorded root as its latest.
   had already hidden stays hidden for a device that went off in that same half minute. Tell the steward.
 - Old daemon after a new one: it drops the field when it saves, so the new reader says unknown. Safe, and it names the cure.
 - Old CLI beside a new daemon: it ignores the field and reads the numbers, as today.
-- Old sender: `Head` exists since 5e17e03e8 (2026-11-26). An older one never settles. The cure is to update it. Check the epr version
-  of each admitted device before this lands.
+- Old sender: `Head` exists since 5e17e03e8 (2026-11-26); an epr before it never settles. An epr between that and this landing can answer
+  with a head from before its start, and can hold a stop back by its policy. **So the floor for every admitted device is the epr of this
+  landing.** Check it on each device before the switch is asked for.
 - **Form of heads.json.** The field is left out when it is None, and the sample keeps None, as for `highest_at`
   (P/head_table.rs:410-411, epr-cli/src/state_forms/tests.rs:593). So the sample is not edited. This is allowed because an unknown field
   does not make an older epr fail (state_forms.rs:17-18): it only drops the field, which is the case above. A test must show that.
@@ -148,8 +155,8 @@ numbers: A itself named the recorded root as its latest.
 |---|---|---|
 | Delayed older head | can end the doubt: false clear | the mark stays; A names another root |
 | Sender lost its table | false clear possible | unknown until its next higher head is folded and confirmed, about 30 to 60 s |
-| Sender lost its table and its clock is behind | clear until its number or clock passes | one question, then marked; clear only if A cannot be reached |
-| Receiver lost its table | unknown, then a late head can settle it | unknown until a whole fold that A confirms |
+| Sender lost its table and its clock is behind | clear until its number or clock passes | marked at its first head |
+| Receiver lost its table | unknown, then a late head can settle it | the same as a new device; see the limit in section 7 |
 | Device leaves and returns | false clear, or weeks of unknown | its unhalts do not count while it is off; one confirmed fold settles it |
 | Fold cut short | unknown | unknown, also after a restart |
 | Quiet device, restart of B | recorded with no listing | the same, and one question if it was marked |
@@ -174,11 +181,11 @@ Step 4 does not help where records of the device are held and no whole fold is r
 | 1 | C/carry/update.rs, halt.rs | one clock; `reading()` is given the time | 12 |
 | 2 | P/head_table.rs | the field, the marking at the first start, the module text | 25 |
 | 3 | P/announce.rs | mark in `judge()` and `folded()`; `doubt(device)`, `settle(device)`; text of `judge` | 30 |
-| 4 | P/daemon.rs | `probe()` can run on a task; ask in `heard()` and `fold_done()`; one more arm in the loop for the answer; drop `asking` for a device no longer admitted | 85 |
+| 4 | P/daemon.rs | `probe()` can run on a task; ask in `heard()` and `fold_done()`; one more arm in the loop for the answer; drop `asking` for a device no longer admitted; `served_head` starts empty; numbers, the owed question and the wait | 120 |
 | 5 | C/carry/halt.rs, epr-cli/src/peer.rs:1870 | `unreadable()` reads the mark; None is unknown; `standing()` is given the admitted devices; texts | 35 |
 | 6 | C/carry/update.rs | `heads_moved` compares `unsettled`; remove lines 51-53; in 55-56 only the older-head half goes | 5 |
 
-About 190 lines of code and 220 of tests. P/fold.rs, P/tier.rs, P/lease_view.rs and the three other readers are not touched.
+About 225 lines of code and 280 of tests. P/fold.rs, P/tier.rs, P/lease_view.rs and the three other readers are not touched.
 Edit 1 can land alone. Edits 2 to 6 are one landing.
 
 Tests, smallest first (each must fail when its line is taken out):
@@ -191,11 +198,17 @@ Tests, smallest first (each must fail when its line is taken out):
 7. daemon.rs: a new root: folded, asked once, settled. An unmarked device with an unchanged root: no question.
 8. daemon.rs: a head with another root between question and answer: still marked, settled at a later head.
 9. daemon.rs: an answer with another root, with no head, with another signer, or none at all: as in the table of section 3.
-10. daemon.rs: an ignored head with another root (number and time lower): asked, then marked by the answer. A unreachable: not marked.
+10. daemon.rs: an ignored head with another root (number and time lower) marks at once; with a lost answer the mark stays.
 11. daemon.rs: while A is marked, `seq`, `folded` and `folded_at` still move with each periodic head. This is what leases need.
 12. daemon.rs: after a restart, a marked device with an unchanged root settles with no listing. An old tier (`OlderTier`,
-    tests/daemon.rs:143) folds and never settles.
+    tests/daemon.rs:143) answers nothing at all; this needs a tier that folds and refuses only `Head`: it folds and never settles.
 13. lease_view.rs: all present tests, unchanged.
+14. daemon.rs: with an older table on disk, `Head` answers "no head" until the first announcement of this run.
+15. daemon.rs: an answer to an earlier question, after the device left and returned, settles nothing.
+16. daemon.rs: a fold that ends while a question that is not clean is out is followed by a question without a new head.
+17. update.rs: `heads_moved` is true when only `unsettled` changed; the clock is read after the third read of the table.
+
+In test 8 the recorded root must stay the same between question and answer, or it passes for another reason. Test 9 starts unmarked.
 
 **Second landing, before the switch: a sender that knows it lost records does not confirm.** If A is served from another clone, or its log
 was replaced, its latest root truly lacks the old stop, and B says clear. A can see this: `own_log` does not match the log. The projection
@@ -205,17 +218,18 @@ renewed when an index is rebuilt (P/daemon.rs:2911-2921), so A could stay silent
 It lasts only while one of the last 1,024 announced roots names the old log, about 21 hours.
 
 ## 7. What stays open
-- **An ignored head of a device that cannot be asked.** A lost its table, its clock is behind, and B hears it only through a third device: B
-  can say clear until A hears B's acknowledgement (30 to 60 s) or its clock catches up. If A is on but does not admit B, it answers
-  "no head", so B says unknown.
-- Between such an ignored head and its answer B still says clear, for at most 5 s.
+- **A late old head that arrives just before its device goes off** leaves that device unknown until it is back, or until a person uses
+  section 5. The numbers so far say this is rare: 2 ignored heads on the ThinkPad with its siblings at about 185,000 and 182,000.
+- **A receiver whose own table was put back or lost.** An older heads.json restored on B has no mark and still agrees with the log. If A
+  does not come back, B says clear. The same when the table is gone and no record of A is held. Marking every device at each start would
+  close it, and would block on every device that is away, which was decided against.
 - **A stop its own device lost**, when A also lost its head table, was restored from a backup, or announced 1,024 more roots.
 - A stop on a device not heard since. It is named in `notHeard` and blocks nothing, as decided before.
 - A device whose event list is over the size limit announces its old root. B cannot know more than that root holds.
 - A receiver's log replaced by one with equal counts, until A's root moves.
 - A fall back to an old daemon and forward again loses a mark whose numbers already agree. This needs a stop of the daemon between a
   whole fold and its answer.
-- Not measured: how long a busy device stays marked, and what one more connection per changed root costs. Measure both in the two-machine trial.
+- Not measured: how long a busy device stays marked (it needs one round trip with no new root and no waiting fold), and what one more connection per changed root costs. Measure both in the two-machine trial.
 
 ## 8. Other ways, and why not
 1. **Root and count on disk, and the question inside the fold** (the first version of this design). It needs two ways to settle, a change in
@@ -236,7 +250,7 @@ It lasts only while one of the last 1,024 announced roots names the old log, abo
 ## Findings and what became of them
 | # | Finding | Outcome |
 |---|---|---|
-| 1 | A heard head can be ignored by number and clock | True. Accepted: it causes a question. The part that stays is the first limit in section 7 |
+| 1 | A heard head can be ignored by number and clock | True. After the peers' reading: such a head marks |
 | 2 | A sender that serves from another clone | True, and so today. Second landing, with a check that does not use the cached flag |
 | 3 | A missing field means "use the numbers" | True. Accepted: unknown for the stop. The other readers keep the numbers |
 | 4 | The split list can hide a stop from a reader without parts | True. Accepted as a condition of step 3 of the size design |
@@ -248,3 +262,7 @@ It lasts only while one of the last 1,024 announced roots names the old log, abo
 | 10 | The question is asked at the wrong end | True. Accepted: after the fold |
 | 11 | Smaller claims | Accepted: failed projection in section 2, lines 55-56 stay in part, date of `Head`, the answer goes to `heard()` |
 | S | Ask outside the fold | Taken, with four additions: marks after each new coverage, "no head" marks, `advertised` is set at the settling (without it gap 3 stays for the signer, lanes and presence), and only the stop reader changes |
+
+**Read by the ThinkPad session and by GPT-6.3 Astra (2026-12-24, on cd58ffc8b).** The core holds. They found three wrong "clear" answers
+in the first text, and all are taken: a head served from before the start, an ignored head that only asked, and an answer without its
+question's number. Also taken: the owed question, the version floor, the two limits in section 7 and tests 14 to 17.
