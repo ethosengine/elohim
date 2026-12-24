@@ -1,0 +1,250 @@
+---
+title: "When may a device say no stop stands"
+id: landing-stop-doubt-design
+status: Draft
+class: process-meta
+date: 2026-12-24
+steward: human:matthew
+context-tier: disclosed
+topic:
+  - peer-landing
+  - landing-stop
+  - peer-heads
+serves: [sprint-lands-each-closure-once]
+graduation-trigger: >-
+  The cases of section 4 are tests that fail without their line, and two devices settle a mark on
+  a real link while one of them is busy.
+cites: []
+---
+
+# When may a device say "no stop stands"?
+
+This is a proposal for backlog row 312 (`steward-device-arrival-open-items`), inside `F3-ready-off`; peer landing stays off until it is built.
+Read at a611482d5. By reading only: nothing was built or run. Line counts are estimates.
+P = `elohim/eprfs/eprfs-peer/src`, C = `elohim/eprfs/epr-cli/src/flow`. B is the reading device, A a sibling.
+A "root" names one full state of A's channel. A "head" is A's signed message `{device, root, seq, at}`.
+
+**In short.** Keep a list of devices that are "not settled". A device goes on the list when it names a root that B has not recorded,
+and after every whole fold. It leaves the list in one way only: B asks A directly, and A says that its latest root is the one B holds
+whole. The question exists on the wire already (`TierRequest::Head`, P/tier.rs:171). Folding does not change. No wire change.
+
+## 1. Today
+| Field in heads.json | Meaning | Written |
+|---|---|---|
+| `devices[A]` | last head folded whole, with `coverage {events, log_offset}` | `folded()`, P/announce.rs:302 |
+| `channel.advertised[A]` | highest number heard; one above the last folded when A counts again | `judge()`, P/announce.rs:229-241 |
+
+The stop reader says "in doubt" when `advertised != devices[A].seq` (C/carry/halt.rs:361-366). The signer check, the lane check and
+the presence view compare the same numbers (C/carry.rs:2009, epr-cli/src/peer/lane.rs:296, C/presence/read.rs:69 and 150). The lease
+reader (P/lease_view.rs) does not read `advertised`; it uses the coverage and the acknowledgements.
+
+### Gap 1: a whole fold of one root vouches for records of another (false clear)
+1. H1 stands. A lifts it (U) and pulls its own stop H2. Both are in root R2, seq 6.
+2. B folds R2 and is cut short: the log has U and not H2. `advertised` = 6.
+3. A late head, seq 5 on the older root R1, is folded whole. The coverage counts all records held from A, U too (P/fold.rs:1012-1016,
+   P/daemon.rs:3109-3115). The numbers still differ, so B says unknown. So far good.
+4. The roster stops admitting A. While the daemon has not reloaded the roster, or is stopped, `devices[A]` is still there, so U lifts H1
+   (C/carry/halt.rs:213-221). The doubt is asked only of admitted devices (line 312). B says **clear**, although H2 stands.
+
+### Gap 2: a number cannot say which root is in doubt (false clear)
+1. B has folded seq 7 on R. A's head seq 8, also on R, is delayed.
+2. A loses heads.json, counts from 1, and announces seq 1 on S, which holds a stop. B marks 8 (P/announce.rs:236-241).
+3. The delayed seq 8 arrives. Its root is the recorded one, so B records it without a fetch (P/daemon.rs:2933-2947). Now both numbers
+   are 8, and B says **clear** until A's next head.
+
+### Gap 3: a device that comes back with new numbers (unknown for weeks)
+A was at 100,000 and leaves the roster: `devices[A]` goes, `advertised` stays (P/announce.rs:321-338). It comes back without its table
+and counts from 1. B folds every head whole and still says **unknown**, for about 35 days at one head per 30 s. All five readers do.
+
+### Gap 4: two clocks for silence
+`reading()` judges silence by the time it runs (C/carry/halt.rs:380). The decision takes its own, later time (C/carry/update.rs:902).
+
+## 2. What must be true
+> B says "clear" only if, for every admitted device, the recorded root is held whole here, and that device has itself named it as its
+> latest root after every head with another root that B heard and did not ignore.
+
+(An ignored head is one with an old number and an old time. It causes a question; see section 3 and the first limit in section 7.)
+
+Why this is enough:
+- **The latest root has every stop of the older ones.** No policy can withhold a stop (P/allow.rs:295-298), and a root is made from the
+  whole log (P/channel.rs:216-232). Two exceptions: A lost records (section 7), or A cannot build a new root, and then it goes on
+  announcing the old one (P/daemon.rs:2840-2848).
+- **The answer is never older than a head heard before the question.** A saves a head, then puts it where the question is answered,
+  then sends it (P/daemon.rs:2018-2023).
+
+## 3. The rule
+### State
+```
+channel.unsettled: Option<BTreeSet<did>>     in heads.json; None = written by a daemon that does not know this rule
+asking: HashMap<did, bool>                   in memory; a question is out; true = no head with another root was heard since
+```
+
+### Mark (put the device in `unsettled`)
+1. In `judge()`: the head names another root than the recorded one, or none is recorded, and the verdict is Fold; or today's test for
+   a device that counts again holds (P/announce.rs:236-242). `heard()` already saves the table before a fold can add a row
+   (P/daemon.rs:2877-2881).
+2. In `folded()`: whenever a fold wrote a new coverage. That coverage counts all rows held from A, so it needs a new answer.
+
+A periodic head on the recorded root marks nothing. It is recorded at once, as today, also while A is marked.
+
+### Ask (one `Head` request, on a task of its own, at most 5 s)
+- After a whole fold, and after each head of A that started no fold, if A is marked **or that head named another root**.
+- Only if a head of A is recorded, no fold of A runs, and no question to A is out.
+- A head that `judge()` ignores as old (lower number, `at` not above the highest) therefore causes a question and no mark. So a late
+  old head of a device that has just gone off does not block for weeks, and a sender that lost its table is still noticed.
+
+### When the answer comes
+| Answer | Effect |
+|---|---|
+| signed by A, names the recorded root, `asking` still true | **settled**: remove the mark, set `advertised[A]` to the recorded `seq`, save |
+| the same, but `asking` is false | nothing; the next head asks again |
+| signed by A, names another root | mark. If its number is above the recorded one, give it to `heard()`, so it is folded now |
+| A answers "no head" | mark: A is there and does not confirm (it does not admit B, or it has not announced since it lost its table) |
+| no connection, no answer in time, bad signature, or A is no longer admitted | nothing |
+
+Any head with another root than the recorded one, ignored or not, sets `asking` to false. An answer is never the reason to ask again:
+only a new head or a finished fold is. So this cannot run in a loop.
+
+Setting `advertised` closes gap 3 for all five readers with no edit in the other four. For them it is stronger evidence than the
+numbers: A itself named the recorded root as its latest.
+
+### Read (only the stop reader changes)
+- `unsettled` is None: unknown for this device, with the cure "restart `epr peer serve` with this epr". It takes a minute.
+- A is admitted and marked: unknown, with today's cause NOT_FOLDED in new words (section 5).
+- **An unhalt from a device that the roster does not admit does not count.** This closes gap 1 at its root. It is what the module says
+  already (C/carry/halt.rs:11-13); today it becomes true only when the daemon has forgotten the device. A stop that only such a device
+  had lifted stands again until it is lifted here. Its own stops still count.
+- One clock: read the table a third time, then take the time once, and use it for the silence and for the decision (gap 4).
+
+### Crash points
+| Stopped after | On disk | After the restart |
+|---|---|---|
+| the mark was saved, before the first row | mark | unknown; the next head starts the fold again |
+| some or all rows, before the save of the fold | mark, old coverage | the same. Rows after the old coverage lift nothing (C/carry/halt.rs:215) |
+| the save of the fold | head, coverage, mark | unknown; the next head is recorded without a fetch, then the question is asked |
+| the answer, before its save | mark | the same |
+
+### First start, and two versions of epr
+- When the daemon starts and finds None, it marks each device whose `advertised` differs from its recorded number, or that has a number and
+  no recorded head. That is what today's reader calls doubt. A device that is only away is not marked. The price: a doubt that gap 2
+  had already hidden stays hidden for a device that went off in that same half minute. Tell the steward.
+- Old daemon after a new one: it drops the field when it saves, so the new reader says unknown. Safe, and it names the cure.
+- Old CLI beside a new daemon: it ignores the field and reads the numbers, as today.
+- Old sender: `Head` exists since 5e17e03e8 (2026-11-26). An older one never settles. The cure is to update it. Check the epr version
+  of each admitted device before this lands.
+- **Form of heads.json.** The field is left out when it is None, and the sample keeps None, as for `highest_at`
+  (P/head_table.rs:410-411, epr-cli/src/state_forms/tests.rs:593). So the sample is not edited. This is allowed because an unknown field
+  does not make an older epr fail (state_forms.rs:17-18): it only drops the field, which is the case above. A test must show that.
+
+### With the size design
+- `complete` keeps its meaning. When a reader learns `channel/parts`, a fold is complete only when all parts are covered. Nothing here changes.
+- Dropping old berth records is safe: nothing compares held records with the listing.
+- **One condition for its step 3: the writer keeps every stop and unhalt in `channel/events`, whatever its age.** The kinds are named in
+  one place (`LANDING_STOP_KINDS`). A copy in a part does no harm. Then a reader without parts (a fall back, a new device) cannot miss
+  a stop through the split. "All readers first" is only an order of releases, not a guard. Write this into the size design.
+
+## 4. Cases
+| Case | Today | After |
+|---|---|---|
+| Delayed older head | can end the doubt: false clear | the mark stays; A names another root |
+| Sender lost its table | false clear possible | unknown until its next higher head is folded and confirmed, about 30 to 60 s |
+| Sender lost its table and its clock is behind | clear until its number or clock passes | one question, then marked; clear only if A cannot be reached |
+| Receiver lost its table | unknown, then a late head can settle it | unknown until a whole fold that A confirms |
+| Device leaves and returns | false clear, or weeks of unknown | its unhalts do not count while it is off; one confirmed fold settles it |
+| Fold cut short | unknown | unknown, also after a restart |
+| Quiet device, restart of B | recorded with no listing | the same, and one question if it was marked |
+| Link too slow for a whole listing | a new root by a diff | the same: the question itself needs no listing |
+| Direct connection fails, heads come through a third device | recorded; a lease sees the acknowledgement | the same |
+| Busy sender | unknown while its number runs ahead | the same, plus one round trip that must be quiet |
+
+## 5. The way out for a person
+`epr flow halts` names the device and the cause. For the mark the text should say:
+1. Turn that device on and let both hear each other. This ends it, usually within a minute.
+2. If it is on and this stays: its epr is too old to answer, or its roster does not admit this device. Put that right there.
+3. If it is lost or will be away for long: take it off the roster. Its own stops here still count.
+4. If it stays admitted and cannot come back soon: ask its user whether it pulled a stop. If yes, or if nobody knows, run
+   `epr flow halt` here. Then stop `epr peer serve`, remove that device, and nothing else, from `channel.unsettled` in heads.json, and
+   start it again. This accepts only what was heard so far: the next new root, and the next whole fold, mark it again.
+
+Step 4 does not help where records of the device are held and no whole fold is recorded (NEVER_WHOLE): there only 1 or 3 end it.
+
+## 6. Edits
+| # | File | Edit | Lines |
+|---|---|---|---|
+| 1 | C/carry/update.rs, halt.rs | one clock; `reading()` is given the time | 12 |
+| 2 | P/head_table.rs | the field, the marking at the first start, the module text | 25 |
+| 3 | P/announce.rs | mark in `judge()` and `folded()`; `doubt(device)`, `settle(device)`; text of `judge` | 30 |
+| 4 | P/daemon.rs | `probe()` can run on a task; ask in `heard()` and `fold_done()`; one more arm in the loop for the answer; drop `asking` for a device no longer admitted | 85 |
+| 5 | C/carry/halt.rs, epr-cli/src/peer.rs:1870 | `unreadable()` reads the mark; None is unknown; `standing()` is given the admitted devices; texts | 35 |
+| 6 | C/carry/update.rs | `heads_moved` compares `unsettled`; remove lines 51-53; in 55-56 only the older-head half goes | 5 |
+
+About 190 lines of code and 220 of tests. P/fold.rs, P/tier.rs, P/lease_view.rs and the three other readers are not touched.
+Edit 1 can land alone. Edits 2 to 6 are one landing.
+
+Tests, smallest first (each must fail when its line is taken out):
+1. head.rs: gap 2 as listed: still marked after the late 8. A periodic head on the recorded root marks nothing and keeps a mark.
+2. head.rs: a whole fold marks, also of the recorded root. `settle` puts `advertised` to the recorded number, also from 100,000.
+3. head_table.rs: save and load; None is not written; the first start marks by the numbers; a device removed by hand stays gone.
+4. state_forms: the installed form still reads a table with the field; the sample is unchanged.
+5. halt/tests.rs: gap 1 step 4: A off the roster and still in the table: U does not count, H1 stands. A admitted and settled: it counts.
+6. halt/tests.rs: marked is unknown; None is unknown; a stop lifted long ago does not show as standing while A is marked.
+7. daemon.rs: a new root: folded, asked once, settled. An unmarked device with an unchanged root: no question.
+8. daemon.rs: a head with another root between question and answer: still marked, settled at a later head.
+9. daemon.rs: an answer with another root, with no head, with another signer, or none at all: as in the table of section 3.
+10. daemon.rs: an ignored head with another root (number and time lower): asked, then marked by the answer. A unreachable: not marked.
+11. daemon.rs: while A is marked, `seq`, `folded` and `folded_at` still move with each periodic head. This is what leases need.
+12. daemon.rs: after a restart, a marked device with an unchanged root settles with no listing. An old tier (`OlderTier`,
+    tests/daemon.rs:143) folds and never settles.
+13. lease_view.rs: all present tests, unchanged.
+
+**Second landing, before the switch: a sender that knows it lost records does not confirm.** If A is served from another clone, or its log
+was replaced, its latest root truly lacks the old stop, and B says clear. A can see this: `own_log` does not match the log. The projection
+reads all events at the start and at each change, so it can compare there. While they differ, A answers "no head" and B stays marked. When a
+person has followed OWN_LOG_LOST (it removes `own_log`), the check passes again. Do not use the daemon's cached `own_lost`: it is only
+renewed when an index is rebuilt (P/daemon.rs:2911-2921), so A could stay silent after the repair. About 30 lines and 30 of tests.
+It lasts only while one of the last 1,024 announced roots names the old log, about 21 hours.
+
+## 7. What stays open
+- **An ignored head of a device that cannot be asked.** A lost its table, its clock is behind, and B hears it only through a third device: B
+  can say clear until A hears B's acknowledgement (30 to 60 s) or its clock catches up. If A is on but does not admit B, it answers
+  "no head", so B says unknown.
+- Between such an ignored head and its answer B still says clear, for at most 5 s.
+- **A stop its own device lost**, when A also lost its head table, was restored from a backup, or announced 1,024 more roots.
+- A stop on a device not heard since. It is named in `notHeard` and blocks nothing, as decided before.
+- A device whose event list is over the size limit announces its old root. B cannot know more than that root holds.
+- A receiver's log replaced by one with equal counts, until A's root moves.
+- A fall back to an old daemon and forward again loses a mark whose numbers already agree. This needs a stop of the daemon between a
+  whole fold and its answer.
+- Not measured: how long a busy device stays marked, and what one more connection per changed root costs. Measure both in the two-machine trial.
+
+## 8. Other ways, and why not
+1. **Root and count on disk, and the question inside the fold** (the first version of this design). It needs two ways to settle, a change in
+   P/fold.rs, a whole listing after a restart, and it delays the acknowledgements that leases need.
+2. **No new field: keep `advertised` one above `seq` until A confirms.** Smaller on disk, but a reader could not see that an old daemon
+   wrote the table, the sums have traps when heads wait behind a fold, and lanes would wait for the answer too.
+3. **Add `at` to the number.** After a clock was far ahead and set back it stays unknown until the clock passes: gap 3 again.
+4. **Keep and fold each root in doubt.** A keeps 16 roots (P/channel.rs:118), a median of 9 minutes. After that a root cannot be fetched.
+5. **Coverage only if every held record is in the listing** (the review's rule). A narrower policy or dropped berth records would block for
+   good. It also weakens leases: with no coverage the lease reader counts every row (P/lease_view.rs:358, 387-396).
+
+## Open choices for the steward
+1. A command for step 4 of section 5, with a typed code as for `unhalt`: about 80 lines. My advice: yes, before the switch, because a hand edit
+   is easy to get wrong. The rule does not need it.
+2. The first start marks by the numbers (this design) or marks everybody. Everybody is a little safer and makes each device that is away
+   unknown until it is back.
+
+## Findings and what became of them
+| # | Finding | Outcome |
+|---|---|---|
+| 1 | A heard head can be ignored by number and clock | True. Accepted: it causes a question. The part that stays is the first limit in section 7 |
+| 2 | A sender that serves from another clone | True, and so today. Second landing, with a check that does not use the cached flag |
+| 3 | A missing field means "use the numbers" | True. Accepted: unknown for the stop. The other readers keep the numbers |
+| 4 | The split list can hide a stop from a reader without parts | True. Accepted as a condition of step 3 of the size design |
+| 5 | After a restart the question is a whole listing | True. Gone: the question is outside the fold |
+| 6 | Acknowledgements wait while a mark stands | True. Gone: an unchanged root is recorded as today; test 11 |
+| 7 | The landing breaks the rule for shared forms | True. Decided: left out when None, the sample stays, one release |
+| 8 | First start marks too many | True. Marks by the numbers. The second part needs no early "forget": off the roster, an unhalt never counts |
+| 9 | Settling by root trusts a clean start | True. Gone: always ask, and every new coverage marks again |
+| 10 | The question is asked at the wrong end | True. Accepted: after the fold |
+| 11 | Smaller claims | Accepted: failed projection in section 2, lines 55-56 stay in part, date of `Head`, the answer goes to `heard()` |
+| S | Ask outside the fold | Taken, with four additions: marks after each new coverage, "no head" marks, `advertised` is set at the settling (without it gap 3 stays for the signer, lanes and presence), and only the stop reader changes |

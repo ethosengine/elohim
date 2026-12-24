@@ -5505,6 +5505,9 @@ Smaller, and also safe:
 - A record that is in the log twice reads unknown until a person takes one copy out.
 - Two branches have no test: a device off the roster in `epr flow halts` without a roster, and a flow log named by `own` alone.
 
+**Design, not yet read by a peer:** `genesis/docs/superpowers/specs/2026-12-24-landing-stop-doubt-design.md`. A device is in doubt until
+it names, when asked, the root this device holds whole. It also rejects the rule in the second point above.
+
 **Done when** the first four have a design read by another device, a repair and a test for each case named here, and the rest are
 repaired or written here as accepted.
 
@@ -5517,7 +5520,7 @@ peer landing included. After a restart it announces nothing. Measured on 2026-12
 
 - **First, the warning**: `epr peer status` and the daemon log say how full each list is, from 50 % what to do.
 - **Second, readers** that fold a list split by age. **Third, writers** that split it, behind a switch that starts off. Readers must be
-  on every device before any writer is switched on.
+  on every device before any writer is switched on. The writer keeps every stop on peer landing in the list that all versions read.
 - **If time runs out**: stop offering old berth records. Dropping those over 7 days old takes Shem's list to about 8,800 events.
 
 **Done when** a list over 30,616 events crosses between two devices, and a stop recorded after that arrives.
