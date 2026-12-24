@@ -1,0 +1,303 @@
+// Real Git in throwaway repositories, with a stand-in epr first on PATH. The push's own checks are a
+// stand-in too, except where a test is about them: their own tests are landing-checks.test.mjs.
+import assert from 'node:assert/strict';
+import { spawn, spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { setTimeout as pause } from 'node:timers/promises';
+import { ownPrograms, scratchDir, scratchRepo } from './landing-fixture.mjs';
+import { move } from './landing-move.mjs';
+
+const HERE = import.meta.dirname;
+const REF = 'refs/heads/trial';
+const WHO = { device: 'did:key:signer', grant: 'bafygrant', project: 'small', closure: 'closure-a' };
+const program = body => `#!${process.execPath}
+const { execFileSync, spawnSync } = require('node:child_process');
+const fs = require('node:fs');
+let code = 0;
+${body}
+process.stdout.write(typeof answer === 'string' ? answer : JSON.stringify(answer));
+process.exitCode = code;
+`;
+
+/** A line A, B, C of commits that hold this checkout's programs. The branch is at A. */
+function world(t) {
+  const dir = scratchDir(t);
+  for (const name of ['bin', 'repo']) mkdirSync(join(dir, name));
+  const repo = scratchRepo(join(dir, 'repo'));
+  const A = repo.commit(null, { ...ownPrograms(), 'README.md': '1' });
+  const B = repo.commit(A, { 'README.md': '2' });
+  const C = repo.commit(B, { 'README.md': '3' });
+  const at = (oid, ref = REF) => repo.run(['update-ref', '--no-deref', ref, oid]);
+  at(A);
+  const [checks, log, lock] = [join(dir, 'checks.cjs'), join(dir, 'asked'), join(repo.dir, '.git', `${REF}.lock`)];
+  /** The stand-in epr says yes to the question it was asked, unless `body` changes `answer` or `code`. */
+  const epr = (body = '') => writeFileSync(join(dir, 'bin/epr'), program(`const [log, argv] = [${JSON.stringify(log)}, process.argv.slice(2)];
+const given = name => argv[argv.indexOf(name) + 1];
+fs.appendFileSync(log, JSON.stringify({ argv, cwd: process.cwd(), git: Object.keys(process.env).filter(name => name.startsWith('GIT_')) }) + '\\n');
+const turn = fs.readFileSync(log, 'utf8').split('\\n').length - 1;
+let answer = { admit: true, reason: 'admitted', receiver: 'did:key:me', signer: given('--device'), grant: given('--grant'), project: given('--project'), closure: given('--closure'),
+  commit: given('--commit'), ref: given('--ref'), asOf: new Date().toISOString(), basis: 'computed', checks: [], halts: 'clear', notHeard: ['did:key:asleep'] };
+const refuse = (reason, ...checks) => { code = 1; answer = { ...answer, admit: false, reason, basis: null, checks, halts: undefined }; };
+${body}`), { mode: 0o755 });
+  /** The stand-in checks pass for the pair they were given, unless `body` changes `answer` or `code`. */
+  const pushChecks = (body = '') => writeFileSync(checks, program(`const [predecessor, candidate] = process.argv.slice(-2);
+let answer = { predecessor, candidate, ok: true, rows: [{ check: 'doc-cut', status: 'pass', cause: '' }] };
+${body}`));
+  epr();
+  pushChecks();
+  const path = process.env.PATH;
+  process.env.PATH = `${join(dir, 'bin')}:${path}`;
+  t.after(() => { process.env.PATH = path; });
+  const asked = () => (existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n').map(line => JSON.parse(line)) : []);
+  const tip = (ref = REF) => repo.run(['for-each-ref', '--format=%(objectname)', ref]);
+  const input = { root: repo.dir, ref: REF, predecessor: A, candidate: B, checksForTests: checks, ...WHO };
+  /** Lands, and holds the answer to the tip that is there afterwards. */
+  const land = async (options = {}) => {
+    const answer = await move({ ...input, ...options });
+    if (answer.tip) assert.equal(answer.tip, tip(answer.ref));
+    assert.equal(answer.moved, answer.state === 'moved');
+    return answer;
+  };
+  /** Lands, and expects a refusal that moved nothing and left no lock. */
+  const refused = async (why, options) => {
+    const before = repo.run(['for-each-ref']);
+    const answer = await land(options);
+    assert.deepEqual([answer.state, answer.moved], ['refused', false]);
+    assert.match(answer.why, why);
+    assert.equal(repo.run(['for-each-ref']), before);
+    assert.equal(existsSync(lock), false, 'no lock is left');
+    return answer;
+  };
+  return { dir, repo, A, B, C, at, epr, pushChecks, input, lock, asked, tip, land, refused };
+}
+
+test('an admitted candidate moves the branch, and the answer says how long it was open', async t => {
+  const { repo, A, B, land, asked, tip, lock } = world(t);
+  process.env.GIT_DIR = '/nowhere';
+  t.after(() => { delete process.env.GIT_DIR; });
+  const answer = await land();
+  assert.deepEqual([answer.state, answer.predecessor, answer.candidate, answer.tip, answer.asked, answer.why], ['moved', A, B, B, 1, undefined]);
+  assert.deepEqual([answer.notHeard, answer.answer.halts, tip()], [['did:key:asleep'], 'clear', B]);
+  assert.ok(answer.gapMs > 0 && answer.gapMs < answer.openMs, `${answer.gapMs} of ${answer.openMs}`);
+  assert.equal(existsSync(lock), false);
+  assert.deepEqual(asked(), [{ cwd: repo.dir, git: ['GIT_NO_REPLACE_OBJECTS'], argv: ['flow', 'carry', 'admit-update', '--device', WHO.device, '--grant', WHO.grant,
+    '--project', WHO.project, '--closure', WHO.closure, '--commit', B, '--ref', REF, '--root', repo.dir, '--json'] }]);
+});
+
+test('two landings one after the other need no remote', async t => {
+  const { repo, A, B, C, at, land, tip } = world(t);
+  repo.run(['remote', 'add', 'origin', '/nowhere/forge.git']);
+  at(A, 'refs/remotes/origin/trial');
+  assert.throws(() => repo.run(['ls-remote', 'origin']));
+  assert.equal((await land()).state, 'moved');
+  assert.equal((await land({ predecessor: B, candidate: C })).state, 'moved');
+  assert.deepEqual([tip(), tip('refs/remotes/origin/trial')], [C, A]);
+});
+
+test('dev, main and anything but one plain branch at the predecessor are refused, and nobody is asked', async t => {
+  const { A, B, C, repo, at, pushChecks, asked, refused } = world(t);
+  pushChecks('answer.ok = false;'); // A refusal here comes before the checks.
+  for (const name of ['dev', 'main', 'Dev', 'MAIN']) {
+    at(A, `refs/heads/${name}`);
+    await refused(/steward's act/, { ref: `refs/heads/${name}` });
+    repo.run(['update-ref', '-d', `refs/heads/${name}`]);
+  }
+  for (const ref of ['trial', 'refs/tags/trial', 'refs/heads/', 'refs/heads/tri*', 'refs/heads/trial dev']) await refused(/one full branch ref/, { ref });
+  await refused(/not there/, { ref: 'refs/heads/absent' });
+  at(A, 'refs/heads/below/one');
+  await refused(/not there/, { ref: 'refs/heads/below/' });
+  for (const pair of [{ candidate: A }, { candidate: B.slice(0, 12) }, { predecessor: 'HEAD' }]) await refused(/two different commits/, pair);
+  at(C);
+  assert.equal((await refused(/not at the predecessor/)).tip, C);
+  for (const target of [A, B]) {
+    at(target, 'refs/heads/dev');
+    repo.run(['symbolic-ref', REF, 'refs/heads/dev']);
+    await refused(/symbolic ref to refs\/heads\/dev/);
+  }
+  assert.deepEqual(asked(), []);
+});
+
+test("the push's own checks must pass for exactly this pair, or nobody is asked", async t => {
+  const { A, pushChecks, asked, refused } = world(t);
+  for (const [body, why] of [
+    ["answer.ok = false; answer.rows.push({ check: 'fleet-roll', status: 'refuse', cause: 'no tag' }); code = 3;", /did not pass: fleet-roll: no tag$/],
+    ['answer.ok = false;', /did not pass/],
+    ["answer.ok = 'true';", /did not pass/],
+    ['code = 3;', /did not pass: exit 3/],
+    [`answer.candidate = '${A}';`, /did not pass/],
+    ['answer.predecessor = answer.candidate;', /did not pass/],
+    ["answer = '';", /did not pass/],
+    ["answer = 'null';", /did not pass/],
+    ["answer = { ok: false, error: 'other programs' }; code = 2;", /did not pass: other programs/],
+    ["process.kill(process.pid, 'SIGKILL');", /did not pass: exit SIGKILL/],
+  ]) {
+    pushChecks(body);
+    await refused(why);
+  }
+  assert.deepEqual(asked(), []);
+});
+
+test("the real checks are the ones that run, and only when they are the predecessor's", async t => {
+  const { repo, A, B, asked, refused, at } = world(t);
+  await refused(/documents-only: README\.md/, { checksForTests: undefined });
+  for (const content of ['console.log("yes")', null]) {
+    const other = repo.commit(A, { 'genesis/orchestrator/landing-checks.mjs': content });
+    at(other);
+    await refused(/not the predecessor's/, { predecessor: other, candidate: repo.commit(other, { 'README.md': '4' }) });
+  }
+  // By hand: the same refusal, a finished landing, and the usage. No argument names other checks.
+  at(A);
+  const cli = (...args) => {
+    const r = spawnSync(process.execPath, [join(HERE, 'landing-move.mjs'), '--root', repo.dir, ...args], { encoding: 'utf8' });
+    return [r.status, JSON.parse(r.stdout)];
+  };
+  const full = Object.entries({ ref: REF, predecessor: A, candidate: B, ...WHO }).flatMap(([name, value]) => [`--${name}`, value]);
+  const [status, answer] = cli(...full);
+  assert.deepEqual([status, answer.state, answer.tip], [3, 'refused', A]);
+  assert.match(answer.why, /documents-only: README\.md/);
+  at(B);
+  const [done, there] = cli(...full);
+  assert.deepEqual([done, there.state], [0, 'already-there']);
+  for (const [args, error] of [[full.slice(2), /not given: ref/], [[...full, '--checksForTests', 'x'], /checksForTests/]]) {
+    const [code, said] = cli(...args);
+    assert.deepEqual([code, said.state], [2, 'refused']);
+    assert.match(said.error, error);
+  }
+  assert.deepEqual(asked(), []);
+});
+
+test('anything but a clear yes to this question refuses, and is not asked again', async t => {
+  const { epr, refused, asked } = world(t);
+  const cases = [
+    // What the installed epr says today: no field about a stop.
+    ['delete answer.halts;', /not a clear yes: halts$/],
+    ["answer.halts = 'Clear';", /halts/], ["answer.halts = ['clear'];", /halts/],
+    ["answer.admit = 'true';", /admit/], ['delete answer.admit;', /admit/],
+    ["answer.reason = 'fine';", /reason/], ['delete answer.reason;', /reason/],
+    ["answer.checks = ['x'];", /checks/], ['delete answer.checks;', /checks/], ["answer.checks = '';", /checks/],
+    ['delete answer.receiver;', /receiver/], ['answer.basis = null;', /basis/],
+    ['delete answer.asOf;', /asOf/], ["answer.asOf = '2020-01-01T00:00:00Z';", /asOf/], ["answer.asOf = '2099-01-01T00:00:00Z';", /asOf/],
+    ['code = 1;', /not a clear yes: exit status/], ['answer.admit = false;', /not a clear yes: admit/],
+    ...['signer', 'grant', 'project', 'closure', 'commit', 'ref'].map(name => [`answer.${name} += 'x';`, new RegExp(`not for this question: ${name}$`)]),
+    ["answer = '{';", /no answer/], ["answer = 'null';", /no answer/], ["answer = '[]';", /not for this question/],
+    ['code = 2;', /no answer: exit 2/], ["process.kill(process.pid, 'SIGKILL');", /no answer/],
+    ["refuse('candidate-red', 'every verdict states success');", /epr refused: candidate-red: every verdict states success/],
+    ["refuse('landing-halted', 'bafyhalt');", /landing-halted: bafyhalt/],
+    ["refuse('no-such-reason');", /no-such-reason/],
+  ];
+  for (const [body, why] of cases) { epr(body); await refused(why); }
+  assert.equal(asked().length, cases.length);
+  epr("refuse('candidate-red');");
+  assert.deepEqual((await refused(/candidate-red/)).notHeard, ['did:key:asleep'], 'who was not heard is shown and decides nothing');
+});
+
+test('an epr that cannot be started refuses', async t => {
+  const { dir, refused } = world(t);
+  writeFileSync(join(dir, 'bin/epr'), '#!/nowhere/node\n', { mode: 0o755 });
+  await refused(/no answer/);
+});
+
+test('only an unknown view is asked again, and the lock is let go meanwhile', async t => {
+  const { epr, land, asked, lock } = world(t);
+  epr("if (turn < 3) refuse('halt-view-unknown', 'did:key:other');");
+  const seen = [];
+  const watch = setInterval(() => { if (asked().length) seen.push(existsSync(lock)); }, 10);
+  const answer = await land();
+  clearInterval(watch);
+  assert.deepEqual([answer.state, answer.asked, asked().length], ['moved', 3, 3]);
+  assert.ok(seen.filter(held => !held).length > 2 * seen.filter(held => held).length, 'the lock is free in the pauses');
+});
+
+test('all questions together end within 15 seconds', async t => {
+  const { dir, epr, refused } = world(t);
+  const [first, real] = [join(dir, 'first'), performance.now.bind(performance)];
+  let jump = 14_000;
+  // The clock jumps ahead once the first question is out.
+  t.mock.method(performance, 'now', () => real() + (existsSync(first) ? jump : 0));
+  epr(`fs.writeFileSync(${JSON.stringify(first)}, ''); refuse('halt-view-unknown', 'x'); if (turn === 2) setTimeout(() => {}, 60_000);`);
+  const started = real();
+  assert.equal((await refused(/no answer: .*ETIMEDOUT/)).asked, 2);
+  assert.ok(real() - started < 10_000, 'the second question got only what was left');
+  rmSync(first);
+  jump = 14_700;
+  assert.equal((await refused(/halt-view-unknown/)).asked, 1, 'no time is left for another');
+});
+
+test('nothing moves the branch between the question and the move', async t => {
+  const { dir, repo, B, C, epr, land, tip } = world(t);
+  const said = join(dir, 'other');
+  epr(`fs.writeFileSync(${JSON.stringify(said)}, spawnSync('git', ['update-ref', '${REF}', '${C}'], { encoding: 'utf8' }).stderr);`);
+  assert.equal((await land()).state, 'moved');
+  assert.match(readFileSync(said, 'utf8'), /cannot lock ref/);
+  assert.equal(tip(), B);
+  assert.equal(repo.run(['reflog', 'show', '--format=%gs', REF]).split('\n')[0], 'landing-move');
+});
+
+test('a branch that changed before the question refuses, and nobody is asked', async t => {
+  const { repo, A, C, at, pushChecks, land, asked, tip, lock } = world(t);
+  const whileChecking = (...args) => pushChecks(`execFileSync('git', ${JSON.stringify(['-C', repo.dir, ...args])});`);
+  whileChecking('update-ref', REF, C);
+  const moved = await land();
+  assert.deepEqual([moved.state, tip()], ['refused', C]);
+  assert.match(moved.why, /did not lock the branch at the predecessor: .*expected/);
+  at(A);
+  whileChecking('update-ref', '-d', REF);
+  const gone = await land();
+  assert.deepEqual([gone.state, gone.tip, tip()], ['refused', null, '']);
+  // It becomes a symbolic ref to a branch at the same commit, which Git's own check lets through.
+  at(A);
+  at(A, 'refs/heads/dev');
+  whileChecking('symbolic-ref', REF, 'refs/heads/dev');
+  const symbolic = await land();
+  assert.deepEqual([symbolic.state, tip('refs/heads/dev'), repo.run(['symbolic-ref', REF])], ['refused', A, 'refs/heads/dev']);
+  assert.match(symbolic.why, /symbolic ref to refs\/heads\/dev/);
+  assert.deepEqual([asked(), existsSync(lock)], [[], false]);
+});
+
+test('an interrupt before the commit leaves the branch and no lock, and the next run lands', async t => {
+  const { dir, A, epr, input, lock, land, tip } = world(t);
+  const pid = join(dir, 'pid');
+  epr(`fs.writeFileSync('${pid}.new', String(process.pid)); fs.renameSync('${pid}.new', '${pid}'); setTimeout(() => {}, 60_000);`);
+  const until = async (what, done) => { for (let i = 0; !done(); i++) { assert.ok(i < 500, what); await pause(20); } };
+  for (const signal of ['SIGKILL', 'SIGTERM', 'SIGINT']) {
+    const child = spawn(process.execPath, ['--input-type=module', '-e',
+      `import { move } from ${JSON.stringify(join(HERE, 'landing-move.mjs'))}; await move(${JSON.stringify(input)});`], { stdio: 'ignore' });
+    await until('the question is out', () => existsSync(pid));
+    assert.equal(existsSync(lock), true, 'the question is put under the lock');
+    child.kill(signal);
+    await until('the lock is gone', () => !existsSync(lock));
+    assert.equal(tip(), A);
+    process.kill(Number(readFileSync(pid, 'utf8')), 'SIGKILL');
+    rmSync(pid);
+  }
+  epr();
+  assert.equal((await land()).state, 'moved');
+});
+
+test('a move whose report was lost is found, and a killed Git is not guessed at', async t => {
+  const { repo, A, B, C, at, epr, land, lock, tip, asked } = world(t);
+  mkdirSync(join(repo.dir, '.git/hooks'), { recursive: true });
+  const hook = join(repo.dir, '.git/hooks/reference-transaction');
+  writeFileSync(hook, '#!/bin/sh\n[ "$1" = committed ] && kill -9 $PPID\nexit 0\n', { mode: 0o755 });
+  const lost = await land();
+  assert.deepEqual([lost.state, lost.moved, tip()], ['already-there', false, B]);
+  assert.match(lost.why, /did not say that the move is done/);
+  rmSync(hook);
+  const again = await land();
+  assert.deepEqual([again.state, again.tip, again.why, asked().length], ['already-there', B, undefined, 1]);
+  assert.equal((await land({ candidate: C })).state, 'refused');
+  // Git is killed while epr answers: nothing moved, and its lock file stays for a person.
+  at(A);
+  epr(`for (const kid of fs.readFileSync(\`/proc/\${process.ppid}/task/\${process.ppid}/children\`, 'utf8').trim().split(' ')) {
+  if (fs.readFileSync(\`/proc/\${kid}/comm\`, 'utf8') === 'git\\n') process.kill(Number(kid), 'SIGKILL');
+}`);
+  const killed = await land();
+  assert.deepEqual([killed.state, killed.tip, existsSync(lock)], ['refused', A, true]);
+  assert.match(killed.why, /did not say that the move is done/);
+  epr();
+  const blocked = await land();
+  assert.deepEqual([blocked.state, tip(), existsSync(lock)], ['refused', A, true]);
+  assert.match(blocked.why, /trial\.lock/);
+});

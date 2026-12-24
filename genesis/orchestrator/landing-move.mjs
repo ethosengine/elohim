@@ -1,0 +1,192 @@
+#!/usr/bin/env node
+// Move one branch of this device to an admitted candidate. (Station F3-ready-off, rule 10.)
+//
+// In order, and any step that is not a clear yes refuses:
+//   1. the branch is a plain one, not dev or main, and holds the predecessor
+//   2. the push's own checks pass for the pair (landing-checks.mjs, started as a new process)
+//   3. Git takes the lock on the branch, in one ref transaction from predecessor to candidate
+//   4. under that lock the branch is read again: it is still a direct one
+//   5. under that lock `epr flow carry admit-update` is asked whether the candidate may move it now
+//   6. the transaction commits, and the branch is read back
+// The question is put under the lock because epr reads only its own records and needs no ref lock. So
+// no Git process can move the branch between the answer and the move; Git's own check refuses a move
+// made before. A writer that goes round Git's lock is not seen.
+//
+// What an answer cannot know. A stop, void or red that reaches this device after epr has read its
+// records does not stop this one move. `gapMs` is the time from epr's answer to Git's word that the
+// move is done. `openMs` starts when epr was started, so it covers all that epr could have missed.
+//
+// Only the answer `halt-view-unknown` is asked again, because the view is incomplete while a new head
+// is folded. The lock is let go for the pause. All questions together end within 15 seconds.
+//
+// An interrupt before the commit moves nothing: Git sees its input close, and drops its lock. If the
+// commit went through and its report was lost, a second run answers `already-there`. If Git itself is
+// killed outright, its lock file stays and every later run refuses and names it; nothing here removes it.
+//
+// It moves the branch and nothing else. A worktree that has the branch checked out keeps its old files
+// and then shows the landing as undone, so do not name such a branch.
+//
+// Whose programs run. This compares landing-checks.mjs with the predecessor's bytes before it starts it,
+// and that program compares every other one, this file included. epr, git and node are this device's.
+//
+// By hand: node genesis/orchestrator/landing-move.mjs [--root <repo>] --ref <refs/heads/branch>
+//   --predecessor <commit> --candidate <commit> --device <did> --grant <cid> --project <P> --closure <K>
+// with full commit ids. The last four are what `admit-update` asks for: it judges one project's green.
+// prints one JSON object: { state, moved, why?, ref, predecessor, candidate, tip, asked, answer,
+// notHeard, gapMs?, openMs? }. Exit 0: `moved` or `already-there`. 3: `refused`. 2: it broke, and
+// `error` says how. Nothing calls this by default.
+import { spawn, spawnSync } from 'node:child_process';
+import { join, resolve } from 'node:path';
+import { createInterface } from 'node:readline';
+import { setTimeout as pause } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
+import { parseArgs } from 'node:util';
+
+// The switch. While these two are refused, no landing on a shared branch goes this way. Taking this line
+// out is the steward's act alone. Any case, because on some disks `Dev` and `dev` are one file.
+const NOT_YET = /^refs\/heads\/(dev|main)$/i;
+
+const CHECKS = 'genesis/orchestrator/landing-checks.mjs';
+const ASK_MS = 15_000;
+const PAUSE_MS = 500;
+const OID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+const QUESTION = ['device', 'grant', 'project', 'closure'];
+const head = text => String(text ?? '').split('\n').filter(line => line.trim()).slice(0, 2).join(' | ').slice(0, 400);
+const parsed = text => { try { return JSON.parse(text); } catch { return null; } };
+
+/** This process's environment without Git's own variables: a hook that calls this sets some. */
+const cleanEnv = () => ({ ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('GIT_'))), GIT_NO_REPLACE_OBJECTS: '1' });
+
+/** One `git update-ref` transaction. If its input ends before `commit`, Git gives it up. */
+function openTransaction(root, env) {
+  const git = spawn('git', ['update-ref', '-m', 'landing-move', '--no-deref', '--stdin'], { cwd: root, env, timeout: 60_000 });
+  let said = '';
+  git.stderr.on('data', text => { said += text; });
+  git.stdin.on('error', () => {}); // Git ended first; the missing answer shows it.
+  const ended = new Promise(done => { git.on('close', done).on('error', done); });
+  const lines = createInterface({ input: git.stdout })[Symbol.asyncIterator]();
+  return {
+    /** Sends the commands and says whether Git answered exactly these lines. */
+    async say(commands, answers) {
+      git.stdin.write(`${commands.join('\n')}\n`);
+      for (const answer of answers) if ((await lines.next()).value !== answer) return false;
+      return true;
+    },
+    async end() { git.stdin.end(); await ended; return head(said); },
+  };
+}
+
+/** One question to epr: `{ yes, again, why, answer }`. */
+function ask({ root, env, asked, timeout }) {
+  const started = Date.now();
+  const r = spawnSync('epr', ['flow', 'carry', 'admit-update', '--device', asked.signer, '--grant', asked.grant, '--project', asked.project,
+    '--closure', asked.closure, '--commit', asked.commit, '--ref', asked.ref, '--root', root, '--json'],
+  { cwd: root, env, encoding: 'utf8', timeout, killSignal: 'SIGKILL', maxBuffer: 16 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] });
+  const ended = Date.now();
+  const answer = parsed(r.stdout);
+  const no = (why, again = false) => ({ yes: false, again, why, answer });
+  if (r.error || r.status === null) return no(`epr gave no answer: ${r.error?.message ?? r.signal}`);
+  if (![0, 1].includes(r.status) || !answer) return no(`epr gave no answer: exit ${r.status}: ${head(r.stderr)}`);
+  const other = Object.keys(asked).filter(name => answer[name] !== asked[name]);
+  if (other.length) return no(`epr's answer is not for this question: ${other.join(', ')}`);
+  if (r.status === 1 && answer.admit === false) {
+    return no(`epr refused: ${answer.reason}: ${[].concat(answer.checks ?? []).join('; ')}`, answer.reason === 'halt-view-unknown');
+  }
+  const asOf = Date.parse(answer.asOf);
+  const wanting = Object.entries({
+    'exit status': r.status === 0,
+    admit: answer.admit === true,
+    reason: answer.reason === 'admitted',
+    checks: Array.isArray(answer.checks) && answer.checks.length === 0,
+    halts: answer.halts === 'clear',
+    receiver: typeof answer.receiver === 'string',
+    basis: typeof answer.basis === 'string',
+    asOf: asOf >= started && asOf <= ended,
+  }).filter(([, good]) => !good).map(([name]) => name);
+  return wanting.length ? no(`epr's answer is not a clear yes: ${wanting.join(', ')}`) : { yes: true, answer };
+}
+
+/** `checksForTests` lets a test name another checks program; the command line cannot give it. */
+export async function move({ root, ref, predecessor, candidate, device, grant, project, closure, checksForTests }) {
+  const env = cleanEnv();
+  const result = { state: 'refused', moved: false, ref, predecessor, candidate, tip: null, asked: 0, answer: null, notHeard: null };
+  const git = (...args) => spawnSync('git', args, { cwd: root, env, encoding: 'utf8' });
+  /** Why the branch is not a direct one at `result.tip`, which it sets; or nothing. */
+  const readRef = () => {
+    const r = git('for-each-ref', '--format=%(refname) %(objectname) %(symref)', ref);
+    const [name, tip, target] = r.stdout?.trim().split(' ') ?? [];
+    result.tip = null;
+    if (r.status !== 0 || name !== ref) return `the branch could not be read, or is not there: ${head(r.stderr) || ref}`;
+    result.tip = tip;
+    return target && `the branch is a symbolic ref to ${target}`;
+  };
+  const refuse = why => ({ ...result, why });
+
+  if (!/^refs\/heads\/[\w.+/-]+$/.test(ref)) return refuse('name one full branch ref');
+  if (NOT_YET.test(ref)) return refuse("dev and main are not moved this way yet: switching that on is the steward's act");
+  if (![predecessor, candidate].every(id => OID.test(id)) || predecessor === candidate) return refuse('name two different commits by their full ids');
+  const unfit = readRef();
+  if (!unfit && result.tip === candidate) return { ...result, state: 'already-there' };
+  if (unfit || result.tip !== predecessor) return refuse(unfit || 'the branch is not at the predecessor');
+
+  const own = join(import.meta.dirname, 'landing-checks.mjs');
+  const [here, held] = [git('hash-object', '--no-filters', own), git('rev-parse', '--verify', `${predecessor}:${CHECKS}`)];
+  if (here.status !== 0 || held.status !== 0 || here.stdout !== held.stdout) return refuse("landing-checks.mjs here is not the predecessor's: run this from a checkout of the predecessor");
+  const checked = spawnSync(process.execPath, [checksForTests ?? own, '--root', root, predecessor, candidate],
+    { cwd: root, env, encoding: 'utf8', timeout: 1_800_000, maxBuffer: 64 * 1024 * 1024 });
+  const checks = parsed(checked.stdout);
+  if (checked.status !== 0 || checks?.ok !== true || checks.predecessor !== predecessor || checks.candidate !== candidate) {
+    const rows = [].concat(checks?.rows ?? []).filter(row => row.status !== 'pass').map(row => `${row.check}: ${row.cause}`);
+    return refuse(`the push's own checks did not pass: ${rows.join(' | ') || checks?.error || head(checked.stderr) || `exit ${checked.status ?? checked.signal}`}`);
+  }
+
+  const asked = { signer: device, grant, project, closure, commit: candidate, ref };
+  const deadline = performance.now() + ASK_MS;
+  for (;;) {
+    const change = openTransaction(root, env);
+    try {
+      if (!await change.say(['start', `update ${ref} ${candidate} ${predecessor}`, 'prepare'], ['start: ok', 'prepare: ok'])) {
+        const why = `Git did not lock the branch at the predecessor: ${await change.end()}`;
+        readRef(); // The answer names the tip that is there now.
+        return refuse(why);
+      }
+      // Git has compared the tip, but it lets a symbolic ref through and would put a plain branch in its place.
+      const symbolic = readRef();
+      if (symbolic) return refuse(symbolic);
+      const opened = performance.now();
+      const said = ask({ root, env, asked, timeout: Math.max(1, Math.floor(deadline - opened)) });
+      const answered = performance.now();
+      Object.assign(result, { asked: result.asked + 1, answer: said.answer, notHeard: said.answer?.notHeard ?? null });
+      if (said.yes) {
+        const done = await change.say(['commit'], ['commit: ok']);
+        const now = performance.now();
+        const why = done ? null : `Git did not say that the move is done: ${await change.end()}`;
+        const unread = readRef();
+        if (!done) return !unread && result.tip === candidate ? { ...result, state: 'already-there', why } : refuse(why);
+        const ms = from => Math.round((now - from) * 10) / 10;
+        return { ...result, state: 'moved', moved: true, gapMs: ms(answered), openMs: ms(opened) };
+      }
+      if (!said.again || answered + PAUSE_MS >= deadline) return refuse(said.why);
+    } finally {
+      await change.end();
+    }
+    await pause(PAUSE_MS);
+  }
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  let out;
+  try {
+    const names = ['ref', 'predecessor', 'candidate', ...QUESTION];
+    const { values } = parseArgs({ options: Object.fromEntries(['root', ...names].map(name => [name, { type: 'string' }])) });
+    const absent = names.filter(name => !values[name]);
+    if (absent.length) throw new Error(`usage: landing-move.mjs [--root <repo>] ${names.map(name => `--${name} <value>`).join(' ')}; not given: ${absent.join(', ')}`);
+    const picked = Object.fromEntries(names.map(name => [name, values[name]]));
+    out = await move({ ...picked, root: resolve(values.root ?? join(import.meta.dirname, '../..')) });
+    process.exitCode = out.state === 'refused' ? 3 : 0;
+  } catch (error) {
+    out = { state: 'refused', moved: false, error: String(error?.message || error).split('\n')[0] };
+    process.exitCode = 2;
+  }
+  process.stdout.write(`${JSON.stringify(out)}\n`);
+}
