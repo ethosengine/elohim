@@ -99,8 +99,14 @@ fn root_of(args: &Args) -> Outcome<PathBuf> {
         Some(root) => root.clone(),
         None => crate::git::discover_root(Path::new(".")).map_err(|e| e.to_string())?,
     };
-    root.canonicalize()
-        .map_err(|e| format!("{}: {e}", root.display()))
+    let root = root
+        .canonicalize()
+        .map_err(|e| format!("{}: {e}", root.display()))?;
+    // Changed files are listed from the top, so a root further down would compare nothing.
+    if !root.join(".git").exists() {
+        return Err(format!("{} is not the top of a checkout", root.display()));
+    }
+    Ok(root)
 }
 
 /// A linked worktree has no ledger of its own, so its main checkout's is read. The reading names
@@ -270,10 +276,7 @@ fn show(args: &Args) -> Outcome<ExitCode> {
             "eclipsed": chosen.eclipsed,
             "reading": reading,
         });
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&out).map_err(|e| e.to_string())?
-        );
+        println!("{}", json_text(&out)?);
     } else {
         print!("{}", render(&rel, &ledger, &chosen, &reading));
     }
@@ -286,6 +289,31 @@ pub fn plain(text: &str) -> String {
     text.chars()
         .map(|c| if misleads(c) { ' ' } else { c })
         .collect()
+}
+
+/// JSON whose text cannot steer a terminal either. Such characters stand only inside strings,
+/// where their escaped form means the same.
+fn json_text(value: &serde_json::Value) -> Outcome<String> {
+    let text = serde_json::to_string_pretty(value).map_err(|e| e.to_string())?;
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        if c != '\n' && misleads(c) {
+            for unit in c.encode_utf16(&mut [0; 2]) {
+                let _ = write!(out, "\\u{unit:04x}");
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    Ok(out)
+}
+
+/// An error on one line, and the usage beneath it when it asks for that.
+pub fn complaint(error: &str) -> String {
+    match error.strip_suffix(USAGE) {
+        Some(why) => format!("{}\n{USAGE}", plain(why.trim_end())),
+        None => plain(error),
+    }
 }
 
 /// Record text as one run of words, so that no gap in it can pass for the end of a line.
@@ -511,10 +539,7 @@ fn diff(args: &Args) -> Outcome<ExitCode> {
         let out = serde_json::json!({
             "scope": rel, "device": device.manifest.to_string(), "drift": drift,
         });
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&out).map_err(|e| e.to_string())?
-        );
+        println!("{}", json_text(&out)?);
         return Ok(ExitCode::SUCCESS);
     }
     println!(

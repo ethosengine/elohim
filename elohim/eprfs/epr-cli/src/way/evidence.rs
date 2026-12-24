@@ -209,6 +209,21 @@ impl Run {
     }
 }
 
+/// When a gate was last timed and how it ended. A run on uncommitted files is timed and earns no
+/// verdict.
+fn last_timed<'a>(records: &'a [(Cid, FlowRecord)], project: &str) -> Option<(&'a str, &'a str)> {
+    let timed = records.iter().filter_map(|(_, record)| match record {
+        FlowRecord::Event(event)
+            if slot(event, "measure:") == Some("gate-cycle-seconds@1")
+                && slot(event, "env:project=") == Some(project) =>
+        {
+            Some((event.occurred_at.as_str(), slot(event, "env:exit=")?))
+        }
+        _ => None,
+    });
+    timed.max_by_key(|(at, _)| *at)
+}
+
 /// How many of a gate's newest runs are compared with what is here.
 const VERDICTS_COMPARED: usize = 8;
 
@@ -246,16 +261,36 @@ struct Gate {
     dir: String,
     /// The directories its steps name whole as inputs.
     reads: Vec<String>,
+    /// Everything it declares as an input, those directories included.
+    inputs: Vec<glob::Pattern>,
 }
 
 impl Gate {
+    /// Where it is kept: its directory, or its manifest's when it names the whole repository.
+    fn home(&self) -> &str {
+        if self.dir.is_empty() {
+            self.manifest.rsplit_once('/').map_or("", |(dir, _)| dir)
+        } else {
+            &self.dir
+        }
+    }
+
     /// The part of `rel` this gate's runs speak for.
     fn over<'a>(&'a self, rel: &'a str) -> &'a str {
-        if within(&self.dir, rel) {
-            &self.dir
+        if within(self.home(), rel) {
+            self.home()
         } else {
             rel
         }
+    }
+
+    fn takes(&self, path: &str) -> bool {
+        // `*` stays inside one directory, as it does where these inputs are read.
+        let options = glob::MatchOptions {
+            require_literal_separator: true,
+            ..glob::MatchOptions::new()
+        };
+        self.inputs.iter().any(|i| i.matches_with(path, options))
     }
 }
 
@@ -331,8 +366,8 @@ impl Gatherer {
     fn source(&mut self, source: Source) -> Gathered {
         if let Some(home) = self.separate(source) {
             return Err(format!(
-                "{home} is a repository of its own, and this reader does not look at the promises \
-                 and offers it keeps"
+                "{home} is a repository of its own, and this reader does not look at the promises, \
+                 gates and offers it keeps"
             ));
         }
         match source {
@@ -376,6 +411,7 @@ impl Gatherer {
             source,
             Source::Habits
                 | Source::Checks
+                | Source::Gate
                 | Source::Stations
                 | Source::Bounds
                 | Source::Offers
@@ -622,9 +658,11 @@ impl Gatherer {
                 .ok_or_else(|| format!("habit {} names no atom", habit.id))?;
             let atom = std::fs::read_to_string(self.scope.root.join(&path))
                 .map_err(|e| format!("{path}: {e}"))?;
-            let seen = runs
-                .as_ref()
-                .map(|(records, gates)| self.checks_seen(&habit.checks, gates, records));
+            let seen = runs.as_ref().map(|(records, gates)| {
+                // A promise is kept or broken where it was made, however widely one reads.
+                let home = path.split(".epr-meta").next().unwrap_or_default();
+                self.checks_seen(home.trim_end_matches('/'), &habit.checks, gates, records)
+            });
             let seen = seen.as_ref().map(Option::as_ref);
             if source == Source::Checks {
                 let (standing, says) = checked(&habit, seen);
@@ -636,7 +674,7 @@ impl Gatherer {
                 lines.push(line);
                 continue;
             }
-            let (standing, mut says) = kept(&habit, &invariant(&atom), seen.flatten());
+            let (standing, mut says) = kept(&habit, &invariant(&atom), seen);
             let as_of = last_delta(&atom);
             if as_of.is_none() {
                 says.push_str("; it has no `DELTA <date>` entry");
@@ -649,18 +687,19 @@ impl Gatherer {
     }
 
     /// Whether this device saw a promise's checks pass or fail on the files that are here. The
-    /// ledger keeps gate runs, so only a check that is exactly one gate running on this scope can
-    /// be seen; a status word in the promise's own file is not a sighting.
+    /// ledger keeps gate runs, so only a check that is exactly one gate running on `home`, the
+    /// directory that made the promise, can be seen; a status word in its file is not a sighting.
     fn checks_seen(
         &self,
+        home: &str,
         checks: &[String],
         gates: &[Gate],
         records: &[(Cid, FlowRecord)],
     ) -> Option<Seen> {
-        let rel = &self.scope.rel;
-        // A gate of one part says nothing about the rest, so the whole scope must be its business.
-        let runs_here =
-            |gate: &&Gate| within(rel, &gate.dir) || gate.reads.iter().any(|dir| within(rel, dir));
+        // A gate of one part says nothing about the rest, so all of `home` must be its business.
+        let runs_here = |gate: &&Gate| {
+            within(home, &gate.dir) || gate.reads.iter().any(|dir| within(home, dir))
+        };
         let mut runs = Vec::new();
         for check in checks {
             let run = command(check)
@@ -671,7 +710,7 @@ impl Gatherer {
                         .filter(runs_here)
                         .find(|g| g.project == project)
                 })
-                .and_then(|gate| self.run_of(records, gate));
+                .and_then(|gate| self.run_of(records, gate, home));
             match run {
                 Some(run) if run.standing == Standing::Contrary => {
                     return Some(Seen {
@@ -765,18 +804,28 @@ impl Gatherer {
             let projects = manifest["gate"]["projects"].as_object();
             for (project, declared) in projects.into_iter().flatten() {
                 let steps = strings(&declared["steps"]);
-                let inputs = steps
-                    .iter()
-                    .map(|step| &manifest["steps"][step]["inputs"]["sources"])
-                    .chain([&declared["inputs"]["sources"]]);
+                let inputs = |kind: &str| -> Vec<String> {
+                    steps
+                        .iter()
+                        .map(|step| &manifest["steps"][step]["inputs"][kind])
+                        .chain([&declared["inputs"][kind]])
+                        .flat_map(strings)
+                        .collect()
+                };
+                let sources = inputs("sources");
                 let dir = declared["dir"].as_str().unwrap_or_default();
                 gates.push(Gate {
                     project: project.clone(),
                     manifest: path.clone(),
                     dir: dir.trim_start_matches("./").trim_matches(['/', '.']).into(),
-                    reads: inputs
-                        .flat_map(strings)
+                    reads: sources
+                        .iter()
                         .filter_map(|glob| glob.strip_suffix("/**").map(str::to_string))
+                        .collect(),
+                    inputs: sources
+                        .iter()
+                        .chain(&inputs("buildProcess"))
+                        .filter_map(|glob| glob::Pattern::new(glob).ok())
                         .collect(),
                 });
             }
@@ -795,10 +844,7 @@ impl Gatherer {
                 None => view.ambiguous,
             })
             .unwrap_or_default();
-        let is_own = |g: &&Gate| {
-            nearest.contains(&g.project)
-                || (within(&g.dir, &rel) && (!g.dir.is_empty() || rel.is_empty()))
-        };
+        let is_own = |g: &&Gate| nearest.contains(&g.project) || within(g.home(), &rel);
         let own: Vec<&Gate> = gates.iter().filter(is_own).collect();
         if own.is_empty() {
             let readers: Vec<&str> = gates
@@ -818,8 +864,11 @@ impl Gatherer {
         let records = self.records()?;
         let mut lines = Vec::new();
         for gate in own {
-            let Some(run) = self.run_of(&records, gate) else {
-                let says = format!("gate {}: no verdict on record", gate.project);
+            let Some(run) = self.run_of(&records, gate, &rel) else {
+                let mut says = format!("gate {}: no verdict on record", gate.project);
+                if let Some((at, ended)) = last_timed(&records, &gate.project) {
+                    let _ = write!(says, "; a run timed at {at} ended `{ended}`");
+                }
                 lines.push(self.file_line(Standing::Said, says, &gate.manifest)?);
                 continue;
             };
@@ -828,35 +877,53 @@ impl Gatherer {
         Ok(SourceReading::lines(lines))
     }
 
-    fn run_of(&self, records: &[(Cid, FlowRecord)], gate: &Gate) -> Option<Run> {
+    fn run_of(&self, records: &[(Cid, FlowRecord)], gate: &Gate, rel: &str) -> Option<Run> {
         let project = gate.project.as_str();
-        let over = gate.over(&self.scope.rel);
-        let mut verdicts: Vec<Verdict> = records
+        let over = gate.over(rel);
+        // A run recorded without its time came after the ones the ledger already held.
+        let mut latest = "";
+        let mut verdicts: Vec<(&str, usize, Verdict)> = records
             .iter()
-            .filter_map(|(cid, record)| match record {
-                FlowRecord::Event(e) => Verdict::of(cid, e, project),
-                _ => None,
+            .enumerate()
+            .filter_map(|(nth, (cid, record))| {
+                let FlowRecord::Event(event) = record else {
+                    return None;
+                };
+                let verdict = Verdict::of(cid, event, project)?;
+                latest = latest.max(verdict.at.unwrap_or(verdict.recorded));
+                Some((verdict.at.unwrap_or(latest), nth, verdict))
             })
             .collect();
-        verdicts.sort_by_key(|v| std::cmp::Reverse(v.at.unwrap_or(v.recorded)));
+        verdicts.sort_by_key(|(at, nth, _)| std::cmp::Reverse((*at, *nth)));
         verdicts.truncate(VERDICTS_COMPARED);
+        let verdicts: Vec<Verdict> = verdicts.into_iter().map(|(_, _, v)| v).collect();
         // The newest run speaks, unless an earlier one judged exactly what is here now.
         let exact = verdicts
             .iter()
-            .find(|v| self.changed_since(v.commit, over) == Some(0));
+            .find(|v| self.compared(v.commit, over, gate) == Some((0, 0)));
         let verdict = exact.or(verdicts.first())?;
-        let compared = self.changed_since(verdict.commit, over);
+        let compared = self.compared(verdict.commit, over, gate);
         let here = place(over);
         let (standing, since) = match (compared, verdict.passed) {
-            (Some(0), passed) => (
+            (Some((0, 0)), passed) => (
                 if passed {
                     Standing::Shown
                 } else {
                     Standing::Contrary
                 },
-                format!("no file of {here} differs from that version"),
+                format!(
+                    "no tracked or new file of {here}, or other input it declares, differs from \
+                     that version"
+                ),
             ),
-            (Some(n), _) => (
+            (Some((0, n)), _) => (
+                Standing::Said,
+                format!(
+                    "nothing in {here} changed since, but {} it takes as input did",
+                    count(n, "other file")
+                ),
+            ),
+            (Some((n, _)), _) => (
                 Standing::Said,
                 format!("{} of {here} changed since", count(n, "file")),
             ),
@@ -902,6 +969,18 @@ impl Gatherer {
         })
     }
 
+    /// How many files of `over` changed since `commit`, and how many of the gate's other inputs.
+    fn compared(&self, commit: &str, over: &str, gate: &Gate) -> Option<(usize, usize)> {
+        let here = self.changed_since(commit, over)?;
+        let elsewhere = if here == 0 {
+            let taken = |path: &String| gate.takes(path);
+            self.changed_where(commit, taken)?
+        } else {
+            0
+        };
+        Some((here, elsewhere))
+    }
+
     /// Whether `commit`, already known to this checkout, is in its history.
     fn built_on(&self, commit: &str) -> bool {
         let args = ["merge-base", "--is-ancestor", commit, "HEAD"];
@@ -911,18 +990,21 @@ impl Gatherer {
     /// How many files of `over` differ from `commit`, those not added yet included and those git
     /// is told to ignore left out. `None` when it cannot be compared.
     fn changed_since(&self, commit: &str, over: &str) -> Option<usize> {
+        // A repository kept inside this one is listed by its own path, which may lie above `over`.
+        self.changed_where(commit, |path| within(path, over) || within(over, path))
+    }
+
+    fn changed_where(&self, commit: &str, wanted: impl Fn(&String) -> bool) -> Option<usize> {
         let uncommitted = self.held.uncommitted.get_or_init(|| self.uncommitted());
         let mut committed = self.held.committed.borrow_mut();
         let committed = committed
             .entry(commit.to_string())
             .or_insert_with(|| self.committed_since(commit));
-        // A repository kept inside this one is listed by its own path, which may lie above `over`.
-        let here = |path: &&String| within(path, over) || within(over, path);
         let differ: BTreeSet<&String> = uncommitted
             .iter()
             .flatten()
             .chain(committed.iter().flatten())
-            .filter(here)
+            .filter(|path| wanted(path))
             .collect();
         (uncommitted.is_some() && committed.is_some()).then_some(differ.len())
     }
@@ -948,6 +1030,7 @@ impl Gatherer {
             "-z",
             "--no-renames",
             "--untracked-files=all",
+            "--ignore-submodules=none",
         ];
         let out = process::run("git", &args, &self.scope.root).ok()?;
         // After the branch, each entry is two letters and a space before the path.
@@ -1422,12 +1505,19 @@ fn command(check: &str) -> &str {
 }
 
 /// A promise as its own file words it, and whose word its status is.
-fn kept(habit: &HabitEntry, invariant: &str, seen: Option<&Seen>) -> (Standing, String) {
+fn kept(habit: &HabitEntry, invariant: &str, seen: Option<Option<&Seen>>) -> (Standing, String) {
     let run = |seen: &Seen| {
-        let records: Vec<String> = seen.runs.iter().map(|r| r.record.to_string()).collect();
+        let records: Vec<String> = seen
+            .runs
+            .iter()
+            .map(|r| match &r.at {
+                Some(at) => format!("{} on {at}", r.record),
+                None => r.record.to_string(),
+            })
+            .collect();
         format!("{} (recorded as {})", seen.told(), records.join(", "))
     };
-    let (standing, why) = match (habit.status.as_str(), seen) {
+    let (standing, why) = match (habit.status.as_str(), seen.flatten()) {
         ("red", _) => (
             Standing::Contrary,
             "; its file marks it red: broken, or not proven yet".into(),
@@ -1441,7 +1531,14 @@ fn kept(habit: &HabitEntry, invariant: &str, seen: Option<&Seen>) -> (Standing, 
         ),
         ("green", None) => (
             Standing::Said,
-            "; its file marks it green, which is its author's word".into(),
+            format!(
+                "; its file marks it green, which is its author's word{}",
+                if seen.is_none() {
+                    ", and the runs this device holds could not be read"
+                } else {
+                    ""
+                }
+            ),
         ),
         ("unwired", _) => (
             Standing::Said,

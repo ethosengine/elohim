@@ -463,6 +463,11 @@ fn a_gate_is_seen_from_the_directory_above_it() {
     let reading = fixture.read_at("apps");
     let know = answer(&reading, KNOW);
     assert_eq!(line(know, "gate recipes failed")["standing"], "contrary");
+    // The promise is as broken from up here as it is where it was made.
+    for ask in [KEEPS, KNOW] {
+        let kept = line(answer(&reading, ask), "backed-up: ");
+        assert_eq!(kept["standing"], "contrary", "{ask}");
+    }
 
     // A directory with no gate of its own names the ones that take it as an input.
     write(
@@ -506,6 +511,16 @@ fn a_run_recorded_without_its_time_is_still_a_run() {
     let run = line(answer(&fixture.read(), KNOW), "gate recipes failed").clone();
     assert_eq!(run["standing"], "contrary");
     assert!(run["asOf"].is_null(), "{run:#}");
+}
+
+/// Such a run is dated by its commit, which is older than the run before it.
+#[test]
+fn a_run_without_its_time_is_not_taken_for_an_old_one() {
+    let fixture = Fixture::new();
+    let commit = fixture.git(&["rev-parse", "HEAD"]);
+    fixture.run_at(commit.trim(), None, "2026-01-01T00:00:00Z", false);
+    let run = line(answer(&fixture.read(), KNOW), "gate recipes failed").clone();
+    assert_eq!(run["standing"], "contrary");
 }
 
 #[test]
@@ -581,7 +596,101 @@ fn a_repository_kept_inside_this_one_was_not_looked_at() {
         ".gitmodules",
         "[submodule \"oven\"]\n\tpath = apps/recipes\n\turl = ./oven\n",
     );
-    assert_eq!(answer(&fixture.read(), KEEPS)["state"], "unread");
+    let reading = fixture.read();
+    assert_eq!(answer(&reading, KEEPS)["state"], "unread");
+    let gate = answer(&reading, KNOW)["gaps"].to_string();
+    assert!(!gate.contains("no gate is declared"), "{gate}");
+}
+
+#[test]
+fn a_gate_kept_inside_a_directory_is_named_there() {
+    let fixture = Fixture::new();
+    write(
+        fixture.root(),
+        "apps/oven/build-manifest.json",
+        r#"{"gate":{"projects":{"oven-lints":{"dir":"."}}}}"#,
+    );
+    let know = answer(&fixture.read_at("apps"), KNOW).clone();
+    line(&know, "gate oven-lints: no verdict on record");
+}
+
+#[test]
+fn a_run_does_not_speak_once_what_it_took_as_input_has_changed() {
+    let fixture = Fixture::new();
+    write(
+        fixture.root(),
+        "apps/recipes/build-manifest.json",
+        r#"{"gate":{"projects":{"recipes":{"dir":"apps/recipes","inputs":{"sources":["apps/oven/**"]}}}}}"#,
+    );
+    fixture.git(&["add", "-A", "apps"]);
+    fixture.git(&["commit", "-qm", "the oven is an input"]);
+    fixture.gate_run("2026-01-05T00:00:00Z", true);
+    let standing = |fixture: &Fixture| {
+        line(answer(&fixture.read(), KNOW), "gate recipes passed")["standing"].clone()
+    };
+    assert_eq!(standing(&fixture), "shown");
+    write(fixture.root(), "apps/oven/dial.txt", "hotter");
+    assert_eq!(standing(&fixture), "said");
+}
+
+#[test]
+fn a_run_from_elsewhere_says_so() {
+    let fixture = Fixture::new();
+    // The same files, on a version this checkout was never built on.
+    let tree = fixture.git(&["rev-parse", "HEAD^{tree}"]);
+    let aside = fixture.git(&["commit-tree", tree.trim(), "-m", "aside"]);
+    let at = "2026-01-08T00:00:00Z";
+    fixture.run_at(aside.trim(), Some(at), at, true);
+    let run = line(answer(&fixture.read(), KNOW), "gate recipes passed").clone();
+    let says = run["statement"].as_str().unwrap();
+    assert!(says.contains("not built on"), "{says}");
+    assert_eq!(run["standing"], "shown");
+}
+
+#[test]
+fn a_directory_below_the_top_is_not_a_root() {
+    let fixture = Fixture::new();
+    let below = fixture.root().join("apps");
+    let below = below.to_str().unwrap();
+    let out = fixture.epr(&["show", "recipes", "--root", below]);
+    assert!(!out.status.success());
+    let why = String::from_utf8_lossy(&out.stderr);
+    assert!(why.contains("not the top of a checkout"), "{why}");
+}
+
+/// The files are those of the checkout being read, even when its records are kept in another.
+#[test]
+fn a_second_worktree_is_read_with_its_own_charter() {
+    let fixture = Fixture::new();
+    let second = fixture.home.path().join("second");
+    let second = second.to_str().unwrap();
+    fixture.git(&["worktree", "add", "-q", second]);
+    let edited = std::fs::read_to_string(fixture.root().join(COLLECTIVE)).unwrap();
+    let edited = edited.replace("We eat together", "We eat apart");
+    write(Path::new(second), COLLECTIVE, &edited);
+    // Who tends a collective is a file of the repository, so every checkout has it.
+    let tended = ".eprfs/status/affiliations.jsonl";
+    let rows = std::fs::read_to_string(fixture.root().join(tended)).unwrap();
+    write(Path::new(second), tended, &rows);
+    let way = ".epr-meta/ways/common-life.way.md";
+    let who = COMMON.replace("[purpose]", "[charter, steward]");
+    write(Path::new(second), way, &who);
+    let out = fixture.epr(&["show", ".", "--json", "--root", second]);
+    let reading: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let purpose = answer(&reading, "What is it for?");
+    line(purpose, "We eat apart");
+    assert_eq!(purpose["gaps"][0]["unread"], true, "{purpose:#}");
+}
+
+#[test]
+fn a_need_written_wrongly_is_not_read_as_no_need() {
+    let fixture = Fixture::new();
+    let manifest = r#"{"dependsOn":{"oven":1}}"#;
+    write(fixture.root(), "apps/recipes/build-manifest.json", manifest);
+    let way = COMMON.replace("[offers]", "[needs]");
+    write(fixture.root(), "needs.way.md", &way);
+    let gaps = answer(&fixture.read_with("needs.way.md"), MEANS)["gaps"].to_string();
+    assert!(gaps.contains("not a list of names"), "{gaps}");
 }
 
 /// A way's own words cannot pass for what a record says, and one way cannot quietly stand in for
@@ -689,6 +798,8 @@ fn two_communities_ask_different_things_of_the_same_records() {
         promise(&ours, KEEPS),
         promise(&theirs, "Who may take part?")
     );
+    assert_eq!(ours["readingVersion"], 1);
+    assert!(ours["lookedAt"]["commit"].is_string(), "{ours:#}");
     assert_eq!(theirs["otherWays"], serde_json::json!(["common-life"]));
     assert_eq!(ours, fixture.read());
     assert_eq!(before, fixture.everything());
@@ -714,6 +825,8 @@ fn a_devices_word_is_not_taken_for_a_stewards() {
     assert_eq!(tended["word"], "tended", "{tended:#}");
     assert_eq!(tended["by"], serde_json::json!(["human:bob"]));
     assert_eq!(tended["standing"], "shown");
+    let says = tended["statement"].as_str().unwrap();
+    assert!(says.contains("unsigned record bafy"), "{says}");
 }
 
 #[test]
@@ -782,6 +895,7 @@ fn a_signature_says_which_device_spoke_and_gives_no_standing() {
     assert!(signed.contains(&key.did_key()), "{signed}");
     let checked = fixture.ok(&["check", way]);
     assert!(checked.contains("not a steward's word"), "{checked}");
+    assert!(checked.contains("this device's own key"), "{checked}");
 
     write(
         fixture.root(),

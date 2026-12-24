@@ -74,7 +74,7 @@ questions:
 | `needs` | the scope's `build-manifest.json` `dependsOn` |
 | `bundles` | the app manifest whose bundle is built from this scope |
 | `habits`, `checks` | habit declarations made in the scope |
-| `gate` | the nearest gate that covers the scope, gates declared inside it, and their newest recorded runs. When there are none, gates declared elsewhere that take it as an input are named |
+| `gate` | the nearest gate that covers the scope, gates kept inside it, and their newest recorded runs. When there are none, gates declared elsewhere that take it as an input are named |
 | `adoption`, `follow` | this device's own manifest: channels followed, and the release installed |
 | `bounds`, `corrections` | declared limits on the scope's habits, and open corrections that name its files, habits or offers. A limit that names nobody to hand a breach to does not answer who hears. A correction's words stay in the ledger, since they can describe a weakness nobody has mended |
 | `governance` | the `.epr-meta` rules in force |
@@ -117,12 +117,19 @@ unless every check is exactly a gate that covers this scope and a recorded run o
 habit whose file says `red` reads `contrary`, and the line says that `red` can mean broken or not proven yet,
 because the file does not say which. Its checks still read `said`: nobody here saw them fail.
 
-**A run speaks for the bytes it judged.** For a gate, the reader compares the newest recorded runs with the
-files that are here. If one judged exactly these files, it speaks: `shown` if it passed, `contrary` if it
-failed. Otherwise the newest run is `said`, with how many files changed since. "These files" are the scope's
-own, new files nobody has committed included. When an older run is the one that judged them, a newer run that ended
-differently is told on the same line. A gate also depends on files elsewhere, the toolchain and submodule pins, which the reader does not compare,
-so the line names what it compared. It also says when the run judged a version this checkout is not built on.
+**A run speaks for the bytes it judged.** For a gate, the reader compares the newest recorded runs with what is
+here. If one judged exactly this, it speaks: `shown` if it passed, `contrary` if it failed. Otherwise the newest
+run is `said`, with what changed since. Two things are compared: the scope's own files, new ones nobody has
+committed included, and the other files the gate declares as inputs. When an older run is the one that judged
+them, a newer run that ended differently is told on the same line. Files git is told to ignore, the toolchain and
+anything a gate reads without declaring it are not compared, so the line names what it compared. It also says
+when the run judged a version this checkout is not built on.
+
+**A promise is kept or broken where it was made.** Read from a wider directory, a promise is still compared with
+the directory that declares it, so a failure does not fade with distance.
+
+**A repository kept inside this one** has promises, gates and offers of its own, which this reader does not look
+at. Those sources read `unread` there.
 
 ### Whose word a line rests on
 

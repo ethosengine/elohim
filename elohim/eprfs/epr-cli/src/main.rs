@@ -156,7 +156,7 @@ fn main() -> ExitCode {
         return match elohim_epr_cli::way::run(&raw[1..]) {
             Ok(code) => code,
             Err(error) => {
-                eprintln!("epr way: {}", elohim_epr_cli::way::plain(&error));
+                eprintln!("epr way: {}", elohim_epr_cli::way::complaint(&error));
                 ExitCode::from(2)
             }
         };

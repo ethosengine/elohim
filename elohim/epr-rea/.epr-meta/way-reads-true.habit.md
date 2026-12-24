@@ -49,5 +49,8 @@ readers and one by the CI/CD epic's session, each finding tried by a sceptic. Li
 a new uncommitted file did not count as a change, so a stale run read as shown; a newer failed run was dropped
 without a word; "no gate covers it" and "nobody is named to hear it" were printed where records said otherwise; an
 unreadable manifest read open. Each now has a test over a real repository, and writing them found one more: an edit
-to the first file listed was missed. Starting point for the design's own stopping rule: `genesis/orchestrator` leaves
+to the first file listed was missed. A second look by the same peer found the repair short in two places, now
+mended: a failed gate still left its promise reading green from the directory above, and a repository kept inside
+this one read as having no gate. A run also stops speaking once a file its gate declares as input changes.
+Starting point for the design's own stopping rule: `genesis/orchestrator` leaves
 3 of 9 questions open, `app/lamad` 6 of 9.
