@@ -2704,6 +2704,18 @@ class CarryWatchTest(CarryWatchFixture):
                                                 "--ignore-pnpmfile"])
         self.assertFalse(Path(trusted).exists(), "the trusted checkout goes when the watcher ends")
 
+    def test_the_key_is_read_after_the_candidate_is_installed(self):
+        # A suite's closure names the installed packages it loads, so before the install it has no key.
+        _code, lines = self.run_watch()
+        self.assertEqual(self.declined(), [], lines)
+        name = self.carry_worktree().name
+        [install] = [i for i, c in enumerate(self.calls)
+                     if c["argv"][0].endswith("/pnpm") and Path(c["cwd"]).name == name]
+        [key] = [i for i, c in enumerate(self.calls) if "HELD_TOOL_CARRY_COMMIT" in (c["env"] or {})]
+        [start] = [self.calls.index(c) for c in self.exec_root_calls()]
+        self.assertLess(install, key, "the key was read before the packages were in place")
+        self.assertLess(key, start)
+
     def test_every_child_gets_no_session_or_git_variables(self):
         inherited = {"ELOHIM_SESSION_ID": SESSION, "ELOHIM_SESSION_OWNER_PID": "1",
                      "CLAUDE_CODE_SESSION_ID": SESSION, "CLAUDE_SESSION_ID": SESSION,
@@ -7788,7 +7800,8 @@ class CarryWatchDeclineScopeTest(CarryWatchFixture):
 
         def runner(argv, timeout=60, cwd=None, env=None, binary=False):
             if ([str(a) for a in argv[:3]] == ["node", "--input-type=module", "--eval"]
-                    and (env or {}).get("HELD_TOOL_CARRY_PROJECT") == "eprfs"):
+                    and "HELD_TOOL_CARRY_COMMIT" in (env or {})  # the key read, not the governance read
+                    and env.get("HELD_TOOL_CARRY_PROJECT") == "eprfs"):
                 self.calls.append(dict(argv=[str(a) for a in argv], timeout=timeout,
                                        cwd=str(cwd) if cwd else None, env=dict(env)))
                 return 0, json.dumps({"key": "c" * 64, "line": "miss"}), ""
