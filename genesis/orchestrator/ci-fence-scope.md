@@ -34,12 +34,16 @@ By the ruled text, which joins both halves, no push that names a governance path
 commit, the range, the class, the machinery digest) or as an untyped row under crossing code. Every other refusal
 ends the reading:
 
-- a read that errors, is cut or is ended by a signal, a range that cannot be read, a failed `just --version`, or an
-  inventory that is incomplete at the row's mint ends it as step `read`;
+- a read that errors, is cut, is ended by a signal or exits non-zero, a range that cannot be read, a failed
+  `just --version`, or an inventory that is incomplete at the row's mint ends it as step `read`. This is decided where
+  the program is started, so a helper that goes on without the answer cannot hide it. The one exception is exit 1 of
+  `epr flow carry admit-verdict`, which is its no;
 - the first no from the ordinary reuse checks or from admission ends it under its own step, and so does a typed row
-  that is not bound. These readers do not say whether they could read.
+  that is not bound. These readers do not say whether they could read. A no about this workspace's own older green
+  counts as one, although live reuse would go on to the sibling.
 
-So the shadow undercounts when several siblings hold a row, on purpose.
+Signed rows are tried before the others, as live reuse tries them. So the shadow undercounts on purpose, when several
+siblings hold a row and when an own green sits at another commit.
 
 **What counts.** A push counts toward CD-fence-scope only if no gate of it reads `unobserved` or step `read`. The
 shadow keeps no state between gates, so whoever counts applies this over the ledger rows of the push. A

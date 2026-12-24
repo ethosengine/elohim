@@ -309,6 +309,33 @@ test('only a refusal decided from finished reads tries the next row', () => {
     const reading = push([SUITE_LIST], { candidates: rows, ...extra });
     assert.deepEqual([reading.answer, reading.mint], ['proposed-admit', mint]);
   }
+  // A helper may swallow a failed read and answer from what it has, so the exit itself ends the reading.
+  const swallowed = run => { run('git', ['cat-file', '-t', base], {}); };
+  const exits = git(args => args[1] === '-t' && { status: 128, stdout: '' });
+  for (const [name, extra] of Object.entries({
+    'today\'s per-gate check': { ordinary: (_base, run) => { swallowed(run); return { changed: false }; } },
+    'an inventory': { inventory: (_id, run) => { swallowed(run); return inventory(); } },
+    'the selector': { eligible: (_row, run) => { swallowed(run); return true; } },
+    'the admission reader': { admit: (_row, run) => { swallowed(run); return { admit: true }; } },
+  })) {
+    const reading = push([SUITE_LIST], { candidates: rows, ...exits, ...extra });
+    assert.deepEqual([reading.answer, reading.step], ['would-refuse', 'read'], name);
+  }
+  // Exit 1 is how `epr flow carry admit-verdict` says no; it is an answer and not a failed read.
+  const denied = push([SUITE_LIST], { candidates: rows, ...git(args => args[0] === 'flow' && { status: 1, stdout: '' }),
+    admit: (_row, run) => { run('/epr', ['flow', 'carry', 'admit-verdict'], {}); return { admit: false, reason: 'no-grant' }; } });
+  assert.deepEqual([denied.step, denied.reason], ['admission', 'no-grant']);
+  // One unavailable endpoint inventory is a failed read, whichever other one is merely unresolved.
+  const ends = push([SUITE_LIST], { inventory: id => ({ ...inventory(), programs: { ...inventory().programs,
+    ...(id === base ? { unresolved: ['computed import'] } : id === head ? { unavailable: true } : {}) } }) });
+  assert.deepEqual([ends.answer, ends.step], ['would-refuse', 'read']);
+  // Live reuse tries signed rows first and ends at their refusal, whatever order the store gave.
+  const signed = { ...rows[0], derivation: {} };
+  for (const candidates of [[signed, rows[1]], [rows[1], signed]]) {
+    const reading = push([SUITE_LIST], { candidates, binding: row => row.derivation != null, ...git(() => null),
+      admit: row => (row.derivation == null ? { admit: true } : { admit: false, reason: 'no-grant' }) });
+    assert.deepEqual([reading.answer, reading.step, reading.mint], ['would-refuse', 'admission', local]);
+  }
   const healthy = push([SUITE_LIST], { candidates: rows, ...git(() => null), ...selected({ status: 0, stdout: '{"affected":[]}' }) });
   assert.deepEqual([healthy.answer, healthy.mint], ['proposed-admit', local]);
 });

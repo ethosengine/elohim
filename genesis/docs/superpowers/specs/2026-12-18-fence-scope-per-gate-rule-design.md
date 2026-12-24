@@ -560,7 +560,7 @@ it records an admission as `proposed-admit`, prints `proposed admit` where secti
 admissions count toward the ruled design only once this is ruled.
 
 **Several siblings.** A no from the ordinary checks, from admission or from an unfinished read ends the shadow's
-reading, so it undercounts on purpose when several siblings hold a row.
+reading, and so does a no about this workspace's own older green. It undercounts on purpose in those cases.
 
 **Pushes outside the rule.** A push with no GOV, DEC or SUB path keeps today's decision, as section 2.2 says. The
 live per-gate check already compares its changed names with the joined inventory, so the shadow reads none there,

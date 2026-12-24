@@ -3309,7 +3309,7 @@ function gradeFixture(t, { sources = ['fixture/**'], cargo = null } = {}) {
       if (command === buildRef && args[3] === 'find') {
         const key = args[args.indexOf('--inputs-hash') + 1];
         return ok(JSON.stringify(local.map(row => ({
-          commit: current,
+          commit: row.commit ?? current,
           attestation: { epoch: 3, scheme: 0, key: [237, 1], sig: [146], commit: current, agentId: self, inputsHash: key, builtAt: '2026-11-25T00:00:00Z', outputCid, ...row },
         }))));
       }
@@ -3341,7 +3341,7 @@ function gradeFixture(t, { sources = ['fixture/**'], cargo = null } = {}) {
       }
       if (command === 'git' && args[0] === 'diff' && args.includes('-z')) return ok(changed.map(path => `${path}\0`).join(''));
       if (command === 'git' && args[0] === 'diff' && args.includes('--name-only')) {
-        if (selected) return ok(selected);
+        if (selected) return ok(typeof selected === 'function' ? selected(args) : selected);
         const governance = changed.filter(path => path.startsWith('genesis/orchestrator/gate-'));
         return ok(governance.length ? `${governance.join('\n')}\n` : '');
       }
@@ -3628,6 +3628,12 @@ test('fence-scope follows the destination, installed reader, machinery and sibli
   assert.match(lost.fenceLines[0], /would refuse: ordinary reuse checks failed$/);
   assert.ok(lost.calls.some(({ args }) => args[1] === 'affected'), 'the oracle was asked');
   assert.deepEqual(said.filter(text => text.includes('[gate]')), []);
+  // The same no about this workspace's own older green: the shadow does not go on to the sibling at this commit.
+  const own = run({ ...scene, fence: 'shadow', local: [{ success: true, commit: base }],
+    selected: args => (args.includes(base) ? 'docs/readme.md\n' : '') });
+  assert.ok(own.calls.some(({ args }) => args[1] === '--name-only' && args.includes(base)), 'the own green was asked about');
+  assert.match(own.fenceLines[0], /would refuse: ordinary reuse checks failed$/);
+  assert.equal(own.reused, false);
   // The live fence is today's: it refuses this push whatever the shadow proposes.
   assert.equal(result.reused, false);
   assert.match(result.output, /governance-class change: genesis\/orchestrator\/suite-reads\.json/);
