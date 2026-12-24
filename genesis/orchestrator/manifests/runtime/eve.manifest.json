@@ -44,7 +44,7 @@
   "archetype": "device-home-nuc",
   "envelope": {
     "bound": {
-      "memory_bytes": 3221225472,
+      "memory_bytes": 4294967296,
       "cpu_millis": 3750
     },
     "headroom_bytes": 0,
@@ -54,7 +54,7 @@
     ],
     "shed_order": []
   },
-  "supersedes": "bafyreidq4pbmfoxlgd66xh7qpva44o7fzd77tcdhaeuxxmutpmqmd26hxe",
+  "supersedes": "bafyreidzamdboeiganelbnzg5mwym3bcephjvykejsyqjzkxpocn4kbau4",
   "follows": [
     {
       "channel": "runtime:coordinators:elohim:workspace",

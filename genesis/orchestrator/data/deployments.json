@@ -253,7 +253,7 @@
       "name": "gertrude",
       "storageDataSize": "80Gi",
       "runtimeManifest": {
-        "cid": "bafyreidzamdboeiganelbnzg5mwym3bcephjvykejsyqjzkxpocn4kbau4",
+        "cid": "bafyreihf722ytkfdg6ysvvtqjk6cwx7lqukncik2cvlmritahjngje6i24",
         "path": "genesis/orchestrator/manifests/runtime/gertrude.manifest.json"
       },
       "resourceOverride": {
@@ -407,7 +407,7 @@
       "storageDataSize": "80Gi",
       "conductorStorage": "20Gi",
       "runtimeManifest": {
-        "cid": "bafyreidzamdboeiganelbnzg5mwym3bcephjvykejsyqjzkxpocn4kbau4",
+        "cid": "bafyreihf722ytkfdg6ysvvtqjk6cwx7lqukncik2cvlmritahjngje6i24",
         "path": "genesis/orchestrator/manifests/runtime/eve.manifest.json"
       },
       "resourceOverride": {
