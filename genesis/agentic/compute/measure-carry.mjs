@@ -135,7 +135,7 @@ export function judgeRow(row, claim, miss, admit) {
     const answer = admit(row, claim.carry);
     if (answer.admit === true && answer.reason === 'exec-root' && answer.answer?.grant === claim.grant) return { carried: claim };
     const why = answer.admit === true ? `admitted as ${answer.reason}, not under the grant` : answer.reason;
-    return { refused: `the grant check answered ${why}`, final: answer.admit === true || FINAL_REFUSALS.has(answer.reason) };
+    return { refused: `the grant check answered ${why}${answer.detail ? `: ${oneLine(answer.detail)}` : ''}`, final: answer.admit === true || FINAL_REFUSALS.has(answer.reason) };
   }
   // No signed grant, so only the time ties the row to this claim. Such a row never counts.
   if (!(Date.parse(row.observedAt) >= Math.floor(claim.at / 1000) * 1000)) return null;

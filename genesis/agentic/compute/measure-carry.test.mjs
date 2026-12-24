@@ -249,6 +249,15 @@ test("an unfinished wait names the device whose own check was refused, with that
   }
 });
 
+test("a refused grant check says what it found, on one line", async () => {
+  const detail = "execution-root coverage incomplete: just not on PATH\nmore";
+  const w = world({ admit: () => ({ admit: false, reason: "exec-root-unverified", detail }),
+    events: [[5, (miss, at) => claimLine({ miss, at })], [8, (_m, at) => green(at)]] });
+  await w.measure();
+  assert.deepEqual(w.said(/^Unfinished/),
+    [`Unfinished: ${SIBLING} (the grant check answered exec-root-unverified: execution-root coverage incomplete: just not on PATH)`]);
+});
+
 test("a carried red is told and then measured here: the exit code is this device's own", async () => {
   for (const here of [0, 1]) {
     const w = world({ here, events: [[5, (miss, at) => claimLine({ miss, at })],
