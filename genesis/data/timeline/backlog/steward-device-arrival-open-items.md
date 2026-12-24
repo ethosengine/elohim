@@ -5567,3 +5567,23 @@ peer landing included. After a restart it announces nothing. Measured on 2026-12
 - **If time runs out**: stop offering old berth records. Dropping those over 7 days old takes Shem's list to about 8,800 events.
 
 **Done when** a list over 30,616 events crosses between two devices, and a stop recorded after that arrives.
+
+## Row 314 — a sibling that is on line but whose heads never arrive is not probed (OPEN; owner: Ethosengine; devices-share-one-berth, 2026-12-24)
+
+Found by ThinkPad and GPT-6.3 Astra by reading; not seen happening. The recovery probe of `epr peer serve` runs for a device only when it
+was rejoined several times without a head **and** no `NeighborUp` came after the last join (`elohim/eprfs/eprfs-peer/src/daemon.rs`). If
+each rejoin gives a `NeighborUp`, its heads still do not arrive and a third device keeps the topic busy, there is no probe. Nothing of that
+device is taken in then, its stop on peer landing included, which reads unknown and never clear.
+
+**Repair:** probe also after a number of rejoins without a head, whatever the neighbour flag says. The head goes through the normal
+admission, as today.
+
+**Done when** a test with three devices, neighbour events and no heads from one of them shows that it is probed and folded.
+
+## Row 315 — some tests of the doubt rule can pass by timing (OPEN; owner: Ethosengine; part of sprint-lands-each-closure-once/F3-ready-off, 2026-12-24)
+
+In `elohim/eprfs/eprfs-peer/tests/daemon.rs`, on a slow machine, these can pass without the line they hold: the answer during a running fold,
+the owed question (the 5 s retry can stand in for it), the retry after "no head", and the head from before the start (it can begin watching
+after the first announcement). Each does go red here when its line is taken out, except the last, which was not tried.
+
+**Done when** they run on the injected clock.

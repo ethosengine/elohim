@@ -1893,6 +1893,7 @@ impl Run {
                     // rows. The comparison of the roots is a second line: what moves the recorded
                     // root makes the question unclean, and no test fails without it.
                     self.channel.settle(&device);
+                    self.ask_again.remove(&device);
                     self.save()?;
                 } else {
                     again = true;

@@ -272,6 +272,8 @@ It lasts only while one of the last 1,024 announced roots names the old log, abo
   after access was taken away and given back. Older than this change, and it refuses more, never less.
 - A very busy sender can stay marked: with a new root every 1.25 s and a fold of 2 s it never settles. The answer is unknown, never a
   wrong clear.
+- A marked device without a row is not asked: there is no recorded root to ask about. It is unknown until one of its heads arrives and is
+  folded. If its heads never arrive although it is on line, that lasts without end (backlog row 314).
 - Between the record of a stop and its announcement the stopping device still answers with its older root.
 - Not measured: how long a busy device stays marked (it needs one round trip with no new root and no waiting fold), and what one more connection per changed root costs. Measure both in the two-machine trial,
   under real load, with a number that counts as failure, written down before the trial.
@@ -318,3 +320,7 @@ an answer that carries the stops that stand on A. That changes the wire and is n
 **The code read by the ThinkPad session, GPT-6.3 Astra and a separate reader (2026-12-24, on e63fde56b).** Taken: a late answer that does not
 confirm marks, a probe answered "no head" marks, every known device is marked at the first start, the start forgets as a reload does and
 takes its stamps first, a failed save after forgetting stops the daemon, and a new coverage makes the question that is out not clean.
+
+**The repairs read again by the same three (2026-12-24, on 396179eba), and by ThinkPad and Astra (on a70891aec).** Taken: the question on
+every tick, the policy read again on the first tick, the corrected limits in section 7 and tests 25 to 28. Result: ready to land. The
+points left open are in backlog rows 312, 314 and 315.
