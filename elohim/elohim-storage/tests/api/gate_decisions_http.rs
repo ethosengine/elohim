@@ -76,7 +76,8 @@ fn setup_db() -> SqliteConnection {
             created_at TEXT NOT NULL,
             manifest_ref TEXT NOT NULL,
             title TEXT NOT NULL,
-            description TEXT
+            description TEXT,
+            decision_cid TEXT
         );
         CREATE INDEX attestations_kind ON attestations(attestation_kind);
         CREATE INDEX attestations_issuer ON attestations(issuer_cid);
@@ -409,6 +410,7 @@ fn non_gate_decision_attestations_are_excluded() {
         evidence_json: r#"{"phase":"elohim-active","gate_name":"gate-a"}"#.into(),
         expires_at: None,
         supersedes_cid: None,
+        decision_cid: None,
         revocation_reason: None,
         revoked_at: None,
         created_at: "2026-04-18T12:00:00Z".into(),

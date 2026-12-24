@@ -97,7 +97,8 @@ mod tests {
         ElohimContentSignal {
             id: id.to_string(),
             content_type: content_type.to_string(),
-            entry_hash: format!("entry_hash_for_{id}"),
+            action_hash: format!("action_hash_for_{id}"),
+            entry_hash: Some(format!("entry_hash_for_{id}")),
             metadata_json: metadata_json.to_string(),
             author_id: Some("author-001".to_string()),
             action_author: Some("author-001".to_string()),

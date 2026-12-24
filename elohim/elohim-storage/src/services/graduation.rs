@@ -1,0 +1,380 @@
+//! Graduations (`attestation:derivation`): how one is projected, and the reach the live ones give.
+//!
+//! Contract: `genesis/docs/superpowers/specs/2026-12-23-graduation-verb-and-derivation-kind-contract.md`,
+//! §6 (the entry and its projection) and §8 (nobody acts on one yet).
+//!
+//! Source of truth: Holochain DHT. A graduation widens the reach of one result. Only the revocation
+//! of its decision ends it, in every entry that carries that decision and in whatever order the
+//! entries arrive. A row is named by its entry's own hash, so two reaches of one output are two rows
+//! and a signal that comes again changes nothing.
+//!
+//! The kind itself waits for the content DNA. Until then no such signal arrives.
+
+use std::collections::HashSet;
+
+use base64::Engine;
+use diesel::prelude::*;
+use holochain_types::prelude::AgentPubKey;
+use serde::Deserialize;
+use serde_json::Value;
+
+use crate::db::diesel_schema::attestations::dsl as t;
+use crate::db::models::AttestationRow;
+use crate::error::StorageError;
+use crate::signals::ElohimContentSignal;
+use crate::trust::stage::NetworkStage;
+
+pub const KIND: &str = "attestation:derivation";
+
+/// The contract's one switch (§8). It stays off until the steward turns it on.
+const ACTIVATED: bool = false;
+
+/// What this projection reads of a signed decision.
+#[derive(Debug, Deserialize)]
+struct Decision {
+    epoch: u64,
+    author_agent: String,
+    output_cid: String,
+    result_action: String,
+    target_reach: String,
+}
+
+/// A decision as its witnesses signed it.
+struct Signed {
+    bytes: Vec<u8>,
+    decision: Decision,
+}
+
+impl Signed {
+    /// Read the decision in a graduation's `summary_metric`: first the signatures over the bytes as
+    /// they are carried, then what the bytes say. Who the signers are is the integrity zome's check.
+    fn read(metric: &Value) -> Result<Self, &'static str> {
+        let base64 = |text: &Value| {
+            let text = text.as_str()?;
+            base64::engine::general_purpose::STANDARD.decode(text).ok()
+        };
+        let bytes = base64(&metric["decision"]).ok_or("it carries no decision")?;
+        let signatures = metric["signatures"].as_array();
+        let signatures = signatures.filter(|held| !held.is_empty());
+        let verifies = |one: &Value| {
+            let signer = one["signer"].as_str().and_then(public_key);
+            signer
+                .zip(base64(&one["signature"]))
+                .is_some_and(|(signer, signature)| {
+                    elohim_epr::proof::verify(&signer, &bytes, &signature)
+                })
+        };
+        if !signatures.ok_or("nobody signed it")?.iter().all(verifies) {
+            return Err("a signature is not over its decision");
+        }
+        let read = elohim_epr::cbor::decode_strict(&bytes);
+        let read = read.map_err(|_| "its decision is not canonical DAG-CBOR")?;
+        let decision = Decision::deserialize(read).map_err(|_| "its decision lacks a field")?;
+        if decision.epoch != 1 {
+            return Err("its decision is of an epoch this program does not know");
+        }
+        Ok(Self { bytes, decision })
+    }
+}
+
+/// The Ed25519 key in the printed form of an agent key.
+fn public_key(text: &str) -> Option<[u8; 32]> {
+    // The hash parser panics on text that begins with a character of several bytes.
+    let printed = text.is_ascii() && text.len() == 53;
+    let key = printed
+        .then(|| AgentPubKey::try_from(text).ok())
+        .flatten()?;
+    key.get_raw_32().try_into().ok()
+}
+
+/// `row`, the common projection of `signal`, as a graduation's or as the revocation of one. An
+/// entry that is neither gets no row; `Err` says why.
+pub(super) fn graduation_row(
+    signal: &ElohimContentSignal,
+    row: AttestationRow,
+) -> Result<AttestationRow, &'static str> {
+    let entry = signal
+        .entry_hash
+        .clone()
+        .ok_or("the signal has no entry hash")?;
+    if row.parent_governance_action_cid.is_some() || row.vote_value.is_some() {
+        return Err("a graduation is no vote");
+    }
+    let metadata: Value =
+        serde_json::from_str(&signal.metadata_json).map_err(|_| "its metadata is not JSON")?;
+    let metric = &metadata["evidence_json"]["summary_metric"];
+    let revocation = &metadata["revocation"];
+    let decision = if revocation.is_null() {
+        let Signed { bytes, decision } = Signed::read(metric)?;
+        if decision.output_cid != row.subject_cid || decision.author_agent != row.issuer_cid {
+            return Err("its decision is about another output or by another author");
+        }
+        eprfs_core::BlobCid::compute(&bytes).to_string()
+    } else {
+        let ended = revocation["decision_cid"].as_str();
+        ended.ok_or("it revokes and names no decision")?.to_string()
+    };
+    Ok(AttestationRow {
+        id: entry,
+        decision_cid: Some(decision),
+        // A revocation is told from a graduation by this column.
+        supersedes_cid: match revocation.is_null() {
+            true => None,
+            false => Some(row.supersedes_cid.unwrap_or_default()),
+        },
+        ..row
+    })
+}
+
+/// The reaches that live graduations give to the output `output_cid` of the result `result_action`,
+/// each once.
+///
+/// Row 22: refused outside a fixture network while the switch is off, so that nobody acts on one.
+pub fn live_reaches(
+    conn: &mut SqliteConnection,
+    stage: NetworkStage,
+    output_cid: &str,
+    result_action: &str,
+) -> Result<Vec<String>, StorageError> {
+    if !ACTIVATED && stage != NetworkStage::Simulacra {
+        return Err(StorageError::Internal(
+            "not-activated: no graduation counts on this network yet".to_string(),
+        ));
+    }
+    let rows: Vec<AttestationRow> = t::attestations
+        .filter(t::attestation_kind.eq(KIND))
+        .filter(t::subject_cid.eq(output_cid))
+        .order_by(t::id.asc())
+        .select(AttestationRow::as_select())
+        .load(conn)
+        .map_err(|error| StorageError::Internal(format!("Failed to read graduations: {error}")))?;
+    let (ending, given): (Vec<_>, Vec<_>) =
+        rows.iter().partition(|row| row.supersedes_cid.is_some());
+    let named = |row: &&AttestationRow| (row.issuer_cid.clone(), row.decision_cid.clone());
+    let ended: HashSet<_> = ending.iter().map(named).collect();
+    let mut reaches = Vec::new();
+    for row in given.iter().filter(|row| !ended.contains(&named(row))) {
+        let evidence: Value = serde_json::from_str(&row.evidence_json)?;
+        let Ok(Signed { decision, .. }) = Signed::read(&evidence["summary_metric"]) else {
+            continue;
+        };
+        if decision.result_action == result_action && !reaches.contains(&decision.target_reach) {
+            reaches.push(decision.target_reach);
+        }
+    }
+    Ok(reaches)
+}
+
+#[cfg(test)]
+mod tests {
+    use diesel_migrations::{embed_migrations, EmbeddedMigrations, MigrationHarness};
+
+    use super::*;
+    use crate::services::elohim_content_dispatcher::dispatch;
+
+    const MIGRATIONS: EmbeddedMigrations = embed_migrations!("migrations");
+
+    /// Made by the native verb's test and the coordinator's test, which hold it on their sides.
+    const FIXTURE: &str =
+        include_str!("../../../eprfs/epr-cli/tests/fixtures/graduation-passing-case.json");
+
+    fn setup() -> SqliteConnection {
+        let mut conn = SqliteConnection::establish(":memory:").expect("in-memory DB");
+        conn.run_pending_migrations(MIGRATIONS).expect("migrations");
+        conn
+    }
+
+    fn fixture() -> Value {
+        serde_json::from_str(FIXTURE).expect("the fixture is JSON")
+    }
+
+    fn text(value: &Value) -> String {
+        value.as_str().expect("a text").to_string()
+    }
+
+    /// The signal of the minted entry called `name`, in an entry of that name.
+    fn signal(name: &str) -> ElohimContentSignal {
+        let minted = &fixture()["minted"][name];
+        ElohimContentSignal {
+            id: text(&minted["id"]),
+            content_type: text(&minted["contentType"]),
+            action_hash: format!("action-of-{name}"),
+            entry_hash: Some(format!("entry-of-{name}")),
+            metadata_json: text(&minted["metadataJson"]),
+            author_id: Some(text(&minted["authorId"])),
+            action_author: Some(text(&minted["authorId"])),
+            title: "Graduation".to_string(),
+            description: String::new(),
+            created_at: "2026-12-23T12:05:00Z".to_string(),
+        }
+    }
+
+    /// The same signal with its metadata changed.
+    fn changed(name: &str, change: impl Fn(&mut Value)) -> ElohimContentSignal {
+        let mut signal = signal(name);
+        let mut metadata = serde_json::from_str(&signal.metadata_json).expect("JSON");
+        change(&mut metadata);
+        signal.metadata_json = metadata.to_string();
+        signal
+    }
+
+    fn live(conn: &mut SqliteConnection) -> Vec<String> {
+        let signed = &fixture()["signed"];
+        let (output, result) = (text(&signed["outputCid"]), text(&signed["resultAction"]));
+        live_reaches(conn, NetworkStage::Simulacra, &output, &result).expect("a fixture network")
+    }
+
+    fn rows(conn: &mut SqliteConnection) -> Vec<AttestationRow> {
+        let rows = t::attestations.order_by(t::id.asc());
+        rows.select(AttestationRow::as_select())
+            .load(conn)
+            .expect("rows")
+    }
+
+    #[test]
+    fn a_graduation_is_named_by_its_entry_and_anchored_by_its_action() {
+        let mut conn = setup();
+        for name in ["graduation", "again", "graduation"] {
+            dispatch(&mut conn, &signal(name)).expect("projected");
+        }
+        // One decision in two entries is two rows, although `Content.id` is the same.
+        assert_eq!(signal("again").id, signal("graduation").id);
+        let rows = rows(&mut conn);
+        let ids: Vec<&str> = rows.iter().map(|row| row.id.as_str()).collect();
+        assert_eq!(ids, ["entry-of-again", "entry-of-graduation"]);
+        let row = &rows[1];
+        assert_eq!(row.dht_anchor_hash, b"action-of-graduation");
+        assert_eq!(row.manifest_ref, "infrastructure");
+        assert_eq!(row.subject_cid, text(&fixture()["signed"]["outputCid"]));
+        assert_eq!(
+            row.decision_cid,
+            Some(text(&fixture()["signed"]["decisionCid"]))
+        );
+        assert_eq!(live(&mut conn), ["community"]);
+    }
+
+    #[test]
+    fn one_revocation_ends_the_decision_in_every_order_and_for_good() {
+        let orders: [&[&str]; 5] = [
+            &["graduation", "revocation"],
+            &["revocation", "graduation"],
+            &["graduation", "revocation", "again"],
+            &["again", "revocation", "graduation", "again"],
+            &["revocation", "again"],
+        ];
+        for order in orders {
+            let mut conn = setup();
+            for _replayed in 0..2 {
+                for name in order {
+                    dispatch(&mut conn, &signal(name)).expect("projected");
+                }
+                assert!(live(&mut conn).is_empty(), "{order:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_revocation_by_someone_else_or_of_another_decision_ends_nothing() {
+        let mut foreign = signal("revocation");
+        foreign.author_id = Some("someone-else".to_string());
+        foreign.action_author.clone_from(&foreign.author_id);
+        let other = changed("revocation", |metadata| {
+            metadata["revocation"]["decision_cid"] = "another".into();
+        });
+        for ending in [foreign, other] {
+            let mut conn = setup();
+            dispatch(&mut conn, &signal("graduation")).expect("projected");
+            dispatch(&mut conn, &ending).expect("projected");
+            assert_eq!(rows(&mut conn).len(), 2);
+            assert_eq!(live(&mut conn), ["community"]);
+        }
+    }
+
+    #[test]
+    fn an_entry_that_is_not_what_its_witnesses_signed_gets_no_row() {
+        const METRIC: &str = "/evidence_json/summary_metric";
+        let metric = |change: fn(&mut Value)| {
+            changed("graduation", |metadata| {
+                change(metadata.pointer_mut(METRIC).expect("a metric"));
+            })
+        };
+        let mut no_entry = signal("graduation");
+        no_entry.entry_hash = None;
+        let mut another_author = signal("graduation");
+        another_author.author_id = Some("someone-else".to_string());
+        another_author
+            .action_author
+            .clone_from(&another_author.author_id);
+        let refused = [
+            ("no entry hash", no_entry),
+            ("another author", another_author),
+            (
+                "another output",
+                changed("graduation", |metadata| {
+                    metadata["subject_cid"] = "another".into();
+                }),
+            ),
+            (
+                "a vote",
+                changed("graduation", |metadata| {
+                    metadata["parent_governance_action_cid"] = "a proposal".into();
+                }),
+            ),
+            (
+                "no decision",
+                metric(|metric| metric["decision"] = Value::Null),
+            ),
+            (
+                "no signature",
+                metric(|metric| metric["signatures"] = Value::Array(Vec::new())),
+            ),
+            (
+                "another's signature",
+                metric(|metric| {
+                    metric["signatures"][0]["signature"] =
+                        metric["signatures"][1]["signature"].clone();
+                }),
+            ),
+            (
+                "a signer that is no key",
+                metric(|metric| {
+                    metric["signatures"][0]["signer"] = "\u{e9}".into();
+                }),
+            ),
+            (
+                "a revocation of nothing",
+                changed("revocation", |metadata| {
+                    metadata["revocation"]["decision_cid"] = Value::Null;
+                }),
+            ),
+        ];
+        for (what, signal) in refused {
+            let mut conn = setup();
+            dispatch(&mut conn, &signal).expect("left out, not an error");
+            assert!(rows(&mut conn).is_empty(), "{what}");
+        }
+    }
+
+    #[test]
+    fn row_22_nobody_reads_a_live_reach_outside_a_fixture_network() {
+        let mut conn = setup();
+        for stage in NetworkStage::ALL {
+            let answer = live_reaches(&mut conn, stage, "output", "result");
+            assert_eq!(
+                answer.is_ok(),
+                stage == NetworkStage::Simulacra,
+                "{stage:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_graduation_of_another_result_gives_this_one_nothing() {
+        let mut conn = setup();
+        dispatch(&mut conn, &signal("graduation")).expect("projected");
+        let output = text(&fixture()["signed"]["outputCid"]);
+        let stage = NetworkStage::Simulacra;
+        let given = live_reaches(&mut conn, stage, &output, "another").expect("a fixture network");
+        assert!(given.is_empty());
+    }
+}

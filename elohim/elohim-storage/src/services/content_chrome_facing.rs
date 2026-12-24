@@ -515,6 +515,7 @@ mod tests {
                     evidence_json: "{}".into(),
                     expires_at: None,
                     supersedes_cid: None,
+                    decision_cid: None,
                     revocation_reason: None,
                     revoked_at: None,
                     created_at: "2026-10-01T00:00:00Z".into(),

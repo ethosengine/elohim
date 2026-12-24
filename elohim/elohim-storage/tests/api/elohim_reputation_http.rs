@@ -64,7 +64,8 @@ fn setup_db() -> SqliteConnection {
             created_at TEXT NOT NULL,
             manifest_ref TEXT NOT NULL,
             title TEXT NOT NULL,
-            description TEXT
+            description TEXT,
+            decision_cid TEXT
         );
         CREATE TABLE gate_decision_challenges (
             app_id TEXT NOT NULL,
