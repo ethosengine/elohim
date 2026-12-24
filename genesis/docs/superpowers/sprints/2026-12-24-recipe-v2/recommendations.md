@@ -95,9 +95,13 @@ The epic’s 20% competitive discount is a separate ambition. The special in the
 
 The universal dignity floor guarantees access to emergency assistance regardless of network membership, identity claims, token balance or contribution history. In [Tanya’s story](../../../content/elohim-protocol/value_scanner/vulnerable_temporary/README.md), the family receives dinner on arrival. Recognizing care can deepen reciprocity. It never determines who gets through the door.
 
-### Two more checks before a pilot
+## 9. Who covers a shortfall? — author decision
 
-Show a household what support is actually funded before offering to cover a purchase. A scarce meal fund needs a public rule for shortfalls and a private way to request help.
+[Ms. Johnson’s kitchen](../../../content/elohim-protocol/autonomous_entity/customer/README.md) offers what it has, checks nearby alternatives and calls on wider networks when local capacity runs out. Explain priorities publicly and keep requests private. A diner can accept a substitute, go elsewhere or take a coupon for a later meal. Confirm what is available before promising it.
+
+Sometimes nobody can meet the need that day. The community shares responsibility for learning from the gap. The person who asked incurs no debt. Count missed meals even when someone agrees to come back. Compare those counts with waste to decide where a little spare capacity would help most.
+
+### Recovery timing still under review
 
 For Gertrude, start the recovery clock when she asks for help. Include time waiting for people. Report the time spent on the phone separately. Under that rule the twenty-minute wait misses the five-minute goal, even if the steps on screen take four minutes. Keep the story as a test case until the author settles the timing.
 

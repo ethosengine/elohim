@@ -94,7 +94,7 @@ Feature: Ethical Consumption and Dignified Service for Customer
     And Ms. Johnson and neighbors needed community support but lacked access
     When democratic value distribution funds community programs
     Then senior meal program provides affordable nutritious food and social connection
-    And subsidized pricing (sliding scale) ensures access across income levels
+    And Ms. Johnson can check privately what subsidy is available before ordering
     And community space is available for neighborhood organizing
     And her patronage directly supports programs benefiting her and neighbors
     And community_elohim manages community programs funded by democratic business

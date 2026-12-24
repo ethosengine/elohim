@@ -132,6 +132,16 @@ Two lunches a week at $8.99 come to about $935 over a full year. That’s a real
 
   Ms. Johnson shouldn’t have to pay a premium to live by what she believes. If the full cost puts lunch out of reach, the senior meal fund can cover the gap. The restaurant can show what she paid, what the fund contributed and what the grower received. When enough kitchens buy on those terms, a supplier who wants their business has a reason to offer the same terms to farms outside the network.
 
+- **When the meal fund runs out.** One Friday Ms. Johnson asks privately how much the fund can cover. Maria checks before taking her order. “We’ve spent the last of it. I can offer you soup and bread here. Would you like me to see who else has the special?”
+
+  Ms. Johnson likes the soup. “I’ll stay. But there are six more of us coming off the noon bus.”
+
+  Maria asks nearby kitchens what they can spare. When the neighborhood comes up short, the kitchens ask the wider network for help covering six lunches. Nobody needs the riders’ names. The kitchens publish how they prioritize requests when there’s too little to go around.
+
+  Some days everyone runs out. If tomorrow’s lunch is funded, Maria can offer a coupon to come back. She still counts anyone who went hungry today. Nobody owes the kitchen for asking.
+
+  After three tight Fridays, the kitchens compare how often people left hungry with how much food went to waste. They try keeping extra soup in one shared freezer and arranging a delivery before the noon bus. A month later they check both counts again.
+
 - **Sliding Scale Options**: For community programs like senior meals, pricing can be flexible—subsidized for fixed-income elders like Ms. Johnson, full-price for those who can afford it, donation-supported for those who cannot. Democratic governance enables prioritizing access over profit maximization.
 
 - **Community Investment Returns**. In this example, the EAE community pool offers a fixed annual rate in the 4–6% range. Ms. Johnson can support worker ownership simply by coming in for lunch.

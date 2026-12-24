@@ -80,6 +80,20 @@ Feature: Community Institution Participation and Wealth Circulation for Customer
     And consumption connects her to land, ecology, and agricultural labor
     And community_elohim provides educational supply chain storytelling
 
+  Scenario: Nearby kitchens share a shortfall without identifying diners
+    Given the senior meal fund is empty and the neighborhood is six lunches short
+    When the kitchens ask the wider network for support
+    Then they share the number of meals needed without naming the diners
+    And diners can see how scarce meals are prioritized
+    And the kitchen offers each diner a choice among confirmed alternatives
+
+  Scenario: A return coupon leaves today's missed lunch visible
+    Given no kitchen can provide lunch today and tomorrow's meals are funded
+    When Ms. Johnson accepts a coupon for tomorrow
+    Then today's lunch still counts as unmet
+    And Ms. Johnson owes nothing
+    And the kitchens compare missed meals and food waste before and after changing their reserves
+
   Scenario: Customer benefits from community programs funded by democratic value distribution
     Given corporate extraction left minimal resources for community benefit
     And neighborhood needed senior support, youth employment, community space
