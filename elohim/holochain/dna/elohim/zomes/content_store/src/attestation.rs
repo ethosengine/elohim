@@ -15,6 +15,8 @@ use std::collections::HashSet;
 use content_store_integrity::{Content, EntryTypes, LinkTypes, StringAnchor, ATTESTATION_KINDS};
 use hdk::prelude::*;
 
+use crate::graduation;
+
 use issuer::{
     act_state, in_turns, is_attestation_about, is_named, newest_creates, standing_votes,
     time_left_ms, Act, ActState, EntryRead, IssuerAction, Linked, LinkedVote, SignatureCheck,
@@ -121,11 +123,12 @@ pub struct RevokeAttestationInput {
 }
 
 pub fn issue_attestation(input: IssueAttestationInput) -> ExternResult<AttestationOutput> {
+    graduation::not_issued_here(&input.attestation_kind)?;
     issue(input, None)
 }
 
 /// Issues an attestation, or with `revocation` the entry that revokes one.
-fn issue(
+pub(crate) fn issue(
     input: IssueAttestationInput,
     revocation: Option<serde_json::Value>,
 ) -> ExternResult<AttestationOutput> {
@@ -140,73 +143,9 @@ fn issue(
 
     let issuer_cid = agent_info()?.agent_initial_pubkey.to_string();
 
-    let now = sys_time()?;
-    let timestamp = format!("{:?}", now);
-
-    // Build the metadata JSON with denormalized fields
-    let mut metadata = serde_json::json!({
-        "attestation_kind": input.attestation_kind,
-        "subject_cid": input.subject_cid,
-        "subject_kind": input.subject_kind,
-        "validation_method": determine_validation_method(&input),
-        "proof_evidence": input.proof_evidence,
-    });
-    if let Some(ref expires_at) = input.expires_at {
-        metadata["expires_at"] = serde_json::json!(expires_at);
-    }
-    if let Some(ref parent_cid) = input.parent_governance_action_cid {
-        metadata["parent_governance_action_cid"] = serde_json::json!(parent_cid);
-    }
-    if let Some(ref vote_value) = input.vote_value {
-        metadata["vote_value"] = serde_json::json!(vote_value);
-    }
+    let timestamp = format!("{:?}", sys_time()?);
     let is_revocation = revocation.is_some();
-    if let Some(revocation) = revocation {
-        metadata["revocation"] = revocation;
-    }
-    // Merge subtype-specific metadata fields into evidence_json.summary_metric
-    metadata["evidence_json"] = serde_json::json!({
-        "summary_metric": input.metadata,
-    });
-
-    let metadata_json = serde_json::to_string(&metadata).map_err(|e| {
-        wasm_error!(WasmErrorInner::Guest(format!(
-            "metadata serialization: {e}"
-        )))
-    })?;
-
-    // Content.id is the deterministic projection lookup key, not the canonical
-    // attestation identity (the EntryHash returned below is canonical). It must
-    // include the subject: omitting it lets a later attestation by the same
-    // issuer and kind displace an unrelated subject in every storage projection.
-    let projection_id =
-        attestation_content_id(&input.attestation_kind, &issuer_cid, &input.subject_cid);
-
-    // Build the Content entry
-    let content = content_store_integrity::Content {
-        id: projection_id,
-        content_type: input.attestation_kind.clone(),
-        title: input.title,
-        description: input.description.unwrap_or_default(),
-        summary: None,
-        content: String::new(),
-        content_format: "epr-composite".to_string(),
-        tags: vec![input.attestation_kind.clone()],
-        source_path: None,
-        related_node_ids: vec![input.subject_cid.clone()],
-        author_id: Some(issuer_cid.clone()),
-        reach: input.reach,
-        trust_score: 0.0,
-        estimated_minutes: None,
-        thumbnail_url: None,
-        metadata_json,
-        created_at: timestamp.clone(),
-        updated_at: timestamp,
-        schema_version: 2,
-        validation_status: "Valid".to_string(),
-        blob_cid: None,
-        content_size_bytes: None,
-    };
+    let content = content_of(&input, revocation, &issuer_cid, &timestamp)?;
 
     // Readers skip a larger entry, so its issuer has to learn that here.
     let encoded = SerializedBytes::try_from(content.clone())
@@ -269,12 +208,83 @@ fn issue(
     })
 }
 
+/// The entry that says what `input` says, by `issuer_cid` at `timestamp`.
+pub(crate) fn content_of(
+    input: &IssueAttestationInput,
+    revocation: Option<serde_json::Value>,
+    issuer_cid: &str,
+    timestamp: &str,
+) -> ExternResult<Content> {
+    // Build the metadata JSON with denormalized fields
+    let mut metadata = serde_json::json!({
+        "attestation_kind": input.attestation_kind,
+        "subject_cid": input.subject_cid,
+        "subject_kind": input.subject_kind,
+        "validation_method": determine_validation_method(input),
+        "proof_evidence": input.proof_evidence,
+    });
+    if let Some(ref expires_at) = input.expires_at {
+        metadata["expires_at"] = serde_json::json!(expires_at);
+    }
+    if let Some(ref parent_cid) = input.parent_governance_action_cid {
+        metadata["parent_governance_action_cid"] = serde_json::json!(parent_cid);
+    }
+    if let Some(ref vote_value) = input.vote_value {
+        metadata["vote_value"] = serde_json::json!(vote_value);
+    }
+    if let Some(revocation) = revocation {
+        metadata["revocation"] = revocation;
+    }
+    // Merge subtype-specific metadata fields into evidence_json.summary_metric
+    metadata["evidence_json"] = serde_json::json!({
+        "summary_metric": &input.metadata,
+    });
+
+    let metadata_json = serde_json::to_string(&metadata).map_err(|e| {
+        wasm_error!(WasmErrorInner::Guest(format!(
+            "metadata serialization: {e}"
+        )))
+    })?;
+
+    // Content.id is the deterministic projection lookup key, not the canonical
+    // attestation identity (the EntryHash returned below is canonical). It must
+    // include the subject: omitting it lets a later attestation by the same
+    // issuer and kind displace an unrelated subject in every storage projection.
+    let projection_id =
+        attestation_content_id(&input.attestation_kind, issuer_cid, &input.subject_cid);
+
+    Ok(Content {
+        id: projection_id,
+        content_type: input.attestation_kind.clone(),
+        title: input.title.clone(),
+        description: input.description.clone().unwrap_or_default(),
+        summary: None,
+        content: String::new(),
+        content_format: "epr-composite".to_string(),
+        tags: vec![input.attestation_kind.clone()],
+        source_path: None,
+        related_node_ids: vec![input.subject_cid.clone()],
+        author_id: Some(issuer_cid.to_string()),
+        reach: input.reach.clone(),
+        trust_score: 0.0,
+        estimated_minutes: None,
+        thumbnail_url: None,
+        metadata_json,
+        created_at: timestamp.to_string(),
+        updated_at: timestamp.to_string(),
+        schema_version: 2,
+        validation_status: "Valid".to_string(),
+        blob_cid: None,
+        content_size_bytes: None,
+    })
+}
+
 fn attestation_content_id(kind: &str, issuer_cid: &str, subject_cid: &str) -> String {
     format!("attest-{kind}-{issuer_cid}-{subject_cid}")
 }
 
 fn determine_validation_method(input: &IssueAttestationInput) -> &'static str {
-    if input.parent_governance_action_cid.is_some() {
+    if input.parent_governance_action_cid.is_some() || input.attestation_kind == graduation::KIND {
         "M-of-N-vote"
     } else {
         "peer-confirm" // default for unilateral attestations issued via this coordinator
@@ -671,6 +681,16 @@ fn creates_by(issuer: &str, details: &EntryDetails) -> Vec<Act> {
     checked.chain(left_out).collect()
 }
 
+/// The oldest action by `issuer` that created the entry of `details`.
+fn first_create<'a>(issuer: &str, details: &'a EntryDetails) -> Option<&'a ActionHash> {
+    let creates = details.actions.iter().filter(|action| {
+        matches!(action.action().data, ActionData::Create(_))
+            && action.action().author().to_string() == issuer
+    });
+    let first = creates.min_by_key(|action| action.action().action_seq());
+    first.map(|action| action.as_hash())
+}
+
 /// The author that `content` names, when that agent created the entry of `details` and
 /// did not delete it.
 pub(crate) fn proven_author(details: &EntryDetails, content: &Content) -> Option<String> {
@@ -752,11 +772,17 @@ pub fn revoke_attestation(input: RevokeAttestationInput) -> ExternResult<Attesta
     let text = |field: &str| metadata[field].as_str().unwrap_or_default().to_string();
 
     let revoked_at = format!("{:?}", sys_time()?);
-    let revocation = serde_json::json!({
+    let mut revocation = serde_json::json!({
         "reason": input.reason,
         "revoked_at": revoked_at,
         "supersedes_cid": input.attestation_cid,
     });
+    if original_content.content_type == graduation::KIND {
+        let created = first_create(&issuer_cid, &details);
+        let (action, decision) = graduation::revoked(&metadata, created)?;
+        revocation["supersedes_action"] = action.into();
+        revocation["decision_cid"] = decision.into();
+    }
 
     // The revocation is a new Content entry of the same kind. Its `revocation` block
     // names what it revokes. It copies neither the title nor the evidence of the

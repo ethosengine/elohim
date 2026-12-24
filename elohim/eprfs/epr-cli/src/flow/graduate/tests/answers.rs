@@ -1,11 +1,12 @@
 //! What the command says: its exit codes, its two forms, and the account it gives people.
 
+use eprfs_core::DerivationBasis;
 use serde_json::json;
 
-use super::super::evidence::{CheckState, ClosureCheck, Sought};
+use super::super::evidence::{CheckState, Sought};
 use super::super::refusal::{Halt, Short};
 use super::super::request::Request;
-use super::super::shown::Shown;
+use super::super::shown::{printed_json, Shown};
 use super::super::{as_json, as_text, exit_code};
 use super::people::{reproduced_by, with_two_identities};
 use super::world::{action, brit, brit_hex, World};
@@ -51,7 +52,7 @@ fn a_refusal_says_its_code_its_cure_and_the_read_that_ended_it() {
 #[test]
 fn a_text_from_outside_stays_on_its_line_and_reads_in_its_order() {
     let shown = Shown::from("a\nb\u{1b}c\u{202e}d\u{2028}e");
-    assert_eq!(shown, r"a\u{a}b\u{1b}c\u{202e}d\u{2028}e");
+    assert_eq!(shown.to_string(), r"a\u{a}b\u{1b}c\u{202e}d\u{2028}e");
     let long = Shown::from("x".repeat(1003));
     assert_eq!(
         long.to_string(),
@@ -62,10 +63,7 @@ fn a_text_from_outside_stays_on_its_line_and_reads_in_its_order() {
     let mut unauthentic = World::passing();
     unauthentic.result = Sought::Unauthentic(foreign.to_string());
     let mut check = World::passing();
-    check.evidence.checks.push(ClosureCheck {
-        name: foreign.to_string(),
-        state: CheckState::Red,
-    });
+    check.check(foreign, CheckState::Red);
     let flag = Request::from_args(&[foreign.to_string(), String::new()]).expect_err("no field");
     for answer in [
         unauthentic.ask(),
@@ -77,8 +75,12 @@ fn a_text_from_outside_stays_on_its_line_and_reads_in_its_order() {
         let text = as_text(&answer);
         assert!(!text.contains("\nproposed"), "{text}");
         assert!(text.contains(r"why\u{a}proposed: \u{2066}"), "{text}");
-        let json = as_json(&answer).to_string();
+        // The JSON carries the text as it was, in characters that are safe to print.
+        let json = printed_json(&as_json(&answer));
         assert!(!json.contains('\u{2066}'), "{json}");
+        assert!(json.contains(r"why\nproposed: \u2066"), "{json}");
+        let read: serde_json::Value = serde_json::from_str(&json).expect("JSON");
+        assert_eq!(read, as_json(&answer));
     }
 }
 
@@ -86,10 +88,7 @@ fn a_text_from_outside_stays_on_its_line_and_reads_in_its_order() {
 fn a_long_list_is_cut_with_a_count_in_text_and_whole_in_json() {
     let mut world = World::passing();
     for n in 0..9 {
-        world.evidence.checks.push(ClosureCheck {
-            name: format!("pin {n}"),
-            state: CheckState::Red,
-        });
+        world.check(format!("pin {n}"), CheckState::Red);
     }
     let answer = world.ask();
     let text = as_text(&answer);
@@ -97,6 +96,23 @@ fn a_long_list_is_cut_with_a_count_in_text_and_whole_in_json() {
     assert!(text.contains("and 2 more"), "{text}");
     let json = as_json(&answer);
     assert_eq!(json["also"].as_array().expect("a list").len(), 8);
+
+    // The outputs of row 12, and one long text.
+    let mut world = World::passing();
+    for n in 0..9 {
+        let made = format!("output {n}");
+        world.records(&format!("signer-{n}"), &made, DerivationBasis::Computed);
+    }
+    world.check("x".repeat(2000), CheckState::Red);
+    let answer = world.ask();
+    assert!(as_text(&answer).contains("and 5 more"));
+    assert!(as_text(&answer).contains("more characters"));
+    let json = as_json(&answer);
+    assert!(json["first"]["at"]
+        .as_str()
+        .is_some_and(|at| at.len() > 2000));
+    let outputs = json["also"][0]["at"].as_str().expect("the outputs");
+    assert_eq!(outputs.matches(" by ").count(), 11, "{outputs}");
 }
 
 #[test]

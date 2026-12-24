@@ -19,6 +19,7 @@ pub use manifest::*;
 // Attestation consolidation: consolidated attestation coordinator.
 pub mod attestation;
 pub mod governance_action;
+mod graduation;
 pub use attestation::{
     AttestationOutput as ConsolidatedAttestationOutput, IssueAttestationInput, ProvenAttestation,
     ProvenAttestations, RevokeAttestationInput,
@@ -27,6 +28,8 @@ pub use governance_action::{
     GovernanceActionOutput, GovernanceActionWithChildren, ProposeGovernanceActionInput,
     ProposeRecoveryGovernanceActionInput, VoteOnGovernanceActionInput,
 };
+
+pub use graduation::{GraduateDerivationInput, SignerSignature};
 
 // EPR Phase 3.5 T8: FeedbackSignal coordinator functions.
 pub mod feedback_signal;
@@ -2578,6 +2581,12 @@ pub fn update_content(input: UpdateContentInput) -> ExternResult<ContentOutput> 
             ))
         })?;
 
+    let update = graduation::ContentUpdate::of(
+        prev_action_hash,
+        &content.content_type,
+        input.content_type.as_deref(),
+    )?;
+
     // 3. Apply the patch. None preserves the existing value.
     if let Some(v) = input.blob_cid {
         content.blob_cid = Some(v);
@@ -2645,7 +2654,7 @@ pub fn update_content(input: UpdateContentInput) -> ExternResult<ContentOutput> 
     // 5. Write the update. Integrity allows updates on Content entries
     //    (content_store_integrity validate_update_entry falls through to
     //    validate_create_entry for all non-FeedbackSignal types).
-    let new_action_hash = update_entry(prev_action_hash, &EntryTypes::Content(content.clone()))?;
+    let new_action_hash = update.write(&content)?;
     let entry_hash = hash_entry(&EntryTypes::Content(content.clone()))?;
 
     // 6. Add the id_anchor → action link for the new version. Old links
@@ -5696,10 +5705,21 @@ pub fn declare_content_head(input: DeclareContentHeadInput) -> ExternResult<Cont
             ))
         })?;
 
-    let new_action_hash = update_entry(
+    let current_content: Content = current_head
+        .entry()
+        .to_app_option()
+        .map_err(|e| wasm_error!(e))?
+        .ok_or_else(|| {
+            wasm_error!(WasmErrorInner::Guest(
+                "declare_content_head: current head carries no Content entry".to_string(),
+            ))
+        })?;
+    let new_action_hash = graduation::ContentUpdate::of(
         current_head_action,
-        &EntryTypes::Content(target_content.clone()),
-    )?;
+        &current_content.content_type,
+        Some(&target_content.content_type),
+    )?
+    .write(&target_content)?;
     // Refresh the id anchor → action link so subsequent resolves/updates find
     // the new head (same pattern as update_content step 6).
     create_id_to_content_link(&input.id, &new_action_hash)?;
@@ -17721,6 +17741,17 @@ pub fn issue_attestation(
     input: IssueAttestationInput,
 ) -> ExternResult<ConsolidatedAttestationOutput> {
     attestation::issue_attestation(input)
+}
+
+/// Graduate one output of one derivation to a wider reach: write the `attestation:derivation` entry
+/// that carries a decision as its witnesses signed it. The one door for this kind.
+///
+/// Refuses on every network today; see [`graduation`].
+#[hdk_extern]
+pub fn graduate_derivation(
+    input: GraduateDerivationInput,
+) -> ExternResult<ConsolidatedAttestationOutput> {
+    graduation::graduate_derivation(&input)
 }
 
 /// Revoke an attestation by issuing a superseding Content entry of proof_class "revocation".

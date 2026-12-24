@@ -6,9 +6,10 @@ use std::fmt;
 use base64::Engine;
 use elohim_epr::Reach;
 use eprfs_core::{BlobCid, DerivationKey};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+use super::location;
 use super::refusal::{Code, Refusal};
 
 /// The fields, as the command's flags spell them. `method`, `input-form` and `input` are the
@@ -23,12 +24,14 @@ pub const FIELDS: [&str; 6] = [
 ];
 
 /// A Holochain hash in its printed form: `u`, then the base64url of 39 bytes of which the first
-/// three say what is hashed. `None` for anything else.
+/// three say what is hashed and the last four are the location of the 32 between them. `None` for
+/// anything else, so a hash is parsed from one spelling only.
 fn printed_hash(text: &str, kind: [u8; 3]) -> Option<String> {
     let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
         .decode(text.strip_prefix('u')?)
         .ok()?;
-    (bytes.len() == 39 && bytes.starts_with(&kind)).then(|| text.to_string())
+    let core: &[u8; 32] = bytes.strip_prefix(&kind)?.first_chunk()?;
+    (bytes.len() == 39 && bytes.ends_with(&location::of(core))).then(|| text.to_string())
 }
 
 /// The action hash of a record, `uhCkk…`. Also what names a space and a person, whose identity is
@@ -36,9 +39,23 @@ fn printed_hash(text: &str, kind: [u8; 3]) -> Option<String> {
 ///
 /// Its order is the byte order of the printed text, base64url included, and not of the 39 bytes the
 /// text stands for: the two differ. A group of identities is named by its lowest under this order.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
-#[serde(transparent)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(into = "String", try_from = "String")]
 pub struct ActionHash(String);
+
+impl From<ActionHash> for String {
+    fn from(hash: ActionHash) -> Self {
+        hash.0
+    }
+}
+
+impl TryFrom<String> for ActionHash {
+    type Error = String;
+
+    fn try_from(text: String) -> Result<Self, String> {
+        Self::parse(&text).ok_or_else(|| format!("`{text}` is not one"))
+    }
+}
 
 impl ActionHash {
     pub fn parse(text: &str) -> Option<Self> {
@@ -57,13 +74,36 @@ impl fmt::Display for ActionHash {
 }
 
 /// An agent key, `uhCAk…`.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
-#[serde(transparent)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(into = "String", try_from = "String")]
 pub struct AgentKey(String);
+
+impl From<AgentKey> for String {
+    fn from(hash: AgentKey) -> Self {
+        hash.0
+    }
+}
+
+impl TryFrom<String> for AgentKey {
+    type Error = String;
+
+    fn try_from(text: String) -> Result<Self, String> {
+        Self::parse(&text).ok_or_else(|| format!("`{text}` is not one"))
+    }
+}
 
 impl AgentKey {
     pub fn parse(text: &str) -> Option<Self> {
         printed_hash(text, [0x84, 0x20, 0x24]).map(Self)
+    }
+
+    /// Whether `signature` is this key's Ed25519 signature over `bytes`.
+    pub fn signed(&self, bytes: &[u8], signature: &[u8]) -> bool {
+        let text = self.0.strip_prefix('u').unwrap_or_default();
+        let raw = base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(text);
+        let raw = raw.unwrap_or_default();
+        let key = raw.get(3..).and_then(|rest| rest.first_chunk());
+        key.is_some_and(|key| elohim_epr::proof::verify(key, bytes, signature))
     }
 
     pub fn as_str(&self) -> &str {
@@ -86,20 +126,36 @@ pub struct Request {
     pub target_reach: Reach,
 }
 
+/// Read a command line where each field is a flag with one value.
+fn flags(args: &[String]) -> Result<Vec<(&str, &str)>, Refusal> {
+    args.chunks(2)
+        .map(|pair| match pair {
+            [flag, value] => flag
+                .strip_prefix("--")
+                .map(|name| (name, value.as_str()))
+                .ok_or_else(|| malformed(format!("`{flag}` is not a field of a request"))),
+            _ => Err(malformed(format!("`{}` has no value", pair.concat()))),
+        })
+        .collect()
+}
+
+/// The one field of `witness` and `mint`: the decision's address.
+pub(super) fn decision_from_args(args: &[String]) -> Result<BlobCid, Refusal> {
+    let cid = match flags(args).as_deref() {
+        Ok([("decision", cid)]) => BlobCid::parse(cid).ok(),
+        _ => None,
+    };
+    cid.ok_or_else(|| Refusal {
+        code: Code::MalformedInput,
+        at: args.join(" ").into(),
+        cure: Some("give --decision and the CID of a proposed decision, and nothing else"),
+    })
+}
+
 impl Request {
     /// Read the caller's fields from the command line, where each is a flag with one value.
     pub fn from_args(args: &[String]) -> Result<Self, Refusal> {
-        let fields = args
-            .chunks(2)
-            .map(|pair| match pair {
-                [flag, value] => flag
-                    .strip_prefix("--")
-                    .map(|name| (name, value.as_str()))
-                    .ok_or_else(|| malformed(format!("`{flag}` is not a field of a request"))),
-                _ => Err(malformed(format!("`{}` has no value", pair.concat()))),
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        Self::from_fields(fields)
+        Self::from_fields(flags(args)?)
     }
 
     /// Read the caller's fields. A field that is missing, unknown, given twice or does not parse

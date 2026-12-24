@@ -297,6 +297,12 @@ spec:
             # `hc-metrics` port name. An older conductor ignores the variable.
             - name: HOLOCHAIN_PROMETHEUS_LISTEN
               value: "0.0.0.0:9464"
+            # Holochain writes its panic report to TMPDIR (human-panic, env::temp_dir).
+            # In /tmp it dies with the container, as matthew's did on 2026-12-24.
+            # /data is this pod's emptyDir: it outlives a container restart, not
+            # the pod. Read /data/report-*.toml before the pod is replaced.
+            - name: TMPDIR
+              value: "/data"
             # --- Embedded conductor mode ---
             # This is the ONLY pod in the human that spawns holochain. It also
             # owns hApp install and DNA/coordinator reconciliation:

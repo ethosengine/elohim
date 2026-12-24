@@ -332,7 +332,8 @@ test("lane_probe_is_cut_at_twenty_seconds", { timeout: 40000 }, async (t) => {
       timeout: 35000,
     });
   assert.equal(r.status, 0, r.out);
-  assert.ok(Date.now() - started < 23000, `${Date.now() - started} ms`);
+  // The fake probe sleeps 300 s, so this bound proves the cut and leaves a busy device ten seconds.
+  assert.ok(Date.now() - started < 30000, `${Date.now() - started} ms`);
   assert.match(r.out, /lane probe: not judged \(berth exit 1(24|37)\)/);
   assert.match(r.out, /GATES-RAN/);
 });

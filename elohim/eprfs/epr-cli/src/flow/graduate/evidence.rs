@@ -10,7 +10,7 @@ use elohim_epr::Reach;
 use elohim_epr_rea::participants::SignerReading;
 use elohim_epr_rea::standing::{Signer, Uncounted};
 use eprfs_core::{AdoptedHead, BlobCid, DerivationKey, MethodDescriptor};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use super::refusal::Short;
 use super::request::{ActionHash, AgentKey, Request};
@@ -29,6 +29,11 @@ impl<T> Reading<T> {
             Reading::Short(short) => Err(short),
         }
     }
+}
+
+/// Whether the bytes of a record were given. A record that is named and has none was not read.
+pub(super) fn is_given(signed: &[u8]) -> bool {
+    !signed.is_empty()
 }
 
 /// What a whole read of one address found.
@@ -142,7 +147,8 @@ pub struct WitnessPolicy {
 }
 
 /// One evidence source and the head it was read to.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SourceHead {
     pub source: String,
     pub head: String,
@@ -181,9 +187,12 @@ pub struct ClosureObject {
 pub struct ClosureCheck {
     pub name: String,
     pub state: CheckState,
+    /// The dependency record that settled it. Only a `Claimed` check has none.
+    pub settled_by: Option<BlobCid>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum CheckState {
     /// Settled green.
     Green,

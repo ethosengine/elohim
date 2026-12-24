@@ -289,8 +289,10 @@ export function declarationsIn(text) {
 // Search the same working tree as manifest selection. The literal search only shortlists
 // files; the closure audit binds a declaration to a real read and preserves its project scope.
 function declarationFiles(root) {
+  // About 1 s on this tree; 2 s ran out on a loaded device and the selection came back empty.
+  // Same bound as the recipe reader's cargo call: the hook bounds the whole selector at 60 s.
   const result = spawnSync('git', ['grep', '-l', '-z', '--untracked', '--no-recurse-submodules', '-F', 'gate-reads', '--', '*.rs'], {
-    cwd: root, encoding: 'utf8', timeout: 2000, killSignal: 'SIGKILL',
+    cwd: root, encoding: 'utf8', timeout: 30_000, killSignal: 'SIGKILL',
   });
   if (result.status === 1 && !result.stderr) return [];
   if (result.status !== 0 || result.stderr) throw new Error(result.error?.message || result.stderr || 'cannot list Rust declarations');

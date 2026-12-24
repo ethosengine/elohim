@@ -210,7 +210,7 @@ test('the policy registry selects the canon parity workspace and none of its fiv
     env: { ...process.env, GATE_ROOT: ROOT, GATE_READ_SELECT: 'add' },
   });
   assert.equal(r.status, 0, r.stderr);
-  assert.ok(r.stdout.split('\n').includes('eprfs'));
+  assert.ok(r.stdout.split('\n').includes('eprfs'), r.stderr);
   const lines = r.stdout.split('\n').filter(Boolean);
   assert.equal(lines.at(-1), `read-select-end ${lines.length - 1}`, 'the last line counts the names above it');
   assert.match(r.stderr, /verified addition eprfs: .*canon_lift_parity/);

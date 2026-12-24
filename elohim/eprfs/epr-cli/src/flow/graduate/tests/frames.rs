@@ -1,14 +1,14 @@
 //! §5: the exact bytes of the bundle and the decision.
 
-use elohim_epr::signature::{SignatureCheck, SignatureEnvelope};
-use elohim_epr::{AgentKeypair, Reach};
+use base64::Engine;
+use elohim_epr::Reach;
 use eprfs_core::{AttestationDraft, AttestationKind, BlobCid, EprRef};
 use serde_json::{json, Value};
 
-use super::super::evidence::SourceHead;
+use super::super::evidence::{CheckState, SourceHead};
 use super::super::frame::{
-    encode, Bundle, CheckEntry, CountedEntry, Decision, KeyEntry, MaterialEntry, Raw, RootEntry,
-    UncountedEntry, EPOCH,
+    encode, Bundle, CheckEntry, CountedEntry, Decision, InputForm, KeyEntry, MaterialEntry, Raw,
+    RootEntry, UncountedEntry, EPOCH,
 };
 use super::world::{action, agent, output, World, NOON};
 use crate::derivation_note::hex;
@@ -40,7 +40,7 @@ fn bundle() -> Bundle {
     };
     let check = |name: &str| CheckEntry {
         name: name.to_string(),
-        state: "green",
+        state: CheckState::Green,
     };
     Bundle {
         epoch: EPOCH,
@@ -95,7 +95,7 @@ fn decision() -> Decision {
         epoch: EPOCH,
         author_agent: agent("dov"),
         method_cid: output("method"),
-        input_form: "raw",
+        input_form: InputForm::Raw,
         input_cid: output("input"),
         output_cid: output("output"),
         bundle_cid: BlobCid::parse(&vector("bundle").0).expect("the bundle's CID"),
@@ -123,35 +123,21 @@ fn the_decision_is_the_vectors_bytes() {
     assert_eq!((cid.to_string(), hex(&bytes)), vector("decision"));
 }
 
-/// One variant for each changed author, reach, deadline and bundle: none is what was signed.
+/// The coordinator's and the projector's tests run the same file.
 #[test]
-fn a_decision_with_one_public_choice_changed_is_not_the_signed_one() {
-    // The witness's signature domain is a later part's; any domain shows the binding.
-    let domain = b"fixture:graduation-decision:";
-    let witness = AgentKeypair::from_secret(&[9; 32]).expect("a keypair");
-    let (signed_cid, bytes) = encode(&decision()).expect("encodes");
-    let signature = SignatureEnvelope::sign_ed25519(&witness, domain, EPOCH, &bytes);
-    assert_eq!(
-        signature.check(domain, EPOCH, &bytes),
-        SignatureCheck::Verified
-    );
-    type Change = (&'static str, fn(&mut Decision));
-    let changes: [Change; 4] = [
-        ("author", |decision| decision.author_agent = agent("eli")),
-        ("reach", |decision| decision.target_reach = Reach::Public),
-        ("deadline", |decision| decision.mint_by += 1),
-        ("bundle", |decision| decision.bundle_cid = output("bundle")),
-    ];
-    for (what, change) in changes {
-        let mut changed = decision();
-        change(&mut changed);
-        let (cid, bytes) = encode(&changed).expect("encodes");
-        assert_ne!(cid, signed_cid, "{what}");
-        assert_eq!(
-            signature.check(domain, EPOCH, &bytes),
-            SignatureCheck::Invalid,
-            "{what}"
-        );
+fn a_decision_is_read_in_the_one_form_that_every_program_reads() {
+    let file = include_str!("../../../../tests/fixtures/graduation-decision-vectors.json");
+    let vectors: Value = serde_json::from_str(file).expect("the vectors are JSON");
+    for (list, reads) in [("accepted", true), ("narrow", true), ("refused", false)] {
+        let vectors = vectors["decisions"][list].as_array().expect("vectors");
+        assert!(!vectors.is_empty());
+        for vector in vectors {
+            let text = vector["decision"].as_str().expect("a text");
+            let base64 = base64::engine::general_purpose::STANDARD;
+            let bytes = base64.decode(text).expect("base64");
+            let read = Decision::decode(&bytes);
+            assert_eq!(read.is_ok(), reads, "{}: {read:?}", vector["what"]);
+        }
     }
 }
 

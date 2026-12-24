@@ -28,7 +28,7 @@ declaration, not a new Kubernetes executable pin.
 The five archetype manifests use the canonical limit budgets in
 `genesis/data/devices/archetype-resource-budgets.json`. Human exceptions supersede their archetype
 CID: Adam (8000m CPU), Jessica (1Gi memory request and 4Gi limit), James (8Gi memory and 2000m
-CPU limits), and Gertrude/Susan/Eve (3000m CPU limits). Their existing justifications remain in
+CPU limits), Susan (3750m CPU limit), and Gertrude/Eve (4Gi memory and 3750m CPU limits). Their existing justifications remain in
 `deployments.json`. Jessica's optional `envelope.requests.memory_bytes` pins her request
 exception; absent request dimensions use the archetype floor. Request exceptions below that
 floor or above a declared limit are refused.

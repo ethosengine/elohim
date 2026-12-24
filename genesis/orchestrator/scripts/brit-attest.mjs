@@ -13,7 +13,8 @@
 // A writer reads before it writes. `build get` is brit's verified read of the note already on
 // the commit, and it only NAMES what the put replaces: an existing note with the same inputsHash
 // and verdict (and, where carried, the same supervisor receipt) is preserved, including its builtAt timestamp (`present`); a verified note for
-// another tree or verdict is named and replaced under the same lock (`rewritten`); a note brit
+// another tree or verdict is named and replaced under the same lock (`rewritten`), except that a
+// feature run never replaces another branch's verdict (deferred); a note brit
 // reports `unverifiable:` is absent to this reader, named once with its ref and reason, and
 // replaced; a note this device could not read is named and its write is deferred — nothing is
 // written over what was not read. `build put` can refuse: `REFUSED concurrent update` (another
@@ -30,6 +31,7 @@ import { readFileSync, openSync, closeSync, mkdirSync } from 'node:fs';
 import { arch, hostname, platform } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { isDeepStrictEqual } from 'node:util';
 
 import { loadPipelineRegistry } from '../pipeline-registry.mjs';
 
@@ -280,6 +282,11 @@ export function expectedRefusal(stderr, status = null) {
   }
   return null;
 }
+
+const isFeature = branch => typeof branch === 'string' && branch !== '' && !['dev', 'main'].includes(branch);
+
+/** The multibranch job name in a build URL (.../job/<pipeline>/job/<branch>/<n>/), or null. */
+const jobBranch = url => /\/job\/[^/]+\/job\/([^/]+)\/[1-9][0-9]*\/?$/.exec(String(url ?? ''))?.[1] ?? null;
 
 const lastLine = text => String(text || '').trim().split('\n').filter(Boolean).pop() || '';
 
@@ -578,6 +585,21 @@ export async function main(argv, { env = process.env } = {}) {
         } else if (existing.state === 'verified') {
           const incoming = JSON.parse(p.args[p.args.indexOf('--hardware') + 1]);
           const previous = ciHardware(existing.node);
+          // One commit can hold a feature run and then a dev run. Their build numbers do not
+          // compare, so the branch decides: a feature run never replaces a verdict that is not
+          // known to be a feature run's, and dev's verdict replaces a feature run's.
+          const previousIsFeature = isFeature(jobBranch(previous?.provenance));
+          if (isFeature(graph.branch) && !previousIsFeature) {
+            if (commitBound(p.step, existing.node, commit) && existing.node.inputsHash === inputs
+                && ['sponsoredGate', 'gateExecution'].every(field => isDeepStrictEqual(incoming[field], previous?.[field]))) {
+              report.present.push(entry);
+              console.error(`[brit-attest] present ${p.step}`);
+            } else {
+              defer(`${ref} on ${short} holds the verdict of ${previous?.provenance || 'a run it does not name'}; a run of ${graph.branch} does not replace it`);
+            }
+            continue;
+          }
+          const devOverFeature = previousIsFeature && ['dev', 'main'].includes(graph.branch);
           // Keep the last receipt with its original build and result even when
           // the pipeline-only verdict changes. Never relabel it as the new build.
           if (previous?.gateExecution && (!incoming.gateExecution ||
@@ -595,7 +617,7 @@ export async function main(argv, { env = process.env } = {}) {
             && incoming.orchestratorBuild >= (previous?.orchestratorBuild ?? 0)
             && ['receipt', 'branch', 'build', 'result'].some(field =>
               incoming.gateExecution?.[field] !== previous?.gateExecution?.[field]);
-          if (commitBound(p.step, existing.node, commit) && !sponsorChanged && !gateChanged
+          if (commitBound(p.step, existing.node, commit) && !sponsorChanged && !gateChanged && !devOverFeature
               && existing.node.inputsHash === inputs && existing.node.success === success) {
             report.present.push(entry);
             console.error(`[brit-attest] present ${p.step}`);

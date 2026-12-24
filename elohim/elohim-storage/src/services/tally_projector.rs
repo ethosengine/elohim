@@ -106,6 +106,7 @@ mod tests {
             evidence_json: "{}".to_string(),
             expires_at: None,
             supersedes_cid: None,
+            decision_cid: None,
             revocation_reason: None,
             revoked_at: None,
             created_at: "2026-05-12T10:01:00Z".to_string(),
