@@ -149,15 +149,17 @@ impl EventList {
 
     /// What to do about it, when [`Self::is_low`]. "That device" is the one whose list it is.
     pub fn advice(&self) -> Option<String> {
-        let make_room = "take `note` out of `dev-berth-events@1` under berth.channel.crosses in \
-                         the policy file that `epr peer status` on that device names on its \
-                         `rules:` line; its `berth say` notes then no longer reach other devices";
         if self.is_full() {
-            Some(format!(
+            Some(
                 "nothing new of that device crosses once its list is full, a stop on peer landing \
                  included. Do not restart its peer daemon: until its list fits again it would \
-                 announce nothing. To make room, {make_room}"
-            ))
+                 announce nothing. Tell the steward. The only way to make room today has a price: \
+                 take `note` out of `dev-berth-events@1` under berth.channel.crosses in the policy \
+                 file that `epr peer status` on that device names on its `rules:` line. It then \
+                 also refuses the notes of other devices, so it cannot tell whether peer landing \
+                 is stopped and admits no landing until `note` is back"
+                    .to_string(),
+            )
         } else if self.is_low() {
             let edge = if self.percent() >= EDGE_PERCENT {
                 " It may already be full: a list over the limit is never announced, so other \
@@ -167,7 +169,8 @@ impl EventList {
             };
             Some(format!(
                 "when the list is full, nothing new of that device crosses.{edge} Send fewer \
-                 `berth say` notes from it, and tell the steward. To make room at once, {make_room}"
+                 `berth say` notes from it, and tell the steward: the list cannot be made shorter \
+                 without a cost yet"
             ))
         } else {
             None
@@ -378,17 +381,22 @@ mod tests {
     }
 
     #[test]
-    fn the_advice_names_the_loaded_policy_and_doubts_a_nearly_full_list() {
+    fn only_a_full_list_is_told_the_costly_way_to_make_room_and_its_price() {
         let advice = |events| list(events, 0, 0, 0).advice().expect("low");
         let doubt = "It may already be full";
         for (events, doubted) in [(17_310, false), (30_600, true), (30_615, false)] {
             let advice = advice(events);
-            assert!(
-                advice.contains("`epr peer status` on that device names on its `rules:` line"),
-                "{advice}"
-            );
             assert!(!advice.contains("pool-policy.json"), "{advice}");
             assert_eq!(advice.contains(doubt), doubted, "{events}: {advice}");
+            // The list that decides what a device sends also decides what it accepts, so taking a
+            // kind out makes the device deaf to it. That is never advised while there is room.
+            let costly = list(events, 0, 0, 0).is_full();
+            assert_eq!(advice.contains("take `note` out"), costly, "{advice}");
+            assert_eq!(
+                advice.contains("cannot tell whether peer landing is stopped"),
+                costly,
+                "{advice}"
+            );
         }
     }
 
