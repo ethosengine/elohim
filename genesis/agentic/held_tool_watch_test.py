@@ -2704,6 +2704,17 @@ class CarryWatchTest(CarryWatchFixture):
                                                 "--ignore-pnpmfile"])
         self.assertFalse(Path(trusted).exists(), "the trusted checkout goes when the watcher ends")
 
+    def test_an_install_reads_the_commit_s_npmrc_without_a_token(self):
+        # .npmrc names ${NPM_TOKEN}. While that is unset pnpm ignores the whole file, so the layout it
+        # asks for (shamefully-hoist) is missing and a key that names a hoisted package is unavailable.
+        with mock.patch.dict(os.environ, {"NPM_TOKEN": "private"}):
+            _code, lines = self.run_watch()
+        installs = [c for c in self.calls if c["argv"][0].endswith("/pnpm")]
+        self.assertEqual(len(installs), 2, lines)
+        self.assertEqual([c["env"].get("NPM_TOKEN") for c in installs], ["", ""])
+        self.assertEqual([c["argv"] for c in self.calls + self.gates()
+                          if c not in installs and "NPM_TOKEN" in (c["env"] or {})], [])
+
     def test_the_key_is_read_after_the_candidate_is_installed(self):
         # A suite's closure names the installed packages it loads, so before the install it has no key.
         _code, lines = self.run_watch()

@@ -4112,8 +4112,11 @@ class CarryWatch:
         argv = [pnpm, "install", "--frozen-lockfile", "--ignore-scripts", "--prefer-offline"]
         if not pnpmfile:
             argv.append("--ignore-pnpmfile")
+        # The commit's .npmrc names ${NPM_TOKEN}, and pnpm ignores the whole file, the layout it asks
+        # for included, while that is unset. Empty lets it be read; a real token never reaches here.
+        env = {**os.environ, "NPM_TOKEN": ""}
         try:
-            code, out, err = self.runner(argv, timeout=1800, cwd=path)
+            code, out, err = self.runner(argv, timeout=1800, cwd=path, env=env)
         except (OSError, RuntimeError, subprocess.SubprocessError) as error:
             return f"dependency install failed: {_one_line(error)}"
         if code != 0:
