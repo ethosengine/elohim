@@ -26,8 +26,9 @@ const grantLine = ({ device = SIBLING, runner = device, grant = "grant-1", proje
   from = START - 3.6e6, until = START + 3.6e6, extra = [] } = {}) =>
   line("grant", device, [`grant=${grant}`, `runner=${runner}`, `project=${project}`, `ref=${ref}`,
     `valid_from=${iso(from)}`, `valid_until=${iso(until)}`, ...extra]);
+// A sibling names its folded copy of the request: the fold adds `via:`, so that copy has another id.
 const claimLine = ({ miss, device = SIBLING, carry = "carry-1", grant = "grant-1", at, until = at + 600_000, declined }) =>
-  line("carry", device, [`miss=${miss}`, `project=${PROJECT}`, `closure=${CLOSURE}`, `commitment=${carry}`, `grant=${grant}`,
+  line("carry", device, [`miss=folded-${miss}`, `change=change-of-${miss}`, `project=${PROJECT}`, `closure=${CLOSURE}`, `commitment=${carry}`, `grant=${grant}`,
     `at=${at / 1000}`, `valid_until=${Math.floor(until / 1000)}`, ...(declined ? [`declined=${declined}`] : [])]);
 const releaseLine = ({ device = SIBLING, carry = "carry-1", at }) =>
   line("carry", device, [`project=${PROJECT}`, `closure=${CLOSURE}`, `commitment=${carry}`, "grant=grant-1", `at=${at / 1000}`, "release=1"]);
@@ -46,7 +47,7 @@ function world({ grants = [grantLine()], fresh = [SIBLING], rows = [], events = 
     post: (ask) => {
       const n = w.posts.push(ask);
       w.askedAt = w.clock;
-      return { intent: `intent-${n}`, event: `miss-${n}`, waitUntil: Math.floor(w.clock / 1000) + ask.waitS };
+      return { intent: `intent-${n}`, event: `miss-${n}`, change: `change-of-miss-${n}`, waitUntil: Math.floor(w.clock / 1000) + ask.waitS };
     },
     withdraw: (intent) => w.withdrawn.push(intent),
     siblings: () => ({ admitted: new Set([SIBLING, OTHER]), fresh: new Set(fresh) }),
@@ -424,7 +425,7 @@ async function signalled(signal, stage) {
       now: () => Date.now(),
       sleep: () => { process.stdout.write("READY\\n"); return new Promise((done) => setTimeout(done, 60_000)); },
       target: () => ({ commit: "${COMMIT}", ref: "${REF}" }), closure: () => ({ closure: "${CLOSURE}" }),
-      post: () => ({ intent: "intent-1", event: "miss-1", waitUntil: Math.floor(Date.now() / 1000) + 60 }),
+      post: () => ({ intent: "intent-1", event: "miss-1", change: "change-of-miss-1", waitUntil: Math.floor(Date.now() / 1000) + 60 }),
       withdraw: (intent) => process.stdout.write("WITHDRAWN " + intent + "\\n"),
       siblings: ${stage === "read"} ? block : () => ({ admitted: new Set(["${SIBLING}"]), fresh: new Set(["${SIBLING}"]) }),
       closed: () => null, verdicts: () => [], admit: () => ({ admit: false }),
@@ -471,5 +472,15 @@ test("records are read by device: an unsigned line, two devices on one line or a
   const events = siblingEvents([grantLine({ device: null }), JSON.stringify(twice), '{"measure:dev-landing@1""via:"reason:grant"', grantLine()].join("\n"), admitted);
   assert.equal(events.length, 1);
   assert.deepEqual(presentCarriers(events, { fresh: admitted, project: PROJECT, ref: REF, now: START }), [SIBLING]);
-  assert.deepEqual(answersTo(events, { event: "miss-1", project: PROJECT, closure: CLOSURE }), []);
+  assert.deepEqual(answersTo(events, { event: "miss-1", change: "change-of-miss-1", project: PROJECT, closure: CLOSURE }), []);
+});
+
+test("an answer is found by the request's change: the sibling's id for the request is never this device's", () => {
+  const miss = { event: "miss-1", change: "change-of-miss-1", project: PROJECT, closure: CLOSURE };
+  const read = (...lines) => siblingEvents(lines.join("\n"), new Set([SIBLING]));
+  const declined = claimLine({ miss: "miss-1", at: START, declined: "capacity" });
+  assert.equal(declined.includes('"env:miss=miss-1"'), false);
+  assert.deepEqual(answersTo(read(declined), miss).map((answer) => answer.declined), ["capacity"]);
+  assert.deepEqual(answersTo(read(claimLine({ miss: "miss-2", at: START })), miss), [], "another ask's answer");
+  assert.throws(() => answersTo(read(line("carry", SIBLING, [`project=${PROJECT}`, `closure=${CLOSURE}`])), { ...miss, change: undefined }), /names no change/);
 });
