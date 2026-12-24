@@ -384,9 +384,15 @@ test('a move that Git confirmed is this run\'s, wherever the branch has gone sin
 });
 
 test('a failure that Git reports, with the branch at the predecessor, is a refusal', async t => {
-  const { epr, lock, refused } = world(t);
-  epr(`fs.rmSync(${JSON.stringify(lock)});`); // Git cannot put a lock file in place that is gone.
+  const { C, epr, lock, refused, land } = world(t);
+  const unlock = `fs.rmSync(${JSON.stringify(lock)});`; // Git cannot put a lock file in place that is gone.
+  epr(unlock);
   await refused(/did not say that the move is done: .*fatal/);
+  // The same failure, but somebody else has moved the branch meanwhile.
+  epr(`${unlock} execFileSync('git', ['update-ref', '${REF}', '${C}']);`);
+  const elsewhere = await land();
+  assert.deepEqual([elsewhere.state, elsewhere.moved, elsewhere.tip], ['unknown', null, C]);
+  assert.match(elsewhere.why, /did not say that the move is done: .*fatal.*may have happened/);
 });
 
 test('a killed Git is not guessed at, and its lock file stays for a person', async t => {
