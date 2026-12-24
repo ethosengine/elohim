@@ -5466,3 +5466,18 @@ fleet. The repair is 9744905bb on `self/health-lock-1224`; it waits for the next
 
 **Done when** a conductor's panic message reaches its standard error and so the pod's log, and a killed conductor on the fleet is
 restarted within the time the probe declares.
+
+## Row 311 — small ends of `just measure` found by the review of F4 (OPEN; owner: Ethosengine; measure-runs-on-a-peer/F4, 2026-12-24)
+
+From ThinkPad's review, with a GPT-6.3 Astra reading. They were read as plausible in `genesis/agentic/compute/measure-carry.mjs`
+and not reproduced. None lets an unsigned or refused result count.
+
+- A claim made with `--change` for another open request of the same commit and key can answer this one.
+- A green first seen after the deadline is still taken. It is a valid green.
+- One slow read can pass the wait bound: each read has its own timeout, and some Git reads have none.
+- The same commit asked on `self/a` and then on `self/b` can be refused under a grant for `self/b` only. The cost is a local run.
+- `covers()` knows only a trailing `/*`, while the native matcher takes `*` anywhere, and void records are read by another field.
+  The command can then say `NotCarried` where a carrier exists.
+- No test runs the real `runHere` or the scenario count inside `runMeasure`.
+
+**Done when** each is repaired with a test, or written here as intended with its reason.
