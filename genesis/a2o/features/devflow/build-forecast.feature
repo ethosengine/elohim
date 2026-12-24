@@ -2,6 +2,6 @@
 Feature: See distributed verification opportunities before pushing
   Scenario: An idle developer hears about a long gate once
     Given my build forecast has no pending work
-    When the forecast adds a gate estimated at 683 seconds
+    When the forecast adds a gate estimated at 3 seconds
     Then I receive one coordination notice and no permission to execute
     And a changed estimate for that gate produces no second notice
