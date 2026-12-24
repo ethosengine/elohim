@@ -109,7 +109,6 @@ For Gertrude, start the recovery clock when she asks for help. Include time wait
 
 The [Protocol Manifesto](../../../content/elohim-protocol/manifesto.md) leaves an exception to ordinary refusal under attack. The [Justice Manifesto](../../../architecture/justice-manifesto.md) asks who can defend you when your own counsel judges your conduct. The author settled the power to reverse a decision. The following choices remain proposals.
 
-* Keep a person’s right to turn off a camera independent of their ability to describe care. Let the person who received the care confirm it privately if they choose. Do not require a second person to make a private record of your own day.
 * Treat an attack declaration as a decision someone must defend. Record who made it, the evidence, what protective action it permits and when it expires. Require independent review for extension. Keep the constitutional rule on higher-layer review during an attack separate from any permission to disclose a person’s location.
 * Give the person contesting a judgment a defender independent of the decision under review. Keep a common record of the challenge and the ruling. On reversal, name who must correct the result and show the affected person what changed. If private information already reached another person, explain what can still be repaired.
 
@@ -118,3 +117,9 @@ The [Protocol Manifesto](../../../content/elohim-protocol/manifesto.md) leaves a
 In the [restaurant story](../../../content/elohim-protocol/autonomous_entity/epic.md), the cooperative employs the crew. Workers retain legal protections, ordinary payroll and access to independent review. Name the people who can correct pay, address hazards and hear complaints before the first shift. Recognition for care remains separate from wages owed.
 
 Over time the autonomous entity can help workers explain what happened, negotiate changes and check whether those changes helped. Keep an accountable operator, a route to appeal and a way for the worker to verify the remedy throughout the transition.
+
+## 11. Recognizing care without a camera — author decision
+
+In [Tommy and Emma’s breakfast](../../../content/elohim-protocol/value_scanner/epic.md), the family Elohim leaves the children free to pay attention to each other. A pause they choose can teach them to notice care. Writing, drawing, sealing a letter or telling the story together can itself be an act of care worth remembering in full.
+
+Keep the camera optional. Anyone can keep a private account. A recipient can acknowledge it freely. The family can try different ways of remembering within those boundaries, including leaving the moment unrecorded. Wider economic recognition follows the reconciliation appropriate to its scope. Judge the design by whether it helps people be present with one another.

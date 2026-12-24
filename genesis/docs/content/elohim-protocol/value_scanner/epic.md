@@ -68,20 +68,31 @@ Let's follow the Parker family through a typical Tuesday to see how this works.
 
 ### 7:00 AM - Morning Recognition
 
-Tommy enters the kitchen where a small camera observes (never records) the morning routine. He makes breakfast for his six-year-old sister Emma—remembering she doesn't like crusts, using ingredients efficiently, cleaning up without being asked.
+Tommy slides the eggs onto two plates and cuts the crusts off Emma’s toast. His six-year-old sister gathers up the strips and lays them across his eggs like the rays of a sun.
 
-The family's Elohim agent, living in their home hub, understands what just happened. On the kitchen display, a gentle notification appears:
+“How’d you know I wanted those?”
 
-**Tommy earned:**
-- ✨ 10 care tokens (made breakfast for Emma)
-- ⏰ 15 minute tokens (saved parent time)
-- 🌱 5 growth tokens (new recipe attempted)
+“You always eat them standing up.”
 
-Tommy doesn't need to log anything. The hub keeps the story of breakfast. What happens to the picture?
+He pulls out a chair.
 
-In this design a small model reads each frame on the device and discards it within moments. No image is stored. Nothing the camera produces crosses the home's network boundary. The family can switch the camera off and it stays off. A family should be able to check all three promises before inviting a camera into the kitchen.
+The kitchen camera is off. The family Elohim stays quiet. They eat until the sun is gone.
 
-Leave it off and the camera misses breakfast. Emma still knows who cut off the crusts.
+On the way out, Emma stops at the kitchen table. “Wait. I want to draw it.”
+
+Tommy holds the paper still while she draws the long yellow rays. Underneath, he writes what she said. Emma asks him to add one more line.
+
+*Today he sat down with me.*
+
+They fold the page, seal it with a strawberry sticker and leave it on Dad’s plate.
+
+### What the family keeps
+
+After Dad opens the letter, the children ask their Elohim to save both sides, right down to the torn sticker. They tell it the story in their own voices and keep the whole telling in the family album. Tommy made breakfast. Emma noticed something about her brother. Making the letter together was another act of care.
+
+Some mornings the Parkers let the kitchen camera help them remember. On those mornings a small model reads each frame locally and discards it within moments. No image is stored. The observations stay home. The family can check those promises and switch the camera off at any time. It stays off until they turn it back on.
+
+The Parkers can try a different ritual next week, or let breakfast be breakfast. Nobody has to make a record for the care to count.
 
 ### 3:30 PM - The Shopping Mission
 
@@ -93,7 +104,7 @@ After school, Tommy checks the family hub. His shopping mission awaits:
 - 🎯 Discovery budget: $20 for healthy foods
 - ⚠️ Remember: No nuts (family allergy)
 
-This mission assembled itself. The family Elohim noticed milk running low this morning, knows tonight's meal kit needs olive oil, remembered Emma's breakfast request, and added Tommy's learning goal of food discovery. No parent had to make this list. No one had to text reminders.
+This mission assembled itself. Dad told the family Elohim they were low on milk. Emma asked for strawberries. The Elohim put those requests together with tonight’s recipe and Tommy’s learning goal. No parent had to make this list. No one had to text reminders.
 
 ### 3:45 PM - The Shopping Dialogue
 
@@ -150,7 +161,7 @@ This is the **bundle**—the moment where all the micro-negotiations resolve int
 
 ### 6:00 PM - Story Time
 
-At dinner, the family hub shows today's story:
+At dinner, the Parkers ask the family hub for today’s story. Emma wants to hear Tommy read their letter again. The family can also open the day’s tally if they’re curious.
 
 **The Parker Family Tuesday**
 
@@ -160,7 +171,7 @@ At dinner, the family hub shows today's story:
 - Values Created: 30 care, 45 time, 15 growth
 
 **EMMA'S CONTRIBUTIONS:**
-- Morning: Fed cats without reminder
+- Morning: Fed cats without reminder and made a breakfast letter with Tommy
 - Afternoon: Helped neighbor with groceries  
 - Values Created: 20 care, 10 community
 
