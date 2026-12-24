@@ -5543,6 +5543,10 @@ Smaller, and also safe:
 - An acknowledgement of an older head can still be shown after a device starts its numbers again.
 - A record that is in the log twice reads unknown until a person takes one copy out.
 - Two branches have no test: a device off the roster in `epr flow halts` without a roster, and a flow log named by `own` alone.
+- `admit-update` does not name the epr release that answers, and the launcher keeps a session on the release it began with. A session
+  older than the doubt check could still be told clear. Before the switch every landing session starts again after that release, and no
+  device goes back to an older daemon. A release field in the answer would let the landing program check it (found by ThinkPad).
+- A read of the roster or the policy that fails is not tried again while the file keeps its length and time. It refuses more, never less.
 
 **Design, read by ThinkPad and GPT-6.3 Astra:** `genesis/docs/superpowers/specs/2026-12-24-landing-stop-doubt-design.md`. A device is in doubt until
 it names, when asked, the root this device holds whole. It also rejects the rule in the second point above.
