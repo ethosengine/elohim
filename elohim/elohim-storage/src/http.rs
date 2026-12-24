@@ -353,7 +353,7 @@ pub(crate) fn admission_exempt_path(path: &str) -> bool {
 }
 
 /// What `/health` can honestly say about the conductor child this process
-/// supervises — read with `try_lock`, never awaited, so a probe never queues
+/// supervises — read by [`conductor_child_state`], so a probe never queues
 /// behind an actuator restart.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ConductorChildState {
@@ -375,6 +375,34 @@ impl ConductorChildState {
             Self::Exited => "exited",
             Self::Restarting => "restarting",
         }
+    }
+}
+
+/// How long a probe waits for the conductor lock before it reads the holder as a
+/// restart. Other probes and the memory sampler hold it for microseconds; the
+/// arc actuator holds it across a whole restart.
+const CONDUCTOR_LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// Read the conductor child, without queueing behind an actuator restart.
+///
+/// The wait is what tells a restart from another reader. With a bare
+/// `try_lock`, a probe that met a momentary holder answered `restarting`, which
+/// is green. Matthew's conductor on alpha died at 12:39:37Z on 2026-12-24;
+/// `/health` then passed 9 of 35 liveness probes, never two passes in one 30 s
+/// step across both probes, so ten failures in a row stayed rare. That the
+/// momentary holder is the other probe is inferred from those counts.
+pub(crate) async fn conductor_child_state(
+    manager: &tokio::sync::Mutex<crate::conductor::ConductorManager>,
+) -> ConductorChildState {
+    match tokio::time::timeout(CONDUCTOR_LOCK_WAIT, manager.lock()).await {
+        Ok(mut m) => {
+            if m.is_running() {
+                ConductorChildState::Running
+            } else {
+                ConductorChildState::Exited
+            }
+        }
+        Err(_) => ConductorChildState::Restarting,
     }
 }
 
@@ -3570,21 +3598,10 @@ impl HttpServer {
         // rationale below — stay 200 because projections still serve — does
         // not apply: an embedded-conductor pod serves no projection.
         //
-        // `try_lock`, never `lock`: the arc actuator holds this mutex across a
-        // deliberate restart, and a probe must not queue behind it. A held
-        // lock reads as `restarting`, which stays green.
+        // See [`conductor_child_state`] for how a held lock is read.
         let conductor_child = match &self.conductor_manager {
             None => ConductorChildState::NotSupervised,
-            Some(manager) => match manager.try_lock() {
-                Ok(mut m) => {
-                    if m.is_running() {
-                        ConductorChildState::Running
-                    } else {
-                        ConductorChildState::Exited
-                    }
-                }
-                Err(_) => ConductorChildState::Restarting,
-            },
+            Some(manager) => conductor_child_state(manager).await,
         };
         let status = health_status_for(self.embedded_conductor, conductor_child);
 
@@ -24654,6 +24671,31 @@ mod admission_tests {
             std::time::Duration::from_secs(1),
         );
         assert!(!m.is_running());
+    }
+
+    /// A lock another reader holds for a moment does not hide a dead child; a lock
+    /// held past the wait is a restart, and the probe answers instead of queueing.
+    #[tokio::test(start_paused = true)]
+    async fn a_brief_lock_holder_does_not_make_a_dead_conductor_read_as_restarting() {
+        use super::{conductor_child_state, ConductorChildState as C, CONDUCTOR_LOCK_WAIT};
+        use std::path::PathBuf;
+        let manager = tokio::sync::Mutex::new(crate::conductor::ConductorManager::new(
+            PathBuf::from("/nonexistent/holochain"),
+            PathBuf::from("/nonexistent/conductor-config.yaml"),
+            PathBuf::from("/nonexistent/data"),
+            4444,
+            std::time::Duration::from_secs(1),
+        ));
+
+        let reader = manager.lock().await;
+        let (state, ()) = tokio::join!(conductor_child_state(&manager), async {
+            tokio::time::sleep(CONDUCTOR_LOCK_WAIT / 10).await;
+            drop(reader);
+        });
+        assert_eq!(state, C::Exited);
+
+        let _restart = manager.lock().await;
+        assert_eq!(conductor_child_state(&manager).await, C::Restarting);
     }
 
     /// The serving probe's decision, asserted against the real snapshot policy.
