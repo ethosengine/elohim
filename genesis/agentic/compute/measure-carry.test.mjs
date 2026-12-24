@@ -223,6 +223,15 @@ test("two claims on one miss: a red from either is told and measured here, whate
   }
 });
 
+test("two claims on one miss: a red with no usable time still comes before the other's green", async () => {
+  for (const observedAt of [undefined, "not a time"]) {
+    const w = twoClaims([SIBLING, OTHER], [[8, (_m, at) => green(at, { success: false, underGrant: undefined, observedAt })], [8, (_m, at) => otherGreen(at)]], { here: 1 });
+    assert.equal(await w.measure(), 1);
+    assert.deepEqual(w.said(/^(carried|Unfinished)/), [`Unfinished: ${SIBLING} (it reported a red)`]);
+    ranHere(w);
+  }
+});
+
 test("two claims on one miss: one device's final refusal does not end the wait for the other", async () => {
   const unsigned = (at) => green(at, { underGrant: undefined });
   for (const claims of [[SIBLING, OTHER], [OTHER, SIBLING]]) for (const [first, second] of [[8, 20], [20, 8], [8, 8]]) {
@@ -422,6 +431,15 @@ test("a failure while asking is told, the request is withdrawn and the feature s
   assert.equal(await w.measure(), 3);
   assert.match(w.said(/^NotCarried/)[0], /asking failed: epr peer status could not be read/);
   assert.deepEqual(w.withdrawn, ["intent-1"]);
+  ranHere(w);
+});
+
+test("HEAD moves while a read fails: the run here is of the commit that was asked about", async () => {
+  let head = COMMIT;
+  const w = world();
+  w.io.target = () => ({ commit: head, ref: REF });
+  w.io.siblings = () => { head = "b".repeat(40); throw new Error("epr peer status could not be read"); };
+  await w.measure();
   ranHere(w);
 });
 
