@@ -9,6 +9,7 @@ use eprfs_core::{BlobCid, DerivationKey};
 use serde::Serialize;
 use serde_json::{json, Value};
 
+use super::location;
 use super::refusal::{Code, Refusal};
 
 /// The fields, as the command's flags spell them. `method`, `input-form` and `input` are the
@@ -23,12 +24,14 @@ pub const FIELDS: [&str; 6] = [
 ];
 
 /// A Holochain hash in its printed form: `u`, then the base64url of 39 bytes of which the first
-/// three say what is hashed. `None` for anything else.
+/// three say what is hashed and the last four are the location of the 32 between them. `None` for
+/// anything else, so a hash is parsed from one spelling only.
 fn printed_hash(text: &str, kind: [u8; 3]) -> Option<String> {
     let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
         .decode(text.strip_prefix('u')?)
         .ok()?;
-    (bytes.len() == 39 && bytes.starts_with(&kind)).then(|| text.to_string())
+    let core: &[u8; 32] = bytes.strip_prefix(&kind)?.first_chunk()?;
+    (bytes.len() == 39 && bytes.ends_with(&location::of(core))).then(|| text.to_string())
 }
 
 /// The action hash of a record, `uhCkk…`. Also what names a space and a person, whose identity is

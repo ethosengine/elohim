@@ -23,12 +23,13 @@ use self::evidence::{
 use self::propose::{propose, Moment, Proposal};
 use self::refusal::{Halt, Refusal, Short};
 use self::request::{ActionHash, Request};
-use self::shown::few;
+use self::shown::{few, printed_json};
 use super::{FlowError, FlowResult};
 
 pub mod account;
 pub mod evidence;
 pub mod frame;
+mod location;
 mod people;
 pub mod propose;
 mod records;
@@ -88,7 +89,7 @@ fn run_propose(fields: &[String], json: bool) -> FlowResult<ExitCode> {
             propose_and_keep(&request, &NoReader, &NoReader, &moment, &mut NoStore)
         });
     if json {
-        println!("{}", serde_json::to_string_pretty(&as_json(&answer))?);
+        println!("{}", printed_json(&as_json(&answer)));
     } else {
         println!("{}", as_text(&answer));
     }

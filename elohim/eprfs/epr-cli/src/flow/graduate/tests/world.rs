@@ -22,6 +22,7 @@ use super::super::evidence::{
     SourceHead, WitnessPolicy,
 };
 use super::super::frame::{encode, Raw};
+use super::super::location;
 use super::super::propose::{Moment, Proposal};
 use super::super::refusal::{Code, Halt, Refused, Short};
 use super::super::request::{ActionHash, AgentKey, Request};
@@ -32,6 +33,8 @@ use crate::derivation_note::{hex, DERIVATION_DOMAIN, DERIVATION_EPOCH};
 pub(super) const NOON: u64 = 1_798_027_200;
 const TEN_MINUTES: u64 = 600;
 const CLASS: &str = "fixture-class";
+/// The record that settled the fixture's checks.
+const SETTLEMENT: &[u8] = b"the check's settlement";
 /// The release channel the fixture's result was published on.
 pub(super) const CHANNEL: &str = "fixture-channel";
 
@@ -42,9 +45,11 @@ fn padded<const N: usize>(name: &str) -> [u8; N] {
     bytes
 }
 
-fn printed(kind: [u8; 3], name: &str) -> String {
+/// The printed Holochain hash of this kind over `core`.
+fn printed(kind: [u8; 3], core: &[u8; 32]) -> String {
     let mut bytes = kind.to_vec();
-    bytes.extend(padded::<36>(name));
+    bytes.extend(core);
+    bytes.extend(location::of(core));
     format!(
         "u{}",
         base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)
@@ -52,11 +57,13 @@ fn printed(kind: [u8; 3], name: &str) -> String {
 }
 
 pub(super) fn action(name: &str) -> ActionHash {
-    ActionHash::parse(&printed([0x84, 0x29, 0x24], name)).expect("an action hash")
+    ActionHash::parse(&printed([0x84, 0x29, 0x24], &padded(name))).expect("an action hash")
 }
 
+/// The agent key called `name`. It is the public half of [`keypair`], so it can sign.
 pub(super) fn agent(name: &str) -> AgentKey {
-    AgentKey::parse(&printed([0x84, 0x20, 0x24], name)).expect("an agent key")
+    let core = keypair(name).public_key_bytes();
+    AgentKey::parse(&printed([0x84, 0x20, 0x24], &core)).expect("an agent key")
 }
 
 pub(super) fn holochain(name: &str) -> Signer {
@@ -135,6 +142,8 @@ pub(super) struct World {
     pub(super) unread_keys: BTreeSet<Signer>,
     /// The people whose membership record the reader left out.
     pub(super) unshown: BTreeSet<ActionHash>,
+    /// The people whose membership record the reader names and hands over empty.
+    pub(super) empty: BTreeSet<ActionHash>,
     pub(super) salt: [u8; 32],
 }
 
@@ -248,8 +257,9 @@ impl World {
                 checks: vec![ClosureCheck {
                     name: "input-check".to_string(),
                     state: CheckState::Green,
+                    settled_by: Some(BlobCid::compute(SETTLEMENT)),
                 }],
-                dependency_records: vec![b"the check's settlement".to_vec()],
+                dependency_records: vec![SETTLEMENT.to_vec()],
                 ..Evidence::default()
             },
             memberships: BTreeMap::new(),
@@ -262,6 +272,7 @@ impl World {
             unread: BTreeSet::new(),
             unread_keys: BTreeSet::new(),
             unshown: BTreeSet::new(),
+            empty: BTreeSet::new(),
             salt: [7; 32],
         };
         for name in ["ana", "ben", "cleo", "dov", "eli", "fay", "gus"] {
@@ -367,6 +378,16 @@ impl World {
         let result = self.result_mut();
         result.signer = agent(name);
         result.builder_label = agent(name).to_string();
+    }
+
+    /// The input closure holds this check too. One that is settled names the fixture's record.
+    pub(super) fn check(&mut self, name: impl Into<String>, state: CheckState) {
+        let settled = state != CheckState::Claimed;
+        self.evidence.checks.push(ClosureCheck {
+            name: name.into(),
+            state,
+            settled_by: settled.then(|| BlobCid::compute(SETTLEMENT)),
+        });
     }
 
     pub(super) fn grant(&mut self, id: &str, grantee: Signer, principal: &str, standing: bool) {
@@ -555,11 +576,15 @@ impl EvidenceReader for World {
         let standing = self.memberships.get(member).copied();
         let standing = standing.filter(|_| *space == action("space"));
         let shown = standing.filter(|_| !self.unshown.contains(member));
+        let signed = |_| match self.empty.contains(member) {
+            true => Vec::new(),
+            false => format!("membership of {member}").into_bytes(),
+        };
         self.answer(
             "membership",
             Membership {
                 standing: standing.unwrap_or(MemberStanding::NotAMember),
-                signed: shown.map(|_| format!("membership of {member}").into_bytes()),
+                signed: shown.map(signed),
             },
         )
     }
