@@ -7,11 +7,12 @@ use elohim_epr_rea::participants::SignerReading;
 use eprfs_core::DerivationBasis;
 use serde::Deserialize;
 
-use super::super::evidence::{KeyHolder, KeyTies, MemberStanding, Members, RosterTie};
+use super::super::evidence::{KeyHolder, KeyTies, MemberStanding, Members, RosterTie, Sought};
 use super::super::frame::{encode, Bundle};
 use super::super::refusal::Code;
 use super::world::{
-    action, bound, brit, brit_hex, holochain, keypair, note, output, rostered, signed, ties, World,
+    action, agent, bound, brit, brit_hex, holochain, keypair, note, output, rostered, signed, ties,
+    World,
 };
 use crate::derivation_note::{DERIVATION_DOMAIN, DERIVATION_EPOCH};
 
@@ -153,9 +154,21 @@ fn a_binding_beyond_the_read_is_unmeasured_and_never_two() {
     world.tie(brit("shared"), bound(&["ben", "cleo"]));
     assert_counts(world, 1);
 
+    // The shared key signed nothing. Ben's key set names it, and its own ties lie past the read.
+    world_with_a_shared_key_unread().unmeasured();
+
     let mut world = reproduced_by(&["ben", "cleo"]);
     world.unread.insert(action("ben"));
     world.unmeasured();
+}
+
+fn world_with_a_shared_key_unread() -> World {
+    let mut world = reproduced_by(&["ben", "cleo"]);
+    world.tie(brit("shared"), bound(&["ben", "cleo"]));
+    let cleos = world.roots.get_mut(&action("cleo")).expect("Cleo's keys");
+    cleos.keys.remove(&brit("shared"));
+    world.unread_keys.insert(brit("shared"));
+    world
 }
 
 #[test]
@@ -233,6 +246,173 @@ fn a_collective_is_not_a_second_voice_beside_its_member() {
     let held = world.collectives.get_mut(&action("coop")).expect("coop");
     held.certificate = None;
     assert_eq!(world.refused().0, Code::ClosureUncertified);
+}
+
+/// Make `name` a collective of `members`, with or without the certificate that those are all.
+fn collective(world: &mut World, name: &str, members: &[&str], certified: bool) {
+    world.admit(name);
+    let certificate = certified.then(|| b"the complete member list".to_vec());
+    world.collectives.insert(
+        action(name),
+        Members {
+            members: members.iter().map(|name| action(name)).collect(),
+            certificate,
+        },
+    );
+}
+
+#[test]
+fn a_collective_inside_a_counted_one_has_to_show_its_members_too() {
+    for certified in [true, false] {
+        let mut world = reproduced_by(&["cleo", "coop"]);
+        collective(&mut world, "coop", &["circle"], true);
+        collective(&mut world, "circle", &["ben"], certified);
+        if certified {
+            assert_eq!(world.proposal().bundle.observed_k, 2);
+        } else {
+            let (code, at) = world.refused();
+            assert_eq!(code, Code::ClosureUncertified);
+            assert!(at.contains(action("circle").as_str()), "{at}");
+        }
+    }
+}
+
+#[test]
+fn a_collective_may_build_and_everyone_inside_it_is_on_its_side() {
+    // Ben is in Coop, and Hal is in a circle inside it. Cleo is outside.
+    let mut world = reproduced_by(&["ben", "hal", "cleo"]);
+    world.admit("hal");
+    collective(&mut world, "circle", &["hal"], true);
+    collective(&mut world, "coop", &["ben", "circle"], true);
+    world.built_by("coop");
+    world.graduation_mut().required_k = 1;
+    let bundle = world.proposal().bundle;
+    assert_eq!(bundle.observed_k, 1);
+    assert_eq!(reasons(&bundle), ["builders-side", "builders-side"]);
+    // Nor does one of its members propose what it built.
+    collective(&mut world, "coop", &["ben", "circle", "dov"], true);
+    assert_eq!(world.codes(), [Code::BuilderIsActor]);
+}
+
+#[test]
+fn a_collective_holds_no_witness_seat() {
+    let mut world = World::passing();
+    collective(&mut world, "coop", &["hal"], true);
+    world.witness_mut().seats[1] = vec![agent("coop")];
+    let (code, at) = world.refused();
+    assert_eq!(code, Code::WitnessPolicyWeak);
+    assert!(at.contains("seat 2"), "{at}");
+}
+
+#[test]
+fn a_former_key_joins_people_and_acts_for_nobody() {
+    // Dov's key set still lists the key; the key's own records no longer tie it to him.
+    let mut world = World::passing();
+    let dovs = world.roots.get_mut(&action("dov")).expect("Dov's keys");
+    dovs.keys.insert(holochain("dov-former"));
+    world.proposal();
+    world.actor.agent = agent("dov-former");
+    assert_eq!(world.codes(), [Code::NotASteward]);
+}
+
+#[test]
+fn a_tie_without_its_record_is_unmeasured() {
+    // Each is a key the act needs: one that counts, builds, acts and holds a seat.
+    for key in [
+        brit("ben"),
+        holochain("ana"),
+        holochain("dov"),
+        holochain("eli"),
+    ] {
+        let mut world = World::passing();
+        let ties = world.keys.get_mut(&key).expect("the key's ties");
+        ties.proofs.clear();
+        let short = world.unmeasured();
+        assert!(short.source.contains(key.parts().1), "{short:?}");
+    }
+    // A key tied to nobody has nothing to show.
+    let mut world = World::passing();
+    world.tie(
+        brit("stranger"),
+        KeyTies {
+            proofs: Vec::new(),
+            ..ties()
+        },
+    );
+    world.reproduces("stranger");
+    assert_eq!(world.proposal().bundle.observed_k, 2);
+}
+
+#[test]
+fn a_membership_without_its_record_is_unmeasured() {
+    let mut world = World::passing();
+    world.unshown.insert(action("cleo"));
+    let short = world.unmeasured();
+    assert!(short.source.contains(action("cleo").as_str()), "{short:?}");
+}
+
+#[test]
+fn a_signer_whose_record_is_set_aside_is_still_asked_about() {
+    // The node's record names another output's signer, so it cannot count. Its signature holds.
+    let mut world = World::passing();
+    let body = world.body("hal", "output", DerivationBasis::Computed);
+    let note = signed("node", DERIVATION_EPOCH, &body);
+    world.evidence.records.push(note);
+    assert_eq!(reasons(&world.proposal().bundle), ["signer-differs"]);
+    // It joins Ben and Cleo, and nothing else says so.
+    world.keys.insert(brit("node"), bound(&["ben", "cleo"]));
+    assert!(matches!(world.refused(), (Code::TooFewPrincipals, _)));
+    world.unread_keys.insert(brit("node"));
+    world.unmeasured();
+}
+
+#[test]
+fn every_standing_that_is_not_a_member_has_its_own_reason() {
+    for (standing, reason) in [
+        (
+            MemberStanding::Unauthenticated,
+            "unauthenticated-membership",
+        ),
+        (MemberStanding::OtherSpace, "space-mismatch"),
+        (MemberStanding::NotAMember, "not-a-member"),
+    ] {
+        let mut world = World::passing();
+        world.memberships.insert(action("ben"), standing);
+        world.graduation_mut().required_k = 1;
+        assert_eq!(reasons(&world.proposal().bundle), [reason]);
+    }
+}
+
+#[test]
+fn a_runner_and_a_roster_row_without_an_identity_are_no_voice() {
+    let runner = KeyTies {
+        holder: KeyHolder::SponsoredRunner,
+        ..rostered("ben")
+    };
+    let unidentified = KeyTies {
+        roster: RosterTie::Named { identity: None },
+        ..ties()
+    };
+    for (ties, reason) in [
+        (runner, "sponsored-runner"),
+        (unidentified, "no-agent-binding"),
+    ] {
+        let mut world = World::passing();
+        // The person's key set lists only what is shown to be theirs.
+        let bens = world.roots.get_mut(&action("ben")).expect("Ben's keys");
+        bens.keys.remove(&brit("ben"));
+        world.tie(brit("ben"), ties);
+        world.graduation_mut().required_k = 1;
+        assert_eq!(reasons(&world.proposal().bundle), [reason]);
+    }
+}
+
+#[test]
+fn identities_that_are_one_by_a_rotation_are_one_voice() {
+    let mut world = reproduced_by(&["ben", "cleo"]);
+    let bens = world.roots.get_mut(&action("ben")).expect("Ben's keys");
+    bens.same_as.insert(action("cleo"));
+    assert_counts(world, 1);
 }
 
 #[test]
@@ -335,4 +515,32 @@ fn one_body_signed_twice_by_one_key_is_repeated_and_counts_once() {
     let bundle = world.proposal().bundle;
     assert_eq!(bundle.counted.len(), 2);
     assert_eq!(reasons(&bundle), ["repeated"]);
+}
+
+#[test]
+fn a_record_of_something_else_or_of_an_undescribed_method_is_no_voice() {
+    // The record is of another input, and says otherwise than its method about determinism.
+    let mut world = World::passing();
+    let mut other = world.record("hal", "output", DerivationBasis::Computed);
+    other.key.input = eprfs_core::KeyInput::Raw(output("another input"));
+    let mut differs = world.record("hal", "output", DerivationBasis::Computed);
+    differs.deterministic = false;
+    for record in [other, differs] {
+        let body = record.canonical_body().expect("a record body");
+        let note = signed("hal", DERIVATION_EPOCH, &body);
+        world.evidence.records.push(note);
+    }
+    assert_eq!(
+        reasons(&world.proposal().bundle),
+        ["determinism-differs", "other-derivation"]
+    );
+
+    for method in [
+        Sought::Absent,
+        Sought::Unauthentic("its bytes are another method's".to_string()),
+    ] {
+        let mut world = World::passing();
+        world.method = method;
+        assert!(matches!(world.refused(), (Code::TooFewPrincipals, _)));
+    }
 }

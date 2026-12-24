@@ -32,7 +32,10 @@ fn printed_hash(text: &str, kind: [u8; 3]) -> Option<String> {
 }
 
 /// The action hash of a record, `uhCkk…`. Also what names a space and a person, whose identity is
-/// the action that created their `Human`. Ordered by its printed bytes.
+/// the action that created their `Human`.
+///
+/// Its order is the byte order of the printed text, base64url included, and not of the 39 bytes the
+/// text stands for: the two differ. A group of identities is named by its lowest under this order.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
 #[serde(transparent)]
 pub struct ActionHash(String);

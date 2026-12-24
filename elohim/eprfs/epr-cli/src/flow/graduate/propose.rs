@@ -13,17 +13,17 @@ use elohim_epr_rea::standing::{
 use eprfs_core::{AdoptedHead, BlobCid, DerivationBasis, MethodDescriptor};
 
 use super::evidence::{
-    Actor, CheckState, Evidence, EvidenceReader, GraduationPolicy, IdentityReader, Membership,
-    ResultRecord, Sought, WitnessPolicy,
+    Actor, CheckState, Evidence, EvidenceReader, GraduationPolicy, IdentityReader, MemberStanding,
+    Membership, ResultRecord, Sought, WitnessPolicy,
 };
 use super::frame::{
     encode, input_form, sorted, Bundle, CheckEntry, CountedEntry, Decision, MaterialEntry, Raw,
     UncountedEntry, EPOCH, MAX_BUNDLE_BYTES,
 };
 use super::people::People;
-use super::records::{admit, supports, Admitted, SetAside};
+use super::records::{admit, supports, Admitted, Aside, SetAside};
 use super::refusal::{Code, Halt, Judgement, Short};
-use super::request::{ActionHash, Request};
+use super::request::{ActionHash, AgentKey, Request};
 
 /// The most seats a quorum may ask (§5): the most signatures one entry carries.
 pub const MAX_QUORUM: u32 = 64;
@@ -287,8 +287,8 @@ fn judge_request(
     }
 
     // Only an agent key can conflict. A legacy `user@host` is a label.
-    let label = &terms.result.builder_label;
-    if label.starts_with("uhCAk") && label != terms.result.signer.as_str() {
+    let label = AgentKey::parse(&terms.result.builder_label);
+    if let Some(label) = label.filter(|label| *label != terms.result.signer) {
         judged.refuse(
             Code::BuilderConflict,
             format!(
@@ -307,7 +307,7 @@ struct Read {
     /// The candidate records, sorted and each once.
     candidates: Vec<Raw>,
     admitted: Vec<Admitted>,
-    aside: Vec<(BlobCid, SetAside)>,
+    aside: Vec<Aside>,
     head: AdoptedHead,
     people: People,
     memberships: BTreeMap<ActionHash, Membership>,
@@ -324,14 +324,15 @@ impl Read {
     ) -> Result<Self, Halt> {
         let sources = &terms.graduation.sources;
         let evidence = judged.whole(reader.evidence(sources, &request.derivation))?;
-        read_to_every_head(sources, &evidence).map_err(|short| judged.short(short))?;
+        read_whole(request, sources, &evidence).map_err(|short| judged.short(short))?;
         let method = match judged.whole(reader.method(&request.derivation.method))? {
             Sought::Found(method) if describes(&method, &request.derivation.method) => Some(method),
             Sought::Found(_) | Sought::Absent | Sought::Unauthentic(_) => None,
         };
-        let head = judged.whole(reader.adopted_head())?.ok_or_else(|| {
+        let channel = &terms.result.channel;
+        let head = judged.whole(reader.adopted_head(channel))?.ok_or_else(|| {
             judged.short(Short::new(
-                "the release channel's adopted head",
+                format!("the adopted head of {channel}"),
                 "no head is adopted",
             ))
         })?;
@@ -346,6 +347,7 @@ impl Read {
             .chain([&terms.result.signer, &actor.agent])
             .map(|agent| Signer::HolochainAgent(agent.as_str().to_string()))
             .chain(admitted.iter().map(|one| one.signer.clone()))
+            .chain(aside.iter().filter_map(|one| one.signer.clone()))
             .chain(standing().map(|grant| grant.grantee.clone()))
             .collect();
         let roots = standing()
@@ -365,6 +367,12 @@ impl Read {
         let mut memberships = BTreeMap::new();
         for root in shown {
             let membership = judged.whole(reader.membership(&terms.space, &root))?;
+            if membership.standing != MemberStanding::NotAMember && membership.signed.is_none() {
+                return Err(judged.short(Short::new(
+                    format!("the membership of {root}"),
+                    "the record that shows it was not read",
+                )));
+            }
             memberships.insert(root, membership);
         }
         Ok(Self {
@@ -379,9 +387,10 @@ impl Read {
     }
 }
 
-/// Whether the evidence names one head for every listed source and carries material that is what
-/// its address says. Anything else was not read whole.
-fn read_to_every_head(sources: &[String], evidence: &Evidence) -> Result<(), Short> {
+/// Whether the evidence names one head for every listed source, carries the requested input among
+/// material that is what its address says, and has the record of every grant and contest it says
+/// stands. Anything else was not read whole.
+fn read_whole(request: &Request, sources: &[String], evidence: &Evidence) -> Result<(), Short> {
     let listed: BTreeSet<&String> = sources.iter().collect();
     let mut read = BTreeSet::new();
     for head in &evidence.heads {
@@ -397,17 +406,36 @@ fn read_to_every_head(sources: &[String], evidence: &Evidence) -> Result<(), Sho
         };
         return Err(Short::new(source.as_str(), why));
     }
-    match evidence
-        .closure
-        .iter()
-        .find(|object| !object.cid.verifies(&object.bytes))
-    {
-        Some(object) => Err(Short::new(
-            "the input closure",
-            format!("its bytes for {} are not that object", object.cid),
-        )),
-        None => Ok(()),
+    let closure = "the input closure";
+    for object in &evidence.closure {
+        if !object.cid.verifies(&object.bytes) {
+            let why = format!("its bytes for {} are not that object", object.cid);
+            return Err(Short::new(closure, why));
+        }
     }
+    let input = request.derivation.input.cid();
+    if !evidence.closure.iter().any(|object| object.cid == *input) {
+        let why = format!("it does not hold the requested input {input}");
+        return Err(Short::new(closure, why));
+    }
+    let grants = evidence
+        .grants
+        .iter()
+        .map(|held| (held.standing, &held.signed));
+    let contests = evidence
+        .contests
+        .iter()
+        .map(|held| (held.standing, &held.signed));
+    if grants
+        .chain(contests)
+        .any(|(standing, signed)| standing && signed.is_empty())
+    {
+        return Err(Short::new(
+            "a grant or a contest",
+            "the record that shows it was not read",
+        ));
+    }
+    Ok(())
 }
 
 fn describes(method: &MethodDescriptor, cid: &BlobCid) -> bool {
@@ -419,7 +447,7 @@ fn describes(method: &MethodDescriptor, cid: &BlobCid) -> bool {
 struct Tally {
     observed_k: u32,
     counted: Vec<(BlobCid, String)>,
-    aside: Vec<(BlobCid, SetAside)>,
+    aside: Vec<Aside>,
 }
 
 /// The rest of row 6, and rows 8 to 14 and 16.
@@ -433,7 +461,7 @@ fn judge_evidence(
     let people = &read.people;
     let actor_key = Signer::HolochainAgent(actor.agent.as_str().to_string());
     if let Some(steward) = &actor.steward {
-        if !people.is_tied(&actor_key, steward) {
+        if !people.acts_for(&actor_key, steward) {
             judged.refuse(
                 Code::NotASteward,
                 format!("{} is not shown to act for {steward}", actor.agent),
@@ -464,19 +492,24 @@ fn judge_evidence(
         resolved.insert(one.signer.clone(), counts_as(read, &one.signer));
     }
     // S4: a collective's record beside one of its own members' is the same voice twice.
+    let voices: BTreeSet<ActionHash> = resolved
+        .values()
+        .flatten()
+        .map(|root| people.group(root))
+        .collect();
+    let holds_a_voice: BTreeSet<&ActionHash> = voices
+        .iter()
+        .filter(|group| !people.members(group).is_disjoint(&voices))
+        .collect();
     let (doubled, voiced): (Vec<_>, Vec<_>) = supporting.into_iter().partition(|one| {
-        resolved[&one.signer].as_ref().is_ok_and(|root| {
-            let members = people.members(root);
-            resolved
-                .values()
-                .flatten()
-                .any(|other| other != root && members.contains(&people.group(other)))
-        })
+        resolved[&one.signer]
+            .as_ref()
+            .is_ok_and(|root| holds_a_voice.contains(&people.group(root)))
     });
     aside.extend(
         doubled
-            .iter()
-            .map(|one| (one.id.clone(), SetAside::MemberCounted)),
+            .into_iter()
+            .map(|one| set_aside(one, SetAside::MemberCounted)),
     );
 
     let mut snapshot: BTreeMap<Signer, Resolution> = resolved
@@ -488,10 +521,14 @@ fn judge_evidence(
         builder.clone(),
         resolution(people, builder_root.clone(), represents),
     );
-    let records: Vec<(BlobCid, Signer)> = voiced
-        .iter()
-        .map(|one| (one.id.clone(), one.signer.clone()))
+    let records: Vec<(&Admitted, Signer)> = voiced
+        .into_iter()
+        .map(|one| (one, one.signer.clone()))
         .collect();
+    // §5: whoever acts or holds a seat is shown by a complete key set too. A key that nobody named
+    // could put them on the builder's side.
+    let mut shown = actor_groups;
+    shown.extend(seated(terms, people).into_iter().flatten().flatten());
     let mut tally = Tally {
         aside,
         ..Tally::default()
@@ -506,22 +543,15 @@ fn judge_evidence(
         Err(CountRefusal::BuilderUnresolved(reason)) => judged.refuse(
             Code::BuilderUnresolved,
             format!("{}: {}", terms.result.signer, reason.as_str()),
-            Some(
-                "the builder's key is shown to be one person's own, by their Human or their roster",
-            ),
+            Some("the builder's key is shown to be one identity's own, by its Human or its roster"),
         ),
         Err(CountRefusal::NoCertifiedClosure) => {
             judged.refuse(Code::ClosureUncertified, "the count's own closure", None);
         }
         Ok(found) => {
-            let own = builder_root
-                .ok()
-                .map(|root| principal(&people.group(&root)));
-            for Principal(name) in own.iter().chain(&found.principals) {
-                if let Some(open) = people.uncertified(name) {
-                    judged.refuse(Code::ClosureUncertified, open, None);
-                }
-            }
+            shown.extend(builder_root.ok().map(|root| people.group(&root)));
+            let counted = voices.into_iter();
+            shown.extend(counted.filter(|group| found.principals.contains(&principal(group))));
             tally.observed_k = u32::try_from(found.principals.len())
                 .map_err(|error| Halt::Fault(error.to_string()))?;
             if tally.observed_k < terms.graduation.required_k {
@@ -535,16 +565,21 @@ fn judge_evidence(
                 );
             }
             let counted = found.counted.into_iter();
-            tally.counted = counted.map(|(id, Principal(name))| (id, name)).collect();
+            tally.counted = counted
+                .map(|(one, Principal(name))| (one.id.clone(), name))
+                .collect();
             let uncounted = found.uncounted.into_iter();
             tally
                 .aside
-                .extend(uncounted.map(|(id, reason)| (id, SetAside::Uncounted(reason))));
+                .extend(uncounted.map(|(one, why)| set_aside(one, SetAside::Uncounted(why))));
             let builders = found.builder_excluded.into_iter();
             tally
                 .aside
-                .extend(builders.map(|id| (id, SetAside::BuildersSide)));
+                .extend(builders.map(|one| set_aside(one, SetAside::BuildersSide)));
         }
+    }
+    for open in shown.iter().filter_map(|group| people.uncertified(group)) {
+        judged.refuse(Code::ClosureUncertified, open, None);
     }
 
     judge_disputes(request, read, judged);
@@ -552,11 +587,16 @@ fn judge_evidence(
     Ok(tally)
 }
 
+fn set_aside(one: &Admitted, why: SetAside) -> Aside {
+    Aside {
+        id: one.id.clone(),
+        signer: Some(one.signer.clone()),
+        why,
+    }
+}
+
 /// The admitted records that support the result, and those that do not with their reasons.
-fn supporting<'a>(
-    request: &Request,
-    read: &'a Read,
-) -> (Vec<&'a Admitted>, Vec<(BlobCid, SetAside)>) {
+fn supporting<'a>(request: &Request, read: &'a Read) -> (Vec<&'a Admitted>, Vec<Aside>) {
     let mut supporting = Vec::new();
     let mut aside = read.aside.clone();
     for one in &read.admitted {
@@ -577,7 +617,7 @@ fn supporting<'a>(
         };
         match judged {
             Ok(()) => supporting.push(one),
-            Err(reason) => aside.push((one.id.clone(), reason)),
+            Err(reason) => aside.push(set_aside(one, reason)),
         }
     }
     (supporting, aside)
@@ -705,34 +745,42 @@ fn judge_seats(terms: &Terms, people: &People, judged: &mut Judgement) {
             policy.seats.len()
         ));
     }
-    let mut seated = BTreeMap::new();
-    for (index, keys) in policy.seats.iter().enumerate() {
+    let mut holders = BTreeMap::new();
+    for (index, held) in seated(terms, people).into_iter().enumerate() {
         let seat = index + 1;
-        let held: Result<BTreeSet<ActionHash>, Uncounted> = keys
-            .iter()
-            .map(|key| {
-                people
-                    .person(&Signer::HolochainAgent(key.as_str().to_string()))
-                    .map(|root| people.group(&root))
-            })
-            .collect();
         match held {
-            Err(reason) => weak(format!(
-                "seat {seat} is not shown to be a person's: {}",
-                reason.as_str()
-            )),
+            Err(why) => weak(format!("seat {seat} is not shown to be a person's: {why}")),
             Ok(groups) if groups.len() != 1 => {
                 weak(format!("seat {seat} is held by {} people", groups.len()));
             }
             Ok(groups) => {
                 for group in groups {
-                    if let Some(other) = seated.insert(group, seat) {
+                    if let Some(other) = holders.insert(group, seat) {
                         weak(format!("seats {other} and {seat} are one person's"));
                     }
                 }
             }
         }
     }
+}
+
+/// The groups that hold each witness seat, or why a seat is nobody's. A seat is one person, so a
+/// collective holds none.
+fn seated(terms: &Terms, people: &People) -> Vec<Result<BTreeSet<ActionHash>, &'static str>> {
+    let holder = |key: &AgentKey| {
+        let root = people
+            .person(&Signer::HolochainAgent(key.as_str().to_string()))
+            .map_err(Uncounted::as_str)?;
+        if people.is_collective(&root) {
+            Err("a collective holds it")
+        } else {
+            Ok(people.group(&root))
+        }
+    };
+    let seats = terms.witness.seats.iter();
+    seats
+        .map(|keys| keys.iter().map(holder).collect())
+        .collect()
 }
 
 /// The two frames. Everything they say was established above.
@@ -764,9 +812,9 @@ fn write(
         state: check.state.as_str(),
     });
     let counted = tally.counted.into_iter();
-    let uncounted = tally.aside.into_iter().map(|(record, why)| UncountedEntry {
-        record,
-        reason: why.reason(),
+    let uncounted = tally.aside.into_iter().map(|one| UncountedEntry {
+        record: one.id,
+        reason: one.why.reason(),
     });
     let bundle = Bundle {
         epoch: EPOCH,

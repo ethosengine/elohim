@@ -32,6 +32,8 @@ use crate::derivation_note::{hex, DERIVATION_DOMAIN, DERIVATION_EPOCH};
 pub(super) const NOON: u64 = 1_798_027_200;
 const TEN_MINUTES: u64 = 600;
 const CLASS: &str = "fixture-class";
+/// The release channel the fixture's result was published on.
+pub(super) const CHANNEL: &str = "fixture-channel";
 
 /// `name` padded with zeros to `N` bytes.
 fn padded<const N: usize>(name: &str) -> [u8; N] {
@@ -118,7 +120,10 @@ pub(super) struct World {
     pub(super) method: Sought<MethodDescriptor>,
     pub(super) evidence: Evidence,
     pub(super) memberships: BTreeMap<ActionHash, MemberStanding>,
-    pub(super) head: Option<AdoptedHead>,
+    /// What each release channel has adopted.
+    pub(super) heads: BTreeMap<String, AdoptedHead>,
+    /// The method and the derivation the fixture holds something about.
+    held: DerivationKey,
     pub(super) keys: BTreeMap<Signer, KeyTies>,
     pub(super) roots: BTreeMap<ActionHash, RootKeys>,
     pub(super) collectives: BTreeMap<ActionHash, Members>,
@@ -126,6 +131,10 @@ pub(super) struct World {
     pub(super) cut: BTreeSet<&'static str>,
     /// The identities whose keys lie beyond what the reader could read.
     pub(super) unread: BTreeSet<ActionHash>,
+    /// The keys whose ties lie beyond what the reader could read.
+    pub(super) unread_keys: BTreeSet<Signer>,
+    /// The people whose membership record the reader left out.
+    pub(super) unshown: BTreeSet<ActionHash>,
     pub(super) salt: [u8; 32],
 }
 
@@ -188,10 +197,11 @@ impl World {
                 signed: b"the result's signed record".to_vec(),
                 signer: agent("ana"),
                 declaration: Some(action("declaration")),
+                channel: CHANNEL.to_string(),
                 artifact_class: CLASS.to_string(),
                 reach: Some(Reach::Intimate),
                 artifacts: vec![ArtifactClaim {
-                    derivation: Some(derivation),
+                    derivation: Some(derivation.clone()),
                     output: output("output"),
                 }],
                 builder_label: agent("ana").to_string(),
@@ -243,15 +253,15 @@ impl World {
                 ..Evidence::default()
             },
             memberships: BTreeMap::new(),
-            head: Some(AdoptedHead {
-                head: "fixture-channel".to_string(),
-                root: BlobCid::compute_raw(b"adopted"),
-            }),
+            heads: BTreeMap::from([(CHANNEL.to_string(), adopted(CHANNEL))]),
+            held: derivation,
             keys: BTreeMap::new(),
             roots: BTreeMap::new(),
             collectives: BTreeMap::new(),
             cut: BTreeSet::new(),
             unread: BTreeSet::new(),
+            unread_keys: BTreeSet::new(),
+            unshown: BTreeSet::new(),
             salt: [7; 32],
         };
         for name in ["ana", "ben", "cleo", "dov", "eli", "fay", "gus"] {
@@ -305,6 +315,18 @@ impl World {
     }
 
     pub(super) fn body(&self, signer: &str, made: &str, basis: DerivationBasis) -> Vec<u8> {
+        self.record(signer, made, basis)
+            .canonical_body()
+            .expect("a record body")
+            .to_vec()
+    }
+
+    pub(super) fn record(
+        &self,
+        signer: &str,
+        made: &str,
+        basis: DerivationBasis,
+    ) -> DerivationRecord {
         DerivationRecord {
             key: self.request.derivation.clone(),
             output: output(made),
@@ -315,9 +337,6 @@ impl World {
                 epr: EprRef::new("fixture"),
             },
         }
-        .canonical_body()
-        .expect("a record body")
-        .to_vec()
     }
 
     fn method_descriptor(&self) -> &MethodDescriptor {
@@ -448,6 +467,23 @@ fn found<T: std::fmt::Debug>(sought: &mut Sought<T>) -> &mut T {
     }
 }
 
+/// The head a channel of this name has adopted.
+pub(super) fn adopted(channel: &str) -> AdoptedHead {
+    AdoptedHead {
+        head: channel.to_string(),
+        root: output(&format!("adopted by {channel}")),
+    }
+}
+
+/// What lies at `asked`: `answer` when that is the address the fixture holds it at, else nothing.
+fn at<T: Clone>(asked: &ActionHash, held: &str, answer: &Sought<T>) -> Sought<T> {
+    if *asked == action(held) {
+        answer.clone()
+    } else {
+        Sought::Absent
+    }
+}
+
 /// Counts what was kept.
 struct Kept(usize);
 
@@ -463,56 +499,77 @@ impl EvidenceReader for World {
         self.answer("actor", self.actor.clone())
     }
 
-    fn result(&self, _action: &ActionHash) -> Reading<Sought<ResultRecord>> {
-        self.answer("result", self.result.clone())
+    fn result(&self, action: &ActionHash) -> Reading<Sought<ResultRecord>> {
+        self.answer("result", at(action, "result", &self.result))
     }
 
-    fn declaration(&self, _action: &ActionHash) -> Reading<Sought<Declaration>> {
-        self.answer("declaration", self.declaration.clone())
+    fn declaration(&self, action: &ActionHash) -> Reading<Sought<Declaration>> {
+        self.answer("declaration", at(action, "declaration", &self.declaration))
     }
 
-    fn graduation_policy(&self, _action: &ActionHash) -> Reading<Sought<GraduationPolicy>> {
-        self.answer("graduation policy", self.graduation.clone())
+    fn graduation_policy(&self, action: &ActionHash) -> Reading<Sought<GraduationPolicy>> {
+        let found = at(action, "graduation-policy", &self.graduation);
+        self.answer("graduation policy", found)
     }
 
-    fn witness_policy(&self, _action: &ActionHash) -> Reading<Sought<WitnessPolicy>> {
-        self.answer("witness policy", self.witness.clone())
+    fn witness_policy(&self, action: &ActionHash) -> Reading<Sought<WitnessPolicy>> {
+        let found = at(action, "witness-policy", &self.witness);
+        self.answer("witness policy", found)
     }
 
-    fn live_graduations(&self, _request: &Request) -> Reading<Vec<Reach>> {
-        self.answer("live graduations", self.live.clone())
+    fn live_graduations(&self, request: &Request) -> Reading<Vec<Reach>> {
+        let of_result = request.result_action == action("result");
+        let live = of_result.then(|| self.live.clone());
+        self.answer("live graduations", live.unwrap_or_default())
     }
 
-    fn stewards(&self, _space: &ActionHash) -> Reading<BTreeSet<ActionHash>> {
-        self.answer("stewards", self.stewards.clone())
+    fn stewards(&self, space: &ActionHash) -> Reading<BTreeSet<ActionHash>> {
+        let own = (*space == action("space")).then(|| self.stewards.clone());
+        self.answer("stewards", own.unwrap_or_default())
     }
 
-    fn method(&self, _method: &BlobCid) -> Reading<Sought<MethodDescriptor>> {
-        self.answer("method", self.method.clone())
+    fn method(&self, method: &BlobCid) -> Reading<Sought<MethodDescriptor>> {
+        let found = if *method == self.held.method {
+            self.method.clone()
+        } else {
+            Sought::Absent
+        };
+        self.answer("method", found)
     }
 
-    fn evidence(&self, _sources: &[String], _derivation: &DerivationKey) -> Reading<Evidence> {
-        self.answer("evidence", self.evidence.clone())
+    fn evidence(&self, sources: &[String], derivation: &DerivationKey) -> Reading<Evidence> {
+        let mut found = self.evidence.clone();
+        if *derivation != self.held {
+            found = Evidence::default();
+        } else if sources != ["store-a", "store-b"] {
+            found.heads.clear();
+        }
+        self.answer("evidence", found)
     }
 
-    fn membership(&self, _space: &ActionHash, member: &ActionHash) -> Reading<Membership> {
+    fn membership(&self, space: &ActionHash, member: &ActionHash) -> Reading<Membership> {
         let standing = self.memberships.get(member).copied();
+        let standing = standing.filter(|_| *space == action("space"));
+        let shown = standing.filter(|_| !self.unshown.contains(member));
         self.answer(
             "membership",
             Membership {
                 standing: standing.unwrap_or(MemberStanding::NotAMember),
-                signed: standing.map(|_| format!("membership of {member}").into_bytes()),
+                signed: shown.map(|_| format!("membership of {member}").into_bytes()),
             },
         )
     }
 
-    fn adopted_head(&self) -> Reading<Option<AdoptedHead>> {
-        self.answer("adopted head", self.head.clone())
+    fn adopted_head(&self, channel: &str) -> Reading<Option<AdoptedHead>> {
+        self.answer("adopted head", self.heads.get(channel).cloned())
     }
 }
 
 impl IdentityReader for World {
     fn roots_of(&self, key: &Signer) -> Reading<KeyTies> {
+        if self.unread_keys.contains(key) {
+            return Reading::Short(Short::new("roots of a key", "a binding was not read"));
+        }
         let held = self.keys.get(key).cloned();
         self.answer("roots of a key", held.unwrap_or_else(ties))
     }
