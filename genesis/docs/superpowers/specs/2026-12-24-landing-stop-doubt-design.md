@@ -71,7 +71,8 @@ Why this is enough:
   then sends it (P/daemon.rs:2025-2029).
 - **The answer is never from before A's present start.** Today it can be: the answered head is filled from heads.json before the log is
   read (P/daemon.rs:618). An older heads.json with a whole log would then confirm a root without the newest stop. So it starts empty,
-  and only the first head announced in this run fills it. Until then A answers "no head".
+  and only the first head announced in this run fills it. Until then A answers "no head". It is emptied again while A's last projection has
+  failed, so A does not confirm an old root when it knows that it could not build the new one.
 
 ## 3. The rule
 ### State
@@ -86,6 +87,8 @@ asking: HashMap<did, {number, clean, owed}>   in memory; one question is out. cl
    **whatever its number, its time and the verdict**. The table is saved before a fold can add a row (P/daemon.rs:2877-2881). An ignored
    head marks too: its question can be lost, and then nothing would ask again before A's next head.
 2. In `folded()`: whenever a fold wrote a new coverage. That coverage counts all rows held from A, so it needs a new answer.
+3. When the roster reads again after a reload that failed: every admitted device with a row. While it could not be read, B admitted nobody
+   and dropped each head without a trace (`reload_roster` keeps the rows on purpose). The question follows at once.
 
 A periodic head on the recorded root marks nothing. It is recorded at once, as today, also while A is marked.
 
@@ -94,7 +97,7 @@ A periodic head on the recorded root marks nothing. It is recorded at once, as t
 - Only if a head of A is recorded, no fold of A runs, and no question to A is out. If one is out, it is **owed**: ask when it returns.
 - After no answer: ask again with a growing wait, only while A is marked. This bounds it; it cannot run in a loop.
 - Each question has a number. An answer counts only for the question that is out, so an answer from before A left the roster and
-  returned settles nothing.
+  returned settles nothing. The recorded root must still be the one the question was asked about.
 
 ### When the answer comes
 | Answer | Effect |
@@ -133,7 +136,8 @@ open: a settled device should be able to replace its statement.
 ### First start, and two versions of epr
 - When the daemon starts and finds None, it marks each device whose `advertised` differs from its recorded number, or that has a number and
   no recorded head. That is what today's reader calls doubt. A device that is only away is not marked. The price: a doubt that gap 2
-  had already hidden stays hidden for a device that went off in that same half minute. Tell the steward.
+  had already hidden stays hidden for a device that went off in that same half minute. Tell the steward. At that start B also **asks every
+  admitted device with a row once**, marked or not. That blocks nobody and finds a hidden doubt of every device that is on.
 - Old daemon after a new one: it drops the field when it saves, so the new reader says unknown. Safe, and it names the cure.
 - Old CLI beside a new daemon: it ignores the field and reads the numbers, as today.
 - Old sender: `Head` exists since 5e17e03e8 (2026-11-26); an epr before it never settles. An epr between that and this landing can answer
@@ -206,6 +210,9 @@ Tests, smallest first (each must fail when its line is taken out):
 14. daemon.rs: with an older table on disk, `Head` answers "no head" until the first announcement of this run.
 15. daemon.rs: an answer to an earlier question, after the device left and returned, settles nothing.
 16. daemon.rs: a fold that ends while a question that is not clean is out is followed by a question without a new head.
+18. daemon.rs: a head that arrives while the roster cannot be read, then a roster that reads: the device is marked, and asked.
+19. daemon.rs: after a failed projection `Head` answers "no head"; after the next one that succeeds and is announced it answers again.
+20. daemon.rs: at the first start each admitted device with a row is asked once; an unmarked one that is away stays unmarked.
 17. update.rs: `heads_moved` is true when only `unsettled` changed; the clock is read after the third read of the table.
 
 In test 8 the recorded root must stay the same between question and answer, or it passes for another reason. Test 9 starts unmarked.
@@ -226,10 +233,11 @@ It lasts only while one of the last 1,024 announced roots names the old log, abo
 - **A stop its own device lost**, when A also lost its head table, was restored from a backup, or announced 1,024 more roots.
 - A stop on a device not heard since. It is named in `notHeard` and blocks nothing, as decided before.
 - A device whose event list is over the size limit announces its old root. B cannot know more than that root holds.
-- A receiver's log replaced by one with equal counts, until A's root moves.
+- A receiver's log replaced by one with equal counts, or a sender's log changed in the middle: without end. Both need an edit by hand.
 - A fall back to an old daemon and forward again loses a mark whose numbers already agree. This needs a stop of the daemon between a
   whole fold and its answer.
-- Not measured: how long a busy device stays marked (it needs one round trip with no new root and no waiting fold), and what one more connection per changed root costs. Measure both in the two-machine trial.
+- Not measured: how long a busy device stays marked (it needs one round trip with no new root and no waiting fold), and what one more connection per changed root costs. Measure both in the two-machine trial,
+  under real load, with a number that counts as failure, written down before the trial.
 
 ## 8. Other ways, and why not
 1. **Root and count on disk, and the question inside the fold** (the first version of this design). It needs two ways to settle, a change in
@@ -243,7 +251,7 @@ It lasts only while one of the last 1,024 announced roots names the old log, abo
 
 ## Open choices for the steward
 1. A command for step 4 of section 5, with a typed code as for `unhalt`: about 80 lines. My advice: yes, before the switch, because a hand edit
-   is easy to get wrong. The rule does not need it.
+   is easy to get wrong. It records who accepted the doubt and when. The rule does not need it.
 2. The first start marks by the numbers (this design) or marks everybody. Everybody is a little safer and makes each device that is away
    unknown until it is back.
 
@@ -266,3 +274,8 @@ It lasts only while one of the last 1,024 announced roots names the old log, abo
 **Read by the ThinkPad session and by GPT-6.3 Astra (2026-12-24, on cd58ffc8b).** The core holds. They found three wrong "clear" answers
 in the first text, and all are taken: a head served from before the start, an ignored head that only asked, and an answer without its
 question's number. Also taken: the owed question, the version floor, the two limits in section 7 and tests 14 to 17.
+
+**Read by the Shem session and a Codex reader (2026-12-24, on cd58ffc8b).** Taken: the mark after an unreadable roster, "no head" while the
+projection fails, the root in the question, one question to everybody at the first start, and tests 18 to 20. Their point that an answer to a
+question that is not clean must leave the device marked is met by marking every head with another root. If a busy sender fails the trial, one way is
+an answer that carries the stops that stand on A. That changes the wire and is not proposed now.
