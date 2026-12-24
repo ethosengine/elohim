@@ -483,7 +483,8 @@ fn read_people(
     People::read(reader, touched(terms, actor, found), roots).map_err(|short| judged.short(short))
 }
 
-/// The membership of everyone the judgement turns on.
+/// The membership of everyone the judgement turns on: also of the person who holds a seat today
+/// under a key that was tied to someone else before.
 fn read_memberships(
     reader: &dyn EvidenceReader,
     terms: &Terms,
@@ -492,11 +493,13 @@ fn read_memberships(
     found: &Found,
     judged: &Judgement,
 ) -> Result<BTreeMap<ActionHash, Membership>, Halt> {
+    let seats = terms.witness.seats.iter().flatten().map(agent_signer);
     let shown: BTreeSet<ActionHash> = touched(terms, actor, found)
         .iter()
         .filter_map(|key| people.person(key).ok())
         .chain(people.builder(&agent_signer(&terms.result.signer)).ok())
         .chain(actor.steward.clone())
+        .chain(seats.filter_map(|key| people.current_person(&key).ok()))
         .collect();
     let mut memberships = BTreeMap::new();
     for root in shown {
