@@ -4,7 +4,7 @@ All logic lives in _lib.epr_meta_git (tested under _lib/__tests__). Invoked by
 .husky/{pre-commit,pre-push} and (later) a CI stage, so the SAME pure rule engine governs every
 author's commit — Codex, Gemini, a human, or Claude driving git — not just Claude's tool edits.
 
-Usage: epr-meta-git-gate.py [--staged | --range A..B]
+Usage: epr-meta-git-gate.py [--staged | --range A..B] [--count-native]
 Exit 0 = allow (advisories to stderr); 1 = block (deny, or ask without EPR_META_ACK=1).
 Bypass: EPR_META_ACK=1 downgrades ask->allow for THIS gate; git --no-verify skips ALL hooks.
 
@@ -15,6 +15,10 @@ two-host governance comparison: formatting drift is deny (EPR_META_ACK=1 does no
 missing formatter or an unmeasurable file is ask with its install cure. In --staged mode an
 internal error refuses with a named cure instead of failing open — "we should never commit
 unlinted code" (steward ruling 2026-10-30). --range keeps its fail-open posture.
+
+--count-native adds one stdout line, `native evaluator answered for N of M changed files`, and changes
+no decision. A file the native evaluator timed out or crashed on is otherwise silent unless it answered
+for none: the landing checks (genesis/orchestrator/landing-checks.mjs) refuse a pair unless N is M.
 
 Witnesses each changed file's decision to governance-findings.jsonl via the SAME
 _lib.epr_meta.witness helper the Claude PreToolUse resolver drives (runtime="git-gate") — one
@@ -41,6 +45,7 @@ from _lib import epr_meta_git  # noqa: E402
 # Exit codes the native decision maps onto, mirroring epr_meta_git.decide's fold:
 # refuse always blocks; refer blocks unless acknowledged; permit allows.
 _NATIVE_BLOCKS = {"refuse", "refer"}
+_NATIVE_DECISIONS = _NATIVE_BLOCKS | {"permit"}
 
 
 def _witness_file(root: Path, path: str, verdict, *, ack: bool, evaluator: dict | None = None) -> None:
@@ -172,6 +177,10 @@ def main(argv: list[str]) -> int:
             msgs.append(f"[{rs_decision}] (native) {native.get('reason')} "
                         f"(rule `{native.get('ruleId')}`, path {path})")
 
+    if "--count-native" in argv:
+        answered = sum(1 for _, native in native_by_path
+                       if isinstance(native, dict) and native.get("decision") in _NATIVE_DECISIONS)
+        print(f"native evaluator answered for {answered} of {len(native_by_path)} changed files")
     if ran == 0 and native_by_path:
         msgs.append(epr_client.DEGRADED_NOTICE)
     for dispute in disputes:

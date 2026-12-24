@@ -147,30 +147,32 @@ def _native(evidence):
             "evaluator": {"id": "stub", "version": "0", "cid": "bafkreifzjut3te2nhyekklss27nh3k72ysco7y32koao5eei66wof36n5e"}}
 
 
-def _run_gate(native, fmt=None):
+def _run_gate(native, fmt=None, argv=("--staged",), files=("docs/w.md",)):
+    """`native` is every file's native payload, or a function of the path."""
     saved = (gg.changed_files, gg.content_of, gg.head_has_parent, gg.verdict_for,
              epr_client.govern, epr_meta.witness, gg.format_phase)
     # The formatting phase has its own fixtures (epr_format_test.py, real repos and hooks); here
     # it is stubbed so these cases isolate the governance fold.
     gg.format_phase = lambda root, **k: (fmt or [], [], {})
-    gg.changed_files = lambda mode, rng: [("docs/w.md", "A")]
+    gg.changed_files = lambda mode, rng: [(path, "A") for path in files]
     gg.content_of = lambda mode, rng, path: "Members hold a self-sovereign identity.\n"
     gg.head_has_parent = lambda mode, rng, path: True
     gg.verdict_for = lambda path, write: Verdict("dispatch", _REASON, "sovereignty-ontology-guard")
-    epr_client.govern = lambda *a, **k: native
+    epr_client.govern = lambda root, path, *a, **k: native(path) if callable(native) else native
     epr_meta.witness = lambda *a, **k: None
     cwd = os.getcwd()
-    err = io.StringIO()
+    err, out = io.StringIO(), io.StringIO()
     try:
         with tempfile.TemporaryDirectory() as td:
             (Path(td) / ".git").mkdir()
             os.chdir(td)
-            with contextlib.redirect_stderr(err):
-                code = _gate.main(["--staged"])
+            with contextlib.redirect_stderr(err), contextlib.redirect_stdout(out):
+                code = _gate.main(list(argv))
     finally:
         os.chdir(cwd)
         (gg.changed_files, gg.content_of, gg.head_has_parent, gg.verdict_for,
          epr_client.govern, epr_meta.witness, gg.format_phase) = saved
+    _run_gate.stdout = out.getvalue()
     return code, err.getvalue()
 
 
@@ -181,6 +183,20 @@ check("frame line: stderr carries the advisory `[frame]` line naming `frame bafy
 check("frame line: stderr names the full classification CID", f"classification {_CID}" in _err)
 _code, _err = _run_gate(_native(None))
 check("no evidence: exit 0 and no `[frame]` line", _code == 0 and "[frame]" not in _err)
+
+# ── --count-native: a file the native evaluator did not answer for is counted, never a decision ──
+_two = {"files": ("docs/w.md", "docs/x.md")}
+_lost = lambda path: None if path == "docs/x.md" else _native(None)  # noqa: E731
+_plain = _run_gate(_lost, argv=("--range", "A..B"), **_two)
+check("without the flag the gate prints nothing on stdout", _run_gate.stdout == "")
+_counted = _run_gate(_lost, argv=("--count-native", "--range", "A..B"), **_two)
+check("--count-native says one of two files got no native answer",
+      _run_gate.stdout == "native evaluator answered for 1 of 2 changed files\n")
+check("…and changes neither the exit code nor stderr", _counted == _plain and _plain[0] == 0)
+_run_gate(_native(None), argv=("--count-native", "--range", "A..B"), **_two)
+check("--count-native: every file answered for", "answered for 2 of 2 " in _run_gate.stdout)
+_run_gate({"error": "no decision"}, argv=("--count-native", "--range", "A..B"), **_two)
+check("--count-native: a payload that holds no decision is no answer", "answered for 0 of 2 " in _run_gate.stdout)
 
 # ── the formatting phase folds into the exit OUTSIDE the two-host comparison ──
 _DRIFT = Verdict("deny", "x.rs was rustfmt-formatted at HEAD and this commit leaves it unformatted",
