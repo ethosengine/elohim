@@ -184,7 +184,7 @@ const PREFIX = { DEC: 'shared judge', VERIFIER: 'verifier code', GRANT: 'grant p
  */
 export function fenceScopeLine(project, { answer, reason, why }) {
   if (answer === 'not-applicable') return '';
-  const said = answer === 'would-admit' ? `would admit (${why})`
+  const said = answer === 'proposed-admit' ? `proposed admit (${why})`
     : answer === 'would-refuse' ? `would refuse: ${reason}` : `unobserved: ${reason}`;
   const shown = (said.length > 240 ? `${said.slice(0, 240)}...` : said)
     .replace(/[\p{C}\p{Zl}\p{Zp}]/gu, char => `\\u{${char.codePointAt(0).toString(16)}}`);
@@ -340,17 +340,19 @@ export function withoutPaths(text, drop) {
  * governance paths taken out of the diff. `recipe` is a root-just gate's recipe name. `binding(row)`
  * is whether a typed row is bound; `noted(row)` is whether an untyped one carries a signed build note
  * that would bind it, which marks a refusal and changes none. `rewritten(run)` is the live fence's
- * question whether this checkout replaces or grafts commits.
+ * question whether this checkout replaces or grafts commits; `versionLost()` whether a `just --version`
+ * failed. The `programs` half compared here is a proposal, not ruled, so an admission is `proposed-admit`.
  *
  * A read that did not finish is no refusal of one row (design 2.2 step 6): once `unread` holds its
- * cause, every answer of this reading is a refusal of step `read`, whatever another row would say.
+ * cause, every refusal of this reading is of step `read`.
  */
 export function pushFenceReading({ root, env, spawn, head, project, key, inputs, candidates, recipe = null,
-  reader, inventory, ordinary, eligible, admit, binding, noted, rewritten }) {
+  reader, inventory, ordinary, eligible, admit, binding, noted, rewritten, versionLost }) {
   const at = { head, tip: pushDestination(env.GATE_PUSH_REFS, head), reader: reader?.cid, source: reader?.commit };
   let unread = null;
+  const lost = () => (unread ??= versionLost() ? 'just --version' : null);
   const refuse = (step, reason, paths = [], extra = {}) => ({ answer: 'would-refuse',
-    ...(unread ? { step: 'read', reason: `a read did not finish: ${unread}`.slice(0, 300) } : { step, reason }), paths, ...at, ...extra });
+    ...(lost() ? { step: 'read', reason: `a read did not finish: ${unread}`.slice(0, 300) } : { step, reason }), paths, ...at, ...extra });
   if (!at.tip) return refuse('destination', 'destination unavailable');
   const watched = (command, args, options) => {
     const answer = spawn(command, args, options);
@@ -395,10 +397,7 @@ export function pushFenceReading({ root, env, spawn, head, project, key, inputs,
   const snapshots = new Map();
   const machinery = id => {
     if (!snapshots.has(id)) snapshots.set(id, inventory(id, read));
-    const item = snapshots.get(id);
-    const lost = item?.programs?.unavailable || item?.bootstrap?.unavailable;
-    if (lost) unread ??= `inventory at ${id} (${lost === true ? 'unavailable' : lost})`;
-    return item;
+    return snapshots.get(id);
   };
   const complete = item => Boolean(item?.programs?.digest && item.programs.lookupInventory && item.bootstrap?.digest
     && ![item.programs, item.bootstrap].some(half => half.unavailable || half.unresolved.length));
@@ -437,7 +436,7 @@ export function pushFenceReading({ root, env, spawn, head, project, key, inputs,
   const open = ends.find(item => !complete(item));
   if (open || !inputs) {
     const cause = open?.programs?.unresolved?.[0] ?? open?.bootstrap?.unresolved?.[0];
-    return refuse('per-gate', `incomplete coverage${cause ? ` (${cause})` : ''}`, ruled.map(([, path]) => path));
+    return refuse(open?.programs?.unavailable || open?.bootstrap?.unavailable ? 'read' : 'per-gate', `incomplete coverage${cause ? ` (${cause})` : ''}`, ruled.map(([, path]) => path));
   }
   const programs = new Set(ends.flatMap(item => item.programs.paths));
   const local = ruled.filter(([kind]) => kind === 'GATE').map(([, path]) => [
@@ -467,26 +466,27 @@ export function pushFenceReading({ root, env, spawn, head, project, key, inputs,
     const since = classes(diff.modes).map(([kind]) => kind);
     if ((crossing.length || since.includes('SUB') || row.derivation != null) && !bound(row)) return no('substrate', unbound(row), mark(row));
     const judged = since.some(kind => ['DEC', 'VERIFIER', 'GRANT'].includes(kind));
+    if (!judged && !complete(machinery(mint))) return no('read', `inventory at ${mint} incomplete`);
     const [late] = judged ? [] : stray(diff.modes, [machinery(mint), ...ends]);
     if (late) return no('mint', `row minted under unclassed certified path ${late}`);
-    if (judged || !complete(machinery(mint)) || machinery(mint).programs.digest !== machinery(head).programs.digest) {
+    if (judged || machinery(mint).programs.digest !== machinery(head).programs.digest) {
       return no('mint', `row minted under different machinery at ${mint}`);
     }
     if (!eligible(row, read)) return no('ordinary', 'ordinary reuse checks failed');
     const result = admit(row, read);
-    if (result.reason === 'admission-unreadable') unread ??= `admission (${result.detail})`;
-    if (!result.admit) return no('admission', String(result.reason));
+    if (!result.admit || lost()) return no('admission', String(result.reason));
     const keyed = local.filter(([kind]) => kind === 'K').map(([, path]) => path);
     const why = [crossing.length && `signed row over substrate: ${crossing[0]}`, keyed.length && `K: ${keyed[0]}`,
       keyed.length < local.length && 'not run or keyed by this gate'].filter(Boolean).join('; ');
-    return { answer: 'would-admit', step: crossing.length ? 'substrate' : 'per-gate', why, paths: described,
+    return { answer: 'proposed-admit', step: crossing.length ? 'substrate' : 'per-gate', why, paths: described,
       reason: 'bound', ...at, mint };
   };
+  // Only a refusal decided from finished reads tries the next row. The selector, admission and a typed
+  // row's binding do not say whether they could read, so their first no ends the reading.
   let first = null;
   for (const row of matching) {
     const said = judge(row);
-    if (unread) return refuse('read', unread, described, said.mint ? { mint: said.mint } : {});
-    if (said.answer === 'would-admit') return said;
+    if (said.step !== 'mint' && (said.step !== 'substrate' || row.derivation != null)) return said;
     first ??= said;
   }
   return first;

@@ -1060,7 +1060,8 @@ let noBaseAnnounced = false;
  * Run `fn` (synchronous) with caches and a budget of its own, and put the live ones back afterwards,
  * also when it throws. A shadow whose spawns can be cut, or whose diff is filtered, runs in here: what
  * it reads is then never an answer a live decision of a later gate finds, and what it spends is not
- * taken from the recipe-key shadow's budget. The price is a cold start.
+ * taken from the recipe-key shadow's budget. The price is a cold start. `fn` is given a question to
+ * ask at any time: did a `just --version` in here fail? Two digests that both lack it would compare equal.
  */
 export function withPrivateRecipeState(fn, { totalMs = DEFAULT_BUDGET.totalMs, callMs = DEFAULT_BUDGET.callMs } = {}) {
   const live = { budget, versions, models, reads, closures, noBaseAnnounced };
@@ -1071,7 +1072,7 @@ export function withPrivateRecipeState(fn, { totalMs = DEFAULT_BUDGET.totalMs, c
   closures = new Map();
   noBaseAnnounced = false;
   try {
-    return fn();
+    return fn(() => [...versions.values()].includes(null));
   } finally {
     ({ budget, versions, models, reads, closures, noBaseAnnounced } = live);
   }
@@ -1113,14 +1114,11 @@ function binIdentity(bin) {
 }
 const runKey = (bin, env) => `${bin}\0${binIdentity(bin)}\0${sha(json(sanitizedEnv(env)))}`;
 
-// Null when the read failed or was cut. That is no fact about this just, so neither it nor a model or
-// closure that carries it is remembered.
 function justVersionOf(bin, env, run) {
   const key = runKey(bin, env);
   if (!versions.has(key)) {
     const r = run(bin, ['--version'], { encoding: 'utf8', env: sanitizedEnv(env) });
-    if (r?.status !== 0) return null;
-    versions.set(key, String(r.stdout).trim());
+    versions.set(key, r?.status === 0 ? String(r.stdout).trim() : null);
   }
   return versions.get(key);
 }
@@ -1153,7 +1151,7 @@ function modelOf(text, { env, run, justBin }) {
     if (dir) rmSync(dir, { recursive: true, force: true });
   }
   // A budget refusal is not a fact about these bytes, so it is not remembered.
-  if (model.why !== 'just did not run (EBUDGET)' && model.version !== null) models.set(key, model);
+  if (model.why !== 'just did not run (EBUDGET)') models.set(key, model);
   return model;
 }
 
@@ -1207,7 +1205,7 @@ export function recipeClosureAt(root, commit, recipe, { env = process.env, spawn
   const text = read(root, ['cat-file', 'blob', blob], runner);
   if (text === null) return { why: `justfile ${blob.slice(0, 9)} unreadable` };
   const result = recipeClosureFromText(text, recipe, { env, justBin, run: runner, file });
-  if (!fresh && !budget.exhausted && result.why !== 'just did not run (EBUDGET)' && result.justVersion !== null) closures.set(key, result);
+  if (!fresh && !budget.exhausted && result.why !== 'just did not run (EBUDGET)') closures.set(key, result);
   return result;
 }
 
