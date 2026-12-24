@@ -59,6 +59,18 @@ Freeze the complete incumbent with metadata and record its revision or digest. K
 * For an epic one writer follows each choice and consequence, including the experience of declining. Ask the Cartographer about changes that affect implementation.
 * For a README keep edits local. Check prerequisites, first safe action, failure path and proof against the implementation. Trace an operational claim from the command parser through the caller to the code that reads or writes. A comment can outlive the behavior it describes. Verify what a preview still contacts, which files change and what a successful exit actually proves. For a portrait distinguish the person deciding from those who help.
 
+### Review recurring themes
+
+Before freezing the draft, read across sections for claims that return in different words. For each recurrence, name the earlier passage and ask what the reader gains here.
+
+* **Reinforcement** gives a refrain its force or puts a necessary warning beside a choice. Preserve it. A reader who follows a section link may need that warning even if it appears in the introduction.
+* **Progression** adds a reason, example, consequence, exception or new action. Keep the new information and make the connection clear. A principle in the opening can become a test a contributor runs later.
+* **Redundancy** explains the same point again for the same purpose. Give the full explanation one home where readers need it. At the other occurrence, remove the repetition or link to that section.
+
+Only redundancy calls for consolidation. Compare the passages before cutting. Check who acts, what they may do, what works today and which conditions or limits apply. Preserve local context for readers entering midway. Record consequential decisions and both locations in the existing review notes. Have the independent reviewer check that each removed detail survives and each link lands where promised. Repeated words alone cannot settle this judgment.
+
+### Compare complete editions
+
 An independent source reviewer compares the full proposal and original. Collect objections for one repair round. Recheck before freezing the reading copies. Use the isolated first reading above. Hold material misunderstandings for the author.
 
 Give another fresh reader complete anonymous editions in shuffled order. Before opening the key record preference, ease from 1 to 5 for each edition, reasons and the strongest counterargument. Stop on a tie or loss. Only after a strict win ask a different reader to compare the same bytes in reverse order. Both must prefer the draft without losing ease. Equal ease needs a concrete improvement to the reader’s task. Otherwise keep the incumbent. For new work record the missing comparator. Never transfer ballots to a changed draft.
