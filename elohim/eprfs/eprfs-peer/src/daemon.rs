@@ -769,6 +769,7 @@ impl PeerDaemon {
             now,
             serves,
             fetch_task: None,
+            private_copy_to: None,
             queue_pruned: None,
             queue_open_logged: false,
             config,
@@ -974,9 +975,18 @@ fn seed_endpoint(
 /// How long answered and withdrawn queue files are kept.
 const QUEUE_RETAIN: Duration = Duration::from_secs(3600);
 
-/// The oldest-named queued fetch request in `queue` and its stem (`<key>-<nonce>`): a `.json`
-/// entry, never an answer (`.done.json`). An entry that is not a regular file (a link, a FIFO, a
-/// device) is removed without being opened.
+/// Whether a queued request is for a private copy, which nothing here waits for: the updater asks
+/// for one while nobody is at the keyboard, and a conformance run can ask again.
+fn is_private_copy(request: &std::path::Path) -> bool {
+    read_queue_file(request)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<FetchRequest>(&bytes).ok())
+        .is_some_and(|request| request.conformance_copy)
+}
+
+/// The oldest-named queued fetch request in `queue` and its stem (`<key>-<nonce>`), one for a
+/// private copy only when no other waits: a `.json` entry, never an answer (`.done.json`). An
+/// entry that is not a regular file (a link, a FIFO, a device) is removed without being opened.
 fn next_request(
     queue: &std::path::Path,
     log: &(dyn Fn(&str) + Send + Sync),
@@ -1004,7 +1014,9 @@ fn next_request(
         }
     }
     requests.sort();
-    requests.into_iter().next()
+    requests
+        .into_iter()
+        .min_by_key(|(path, _)| is_private_copy(path))
 }
 
 /// A file's length and modification time, to notice it changed.
@@ -1088,7 +1100,9 @@ fn private_copy_room(free: u64) -> u64 {
     (free.saturating_sub(KEEP_FREE) / 2).min(PRIVATE_COPY_MOST)
 }
 
+/// Free bytes on the disk that holds `dir`, or that will once the install has made it.
 fn free_bytes(dir: &std::path::Path) -> Result<u64, FetchGap> {
+    let dir = dir.ancestors().find(|above| above.exists()).unwrap_or(dir);
     let failed = |reason| FetchGap::LocalStore {
         reason: format!("{}: {reason}", dir.display()),
     };
@@ -1211,6 +1225,8 @@ struct Run {
     /// The one queued sibling fetch in flight, off the loop (artifact-store design §3.b.2): its
     /// task, its queue stem and who its answer is for.
     fetch_task: Option<(JoinHandle<()>, String, FetchFor)>,
+    /// Where the fetch in flight installs, when it is for a private copy.
+    private_copy_to: Option<PathBuf>,
     /// When answered and withdrawn queue files were last pruned.
     queue_pruned: Option<Instant>,
     /// Whether a queue directory that is not private has been reported.
@@ -2303,11 +2319,33 @@ impl Run {
                     );
                     self.log(&format!("fetch {stem} withdrawn by its requester"));
                     self.fetch_task = None;
+                    return;
                 }
-                return;
+                // A private copy holds the only slot no longer than until somebody waits for it.
+                let Some(dest) = self.private_copy_to.clone().filter(|_| {
+                    queue_dir_is_private(&queue)
+                        && next_request(&queue, &*self.config.log)
+                            .is_some_and(|(path, _)| !is_private_copy(&path))
+                }) else {
+                    return;
+                };
+                task.abort();
+                let (stem, for_request) = (stem.clone(), for_request.clone());
+                self.write_done(
+                    &fetch_done_path(&queue, &stem),
+                    &FetchDone::gap(
+                        for_request,
+                        FetchGap::InstallRefused {
+                            dest: dest.display().to_string(),
+                            reason: "it gave way to a fetch that somebody waits for".into(),
+                        },
+                    ),
+                );
+                self.log(&format!("fetch {stem} gave way to one that is waited for"));
             }
         }
         self.fetch_task = None;
+        self.private_copy_to = None;
         if !queue_dir_is_private(&queue) {
             if !self.queue_open_logged {
                 self.queue_open_logged = true;
@@ -2492,6 +2530,7 @@ impl Run {
             dest.display()
         ));
         let answer_for = for_request.clone();
+        self.private_copy_to = request.conformance_copy.then(|| dest.clone());
         let task = tokio::spawn(async move {
             let mut budget = request.budget();
             let deadline = Instant::now() + budget.total;
@@ -3255,7 +3294,9 @@ mod tests {
         assert_eq!(private_copy_room(KEEP_FREE), 0);
         assert_eq!(private_copy_room(KEEP_FREE + 10), 5);
         assert_eq!(private_copy_room(u64::MAX), PRIVATE_COPY_MOST);
-        assert!(free_bytes(&std::env::temp_dir()).is_ok());
+        let here = std::env::temp_dir();
+        assert!(free_bytes(&here).is_ok());
+        assert!(free_bytes(&here.join("not-made-yet").join("bin")).is_ok());
     }
 
     #[tokio::test]

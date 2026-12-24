@@ -30,8 +30,29 @@ fn stored() -> Stored {
     let mut record = super::read(&dir).map_err(super::Unread::why)?;
     if let Some(record) = &mut record {
         say_fetches(record);
+        forget_what_is_gone(record, &|tool, release| {
+            crate::bin::sibling::not_run_dir(tool).is_ok_and(|dir| {
+                std::fs::read_dir(dir.join(release)).is_ok_and(|mut bins| bins.next().is_some())
+            })
+        });
     }
     Ok(record)
+}
+
+/// A release is fetched only while its files are `here`, whatever the last look recorded.
+pub(super) fn forget_what_is_gone(record: &mut Record, here: &dyn Fn(&str, &str) -> bool) {
+    for (name, tool) in &mut record.tools {
+        if tool
+            .fetched
+            .take_if(|build| !here(name, &build.release))
+            .is_some()
+            && tool.outcome == Outcome::Fetched
+        {
+            tool.outcome = Outcome::NotFetched;
+            tool.why =
+                Some("it was fetched, but its files are gone; the next look fetches it".into());
+        }
+    }
 }
 
 /// Say how far each chosen fetch is, from whether the run that chose it still works.
