@@ -543,6 +543,7 @@ const NESTED_SHELLS = new Map([
   ['genesis/orchestrator/cargo-affected.test.mjs', ['genesis/orchestrator/run-local-gate.sh']],
   ['genesis/orchestrator/ark-deliver.test.mjs', ['genesis/orchestrator/ark-deliver.sh']],
   ['genesis/orchestrator/brit-helper.test.mjs', ['genesis/orchestrator/scripts/brit-helper.sh']],
+  ['genesis/orchestrator/doorway-gate-observation.test.mjs', ['genesis/orchestrator/scripts/doorway-gate-observation.sh']],
   // The test resolves the reader via import.meta.url and also launches it through Bash.
   ['genesis/orchestrator/runner-gate-keys.test.mjs', [
     'scripts/ci/runner-gate-keys.sh', 'genesis/orchestrator/scripts/runner-gate-keys.mjs',
@@ -1650,7 +1651,7 @@ export function recipeProgramInventoryAt(root, commit, recipe, options = {}) {
       const runner = NAMED_SUITE.path, list = NAMED_SUITE.list;
       readPrograms([runner, list]);
       dispatch = sha(sources.get(runner) ?? '') === 'aabd22670bf5802019746ef19f220e3fecb7f8c59e49a809a4b384c427121f36' &&
-        sha(sources.get(list) ?? '') === 'f44474df92aba07e01a4d81a07401735b3fe0625e711e89495e9a134f22fd716';
+        sha(sources.get(list) ?? '') === '1dadf48fdcaf189e9331037b5f2e8bbfc0a392eb0b2d277763d372aabce7ad84';
       if (!dispatch) unresolved.add(named ? 'gate: named suite dispatch remains unaudited' : 'test-suite-tree: unreviewed dispatch');
       else {
         const listText = sources.get(list);
