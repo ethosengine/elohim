@@ -33,52 +33,14 @@ edge_types:
 
 # Eco Efficiency vs Eco Effectiveness - EcoCation
 
-## Description
+[Open the saved source](<https://ecocation.org/eco-efficiency-vs-eco-effectiveness/>) · Primary reading list **Governance**
 
-Eco efficiency vs eco-effectiveness: Eco efficiency means being less bad, whereas eco-effectiveness means being just good.
+**Publisher** EcoCation
 
-**Publisher:** EcoCation
+### Reading question
 
-## Vision Alignment
+Could a program meet its efficiency target while making the underlying problem worse?
 
-How this organization's work aligns with the Elohim Protocol vision:
+### Saved source excerpt
 
-- [Alignment point 1 - to be filled in]
-- [Alignment point 2 - to be filled in]
-
-## Multi-Epic Inspiration
-
-### Primary Epic: governance
-
-[Detailed explanation of how Eco Efficiency vs Eco Effectiveness - EcoCation relates to and inspires the governance epic]
-
-**Parallel Work:**
-- [What they're doing that parallels this epic]
-
-## Demonstrations of Principles
-
-### [Principle 1]
-How this organization demonstrates this principle in practice
-
-### [Principle 2]  
-How this organization demonstrates this principle in practice
-
-## Key Resources
-
-- **Website:** https://ecocation.org/eco-efficiency-vs-eco-effectiveness/
-- **Key reading:** [Links to important content]
-- **People:** [Key figures]
-
-## Graph Connections
-
-### Inspires Epics
-- `governance` - Primary focus and location
-
-### Inspires Users
-- `[epic:user_type]` - [how/why]
-
-### Demonstrates Principles
-- `[principle_name]` - [how they demonstrate it]
-
-### Operates At Layers
-- `[layer_name]` - [what they do at this layer]
+> Eco efficiency vs eco-effectiveness: Eco efficiency means being less bad, whereas eco-effectiveness means being just good.

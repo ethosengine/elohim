@@ -17,7 +17,7 @@ in the sprint report.
 | `blob-replication` | EPR blobHash metadata propagation to federation peers; cross-peer EPR record consistency (RED-FIRST: gap on elohim.host as of 2026-06-29) |
 | `epr-projection-fallback` | EprRouter fallback when blobHash is null on a federation peer; peer-proxy or syncing-status response rather than "App not found" (RED-FIRST: gap on elohim.host as of 2026-06-29) |
 | `federation-deploy` | An EPR resolves on ALL federation doorways (alpha-A AND elohim.host) — kills the per-host stageSpaBlob crutch. Primary surfaces: per-doorway `GET /db/content/{id}.blobHash` non-null + `GET /` not App-not-found across all doorways. |
-| `blob-durability` | Deterministic floor — blob heal-on-read (race-fetch), chaos/churn survival, grandma-vertical felt safety, household-diversity placement, salvage placement, governed distribution. Sourced from `features/resilience/` (not this directory). |
+| `blob-durability` | Deterministic floor — blob heal-on-read (race-fetch), chaos/churn survival, the family sees “protected” and three named households holding Grandma’s photos after her node goes offline, household-diversity placement, salvage placement, governed distribution. Sourced from `features/resilience/` (not this directory). |
 | `keyspace-coverage` | Cluster-wide RS coverage, placement-gap counts, and weave-lens capacity eyes. Sourced from `features/resilience/operational-weave.feature`. |
 | `reconcile-inventory` | Commitment inventory reconciliation — commitment-backed card counting, custody-pair naming, peer-discovered commitment convergence, substrate delivery reconciliation. Sourced from `features/resilience/`. |
 | `operator-runtime-surface` | Operator verbs as commitment-gated protocol acts — a `delegates-compute` holder drives a reconcile and the peer attests the commitment cid; a non-holder and a revoked holder are refused; a peer serves its own telemetry. Kills the kubectl-only class and the adam-invisibility class. **RED-FIRST and currently `@wip`** — the gate primitive already exists (`elohim-storage/src/services/operation_authorization.rs`); the gap is that `/admin/*` verbs never consult it and doorways run `DEV_MODE=true`. Un-`@wip` is an operator decision (it adds a red concern to the rollup). |
@@ -42,8 +42,8 @@ Add new concerns here as they are introduced. Concern names must be lowercase ke
 
 ### The resiliency-saga (sourced from `features/dataplane/resiliency-saga/`)
 
-Eleven ordered chapter features narrating one continuous epic — a device awakens through
-to the resilience card telling the truth on every doorway that serves it. Unlike the
+Twelve chapters follow a device from its first connection through the resilience card,
+queue recovery and the scope rules for accepting custody. Unlike the
 deterministic-floor concerns above, these scenarios live IN this directory (a governed
 subdirectory, `features/dataplane/resiliency-saga/`, with its own `.epr-meta`), not in
 `features/resilience/`. See `resiliency-saga/README.md` for the full narrative and the
@@ -62,6 +62,7 @@ chapter/concern/proof-signal table.
 | `resiliency-saga/09-projectors-carry.feature` | `saga-09-projectors-carry` |
 | `resiliency-saga/10-card-tells-truth.feature` | `saga-10-card-tells-truth` |
 | `resiliency-saga/11-pull-queue-retires.feature` | `saga-11-pull-queue-retires` |
+| `resiliency-saga/12-custody-admission-is-scoped.feature` | `addresses-are-declared-profiles` (`@wip`) |
 
 ### Deterministic-floor concerns (sourced from `features/resilience/`)
 
@@ -147,7 +148,8 @@ The JSON counterpart lives at `summary.byConcern` in `reports/sprint-report.json
 |---|---|
 | ✅ | all scenarios in this concern passed |
 | ❌ | at least one scenario failed |
-| ◌ | no failures, but at least one scenario is pending/not-yet-implemented |
+| ◌ | at least one pass, no failures and at least one pending, undefined or skipped scenario |
+| ⊘ | no scenario passed or failed |
 
 ## CI wiring
 
@@ -181,7 +183,7 @@ The loop reads `sprint-report-dataplane.json` → `summary.byConcern{}` as its *
 
 Semantics for the loop:
 - A concern with `failed > 0` (❌) is a **named candidate** for the next fix iteration.
-- A concern flipping ❌ → ✅ (`failed` drops to 0, `passed > 0`) across two consecutive builds is **measurable forward progress** — equivalent to a ci-findings ledger entry resolving.
-- A concern with `passed == 0` and `failed == 0` (◌) means no scenarios ran for it; the substrate scope gate (`@requires:<cap>`) may have skipped them when the capability is unavailable.
+- A concern flipping ❌ → ✅ (`failed == 0`, `pending == 0`, `passed > 0`) across two consecutive builds is **measurable forward progress** — equivalent to a ci-findings ledger entry resolving.
+- A concern with `passed == 0` and `failed == 0` (⊘) has no verdict. Check pending, undefined and skipped scenarios. The substrate scope gate (`@requires:<cap>`) may have skipped them when the capability is unavailable.
 
 No new ledger is needed. The `byConcern` block IS the measure surface — it is the dataplane analog of the `ci-findings.jsonl` fingerprint table, but concern-scoped rather than error-fingerprint-scoped.

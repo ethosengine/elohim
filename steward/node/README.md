@@ -1,247 +1,137 @@
-# elohim-node
+# Try the Elohim node on a development machine
 
-The Elohim Protocol's infrastructure runtime for always-on nodes.
+A household could leave a node running while its phones and laptops go
+offline. This daemon implements parts of that design, including a blob
+store, peer discovery, a sync engine and a web dashboard. **Keep another
+copy of your data.** A running dashboard gives no assurance that another
+node can restore your files.
 
-## What Is This?
+## Build and check the command line
 
-elohim-node is the daemon that runs on family hardware - the plug-and-play nodes in a rack that form the backbone of the Elohim network. It's not a Holochain conductor wrapper; it's our own runtime designed for:
+Use the repository development environment. Start at the repository root
+with the native Rust toolchain and the Cargo pool tools available.
 
-- **Device-to-Node Sync**: Your phone and laptop sync to your family node
-- **Cluster-to-Cluster Sync**: Family clusters replicate to each other
-- **Backup & Replication**: Data survives device and node failures
-- **Always-On Presence**: The node that's there when your devices aren't
-
-```
-┌─────────────────────────────────────────────────────────────────────────────┐
-│                           THE ELOHIM NETWORK                                 │
-│                                                                              │
-│   DEVICES (ephemeral)              NODES (always-on)                        │
-│   ┌─────────────────┐              ┌─────────────────────────────────────┐  │
-│   │  Phone          │              │         FAMILY CLUSTER A            │  │
-│   │  Laptop         │◄────────────►│  ┌─────────┐  ┌─────────┐          │  │
-│   │  Tablet         │   sync       │  │ Node 1  │◄►│ Node 2  │  blades  │  │
-│   └─────────────────┘              │  └─────────┘  └─────────┘          │  │
-│                                    └──────────────────┬──────────────────┘  │
-│                                                       │                      │
-│                                                       │ cluster sync         │
-│                                                       │                      │
-│                                    ┌──────────────────┴──────────────────┐  │
-│                                    │         FAMILY CLUSTER B            │  │
-│                                    │  ┌─────────┐  ┌─────────┐          │  │
-│                                    │  │ Node 1  │◄►│ Node 2  │          │  │
-│                                    │  └─────────┘  └─────────┘          │  │
-│                                    └─────────────────────────────────────┘  │
-│                                                                              │
-│   Devices come and go.             Nodes are the stable infrastructure.     │
-│   They sync when online.           They're always there.                    │
-│                                                                              │
-└─────────────────────────────────────────────────────────────────────────────┘
+```bash
+cd steward/node
+cargo-pool key
 ```
 
-## Why Not Just Use Holochain?
+Use the printed `slot_dev` for tests and `slot_release` for the release
+binary. The following commands read those same paths. The local recipes
+clear the WebAssembly flags for native Rust.
 
-Holochain is excellent for what it does: agent-centric validation, cryptographic identity, and distributed consensus. We use it for the **Trust Layer**.
-
-But Holochain's DHT wasn't designed for:
-- Large content storage (chokes at ~3000 entries)
-- Real-time sync (gossip latency 200-2000ms)
-- Device-to-node backup patterns
-- Cluster orchestration
-
-elohim-node handles the **Data Layer** - the actual bytes, the sync, the replication.
-
-See genesis/docs/content/elohim-protocol/history/2026-06-11-p2p-dataplane-sync-engine-design-arc.md (design history) for the full architectural separation; live P2P data-plane truth: elohim/elohim-storage/CLAUDE.md.
-
-## Core Components
-
-```
-elohim-node/
-├── src/
-│   ├── main.rs              # Daemon entry point (clap CLI + tokio runtime)
-│   ├── config.rs            # Node configuration (TOML + env + CLI overrides)
-│   ├── elohim_service.rs    # elohim-agent wiring (axum POST /elohim/invoke, GET /elohim/health)
-│   │
-│   ├── sync/                # Automerge sync engine
-│   │   ├── mod.rs           # SyncEngine core
-│   │   ├── coordinator.rs   # SyncCoordinator (swarm event loop bridge)
-│   │   ├── stream.rs        # Stream positions (Matrix-inspired)
-│   │   ├── merge.rs         # CRDT conflict resolution
-│   │   └── protocol.rs      # Sync wire protocol
-│   │
-│   ├── p2p/                 # libp2p networking (0.54)
-│   │   ├── mod.rs           # Module exports (swarm builder lives in transport.rs)
-│   │   ├── transport.rs     # QUIC/TCP transport + ElohimBehaviour + swarm builder
-│   │   ├── protocols.rs     # /elohim/doc-sync, /elohim/shard, /elohim/cluster protocols
-│   │   └── nat.rs           # NAT traversal
-│   │
-│   ├── pod/                 # Autonomous operations manager
-│   │   ├── mod.rs           # Pod core (decision loop)
-│   │   ├── cli.rs           # Pod subcommands (status, trigger, history)
-│   │   ├── analyzer.rs      # Metrics analysis
-│   │   ├── admission.rs     # Compute admission control types
-│   │   ├── capacity.rs      # Capacity announcements (gossipsub compute discovery)
-│   │   ├── compute_rea.rs   # REA compute accounting (economic event per invocation)
-│   │   ├── consensus.rs     # Multi-node pod consensus
-│   │   ├── decider.rs       # Rule-based decision engine
-│   │   ├── executor.rs      # Action execution
-│   │   ├── monitor.rs       # Health monitoring
-│   │   ├── models.rs        # Pod data models
-│   │   ├── protocol.rs      # Pod P2P protocol
-│   │   └── actions/         # Executable actions
-│   │       ├── cache.rs     # Cache management
-│   │       ├── config.rs    # Config adjustments
-│   │       ├── debug.rs     # Debug actions
-│   │       ├── recovery.rs  # Recovery procedures
-│   │       └── storage.rs   # Storage operations
-│   │
-│   ├── network/             # Network operator layer
-│   │   ├── mod.rs
-│   │   ├── operator.rs      # Network operator lifecycle
-│   │   ├── registration.rs  # Node registration
-│   │   └── sync_state.rs    # Network sync state
-│   │
-│   ├── dashboard/           # Web dashboard (axum)
-│   │   ├── mod.rs
-│   │   ├── routes.rs        # HTTP routes
-│   │   ├── setup.rs         # Dashboard state setup
-│   │   ├── discovery.rs     # Peer discovery UI
-│   │   └── metrics.rs       # Metrics endpoints
-│   │
-│   ├── update/              # Over-the-air updates
-│   │   ├── mod.rs
-│   │   ├── manifest.rs      # Update manifest parsing
-│   │   ├── download.rs      # Binary download
-│   │   └── apply.rs         # Update application
-│   │
-│   ├── cluster/             # Family cluster orchestration (TODO stubs — mDNS/Kademlia live in p2p/transport.rs)
-│   │   ├── mod.rs
-│   │   ├── discovery.rs     # mDNS local discovery
-│   │   ├── membership.rs    # Cluster join/leave
-│   │   └── leader.rs        # Leader election
-│   │
-│   ├── storage/             # Content-addressed storage
-│   │   ├── mod.rs
-│   │   ├── blobs.rs         # Blob store
-│   │   └── reach.rs         # Reach-based access control
-│   │
-│   └── api/                 # Control APIs (TODO stubs — live HTTP surface is dashboard/ + elohim_service.rs)
-│       ├── mod.rs
-│       ├── http.rs          # REST API for management
-│       └── grpc.rs          # gRPC for device clients
-│
-├── tests/
-│   ├── config_test.rs       # Configuration loading tests
-│   ├── sync_engine_test.rs  # Sync engine integration tests
-│   └── transport_test.rs    # P2P transport tests
-│
-├── Cargo.toml
-└── README.md
+```bash
+dev_slot=$(cargo-pool key | sed -n 's/^slot_dev=//p')
+release_slot=$(cargo-pool key | sed -n 's/^slot_release=//p')
+CARGO_TARGET_DIR="${dev_slot:?missing development slot}" just test
+CARGO_TARGET_DIR="${release_slot:?missing release slot}" just build
+node_bin="$release_slot/release/elohim-node"
+"$node_bin" --help
 ```
 
-## Sync Topology
+Stop on a failed test or build. Check the help output for `--config`
+and `status`. If you only need the command list, you can stop here.
 
-### Device → Node
+## Run one test node
 
-Devices (phones, laptops) are ephemeral. They sync to their home node:
+Use an isolated development machine where it is safe to open listeners.
+The dashboard and blob server bind to all interfaces. Check that TCP
+ports 8080 and 8090 are free. A local storage service might already own
+8090. For a conflict, change the corresponding `http_port` below.
 
-```
-Phone                          Family Node
-  │                                │
-  │──── "I'm at position 42" ─────►│
-  │                                │
-  │◄─── "Here's 43-50" ────────────│
-  │                                │
-  │──── "Here's my local 51" ─────►│
-  │                                │
-  │     (positions converge)       │
-```
-
-The node is the stable anchor. When your phone dies, your data is safe.
-
-### Node → Node (within cluster)
-
-Blades in a family cluster replicate for redundancy:
-
-```
-Node A (blade 1)              Node B (blade 2)
-  │                                │
-  │◄────── mDNS discovery ────────►│
-  │                                │
-  │◄────── full replication ──────►│
-  │                                │
-  │    (both have everything)      │
-```
-
-Within a cluster, nodes maintain full copies. One blade can fail.
-
-### Cluster → Cluster
-
-Families replicate to other families based on trust relationships:
-
-```
-Family Cluster A              Family Cluster B
-  │                                │
-  │──── "We have content X" ──────►│
-  │                                │
-  │◄─── "We'll replicate it" ──────│
-  │     (if reach allows)          │
-  │                                │
-  │    (selective replication)     │
-```
-
-Cross-cluster replication follows reach rules. Your private data stays private.
-
-## Reach-Based Replication
-
-Content replicates based on its reach level:
-
-| Reach | Replicates To | Encrypted |
-|-------|---------------|-----------|
-| `private` | Only my devices | Yes (device keys) |
-| `invited` | Named agents | Yes (per-relationship) |
-| `local` | Family cluster | Yes (cluster key) |
-| `neighborhood` | Trusted clusters | Optional |
-| `commons` | Any willing node | No |
-
-The reach vocabulary is under cross-codebase reconciliation — see genesis/data/timeline/backlog/reach-vocabulary-frontend-strand.md for the recorded drift (this crate's own enum in src/storage/reach.rs is a dormant 6-variant definition site; the table above predates reconciliation).
-
-## Configuration
+Save this example as `trial.toml` in `steward/node`. Pick a fresh writable
+data directory. Keep your usual configuration and existing data separate.
 
 ```toml
-# elohim-node.toml
-
 [node]
-id = "family-node-01"
-data_dir = "/var/lib/elohim"
-cluster_name = "johnson-family"
+id = "trial-node"
+data_dir = "./trial-data"
+cluster_name = "trial"
 
 [sync]
-# Automerge settings
-max_document_size = 10485760  # bytes (10 MB)
+max_document_size = 10485760
 sync_interval_ms = 1000
 
 [cluster]
-# Local cluster discovery
 mdns_enabled = true
-cluster_key = "..."  # Shared secret for cluster membership
 
 [p2p]
-# libp2p settings
-listen_addrs = ["/ip4/0.0.0.0/tcp/4001", "/ip4/0.0.0.0/udp/4001/quic-v1"]
-bootstrap_nodes = [
-    "https://doorway.elohim.host/signal/p2p"
-]
+listen_addrs = ["/ip4/127.0.0.1/tcp/4001", "/ip4/127.0.0.1/udp/4001/quic-v1"]
+bootstrap_nodes = []
 
 [storage]
+http_port = 8090
 max_capacity = "500GB"
-shard_redundancy = 3  # Reed-Solomon 4+3
+shard_redundancy = 3
 
 [api]
 http_port = 8080
-grpc_port = 9090
+
+[pod]
+enabled = false
 ```
 
-## Relationship to Other Components
+The node reads the file before applying command-line overrides.
+`node.id` is required in a supplied file, even though the older
+`elohim-node.toml` example comments it out. A missing file silently
+selects defaults. Check the path and the environment variables
+`ELOHIM_NODE_ID`, `ELOHIM_DATA_DIR` and `ELOHIM_CLUSTER_NAME` before you
+launch. This example disables the background operations manager (pod).
+Peer discovery can still use multicast DNS.
+
+```bash
+test -f trial.toml && "$node_bin" --config trial.toml status
+```
+
+Check the startup lines for `trial-node` and the data directory you chose.
+The `status` command creates a fresh pod and exits. Other commands such
+as `actions`, `observations`, `rules` and `tick` also run in a separate
+process. They cannot show the history of an already running daemon.
+
+To start the daemon, omit the subcommand.
+
+```bash
+test -f trial.toml && "$node_bin" --config trial.toml
+```
+
+Look for `Blob store initialized`, `P2P sync layer started` and
+`Dashboard listening`. Open `http://localhost:8080/metrics` to check the
+dashboard server. Use your chosen port if you changed it. Stop the
+foreground process with Ctrl+C.
+
+| What you see | What to check |
+| --- | --- |
+| Dashboard responds but no peers appear | Look for `running without P2P`. The daemon can continue after swarm setup fails. The example uses loopback peer addresses and no bootstrap peers. |
+| Agent routes are missing | `GET /elohim/health` and `POST /elohim/invoke` appear only if the agent service initializes. |
+| Storage responds to blob requests but other calls fail | This process serves a minimal blob endpoint. See `elohim/elohim-storage` for the full storage service. |
+
+## What the sync design aims to do
+
+A phone reports the last position it saw, for example 42. The node sends
+changes 43 through 50 and the phone contributes its local change 51.
+The stream positions and merge logic live under `src/sync/`. Before
+depending on this exchange, check that both peers can read the result.
+In `src/main.rs`, the coordinator receives swarm events, but its outgoing
+command receiver (`_swarm_cmd_rx`) has no consumer.
+
+The design calls for redundant copies within a family and selective
+replication between families. Discovery alone cannot establish either
+property. To check recovery, take one test node offline and retrieve the
+same content from the other. To check privacy, test a request from a peer
+that lacks permission.
+
+The prototype in `src/storage/reach.rs` considers where to put copies.
+Its six levels are private, invited, local, neighborhood, municipal and
+commons. The production code does not call that policy. A placement
+choice cannot establish who may read a file or whether it is encrypted.
+See the [reach vocabulary design](../../genesis/docs/superpowers/specs/2026-07-22-reach-ontology-vocabulary-split-spec.md).
+
+Holochain records identities and attestations. Storage handles content
+bytes and shards. The [sync design history](../../genesis/docs/content/elohim-protocol/history/2026-06-11-p2p-dataplane-sync-engine-design-arc.md)
+explains the division. Check [the storage guide](../../elohim/elohim-storage/CLAUDE.md)
+for the current data paths.
+
+## How the components fit together in the design
 
 ```
 ┌─────────────────────────────────────────────────────────────────────────────┐
@@ -271,126 +161,108 @@ grpc_port = 9090
 └─────────────────────────────────────────────────────────────────────────────┘
 ```
 
-## Getting Started
+## Core Components
 
-```bash
-# Build (RUSTFLAGS="" override required -- system sets getrandom_backend for Holochain WASM
-# which breaks native Rust builds)
-RUSTFLAGS="" cargo build --release
-
-# Run tests
-RUSTFLAGS="" cargo test
-
-# Run with config
-./target/release/elohim-node --config elohim-node.toml
-
-# Or with environment
-ELOHIM_DATA_DIR=/var/lib/elohim \
-ELOHIM_CLUSTER_NAME=my-family \
-./target/release/elohim-node
-
-# Pod subcommands
-./target/release/elohim-node pod status
-./target/release/elohim-node pod trigger
-./target/release/elohim-node pod history
+```
+steward/node/
+├── src/
+│   ├── main.rs              # Daemon entry point (clap CLI + tokio runtime)
+│   ├── config.rs            # Node configuration (TOML + env + CLI overrides)
+│   ├── elohim_service.rs    # elohim-agent wiring (axum POST /elohim/invoke, GET /elohim/health)
+│   │
+│   ├── sync/                # Automerge sync engine
+│   │   ├── mod.rs           # SyncEngine core
+│   │   ├── coordinator.rs   # SyncCoordinator (swarm event loop bridge)
+│   │   ├── stream.rs        # Stream positions (Matrix-inspired)
+│   │   ├── merge.rs         # CRDT conflict resolution
+│   │   └── protocol.rs      # Sync wire protocol
+│   │
+│   ├── p2p/                 # libp2p networking (0.57.1)
+│   │   ├── mod.rs           # Module exports (swarm builder lives in transport.rs)
+│   │   ├── transport.rs     # QUIC/TCP transport + ElohimBehaviour + swarm builder
+│   │   ├── protocols.rs     # /elohim/doc-sync, /elohim/shard, /elohim/cluster protocols
+│   │   └── nat.rs           # NAT traversal
+│   │
+│   ├── pod/                 # Autonomous operations manager
+│   │   ├── mod.rs           # Pod core (decision loop)
+│   │   ├── cli.rs           # Pod subcommands (status, tick, actions)
+│   │   ├── analyzer.rs      # Metrics analysis
+│   │   ├── admission.rs     # Compute admission control types
+│   │   ├── capacity.rs      # Capacity announcements (gossipsub compute discovery)
+│   │   ├── compute_rea.rs   # REA compute accounting (economic event per invocation)
+│   │   ├── consensus.rs     # Multi-node pod consensus
+│   │   ├── decider.rs       # Rule-based decision engine
+│   │   ├── executor.rs      # Action execution
+│   │   ├── monitor.rs       # Health monitoring
+│   │   ├── models.rs        # Pod data models
+│   │   └── actions/         # Executable actions
+│   │       ├── cache.rs     # Cache management
+│   │       ├── config.rs    # Config adjustments
+│   │       ├── debug.rs     # Debug actions
+│   │       ├── recovery.rs  # Recovery procedures
+│   │       └── storage.rs   # Storage operations
+│   │
+│   ├── network/             # Network operator layer
+│   │   ├── mod.rs
+│   │   ├── operator.rs      # Network operator lifecycle
+│   │   ├── registration.rs  # Node registration
+│   │   └── sync_state.rs    # Network sync state
+│   │
+│   ├── dashboard/           # Web dashboard (axum)
+│   │   ├── mod.rs
+│   │   ├── routes.rs        # HTTP routes
+│   │   ├── setup.rs         # Dashboard state setup
+│   │   ├── discovery.rs     # Peer discovery UI
+│   │   └── metrics.rs       # Metrics endpoints
+│   │
+│   ├── update/              # Over-the-air updates
+│   │   ├── mod.rs
+│   │   ├── manifest.rs      # Update manifest parsing
+│   │   ├── download.rs      # Binary download
+│   │   └── apply.rs         # Update application
+│   │
+│   ├── cluster/             # Family cluster orchestration (TODO stubs — mDNS/Kademlia live in p2p/transport.rs)
+│   │   ├── mod.rs
+│   │   ├── discovery.rs     # Discovery stub
+│   │   ├── membership.rs    # Cluster join/leave
+│   │   └── leader.rs        # Leader election
+│   │
+│   ├── storage/             # Content-addressed storage
+│   │   ├── mod.rs
+│   │   ├── blobs.rs         # Blob store
+│   │   └── reach.rs         # Placement policy prototype
+│   │
+│   └── api/                 # Control APIs (TODO stubs — live HTTP surface is dashboard/ + elohim_service.rs)
+│       ├── mod.rs
+│       ├── http.rs          # REST API for management
+│       └── grpc.rs          # gRPC for device clients
+│
+├── tests/
+│   ├── config_test.rs       # Configuration loading tests
+│   ├── sync_engine_test.rs  # Sync engine integration tests
+│   └── transport_test.rs    # P2P transport tests
+│
+├── Cargo.toml
+└── README.md
 ```
 
-## Deployment Options
+## Explore simulation and packaging
 
-### Docker (Recommended for Testing)
+The [simulation guide](simulation/README.md) describes a two-family test.
+In `simulation/`, `./simulate.sh start --latency` adds simulated WAN
+latency. Use `status` to inspect the topology, `partition` to separate
+the families, `heal` to reconnect them and `stop` to end the test.
+Run those actions only on a disposable test network. Check the content
+on each side before and after a partition.
 
-```bash
-# Build image
-docker build -t elohim-node .
+Check the build context first. Several Cargo dependencies live outside
+`steward/node`. The Dockerfile copies only this crate's manifest and source,
+and `nix/package.nix` also limits its source to this directory. A standalone
+build lacks those sibling crates. Review the paths in `Cargo.toml` before
+trying either packaging route.
 
-# Run single node
-docker run -d \
-  -e ELOHIM_CLUSTER_NAME=my-family \
-  -e ELOHIM_CLUSTER_KEY=my-secret-key \
-  -v elohim-data:/var/lib/elohim \
-  -p 4001:4001 -p 8080:8080 \
-  elohim-node
-```
-
-### Cluster Simulation
-
-Simulate multi-family clusters with network conditions:
-
-```bash
-cd simulation
-
-# Start 2 families × 2 nodes
-./simulate.sh start
-
-# With WAN latency (50ms between clusters)
-./simulate.sh start --latency
-
-# Check status
-./simulate.sh status
-
-# Simulate network partition
-./simulate.sh partition
-
-# Heal partition
-./simulate.sh heal
-```
-
-See [simulation/README.md](./simulation/README.md) for full testing scenarios.
-
-### NixOS (Production Hardware)
-
-For real family node hardware:
-
-```nix
-# In your NixOS configuration
-{
-  imports = [ ./path/to/elohim-node/nix/module.nix ];
-
-  services.elohim-node = {
-    enable = true;
-    clusterName = "johnson-family";
-    clusterKeyFile = "/run/secrets/cluster-key";
-    openFirewall = true;
-
-    settings = {
-      storage.max_capacity = "1TB";
-    };
-  };
-}
-```
-
-Or use the flake:
-
-```bash
-# Development shell
-nix develop
-
-# Build package
-nix build .#elohim-node
-
-# Build Docker image via Nix
-nix build .#dockerImage
-```
-
-## Development Status
-
-**Current**: Partially implemented -- core modules built, integration testing and production deployment pending.
-
-**Implemented**:
-- Sync engine (Automerge CRDT integration, stream positions, merge resolution, coordinator)
-- P2P transport (libp2p 0.54 with QUIC/TCP, mDNS, Kademlia, relay, request-response)
-- Pod autonomous operations (decision loop, rule engine, consensus, CLI, recovery/cache/storage/config actions)
-- Network operator layer (registration, sync state)
-- Web dashboard (axum-based with metrics, discovery, routes)
-- Over-the-air update system (manifest parsing, download, apply)
-- Configuration system (TOML + environment + CLI overrides)
-- elohim-agent service wiring (src/elohim_service.rs: POST /elohim/invoke, GET /elohim/health) + compute coordination types (pod/admission.rs, pod/capacity.rs, pod/compute_rea.rs)
-
-**Next Steps**:
-1. Integration testing across sync + P2P + pod layers
-2. Cluster-to-cluster replication with reach enforcement
-3. Device client SDK
-4. Production deployment on family hardware
-5. Reed-Solomon sharding for blob storage
-
-Implementation truth lives in [CLAUDE.md](./CLAUDE.md) (crate gospel).
+The flake defines a development shell (`nix develop`), an `elohim-node`
+package and a `dockerImage` target. The NixOS service options live in
+[the module](nix/module.nix). Verify the resulting configuration,
+especially the node ID, data directory and exposed ports, before trying
+it on hardware. The [crate guide](CLAUDE.md) tracks unfinished work.

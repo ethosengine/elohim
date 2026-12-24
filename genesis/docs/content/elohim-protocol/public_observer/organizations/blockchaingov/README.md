@@ -36,60 +36,10 @@ edge_types:
 
 # BlockchainGov
 
-## Description
+[Open the saved source](<https://blockchaingov.eu>) · Primary reading list **Public Observer** · Also listed under Governance
 
-<p>Blockchain-powered distributed governancefor communities, institutions and the world.We are a 5-year long, transdisciplinary research effort aimed at restoring trust in institutions at the community and global levels, by promoting better […]</p>\n
+The project describes a five-year research effort on distributed governance and trust in institutions.
 
-**Publisher:** N/A
+### Reading question
 
-## Vision Alignment
-
-How this organization's work aligns with the Elohim Protocol vision:
-
-- [Alignment point 1 - to be filled in]
-- [Alignment point 2 - to be filled in]
-
-## Multi-Epic Inspiration
-
-### Primary Epic: public_observer
-
-[Detailed explanation of how BlockchainGov relates to and inspires the public_observer epic]
-
-**Parallel Work:**
-- [What they're doing that parallels this epic]
-
-### Related Epic: governance
-
-[How BlockchainGov also inspires the governance epic]
-
-**Parallel Work:**
-- [What relates to this epic]
-
-## Demonstrations of Principles
-
-### [Principle 1]
-How this organization demonstrates this principle in practice
-
-### [Principle 2]  
-How this organization demonstrates this principle in practice
-
-## Key Resources
-
-- **Website:** https://blockchaingov.eu
-- **Key reading:** [Links to important content]
-- **People:** [Key figures]
-
-## Graph Connections
-
-### Inspires Epics
-- `public_observer` - Primary focus and location
-- `governance` - [Connection description]
-
-### Inspires Users
-- `[epic:user_type]` - [how/why]
-
-### Demonstrates Principles
-- `[principle_name]` - [how they demonstrate it]
-
-### Operates At Layers
-- `[layer_name]` - [what they do at this layer]
+Who can change a rule after a community starts relying on it?

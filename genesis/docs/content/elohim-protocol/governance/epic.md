@@ -68,23 +68,21 @@ This requires something unprecedented: **Governance architecture where autonomou
 
 ### Tuesday Morning, Somewhere in Ohio
 
-Sarah Martinez gets an unusual notification. She's been selected—randomly, from all eligible citizens in her region—to serve on a Constitutional Council for three months.
+Sarah Martinez gets an unusual notification. She's been selected—randomly, from all eligible citizens in her region—to serve on a Constitutional Council for four months.
 
 She almost dismisses it as spam. Then she reads further:
 
-*"You have been selected by cryptographic sortition to serve on the Regional Constitutional Council. This is a paid position ($4,500/month, equivalent to local median income) requiring 20 hours per week. Your role: Review edge cases where Elohim agents made decisions that citizens appealed. You don't override the agents—you interpret whether their decisions align with constitutional principles."*
+*"You have been selected by cryptographic sortition to serve on the Regional Constitutional Council. This is a paid position ($4,500/month, equivalent to local median income) requiring 20 hours per week. You'll hear difficult cases when people appeal an Elohim agent's decision. Your council can override the agent on appeal. Whether you should depends on what happened and which constitutional principles are at stake."*
 
-Sarah is a nurse, mother of two, never been politically active. She's skeptical but curious. The compensation would help, and it's only three months.
+Sarah is a nurse, mother of two, never been politically active. She's skeptical but curious. The compensation would help, and it's only four months.
 
 ### What Sarah Doesn't Know Yet
 
-The Constitutional Council system is designed to be **uncapturable**:
+Suppose someone wanted to buy Sarah's vote. A month ago, how would they have known to approach a nurse in Ohio?
 
-**Selection**: True randomness via cryptographic lottery
-- Cannot be lobbied (chosen after fact)
-- Cannot be bought (short terms, then back to normal life)
-- Cannot be intimidated (anonymous during service if needed)
-- Cannot become professional class (no reappointment, no career path)
+**Selection** by cryptographic lottery makes it hard to lobby the people who'll hear a case in advance. Members can serve anonymously if they fear intimidation. There's no reappointment to campaign for. In four months Sarah goes back to her ordinary life.
+
+Four months is still plenty of time to offer somebody a bribe.
 
 **Composition**: Stratified to match population
 - Age, income, education, geography, ethnicity
@@ -138,7 +136,7 @@ Privacy = Protected, but not absolute when life at risk
 Graduated response = Family alert before emergency services
 ```
 
-**The Tension**: Sarah feels it immediately. Marcus is right—this is invasive. But the agent's reasoning makes sense—intervention saved a life. How do you balance?
+**The Tension**: Sarah feels it immediately. Marcus is right—this is invasive. She also knows what it could cost to miss those signs. Did the alert save a life? She can't know. Was the agent justified in sending it?
 
 ### The Council Deliberates
 
@@ -178,9 +176,13 @@ This case becomes part of the public record. Future similar situations reference
 
 ### What This Shows
 
-Sarah's council didn't override the agent. They couldn't—agents must be autonomous to be incorruptible.
+Sarah's council could have reversed the decision. It couldn't make Marcus's partner forget the message.
 
-But they:
+What mattered to Sarah was *who got the alert*. His partner was his designated care contact. Would the same warning signs have justified telling his employer?
+
+The council upheld this alert. The agent has to answer to the people who heard the appeal. It can't overrule them, and they can't set aside the constitutional limits that bind them both.
+
+In hearing Marcus's case, they:
 - Interpreted whether the decision was constitutional
 - Provided legitimacy through community voice
 - Identified protocol improvements
@@ -1130,8 +1132,8 @@ Elohim agents are more accountable *because* they're autonomous. If we could con
 **2. Transparency Builds Trust More Than Perfection**
 Agents make mistakes. But transparent mistakes with meaningful recourse build more trust than opaque perfection. People trust systems that admit error and adapt.
 
-**3. Sortition Prevents Capture**
-Random selection of Constitutional Councils means no lobbying, no professional political class, no corruption of governance. The most important insight from ancient Athens, finally at scale.
+**3. Sortition Makes Capture Harder**
+A lobbyist who spent four months cultivating Sarah would have to start over with the next council. That's the promise of the lottery and the short term. We still have to ask what happened in those four months.
 
 **4. Constitutional Minimums + Local Flexibility = Resilience**
 Global principles immutable; local implementation flexible. This enables unity without uniformity, coordination without coercion.

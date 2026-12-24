@@ -652,10 +652,10 @@ habits:
       - "cargo test -p elohim-epr-cli --test governance_parity_vectors — the Rust half of the correspondence theorem over governance-parity-vectors.json, run against the COMPOSED evaluator (library + ElohimRepositoryValidators). GREEN at 12/12, 0 skips. The Python half (python3 .claude/scripts/_lib/__tests__/test_governance_parity.py) is GREEN at 12/12 / 52 assertions. Both hosts now derive the same verdict from the same corpus — correspondence, which is necessary and NOT sufficient for this habit."
       - "cargo test -p elohim-epr-cli --test live_manifest_integrity — the native integrity layer over the LIVE corpus (43 manifests), guarding against an over-strict check that would false-block every write under a subtree. GREEN."
     evidence: >
-      DELTA 2026-10-28b — Seam guidance is opt-in. The root binding is withdrawn: with no `.epr-meta` cascade binding the validator, `epr govern seam` reports `enabled: false` with an empty packet and the hook wrappers stay silent; ordinary governed writes never run the classifier. The two composition sections and the binding to enable moved to `.epr-meta/composition.md`, and the declarations cite that file, so the root manifest is unchanged on this branch and no longer marks every crate touched for RS-GOV-04. The second check now names suites that exist: `just gate seam-guidance-contracts` (4 node tests, 6 python tests, EXIT=0); `hook-package.test.mjs` 5/5 on origin/dev e67c6cef8, where port/a-small landed it; `pnpm run elohim-agent:packages:verify` 2,252 assertions EXIT=0. Habit status remains green.
-    evidence-fingerprint: sha256:9967d35d20ea4214
-    evidence-bytes: 13068
-    evidence-entries: 8
+      DELTA 2026-12-24 — The [Recipe V2 continuation](../genesis/docs/superpowers/sprints/2026-12-24-recipe-v2/continuation.md) closed fifteen README readings, including a first-round pass for simulation. Three rounds found 2/3/0, 1/0/0 and 0/0/0 correctness, interpretability and preference issues. Five initial findings and one recurring custody error cleared. The privacy repair passed a separate reading. No status change.
+    evidence-fingerprint: sha256:ef0ba31c93162630
+    evidence-bytes: 13855
+    evidence-entries: 10
     guard: >
       Risk 1 — "parity" achieved by deleting the divergent validators rather
       than by unifying the evaluators. That would make the check green and the

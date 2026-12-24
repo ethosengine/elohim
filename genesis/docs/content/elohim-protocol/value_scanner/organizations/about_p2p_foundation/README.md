@@ -36,60 +36,14 @@ edge_types:
 
 # About - P2P Foundation
 
-## Description
+[Open the saved source](<https://p2pfoundation.net/the-p2p-foundation/about-the-p2p-foundation>) · Primary reading list **Value Scanner** · Also listed under Governance
 
-Read about our Story, Mission, and Strategic Priorities
+**Publisher** P2P Foundation
 
-**Publisher:** P2P Foundation
+### Reading question
 
-## Vision Alignment
+How could peers recognize work that produces a shared benefit?
 
-How this organization's work aligns with the Elohim Protocol vision:
+### Saved source excerpt
 
-- [Alignment point 1 - to be filled in]
-- [Alignment point 2 - to be filled in]
-
-## Multi-Epic Inspiration
-
-### Primary Epic: value_scanner
-
-[Detailed explanation of how About - P2P Foundation relates to and inspires the value_scanner epic]
-
-**Parallel Work:**
-- [What they're doing that parallels this epic]
-
-### Related Epic: governance
-
-[How About - P2P Foundation also inspires the governance epic]
-
-**Parallel Work:**
-- [What relates to this epic]
-
-## Demonstrations of Principles
-
-### [Principle 1]
-How this organization demonstrates this principle in practice
-
-### [Principle 2]  
-How this organization demonstrates this principle in practice
-
-## Key Resources
-
-- **Website:** https://p2pfoundation.net/the-p2p-foundation/about-the-p2p-foundation
-- **Key reading:** [Links to important content]
-- **People:** [Key figures]
-
-## Graph Connections
-
-### Inspires Epics
-- `value_scanner` - Primary focus and location
-- `governance` - [Connection description]
-
-### Inspires Users
-- `[epic:user_type]` - [how/why]
-
-### Demonstrates Principles
-- `[principle_name]` - [how they demonstrate it]
-
-### Operates At Layers
-- `[layer_name]` - [what they do at this layer]
+> Read about our Story, Mission, and Strategic Priorities

@@ -42,13 +42,13 @@ orchestrator Jenkinsfile" is `genesis/orchestrator/Jenkinsfile`.
    later levels. A selected long-running producer is awaited through a detached
    completion barrier when a selected consumer depends on it; otherwise it stays
    fire-and-forget.
-   Levels run one after another, so a coupled change pays each level's full
-   time in sequence. Every dispatchable pipeline owns its wall-clock budget in
-   its own Jenkinsfile `options { timeout }`, and the orchestrator's budget is
-   the **sum** along the longest dependency chain plus its own stages — never a
-   tuned number. `pipeline-budget.test.mjs` enforces both, so the orchestrator
-   is never the clock that stops a downstream. When a downstream budget grows,
-   the fix is to shrink that downstream, not to raise the sum.
+   Each pipeline declares its timeout in its Jenkinsfile. The check in
+   `pipeline-budget.test.mjs` adds the orchestrator’s own stages to the longest
+   dependency chain it can read. The orchestrator timeout must cover that sum.
+   Treat it as a minimum. A level waits for its slowest job, and the slowest jobs
+   in successive levels can belong to different chains. Check the sum of those
+   waits too when estimating elapsed time. Look for ways to shorten a slow job
+   before increasing a timeout.
 4. **Run Genesis.** On eligible dev branches, a selected pipeline with
    `triggersGenesis: true` adds Genesis unless `SKIP_GENESIS` is set. Genesis runs
    after every selected non-Genesis level returns a successful dispatch result.
@@ -243,10 +243,10 @@ Read from the full message of the tip commit on the push being analyzed. Which
 tags a run honors depends on how the run started; see
 [Which runs honor which tags](#which-runs-honor-which-tags).
 
-Force-dispatch a pipeline regardless of changeset:
-`[build:edge|dna|app|genesis|sophia|steward|conductor|eprfs|epr|all]`
+To force a pipeline into the selection regardless of changeset, name it explicitly.
+Use `[build:edge|dna|app|genesis|sophia|steward|conductor|eprfs|epr]`
 (comma-separated, e.g. `[build:edge,app]`). `dna` names `elohim-holochain`,
-`app` names `elohim`, and the other names except `all` add the `elohim-` prefix.
+`app` names `elohim`, and the other names add the `elohim-` prefix.
 `[build:steward]` ends `NOT_BUILT`, because that job runs only for a person.
 The orchestrator Jenkinsfile expands `all` in its Checkout stage, before the
 pipeline registry is loaded, so in Jenkins `[build:all]` adds nothing; name the

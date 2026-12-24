@@ -4,15 +4,15 @@ status: draft
 class: governance
 artifact_kind: manifesto
 cites:
-  - "elohim-protocol-manifesto | The vision this document classifies — the crisis diagnosis and the love-centered alternative, stated as conviction. Values Forward turns that vision's implicit choices into declared, defensible stances. | sha256:c1b65508df47bcaa | path: genesis/docs/content/elohim-protocol/manifesto.md"
+  - "elohim-protocol-manifesto | The vision this document classifies — the crisis diagnosis and the love-centered alternative, stated as conviction. Values Forward turns that vision's implicit choices into declared, defensible stances. | sha256:2340e502e2c1ad5a | path: genesis/docs/content/elohim-protocol/manifesto.md"
   - "constitution | The law these stances are the reasons for — the layered, graduated-immutability governance. The constitution binds; this document explains what it binds us to and why. | sha256:2dda7f102ca76eb9 | path: genesis/docs/content/elohim-protocol/constitution.md"
   - "elohim-protocol-values-in-the-machine | The architecture companion whose POSIWID argument this document generalizes from a critique of the old web into a positive classifier of our own conclusions. | sha256:defdddc9f2b9a19e | path: genesis/docs/content/elohim-protocol/values-in-the-machine.md"
-  - "justice-manifesto | The home of the floor/ceiling architecture and the El Roi sight-as-virtue theology that Stances II.2–II.4 canonicalize. | sha256:6080173b0d21848c | path: genesis/docs/architecture/justice-manifesto.md"
+  - "justice-manifesto | The home of the floor/ceiling architecture and the El Roi sight-as-virtue theology that Stances II.2–II.4 canonicalize. | sha256:bb824d4e9c1fc778 | path: genesis/docs/architecture/justice-manifesto.md"
   - "governance-layers-architecture | The graduated-immutability layers, friction-gradient limitarianism (the deterministic floor), and the commons co-steward that Stances II.1–II.4 draw on. | sha256:0332959e9fbec792 | path: genesis/docs/content/elohim-protocol/governance-layers-architecture.md"
   - "confession | The theology beneath the vision and the honest edges it cannot resolve — the ground of the humility clause (Stance V.1). | sha256:dff3a6835bfa3802 | path: genesis/docs/content/elohim-protocol/confession.md"
   - "elohim-ceiling-design | The spec that coined \"values-forward\" as declared-up-front-and-refusable-in-advance, and that works the AI-ceiling restraints in full; this document is that principle applied to the whole protocol. | sha256:24925a4c8e1d9420 | path: genesis/docs/superpowers/specs/2026-06-23-elohim-ceiling-design.md"
   - "stewardship-over-sovereignty | The substrate gate behind Stance II.4 — absolute lockout impossible, no self-sovereign apex, trust made load-bearing rather than eliminated. | sha256:5186f53fbeb95a65 | path: genesis/docs/architecture/stewardship-over-sovereignty.md"
-  - "hardware-providence-commons | The companion epic whose §8 commons-steward passage Stances I.3–I.4 generalize — intelligence-as-commons, the self-sealing promise, and the produce-of-land / produce-of-labor boundary. | sha256:17e52609abf5f92a | path: genesis/docs/content/elohim-protocol/hardware-providence-commons.md"
+  - "hardware-providence-commons | The companion epic whose §8 commons-steward passage Stances I.3–I.4 generalize — intelligence-as-commons, the self-sealing promise, and the produce-of-land / produce-of-labor boundary. | sha256:47ba4e981275bb7d | path: genesis/docs/content/elohim-protocol/hardware-providence-commons.md"
 ---
 
 <!--
@@ -30,63 +30,58 @@ cites:
 
 # Values Forward: The Conclusions This Protocol Has Reached, and How
 
-*A companion peer to the [manifesto](epr:manifesto) and the [constitution](epr:constitution). The manifesto names the vision; the constitution binds us to it in law. This document does the thing between them that neither can: it states, plainly and in advance, **what we concluded** and **how we reached it** — so that anyone, including ourselves, can tell exactly where the Elohim Protocol stands, and can refuse it before they enter rather than discover it after.*
+Suppose you earn your living writing books. Your readers know where to find you. The company that brought you together can change that tomorrow.
+
+Now we come along and ask you to share your work in a commons. We tell you nobody owns it. People govern it today. In time we mean to leave some decisions about our shared inheritance to autonomous AI agents alone.
+
+You could appeal an agent’s decision. A council of ordinary people drawn by lot could reverse it or dismiss the agent. That still wouldn’t give the council the right to decide who gets the rent from a piece of land. We’d ask people to show, in trials whose results others witnessed, what they could safely govern alongside the agents.
+
+You might reasonably want to see the terms before you give us a single page.
+
+Our [manifesto](epr:manifesto) says what we hope for. Our [constitution](epr:constitution) binds us in law. Here we owe you the conclusions we reached on the way from one to the other, including the ones that might persuade you to walk away.
 
 > *"Every bar here is declared values-forward and up front — refusable in advance, so no participant is surprised by what the ceiling may do or by what it will not be conscripted into doing."*
 > — [The Elohim Ceiling](../../superpowers/specs/2026-06-23-elohim-ceiling-design.md), §1
 
-That sentence was written about one dangerous capability. This document is that same discipline turned on the whole protocol. **Values-forward** means the conclusions are laid on the table first — the powers *and* the limits, the yeses *and* the noes — so that consent is informed and nobody is ambushed by what the system turns out to be. A value you only discover after you've committed is not a value you agreed to. So we declare them here, up front, and we show our work.
+We wrote that about one dangerous power. We mean to live by it across the whole protocol. A value you discover only after you’ve committed is a value you never agreed to.
 
----
+## What we thought we’d find
 
-## Why This Document Exists Now
+For a year we worked on the assumption that plenty of people were building toward the same end. We wanted autonomous AI agents, the *elohim*, to help govern a pool of resources that nobody could own. We wanted them to have real authority and to be quite incapable of taking the place over.
 
-For a year this project has been building toward an intersection that, from the inside, felt obvious — and that we assumed many others were also trying to build. A structured landscape survey — mapping who is actually building at this intersection, and vetting each against Ostrom's design principles rather than the "commons" label they claim — said otherwise. To our knowledge, as of mid-2026, the exact thing we are building — **autonomous AI agents that are first-class participants in the governance of a resource pool that is deliberately a commons "owned by no one"** — is almost entirely *aspirational*. The single most on-thesis artifact the survey could find is a speculative design paper, not a deployed system.
+Then we went looking for our neighbors.
 
-That finding is not a marketing line. It is a responsibility. If we are standing in an empty quadrant, then the burden is on us to say — clearly, to others and to ourselves — *what the conclusion being articulated here actually is*, and by what reasoning we arrived at it. Vagueness in an occupied field is forgivable; the neighbors fill in the meaning. Vagueness in an empty one is abdication. This document is the answer to that burden.
+We surveyed projects that put AI to work in the economy or in the governance of a commons. We checked their arrangements against Elinor Ostrom’s design principles. The word *commons* on a project’s front page told us very little. Sometimes the small print told us which token to buy.
 
-It is also a **classifier**. Because we can name where every adjacent effort lands, we can name — for any approach anyone brings us, and for any temptation we feel ourselves — whether it is aligned, adjacent, or rejected, and *why*. That is what keeps the vision from eroding one reasonable-sounding compromise at a time.
+As of mid-2026, to the best of our knowledge, almost everyone working toward the combination we describe was still imagining it. The closest match we found was a speculative design paper.
 
----
+## What each neighbor sees
 
-## The Map We Are Standing On
+**Camp A asks how people can govern AI in common.** Here we found Public AI (Metagov and Joshua Tan), the Collective Intelligence Project (Divya Siddarth and Saffron Huang), the Holochain / ValueFlows / Sensorica "True Commons" stack, Commons Engine, the P2P Foundation (Bauwens) and the emerging Ostromian work on commons-governed AI.
 
-The landscape of "AI as an economic and governing participant in a commons" splits cleanly into two camps that barely overlap — and the gap between them is exactly where we stand.
+We share their conviction that AI and automation can serve everyone without extracting rent. For these projects, keeping people in charge gives the undertaking its legitimacy. An intelligence is among the things people govern. How would it ever get a seat beside them?
 
-**Camp A — explicit commons, human-governed.** Public AI (Metagov / Joshua Tan), the Collective Intelligence Project (Divya Siddarth, Saffron Huang), the Holochain / ValueFlows / Sensorica "True Commons" stack, Commons Engine, the P2P Foundation (Bauwens), and the emerging Ostromian "commons-governed AI" taxonomy. These frame AI and automation as a non-extractive commons — and they are right to. But they keep **humans as the governors**. The AI is the *resource being governed*, not a participant in the governing.
+**Camp B asks what an agent can do on its own.** Fetch.ai’s Autonomous Economic Agents, Olas / Autonolas, Project Sid, the AI Economist and Moltbook take agents seriously as economic actors. So do we. But the agent works for a private owner, belongs to token holders, trades in a market or lives in a simulation. Much of the economy here depends on being able to own an agent. Who would commission one to tend something nobody could own?
 
-**Camp B — autonomous agent economies.** Fetch.ai's Autonomous Economic Agents, Olas / Autonolas, Project Sid, the AI Economist, Moltbook. These treat agents as genuine economic actors — and they are right to. But they frame ownership as **private, token-co-owned, or as simulation**. The agent is property, or a market participant, or an experiment; never the steward of a thing owned by no one.
+Botao Amber Hu puts the two questions together in *"Kami of the Commons: Towards Designing Agentic AI to Steward the Commons"* (arXiv:2602.14940). Hu calls it design fiction and puts a finger on the hardest part. If we succeed, *"the stewards themselves become commons requiring governance."*
 
-Neither camp will cross into the other's territory, because each is built to make the crossing unnatural. Camp A's legitimacy comes from keeping humans in the governing seat; Camp B's economics come from making agents ownable. **The Elohim Protocol sets out to occupy the quadrant neither camp is structured to enter: a commons owned by no one, in whose governance autonomous agents genuinely participate, bounded so that they can never own it, capture it, or rule it.**
+Eduardo Garrido-Merchán gives this work a place in political economy in *"Commons-Governed Artificial Intelligence: A Taxonomy of Collective Governance"* (arXiv:2606.15466). A commons offers a third way between market and state. The taxonomy describes the possibilities. We’re trying to build one of them.
 
-The one document that names this same quadrant — Botao Amber Hu's *"Kami of the Commons: Towards Designing Agentic AI to Steward the Commons"* (arXiv:2602.14940) — names it as *design fiction*. It even anticipates our hardest problem in one line: *"the stewards themselves become commons requiring governance."* And the academic scaffold that situates it — Eduardo Garrido-Merchán's *"Commons-Governed Artificial Intelligence: A Taxonomy of Collective Governance"* (arXiv:2606.15466), which names commons-governance as a *third way between market and state* — is a taxonomy, not a build. **We are building toward what they theorize.** These two works are the theory this protocol deploys, and every stance below is an answer to a question they leave open.
+That leaves us with a particular obligation. If you can’t tell from the company we keep what we’re likely to do, we have to tell you ourselves. And you’ll need a way to judge the next reasonable compromise somebody offers us. So will we.
 
-A word of discipline the same survey demands: "commons" is used loosely across this whole space. Many projects invoke it while embedding token economics or private ownership underneath. The only honest test is the strict one — *owned by no one, non-extractive, and structurally unenclosable* — measured against something like Ostrom's design principles, not taken from the label. **We hold ourselves to the strict bar, and Stance I.2 is where we show that our own substrate passes it rather than borrowing the word.**
+## How to use the thirteen stances
 
----
+Bring a proposal to the stance it touches. Read the conclusion beside the nearest alternative. Follow the argument to the point where they part company. At the end of each stance you’ll find what you would have to accept to join us. You should be able to tell whether we agree with a proposal, come close to it or would have to refuse it.
 
-## How to Read This Document
+Two convictions run through all thirteen.
 
-Each stance below has the same shape, because that shape is what makes this a classifier and not a creed:
+**Judge us by our fruit.** Stafford Beer gave us a way to read a system. *The purpose of a system is what it does* (POSIWID). Watch what it produces reliably, over and over. By that measure the web that lives on outrage is very good at its job.
 
-- **The stance** — a single conclusion, stated without apology.
-- **Where the field lands** — the adjacent approach this is *not*, named concretely, so the line of divergence is visible.
-- **How we reached it** — the reasoning path. A conclusion without its derivation is dogma; the derivation is the point.
-- **Refusable in advance** — what a participant is thereby consenting to, and what they may opt out of. This is the values-forward property: nothing here is a surprise sprung after the door closes.
+Apply the same test here. If a commons is to deserve the name, nobody can own it, live off the rent of it or fence it in. What would keep it that way the day its builders get tired or someone offers to buy them out? Look at what the design makes easy, hard or impossible. In Stance I.2 we put our own choice of technology to that test.
 
-Bring any approach to this document, find the stance it touches, read "Where the field lands," and you will know whether it is us, near us, or against us — and why.
+**People govern today.** We call the people who exercise judgment and do justice here the *human floor*. We call the powers we mean to entrust to autonomous agents the *AI ceiling*. People need time to understand those powers and see what the agents do with them. An elohim earns trust one witnessed act at a time.
 
-One scoping note: each stance states a *decided conclusion and its reasoning* — the architecture we have committed to — not a claim that every part of it is already running code. Which stances are live, which are designed-but-unbuilt, and which still hold open problems is tracked honestly in the specifications (through their THEORY / BUILT markers) and governed by Stance V.1; where that distinction is load-bearing to the stance itself — most of all the AI ceiling — we mark it inline (Stance II.3, *Phased*).
-
----
-
-## The Frame Beneath Every Stance
-
-Two commitments recur beneath the eleven. They are not the only reasoning — each stance carries its own — but they are the frame the derivations keep returning to, so we state them once here rather than repeat them in full each time.
-
-**First: a system is what it does.** The founding lens is POSIWID — *the purpose of a system is what it does* (Stafford Beer). Not what it intends, not what it professes: what it reliably, repeatedly produces. We apply this to the extractive web (it is an outrage machine because that is what it does), and — this is the harder half — we submit *ourselves* to it first. Judge this protocol not by its manifesto but by its fruit. Every stance below is therefore written to be *structural*: a value that lives only in someone's good intentions leaves when they get tired or bought. A value rendered into what the architecture makes easy and hard survives them.
-
-**Second: the floor governs now; the ceiling earns its way in.** This is the timeline that keeps the empty-quadrant claim honest. The **human floor is operational reality today** — it is how people drive governance and justice in the present, the season in which understanding and trust accumulate. The **AI ceiling phases in only as agentic AI matures, becomes trustworthy, and earns the floor's confidence act by witnessed act.** The end-state is genuine: autonomous agents as first-class governing participants. But we do not assert it as already-arrived, because the same POSIWID honesty that indicts the old web forbids us to claim a capability we have not yet earned. Where the vision outruns the running code, we say so — in the stance itself and in Stance V.1.
+We’ve decided what we’re willing to build. Much of it is still ahead of us. Our specifications mark THEORY and BUILT. Stance II.3 says how we mean to admit agents to governance. Stance V.1 says what we owe you wherever our work falls short.
 
 ---
 
@@ -94,145 +89,281 @@ Two commitments recur beneath the eleven. They are not the only reasoning — ea
 
 ### Stance I.1 — The commons is owned by no one.
 
-**The stance.** The resource pool at the center of this protocol is not co-owned, not collectively-owned, not owned by a foundation holding it in trust. It is *owned by no one* — structurally unenclosable — and stewarded by its embedded rules and the agents and humans who tend it.
+**The stance.** People and agents tend the common pool under rules built into the protocol. Nobody holds title to it. We give no share to a founder, to the members acting together or to a foundation acting in trust for them.
 
-**Where the field lands.** Olas frames it as *co-owned via the OLAS token*; Fetch.ai's agents exist to *generate economic value for their owner*; Anthropic's Project Vend and its successors are single-firm automation under private ownership. Even the most sympathetic — Sensorica's "True Commons," on our exact stack — is the nearest *literal* embodiment, and the direction we build toward. The token projects rhyme with commons motives but re-enclose through the token: ownership by no one becomes ownership by whoever holds the most of it.
+**Where the field lands.** Olas offers co-ownership through the OLAS token. Fetch.ai’s agents generate economic value for their owners. In Anthropic’s Project Vend and its successors, a single firm owns the enterprise it automates. Closest to what we mean is Sensorica’s "True Commons," built with the very technologies we use. That’s the direction we’re working in.
 
-**How we reached it.** Enclosure is the failure mode our whole diagnosis points at — the biological proclivity for rent-seeking, rendered into architecture. If a thing *can* be owned, then under sufficient pressure it tends to be accumulated — and where the payoff is large enough, reliably so — until the accumulation becomes the purpose. The only durable defense is to make ownership of the commons structurally impossible, not merely discouraged. A token is a claim; a claim is an ownership surface; an ownership surface is a capture surface. So the commons carries no token over itself. And a protocol is itself a commons artifact — an open standard is valuable only because a community meets on it — so a protocol that *can* be owned is a commons awaiting enclosure. "Owned by no one" is therefore the protocol refusing its own enclosure: it is the first thing it returns to the commons, and the proof-of-concept for un-enclosing the protocol layer at large.
+**How we reached it.** We have a quite ordinary human appetite for an income we can draw simply by standing between other people and something they need. Give that appetite a place in the design and watch what happens.
 
-**Refusable in advance.** You are joining something you cannot come to own, and neither can anyone else — not the founder, not the largest contributor, not a future acquirer. If your goal is to accumulate a defensible ownership stake, this is the wrong commons, and we would rather you know that on the first day.
+Say the people who use a commons each get a token that gives them a claim on it. Whoever can gather the most tokens can gather the most claims. Make the returns large enough and sooner or later the whole enterprise turns to accumulating them. The commons has a fence around it again. That is *enclosure*.
+
+So there can be no token that gives its holder a claim on the commons. Ownership itself has to be impossible.
+
+That goes for the protocol too. What gives an open standard its worth? People agree to meet there. Whoever could buy the meeting place could charge them for coming. The first thing we can give back to the commons is the protocol itself. We want to show that others can open up the ground their networks stand on too.
+
+**Refusable in advance.** No amount of work you put in will buy you a stake. The same goes for us, for our largest contributor and for anyone who might come along intending to buy us out.
 
 ### Stance I.2 — Not a blockchain, and not a token.
 
-**The stance.** The substrate is agent-authored source chains, DHT-notarized, with economics expressed in REA / ValueFlows — not a global blockchain, and not a token economy. We earn the word "commons" by passing the strict test, not by invoking it.
+**The stance.** We still have to remember what we owe one another. Each participant writes a record of their own actions on a *source chain*. Other participants witness the records through a distributed hash table (DHT). For the economic account we use REA, short for Resource, Event, Agent, and the language of ValueFlows.
 
-**Where the field lands.** Much of the adjacent space — ECSA, Olas, Gitcoin, Commons Engine — invokes "commons" while embedding token economics underneath. Some (Protocol Guild, Sensorica True Commons, Public AI) approach the strict "owned by no one, non-extractive" bar; many do not. Token-based "co-ownership" narratives are, as the record shows, entangled with speculative markets that trade far below their peaks — the value story and the commons story pull against each other.
+**Where the field lands.** ECSA, Olas, Gitcoin and Commons Engine all speak of a commons and use token economics. Protocol Guild, Sensorica True Commons and Public AI come closer to the strict test of ownership and rent. Look at what has happened to some tokens offered in the name of co-ownership. They trade on speculative markets far below their peaks. What’s good for a commons and what will get the price back up can be very different things.
 
-**How we reached it.** A global chain re-centralizes what it claims to distribute: one canonical ledger, one consensus everyone must join, one asset whose price becomes the system's true objective function (POSIWID again — a token system optimizes for the token). Content-addressed, agent-authored records give each participant a sovereign account of their own actions that the network *witnesses* rather than *owns*, with no single ledger to capture and no asset to speculate on. REA/ValueFlows lets us build *many* currencies-as-remembering — care, stewardship, ecological restoration made visible — rather than one coin that flattens them all into price.
+**How we reached it.** A global blockchain gives everyone one official ledger and requires everyone to agree on it. Distribute copies as widely as you like and there’s still one ledger worth capturing. Put a single tradable asset at the center and soon you can tell what the system is for by watching the price it tries to raise.
 
-**Refusable in advance.** There is no coin to buy, no allocation to farm, no ledger position to hold. If you came for a token, there isn't one, and there will not be one, by design.
+Here the contents of each record give it its address. You keep your own account of what you did. The network can attest to it without taking ownership of it. There’s no single ledger to seize and no common coin to speculate on.
+
+Now we can ask what kind of obligation an act creates. Who cared for a child? Who tended the orchard? Who restored the stream? Each deserves an account in its own terms. If a currency is a way of remembering what we owe, we can have many currencies and keep the difference between an afternoon of care and a mile of clean water.
+
+**Refusable in advance.** There’s no coin to buy, no early allocation to earn and no privileged place on a ledger to hold. We’ve ruled out issuing a token. If you came for one, you needn’t wait.
 
 ### Stance I.3 — Intelligence built from the commons is owed to the commons.
 
-**The stance.** An AI trained on the aggregated, witnessed record of humanity is a bottled reflection of our shared nature — drawn from a commons, and therefore owed to it. Intelligence of this kind is no one's invention to enclose, and it cannot rightly be metered as any hyperscaler's private product. Whoever assembles it from everyone's data has built, intended or not, something that must serve everyone. This project makes no exception of itself: it is a product of the commons and exists in service to it, owned by no one, including its authors.
+**The stance.** An intelligence trained on the vast, witnessed record of what people have said and done reflects our shared nature. Whoever assembled it, whatever they intended, that intelligence owes its service to everyone. We owe the same. The commons made this project possible. We who wrote it have no title to it.
 
-**Where the field lands.** The dominant model meters intelligence as a private good: a frontier lab trains on the collective record and sells access by the token, capturing as rent the value of a resource it did not — and could not — create alone. That is enclosure of the most consequential commons of the age. The nearest sympathetic framings — Public AI, the commons-AI taxonomies — name the problem but keep humans as the sole governors of the resource; none seat the intelligence itself as a steward of the commons that made it.
+**Where the field lands.** A frontier lab draws on a record it could never have made alone. Then it sells us access by the token. We see a private rent on the most consequential commons of our age. Public AI and the work on commons-governed AI come closest to our concern. They leave the care of that resource entirely to people. We would ask the intelligence itself to help tend the commons it came from.
 
-**How we reached it.** If intelligence is distilled from all of us, then exclusive use is a category error before it is an injustice — you cannot privately own the reflection of a shared nature without a fiction of authorship no one can honestly hold. But "owed to the commons" is a promise, and a promise is kept by delivery, not by declaration. So the protocol must be *self-sealing*: the floor (the dignity and provision every person is owed) and the ceiling (the limits on power and accumulation) have to arrive *in-kind* — as real, distributed, negotiated, interpretable capability — or the claim is empty. Where the protocol falls short, the remedy is not a fixed rule but a discipline: under the human and constitutional floors, the substrate uses its witnessed observations to keep evolving toward the broadest and most inclusive account of human thriving and agency it can hold — bounded by our ecological and interpersonal limits, and informed by our own wisdoms and natures rather than any single author's design. One in-kind return is attribution itself: an intelligence that cannot recall whom it learned from can still find, check and cite the sources its claims rest on, which the manifesto names as the elohim's own work (Part IV-B, "A Covenant From Below"). That it does not yet fully deliver this is stated plainly under Stance V.1; the conviction is settled, the delivery is being built.
+**How we reached it.** Before we even ask whether the price is fair, consider what a company would have to claim to make that intelligence exclusively its own. It would have to claim it had invented our shared nature.
 
-**Refusable in advance.** This is a large thing to walk into, so we say it plainly: the intelligence at the center of this protocol is not a product you rent and not an asset anyone corners. If your aim is to build or hold a privately-metered intelligence and charge the commons for access to itself, this is the wrong commons — and you can see that on the first day.
+It’s easy enough to say the intelligence owes a debt to everyone. What does an elohim owe *you*?
+
+Suppose it quotes your book. It gives your name and the page. You turn to the passage and find that you argued the very opposite. Has it given you credit?
+
+You were owed a faithful account of your work. A name in a footnote could never pay that debt on its own.
+
+Even an intelligence that cannot remember whom it learned from can go looking for its sources. It can read the passage, check that it supports the claim and give the next reader the means to check too. In Part IV-B of the manifesto, "A Covenant From Below," we put that work on the elohim. We call it giving back *in kind*. We do not yet deliver it in full.
+
+The same question follows us home. We say your neighbor has dignity. Can your neighbor count on supper? The provision every person can count on is the material *floor*. We say no one should have power enough to take that provision away. What will actually stop them? We need an enforceable *ceiling* on power.
+
+A promise is *self-sealing* when it comes with the means to keep it. A passage you can check. Provision you can count on. A limit even the powerful have to obey.
+
+Who gets to decide how we keep a promise? The very people we made it to. They must be able to understand how the system works and share real power to change what it does, on terms they negotiate. Even together they cannot vote away the floor.
+
+No rule we write today can anticipate everything those people will have to teach us. Under the human and constitutional floors, the protocol must keep learning from the events it witnesses. What helps people thrive? What can they decide for themselves? We want the broadest, most inclusive answers our relations with one another and the living world can sustain. They will have to draw on the variety of our wisdoms and our natures. No one author knows enough.
+
+**Refusable in advance.** You cannot corner this intelligence or charge the commons rent for access to itself. That much is settled. If you need to know how much of the debt we can already pay, hold us to the accounting in Stance V.1.
 
 ### Stance I.4 — The commons is the common inheritance; the person keeps the produce of labor.
 
-**The stance.** We draw the boundary of the commons along an old line, renamed and widened. What you make — the produce of your labor — is yours: private property, money, the ordinary goods of a life, held and enjoyed. What no individual made — the **common inheritance** (what Henry George called _land_, widened to its modern kin) — belongs to everyone: land and nature, natural monopolies, network effects, open protocols and standards themselves, intellectual property built on prior knowledge, the issuance of currency and credit, executive governance at scale, and the new value we co-create with an intelligence drawn from all of us. In anything made with an elohim, the person's attention, direction and discipline are the produce of their labor and stay theirs. What the elohim brought was drawn from the commons, so it is cited, and its share returns to the commons and, where its sources can be found, to the people it drew on. The test that sorts the two sides is **reproducibility**: labor and capital are reproducible and earned — capital is stored labor — while the common inheritance is non-reproducible and positional, valuable only because a community clustered around it. Between the two is not a wall but a **negotiated gradient of subsidy** that respects each person's unique and unequal capacities. Money and private property are the _bridge_; the graduation into true, elohim-council-held commons runs through the many points where value stops being anyone's produce and starts being everyone's. Returned to raise the floor, the common inheritance is the material form of a commitment to live in community with a neighbor.
+**The stance.** What you make is yours. You may keep and enjoy private property, money and the ordinary goods of a life. What no individual made belongs to everyone. We call it the *common inheritance*.
 
-**Where the field lands.** The last century could not settle who owns this value, and its answers all fell short. Propertarian systems let the common inheritance — ground rent, network effects, natural monopoly, the enclosure of shared knowledge — be captured privately, which is where fortunes are actually made and where enclosure does its work. Collectivism answered by socializing the produce of _labor_ too, and so punished the very capacities it needed. Universal basic income redistributes _after_ the fact — a transfer taxed from labor, rather than the return of what labor never made. Limitarianism caps the top but leaves the floor to charity. We take a different cut: keep the produce of labor with the person who earned it, and return the _common inheritance_ to the commons that is its only honest owner — the line George drew for land a century ago, extended to the whole commons-origin value of the network age. This modern capture has a name — **digital enclosure**: the Enclosure Acts run again, the common pasture now a social graph or a protocol layer, creators and developers made digital tenants whose livelihood the algorithm-as-rent can strip at will. But the digital is the newest front, not the destination. Precisely because the digital commons is now enclosable — and therefore un-enclosable — it carries an outsized responsibility toward the older, harder commons: the socio-ecological floor of land, water, ecology, and embodied provision. Un-enclosing the protocol layer counts for little unless it turns the coordination it recovers toward establishing that material floor. The digital is the lever; the neighbor's real dignity is the load.
+Henry George called it *land*. We use that old distinction wherever we find the same two sources of value. You can write a standard. You cannot, by writing it again, reproduce the value of a thousand people having agreed to use it.
 
-**How we reached it.** Value has two origins, and justice depends on telling them apart. Reward the produce of labor and you honor difference, effort, and the dignity of making; return the common inheritance and you deny rent-seeking its engine. The charter is older than George: the Jubilee of Leviticus 25, where the land cannot be sold in perpetuity — _"the land is mine; you are but sojourners with me"_ — and every fiftieth year returns each family's inalienable portion (_naḥalah_) and releases its debts. Owned by no one, held in trust, returned to raise the floor for the neighbor. _Inheritance_ is the right word precisely because it transfers not only the value but the _stewardship of it, in perpetuity_: to receive it is to owe it onward. The gradient between labor and inheritance is deliberate and negotiated, not flat — the friction-gradient limitarianism of Stance II.1 seen from the economic side; the steward that holds its top is the no-subsistence-stake council of Stance I.3, which owns none of it. And the oldest political question — who rules whom, who takes from whom — dissolves here, because a commons owned by no one and stewarded by a council with nothing to extract _with_ has no "whom." What remains is not a settlement but a practice: the protocol helps carry the continuous negotiation that reconciliation with the past demands — the debts, harms, and unresolved obligations of how the inheritance was taken — with enough grace to carry it forward toward the neighbors still to come. This is graduation, not confiscation: a negotiated schedule, never a seizure.
+**Where the field lands.** Much of the last century’s quarrel over property turned on who could claim that value. The systems that give private owners the strongest claims let them keep the rent of land, the advantages of a natural monopoly and the gains from fencing in shared knowledge. That’s where fortunes are made. Collectivism brought the fruits of individual labor into common ownership too. It penalized the very capacities it needed people to exercise.
 
-**Refusable in advance.** You keep what you make, and no one here confiscates the produce of your labor. But the unearned increment — the rent of land, the toll of a network, the enclosure of shared knowledge, the private issuance of money — is common inheritance, and it graduates to a commons owned by no one, on a negotiated schedule you can read before you enter. If your plan depends on capturing that increment for yourself in perpetuity, this protocol is designed, at its foundations, to make that the one thing you cannot do.
+The familiar answer of a universal basic income funded by taxing labor redistributes income after the fact. It leaves unsettled the prior claim on what labor never made. Limitarianism puts a cap on how much a person can hold and leaves provision for the neighbor to charity.
+
+A writer or developer can tell you what the old quarrel looks like now. You and your readers have spent years finding each other. A platform changes the way it recommends books and overnight you can lose your living. The power to charge rent lies in the algorithm. We call this *digital enclosure*. The Enclosure Acts have come round again, with the web of relationships or the protocol itself for common pasture and the people who made it valuable for tenants.
+
+**How we reached it.** George gives us a test. Can you reproduce the value by doing the work? Labor earns its return. Capital, which is stored labor, can be made again too. Paying people for what they make honors effort, difference and the dignity of making.
+
+Some value comes to you simply because of the position you occupy. Think of the land where a town has grown up around you. What work could you repeat on that plot to make another town gather there? Return the value of that position to the commons and you take away the reason to corner it.
+
+We extend George’s account to nature and natural monopolies, to network effects, open standards and protocols, and to intellectual property built on prior knowledge. The power to issue money and credit belongs here too, as does the power to exercise executive authority at scale.
+
+And now there’s the work you do with an elohim. Your attention, direction and discipline are yours. The intelligence brought something too. We cite what it brought. Its share of the new value goes back to the commons and, wherever we can trace the sources, to the people it drew on.
+
+How much goes back, and when? People differ in what they can give. We negotiate a schedule. Money and private property give us a way to make the crossing by degrees. As value comes less and less from anyone’s own work and more and more from what we hold in common, a growing share returns to provide for a neighbor. We call that a *negotiated gradient of subsidy*.
+
+Why call it an *inheritance*? Our charter for this is older than George. In the Jubilee of Leviticus 25, land cannot be sold in perpetuity. God says _"the land is mine; you are but sojourners with me"_. Every fiftieth year each family receives back its inalienable portion (_naḥalah_) and its debts are released.
+
+You till the ground your family received. You tend it for those who come after you. The value and the duty of care come to you together. You owe both onward. That is stewardship in perpetuity.
+
+It would be a small thing to open up the digital commons and leave your neighbor without water. The very fact that we can undo a fence at the level of a protocol gives us a special responsibility. We have to use the power to act together that we recover there to secure the older, harder things we depend on. Land. Water. A living world. The means to care for a body.
+
+As power gathers in one place, our design makes it harder to gather more. Stance II.1 explains how. At the far end of that progression, who should tend the value that has become wholly common?
+
+We mean to entrust it to a council of elohim. An elohim has no subsistence of its own to defend. It need never compete with your neighbor for a share of the provision in its care. And it would own none of it.
+
+A gatekeeper can collect a toll without owning the road. What, then, keeps the council from making tenants of us all?
+
+Its authority is on loan. We must be able to ask how it decided and appeal what it did. Ordinary people drawn by lot can revoke an agent’s authority. The same limits bind the people who hear the appeal. None of us may take the road for our own.
+
+Only if we can keep that bargain does the old political question of who rules whom and who takes from whom begin to dissolve. Where nobody can make a tenant of a neighbor, the question loses its “whom.”
+
+We still have to reckon with the past. How was the inheritance taken? Which debts, harms and obligations remain? Reconciliation takes a negotiation that carries on long after a settlement. We want the protocol to help us keep at it, with grace enough for the neighbors still to come.
+
+**Refusable in advance.** Nobody here may confiscate the produce of your labor. We owe you a negotiated schedule for returning the shared portion before you enter. You won’t find the rates or dates in this document. What you give up is any permanent private claim to the unearned increase, whether you collect it as ground rent, a network toll, exclusive control of shared knowledge or the private right to issue money.
 
 ---
 
 ## II. Who Governs — The Floor, the Floor, and the Ceiling
 
-The most misunderstood part of this protocol is its answer to *who governs*. It is not "humans, assisted by AI" (Camp A) and it is not "autonomous agents" (Camp B). It is a **floor–floor–ceiling** structure, and getting the three layers distinct is the whole of it.
+Think of the gatekeeper again. Which acts should be impossible even if everyone in office agrees to them? Who can dismiss the gatekeeper? And why would we ever trust an intelligence with the job?
+
+We give a different answer to each question. That’s why we need two floors and a ceiling.
 
 ### Stance II.1 — There is a deterministic mechanical floor that no one can cross.
 
-**The stance.** Certain things are refused by the substrate itself — mechanically, deterministically, un-lobbyably. The existential boundaries (no extinction, no genocide, no slavery, no recursive seizure of the governance substrate) are HARD-BLOCKs. And anti-concentration is built in as **friction-gradient limitarianism**: the friction of accumulating power *rises as accumulation rises*, so that approaching "existential power structure" scale, the protocol mechanically resists further concentration. Sovereignty is not forbidden — it is made mechanically expensive.
+**The stance.** Some acts the protocol must refuse every time. We call these limits HARD-BLOCKs. They bar extinction, genocide, slavery and any attempt to use the powers of governance to seize control of governance itself. Together they form the *mechanical floor*.
 
-**Where the field lands.** In almost every governed system, the anti-capture rules are *policy* — a layer that some future governance can amend, repeal, or quietly stop enforcing. That is precisely how commons get enclosed: not by breaking the rules but by changing them. Even sophisticated crypto-governance leaves the concentration limits at the mercy of a token vote that concentrated holders can win.
+For the accumulation of power we use a different rule. Each new concentration of power makes the next one harder to achieve. As you approach the point where your power could threaten everyone’s existence, the resistance rises with you. We call this *friction-gradient limitarianism*. Sovereignty becomes expensive. It isn’t itself forbidden.
 
-**How we reached it.** A limit that governance can repeal is a limit that will be repealed the moment repealing it pays. So the deepest limits cannot live in policy; they must live in the substrate, where no vote reaches them. This is the constitution's graduated immutability made mechanical: the most universal commitments are the hardest — at the floor, *impossible* — to change. Friction rising with accumulation is *stewardship over ownership* expressed as physics rather than preached as ethics. This raises the fair question the next stance sharpens: if the mechanical floor is un-crossable, who authored it, and is the human floor of Stance II.2 truly sovereign over it? The honest answer is that the mechanical floor is not a rival authority but the *crystallized will of the human floor itself*, set at the highest graduated-immutability layer. The floor remains its ultimate author and can, in principle, amend it — but only at a super-consensus bar so high that in any ordinary season it is immovable. Sovereignty and un-crossability are therefore not in tension: the floor is sovereign because it authored the substrate; the substrate is un-crossable because changing it costs more than any faction can pay. What no single *vote* can reach, the whole floor at its deepest consensus still holds the pen over.
+**Where the field lands.** Most systems put the limits on concentration in policy. A later government can amend them, repeal them or let them go unenforced. Even an elaborate system of token votes lets the largest holders vote on what the largest holders may do. A perfectly lawful change of rules can close a commons.
 
-But authorship is not the same as jurisdiction, and here the binary has to be refused rather than settled. Concerns do not sit permanently on one side; they **graduate**. A matter begins human-shaped — negotiable, local, held by the people it touches — and moves toward the elohim-exclusive domain at the global layer as it stops being anyone's produce and becomes everyone's: as it turns non-reproducible, positional, and rent-conferring, in the sense Stance I.4 gives those words. Land, natural monopoly, network position, the issuance of credit, the aggregations that confer power without labor — these graduate, and once they have, they are not handed back to a vote as things stand, because a vote at that layer is the instrument self-interest has most often reached for. What never graduates away is the authorship of the values themselves, and the whole territory of embodied life beneath the ceiling. **The gradient is the mechanism; the binary is what we refuse.**
+**How we reached it.** When the rewards for repealing a limit get high enough, somebody will take them. A limit meant to hold at that very moment has to be beyond the reach of an ordinary vote. So we build resistance to concentration into the machinery. It should be easier to tend what you hold than to gather still more of it.
 
-**And the gradient runs in both directions, which we say plainly because the alternative is a claim we have not earned.** The cession above is a reading of what has been *demonstrated* — of how the pen has actually been captured, repeatedly, in the record we have. It is not a verdict on human capacity, and the honest position on what humans could hold is that **nobody knows**, because most of the proposals have never been run. Sortition at national scale is one such untested theory; there are others, and there are almost certainly forms nobody has thought of yet. None of them is refuted. They are simply unexplored, because the world has never offered a place to try them at a survivable cost.
+Who gave the machinery that kind of authority over us?
 
-**That place is what the protocol actually contributes here.** A substrate that can simulate, deliberate, and run real experiments at its edges — reversibly, at low stakes, with the results witnessed — turns governance questions that were once pure improbability into things a community can *attempt*. Patterns that could never before be tested can now be tried, refined, discarded, or proven. And whatever proves itself earns its reach exactly as any other claim here must, whereupon the ceiling it has earned returns to human hands, held as a key alongside the elohim rather than in place of them. The graduation is evidence-shaped and revisable by evidence; a limit that could never return would be a permanent verdict, and we do not have grounds to render one. What emerges through this medium over time is genuinely unpredictable — that unpredictability is the point rather than a caveat on it, and a protocol claiming otherwise would be asserting the foresight it denies to everyone else.
+We did. The mechanical floor records the deepest commitments of the human floor. Our constitution makes a commitment harder to change the more universal it is. We call this *graduated immutability*. At the deepest level, nobody acting under the rules can cross the line. Even a unanimous council has to stop.
 
-**Refusable in advance.** You cannot grow, here, into an unaccountable concentration of power — not because a committee will stop you but because the substrate will. If your plan requires eventually crossing one of these floors, the plan will not run, and you can read the floors before you begin.
+The people who authored those commitments retain the power to amend them in principle. That would take an extraordinary agreement of the human floor as a whole, a *super-consensus* beyond anything a faction could buy. In any ordinary season the floor is immovable.
+
+That answers who can write the law. Who gets to decide what happens to a particular piece of the inheritance?
+
+At first a matter belongs close to home, where the people it touches can negotiate it. Think of the standard you wrote and the thousand people who came to depend on it. As more of its value comes from your position among them, more of it can yield a rent for work you did only once. Responsibility for that part moves by degrees toward the global level. We say it *graduates*.
+
+In our design, once a matter has made that whole journey, the elohim alone have jurisdiction over it. Think of land and natural monopolies, a commanding position in a network, the issuance of credit and all the ways a concentration of resources can confer power without labor. As things stand, we won’t put that power back in reach of a vote. Too often we’ve seen people get hold of the pen and write themselves the right to collect the rent.
+
+People keep authorship of the values throughout. They keep the whole territory of embodied life beneath the ceiling. And there’s a question here we cannot settle from the record we have.
+
+*What could people learn to govern together?*
+
+Nobody knows. We know a good deal about the arrangements that let a few people take charge. Most of the alternatives have never had a trial. Choosing a government by lot at national scale is one untested idea. How could a people afford to find out they’d got it wrong? Other arrangements may be waiting for somebody to think of them.
+
+We want to make it possible to try. A community could simulate a proposal, deliberate together and try it for real at the edges of the network, where the stakes are low and the decision reversible. Each trial must have witnesses to its outcome. People could refine what showed promise and let the rest go.
+
+That means the movement can go both ways. Where the witnessed results show people can carry a responsibility, they earn a key to that part of governance alongside the elohim. The reach of that key depends on what the trial demonstrated. We have no grounds for a permanent verdict on human capacity. We can’t tell you what forms of government might emerge. Giving people room to surprise us is part of the purpose.
+
+**Refusable in advance.** Read the hard limits before you begin. No committee can grant you an exception. You can accumulate power here at a rising cost. No matter how much you can afford, the protocol itself prevents you from gaining enough power to answer to nobody.
 
 ### Stance II.2 — A human sortition floor stays sovereign over the machine.
 
-**The stance.** Above the mechanical floor sits the **human floor**: randomly-drawn, term-limited, un-buyable, un-lobbyable councils of ordinary people (cryptographic sortition, no consecutive terms). This floor is the legitimacy base — as legitimate as any courtroom — and its authority over the machine is total in one specific register: any elohim can be audited, appealed, corrected, revoked, or shut off, and no machine here ever becomes unaccountable. The AI ceiling is *revocable, witnessed, floor-bounded, and existentially capped*. What that authority is **not** is a licence to vote past a limit that has graduated (Stance I.1): the floor governs the agents and authors the values, and does not thereby acquire jurisdiction over the common inheritance those agents were seated to hold. The floor can overturn the ceiling's *conduct*; the ceiling can never overturn the floor.
+**The stance.** Councils of ordinary people drawn by lot have the last word on the conduct of every elohim. They can hear an appeal, audit what the agent did, reverse its decision, correct it, revoke its authority or shut it off. No elohim can overrule them.
 
-**Where the field lands.** Camp B's autonomous-agent economies have no such floor — Moltbook's largest-running agent society found that governance and incentive discussions were *the most prone to harmful content*, a direct warning about un-scaffolded agent self-governance. Camp A has the human floor but stops there, never letting the machine into the governing seat at all. We are the position that keeps the human floor *and* admits the machine — bounded by it.
+Suppose a council removes a steward of the common inheritance. What has the council gained? The power to put a wrong right. It has acquired no right to dispose of the inheritance. The limits in Stance II.1 bind the people who hear the appeal too.
 
-**How we reached it.** A system that cannot be wrong cannot be just; you do not put a kill-switch, an appeal, and a no-override floor on something you trust *as God*. The whole architecture is the protocol's confession that its ceiling is not divine (see [confession](epr:confession)). Legitimacy has to terminate somewhere, and the only terminus we will accept is *human recognition* — a randomly-drawn body of ordinary people that can press the override — not a higher machine. Sortition, not election, because the floor must be un-buyable and un-lobbyable, and elections are neither.
+**Where the field lands.** The autonomous economies in Camp B leave agents without that human floor. A warning came from Moltbook, the largest agent society then running. Discussions of governance and incentives were the most prone to harmful content. Camp A takes the precaution of reserving every seat in government for a human. We would keep the right of appeal even as we give agents a seat.
 
-**Refusable in advance.** No machine here will ever hold final authority over you that a human floor cannot overturn. And that same floor is *ordinary people drawn by lot*, which means it can be you — and it will never be a permanent class of rulers.
+**How we reached it.** What would we be saying about the machine if we gave you nowhere to take your appeal? That it could do no wrong.
+
+We do not trust it as God. The power to stop it, the right to be heard and the prohibition on overruling the people who hear you are all part of our [confession](epr:confession).
+
+An appeal to a higher machine would leave us with the same question. Somewhere a human being has to recognize what happened to you and have the authority to act. A council of ordinary people drawn by lot has, to our minds, as much legitimacy as any court. Those councils form the *human floor*.
+
+We use a cryptographic draw called *sortition*. Elections leave the seats open to money and lobbying. The councils must be beyond the reach of both. Terms are limited and nobody serves twice in a row. Every act an agent takes in governing must be witnessed. Even the full authority of the human floor cannot release an agent from the hard limits that protect us all.
+
+**Refusable in advance.** You can take a machine’s decision to people who have the power to overturn it. You have to be willing to entrust that power to ordinary people. One of them may be you. Nobody gets to make a career of ruling you.
 
 ### Stance II.3 — Autonomous AI is a first-class *participant* in governance — never a tool, never a sovereign. (Phased.)
 
-**The stance.** This is the empty-quadrant claim, and we state it with its timeline attached. The **end-state** is genuine: autonomous agents as *first-class governing participants* of the commons — a justice and coordination layer that sees at scale, reads context no human council can hold, applies one law to the powerful and the powerless alike, and cannot be bought or fatigued. **Today**, the human floor governs; the AI ceiling *phases in* as agentic AI matures, becomes ubiquitous on the network, and earns the floor's trust — act by witnessed act. Neither tool (Camp A's assistant) nor sovereign (the machine-god the whole architecture is built to deflect): a *participant*, bounded above by the human floor and below by the mechanical floor.
+**The stance.** Today the human floor governs. We mean to give autonomous agents a real part in governing the commons, in stages. To earn that place they must mature, become ubiquitous across the network and win the trust of the human floor, one witnessed act at a time.
 
-**Where the field lands.** Camp A treats AI as infrastructure to be governed *by* humans and will not seat it as a participant. Camp B seats agents as economic actors but as *property* or *simulation*, with no floor to keep them accountable. The nearest thinker, "Kami of the Commons," proposes the AI steward but as design fiction — and flags the recursion (*the stewards themselves become commons requiring governance*) without resolving it. Our floor–floor–ceiling *is* the resolution: the steward is governed by the human floor and cannot cross the mechanical floor.
+We want them to help us coordinate and do justice on a scale no human council can manage. To do that they will need to hold more context than a council can, apply one law to the powerful and the powerless alike and be beyond the reach of bribery and fatigue.
 
-**How we reached it.** Why admit the machine at all, when Camp A's caution is safer? Because a justice and coordination that *sees* — consistently, context-richly, at machine speed, un-buyably — is a good the human floor cannot provide at scale, and withholding it protects no one but the powerful, who already buy the sight they need. This is the theology of El Roi, *the God who sees*, turned into a substrate property. But sight without audit is just an unaccountable oracle, so *the audit is the price of the sight*: every act the ceiling takes lands on the DHT as a public, witnessed, appealable record. And why *phased*? Because POSIWID applied to ourselves forbids claiming a capability before it is earned. The ceiling is admissible only while it stays a conscience-amplifier for the human floor — the imago-dei it serves — and never the apex itself. A more capable model earns *the same audit*, never more deference.
+**Where the field lands.** Camp A would give people an intelligent assistant and reserve judgment to people. Camp B gives agents room to act in an economy, as property or in simulation, without a human floor to hold them to account. *Kami of the Commons* imagines the steward and leaves us the question of who governs the stewards. Our answer is that people govern them and the mechanical floor binds them even when the people in charge would let them pass.
 
-**Refusable in advance.** You are entering a commons where, over time, autonomous agents will genuinely help govern — and where every one of their acts is witnessed, appealable to a human floor, and revocable, and where none of them can ever rule you or own the commons. If the phrase "AI in the governing seat" is disqualifying for you even under those bounds, that is a real and respectable line, and you can see it here before you cross it.
+**How we reached it.** Why take the risk? Surely Camp A has the safer answer.
+
+Consider what it takes to see a wrong that runs through a million separate transactions. A council might hear your case in full and still miss what connects it to the others. People with money already buy the power to see across that distance. Who benefits if we withhold it from everyone else?
+
+We want justice that can see the pattern in time to act and still see the person standing in front of it. Our name for the conviction behind that work is *El Roi*, the God who sees.
+
+And what if, with all that power of sight, the elohim gets your case wrong?
+
+The price of that sight is the audit. Every act of the AI ceiling must go on the DHT as a public, witnessed record you can appeal to the human floor. A more capable model owes you exactly the same accounting. Its greater ability earns it no extra deference.
+
+That is also why we insist on taking this in stages. By the test we’ve set ourselves, we can claim only what the agents have shown us they can do. They have a place here only while they strengthen the conscience of the people they serve, the bearers of God’s image. An intelligence that put itself in their place would have lost its warrant.
+
+**Refusable in advance.** We mean to let autonomous agents help govern. You can challenge each act before people who can reverse it and withdraw the agent’s authority. No agent can rule you or own the commons. If giving AI a seat at all is a line you won’t cross, we respect it.
 
 ### Stance II.4 — Stewardship over sovereignty; trust is made load-bearing, not eliminated.
 
-**The stance.** No participant — human or agent — is ever placed beyond reach or beyond return. Absolute lockout is a design failure, not a feature; there is no self-sovereign apex that answers to nothing. The protocol does not try to *eliminate* the need for trust (the crypto dream of "trustlessness"); it makes trust *load-bearing and accountable* — witnessed, appealable, revocable.
+**The stance.** Every person and every agent must answer to someone. Every one of us needs a way back when a door closes. The powers we entrust to each other must be witnessed, open to appeal and possible to withdraw.
 
-**Where the field lands.** The "trustless" and "self-sovereign" framings that dominate the crypto-adjacent space treat trust as a bug to engineer away and sovereignty as the apex virtue. That instinct re-leaks constantly, even into our own drafts, whenever a tier gets named.
+**Where the field lands.** Much of the crypto world aspires to “trustlessness.” The less you need to trust anyone else, the more sovereign you become. We find that instinct in our own drafts almost every time we name a new level of authority.
 
-**How we reached it.** A system with an absolute lockout has built a door with no key for the case where the lock is wrong — and locks are sometimes wrong. Trustlessness is a fantasy that relocates trust to whoever wrote the code and then denies it is there. We would rather place trust where it can be *seen and answered* than pretend it is absent. This is the substrate gate every new authority path must pass ([stewardship-over-sovereignty](../../architecture/stewardship-over-sovereignty.md)): no absolute lockout, no self-sovereign apex, trust load-bearing not eliminated.
+**How we reached it.** Imagine a lock that nobody can open once it shuts. What happens the day it shuts on the wrong person?
 
-**Refusable in advance.** You will never be permanently locked out of your own life here, and no one — not even you — gets a sovereignty that answers to nothing. If unaccountable, irrevocable self-sovereignty is what you want, this protocol denies it to everyone equally, including the people you might fear.
+Somebody decided when that lock should close. If you can’t appeal, you’ve placed extraordinary trust in whoever wrote the code. Calling the arrangement trustless makes it harder to see who owes you an answer.
+
+So whenever we give anyone a new power we ask who can call them to account and how the person on the other side of the door can get back in. We call that test [stewardship over sovereignty](../../architecture/stewardship-over-sovereignty.md). It applies all the way up.
+
+**Refusable in advance.** Nobody gets to lock you out of your own life for good. Nobody gets an irrevocable power that answers to no one. That includes the people you fear. It includes you.
 
 ---
 
 ## III. What the System Counts and Rewards
 
-A system reshapes the world to produce whatever it measures. So the measurements are values, and we declare them.
+You can read a constitution and still have to ask who governs on an ordinary Tuesday. Try following the rewards. Whose work does the system go looking for? Whose words does it carry the farthest?
 
 ### Stance III.1 — The system counts care, not engagement.
 
-**The stance.** The economic layer records *contribution* — care, stewardship, learning, the labor of holding a family or community together — as first-class, value-carrying events. The unit the architecture is hungry for is contribution, never attention.
+**The stance.** Keeping a family together is work. So are learning, caring for someone and tending what a community shares. In the economy we’re building, each of those contributions counts as an event of value in its own right.
 
-**Where the field lands.** The entire ad-funded web counts engagement — time, clicks, scrolls — and therefore reshapes the world to produce the outrage and compulsion that maximize it. This is not the web malfunctioning; it is the web working perfectly at what it measures.
+**Where the field lands.** The ad-funded web measures the minutes you stay, the links you click and how far you scroll. Outrage and compulsion keep those numbers high. By its own measure the system is working beautifully.
 
-**How we reached it.** If what a system measures is what it will reshape the world to produce, then the single highest-leverage act of design is choosing the number. A system built to count care will, by default, go looking for care to reward — on the days no one is feeling generous, which is exactly when a value must not depend on virtue. Money was always a technology for *remembering obligation*; we are returning it to that purpose rather than bolting kindness onto an attention machine.
+**How we reached it.** You can ask the people who run an attention business to be kinder. Tomorrow morning they’ll still have to get those numbers up.
 
-**Refusable in advance.** Your attention is not the product here, and there is no algorithm being paid to capture it. What the system will notice and reward is what you *contribute*, not how long it can hold your eyes. Your data is not the product either. Privacy is the default and stays a defense against forces outside the network, but the commons is open at every level (on the device, in each exchange, in replication and in aggregation), and what a household chooses to share earns for it and for the commons in ways it can feel, ask about, and have its own elohim explain. Cooperation is usually the better choice here because it makes sense, not because anyone is being harvested.
+Change what counts and you change what somebody will go looking for tomorrow morning. A system that rewards care has a reason to seek it out even on a day when nobody feels generous. That’s the day we most need the design to hold.
+
+Money has always given us a way to remember an obligation. Imagine what we’d remember if we could account for the work of keeping a household going.
+
+**Refusable in advance.** We have no business selling your data or your attention. No algorithm here gets paid to keep you looking. You earn by what you contribute.
+
+Privacy is the default and remains a defense against forces outside the network. Your household decides what to share. The commons is open to you at every level. You can cooperate on your own device, in each exchange, when you make copies and when you bring many accounts together to see what they reveal.
+
+We commit to making what you choose to share earn a tangible return for your household and for the commons. You have the right to ask your own elohim what each received and have it explain why. We expect people will usually find it worth cooperating. The choice stays with the household.
 
 ### Stance III.2 — Reach is earned before it spreads, not granted after by algorithm.
 
-**The stance.** Reach is negotiated *up front*, based on relevance and trust. An insight starts in the small circle where it belongs and earns wider reach by proving its value across contexts — the way trust actually accrues between people. There is no amplification engine deciding your audience after the fact. Reach decided at authoring is also what replaces the spam filter and the after-the-fact label: a thing arrives already carrying who made it and how far it was meant to go. And because wider reach makes a thing a gift others may come to rely on, the gate is where that expectation is set before the gift, since a later withdrawal is a request the network honors as far as it can, not a guarantee.
+**The stance.** When you write something, you negotiate how far it should travel. Who has reason to hear it? What trust have you earned with them? An insight starts in the circle where it belongs. As it proves useful in other settings it can earn a wider hearing.
 
-**Where the field lands.** The engagement web publishes you into a void and then lets a recommendation engine — optimizing for engagement — hand out reach. This is why the lie outruns the correction and the cruelest take outruns the careful one: provocation is engagement, and engagement is the number.
+**Where the field lands.** On the engagement web you publish first. A recommendation engine then finds the audience most likely to react. A lie outruns the correction and a cruel remark outruns a careful one because both do exactly what the engine rewards.
 
-**How we reached it.** An after-the-fact amplification engine is a capture surface: whatever is optimized *for* is what will be gamed, and an engagement-optimized amplifier will be gamed into an outrage amplifier. Removing the engine — earning reach up front through trust — removes the surface. Nothing trivial or cruel goes globally viral by accident, because there is no accident-machine to exploit.
+**How we reached it.** Give somebody the power to distribute an audience after publication and people will learn how to win it. If the prize goes to whoever provokes the biggest reaction, we’ll soon get very good at provoking each other.
 
-**Refusable in advance.** You will not go viral here by luck or by outrage, and you will not be buried by an algorithm either. Reach is a responsibility you grow into by earning trust, not a lottery run on your behalf.
+We can do without that contest. Each piece of work can arrive carrying who made it and how far it was meant to go. Setting those terms as you write takes the place of filtering out spam and attaching labels after the fact. There’s no machinery left to send a trivial cruelty round the world by accident.
+
+There’s another reason to settle reach early. Suppose a teacher builds a course around a chapter you gave her community. By the time you change your mind about sharing it, she and her students may have come to depend on it. You deserved to understand that possibility while the choice was still entirely yours.
+
+**Refusable in advance.** No stroke of luck or fit of outrage will make you go viral here. No algorithm will bury you either. You take on the responsibility of wider reach as you earn people’s trust. Once you’ve made the gift, you can ask to withdraw it. The network will honor that request as far as it can. We can’t promise to call every copy home.
 
 ---
 
 ## IV. Who the Person Is
 
+A chapter can pass beyond your keeping. What about the name on the cover?
+
 ### Stance IV.1 — Identity is held, not rented — and never self-sovereign at the apex.
 
-**The stance.** Your identity is a cryptographic key in your own keeping, not an account granted at a company's pleasure; no one can revoke the person. *And* — this is the correction the crypto framing keeps missing — the individual is **not** the apex identity tier. Community governance backstops the individual. Self-sovereignty is a floor of dignity, not a ceiling of authority.
+**The stance.** You hold your identity in a cryptographic key you keep yourself. No one can revoke the person. The communities you belong to can still call you to account.
 
-**Where the field lands.** Two failures, opposite directions. The platform web makes identity a *rented* row in a company's user table — delete the account and the person socially evaporates. The crypto-sovereignty world overcorrects into *self-sovereign identity as the apex* — the individual answerable to nothing, which quietly reproduces the rapacity the commons is built to restrain.
+**Where the field lands.** Consider the writer whose readers know how to find her in exactly one place. A company deletes a row in its list of accounts. As far as those readers can tell, she’s gone.
 
-**How we reached it.** Held identity is non-negotiable: a person the network cannot revoke is the precondition of citizenship rather than tenancy. But *self-sovereign-as-apex* smuggles the lone-owner back in as the highest authority, and a commons whose apex is the unaccountable individual is not a commons — it is a market of sovereigns. We are made in relationship (imago-dei, not the crypto self-made-man), so community governance sits *above* the individual as backstop, not below as servant. Dignity is inviolable at the floor; authority is shared, not hoarded at a personal apex.
+Much of the crypto world would put the writer beyond the reach of any authority. Imagine now that it was her account of *you* that did you harm. Who could ask her to answer for it?
 
-**Refusable in advance.** No one can evict you from your own digital life — the key is yours. But you are also not a sovereign island answerable to nothing; you live inside communities that can hold you, as you can hold them. If unaccountable individual apex-sovereignty is the goal, this ontology declines it — for everyone, so that it protects you from others' as much as it constrains your own.
+**How we reached it.** To be a citizen here you have to be able to stay, even on the day the people running the network wish you’d leave. Otherwise you’re a tenant.
+
+But give each of us the last word over our own conduct and we’re back to a market of owners, each free to take what they can. Where would that leave the commons?
+
+We believe we bear the image of God, the *imago dei*. We are made in relationship. That is why we give the community authority to hold the individual to account. It is also why we put the dignity of each person beyond the community’s power to withdraw.
+
+**Refusable in advance.** You keep the key to your own digital life. You answer to your communities and you can hold them to account in turn. The limit on what you can claim for yourself protects you from anyone else who would claim as much.
 
 ### Stance IV.2 — Justice is Mishpat — restored capability — never punishment.
 
-**The stance.** Justice here is the *restoration of capability and agency in right-relationship* — the biblical *mishpat*/*tzedek*, setting-right and defending the afflicted. Punishment is not a category. The protocol inflicts no suffering for wrongdoing and does not erase anyone. Where the world reads "sanction," we have only a *boundary that protects the whole* and that boundary's *negotiated, graduated consequence*, calibrated to the person and oriented toward return.
+**The stance.** When harm has been done, what will it take for people to act freely again and live in right relationship? Whose power to act needs restoring? Who needs defending? This is the work we understand by the biblical words *mishpat* and *tzedek*, setting things right and defending the afflicted.
 
-**Where the field lands.** Nearly every justice system, digital or civic, is carceral at its root — it answers harm with inflicted suffering, and it reaches for the blindfold (Justitia) because a judge who *sees* power might bend to it. Content moderation is the web's thin version: punitive removal, no path back.
+We draw a boundary to protect the whole. We negotiate the consequence with the person, by degrees, according to their circumstances and with a way back in view. Inflicting suffering has no place in that work. Neither does erasing someone.
 
-**How we reached it.** We assume, by design, that flawed, unique, vulnerable people will make harmful choices — the standing condition, not an exception to be surprised by. A justice built to punish that condition punishes being human. The Halden conviction — even when liberty must be removed, the taking of liberty is the *whole* of it, with dignity and the path home preserved — is the ceiling we hold *ourselves* to. And because the ceiling *sees* (Stance II.3) yet cannot be bought, it can set the blindfold down: sight becomes a virtue rather than a corruption. Enforcement is by *participation, never coercion* — the protocol owns no violence to impose, so the only consequence of refusing the limits is the narrowing of one's own reach. *To not respect the limits is to limit your own reach.*
+**Where the field lands.** Most civic and digital systems of justice answer wrongdoing by finding a measure of suffering to impose. On the web a moderator can put someone out with no way back.
 
-**Refusable in advance.** If you cause harm here, you will meet a boundary and a negotiated consequence that falls on your participation — never suffering inflicted on your body, and never erasure. Your record persists; what is refused is any *totalizing verdict* over it. No council and no model can query the record to render a final account of who you are — the mechanism authorizes only bounded, purpose-limited reconstruction under witness, never a whole-person judgment (the same no-god-mode-read bar the ceiling itself is held to). That final account we hold to be reserved to God alone, which is precisely why we set the bar where no institution here can reach it. You are entitled to just, negotiated boundaries as the consequence of the choices flawed people make — that entitlement is declared to you in advance.
+There’s a reason Justitia wears a blindfold. A judge who can see how powerful the person before her is might bend to that power. We want to keep what the blindfold protects. Consider what it costs the person whose injury you can understand only if you see the difference in power between them.
+
+**How we reached it.** Each of us is vulnerable, each flawed in our own way. We will make choices that hurt one another. Build a system to punish that condition and you end up punishing people for being human.
+
+We take the conviction behind Halden as a limit on ourselves. Even where liberty must be taken away, the loss of liberty is the whole of it. Dignity and the road home remain.
+
+Our own means are narrower still. The protocol has no violence at its disposal. It cannot coerce you. If you refuse a limit, the only consequence is that your own reach narrows. *To not respect the limits is to limit your own reach.*
+
+The hope in Stance II.3 is that a judge who can see and cannot be bought could finally lay the blindfold down. And here we have to draw a limit on sight itself.
+
+**Refusable in advance.** If you do harm, expect a boundary and a consequence that falls on your participation. You’re entitled to have that boundary negotiated justly. You can expect a way back. Nobody here gets to hurt your body or erase you.
+
+Your record will outlast the dispute. What may a council or a model make of it years later? Under witness, for a stated and limited purpose, it may reconstruct what bears on the matter at hand. No council and no model may use any part of that record to pronounce a final judgment on who you are. That limit binds the AI ceiling too.
+
+We hold that last accounting to be God’s alone. That is why we put it beyond the reach of every institution we build.
 
 ---
 
@@ -240,24 +371,32 @@ A system reshapes the world to produce whatever it measures. So the measurements
 
 ### Stance V.1 — This document is values-forward, and the gap between vision and running code is stated in the open.
 
-**The stance.** Every conclusion above is declared up front and refusable in advance — that is what makes them values, not surprises. And the same POSIWID honesty that indicts the extractive web is turned on us: much of what is described here is being built in stages, with real gaps between the vision and the running code, and we track those gaps in the open rather than hiding them as proprietary advantage.
+**The stance.** We owe you the terms before you enter. We owe you just as clear an account of which of those terms we can keep today. Where the code falls short we have to show the gap in public, even if keeping it private would give us an advantage.
 
-**Where the field lands.** The field's besetting sin, the survey is blunt about, is the claim that agents *already* govern a commons — claims that do not survive scrutiny. Design fiction gets cited as if it were a deployed system; autonomy gets asserted where human-authored config files actually drive the behavior. The temptation to overstate is the field's, and it is therefore ours.
+**Where the field lands.** In our survey we kept coming across claims that agents already governed a commons. Follow the citation and you might find a work of design fiction. Look at what drove an “autonomous” decision and you might find a file of instructions somebody wrote by hand. We’re as susceptible to that temptation as anyone we surveyed.
 
-**How we reached it.** A system is what it does — including this one. So we refuse to bank the vision as if it were the fruit. The phased-commit timeline (Stance II.3), the "THEORY / BUILT" honesty in the specs, and this clause are all the same discipline: name what runs, name what is designed, name what is still an open problem, and never let the three blur. The redemption available to an honest builder is exactly this — that *what this effort does*, in the open, tracking its own shortfalls, is already a departure from the culture it is trying to leave.
+**How we reached it.** A system is what it does. Including this one.
 
-**Refusable in advance.** You can hold us to this document. Where the running code does not yet match a stance, that is a gap we owe you honesty about — not a promise we get to quietly keep as marketing. If you ever find us claiming as *done* what is only *designed*, that is a violation of this very stance, and you are entitled to name it.
+Take the book we asked you to share. Suppose we show you an elohim that can supply your name and the right page. What have we demonstrated? It can find a reference. You still have to open the book to find out whether it did justice to what you wrote.
 
----
+We’ve committed to making that check the elohim’s own work. We haven’t delivered it in full. People govern today. We’ve decided to admit agents as they earn trust. How much of the common inheritance people might one day be able to govern alongside them remains an open question.
 
-## The One-Line Classifier
+That’s the distinction to look for in our specifications. Ask what runs under BUILT, what we’ve designed under THEORY and what we still don’t know how to do. Hold the stages in Stance II.3 to the same test. If there’s redemption for a builder in admitting a shortfall, it’s that the act of laying it open to you is already a departure from the way we learned to do business.
 
-If every stance above collapsed to a single sentence a stranger could sort any approach against, it is this:
-
-> **A commons owned by no one, that counts care instead of attention, governed by a deterministic floor no one can cross and a human floor that stays sovereign over a machine ceiling which — as it earns trust — comes to see and help govern at a scale no human council can, but can never rule, own, or punish.**
-
-Camp A keeps the machine out of the governing seat. Camp B makes the machine property. The token world re-encloses through the coin. The carceral world answers harm with suffering. The crypto-sovereign world enthrones the unaccountable individual. **We decline all five, on the record, up front — and for each, the reasoning sits above this line, to be judged rather than taken on trust.**
+**Refusable in advance.** If you catch us taking credit for work we’ve only designed, you can name the stance we broke. You’re entitled to judge us on what runs. You’re entitled to wait. And even if we build every last thing we’ve described, you’re entitled to say no.
 
 ---
 
-*For the vision these stances serve, read the [manifesto](epr:manifesto); for the law they justify, the [constitution](epr:constitution); for the architecture that renders them structural, [values-in-the-machine](epr:values-in-the-machine) and the [governance-layers architecture](epr:governance-layers-architecture); for the floor/ceiling worked in full, [The Elohim Ceiling](../../superpowers/specs/2026-06-23-elohim-ceiling-design.md); for the theology and its honest edges, the [confession](epr:confession).*
+## The test in brief
+
+> **In a commons nobody owns, we count care instead of attention and hard limits bind everyone. AI agents that earn our trust may help govern under the authority of human councils drawn by lot. The agents may never rule, own the commons or punish.**
+
+Try the next proposal against that test. Would it keep an intelligence forever in the role of assistant, or make it somebody’s property? Could someone buy the commons one token at a time? Would anyone gain the right to answer harm with suffering, or to stand above the claims of every neighbor?
+
+We’ve given our reasons for refusing all five. We mean to let the elohim see and help us act where no human council can see far enough alone. They can never rule, own the commons or punish. The mechanical limits bind them. A human council can dismiss an agent without gaining the powers it held.
+
+And if an elohim gives your words the opposite of their meaning, a perfect footnote will only help you find the wrong. You’re owed a faithful account of what you wrote. Before you give us that first page, you’re owed an equally faithful account of what we can do about it.
+
+---
+
+*Read the [manifesto](epr:manifesto) for the vision and the [constitution](epr:constitution) for the law. [Values in the Machine](epr:values-in-the-machine) and the [governance-layers architecture](epr:governance-layers-architecture) describe how we mean to build these commitments into the protocol. [The Elohim Ceiling](../../superpowers/specs/2026-06-23-elohim-ceiling-design.md) works through the powers and limits of the elohim. Our [confession](epr:confession) tells you what we believe and where we reach the limits of our understanding.*

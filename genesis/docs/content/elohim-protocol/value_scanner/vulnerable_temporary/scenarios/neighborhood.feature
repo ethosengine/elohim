@@ -22,6 +22,13 @@ Feature: Neighborhood Integration and Local Resource Access During Temporary Vul
     And updates information as I discover new resources
     And helps me build neighborhood knowledge efficiently
 
+  Scenario: Receiving an emergency meal on my first evening
+    Given I have no network membership, claimed identity, care tokens or contribution history
+    And the shelter has emergency meals available
+    When I ask for three meals for my family
+    Then the shelter serves all three of us without requiring enrollment or proof of contribution
+    And receiving the meals creates no obligation to work or repay them
+
   Scenario: Accessing neighborhood food assistance with dignity
     Given I need supplemental food support beyond my grocery budget
     And neighborhood has food pantries, community meals, or assistance programs
@@ -30,7 +37,7 @@ Feature: Neighborhood Integration and Local Resource Access During Temporary Vul
     And provides information about pantry hours, requirements, and culture
     And prepares me for what to expect to reduce anxiety
     And frames food assistance as community care economy, not charity
-    And tracks my care contributions that create standing for support
+    And my care history stays private when I ask for emergency food
     And my personal_agent helps me navigate first visits
     And recognizes accessing help as strength, not failure
     And connects me to most dignity-preserving food resources

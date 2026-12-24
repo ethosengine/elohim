@@ -2,9 +2,9 @@
 
 Default economic rail for the Elohim Protocol.
 
-Value is minted from witnessed care, work, and exchange — attested by three-leg coupling (lamad + shefa + qahal). Not proof-of-work, not proof-of-stake: **proof of witnessed contribution**.
+The proposal would mint value from witnessed care, work and exchange. **Proof of witnessed contribution** requires all three legs of the protocol. Lamad supplies the knowledge context, shefa records the economic event and qahal establishes consent. Physical events also need human attestation. How much to mint for a given contribution remains open.
 
-The token's structural mechanism is the **ResponsibilityDemandParam** — as you accumulate, more is demanded of you. Power coupled with responsibility. Initialized from the empirical 92% consensus on ideal wealth distribution (Ariely & Norton, 2011), evolved through qahal governance, sensed and responded to by elohim agents.
+The token's structural mechanism is the **ResponsibilityDemandParam** — as you accumulate, more is demanded of you. Power coupled with responsibility. The proposal takes its starting point from [Norton and Ariely’s 2011 study](https://www.hbs.edu/ris/Publication%20Files/Norton_Michael_Building%20a%20better%20America%20One%20wealth%20quintile%20at%20a%20time_4c575dff-fe1d-4002-b61a-1227d08b71be.pdf#page=2). Asked to choose without knowing where they would land, about 92% of respondents preferred the more equal of two unlabeled distributions modeled on Sweden and the United States. That preference leaves the exact curve open. Elohim agents would observe the distribution and recommend adjustments. The community would decide through qahal governance.
 
 ## Status
 

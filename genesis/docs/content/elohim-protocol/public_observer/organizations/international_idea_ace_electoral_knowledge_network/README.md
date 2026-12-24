@@ -36,60 +36,14 @@ edge_types:
 
 # International IDEA — - ACE Electoral Knowledge Network
 
-## Description
+[Open the saved source](<https://aceproject.org/about-en/full-partners/IDEA>) · Primary reading list **Public Observer** · Also listed under Governance
 
-The International Institute for Democracy and Electoral Assistance (International IDEA) is an intergovernmental organization with the mandate to promote and ...
+**Publisher** aceproject.org
 
-**Publisher:** aceproject.org
+### Reading question
 
-## Vision Alignment
+What should an observer be able to verify before reporting an election result?
 
-How this organization's work aligns with the Elohim Protocol vision:
+### Saved source excerpt
 
-- [Alignment point 1 - to be filled in]
-- [Alignment point 2 - to be filled in]
-
-## Multi-Epic Inspiration
-
-### Primary Epic: public_observer
-
-[Detailed explanation of how International IDEA — - ACE Electoral Knowledge Network relates to and inspires the public_observer epic]
-
-**Parallel Work:**
-- [What they're doing that parallels this epic]
-
-### Related Epic: governance
-
-[How International IDEA — - ACE Electoral Knowledge Network also inspires the governance epic]
-
-**Parallel Work:**
-- [What relates to this epic]
-
-## Demonstrations of Principles
-
-### [Principle 1]
-How this organization demonstrates this principle in practice
-
-### [Principle 2]  
-How this organization demonstrates this principle in practice
-
-## Key Resources
-
-- **Website:** https://aceproject.org/about-en/full-partners/IDEA
-- **Key reading:** [Links to important content]
-- **People:** [Key figures]
-
-## Graph Connections
-
-### Inspires Epics
-- `public_observer` - Primary focus and location
-- `governance` - [Connection description]
-
-### Inspires Users
-- `[epic:user_type]` - [how/why]
-
-### Demonstrates Principles
-- `[principle_name]` - [how they demonstrate it]
-
-### Operates At Layers
-- `[layer_name]` - [what they do at this layer]
+> The International Institute for Democracy and Electoral Assistance (International IDEA) is an intergovernmental organization with the mandate to promote and ...

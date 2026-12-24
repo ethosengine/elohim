@@ -1,0 +1,13 @@
+## Seven lower-scoring guides
+
+I read each guide in full and checked local declarations and implementation. These findings concern instructions in the incumbents. I ran no deployment, observation, build or service command.
+
+| Guide | Reading and evidence |
+| --- | --- |
+| genesis/orchestrator/manifests/runtime/README.md | Hold the assurance that observe cannot write. In bridges/k8s/src/main.rs lines 76–97 a configured observation fetches measurements and writes the ledger unless the caller supplies `--dry-run`. The count of seven active people still matches deployments.json. Use runtime-declaration-render.mjs for generated pins. |
+| genesis/orchestrator/manifests/doorway/README.md | Keep the startup conditions. The Che-facing block in doorway/doorway-service/src/config.rs checks them. The count of four deployments omits alpha-b.yaml, which also sets development mode and observes operations. A file review establishes no live posture. |
+| elohim/holochain/dna/elohim/README.md | Keep the distinction between compiling WASM and packing a bundle. Hold the three-role description and two-call example. workdir/happ.yaml also declares mishpat and node_registry. The coordinator in zomes/content_store/src/lib.rs returns ContentOutput from create_content. Restart alone cannot establish that a new DNA was installed. |
+| elohim/holochain/dna/node-registry/README.md | Keep the health and custody distinction. The two zome manifests pin HDI 0.8 and HDK 0.7. In the coordinator, trigger_disaster_recovery creates replacement assignments or signals failure. An assignment does not prove the bytes moved. The deregistration path still marks recovery as future work. |
+| steward/node/README.md | Keep the diagram and the development-status caveat. Cluster replication with reach enforcement is still listed as future work. Qualify the promise that a failed phone can always be restored. Cargo.toml names libp2p 0.57.1. The build example needs the native pool location for both compilation and running the binary. |
+| app/elohim-app/README.md | Keep the port and staging instructions, which agree with angular.json and package.json. The listed `ng e2e` has no matching Angular target. The package’s e2e script delegates to genesis/a2o. The ordinary test script does not explicitly request coverage. |
+| genesis/agentic/README.md | Retain the root-relative test and objective examples. Eleven adjacent test modules match the glob. readiness.mjs lines 156–160 require an objective path. The listed scripts and data files exist. The reader still needs an actual objective in place of the placeholder. |

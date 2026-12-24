@@ -11,7 +11,7 @@ related_users: [child, content_creator, community_moderator]
 
 ## Archetype
 
-An elder user represents older adults (typically 65+) who seek meaningful connection, wish to share accumulated wisdom, and desire to remain engaged with family and community. In the Social Medium context, elders maintain dignity and autonomy while being protected from exploitation. The system adapts to their needs without infantilizing them, ensuring bad actors can't exploit cognitive changes while preserving full agency and participation.
+An elder user represents older adults (typically 65+) who seek meaningful connection, wish to share accumulated wisdom, and desire to remain engaged with family and community. In the Social Medium context, elders maintain dignity and autonomy while being protected from exploitation. Rose wants help spotting a scam without giving up the right to choose her friends. Her guardian agent uses trusted relationships to screen messages. It can make mistakes. Rose can question a warning and decide whether to accept an ordinary risk.
 
 Key characteristics:
 - Age range: Typically 65+ years old, though wisdom-keeper role can begin earlier
@@ -36,7 +36,7 @@ Key characteristics:
 - **content_creator**: Shares life stories, traditional skills, cultural memory; may create content documenting wisdom
 - **community_moderator**: Serves as elder wisdom in community spaces; receives support from moderators
 - **Family members**: Maintains connection across distances; shares in family life despite geographic separation
-- **Elohim Guardian Agent**: Protected by agents that block exploitation while preserving autonomy and genuine relationships
+- **Elohim Guardian Agent**: Helps screen for exploitation while respecting the elder’s choices and relationships
 
 ## Relevant Governance Layers
 
@@ -54,8 +54,8 @@ Key characteristics:
 
 ## Implementation Notes
 
-- **Scam Prevention**: Fraudulent messages never reach elders; prevented through web of trust verification
-- **Genuine Connection Preserved**: All real relationships work normally; only bad actors are blocked
+- **Scam Prevention**: Use the web of trust to screen for fraud before messages reach elders
+- **Genuine Connection Preserved**: Let elders challenge a mistaken block so they can reconnect
 - **Adaptive Interface**: Font sizes, contrast, voice options adjust to needs without requiring technical skill
 - **No Ageism**: System doesn't assume incompetence; provides protection while respecting agency
 - **Wisdom Surfacing**: Elders' knowledge and experience are actively valued and surfaced to those who need it

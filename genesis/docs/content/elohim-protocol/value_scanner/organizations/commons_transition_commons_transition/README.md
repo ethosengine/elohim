@@ -36,60 +36,14 @@ edge_types:
 
 # Commons Transition - Commons Transition
 
-## Description
+[Open the saved source](<https://commonstransition.org/>) · Primary reading list **Value Scanner** · Also listed under Social Medium
 
-Commons Transition showcases practical experiences and policy proposals for a more humane and environmentally grounded mode of societal organization.
+**Publisher** Commons Transition
 
-**Publisher:** Commons Transition
+### Reading question
 
-## Vision Alignment
+What would a family gain or give up by sharing ownership of a resource?
 
-How this organization's work aligns with the Elohim Protocol vision:
+### Saved source excerpt
 
-- [Alignment point 1 - to be filled in]
-- [Alignment point 2 - to be filled in]
-
-## Multi-Epic Inspiration
-
-### Primary Epic: value_scanner
-
-[Detailed explanation of how Commons Transition - Commons Transition relates to and inspires the value_scanner epic]
-
-**Parallel Work:**
-- [What they're doing that parallels this epic]
-
-### Related Epic: social_medium
-
-[How Commons Transition - Commons Transition also inspires the social_medium epic]
-
-**Parallel Work:**
-- [What relates to this epic]
-
-## Demonstrations of Principles
-
-### [Principle 1]
-How this organization demonstrates this principle in practice
-
-### [Principle 2]  
-How this organization demonstrates this principle in practice
-
-## Key Resources
-
-- **Website:** https://commonstransition.org/
-- **Key reading:** [Links to important content]
-- **People:** [Key figures]
-
-## Graph Connections
-
-### Inspires Epics
-- `value_scanner` - Primary focus and location
-- `social_medium` - [Connection description]
-
-### Inspires Users
-- `[epic:user_type]` - [how/why]
-
-### Demonstrates Principles
-- `[principle_name]` - [how they demonstrate it]
-
-### Operates At Layers
-- `[layer_name]` - [what they do at this layer]
+> Commons Transition showcases practical experiences and policy proposals for a more humane and environmentally grounded mode of societal organization.

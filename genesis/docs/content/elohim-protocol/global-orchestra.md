@@ -16,7 +16,7 @@ The previous epics built the foundation:
 
 **Epic III (Public Observer)**: Communities gain civic clarity, democratic participation becomes real-time and informed
 
-**Epic IV (Global Orchestra)**: All these flows aggregate into planetary coordination
+These examples are all you need to follow the next step. **Epic V (Global Orchestra)** brings these flows together so communities can coordinate across borders.
 
 What emerges is not world government but **world coherence** - the ability to coordinate at planetary scale without centralized power.
 
@@ -76,13 +76,23 @@ No WTO needed. The protocol itself ensures fair trade through transparency.
 
 **Traditional**: Borders, walls, detention, bureaucracy
 
-**Elohim**: Movement tracked as valueflow, contribution visible everywhere
+Maria's cousin is moving from El Salvador. She's a nurse. She wants a clinic in her new town to know what she can do. Should finding work mean letting strangers follow her journey?
 
-When Maria's cousin moves from El Salvador:
-- Her skills (nursing) show immediate value matches in destination
-- Her cultural knowledge becomes an asset, not assimilation target
-- Her contribution to both origin and destination communities stays connected
-- No "illegal" humans - only flows of capability and care
+She chooses which stories from her household Observer to share. Even a series of small disclosures can let someone trace her route by putting them together.
+
+The clinic needs a nurse who can supervise a shift. Her Elohim finds a former supervisor’s account of her work and shows her which details would identify her old neighborhood. She asks the supervisor to confirm just the responsibility she held. The clinic gets a claim it can check. She keeps her travel dates, route and home address private.
+
+What if that supervisor’s name alone would give her away? She can ask the clinic what other evidence it would accept before agreeing to an introduction.
+
+Our bet is that this kind of negotiation needs computing close to the people involved. Her Elohim can work through the risks with her while her history stays with her. The clinic can explain what it needs to know to trust someone with a shift. We’ll learn whether that bargain works by asking both of them whether they’d choose it again.
+
+**Elohim**: Here's what we want her to gain.
+
+- A clinic that needs her nursing skills can find her right away.
+- Her new neighbors value what she brings from her culture.
+- She can keep contributing to both communities.
+
+And if she never asks for that introduction? She still has the right to move. No "illegal" humans.
 
 ### 4. Disaster Response Through Activation
 
@@ -274,7 +284,15 @@ Everything above describes a network that can *see itself*. The obvious misreadi
 - **Nudges (temporal)** — ambient notifications, a contextual story surfacing in the right moment, an attestation appearing when relevant rather than always-on. The cadence of a wise friend, not a drill sergeant.
 - **Experiences (embodied)** — knowing-as-felt, not knowing-as-informed. This is why the rendering layer matters, why genesis stories are load-bearing, why mastery is graduated rather than instantaneous. Knowing-as-felt is the only knowing that survives the trip from insular to receptive.
 
-**The protocol coordinates, arbitrates truth, and exercises control — all three, and does not disclaim any of them.** It coordinates provenance, web2 projection, hosting, governance, reciprocity, and cognition itself. It arbitrates truth: the DHT is literally the notary layer, attestations are truth claims, content-derived identity and validation rules enforce what counts as valid state. It controls: validation rejects invalid state, capability gates access, reach scoping bounds visibility. What distinguishes the protocol is **the disposition with which it does all three**, and that disposition is patience. Patient coordination *offers paths rather than mandating walks*. Pointable truth-arbitration is cryptographic, witnessable, and inspectable rather than authoritative and opaque — it shows its work. Bounded control reaches into validation and capability but never compels human behavior or metabolic pace. All three hold the same shape: *make the right move possible and witnessable without forcing it.* The failure modes this guard rail exists to prevent are impatient coordination (mandate-not-offer), opaque truth-arbitration (authority-not-pointable), and unbounded control (compelling behavior beyond validation). When any one slips, the protocol stops being a substrate for the long work and becomes just another platform.
+**The protocol coordinates, arbitrates truth, and exercises control.** Take the nurse from El Salvador.
+
+**Coordination** can put her in touch with a clinic. She decides whether to walk through the door. The same work of coordination runs through hosting, projection onto the web, provenance, governance, reciprocity and the way we think together.
+
+**Arbitrating truth** means we can ask who witnessed a claim about her work. An attestation is a claim. The distributed hash table (DHT) serves as the notary. Content-derived identity and validation rules tell us which records count as valid. We can inspect the cryptographic evidence and the rules behind that judgment.
+
+**Control** means the network can reject an invalid record. It can require a capability for access and limit who can see a story by setting its reach. None of that gives it authority to send her to work at the clinic or decide when she ought to be ready.
+
+Patience has teeth here. Turn an offer into an order, hide the grounds for a judgment, or use control over a record to control a person, and we've built just another platform.
 
 **This is generational.** Repair does not happen in a sprint. The substrate must not depend on any single cohort of stewards — the cohort will turn over before the work is done. EPR identity must survive software versions; stories must remain pointable as participants age and die; wisdom from one generation must be transmissible to the next. Decentralization in its deepest sense is across *time*, not just geography: the protocol must outlive its authors. It cannot promise short-term results for what it is actually doing — only that the work it makes possible is rightful work, and that the substrate will still be holding the biography when the next generation arrives to take it up.
 

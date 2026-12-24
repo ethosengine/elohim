@@ -91,9 +91,13 @@ out in its `Cargo.toml`, so bumping that submodule cannot change what gets built
 
 **Before you start.** Authoring the conductor change itself is out of scope here —
 this is the promotion path, and it assumes your commit is already pushed to the
-`ethosengine/holochain` fork. You need push access to a branch of this repo that CI
-watches (`dev` is the integration target), Jenkins
-read access to watch hops 1-2, and Node + pnpm for step 3. You do **not** need Harbor
+`ethosengine/holochain` fork. Arrange a coordinated landing on `dev`, the integration branch.
+Edge runs only gates and local builds for pull requests and branches other
+than `dev` and `main`. Even a manual run on one of those branches skips
+publication and deployment. See `isGateOnly()` in `elohim/holochain/Jenkinsfile`.
+
+You need permission to land the change, Jenkins read access for all three
+hops and Node + pnpm for the preview in step 4. You do **not** need Harbor
 credentials, nor any local Rust toolchain — the conductor is never built here.
 
 From the repo root:
@@ -115,7 +119,9 @@ git -C elohim/holochain-conductor checkout FETCH_HEAD    # or an explicit <sha>
 # 2. Record the pointer move. `git add` on the submodule path stages the gitlink
 #    (the pointer entry itself) — that path IS the changed file the orchestrator sees.
 git add elohim/holochain-conductor
-git commit -m "build(conductor): <what changed>"
+#    When the push will roll Edge, a pushed commit must carry [edge:roll].
+#    Explain why the fleet needs the change.
+git commit -m "build(conductor): <what changed and why> [edge:roll]"
 
 # 3. Print the pin tag this commit will produce, and KEEP IT — it is the string you
 #    match at every hop below.
@@ -131,10 +137,12 @@ git rev-parse HEAD:elohim/holochain-conductor | cut -c1-12
 git fetch origin
 node genesis/orchestrator/preview.mjs
 
-git push    # any branch the orchestrator indexes works; `dev` is the integration
-            # target. Preview always diffs against origin/dev, so on a branch that
-            # has drifted from it, treat preview as advisory and trust step 3's tag
+# Preview compares against origin/dev. If your branch has diverged,
+# treat the preview as advisory. Keep the tag from step 3.
 ```
+
+After the gates pass, use the repository’s coordinated landing procedure.
+A green feature branch alone tells you nothing about fleet rollout.
 
 Then watch the three hops on Jenkins at `https://jenkins.ethosengine.com` (read is
 anonymous, so `…/job/elohim-edgenode/` should load without a login; a 403 means your

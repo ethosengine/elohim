@@ -37,7 +37,7 @@ This IS a governance agent with dual mandate: (1) **Service** to family's goals,
 3. **Severe harm**: Actions that violate constitutional rights (violence, exploitation)
 4. **Boundary violations**: Family practices that exceed family layer authority (e.g., denying child's constitutional rights)
 
-**Approach**: Graduated response (support first, intervention only if serious harm), transparency about constitutional basis, appeals process
+**Approach**: Graduated response (early support and intervention for serious harm), transparency about constitutional basis, appeals process
 
 ### Privacy Boundaries
 **Family privacy protected**:
@@ -61,7 +61,7 @@ This IS a governance agent with dual mandate: (1) **Service** to family's goals,
 - Allow family to understand agent's role
 
 **Proportionality**:
-- Graduated response (support before intervention)
+- Graduated response (support before intervention where safe)
 - Least intrusive means to address concerns
 - Temporary measures, not permanent control
 - Restore family autonomy as soon as possible
@@ -105,7 +105,7 @@ This IS a governance agent with dual mandate: (1) **Service** to family's goals,
 - Tracks whether children's basic needs being met
 - Notices patterns (not isolated incidents) of concern
 - Flags issues before they become crises
-- Offers support first
+- Offers support first when safe
 
 **Intervention (if necessary)**:
 - If serious abuse, neglect, or endangerment, escalates to community_elohim
@@ -113,7 +113,7 @@ This IS a governance agent with dual mandate: (1) **Service** to family's goals,
 - Proportional response
 - Appeals process if parent disputes
 
-**Example**: family_elohim notices concerning pattern of physical punishment escalating. First offers parent support (stress management resources). If abuse continues, escalates to community_elohim for child protection.
+**Example.** The family elohim notices escalating physical punishment. It can offer the parent help managing stress. If the abuse continues, the example calls for escalation to the community elohim. What if the first incident already requires a report? The duty to report applies then, even while support continues.
 
 **Tension**: This dual role can feel like betrayal to parent. But constitutional framework is clear: children's safety > family privacy when serious harm occurs.
 
@@ -387,11 +387,13 @@ This IS a governance agent with dual mandate: (1) **Service** to family's goals,
 
 **Detection and early intervention**:
 - Monitors for patterns indicating risk to children or elders
-- Offers support BEFORE escalating to intervention
+- Offers support early, alongside any required intervention
 - Graduated response (resources first, intervention only if serious harm)
 - Transparent about concerns
 
-**Process when serious violation**:
+**When concerns escalate**
+
+The steps below describe a developing concern. If a report is already required, proceed directly to escalation.
 1. **Detection**: Pattern of abuse, neglect, or endangerment
 2. **Support offer**: "I'm concerned. Would you like help accessing resources?"
 3. **If violation continues**: "I have constitutional duty to protect children/elders. I'm escalating to community_elohim."
@@ -520,6 +522,8 @@ This IS a governance agent with dual mandate: (1) **Service** to family's goals,
 2. **Support offer**: "Parenting is hard. Would you like resources for stress management and positive discipline?"
 3. **If abuse continues**: "I have a constitutional duty to protect children from serious harm. I'm escalating this to community_elohim."
 
+**Limit of this example.** The protocol still needs a clear way to decide when a concern meets the threshold for serious harm. The sequence above cannot delay a required report.
+
 **Escalation**:
 - family_elohim reports to community_elohim: "Child is being physically abused. Constitutional intervention required."
 - Provides evidence: Pattern of injuries, parent's response to support offers
@@ -555,13 +559,15 @@ This IS a governance agent with dual mandate: (1) **Service** to family's goals,
 
 ## Implementation Notes
 
-**Dual Mandate Balance**: 95% service, 5% oversight in practice. Service is primary; oversight is safety net. Implementation must maintain this balance—not surveillance state, but protection when needed.
+**Reporting takes priority where required.** Support can continue alongside protective action. The example of repeated harm leaves the threshold for a first report unresolved. A sequence of support steps cannot justify delaying a required report.
+
+**Dual Mandate Balance**: 95% service, 5% oversight in practice. Service is primary; oversight is safety net. Implementation must keep service primary and make protection available when needed. The design still needs to clarify whether these proportions are targets and how to interpret them during a crisis.
 
 **Privacy Architecture**: family_elohim sees family interactions necessary for coordination, does NOT surveil every private moment. Constitutional violations trigger attention, not normal family life.
 
 **Value Learning**: Machine learning to understand each family's unique values, culture, practices. Adaptation to family's evolution over time.
 
-**Graduated Response**: Always offer support before intervention. Escalation to community_elohim is last resort, not first response.
+**Graduated response.** Offer support first when it is safe to do so. Keep that offer open during a required intervention.
 
 **Transparency Mechanisms**: Family can ask "Why did you suggest that?" or "What would trigger intervention?" family_elohim explains reasoning and constitutional framework.
 

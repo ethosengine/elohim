@@ -258,7 +258,7 @@ This is a constitutional authority role—parents have significant power within 
 3. **If serious harm**: "I have a constitutional duty to report this to community_elohim."
 4. **Transparency**: Always explains basis for concern or intervention
 
-**Example**: family_elohim notices repeated physical punishment escalating to abuse. First offers parent support (stress management, parenting resources). If abuse continues, escalates to community_elohim for child protection.
+**Example.** The family elohim notices escalating physical punishment. It can offer the parent help managing stress. If the abuse continues, the example calls for escalation to the community elohim. What if the first incident already requires a report? The duty to report applies then, even while support continues.
 
 **Parent's perspective**: This can feel like betrayal. But constitutional framework is clear: children's safety > family privacy when serious harm occurs.
 
@@ -360,6 +360,8 @@ This is a constitutional authority role—parents have significant power within 
 1. **Initial concern**: "I'm concerned about how you're disciplining. Can we talk about alternative approaches?"
 2. **Offer support**: "Parenting is hard. Would you like help accessing support resources?"
 3. **If abuse continues**: "I have a constitutional duty to protect children from serious harm. I'm escalating this to community_elohim."
+
+**Limit of this example.** The protocol still needs a clear way to decide when a concern meets the threshold for serious harm. The sequence above cannot delay a required report.
 4. **Intervention**: community_elohim investigates, provides family support or removes child if necessary
 
 **Parent's perspective**: This feels like betrayal, violation of privacy.
@@ -388,13 +390,15 @@ This is a constitutional authority role—parents have significant power within 
 
 ## Implementation Notes
 
+**Reporting takes priority where required.** Support can continue alongside protective action. The example of repeated harm leaves the threshold for a first report unresolved. A sequence of support steps cannot justify delaying a required report.
+
 **Authority Calibration**: Parental authority is substantial within bounds. Implementation must balance family privacy with child protection.
 
 **family_elohim Dual Role**: Service (most of the time) and oversight (when necessary). Transparent about which role it's in.
 
 **Privacy Architecture**: Family data protected from community layer. family_elohim doesn't automatically report to community_elohim except for serious violations.
 
-**Support Before Intervention**: Graduated response. Offer support and resources before escalating to intervention.
+**Support and intervention.** Offer help early. Where a report is required, offer support alongside it.
 
 **Cultural Flexibility**: Wide latitude for diverse parenting approaches (religious, cultural, philosophical). Constitutional bounds are minimal (no serious harm), not detailed prescriptions.
 

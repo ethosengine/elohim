@@ -36,60 +36,14 @@ edge_types:
 
 # Ground News
 
-## Description
+[Open the saved source](<https://ground.news>) · Primary reading list **Social Medium** · Also listed under Public Observer
 
-Top Stories from around you and around the world. Compare how different news publishers frame the same news
+**Publisher** Ground News
 
-**Publisher:** Ground News
+### Reading question
 
-## Vision Alignment
+Which accounts of a story reach different audiences?
 
-How this organization's work aligns with the Elohim Protocol vision:
+### Saved source excerpt
 
-- [Alignment point 1 - to be filled in]
-- [Alignment point 2 - to be filled in]
-
-## Multi-Epic Inspiration
-
-### Primary Epic: social_medium
-
-[Detailed explanation of how Ground News relates to and inspires the social_medium epic]
-
-**Parallel Work:**
-- [What they're doing that parallels this epic]
-
-### Related Epic: public_observer
-
-[How Ground News also inspires the public_observer epic]
-
-**Parallel Work:**
-- [What relates to this epic]
-
-## Demonstrations of Principles
-
-### [Principle 1]
-How this organization demonstrates this principle in practice
-
-### [Principle 2]  
-How this organization demonstrates this principle in practice
-
-## Key Resources
-
-- **Website:** https://ground.news
-- **Key reading:** [Links to important content]
-- **People:** [Key figures]
-
-## Graph Connections
-
-### Inspires Epics
-- `social_medium` - Primary focus and location
-- `public_observer` - [Connection description]
-
-### Inspires Users
-- `[epic:user_type]` - [how/why]
-
-### Demonstrates Principles
-- `[principle_name]` - [how they demonstrate it]
-
-### Operates At Layers
-- `[layer_name]` - [what they do at this layer]
+> Top Stories from around you and around the world. Compare how different news publishers frame the same news

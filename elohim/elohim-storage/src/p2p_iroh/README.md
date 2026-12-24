@@ -1,12 +1,14 @@
 # `p2p_iroh` — parallel iroh-based P2P stack
 
-Sibling to [`crate::p2p`]. Gated by the `p2p-iroh` Cargo feature. Selected at
-runtime by [`crate::config::TransportBackend::Iroh`] via the
-`ELOHIM_TRANSPORT_BACKEND` env var.
+With P2P enabled (`--enable-p2p`) and both Cargo features (`p2p` and
+`p2p-iroh`) compiled in, `ELOHIM_TRANSPORT_BACKEND` selects which nodes
+the daemon starts. The default is `libp2p`. Set `iroh` to run iroh alone
+or `dual` to run both nodes in one process. The per-plane design below
+describes how to choose between available transports.
 
-The two stacks are **mutually exclusive at runtime** but compile additively
-when both feature flags are set, so a single binary can host the parity-test
-harness used during cutover.
+The phase notes record the cutover plan and progress at the time. The daemon
+now wires real iroh backends in `src/main.rs`. The historical checklists
+below do not establish which deployments have passed the soak tests.
 
 The "Phase N" labels below are the steps of the build plan
 (`genesis/docs/superpowers/plans/2026-05-07-iroh-parallel-stack.md`), numbered in
@@ -36,8 +38,8 @@ decision rule for Phase 11 backend wiring. Summary:
 (intermittent laptops, browsers wanting direct WebRTC, UDP-restricted
 networks) stay first-class substrate citizens via libp2p; iroh handles
 hub-to-hub federation where its bench wins are real. The cross-stack
-peer-map (Phase 10's `cross_stack_peer_map` migration) graduates from
-transition-bridge to permanent structural schema. See the spec for the
+peer mapping is permanent. New code uses `peer_map`, backed by the
+Phase 12 `peer_transport_manifest` table. See the spec for the
 anti-capture, anti-datacenter, and FANG-subsumption-via-federation
 mechanisms this preserves.
 
@@ -81,7 +83,7 @@ them at Phase 11 cutover.
 - `add_bytes` / `get_bytes` / `has` (local) and `fetch_blob_from`
   (peer-to-peer via QUIC + verified BLAKE3 streaming)
 - `ELOHIM_TRANSPORT_BACKEND=iroh` boot path lights up the iroh node and
-  skips libp2p init (mutually exclusive)
+  skips libp2p init in that mode
 
 **Custom-ALPN harness (Phase 3):**
 - `codec.rs` length-prefixed MessagePack helpers (`read_frame` /
@@ -119,8 +121,8 @@ divergent message schemas.
 - `IrohConfig.use_n0_discovery` + `Endpoint::builder().discovery_n0()`
   replace libp2p Kademlia for peer record publication
 - `cross_stack_peer_map` table (Diesel migration 2026-05-08-045024)
-  bridged libp2p `PeerId` ↔ iroh `NodeId` — **graduated to permanent schema
-  in Phase 12** (see below).
+  bridged libp2p `PeerId` ↔ iroh `NodeId` until Phase 12 replaced the table
+  (see below).
 
 **Gossip publishing (Phase 12 cutover gate #4):** publishers implement the
 `GossipPublisher` trait (`src/services/gossip_flood.rs`): `LibP2PGossipPublisher`
@@ -195,7 +197,7 @@ trust) now loop on `accept_bi`, breaking on connection-closed error.
 Existing parity tests still green; bench reuse + future Phase 11
 connection pool both work.
 
-## What is stubbed / deferred (Phase 11 cutover work)
+## What was stubbed or deferred at the start of Phase 11
 
 - HTTP routes still read from the legacy SHA256-keyed
   [`crate::blob_store::BlobStore`]. Cutover graduates `/api/v1/blob/{hash}`
@@ -206,8 +208,8 @@ connection pool both work.
   `ShardBackend`, `ViewFederationBackend`, `IdentityHandshakeBackend`,
   `TrustBackend`) are trait objects supplied by the daemon. The iroh
   ALPNs accept connections and round-trip wire bytes correctly under
-  test stubs, but no production daemon code yet supplies real backends.
-  Cutover wires each one to its existing libp2p-side service.
+  test stubs. At this stage the plan called for wiring each one to its
+  existing libp2p-side service. See `src/main.rs` for the current wiring.
 - Phase 4 gossip receive-side: iroh-side subscribers for inventory, identity-binding,
   recovery-invitation, recovery-revocation, feedback-signal, and integrity-revocation
   are not yet wired into the daemon's receive handlers
@@ -236,7 +238,7 @@ just build-iroh
 
 # run with iroh stack selected at runtime (libp2p stays untouched):
 # start the binary `just build-iroh` built with this variable set
-ELOHIM_TRANSPORT_BACKEND=iroh <path-to-built>/elohim-storage
+ELOHIM_TRANSPORT_BACKEND=iroh <path-to-built>/elohim-storage --enable-p2p
 
 # unit + integration tests
 just test-iroh
@@ -270,8 +272,7 @@ for the upstream checksum and removal condition.
 
 ## Phase 11 cutover prerequisites
 
-Wire transport for every plane is in place. Remaining work for the
-cutover gate is application-layer wiring + soak validation:
+The original plan required the following application wiring and soak tests.
 
 1. **Backend wiring** — replace stub backends in production code paths
    so daemon services (sync engine, EPR resolver, atom store, shard
@@ -339,10 +340,10 @@ it; for targeted peer-to-peer transfers, explicit connection stays the shape.
 - [ ] CI runs both feature combos at least once on the worktree branch
       (verified locally; CI verification on next push)
 
-### Phase 11 cutover gate (NEXT)
+### Phase 11 cutover gate (original plan)
 
 See plan section "Phase 11: Cutover gate" for the full criteria list and
-"Phase 11 cutover prerequisites" above for what's still required: backend
+"Phase 11 cutover prerequisites" above for the original requirements, including backend
 wiring, HTTP route graduation, seeder rewrite, gossip publish wiring,
 recovery e2e, CI parity soak, alpha-cluster soak, latency stress test,
 rollback drill, column-drop migration.

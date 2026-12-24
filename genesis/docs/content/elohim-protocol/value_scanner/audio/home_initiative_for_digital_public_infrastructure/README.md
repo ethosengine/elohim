@@ -39,68 +39,14 @@ edge_types:
 
 # Home - Initiative for Digital Public Infrastructure
 
-## Description
+[Open the saved source](<https://publicinfrastructure.org/>) · Primary reading list **Value Scanner** · Also listed under Public Observer, Social Medium
 
-We’re imagining, studying, and building public spaces and public goods on the internet. Listen to our podcast,Reimagining the Internet. Read the latest articles written by members of the Initiative team. Learn about the research we’re conducting at iDPI. What is Digital Public Infrastructure? The In…
+**Publisher** Initiative for Digital Public Infrastructure
 
-**Publisher:** Initiative for Digital Public Infrastructure
+### Reading question
 
-## Vision Alignment
+Who should be able to question how a shared digital service spends its resources?
 
-How this organization's work aligns with the Elohim Protocol vision:
+### Saved source excerpt
 
-- [Alignment point 1 - to be filled in]
-- [Alignment point 2 - to be filled in]
-
-## Multi-Epic Inspiration
-
-### Primary Epic: value_scanner
-
-[Detailed explanation of how Home - Initiative for Digital Public Infrastructure relates to and inspires the value_scanner epic]
-
-**Parallel Work:**
-- [What they're doing that parallels this epic]
-
-### Related Epic: public_observer
-
-[How Home - Initiative for Digital Public Infrastructure also inspires the public_observer epic]
-
-**Parallel Work:**
-- [What relates to this epic]
-
-### Related Epic: social_medium
-
-[How Home - Initiative for Digital Public Infrastructure also inspires the social_medium epic]
-
-**Parallel Work:**
-- [What relates to this epic]
-
-## Demonstrations of Principles
-
-### [Principle 1]
-How this organization demonstrates this principle in practice
-
-### [Principle 2]  
-How this organization demonstrates this principle in practice
-
-## Key Resources
-
-- **Website:** https://publicinfrastructure.org/
-- **Key reading:** [Links to important content]
-- **People:** [Key figures]
-
-## Graph Connections
-
-### Inspires Epics
-- `value_scanner` - Primary focus and location
-- `public_observer` - [Connection description]
-- `social_medium` - [Connection description]
-
-### Inspires Users
-- `[epic:user_type]` - [how/why]
-
-### Demonstrates Principles
-- `[principle_name]` - [how they demonstrate it]
-
-### Operates At Layers
-- `[layer_name]` - [what they do at this layer]
+> We’re imagining, studying, and building public spaces and public goods on the internet. Listen to our podcast,Reimagining the Internet. Read the latest articles written by members of the Initiative team. Learn about the research we’re conducting at iDPI. What is Digital Public Infrastructure? The In…

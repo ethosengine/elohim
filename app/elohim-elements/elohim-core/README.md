@@ -50,7 +50,7 @@ Configs live at the umbrella `app/elohim-elements/` so all 8 packages inherit on
 
 Companion `ContentCertainty` describes the **content being rendered**: canonical / partial / stale / contested / unreachable / unknown.
 
-Elements declare a `capabilityContract` via JSDoc `@capability*` tags, which the CEM analyzer reads into `dist/custom-elements.json`. The contract is the single source of truth for *which cells the element implements* and *which states it has designed for*.
+Elements declare a `capabilityContract` via JSDoc `@capability*` tags, which the CEM analyzer reads into `dist/custom-elements.json`. A **cell** is one combination of lens, theme, contrast, locale, stimulus, textuality and standings. The contract declares which cells the element supports and, separately, which states it was designed for.
 
 Three **precondition gates** sit above all cells — a11y, i18n, ua-prefs (incl. photosensitive-flash). Failing any gate blocks every cell.
 
@@ -59,7 +59,7 @@ For the full design, see `genesis/docs/superpowers/specs/2026-05-20-capability-p
 ## Adding a new atom
 
 1. **Write the failing test in `src/<your-atom>.spec.ts`** — describe the public contract (slot, properties, events, ARIA, axe-core scan). Tests are the spec; the implementation must satisfy them.
-2. **Implement `src/<your-atom>.ts`** extending `LitElement`. Use:
+2. **Implement `src/<your-atom>.ts`** extending `CapabilityAwareElement(LitElement)`, as in `src/elohim-button.ts`. Import `CapabilityAwareElement` from `./capability/index.js`. Use the following conventions.
    - JSDoc tags (`@element`, `@prop`, `@fires`, `@slot`, `@cssprop`, `@csspart`) for the manifest analyzer
    - `@capabilityMaxLens`, `@capabilityThemes`, `@capabilityContrast`, `@capabilityLocales`, `@capabilityMaxStimulus`, `@capabilityTextuality` for the visual contract
    - `@capabilityRequiredStandings`, `@capabilityOptionalStandings` for role requirements

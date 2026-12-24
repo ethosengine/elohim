@@ -12,13 +12,10 @@ framework.
 - Each DNA is its own Cargo workspace. This directory is **not** a member of
   any DNA workspace, so default `cargo build` inside a DNA does not pull
   native deps.
-- Invoked explicitly:
-  ```
-  cd elohim/holochain/tests/sweettest
-  CARGO_TARGET_DIR=target/native-tests cargo test -p elohim_sweettest
-  ```
+- For a compile check from the repository root, run `just gate sweettest-check`.
+  This builds the test targets without running any scenarios.
 
-## Layout
+## Layout of the five baseline suites
 
 ```
 elohim/holochain/tests/sweettest/
@@ -40,25 +37,36 @@ elohim/holochain/tests/sweettest/
 ```
 
 The `[[test]]` targets in `Cargo.toml` map each test file to its own binary
-so `cargo test` runs them in parallel.
+so you can select a single suite with `--test <name>`. See the manifest for additional suites.
 
 ## Running
 
-1. **Pack the DNAs first.** Sweettest loads `.dna` bundle files from
-   `dna/<name>/workdir/<name>.dna`. Ensure a full `just build` in each
-   DNA workspace (or the packaged happ) has run.
+1. **Pack the DNAs your tests need.** For example, from the repository
+   root run `(cd elohim/holochain/dna/elohim && just pack)` for Lamad.
+   Check for `workdir/lamad.dna` in that directory. Keep the native target
+   override out of the WASM build. For other bundles see the packing
+   steps in `elohim/holochain/dna/Jenkinsfile`.
+   The loader checks the DNA’s own workdir, the shared hApp workdir and
+   standalone paths such as `dna/node-registry/node-registry.dna`.
+   If you set `SWEETTEST_DNA_DIR`, it requires `<name>.dna` there.
+2. From the repository root, enter the native workspace and find its pool slot.
 
-2. **Invoke:**
-   ```
+   ```sh
    cd elohim/holochain/tests/sweettest
-   CARGO_TARGET_DIR=target/native-tests cargo test -p elohim_sweettest --release
+   cargo-pool key
    ```
 
-3. **Unignore tests:** baseline tests carry `#[ignore = "requires packed DNA
-   artifact"]` until each DNA's Jenkins run proves green with
-   `--include-ignored`. Flips are staged (one commit per DNA, behind its own
-   Jenkins-green proof). Run `cargo test -- --include-ignored` locally to
-   exercise them once DNAs are packed.
+   Set `CARGO_TARGET_DIR` to the absolute `slot_release` path it prints.
+   Stay in that directory and run
+
+   ```sh
+   RUSTFLAGS="" CARGO_TARGET_DIR="${CARGO_TARGET_DIR:?set the native pool slot}" cargo test -p elohim_sweettest --release
+   ```
+
+3. Check which binaries and scenarios ran. To exercise ignored tests too,
+   append `-- --include-ignored` after checking their fixture requirements.
+   The original plan was to remove each DNA’s ignore markers only after
+   Jenkins had demonstrated a passing run.
    CI does not run ignored tests: a green DNA build says nothing about them
    (backlog `sweettests-ci-skips-and-twelve-that-fail`).
 
@@ -85,74 +93,36 @@ filled the per-DNA baselines. Each file at `src/tests/<dna>.rs` covers:
 | `node_registry` | `node_registry_has_bootstrap_steward`, `register_node_round_trips` (single agent), `admission_visible_across_agents` (two-agent `register_node` + cross-agent `get_nodes_by_region`). |
 | `infrastructure` | `infrastructure_installs_without_bootstrap_steward`, `doorway_self_registers`, `doorway_visible_across_agents_and_operator_only_can_update` (self-registration succeeds, cross-agent read after settle, second-agent `update_doorway` rejected by coordinator). |
 
-Each DNA has at least one cross-agent scenario that waits on
-`common::mirrors::settle_dht` to verify DHT propagation. Fixture factories
+When a scenario needs to wait for DHT propagation, look for
+`common::mirrors::settle_dht`. Fixture factories
 (`common::fixtures::node_registration`) keep the 26-field `NodeRegistration`
 construction out of the test body.
 
-The Jenkins stage `DNA Integration (bootstrap-steward)` runs all five DNAs
-with `--include-ignored` until the staged unignore flips complete (one
-commit per DNA, each behind its own Jenkins-green proof). Measures live in
-Jenkins, not locally — `feedback_shift_measure_jenkins.md`.
-
 ## Build environment
 
-Sweettest pulls in `holochain` (native) and builds `libdatachannel` from
-source via `datachannel-sys`. That build chain needs `cmake`, `clang-libs`,
-`zlib-devel`, and a one-line patch to libdatachannel's CMakeLists injecting
-`find_package(ZLIB REQUIRED)` before `find_package(OpenSSL)`. Three surfaces
-to be aware of:
+Start with the repository’s Eclipse Che environment or the Nix environment
+used by `elohim/holochain/dna/Jenkinsfile`. The native test workspace has
+its own `Cargo.lock`. Check that lockfile before changing your machine.
 
-### Eclipse Che (recommended for contributors)
-
-The `ethosengine/che-devworkspaces` image is preconfigured. See
-https://github.com/ethosengine/che-devworkspaces/blob/main/containers/rust-dev/claude.md
-for the container spec. Includes the libdatachannel CMakeLists patch and
-sets `BINDGEN_EXTRA_CLANG_ARGS` so bindgen finds its clang resource dir
-without a `clang` driver binary installed.
-
-### Jenkins Nix build
-
-The `holochain/dna/*.nix` dev shell provides `cmake`, `clang` (full driver),
-`libsodium`, `openssl`, and the holochain toolchain. No workarounds needed —
-`nix develop --command cargo test ...` just works. See the Jenkins stage
-`DNA Integration (bootstrap-steward)` in `elohim/holochain/dna/Jenkinsfile`.
-
-### Bare laptop (not recommended; contributors should use Che)
-
-If you must build outside Che and outside Nix:
-
-```bash
-# RHEL/Fedora
-sudo dnf install -y cmake clang-libs zlib-devel
-
-# Debian/Ubuntu
-sudo apt-get install -y cmake libclang-dev zlib1g-dev
-
-# Apply the libdatachannel CMakeLists patch in the cargo registry:
-CML=$(find ~/.cargo/registry/src -path '*datachannel-sys-0.23.0+0.23.2/libdatachannel/CMakeLists.txt' -print -quit)
-grep -q 'find_package(ZLIB REQUIRED)' "$CML" || \
-  sed -i 's|^\tfind_package(OpenSSL REQUIRED)$|\tfind_package(ZLIB REQUIRED)\n\tfind_package(OpenSSL REQUIRED)|' "$CML"
-
-# Set bindgen's clang resource path (Linux location may vary):
-export BINDGEN_EXTRA_CLANG_ARGS="-I/usr/lib/clang/20/include"
-```
-
-The devcontainer applies the patch and env var automatically. Contributors
-on bare systems maintain the patch themselves.
+Older builds compiled `libdatachannel` through `datachannel-sys`.
+They needed CMake, Clang headers and zlib. A workaround added
+`find_package(ZLIB REQUIRED)` before the OpenSSL lookup.
+The current lockfile has no `datachannel-sys` entry. Leave Cargo’s registry
+sources untouched. If bindgen reports missing headers on a bare laptop,
+check the installed Clang resource directory before setting
+`BINDGEN_EXTRA_CLANG_ARGS`. The include path varies by installation.
 
 ## Husky compile-check gate
 
-Any push that touches `elohim/holochain/dna/*/zomes/**/*.rs` or
-`elohim/holochain/tests/sweettest/**` triggers a push-time
-`cargo check -p elohim_sweettest`. This catches extern-signature drift
-before Jenkins runs. See `.husky/pre-push` and
-`elohim/holochain/dna/build-manifest.json` for the wiring.
+The `sweettest-check` project in `elohim/holochain/dna/build-manifest.json`
+lists the inputs that select the check, including zome and Sweettest sources.
+The pre-push hook normally runs it for selected changes headed to `dev` or
+`main`. It catches signature drift before Jenkins. A successful check says
+nothing about whether two conductors can exchange data.
 
 ## Jenkins stage
 
-The Jenkins stage `DNA Integration (bootstrap-steward)` runs
-`cargo test --release -- --test-threads=1 --include-ignored` after the
-`Build DNA` stage (packed `.dna` artifacts are a prerequisite). Output
-is filtered to summary-on-pass, full panic context on fail. See
-`elohim/holochain/dna/Jenkinsfile`.
+After the DNA build, look for `DNA Integration (bootstrap-steward)` in
+`elohim/holochain/dna/Jenkinsfile`. The pipeline builds a release archive
+with Cargo Nextest and partitions tests across shards. Check the selected
+binaries and shard results before claiming coverage of a particular DNA.

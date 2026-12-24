@@ -39,68 +39,14 @@ edge_types:
 
 # Sociocracy - basic concepts and principles
 
-## Description
+[Open the saved source](<https://www.sociocracyforall.org/sociocracy/>) · Primary reading list **Public Observer** · Also listed under Value Scanner, Governance
 
-Brief overview of sociocracy: basic concepts and principles, history, its use in organizations, its limits and differences to voting, consensus and hierarchical forms of organizing.
+**Publisher** Sociocracy For All
 
-**Publisher:** Sociocracy For All
+### Reading question
 
-## Vision Alignment
+How does a group record an objection and what changes before it proceeds?
 
-How this organization's work aligns with the Elohim Protocol vision:
+### Saved source excerpt
 
-- [Alignment point 1 - to be filled in]
-- [Alignment point 2 - to be filled in]
-
-## Multi-Epic Inspiration
-
-### Primary Epic: public_observer
-
-[Detailed explanation of how Sociocracy - basic concepts and principles relates to and inspires the public_observer epic]
-
-**Parallel Work:**
-- [What they're doing that parallels this epic]
-
-### Related Epic: value_scanner
-
-[How Sociocracy - basic concepts and principles also inspires the value_scanner epic]
-
-**Parallel Work:**
-- [What relates to this epic]
-
-### Related Epic: governance
-
-[How Sociocracy - basic concepts and principles also inspires the governance epic]
-
-**Parallel Work:**
-- [What relates to this epic]
-
-## Demonstrations of Principles
-
-### [Principle 1]
-How this organization demonstrates this principle in practice
-
-### [Principle 2]  
-How this organization demonstrates this principle in practice
-
-## Key Resources
-
-- **Website:** https://www.sociocracyforall.org/sociocracy/
-- **Key reading:** [Links to important content]
-- **People:** [Key figures]
-
-## Graph Connections
-
-### Inspires Epics
-- `public_observer` - Primary focus and location
-- `value_scanner` - [Connection description]
-- `governance` - [Connection description]
-
-### Inspires Users
-- `[epic:user_type]` - [how/why]
-
-### Demonstrates Principles
-- `[principle_name]` - [how they demonstrate it]
-
-### Operates At Layers
-- `[layer_name]` - [what they do at this layer]
+> Brief overview of sociocracy: basic concepts and principles, history, its use in organizations, its limits and differences to voting, consensus and hierarchical forms of organizing.

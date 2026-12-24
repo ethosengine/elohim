@@ -1,62 +1,129 @@
-# Genesis Seeder
+# Seed the Genesis learning corpus
 
-Validates and seeds the structured corpus under `genesis/data/lamad` through
-doorway/storage, with Holochain providing the provenance anchors.
+Use this guide to check the JSON under `genesis/data/lamad`, write it to
+your local stack and verify what arrived. Doorway forwards content to
+storage. The conductor provides a separate check on Holochain records.
 
-## Prerequisites
+## Check the data first
 
-Use the repository development environment, with `just`, Node.js, pnpm, Rust,
-and the Holochain CLI available. Run `pnpm install` once from the repository
-root before the first seed. `jq` is optional and is used only to pretty-print
-the example HTTP response below.
-
-## First successful local run
-
-From the repository root:
+Use the repository development environment with Node.js, pnpm, Rust,
+`just`, `curl` and the Holochain CLI. Run `pnpm install` once at the
+repository root. Stay there for the first run.
 
 ```bash
-just seed validate       # schema check; never writes
-just dev start           # isolated conductor + storage + doorway
-just seed apply local    # seed the corpus
-just seed stats          # verify counts
+just seed validate
+just seed validate local corpora
 ```
 
-The positional seed parameters are `action [profile] [scope] [limit]`. Named profiles are
-`local` and `alpha`; specialist corpus facets use a scope instead of a new
-environment-suffixed npm alias, for example `just seed apply alpha humans` or
-`just seed validate local deployments`. The optional numeric limit applies to
-the `content` scope, for example `just seed apply alpha content 10`.
+These checks validate the content schema and corpus declarations without
+seeding. Fix reported errors before you continue. There is no seed preview.
+The seeder ignores `--dry-run` and `--validate-only` and can still write.
 
-There is intentionally no seed dry-run. The retired `--dry-run` and
-`--validate-only` aliases were ignored by `seed.ts` and could perform a real
-write. Do not add a preview command until the seeder has a tested non-writing
-execution mode.
+## Find your local services
+
+Run `just dev start`. Find the **Doorway**, **Storage** and **Conductor**
+rows in the final table. Keep the conductor port marked `admin` separate
+from the one marked `app`.
+
+The `local` profile keeps your shell settings. Check for inherited
+destinations and credentials before writing. In Bash, this command lists
+variable names without revealing their values.
+
+```bash
+compgen -e | grep -E '^(DOORWAY_|STORAGE_|HOLOCHAIN_|CONDUCTOR_|PEER_STORAGE_|OPERATOR_STEWARD_|ADMIN_PROXY_|SEED_|SKIP_|FORCE_SEED|HC_PORTS_FILE)'
+```
+
+Stop if you cannot account for an override. In particular,
+`PEER_STORAGE_URLS`, `OPERATOR_STEWARD_STORAGE_URL` and `ADMIN_PROXY_URL`
+can direct later steps elsewhere. Use a clean development shell if you
+still have settings for another deployment.
+
+In the shell that will run the seeder, **replace all four example URLs
+with the addresses from your table**. The admin port can change. With a
+household mesh running, the workspace normally uses Doorway port 8898
+and storage port 8095 in place of 8888 and 8090.
+
+```bash
+export DOORWAY_URL=http://localhost:8888
+export STORAGE_URL=http://localhost:8090
+export HOLOCHAIN_ADMIN_URL=ws://localhost:4444
+export CONDUCTOR_URLS=ws://localhost:4445
+curl -fsS "$DOORWAY_URL/db/stats"
+```
+
+Save the starting counts. If the request fails, check the addresses and
+permissions before proceeding. The content seeder requires `DOORWAY_URL`.
+It uses `HOLOCHAIN_ADMIN_URL` for verification. If startup reported secure
+authentication, use the authorized local seeder credentials
+(`SEED_DOORWAY_IDENTIFIER` and `SEED_DOORWAY_PASSWORD`) for protected calls.
+
+## Write and verify
+
+The next command **writes** the corpus and runs deployment steps,
+including delivery of any declared trust grant.
+
+```bash
+just seed apply local
+```
+
+Look for `Seeding verified successfully!`, the final item and path counts,
+and any later warnings about individual peers. Existing rows count as
+success on a repeat run, so the counts may stay the same. A skipped
+verification leaves the conductor result unknown.
+
+```bash
+curl -fsS "$DOORWAY_URL/db/stats"
+just seed stats
+```
+
+Compare the HTTP response with the starting counts. `just seed stats`
+queries the conductor separately. If the checks disagree or verification
+was skipped, run `just seed diagnose` and check the admin connection
+before retrying. Check grant delivery separately under
+[What the seed run emits](#what-the-seed-run-emits).
+
+## Choose another target or scope
+
+The positional parameters are `action [profile] [scope] [limit] [ids]`.
+Choose the destination before you choose the data.
+
+- `local` defaults to the development setup and respects your environment.
+- `alpha` targets the shared alpha deployment.
+- `mesh` uses the household mesh this host owns. It takes its connection
+  settings from `mesh_seed_env` in `app/elohim-app/scripts/hc-mesh.sh`.
+
+Select a scope for a particular part of the corpus. For example,
+`just seed validate local deployments` checks deployment data.
+`just seed apply alpha humans` **writes** to alpha. The numeric limit
+applies to content, as in `just seed apply alpha content 10`.
+The optional comma-separated IDs apply only to `apply content`.
+
+To repair named content locally, leave the limit empty and supply the IDs
+in the last position. Replace the example IDs with existing corpus IDs.
+This command writes the targeted content and its associated data and
+skips the subsequent deployment steps.
+
+```bash
+just seed apply local content "" a,b,c
+```
 
 ## Focused seeder interface
 
-Specialists can run the implementation directly from `genesis/seeder`:
+These examples write data. Choose one from `genesis/seeder` after checking the target. Replace the example IDs with your own.
 
 ```bash
 pnpm exec tsx src/seed.ts --limit 50
-pnpm exec tsx src/seed.ts --ids=a,b,c
+pnpm exec tsx src/seed.ts --content-only --ids=a,b,c
 pnpm exec tsx src/seed.ts --content-only
 pnpm exec tsx src/seed.ts --paths-only
 pnpm exec tsx src/seed.ts --force
-pnpm exec tsx src/seed.ts --conductor-for <human-id>
+pnpm exec tsx src/seed.ts --conductor-for=human-adam-firstman
 ```
 
-Supported connection inputs are `DOORWAY_URL`, `STORAGE_URL`, and
-`HOLOCHAIN_ADMIN_URL`. Local conductor ports are read from
-`elohim/holochain/local-dev/.hc_ports`. Alpha seeding is available through
-`just seed apply alpha`; production seeding is CI-owned.
-
-## Verify and diagnose
-
-```bash
-just seed stats
-just seed diagnose
-curl -s http://localhost:8888/db/stats | jq .
-```
+Use the same verified connection settings as for the root command.
+`src/stats.ts` can read local ports from `elohim/holochain/local-dev/.hc_ports`
+when the admin URL is absent. Set the URL explicitly for `src/seed.ts`.
+Production seeding belongs to CI.
 
 Snapshot operations remain specialist commands in this package. `restore` and
 `clean` are destructive; inspect `snapshot:status` or `snapshot:list` first.
@@ -78,22 +145,18 @@ genesis/data/lamad/
 
 ## Corpus trust declaration
 
-**What this solves.** Everything under `genesis/data/` is test fixture data — it is
-authored in a repository, not agreed between real peers. When a peer receives that
-content it has to decide how hard to verify it, and doing full per-item verification
-on a few thousand fixture rows is what makes a local or staging mesh take hours to
-settle. The fix is not to skip verification, it is to let a corpus *say what it is*:
-"I am preproduction fixture data, granted by this steward, for this corpus." A peer
-can then accept the whole corpus on one declared grant instead of re-deciding for
-every item.
+The Genesis fixtures describe a test network. Checking thousands of
+fixture rows one by one can keep a local mesh busy for hours. A steward
+can grant a peer permission to verify an entire preproduction corpus
+together. The peer still decides how to apply the grant.
 
-That declaration lives **on the artifact, in `corpus.json` at the corpus root**. The
-seeder reads it, verifies it, and mints the grant **once per deployment** as a
-*stakes declaration* — a small JSON record saying which trust stage applies to which
-corpus, on whose authority. The running node reads that record instead of guessing.
+The steward records the grant in `corpus.json` at the corpus root. The
+seeder checks that file and produces a stakes declaration for the
+deployment. This JSON record names the steward, the corpus and the trust
+stage. Delivery can succeed on some peers and fail on others.
 
-The same file also carries the corpus's **realism rung** — an existing convention in
-this repository requiring every body of seed data to state how real it is, and why:
+The same file records the realism rung. It tells you who, if anyone,
+signed the actions that the data represents.
 
 | Rung | Means |
 |------|-------|
@@ -102,10 +165,9 @@ this repository requiring every body of seed data to state how real it is, and w
 | `2` | Signed by a shared or synthetic key rather than the persona's own. |
 | `3` | Authored by the persona's **own** conductor as a real signed event. The only rung at which an inter-party agreement, consent act, or identity binding is honest. |
 
-The two declarations belong together — both answer *"what is this data, honestly?"* —
-so they share one file rather than two competing ones. Fuller treatment of the rung
-convention lives in the household-lattice design under `genesis/docs/`
-(`.../architecture/2026-06-04-qahal-epr-household-lattice-design.md` §5).
+For the rationale, see section 5 of the
+[household lattice design](../docs/content/elohim-protocol/architecture/2026-06-04-qahal-epr-household-lattice-design.md).
+Here is a declaration for a fixture corpus.
 
 ```json
 {
@@ -164,16 +226,17 @@ declared or it does not exist. The variants are defined in
 
 ### The three rules
 
-1. **Declared, never inferred.** `simulacra` is reached only by positive
-   declaration on the artifact, verified at seed time.
-2. **Never a default.** No `corpus.json`, or a `corpus.json` with no
-   `trustBootstrap`, means **nothing is minted** — the runtime resolves
-   `NetworkStage::Bootstrap` via `StakesProvenance::BootstrapDefault`. Absence is
-   safe and silent.
-3. **Malformed is fatal.** A declaration that exists must be valid. An unknown
-   stage, a missing grantor, or `simulacra` under `environment: production` aborts
-   the seed run with an error naming the offending field. There is no silent
-   downgrade path.
+1. **Declare the grant.** To mint a `simulacra` grant, declare it on the
+   corpus and pass validation.
+2. **Check existing authority.** Without `corpus.json` or its
+   `trustBootstrap` section, this run mints nothing. The runtime falls
+   back to `NetworkStage::Bootstrap` only when it has neither a manifest
+   nor an environment declaration. If both disagree, the stricter stage wins. See `manifest_resolver.rs` in
+   `elohim/elohim-storage/src/trust/`.
+3. **Check validation errors.** An unknown stage, a missing grantor or
+   `simulacra` in production stops `src/seed.ts`. The separate SQLite
+   importer can warn about a failed declaration step and continue.
+   A completed content import alone tells you nothing about the grant.
 
 ### What the seed run emits
 
@@ -188,13 +251,22 @@ per-run artifact, not committed; its canonical filename is registered in
 `genesis/orchestrator/build-artifacts.json` under `genesis.stakesDeclaration`, which
 is where the build pipeline looks for it).
 
-That file is the whole mint: **one grant per deployment covering one corpus**, rather
-than one trust decision per content item. Nothing else about the seed run changes.
+The file records one grant for the corpus. To see who received it, check
+the line beginning `stakes manifest seeded on` and the list of failed peers.
+Only a content-only run with a nonempty ID list takes the targeted repair exit before this step. Passing `--ids` alone does not do that.
 
-The running node does not read this file yet — there is no HTTP route that accepts a
-policy record today, so the seeder writes it and logs it. The exact JSON contract, and
-the `STAKES-DECLARATION-SEAM-Q6` marker showing where the POST goes once that route
-exists, are documented at the bottom of `src/corpus-trust.ts`.
+The seeder sends the same declaration to the peers in `PEER_STORAGE_URLS`.
+If that list yields no targets, it uses `STORAGE_URL` when available.
+Without a target, the file stays local. A peer must allow the write through
+`ALLOW_SEED_NETWORK_STAKES`. The request uses `PUT /admin/seed/network-stakes`.
+A refusal or an unreachable peer leaves that peer without this update.
+Other peers can still receive it.
+
+Success means the peer stored a local, unsigned manifest. It does not
+publish the grant to the DHT. The peer tries to refresh its registry
+immediately. If that fails, the change may take effect only on reload.
+See `seedNetworkStakes` in `src/corpus-trust.ts` and the storage handler
+in `elohim/elohim-storage/src/api/seed_network_stakes.rs` from the repository root.
 
 Validate every declaration under `genesis/data/` without seeding anything:
 
@@ -257,30 +329,8 @@ Finding no declarations at all is not an error — absence is the safe path.
 
 ## Troubleshooting
 
-### Connection Errors
-
-**Error:** `UnknownMessageType: incoming message has unknown type - error`
-
-This usually means the seeder is connecting to the wrong interface. Make sure:
-- Only `HOLOCHAIN_ADMIN_URL` is set (not `HOLOCHAIN_APP_URL`)
-- API key is included in the URL: `?apiKey=...`
-
-**Error:** `Failed to connect to admin WebSocket`
-
-- Check the conductor is running
-- Verify the URL and port
-- For remote: ensure Doorway gateway is deployed and healthy
-
-### Auth Errors
-
-**Error:** `401 Unauthorized`
-
-- Verify API key is correct
-- Check the key has appropriate permissions (authenticated vs admin)
-
-### Port Range Errors
-
-**Error:** `Invalid route` or connection rejected
-
-- Doorway has a port range limit (4445-65535)
-- Ensure the conductor's app interface port is within range
+| Symptom | First check |
+| --- | --- |
+| `UnknownMessageType` or `Failed to connect to admin WebSocket` | Compare `HOLOCHAIN_ADMIN_URL` with the admin row. The app port serves a different protocol. Check the conductor and, for a remote connection, the gateway. |
+| `401 Unauthorized` | Check which route refused the request. Verify the authorized credentials and whether the route requires an administrator. Keep secrets out of logs. |
+| `Invalid route` or a refused connection | Check the advertised app port and the gateway's allowed port range. |

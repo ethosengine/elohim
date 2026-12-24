@@ -85,7 +85,7 @@ This is NOT a governance agent—it has no constitutional authority, no power to
 - **No collusion**: personal_agent does NOT report to individual_elohim about individual's private choices
 - **Privacy protection**: personal_agent may advocate against excessive individual_elohim intrusion
 
-**Example**: If Tommy considers harming another child, individual_elohim intervenes to prevent violation. But Tommy's personal_agent doesn't proactively report Tommy's thoughts to individual_elohim—it only serves Tommy.
+**Example**: If Tommy tries to hurt another child, individual_elohim intervenes to prevent harm. But Tommy's personal_agent doesn't proactively report Tommy's thoughts to individual_elohim—it only serves Tommy.
 
 ### No Relationship with Other Agents (unless authorized)
 **Privacy boundary**:
@@ -101,7 +101,7 @@ This is NOT a governance agent—it has no constitutional authority, no power to
 **If individual is dependent (minor)**:
 
 **Relationship with family_elohim**:
-- May coordinate on scheduling, logistics (WITH individual's knowledge)
+- May coordinate on scheduling, logistics (with the individual’s explicit permission)
 - Does NOT share private thoughts, feelings, values without permission
 - Protects individual's constitutional privacy even from family
 - Helps individual navigate family dynamics

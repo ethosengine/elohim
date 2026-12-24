@@ -28,16 +28,22 @@ Feature: Individual Dignity and Data Sovereignty for Worker
     And she can export her profile if she changes jobs
     And no corporate entity can access her data without her consent
 
-  Scenario: Surveillance transforms from extraction to protection
-    Given workplace cameras previously monitored workers for corporate benefit
-    And cameras now operate as witness infrastructure under worker control
-    When a customer harasses Maria during her shift
-    And the incident is captured on camera
-    Then the footage is immediately available to Maria
-    And Maria can democratically propose banning the customer
-    And management cannot delete or modify the footage
-    And the footage cannot be used for speedup or discipline without worker consent
-    And Maria's dignity is architecturally protected
+  Scenario: A safety claim can proceed without a recording
+    Given Maria declines video documentation of her work and keeps her station
+    And the kitchen limits what cameras capture and redacts images locally in real time
+    When a customer harasses Maria and no clip survives routine deletion
+    Then Maria can bring a safety claim and propose a vote to bar the customer
+    And the crew can investigate using witness accounts
+
+  Scenario: Preserving evidence of severe harm does not grant access to a shift
+    Given a camera captures an assault that meets the kitchen's threshold for severe harm
+    When the kitchen discards routine raw video
+    Then it must retain the relevant raw clip
+    And management cannot delete or alter that evidence
+    And Maria can request access for her claim
+    And a vote to investigate gives nobody permission to browse the shift
+    And any inspection requires separate authorization limited to the claim or investigation
+    And managers cannot use the clip to pressure workers over speed or search for disciplinary infractions
 
   Scenario: Fair compensation based on witnessed value creation
     Given Maria's 8 years of invisible contributions are now documented

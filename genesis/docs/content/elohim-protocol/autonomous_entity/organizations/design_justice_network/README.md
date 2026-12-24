@@ -36,60 +36,14 @@ edge_types:
 
 # Design Justice Network
 
-## Description
+[Open the saved source](<https://designjustice.org>) · Primary reading list **Autonomous Entity** · Also listed under Governance
 
-Design justice rethinks design processes, centers people who are normally marginalized by design, and uses collaborative, creative practices to address the deepest challenges our communities face.
+**Publisher** Design Justice Network
 
-**Publisher:** Design Justice Network
+### Reading question
 
-## Vision Alignment
+Who gets to change a workplace tool when the people using it say it causes harm?
 
-How this organization's work aligns with the Elohim Protocol vision:
+### Saved source excerpt
 
-- [Alignment point 1 - to be filled in]
-- [Alignment point 2 - to be filled in]
-
-## Multi-Epic Inspiration
-
-### Primary Epic: autonomous_entity
-
-[Detailed explanation of how Design Justice Network relates to and inspires the autonomous_entity epic]
-
-**Parallel Work:**
-- [What they're doing that parallels this epic]
-
-### Related Epic: governance
-
-[How Design Justice Network also inspires the governance epic]
-
-**Parallel Work:**
-- [What relates to this epic]
-
-## Demonstrations of Principles
-
-### [Principle 1]
-How this organization demonstrates this principle in practice
-
-### [Principle 2]  
-How this organization demonstrates this principle in practice
-
-## Key Resources
-
-- **Website:** https://designjustice.org
-- **Key reading:** [Links to important content]
-- **People:** [Key figures]
-
-## Graph Connections
-
-### Inspires Epics
-- `autonomous_entity` - Primary focus and location
-- `governance` - [Connection description]
-
-### Inspires Users
-- `[epic:user_type]` - [how/why]
-
-### Demonstrates Principles
-- `[principle_name]` - [how they demonstrate it]
-
-### Operates At Layers
-- `[layer_name]` - [what they do at this layer]
+> Design justice rethinks design processes, centers people who are normally marginalized by design, and uses collaborative, creative practices to address the deepest challenges our communities face.

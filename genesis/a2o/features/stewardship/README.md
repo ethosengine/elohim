@@ -1,8 +1,12 @@
 # Stewardship — the custodial account class
 
-**The concern in one line:** a **party** acting on **another party's** account, under a grant that
+**The design goal** is a **party** acting on **another party's** account, under a grant that
 names its basis, bounds its dimension, expires, and can be contested — with **many such grants
 coexisting** over one person, socially composed rather than ranked.
+
+Today a grant can name the authority and the capabilities it gives. It cannot
+yet limit a school’s authority to school hours. The scenarios below describe
+the boundaries we want to test.
 
 A party is not necessarily a person. The steward may be:
 
@@ -64,12 +68,13 @@ generalization below composes rather than needing new entry types:
 `community_consensus` do not describe individuals. A court is not a person. A correctional
 institution is not a person.
 
-But **`steward_id` is a single `String`.**
+The `steward_id` string can hold a Collective CID. But when someone tries to delegate
+a grant, `delegate_grant` compares the parent grant’s `steward_id` directly with the
+caller’s Human ID. It does not look up the caller’s membership in a collective.
 
-So the existing model names institutional authority in its vocabulary while typing its holder as
-one identifier. Resolving that is this lane's first architectural question, and the shape is
-already available: let `steward_id` denote **a Human OR a Collective CID**, and when it denotes a
-Collective, authority reaches an acting human over a **two-hop path**:
+How should a person show they can act for the institution? One proposal is to let
+`steward_id` denote **a Human OR a Collective CID** and, for a Collective, follow a
+**two-hop path** to the acting human:
 
 ```
 StewardshipGrant(steward_id = <Collective CID>, subject_id = <Human>)
@@ -241,8 +246,8 @@ Honest inventory, so nobody reads this directory as further along than it is:
 
 - **Entry types:** `StewardshipGrant` + siblings live in the imagodei integrity zome; `Collective` /
   `Membership` / `CollabAgreement` live in the same zome. ✅
-- **The two-hop collective path:** **not modeled** — `steward_id` is a single `String` while
-  `authority_basis` already names institutional bases. This is the lane's first design question.
+- **The two-hop collective path:** **not modeled**. Delegation checks the caller’s Human ID
+  directly, even when `authority_basis` names an institution. This is the lane's first design question.
 - **Plural grants:** structurally possible today (nothing enforces one grant per subject), but the
   **dimension of applicability** is unmodeled and peer composition is typed as a chain
   (`inherits_from`) rather than a set. The monotone-union property already holds and should be

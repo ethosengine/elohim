@@ -4,14 +4,14 @@
 
 **Guardian** is an individual who holds parental authority over a child when the biological or adoptive parent is unable, absent, or has transferred authority.
 
-This is a transferred or delegated parental authority role. Guardianship can be temporary (short-term care), permanent (legal transfer of parental rights), or shared (co-guardianship with parent or other guardians). The guardian exercises the same parental authority with the same constitutional boundaries as a parent.
+This is a transferred or delegated parental authority role. Guardianship can be temporary (short-term care), permanent (legal transfer of parental rights), or shared (co-guardianship with parent or other guardians). The guardian exercises the authority transferred to them. The same constitutional limits apply as for a parent.
 
 **Authority**:
 - WHO decides: Guardian has parental decision-making authority
-- WHAT they decide: All domains of parental authority (education, healthcare, household rules, values, resource allocation)
+- WHAT they decide: The terms of the transfer determine which decisions the guardian can make about education, healthcare, household rules, values and resources.
 - LIMITS: Same as parental limits—cannot abuse, neglect, or violate child's constitutional rights; subject to community standards
 
-**Key Constitutional Principle**: Guardianship exists to ensure children have protective, nurturing authority when parents cannot provide it. Guardian authority is functionally equivalent to parental authority, with the same responsibilities and boundaries.
+**Key Constitutional Principle**: Guardianship exists to ensure children have protective, nurturing authority when parents cannot provide it. Within each transferred domain, the guardian has the same responsibilities and boundaries as a parent.
 
 ## Constitutional Boundaries
 
@@ -86,7 +86,7 @@ This is a transferred or delegated parental authority role. Guardianship can be 
 - Guardian has full parental authority
 - Parent may have visitation or no role
 - Legal framework defines parent's remaining rights (if any)
-- Guardian makes all major decisions
+- Guardian makes major decisions within the authority transferred to them
 
 **3. Shared guardianship (parent and guardian co-decision)**:
 - Parent and guardian share authority

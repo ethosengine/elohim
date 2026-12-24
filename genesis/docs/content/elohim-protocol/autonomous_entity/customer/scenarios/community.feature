@@ -18,13 +18,16 @@ Feature: Community Institution Participation and Wealth Circulation for Customer
     And customer participation shapes community economic development
 
   Scenario: Customer spending circulates wealth in neighborhood economy
-    Given Ms. Johnson spends $900 annually at democratic ChickenMax/Maria's Kitchen
-    And multiply her spending by hundreds of neighborhood customers
-    When democratic ownership ensures value circulates locally instead of extracting
-    Then $540 of her spending goes to workers who spend in neighborhood
+    Given Ms. Johnson spends about $935 a year on two $8.99 meals a week at ChickenMax/Maria's Kitchen
+    And hundreds of neighbors also eat there regularly
+    When the restaurant shows how it allocates a $900 pool after paying suppliers, rent and utilities
+    Then $540 goes to wages and benefits for workers who spend in the neighborhood
     And $270 supports community programs benefiting neighbors
     And $90 funds environmental stewardship protecting local health
-    And aggregate customer spending ($200K+ annually from regulars) massively benefits community
+    And none of that $900 remains available for a surplus vote
+    When extra sales leave another $100 after all costs and commitments for the same period
+    Then the team votes to allocate $40 to workers, $30 to community programs, $20 to sustainability and $10 to the network
+    And the restaurant accounts separately for gross spending of $200K or more a year from regulars
     And community_elohim documents wealth circulation vs. previous corporate extraction
 
   Scenario: Customer participates in community stakeholder governance processes
@@ -77,10 +80,24 @@ Feature: Community Institution Participation and Wealth Circulation for Customer
     And consumption connects her to land, ecology, and agricultural labor
     And community_elohim provides educational supply chain storytelling
 
+  Scenario: Nearby kitchens share a shortfall without identifying diners
+    Given the senior meal fund is empty and the neighborhood is six lunches short
+    When the kitchens ask the wider network for support
+    Then they share the number of meals needed without naming the diners
+    And diners can see how scarce meals are prioritized
+    And the kitchen offers each diner a choice among confirmed alternatives
+
+  Scenario: A return coupon leaves today's missed lunch visible
+    Given no kitchen can provide lunch today and tomorrow's meals are funded
+    When Ms. Johnson accepts a coupon for tomorrow
+    Then today's lunch still counts as unmet
+    And Ms. Johnson owes nothing
+    And the kitchens compare missed meals and food waste before and after changing their reserves
+
   Scenario: Customer benefits from community programs funded by democratic value distribution
     Given corporate extraction left minimal resources for community benefit
     And neighborhood needed senior support, youth employment, community space
-    When democratic businesses allocate 30% of revenue to community programs
+    When the workers allocate 30% of the pool remaining after suppliers, rent and utilities to community programs
     Then Ms. Johnson accesses subsidized senior meals (sliding scale pricing)
     And neighbors' youth gain employment with dignity and ownership pathway
     And community space is available for organizing and mutual aid

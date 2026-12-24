@@ -11,33 +11,39 @@ related_users: [manager, customer, supplier, small_business_owner, franchise_ope
 
 ## Archetype
 
-Maria has managed ChickenMax #247 for eight years. She arrives before dawn to prep, stays late to close, covers shifts when people call out sick, and trains every new hire with patience her corporate supervisors never valued. She makes $11/hour while corporate cameras watch her every move—not to document her care, but to catch her stealing. When customers harass her staff, the footage "isn't clear enough" for action. When she works through breaks, it's called dedication. When she takes one, it's monitored for length. The surveillance serves extraction, not protection.
+Maria has managed ChickenMax #247 for eight years. She earns $11 an hour. She arrives before dawn to prep, stays late to close and covers shifts when people call in sick. She trains every new hire. Corporate cameras catch the minute she takes a break. When a customer harasses someone on her team, the footage somehow “isn’t clear enough.”
 
-The transformation begins the morning she sees a new notice: "This establishment has been acquired by EAE-Local-Food-17." The same cameras that watched for theft now witness for dignity. For three weeks, the Observer network learns what she actually does—not corporate's fantasy of "restaurant management" but the real work: 847 perfect batches showing deep fryer mastery, 47 hours of training she gave freely, 12 conflicts she prevented before they escalated, $3,400 in waste she eliminated through supply optimization. The system sees her comforting Ms. Johnson after her husband's death. It sees her covering 14 shifts for sick colleagues. It sees her mentoring struggling teenagers whom corporate would have fired.
+One morning a notice on the door says EAE-Local-Food-17 has acquired the restaurant. The cameras are still there. Maria can refuse video documentation and keep her station. The crew limits the view, processes images locally and redacts them in real time. Someone may still cross a frame. Managers can’t replay a shift to see how fast she works.
 
-When the REA profile appears on her phone, Maria cries. Not because of the immediate raise to $28/hour (though that matters). Because someone finally *sees* her. Corporate measured her by speed and compliance. The Elohim witnesses her value across dimensions: economic contribution, care work, cultural preservation, community building. The cameras haven't changed. Their constitutional purpose has. Surveillance becomes witness when workers control the data, when dignity is the design goal, when power flows from documented value rather than hierarchical position. Maria becomes a co-owner, her voice weighted by witnessed contribution, her path from exploitation to democratic participation carved by making the invisible visible.
+Before the Observer network can use footage to document her contributions, Maria can say no. She agrees. Over three weeks the record grows to include 847 perfect batches of chicken, 47 hours training new hires, 12 conflicts she headed off and $3,400 saved by cutting waste. She covered 14 shifts for sick colleagues. She mentored teenagers corporate would have fired. When Ms. Johnson lost her husband, Maria took time to comfort her.
+
+Maria cries when she opens her REA profile on her phone. The cooperative pays her $28 an hour as Lead Steward with support from the network development pool during the transition. The raise matters. So does seeing the work she did for people finally count. She owns that record and can take it with her if she leaves.
+
+As a co-owner, Maria votes on workplace decisions. Her years of experience and agreed contributions carry weight. On a day she declines video, the new cook can vouch for the hours she spent teaching him. They reconcile the account with the crew. The lesson enters her record. The crew still needs to decide how to weigh different accounts and hear a challenge before it affects a vote or a payment.
 
 ## Core Needs
 
 ### Safety and Dignity
 Current reality: Workplace surveillance monitors workers for corporate benefit while ignoring actual threats. Cameras catch "time theft" but not assault. Footage protects management from liability, not workers from harm. When customers become aggressive, when managers harass, when safety violations occur—the surveillance system serves power, not people.
 
-Transformation: The Autonomous Entity converts surveillance to witness infrastructure constitutionally bound to worker protection. The same cameras that watched for compliance now document dignity violations, harassment, safety issues. Footage belongs to workers, not management. The assault is captured and management cannot delete it. Unsafe customers are documented and barred by democratic decision. The technology hasn't changed—the ownership and governance have. Workers are protected because the system architecturally *must* protect them, not because bosses feel generous.
+**Transformation.** The kitchen discards routine raw video. When an incident meets the kitchen’s threshold for severe harm, it must retain the relevant raw clip. Management cannot erase evidence of an assault. Workers can bring a safety claim even when there’s no clip. They can vote to investigate a violation or bar an unsafe customer. A vote to investigate gives nobody a general right to browse the footage.
+
+Before the cameras go live the crew must settle who determines that the threshold is met, who can see the evidence, how long it stays and when it must be disclosed. A daycare would need to weigh its own duties to children.
 
 ### Fair Compensation and Value Recognition
 Current reality: Corporate extracts value through opacity. Workers create wealth but receive wages determined by "market rates" that mysteriously never rise with productivity. Tips are algorithmically adjusted for management benefit. Invisible work—training, care, community building—goes uncompensated because it's unmeasured. Efficiency gains become speedup demands, not shared prosperity.
 
-Transformation: REA accounting makes every contribution visible and valuable. Maria's training (47 hours) appears in her profile. Her conflict resolution (12 incidents) generates documented value. Her efficiency improvements (2.3 hours saved daily) are recognized, not exploited. DeShawn's joy (1,247 genuine smiles) becomes quantified social capital. Emma's invisible optimization (23% waste reduction) finally surfaces. Transparent algorithms distribute value based on witnessed contributions across multiple dimensions—monetary compensation, ownership tokens, governance weight, skill development. Workers see exactly how value flows and participate democratically in distribution decisions.
+Transformation: REA accounting makes every contribution visible and valuable. Maria's training (47 hours) appears in her profile. Her conflict resolution (12 incidents) generates documented value. Her efficiency improvements (2.3 hours saved daily) are recognized, not exploited. The Observer labels 1,247 smiles “genuine.” DeShawn challenges the label. A count can’t tell the crew how he felt. He asks them to look at what customers said about his help. Emma's invisible optimization (23% waste reduction) finally surfaces. Transparent algorithms distribute value based on witnessed contributions across multiple dimensions—monetary compensation, ownership tokens, governance weight, skill development. Workers see exactly how value flows and participate democratically in distribution decisions.
 
 ### Voice in Governance
 Current reality: Hierarchical management excludes workers from decisions affecting their lives. Schedules change at management whim. Corporate mandates arrive from distant headquarters. Workers have no say in workflow, no input on safety protocols, no vote on business direction. "Participation" means suggestion boxes that go unread, employee surveys that change nothing.
 
-Transformation: Democratic governance emerges from witnessed value. Workers whose contributions are documented gain proportional voice. Maria's eight years of documented expertise weight her input on operations. DeShawn's customer satisfaction patterns inform service decisions. Emma's supply chain genius shapes procurement strategy. Constitutional AI ensures decisions balance individual needs, workplace sustainability, community benefit, and environmental limits. The workplace becomes a site of participatory democracy—messy, slower than dictatorship, but profoundly more legitimate. Workers shape their own working conditions through governance structures that recognize their expertise.
+Transformation: Democratic governance emerges from witnessed value. Workers whose contributions are documented gain proportional voice. Maria has managed the restaurant for eight years. The crew can draw on that experience when they plan a shift. Three weeks of observation cannot tell them who taught whom over those eight years. For that, they need to ask the people who worked together. DeShawn's customer satisfaction patterns inform service decisions. Emma's supply chain genius shapes procurement strategy. Constitutional AI ensures decisions balance individual needs, workplace sustainability, community benefit, and environmental limits. The workplace becomes a site of participatory democracy—messy, slower than dictatorship, but profoundly more legitimate. Workers shape their own working conditions through governance structures that recognize their expertise.
 
 ### Solidarity and Collective Power
 Current reality: Corporate atomizes workers to prevent coordination. Competition for shifts, individual performance metrics, surveillance that breeds suspicion. Workplace design isolates rather than connects. Labor law criminalizes effective solidarity while allowing symbolic grievance procedures. Workers face organized capital alone.
 
-Transformation: Witness infrastructure reveals shared interests and enables coordination without management mediation. Workers see each other's documented contributions, building respect rather than resentment. The Observer network shows collective patterns—everyone overworked on Thursdays, supply chain failures affecting whole teams, systemic issues requiring collective response. Cross-business coordination becomes possible as EAE entities share patterns. Maria's ChickenMax connects with the auto shop workers, the convenience store staff, building sector-wide solidarity. Elohim agents facilitate worker coordination while constitutionally prevented from enabling management surveillance or union-busting. Technology amplifies collective power rather than fragmenting it.
+Transformation: Witness infrastructure reveals shared interests and enables coordination without management mediation. Maria can show the crew the hours she spent training a new cook and keep the rest of her profile private. Seeing the work a teammate chooses to share can turn resentment into respect. The Observer network shows collective patterns—everyone overworked on Thursdays, supply chain failures affecting whole teams, systemic issues requiring collective response. Cross-business coordination becomes possible as EAE entities share patterns. Maria's ChickenMax connects with the auto shop workers, the convenience store staff, building sector-wide solidarity. Elohim agents facilitate worker coordination while constitutionally prevented from enabling management surveillance or union-busting. Technology amplifies collective power rather than fragmenting it.
 
 ### Meaningful Work and Growth
 Current reality: Corporate reduces work to compliance with standardized procedures. Innovation is prohibited by franchise agreements. Skill development happens despite management, not because of it. Career paths lead to supervision (managing other exploited workers) or exit. Work becomes alienating repetition, dignity eroded by meaninglessness.
@@ -91,7 +97,7 @@ Workers connect across businesses through EAE network. Maria's ChickenMax shares
 ### Geographic/Political
 
 #### Individual Layer
-Maria as person with dignity, rights, needs. Her safety matters. Her expertise deserves recognition. Her voice carries weight. The transformation makes individual dignity architecturally inevitable—not dependent on managerial goodwill but enforced by constitutional constraints. Personal data (REA profile) belongs to her. Surveillance footage used only for her protection. Growth trajectory visible and owned. Individual agency expanded through collective empowerment.
+Maria owns her personal REA profile. The workers jointly control the footage. Maria decides whether they may use it to document her work, a separate choice from bringing a safety claim.
 
 **Power**: Control over own data, participation in governance, right to exit
 **Constraints**: Cannot sell ownership stake to extractive entities, must participate in good faith, subject to community standards
@@ -137,11 +143,11 @@ As EAE entities multiply, workers participate in building parallel economy. Mari
 ## Implementation Notes
 
 ### Technical Infrastructure
-- **Worker-Controlled Surveillance**: Cameras remain in place but feed converted to Elohim Observer network. Footage belongs to workers collectively, accessed only for worker protection or by democratic decision. Privacy protocols prevent management surveillance while enabling safety documentation.
+- **Worker-Controlled Cameras**. Workers collectively control the Observer network’s footage. The privacy rules below limit what they may use it for, even when a majority agrees.
 
 - **REA Pattern Recognition**: AI observes work patterns to document contributions across dimensions (economic, care, time, learning, cultural preservation). System learns what corporate never saw—informal training, conflict prevention, community relationship building. Outputs personal REA profiles showing witnessed value.
 
-- **Democratic Decision Algorithms**: Governance weight calculated from witnessed contributions, not just seniority or capital. Voting systems accommodate different decision types—consensus for values, majority for operations, proportional for resource allocation. Transparent vote weighting builds legitimacy.
+- **Democratic Decisions**. Workers can review and change how seniority and documented contributions affect voting weight. They use consensus for values, majority votes for operations and proportional voting for resource allocation. The choice to decline video leaves her on the same shift. An unclaimed Contributor Presence can accumulate credit and governance influence before a worker joins. The worker can generally exercise that influence on the network upon claiming it. A traditional wage or continuous settlement can reach the worker according to their relationship with the network.
 
 - **Transparent Value Distribution**: Real-time visibility into how value flows. Workers see exactly how revenue converts to wages, reinvestment, community benefit, sustainability initiatives. Algorithms distributing tips, profit shares, governance tokens are fully auditable and democratically modifiable.
 
@@ -150,7 +156,7 @@ As EAE entities multiply, workers participate in building parallel economy. Mari
 ### Privacy Considerations
 - **Worker Protection from Retaliation**: During transition from corporate to EAE, workers organizing for conversion must be protected from corporate retaliation. Organizing communication encrypted. Participation in conversion discussions private until critical mass achieved.
 
-- **Surveillance for Dignity Not Control**: Clear constitutional limits on Observer network usage. Footage used only for: worker-initiated safety claims, democratically authorized investigations of harassment/violations, documenting worker value (with individual consent). Cannot be used for: management surveillance, speed-up pressure, disciplinary fishing expeditions.
+- **Limits on camera use.** Document a worker’s contribution only with their consent. Restrict safety evidence to the claim or authorized investigation that needs it. Keep it out of productivity reviews and disciplinary fishing expeditions.
 
 - **Individual Data Sovereignty**: Each worker owns their REA profile. Can choose what to share, with whom, for what purposes. Profile portability—if worker leaves, their documented expertise travels with them. No centralized data extraction.
 
@@ -172,7 +178,7 @@ As EAE entities multiply, workers participate in building parallel economy. Mari
 
 - **Community Investment Mechanics**: Local investment pool ($50K for ChickenMax acquisition) comes from community members seeking moderate returns plus social benefit. Investment earns fixed return, not equity ownership. Protects workers from investor pressure to maximize profit.
 
-- **Sustainable Business Model**: The math works because extraction stops. Same revenue, same costs, but value circulates instead of extracting. Workers earn 60% more, business remains viable, community benefits. Not charity—better model.
+- **Sustainable Business Model**: A worker who made $11 an hour and now earns the $18 minimum gets a raise of about 64%. Maria’s $28 rate is different. The network development pool funds her transition role as Lead Steward. Once that support ends, can the restaurant still pay the team fairly and keep lunch affordable? Compare payroll for actual hours worked with sales, operating costs and the money that used to go to outside owners.
 
 ### Labor Relations
 - **Power Rebalancing Without Antagonism**: Transformation doesn't eliminate managers—it transforms relationship. Coordination is still needed. Expertise still matters. But power flows from democratic consent, not hierarchical position. Conflict resolution through transparent process, not managerial fiat.
@@ -185,4 +191,4 @@ As EAE entities multiply, workers participate in building parallel economy. Mari
 
 ---
 
-*Maria's transformation from surveilled employee to democratic co-owner shows the core promise: dignity through design, not goodwill. Same cameras, revolutionary purpose. Same work, democratic ownership. Same people, collective power. The invisible becomes visible. The extraction becomes circulation. The powerless become participants. This is workplace democracy made architecturally inevitable.*
+*Maria's transformation from surveilled employee to democratic co-owner shows the core promise: dignity through design, not goodwill. Same cameras, revolutionary purpose. Same work, democratic ownership. Same people, collective power. The invisible becomes visible. The extraction becomes circulation. The powerless become participants. When the crew disagrees about whose work counts, Maria has a voice in the decision.*

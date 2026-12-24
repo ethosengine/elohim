@@ -23,6 +23,8 @@ What if we completed what the coup destroyed? Not centralized in Santiago, but d
 
 ### **6:00 AM - Lagos, Nigeria**
 
+*Imagine one Monday in Lagos. The Okonkwos, their accounts and the projections that follow are a thought experiment. They show what we hope families might do with better information. These figures give no evidence of actual returns. The currencies the story imagines are yet to be issued.*
+
 Adaeze Okonkwo wakes before dawn. She's a nurse at Lagos University Teaching Hospital, working night shifts to support her family. Her husband Chidi runs a small electronics repair shop. Their daughter Amara, 17, dreams of studying medicine. Their son Emeka, 14, has a gift for coding that his school can't nurture.
 
 In the old economy, their reality was this:
@@ -51,19 +53,25 @@ Last night you:
 
 Your care tokens accumulated: 847
 Your skill attestations: Emergency Triage (Advanced), Palliative Care (Master)
-Your recognized value last month: ₦2.3 million
+Network estimate of last month's contribution: ₦2.3 million
 
 Current economic system paid you: ₦180,000
-Value gap: ₦2.12 million (extracted by traditional system)
+Difference between estimate and pay: ₦2.12 million
 
 The network sees you, Adaeze.
 ```
 
-She stares at the number. ₦2.3 million. The value she actually created, finally visible.
+She stares at the number. ₦2.3 million. Her bank balance hasn't moved.
+
+How much would another night in intensive care have cost? Who decided a transfer would have been necessary? If the whole team prevented it, did the network count the saving once or credit it in full to every nurse? The screen gives her no way to tell. Until she can see the rates, the assumptions and the division among the team, she can't say how much anyone took from her.
+
+She reads the line about Mrs. Adeyemi's family again. That part she knows.
 
 ### **7:00 AM - Chidi's Shop Opens**
 
 Chidi unlocks his repair shop in the Ikeja Computer Village. For years, he's competed against cheap replacements—why repair when new is almost as cheap? The economics never made sense.
+
+The replacement looks cheap to the customer at the counter. What did the factory worker earn? Who pays to collect the broken machine, and who lives beside the dump if nobody does? Chidi wants those costs on the same page as the price. He also knows what happens when the repair costs a week's food. A cooperative could share that bill. Somebody would have to commit the money before he could offer the discount.
 
 His Elohim interface shows something different:
 
@@ -75,7 +83,7 @@ Traditional accounting:
 - Costs: ₦380,000
 - Profit: ₦40,000
 
-REA accounting (what you actually created):
+REA account of work and estimated effects:
 - Devices saved from landfill: 147
 - Years of device life extended: 412
 - Customer hours saved (vs. replacement): 890
@@ -88,9 +96,13 @@ Your care tokens: 623
 Your skill attestations: Circuit Repair (Master), Sustainable Electronics (Pioneer)
 ```
 
-The phone rings. It's the Lagos Environmental Elohim:
+The phone rings. It's the Lagos Environmental Elohim. Listen for what the caller measures.
 
 "Chidi, your repair work last month kept 2.3 tonnes of e-waste out of the ground. The network records it in your family's ledger as stewardship, and it meets your household's needs inside the network. Additionally, three international electronics companies want to license your board-level repair techniques—your documented methods have been viewed 12,000 times. Creator recognition accumulating."
+
+Chidi stops the caller. "I kept 147 machines working. Did anybody weigh them?"
+
+The screen estimated carbon emissions avoided. The caller gave the same 2.3 tonnes as the weight of discarded electronics. One figure can't establish the other. Chidi can show what he repaired. The weight of the waste still needs its own reckoning.
 
 ### **7:30 AM - Amara's University Dream**
 
@@ -168,14 +180,14 @@ Traditional Economy (What you receive):
 └── Emeka (Student): ₦0
     TOTAL: ₦220,000/month
 
-Elohim Network (What you create):
+Elohim Network (Estimated contribution):
 ├── Adaeze (Care + Training): ₦2,300,000/month
 ├── Chidi (Repair + Environment + Teaching): ₦1,800,000/month
 ├── Amara (Learning + Tutoring): ₦340,000/month
 └── Emeka (Code + Mentoring): ₦280,000/month
     TOTAL: ₦4,720,000/month
 
-Value Gap: ₦4,500,000/month extracted by traditional system
+Difference between estimates and receipts: ₦4,500,000/month
 
 RECOGNITION ACCUMULATION (Family):
 - Care tokens: 3,847
@@ -192,7 +204,7 @@ Chidi looks at his wife. "We create twenty times what we receive."
 
 ### **The Value Flow Visualization**
 
-Emeka pulls up the family's value flow map on the larger screen:
+Emeka pulls up the family's value flow map on the larger screen. It makes the same leap they just made at dinner. It calls the entire difference “extracted” and lists where it might have gone. Ask it for a payment trail to the hospital or the banks and the map runs out of answers.
 
 ```
                     OKONKWO FAMILY VALUE FLOWS
@@ -302,7 +314,7 @@ This creates economic visibility that fiat currency deliberately obscures.
 
 ### **The Network Effect: Lagos Scale**
 
-Now imagine this at city scale. One million workers, all with REA visibility:
+Now imagine this at city scale. One million workers, all with REA visibility. The model below assumes losses for each channel. Adding a million estimates together still leaves Adaeze's question about who received the money.
 
 ```
 LAGOS ECONOMIC COORDINATION (Real-time)
@@ -397,7 +409,7 @@ Six months into the network, the Okonkwo family's reality has shifted:
 - Her care tokens have accumulated to 8,400
 - Three health cooperatives have recruited her
 - She's transitioning to a community health collective
-- Her recognized value now flows 60% to her (up from 5%)
+- The network puts her share at 60%, up from 5%. She still needs the basis for both percentages. The family's dashboard below compares different figures
 
 **Chidi's** repair shop has transformed:
 - Network of 12 repair specialists now coordinate
@@ -407,7 +419,7 @@ Six months into the network, the Okonkwo family's reality has shifted:
 
 **Amara** is studying medicine:
 - Community Health Collective sponsorship active
-- No debt—recognition from tutoring covers costs
+- Her tutoring brought her to the collective's attention. Its sponsorship covers her costs without debt
 - Already apprenticing at neighborhood clinic
 - Her path to becoming a doctor is clear and funded
 
@@ -438,7 +450,7 @@ Network Economy (flowing to family):
     TOTAL: ₦1,760,000/month
 
 Combined: ₦2,180,000/month
-Value Gap Closed: 46% (up from 5%)
+Combined receipts / first month's estimated contribution: 46% (up from 5%)
 
 Family Recognition Portfolio:
 - Care tokens: 12,400 (exchangeable within network)
@@ -656,7 +668,7 @@ Before you can transform your economics, you must see what you actually create:
 
 ### **Joining the Network**
 
-The transition is gradual, not sudden:
+Imagine the transition in four phases. The timing is illustrative. Before counting on any of it, ask who will honour a skill, sponsor a place or pay a wage.
 
 **Phase 1: Visibility** (Month 1-3)
 - Install the network interface
@@ -761,7 +773,7 @@ The Elohim economic network sees:
 
 And having seen, it recognizes. And having recognized, it rewards. And having rewarded, it invites others to be seen.
 
-You create more value than you receive. The network will show you how much. And then it will begin to close the gap.
+The network can give Amara a number for the hours she spent tutoring. What changes her life is a clinic willing to teach her and a collective willing to pay.
 
 The Okonkwo family found their path. Your family can find yours.
 
@@ -775,7 +787,7 @@ The only question is: Are you ready to be seen?
 
 *The economy that sees you is waiting.*
 
-*Begin your visibility journey at elohim.host/economics*
+*Proposed network address · elohim.host/economics*
 
 *From exploitation to coordination.*
 *From currency to recognition.*

@@ -39,68 +39,14 @@ edge_types:
 
 # Holochain | App framework with P2P networking
 
-## Description
+[Open the saved source](<https://www.holochain.org>) · Primary reading list **Governance** · Also listed under Value Scanner, Social Medium
 
-Holochain delivers beyond the promises of blockchain by providing a lightweight, secure and versatile framework for everyday distributed apps.
+**Publisher** HOLO
 
-**Publisher:** HOLO
+### Reading question
 
-## Vision Alignment
+Which rules can peers check themselves and which need collective judgment?
 
-How this organization's work aligns with the Elohim Protocol vision:
+### Saved source excerpt
 
-- [Alignment point 1 - to be filled in]
-- [Alignment point 2 - to be filled in]
-
-## Multi-Epic Inspiration
-
-### Primary Epic: governance
-
-[Detailed explanation of how Holochain | App framework with P2P networking relates to and inspires the governance epic]
-
-**Parallel Work:**
-- [What they're doing that parallels this epic]
-
-### Related Epic: value_scanner
-
-[How Holochain | App framework with P2P networking also inspires the value_scanner epic]
-
-**Parallel Work:**
-- [What relates to this epic]
-
-### Related Epic: social_medium
-
-[How Holochain | App framework with P2P networking also inspires the social_medium epic]
-
-**Parallel Work:**
-- [What relates to this epic]
-
-## Demonstrations of Principles
-
-### [Principle 1]
-How this organization demonstrates this principle in practice
-
-### [Principle 2]  
-How this organization demonstrates this principle in practice
-
-## Key Resources
-
-- **Website:** https://www.holochain.org
-- **Key reading:** [Links to important content]
-- **People:** [Key figures]
-
-## Graph Connections
-
-### Inspires Epics
-- `governance` - Primary focus and location
-- `value_scanner` - [Connection description]
-- `social_medium` - [Connection description]
-
-### Inspires Users
-- `[epic:user_type]` - [how/why]
-
-### Demonstrates Principles
-- `[principle_name]` - [how they demonstrate it]
-
-### Operates At Layers
-- `[layer_name]` - [what they do at this layer]
+> Holochain delivers beyond the promises of blockchain by providing a lightweight, secure and versatile framework for everyday distributed apps.

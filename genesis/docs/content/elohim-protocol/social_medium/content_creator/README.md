@@ -11,7 +11,7 @@ related_users: [child, elder, activist, community_moderator]
 
 ## Archetype
 
-A content creator is someone who produces educational, cultural, artistic, or informational content for communities. Unlike traditional social media influencers who optimize for engagement, Elohim content creators earn reach through genuine value, quality, and community appreciation. They include educators, journalists, artists, documentarians, cultural preservationists, and community storytellers who prioritize truth and service over viral growth.
+A content creator is someone who produces educational, cultural, artistic, or informational content for communities. Unlike traditional social media influencers who optimize for engagement, Elohim content creators earn reach through genuine value, quality, and community appreciation. When a librarian passes Emma’s book review to a reading club across town, the review reaches new readers. What matters is that someone who knows the work is willing to carry it to others. Creators include educators, journalists, artists, documentarians, cultural preservationists, and community storytellers who prioritize truth and service over viral growth.
 
 Key characteristics:
 - Age range: Varies widely (teens to elders)

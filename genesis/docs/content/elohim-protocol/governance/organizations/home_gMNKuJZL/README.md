@@ -31,54 +31,14 @@ edge_types:
   - operates_at_layer
 ---
 
-# Home
+# Mobius
 
-## Description
+[Open the saved source](<https://www.mobi.us.org/>) · Primary reading list **Governance**
 
-We are Mobius, a home for people creating Liberatory Technology products, systems and narratives.
+### Reading question
 
-**Publisher:** N/A
+Who should help decide whether a technology gives people more freedom?
 
-## Vision Alignment
+### Saved source excerpt
 
-How this organization's work aligns with the Elohim Protocol vision:
-
-- [Alignment point 1 - to be filled in]
-- [Alignment point 2 - to be filled in]
-
-## Multi-Epic Inspiration
-
-### Primary Epic: governance
-
-[Detailed explanation of how Home relates to and inspires the governance epic]
-
-**Parallel Work:**
-- [What they're doing that parallels this epic]
-
-## Demonstrations of Principles
-
-### [Principle 1]
-How this organization demonstrates this principle in practice
-
-### [Principle 2]  
-How this organization demonstrates this principle in practice
-
-## Key Resources
-
-- **Website:** https://www.mobi.us.org/
-- **Key reading:** [Links to important content]
-- **People:** [Key figures]
-
-## Graph Connections
-
-### Inspires Epics
-- `governance` - Primary focus and location
-
-### Inspires Users
-- `[epic:user_type]` - [how/why]
-
-### Demonstrates Principles
-- `[principle_name]` - [how they demonstrate it]
-
-### Operates At Layers
-- `[layer_name]` - [what they do at this layer]
+> We are Mobius, a home for people creating Liberatory Technology products, systems and narratives.
