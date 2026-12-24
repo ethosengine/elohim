@@ -229,6 +229,7 @@ mod tests {
             evidence_json: "{}".to_string(),
             expires_at: None,
             supersedes_cid: None,
+            decision_cid: None,
             revocation_reason: None,
             revoked_at: None,
             created_at: created_at.to_string(),

@@ -239,6 +239,7 @@ pub fn attestation_row_from_gate_decision(
         evidence_json,
         expires_at: None,
         supersedes_cid: None,
+        decision_cid: None,
         revocation_reason: None,
         revoked_at: None,
         // created_at = decided_at: a gate decision's issuance time IS its decision time.
@@ -425,6 +426,7 @@ pub fn attestation_row_from_statement_vote(
         evidence_json,
         expires_at: None,
         supersedes_cid: None,
+        decision_cid: None,
         revocation_reason: None,
         revoked_at: None,
         created_at: created_at.to_string(),
@@ -537,6 +539,7 @@ mod tests {
             evidence_json: "{}".to_string(),
             expires_at: None,
             supersedes_cid: None,
+            decision_cid: None,
             revocation_reason: None,
             revoked_at: None,
             created_at: "2026-05-12T10:00:00Z".to_string(),

@@ -15,7 +15,7 @@ use tracing::{debug, warn};
 use crate::db::models::{AttestationRow, GovernanceActionRow};
 use crate::db::{attestations, governance_actions, responsibility_demand_configs};
 use crate::error::StorageError;
-use crate::services::tally_projector;
+use crate::services::{graduation, tally_projector};
 use crate::signals::ElohimContentSignal;
 
 /// Handle an `ElohimContentSignal` by projecting it into the relevant table.
@@ -32,9 +32,20 @@ pub fn handle_content_signal(
 ) -> Result<(), StorageError> {
     if signal.content_type.starts_with("attestation:") {
         let row = build_attestation_row(signal)?;
+        let row = if signal.content_type == graduation::KIND {
+            match graduation::graduation_row(signal, row) {
+                Ok(row) => row,
+                Err(why) => {
+                    warn!(action = %signal.action_hash, why, "graduation not projected");
+                    return Ok(());
+                }
+            }
+        } else {
+            row
+        };
         attestations::upsert(conn, &row)?;
         debug!(
-            id = %signal.id,
+            id = %row.id,
             kind = %signal.content_type,
             "attestation projection upserted"
         );
@@ -83,7 +94,7 @@ pub fn handle_content_signal(
                                 let h_app_id = tally.subject_cid.as_str();
                                 let ratified_at = &signal.created_at;
                                 let ratified_by = parent_cid.as_str();
-                                let dht_anchor_hash = signal.entry_hash.as_str();
+                                let dht_anchor_hash = signal.action_hash.as_str();
 
                                 match responsibility_demand_configs::apply_ratification(
                                     conn,
@@ -168,7 +179,7 @@ fn build_attestation_row(signal: &ElohimContentSignal) -> Result<AttestationRow,
 
     Ok(AttestationRow {
         id: signal.id.clone(),
-        dht_anchor_hash: signal.entry_hash.as_bytes().to_vec(),
+        dht_anchor_hash: signal.action_hash.as_bytes().to_vec(),
         attestation_kind: signal.content_type.clone(),
         subject_cid: metadata["subject_cid"]
             .as_str()
@@ -202,6 +213,7 @@ fn build_attestation_row(signal: &ElohimContentSignal) -> Result<AttestationRow,
         supersedes_cid: metadata["revocation"]["supersedes_cid"]
             .as_str()
             .map(String::from),
+        decision_cid: None,
         revocation_reason: metadata["revocation"]["reason"].as_str().map(String::from),
         revoked_at: metadata["revocation"]["revoked_at"]
             .as_str()
@@ -225,7 +237,7 @@ fn build_governance_action_row(
 
     Ok(GovernanceActionRow {
         id: signal.id.clone(),
-        dht_anchor_hash: signal.entry_hash.as_bytes().to_vec(),
+        dht_anchor_hash: signal.action_hash.as_bytes().to_vec(),
         governance_kind: signal.content_type.clone(),
         subject_cid: metadata["subject_cid"]
             .as_str()
@@ -288,6 +300,7 @@ fn resolve_manifest_ref(content_type: &str) -> String {
         "lamad".to_string()
     } else if content_type.starts_with("attestation:device-")
         || content_type.starts_with("attestation:doorway-")
+        || content_type == graduation::KIND
     {
         "infrastructure".to_string()
     } else if content_type.starts_with("attestation:governance-")
@@ -323,7 +336,8 @@ mod tests {
         ElohimContentSignal {
             id: id.to_string(),
             content_type: content_type.to_string(),
-            entry_hash: format!("entry_hash_for_{id}"),
+            action_hash: format!("action_hash_for_{id}"),
+            entry_hash: Some(format!("entry_hash_for_{id}")),
             metadata_json: metadata_json.to_string(),
             author_id: Some("author-001".to_string()),
             action_author: Some("author-001".to_string()),
@@ -475,6 +489,7 @@ mod tests {
     fn resolve_manifest_ref_covers_all_pillars() {
         assert_eq!(resolve_manifest_ref("attestation:humanness"), "imagodei");
         assert_eq!(resolve_manifest_ref("attestation:mastery"), "lamad");
+        assert_eq!(resolve_manifest_ref(graduation::KIND), "infrastructure");
         assert_eq!(resolve_manifest_ref("attestation:content-quality"), "lamad");
         assert_eq!(
             resolve_manifest_ref("attestation:device-binding"),

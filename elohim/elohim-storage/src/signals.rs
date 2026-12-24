@@ -2277,7 +2277,8 @@ mod mishpat_signal_tests {
                 created_at TEXT NOT NULL,
                 manifest_ref TEXT NOT NULL,
                 title TEXT NOT NULL,
-                description TEXT
+                description TEXT,
+                decision_cid TEXT
             );
             "#,
         )
@@ -3522,8 +3523,9 @@ mod recovery_v2_signal_tests {
 // is committed to the source chain.
 //
 // Field notes:
-// - `entry_hash`: ActionHash (base64 String) — stored as Vec<u8> after b64 decode
-//   in the projector. This field IS the dht_anchor_hash for these projections.
+// - `action_hash`: ActionHash (base64 String). It is the dht_anchor_hash of these
+//   projections, stored as the bytes of its text.
+// - `entry_hash`: EntryHash of the Content (base64 String). It names a graduation.
 // - `metadata_json`: JSON-stringified metadata field from the Content entry.
 //   The projector unpacks known keys (subject_cid, vote_value, threshold, etc.).
 // - `author_id`: the issuer or proposer the entry names (base64 String on wire).
@@ -3543,7 +3545,9 @@ pub struct ElohimContentSignal {
     pub content_type: String,
     /// ActionHash of the committed DHT entry (base64 String on the wire).
     /// Stored as `dht_anchor_hash` in projection tables.
-    pub entry_hash: String,
+    pub action_hash: String,
+    /// EntryHash of the committed Content (base64 String), when the wire carries it.
+    pub entry_hash: Option<String>,
     /// JSON-encoded metadata field from the Content entry.
     pub metadata_json: String,
     /// The issuer or proposer that the Content entry names (base64 AgentPubKey).
@@ -3591,9 +3595,8 @@ impl ElohimContentSignal {
 // `ContentCommitted` arm and is a quiet skip here). The flat struct stays the
 // dispatcher's input contract; only the SUBSCRIBER changes.
 //
-// `entry_hash` (flat) is sourced from the wire `action_hash` — the codebase-wide
-// `dht_anchor_hash` convention (the REA arm threads `action_hash` as the anchor;
-// the projectors store `signal.entry_hash` AS `dht_anchor_hash`). `author_id`
+// `action_hash` is the codebase-wide `dht_anchor_hash` (the REA arm threads it as the
+// anchor too); `entry_hash` is the entry's own hash. `author_id`
 // (flat) comes from the Content entry's own `author_id: Option<String>` domain
 // field; `action_author` (flat) is the wire `author: AgentPubKey` (the committing
 // agent). The dispatcher projects an entry only when the two are the same.
@@ -3611,10 +3614,6 @@ enum ElohimContentWireSignal {
     ContentCommitted {
         action_hash: HoloHashB64,
         #[serde(default)]
-        #[allow(
-            dead_code,
-            reason = "wire mirror of the DNA signal: decoded so a shape change is caught, not read"
-        )]
         entry_hash: Option<HoloHashB64>,
         content: crate::rea_projection::ContentEntry,
         #[serde(default)]
@@ -3664,20 +3663,19 @@ pub fn decode_elohim_content_signal(
     match rmp_serde::from_slice::<ElohimContentWireSignal>(bytes) {
         Ok(ElohimContentWireSignal::ContentCommitted {
             action_hash,
+            entry_hash,
             content,
             author,
-            ..
         }) => {
             if !is_elohim_content_owned(&content.content_type) {
                 return Ok(None);
             }
             // Translate the DNA `Content` entry → the flat projector contract.
-            // `entry_hash` (flat) = the wire `action_hash` (the dht_anchor_hash
-            // convention used everywhere else in this codebase).
             Ok(Some(ElohimContentSignal {
                 id: content.id,
                 content_type: content.content_type,
-                entry_hash: action_hash.0,
+                action_hash: action_hash.0,
+                entry_hash: entry_hash.map(|hash| hash.0),
                 metadata_json: content.metadata_json,
                 author_id: content.author_id,
                 action_author: author.map(|author| author.0),
@@ -3785,8 +3783,8 @@ mod elohim_content_signal_tests {
     /// emits the TAGGED `ContentCommitted` envelope with holo_hash byte arrays;
     /// the old `rmp → serde_json::Value → from_value::<ElohimContentSignal>`
     /// (flat struct) path failed twice over. This decodes the real envelope and
-    /// asserts the flat translation lands — including `entry_hash := action_hash`
-    /// (the dht_anchor convention) and `author_id` from the Content entry.
+    /// asserts the flat translation lands — including both hashes, each in its own
+    /// field, and `author_id` from the Content entry.
     #[test]
     fn elohim_content_signal_decodes_and_translates_from_conductor_msgpack_wire() {
         let action_hash = ActionHash::from_raw_36(vec![0x44; 36]);
@@ -3794,7 +3792,7 @@ mod elohim_content_signal_tests {
         let author = AgentPubKey::from_raw_36(vec![0x66; 36]);
         let dna_signal = DnaProjectionSignal::ContentCommitted {
             action_hash: action_hash.clone(),
-            entry_hash,
+            entry_hash: entry_hash.clone(),
             content: dna_content("attestation:humanness"),
             author: author.clone(),
         };
@@ -3807,8 +3805,9 @@ mod elohim_content_signal_tests {
 
         assert_eq!(decoded.id, "cid-attestation-001");
         assert_eq!(decoded.content_type, "attestation:humanness");
-        // entry_hash (flat) is the wire action_hash, normalized to canonical b64.
-        assert_eq!(decoded.entry_hash, format!("{action_hash}"));
+        // Both are normalized to canonical b64.
+        assert_eq!(decoded.action_hash, format!("{action_hash}"));
+        assert_eq!(decoded.entry_hash, Some(format!("{entry_hash}")));
         assert_eq!(decoded.author_id.as_deref(), Some("did:key:zAuthor"));
         assert_eq!(decoded.action_author, Some(format!("{author}")));
         assert!(!decoded.is_by_named_author());

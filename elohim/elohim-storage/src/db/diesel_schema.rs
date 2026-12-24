@@ -1794,6 +1794,7 @@ diesel::table! {
         manifest_ref -> Text,
         title -> Text,
         description -> Nullable<Text>,
+        decision_cid -> Nullable<Text>,
     }
 }
 

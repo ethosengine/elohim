@@ -124,9 +124,9 @@ fn project_recovery_request_open(
     let row = RecoveryFlowRow {
         id: signal.id.clone(),
         // Until T13/T14 wires real ActionHash bytes through the signal payload,
-        // we project the on-wire entry_hash string as bytes — same pattern as
+        // we project the on-wire action_hash string as bytes — same pattern as
         // signals.rs / attestation_projector.rs.
-        dht_anchor_hash: signal.entry_hash.as_bytes().to_vec(),
+        dht_anchor_hash: signal.action_hash.as_bytes().to_vec(),
         flow_kind: "recovery-request".to_string(),
         subject_human_id: metadata["human_id"]
             .as_str()
@@ -180,7 +180,7 @@ fn project_identity_freeze(
 
     let row = RecoveryFlowRow {
         id: signal.id.clone(),
-        dht_anchor_hash: signal.entry_hash.as_bytes().to_vec(),
+        dht_anchor_hash: signal.action_hash.as_bytes().to_vec(),
         flow_kind: "identity-freeze".to_string(),
         subject_human_id: metadata["human_id"]
             .as_str()
@@ -240,7 +240,7 @@ fn project_key_revocation_open(
 
     let revocation_row = KeyRevocationRow {
         id: signal.id.clone(),
-        dht_anchor_hash: signal.entry_hash.as_bytes().to_vec(),
+        dht_anchor_hash: signal.action_hash.as_bytes().to_vec(),
         subject_human_id: subject_human_id.clone(),
         revoked_key: metadata["revoked_key"]
             .as_str()
@@ -267,7 +267,7 @@ fn project_key_revocation_open(
     // vote-children can advance both rows by lookup.
     let mirror_row = RecoveryFlowRow {
         id: signal.id.clone(),
-        dht_anchor_hash: signal.entry_hash.as_bytes().to_vec(),
+        dht_anchor_hash: signal.action_hash.as_bytes().to_vec(),
         flow_kind: "key-revocation".to_string(),
         subject_human_id,
         initiated_by_cid,
@@ -457,7 +457,7 @@ fn build_attestation_row(
 ) -> Result<AttestationRow, StorageError> {
     Ok(AttestationRow {
         id: signal.id.clone(),
-        dht_anchor_hash: signal.entry_hash.as_bytes().to_vec(),
+        dht_anchor_hash: signal.action_hash.as_bytes().to_vec(),
         attestation_kind: signal.content_type.clone(),
         subject_cid: metadata["subject_cid"]
             .as_str()
@@ -491,6 +491,7 @@ fn build_attestation_row(
         supersedes_cid: metadata["revocation"]["supersedes_cid"]
             .as_str()
             .map(String::from),
+        decision_cid: None,
         revocation_reason: metadata["revocation"]["reason"].as_str().map(String::from),
         revoked_at: metadata["revocation"]["revoked_at"]
             .as_str()
@@ -524,7 +525,8 @@ mod tests {
         ElohimContentSignal {
             id: id.to_string(),
             content_type: content_type.to_string(),
-            entry_hash: format!("entry_hash_for_{id}"),
+            action_hash: format!("action_hash_for_{id}"),
+            entry_hash: Some(format!("entry_hash_for_{id}")),
             metadata_json: metadata_json.to_string(),
             author_id: Some("initiator-cid-001".to_string()),
             action_author: Some("initiator-cid-001".to_string()),
