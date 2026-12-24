@@ -171,3 +171,7 @@ let entry = get(input.hash, GetOptions::default())?.unwrap(); // Panic risk!
 ```
 
 Your reviews should be thorough, constructive, and actionable. Focus on issues that matter, not style nitpicks.
+
+## Public prose in branch review
+
+For substantive public prose, invoke the prose-review skill’s Recipe V2 before recommending merge. Require an independent Librarian verdict on the complete merge-base diff, including relocated material and a final recheck. Report unresolved losses as blockers even when mechanical checks pass.
