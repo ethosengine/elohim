@@ -3875,7 +3875,7 @@ test('every path the real inventory certifies is the shared judge, crossing code
       inputs, recipe, candidates: [{ source: 'sibling', project: 'doorway', closure: 'k', success: true, commit: head }],
       reader: { cid: 'r', commit: tip }, inventory: () => settled, ordinary: () => ({ changed: false }), eligible: () => true,
       admit: () => ({ admit: true }), binding: () => false, rewritten: () => false, versionLost: () => false,
-      spawn: (_command, args) => ({ status: 0, stdout: args[0] === 'diff' ? `:100644 100644 a b M\0${path}\0`
+      spawn: (_command, args) => ({ status: 0, stdout: args[0] === 'diff' ? `:100644 100644 ${head} ${tip} M\0${path}\0`
         : args[0] === 'show' ? readFileSync(resolve(ROOT, args[1].slice(args[1].indexOf(':') + 1)), 'utf8')
           : args[0] === 'cat-file' ? `${head} commit 1\n` : tip }) });
   };

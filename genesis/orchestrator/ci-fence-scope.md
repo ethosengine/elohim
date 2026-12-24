@@ -50,11 +50,12 @@ A table that could not be read at the destination is not an absent one: that rea
 gate asks again.
 
 **One question has one answer in a reading.** The same command with the same arguments is started once, and whoever
-asks again is shown that answer. A tree listing that is cut, malformed or names a path twice is a failed read. The two
-halves of an inventory must agree on the bytes of every path both name. Today's checks are shown the range the rule
-read. They see a renamed file under both names, where the
-live selector sees the new one. A carried row is refused, because the check that admits one reads inventories the
-shadow does not watch. Both only lower the count.
+asks again is shown that answer. A tree listing or a raw range that is cut, that holds a record Git does not write, or
+that names a path twice is a failed read. The two halves of an inventory must agree on the bytes of every path both name.
+
+Today's checks are shown the range the rule read. They see a renamed file under both names, where the live selector sees
+the new one. A carried row is refused, because the check that admits one reads inventories the shadow does not watch.
+Both only lower the count.
 
 Not covered, because the live decision rests on the same ground:
 
@@ -74,7 +75,8 @@ A reading adds nothing to the record in which an enclosing runner keeps the read
 disk remain, both of the installed programs it starts: brit's launcher refreshes its `.used` file, and epr may create its session lock.
 
 **What counts.** A push counts toward CD-fence-scope only if no gate of it reads `unobserved` or step `read`. The
-shadow keeps no state between gates, so whoever counts applies this over the ledger rows of the push. A
+shadow keeps no gate's answer for the next gate, so whoever counts applies this over the ledger rows of the push. (What it
+keeps is the destination's fence table, or that there is none it can use.) A
 `proposed-admit` is evidence for the proposed definition, and counts toward the station only once that is ruled.
 
 **A checkout that replaces or grafts commits refuses**, by the live fence's own check.
@@ -110,7 +112,8 @@ no verdict (stopped, interrupted, no slot, envelope refused) the reading is reco
 cannot be written, one line says so. When the sibling read failed and gave no row, the ledger holds `unobserved`.
 
 **What is printed.** One short line with the answer, and none for `not applicable` or for a failed sibling read.
-The commits, the reader and the note marker are in the ledger only.
+A refusal names a commit or the reader release where that is its reason. The full set of commits, the reader and the note
+marker are in the ledger only.
 
 **Its own state.** The reading runs with its own recipe caches and its own budgets, and the live ones are put
 back after it. What it reads, cuts or spends is not there for a later gate's decision.

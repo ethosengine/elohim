@@ -331,11 +331,16 @@ export function cutAsBudget(run) {
   };
 }
 
-/** Whether a tree listing is whole: every record ended, of the listed shape, and no path named twice. */
+const OID = '(?:[0-9a-f]{40}|[0-9a-f]{64})';
+const FILE_MODE = '(?:100644|100755|100664|120000|160000)';
+const TREE_RECORD = new RegExp(`^(?:(?:100644|100755|100664|120000) blob|040000 tree|160000 commit) ${OID}\\t[^]+$`);
+const RAW_RECORD = new RegExp(`^:(?:000000 ${FILE_MODE} ${OID} ${OID} A|${FILE_MODE} 000000 ${OID} ${OID} D|${FILE_MODE} ${FILE_MODE} ${OID} ${OID} [MT])$`);
+
+/** Whether a tree listing is whole: every record ended, of a shape Git writes, and no path named twice. */
 export function wholeListing(args, text) {
   const records = String(text ?? '').split(args.includes('-z') ? '\0' : '\n');
   if (records.pop() !== '') return false;
-  const shape = args.includes('--name-only') ? /^[^]+$/ : /^[0-7]{6} (?:blob|tree|commit) [0-9a-f]+\t[^]+$/;
+  const shape = args.includes('--name-only') ? /^[^]+$/ : TREE_RECORD;
   return records.every(record => shape.test(record)) && new Set(records.map(record => record.slice(record.indexOf('\t') + 1))).size === records.length;
 }
 
@@ -415,7 +420,7 @@ export function pushFenceReading({ root, env, spawn, head, project, key, inputs,
     const { status, stdout: text } = read('git', ['diff', '--raw', '--no-abbrev', '--no-renames', '--ignore-submodules=none', '-z', a, b],
       { cwd: root, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 });
     if (status === 0 && text.includes('\uFFFD')) return { why: unread ??= 'git diff (changed path undecodable)' };
-    const modes = status === 0 && text.split('\0').every((field, i) => i % 2 || !field || / [ADMT]$/.test(field)) ? rawModes(text) : null;
+    const modes = status === 0 && text.split('\0').every((field, i, all) => i % 2 || i === all.length - 1 || RAW_RECORD.test(field)) ? rawModes(text) : null;
     if (!modes) return { why: unread ??= `range ${a}..${b} unavailable` };
     if (Object.keys(modes).length !== text.split('\0').length >> 1) return { why: unread ??= 'git diff (changed path listed twice)' };
     ranges.set(`${a} ${b}`, { names: Object.keys(modes), text });
