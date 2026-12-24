@@ -72,6 +72,16 @@ The hosted registration branch then calls `create_human` with the default 10 s z
 keep their heap, and the registry's count does not include them, so the tie persists into the next
 registration.
 
+### 2026-12-24: three sign-ups in ten seconds stopped a conductor
+
+`elohim-matthew-alpha-conductor-0` (limit 5 GiB) was stopped for memory at 12:27:12Z. Its working set at the last sample, 12:27:00Z,
+was 3.25 GiB. The doorway had provisioned three hosted sign-ups on it within about ten seconds up to 12:27:10Z, from the browser
+lane of elohim-genesis #1852; two had already been closed. At about 0.77 GiB for each install that makes 5.6 GiB. This is an
+inference from sizes, with no heap trace. No deploy was running. The lane read 502s and the orchestrator build ended unstable.
+
+Two directions, neither taken: the lane reuses one hosted sign-up or waits between them; or the doorway counts free memory, and
+not agents, before it provisions.
+
 ## Why it compounds
 
 The four combine into one loop. A declared 50 admits registrations. Ties send them to the

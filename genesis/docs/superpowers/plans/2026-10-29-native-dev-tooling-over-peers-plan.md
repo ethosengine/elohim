@@ -513,6 +513,26 @@ and F3-submodules, appended at the end of this section.
 
 - [ ] **F3 — a landing holds dev-integration only for the compare-and-set window, and the forge is a fast-forward-only mirror (S1b with D3)** (serves sprint-lands-each-closure-once)
 
+State, 2026-12-24: F3-recovery is accepted. On two machines it rehearsed the partition and the fast-forward mirror on
+disposable refs, and ten holds of the real lane give a p90 of 61.3 s. Still missing: a landing made while the forge is
+unreachable, and a live tool that applies the mirror rule, which today is fixture code. The remaining build is its own
+station, F3-ready-off, and everything in it stays switched off. F3 closes after the steward switches live landing on and
+one real landing on `dev` is made that way.
+
+- [ ] **F3-ready-off — every part a live landing needs is built, tried on disposable refs and switched off** (serves sprint-lands-each-closure-once)
+
+Agreed split, 2026-12-24. ThinkPad: the script that moves the ref, the gate selection, the mirror rule in a live tool and
+the landing with the forge unreachable. Shem: the admission rules in `flow/carry/update.rs`, with a grant's Commitment and
+a revocation made to cross between devices, which neither does today. Ethosengine: the stop any device can pull. Each part
+is reviewed by a session that did not write it.
+
+Settled the same day, after an outside review. A candidate that changes the judge is refused on this path and goes by the
+ordinary push, so no candidate can drop its own gate. A landing grant is recorded by another admitted device than the one
+that lands. A device that is off is named and does not block; a stop that is held, or a record that cannot be read, refuses.
+The stop leaves ordinary pushes alone. Few gates have a typed signed pass yet, so the first version admits backlog edits and
+little else: at 30505b122 the selector asks for `eprfs-live-corpus` on most documents. It grows with a typed pass per gate,
+which is work outside F3.
+
 The ten lease holds of F3-recovery are counted by one rule, agreed by ThinkPad and Ethosengine on 2026-12-23 before the count began: every finished hold of the dev lane counts, on any device, hand claims included, starting with the first landing after ark `095cf2a5b`, until ten have settled. Nothing is dropped, and no landing is split to reach ten. The ten holds before that rule give a p90 of 1,045 s, because three were claimed by hand while a push still ran its gates.
 
 State, 2026-11-25: a dev landing is `brit push` on brit 0.3.4 from a prepared worktree, and the git exception is retired (`410df173`, backlog row 99; four landings, the longest hook 26 minutes). The forge still takes the compare-and-set, and a lease hold time over ten landings has not been read.
@@ -550,10 +570,17 @@ Ethosengine's F3 worktree. These cases exercised an empty queue. Predecessor
 materialization, per-project closure keys on ordinary intents and the peer-held
 compare-and-set remain open.
 
-- [ ] **F4 — carrying is the one offload path: a peer carries a job from a projected view, and `just measure` runs on that path** (serves measure-runs-on-a-peer)
+- [x] **F4 — carrying is the one offload path: a peer carries a job from a projected view, and `just measure` runs on that path** (serves measure-runs-on-a-peer)
 
-State, 2026-11-25: carrying a gate is in use for landings (F4-probe, F4-ask), `just measure` does not run on that path. `measure.sh --on adam` refuses and names the operator items. It waits on A, E
-and F1r-producer, and on a carrier whose key is not exiled.
+State, 2026-12-24: `just measure` runs on that path. ThinkPad asked and Ethosengine carried: a green was used without a second
+run, a red was run again by the asker, and with no live grant it said `NotCarried` and ran here. The carrier read a checkout. The
+steward ruled F4 done the same day, with its three gaps as the stations below.
+
+- [ ] **F4-unattended** — a measurement is asked for, carried and used while no session on either device acts on it (serves measure-runs-on-a-peer)
+
+- [ ] **F4-household** — a measurement whose feature needs the household network is carried (serves measure-runs-on-a-peer)
+
+- [ ] **F4-projected-view** — a carried measurement reads its inputs from a projected view and not from a checkout (serves measure-runs-on-a-peer)
 
 - [ ] **F5 — one release plane for tools: brit, epr, rakia and ark publish as release-manifest channel heads named by derivation, and a changelog is a projection over fulfilled commitments** (serves runtime-upgrade-propagation)
 

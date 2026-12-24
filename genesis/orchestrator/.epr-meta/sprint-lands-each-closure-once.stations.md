@@ -1,7 +1,7 @@
 ---
 epr-stations-version: 1
 habit: sprint-lands-each-closure-once
-version: 12
+version: 14
 ---
 
 - **C** — brit signs `DerivationRecord` bodies and its notes carry them; a brit push keeps the fast-forward check under an explicit lease
@@ -17,6 +17,8 @@ version: 12
   recorded between the two workspaces while the forge was away.
 
 - **F3** — a landing holds dev-integration only for the compare-and-set window, and the forge is a fast-forward-only mirror (S1b with D3)
+
+  After: F3-ready-off
 
   Verify: a landing with the forge unreachable; the partition interleaving of design §8; mirror
   catch-up as a fast-forward; hold p90 under 120 s over ten landings.
@@ -185,3 +187,9 @@ version: 12
   After: F3-authority, F3-submodules
 
   Verify: Replay the design section 8 partition across two disposable devices with pinned submodules. Kill the winner after compare-and-set, restart, and prove that both tips survive and a conflicting mirror stops. Reconcile by fast-forward and show signed receipts and p90 below 120 seconds over ten actual lease holds.
+
+- **F3-ready-off** — every part a live landing needs is built, tried on disposable refs and switched off
+
+  After: F3-recovery
+
+  Verify: On two devices with the forge unreachable, two landings in a row move a disposable dev ref. The receiver refuses a candidate that changes the judge (admission rules, roster, stop, manifests, policy, selector or gate programs), refuses a grant whose record or whose end it cannot read or that the landing device recorded for itself, and names a missing typed signed pass. It runs the push's own checks on that predecessor and candidate, and judges again right before the compare-and-set. One small gate shows a pass admitted, a pass missing and a red answered by a fresh run. A live tool moves the mirror by fast-forward only and stops on a conflict. The stop is pulled once from each device and holds. With every setting at its default, a landing on dev decides exactly as before.

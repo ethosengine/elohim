@@ -128,3 +128,7 @@ every peer, the check above still applies after each DNA change.
 sweep's `update_coordinators` answers `CellMissing` for it, so it stays on the old `content_store`. An account that was
 closed or asleep and wakes runs the old coordinator until the next sweep. Next: count them, and decide whether waking
 an account should apply the update first.
+
+Counted 2026-12-24: the swaps of DNA 1577 and 1578 met the same 8 hosted accounts with no running cell, 3 on adam and 5 on
+matthew, and the conductor restart of Edge 2022 did not change that. 1578 printed twice as many lines only because it
+changed two coordinators.

@@ -1,7 +1,7 @@
 ---
 epr-stations-version: 1
 habit: measure-runs-on-a-peer
-version: 2
+version: 5
 ---
 
 - **F4** — carrying is the one offload path: a peer carries a job from a projected view, and `just measure` runs on that path
@@ -29,3 +29,21 @@ version: 2
   After: P1
 
   Verify: a placement test with two peers: the provider refuses a need as incompatible in its own pass, and the requester's next pass no longer shows that provider as chosen and pending. Required before any producer emits variant sets for a need that names no carrier.
+
+- **F4-unattended** — a measurement is asked for, carried and used while no session on either device acts on it
+
+  After: F4
+
+  Verify: the steward's 2026-11-27 ruling, which asks a live session to acknowledge each carry, is answered first; then, under a live grant and with no session acting between the ask and the answer, one green measurement ends as `carried:` in the asker's log, and under an expired grant the same ask ends as `NotCarried` and the asker runs it itself
+
+- **F4-household** — a measurement whose feature needs the household network is carried
+
+  After: F4
+
+  Verify: one feature that needs the household runs on the carrier's own household under a grant, its record names that household, and the asker uses the result while its own `mesh` lease stays free; a carrier without a running household declines before launch and names what is missing
+
+- **F4-projected-view** — a carried measurement reads its inputs from a projected view and not from a checkout
+
+  After: F4
+
+  Verify: the record of a carried run names the view it read; a repository file the view leaves out cannot be read by the job; the same commit run from a checkout gives the same key and the same result
