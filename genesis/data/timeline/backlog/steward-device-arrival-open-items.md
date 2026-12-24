@@ -5507,3 +5507,17 @@ Smaller, and also safe:
 
 **Done when** the first four have a design read by another device, a repair and a test for each case named here, and the rest are
 repaired or written here as accepted.
+
+## Row 313 — a device's event list ends at 4 MiB (OPEN; owner: Ethosengine; devices-share-one-berth, 2026-12-24)
+
+A device offers its siblings one list of events, and that list is one tree node of at most 4 MiB, about 30,600 events. Past it
+the device's whole projection fails: it keeps announcing its last root, and no sibling can tell that anything is missing, a stop on
+peer landing included. After a restart it announces nothing. Measured on 2026-12-24 at 15:32Z: Shem's device 17,310 events (56 %),
+17 to 22 days left at its recent pace; Ethosengine 10,888 (36 %); ThinkPad 3,129 (10 %). Berth records are 76 % of Shem's list.
+
+- **First, the warning**: `epr peer status` and the daemon log say how full each list is, from 50 % what to do.
+- **Second, readers** that fold a list split by age. **Third, writers** that split it, behind a switch that starts off. Readers must be
+  on every device before any writer is switched on. A stop is always kept in the part each fold reads.
+- **If time runs out**: stop offering old berth records. Dropping those over 7 days old takes Shem's list to about 8,800 events.
+
+**Done when** a list over 30,616 events crosses between two devices, and a stop recorded after that arrives.
