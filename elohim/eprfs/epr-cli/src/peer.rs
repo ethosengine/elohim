@@ -45,6 +45,7 @@ use crate::actor::{
     channel_standing, steward_lineage, ActorError, ChannelStanding, StewardLineage,
 };
 use crate::device_key::{self, DeviceKey};
+use crate::flow::carry::halt::standing as standing_halts;
 use crate::flow::carry::{live_carries, own_declines, sibling_declines, LiveCarry};
 use crate::flow::intend::{
     own_state, parse_joined_closures, unix_slot_ms, INTENT_TAG, KINDS, LANDING_MEASURE,
@@ -1132,7 +1133,7 @@ fn serve(options: Options) -> PeerResult<ExitCode> {
     );
     if rules.allow().is_empty() {
         eprintln!(
-            "epr peer: the crossing allow-list is empty — nothing of this device crosses until \
+            "epr peer: the crossing allow-list is empty — only a stop on peer landing crosses until \
              {POLICY_REL} declares berth.channel.crosses"
         );
     }
@@ -1544,6 +1545,10 @@ struct StatusOutcome {
     /// The last `epr bin follow` attempt per registered tool, from each store's private
     /// `follow.json`; `state` names never-attempted, interrupted and corrupt records apart.
     follow_outcomes: Vec<follow_status::ToolFollow>,
+    /// How many stops on peer landing stand in the served store. `epr flow halts --json` holds them,
+    /// so the status schema does not.
+    #[serde(skip)]
+    landing_halts: usize,
 }
 
 #[derive(Debug, Default, Serialize)]
@@ -1859,6 +1864,7 @@ fn status(options: &Options) -> PeerResult<ExitCode> {
         })
         .map(|(member, h)| (member.as_str(), sent_drops(&h.nack, records)))
         .collect();
+    let landing_halts = standing_halts(records.iter().map(|(_, cid, record)| (cid, record))).len();
     let coverage_store =
         prefix.map(|p| eprfs_peer::LeaseStore::from_records_with_offsets(p.end_offset, p.records));
     let mut devices = Vec::new();
@@ -1998,6 +2004,7 @@ fn status(options: &Options) -> PeerResult<ExitCode> {
         crossing_drops,
         channel,
         refused_connections,
+        landing_halts,
     };
     if options.json {
         println!("{}", serde_json::to_string_pretty(&outcome)?);
@@ -2033,6 +2040,12 @@ fn render(outcome: &StatusOutcome) {
             .map_or_else(|| "none yet".to_string(), |seq| seq.to_string()),
         outcome.handle
     );
+    if outcome.landing_halts > 0 {
+        println!(
+            "peer landing HALTED: {} stop(s) stand; `epr flow halts` names each",
+            outcome.landing_halts
+        );
+    }
     match &outcome.rules {
         Some(rules) if rules.state == "loaded" => {
             println!("rules: {} ({})", rules.short, rules.policy.display())
@@ -4407,6 +4420,7 @@ mod status_contract {
                 slotless_designated: 2,
             }),
             follow_outcomes: follow_outcome_fixtures(),
+            landing_halts: 1,
         })
         .expect("serialize status");
         let schema: serde_json::Value = serde_json::from_str(include_str!(

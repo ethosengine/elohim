@@ -38,6 +38,8 @@
 
 pub(crate) mod admit;
 pub(crate) mod grant;
+#[cfg(feature = "peer")]
+pub(crate) mod halt;
 pub(super) mod proposal;
 #[cfg(feature = "peer")]
 pub(super) mod update;
@@ -1917,7 +1919,7 @@ fn short(raw: &str) -> String {
 }
 
 #[cfg(feature = "peer")]
-pub(crate) use device::DeviceFold;
+pub(crate) use device::{complete_head, DeviceFold};
 
 /// This device as its fold knows it: its did, its admission, the heads it folded and the policy
 /// budgets. Read for the CLI only; the decisions above stay pure over records.
@@ -1925,7 +1927,7 @@ pub(crate) use device::DeviceFold;
 mod device {
     use std::path::{Path, PathBuf};
 
-    use eprfs_peer::{Admission, HeadTable};
+    use eprfs_peer::{Admission, DeviceHead, HeadTable};
 
     use crate::actor::{channel_standing, ChannelStanding};
     use crate::device_key::{self, DeviceKey};
@@ -1971,16 +1973,18 @@ mod device {
                 .is_some_and(|admission| admission.admits_device(device))
         }
 
+        /// The admitted devices beside this one.
+        pub(crate) fn others(&self) -> Vec<&str> {
+            self.admission
+                .iter()
+                .flat_map(Admission::devices)
+                .filter(|device| self.me.as_deref() != Some(*device))
+                .collect()
+        }
+
         /// Latest authenticated announcement and its local fold, from one table snapshot.
-        pub(crate) fn station_head(&self, device: &str) -> Option<&eprfs_peer::DeviceHead> {
-            let table = self.heads.as_ref()?;
-            let head = table.devices.get(device)?;
-            // A refused station record might be a withdrawal. Quarantine cannot
-            // establish its class. Neither is a complete view of that origin.
-            let incomplete = table.nacks.get(device).is_some_and(|n| {
-                !n.refused.is_empty() || !n.unrelated.is_empty() || !n.quarantined.is_empty()
-            });
-            (!incomplete && table.channel.advertised.get(device) == Some(&head.seq)).then_some(head)
+        pub(crate) fn station_head(&self, device: &str) -> Option<&DeviceHead> {
+            complete_head(self.heads.as_ref()?, device)
         }
 
         /// When this device last folded a head from `device`, unix ms on this clock.
@@ -1991,6 +1995,18 @@ mod device {
                 .get(device)
                 .map(|head| head.folded_at)
         }
+    }
+
+    /// The head last folded from `device`, when it is the last one heard and nothing of the
+    /// device's was refused or quarantined.
+    pub(crate) fn complete_head<'a>(table: &'a HeadTable, device: &str) -> Option<&'a DeviceHead> {
+        let head = table.devices.get(device)?;
+        // A refused station record might be a withdrawal. Quarantine cannot
+        // establish its class. Neither is a complete view of that origin.
+        let incomplete = table.nacks.get(device).is_some_and(|n| {
+            !n.refused.is_empty() || !n.unrelated.is_empty() || !n.quarantined.is_empty()
+        });
+        (!incomplete && table.channel.advertised.get(device) == Some(&head.seq)).then_some(head)
     }
 
     fn standing(root: &Path) -> (Option<String>, Option<Admission>) {

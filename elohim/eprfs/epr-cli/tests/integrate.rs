@@ -360,6 +360,44 @@ fn accepted_integration_moves_only_target_and_replay_refuses() {
     );
 }
 
+/// A stop on peer landing does not reach a person's own integration.
+#[test]
+fn a_standing_landing_halt_does_not_stop_a_local_integration() {
+    let f = fixture("pass");
+    let mut store = SidecarFlowStore::open(f.dir.path()).unwrap();
+    let scope = flow::body_cid("The intended feature");
+    store
+        .append(FlowRecord::Event(FlowEvent {
+            action: ReaVerb::Cite,
+            provider: AgentRef("human:fixture".into()),
+            receiver: flow::repository_agent(f.dir.path()).unwrap(),
+            resource: scope,
+            quantity: Magnitude::Count {
+                value: 1.0,
+                unit: "dev-landing".into(),
+            },
+            process: None,
+            in_scope_of: scope,
+            fulfills: vec![],
+            satisfies: vec![],
+            occurred_at: "2026-01-02T00:00:00Z".into(),
+            classified_as: vec![
+                "dev-landing:halt".into(),
+                String::new(),
+                "reason:halt".into(),
+                "measure:dev-landing@1".into(),
+            ],
+        }))
+        .unwrap();
+    let result = f.run();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert_eq!(f.target(), f.source);
+}
+
 /// Review of 592cddbc25, finding 1: a folded crossing envelope whose `resource` is the accepted
 /// commitment and which carries `supersedes:` is transport, never local evidence. Folded before
 /// integration it leaves the first read accepting; folded during the gates it leaves the read under

@@ -22,6 +22,7 @@ use elohim_epr_cli::actor::{
     device_authorize, device_bind, device_contest, device_endpoint, device_enroll, witness,
 };
 use elohim_epr_cli::device_key::{self, DeviceKey, DEVICE_KEY_ENV};
+use elohim_epr_cli::flow::station_crossing;
 use elohim_epr_rea::SidecarFlowStore;
 use elohim_epr_rea::{
     atom_cid, AgentRef, Commitment, CommitmentState, FlowEvent, FlowRecord, FlowStore, Magnitude,
@@ -3545,17 +3546,33 @@ fn whole_view(signer: &str, folded_at: DateTime<Utc>) -> eprfs_peer::HeadTable {
             folded_at: u64::try_from(folded_at.timestamp_millis()).unwrap(),
             events_folded: 1,
             nack: eprfs_peer::NackLeaf::default(),
-            coverage: None,
+            // Holds against any log: no event of the signer's lies before its first byte.
+            coverage: Some(eprfs_peer::FoldCoverage {
+                events: 0,
+                log_offset: 0,
+            }),
         },
     );
     table.channel.advertised.insert(signer.into(), 7);
     table
 }
 
+/// `table` as a daemon that serves the checkout at `root` would keep it.
+fn serving(root: &Path, mut table: eprfs_peer::HeadTable) -> eprfs_peer::HeadTable {
+    let root = root.canonicalize().unwrap();
+    table.store = Some(eprfs_peer::StorePlace {
+        log: root.join(".eprfs/status/flows.jsonl"),
+        root,
+    });
+    table
+}
+
 impl Device {
-    /// Hold `table` as this device's head table.
+    /// Hold `table` as the head table of a daemon that serves this checkout.
     fn views(&self, table: &eprfs_peer::HeadTable) {
-        table.save(&self.config.path().join("epr/peer")).unwrap();
+        serving(self.root(), table.clone())
+            .save(&self.config.path().join("epr/peer"))
+            .unwrap();
     }
 
     /// Have folded everything `signer` announced, just now.
@@ -4299,6 +4316,9 @@ fn a_covenant_revocation_refuses_where_it_was_recorded_and_does_not_reach_a_sibl
             issuer.revoke(&clause);
         }
         issuer.bind_envelope();
+        serving(issuer.root(), eprfs_peer::HeadTable::default())
+            .save(&issuer.tools.path().join("config/epr/peer"))
+            .unwrap();
         let signer = issuer.did.as_str();
         let ask = Ask::of(signer, &grant);
 
@@ -4378,7 +4398,8 @@ fn a_revocation_recorded_here_or_by_a_third_admitted_device_refuses() {
 /// One way a receiver's view of the named signer falls short.
 type Spoil = fn(&mut eprfs_peer::HeadTable, &str);
 
-/// What the receiver refused, or has not folded yet, may be a void, a revocation or a red.
+/// What the receiver refused, or has not folded yet, may be a void, a revocation or a red, and may
+/// be a stop on peer landing, which is asked about first.
 #[test]
 fn an_incomplete_view_of_the_signer_refuses() {
     let (_keys, a, b) = household();
@@ -4386,9 +4407,10 @@ fn an_incomplete_view_of_the_signer_refuses() {
     let ask = Ask::of(&signer, &grant);
     b.holds(vec![live_grant(&signer), green(&signer)]);
 
-    // No table at all: nothing says any head was folded whole.
+    // No table at all: nothing says which log is served, or that any head was folded whole.
     let answer = b.admit_update(&ask);
-    assert_eq!(answer["reason"], "signer-view-incomplete", "{answer:#}");
+    assert_reason(&answer, false, "halt-view-unknown");
+    assert!(answer.get("halts").is_none(), "{answer:#}");
 
     let cases: [(&str, Spoil, &str); 7] = [
         ("whole", |_, _| {}, "admitted"),
@@ -4406,7 +4428,7 @@ fn an_incomplete_view_of_the_signer_refuses() {
                 let nacks = table.nacks.entry(signer.into()).or_default();
                 nacks.quarantined.insert("bafyquarantined".into());
             },
-            "signer-view-incomplete",
+            "halt-view-unknown",
         ),
         (
             "a record refused",
@@ -4414,7 +4436,7 @@ fn an_incomplete_view_of_the_signer_refuses() {
                 let nacks = table.nacks.entry(signer.into()).or_default();
                 nacks.refused.insert("bafyrefused".into());
             },
-            "signer-view-incomplete",
+            "halt-view-unknown",
         ),
         (
             "a refused record known to be no lease",
@@ -4422,19 +4444,19 @@ fn an_incomplete_view_of_the_signer_refuses() {
                 let nacks = table.nacks.entry(signer.into()).or_default();
                 nacks.unrelated.insert("bafyunrelated".into());
             },
-            "signer-view-incomplete",
+            "halt-view-unknown",
         ),
         (
             "a head announced after the folded one",
             |table, signer| {
                 table.channel.advertised.insert(signer.into(), 8);
             },
-            "signer-view-incomplete",
+            "halt-view-unknown",
         ),
         (
             "no head folded from the signer",
             |table, _| table.devices.clear(),
-            "signer-view-incomplete",
+            "halt-view-unknown",
         ),
     ];
     for (name, spoil, reason) in cases {
@@ -4444,6 +4466,243 @@ fn an_incomplete_view_of_the_signer_refuses() {
         let answer = b.admit_update(&ask);
         assert_eq!(answer["reason"], reason, "{name}: {answer:#}");
     }
+}
+
+/// One `dev-landing@1` record as `epr flow halt` or `unhalt` writes it, folded from `via`.
+fn stop(kind: &str, on: Cid, dseq: u32, via: Option<&str>) -> FlowEvent {
+    let mut slots = vec![
+        format!("dev-landing:{kind}"),
+        String::new(),
+        format!("reason:{kind}"),
+        "measure:dev-landing@1".into(),
+        format!("env:dseq={dseq}"),
+        "env:why=a red ref moved".into(),
+    ];
+    slots.extend(via.map(|via| format!("via:{via}")));
+    event(on, OBSERVED, slots)
+}
+
+fn scope_cid() -> Cid {
+    atom_cid(&"the repository scope".to_string()).unwrap()
+}
+
+/// Any device's stop refuses, whoever signed the tip, until every stop is lifted by the CID its own
+/// device gave it.
+#[test]
+fn a_stop_from_any_device_refuses_a_tip_that_otherwise_admits() {
+    let (keys, a, b) = household();
+    let third = Device::new(&keys, "third");
+    bind_device(a.root(), &a.key, &third);
+    carry_roster(a.root(), &b);
+    // A retired device's records read the same way: no reading of a stop asks the roster.
+    let stranger = Device::new(&keys, "stranger").did();
+    let (signer, grant) = (a.did(), grant_text());
+    let ask = Ask::of(&signer, &grant);
+    b.hears(&signer);
+    let whole = || vec![live_grant(&signer), green(&signer)];
+    let ask_with = |stops: Vec<FlowEvent>| {
+        let mut events = whole();
+        events.extend(stops);
+        b.holds(events);
+        b.admit_update(&ask)
+    };
+
+    let clear = ask_with(vec![]);
+    assert_reason(&clear, true, "admitted");
+    assert_eq!(clear["halts"], "clear", "{clear:#}");
+    // The third device was never heard. It is named and blocks nothing.
+    assert!(
+        clear["notHeard"]
+            .as_array()
+            .unwrap()
+            .contains(&json!({"device": third.did(), "since": null})),
+        "{clear:#}"
+    );
+
+    let third = third.did();
+    let written = |dseq| {
+        FlowRecord::Event(stop("halt", scope_cid(), dseq, None))
+            .cid()
+            .unwrap()
+    };
+    for via in [None, Some(&signer), Some(&third), Some(&stranger)] {
+        let via = via.map(String::as_str);
+        let halted = ask_with(vec![stop("halt", scope_cid(), 1, via)]);
+        assert_reason(&halted, false, "landing-halted");
+        assert!(halted.get("halts").is_none(), "{halted:#}");
+        assert!(checks(&halted)[0].contains(&written(1).to_string()));
+
+        let both = [1, 2].map(|dseq| stop("halt", scope_cid(), dseq, via));
+        let lift = |dseq| stop("unhalt", written(dseq), dseq, Some(&third));
+        let one = ask_with([&both[..], &[lift(1)]].concat());
+        assert_reason(&one, false, "landing-halted");
+        // Folded before the halt it names, an unhalt lifts it all the same.
+        let neither = ask_with([&[lift(1), lift(2)], &both[..]].concat());
+        assert_reason(&neither, true, "admitted");
+    }
+}
+
+/// Whatever names the measure and the kind halts. The other checks read a log without its station
+/// envelopes; a stop that looks like one is still read.
+#[test]
+fn a_stop_that_looks_like_a_station_envelope_still_refuses() {
+    let (_keys, a, b) = household();
+    let (signer, grant) = (a.did(), grant_text());
+    b.hears(&signer);
+    let tagged = |tag: &str| {
+        let mut halt = stop("halt", scope_cid(), 1, None);
+        halt.classified_as[0] = tag.into();
+        halt
+    };
+    let measured = |measure: &str| {
+        with_slot(
+            stop("halt", scope_cid(), 1, None),
+            format!("measure:{measure}"),
+        )
+    };
+    for halt in [
+        tagged(station_crossing::TAG),
+        tagged(station_crossing::INCARNATION_TAG),
+        measured(station_crossing::MEASURE),
+        measured("feedback-claim@1"),
+    ] {
+        assert!(station_crossing::is_crossing_envelope(&halt));
+        b.holds(vec![live_grant(&signer), green(&signer), halt]);
+        let answer = b.admit_update(&Ask::of(&signer, &grant));
+        assert_reason(&answer, false, "landing-halted");
+    }
+}
+
+/// The roster comes first, then the stop, then what cannot be read, then every other check.
+#[test]
+fn a_known_stop_is_reported_before_an_unknown_view_and_both_before_the_rest() {
+    let (keys, a, b) = household();
+    let third = Device::new(&keys, "third");
+    bind_device(a.root(), &a.key, &third);
+    carry_roster(a.root(), &b);
+    let (signer, grant) = (a.did(), grant_text());
+    let ask = Ask {
+        target: "refs/heads/dev",
+        ..Ask::of(&signer, &grant)
+    };
+    b.hears(&signer);
+    b.holds(vec![live_grant(&signer), green(&signer)]);
+    let other = b.admit_update(&ask);
+    assert_eq!(other["admit"], false);
+    assert_eq!(other["halts"], "clear", "{other:#}");
+
+    // A head of the third device was heard and never folded: any device's gap counts.
+    let mut table = whole_view(&signer, Utc::now());
+    table.channel.advertised.insert(third.did(), 1);
+    b.views(&table);
+    let unknown = b.admit_update(&ask);
+    assert_reason(&unknown, false, "halt-view-unknown");
+    assert!(checks(&unknown)[0].contains(&third.did()), "{unknown:#}");
+    assert!(unknown.get("halts").is_none(), "{unknown:#}");
+
+    append(b.root(), [stop("halt", scope_cid(), 1, None)]);
+    assert_reason(&b.admit_update(&ask), false, "landing-halted");
+
+    let keys = TempDir::new().unwrap();
+    let unbound = Device::new(&keys, "unbound");
+    append(unbound.root(), [stop("halt", scope_cid(), 1, None)]);
+    let answer = unbound.admit_update(&ask);
+    assert_reason(&answer, false, "not-a-device");
+    assert!(answer.get("halts").is_none(), "{answer:#}");
+}
+
+/// This device's own stops are not sent back to it, so a log that lost them cannot say "clear".
+#[test]
+fn a_log_that_lost_this_devices_own_records_refuses() {
+    let (_keys, a, b) = household();
+    let (signer, grant) = (a.did(), grant_text());
+    let ask = Ask::of(&signer, &grant);
+    let own = append_one(b.root(), stop("landed", scope_cid(), 1, None));
+    append(b.root(), [live_grant(&signer), green(&signer)]);
+    let mut table = whole_view(&signer, Utc::now());
+    table.own_log.push(eprfs_peer::OwnAnnounce {
+        seq: 1,
+        root: eprfs_core::BlobCid::compute(b"this device's channel root"),
+        at: 1,
+        events: 1,
+        last: Some(own.to_string()),
+    });
+    b.views(&table);
+    assert_reason(&b.admit_update(&ask), true, "admitted");
+
+    // Lost, and grown again past the place it was.
+    b.holds(vec![live_grant(&signer), green(&signer)]);
+    let lost = b.admit_update(&ask);
+    assert_reason(&lost, false, "halt-view-unknown");
+    assert!(checks(&lost)[0].contains("this device"), "{lost:#}");
+
+    // A daemon announced from the log that replaced it. Putting the first log back no longer ends
+    // the doubt by itself; removing `own_log` as well does, whichever log is kept.
+    let green_cid = FlowRecord::Event(green(&signer)).cid().unwrap();
+    table.own_log.push(eprfs_peer::OwnAnnounce {
+        seq: 2,
+        root: eprfs_core::BlobCid::compute(b"this device's next channel root"),
+        at: 2,
+        events: 2,
+        last: Some(green_cid.to_string()),
+    });
+    b.views(&table);
+    let old = || {
+        vec![
+            stop("landed", scope_cid(), 1, None),
+            live_grant(&signer),
+            green(&signer),
+        ]
+    };
+    b.holds(old());
+    assert_reason(&b.admit_update(&ask), false, "halt-view-unknown");
+    let path = b.config.path().join("epr/peer/heads.json");
+    let mut raw: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    raw.as_object_mut().unwrap().remove("own_log").unwrap();
+    std::fs::write(&path, raw.to_string()).unwrap();
+    for log in [old(), vec![live_grant(&signer), green(&signer)]] {
+        b.holds(log);
+        let clear = b.admit_update(&ask);
+        assert_reason(&clear, true, "admitted");
+        assert_eq!(clear["halts"], "clear", "{clear:#}");
+    }
+}
+
+/// A stop folded after the head table is read is still seen, because the log is read second.
+#[test]
+fn a_stop_folded_between_the_two_reads_refuses() {
+    use std::io::Write;
+    use std::os::unix::ffi::OsStrExt;
+
+    let (_keys, a, b) = household();
+    let (signer, grant) = (a.did(), grant_text());
+    b.hears(&signer);
+    b.holds(vec![live_grant(&signer), green(&signer)]);
+    let table = b.config.path().join("epr/peer/heads.json");
+    let bytes = std::fs::read(&table).unwrap();
+    // The first read of the table waits on a pipe. Every later one finds the plain file again.
+    let plain = b.config.path().join("plain.json");
+    std::fs::rename(&table, &plain).unwrap();
+    let path = std::ffi::CString::new(table.as_os_str().as_bytes()).unwrap();
+    // SAFETY: `path` is a NUL-terminated string that outlives the call.
+    assert_eq!(unsafe { libc::mkfifo(path.as_ptr(), 0o600) }, 0);
+    let child = b
+        .update_command(&Ask::of(&signer, &grant).args())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    // Opens once the command opens the table to read it.
+    let mut pipe = std::fs::OpenOptions::new()
+        .write(true)
+        .open(&table)
+        .unwrap();
+    append(b.root(), [stop("halt", scope_cid(), 1, Some(&signer))]);
+    std::fs::rename(&plain, &table).unwrap();
+    pipe.write_all(&bytes).unwrap();
+    drop(pipe);
+    let out = child.wait_with_output().unwrap();
+    let answer: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_reason(&answer, false, "landing-halted");
 }
 
 /// The only clock is this device's. A window judged by one that has gone back behind the last fold
@@ -4483,6 +4742,7 @@ fn a_signer_equal_to_the_receiver_is_refused() {
             ["the signer is another device than the receiver"]
         );
     };
+    b.views(&eprfs_peer::HeadTable::default());
     refuses(vec![unfolded(live_grant(&me)), unfolded(green(&me))]);
     b.hears(&me);
     refuses(vec![live_grant(&me), green(&me)]);
@@ -4767,7 +5027,7 @@ fn a_cite_wider_than_the_commitment_held_here_still_admits() {
     assert!(records
         .iter()
         .any(|(cid, record)| *cid == commitment && matches!(record, FlowRecord::Commitment(_))));
-    whole_view(&signer, Utc::now())
+    serving(receiver.root(), whole_view(&signer, Utc::now()))
         .save(&receiver.tools.path().join("config/epr/peer"))
         .unwrap();
     let answer = receiver.admit_update(&Ask {

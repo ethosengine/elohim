@@ -1516,8 +1516,12 @@ measures:
       regated_s, tip, commit). `withdraw` and `dismiss` close an intent (dismiss carries the capsule
       key_predicted, key_dev, project, chain, heads, now). A landed, withdraw or dismiss row counts
       only when its device is the device whose Cite announced the intent; from any other device it
-      is advisory. Crosses only among one steward's admitted devices: ordering and reuse evidence,
-      never a vote.
+      is advisory. `halt` and `unhalt` are written by `epr flow halt` and `epr flow unhalt`, never by a
+      note, and cross whatever the policy lists: a `halt` (resource = the repository scope, env why, at,
+      dseq) stops peer landing on every admitted device that holds it until an `unhalt` (resource = that
+      halt's original CID) names it. Ordinary pushes do not read them. `grant-end` is reserved for the
+      end of one carry grant. Crosses only among one steward's admitted devices: ordering and reuse
+      evidence, never a vote.
     provenance: closure-keyed landing-plane design 2026-10-29 lane β; steward-space landing-plane design A9/S1b; landing queue sprint 2026-10-31 (R-E, K1, K4)
     status: active
     env-sensitivity: [change, tree, base, class, closure, device, dseq, session, chain_len, predicted_base, verified_at, gate_s, landed_as, regated_s, moved]

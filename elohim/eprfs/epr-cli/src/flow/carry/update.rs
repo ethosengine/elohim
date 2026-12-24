@@ -12,7 +12,10 @@
 //!
 //! The checks run in a fixed order and the first that fails decides:
 //!
-//! 1. this workspace stands on its roster, and the roster admits the signer;
+//! 1. this workspace stands on its roster; no stop on peer landing stands ([`super::halt`]), and
+//!    this device can tell: its head table names the served store, nothing an admitted device sent
+//!    or announced is known to be unreadable here, and the log still holds this device's own
+//!    records; and the roster admits the signer;
 //! 2. the ref is a branch other than `dev` and `main`;
 //! 3. nothing this device has heard ends the grant: no void names it, no grant `Cite` recorded here
 //!    or folded from an admitted device says it is revoked by now, and, where this device holds the
@@ -37,8 +40,12 @@
 //! A signer equal to the receiver is refused: the question is about a sibling, this device's own
 //! records name no folding device, and the head table has no entry for this device to be complete.
 //!
+//! An admission says `halts: "clear"`, and a caller requires it, so that an `epr` from before the stop
+//! cannot stand in for this one. `notHeard` names each admitted device that is silent now.
+//!
 //! What an admission does not say:
 //!
+//! - A stop pulled on a silent device is not known here until that device is next heard.
 //! - The grant `Cite` is the signer's own statement, authenticated only by the channel it was folded
 //!   from. A grant the signer states for itself, with no Commitment behind it, admits; no live ref
 //!   may rely on this answer while that holds.
@@ -62,8 +69,8 @@
 //! - Completeness has no age. If the signer's newer announcements never reach this device, the last
 //!   head it did fold still reads as complete, however old, and a void, revocation or red since then
 //!   is missed.
-//! - Completeness is asked of the signer alone. A void, revocation or red that another device
-//!   recorded, and this one refused or has not folded yet, is not reported.
+//! - Of the other devices only what was heard is asked about. A void, revocation or red that a
+//!   silent one recorded is not reported.
 //! - Only the ref's name is judged. Where that name is a symbolic ref in the receiving repository, the
 //!   branch it points to is the one that moves, `dev` or `main` included, and this answer does not
 //!   notice. A caller resolves and refuses symbolic refs itself before it moves anything.
@@ -79,19 +86,20 @@ use std::process::ExitCode;
 use chrono::{DateTime, Utc};
 use cid::Cid;
 use elohim_epr_rea::{FlowEvent, FlowRecord};
-use eprfs_peer::DeviceHead;
+use eprfs_peer::{DeviceHead, HeadTable};
 use serde::Serialize;
 
 use super::admit::{
     carrier, covers_project, env_values, folded_reading, grant_cites, stamp, AdmitRequest, Class,
     Failures, VerdictSource, GATE_VERDICT_MEASURE, HEADS_PREFIX, SHARED_BRANCHES, WINDOW_CHECK,
 };
-use super::grant::{grant_is_voided, inspect_grant, one_slot, read_records, GrantCheckBasis};
-use super::DeviceFold;
+use super::grant::{grant_is_voided, inspect_grant, one_slot, GrantCheckBasis};
+use super::{halt, unix_ms, DeviceFold};
 use crate::artifact::gate_produce::is_measure;
 use crate::artifact::gate_use::drawable;
 use crate::covenant::glob_matches;
 use crate::flow::note::{MEASURE_SLOT_PREFIX, REASON_SLOT_PREFIX};
+use crate::flow::station_crossing::local_records;
 use crate::flow::{flag_hint, intend, parse_global, FlowError, FlowResult, ADMIT_UPDATE_USAGE};
 use crate::peer::signed_build::{self, SignedBuildClaim};
 use crate::peer::verdict_derivation::{judge, DerivationClaim, VerifiedDerivation};
@@ -104,6 +112,10 @@ pub(crate) enum UpdateReason {
     Admitted,
     /// This workspace stands on no roster, so it can admit no device.
     NotADevice,
+    /// A stop on peer landing stands, whoever pulled it.
+    LandingHalted,
+    /// No stop is known, and something this device cannot read could be one.
+    HaltViewUnknown,
     /// The roster does not admit the signer now, or the signer is this device itself.
     SignerNotAdmitted,
     /// This device refused or quarantined a record of the signer's, or has not folded the last
@@ -182,6 +194,10 @@ pub(crate) struct UpdateRequest<'a> {
     /// When this device last folded the signer's head, unix milliseconds on this device's clock;
     /// `None` when its view of the signer is not complete.
     pub signer_folded_at: Option<u64>,
+    /// The stops that stand, by the whole log. The `records` judged beside them lack the station
+    /// envelopes, and a malformed stop can look like one.
+    pub halts: &'a [halt::Halt],
+    pub halt_view: &'a halt::View,
     pub clauses: ClauseReading,
     pub now: DateTime<Utc>,
 }
@@ -206,6 +222,11 @@ pub(crate) struct UpdateDecision {
     pub basis: Option<Basis>,
     /// The failed checks when refused; empty when admitted.
     pub checks: Vec<String>,
+    /// `clear` when no stop stands and this device can tell; absent otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub halts: Option<&'static str>,
+    /// The admitted devices that are silent now, whose stops may not be known here.
+    pub not_heard: Vec<halt::NotHeard>,
 }
 
 impl UpdateDecision {
@@ -219,6 +240,7 @@ impl UpdateDecision {
         } else {
             println!("refused: {reason} ({})", self.checks.join("; "));
         }
+        halt::print_not_heard(&self.not_heard);
     }
 }
 
@@ -229,12 +251,15 @@ fn refusal(reason: UpdateReason, check: &str) -> Refusal {
     (reason, vec![check.to_string()])
 }
 
-/// Answer one update question from `records`, this device's flow log. Pure over its inputs.
+/// Answer one update question from `records`, this device's flow log without its station
+/// envelopes. Pure over its inputs.
 pub(crate) fn admit_update(
     records: &[(Cid, FlowRecord)],
     request: &UpdateRequest<'_>,
 ) -> UpdateDecision {
-    let (reason, basis, checks) = match decide(records, request) {
+    let halts = no_halt_stands(request.halts, request.halt_view);
+    let clear = request.me.is_some() && halts.is_ok();
+    let (reason, basis, checks) = match decide(records, request, halts) {
         Ok(basis) => (UpdateReason::Admitted, Some(basis), Vec::new()),
         Err((reason, checks)) => (reason, None, checks),
     };
@@ -251,16 +276,49 @@ pub(crate) fn admit_update(
         as_of: stamp(request.now),
         basis,
         checks,
+        halts: clear.then_some("clear"),
+        not_heard: request.halt_view.not_heard.clone(),
     }
 }
 
-fn decide(records: &[(Cid, FlowRecord)], request: &UpdateRequest<'_>) -> Result<Basis, Refusal> {
+/// No stop on peer landing stands, and this device can tell. A known one is reported first.
+fn no_halt_stands(standing: &[halt::Halt], view: &halt::View) -> Result<(), Refusal> {
+    if !standing.is_empty() {
+        let checks = standing.iter().map(|halt| {
+            format!(
+                "no stop on peer landing stands ({} on {}: {})",
+                halt.cid,
+                halt::named(halt.device.as_deref()),
+                halt.why
+            )
+        });
+        return Err((UpdateReason::LandingHalted, checks.collect()));
+    }
+    if !view.unknown.is_empty() {
+        let checks = view.unknown.iter().map(|unknown| {
+            format!(
+                "whether a stop on peer landing stands is known ({}: {})",
+                halt::named(unknown.device.as_deref()),
+                unknown.cause
+            )
+        });
+        return Err((UpdateReason::HaltViewUnknown, checks.collect()));
+    }
+    Ok(())
+}
+
+fn decide(
+    records: &[(Cid, FlowRecord)],
+    request: &UpdateRequest<'_>,
+    halts: Result<(), Refusal>,
+) -> Result<Basis, Refusal> {
     let Some(me) = request.me else {
         return Err(refusal(
             UpdateReason::NotADevice,
             "this workspace stands on its roster",
         ));
     };
+    halts?;
     if !(request.admits)(request.signer) {
         return Err(refusal(
             UpdateReason::SignerNotAdmitted,
@@ -736,7 +794,7 @@ fn read_clauses(
 /// The served fold, or an error where the head table cannot be read. A missing table loads as an
 /// empty one, so `None` is a table that could not be read. The fold then falls back to the caller's
 /// checkout, whose log and roster may be older than the served store's.
-fn read_fold(root: &Path) -> FlowResult<DeviceFold> {
+pub(super) fn read_fold(root: &Path) -> FlowResult<DeviceFold> {
     let fold = DeviceFold::read(root);
     if fold.heads.is_none() {
         return Err(FlowError::Unavailable(
@@ -761,7 +819,15 @@ pub(in crate::flow) fn run(args: &[String]) -> FlowResult<ExitCode> {
     let (global, rest) = parse_global(args)?;
     let options = Options::parse(&rest)?;
     let before = read_fold(&global.root)?;
-    let records = read_records(&before.root)?;
+    let log = halt::read_log(&before.root)?;
+    let indexed = halt::indexed(&log);
+    let halts = halt::standing_in(&log);
+    let records = local_records(
+        log.records
+            .into_iter()
+            .map(|(_, cid, record)| (cid, record))
+            .collect(),
+    );
     let clauses = read_clauses(&before.root, &records, &options.grant, before.me.as_deref())?;
     // Read again: the daemon folds while this runs, and the roster may have changed too.
     let fold = read_fold(&global.root)?;
@@ -773,6 +839,14 @@ pub(in crate::flow) fn run(args: &[String]) -> FlowResult<ExitCode> {
             )
         })
         .flatten();
+    // The table read before the log: the log then holds every record that table counts.
+    let halt_view = halt::view(
+        &indexed,
+        before.heads.as_ref().unwrap_or(&HeadTable::default()),
+        &fold.others(),
+        unix_ms(),
+        fold.freshness_s,
+    );
     let decision = admit_update(
         &records,
         &UpdateRequest {
@@ -785,6 +859,8 @@ pub(in crate::flow) fn run(args: &[String]) -> FlowResult<ExitCode> {
             me: fold.me.as_deref(),
             admits: &|device: &str| fold.admits(device),
             signer_folded_at,
+            halts: &halts,
+            halt_view: &halt_view,
             clauses,
             now: Utc::now(),
         },
@@ -930,6 +1006,8 @@ mod tests {
                 me: Some(RECEIVER),
                 admits: &|device: &str| device == SIGNER || device == SIBLING,
                 signer_folded_at,
+                halts: &[],
+                halt_view: &halt::View::default(),
                 clauses,
                 now,
             },
@@ -1100,6 +1178,8 @@ mod tests {
                 me: Some(RECEIVER),
                 admits: &|device: &str| device == SIGNER,
                 signer_folded_at: Some(0),
+                halts: &[],
+                halt_view: &halt::View::default(),
                 clauses: ClauseReading::NotHeld,
                 now: at("11"),
             },

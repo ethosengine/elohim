@@ -3405,6 +3405,41 @@ decisionPoints:
   - { path: elohim/eprfs/epr-cli/src/flow/carry/grant/tests.rs, testName: clause_selection_uses_any_verified_commitment_and_reports_every_candidate, kind: unit }
   - { path: elohim/eprfs/epr-cli/tests/covenant.rs, testName: grants_carry_orphan_is_reported_and_repaired_once, kind: integration }
   - { path: elohim/eprfs/epr-cli/tests/covenant.rs, testName: real_brit_grant_requires_this_repositories_signing_key, kind: integration }
+- name: carry::halt::standing / carry::halt::view
+  kind: pure-decision-predicate
+  sourceLocation: { file: src/flow/carry/halt.rs, modulePath: elohim_epr_cli::flow::carry::halt }
+  summary: "Whether a stop on peer landing stands, and whether this device can tell. `standing` gives every halt in the records that no unhalt names by its original CID; `view` names each admitted device whose heard records are not readable here, this device's own log when it lost announced records, and each silent device. admit-update refuses with landing-halted or halt-view-unknown before every check but the roster's; epr flow halts prints the same reading."
+  concernIds:
+  - { id: C0, status: answered, justification: "Both readings derive from the device's own flow log and head table on every call; no flag, file or second record says that landing is stopped." }
+  - { id: C1, status: answered, justification: "A halt counts from any device, whether or not the roster still admits it, and stands until an unhalt names it; a_stop_from_any_device_refuses_a_tip_that_otherwise_admits pins the four origins." }
+  - { id: C2, status: answered, justification: "Append only. Lifts are collected before halts are judged, so record order decides nothing (an_unhalt_lifts_the_one_halt_it_names_whatever_the_order)." }
+  - { id: C3, status: answered, justification: "Each reading is one pass over a finite list with no recursion or wait." }
+  - { id: C4, status: answered, justification: "Halted, unknown, not heard and clear are four answers; a head table that names no served store is unknown (what_was_heard_and_cannot_be_read_is_unknown); a known halt is reported before an unknown view (a_known_stop_is_reported_before_an_unknown_view_and_both_before_the_rest)." }
+  - { id: C5, status: partial, justification: "Refusals, quarantine, an unfolded head and coverage that does not hold are read from the head table this device wrote. A stop on a silent device is not known until that device is next heard, which is accepted and named in notHeard; the own-log check sees only the last 1,024 announced roots." }
+  - { id: C6a, status: partial, justification: "Linear in the flow log, which each call reads whole; the log has no size bound here." }
+  - { id: C6b, status: answered, justification: "The readings open no writer and advance no cache (the_log_is_read_with_the_stores_own_offsets_and_creates_nothing)." }
+  - { id: C7, status: n-a, justification: "No route, service advertisement or availability claim." }
+  - { id: C8, status: answered, justification: "Each refusal names the halt's CID, device and reason, or the device in doubt and what ends the doubt, a person's act included where only that ends it; epr peer status prints a line while a halt stands." }
+  - { id: C9, status: partial, justification: "The crossing binds a folded record to its admitted device. Any program that can write the local log can append a halt or an unhalt, and the terminal question of unhalt does not prove that a person acted; the help and the prompt say so." }
+  - { id: C10, status: answered, justification: "A halt is read loosely and an unhalt strictly, so a malformed record can only stop (a_malformed_halt_halts_and_a_malformed_unhalt_lifts_nothing). Every caller reads the raw log, station envelopes included (a_stop_that_looks_like_a_station_envelope_still_refuses)." }
+  - { id: C11, status: n-a, justification: "The readings send no traffic and enqueue no work." }
+  - { id: C12, status: answered, justification: "The answer goes to the local caller. Another device's words are printed without control characters and cut at 500 (another_devices_words_reach_the_terminal_without_control_characters)." }
+  - { id: C13, status: n-a, justification: "The decision admits no person and grants nothing." }
+  - { id: C14, status: partial, justification: "The halt and its lift are the durable records; a refused update writes none." }
+  contractTests:
+  - { path: elohim/eprfs/epr-cli/src/flow/carry/halt/tests.rs, testName: an_unhalt_lifts_the_one_halt_it_names_whatever_the_order, kind: unit }
+  - { path: elohim/eprfs/epr-cli/src/flow/carry/halt/tests.rs, testName: a_folded_halt_is_known_by_the_cid_its_own_device_gave_it, kind: unit }
+  - { path: elohim/eprfs/epr-cli/src/flow/carry/halt/tests.rs, testName: a_malformed_halt_halts_and_a_malformed_unhalt_lifts_nothing, kind: unit }
+  - { path: elohim/eprfs/epr-cli/src/flow/carry/halt/tests.rs, testName: another_devices_words_reach_the_terminal_without_control_characters, kind: unit }
+  - { path: elohim/eprfs/epr-cli/src/flow/carry/halt/tests.rs, testName: a_silent_device_is_named_and_leaves_nothing_unknown, kind: unit }
+  - { path: elohim/eprfs/epr-cli/src/flow/carry/halt/tests.rs, testName: what_was_heard_and_cannot_be_read_is_unknown, kind: unit }
+  - { path: elohim/eprfs/epr-cli/src/flow/carry/halt/tests.rs, testName: this_devices_own_log_must_still_hold_what_it_announced, kind: unit }
+  - { path: elohim/eprfs/epr-cli/src/flow/carry/halt/tests.rs, testName: the_log_is_read_with_the_stores_own_offsets_and_creates_nothing, kind: unit }
+  - { path: elohim/eprfs/epr-cli/tests/flow_carry_admit.rs, testName: a_stop_from_any_device_refuses_a_tip_that_otherwise_admits, kind: integration }
+  - { path: elohim/eprfs/epr-cli/tests/flow_carry_admit.rs, testName: a_known_stop_is_reported_before_an_unknown_view_and_both_before_the_rest, kind: integration }
+  - { path: elohim/eprfs/epr-cli/tests/flow_carry_admit.rs, testName: a_stop_folded_between_the_two_reads_refuses, kind: integration }
+  - { path: elohim/eprfs/epr-cli/tests/flow_carry_admit.rs, testName: a_stop_that_looks_like_a_station_envelope_still_refuses, kind: integration }
+  - { path: elohim/eprfs/epr-cli/tests/flow_halt.rs, testName: a_halt_reaches_the_other_device_which_may_lift_it, kind: integration }
 - name: mapping::map / mapping::readings
   kind: verdict-fn
   sourceLocation:

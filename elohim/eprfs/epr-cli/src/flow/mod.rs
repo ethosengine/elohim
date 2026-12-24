@@ -191,6 +191,12 @@ const SUBCOMMANDS: &[&str] = &[
     "habit",
     "reading",
     "carry",
+    #[cfg(feature = "peer")]
+    "halt",
+    #[cfg(feature = "peer")]
+    "halts",
+    #[cfg(feature = "peer")]
+    "unhalt",
     "graduate",
     "stations",
     "presence",
@@ -375,6 +381,12 @@ pub fn run(args: &[String]) -> FlowResult<ExitCode> {
         "claim" => crossing_after(&args[1..], run_claim),
         "intend" => run_intend(&args[1..]),
         "carry" => run_carry(&args[1..]),
+        #[cfg(feature = "peer")]
+        "halt" => carry::halt::run_halt(&args[1..]),
+        #[cfg(feature = "peer")]
+        "halts" => carry::halt::run_halts(&args[1..]),
+        #[cfg(feature = "peer")]
+        "unhalt" => carry::halt::run_unhalt(&args[1..]),
         "graduate" => {
             let (opts, rest) = parse_global(&args[1..])?;
             if wants_help(&rest) {
@@ -3887,6 +3899,11 @@ fn usage() -> String {
      agentId when it carries one; else a \
      closed refusal reason; writes nothing; exit 0 admitted, 1 refused, 2 usage or unreadable \
      flow log)\n  \
+     | halt --why <line> [--json] | halts [--json] | unhalt <halt-cid> --why <line> [--json] \
+     (stop peer landing on every device of yours, read whether a stop stands, lift one. halt and \
+     unhalt: exit 0 sent, 3 recorded here and not sent, 2 not recorded; halts: 0 clear, 3 halted, \
+     1 unknown. Ordinary pushes never ask. unhalt asks at a terminal, which does not prove that a \
+     person acted)\n  \
      | claim --on <intent-cid|gap-id|path> [--as agent:<role>@<model>] [--brief <path>] \
      [--serves <habit-id|gitlink-path#habit-id>] [--session <id>] [--supersede] [--json] [--root DIR] \
      (--serves checks the local declaration or the explicitly named committed gitlink's pinned \

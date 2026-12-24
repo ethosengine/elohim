@@ -141,6 +141,10 @@ pub(crate) const MEASURE_SLOT_PREFIX: &str = "measure:";
 /// [`canonical_number`]) so `8` and `8.0` are one measurement with one address rather than two.
 pub(crate) const VALUE_SLOT_PREFIX: &str = "value:";
 
+/// The landing kinds a note may not write: the stop on peer landing, its lift, and the end of one
+/// grant. Spelled here because a build without the `peer` feature shares the same log.
+pub(in crate::flow) const STOP_KINDS: [&str; 3] = ["halt", "unhalt", "grant-end"];
+
 /// Prefix on the optional slot naming the unit the value is counted in.
 pub(crate) const UNIT_SLOT_PREFIX: &str = "unit:";
 
@@ -930,6 +934,20 @@ fn observe_dated_inner(
         if let Some(commit) = env.get("commit") {
             super::intend::validate_oid(commit, "--commit")?;
         }
+    }
+    if let Some(kind) = reason
+        .map(str::trim)
+        .filter(|kind| STOP_KINDS.contains(kind))
+        .filter(|_| measure.to_string() == super::misses::LANDING_MEASURE)
+    {
+        return Err(FlowError::InvalidArguments(format!(
+            "a note may not write `{kind}`: {}",
+            if kind == "grant-end" {
+                "it ends one carry grant, and no command writes it yet"
+            } else {
+                "a stop on peer landing is written by `epr flow halt` and lifted by `epr flow unhalt`"
+            }
+        )));
     }
 
     // A caller-supplied unit wins; otherwise the registry's declared unit is adopted so a fold
