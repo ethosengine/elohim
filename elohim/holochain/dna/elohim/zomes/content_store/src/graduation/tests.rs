@@ -8,6 +8,12 @@ use super::*;
 const FIXTURE: &str =
     include_str!("../../../../../../../eprfs/epr-cli/tests/fixtures/graduation-passing-case.json");
 
+/// Decisions in every form that is read and that is not. The verb's and the projector's tests run
+/// the same file.
+const VECTORS: &str = include_str!(
+    "../../../../../../../eprfs/epr-cli/tests/fixtures/graduation-decision-vectors.json"
+);
+
 /// Dov's proposal, signed: what the coordinator is handed, and what it would read beside it.
 struct Case {
     input: GraduateDerivationInput,
@@ -261,6 +267,55 @@ fn row_1_an_input_in_another_form_is_malformed() {
     }
     let field = serde_json::json!({ "decision": "", "signatures": [], "space": "mine" });
     assert!(serde_json::from_value::<GraduateDerivationInput>(field).is_err());
+}
+
+/// The metadata of an entry that carries `metric`, without the vector's own name.
+fn carrying(metric: &serde_json::Value) -> serde_json::Value {
+    let mut metric = metric.clone();
+    metric.as_object_mut().expect("a vector").remove("what");
+    serde_json::json!({ "evidence_json": { "summary_metric": metric } })
+}
+
+#[test]
+fn a_decision_is_read_in_the_one_form_that_every_program_reads() {
+    let vectors: serde_json::Value = serde_json::from_str(VECTORS).expect("the vectors are JSON");
+    let decisions = &vectors["decisions"];
+    let carried = &vectors["carried"];
+    let of = |list: &serde_json::Value| list.as_array().expect("vectors").clone();
+    for vector in of(&decisions["accepted"]) {
+        assert!(
+            signed_in(&carrying(&vector)).is_some(),
+            "{}",
+            vector["what"]
+        );
+    }
+    for list in [&decisions["refused"], &carried["refused"]] {
+        for vector in of(list) {
+            assert!(
+                signed_in(&carrying(&vector)).is_none(),
+                "{}",
+                vector["what"]
+            );
+        }
+    }
+    // One to a narrow reach reads, so that the refusal can say `no-wider-reach`; it is no graduation.
+    for vector in of(&decisions["narrow"]) {
+        let bytes = from_base64(vector["decision"].as_str().expect("a text")).expect("base64");
+        assert!(Decision::decode(&bytes).is_ok(), "{}", vector["what"]);
+        assert!(
+            signed_in(&carrying(&vector)).is_none(),
+            "{}",
+            vector["what"]
+        );
+    }
+    let many = of(&carried["signatures"]);
+    for (count, reads) in [(0, false), (1, true), (64, true), (65, false)] {
+        let metric = serde_json::json!({
+            "decision": carried["decision"],
+            "signatures": many[..count],
+        });
+        assert_eq!(signed_in(&carrying(&metric)).is_some(), reads, "{count}");
+    }
 }
 
 #[test]

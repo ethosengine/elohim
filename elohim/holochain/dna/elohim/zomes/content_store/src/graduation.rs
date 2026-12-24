@@ -10,6 +10,8 @@
 //! this DNA does not know the kind, and how a space's policies are stored is not decided.
 
 use std::collections::HashSet;
+use std::fmt::Display;
+use std::str::FromStr;
 
 use content_store_integrity::{Content, ATTESTATION_KINDS};
 use hdk::prelude::*;
@@ -207,15 +209,10 @@ impl<'a> Frame<'a> {
         self.string()
     }
 
-    /// The printed form of a CIDv1 in base32. Whether it is the right one is the witnesses' answer.
+    /// The one spelling of a CIDv1. Whether it is the right one is the witnesses' answer.
     fn cid(&mut self, name: &str) -> Result<&'a str, String> {
         let text = self.text(name)?;
-        let printed = text.len() == 59
-            && text.starts_with("bafy") | text.starts_with("bafk")
-            && text
-                .bytes()
-                .all(|byte| matches!(byte, b'a'..=b'z' | b'2'..=b'7'));
-        printed
+        is_cid(text)
             .then_some(text)
             .ok_or_else(|| format!("`{name}` is not a CID"))
     }
@@ -227,6 +224,16 @@ impl<'a> Frame<'a> {
             .flatten()
             .ok_or_else(|| format!("`{name}` is not an action hash"))
     }
+}
+
+/// Whether the CID parser reads `text` and prints it the same. Version 1 prints in base32, which
+/// begins with `b`.
+fn is_cid(text: &str) -> bool {
+    /// The kernel names the CID type only in what it makes, so `_makes` says which one is parsed.
+    fn prints_as<C: FromStr + Display>(text: &str, _makes: fn(&[u8]) -> C) -> bool {
+        text.parse::<C>().is_ok_and(|cid| cid.to_string() == text)
+    }
+    text.starts_with('b') && prints_as(text, elohim_address::compute_record_cid)
 }
 
 /// The hash parser panics on text that does not begin with a one-byte character.
@@ -417,7 +424,10 @@ fn live_reaches(rows: &[ProvenAttestation], result_action: &ActionHash) -> Vec<u
         if !revocation.is_null() {
             let named = revocation["decision_cid"].as_str();
             revoked.extend(named.map(|decision| (row.issuer_cid.clone(), decision.to_string())));
-        } else if let Some((bytes, decision)) = decision_of(&metadata) {
+        } else if let Some(Signed {
+            bytes, decision, ..
+        }) = signed_in(&metadata)
+        {
             if decision.result_action == *result_action {
                 let named = (row.issuer_cid.clone(), decision_cid(&bytes));
                 given.push((named, decision.target_reach));
@@ -430,12 +440,13 @@ fn live_reaches(rows: &[ProvenAttestation], result_action: &ActionHash) -> Vec<u
     live.map(|(_, reach)| reach).collect()
 }
 
-/// The decision that a graduation's metadata carries, with its bytes.
-fn decision_of(metadata: &serde_json::Value) -> Option<(Vec<u8>, Decision)> {
-    let text = metadata["evidence_json"]["summary_metric"]["decision"].as_str()?;
-    let bytes = from_base64(text)?;
-    let decision = Decision::decode(&bytes).ok()?;
-    Some((bytes, decision))
+/// The signed decision that a graduation's metadata carries, read as an input is, and for a reach
+/// that a graduation gives. Whether the signatures verify is asked apart.
+fn signed_in(metadata: &serde_json::Value) -> Option<Signed> {
+    let metric = metadata["evidence_json"]["summary_metric"].clone();
+    let input: GraduateDerivationInput = serde_json::from_value(metric).ok()?;
+    let signed = Signed::read(&input).ok()?;
+    (signed.decision.target_reach >= NARROWEST_TARGET).then_some(signed)
 }
 
 /// Row 21, issued: [`graduate_derivation`] is the one door for this kind.
@@ -549,7 +560,7 @@ pub(crate) fn revoked(
     created: Option<&ActionHash>,
 ) -> Result<(String, String), Refusal> {
     let no_graduation = || Refusal::new("malformed-input", "it is no graduation, so nothing ends");
-    let (bytes, _) = decision_of(metadata).ok_or_else(no_graduation)?;
+    let Signed { bytes, .. } = signed_in(metadata).ok_or_else(no_graduation)?;
     let created = created.ok_or_else(no_graduation)?;
     Ok((created.to_string(), decision_cid(&bytes)))
 }

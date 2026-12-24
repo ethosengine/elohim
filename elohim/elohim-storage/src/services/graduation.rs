@@ -14,7 +14,7 @@ use std::collections::HashSet;
 
 use base64::Engine;
 use diesel::prelude::*;
-use holochain_types::prelude::AgentPubKey;
+use holochain_types::prelude::{ActionHash, AgentPubKey};
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -29,14 +29,96 @@ pub const KIND: &str = "attestation:derivation";
 /// The contract's one switch (§8). It stays off until the steward turns it on.
 const ACTIVATED: bool = false;
 
-/// What this projection reads of a signed decision.
+/// The reaches that a graduation gives.
+const TARGETS: [&str; 5] = ["trusted", "familiar", "community", "public", "commons"];
+
+const MAX_DECISION_TEXT: usize = 8192;
+const MAX_SIGNATURES: usize = 64;
+
+/// A signed decision: every field of epoch 1 (§6), and no other.
+///
+/// The native verb and the coordinator read the same table in their own crates. One file of
+/// vectors holds the three to one form.
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Decision {
-    epoch: u64,
+    epoch: u16,
     author_agent: String,
+    method_cid: String,
+    input_form: String,
+    input_cid: String,
     output_cid: String,
+    bundle_cid: String,
     result_action: String,
+    declaration_action: String,
+    graduation_policy_action: String,
+    witness_policy_action: String,
+    space_action: String,
     target_reach: String,
+    required_k: u32,
+    #[expect(
+        dead_code,
+        reason = "read for its type; the integrity zome compares the times"
+    )]
+    read_at: u64,
+    #[expect(
+        dead_code,
+        reason = "read for its type; the integrity zome compares the times"
+    )]
+    mint_by: u64,
+}
+
+impl Decision {
+    /// Read a decision from the bytes that were signed.
+    fn decode(bytes: &[u8]) -> Result<Self, &'static str> {
+        let read = elohim_epr::cbor::decode_strict(bytes);
+        let read = read.map_err(|_| "its decision is not canonical DAG-CBOR")?;
+        let decision =
+            Self::deserialize(read).map_err(|_| "its decision has not the fields of epoch 1")?;
+        let cids = [
+            &decision.method_cid,
+            &decision.input_cid,
+            &decision.output_cid,
+            &decision.bundle_cid,
+        ];
+        let actions = [
+            &decision.result_action,
+            &decision.declaration_action,
+            &decision.graduation_policy_action,
+            &decision.witness_policy_action,
+            &decision.space_action,
+        ];
+        if decision.epoch != 1 {
+            Err("its decision is of an epoch this program does not know")
+        } else if decision.required_k == 0 || !cids.into_iter().all(|text| is_cid(text)) {
+            Err("its decision asks for nobody or names what is no CID")
+        } else if public_key(&decision.author_agent).is_none()
+            || !actions.into_iter().all(|text| is_action(text))
+        {
+            Err("its decision names what is no hash of its kind")
+        } else if !["projected", "raw"].contains(&decision.input_form.as_str())
+            || !TARGETS.contains(&decision.target_reach.as_str())
+        {
+            Err("its decision has another input form, or a reach that no graduation gives")
+        } else {
+            Ok(decision)
+        }
+    }
+}
+
+/// A decision as an entry carries it.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Carried {
+    decision: String,
+    signatures: Vec<SignerSignature>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SignerSignature {
+    signer: String,
+    signature: String,
 }
 
 /// A decision as its witnesses signed it.
@@ -49,39 +131,51 @@ impl Signed {
     /// Read the decision in a graduation's `summary_metric`: first the signatures over the bytes as
     /// they are carried, then what the bytes say. Who the signers are is the integrity zome's check.
     fn read(metric: &Value) -> Result<Self, &'static str> {
-        let base64 = |text: &Value| {
-            let text = text.as_str()?;
-            base64::engine::general_purpose::STANDARD.decode(text).ok()
+        let base64 = |text: &str| base64::engine::general_purpose::STANDARD.decode(text).ok();
+        let carried = Carried::deserialize(metric).map_err(|_| "it carries no signed decision")?;
+        let bytes = Some(&carried.decision)
+            .filter(|text| text.len() <= MAX_DECISION_TEXT)
+            .and_then(|text| base64(text))
+            .ok_or("its decision is not base64 of at most 8192")?;
+        let signatures = &carried.signatures;
+        if !(1..=MAX_SIGNATURES).contains(&signatures.len())
+            || !signatures.is_sorted_by(|a, b| a.signer < b.signer)
+        {
+            return Err("its signatures are not 1 to 64, sorted by signer, each signer once");
+        }
+        let verifies = |one: &SignerSignature| {
+            let signed = public_key(&one.signer).zip(base64(&one.signature));
+            signed.is_some_and(|(signer, signature)| {
+                elohim_epr::proof::verify(&signer, &bytes, &signature)
+            })
         };
-        let bytes = base64(&metric["decision"]).ok_or("it carries no decision")?;
-        let signatures = metric["signatures"].as_array();
-        let signatures = signatures.filter(|held| !held.is_empty());
-        let verifies = |one: &Value| {
-            let signer = one["signer"].as_str().and_then(public_key);
-            signer
-                .zip(base64(&one["signature"]))
-                .is_some_and(|(signer, signature)| {
-                    elohim_epr::proof::verify(&signer, &bytes, &signature)
-                })
-        };
-        if !signatures.ok_or("nobody signed it")?.iter().all(verifies) {
+        if !signatures.iter().all(verifies) {
             return Err("a signature is not over its decision");
         }
-        let read = elohim_epr::cbor::decode_strict(&bytes);
-        let read = read.map_err(|_| "its decision is not canonical DAG-CBOR")?;
-        let decision = Decision::deserialize(read).map_err(|_| "its decision lacks a field")?;
-        if decision.epoch != 1 {
-            return Err("its decision is of an epoch this program does not know");
-        }
+        let decision = Decision::decode(&bytes)?;
         Ok(Self { bytes, decision })
     }
 }
 
+/// Whether `text` is the one spelling of a CIDv1. The parser takes several, and an older version;
+/// version 1 prints in base32, which begins with `b`.
+fn is_cid(text: &str) -> bool {
+    let parsed = eprfs_core::BlobCid::parse(text);
+    text.starts_with('b') && parsed.is_ok_and(|cid| cid.to_string() == text)
+}
+
+/// The hash parser panics on text that begins with a character of several bytes.
+fn is_printed_hash(text: &str) -> bool {
+    text.is_ascii() && text.len() == 53
+}
+
+fn is_action(text: &str) -> bool {
+    is_printed_hash(text) && ActionHash::try_from(text).is_ok()
+}
+
 /// The Ed25519 key in the printed form of an agent key.
 fn public_key(text: &str) -> Option<[u8; 32]> {
-    // The hash parser panics on text that begins with a character of several bytes.
-    let printed = text.is_ascii() && text.len() == 53;
-    let key = printed
+    let key = is_printed_hash(text)
         .then(|| AgentPubKey::try_from(text).ok())
         .flatten()?;
     key.get_raw_32().try_into().ok()
@@ -177,6 +271,11 @@ mod tests {
     /// Made by the native verb's test and the coordinator's test, which hold it on their sides.
     const FIXTURE: &str =
         include_str!("../../../eprfs/epr-cli/tests/fixtures/graduation-passing-case.json");
+
+    /// Decisions in every form that is read and that is not. The verb's and the coordinator's tests
+    /// run the same file.
+    const VECTORS: &str =
+        include_str!("../../../eprfs/epr-cli/tests/fixtures/graduation-decision-vectors.json");
 
     fn setup() -> SqliteConnection {
         let mut conn = SqliteConnection::establish(":memory:").expect("in-memory DB");
@@ -352,6 +451,35 @@ mod tests {
             let mut conn = setup();
             dispatch(&mut conn, &signal).expect("left out, not an error");
             assert!(rows(&mut conn).is_empty(), "{what}");
+        }
+    }
+
+    #[test]
+    fn a_decision_is_read_in_the_one_form_that_every_program_reads() {
+        let vectors: Value = serde_json::from_str(VECTORS).expect("the vectors are JSON");
+        let (decisions, carried) = (&vectors["decisions"], &vectors["carried"]);
+        let lists = [
+            (&decisions["accepted"], true),
+            // The other two read one to a narrow reach, to refuse it by its code. No row is one.
+            (&decisions["narrow"], false),
+            (&decisions["refused"], false),
+            (&carried["refused"], false),
+        ];
+        for (list, reads) in lists {
+            for vector in list.as_array().expect("vectors") {
+                let mut metric = vector.clone();
+                metric.as_object_mut().expect("a vector").remove("what");
+                let read = Signed::read(&metric).map(|signed| signed.decision);
+                assert_eq!(read.is_ok(), reads, "{}: {read:?}", vector["what"]);
+            }
+        }
+        let many = carried["signatures"].as_array().expect("signatures");
+        for (count, reads) in [(0, false), (1, true), (64, true), (65, false)] {
+            let metric = serde_json::json!({
+                "decision": carried["decision"],
+                "signatures": many[..count],
+            });
+            assert_eq!(Signed::read(&metric).is_ok(), reads, "{count}");
         }
     }
 

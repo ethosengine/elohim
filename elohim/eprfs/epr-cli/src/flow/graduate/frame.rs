@@ -82,9 +82,29 @@ impl InputForm {
 }
 
 impl Decision {
-    /// Read a decision from the bytes it is signed as.
+    /// Read a decision from the bytes it is signed as, with every field in the type and the bounds
+    /// of the contract's §6. A narrow target reads too: it is refused later, as `no-wider-reach`.
     pub fn decode(bytes: &[u8]) -> Result<Self, String> {
-        decode(bytes)
+        let read: Self = decode(bytes)?;
+        if read.epoch != EPOCH {
+            return Err(format!("its epoch is {} and not {EPOCH}", read.epoch));
+        }
+        if read.required_k == 0 {
+            return Err("`required_k` is 0".to_string());
+        }
+        // The CID parser takes several spellings and an older version. A CID is written in one:
+        // version 1 in base32, which begins with `b`.
+        let cids = [
+            &read.method_cid,
+            &read.input_cid,
+            &read.output_cid,
+            &read.bundle_cid,
+        ];
+        let one_version = cids.iter().all(|cid| cid.to_string().starts_with('b'));
+        if !one_version || encode(&read)?.1 != bytes {
+            return Err("a CID in it is not written as CIDv1 in base32".to_string());
+        }
+        Ok(read)
     }
 
     /// The request this decision answers.
