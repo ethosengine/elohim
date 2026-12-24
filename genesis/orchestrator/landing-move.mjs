@@ -17,7 +17,9 @@
 // move is done. `openMs` starts when epr was started, so it covers all that epr could have missed.
 //
 // Only the answer `halt-view-unknown` is asked again, because the view is incomplete while a new head
-// is folded. The lock is let go for the pause. All questions together end within 15 seconds.
+// is folded. The lock is let go for the pause. All questions together end within 15 seconds, by a clock
+// that nobody can set. It is read before each question and again before the commit: a yes that comes
+// later moves nothing.
 //
 // An interrupt before the commit moves nothing: Git sees its input close, and drops its lock. If Git
 // itself is killed outright, its lock file stays and every later run refuses and names it; nothing here
@@ -64,6 +66,7 @@ const NOT_YET = /^refs\/heads\/(dev|main)$/i;
 const CHECKS = 'genesis/orchestrator/landing-checks.mjs';
 const ASK_MS = 15_000;
 const PAUSE_MS = 500;
+const LEAST_MS = 1000; // No question starts with less time than this.
 const OID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const QUESTION = ['receiver', 'device', 'grant', 'project', 'closure'];
 const head = text => String(text ?? '').split('\n').filter(line => line.trim()).slice(0, 2).join(' | ').slice(0, 400);
@@ -165,6 +168,7 @@ export async function move({ root, ref, predecessor, candidate, receiver, device
 
   const asked = { receiver, signer: device, grant, project, closure, commit: candidate, ref };
   const deadline = performance.now() + ASK_MS;
+  let said;
   for (;;) {
     const change = openTransaction(root, env);
     try {
@@ -178,10 +182,12 @@ export async function move({ root, ref, predecessor, candidate, receiver, device
       const changed = readRef() || openIn;
       if (changed) return refuse(changed);
       const opened = performance.now();
-      const said = ask({ root, env, asked, timeout: Math.max(1, Math.floor(deadline - opened)) });
+      if (deadline - opened < LEAST_MS) return refuse(`no time is left for a question: all of them end within ${ASK_MS / 1000} seconds${said ? `. The last answer: ${said.why}` : ''}`);
+      said = ask({ root, env, asked, timeout: Math.floor(deadline - opened) });
       const answered = performance.now();
       Object.assign(result, { asked: result.asked + 1, answer: said.answer, notHeard: said.answer?.notHeard ?? null });
       if (said.yes) {
+        if (answered > deadline) return refuse(`the yes came too late: all questions end within ${ASK_MS / 1000} seconds`);
         const done = await change.say(['commit'], ['commit: ok']);
         const now = performance.now();
         const { failed, said: last } = done ? {} : await change.end();
@@ -195,7 +201,7 @@ export async function move({ root, ref, predecessor, candidate, receiver, device
         const ms = from => Math.round((now - from) * 10) / 10;
         return { ...result, state: 'moved', moved: true, gapMs: ms(answered), openMs: ms(opened) };
       }
-      if (!said.again || answered + PAUSE_MS >= deadline) return refuse(said.why);
+      if (!said.again || answered + PAUSE_MS + LEAST_MS > deadline) return refuse(said.why);
     } finally {
       await change.end();
     }

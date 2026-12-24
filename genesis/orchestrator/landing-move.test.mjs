@@ -222,19 +222,45 @@ test('only an unknown view is asked again, and another writer gets the branch me
   assert.match(late.why, /did not lock the branch at the predecessor/);
 });
 
+/** A clock that stands still until epr has answered once. How long anything takes to start decides nothing. */
+const slowClock = (t, answered, after) => t.mock.method(performance, 'now', () => (existsSync(answered) ? after() : 0));
+
 test('all questions together end within 15 seconds', async t => {
   const { dir, epr, refused } = world(t);
   const answered = join(dir, 'answered');
-  // The clock stands still until epr has answered once, so how long anything takes to start decides nothing.
-  let spent = 14_000;
-  t.mock.method(performance, 'now', () => (existsSync(answered) ? spent : 0));
-  // The second answer is a yes, but it takes longer than the second that is left, and less than 15.
+  let spent = 13_400;
+  slowClock(t, answered, () => spent);
+  // The second answer is a yes, but it takes longer than the 1.6 seconds that are left, and less than 15.
   epr(`if (fs.existsSync(${JSON.stringify(answered)})) setTimeout(() => {}, 5_000);
 else { refuse('halt-view-unknown', 'x'); fs.writeFileSync(${JSON.stringify(answered)}, ''); }`);
   assert.equal((await refused(/no answer: .*ETIMEDOUT/)).asked, 2, 'the second question gets only what is left');
   rmSync(answered);
-  spent = 14_500;
-  assert.equal((await refused(/halt-view-unknown/)).asked, 1, 'after the pause no time is left for another');
+  spent = 13_600;
+  assert.equal((await refused(/halt-view-unknown/)).asked, 1, 'after the pause less than a second is left for another');
+});
+
+test('a yes that comes after the 15 seconds moves nothing', async t => {
+  const { dir, epr, refused, land } = world(t);
+  const answered = join(dir, 'answered');
+  let spent = 15_001;
+  slowClock(t, answered, () => spent);
+  epr(`fs.writeFileSync(${JSON.stringify(answered)}, '');`);
+  assert.equal((await refused(/^the yes came too late: .*15 seconds/)).answer.admit, true);
+  rmSync(answered);
+  spent = 15_000;
+  assert.equal((await land()).state, 'moved');
+});
+
+test('no question starts when the lock took all but the last second', async t => {
+  const { dir, repo, epr, refused } = world(t);
+  const [answered, locked] = [join(dir, 'answered'), join(dir, 'locked')];
+  // Git's hook says that the lock is held a second time. Then 14.6 seconds are gone.
+  slowClock(t, answered, () => (existsSync(locked) ? 14_600 : 13_000));
+  mkdirSync(join(repo.dir, '.git/hooks'), { recursive: true });
+  writeFileSync(join(repo.dir, '.git/hooks/reference-transaction'), `#!/bin/sh\nif [ "$1" = prepared ] && [ -e '${answered}' ]; then : > '${locked}'; fi\n`, { mode: 0o755 });
+  epr(`refuse('halt-view-unknown', 'x'); fs.writeFileSync(${JSON.stringify(answered)}, '');`);
+  assert.equal((await refused(/^no time is left for a question: .*15 seconds.*halt-view-unknown/)).asked, 1);
+  assert.equal(existsSync(locked), true);
 });
 
 test('nothing moves the branch between the question and the move', async t => {
