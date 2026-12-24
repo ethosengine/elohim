@@ -35,6 +35,8 @@ The people involved ordinarily control disclosure. In the [manager story](../../
 
 When justice requires it, an independently selected council with constitutional authority can compel a limited inspection over a participant’s objection. The council must record why inspection is necessary, notify the parties and limit access to the smallest relevant excerpt. Each access leaves an auditable record. The collective can learn the outcome while the testimony stays private. Severe harm invokes the protective duties appropriate to the setting.
 
+**The council decides when inspection may proceed.** Setting a waiting period is itself an act of adjudication. The council may allow time for evidence to come to light, for someone to correct incomplete information, or simply for the people involved to absorb the decision and adjust. Even when a machine can carry out the ruling immediately, the people affected may need time and care. The ruling should say why the council chose to wait and when it will revisit the matter or allow inspection.
+
 **Open question about a repeat veto.** The parties can challenge disclosure. If a council has already decided an appeal over a veto, what effect does that ruling have on a renewed objection to the same inspection?
 
 ## Proposals still under review
