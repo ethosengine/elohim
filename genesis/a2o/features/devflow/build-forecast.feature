@@ -5,3 +5,5 @@ Feature: See distributed verification opportunities before pushing
     When the forecast adds a gate estimated at 683 seconds
     Then I receive one coordination notice and no permission to execute
     And a changed estimate for that gate produces no second notice
+
+# F4 proof, step 1: no device carries this commit.
