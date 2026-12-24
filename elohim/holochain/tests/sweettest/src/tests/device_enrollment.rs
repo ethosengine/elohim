@@ -2312,14 +2312,14 @@ async fn device_enrollment_proof() -> Result<()> {
             second_binding.entry_hash.clone(),
         )
         .await;
-    let read: Option<serde_json::Value> = c
+    let read: Option<Receipt> = c
         .call(
             &cells[0].1.zome("mishpat"),
             "get_commitment",
             second_binding.entry_hash.to_string(),
         )
         .await;
-    assert!(read.is_some());
+    assert_eq!(read.unwrap().action_hash, second_binding.action_hash);
     let chain = c
         .get_agent_source_chain(cells[0].0.agent_pubkey(), cells[0].0.dna_hash())
         .await;
