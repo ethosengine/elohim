@@ -143,7 +143,7 @@ impl Request {
 fn malformed(at: String) -> Refusal {
     Refusal {
         code: Code::MalformedInput,
-        at,
+        at: at.into(),
         cure: Some("a request is --result-action, --method, --input-form, --input, --output and --target-reach, each once"),
     }
 }

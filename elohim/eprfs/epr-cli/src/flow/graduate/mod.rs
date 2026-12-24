@@ -23,8 +23,10 @@ use self::evidence::{
 use self::propose::{propose, Moment, Proposal};
 use self::refusal::{Halt, Refusal, Short};
 use self::request::{ActionHash, Request};
+use self::shown::few;
 use super::{FlowError, FlowResult};
 
+pub mod account;
 pub mod evidence;
 pub mod frame;
 mod people;
@@ -32,6 +34,7 @@ pub mod propose;
 mod records;
 pub mod refusal;
 pub mod request;
+pub mod shown;
 #[cfg(test)]
 mod tests;
 
@@ -57,7 +60,7 @@ pub fn propose_and_keep(
     store: &mut dyn ProposalStore,
 ) -> Result<Proposal, Halt> {
     let proposal = propose(request, evidence, identities, moment)?;
-    store.keep(&proposal).map_err(Halt::Fault)?;
+    store.keep(&proposal).map_err(Halt::fault)?;
     Ok(proposal)
 }
 
@@ -80,25 +83,25 @@ fn run_propose(fields: &[String], json: bool) -> FlowResult<ExitCode> {
         salt,
     };
     let answer = Request::from_args(fields)
-        .map_err(|first| Halt::Refused {
-            first,
-            also: Vec::new(),
-        })
+        .map_err(Halt::from)
         .and_then(|request| {
             propose_and_keep(&request, &NoReader, &NoReader, &moment, &mut NoStore)
         });
-    let code = match &answer {
-        Ok(_) => ExitCode::SUCCESS,
-        Err(Halt::Refused { .. }) => ExitCode::from(EXIT_REFUSED),
-        Err(Halt::Unmeasured(_)) => ExitCode::from(EXIT_UNMEASURED),
-        Err(Halt::Fault(_)) => ExitCode::FAILURE,
-    };
     if json {
         println!("{}", serde_json::to_string_pretty(&as_json(&answer))?);
     } else {
         println!("{}", as_text(&answer));
     }
-    Ok(code)
+    Ok(ExitCode::from(exit_code(&answer)))
+}
+
+fn exit_code(answer: &Result<Proposal, Halt>) -> u8 {
+    match answer {
+        Ok(_) => 0,
+        Err(Halt::Refused(_)) => EXIT_REFUSED,
+        Err(Halt::Unmeasured(_)) => EXIT_UNMEASURED,
+        Err(Halt::Fault(_)) => 1,
+    }
 }
 
 fn as_json(answer: &Result<Proposal, Halt>) -> Value {
@@ -109,6 +112,7 @@ fn as_json(answer: &Result<Proposal, Halt>) -> Value {
             "cure": refusal.cure,
         })
     };
+    let short = |short: &Short| json!({ "source": short.source, "why": short.why });
     match answer {
         Ok(proposal) => json!({
             "answer": "proposed",
@@ -116,38 +120,50 @@ fn as_json(answer: &Result<Proposal, Halt>) -> Value {
             "bundle": proposal.bundle_cid,
             "observedK": proposal.bundle.observed_k,
             "mintBy": proposal.decision.mint_by,
+            "account": proposal.account,
         }),
-        Err(Halt::Refused { first, also }) => json!({
+        Err(Halt::Refused(refused)) => json!({
             "answer": "refused",
-            "first": refusal(first),
-            "also": also.iter().map(refusal).collect::<Vec<_>>(),
+            "first": refusal(&refused.first),
+            "also": refused.also.iter().map(refusal).collect::<Vec<_>>(),
+            "short": refused.short.as_ref().map(short),
+            "account": refused.account,
         }),
-        Err(Halt::Unmeasured(short)) => json!({
+        Err(Halt::Unmeasured(read)) => json!({
             "answer": "unmeasured",
-            "source": short.source,
-            "why": short.why,
+            "source": read.source,
+            "why": read.why,
         }),
         Err(Halt::Fault(why)) => json!({ "answer": "fault", "why": why }),
     }
 }
 
+/// The answer in lines. A long list is cut with a count; the JSON answer holds the whole of it.
 fn as_text(answer: &Result<Proposal, Halt>) -> String {
+    let mut lines = Vec::new();
     match answer {
-        Ok(proposal) => format!(
-            "proposed: decision {} over bundle {}; {} independent reproduction(s); it confers nothing until it is witnessed and minted",
-            proposal.decision_cid, proposal.bundle_cid, proposal.bundle.observed_k
-        ),
-        Err(Halt::Refused { first, also }) => {
-            let mut lines = vec![format!("refused: {first}")];
-            lines.extend(also.iter().map(|refusal| format!("  also {refusal}")));
-            lines.join("\n")
+        Ok(proposal) => {
+            lines.push(format!(
+                "proposed: decision {} over bundle {}; {} independent reproduction(s); it confers nothing until it is witnessed and minted",
+                proposal.decision_cid, proposal.bundle_cid, proposal.bundle.observed_k
+            ));
+            lines.extend(proposal.account.lines());
         }
-        Err(Halt::Unmeasured(short)) => format!(
+        Err(Halt::Refused(refused)) => {
+            lines.push(format!("refused: {}", refused.first));
+            lines.extend(few(refused.also.iter().map(|one| format!("also {one}"))));
+            lines.extend(refused.short.iter().map(|short| {
+                format!("not read whole after that: {}: {}", short.source, short.why)
+            }));
+            lines.extend(refused.account.iter().flat_map(|account| account.lines()));
+        }
+        Err(Halt::Unmeasured(short)) => lines.push(format!(
             "unmeasured: {}: {}; nothing was written",
             short.source, short.why
-        ),
-        Err(Halt::Fault(why)) => format!("fault: {why}; nothing was written"),
+        )),
+        Err(Halt::Fault(why)) => lines.push(format!("fault: {why}; nothing was written")),
     }
+    lines.join("\n  ")
 }
 
 /// The readers this program has: none. Every answer is short, so nothing is ever concluded.

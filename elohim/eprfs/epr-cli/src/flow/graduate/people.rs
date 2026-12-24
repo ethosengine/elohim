@@ -9,12 +9,16 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use elohim_epr_rea::standing::{Signer, Uncounted};
 
+use super::account::Joined;
 use super::evidence::{
     Grant, IdentityReader, KeyHolder, KeyTies, Members, Membership, RootKeys, RosterTie,
 };
 use super::frame::{KeyEntry, Raw, RootEntry};
 use super::refusal::Short;
 use super::request::ActionHash;
+
+/// The most keys and identities, together, that one graduation reads about.
+pub(super) const MAX_IDENTITY_READS: usize = 4096;
 
 /// Everyone a graduation touches, read until no new key or identity appears.
 #[derive(Debug)]
@@ -28,6 +32,10 @@ pub(super) struct People {
     groups: BTreeMap<ActionHash, ActionHash>,
     /// Each group with a collective in it, and the groups that collective holds.
     inside: BTreeMap<ActionHash, BTreeSet<ActionHash>>,
+    /// Each group with an identity whose complete key set nothing shows, and one such identity.
+    open_keys: BTreeMap<ActionHash, ActionHash>,
+    /// The same for a collective whose complete member list nothing shows.
+    open_members: BTreeMap<ActionHash, ActionHash>,
 }
 
 #[derive(Debug)]
@@ -52,6 +60,7 @@ impl People {
                 if keys.contains_key(&key) {
                     continue;
                 }
+                within_limit(keys.len() + roots.len())?;
                 let ties = reader.roots_of(&key).whole()?;
                 if ties.proofs.is_empty() && says_something(&ties) {
                     return Err(Short::new(
@@ -65,6 +74,7 @@ impl People {
                 if roots.contains_key(&root) {
                     continue;
                 }
+                within_limit(keys.len() + roots.len())?;
                 let held = reader.keys_of(&root).whole()?;
                 let members = reader.members_of(&root).whole()?;
                 next_keys.extend(held.keys.iter().cloned());
@@ -104,19 +114,33 @@ impl People {
             roots,
             tied,
             inside: BTreeMap::new(),
+            open_keys: BTreeMap::new(),
+            open_members: BTreeMap::new(),
         };
+        people.index();
+        Ok(people)
+    }
+
+    /// Write what each identity says of its members and its certificates under its group's name.
+    fn index(&mut self) {
         let mut inside: BTreeMap<ActionHash, BTreeSet<ActionHash>> = BTreeMap::new();
-        for (root, held) in &people.roots {
+        let (mut open_keys, mut open_members) = (BTreeMap::new(), BTreeMap::new());
+        for (root, held) in &self.roots {
+            let own = self.group(root);
+            if held.keys.certificate.is_none() {
+                open_keys.entry(own.clone()).or_insert(root.clone());
+            }
             if let Some(held) = &held.members {
-                let members = held.members.iter().map(|member| people.group(member));
-                inside
-                    .entry(people.group(root))
-                    .or_default()
-                    .extend(members);
+                if held.certificate.is_none() {
+                    open_members.entry(own.clone()).or_insert(root.clone());
+                }
+                let members = held.members.iter().map(|member| self.group(member));
+                inside.entry(own).or_default().extend(members);
             }
         }
-        people.inside = inside;
-        Ok(people)
+        self.inside = inside;
+        self.open_keys = open_keys;
+        self.open_members = open_members;
     }
 
     /// The identity `key` counts as, or why it counts as nobody.
@@ -148,7 +172,7 @@ impl People {
     }
 
     /// Whether `root` is a collective: an identity with members, and so no single person.
-    pub(super) fn is_collective(&self, root: &ActionHash) -> bool {
+    fn is_collective(&self, root: &ActionHash) -> bool {
         self.roots
             .get(root)
             .is_some_and(|held| held.members.is_some())
@@ -196,7 +220,45 @@ impl People {
     pub(super) fn acts_for(&self, key: &Signer, root: &ActionHash) -> bool {
         self.keys
             .get(key)
-            .is_some_and(|ties| own_ties(ties).contains(root))
+            .is_some_and(|ties| ties.current && own_ties(ties).contains(root))
+    }
+
+    /// The group of the one person who holds the witness seat under `key`, or why nobody does.
+    pub(super) fn seat_holder(&self, key: &Signer) -> Result<ActionHash, &'static str> {
+        let root = self.person(key).map_err(Uncounted::as_str)?;
+        if self.is_collective(&root) {
+            Err("a collective holds it")
+        } else if !self.acts_for(key, &root) {
+            Err("its key is a former one")
+        } else {
+            Ok(self.group(&root))
+        }
+    }
+
+    /// Every group of several identities, with what joined them.
+    pub(super) fn joined(&self) -> Vec<Joined> {
+        let mut groups: BTreeMap<&ActionHash, Joined> = BTreeMap::new();
+        for (root, name) in &self.groups {
+            let group = groups.entry(name).or_insert_with(|| Joined {
+                identities: Vec::new(),
+                keys: Vec::new(),
+                same_as: false,
+            });
+            group.identities.push(root.clone());
+            let others = self.roots.get(root).map(|held| &held.keys.same_as);
+            group.same_as |= others.into_iter().flatten().any(|other| other != root);
+        }
+        for (key, roots) in &self.tied {
+            let several = roots.first().filter(|_| roots.len() > 1);
+            let name = several.and_then(|root| self.groups.get(root));
+            if let Some(group) = name.and_then(|name| groups.get_mut(name)) {
+                group.keys.push(key_name(key).into());
+            }
+        }
+        groups
+            .into_values()
+            .filter(|group| group.identities.len() > 1)
+            .collect()
     }
 
     /// The groups inside `group` when it holds a collective, through collectives inside it. Empty
@@ -237,20 +299,12 @@ impl People {
     /// What nothing certifies about `group`, if anything: the complete key set of one of its
     /// identities, or the complete member list of a collective in it or anywhere inside it.
     pub(super) fn uncertified(&self, group: &ActionHash) -> Option<String> {
-        let inside = reached(&self.inside, group);
-        self.roots.iter().find_map(|(root, held)| {
-            let own = self.group(root);
-            let members_open = held
-                .members
-                .as_ref()
-                .is_some_and(|members| members.certificate.is_none());
-            if own == *group && held.keys.certificate.is_none() {
-                Some(format!("{root}: its complete key set is not shown"))
-            } else if members_open && inside.contains(&own) {
-                Some(format!("{root}: its complete member list is not shown"))
-            } else {
-                None
-            }
+        let open_keys = self.open_keys.get(group);
+        let open_keys = open_keys.map(|root| format!("{root}: its complete key set is not shown"));
+        open_keys.or_else(|| {
+            let inside = reached(&self.inside, group);
+            let open = inside.iter().find_map(|one| self.open_members.get(one));
+            open.map(|root| format!("{root}: its complete member list is not shown"))
         })
     }
 
@@ -292,6 +346,17 @@ impl People {
             })
             .collect();
         (keys, roots)
+    }
+}
+
+fn within_limit(read: usize) -> Result<(), Short> {
+    if read < MAX_IDENTITY_READS {
+        Ok(())
+    } else {
+        Err(Short::new(
+            "the identities",
+            format!("more than {MAX_IDENTITY_READS} keys and identities hang together"),
+        ))
     }
 }
 
