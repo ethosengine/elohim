@@ -4,6 +4,8 @@
 // The landing is decided before this runs. The mirror only copies the result, by fast-forward:
 //   the forge is at the local tip      nothing changes
 //   the forge is behind it             it is fast-forwarded, and read back
+//   the push fails, yet the forge is
+//   at the local tip afterwards        `already-there`: the same commit got there another way
 //   anything else                      it stops, changes nothing and names both tips
 // It never forces, never creates or deletes a branch, never fetches and never moves a local ref. It
 // does not ask about a stop: a landing that a stop should have held was held before the ref moved.
@@ -11,6 +13,10 @@
 // It also stops, with nothing sent, when the names do not mean one plain branch in one repository:
 //   the remote is pushed to another address than it is read from, or to more than one
 //   the branch, here or on the forge, is a symbolic ref, so a push would publish or move another one
+// It refuses dev and main. The repository's pre-push hook, which is not bypassed, may rebase the
+// checked-out branch when dev moves while it runs, and would pay again for the gates of a landing that
+// was already judged. Both are for the steward to decide when landings are switched on. The hook
+// rebases for no other branch (phase_l_moved in .husky/pre-push.bash).
 // A forge that speaks only the first Git protocol does not say that a branch is symbolic. There the
 // mirror cannot see it.
 //
@@ -19,11 +25,11 @@
 // it, and the mirror stops with the tips as they are then. It does not try again: a forge that moved
 // without a landing is for a person to look at.
 //
-// The repository's own pre-push hook is not bypassed. `--timeout` seconds end the push (default 3600).
+// `--timeout` seconds end the push (default 3600).
 //
 // By hand: node genesis/orchestrator/landing-mirror.mjs [--root <repo>] <remote> <refs/heads/branch>
-// prints one JSON object: { ref, remote, state, local, forge, why? }. Exit 0: `unchanged` or
-// `forwarded`. 3: `stopped`. Nothing calls this by default.
+// prints one JSON object: { ref, remote, state, local, forge, why? }. Exit 0: `unchanged`,
+// `forwarded` or `already-there`. 3: `stopped`. Nothing calls this by default.
 import { spawnSync } from 'node:child_process';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -43,6 +49,7 @@ export function mirror({ root, remote, ref, run = britRunner(root) }) {
   const base = { ref, remote };
   const stop = (why, local = null, forge = null) => ({ ...base, state: 'stopped', local, forge, why });
   if (!/^refs\/heads\/[^\s:+*?[\\^~]+$/.test(ref) || !remote || remote.startsWith('-')) return stop('name one remote and one full branch ref');
+  if (/^refs\/heads\/(dev|main)$/.test(ref)) return stop("dev and main are not mirrored yet: the push hook may rebase this checkout, and whether an already judged landing pays for the gates again is the steward's decision");
 
   /** The forge's one tip for the ref, or `{ why }`. `ls-remote` would not say that a branch is symbolic. */
   const readForge = () => {
@@ -86,8 +93,9 @@ export function mirror({ root, remote, ref, run = britRunner(root) }) {
 
   const pushed = run(['push', '--ff-only', `--force-with-lease=${ref}:${before.tip}`, remote, `${local}:${ref}`]);
   const after = readForge();
-  if (after.tip === local) return { ...base, state: 'forwarded', local, forge: local, from: before.tip };
-  const said = pushed.status === 0 ? 'the push reported success, but the forge is not at the local tip' : `the push did not go through: ${pushed.error?.message ?? line(pushed.stderr)}`;
+  const failed = pushed.status !== 0 && `the push did not go through: ${pushed.error?.message ?? line(pushed.stderr)}`;
+  if (after.tip === local) return { ...base, state: failed ? 'already-there' : 'forwarded', local, forge: local, from: before.tip, ...(failed && { why: failed }) };
+  const said = failed || 'the push reported success, but the forge is not at the local tip';
   return stop([said, after.why].filter(Boolean).join('; '), local, after.tip ?? null);
 }
 

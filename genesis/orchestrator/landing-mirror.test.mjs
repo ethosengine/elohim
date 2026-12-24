@@ -8,7 +8,7 @@ import { scratchDir, scratchRepo } from './landing-fixture.mjs';
 import { britRunner, mirror } from './landing-mirror.mjs';
 import { git, gitEnv } from './suite-inventory.mjs';
 
-const REF = 'refs/heads/dev';
+const REF = 'refs/heads/trial';
 
 /** A local line A, B, C and a side commit S from A, with the forge at `at`. */
 function world(t, at = 'A') {
@@ -124,7 +124,7 @@ test('a branch that is a symbolic ref stops it, here and on the forge', t => {
   // A tag of the same name is no reason to stop.
   repo.run(['symbolic-ref', '--delete', REF]);
   repo.run(['update-ref', REF, C]);
-  repo.run(['update-ref', 'refs/tags/dev', A]);
+  repo.run(['update-ref', 'refs/tags/trial', A]);
   assert.equal(go().state, 'forwarded');
 });
 
@@ -137,6 +137,20 @@ test('a forge that moves between the read and the push is not overwritten', t =>
   setForge(A);
   const sideways = go({ run: racing(S) });
   assert.deepEqual([sideways.state, sideways.forge, sideways.tip], ['stopped', S, S]);
+  // The very commit got there another way first: the end is right, and this push did not do it.
+  setForge(A);
+  const same = go({ run: racing(C) });
+  assert.deepEqual([same.state, same.forge, same.from, same.tip], ['already-there', C, A, C]);
+  assert.match(same.why, /did not go through/);
+});
+
+test('dev and main are refused before anything is read', t => {
+  const { go } = world(t);
+  for (const ref of ['refs/heads/dev', 'refs/heads/main']) {
+    const w = go({ ref, run: () => assert.fail('nothing is run') });
+    assert.deepEqual([w.state, w.moved], ['stopped', [false, false]]);
+    assert.match(w.why, /rebase this checkout/);
+  }
 });
 
 test('a push that says it worked is believed only when the forge is at the tip', t => {
