@@ -20,7 +20,7 @@ import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { loadGateRegistry, loadPipelineRegistry } from './pipeline-registry.mjs';
+import { MEASURE_PROJECTS, loadGateRegistry, loadPipelineRegistry } from './pipeline-registry.mjs';
 import { projectsFromStale, staleSteps } from './graph-walker.mjs';
 import { loadManifests, resolveStep } from './manifest-utils.mjs';
 import { SUITE_READ_LISTS, UNAUDITED_RECIPE_PROJECTS, globCovers, readSet, suiteReadSet } from './gate-input-audit.mjs';
@@ -426,7 +426,9 @@ export function checkElementDists({ root, projects }) {
 }
 
 export function checkStorageClientDist({ root, projects }) {
-  const a2o = projects.some(p => p.dir.startsWith('genesis/a2o'));
+  // A measurement runs in a projected view with a fixed package list (gate-typescript.mjs), so the
+  // checkout's dist never reaches it: a fresh carried checkout has none and must not be refused.
+  const a2o = projects.some(p => p.dir.startsWith('genesis/a2o') && !MEASURE_PROJECTS.includes(p.name));
   if (!a2o && !projects.some(underApp)) return null;
   if (existsSync(join(root, STORAGE_CLIENT_DIST))) return row('storage-client-dist', 'ok');
   // genesis-a2o builds nothing first (10-19: type-aware lint read error types; 11-01: a lane of 0

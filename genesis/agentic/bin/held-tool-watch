@@ -5151,7 +5151,7 @@ class CarryWatch:
         differs = install_input_difference(exec_rows, candidate_rows, declared, globs)
         if differs:
             return self.decline(miss, "exec-root", f"install input differs from the execution root: {differs}")
-        # P12: a clean detached worktree; the closure recomputed with E's worktree as trusted code.
+        # P12: a clean detached worktree. Its key is recomputed below by trusted code, after the install.
         worktree = os.path.join(repo, ".worktrees", f"carry-{commit[:12]}-{project}")
         if os.path.lexists(worktree):
             # H5: a path this run did not create is never taken, and so never removed by it.
@@ -5181,17 +5181,6 @@ class CarryWatch:
             why = pin_verified_tools(gate_env, self.bin_store, self.barrier_heads)
             if why:
                 return self.decline(miss, "exec-root", f"tools: {why}")
-        try:
-            computed = recompute_closure(self.trusted, worktree, commit, project, runner,
-                                         timeout=min(remaining(), KEY_READ_S),
-                                         cargo_config=cargo_config, base_env=gate_env)
-        except GateKeyDiffers as error:
-            return self.decline(miss, "key", f"announced {closure[:12]}; {error}")
-        except (OSError, RuntimeError, subprocess.SubprocessError) as error:
-            return self.decline(miss, "key", f"closure unavailable: {error}")
-        if computed != closure:
-            detail = computed.detail() if isinstance(computed, GateKey) else ""
-            return self.decline(miss, "key", f"announced {closure[:12]}, the gate would compute {computed[:12]}{detail}")
         # P13: the existing merge-base governance decline, from trusted code.
         try:
             governance = candidate_governance_change(self.trusted, worktree, project, self._checkout_env(),
@@ -5219,6 +5208,20 @@ class CarryWatch:
         why = self._install(worktree, ".pnpmfile.cjs" in exec_rows)
         if why:
             return self.decline(miss, "exec-root", f"candidate checkout: {why}")
+        # P12, last half: the key is read once the packages are in place, because the closure of a
+        # suite names the installed packages it loads. Read before the install it is unavailable for
+        # every such project (first live carried measurement, 2026-12-24).
+        try:
+            computed = recompute_closure(self.trusted, worktree, commit, project, runner,
+                                         timeout=min(remaining(), KEY_READ_S),
+                                         cargo_config=cargo_config, base_env=gate_env)
+        except GateKeyDiffers as error:
+            return self.decline(miss, "key", f"announced {closure[:12]}; {error}")
+        except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+            return self.decline(miss, "key", f"closure unavailable: {error}")
+        if computed != closure:
+            detail = computed.detail() if isinstance(computed, GateKey) else ""
+            return self.decline(miss, "key", f"announced {closure[:12]}, the gate would compute {computed[:12]}{detail}")
         captured, why = exec_root_start(self.trusted, worktree, commit, project, self.exec_root,
                                         gate_env, runner, timeout=remaining(), modules=state["modules"])
         if captured is None:

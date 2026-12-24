@@ -98,6 +98,10 @@ test('storage-client dist refuses for genesis-a2o, warns for app gates; a missin
   assert.equal(checkStorageClientDist({ root, projects: [storage] }), null);
   assert.equal(checkStorageClientDist({ root, projects: [app] }).level, 'WARN', 'elohim-app prebuild builds it');
   assert.equal(checkStorageClientDist({ root, projects: [a2o] }).level, 'REFUSED');
+  // The measurement runs in its own projected view, whose fixed package list omits storage-client.
+  const measure = { name: 'measure-build-forecast', dir: 'genesis/a2o', run: { kind: 'root-just' } };
+  assert.equal(checkStorageClientDist({ root, projects: [measure] }), null);
+  assert.equal(checkStorageClientDist({ root, projects: [measure, a2o] }).level, 'REFUSED');
   assert.equal(checkSophiaUmd({ root, projects: [{ ...app, name: 'elohim-library' }] }), null);
   assert.equal(checkSophiaUmd({ root, projects: [app] }).level, 'WARN', 'check-sophia.sh can still fetch it');
   put(root, 'sophia/packages/sophia-element/dist/sophia-element.umd.js');

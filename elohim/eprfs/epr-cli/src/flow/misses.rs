@@ -11,7 +11,7 @@ use std::path::Path;
 use std::process::{Child, ChildStdin, ChildStdout, Stdio};
 
 use cid::Cid;
-use elohim_epr_rea::{FlowEvent, FlowRecord};
+use elohim_epr_rea::{atom_cid, FlowEvent, FlowRecord};
 use serde::Serialize;
 
 use super::via_device;
@@ -383,6 +383,7 @@ fn fold_requests(
     let mut seen_events = BTreeSet::new();
     let mut verdicts = BTreeSet::<(String, String)>::new();
     let mut measures = MeasureAnswers::default();
+    let mut own_asks = BTreeMap::<String, &FlowEvent>::new();
     let mut settled = BTreeSet::<IntentKey>::new();
     let mut settled_changes = BTreeSet::<ChangeKey>::new();
     let mut changed_intents = BTreeSet::<IntentKey>::new();
@@ -442,6 +443,9 @@ fn fold_requests(
                                 }
                             }
                         }
+                        if announcer.is_none() {
+                            own_asks.insert(cid.to_string(), event);
+                        }
                         collect_misses(&mut misses, cid, event, announcer, &intent, reposts);
                     }
                     Some("landed") => {
@@ -475,7 +479,9 @@ fn fold_requests(
         .into_iter()
         .map(|((announcer, intent, project, closure), miss)| {
             let has_result = if is_measure(&project) {
-                answered.contains(&(miss.event.clone(), project, closure))
+                let folded = || folded_id(own_asks.get(&miss.event)?, me?);
+                answered.contains(&(miss.event.clone(), project.clone(), closure.clone()))
+                    || folded().is_some_and(|id| answered.contains(&(id, project, closure)))
             } else {
                 verdicts.contains(&(project, closure))
             };
@@ -781,6 +787,17 @@ pub(crate) fn miss_refs(
         .collect()
 }
 
+/// The id by which a sibling names this device's own `event`: its folded copy carries `via:<me>`,
+/// so it has another id. `None` for an event another device wrote.
+pub(crate) fn folded_id(event: &FlowEvent, me: &str) -> Option<String> {
+    if via_device(event).is_some() {
+        return None;
+    }
+    let mut folded = event.clone();
+    folded.classified_as.push(format!("via:{me}"));
+    Some(atom_cid(&folded).ok()?.to_string())
+}
+
 fn eligible_announcer(
     event: &FlowEvent,
     admits: &dyn Fn(&str) -> bool,
@@ -902,7 +919,7 @@ fn joined_pairs(raw: &str) -> BTreeMap<String, String> {
 mod tests {
     use std::path::Path;
 
-    use elohim_epr_rea::{atom_cid, AgentRef, FlowEvent, Magnitude, ReaVerb};
+    use elohim_epr_rea::{AgentRef, FlowEvent, Magnitude, ReaVerb};
 
     use super::*;
 
@@ -1371,6 +1388,29 @@ mod tests {
             .into_iter()
             .map(|miss| miss.event)
             .collect()
+    }
+
+    #[test]
+    fn a_measure_is_closed_by_a_claim_that_names_the_folded_id_of_the_ask() {
+        let (own, record) = ask("first", COMMIT);
+        let FlowRecord::Event(asked) = &record else {
+            unreachable!("ask() builds an event");
+        };
+        let folded = folded_id(asked, ME).expect("this device's own event");
+        assert_ne!(folded, own.to_string());
+        let (claim, FlowRecord::Event(mut carried)) = claim_on("first", SIBLING) else {
+            unreachable!("claim_on() builds an event");
+        };
+        for slot in &mut carried.classified_as {
+            if slot.starts_with("env:miss=") {
+                *slot = format!("env:miss={folded}");
+            }
+        }
+        let carry = carry_on("first", SIBLING);
+        let mut records = vec![(own, record), (claim, FlowRecord::Event(carried))];
+        assert_eq!(open_events(&records), BTreeSet::from([own.to_string()]));
+        records.push(result(MEASURE, "true", Some(&carry), SIBLING));
+        assert!(open_events(&records).is_empty());
     }
 
     #[test]

@@ -75,7 +75,7 @@
     },
     "genesis/agentic/bin/held-tool-watch": {
       "mode": "100755",
-      "sha256": "216b45e45f2e5c0d2a30eda0a4acd701a4ea62232d1df5ca5280b9d2175ed2f1",
+      "sha256": "1a5e92d4e4726edc4163093110c6b2cf4ce8f04aaf2ab609e4311a9955153bce",
       "site": "held-tool watcher checked as governance input"
     },
     "genesis/agentic/bin/pool-lib.sh": {
@@ -240,7 +240,7 @@
     },
     "genesis/orchestrator/gate-preflight.mjs": {
       "mode": "100644",
-      "sha256": "ae97d8da324483ab95fd982f4fb104d8bf41c20383a47edd2c143e193a2fd5de",
+      "sha256": "473533e0370346bc22ab4b9dc24722b6bee252863f5778a8d19d7711bbb1b52f",
       "site": "literal fleet, document, station-tick and station-check imports; registry, attested list and policy data"
     },
     "genesis/orchestrator/gate-python-reads.mjs": {

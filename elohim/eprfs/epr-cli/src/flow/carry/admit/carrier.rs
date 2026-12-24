@@ -501,7 +501,7 @@ pub(crate) fn write_record_once(
     let claim_miss = one_slot(slots, "miss:");
     let claim_commit = claim_miss
         .as_deref()
-        .and_then(|miss| crate::flow::carry::miss_event_commit(&records, miss));
+        .and_then(|miss| crate::flow::carry::miss_event_commit(&records, None, miss));
     if claim_commit != Some(record.commit.as_str()) {
         return Err(FlowError::InvalidArguments(format!(
             "carrier record commit `{}` differs from carry claim miss-event commit `{}`",

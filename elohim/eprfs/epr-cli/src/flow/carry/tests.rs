@@ -975,6 +975,28 @@ fn an_admitted_sibling_decline_is_listed_for_the_requester_and_no_other() {
     assert!(live_carries(&records, &admits, Some(A), 1_000).is_empty());
 }
 
+/// The asking device holds its request under one id and a sibling names it by another: the fold adds
+/// `via:<asker>` to the sibling's copy (first live run of a carried measurement, 2026-12-24).
+#[test]
+fn a_sibling_names_the_request_by_its_folded_id() {
+    let own = misses_on(None, intent(), CLOSURE);
+    let folded = misses().0;
+    assert_ne!(own.0, folded, "the two copies have two ids");
+    let asked = own.0.to_string();
+
+    let refused = vec![own.clone(), declined(Some(B), 1_000, true)];
+    let listed = sibling_declines(&refused, &admits, Some(L), &asked, PROJECT, CLOSURE);
+    assert_eq!(listed.len(), 1, "the asker reads the decline: {listed:?}");
+    let carries = |me| {
+        let records = vec![own.clone(), declined(Some(B), 1_000, false)];
+        carried_by(&records, &admits, me, Some(B), PROJECT, CLOSURE, COMMIT)
+    };
+    assert!(carries(Some(L)), "the asker knows B claimed this commit");
+    // Another device's name gives another id, so neither reading joins there.
+    assert!(!carries(Some(A)));
+    assert!(sibling_declines(&refused, &admits, Some(A), &asked, PROJECT, CLOSURE).is_empty());
+}
+
 /// Pins N4 as ruled on 2026-12-06: the sibling-decline reading is information for the requester
 /// only, so adding an admitted sibling's decline to the fold moves no carry decision, live carry
 /// or carried-by answer, while the reading itself lists it.
