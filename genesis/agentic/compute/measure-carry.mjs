@@ -308,8 +308,9 @@ export async function measure(feature, { env = process.env, io = liveIo({ env })
     try { io.withdraw(own.intent, 'the measurement is over'); } catch (error) { out(`the request was not withdrawn: ${oneLine(error)}`); }
     own.intent = null;
   }
-  // A Ctrl-C that arrived during a synchronous read is handled only now: end there, do not run.
-  await sleep(1);
+  // A Ctrl-C that arrived during a synchronous read is handled only when the event loop polls: end
+  // there, do not run. A timer can fire before the first poll; the second immediate always follows one.
+  for (let turn = 0; turn < 2; turn += 1) await new Promise(done => setImmediate(done));
   out(outcomeLine(result.outcome));
   if (result.outcome.kind === 'carried') return 0;
   out(`running ${row.project} here${result.commit ? ` at ${result.commit.slice(0, 12)}` : ' on the working tree'}`);
