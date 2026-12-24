@@ -4,7 +4,7 @@
 
 The Elohim Protocol is an effort to build digital infrastructure organized around love. We're building a peer-to-peer network where people can learn, work and govern together. This repository holds the code and the [manifesto](./genesis/docs/content/elohim-protocol/manifesto.md) that explains why.
 
-**Try it in your browser.** Open [the alpha site](https://alpha.elohim.host) and browse as a visitor. You don't need an account. You'll see the apps on our test network. The personal AI agents we call *elohim* have a written constitution and a place in the design, but they aren't running on that network.
+**Try it in your browser.** Open [the alpha site](https://alpha.elohim.host) and browse as a visitor. You don't need an account. You'll see the apps on our test network. The personal AI agents we call *elohim* have a written constitution. We haven’t verified a live agent making publication decisions on alpha.
 
 For an introduction, visit [elohim.host](https://elohim.host) or use the badges below. To run the code, go to [Development](#development).
 
@@ -32,7 +32,7 @@ In this document, lowercase *elohim* means an agent. In code font, `elohim` name
 
 > The Judeo-Christian ontology and thought here come *with the founder* (introduced under [Why This Exists](#why-this-exists)): a chosen lens, not a claim on the territory. A peer project approaches the same entity through a different tradition, where it is called a Kami: the Shinto word for the spirits that inhabit places and things, and the word Botao "Amber" Hu reaches for in *[Kami of the Commons](https://arxiv.org/abs/2602.14940)* (arXiv:2602.14940, Feb 2026). That project lives at [civic.ai](https://civic.ai) ([audreyt/civic.ai](https://github.com/audreyt/civic.ai)), from Audrey Tang and Caroline Green. Different ontology, kindred aim: two lenses arriving separately at the same shape of bounded, inspectable, community-governed AI held as a commons.
 
-This monorepo holds the substrate being built toward that vision, in Rust, Holochain, libp2p, iroh, Angular and Tauri. The [September snapshot](#what-runs-today-september-2026) distinguishes what ran on the test network from what we hope to build. The design aims at technology that:
+This monorepo holds the substrate being built toward that vision, in Rust, Holochain, libp2p, iroh, Angular and Tauri. The [December review](#what-runs-today) separates what you can try on alpha from what we’ve tested elsewhere and what we still hope to build. The design aims at technology that:
 
 - Serves love rather than engagement metrics
 - Protects vulnerability through capture-resistant design
@@ -66,7 +66,7 @@ This protocol is being built by a father of three in San Antonio, working evenin
 
 ## Key Concepts
 
-These are design commitments. [What runs today](#what-runs-today-september-2026) shows which ones the network enforced in September 2026.
+These are design commitments. [What runs today](#what-runs-today) shows how far we’ve come.
 
 **Three Inseparable Dimensions**: Every piece of content in the protocol carries knowledge, value and governance, coupled at the architectural level before anything is created or distributed. The specification's first two rules follow from that: no value-blind content, and no governance-free content. These three-part records are called **EPRs** (Elohim Protocol Records; the [specification](./genesis/docs/content/elohim-protocol/protocol-specification.md) also reads the R as Reference). An EPR is the protocol's primitive unit of meaning, and its three dimensions map to three pillars: knowledge to `lamad`, value to `shefa`, governance to `qahal`. [How Content Links Work](./genesis/docs/content/elohim-protocol/epr-developer-guide.md) explains it in plain language.
 
@@ -100,7 +100,7 @@ Three other names appear alongside the pillars. `mishpat` (Hebrew, "judgment") h
 
 Every platform we have today shares a hidden architectural constraint: moderation is centralized because, before AI, intelligence was expensive. You couldn't put wisdom at every endpoint, so you concentrated it in moderation teams, spam-filter consortia and content review boards. That concentration became the platform's most valuable asset, its rent-extraction point and its capture vector. Whoever owns the chokepoint owns the network. [Ubiquitous Wisdom Dissolves the Chokepoint](./genesis/docs/content/elohim-protocol/architecture/ubiquitous-wisdom-dissolves-chokepoint.md) makes the full argument.
 
-What if each of us had an elohim to mediate our interactions with the network? Wisdom could move from chokepoint to fabric. The design gives the elohim a part in three decisions. None of these decisions involves a running elohim on the alpha.
+What if each of us had an elohim to mediate our interactions with the network? Wisdom could move from chokepoint to fabric. The design gives the elohim a part in three decisions. These are proposed roles for an agent on the network.
 
 - At authoring, the elohim reviews what its person is about to publish against their stated values and the protocol's coupling of knowledge, value and governance, before any reach is earned.
 - At relay, each node's elohim decides whether to pass content on, given the recipient's stewardship contracts, trust context and the trail the content has already travelled.
@@ -148,7 +148,7 @@ An **agent**, on its own, means an elohim. Holochain also calls the keyholder wh
   - infrastructure and node-registry hold which nodes exist, what capacity and capabilities they offer, and how healthy they are.
 
   Identity, stewardship contracts (who has taken on the care of which content or resource, and on what terms), economic commitments and reach all live on this floor. A record is checked against the DNA's rules when its author commits it and again by the peers that validate it. Once the DHT holds it, it is notarized.
-- Dataplane. `elohim-storage` ([`elohim/elohim-storage/`](./elohim/elohim-storage/)) stores and moves the bytes: chunked blobs, capability advertisement (peers announcing what they can serve), redundancy. It runs over two transports, libp2p and iroh, and the same content identifier resolves whichever transport delivered the bytes. Storage treats the DHT as the list of what should exist and keeps pulling its own holdings toward that list.
+- Dataplane. `elohim-storage` ([`elohim/elohim-storage/`](./elohim/elohim-storage/)) stores and moves the bytes: chunked blobs, capability advertisement (peers announcing what they can serve), redundancy. The [default build](./elohim/elohim-storage/Cargo.toml) uses libp2p. Enabling `p2p-iroh` adds iroh. The content identifier stays the same across transports. Storage treats the DHT as the list of what should exist and keeps pulling its own holdings toward that list.
 - Projection. The doorway ([`doorway/`](./doorway/)) is the layer that faces the legacy web. It brings browser traffic into the mesh and serves canonical content back out over HTTP as a read-optimized view. The doorway service does not itself join the libp2p or iroh swarms; it proxies to a conductor, reads and writes bytes through a storage peer's HTTP API, caches projections, and is never the source of truth.
 
 The same content addressing reaches the repository itself; [The repository is the first node](#the-repository-is-the-first-node) below says how.
@@ -158,8 +158,8 @@ The same content addressing reaches the repository itself; [The repository is th
 The [seam map](./genesis/docs/content/elohim-protocol/architecture/2026-06-21-elohim-seam-map-concern-routing.md) names four participation tracks. They are not tiers: a device can be on several at once, and what hardware it has bounds which.
 
 - Notary: keeping a source chain and validating other people's records on the DHT. Every person with an account is on this track, through their own conductor or through one that hosts them.
-- Storage peer: a device with the capacity for it (a laptop or larger) runs `elohim-storage` and holds and moves bytes for others over libp2p or iroh.
-- Spoke: a device too small to run a conductor or a storage peer (a wearable, a sensor, a phone) reaches a nearby peer over HTTP or WebSocket and contributes through it.
+- Storage peer: a device with the capacity for it (a laptop or larger) runs `elohim-storage` and holds and moves bytes for others over libp2p or, when enabled, iroh.
+- Spoke: a device using a nearby peer instead of running a conductor or storage service itself (for example, a wearable or a phone) connects to that peer over HTTP or WebSocket and contributes through it.
 - Doorway: a well-provisioned node may additionally run a doorway that projects to browsers; the browsers consume through it without becoming peers.
 
 The hardware specification groups devices by what they can run. [Progressive Stewardship](#progressive-stewardship) shows how those tracks fit together as a person takes custody of their keys.
@@ -173,7 +173,7 @@ Across these layers the design follows a witness ladder. A claim starts as a loc
 
 Suppose a design cites a promise in the constitution. Someone changes the wording of that promise. The link still opens, but does the constitution still say what the design claims? A content-addressed citation carries a fingerprint of the body it cites. When that body changes, the repository can flag the citation for another reading. Moving the document alone doesn't change its identity.
 
-That's one way the repository is the first thing the protocol governs. It isn't yet a peer on the network. The [`elohim/eprfs/`](./elohim/eprfs/) layer projects protocol records onto a filesystem, and its `epr` command reads them there.
+That's one way the repository is the first thing the protocol governs. Development devices can already [connect over iroh](./elohim/eprfs/eprfs-peer/src/lib.rs) and exchange build results. Publishing the repository itself to the content network is a separate goal. The [`elohim/eprfs/`](./elohim/eprfs/) layer projects protocol records onto a filesystem, and its `epr` command reads them there.
 
 **What we keep in the tree.** A file's content gives it its address. A directory's `.epr-meta` manifest says what frontmatter a record needs, which policies apply and where a misplaced file belongs. The rules cascade from the root, with each directory adding to what it inherits.
 
@@ -183,7 +183,7 @@ The [habit register](#how-we-work) ties each claim about what the system reliabl
 
 **What happens when a change asks to travel.** A draft or a chain of thought is nobody's business. A clone, a branch or a hosted workspace is a place to play, to run the full stack, to diverge and fail in private. For humans and coding agents alike, what comes up for judgment is what they say or do when they ask for reach.
 
-Today that request is a git push. A maintainer still decides what merges to `dev`. [How we work](#how-we-work) describes the checks a change goes through on the way.
+Today that request is a git push. Changes reach `dev` through a checked fast-forward push. [How we work](#how-we-work) describes the checks a change goes through on the way.
 
 The checks anyone can run again are the floor for earned reach here. The people and coding agents who live under these rules can read them, try them out and change them. That's what makes this repository a playground for computational democracy.
 
@@ -191,10 +191,10 @@ The checks anyone can run again are the floor for earned reach here. The people 
 
 [Upgrade, Revert, and Constitutional Consensus](./genesis/docs/content/elohim-protocol/architecture/2026-07-14-upgrade-revert-and-constitutional-consensus.md) separates two decisions.
 
-1. **Which lineage does the network recognize?** In the design, a council of elohim whose members earn their seats chooses the canonical lineage. The council sits one degree removed from any person. It records a bounded, revocable commitment on the mishpat DNA, where peers notarize it. The commitment names a constitutional root, the content address of the constitution the rules serve. Every DNA is meant to declare that root in its settings. So far only node-registry does.
+1. **Which lineage does the network recognize?** In the design, a council of elohim whose members earn their seats chooses the canonical lineage. The council sits one degree removed from any person. It records a bounded, revocable commitment on the mishpat DNA, where peers notarize it. The commitment names a constitutional root, the content address of the constitution the rules serve. Every DNA is meant to declare that root in its settings. The [node-registry v2 template](./elohim/holochain/dna/node-registry/workdir-v2/happ.yaml) includes the setting and leaves it empty.
 2. **When does a node follow?** Each node chooses for itself. A node that hasn't yet followed is visibly behind. Its choice doesn't veto the upgrade for anyone else.
 
-The [September snapshot](#what-runs-today-september-2026) shows how far that crossing got in a test household and on the deployed network.
+The [migration rehearsal](#what-runs-today) shows why the crossing depends on peers staying in sync.
 
 **Where we want a push to lead.** We want a social coding commons, a tree no one owns, where a change earns reach by showing its reasons. The change, its scenario, its value chain and its review would travel together. [brit](./elohim/brit/), a fork of the Rust implementation of git called gitoxide, can verify EPR provenance. Writing that provenance into commits is work in progress. Peers would attest to builds through [rakia](./elohim/rakia/), a distributed build system.
 
@@ -208,58 +208,62 @@ The aim is for the explanation of the system to be part of the system. Interpret
 
 ### Surfaces
 
-- Doorway ([`doorway/`](./doorway/)) is the projection layer's running service. Today it serves browsers and publishes a W3C DID document for its identity. It also signs an endpoint record in the pkarr format, where records are addressed by public key, but publishing that record is not yet wired. AT Protocol and ActivityPub bridges are planned. Doorways are plural and replaceable: several can serve the same content, and none of them owns it.
+- Doorway ([`doorway/`](./doorway/)) serves browsers and publishes a W3C DID document for its identity. It can also run a pkarr relay. The infrastructure module signs endpoint details for [later publication through pkarr](./bridges/pkarr/pkarr-bridge/src/lib.rs). Running a relay alone doesn’t publish those details. Several doorways can serve the same content without owning it.
 - Steward shells ([`steward/`](./steward/)) are the software a person runs at the App Steward and Node Steward stages of the [Progressive Stewardship](#progressive-stewardship) ladder. On that ladder a steward is someone who runs their own peer; elsewhere in the protocol, stewardship is a caretaking relation to a resource or content. `device/` is a Tauri desktop app that embeds a Holochain conductor for self-custodied keys; `node/` is a headless always-on runtime for household hardware.
-- elohim agents ([`elohim/elohim-agent/`](./elohim/elohim-agent/)) are implemented as a Rust agent crate with a streaming LLM backend, bound to the constitution at runtime. They are not yet deployed as a running service. `elohim/eae/` is a separate crate: the monitor, analyze, decide, execute loop of an Elohim Autonomous Entity, the agent-run organization in [the autonomous entity story](./genesis/docs/content/elohim-protocol/autonomous_entity/epic.md).
+- elohim agents ([`elohim/elohim-agent/`](./elohim/elohim-agent/)) are implemented as a Rust agent crate with a streaming LLM backend, bound to the constitution at runtime. The [December review](#what-runs-today) distinguishes the node’s simulated answers from the service configured for alpha. `elohim/eae/` is a separate crate: the monitor, analyze, decide, execute loop of an Elohim Autonomous Entity, the agent-run organization in [the autonomous entity story](./genesis/docs/content/elohim-protocol/autonomous_entity/epic.md).
 - Sophia ([`sophia/`](./sophia/), a fork of Khan Academy's Perseus) renders three kinds of human moments: **Perseus** for mastery exercises (graded), **Psyche** for discovery and reflection (psychometric, open-ended), and **Psephos** (Greek: "voting pebble") for governance ballots with election hygiene.
 
-### What runs today (September 2026)
+<a id="what-runs-today-september-2026"></a>
 
-This September 2026 snapshot covers the household mesh, where we run every kind of peer together on one machine, and the alpha fleet, our deployed test network. For current checks, see the habit register below.
+### What runs today
 
-**Running**
+**December 24, 2026.** You can [browse the alpha](https://alpha.elohim.host) without an account. Alpha is the deployed test network. The household mesh runs several peers together on one machine so we can try a change before it reaches other people.
 
-- The household mesh, set up as a test household. `just mesh start` launches it (see [Development](#development)).
-- The alpha fleet of doorways, storage and conductors. [alpha.elohim.host](https://alpha.elohim.host) serves the Angular apps, which bundle Sophia's renderers, and [doorway-alpha.elohim.host](https://doorway-alpha.elohim.host) is its doorway: it answers the apps' API calls and projects content to the web.
-- The Visitor and Hosted stages of the [stewardship ladder](#progressive-stewardship), on the alpha doorways, including the doorway's side of moving a hosted person's key to their own device.
-- The first authoring check runs without an elohim. Before storing an EPR, `elohim-storage` checks whether its signer may declare the requested reach. Public and commons pass this check for any signer. For intimate, trusted, familiar or community reach, the node must recognize the signer or it refuses to store the record. Recognizing a signer doesn't establish that they've earned an audience.
-- Feedback back-propagation and the standing projection, in `elohim-storage`: when a feedback signal arrives, a peer updates the standing it sees and passes the signal one hop back toward where the content came from.
-- Quarantine signals, a kind of feedback signal that travels the same path.
-- [Repository governance](#the-repository-is-the-first-node), including checks for stale citations and the developer value chain that `epr flow` projects from the tree.
+**Deployed on alpha**
 
-**Designed, not yet running**
+The [app](https://alpha.elohim.host/version.json) reported build `ef7b1fbd`. Both [doorway A](https://doorway-alpha.elohim.host/version) and [doorway B](https://elohim.host/version) reported build `2582fe7`. [Doorway A’s health check](https://doorway-alpha.elohim.host/health) showed a connected conductor and six peers. Those checks tell us what answered that day. They cannot tell us whether every peer has caught up.
 
-- A push that puts the change and its supporting records into the peer-to-peer store, with brit's provenance and rakia's attestation. The separate process for crossing to a new DNA lineage has passed its core tests. The household mesh completed the crossing end to end with a test key in place of the council. The alpha fleet hasn't.
-- The agent runtime. The crate is implemented, but no service runs it, so no elohim takes part in any gate yet.
-- Reach gated by standing. The evaluator that weighs an author's standing is written and tested. Storage doesn't call it yet. In the design, cases it can't decide go to the person's elohim.
-- Enforcement of avodah's attestation gates at bid or acceptance; a work item declares them and its page shows them.
-- The relay and consumption gates.
-- The quarantine short-circuit at relay, and restitution as economic events.
-- The feed protocol (the specification's `/elohim/feed/1.0.0`, by which peers exchange what has changed).
-- The AT Protocol and ActivityPub bridges.
+The Angular apps include Sophia’s assessment renderers. Visitors read through a doorway. Hosted users open an account there. The second alpha doorway serves `elohim.host` while [production deployment is paused](./genesis/orchestrator/Jenkinsfile).
 
-The desktop steward app (`steward/device`) and the node runtime (`steward/node`) build from source, and their pipeline runs only on demand; no packaged release is linked from this README.
+**What we tested**
 
-Production deploys are paused, and an alpha doorway serves the bare domain elohim.host.
+- **Working through a disconnection.** On December 24, [two development machines](./genesis/orchestrator/.epr-meta/sprint-lands-each-closure-once.habit.md) each accepted a change while cut off from the other. One stopped mid-operation. After reconnection, an operator settled the interrupted change and the two machines verified the same three signed receipts. We used disposable repositories. This exercise did not switch over the live repository.
+- **Checking a build.** A development device can send a signed build note with its result. The receiving device can [check the signature](./elohim/eprfs/epr-cli/src/peer/signed_build.rs) with `epr peer verdicts`. Five [focused tests](./genesis/orchestrator/gate-evidence.test.mjs) passed on December 24, including a case where a failed run must never borrow an earlier success. A verified note alone gives no permission to reuse a build.
+- **Leaving a doorway.** On October 15, all six [hosted account scenarios](./doorway/doorway-service/.epr-meta/hosted-human-lifecycle.habit.md) passed on the household mesh. The next day, four of six [checks for moving to a node’s own key](./doorway/doorway-service/.epr-meta/graduates-onto-own-key.habit.md) passed. Two lacked a test node. A complete move through the browser remains unverified.
+- **Changing network rules.** In the [September 5 migration rehearsal](./elohim/holochain/.epr-meta/happ-lineage-migration.habit.md), nine of ten scenarios passed together. A network partition left one peer with an outdated view of a neighbor’s records. It could only carry over the records it had seen. The [test council](./genesis/a2o/features/delivery/happ-lineage-migration.feature) used the bootstrap steward’s key. We have no evidence of a complete crossing on alpha.
 
+**What the code does**
+
+- On publication, [storage](./elohim/elohim-storage/src/services/epr_store.rs) checks who signed a record before storing it. Any signer passes the reach check for public or commons content. For a narrower audience a database-backed node must recognize the signer. In-memory tests without a database skip that lookup. The publication path does not yet use the [standing evaluator](./elohim/elohim-storage/src/services/epr_compose.rs) to decide whether the author has earned that audience.
+- [Feedback](./elohim/elohim-storage/src/api/epr.rs) can include a [quarantine signal](./elohim/elohim-storage/src/p2p/feedback_signal.rs). A peer queues the referenced action for verification. With the necessary keys and a way to send it, the peer can try to pass the signal one hop back toward the source. A correction affects standing only after the original author accepts it, and [counts once](./elohim/elohim-storage/src/services/feedback_projector/tests.rs).
+- The [steward node](./steward/node/src/elohim_service.rs) can answer an agent request with a simulated response. The [alpha configuration](./genesis/orchestrator/manifests/doorway/alpha.yaml) also lists an agent service beside the doorway. Neither establishes that a live model decides what anyone can publish, pass along or read.
+- [Repository checks](#the-repository-is-the-first-node) flag stale citations. `epr flow` shows how work moves from a proposal to a commitment and its fulfillment. The desktop app and node runtime build from source. Their release pipeline runs on demand.
+
+**Still in the design**
+
+The protocol would ask a person’s elohim for help with difficult reach decisions. Relay and reading decisions, stopping quarantined content at a relay and recording restitution as economic events remain design goals. A work item can display the attestations it requires. Enforcement when someone bids or accepts work remains unverified.
+
+The proposed feed (`/elohim/feed/1.0.0`), AT Protocol and ActivityPub bridges, and publishing a change with its review and build evidence directly to the peer network remain future work.
 To see what a person can do in each app, read the habit register in [`genesis/manifests/habits.yaml`](./genesis/manifests/habits.yaml) in your browser or run `just status habits` in a clone. Each habit names a runnable check. [How we work](#how-we-work) explains how the register changes.
 
 For the full picture, read the architecture [index](./genesis/docs/content/elohim-protocol/architecture/INDEX.md) and [map](./genesis/docs/content/elohim-protocol/architecture/MAP.md), the [seam map](./genesis/docs/content/elohim-protocol/architecture/2026-06-21-elohim-seam-map-concern-routing.md), and [How Content Links Work](./genesis/docs/content/elohim-protocol/epr-developer-guide.md).
 
 ## Repository Structure
 
-Organized by system boundary: core runtime, frontend apps, interop bridges, deployment shells, the web2 doorway, and content and operations. Each directory's own README.md or CLAUDE.md is the authority for what it holds; this tree reflects September 2026. To read the code, start with `elohim/epr/` (the codec every layer builds on), then `elohim/elohim-storage/`, then `doorway/`. Git submodules and forks are marked. Build output (`target/`, `target-pool/`, `node_modules/`) is omitted.
+Organized by system boundary: core runtime, frontend apps, interop bridges, deployment shells, the web2 doorway, and content and operations. Each directory's own README.md or CLAUDE.md is the authority for what it holds; this is a selection of paths checked on December 24, 2026. To read the code, start with `elohim/epr/` (the codec every layer builds on), then `elohim/elohim-storage/`, then `doorway/`. Git submodules and forks are marked. Build output (`target/`, `target-pool/`, `node_modules/`) is omitted.
 
 ```
 ├── elohim/                        # Core runtime (Rust + Holochain)
 │   ├── epr/                       # elohim-epr: canonical EPR codec (DAG-CBOR, CIDv1, Ed25519), the content-addressing root
 │   ├── epr-rea/                   # REA / ValueFlows economic domain layer over EPRs
-│   ├── eprfs/                     # Filesystem projection layer: eight crates; epr-cli is the `epr` governance tool, eprfs-cli the projection tool
+│   ├── eprfs/                     # Filesystem projection layer: epr-cli is the `epr` governance tool, eprfs-cli the projection tool
 │   ├── elohim-storage/            # P2P content storage service: chunked blobs, redundancy, reconciliation
 │   ├── elohim-error/              # Storage error types, split out of elohim-storage
 │   ├── elohim-settings/           # Storage boot settings and hot-reloadable runtime settings, split out of elohim-storage
 │   ├── elohim-cache-core/         # Caching primitives (blob, chunk, extraction), native and WASM
 │   ├── elohim-compute/            # Compute capacity and health reporting types
+│   ├── elohim-live-session/       # Session state shared across a person’s devices
+│   ├── placement/core/            # Rules for choosing where work can run
 │   ├── elohim-facings/            # Read-only summaries of who holds what, where (no database access)
 │   ├── elohim-peer-fabric/        # Peer ranking and traffic defense shared by storage and doorway
 │   ├── elohim-render/             # Server-side JavaScript renderer for pages served before the app loads
@@ -267,7 +271,7 @@ Organized by system boundary: core runtime, frontend apps, interop bridges, depl
 │   ├── elohim-token/              # Interface for bridging value to outside settlement rails
 │   ├── elohim-hub/                # Reserved name for a future home-node cluster runtime (README only)
 │   ├── elohim-bitswap/            # IPFS Bitswap block exchange
-│   ├── constitution/              # Loads the constitution and enforces it in an agent process (none deployed yet)
+│   ├── constitution/              # Loads the constitution and enforces it in an agent process
 │   ├── eae/                       # Elohim Autonomous Entity: agent decision loop and governance escalation
 │   ├── elohim-agent/              # Agent runtime
 │   │   ├── elohim-agent-service/  # Rust agent crate: LLM backends, streaming, capability registry
@@ -275,7 +279,7 @@ Organized by system boundary: core runtime, frontend apps, interop bridges, depl
 │   │   ├── gate-client/  gate-client-zome/  gate-types/   # Authoring and relay gate: native client, zome shim, shared types
 │   │   ├── specialists/  research/  spec/                 # Specialist agents, research notes, gate interface spec
 │   │   └── mcp-servers/           # Model Context Protocol server that turns docs into content-graph seed data
-│   ├── ark/                       # Process supervisor that launches and watches conductors
+│   ├── ark/                       # Supervises conductors and runs development tasks
 │   ├── lvi/                       # Peer-to-peer dev workspace runtime (design stage, no code)
 │   ├── conductor-image/           # CI manifest that dispatches the custom Holochain conductor build
 │   ├── sdk/                       # Protocol SDK
@@ -307,13 +311,15 @@ Organized by system boundary: core runtime, frontend apps, interop bridges, depl
 │   ├── scripts/                   # Lint rules shared by every app (route literals, SSR entry, cross-workspace imports)
 │   └── workspace-runtime/         # The one place that knows the dev-workspace hostname convention
 │
-├── bridges/                       # Interop crates that translate external protocols to and from EPR-REA
+├── bridges/                       # Adapters for external tools and protocols
+│   ├── browser/  workspace/        # Browser and development workspace integration
+│   ├── cargo/  jenkins/           # Build and CI integration
 │   ├── did/                       # W3C DID documents for elohim identities
 │   ├── k8s/                       # Renders and checks Kubernetes resource manifests (no live cluster access)
-│   ├── pkarr/                     # Signed endpoint records for doorways (pkarr)
+│   ├── pkarr/                     # Signed doorway endpoint records for later projection
 │   └── valueflows/                # ValueFlows / hREA (VF-GraphQL)
 │
-├── crates/                        # Published Rust SDK crates: elohim-views (the ts-rs wire types), doorway-client, elohim-sdk, elohim-storage-client, seam-contracts
+├── crates/                        # Shared Rust crates for addresses, views, consent, blobs, host contracts and clients
 │
 ├── sophia/                        # Assessment engine, forked from Khan Academy's Perseus (git submodule, 18 packages)
 │   └── packages/                  # sophia-element/-core/-editor/-linter/-score, perseus-core/-score,
@@ -342,9 +348,9 @@ Organized by system boundary: core runtime, frontend apps, interop bridges, depl
 │   └── research/  blobs/  assets/  scripts/   # Research surveys, seed blob pack, images, ops scripts
 │
 ├── che-devworkspaces/             # Eclipse Che, Jenkins and dev container images (git submodule)
-├── vendor/                        # One patched crates.io crate (iroh-quinn-proto 0.13, a fix elohim-storage applies through [patch])
+├── vendor/                        # Patched dependencies documented in vendor/SECURITY.md
 ├── scripts/                       # Repo-wide tooling (CI job bodies, local dev, Sophia releases)
-└── patches/                       # pnpm patch for @angular/build
+└── patches/                       # pnpm patches for @angular/build and rimraf
 ```
 
 ## Progressive Stewardship
@@ -353,12 +359,12 @@ The Elohim Protocol meets people where they are, with a gradual path from curiou
 
 | Stage | How you take part | Data location |
 |-------|-------------|---------------|
-| **Visitor** | Browse through a doorway as an anonymous visitor without an account. | Browser memory only |
+| **Visitor** | Browse through a doorway as an anonymous visitor without an account. | Visitor progress in local browser storage |
 | **Hosted** | Open an account with a doorway. You still read through it and now join the notary track. The doorway keeps your keys and runs your cell on its conductor. The design lets you change doorways without losing anything. | DHT network (hosted) |
-| **App Steward** | Keep your own keys. The desktop app runs a conductor and storage sidecar, so you participate as both notary and storage peer. | Local device + DHT |
+| **App Steward** | Keep your own keys. The desktop app runs a conductor. When the storage service starts alongside it, you also act as a storage peer. | Local device + DHT |
 | **Node Steward** | Keep both services running around the clock. You can also host spokes and a doorway for others. | Self-hosted + DHT |
 
-The first doorways are run by elohim.host. Moving up a stage is designed to keep your identity, content, history and standing. The key Holochain uses to sign your records is meant to move with you. A hosted person would export it from their doorway to their own device, then confirm stewardship with the doorway. The doorway's side of that move runs today. The device side is in the desktop steward app, which builds from source.
+Moving up a stage is designed to preserve your identity, content, history and standing. For a move that keeps the same key, the [desktop app](./steward/device/src-tauri/src/lib.rs) can save an encrypted bundle from the [doorway](./doorway/doorway-service/src/routes/auth_routes.rs). You must choose to confirm the move. The app then signs a confirmation to prove you hold the key. That step alone doesn’t show that your local conductor has taken over. A different route links your account to a node’s own key. The [household tests](#what-runs-today) cover only part of that second route.
 
 If you lose a device, the proposed recovery process would let people you trust confirm it's you. Hosted people sign in at their doorway. Stewards sign in at their own runtime's portal. Apps never own a login.
 
@@ -411,7 +417,7 @@ You should see the landing page with content from doorway-alpha. Browse without 
 3. Run `pnpm app:dev` and open the app. You should see the landing page served through your own doorway. On a fresh stack the page has no content yet.
 4. To add content, run `just seed apply local content` from the repository root in a second terminal and reload the page.
 
-For the multi-peer household mesh, use `just mesh start` in place of the single-peer backend. The mesh needs the pinned conductor fork. See CLAUDE.md before starting it.
+For the multi-peer household mesh, use `just mesh start` in place of the single-peer backend. The mesh needs the pinned conductor fork. The recursive command above skips that fork by default. Check [conductor selection and mesh setup](./.claude/skills/hc-dev-orchestrator/SKILL.md) before starting it.
 
 ### Contributing
 
@@ -423,7 +429,7 @@ Your contribution is offered under the licence the crate or package already decl
 
 ### CI
 
-One orchestrator job receives all GitHub webhooks. It picks the pipelines a push affects and runs them in dependency order. `dev` deploys to the alpha fleet. Production deploys from `main` are paused in the [September snapshot](#what-runs-today-september-2026). See [`genesis/orchestrator/README.md`](./genesis/orchestrator/README.md) for the branch and deployment rules.
+The [orchestrator](./genesis/orchestrator/README.md) selects jobs for a change and runs them in dependency order. Selected builds from `dev` deploy to alpha. The Steward pipeline runs on demand. See [What runs today](#what-runs-today) for the production pause.
 
 ## Further Reading
 
