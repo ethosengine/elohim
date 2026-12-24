@@ -11,7 +11,7 @@ import { move } from './landing-move.mjs';
 
 const HERE = import.meta.dirname;
 const REF = 'refs/heads/trial';
-const WHO = { device: 'did:key:signer', grant: 'bafygrant', project: 'small', closure: 'closure-a' };
+const WHO = { receiver: 'did:key:me', device: 'did:key:signer', grant: 'bafygrant', project: 'small', closure: 'closure-a' };
 const program = body => `#!${process.execPath}
 const { execFileSync, spawnSync } = require('node:child_process');
 const fs = require('node:fs');
@@ -112,6 +112,7 @@ test('dev, main and anything but one plain branch at the predecessor are refused
   at(A, 'refs/heads/below/one');
   await refused(/not there/, { ref: 'refs/heads/below/' });
   for (const pair of [{ candidate: A }, { candidate: B.slice(0, 12) }, { predecessor: 'HEAD' }]) await refused(/two different commits/, pair);
+  for (const receiver of [WHO.device, undefined, '']) await refused(/which device this is/, { receiver });
   at(C);
   assert.equal((await refused(/not at the predecessor/)).tip, C);
   for (const target of [A, B]) {
@@ -180,8 +181,10 @@ test('anything but a clear yes to this question refuses, and is not asked again'
     ["answer.admit = 'true';", /admit/], ['delete answer.admit;', /admit/],
     ["answer.reason = 'fine';", /reason/], ['delete answer.reason;', /reason/],
     ["answer.checks = ['x'];", /checks/], ['delete answer.checks;', /checks/], ["answer.checks = '';", /checks/],
-    ['delete answer.receiver;', /receiver/], ['answer.basis = null;', /basis/],
-    ['delete answer.asOf;', /asOf/], ["answer.asOf = '2020-01-01T00:00:00Z';", /asOf/], ["answer.asOf = '2099-01-01T00:00:00Z';", /asOf/],
+    ['delete answer.receiver;', /receiver/], ["answer.receiver = 'did:key:other';", /not for this question: receiver$/], ['answer.receiver = answer.signer;', /receiver$/],
+    // Only a signed result counts. `channel` is no more than the signer's word.
+    ['answer.basis = null;', /basis/], ["answer.basis = 'channel';", /not a clear yes: basis$/], ["answer.basis = 'unknown';", /basis$/], ["answer.basis = ['computed'];", /basis$/],
+    ['delete answer.asOf;', /asOf/], ['answer.asOf = [answer.asOf];', /not a clear yes: asOf$/], ["answer.asOf = '2020-01-01T00:00:00Z';", /asOf/], ["answer.asOf = '2099-01-01T00:00:00Z';", /asOf/],
     ['code = 1;', /not a clear yes: exit status/], ['answer.admit = false;', /not a clear yes: admit/],
     ...['signer', 'grant', 'project', 'closure', 'commit', 'ref'].map(name => [`answer.${name} += 'x';`, new RegExp(`not for this question: ${name}$`)]),
     ["answer = '{';", /no answer/], ["answer = 'null';", /no answer/], ["answer = '[]';", /not for this question/],

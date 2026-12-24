@@ -31,9 +31,12 @@
 // and that program compares every other one, this file included. epr, git and node are this device's.
 //
 // By hand: node genesis/orchestrator/landing-move.mjs [--root <repo>] --ref <refs/heads/branch>
-//   --predecessor <commit> --candidate <commit> --device <did> --grant <cid> --project <P> --closure <K>
-// with full commit ids. The last four are what `admit-update` asks for: it judges one project's green.
-// prints one JSON object: { state, moved, why?, ref, predecessor, candidate, tip, asked, answer,
+//   --predecessor <commit> --candidate <commit> --receiver <did> --device <did> --grant <cid>
+//   --project <P> --closure <K>
+// with full commit ids. `--receiver` is this device, as the caller knows it: an answer that names another
+// one is refused, and nothing here works the did out. `--device` signed the green. It and the last three
+// are what `admit-update` asks for: it judges one project's green, and only a signed result counts here.
+// It prints one JSON object: { state, moved, why?, ref, predecessor, candidate, tip, asked, answer,
 // notHeard, gapMs?, openMs? }. Exit 0: `moved` or `already-there`. 3: `refused`. 2: it broke, and
 // `error` says how. Nothing calls this by default.
 import { spawn, spawnSync } from 'node:child_process';
@@ -51,7 +54,7 @@ const CHECKS = 'genesis/orchestrator/landing-checks.mjs';
 const ASK_MS = 15_000;
 const PAUSE_MS = 500;
 const OID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
-const QUESTION = ['device', 'grant', 'project', 'closure'];
+const QUESTION = ['receiver', 'device', 'grant', 'project', 'closure'];
 const head = text => String(text ?? '').split('\n').filter(line => line.trim()).slice(0, 2).join(' | ').slice(0, 400);
 const parsed = text => { try { return JSON.parse(text); } catch { return null; } };
 
@@ -93,22 +96,21 @@ function ask({ root, env, asked, timeout }) {
   if (r.status === 1 && answer.admit === false) {
     return no(`epr refused: ${answer.reason}: ${[].concat(answer.checks ?? []).join('; ')}`, answer.reason === 'halt-view-unknown');
   }
-  const asOf = Date.parse(answer.asOf);
+  const asOf = typeof answer.asOf === 'string' ? Date.parse(answer.asOf) : NaN;
   const wanting = Object.entries({
     'exit status': r.status === 0,
     admit: answer.admit === true,
     reason: answer.reason === 'admitted',
     checks: Array.isArray(answer.checks) && answer.checks.length === 0,
     halts: answer.halts === 'clear',
-    receiver: typeof answer.receiver === 'string',
-    basis: typeof answer.basis === 'string',
+    basis: answer.basis === 'computed', // `channel` is no more than the signer's own statement.
     asOf: asOf >= started && asOf <= ended,
   }).filter(([, good]) => !good).map(([name]) => name);
   return wanting.length ? no(`epr's answer is not a clear yes: ${wanting.join(', ')}`) : { yes: true, answer };
 }
 
 /** `checksForTests` lets a test name another checks program; the command line cannot give it. */
-export async function move({ root, ref, predecessor, candidate, device, grant, project, closure, checksForTests }) {
+export async function move({ root, ref, predecessor, candidate, receiver, device, grant, project, closure, checksForTests }) {
   const env = cleanEnv();
   const result = { state: 'refused', moved: false, ref, predecessor, candidate, tip: null, asked: 0, answer: null, notHeard: null };
   const git = (...args) => spawnSync('git', args, { cwd: root, env, encoding: 'utf8' });
@@ -128,6 +130,7 @@ export async function move({ root, ref, predecessor, candidate, device, grant, p
   if (!/^refs\/heads\/[\w.+/-]+$/.test(ref)) return refuse('name one full branch ref');
   if (NOT_YET.test(ref)) return refuse("dev and main are not moved this way yet: switching that on is the steward's act");
   if (![predecessor, candidate].every(id => OID.test(id)) || predecessor === candidate) return refuse('name two different commits by their full ids');
+  if (!receiver || receiver === device) return refuse('say which device this is, by its did: it is not the one that signed');
   const unfit = readRef();
   if (!unfit && result.tip === candidate) return { ...result, state: 'already-there' };
   if (unfit || result.tip !== predecessor) return refuse(unfit || 'the branch is not at the predecessor');
@@ -144,7 +147,7 @@ export async function move({ root, ref, predecessor, candidate, device, grant, p
     return refuse(`the push's own checks did not pass: ${rows.join(' | ') || checks?.error || head(checked.stderr) || `exit ${checked.status ?? checked.signal}`}`);
   }
 
-  const asked = { signer: device, grant, project, closure, commit: candidate, ref };
+  const asked = { receiver, signer: device, grant, project, closure, commit: candidate, ref };
   const deadline = performance.now() + ASK_MS;
   for (;;) {
     const change = openTransaction(root, env);
