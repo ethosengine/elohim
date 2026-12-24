@@ -10,7 +10,9 @@ import { createHash } from 'node:crypto';
 import { resolve, dirname, join } from 'path';
 import { fileURLToPath } from 'url';
 import { loadGateRegistry } from './pipeline-registry.mjs';
-import { clearRecipeKeyCache, gateMachineryInventoryAt, recipeClosureFromText } from './gate-recipe-key.mjs';
+import { clearRecipeKeyCache, gateMachineryInventoryAt, recipeClosureFromText, recipeProgramInventoryAt } from './gate-recipe-key.mjs';
+import { BASE, fixtureRepo } from './gate-recipe-fixtures.mjs';
+import { pythonMatcher } from './gate-python.mjs';
 import { recipeSelectBudgetExhausted, recipeSelectSpawn, resetRecipeSelectBudget } from './gate-recipe-select.mjs';
 import { clearAdmitNote, prepareTask } from './gate-task.mjs';
 import { discoverManifests, loadManifests } from './manifest-utils.mjs';
@@ -3643,6 +3645,33 @@ test('fence-scope follows the destination, installed reader, machinery and sibli
   assert.ok(own.calls.some(({ args }) => args[1] === '--name-only' && args.includes(base)), 'the own green was asked about');
   assert.match(own.fenceLines[0], /would refuse: ordinary reuse checks failed$/);
   assert.equal(own.reused, false);
+  // A usable own green stands in live. The reading is about the sibling's row, so that green neither refuses nor
+  // vouches for it: the row passes on its own checks, and each real refusal of it still refuses.
+  const beside = (local, siblings = [{ success: true }]) => run({ ...scene, fence: 'shadow', local: [{ success: true }, ...local], siblings });
+  const usable = beside([]);
+  assert.equal(usable.reused, true, 'the own green stood in');
+  assert.match(usable.fenceLines[0], /proposed admit \(K: genesis\/orchestrator\/suite-reads\.json\)$/);
+  assert.match(usable.output, /fence comparison: unpaid\n/);
+  assert.match(beside([{ success: true, commit: base, builtAt: '2026-11-24T00:00:00Z' }]).fenceLines[0], /proposed admit/);
+  for (const [name, read, why] of [
+    ['a local red', beside([{ success: false, builtAt: '2026-11-24T00:00:00Z' }]), /would refuse: ordinary reuse checks failed$/],
+    ['the selector on the row\'s own commit', beside([], [{ success: true, commit: base }]), /would refuse: ordinary reuse checks failed$/],
+  ]) {
+    assert.equal(read.reused, true, name);
+    assert.match(read.fenceLines[0], why, name);
+  }
+  assert.match(beside([], [{ success: true }, { success: false }]).fenceLines[0], /would refuse: no uncontested sibling green$/);
+  // Live runs the gate when it accepts the own green and then refuses it, whatever a sibling holds. So does the reading.
+  const late = run({ ...scene, fence: 'shadow', local: [{ success: true, outputCid: [] }] });
+  assert.deepEqual([late.reused, late.gateRuns], [false, 1]);
+  assert.match(late.fenceLines[0], /would refuse: ordinary reuse checks failed$/);
+  // A typed row this reader holds is absent for the reading, as it is for live reuse.
+  const held = { success: true, derivationRefused: 'held: note epoch 4' };
+  assert.match(run({ ...scene, fence: 'shadow', siblings: [held, { success: true }] }).fenceLines[0], /proposed admit/);
+  const refused = { success: true, derivationRefused: 'signature-invalid' };
+  for (const siblings of [[held], [held, refused], [refused, { success: true }]]) {
+    assert.match(run({ ...scene, fence: 'shadow', siblings }).fenceLines[0], /would refuse: no uncontested sibling green$/);
+  }
   // The live fence is today's: it refuses this push whatever the shadow proposes.
   assert.equal(result.reused, false);
   assert.match(result.output, /governance-class change: genesis\/orchestrator\/suite-reads\.json/);
@@ -3827,6 +3856,22 @@ test('the longest fence row a push can make stays under the native row limit, wh
   assert.match(fenceRows[0].step, /,\+1\d\d:step=shared-judge;T=b{40};/);
 });
 
+test('the tree view\'s inventory is read with the watched process a reading hands over', t => {
+  const dir = 'genesis/orchestrator', file = `${dir}/justfile`;
+  // The files on disk, committed to a fixture: HEAD may hold other ones before a commit.
+  const files = [file, `${dir}/suite-run.mjs`, `${dir}/suite-reads.json`, `${dir}/build-manifest.json`, `${dir}/Jenkinsfile`, 'pnpm-lock.yaml',
+    '.claude/scripts/_lib/__tests__/ci_harvest_attest_test.py', ...['lint', 'harvest', 'berth'].flatMap(side => [...pythonMatcher(side).files])];
+  const { repo, base } = fixtureRepo(t, BASE, { extra: { '.gitignore': '', ...Object.fromEntries(files.map(path => [path, readFileSync(resolve(ROOT, path), 'utf8')])) } });
+  // The installed packages are this checkout's, so only its Git questions are answered from the fixture.
+  const inFixture = (command, args, options) => spawnSync(command, args, { ...options, ...(command === 'git' && options.cwd === ROOT ? { cwd: repo } : {}) });
+  const seen = [];
+  const inventory = recipeProgramInventoryAt(ROOT, base, 'gate-tree', { file, env: { PATH: process.env.PATH, HOME: process.env.HOME }, run: inFixture,
+    inventorySpawn: (command, args) => { seen.push([command, args[0], args.includes(base)]); return { status: 1, stdout: '', stderr: 'cut by the reading' }; } });
+  assert.deepEqual(seen, [['git', 'ls-tree', true]], inventory.unresolved.find(why => why.startsWith('tree suite: ')) ?? inventory.unresolved[0]);
+  assert.ok(inventory.unresolved.some(why => why.startsWith('tree suite: ')), 'a cut there leaves the coverage incomplete');
+  assert.equal(inventory.digest, null);
+});
+
 // The separation, on the inventory of this repository's own commit and its real declaration.
 test('every path the real inventory certifies is the shared judge, crossing code or one gate\'s machinery', t => {
   const env = { ...process.env, GIT_NO_REPLACE_OBJECTS: '1', GIT_GRAFT_FILE: '/dev/null' };
@@ -3865,16 +3910,17 @@ test('every path the real inventory certifies is the shared judge, crossing code
   // The rule over those real inventories: ruling 2 can admit, and a gate's own script still refuses.
   // Before a commit, HEAD's declaration and hashed programs are not the ones on disk. That is the one
   // cause set aside here; any other open lookup leaves the coverage incomplete and refuses.
-  const open = doorway.bootstrap.unresolved
+  const left = list => list
     .filter(why => !/^(?:committed bootstrap (?:declaration|reader) differs from the trusted |unaudited bootstrap program: )/.test(why));
-  const settled = { ...doorway, bootstrap: { ...doorway.bootstrap, unresolved: open, digest: doorway.bootstrap.digest ?? (open.length ? null : 'uncommitted') } };
+  const open = left(doorway.bootstrap.unresolved);
+  const settled = { ...doorway, unresolved: left(doorway.unresolved), bootstrap: { ...doorway.bootstrap, unresolved: open, digest: doorway.bootstrap.digest ?? (open.length ? null : 'uncommitted') } };
   const head = 'a'.repeat(40), tip = 'b'.repeat(40), inputs = { dir: 'doorway', recipePath: 'justfile', reads: { scope: 'paths', oids: [] } };
   const reading = (path, recipe = '_gate-doorway') => {
     resetFenceScopeCache();
     return pushFenceReading({ root: ROOT, env: { GATE_PUSH_REFS: `refs/heads/dev ${head} ${tip}` }, head, project: 'doorway', key: 'k',
       inputs, recipe, candidates: [{ source: 'sibling', project: 'doorway', closure: 'k', success: true, commit: head }],
       reader: { cid: 'r', commit: tip }, inventory: () => settled, ordinary: () => ({ changed: false }), eligible: () => true,
-      admit: () => ({ admit: true }), binding: () => false, rewritten: () => false, versionLost: () => false,
+      admit: () => ({ admit: true }), binding: () => false, held: () => false, rewritten: () => false, versionLost: () => false,
       spawn: (_command, args) => ({ status: 0, stdout: args[0] === 'diff' ? `:100644 100644 ${head} ${tip} M\0${path}\0`
         : args[0] === 'show' ? readFileSync(resolve(ROOT, args[1].slice(args[1].indexOf(':') + 1)), 'utf8')
           : args[0] === 'cat-file' ? `${head} commit 1\n` : tip }) });
