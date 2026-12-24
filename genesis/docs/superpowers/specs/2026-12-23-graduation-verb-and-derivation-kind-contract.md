@@ -439,7 +439,13 @@ alone would protect nothing. Switching release promotion over stays the steward'
 6. The rulings of §9.
 7. (Proposed.) Whoever acts on a projected graduation first reconciles that projection with the network, which may hold a revocation that has not arrived.
 8. (Proposed.) The verb's reader authenticates each answer itself, and passes on none that only a storage peer vouches for.
-9. (Proposed.) The coordinator checks the graduation policy's own chain, from the declaration to the policy to `required_k`; it needs the storage form that §10, item 1 leaves open.
+9. (Proposed.) The coordinator checks the public chain that the validator will check: the result's record names the declaration; the declaration names the graduation policy and the witness policy for this kind, reach and space; and `required_k` is the graduation policy's. It needs the storage form that §10, item 1 leaves open.
+10. (Proposed.) A record that cannot be read holds a graduation back only where it could change the answer.
+11. (Proposed.) A signature from the seat that holds the author's key does not count, whichever key of that seat made it.
+12. (Proposed.) Every general reader of projected attestations shows a graduation as ended once it is revoked, and shows none where row 22 refuses.
+13. (Proposed.) A change to the shared test vectors selects the tests of all three programs that read them, and `content_store`'s unit tests run in a named gate or job.
+14. (Proposed.) A witness's refusal names the reading that differs, the adopted head included, and says what the actor can do.
+15. A ruling on whether the holder of a witness seat must be a member of the space (link d of §5).
 
 ## 9. Rulings
 
