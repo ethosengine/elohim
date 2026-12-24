@@ -210,7 +210,7 @@ fn the_envelope_is_the_one_of_the_contract() {
 #[test]
 fn row_1_an_input_in_another_form_is_malformed() {
     type Change = fn(&mut Case);
-    let changes: [(&str, Change); 12] = [
+    let changes: [(&str, Change); 14] = [
         ("no base64", |case| case.input.decision.insert(0, '!')),
         ("no signature", |case| case.input.signatures.clear()),
         ("one signer twice", |case| {
@@ -240,6 +240,15 @@ fn row_1_an_input_in_another_form_is_malformed() {
         }),
         ("a longer form of a number", |case| {
             case.rewrite(|bytes| splice(bytes, b"epoch\x01", b"epoch\x18\x01"));
+        }),
+        ("an input form that is none", |case| {
+            case.rewrite(|bytes| splice(bytes, b"form\x63raw", b"form\x63row"));
+        }),
+        ("another spelling of an action", |case| {
+            let result = case.signed().decision.result_action.to_string();
+            let last = if result.ends_with('A') { "B" } else { "A" };
+            let other = format!("{}{last}", &result[..result.len() - 1]);
+            case.rewrite(|bytes| splice(bytes, result.as_bytes(), other.as_bytes()));
         }),
         ("a field with another name", |case| {
             case.rewrite(|bytes| splice(bytes, b"required_k", b"required_x"));

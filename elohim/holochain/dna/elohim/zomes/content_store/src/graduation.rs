@@ -225,7 +225,6 @@ impl<'a> Frame<'a> {
         let found = is_printed_hash(text, "uhCkk").then(|| ActionHash::try_from(text).ok());
         found
             .flatten()
-            .filter(|hash| hash.to_string() == text)
             .ok_or_else(|| format!("`{name}` is not an action hash"))
     }
 }
@@ -235,13 +234,10 @@ fn is_printed_hash(text: &str, kind: &str) -> bool {
     text.len() == 53 && text.is_ascii() && text.starts_with(kind)
 }
 
-/// An agent key from its one spelling: the location at its end is computed from the 32 bytes of the
-/// key.
+/// An agent key from its one spelling: the parser checks the location at its end.
 fn agent_key(text: &str) -> Option<AgentPubKey> {
-    let parsed = is_printed_hash(text, "uhCAk").then(|| AgentPubKey::try_from(text).ok());
-    let raw = parsed??.get_raw_32().to_vec();
-    let key = AgentPubKey::from_raw_32(raw);
-    (key.to_string() == text).then_some(key)
+    let printed = is_printed_hash(text, "uhCAk");
+    printed.then(|| AgentPubKey::try_from(text).ok()).flatten()
 }
 
 /// The bytes of padded standard base64, from their one spelling.
