@@ -234,7 +234,7 @@
       {"file": "prepush-gate-live.test.mjs", "tree": "its fleet-roll CLI tests (added with the fleet-roll preflight on dev) run git rev-parse HEAD on this repository; the view has no repository"},
       {"file": "doc-cut-guard.test.mjs", "reads": []},
       {"file": "landing-judge.test.mjs", "reads": []},
-      {"file": "landing-checks.test.mjs", "reads": [".husky/pre-push.bash", ".claude/scripts/dependabot-paydown.py"]},
+      {"file": "landing-checks.test.mjs", "reads": [".husky/pre-push.bash"]},
       {"file": "landing-move.test.mjs", "reads": [".ci-ignore"]},
       {"file": "station-tick-guard.test.mjs", "reads": []},
       {"file": "station-check-guard.test.mjs", "reads": []},

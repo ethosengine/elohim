@@ -1,6 +1,6 @@
 // The tool is tested against a small stand-in hook with its own digest. The repository's own hook is
 // only read by the last test, which reports a change nobody has read here and passes: an edit to the
-// hook must not turn an ordinary push red for a tool that nothing calls. The tool refuses every pair
+// hook, or its removal, must not turn an ordinary push red for a tool that nothing calls. The tool refuses every pair
 // until someone reads that change and brings the tables and REVIEWED in landing-checks.mjs up to date.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -230,6 +230,7 @@ test('a predecessor whose hook nobody read here gets no pass, and a comment chan
   const plain = { [`${BACKLOG}plain.md`]: 'x\n' };
   const edited = text => repo.commit(base, { [HOOK_PATH]: text });
   assert.deepEqual((await ask(plain, { from: edited(`${HOOK}exit 1\n`) })).bad, { [`unreviewed:${HOOK_PATH}`]: 'cannot-run' });
+  assert.deepEqual((await ask(plain, { from: edited(null) })).bad, { [`unreviewed:${HOOK_PATH}`]: 'cannot-run' }, 'a hook that is gone');
   assert.deepEqual((await ask(plain, { from: edited(`\n# a comment\n${HOOK}`) })).bad, {});
   // The command line takes only the reviewed texts, and this stand-in is none of them.
   const answer = cli(base, repo.commit(base, plain));
@@ -238,17 +239,15 @@ test('a predecessor whose hook nobody read here gets no pass, and a comment chan
 });
 
 test('the repository\'s own hook: what was read is held to the tables, and a change is only reported', async t => {
-  const live = Object.fromEntries(Object.keys(REVIEWED).map(path => [path, readFileSync(join(TOP, path), 'utf8')]));
-  const unread = Object.keys(REVIEWED).filter(path => reviewedDigest(path, live[path]) !== REVIEWED[path]);
+  // A file that is gone is null here, and is left out of the commit below.
+  const live = Object.fromEntries(Object.keys(REVIEWED).map(path => [path, existsSync(join(TOP, path)) ? readFileSync(join(TOP, path), 'utf8') : null]));
+  const unread = Object.keys(REVIEWED).filter(path => live[path] === null || reviewedDigest(path, live[path]) !== REVIEWED[path]);
   // The whole tool on these texts: it passes a document only when all of them were read.
   const { repo, base, cli } = world(t, live);
   const answer = cli(base, repo.commit(base, { [`${BACKLOG}plain.md`]: 'x\n' }));
   assert.deepEqual([answer.status, answer.ok], unread.length ? [3, false] : [0, true], JSON.stringify(answer));
-  if (!/get\("SECURITY_PAYDOWN", "warn"\)/.test(readFileSync(join(TOP, '.claude/scripts/dependabot-paydown.py'), 'utf8'))) {
-    t.diagnostic('the security paydown check may refuse by default now: landing-checks.mjs leaves it out because it only warns');
-  }
   if (unread.length) {
-    t.diagnostic(`${unread.join(' and ')} changed since landing-checks.mjs was written from it. It refuses every landing until its tables and REVIEWED are brought up to date. Your push is not affected`);
+    t.diagnostic(`${unread.join(' and ')} changed or went away since landing-checks.mjs was written from it. It refuses every landing until its tables and REVIEWED are brought up to date. Your push is not affected`);
     return;
   }
   const hook = live[HOOK_PATH];

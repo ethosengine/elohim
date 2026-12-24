@@ -208,10 +208,12 @@ export async function runChecks({ root, predecessor, candidate, env: outer = pro
   const { entries, refused } = judgePair({ root, predecessor, candidate });
   const documents = { check: 'documents-only', ...(refused.length ? refuse(refused.join(' | ')) : pass()) };
   if (refused.length) return answer([documents]);
-  const texts = Object.fromEntries(Object.keys(reviewedForTests).map(path => [path, blobAt(root, predecessor, path, objectEnv())]));
-  const unread = Object.keys(texts).filter(path => reviewedDigest(path, texts[path]) !== reviewedForTests[path]);
+  /** The predecessor's text, or null when it is not there or cannot be read. */
+  const textOf = path => { try { return blobAt(root, predecessor, path, objectEnv()); } catch { return null; } };
+  const texts = Object.fromEntries(Object.keys(reviewedForTests).map(path => [path, textOf(path)]));
+  const unread = Object.keys(texts).filter(path => texts[path] === null || reviewedDigest(path, texts[path]) !== reviewedForTests[path]);
   if (unread.length) {
-    return answer([documents, ...unread.map(path => ({ check: `unreviewed:${path}`, ...cannot('it changed since the list of checks here was written from it: read the change, then bring the list and its digest up to date') }))]);
+    return answer([documents, ...unread.map(path => ({ check: `unreviewed:${path}`, ...cannot('it changed or went away since the list of checks here was written from it: read the change, then bring the list and its digest up to date') }))]);
   }
 
   const env = checkEnv(objectEnv(), outer);
