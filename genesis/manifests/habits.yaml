@@ -2785,10 +2785,10 @@ habits:
       - "node --test genesis/orchestrator/suite-list.test.mjs (the orchestrator suite list holds every test file once; the named half's view holds what its key hashes and its environment is constructed)"
       - "a2o genesis/a2o/features/devflow/native-gate-evidence.feature reuse rule (this workspace's own green stands in; a red or an unadmitted signer never does)"
     evidence: >
-      DELTA 2026-12-23 (F1r-long-gates, whose key signed a build note; status unchanged, nothing flipped). `signedBuild.signerBinding` is now `device-key` or `self-named`, never `channel-claim`, and `signedBuild.signerRead` is this device's roster reading of the signer by the same lookup a derivation gets (one device, contested or unbound). The fence shadow gives `bound-build-note` only when the signer reads as the row's own device; any other signer leaves the row a legacy crossing. Still a shadow, still uncounted; reuse, admission and every `GATE_*` default are unchanged. Checked with fixture households. No real build-signing key is enrolled, so every real note reads `unbound-signer` until its device writes that roster row. After an adversarial review, the text line of `epr peer verdicts` shows a sibling's time slot only when it is an RFC 3339 time and prints every refusal cause quoted, because plain words in those slots could imitate a verified note; the `signed-red` warning names the key that signed and no longer calls the note proof.
-    evidence-fingerprint: sha256:5420bfd26b0317f9
-    evidence-bytes: 94535
-    evidence-entries: 124
+      DELTA 2026-12-23 (Fence-scope, piece A, the shadow; status unchanged, nothing flipped). For each gate, the fence shadow asks which programs that gate's own recipe runs, by the ruled table `gate-fence-scope.json`, and says what the per-gate rule would do with a sibling's green. A failed or malformed read ends as `unobserved`; the shadow writes in no other record and prepares no Task. Reuse, admission and every `GATE_*` default are unchanged. The sibling review compared old and new modules on every input it tried and found no live effect. A replay of 254 dev landings by path name: the live fence stopped 152; 132 of them changed a judge, verifier or grant path, 11 only crossing code and 9 only per-gate paths, so at most 20 could gain. Two readings are known to be too strict (`ci-fence-scope.md`) and are repaired before refusals are counted. Not shown: the station's Verify, because no push reuses a green by this rule.
+    evidence-fingerprint: sha256:fd6fa4d59175bee5
+    evidence-bytes: 95464
+    evidence-entries: 125
     guard: >
       Regression risks: (1) reusing on a key that omits something the recipe reads — the recipe
       body, the project tree, a submodule pin, a repo file a test include_str!s; the input audit
