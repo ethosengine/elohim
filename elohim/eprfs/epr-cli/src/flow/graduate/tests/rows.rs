@@ -4,12 +4,13 @@ use elohim_epr::Reach;
 use eprfs_core::{BlobCid, DerivationBasis, EprRef, KeyInput};
 use serde_json::json;
 
-use super::super::evidence::{CheckState, ClosureCheck, ClosureObject, Contest, KeyTies, Sought};
-use super::super::frame::MAX_BUNDLE_BYTES;
+use super::super::evidence::{CheckState, ClosureObject, Contest, KeyTies, Sought};
+use super::super::frame::{InputForm, MAX_BUNDLE_BYTES};
 use super::super::propose::Moment;
 use super::super::refusal::{Code, Halt};
-use super::super::request::{Request, FIELDS};
+use super::super::request::{AgentKey, Request, FIELDS};
 use super::super::{propose_and_keep, NoReader, NoStore};
+use super::people::collective;
 use super::world::{
     action, adopted, agent, bound, brit_hex, holochain, output, signed, ties, World, CHANNEL, NOON,
     READS,
@@ -63,6 +64,24 @@ fn row_01_a_field_the_caller_may_not_supply_is_refused_and_not_ignored() {
         unread[index].1 = "nothing of the kind".to_string();
         assert_eq!(parsed(&unread).expect_err(name).0, Code::MalformedInput);
     }
+}
+
+#[test]
+fn row_01_a_hash_has_one_spelling() {
+    // A key of this repository's own network fixtures, and the same key with another location.
+    let real = "uhCAkTlfAatal8yJHFgPfUTtAVZD68x8ORRHweLHuumG1QQ8RAwd3";
+    assert!(AgentKey::parse(real).is_some());
+    for other in ["RAwd2", "AAAAA"] {
+        let changed = format!("{}{other}", &real[..real.len() - 5]);
+        assert_eq!(AgentKey::parse(&changed), None);
+    }
+
+    let mut altered = fields(&World::passing().request);
+    altered[0].1.replace_range(48.., "AAAAA");
+    assert_eq!(
+        parsed(&altered).expect_err("another location").0,
+        Code::MalformedInput
+    );
 }
 
 #[test]
@@ -178,7 +197,7 @@ fn row_04_a_policy_that_is_not_the_spaces_own_or_can_never_be_met_is_invalid() {
 
 #[test]
 fn row_05_a_reach_that_is_narrow_or_already_given_is_not_wider() {
-    // From `self`, each of these would be wider, and none is a reach a graduation gives.
+    // From `private`, each of these would be wider, and none is a reach a graduation gives.
     for narrow in [Reach::Private, Reach::SelfScope, Reach::Intimate] {
         let mut world = World::passing();
         world.result_mut().reach = Some(Reach::Private);
@@ -294,10 +313,7 @@ fn row_10_the_builder_does_not_propose_their_own_result() {
 fn row_11_an_unsettled_or_red_pin_in_the_input_is_inherited() {
     for state in [CheckState::Claimed, CheckState::Red] {
         let mut world = World::passing();
-        world.evidence.checks.push(ClosureCheck {
-            name: "a pin".to_string(),
-            state,
-        });
+        world.check("a pin", state);
         let (code, at) = world.refused();
         assert_eq!(code, Code::InheritedDebt);
         assert!(at.contains(state.as_str()), "{at}");
@@ -427,7 +443,7 @@ fn a_read_that_is_not_whole_is_unmeasured_and_never_a_count() {
     for read in READS {
         let mut world = World::passing();
         world.cut.insert(read);
-        assert_eq!(world.unmeasured().source, read);
+        assert_eq!(world.unmeasured().source, read.into());
     }
 }
 
@@ -435,7 +451,7 @@ fn a_read_that_is_not_whole_is_unmeasured_and_never_a_count() {
 fn a_refusal_stands_over_every_later_read_that_comes_up_short() {
     type Case = (&'static str, Code, fn(&mut World));
     // Each finding, and the first read after it.
-    let cases: [Case; 13] = [
+    let cases: [Case; 14] = [
         ("result", Code::NoWiderReach, |world| {
             world.request.target_reach = Reach::Intimate;
         }),
@@ -445,11 +461,14 @@ fn a_refusal_stands_over_every_later_read_that_comes_up_short() {
         ("live graduations", Code::WitnessPolicyWeak, |world| {
             world.witness_mut().quorum = 1;
         }),
-        ("live graduations", Code::BuilderConflict, |world| {
+        ("declaration", Code::BuilderConflict, |world| {
             world.result_mut().builder_label = agent("ben").to_string();
         }),
-        ("actor", Code::NoWiderReach, |world| {
+        ("declaration", Code::NoWiderReach, |world| {
             world.result_mut().reach = Some(Reach::Community);
+        }),
+        ("actor", Code::NoWiderReach, |world| {
+            world.live = vec![Reach::Community];
         }),
         ("stewards", Code::NotASteward, |world| {
             world.actor.steward = None;
@@ -489,7 +508,7 @@ fn a_refusal_stands_over_every_later_read_that_comes_up_short() {
         assert_eq!(refused.first.code, code, "before {read}");
         assert_eq!(refused.also, [], "before {read}");
         let short = refused.short.expect("the read that came up short");
-        assert_eq!(short.source, read);
+        assert_eq!(short.source, read.into());
     }
 }
 
@@ -497,7 +516,7 @@ fn a_refusal_stands_over_every_later_read_that_comes_up_short() {
 fn what_was_not_read_to_every_source_is_unmeasured() {
     let mut world = World::passing();
     world.evidence.heads.pop();
-    assert_eq!(world.unmeasured().source, "store-b");
+    assert_eq!(world.unmeasured().source, "store-b".into());
 
     let mut world = World::passing();
     world.heads.clear();
@@ -520,25 +539,41 @@ fn a_closure_without_the_requested_input_is_unmeasured() {
         world.evidence.closure = closure;
         world.evidence.checks.clear();
         world.evidence.dependency_records.clear();
-        assert_eq!(world.unmeasured().source, "the input closure");
+        assert_eq!(world.unmeasured().source, "the input closure".into());
     }
 }
 
 #[test]
-fn a_standing_grant_or_contest_without_its_record_is_unmeasured() {
-    let mut world = World::passing();
-    world.grant("g1", holochain("hal"), "gus", true);
-    world.proposal();
-    world.evidence.grants[0].signed.clear();
-    world.unmeasured();
+fn everything_the_evidence_says_has_its_record_whether_it_stands_or_not() {
+    for standing in [true, false] {
+        // A void grant and a withdrawn contest take a refusal away, so they are shown too.
+        let mut world = World::passing();
+        world.grant("g1", holochain("ana"), "ben", standing);
+        world.evidence.grants[0].signed.clear();
+        assert_eq!(world.unmeasured().source, "a grant".into());
 
+        let mut world = World::passing();
+        world.evidence.contests.push(Contest {
+            signed: Vec::new(),
+            standing,
+            reason: "a contest".to_string(),
+        });
+        assert_eq!(world.unmeasured().source, "a contest".into());
+    }
+    for state in [CheckState::Green, CheckState::Red] {
+        let mut world = World::passing();
+        world.check("a pin", state);
+        world.evidence.checks[1].settled_by = None;
+        assert_eq!(world.unmeasured().source, "the check `a pin`".into());
+        world.evidence.checks[1].settled_by = Some(output("another record"));
+        assert_eq!(world.unmeasured().source, "the check `a pin`".into());
+    }
     let mut world = World::passing();
-    world.evidence.contests.push(Contest {
-        signed: Vec::new(),
-        standing: true,
-        reason: "a contest".to_string(),
-    });
-    world.unmeasured();
+    world.evidence.records.push(Vec::new());
+    assert_eq!(world.unmeasured().source, "a record".into());
+    let mut world = World::passing();
+    world.evidence.dependency_records.push(Vec::new());
+    assert_eq!(world.unmeasured().source, "a dependency's record".into());
 }
 
 #[test]
@@ -584,7 +619,7 @@ fn a_bundle_above_its_limit_is_unmeasured_and_not_cut() {
     let bytes = vec![0; MAX_BUNDLE_BYTES];
     let ties = world.keys.get_mut(&holochain("ana")).expect("Ana's key");
     ties.proofs = vec![bytes];
-    assert_eq!(world.unmeasured().source, "the bundle");
+    assert_eq!(world.unmeasured().source, "the bundle".into());
 }
 
 #[test]
@@ -593,7 +628,50 @@ fn evidence_above_the_bundles_limit_is_unmeasured_before_a_record_is_opened() {
     // The method is read after the size is known, and here it cannot be.
     world.cut.insert("method");
     world.evidence.records.push(vec![0; MAX_BUNDLE_BYTES]);
-    assert_eq!(world.unmeasured().source, "the evidence");
+    assert_eq!(world.unmeasured().source, "the evidence".into());
+}
+
+#[test]
+fn equal_evidence_weighs_once_as_the_bundle_carries_it() {
+    let third = vec![7; MAX_BUNDLE_BYTES / 3];
+    let mut world = World::passing();
+    world.evidence.records.extend(vec![third.clone(); 4]);
+    world.proposal();
+    // What the bundle does not carry weighs nothing.
+    world.evidence.contests.push(Contest {
+        signed: b"a contest".to_vec(),
+        standing: false,
+        reason: "x".repeat(MAX_BUNDLE_BYTES),
+    });
+    world.proposal();
+}
+
+#[test]
+fn a_record_that_is_named_and_empty_was_not_read() {
+    let mut world = World::passing();
+    world.result_mut().signed.clear();
+    assert_eq!(world.unmeasured().source, action("result").as_str().into());
+
+    let mut world = World::passing();
+    world.empty.insert(action("cleo"));
+    world.unmeasured();
+
+    let mut world = World::passing();
+    let ties = world.keys.get_mut(&holochain("ana")).expect("Ana's key");
+    ties.proofs.push(Vec::new());
+    world.unmeasured();
+
+    let mut world = World::passing();
+    let held = world.roots.get_mut(&action("ben")).expect("Ben's keys");
+    held.certificate = Some(Vec::new());
+    assert_eq!(world.unmeasured().source, action("ben").as_str().into());
+
+    let mut world = World::passing();
+    collective(&mut world, "coop", &["cleo"], true);
+    world.reproduces("coop");
+    let coop = world.collectives.get_mut(&action("coop")).expect("Coop");
+    coop.certificate = Some(Vec::new());
+    assert_eq!(world.unmeasured().source, action("coop").as_str().into());
 }
 
 #[test]
@@ -603,7 +681,7 @@ fn the_passing_case_proposes_what_was_asked_and_found() {
     let decision = &proposal.decision;
     assert_eq!(decision.author_agent, agent("dov"));
     assert_eq!(decision.output_cid, output("output"));
-    assert_eq!(decision.input_form, "raw");
+    assert_eq!(decision.input_form, InputForm::Raw);
     assert_eq!(decision.space_action, action("space"));
     assert_eq!(decision.target_reach, Reach::Community);
     assert_eq!((decision.read_at, decision.mint_by), (NOON, NOON + 600));

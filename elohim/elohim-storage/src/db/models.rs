@@ -3622,6 +3622,9 @@ pub struct AttestationRow {
     pub manifest_ref: String,
     pub title: String,
     pub description: Option<String>,
+    /// The CID of the decision that a graduation carries or that its revocation ends. `None` for
+    /// every other kind.
+    pub decision_cid: Option<String>,
 }
 
 // ============================================================================

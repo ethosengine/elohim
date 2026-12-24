@@ -230,6 +230,51 @@ class HarvestTests(unittest.TestCase):
         self.assertEqual(len(self.graph_reads), 1)
         self.assertIn("/2150/artifact/", self.graph_reads[0])
 
+    def harvest_branch(self, *argv):
+        output = io.StringIO()
+        with patch.object(sys, "argv", ["ci-harvest.py", *argv]), \
+             contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
+            with self.assertRaises(SystemExit) as raised:
+                ci.main()
+        return raised.exception.code, output.getvalue()
+
+    def test_a_feature_run_lands_its_edge_observation_and_leaves_dev_state_alone(self):
+        ci.write_cursor({"jobs": {"a": 4}, "attested": {"1": "dev"}})
+        before = Path(ci.CURSOR_PATH).read_bytes()
+        edge = {**GRAPH["results"]["elohim-edge"], "sponsoredGate": {"receipt": "{}", "branch": "PR-219"}}
+        self.graph = {**GRAPH, "branch": "PR-219", "results": {"elohim-edge": edge}}
+        served = {**self.graph, "executionOrder": ["elohim", "elohim-edge"],
+                  "results": {"elohim": {"result": "SUCCESS", "buildNumber": 3}, "elohim-edge": edge}, "buildNumber": 1}
+        with patch.object(ci, "get_json", side_effect=lambda path: self.graph_reads.append(path) or served), \
+             patch.object(ci, "write_cursor") as write, patch.object(ci, "load_cursor") as load:
+            code, output = self.harvest_branch("--attest", "1", "--branch", "PR-219")
+        self.assertEqual(code, 0, output)
+        self.assertEqual(self.graph_reads, ["/job/elohim-orchestrator/job/PR-219/1/artifact/actual-build-graph.json"])
+        # run_command asserts that the writer was handed the Edge result and no other.
+        self.assertEqual((self.count("node"), self.count("status"), self.count("observe")), (1, 0, 0))
+        write.assert_not_called()
+        load.assert_not_called()
+        self.assertEqual(Path(ci.CURSOR_PATH).read_bytes(), before)
+
+    def test_a_feature_run_without_an_observation_or_of_another_branch_writes_nothing(self):
+        for graph, why in [({**GRAPH, "branch": "PR-219"}, "holds no gate observation"),
+                           ({**GRAPH, "branch": "dev"}, "names branch dev, not PR-219")]:
+            self.graph = graph
+            code, output = self.harvest_branch("--attest", "1", "--branch", "PR-219")
+            self.assertEqual((code, self.calls), (1, []), output)
+            self.assertIn(why, output)
+
+    def test_branch_is_refused_for_dev_main_hook_or_a_plain_harvest(self):
+        for argv in [("--branch", "PR-1"), ("--attest", "1", "--branch", "dev"), ("--attest", "1", "--branch", "main"),
+                     ("--attest", "1", "--branch", "a b")]:
+            code, output = self.harvest_branch(*argv)
+            self.assertEqual(code, 2, output)
+        self.assertEqual(self.graph_reads, [])
+
+    def test_a_slash_in_a_feature_branch_is_quoted_twice(self):
+        ci.attest_waves(completed([1]), {}, force=True, branch="land/x")
+        self.assertIn("/job/land%252Fx/1/", self.graph_reads[0])
+
     def test_missing_bridge_defers_but_attests(self):
         with patch.object(ci, "jenkins_bridge_bin", return_value=None):
             out = ci.attest_waves(completed(), self.cursor)

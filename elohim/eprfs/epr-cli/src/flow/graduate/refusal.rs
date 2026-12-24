@@ -8,8 +8,7 @@ use super::evidence::Reading;
 use super::shown::Shown;
 
 /// A refusal's code. The list is closed and declared in the contract's order, which is the order
-/// refusals are reported in. The first stage answers only the rows the native verb checks; the
-/// others name the same codes for the witness, the coordinator and the validator.
+/// refusals are reported in. The last rows name the same codes for the coordinator and the validator.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Code {
     MalformedInput,
@@ -212,9 +211,9 @@ impl Judgement {
             .unwrap_or(Halt::Unmeasured(short))
     }
 
-    /// Stop here when anything is refused, and say whose records did not count.
-    pub(super) fn settle(&self, account: &Account) -> Result<(), Halt> {
-        self.halted(None, Some(account.clone())).map_or(Ok(()), Err)
+    /// Stop here when anything is refused, and say whose records did not count where that is known.
+    pub(super) fn settle(&self, account: Option<&Account>) -> Result<(), Halt> {
+        self.halted(None, account.cloned()).map_or(Ok(()), Err)
     }
 
     fn halted(&self, short: Option<Short>, account: Option<Account>) -> Option<Halt> {

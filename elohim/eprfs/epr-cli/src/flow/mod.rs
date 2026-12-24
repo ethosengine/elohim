@@ -3864,6 +3864,9 @@ fn usage() -> String {
      --input <cid> --output <cid> --target-reach <reach> [--json] [--root DIR] \
      (judge whether a reproduced result may reach further, and write nothing unless it may; exit 3 \
      when refused, 4 when something could not be read whole)\n  \
+     | graduate witness|mint --decision <cid> [--json] \
+     (judge a proposed decision again with one's own reading and sign it; mint is refused on every \
+     network until its graduations count)\n  \
      | station check <base>..<tip> [--json] [--root DIR] \
      (the ten refusals of a stations file's history, over the range's first-parent revisions; \
      exit 3 when something is refused)\n  \

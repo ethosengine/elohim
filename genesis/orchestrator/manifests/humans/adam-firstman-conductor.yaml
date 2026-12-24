@@ -366,6 +366,12 @@ spec:
             # scrape target (2026-10-03).
             - name: HOLOCHAIN_PROMETHEUS_LISTEN
               value: "0.0.0.0:9464"
+            # Holochain writes its panic report to TMPDIR (human-panic, env::temp_dir).
+            # In /tmp it dies with the container, as matthew's did on 2026-12-24.
+            # /data is this pod's emptyDir: it outlives a container restart, not
+            # the pod. Read /data/report-*.toml before the pod is replaced.
+            - name: TMPDIR
+              value: "/data"
             # --- Storage features: ALL OFF ---
             # These are clap bool flags (main.rs Args) with ValueParser::bool(),
             # so "false" is parsed as false and an unparseable value hard-errors

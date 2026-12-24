@@ -4911,6 +4911,7 @@ Closes when a grant revoked on one device makes `admit-verdict` on another admit
 - Met by hand: the acceptor sends the report and the files it pins, and the home device puts them at the same paths.
 - Why the tests did not catch it: not established. The first thing to check is whether the peer test's two checkouts hold the same report file.
 - Beside it: an approval recorded before the devices ran `station-record@2` crossed as a v1 record, which names no reviewer seat. An acceptance on another device cannot pin it (`the review … is not observed on this device yet`), so the acceptor recorded its own review of `push-gate-pays-once/A` and `sprint-lands-each-closure-once/F4-ask` and pinned that. The refusal says nothing about the format; it should.
+- The same holds for each evidence file that the report cites (2026-12-24): ThinkPad's acceptance of F5 did not count on Shem until Shem held the report and its evidence file, both at the paths that ThinkPad used. The refusal said only `io: No such file`, and named neither the file nor its role.
 - 2026-12-24, a third device: Ethosengine never counts an acceptance made on one sibling for a claim whose home is another, even
   with the report file in place. `replay` in `epr-cli/src/flow/station_crossing.rs` leaves such a record to the claim's home
   device. Seen for `sprint-lands-each-closure-once/C` and `/C-ark-reuse` (ThinkPad's claims, accepted by Shem) and
@@ -5447,10 +5448,34 @@ susan (arc 0, same limit) and jessica (full arc, 2.5 GiB) passed. Arc alone does
 the same step at 10:10Z with the old coordinators at about 1.2 GiB. `arc-shrink-ineffective-memory-soak.md` records that
 arc 0 did not bound memory in a soak, so this row does not propose it.
 
-A higher limit for gertrude and eve is the steward's decision and was asked on 2026-12-24. Node shem had about 65 GiB available.
+The steward approved a higher limit for gertrude and eve on 2026-12-24: 4 GiB each in place of 3, so 2.5 GiB for the conductor.
+Node shem had about 65 GiB available. The raise buys room; it does not explain the peak.
+
+**The cluster operator's reading, the same day.** These were bursts, not a slow leak: gertrude went from about 630 MB to
+her limit in four minutes, eve from 760 MB in two. About 12:27Z matthew's conductor was stopped too, at 5 GiB, two hours
+after its restart. It had held about 3.3 GB and grew by at least 1.8 GB between two readings 15 s apart. So the peak is
+not limited to small peers, nor to the minutes after a start. The operator expects the raise to do no harm and not to
+prevent a repeat on its own.
+
+- **matthew's burst has a likely trigger.** The doorway log shows three hosted sign-ups on matthew in the ten seconds up to
+  12:27:10Z, from the browser tests of `elohim-genesis` 1852, at about 0.77 GiB each. This is inferred from the sizes. It
+  does not explain gertrude and eve.
+- **Heap data needs another image.** Today's cannot give it. A `[conductor:prof,canary]` variant exists, but in June its
+  profiling had not been compiled in, so first check that the binary holds `prof_prefix`. Then one peer with
+  `prof_gdump`, which writes a dump at each new high, catches a burst with nobody watching.
 
 **Done when** the swap defers a peer whose free memory is below a measured need, a stopped rollout shows in the build result,
 and a measurement says what the peak is made of. Trying one coordinator at a time is a cheap first test.
+
+## Row 308 — a correction noted at home after a fulfilment keeps a sibling's acceptance from ever counting (OPEN; owner: Shem; agents-arrive-briefed, 2026-12-24)
+
+- What is the case: once this device notes a correction on a commitment after its fulfilment, an acceptance from another device does not count here, even when the acceptor read the correction before accepting. F5 lost one acceptance round to this.
+- Why: `Place::is_after` (`elohim/eprfs/epr-cli/src/flow/reconciliation.rs`) puts a sibling's decision at the fulfilment it judged, because the order between two devices' records is not known. Each local record after that fulfilment is therefore later than the acceptance. That rule is right for a red that the acceptor may not have seen, and it has no way to learn that they did see it.
+- What does not help: `--closes` on a later note leaves the correction counting, and `epr flow fulfill` on a discharged commitment does nothing.
+- Met by hand: a new claim with a changed brief, a new report and a new appointment. The same brief gives the same claim CID and appends nothing. Until this is closed, put a late correction in the next report and not on the commitment.
+- Next: let an acceptance name the corrections its acceptor examined, and count it when it names every correction that stands on that fulfilment. One that it does not name still holds it back.
+
+**Done when** a two-device test shows both: an acceptance that names the correction counts at home, and one that does not name it stays uncounted and the reading says which correction is missing.
 
 ## Row 309 — a conductor that panics leaves no cause behind (OPEN; owner: unassigned; 2026-12-24)
 
@@ -5462,9 +5487,23 @@ removed it. No other such banner stands in seven days of the alpha conductors' l
 The container then stood without a working conductor until 13:14:41Z, 35 minutes, where the liveness probe allows about five.
 `/health` tried a lock once and answered `restarting` (200) whenever another task held it. In the counts read at 12:56:54Z, 26
 liveness checks had failed and 9 had passed. That this delayed the restart is a strong inference and was not reproduced on the
-fleet. The repair is 9744905bb on `self/health-lock-1224`; it waits for the next planned roll.
+fleet. The repair is the commit "a brief lock holder no longer makes a dead conductor pass /health", which lands with the
+release that carries this paragraph.
+
+Added from the cluster operator's reading of the same day:
+
+- **The panic report now outlives the container.** `TMPDIR` on the conductor points at `/data`. That volume survives a
+  container restart and not a new pod, so read `/data/report-*.toml` before a release replaces the pod.
+- **Nothing starts the child again.** The storage process that runs Holochain went on without it, and logged a failed
+  `list_apps` every five minutes. Only the liveness probe ends that.
+- **The start before the panic was not clean.** It found an old Lair pid file and socket, logged `AddrInUse` on app port 4445
+  and `Invalid token` failures. Whether that led to the panic is not known.
+- **Memory stops at node level that morning**, on node shem about 09:38Z and on intel-nuc about 09:53Z, are not looked into.
+  The first is close to gertrude's failed swap in row 307.
 
 **Done when** a conductor's panic message reaches its standard error and so the pod's log, and a killed conductor on the fleet is
+restarted within the time the probe declares, and the unclean start is explained or shown to be harmless.
+
 restarted within the time the probe declares.
 
 ## Row 311 — small ends of `just measure` found by the review of F4 (OPEN; owner: Ethosengine; measure-runs-on-a-peer/F4, 2026-12-24)

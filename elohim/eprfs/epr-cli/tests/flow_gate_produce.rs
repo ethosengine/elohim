@@ -416,7 +416,8 @@ impl Carrier {
                 at: 1,
                 highest_at: None,
                 folded: std::collections::BTreeMap::new(),
-                folded_at: 1,
+                // Just now: a signer that is silent is refused before its verdict is read.
+                folded_at: u64::try_from(Utc::now().timestamp_millis()).unwrap(),
                 events_folded: 1,
                 nack: eprfs_peer::NackLeaf::default(),
                 // Holds against any log: no event of the signer's lies before its first byte.

@@ -11,9 +11,10 @@ This report preserves the initial measurements and subsequent findings. The qual
 
 ## CD-jenkins-shadow
 
-The non-Edge revision has a reader for unsigned sponsored observations but no active Jenkins producer.
-The Edge job here neither sets `JENKINS_GATE_OBSERVATION=doorway` nor archives `sponsored-gate.json`.
-Both steps require separate Edge wiring. A missing artifact supplies no observation. Even when supplied,
+The Edge job runs the local doorway gate once in a gate-only build of a commit whose message carries
+`[edge:gate-only]`, and archives `sponsored-gate.json` (`scripts/doorway-gate-observation.sh`).
+`ci-harvest.py --attest <run> --branch PR-<n>` writes it to that commit's Edge note.
+A missing artifact supplies no observation. Even when supplied,
 an unsigned observation counts zero toward independent verification and cannot authorize reuse.
 
 The operator must provision a separate Ed25519 service key and a steward-authorized

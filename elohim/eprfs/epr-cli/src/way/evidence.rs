@@ -25,7 +25,6 @@ use crate::process;
 
 type Gathered = Result<SourceReading, String>;
 
-const LEDGER: &str = ".eprfs/status/flows.jsonl";
 const AFFILIATIONS: &str = ".eprfs/status/affiliations.jsonl";
 const DOMAINS: &str = "elohim/sdk/domains";
 /// One channel carries every app bundle of a doorway; none is named for a single app.
@@ -203,7 +202,7 @@ impl Seen {
 
 impl Run {
     fn line(&self, standing: Standing, says: String) -> Line {
-        let mut line = Line::new(standing, says, self.record).at(LEDGER);
+        let mut line = Line::new(standing, says, self.record).at(plane::FLOWS_REL);
         line.as_of.clone_from(&self.at);
         line
     }
@@ -1202,7 +1201,7 @@ impl Gatherer {
                         let says = format!("offer {} was withdrawn", o.id);
                         let mut line = Line::new(Standing::Shown, says, *verdict);
                         line.author.clone_from(whose);
-                        line.at = Some(LEDGER.into());
+                        line.at = Some(plane::FLOWS_REL.into());
                         lines.push(line);
                         continue;
                     }
@@ -1400,7 +1399,7 @@ impl Gatherer {
                 open.target
             );
             let record = Cid::try_from(open.cid.as_str()).map_err(text)?;
-            let mut line = Line::new(Standing::Contrary, says, record).at(LEDGER);
+            let mut line = Line::new(Standing::Contrary, says, record).at(plane::FLOWS_REL);
             line.as_of = Some(open.occurred_at.clone());
             lines.push(line);
         }

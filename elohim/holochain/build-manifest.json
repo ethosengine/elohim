@@ -125,6 +125,8 @@
           "elohim/eprfs/eprfs-serve/**",
           "elohim/eprfs/device-runtime/**",
           "elohim/eprfs/fixtures/tree-vectors.json",
+          "elohim/eprfs/epr-cli/tests/fixtures/graduation-decision-vectors.json",
+          "elohim/eprfs/epr-cli/tests/fixtures/graduation-passing-case.json",
           "genesis/orchestrator/manifests/runtime/workspace-device.manifest.json",
           "elohim/elohim-cache-core/**",
           "elohim/elohim-compute/**",

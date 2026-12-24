@@ -25,6 +25,8 @@ Modes:
                  topical surface — pipeline/CI work, a /shift kickoff, or a
                  stasis sweep — where draining the ledger IS the session's job.
   --attest N     attest and observe one orchestrator wave, including outside the listing window
+  --branch NAME  with --attest: that run of orchestrator job NAME (PR-219) instead of dev's. Writes
+                 the Edge note that carries its gate observation; no cursor, no ledger, no observation
   --jobs a,b     restrict harvest to listed jobs
 
 Fail-safe: in --hook mode every error exits 0 silently — a Jenkins outage
@@ -45,6 +47,7 @@ import subprocess
 import tempfile
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
@@ -983,8 +986,20 @@ def jenkins_bridge_bin():
     return None
 
 
-def attest_waves(orch_result, cursor, force=False):
-    """Device-local verdicts and governed observations; either leg can catch up independently."""
+def observed_edge_only(graph, branch):
+    """A feature run is read for its gate observation alone. Its other verdicts are not dev's."""
+    if graph.get("branch") != branch:
+        raise ValueError(f"the graph names branch {graph.get('branch')}, not {branch}")
+    edge = graph["results"].get(OBSERVE_PIPELINE)
+    if not edge or not edge.get("sponsoredGate"):
+        raise ValueError(f"{branch} holds no gate observation")
+    return {**graph, "executionOrder": [OBSERVE_PIPELINE], "results": {OBSERVE_PIPELINE: edge}}
+
+
+def attest_waves(orch_result, cursor, force=False, branch=BRANCH):
+    """Device-local verdicts and governed observations; either leg can catch up independently.
+
+    Another branch numbers its runs from 1 again, so its caller passes a cursor it then discards."""
     out = {"attested": [], "observed": [], "deferred": []}
     # A stuck local binary must leave time for the hook to render and persist the memo.
     deadline = HOOK_DEADLINE - PERSIST_RESERVE_S if HOOK_DEADLINE is not None else time.monotonic() + 60
@@ -998,7 +1013,9 @@ def attest_waves(orch_result, cursor, force=False):
 
     def fetch_graph(n):
         try:
-            graph = get_json(f"/job/{ATTEST_JOB}/job/{BRANCH}/{n}/artifact/actual-build-graph.json")
+            # Jenkins names a multibranch job by its quoted branch, and that name is quoted again here.
+            job = urllib.parse.quote(urllib.parse.quote(branch, safe=""), safe="")
+            graph = get_json(f"/job/{ATTEST_JOB}/job/{job}/{n}/artifact/actual-build-graph.json")
             return graph if isinstance(graph, dict) else None
         except (OSError, ValueError):
             return None
@@ -1021,7 +1038,9 @@ def attest_waves(orch_result, cursor, force=False):
         # harvest from a linked worktree hands the bridge the main checkout, never the worktree.
         bridge_root = os.environ.get("JENKINS_BRIDGE_ROOT") or device_store_root(PROJECT)
         active = False
-        if bridge is None:
+        if branch != BRANCH:
+            pass  # the offer covers dev waves
+        elif bridge is None:
             out["deferred"].append("observe deferred: jenkins-bridge not on PATH — no fresh dev-pool binary; just gate jenkins-bridge")
         else:
             try:
@@ -1066,6 +1085,8 @@ def attest_waves(orch_result, cursor, force=False):
                 continue
             try:
                 validate_graph(graph, n)
+                if branch != BRANCH:
+                    graph = graphs[n] = observed_edge_only(graph, branch)
                 edge = graph["results"].get(OBSERVE_PIPELINE, {})
                 if (active and (force or str(n) not in observed) and edge.get("buildNumber") is not None
                         and edge.get("result") in ATTESTED):
@@ -1325,6 +1346,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--hook", action="store_true", help="SessionStart-hook JSON output")
     ap.add_argument("--attest", type=int, metavar="N", help="reach back to orchestrator wave N")
+    ap.add_argument("--branch", metavar="NAME", help="with --attest: read run N of this feature job, not dev")
     ap.add_argument("--jobs", help="comma-separated job subset")
     ap.add_argument(
         "--dispatch",
@@ -1334,6 +1356,14 @@ def main():
     )
     args = ap.parse_args()
     jobs = [j.strip() for j in args.jobs.split(",")] if args.jobs else JOBS
+    if args.branch is not None:
+        if args.attest is None or args.hook:
+            ap.error("--branch reads one run by hand: give --attest N, without --hook")
+        if args.branch in ("dev", "main") or not re.fullmatch(r"[a-zA-Z0-9_./-]{1,200}", args.branch):
+            ap.error("--branch names a feature job, never dev or main")
+        waves = attest_waves({"completed": [(args.attest, None)]}, {}, force=True, branch=args.branch)
+        print(render([], [], [], [], [], False, waves=waves))
+        sys.exit(0 if waves["attested"] else 1)
     if args.attest is not None:
         cursor = load_cursor()
         waves = attest_waves({"completed": [(args.attest, None)]}, cursor, force=True)
