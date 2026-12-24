@@ -32,7 +32,7 @@ const line = sharedRepo(repo => {
 function world(t) {
   const { dir, repo, made: { A, B, C } } = line(t);
   mkdirSync(join(dir, 'bin'));
-  const at = (oid, ref = REF) => repo.run(['update-ref', '--no-deref', ref, oid]);
+  const at = (oid, ref = REF) => repo.run(['-c', 'core.hooksPath=/dev/null', 'update-ref', '--no-deref', ref, oid]);
   at(A);
   const [checks, log, lock] = [join(dir, 'checks.cjs'), join(dir, 'asked'), join(repo.dir, '.git', `${REF}.lock`)];
   /** The stand-in epr says yes to the question it was asked, unless `body` changes `answer` or `code`. */
@@ -60,7 +60,7 @@ ${body}`));
   const land = async (options = {}) => {
     const answer = await move({ ...input, ...options });
     if (answer.tip) assert.equal(answer.tip, tip(answer.ref));
-    assert.equal(answer.moved, answer.state === 'moved');
+    assert.equal(answer.moved, answer.state === 'unknown' ? null : answer.state === 'moved');
     return answer;
   };
   /** Lands, and expects a refusal that moved nothing and left no lock. */
@@ -305,28 +305,89 @@ test('an interrupt before the commit leaves the branch and no lock, and the next
   assert.equal((await land()).state, 'moved');
 });
 
-test('a move whose report was lost is found, and a killed Git is not guessed at', async t => {
-  const { repo, A, B, C, at, epr, land, lock, tip, asked } = world(t);
+/** Git's own hook runs `body` when a move is through, before Git says so. $PPID is that Git. */
+const whenThrough = (repo, body) => {
   mkdirSync(join(repo.dir, '.git/hooks'), { recursive: true });
-  const hook = join(repo.dir, '.git/hooks/reference-transaction');
-  writeFileSync(hook, '#!/bin/sh\n[ "$1" = committed ] && kill -9 $PPID\nexit 0\n', { mode: 0o755 });
+  writeFileSync(join(repo.dir, '.git/hooks/reference-transaction'), `#!/bin/sh
+[ "$1" = committed ] && [ -z "$INNER" ] || exit 0
+export INNER=1
+${body}
+`, { mode: 0o755 });
+};
+const LOSE = 'kill -9 $PPID';
+
+test('without a word from Git, only the branch at the candidate says that the landing is there', async t => {
+  const { repo, A, B, C, at, land, tip, asked } = world(t);
+  whenThrough(repo, LOSE);
   const lost = await land();
   assert.deepEqual([lost.state, lost.moved, tip()], ['already-there', false, B]);
   assert.match(lost.why, /did not say that the move is done/);
-  rmSync(hook);
+  // The move happened, and the branch does not show it: somebody went on, took it back or removed it.
+  for (const [then, there] of [[`update-ref ${REF} ${C}`, C], [`update-ref ${REF} ${A}`, A], [`update-ref -d ${REF}`, null]]) {
+    at(A);
+    whenThrough(repo, `git ${then}\n${LOSE}`);
+    const unknown = await land();
+    assert.deepEqual([unknown.state, unknown.moved, unknown.tip], ['unknown', null, there], then);
+    assert.match(unknown.why, /did not say that the move is done: .*SIGKILL.*may have happened/);
+  }
+  rmSync(join(repo.dir, '.git/hooks'), { recursive: true });
+  const before = asked().length;
+  at(B);
   const again = await land();
-  assert.deepEqual([again.state, again.tip, again.why, asked().length], ['already-there', B, undefined, 1]);
+  assert.deepEqual([again.state, again.tip, again.why, asked().length], ['already-there', B, undefined, before]);
   assert.equal((await land({ candidate: C })).state, 'refused');
-  // Git is killed while epr answers: nothing moved, and its lock file stays for a person.
-  at(A);
+});
+
+test('a move that Git confirmed is this run\'s, wherever the branch has gone since', async t => {
+  const { repo, A, C, at, land } = world(t);
+  for (const [then, there] of [[`update-ref ${REF} ${C}`, C], [`update-ref -d ${REF}`, null]]) {
+    at(A);
+    whenThrough(repo, `git ${then}`);
+    const moved = await land();
+    assert.deepEqual([moved.state, moved.moved, moved.tip, moved.why], ['moved', true, there, undefined], then);
+  }
+});
+
+test('a failure that Git reports, with the branch at the predecessor, is a refusal', async t => {
+  const { epr, lock, refused } = world(t);
+  epr(`fs.rmSync(${JSON.stringify(lock)});`); // Git cannot put a lock file in place that is gone.
+  await refused(/did not say that the move is done: .*fatal/);
+});
+
+test('a killed Git is not guessed at, and its lock file stays for a person', async t => {
+  const { A, epr, land, lock, tip } = world(t);
   epr(`for (const kid of fs.readFileSync(\`/proc/\${process.ppid}/task/\${process.ppid}/children\`, 'utf8').trim().split(' ')) {
   if (fs.readFileSync(\`/proc/\${kid}/comm\`, 'utf8') === 'git\\n') process.kill(Number(kid), 'SIGKILL');
 }`);
   const killed = await land();
-  assert.deepEqual([killed.state, killed.tip, existsSync(lock)], ['refused', A, true]);
-  assert.match(killed.why, /did not say that the move is done/);
+  assert.deepEqual([killed.state, killed.moved, killed.tip, existsSync(lock)], ['unknown', null, A, true]);
   epr();
   const blocked = await land();
   assert.deepEqual([blocked.state, tip(), existsSync(lock)], ['refused', A, true]);
   assert.match(blocked.why, /trial\.lock/);
+});
+
+test('by hand, the exit code tells the outcomes apart', async t => {
+  const { dir, repo, A, at, epr } = world(t);
+  // A copy of the program beside checks that always pass, and a predecessor that holds those checks.
+  const checks = `const [predecessor, candidate] = process.argv.slice(-2);\nconsole.log(JSON.stringify({ predecessor, candidate, ok: true }));\n`;
+  mkdirSync(join(dir, 'copy'));
+  writeFileSync(join(dir, 'copy/landing-checks.mjs'), checks);
+  writeFileSync(join(dir, 'copy/landing-move.mjs'), readFileSync(join(HERE, 'landing-move.mjs')));
+  const predecessor = repo.commit(A, { 'genesis/orchestrator/landing-checks.mjs': checks });
+  const candidate = repo.commit(predecessor, { 'README.md': '4' });
+  const cli = () => {
+    at(predecessor);
+    const full = Object.entries({ root: repo.dir, ref: REF, predecessor, candidate, ...WHO }).flatMap(([name, value]) => [`--${name}`, value]);
+    const r = spawnSync(process.execPath, [join(dir, 'copy/landing-move.mjs'), ...full], { encoding: 'utf8' });
+    const answer = JSON.parse(r.stdout);
+    return [r.status, answer.state, answer.moved];
+  };
+  assert.deepEqual(cli(), [0, 'moved', true]);
+  whenThrough(repo, LOSE);
+  assert.deepEqual(cli(), [0, 'already-there', false]);
+  whenThrough(repo, `git update-ref ${REF} ${A}\n${LOSE}`);
+  assert.deepEqual(cli(), [4, 'unknown', null]);
+  epr("refuse('candidate-red');");
+  assert.deepEqual(cli(), [3, 'refused', false]);
 });

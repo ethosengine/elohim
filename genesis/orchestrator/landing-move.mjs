@@ -19,9 +19,20 @@
 // Only the answer `halt-view-unknown` is asked again, because the view is incomplete while a new head
 // is folded. The lock is let go for the pause. All questions together end within 15 seconds.
 //
-// An interrupt before the commit moves nothing: Git sees its input close, and drops its lock. If the
-// commit went through and its report was lost, a second run answers `already-there`. If Git itself is
-// killed outright, its lock file stays and every later run refuses and names it; nothing here removes it.
+// An interrupt before the commit moves nothing: Git sees its input close, and drops its lock. If Git
+// itself is killed outright, its lock file stays and every later run refuses and names it; nothing here
+// removes it.
+//
+// Once `commit` has gone to Git, the answer is one of four:
+//   moved          Git said that it is done. This run moved the branch, even when somebody has moved it
+//                  on since or it cannot be read; `tip` is what was read afterwards, or null.
+//   already-there  Git's word was lost, and the branch is at the candidate.
+//   refused        Git reported a failure, and the branch is still at the predecessor.
+//   unknown        anything else, with `moved: null`. The move may have happened, and `why` says what
+//                  was seen. A person has to look, for example in the branch's reflog.
+// A second run looks only at where the branch is now, and not at what a run before it did. At the
+// candidate it answers `already-there`. At the predecessor it starts afresh, also when somebody took a
+// finished landing back. Anywhere else it refuses, although the first run may have moved the branch.
 //
 // It moves the branch and nothing else. A worktree that has the branch checked out would keep its old
 // files, and the next commit there would undo the landing, so such a branch is refused. A checkout takes
@@ -37,8 +48,8 @@
 // one is refused, and nothing here works the did out. `--device` signed the green. It and the last three
 // are what `admit-update` asks for: it judges one project's green, and only a signed result counts here.
 // It prints one JSON object: { state, moved, why?, ref, predecessor, candidate, tip, asked, answer,
-// notHeard, gapMs?, openMs? }. Exit 0: `moved` or `already-there`. 3: `refused`. 2: it broke, and
-// `error` says how. Nothing calls this by default.
+// notHeard, gapMs?, openMs? }. Exit 0: `moved` or `already-there`. 3: `refused`. 4: `unknown`. 2: it
+// broke, and `error` says how. Nothing calls this by default.
 import { spawn, spawnSync } from 'node:child_process';
 import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -67,7 +78,7 @@ function openTransaction(root, env) {
   let said = '';
   git.stderr.on('data', text => { said += text; });
   git.stdin.on('error', () => {}); // Git ended first; the missing answer shows it.
-  const ended = new Promise(done => { git.on('close', done).on('error', done); });
+  const ended = new Promise(done => { git.on('close', (code, signal) => done({ code, signal })).on('error', () => done({})); });
   const lines = createInterface({ input: git.stdout })[Symbol.asyncIterator]();
   return {
     /** Sends the commands and says whether Git answered exactly these lines. */
@@ -76,7 +87,12 @@ function openTransaction(root, env) {
       for (const answer of answers) if ((await lines.next()).value !== answer) return false;
       return true;
     },
-    async end() { git.stdin.end(); await ended; return head(said); },
+    /** Closes the input. A Git that was killed has not reported a failure: it said nothing. */
+    async end() {
+      git.stdin.end();
+      const { code, signal } = await ended;
+      return { failed: code > 0, said: head(said) || (signal ? `it was ended by ${signal}` : `exit ${code}`) };
+    },
   };
 }
 
@@ -153,7 +169,7 @@ export async function move({ root, ref, predecessor, candidate, receiver, device
     const change = openTransaction(root, env);
     try {
       if (!await change.say(['start', `update ${ref} ${candidate} ${predecessor}`, 'prepare'], ['start: ok', 'prepare: ok'])) {
-        const why = `Git did not lock the branch at the predecessor: ${await change.end()}`;
+        const why = `Git did not lock the branch at the predecessor: ${(await change.end()).said}`;
         readRef(); // The answer names the tip that is there now.
         return refuse(why);
       }
@@ -168,9 +184,14 @@ export async function move({ root, ref, predecessor, candidate, receiver, device
       if (said.yes) {
         const done = await change.say(['commit'], ['commit: ok']);
         const now = performance.now();
-        const why = done ? null : `Git did not say that the move is done: ${await change.end()}`;
+        const { failed, said: last } = done ? {} : await change.end();
         const unread = readRef();
-        if (!done) return !unread && result.tip === candidate ? { ...result, state: 'already-there', why } : refuse(why);
+        if (!done) {
+          const why = `Git did not say that the move is done: ${last}`;
+          if (!unread && result.tip === candidate) return { ...result, state: 'already-there', why };
+          if (!unread && result.tip === predecessor && failed) return refuse(why);
+          return { ...result, state: 'unknown', moved: null, why: `${why}. The move may have happened: ${unread || `the branch is at ${result.tip} now`}` };
+        }
         const ms = from => Math.round((now - from) * 10) / 10;
         return { ...result, state: 'moved', moved: true, gapMs: ms(answered), openMs: ms(opened) };
       }
@@ -191,7 +212,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     if (absent.length) throw new Error(`usage: landing-move.mjs [--root <repo>] ${names.map(name => `--${name} <value>`).join(' ')}; not given: ${absent.join(', ')}`);
     const picked = Object.fromEntries(names.map(name => [name, values[name]]));
     out = await move({ ...picked, root: resolve(values.root ?? join(import.meta.dirname, '../..')) });
-    process.exitCode = out.state === 'refused' ? 3 : 0;
+    process.exitCode = { refused: 3, unknown: 4 }[out.state] ?? 0;
   } catch (error) {
     out = { state: 'refused', moved: false, error: String(error?.message || error).split('\n')[0] };
     process.exitCode = 2;
