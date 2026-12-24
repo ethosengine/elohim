@@ -11,9 +11,8 @@ invariant: >-
 status: red
 active: false
 checks:
-  - "cargo test -p elohim-epr-rea --lib way:: (the fold: every answer state, whose word a line rests on, two ways over one record, no score in the output)"
+  - "cargo test -p elohim-epr-cli --features blob-store --lib way:: (the fold: every answer state, whose word a line rests on, two ways over one record, no score in the output; the command: arguments refused by name, and record text cannot pass for a line of its own)"
   - "cargo test -p elohim-epr-cli --features blob-store --test way (the command over real directories: missing, unreadable, failed and borrowed promises, new files, newer runs, limits nobody hears, a withdrawal and who made it, a read that leaves nothing behind)"
-  - "cargo test -p elohim-epr-cli --features blob-store --lib way:: (arguments refused by name; record text cannot pass for a line of its own)"
 first_move: >-
   Wire the steps of way-reads-the-whole.feature, which is still @wip, so a person's reading is proved
   end to end and not only by the crates' own tests.
@@ -56,4 +55,5 @@ Starting point for the design's own stopping rule: `genesis/orchestrator` leaves
 3 of 9 questions open, `app/lamad` 6 of 9.
 
 DELTA 2026-12-24 (still RED): `epr way sign` was lifted out. The steward ruled that signing is the CI/CD epic's
-work and its call, and that epic chose to add it later, on the signed form its grants and notes will share.
+work and its call, and that epic chose to add it later, on the signed form its grants and notes will share. The fold moved from `epr-rea` into the `epr`
+command, its only user, and this habit moved with it, so a repair to it restarts nothing.

@@ -25,9 +25,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use cid::Cid;
 use serde::{Deserialize, Serialize, Serializer};
 
-use crate::actor::{parse_acting_participant, ParticipantRef};
-use crate::error::{FabricError, Result};
-use crate::model::atom_cid;
+use elohim_epr_rea::actor::{parse_acting_participant, ParticipantRef};
+use elohim_epr_rea::atom_cid;
+
+use super::Outcome;
 
 /// The one declaration version this reader understands.
 pub const WAY_VERSION: u32 = 1;
@@ -133,10 +134,6 @@ pub struct WayDeclaration {
     pub questions: Vec<Question>,
 }
 
-fn way_err(why: impl Into<String>) -> FabricError {
-    FabricError::InvalidWay(why.into())
-}
-
 fn is_slug(s: &str) -> bool {
     !s.is_empty()
         && s.chars()
@@ -146,60 +143,60 @@ fn is_slug(s: &str) -> bool {
 impl WayDeclaration {
     /// Refuse a declaration that could not be read honestly. An unknown source is not refused:
     /// see [`Self::unknown_sources`].
-    pub fn validate(&self) -> Result<()> {
+    pub fn validate(&self) -> Outcome<()> {
         if self.way_version != WAY_VERSION {
-            return Err(way_err(format!(
+            return Err(format!(
                 "wayVersion {} is not one this reader knows ({WAY_VERSION})",
                 self.way_version
-            )));
+            ));
         }
         if !is_slug(&self.id) {
-            return Err(way_err(format!("id `{}` is not a slug", self.id)));
+            return Err(format!("id `{}` is not a slug", self.id));
         }
         if self.speaks_from.iter().any(|s| s.trim().is_empty()) {
-            return Err(way_err("speaksFrom names an empty source"));
+            return Err("speaksFrom names an empty source".into());
         }
         if self.questions.is_empty() {
-            return Err(way_err("a way asks at least one question"));
+            return Err("a way asks at least one question".into());
         }
         let mut ids = BTreeSet::new();
         for q in &self.questions {
             if !is_slug(&q.id) {
-                return Err(way_err(format!("question id `{}` is not a slug", q.id)));
+                return Err(format!("question id `{}` is not a slug", q.id));
             }
             if !ids.insert(q.id.as_str()) {
-                return Err(way_err(format!("question `{}` is asked twice", q.id)));
+                return Err(format!("question `{}` is asked twice", q.id));
             }
             if q.ask.trim().is_empty() {
-                return Err(way_err(format!("question `{}` asks nothing", q.id)));
+                return Err(format!("question `{}` asks nothing", q.id));
             }
             match (&q.from, &q.not_ours) {
                 (Some(_), Some(_)) => {
-                    return Err(way_err(format!(
+                    return Err(format!(
                         "question `{}` has both `from` and `notOurs`; it is one or the other",
                         q.id
-                    )))
+                    ))
                 }
                 (None, None) => {
-                    return Err(way_err(format!(
+                    return Err(format!(
                         "question `{}` needs `from`, or `notOurs` with a reason",
                         q.id
-                    )))
+                    ))
                 }
                 (Some(from), None) => {
                     let distinct: BTreeSet<&String> = from.iter().collect();
                     if from.is_empty() || distinct.len() != from.len() {
-                        return Err(way_err(format!(
+                        return Err(format!(
                             "question `{}` must name its sources, each once",
                             q.id
-                        )));
+                        ));
                     }
                 }
                 (None, Some(reason)) if reason.trim().is_empty() => {
-                    return Err(way_err(format!(
+                    return Err(format!(
                         "question `{}` says `notOurs` without a reason",
                         q.id
-                    )))
+                    ))
                 }
                 (None, Some(_)) => {}
             }
@@ -219,8 +216,8 @@ impl WayDeclaration {
     }
 
     /// The address of what this way asks. The author's prose is not part of it.
-    pub fn identity_cid(&self) -> Result<Cid> {
-        atom_cid(self)
+    pub fn identity_cid(&self) -> Outcome<Cid> {
+        atom_cid(self).map_err(|e| e.to_string())
     }
 }
 
@@ -234,18 +231,17 @@ pub struct WayDocument {
 
 impl WayDocument {
     /// The frontmatter between the opening `---` and the next one.
-    pub fn frontmatter<'a>(path: &str, text: &'a str) -> Result<&'a str> {
+    pub fn frontmatter<'a>(path: &str, text: &'a str) -> Outcome<&'a str> {
         text.strip_prefix("---\n")
             .and_then(|rest| rest.split_once("\n---\n"))
             .map(|(front, _)| front)
-            .ok_or_else(|| way_err(format!("{path}: a way opens with `---` frontmatter")))
+            .ok_or_else(|| format!("{path}: a way opens with `---` frontmatter"))
     }
 
-    pub fn new(path: &str, text: &str, declaration: WayDeclaration) -> Result<Self> {
-        declaration.validate().map_err(|e| match e {
-            FabricError::InvalidWay(why) => way_err(format!("{path}: {why}")),
-            other => other,
-        })?;
+    pub fn new(path: &str, text: &str, declaration: WayDeclaration) -> Outcome<Self> {
+        declaration
+            .validate()
+            .map_err(|why| format!("{path}: {why}"))?;
         Ok(Self {
             path: path.to_string(),
             text: text.to_string(),
@@ -289,8 +285,8 @@ impl Steward {
     /// # Errors
     ///
     /// When `name` is not a participant who can act.
-    pub fn named(name: &str) -> Result<Self> {
-        parse_acting_participant(name)?;
+    pub fn named(name: &str) -> Outcome<Self> {
+        parse_acting_participant(name).map_err(|e| e.to_string())?;
         Ok(Self(name.to_string()))
     }
 
@@ -494,7 +490,7 @@ pub struct Reading {
 /// # Errors
 ///
 /// When the declaration does not validate or cannot be addressed.
-pub fn read(way: &WayDeclaration, evidence: &Evidence) -> Result<Reading> {
+pub fn read(way: &WayDeclaration, evidence: &Evidence) -> Outcome<Reading> {
     way.validate()?;
     Ok(Reading {
         way: way.id.clone(),

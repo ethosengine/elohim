@@ -49,9 +49,6 @@ pub enum FabricError {
 
     #[error("invalid offer: {0}")]
     InvalidOffer(String),
-
-    #[error("invalid way: {0}")]
-    InvalidWay(String),
 }
 
 pub type Result<T> = std::result::Result<T, FabricError>;

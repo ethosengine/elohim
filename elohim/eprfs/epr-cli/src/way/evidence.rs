@@ -13,11 +13,11 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use cid::Cid;
-use elohim_epr_rea::way::{Evidence, Line, Observed, Source, SourceReading, Standing, Steward};
 use elohim_epr_rea::{FlowEvent, FlowRecord};
 use eprfs_agent::memory::AffiliationStanding;
 use eprfs_core::BlobCid;
 
+use super::fold::{Evidence, Line, Observed, Source, SourceReading, Standing, Steward};
 use crate::flow::memory::offer::{self, OfferState};
 use crate::flow::registers::{self, HabitEntry};
 use crate::flow::{closures, ledger_view, measures, plane, stations};

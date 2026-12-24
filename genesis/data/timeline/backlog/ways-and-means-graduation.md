@@ -39,12 +39,11 @@ The steward ruled on 2026-12-24 to use a schema key now and to revisit what a Wa
 | 13 | A reading over a whole plan, and not one directory | somebody for whom `epr flow stations --sprint --on <plan>` is not enough |
 | 14 | `intervenor_census.py` opens `.epr-meta` as a file, so it misses every rule kept in the directory form (older than this work) | the next change to that census |
 | 15 | Sign a Way: `way@1` in an EPR envelope, saying whose key signed it and whether that device is enrolled. Owned by the CI/CD epic; a working first version is on the branch `lane/ways-and-means-sign` | the signed form that epic's grants and notes will share |
+| 16 | Move the fold into the shared library `elohim/epr-rea` | a second program, such as an app or a node, that reads a Way itself. That move restarts alpha, and rides with a restart that happens anyway |
 
-**What landing the lens costs.** `elohim/epr-rea/src/**` is a declared input of the Edge build
-(`elohim/holochain/build-manifest.json`), though no Edge code calls the fold. Landing `way.rs` there restarts
-the alpha fleet. The push is refused unless a commit message carries `[edge:roll]`.
-Every later repair to the fold there costs another roll. It should ride with one that happens anyway, or the
-fold can sit in `epr-cli`, its only user, which no Edge build reads. The `bundles` change selects the same build.
+**Where the fold lives.** In the `epr` command (`elohim/eprfs/epr-cli/src/way/fold.rs`), its only user. In
+`elohim/epr-rea` every repair to it would restart the alpha fleet, because `elohim/epr-rea/src/**` is a declared
+input of the Edge build and nothing there calls it. The `bundles` change does select that build.
 
 **What row 1 costs today.** Four exhaustive matches: `elohim/epr/src/kind.rs`, `elohim/epr/src/envelope.rs`,
 `elohim-storage/src/services/epr_kind.rs` and `manifest_registry.rs`. Three string parsers that refuse an

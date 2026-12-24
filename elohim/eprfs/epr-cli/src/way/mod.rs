@@ -8,7 +8,7 @@
 //!
 //! Nothing here writes, connects or decides. A reading is computed each time, says what this
 //! device can see, and opens to the record behind each line. The fold is
-//! [`elohim_epr_rea::way::read`]; `evidence` gathers what it folds.
+//! [`fold::read`]; `evidence` gathers what it folds.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -16,13 +16,12 @@ use std::io::Read as _;
 use std::path::{Component, Path, PathBuf};
 use std::process::ExitCode;
 
-use elohim_epr_rea::way::{self, Drift, Reading, Source, Standing, State, Word};
-use elohim_epr_rea::{WayDeclaration, WayDocument};
-
 mod evidence;
+mod fold;
 
 use crate::printable::misleads;
 use evidence::{Gatherer, Scope};
+use fold::{Drift, Reading, Source, Standing, State, WayDeclaration, WayDocument, Word};
 
 const USAGE: &str = "usage: epr way show <dir> [--way <id|file>] [--json]\n       \
                      epr way check <file.way.md>\n       \
@@ -278,7 +277,7 @@ fn show(args: &Args) -> Outcome<ExitCode> {
         .collect();
     let mut gatherer = Gatherer::new(scope);
     let evidence = gatherer.gather(&wanted);
-    let reading = way::read(way.declaration(), &evidence).map_err(|e| e.to_string())?;
+    let reading = fold::read(way.declaration(), &evidence)?;
     if args.json {
         let out = serde_json::json!({
             "readingVersion": READING_VERSION,
@@ -478,7 +477,7 @@ fn diff(args: &Args) -> Outcome<ExitCode> {
         }
     }
     let names: Vec<String> = makes.iter().map(evidence::Made::name).collect();
-    let drift = way::drift(&names, &follows);
+    let drift = fold::drift(&names, &follows);
     if args.json {
         let out = serde_json::json!({
             "scope": rel, "device": device.manifest.to_string(), "drift": drift,
