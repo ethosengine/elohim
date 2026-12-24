@@ -91,9 +91,13 @@ Over generations, the hope is that money plays a smaller part in deciding who ca
 
 The epic’s 20% competitive discount is a separate ambition. The special in the customer story falls by about 10%.
 
+## 8. Emergency assistance without tokens — author decision
+
+The universal dignity floor guarantees access to emergency assistance regardless of network membership, identity claims, token balance or contribution history. In [Tanya’s story](../../../content/elohim-protocol/value_scanner/vulnerable_temporary/README.md), the family receives dinner on arrival. Recognizing care can deepen reciprocity. It never determines who gets through the door.
+
 ### Two more checks before a pilot
 
-Make emergency information available without a token balance. Tanya’s safety should never depend on whether someone witnessed her work. Show a household what support is actually funded before offering to cover a purchase. A scarce meal fund needs a public rule for shortfalls and a private way to request help.
+Show a household what support is actually funded before offering to cover a purchase. A scarce meal fund needs a public rule for shortfalls and a private way to request help.
 
 For Gertrude, start the recovery clock when she asks for help. Include time waiting for people. Report the time spent on the phone separately. Under that rule the twenty-minute wait misses the five-minute goal, even if the steps on screen take four minutes. Keep the story as a test case until the author settles the timing.
 
