@@ -34,10 +34,11 @@ The steward ruled on 2026-12-24 to use a schema key now and to revisit what a Wa
 | 8 | Drop the app list from the root `Jenkinsfile` and read `bundles` instead | an app build that happens anyway. The list also holds a check path and a heading for each server bundle, which `bundles` has no place for: keep those two there, or widen the schema in the same change |
 | 9 | An offer made to a person or a household, and not only to a `service:` | the first group that wants its invitations read this way |
 | 10 | A `red` habit means both "it broke" and "its whole proof is not reached yet", and a reading prints both as not holding | habits that declare which one they mean (raised by the CI/CD epic session) |
-| 11 | Carry a signed Way to the person's other devices (step 2) | somebody who wants to read with it there |
+| 11 | Carry a signed Way to the person's other devices (step 2) | row 15, and somebody who wants to read with it there |
 | 12 | An approval that carries a signature, so that `tended` rests on more than a name in a local record | flow records that can be signed |
 | 13 | A reading over a whole plan, and not one directory | somebody for whom `epr flow stations --sprint --on <plan>` is not enough |
 | 14 | `intervenor_census.py` opens `.epr-meta` as a file, so it misses every rule kept in the directory form (older than this work) | the next change to that census |
+| 15 | Sign a Way: `way@1` in an EPR envelope, saying whose key signed it and whether that device is enrolled. Owned by the CI/CD epic; a working first version is on the branch `lane/ways-and-means-sign` | the signed form that epic's grants and notes will share |
 
 **What landing the lens costs.** `elohim/epr-rea/src/**` is a declared input of the Edge build
 (`elohim/holochain/build-manifest.json`), though no Edge code calls the fold. Landing `way.rs` there restarts

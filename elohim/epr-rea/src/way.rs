@@ -31,9 +31,6 @@ use crate::model::atom_cid;
 
 /// The one declaration version this reader understands.
 pub const WAY_VERSION: u32 = 1;
-/// The schema key a signed way carries while it has no `EprKind` of its own.
-pub const WAY_SCHEMA_KEY: &str = "way@1";
-
 /// The kinds of record a question may be answered from. Closed on purpose: a way names what it
 /// wants to know and never how to fetch it, so it can carry no query, path or code.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -221,7 +218,7 @@ impl WayDeclaration {
             .collect()
     }
 
-    /// The address of what this way asks. The author's prose and signature are not part of it.
+    /// The address of what this way asks. The author's prose is not part of it.
     pub fn identity_cid(&self) -> Result<Cid> {
         atom_cid(self)
     }

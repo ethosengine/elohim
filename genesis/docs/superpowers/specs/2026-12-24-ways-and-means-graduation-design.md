@@ -22,8 +22,8 @@ cites: []
 
 The lens in `2026-12-24-ways-and-means-lens-design.md` is useful on one device. This document says what
 would have to be true for it to become something more, who agrees at each step, and what a
-practitioner receives. Step 1 is built. For step 2 a Way can be
-signed, and nothing yet carries it to another device. Steps 3 to 6 are designed and not built.
+practitioner receives. Step 1 is built. Step 2 waits for
+signing, which the CI/CD epic owns. Steps 3 to 6 are designed and not built.
 
 ## 1. Where the root is
 
@@ -103,9 +103,6 @@ thing with you, and did not write the Way, says it stands.
 Every field in the example below is required, except that `notOurs` may stand in place of `from`. `id` is a short
 name of your choosing in lower case, with hyphens if you like; the file need not be named after it. `wayVersion` is
 always 1. Any other field is refused.
-
-`epr way check` also says whether this device keeps a signature over your text. None is normal. Signing records which
-device wrote it, and gives it no more weight.
 
 A minimal Way:
 

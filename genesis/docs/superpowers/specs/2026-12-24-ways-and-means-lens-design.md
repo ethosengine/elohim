@@ -164,18 +164,16 @@ see, not what the network holds.
 
 ```
 epr way show <dir> [--way <id|file>] [--json]
-epr way check <file.way.md | signed file>
-epr way sign <file.way.md>
+epr way check <file.way.md>
 epr way diff <dir> [--json]
 ```
 
 `show` uses the nearest Way unless told otherwise. `check` validates a Way and names unknown sources.
 `diff` compares what a scope declares with what this device follows and has installed, and prints the
-`epr device follow …` line a person could run. It does not run it. These three are reads, and
+`epr device follow …` line a person could run. It does not run it. All three are reads, and
 their exit code means "could it be read", not "is it good".
 
-`sign` is the one that writes. It signs the author's exact file with this device's key and keeps the result
-beside the device's own records, reaching nobody. It never makes a key in order to sign.
+**Signing: later, owned by the CI/CD epic** (the steward's ruling, 2026-12-24).
 
 All of them take `--root <checkout>` and `--ledger <checkout>`. The files come from the first. Runs, notes and
 affiliations are kept in one checkout's untracked ledger, so from a second worktree they come from
@@ -188,16 +186,16 @@ used and names any it eclipsed, and a Way's own words are printed as its author'
 ## 6. Local-first reading
 
 Local-first says where the hands work. It does not say where authority begins. Alone, a person can
-read, draft and sign. Alone, nobody can give their own work standing, and that is not a gap in the
+read and draft. Alone, nobody can give their own work standing, and that is not a gap in the
 design: it is the part that belongs to others.
 
-- **Alone, key on the device:** everything here works, signing a Way included.
-- **Alone, key held by a doorway:** reading, drafting and checking work. Signing waits for the doorway,
-  and the person is told the Way is not saved to their account.
+- **Alone, key on the device:** everything here works.
+- **Alone, key held by a doorway:** the same. The draft is a file on the device, and the person is told it is
+  not saved to their account.
 - **Alone, no key:** reads any published Way the device holds. Nothing is kept past the visit.
-- **Working version:** the author's alone, a file in their tree. Signing fixes a version.
-- **Each kind of state:** the reading is shown here and not kept; the draft is working; the signed
-  Way is published at `private`.
+- **Working version:** the author's alone, a file in their tree.
+- **Each kind of state:** the reading is shown here and not kept; the draft is working. Nothing
+  here is published.
 - **Arrivals:** another own device adds its evidence and learns nothing new, being the same person.
   Another person can add a Way of their own and learns only what they were sent. A doorway adds
   reach and can see what passes through it. Without any of them, reading still works.
@@ -207,7 +205,7 @@ design: it is the part that belongs to others.
 
 Back-fill check. (1) With every doorway deleted, the person's device runs all of §5. (2) Closed
 mid-change with no network, the draft is the file on disk. (3) The first thing that waits on someone
-else is a Steward's approval for a collective to take a Way up; the signed Way is ready before that.
+else is a Steward's approval for a collective to take a Way up; the Way itself is written before that.
 
 ## 7. P2P design gate
 
@@ -221,8 +219,7 @@ else is a Steward's approval for a collective to take a Way up; the signed Way i
   (boundaries 2 and 6).
 
 ### Entity: Way
-- **Classification:** not published in this slice: a working version in the author's tree, then a
-  signed EPR at `private`. Published for others it is Notarized (A).
+- **Classification:** not published in this slice: a working version in the author's tree. Published for others it is Notarized (A).
 - **Justification:** once people rely on a Way, a silent change to its questions would mislead them.
 - **Standing:** a signed Way is `proposed`. It becomes active for a collective when a Steward who did
   not write it approves, and stops when one withdraws. No signature, key or device confers that.
@@ -234,7 +231,7 @@ else is a Steward's approval for a collective to take a Way up; the signed Way i
 - **Address strategy:** content-derived. Declaration CID (what it says) and signed EPR CID (who
   published it) are separate. Which version applies is declared by whoever uses it, not the newest.
 - **Transport affinity:** `auto`; a Way is a few kilobytes.
-- **Source of truth:** the author's file, then the signed EPR; the DHT from the published step on.
+- **Source of truth:** the author's file; the DHT from the published step on.
 - **Integrity zome:** `content_store_integrity`, existing content entry. DNA-hash-NEUTRAL.
 - **Coordinator:** the existing content create function; it returns an entry hash. No new function.
 - **Projections:** the existing content projection. Automerge tier: `unresolved — reach vocabulary in
@@ -262,14 +259,15 @@ records are fetched); C13 n-a; C14 answered (gaps are listed).
 
 ## 9. The EPR form
 
+Not built here: it comes with signing. What is settled is the kind and the couplings.
+
 `EprKind::Content` with schema key `way@1`, as `elohim/ark/core/src/candidate.rs` does for release
 candidates. `Content` requires all three coupling legs, and all are derived: knowledge from the
 questions, value from the sources it reads, governance from the collective it sits in, whose stewards are
 plural and on record. The signer is named as the signer and not as the steward.
 Its own `EprKind` is a recorded question (backlog `ways-and-means-graduation`), not a plan.
 
-Storage ingest checks only the shape of a signature, so the reader verifies key, address, signer, payload and
-the two couplings it can derive. The governance coupling is checked for presence only.
+Storage ingest checks only the shape of a signature, so whoever adds signing must verify the rest on reading.
 
 ## 10. What this leaves alone
 

@@ -879,35 +879,6 @@ fn reading_twice_says_the_same_and_leaves_nothing_behind() {
 }
 
 #[test]
-fn a_signature_says_which_device_spoke_and_gives_no_standing() {
-    let fixture = Fixture::new();
-    let way = ".epr-meta/ways/common-life.way.md";
-
-    // No key: nothing is signed, and no key is made to sign with.
-    let refused = fixture.epr(&["sign", way]);
-    assert!(!refused.status.success());
-    let why = String::from_utf8_lossy(&refused.stderr);
-    assert!(why.contains("Nothing was signed"), "{why}");
-    assert!(!fixture.home.path().join("seed").exists());
-
-    let key = device_key::DeviceKey::load_or_generate(&fixture.home.path().join("seed")).unwrap();
-    let signed = fixture.ok(&["sign", way]);
-    assert!(signed.contains(&key.did_key()), "{signed}");
-    let checked = fixture.ok(&["check", way]);
-    assert!(checked.contains("not a steward's word"), "{checked}");
-    assert!(checked.contains("this device's own key"), "{checked}");
-
-    write(
-        fixture.root(),
-        way,
-        &COMMON.replace("Why we ask.", "Why we ask now."),
-    );
-    assert!(fixture
-        .ok(&["check", way])
-        .contains("keeps no signature over this text"));
-}
-
-#[test]
 fn the_top_of_a_repository_is_read_with_its_own_collective() {
     let fixture = Fixture::new();
     write(

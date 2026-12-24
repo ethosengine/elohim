@@ -12,8 +12,8 @@ status: red
 active: false
 checks:
   - "cargo test -p elohim-epr-rea --lib way:: (the fold: every answer state, whose word a line rests on, two ways over one record, no score in the output)"
-  - "cargo test -p elohim-epr-cli --features blob-store --test way (the command over real directories: missing, unreadable, failed and borrowed promises, new files, newer runs, limits nobody hears, a withdrawal and who made it, a signature that gives no standing, a read that leaves nothing behind)"
-  - "cargo test -p elohim-epr-cli --features blob-store --lib way:: (arguments refused by name; record text cannot pass for a line of its own; a signed way verifies or is refused)"
+  - "cargo test -p elohim-epr-cli --features blob-store --test way (the command over real directories: missing, unreadable, failed and borrowed promises, new files, newer runs, limits nobody hears, a withdrawal and who made it, a read that leaves nothing behind)"
+  - "cargo test -p elohim-epr-cli --features blob-store --lib way:: (arguments refused by name; record text cannot pass for a line of its own)"
 first_move: >-
   Wire the steps of way-reads-the-whole.feature, which is still @wip, so a person's reading is proved
   end to end and not only by the crates' own tests.
@@ -54,3 +54,6 @@ mended: a failed gate still left its promise reading green from the directory ab
 this one read as having no gate. A run also stops speaking once a file its gate declares as input changes.
 Starting point for the design's own stopping rule: `genesis/orchestrator` leaves
 3 of 9 questions open, `app/lamad` 6 of 9.
+
+DELTA 2026-12-24 (still RED): `epr way sign` was lifted out. The steward ruled that signing is the CI/CD epic's
+work and its call, and that epic chose to add it later, on the signed form its grants and notes will share.

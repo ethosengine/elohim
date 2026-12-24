@@ -1833,22 +1833,14 @@ habits:
     active: false
     checks:
       - "cargo test -p elohim-epr-rea --lib way:: (the fold: every answer state, whose word a line rests on, two ways over one record, no score in the output)"
-      - "cargo test -p elohim-epr-cli --features blob-store --test way (the command over real directories: missing, unreadable, failed and borrowed promises, new files, newer runs, limits nobody hears, a withdrawal and who made it, a signature that gives no standing, a read that leaves nothing behind)"
-      - "cargo test -p elohim-epr-cli --features blob-store --lib way:: (arguments refused by name; record text cannot pass for a line of its own; a signed way verifies or is refused)"
+      - "cargo test -p elohim-epr-cli --features blob-store --test way (the command over real directories: missing, unreadable, failed and borrowed promises, new files, newer runs, limits nobody hears, a withdrawal and who made it, a read that leaves nothing behind)"
+      - "cargo test -p elohim-epr-cli --features blob-store --lib way:: (arguments refused by name; record text cannot pass for a line of its own)"
     evidence: >
-      DELTA 2026-12-24 (still RED: two reviews found it broken again, and it is repaired): one review by this session's
-      readers and one by the CI/CD epic's session, each finding tried by a sceptic. Lines said more than their records:
-      a new uncommitted file did not count as a change, so a stale run read as shown; a newer failed run was dropped
-      without a word; "no gate covers it" and "nobody is named to hear it" were printed where records said otherwise; an
-      unreadable manifest read open. Each now has a test over a real repository, and writing them found one more: an edit
-      to the first file listed was missed. A second look by the same peer found the repair short in two places, now
-      mended: a failed gate still left its promise reading green from the directory above, and a repository kept inside
-      this one read as having no gate. A run also stops speaking once a file its gate declares as input changes.
-      Starting point for the design's own stopping rule: `genesis/orchestrator` leaves
-      3 of 9 questions open, `app/lamad` 6 of 9.
-    evidence-fingerprint: sha256:9b837a284c7ce5e4
-    evidence-bytes: 2625
-    evidence-entries: 3
+      DELTA 2026-12-24 (still RED): `epr way sign` was lifted out. The steward ruled that signing is the CI/CD epic's
+      work and its call, and that epic chose to add it later, on the signed form its grants and notes will share.
+    evidence-fingerprint: sha256:cd3efe700d3a908e
+    evidence-bytes: 2846
+    evidence-entries: 4
     first_move: >-
       Wire the steps of way-reads-the-whole.feature, which is still @wip, so a person's reading is proved
       end to end and not only by the crates' own tests.

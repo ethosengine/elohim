@@ -3,16 +3,16 @@
 //! - `show <dir>` answers the Way's questions from records this device already holds.
 //! - `check <file>` says whether a `.way.md` file is one, and which of its sources this reader
 //!   knows.
-//! - `sign <file>` signs a way as this device and keeps it here. A signature is not standing.
 //! - `diff <dir>` compares what the directory makes with what this device follows and runs, and
 //!   prints the command a person would run. It runs none.
 //!
-//! Only `sign` writes, and nothing here connects or decides. A reading is computed each time, says what this
+//! Nothing here writes, connects or decides. A reading is computed each time, says what this
 //! device can see, and opens to the record behind each line. The fold is
 //! [`elohim_epr_rea::way::read`]; `evidence` gathers what it folds.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
+use std::io::Read as _;
 use std::path::{Component, Path, PathBuf};
 use std::process::ExitCode;
 
@@ -20,20 +20,20 @@ use elohim_epr_rea::way::{self, Drift, Reading, Source, Standing, State, Word};
 use elohim_epr_rea::{WayDeclaration, WayDocument};
 
 mod evidence;
-mod sign;
 
 use crate::printable::misleads;
 use evidence::{Gatherer, Scope};
 
 const USAGE: &str = "usage: epr way show <dir> [--way <id|file>] [--json]\n       \
-                     epr way check <file.way.md | signed file>\n       \
-                     epr way sign <file.way.md>\n       \
+                     epr way check <file.way.md>\n       \
                      epr way diff <dir> [--json]\n       \
                      (each takes --root <checkout> and --ledger <checkout>)\n\
                      A reading covers one directory. How far a plan has come, across all it touches: \
                      epr flow stations --sprint --on <plan>";
 const WAYS: &str = ".epr-meta/ways";
 const SUFFIX: &str = ".way.md";
+/// A way is a page of text. Anything far larger is not one.
+const MAX_BYTES: usize = 256 * 1024;
 /// The way read when a directory holds several and the reader names none. A starting place only:
 /// the reading names the others.
 const FIRST: &str = "common-life";
@@ -84,7 +84,6 @@ pub fn run(raw: &[String]) -> Outcome<ExitCode> {
     match args.verb.as_str() {
         "show" => show(&args),
         "check" => check(&args),
-        "sign" => sign_way(&args),
         "diff" => diff(&args),
         "help" | "--help" | "-h" => {
             println!("{USAGE}");
@@ -150,9 +149,27 @@ fn scope_of(args: &Args) -> Outcome<Scope> {
     Ok(Scope { root, ledger, rel })
 }
 
+/// A file's bytes, refused before they are held when there are more than a way holds.
+fn bounded(path: &Path) -> Outcome<Vec<u8>> {
+    let mut bytes = Vec::new();
+    if !std::fs::metadata(path)
+        .map_err(|e| e.to_string())?
+        .is_file()
+    {
+        return Err("it is not a file".into());
+    }
+    std::fs::File::open(path)
+        .and_then(|file| file.take(MAX_BYTES as u64 + 1).read_to_end(&mut bytes))
+        .map_err(|e| e.to_string())?;
+    if bytes.len() > MAX_BYTES {
+        return Err("it is too large to be a way".into());
+    }
+    Ok(bytes)
+}
+
 fn load(root: &Path, path: &Path) -> Outcome<WayDocument> {
     let shown = path.strip_prefix(root).unwrap_or(path).to_string_lossy();
-    let text = sign::bounded(path, sign::MAX_BYTES)
+    let text = bounded(path)
         .and_then(|bytes| String::from_utf8(bytes).map_err(|e| e.to_string()))
         .map_err(|e| format!("{shown}: {e}"))?;
     document(&shown, &text)
@@ -423,23 +440,9 @@ fn check(args: &Args) -> Outcome<ExitCode> {
     let root = root_of(args)?;
     let path = named_file(&root, target);
     if !target.ends_with(SUFFIX) {
-        let signed = sign::read(&path)?;
-        describe(&signed.way)?;
-        println!("{}", plain(&signed_words(&signed)));
-        return Ok(ExitCode::SUCCESS);
+        return Err(format!("{target}: a way's file name ends in {SUFFIX}"));
     }
-    let way = load(&root, &path)?;
-    describe(&way)?;
-    let (signed, refused) = sign::kept_for(&ledger_of(args, &root)?, &way);
-    for one in &signed {
-        println!("{}", plain(&signed_words(one)));
-    }
-    for why in &refused {
-        println!("  a kept signature does not verify: {}", plain(why));
-    }
-    if signed.is_empty() {
-        println!("  this device keeps no signature over this text");
-    }
+    describe(&load(&root, &path)?)?;
     Ok(ExitCode::SUCCESS)
 }
 
@@ -458,65 +461,6 @@ fn describe(way: &WayDocument) -> Outcome<()> {
         );
     }
     Ok(())
-}
-
-fn signed_words(signed: &sign::Signed) -> String {
-    let ours = crate::device_key::resolve_path()
-        .ok()
-        .and_then(|at| crate::device_key::DeviceKey::load(&at).ok())
-        .is_some_and(|key| key.did_key() == signed.device);
-    format!(
-        "  signed by {} {} ({}), and dated {} by its signer. That says which key spoke; it is not \
-         a steward's word, nobody is bound by it, and the collective it names was not checked.",
-        if ours {
-            "this device's own key"
-        } else {
-            "a key that is not this device's"
-        },
-        signed.device,
-        signed.cid,
-        signed.at.to_rfc3339()
-    )
-}
-
-fn sign_way(args: &Args) -> Outcome<ExitCode> {
-    let target = args.target.as_deref().ok_or(USAGE)?;
-    if !target.ends_with(SUFFIX) {
-        return Err(format!("{target}: a way's file name ends in {SUFFIX}"));
-    }
-    let root = root_of(args)?;
-    let home = ledger_of(args, &root)?;
-    let way = load(&root, &named_file(&root, target))?;
-    let place = Path::new(way.path())
-        .parent()
-        .unwrap_or_else(|| Path::new(""))
-        .to_string_lossy();
-    let collective = crate::flow::memory::offer::tending_collective(&root, &place)
-        .map_err(|e| e.to_string())?
-        .reference
-        .cid;
-    let collective = cid::Cid::try_from(collective.as_str()).map_err(|e| e.to_string())?;
-    let at = crate::device_key::resolve_path().map_err(|e| e.to_string())?;
-    // `load` and not `open`: signing with a key made this second would name a device nobody knows.
-    let key = crate::device_key::DeviceKey::load(&at).map_err(|e| {
-        format!(
-            "this device has no key it can sign with ({}: {e}). Nothing was signed. If somebody \
-             else holds your key, signing waits until they can be reached; the file is unchanged.",
-            at.display()
-        )
-    })?;
-    let epr = sign::sign(&way, collective, &key, chrono::Utc::now())?;
-    // Read it back the way a stranger would before saying it is signed.
-    sign::verify(&epr)?;
-    let path = sign::keep(&home, &epr)?;
-    let signed = sign::read(&path)?;
-    println!(
-        "{}: signed and kept on this device",
-        plain(&way.declaration().id)
-    );
-    println!("{}", plain(&signed_words(&signed)));
-    println!("  {}", plain(&path.to_string_lossy()));
-    Ok(ExitCode::SUCCESS)
 }
 
 fn diff(args: &Args) -> Outcome<ExitCode> {
