@@ -1844,22 +1844,14 @@ mod tests {
         use diesel::connection::SimpleConnection;
 
         let mut conn = test_conn();
-        // Walk back to the schema before this change.
-        let mut reverted = false;
-        for _ in 0..8 {
-            let version = conn
-                .revert_last_migration(MIGRATIONS)
-                .expect("revert")
-                .to_string();
-            if version.starts_with("20261013143107") {
-                reverted = true;
-                break;
-            }
-        }
-        assert!(
-            reverted,
-            "the backoff migration must be among the latest eight"
-        );
+        // Walk back to the schema before this change, however many migrations came after it. With
+        // none left to revert, the revert itself fails.
+        while !conn
+            .revert_last_migration(MIGRATIONS)
+            .expect("the backoff migration is among those applied")
+            .to_string()
+            .starts_with("20261013143107")
+        {}
         conn.batch_execute(
             "INSERT INTO acquisition_pins (head_ref, status, updated_at) VALUES
                  ('old-retired', 'retired', '2026-10-13T06:30:00Z'),
