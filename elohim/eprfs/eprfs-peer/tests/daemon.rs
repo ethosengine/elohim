@@ -3515,6 +3515,10 @@ struct Desk {
     /// How many questions, from the first, may have their answer. Each answer is chosen when the
     /// question comes.
     released: std::sync::atomic::AtomicUsize,
+    /// The number of one question whose answer waits although it was released, or 0.
+    late: std::sync::atomic::AtomicUsize,
+    /// Whether every other request, so each fold, waits.
+    folds_wait: std::sync::atomic::AtomicBool,
 }
 
 impl Desk {
@@ -3561,7 +3565,9 @@ impl DeskTier {
                 .desk
                 .asked
                 .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            while self.desk.released.load(std::sync::atomic::Ordering::SeqCst) < number {
+            while self.desk.released.load(std::sync::atomic::Ordering::SeqCst) < number
+                || self.desk.late.load(std::sync::atomic::Ordering::SeqCst) == number
+            {
                 tokio::time::sleep(Duration::from_millis(20)).await;
             }
             let head = match reply {
@@ -3577,6 +3583,13 @@ impl DeskTier {
             let length = u32::try_from(body.len()).expect("a short answer");
             [&length.to_be_bytes()[..], &body].concat()
         } else {
+            while self
+                .desk
+                .folds_wait
+                .load(std::sync::atomic::Ordering::SeqCst)
+            {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
             let connection = onward
                 .get_or_try_init(|| async {
                     self.dial
@@ -3729,6 +3742,8 @@ async fn with_siblings_by_hand(
             reply: Mutex::new(Reply::NoHead),
             asked: Default::default(),
             released: usize::MAX.into(),
+            late: Default::default(),
+            folds_wait: Default::default(),
         });
         let asked = DeskTier {
             desk: desk.clone(),
@@ -4025,12 +4040,15 @@ async fn a_new_root_is_folded_asked_about_once_and_settled() {
 /// The answer may have been chosen before that head, so it says nothing about its root.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_head_with_another_root_heard_before_the_answer_keeps_the_mark() {
-    let (a, daemon, [b, _c]) = with_siblings_by_hand(|a, [b, _]| recorded(a, b, true)).await;
+    let (a, daemon, [b, _c]) = with_siblings_by_hand(|a, [b, _]| {
+        recorded(a, b, true);
+        b.desk.release(0);
+        b.answers(5, &b.root());
+    })
+    .await;
     let root = b.root();
-    b.desk.release(0);
-    b.answers(5, &root);
-    b.says(5, &root).await;
     eventually("the question is out", || b.desk.asked() == 1).await;
+    b.says(5, &root).await;
     // Ignored by its number, so the recorded root stays the one the question was about.
     b.says(3, &unserved("another root")).await;
     eventually("the other head is heard", || {
@@ -4049,7 +4067,7 @@ async fn a_head_with_another_root_heard_before_the_answer_keeps_the_mark() {
     daemon.shutdown().await;
 }
 
-/// Each device begins marked, and a head on the recorded root brings the question.
+/// Each device begins marked, so it is asked at the start.
 #[tokio::test(flavor = "multi_thread")]
 async fn each_answer_does_what_it_says_and_no_more() {
     type Answer = fn(&ByHand) -> Reply;
@@ -4125,9 +4143,6 @@ async fn each_answer_does_what_it_says_and_no_more() {
             }
         })
         .await;
-        for sibling in &siblings {
-            sibling.says(1, &sibling.root()).await;
-        }
         let failures: u64 = pair.iter().map(|case| case.3).sum();
         eventually("both are asked", || {
             siblings.iter().all(|sibling| sibling.desk.asked() >= 1)
@@ -4287,11 +4302,13 @@ async fn says_until(b: &ByHand, seq: u64, root: &eprfs_core::BlobCid, done: impl
 
 #[tokio::test(flavor = "multi_thread")]
 async fn an_answer_from_before_the_device_left_and_returned_settles_nothing() {
-    let (a, daemon, [b, _c]) = with_siblings_by_hand(|a, [b, _]| recorded(a, b, true)).await;
+    let (a, daemon, [b, _c]) = with_siblings_by_hand(|a, [b, _]| {
+        recorded(a, b, true);
+        b.desk.release(0);
+        b.answers(2, &b.root());
+    })
+    .await;
     let root = b.root();
-    b.desk.release(0);
-    b.answers(2, &root);
-    b.says(2, &root).await;
     eventually("the first question is out", || b.desk.asked() == 1).await;
     let rows = std::fs::read_to_string(a.roster_path()).unwrap();
     let did = b.device.did.clone();
@@ -4372,11 +4389,13 @@ async fn a_device_dropped_while_the_daemon_was_down_is_forgotten_and_marked_at_t
 /// B answered the first question with a root that A has heard nothing of, and that answer is slow.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_late_answer_with_another_root_keeps_the_mark() {
-    let (a, daemon, [b, _c]) = with_siblings_by_hand(|a, [b, _]| recorded(a, b, true)).await;
+    let (a, daemon, [b, _c]) = with_siblings_by_hand(|a, [b, _]| {
+        recorded(a, b, true);
+        b.desk.release(0);
+        b.answers(9, &unserved("a root with a stop"));
+    })
+    .await;
     let root = b.root();
-    b.desk.release(0);
-    b.answers(9, &unserved("a root with a stop"));
-    b.says(2, &root).await;
     eventually("the first question is out", || b.desk.asked() == 1).await;
     let rows = std::fs::read(a.roster_path()).unwrap();
     write_atomically(&a.roster_path(), b"not a roster\n");
@@ -4399,14 +4418,83 @@ async fn a_late_answer_with_another_root_keeps_the_mark() {
     daemon.shutdown().await;
 }
 
+/// The first question was asked before the roster failed for a moment, and the second one settled B.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_late_answer_with_another_root_marks_a_settled_device() {
+    let (a, daemon, [b, _c]) = with_siblings_by_hand(|a, [b, _]| {
+        recorded(a, b, true);
+        b.desk.late.store(1, std::sync::atomic::Ordering::SeqCst);
+        b.answers(9, &unserved("a root with a stop"));
+    })
+    .await;
+    eventually("the first question is out", || b.desk.asked() == 1).await;
+    b.answers(1, &b.root());
+    let rows = std::fs::read(a.roster_path()).unwrap();
+    write_atomically(&a.roster_path(), b"not a roster\n");
+    eventually("A admits nobody", || {
+        daemon.recovery_status().devices.is_empty()
+    })
+    .await;
+    write_atomically(&a.roster_path(), &rows);
+    settled(&a, &b).await;
+    assert_eq!(b.desk.asked(), 2);
+    b.desk.answer(Reply::Refuse);
+    b.desk.late.store(0, std::sync::atomic::Ordering::SeqCst);
+    eventually("the late answer marks it", || is_marked(&a, &b)).await;
+    daemon.shutdown().await;
+}
+
+/// The fold is of the root that is recorded already, so only the running fold, and then the coverage
+/// it writes, say that the first answer came too early.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_answer_from_before_the_end_of_a_fold_of_the_same_root_settles_nothing() {
+    for during in [true, false] {
+        let (a, daemon, [b, _c]) = with_siblings_by_hand(|a, [b, _]| {
+            recorded(a, b, true);
+            b.desk.release(0);
+            b.answers(1, &b.root());
+            // A's log has fewer rows of B than were counted, so the next head lists the whole tree.
+            let mut table = a.table();
+            let head = table.devices.get_mut(&b.device.did).unwrap();
+            head.coverage.as_mut().unwrap().events = 9;
+            table.save(a.state.path()).unwrap();
+        })
+        .await;
+        eventually("the question is out", || b.desk.asked() == 1).await;
+        let folds_wait = |wait| {
+            let flag = &b.desk.folds_wait;
+            flag.store(wait, std::sync::atomic::Ordering::SeqCst);
+        };
+        folds_wait(true);
+        b.says(2, &b.root()).await;
+        eventually("the fold runs", || daemon.fold_stats().relists == 1).await;
+        if during {
+            b.desk.release(1);
+            a_moment().await;
+            assert!(is_marked(&a, &b), "the fold still runs");
+            assert_eq!(a.table().devices[&b.device.did].seq, 1);
+        }
+        folds_wait(false);
+        heard_whole(&a, &b, 2).await;
+        b.desk.release(1);
+        eventually("it is asked again", || b.desk.asked() == 2).await;
+        a_moment().await;
+        assert!(is_marked(&a, &b), "during the fold: {during}");
+        b.desk.release(usize::MAX);
+        settled(&a, &b).await;
+        daemon.shutdown().await;
+    }
+}
+
 /// The fold wanted a question while another was out. No head follows, and it is asked all the same.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_question_wanted_while_another_is_out_is_asked_after_it() {
-    let (a, daemon, [b, _c]) = with_siblings_by_hand(|a, [b, _]| recorded(a, b, true)).await;
-    let first = b.root();
-    b.desk.release(0);
-    b.answers(2, &first);
-    b.says(2, &first).await;
+    let (a, daemon, [b, _c]) = with_siblings_by_hand(|a, [b, _]| {
+        recorded(a, b, true);
+        b.desk.release(0);
+        b.answers(2, &b.root());
+    })
+    .await;
     eventually("the first question is out", || b.desk.asked() == 1).await;
     b.checkout
         .append(berth_event("release", "cargo", "s", "2.0"));
@@ -4496,27 +4584,71 @@ async fn a_device_that_cannot_project_its_log_does_not_say_which_root_is_its_lat
     daemon.shutdown().await;
 }
 
-/// The numbers of an older table can agree and hide a doubt, so every device begins marked, and a
-/// device that is away stays so.
+/// The numbers of an older table can agree and hide a doubt, so every device begins marked. B sends no
+/// head, and is asked all the same. A device that does not answer stays marked.
 #[tokio::test(flavor = "multi_thread")]
 async fn at_the_first_start_every_recorded_device_is_marked_until_it_answers() {
     let (a, daemon, [b, c]) = with_siblings_by_hand(|a, siblings| {
         for sibling in siblings {
             recorded(a, sibling, false);
+            sibling.desk.release(0);
         }
+        let [b, c] = siblings;
+        b.answers(1, &b.root());
+        c.desk.answer(Reply::Refuse);
         let mut table = a.table();
         table.channel.unsettled = None;
         table.save(a.state.path()).unwrap();
     })
     .await;
     assert!(is_marked(&a, &b) && is_marked(&a, &c));
-    let root = b.root();
-    b.answers(1, &root);
-    b.says(1, &root).await;
+    b.desk.release(usize::MAX);
+    c.desk.release(usize::MAX);
     settled(&a, &b).await;
+    eventually("C is asked", || c.desk.asked() >= 1).await;
     a_moment().await;
-    assert!(is_marked(&a, &c), "it has said nothing");
-    assert_eq!((b.desk.asked(), c.desk.asked()), (1, 0));
+    assert!(is_marked(&a, &c));
+    assert_eq!(b.desk.asked(), 1);
+    daemon.shutdown().await;
+}
+
+/// B is there and could not confirm yet. Its heads do not arrive here, and C's go on arriving.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_device_that_had_no_head_yet_is_asked_again_without_a_head_of_its() {
+    let (a, daemon, [b, c]) = with_siblings_by_hand(|a, [b, _]| recorded(a, b, true)).await;
+    eventually("it is asked", || b.desk.asked() == 1).await;
+    a_moment().await;
+    assert_eq!(b.desk.asked(), 1, "not before the wait is over");
+    b.answers(1, &b.root());
+    let root = c.root();
+    says_until(&c, 1, &root, || !is_marked(&a, &b)).await;
+    assert_eq!(b.desk.asked(), 2);
+    daemon.shutdown().await;
+}
+
+/// The policy was read, then replaced, and only then the daemon started.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_policy_replaced_before_the_start_is_in_force_after_it() {
+    let a = device("DeviceA", 1);
+    let key_dir = tempfile::tempdir().expect("key dir");
+    let key = load_key(key_dir.path());
+    let side = Side::new(&[genesis(&a), endpoint_row(&a, &a, &key)]);
+    let file = tempfile::NamedTempFile::new().expect("policy file");
+    let mut cfg = config(&a, &a.did, key, &side, &[&a], vec![], local(free_port()));
+    cfg.policy = Some(file.path().to_path_buf());
+    let old = cfg.rules.digest();
+    let mut replaced = policy();
+    replaced["berth"]["channel"]["crosses"]["gate-verdict@1"] = serde_json::json!(["verdict"]);
+    std::fs::write(file.path(), replaced.to_string()).expect("write policy");
+    let new = Rules::from_policy(&replaced, &eprfs_peer::ShapeRegistry::none())
+        .expect("policy")
+        .digest();
+    assert_ne!(old, new);
+    let daemon = PeerDaemon::start(cfg).await.expect("starts");
+    eventually("the replaced policy is in force", || {
+        side.table().rules.is_some_and(|state| state.digest == new)
+    })
+    .await;
     daemon.shutdown().await;
 }
 
@@ -4562,6 +4694,7 @@ async fn a_refused_record_taken_out_of_nacks_comes_back_while_it_is_offered() {
     };
     for offered in [true, false] {
         if !offered {
+            let said = s.side_b.table().own.unwrap().root;
             write_atomically(
                 &policy_b,
                 &serde_json::to_vec_pretty(&narrow_policy()).unwrap(),
@@ -4569,11 +4702,12 @@ async fn a_refused_record_taken_out_of_nacks_comes_back_while_it_is_offered() {
             let digest = Rules::from_policy(&narrow_policy(), &eprfs_peer::ShapeRegistry::none())
                 .unwrap()
                 .digest();
+            // Its rules are loaded before it announces the root without them, and until then it
+            // answers with the old one.
             eventually("B no longer offers them", || {
-                s.side_b
-                    .table()
-                    .rules
-                    .is_some_and(|rules| rules.digest == digest)
+                let table = s.side_b.table();
+                table.rules.is_some_and(|rules| rules.digest == digest)
+                    && table.own.is_some_and(|own| own.root != said)
             })
             .await;
         }

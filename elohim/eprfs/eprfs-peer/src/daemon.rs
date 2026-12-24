@@ -627,7 +627,6 @@ impl PeerDaemon {
     ) -> Result<PeerDaemon, PeerError> {
         // Taken before the roster is read, so a roster replaced meanwhile is read again.
         let roster_stamp = stamp(&config.roster);
-        let policy_stamp = config.policy.as_deref().and_then(stamp);
         let rows = roster_rows_from_file(&config.roster)?;
         let admission: SharedAdmission = Arc::new(RwLock::new(Admission::from_roster(
             &rows,
@@ -641,11 +640,14 @@ impl PeerDaemon {
         table.begin_unsettled();
         // The roster may have dropped a device while this daemon was down, and the first reload
         // compares with the file as it is now.
-        table.forget_unadmitted(&config.device, |device| {
+        let forgotten = table.forget_unadmitted(&config.device, |device| {
             admission
                 .read()
                 .is_ok_and(|admission| admission.admits_device(device))
         });
+        if !forgotten.is_empty() {
+            (config.log)(&forgot(&forgotten));
+        }
         let flow = crate::open_transport_store(&config.flow_root).map_err(PeerError::FlowStore)?;
         // Rules that differ from the ones the table recorded last relist every sibling once: a
         // leaf refused under the old rules is otherwise never offered again (design §9).
@@ -823,7 +825,7 @@ impl PeerDaemon {
             resubscriptions: 0,
             served_head,
             roster_stamp,
-            policy_stamp,
+            policy_stamp: None,
             flow_stamp: None,
             reproject: true,
             retry: ProjectionRetry::default(),
@@ -1108,6 +1110,14 @@ fn stamp(path: &std::path::Path) -> Stamp {
     Some((meta.len(), meta.modified().ok()?))
 }
 
+fn forgot(devices: &[String]) -> String {
+    format!(
+        "forgot the last head of {} device(s) no longer admitted: {}",
+        devices.len(),
+        devices.join(", ")
+    )
+}
+
 fn index_rebuild_due(
     indexed_once: bool,
     stamp_unchanged: bool,
@@ -1289,7 +1299,9 @@ struct Run {
     resubscriptions: u64,
     served_head: Arc<RwLock<Option<ChannelHead>>>,
     roster_stamp: Stamp,
-    policy_stamp: Stamp,
+    /// The policy file as it was last read here. `None` before the first tick, which reads it again:
+    /// the caller read the rules before this start, and the file may have been replaced or removed.
+    policy_stamp: Option<Stamp>,
     flow_stamp: Stamp,
     /// A changed rule or nack set reprojects even when the flow log itself did not move.
     reproject: bool,
@@ -1768,9 +1780,13 @@ impl Run {
 
     /// `device` itself said that its latest root is another than the recorded one, or did not
     /// confirm it.
-    fn contradicted(&mut self, device: &str) {
-        self.channel.doubt(device);
+    fn contradicted(&mut self, device: &str) -> Result<(), PeerError> {
         self.unclean(device);
+        if self.channel.is_unsettled(device) {
+            return Ok(());
+        }
+        self.channel.doubt(device);
+        self.save()
     }
 
     fn ask_if_marked(&mut self, device: &str) {
@@ -1779,17 +1795,24 @@ impl Run {
         }
     }
 
-    /// Ask again each marked device whose wait after no answer is over.
+    /// Ask each marked device that no question is out to, unless its wait after the last answer is
+    /// not over. So a device that sends no head here is asked too, from the first tick on.
     fn ask_due(&mut self) {
         let now = (self.now)();
         let channel = &self.channel;
         self.ask_again
             .retain(|device, _| channel.is_unsettled(device));
-        let due: Vec<String> = self
-            .ask_again
-            .iter()
-            .filter(|(_, retry)| retry.due(now))
-            .map(|(device, _)| device.clone())
+        let marked = self.channel.table().channel.unsettled.iter().flatten();
+        let due: Vec<String> = marked
+            .filter(|device| {
+                !self.asking.contains_key(*device)
+                    && self
+                        .ask_again
+                        .get(*device)
+                        .is_none_or(|retry| !retry.scheduled() || retry.due(now))
+                    && self.admitted(device)
+            })
+            .cloned()
             .collect();
         for device in due {
             self.ask(&device);
@@ -1825,8 +1848,7 @@ impl Run {
             Some(Some((head, _))) => self.channel.names_another_root(head),
         };
         if against && (admitted || self.channel.last_folded(&device).is_some()) {
-            self.contradicted(&device);
-            self.save()?;
+            self.contradicted(&device)?;
         }
         if !admitted {
             return Ok(());
@@ -1845,35 +1867,31 @@ impl Run {
             }
         };
         let mut again = question.owed;
+        let now = (self.now)();
+        self.ask_again
+            .entry(device.clone())
+            .or_insert_with(|| RetryBackoff::new(ASK_RETRY_FIRST, ASK_RETRY_MAX))
+            .schedule(now);
         match answer {
-            None => {
-                let now = (self.now)();
-                self.ask_again
-                    .entry(device.clone())
-                    .or_insert_with(|| RetryBackoff::new(ASK_RETRY_FIRST, ASK_RETRY_MAX))
-                    .schedule(now);
-            }
-            Some(None) => {
-                // It is there and does not confirm: it has not announced since its start, cannot
-                // project its log, or does not admit this device.
-                self.ask_again.remove(&device);
-            }
+            // No answer, or it is there and does not confirm: it has not announced since its start,
+            // cannot project its log, or does not admit this device.
+            None | Some(None) => {}
             Some(Some((head, bytes))) => {
-                self.ask_again.remove(&device);
                 if against {
                     let newer = self
                         .channel
                         .last_folded(&device)
                         .is_none_or(|(seq, _)| head.seq > seq);
                     if newer {
-                        self.heard(&bytes, (self.now)())?;
+                        self.heard(&bytes, now)?;
                     }
                 } else if question.clean
                     && question.root == head.root
                     && !self.in_flight.contains_key(&device)
                 {
-                    // `clean` alone decides today: whatever moves the recorded root takes it away. The
-                    // root and the running fold are a second line, and no test fails without them.
+                    // A fold of the same root leaves the question clean while it runs, and it can add
+                    // rows. The comparison of the roots is a second line: what moves the recorded
+                    // root makes the question unclean, and no test fails without it.
                     self.channel.settle(&device);
                     self.save()?;
                 } else {
@@ -2007,8 +2025,7 @@ impl Run {
                     matches!(self.heard(&head, now)?, Some(HeadVerdict::Fold))
                 } else {
                     // It is there and does not confirm, as in [`Run::answered`].
-                    self.contradicted(&device);
-                    self.save()?;
+                    self.contradicted(&device)?;
                     false
                 };
                 if folded_new {
@@ -2395,10 +2412,10 @@ impl Run {
             return Ok(());
         };
         let now = stamp(&policy);
-        if now == self.policy_stamp {
+        if self.policy_stamp == Some(now) {
             return Ok(());
         }
-        self.policy_stamp = now;
+        self.policy_stamp = Some(now);
         match Rules::from_policy_file(&policy, &self.config.shapes) {
             Ok(rules) => {
                 // Restored on every policy that reads, a revocation's included.
@@ -3015,11 +3032,7 @@ impl Run {
         if forgotten.is_empty() {
             return Ok(());
         }
-        self.log(&format!(
-            "forgot the last head of {} device(s) no longer admitted: {}",
-            forgotten.len(),
-            forgotten.join(", ")
-        ));
+        self.log(&forgot(&forgotten));
         self.save()
     }
 

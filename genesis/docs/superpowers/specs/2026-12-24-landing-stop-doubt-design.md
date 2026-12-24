@@ -101,7 +101,8 @@ A periodic head on the recorded root marks nothing. It is recorded at once, as t
 ### Ask (one `Head` request, on a task of its own, at most 5 s)
 - After a whole fold, and after each head of A that started no fold, if A is marked.
 - Only if a head of A is recorded, no fold of A runs, and no question to A is out. If one is out, it is **owed**: ask when it returns.
-- After no answer: ask again with a growing wait, only while A is marked. This bounds it; it cannot run in a loop.
+- On every tick, if A is marked and no question to A is out: at once after a start or a new mark, and after an answer that did not settle
+  A with a growing wait (5 s to 10 min). So A is asked although no head of A arrives here. The wait bounds it; it cannot run in a loop.
 - Each question has a number. Only the answer to the question that is out can **settle**, so an answer from before A left the roster and
   returned settles nothing. An answer that does not confirm marks A whatever its number, and makes the question that is out not clean.
   The recorded root must still be the one the question was asked about.
@@ -112,7 +113,7 @@ A periodic head on the recorded root marks nothing. It is recorded at once, as t
 | signed by A, names the recorded root, the question still clean | **settled**: remove the mark, set `advertised[A]` to the recorded `seq`, save |
 | the same, but not clean | nothing; ask again |
 | signed by A, names another root | mark. If its number is above the recorded one, give it to `heard()`, so it is folded now |
-| A answers "no head" | stays marked, or is marked: A is there and does not confirm (it does not admit B, or it has not announced since its start) |
+| A answers "no head" | stays marked, or is marked, and is asked again after the wait: A is there and does not confirm (it does not admit B, or it has not announced since its start) |
 | no connection, no answer in time or bad signature | nothing; ask again after the wait |
 | A is no longer admitted, or the number is not the one out | it settles nothing. If it names another root or is "no head", mark as `judge()` does (not admitted: only with a row), and ask again if A is admitted |
 
@@ -145,8 +146,8 @@ open: a settled device should be able to replace its statement.
 - When the daemon starts and finds None, it marks **every** device it knows, in the first save. The numbers of an older table can agree
   and hide a doubt (gap 2). Each device's next head brings the question, and its answer ends the mark. The price: a device that is away
   at that start reads unknown until it is back, or until a person acts.
-- A device that the loaded roster does not admit is forgotten and marked at every start, as by a reload. The stamps of the roster and
-  the policy are taken before the files are read, so a file replaced during the start is read again.
+- A device that the loaded roster does not admit is forgotten and marked at every start, as by a reload. The stamp of
+  the roster is taken before it is read, and the first tick reads the policy again, so a file replaced during the start is not missed.
 - Old daemon after a new one: it drops the field when it saves, so the new reader says unknown. Safe, and it names the cure.
 - Old CLI beside a new daemon: it ignores the field and reads the numbers, as today.
 - Old sender: `Head` exists since 5e17e03e8 (2026-11-26); an epr before it never settles. An epr between that and this landing can answer
@@ -229,9 +230,13 @@ Tests, smallest first (each must fail when its line is taken out):
 22. daemon.rs: a late answer with another root, to a question from before the roster failed for a moment, keeps the mark.
 23. daemon.rs: a device that left the roster while the daemon was down is forgotten and marked at the start.
 24. daemon.rs: a recovery probe answered "no head" marks.
+25. daemon.rs: a marked device that answers and sends no head is settled, also when its first answer is "no head".
+26. daemon.rs: a late answer with another root marks a device that a later question had settled.
+27. daemon.rs: a fold of the recorded root: an answer during it, or from before its end, settles nothing.
+28. daemon.rs: a policy replaced between its reading and the start is in force after the start.
 17. update.rs: `heads_moved` is true when only `unsettled` changed; the clock is read after the third read of the table.
 
-In test 8 the recorded root must stay the same between question and answer, or it passes for another reason. Test 9 starts unmarked.
+In test 8 the recorded root must stay the same between question and answer, or it passes for another reason. Test 9 starts marked.
 
 **Second landing, before the switch: a sender that knows it lost records does not confirm.** If A is served from another clone, or its log
 was replaced, its latest root truly lacks the old stop, and B says clear. A can see this: `own_log` does not match the log. The projection
@@ -257,9 +262,14 @@ It lasts only while one of the last 1,024 announced roots names the old log, abo
 - In one double fault a device looks silent. When its gossip is mute, a recovery probe used to get its saved head, and that kept its
   record fresh. If it also cannot project its log, it now answers "no head". A lease or a lane then confirms less, never more.
 - A receiver's log replaced by one with equal counts, or a sender's log changed in the middle: without end. Both need an edit by hand.
-- A fall back to an old daemon and forward again marks every known device, as a first start does.
-- The first save of a mark fails, for example on a full disk. The daemon stops, and the old table stays readable until its heads are older
-  than the freshness limit. That is no worse than a daemon that was off and heard nothing.
+- A fall back to an old daemon and forward again marks every device the table still knows, as a first start does. A device that only the
+  mark named (it said "no head" and has no row, number or record here) is lost with the field, and reads clear while it is away. So no
+  older daemon runs on any device after the switch.
+- The first save of a mark fails, for example on a full disk. The daemon stops, and the old table stays readable, also after its
+  heads are older than the freshness limit: then `halts` lists the device as not heard and can still say clear, and only the check on the
+  signer refuses. That is no worse than a daemon that was off and heard nothing.
+- A read of the roster or the policy that fails is not tried again while the length and the time of the file stay the same, for example
+  after access was taken away and given back. Older than this change, and it refuses more, never less.
 - A very busy sender can stay marked: with a new root every 1.25 s and a fold of 2 s it never settles. The answer is unknown, never a
   wrong clear.
 - Between the record of a stop and its announcement the stopping device still answers with its older root.
