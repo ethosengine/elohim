@@ -12,8 +12,8 @@ Feature: One reading says what a thing is for, what it promises and what nobody 
   and is not saved.
 
   Every answer says how well it is backed. "Shown" means there is current evidence. "Only said"
-  means somebody declared it and nothing backs it up. "Not holding" means the evidence says
-  otherwise. "Open" means nobody has answered, and "unread" means this device could not read the
+  means somebody declared it and this device has seen nothing that backs it up. "Not holding" means
+  a check failed, or the promise's own record says it is broken or not proven yet. "Open" means nobody has answered, and "unread" means this device could not read the
   record. An answer also says whose word it is: its author's own, or vouched for by a steward,
   who is someone the community trusts to tend a thing and answer for it.
 
@@ -22,10 +22,12 @@ Feature: One reading says what a thing is for, what it promises and what nobody 
 
   Background:
     Given a throwaway repository with a small app that states its purpose and declares two promises
-    And one promise has a passing check on record and the other has no check
+    And one promise has a check that ran on the app as it is now and passed, on this device's record
+    And the other promise has no check
     And the "common way", which comes with the tool and asks these questions among others:
       | What is it for?                          |
       | What does it promise to keep doing?      |
+      | How do we know?                          |
       | How do you leave, and what do you keep?  |
 
   Scenario: A person sees which promises are backed by evidence and which are only words
@@ -35,6 +37,13 @@ Feature: One reading says what a thing is for, what it promises and what nobody 
     And the promise with no check reads as only said
     And the answer to "What does it promise to keep doing?" reads as only said, as weak as its weakest promise
     And each line names the record it came from
+
+  Scenario: A promise that only calls itself kept is not read as shown
+    Given a third promise whose own file says it is kept and names a check
+    And no run of that check is on this device's record
+    When they read the app with the common way
+    Then that promise reads as only said
+    And the answer to "How do we know?" says its check was not seen to pass
 
   Scenario: A question nobody has answered is named instead of hidden
     Given nothing in the repository says how to leave the app
@@ -46,7 +55,7 @@ Feature: One reading says what a thing is for, what it promises and what nobody 
     Given the first promise's check has since failed on record
     When they read the app with the common way
     Then that promise reads as not holding
-    And the answer to "What does it promise to keep doing?" does not read as shown
+    And the answer to "What does it promise to keep doing?" says some of it does not hold
 
   Scenario: Two communities ask different things of the same records
     Given a second way that asks who may take part and how disputes are settled

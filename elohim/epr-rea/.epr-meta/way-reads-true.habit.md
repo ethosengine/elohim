@@ -5,10 +5,10 @@ invariant: >-
   A reading made through a way never says more than the records behind it. Every line it prints
   opens to a record this device holds; a question no record answers reads open; a record this
   device could not read reads unread and never open; a declared promise without current evidence
-  reads said and never shown; a promise whose own record says it does not hold is never counted as
+  reads said and never shown, and a status word in its own file is not evidence; a promise whose own record says it does not hold is never counted as
   kept; and a line resting on one party's own word, a device's attestation about itself included,
   is never printed as vouched for by the stewards who tend the network. A reading is computed, never stored, carries no score, and changes nothing it reads.
-status: green
+status: red
 active: false
 checks:
   - "cargo test -p elohim-epr-rea --lib way:: (the fold: every answer state, whose word a line rests on, two ways over one record, no score in the output)"
@@ -32,11 +32,14 @@ for a lens over the existing primitives rather than a new record, so the thing w
 the lens does not flatter what it reads. The same day the steward named the drift to watch: the root is
 the network of stewards, not the device, so each line also says whose word it rests on.
 
-DELTA 2026-12-24 (GREEN, on crate tests only): the fold, `epr way show | check | diff | sign` and their
-tests exist, and `just gate elohim-epr` and `just gate eprfs` run them. The landing process answers 6 of
-9 questions and `app/lamad` answers 4 of 9; its open ones were checked by hand. With no network the
-landing reading was byte-identical. One shared meal, read with real files, kept all nine questions and
-found three faults in the reader, now fixed. Two fresh writers given only the guide each wrote a Way that
-`epr way check` accepted; the first found 12 gaps in the guide, the second 7 smaller ones. Two blind-reader
-rounds ended READY on the epic and the story; small edits since then have not been re-read. Not shown: the
-a2o scenario (@wip), a second device's reading, and a Way approved by a second steward.
+DELTA 2026-12-24 (RED: its crate tests pass and its story does not run yet): the fold, `epr way show |
+check | diff | sign` and their tests exist, and `just gate elohim-epr` and `just gate eprfs` run them. The first
+outside check of a real reading, by the session that keeps the CI/CD epic, found it breaking this habit's own
+rule: it copied a habit's status word onto its checks, so checks nobody saw run read as shown or failed.
+Repaired, with that check's other points: only a recorded run on these files shows a check, an answer that does
+not hold has a state of its own and is read first, a cut sentence is marked, and a gate line names what it
+compared. Also learned today: with no network the landing reading was byte-identical; one shared meal, read with
+real files, kept all nine questions and found three faults in the reader, now fixed; two fresh writers given only
+the guide each wrote a Way that `epr way check` accepted (12 gaps found in the guide, then 7 smaller ones); two
+blind-reader rounds ended READY on the epic and the story, and both were edited after that. Green waits for
+the story's steps, and is worth more with a second device's reading and a Way approved by a second steward.

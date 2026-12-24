@@ -140,10 +140,11 @@ fn place(rel: &str) -> &str {
     }
 }
 
+/// The first sentence, marked when there is more: a condition left out must not look absent.
 fn first_sentence(prose: &str) -> String {
     let flat = prose.split_whitespace().collect::<Vec<_>>().join(" ");
     match flat.find(". ") {
-        Some(end) => flat[..=end].to_string(),
+        Some(end) => format!("{} …", &flat[..=end]),
         None => flat,
     }
 }
@@ -168,6 +169,14 @@ struct Verdict<'a> {
     commit: &'a str,
     passed: bool,
     elsewhere: bool,
+}
+
+/// What the recorded runs of one gate say about the files that are here.
+struct Run {
+    standing: Standing,
+    says: String,
+    record: Cid,
+    at: String,
 }
 
 /// How many of a gate's newest runs are compared with what is here.
@@ -445,6 +454,9 @@ impl Gatherer {
         if habits.is_empty() {
             return Ok(SourceReading::nothing(self.others_promises()?));
         }
+        // An unreadable ledger leaves every check unseen, which is what each line then says.
+        let records = self.records().unwrap_or_default();
+        let gates = self.covering_gates().map(|(p, _)| p).unwrap_or_default();
         let mut lines = Vec::new();
         for habit in habits {
             let path = habit
@@ -453,26 +465,45 @@ impl Gatherer {
                 .ok_or_else(|| format!("habit {} names no atom", habit.id))?;
             let atom = std::fs::read_to_string(self.scope.root.join(&path))
                 .map_err(|e| format!("{path}: {e}"))?;
-            let standing = match habit.status.as_str() {
-                "green" if !habit.checks.is_empty() => Standing::Shown,
-                "red" => Standing::Contrary,
-                _ => Standing::Said,
+            let seen = self.checks_seen(&habit.checks, &gates, &records);
+            let (standing, mut says) = if source == Source::Habits {
+                kept(&habit, &invariant(&atom), seen)
+            } else {
+                checked(&habit, seen)
             };
-            let says = match (source, habit.checks.first()) {
-                (Source::Habits, _) => format!("{}: {}", habit.id, invariant(&atom)),
-                (_, None) => format!("{}: nothing checks it", habit.id),
-                (_, Some(check)) => format!(
-                    "{}: {}, first `{}`",
-                    habit.id,
-                    count(habit.checks.len(), "check"),
-                    check.split(" (").next().unwrap_or(check)
-                ),
-            };
+            let as_of = last_delta(&atom);
+            if as_of.is_none() {
+                says.push_str("; it has no `DELTA <date>` entry");
+            }
             let mut line = Line::new(standing, says, raw_cid(atom.as_bytes())).at(&path);
-            line.as_of = last_delta(&atom);
+            line.as_of = as_of;
             lines.push(line);
         }
         Ok(SourceReading::lines(lines))
+    }
+
+    /// Whether this device saw a promise's checks pass or fail on the files that are here. The
+    /// ledger keeps gate runs, so only a check that is exactly one gate covering this scope can be
+    /// seen; a status word in the promise's own file is not a sighting.
+    fn checks_seen(
+        &self,
+        checks: &[String],
+        gates: &[String],
+        records: &[(Cid, FlowRecord)],
+    ) -> Option<Standing> {
+        let mut all_passed = !checks.is_empty();
+        for check in checks {
+            let run = command(check)
+                .strip_prefix("just gate ")
+                .filter(|project| gates.iter().any(|g| g == project))
+                .and_then(|project| self.run_of(records, project));
+            match run.map(|r| r.standing) {
+                Some(Standing::Contrary) => return Some(Standing::Contrary),
+                Some(Standing::Shown) => {}
+                Some(Standing::Said) | None => all_passed = false,
+            }
+        }
+        all_passed.then_some(Standing::Shown)
     }
 
     fn work(&mut self) -> Gathered {
@@ -499,7 +530,11 @@ impl Gatherer {
         let lines = by_place
             .into_iter()
             .map(|((habit, path), n)| {
-                let says = format!("{habit}: {} of named work", count(n, "piece"));
+                let says = format!(
+                    "{habit}: {} of named work; `epr flow stations --sprint --on {habit}` says how \
+                     far each has come",
+                    count(n, "piece")
+                );
                 self.file_line(Standing::Said, says, &path)
             })
             .collect::<Result<_, _>>()?;
@@ -525,66 +560,95 @@ impl Gatherer {
             .clone()
     }
 
-    fn gate(&mut self) -> Gathered {
+    /// The gate projects that cover this scope, and the manifest that declares them.
+    fn covering_gates(&self) -> Option<(Vec<String>, String)> {
         let probe = format!("{}/x", self.scope.rel);
-        let Some(view) = registers::gate_for_path(&self.scope.root, probe.trim_start_matches('/'))
-        else {
-            return Ok(SourceReading::nothing("no gate covers it"));
-        };
-        let projects: Vec<String> = match view.project {
+        let view = registers::gate_for_path(&self.scope.root, probe.trim_start_matches('/'))?;
+        let projects = match view.project {
             Some(project) => vec![project],
             None => view.ambiguous,
+        };
+        Some((projects, view.manifest))
+    }
+
+    fn gate(&mut self) -> Gathered {
+        let Some((projects, manifest)) = self.covering_gates() else {
+            return Ok(SourceReading::nothing("no gate covers it"));
         };
         let records = self.records()?;
         let mut lines = Vec::new();
         for project in projects {
-            let mut verdicts: Vec<Verdict> = records
-                .iter()
-                .filter_map(|(cid, record)| match record {
-                    FlowRecord::Event(e) => Verdict::of(cid, e, &project),
-                    _ => None,
-                })
-                .collect();
-            verdicts.sort_by(|a, b| b.at.cmp(a.at));
-            verdicts.truncate(VERDICTS_COMPARED);
-            // The newest run speaks, unless an earlier one judged exactly what is here now.
-            let compared: Vec<Option<usize>> = verdicts
-                .iter()
-                .map(|v| self.changed_since(v.commit))
-                .collect();
-            let pick = compared.iter().position(|n| *n == Some(0)).unwrap_or(0);
-            let Some(verdict) = verdicts.get(pick) else {
+            let Some(run) = self.run_of(&records, &project) else {
                 let says = format!("gate {project}: no run on record");
-                lines.push(self.file_line(Standing::Said, says, &view.manifest)?);
+                lines.push(self.file_line(Standing::Said, says, &manifest)?);
                 continue;
             };
-            let (standing, since) = match (compared[pick], verdict.passed) {
-                (Some(0), true) => (Standing::Shown, "nothing here has changed since".into()),
-                (Some(0), false) => (Standing::Contrary, "nothing here has changed since".into()),
-                (Some(n), _) => (
-                    Standing::Said,
-                    format!("{} here changed since", count(n, "file")),
-                ),
-                (None, _) => (
-                    Standing::Said,
-                    "this checkout does not have that version to compare".into(),
-                ),
-            };
-            let says = format!(
-                "gate {project} {} at {}{}; {since}",
-                if verdict.passed { "passed" } else { "failed" },
-                verdict.commit.get(..9).unwrap_or(verdict.commit),
-                if verdict.elsewhere {
-                    ", run on another device"
-                } else {
-                    ""
-                },
-            );
-            let mut line = Line::new(standing, says, *verdict.cid);
-            line.as_of = Some(verdict.at.to_string());
+            let mut line = Line::new(run.standing, run.says, run.record);
+            line.as_of = Some(run.at);
             lines.push(line);
         }
         Ok(SourceReading::lines(lines))
+    }
+
+    fn run_of(&self, records: &[(Cid, FlowRecord)], project: &str) -> Option<Run> {
+        let mut verdicts: Vec<Verdict> = records
+            .iter()
+            .filter_map(|(cid, record)| match record {
+                FlowRecord::Event(e) => Verdict::of(cid, e, project),
+                _ => None,
+            })
+            .collect();
+        verdicts.sort_by(|a, b| b.at.cmp(a.at));
+        verdicts.truncate(VERDICTS_COMPARED);
+        // The newest run speaks, unless an earlier one judged exactly what is here now.
+        let compared: Vec<Option<usize>> = verdicts
+            .iter()
+            .map(|v| self.changed_since(v.commit))
+            .collect();
+        let pick = compared.iter().position(|n| *n == Some(0)).unwrap_or(0);
+        let verdict = verdicts.get(pick)?;
+        let here = place(&self.scope.rel);
+        let (standing, since) = match (compared[pick], verdict.passed) {
+            (Some(0), passed) => (
+                if passed {
+                    Standing::Shown
+                } else {
+                    Standing::Contrary
+                },
+                format!("no file of {here} differs from that version"),
+            ),
+            (Some(n), _) => (
+                Standing::Said,
+                format!("{} of {here} changed since", count(n, "file")),
+            ),
+            (None, _) => (
+                Standing::Said,
+                "this checkout does not have that version to compare".into(),
+            ),
+        };
+        let mut says = format!(
+            "gate {project} {} at {}",
+            if verdict.passed { "passed" } else { "failed" },
+            verdict.commit.get(..9).unwrap_or(verdict.commit),
+        );
+        if compared[pick].is_some() && !self.built_on(verdict.commit) {
+            says.push_str(", a version this checkout is not built on");
+        }
+        if verdict.elsewhere {
+            says.push_str(", run on another device");
+        }
+        Some(Run {
+            standing,
+            says: format!("{says}; {since}"),
+            record: *verdict.cid,
+            at: verdict.at.to_string(),
+        })
+    }
+
+    /// Whether `commit`, already known to this checkout, is in its history.
+    fn built_on(&self, commit: &str) -> bool {
+        let args = ["merge-base", "--is-ancestor", commit, "HEAD"];
+        process::run("git", &args, &self.scope.root).is_ok_and(|out| out.success)
     }
 
     /// Tracked files under the scope that differ from `commit`. `None` when it cannot be compared.
@@ -871,7 +935,10 @@ impl Gatherer {
                     (None, None) => "no limit".into(),
                 };
                 let unit = bound.unit.as_deref().unwrap_or("unit not declared");
-                let says = format!("{concern}: {} has {limit} ({unit})", bound.bare_id);
+                let says = format!(
+                    "{concern}: {} has {limit} ({unit}); nobody is named to hear it",
+                    bound.bare_id
+                );
                 lines.push(self.file_line(Standing::Said, says, &path)?);
             }
         }
@@ -959,6 +1026,54 @@ fn invariant(atom: &str) -> String {
         Some(first_sentence(front.get("invariant")?.as_str()?))
     };
     read().unwrap_or_else(|| "its invariant could not be read".into())
+}
+
+/// A check's command, without the note in brackets after it.
+fn command(check: &str) -> &str {
+    let bare = check.split(" (").next().unwrap_or(check).trim();
+    bare.trim_matches('`')
+}
+
+/// A promise as its own file words it, and whose word its status is.
+fn kept(habit: &HabitEntry, invariant: &str, seen: Option<Standing>) -> (Standing, String) {
+    let (standing, why) = match (habit.status.as_str(), seen) {
+        ("red", _) => (
+            Standing::Contrary,
+            " (its file marks it red: broken, or not proven yet)",
+        ),
+        (_, Some(Standing::Contrary)) => (
+            Standing::Contrary,
+            " (one of its checks failed on these files)",
+        ),
+        ("green", Some(Standing::Shown)) => (
+            Standing::Shown,
+            " (its file marks it green, and its checks passed on these files)",
+        ),
+        ("green", _) => (
+            Standing::Said,
+            " (its file marks it green; that is its author's word)",
+        ),
+        _ => (Standing::Said, ""),
+    };
+    (standing, format!("{}: {invariant}{why}", habit.id))
+}
+
+/// What is known of a promise's checks: seen to pass, seen to fail, or not seen.
+fn checked(habit: &HabitEntry, seen: Option<Standing>) -> (Standing, String) {
+    let Some(first) = habit.checks.first() else {
+        return (Standing::Said, format!("{}: nothing checks it", habit.id));
+    };
+    let (standing, how) = match seen {
+        Some(Standing::Shown) => (Standing::Shown, "passed on these files"),
+        Some(Standing::Contrary) => (Standing::Contrary, "at least one failed on these files"),
+        Some(Standing::Said) | None => (
+            Standing::Said,
+            "this device's records do not show them all passing on these files",
+        ),
+    };
+    let checks = count(habit.checks.len(), "check");
+    let says = format!("{}: {checks}, first `{}`; {how}", habit.id, command(first));
+    (standing, says)
 }
 
 /// The date of the newest `DELTA <date>` entry in a habit's evidence ledger.

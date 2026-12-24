@@ -238,6 +238,7 @@ fn state_words(state: State) -> &'static str {
     match state {
         State::Shown => "shown",
         State::Said => "only said",
+        State::Contrary => "some of it does not hold",
         State::Open => "open: nobody has answered",
         State::Unread => "unread: this device could not read the record",
         State::NA => "not ours to answer",

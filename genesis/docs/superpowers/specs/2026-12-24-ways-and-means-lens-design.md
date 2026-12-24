@@ -87,14 +87,15 @@ Each line carries a standing, and the question takes a state from its lines.
 
 | Line standing | Meaning |
 |---|---|
-| `shown` | declared, and its own record carries evidence |
+| `shown` | declared, and this device holds a record of it holding on the files that are here |
 | `said` | declared only |
-| `contrary` | its own record says it does not hold |
+| `contrary` | a recorded run on these files failed, or its own record says it does not hold |
 
 | Question state | When |
 |---|---|
 | `shown` | there is at least one line, every line is `shown`, and every source could be read |
-| `said` | there is at least one line, and some line is `said` or `contrary`, or a source could not be read |
+| `contrary` | some line is `contrary`, whatever stands beside it. These lines are printed first |
+| `said` | there is at least one line and none is `contrary`, and some line is `said` or a source could not be read |
 | `open` | every source was read and none had a record |
 | `unread` | no lines, and at least one source could not be read |
 | `n-a` | the Way itself says `notOurs`, with the reason |
@@ -108,9 +109,16 @@ question stays `open`. A promise made elsewhere whose check names this directory
 the reading names it, and the question stays `open`. Purpose is treated the same way. Rules, collective and stewards do carry
 downward, because that is what they are for, and the line says where they come from.
 
+**A status word is its author's word.** A habit whose file says `green` reads `said`, and so do its checks,
+unless every check is exactly a gate that covers this scope and a recorded run of it passed on these files. A
+habit whose file says `red` reads `contrary`, and the line says that `red` can mean broken or not proven yet,
+because the file does not say which. Its checks still read `said`: nobody here saw them fail.
+
 **A run speaks for the bytes it judged.** For a gate, the reader compares the newest recorded runs with the
 files that are here. If one judged exactly these files, it speaks: `shown` if it passed, `contrary` if it
-failed. Otherwise the newest run is `said`, with how many files changed since.
+failed. Otherwise the newest run is `said`, with how many files changed since. "These files" are the scope's
+own. A gate also depends on files elsewhere, the toolchain and submodule pins, which the reader does not compare,
+so the line names what it compared. It also says when the run judged a version this checkout is not built on.
 
 ### Whose word a line rests on
 
@@ -252,7 +260,8 @@ step. Deleting `epr way` breaks nothing.
 
 One fact with no home is given one: an app's slug, bundle kinds and mount exist only as a list in the
 root `Jenkinsfile`. They move into the app manifest's `bundles`, and a test refuses disagreement with
-the Jenkinsfile until an app build that happens anyway can drop the copy.
+the Jenkinsfile until an app build that happens anyway can drop the copy. That move lands by itself: it
+touches the app schema, so it selects many more gates than the lens. Until it lands, `bundles` reads `open`.
 
 ## 11. When to stop
 

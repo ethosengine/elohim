@@ -10,7 +10,9 @@ use std::process::{Command, Output};
 use elohim_epr_cli::flow::memory::{self, offer};
 use elohim_epr_cli::flow::note;
 use elohim_epr_cli::{actor, device_key};
-use elohim_epr_rea::{FlowRecord, FlowStore, SidecarFlowStore};
+use elohim_epr_rea::{
+    AgentRef, FlowEvent, FlowRecord, FlowStore, Magnitude, ReaVerb, SidecarFlowStore,
+};
 use eprfs_agent::memory::{Affiliation, AffiliationStanding, FileRef, MemberKind, MembershipRole};
 use eprfs_core::BlobCid;
 use serde_json::Value;
@@ -29,6 +31,7 @@ questions:
   - { id: for,    ask: "What is it for?",                         from: [purpose] }
   - { id: means,  ask: "What does it need, and give?",            from: [offers] }
   - { id: keeps,  ask: "What does it promise to keep doing?",     from: [habits] }
+  - { id: shown,  ask: "How do we know?",                         from: [checks, gate] }
   - { id: leaves, ask: "How do you leave, and what do you keep?", from: [offer-terms, revocation] }
 ---
 Why we ask.
@@ -91,7 +94,16 @@ impl Fixture {
         write(
             root,
             "apps/recipes/.epr-meta/backed-up.habit.md",
-            &habit("backed-up", "green", "[\"cargo test backup\"]"),
+            &habit(
+                "backed-up",
+                "green",
+                "[\"just gate recipes (the backup is restored)\"]",
+            ),
+        );
+        write(
+            root,
+            "apps/recipes/build-manifest.json",
+            r#"{"gate":{"projects":{"recipes":{"dir":"apps/recipes"}}}}"#,
         );
         write(
             root,
@@ -105,14 +117,50 @@ impl Fixture {
         fixture.affiliate("human:bob", Some("human:alice"));
         // An empty ledger is a ledger that was read; a missing one is not.
         write(root, ".eprfs/status/flows.jsonl", "");
+        fixture.gate_run("2026-01-03T00:00:00Z", true);
         fixture
+    }
+
+    /// The app's gate ran on the files of the last commit, and this is what it said.
+    fn gate_run(&self, at: &str, passed: bool) {
+        let cid = BlobCid::compute_raw(b"fixture")
+            .to_string()
+            .parse()
+            .unwrap();
+        let commit = self.git(&["rev-parse", "HEAD"]);
+        SidecarFlowStore::open(self.root())
+            .unwrap()
+            .append(FlowRecord::Event(FlowEvent {
+                action: ReaVerb::Cite,
+                provider: AgentRef("runner".into()),
+                receiver: AgentRef("runner".into()),
+                resource: cid,
+                quantity: Magnitude::Count {
+                    value: 1.0,
+                    unit: "verdicts".into(),
+                },
+                process: None,
+                in_scope_of: cid,
+                fulfills: vec![],
+                satisfies: vec![],
+                occurred_at: at.into(),
+                classified_as: vec![
+                    "reason:verdict".into(),
+                    "measure:gate-verdict@1".into(),
+                    "env:project=recipes".into(),
+                    format!("env:commit={}", commit.trim()),
+                    format!("env:success={passed}"),
+                    format!("env:observedAt={at}"),
+                ],
+            }))
+            .unwrap();
     }
 
     fn root(&self) -> &Path {
         self.dir.path()
     }
 
-    fn git(&self, args: &[&str]) {
+    fn git(&self, args: &[&str]) -> String {
         let out = elohim_epr_cli::process::build_command("git", args, self.root(), &[])
             .env("GIT_AUTHOR_NAME", "Fixture")
             .env("GIT_COMMITTER_NAME", "Fixture")
@@ -125,6 +173,7 @@ impl Fixture {
             "{}",
             String::from_utf8_lossy(&out.stderr)
         );
+        String::from_utf8(out.stdout).unwrap()
     }
 
     fn affiliate(&self, member: &str, sponsor: Option<&str>) {
@@ -275,8 +324,8 @@ fn a_person_sees_which_promises_are_backed_and_which_are_only_words() {
     let reading = Fixture::new().read();
     let purpose = answer(&reading, "What is it for?");
     assert_eq!(
-        purpose["lines"][0]["statement"],
-        "Keeps the street's recipes."
+        purpose["lines"][0]["statement"], "Keeps the street's recipes. …",
+        "a cut is marked"
     );
     let keeps = answer(&reading, KEEPS);
     assert_eq!(line(keeps, "backed-up: ")["standing"], "shown");
@@ -288,6 +337,67 @@ fn a_person_sees_which_promises_are_backed_and_which_are_only_words() {
             assert!(record.parse::<cid::Cid>().is_ok(), "{l:#}");
         }
     }
+}
+
+const KNOW: &str = "How do we know?";
+
+/// The word `green` in a promise's own file is its author's word. Only a run this device holds, on
+/// the files that are here, shows a check.
+#[test]
+fn a_status_word_is_not_a_check_that_was_seen_to_run() {
+    let fixture = Fixture::new();
+    let ways = "apps/recipes/.epr-meta/";
+    write(
+        fixture.root(),
+        &format!("{ways}unseen.habit.md"),
+        &habit("unseen", "green", "[\"cargo test unseen\"]"),
+    );
+    write(
+        fixture.root(),
+        &format!("{ways}half-seen.habit.md"),
+        &habit(
+            "half-seen",
+            "green",
+            "[\"just gate recipes\", \"cargo test unseen\"]",
+        ),
+    );
+    write(
+        fixture.root(),
+        &format!("{ways}owed.habit.md"),
+        &habit("owed", "red", "[\"cargo test owed\"]"),
+    );
+    // Untracked files do not change what the run judged.
+    let reading = fixture.read();
+    let (keeps, know) = (answer(&reading, KEEPS), answer(&reading, KNOW));
+    let standing = |a: &Value, id: &str| line(a, &format!("{id}: "))["standing"].clone();
+    assert_eq!(standing(know, "backed-up"), "shown");
+    for id in ["unseen", "half-seen"] {
+        assert_eq!(standing(keeps, id), "said", "{id}");
+        assert_eq!(standing(know, id), "said", "{id}");
+    }
+    assert_eq!(standing(keeps, "owed"), "contrary", "its own file says so");
+    assert_eq!(standing(know, "owed"), "said", "nobody saw its check fail");
+    assert_eq!(keeps["state"], "contrary");
+    assert_eq!(know["state"], "said");
+}
+
+#[test]
+fn a_run_speaks_for_the_files_it_judged_and_no_others() {
+    let fixture = Fixture::new();
+    write(
+        fixture.root(),
+        "apps/recipes/.epr-meta/plain-words.habit.md",
+        &habit("plain-words", "unwired", "[] # changed"),
+    );
+    let reading = fixture.read();
+    let run = line(answer(&reading, KNOW), "gate recipes passed").clone();
+    assert_eq!(run["standing"], "said");
+    assert!(run["statement"]
+        .as_str()
+        .unwrap()
+        .ends_with("1 file of apps/recipes changed since"));
+    let backed = line(answer(&reading, KEEPS), "backed-up: ").clone();
+    assert_eq!(backed["standing"], "said", "the files moved on");
 }
 
 #[test]
@@ -318,15 +428,13 @@ fn a_question_nobody_has_answered_is_named_and_nothing_is_scored() {
 #[test]
 fn a_promise_whose_check_has_failed_is_not_read_as_kept() {
     let fixture = Fixture::new();
-    write(
-        fixture.root(),
-        "apps/recipes/.epr-meta/backed-up.habit.md",
-        &habit("backed-up", "red", "[\"cargo test backup\"]"),
-    );
+    // Its own file still says green; the newer run on these same files says otherwise.
+    fixture.gate_run("2026-01-04T00:00:00Z", false);
     let reading = fixture.read();
     let keeps = answer(&reading, KEEPS);
     assert_eq!(line(keeps, "backed-up: ")["standing"], "contrary");
-    assert_ne!(keeps["state"], "shown");
+    assert_eq!(keeps["state"], "contrary");
+    assert_eq!(answer(&reading, KNOW)["state"], "contrary");
     assert!(fixture
         .ok(&["show", APP])
         .contains("NOT HOLDING: backed-up"));

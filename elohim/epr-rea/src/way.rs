@@ -435,8 +435,11 @@ pub type Evidence = BTreeMap<Source, SourceReading>;
 pub enum State {
     /// Every line is shown and every source could be read.
     Shown,
-    /// There is an answer, and some of it is only declared, contradicted or unread.
+    /// There is an answer, and some of it is only declared or unread.
     Said,
+    /// Some line's own record says it does not hold. The weakest answer there is, so it is never
+    /// folded into "only said": a promise known not to hold is not one that nobody checked.
+    Contrary,
     /// Every source was read and none had a record.
     Open,
     /// Nothing was found, and something could not be read.
@@ -534,6 +537,8 @@ fn answer(q: &Question, evidence: &Evidence) -> Answer {
             }
         }
     }
+    // What does not hold is read first; the rest keeps the order the way asked in.
+    lines.sort_by_key(|l| l.line.standing != Standing::Contrary);
     let unread = gaps.iter().any(|g| g.unread);
     let state = if q.not_ours.is_some() {
         State::NA
@@ -543,6 +548,8 @@ fn answer(q: &Question, evidence: &Evidence) -> Answer {
         } else {
             State::Open
         }
+    } else if lines.iter().any(|l| l.line.standing == Standing::Contrary) {
+        State::Contrary
     } else if !unread && lines.iter().all(|l| l.line.standing == Standing::Shown) {
         State::Shown
     } else {
@@ -672,10 +679,29 @@ mod tests {
     fn an_answer_is_as_strong_as_its_weakest_line() {
         let shown = one(&["habits"], habits(vec![line(Standing::Shown)]));
         assert_eq!(shown.state, State::Shown);
-        for weak in [Standing::Said, Standing::Contrary] {
-            let a = one(&["habits"], habits(vec![line(Standing::Shown), line(weak)]));
-            assert_eq!(a.state, State::Said, "{weak:?}");
-        }
+        let a = one(
+            &["habits"],
+            habits(vec![line(Standing::Shown), line(Standing::Said)]),
+        );
+        assert_eq!(a.state, State::Said);
+    }
+
+    #[test]
+    fn what_does_not_hold_is_never_folded_into_only_said() {
+        let mixed = vec![
+            line(Standing::Shown),
+            line(Standing::Said),
+            line(Standing::Contrary),
+        ];
+        // An unread source beside it does not soften it either.
+        let a = one(&["habits", "songs"], habits(mixed));
+        assert_eq!(a.state, State::Contrary);
+        let order: Vec<Standing> = a.lines.iter().map(|l| l.line.standing).collect();
+        assert_eq!(
+            order,
+            [Standing::Contrary, Standing::Shown, Standing::Said],
+            "read first, the rest in order"
+        );
     }
 
     #[test]
