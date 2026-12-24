@@ -62,6 +62,7 @@ import {
   landingRows,
   type LeaseHold,
   leaseHolds,
+  lostRace,
   markers,
   mirrorOnce,
   moveBase,
@@ -75,6 +76,7 @@ import {
   pushMirror,
   realTool,
   receiptsOf,
+  rivalPush,
   settleByHand,
   startLanding,
   TAG,
@@ -1934,7 +1936,7 @@ interface Recovery {
   /** The shared server's dev, which plays the mirror. */
   mirror: string;
   hold: ReturnType<typeof holdAfterMove>;
-  rival: Pending;
+  rival: Awaited<ReturnType<typeof rivalPush>>;
   merge?: string;
 }
 const both = (s: State) => Object.values(s.f.devices);
@@ -2016,21 +2018,7 @@ Given(
   async function () {
     const s = state(this);
     const r = recovery(s);
-    const dir = join(s.f.base, 'rival');
-    must(git(s.f.base, ['clone', '-q', '-b', 'dev', r.bare.A, dir]), 'rival clone');
-    commitChange(dir, { path: 'app/rival.txt', body: 'rival\n', message: 'rival' });
-    // Git reads the advertised refs, then runs this hook, then sends the update it already decided.
-    // The hook ends with the fixture, so a failed scenario leaves nothing waiting.
-    writeFileSync(
-      join(dir, '.git/hooks/pre-push'),
-      `#!/bin/sh\n: > ../rival-read\nwhile [ -e ../rival-read ] && [ ! -e ../rival-go ]; do sleep 0.1; done\n`
-    );
-    chmodSync(join(dir, '.git/hooks/pre-push'), 0o755);
-    r.rival = spawnTracked(['git', 'push', 'origin', 'HEAD:refs/heads/dev'], {
-      cwd: dir,
-      env: { PATH: process.env.PATH, HOME: dir },
-    });
-    await waitFor('rival read dev', 20_000, () => existsSync(join(s.f.base, 'rival-read')));
+    r.rival = await rivalPush(s.f, r.bare.A);
   }
 );
 
@@ -2061,8 +2049,7 @@ When(
     assert.equal(landed.status, 0, text(landed));
     await waitFor("A's dev moves", 180_000, () => r.hold.moved() || early !== '');
     assert.equal(early, '', "A's push ended before it could be killed");
-    writeFileSync(join(s.f.base, 'rival-go'), '');
-    s.values.rival = await r.rival.outcome;
+    s.values.rival = await r.rival.send();
     await waitFor('B settles', 30_000, () => landedTips(allIntents(B)).length === 1);
     for (const d of [A, B]) assert.ok(d.daemon?.exitCode === null && d.daemon.signalCode === null);
     const killed = killDevice(s.f, A);
@@ -2103,12 +2090,7 @@ Then(
 Then("the rival's push is refused by A's copy itself", function () {
   const s = state(this);
   const outcome = s.values.rival as Awaited<Pending['outcome']>;
-  assert.notEqual(outcome.status, 0);
-  assert.match(
-    outcome.stderr,
-    /\[remote rejected\].*(incorrect old value|cannot lock ref)/,
-    text(outcome)
-  );
+  assert.ok(lostRace(outcome), text(outcome));
   assert.equal(devOf(recovery(s).bare.A), recovery(s).tips.A);
 });
 

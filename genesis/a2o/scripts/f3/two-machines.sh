@@ -4,116 +4,167 @@
 #
 #   scripts/f3/two-machines.sh <dir> <a|b> <command> [args]
 #
-# `up` starts this role's box and `down` ends it; every other command runs inside it (see the list
-# in two-machines.mts). The box is one process table for the whole role, because the peer daemon
-# must outlive a command. It ends by itself after F3_LIMIT_S seconds (2400), and with it every
-# process it holds. This script never signals a process.
+# `up` makes <dir> (it must not exist yet) and starts this role's box; `down` ends the box and
+# returns once it is gone. After that, `up` on the same <dir> resumes. Every other command runs
+# inside the box (see the list in two-machines.mts). The box is one process table for the whole
+# role, because the peer daemon must outlive a command. It ends by itself after F3_LIMIT_S seconds
+# (60 to 7200, default 2400), and with it every process it holds. This script signals no process
+# and deletes nothing.
 #
 # Needs EPR_BIN, EPR_SHA256 and BRIT_DIR (holding brit and brit-build-ref), node_modules installed
-# in this checkout, and on PATH node, just, git, python3, cc and rustup with the toolchain the gate
-# pins. F3_BOX is bwrap (the default) or podman; role a must use bwrap, since a kills its own
-# processes. Neither downloads anything.
+# in this checkout, and on PATH the tools of the loop below, with the Rust toolchain the gate pins.
+# F3_BOX is bwrap (the default) or podman; role a must use bwrap, since a kills its own processes.
+# Neither downloads anything.
 #
-# Inside the box: <dir> is the only writable path. /usr, the tools, the toolchain folder and this
-# checkout are read-only, and nothing else of the host is there: no home, no /run, no .git.
+# Files in the box: <dir> is the only writable path. Read-only are /usr, the tools, the Rust
+# toolchains and the parts of this checkout listed below. Nothing else of the host is there: no
+# home, no /run, no .git, no .eprfs.
+# Network in the box: open in both kinds, so the daemon can reach the relay; nothing limits it to
+# the relay. bwrap has this host's own network, so services on its loopback and its abstract
+# sockets can be reached. podman has a network of its own, so this host's loopback cannot; the
+# LAN and the internet can. As root, podman has no pasta and uses its bridge.
 set -euo pipefail
-[ $# -ge 3 ] || { sed -n '2,19s/^# \{0,1\}//p' "$0"; exit 2; }
-mkdir -p "$1"
-dir=$(cd "$1" && pwd -P) role=$2 command=$3
+[ $# -ge 3 ] || { sed -n '2,25s/^# \{0,1\}//p' "$0"; exit 2; }
+fail() { echo "two-machines: $*" >&2; exit 2; }
+dir=$(cd "$(dirname "$1")" && pwd -P)/$(basename "$1") role=$2 command=$3
 shift 3
 a2o=$(cd "$(dirname "$0")/../.." && pwd -P)
 root=$(cd "$a2o/../.." && pwd -P)
-fail() { echo "two-machines: $*" >&2; exit 2; }
-alive() { [ -e "$dir/box.pid" ] && kill -0 "$(cat "$dir/box.pid")" 2>/dev/null && [ ! -e "$dir/ended" ]; }
+# Each `up` makes its own box folder: <dir>/box-1, box-2 and so on. The last is the current one.
+boxes=$({ find "$dir" -maxdepth 1 -name 'box-*' 2>/dev/null || true; } | wc -l) now=$dir/box-$boxes
+alive() { [ -e "$now/pid" ] && kill -0 "$(cat "$now/pid")" 2>/dev/null && [ ! -e "$now/ended" ]; }
+
+# What this script writes to must be yours and no link, or a write could land outside <dir>.
+private() {
+  local me bad
+  me=$(id -u)
+  [ ! -L "$dir" ] && [ "$(stat -c '%u %a %F' "$dir")" = "$me 700 directory" ] ||
+    fail "$dir is not a directory of yours with mode 700"
+  bad=$(find "$dir" -maxdepth 1 \( -type l -o ! -user "$me" \)
+    [ ! -d "$now" ] || find "$now" -path "$now/root" -prune -o \( -type l -o ! -user "$me" \) -print)
+  [ -z "$bad" ] || fail "a link, or not yours: $bad"
+  [ "$(cat "$dir/role" 2>/dev/null)" = "$role" ] || fail "$dir was not made for role $role"
+}
 
 if [ "$command" != up ]; then
+  [ -e "$dir" ] || fail "there is no $dir; start with: up"
+  private
   alive || fail "no box is running for $dir; start it with: up"
   case $command in init | import) # The box sees only <dir>, so a named file is copied in.
-    [ $# = 0 ] || { cp -- "$1" "$dir/in/" && set -- "$(basename "$1")"; } ;;
+    if [ $# != 0 ]; then
+      cp -- "$1" "$now/in/"
+      set -- "$(basename "$1")"
+    fi ;;
   esac
-  request=$(mktemp "$dir/queue/XXXXXX")
+  request=$(mktemp "$now/queue/XXXXXX")
   printf '%s\0' "$command" "$@" > "$request"
   mv "$request" "$request.ask"
   while [ ! -e "$request.code" ]; do
-    alive || fail "the box ended; see $dir/box.log"
+    alive || [ -e "$request.code" ] || fail "the box ended; see $now/log"
     sleep 0.2
   done
   cat "$request.out"
-  exit "$(cat "$request.code")"
+  code=$(cat "$request.code")
+  while [ "$command$code" = down0 ] && alive; do sleep 0.2; done
+  exit "$code"
 fi
 
-case $role in a | b) ;; *) fail "the role is a or b" ;; esac
 box=${F3_BOX:-bwrap} limit=${F3_LIMIT_S:-2400}
+case $role in a | b) ;; *) fail "the role is a or b" ;; esac
+case $box in bwrap | podman) ;; *) fail "F3_BOX is bwrap or podman" ;; esac
 [ "$role$box" != apodman ] || fail "role a kills its own processes and runs only in bwrap"
-! alive || fail "a box is already running for $dir"
-[ -e "$dir/role" ] || [ -z "$(ls -A "$dir")" ] || fail "$dir is not empty"
-[ "$(cat "$dir/role" 2>/dev/null || echo "$role")" = "$role" ] || fail "$dir belongs to the other role"
+[[ $limit =~ ^[1-9][0-9]{1,3}$ ]] && [ "$limit" -ge 60 ] && [ "$limit" -le 7200 ] ||
+  fail "F3_LIMIT_S is a whole number of seconds from 60 to 7200"
 [ -d "$a2o/node_modules" ] || fail "install node_modules in $root first"
 up=$dir
 while [ "$up" != / ]; do
-  [ ! -e "$up/.git" ] || fail "$dir is inside a repository"
   up=$(dirname "$up")
+  [ ! -e "$up/.git" ] || fail "$dir is inside a repository"
 done
 echo "$EPR_SHA256  $EPR_BIN" | sha256sum -c --quiet || fail "epr is not the one EPR_SHA256 names"
-mkdir -p "$dir"/{home,tmp,queue,in,out,empty,root}
-echo "$role" > "$dir/role"
-rm -f "$dir/ended"
 
-# Everything the box may read, at its own path.
-see=(/usr "$root" "$(readlink -f "$EPR_BIN")" "$(cd "$BRIT_DIR" && pwd -P)")
+# What the box may read: a path of this host, and where it is in the box.
+from=() at=()
+see() { [ ! -e "$1" ] || { from+=("$1"); at+=("${2:-$1}"); }; }
+see /usr
+for p in node_modules .husky .claude/{epr-meta,hooks,scripts} genesis/{agentic,orchestrator} \
+  .ci-ignore .gitmodules .epr-meta/elohim/algorithms/recall-contract.json \
+  genesis/a2o/{node_modules,package.json,scripts,steps,tsconfig.json}; do
+  see "$root/$p"
+done
+see "$(readlink -f "$EPR_BIN")"
 path=$(cd "$BRIT_DIR" && pwd -P)
-for tool in node just git python3 cc rustup; do
-  at=$(dirname "$(readlink -f "$(command -v $tool)")") || fail "no $tool on PATH"
-  path+=:$at
-  case $at in /usr/* | /nix/store/*) ;; *) see+=("$at") ;; esac
+see "$path"
+for tool in node just git python3 cc rustup rustc cargo; do
+  link=$(command -v $tool) || fail "no $tool on PATH"
+  file=$(readlink -f "$link")
+  case $file in
+    /usr/* | /nix/store/*) path+=:$(dirname "$file") ;;
+    *) path+=:$(dirname "$link") && see "$file" "$link" ;; # This one file, not its whole folder.
+  esac
 done
 rustup=${RUSTUP_HOME:-$HOME/.rustup}
-for more in /nix/store "$rustup" /etc/alternatives /etc/ssl /etc/pki /etc/ca-certificates; do
-  [ ! -e "$more" ] || see+=("$more")
+for p in "$rustup"/{toolchains,settings.toml} /nix/store /etc/alternatives /etc/ssl /etc/pki \
+  /etc/ca-certificates; do
+  see "$p"
 done
+
+if [ -e "$dir" ] || [ -L "$dir" ]; then
+  private
+  ! alive || fail "a box is already running for $dir"
+else
+  mkdir -m 700 "$dir"
+  echo "$role" > "$dir/role"
+fi
+mkdir -p "$dir"/{home,tmp,out}
+now=$dir/box-$((boxes + 1))
+mkdir "$now" "$now"/{queue,in,root}
+
 vars=(PATH="$path:/usr/bin:/bin" LANG=C.UTF-8 TMPDIR="$dir/tmp" HOME="$dir/home"
   XDG_CONFIG_HOME="$dir/home/config" XDG_DATA_HOME="$dir/home/data" XDG_STATE_HOME="$dir/home/state"
   XDG_CACHE_HOME="$dir/home/cache" XDG_RUNTIME_DIR="$dir/home/run" EPR_BIN="$(readlink -f "$EPR_BIN")"
-  EPR_SHA256="$EPR_SHA256" RUSTUP_HOME="$rustup" EPR_PEER_RELAYS="${EPR_PEER_RELAYS:-https://relay.alpha.elohim.host}"
-  F3_DIR="$dir" F3_ROLE="$role" F3_BOX="$box" F3_LIMIT_S="$limit"
+  EPR_SHA256="$EPR_SHA256" RUSTUP_HOME="$rustup"
+  EPR_PEER_RELAYS="${EPR_PEER_RELAYS:-https://relay.alpha.elohim.host}"
+  F3_DIR="$dir" F3_NOW="$now" F3_ROLE="$role" F3_BOX="$box"
   F3_COMMIT="$(git -C "$root" rev-parse HEAD)")
 # Bash is first in podman, to reap what the fixture orphans. In bwrap, bwrap does that.
 run=(bash -c '"$@"; exit $?' f3-box node --import tsx scripts/f3/two-machines.mts)
 
 args=()
 if [ "$box" = bwrap ]; then
-  for p in "${see[@]}"; do args+=(--ro-bind "$p" "$p"); done
+  for i in "${!from[@]}"; do args+=(--ro-bind "${from[i]}" "${at[i]}"); done
   for p in bin sbin lib lib64; do
     [ ! -L "/$p" ] || args+=(--symlink "$(readlink "/$p")" "/$p")
   done
   for p in resolv.conf hosts passwd group; do args+=(--ro-bind "$(readlink -f "/etc/$p")" "/etc/$p"); done
-  [ ! -d "$root/.git" ] || args+=(--ro-bind "$dir/empty" "$root/.git")
   args+=(--clearenv)
   for v in "${vars[@]}"; do args+=(--setenv "${v%%=*}" "${v#*=}"); done
   start=(timeout -k 10 "$limit" bwrap "${args[@]}" --bind "$dir" "$dir" --dev /dev --proc /proc
     --remount-ro / --unshare-pid --unshare-ipc --die-with-parent --new-session
     --chdir "$a2o" "${run[@]}")
 else
-  mkdir -p "$dir"/root/{etc,proc,dev,sys,run,tmp} "$dir/root$dir"
+  mkdir -p "$now"/root/{etc,proc,dev,sys,run,tmp} "$now/root$dir"
   for p in bin sbin lib lib64; do
-    [ ! -L "/$p" ] || ln -sfn "$(readlink "/$p")" "$dir/root/$p"
+    [ ! -L "/$p" ] || ln -s "$(readlink "/$p")" "$now/root/$p"
   done
-  for p in "${see[@]}"; do
+  for i in "${!from[@]}"; do
     # Made here, so podman does not make them as another user and <dir> can be deleted plainly.
-    if [ -d "$p" ]; then mkdir -p "$dir/root$p"; else mkdir -p "$dir/root${p%/*}" && : > "$dir/root$p"; fi
-    args+=(-v "$p:$p:ro")
+    to=$now/root${at[i]}
+    if [ -d "${from[i]}" ]; then mkdir -p "$to"; else mkdir -p "${to%/*}" && : > "$to"; fi
+    args+=(-v "${from[i]}:${at[i]}:ro")
   done
-  [ ! -d "$root/.git" ] || args+=(-v "$dir/empty:$root/.git:ro")
   for v in "${vars[@]}"; do args+=(-e "$v"); done
-  start=(podman run --rm --timeout "$limit" --read-only --read-only-tmpfs=false --network=pasta
-    --userns=keep-id --cap-drop=all --security-opt=no-new-privileges --security-opt=label=disable
-    "${args[@]}" -v "$dir:$dir" -w "$a2o" --rootfs "$dir/root" "${run[@]}")
+  net=(--network=pasta --userns=keep-id)
+  [ "$(id -u)" != 0 ] || net=(--network=bridge)
+  start=(podman run --rm --timeout "$limit" --read-only --read-only-tmpfs=false "${net[@]}"
+    --cap-drop=all --security-opt=no-new-privileges --security-opt=label=disable
+    "${args[@]}" -v "$dir:$dir" -w "$a2o" --rootfs "$now/root" "${run[@]}")
 fi
-setsid bash -c 'dir=$1; shift; "$@"; echo "box ended: $?"; : > "$dir/ended"' _ "$dir" "${start[@]}" \
-  > "$dir/box.log" 2>&1 < /dev/null &
-echo $! > "$dir/box.pid"
-until grep -q '^ready' "$dir/box.log"; do
-  alive || { cat "$dir/box.log" >&2; fail "the box did not start"; }
+setsid bash -c 'now=$1; shift; "$@"; echo "box ended: $?"; : > "$now/ended"' _ "$now" "${start[@]}" \
+  > "$now/log" 2>&1 < /dev/null &
+echo $! > "$now/pid"
+until grep -q '^ready' "$now/log"; do
+  alive || { cat "$now/log" >&2; fail "the box did not start"; }
   sleep 0.2
 done
 echo "box: $box, role $role, everything under $dir, ends by itself after $limit s"
