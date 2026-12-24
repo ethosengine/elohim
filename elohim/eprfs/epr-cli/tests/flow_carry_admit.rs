@@ -4552,6 +4552,13 @@ fn a_stop_from_any_device_refuses_a_tip_that_otherwise_admits() {
         "{clear:#}"
     );
 
+    // A signer that is silent now does not open a landing, however whole its last fold was.
+    b.views(&whole_view(&signer, Utc::now() - TimeDelta::hours(1)));
+    let silent = ask_with(vec![]);
+    assert_reason(&silent, false, "signer-view-incomplete");
+    assert!(checks(&silent)[0].contains("silent"), "{silent:#}");
+    b.views(&whole_view(&signer, Utc::now()));
+
     let third = third.did();
     let written = |dseq| {
         FlowRecord::Event(stop("halt", scope_cid(), dseq, None))
@@ -4834,8 +4841,7 @@ fn a_missing_log_or_an_unreadable_policy_leaves_the_stop_unknown() {
 }
 
 /// The only clock is this device's. A window judged by one that has gone back behind the last fold
-/// could reopen a grant that has expired. How long ago the fold was is not asked: a signer unheard
-/// for a month still reads as complete, which pins a limit.
+/// could reopen a grant that has expired. A signer unheard for a month is silent.
 #[test]
 fn a_clock_behind_the_last_fold_from_the_signer_refuses() {
     let (_keys, a, b) = household();
@@ -4845,7 +4851,7 @@ fn a_clock_behind_the_last_fold_from_the_signer_refuses() {
     let now = Utc::now();
     for (folded_at, reason) in [
         (now, "admitted"),
-        (now - TimeDelta::days(30), "admitted"),
+        (now - TimeDelta::days(30), "signer-view-incomplete"),
         (now + TimeDelta::hours(1), "clock-behind-fold"),
     ] {
         b.views(&whole_view(&signer, folded_at));

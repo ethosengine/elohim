@@ -32,7 +32,8 @@ pub struct ChannelHead {
     pub root: BlobCid,
     /// Strictly increasing per device.
     pub seq: u64,
-    /// The announcing device's clock, unix milliseconds. Display only.
+    /// The announcing device's clock, unix milliseconds. Compared only with the same
+    /// device's.
     pub at: u64,
     /// For each other device, the highest `seq` this device has folded from it.
     pub folded: BTreeMap<String, u64>,

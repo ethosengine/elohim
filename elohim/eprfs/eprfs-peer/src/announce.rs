@@ -235,7 +235,7 @@ impl Channel {
             *advertised = (*advertised).max(head.seq);
             if let Some(last) = self.table.devices.get(&head.device) {
                 let highest_at = last.highest_at.unwrap_or(last.at);
-                if head.seq <= last.seq && head.root != last.root && head.at > highest_at {
+                if head.root != last.root && head.at > highest_at {
                     // One past the last folded, which only a fold can reach.
                     *advertised = (*advertised).max(last.seq.saturating_add(1));
                 }
@@ -321,7 +321,8 @@ impl Channel {
     /// Forget the last head of every device `admitted` no longer admits, returning their
     /// did:keys: a contested device's seq is no longer recorded or carried in this device's
     /// heads. Called after a roster reload that read the roster (an unreadable roster admits
-    /// nobody, and forgetting every device on it would cost every acknowledgement).
+    /// nobody, and forgetting every device on it would cost every acknowledgement). What it last
+    /// announced is kept, so if it is admitted again its unfolded head still reads as unfolded.
     pub fn forget_unadmitted(&mut self, admitted: impl Fn(&str) -> bool) -> Vec<String> {
         let forgotten: Vec<String> = self
             .table
@@ -330,10 +331,6 @@ impl Channel {
             .filter(|device| !admitted(device))
             .cloned()
             .collect();
-        self.table
-            .channel
-            .advertised
-            .retain(|device, _| admitted(device));
         for device in &forgotten {
             self.table.devices.remove(device);
         }

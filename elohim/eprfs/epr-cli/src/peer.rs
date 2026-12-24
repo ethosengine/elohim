@@ -4022,7 +4022,8 @@ fn unix_ms() -> u64 {
 }
 
 /// `epr flow fold --from <device> --root <cid>`: fold one channel root from one admitted device
-/// into this device's flow store, once. The daemon folds every newer head the same way.
+/// into this device's flow store, once, where `epr peer serve` never ran. The daemon folds every
+/// newer head the same way.
 pub fn fold(options: &Options, from: &str, root: &str) -> PeerResult<eprfs_peer::FoldReport> {
     let device = Device::open(&options.root, options.handle.as_deref())?;
     // Held for the fold, so no `serve` starts on this node id meanwhile either.
@@ -4057,17 +4058,17 @@ pub fn fold(options: &Options, from: &str, root: &str) -> PeerResult<eprfs_peer:
     for line in missing_shape_lines(&allow) {
         eprintln!("epr flow fold: {line}");
     }
-    let mut table = HeadTable::load(&device.peer_dir)?;
-    let last = table.devices.get(from);
-    let since = last.map(|head| head.root.clone());
-    // Said before any row reaches the log: a fold that is killed, fails or is cut short leaves
-    // records of that device's missing here. No head folded so far is this number, so only the
-    // daemon's next whole fold ends it.
-    let unfolded = last.map_or(0, |head| head.seq).saturating_add(1);
-    let advertised = &mut table.channel.advertised;
-    let heard = advertised.get(from).copied();
-    advertised.insert(from.into(), heard.unwrap_or(0).max(unfolded));
-    table.save(&device.peer_dir)?;
+    let table = HeadTable::load(&device.peer_dir)?;
+    // A fold cut short beside the daemon's own could hide a stop: the daemon cannot tell which root
+    // it was of, so a head older than that root would end the doubt.
+    if table.store.is_some() {
+        return Err(PeerCliError::InvalidArguments(
+            "`epr peer serve` folds for this device, whole and in order; nothing is folded by hand \
+             beside it. Start it, and it folds every newer head"
+                .into(),
+        ));
+    }
+    let since = table.devices.get(from).map(|head| head.root.clone());
     let key = PeerKey::load_or_generate(&device.peer_dir)?;
     let store = crate::flow::ledger_view::open_raw_for_crossing(&options.root)
         .map_err(|e| PeerCliError::Peer(PeerError::FlowStore(e)))?;
@@ -4108,12 +4109,6 @@ pub fn fold(options: &Options, from: &str, root: &str) -> PeerResult<eprfs_peer:
     nacks
         .quarantined
         .extend(report.quarantined.iter().map(|entry| entry.cid.to_string()));
-    if report.complete {
-        match heard {
-            Some(seq) => table.channel.advertised.insert(from.into(), seq),
-            None => table.channel.advertised.remove(from),
-        };
-    }
     table.save(&device.peer_dir)?;
     // Review of 592cddbc25, finding 9: a one-shot fold has no verified head sequence to cache a
     // statement under, so it says the binding still waits for the daemon.

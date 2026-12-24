@@ -77,7 +77,8 @@ const NO_STORE: &str = "this device's head table names no served store, so the l
 const NO_LOG: &str = "the flow log this device serves is gone. If there is a copy, put it in \
     that place, never joined to another log. If not, start `epr peer serve`: it begins an empty one and asks the other devices for their records";
 const NO_POLICY: &str = "the pool policy this device uses cannot be read, or names no \
-    `berth.channel.freshness_s`, so it cannot say which devices are silent; this ends when it can";
+    `berth.channel.freshness_s`, so it cannot say which devices are silent. `rules.policy` in this device's heads.json names the \
+    file `epr peer serve` loaded; put that file right, or restart it with a good one";
 const REFUSED_HERE: &str = "a record of its was refused or quarantined here, and `nacks` in this \
     device's heads.json lists it. Look at it, on that device or, if quarantined, in `quarantine` \
     beside heads.json. While that device still offers it, do not take it out of `nacks`: that only \
@@ -85,15 +86,16 @@ const REFUSED_HERE: &str = "a record of its was refused or quarantined here, and
     admit it. A refused one then clears by itself \
     when `epr peer serve` next folds from that device. One that device no longer offers, or a \
     quarantined one this epr can read by now, stays until a person at this device acts: stop \
-    `epr peer serve`; remove its CID from `nacks`; start it again";
+    `epr peer serve`; remove its CID from `nacks`, and that device's `coverage`, so the next fold \
+    lists its records again; start it again";
 const NOT_FOLDED: &str =
-    "a head heard from it is not folded here, or `epr flow fold` from it did not \
-    finish. This ends when that device is on, this one reaches it and `epr peer serve` completes the \
+    "a head heard from it is not folded here. This ends when that device is on, this one reaches it and `epr peer serve` completes the \
     fold, or when the roster no longer admits that device";
 const NOT_COVERED: &str = "this device's flow log does not hold what its last fold from that \
     device recorded; restarting `epr peer serve` lists that device's records again. If that does not \
     end it, a record of that device's is in the log twice, as when two logs were joined: a person must \
-    stop `epr peer serve`, take the second copy out of the log and start it again";
+    stop `epr peer serve`, take the second copy out of the log and start it again. If this answer then says that this \
+    device's own log lost records, follow that";
 const OWN_LOG_LOST: &str = "this device's flow log does not hold what this device announced from \
     it, so a stop recorded here may be lost. A person at this device must act, in this order: stop \
     `epr peer serve`; if there is a copy of the lost log, put it in place of this one, never joined to it; record again with `epr flow halt` any \
@@ -156,6 +158,16 @@ pub(crate) struct View {
     pub not_heard: Vec<NotHeard>,
     /// The devices in the head table that the roster does not admit. They block nothing.
     pub not_admitted: Vec<String>,
+}
+
+impl View {
+    /// The head table changed while the log was read, so the two do not speak of one moment.
+    pub(super) fn moved(&mut self) {
+        self.unknown.push(Unknown {
+            device: None,
+            cause: "a head was heard or folded while this was read; ask again",
+        });
+    }
 }
 
 pub(super) fn named(device: Option<&str>) -> &str {

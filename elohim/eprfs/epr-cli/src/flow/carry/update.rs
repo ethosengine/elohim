@@ -42,16 +42,17 @@
 //!
 //! An admission says `halts: "clear"`, and a caller requires it, so that an `epr` from before the stop
 //! cannot stand in for this one. No refusal says it. `notHeard` names each admitted device that is
-//! silent now, and `notAdmitted` each device in the head table that the roster does not admit; neither
-//! refuses.
-//!
-//! **This answer alone must not open a real landing.** A signer last heard long ago can still be
-//! admitted, and so can any signer while this device is cut off from every other. A rule that asks for
-//! a fresh signer is owed before landing is switched on.
+//! silent now, and `notAdmitted` each device in the head table that the roster does not admit; only a
+//! silent signer refuses.
 //!
 //! What an admission does not say:
 //!
 //! - A stop pulled on a silent device is not known here until that device is next heard.
+//! - A device that lost its head table and whose clock now reads earlier, or that announces again while
+//!   an older head of its is being folded, is not noticed until it has announced further.
+//! - A log replaced by another that holds as many records from a device below the same offset reads as
+//!   the same log until that device's root moves.
+//! - A lost own log is found only while one of the last 1,024 announced roots names it.
 //! - The grant `Cite` is the signer's own statement, authenticated only by the channel it was folded
 //!   from. A grant the signer states for itself, with no Commitment behind it, admits; no live ref
 //!   may rely on this answer while that holds.
@@ -405,7 +406,7 @@ fn grant_stands(
 }
 
 /// The signer is a sibling whose latest announced head this device has folded whole, by a clock
-/// that has not gone back since.
+/// that has not gone back since, and it is not silent now.
 fn signer_is_in_view(request: &UpdateRequest<'_>, me: &str) -> Result<(), Refusal> {
     if request.signer == me {
         return Err(refusal(
@@ -425,6 +426,17 @@ fn signer_is_in_view(request: &UpdateRequest<'_>, me: &str) -> Result<(), Refusa
         return Err(refusal(
             UpdateReason::ClockBehindFold,
             "this device's clock is not behind its last fold from the signer",
+        ));
+    }
+    if request
+        .halt_view
+        .not_heard
+        .iter()
+        .any(|silent| silent.device == request.signer)
+    {
+        return Err(refusal(
+            UpdateReason::SignerViewIncomplete,
+            "the signer is not silent: a head of its was folded here of late",
         ));
     }
     Ok(())
@@ -821,26 +833,46 @@ fn unmoved(before: &DeviceFold, after: &DeviceFold, signer: &str) -> Option<u64>
     (before.root == after.root && first.root == last.root).then_some(last.folded_at)
 }
 
+/// Whether a head was heard, folded or refused, or the served store changed, between the two reads.
+/// An announcement of an unchanged root counts too: asking again costs less than telling it apart.
+fn heads_moved(first: &DeviceFold, last: &DeviceFold) -> bool {
+    let read = |fold: &DeviceFold| {
+        fold.heads.clone().map(|heads| {
+            (
+                heads.store,
+                heads.devices,
+                heads.channel.advertised,
+                heads.nacks,
+            )
+        })
+    };
+    read(first) != read(last)
+}
+
 /// `epr flow carry admit-update`. The clock is read last, after every record it is held against.
 pub(in crate::flow) fn run(args: &[String]) -> FlowResult<ExitCode> {
     let (global, rest) = parse_global(args)?;
     let options = Options::parse(&rest)?;
     let before = read_fold(&global.root)?;
     let mut log = halt::read_log(&before.root)?;
-    let records = local_records(
-        log.records
-            .iter()
-            .map(|(_, cid, record)| (*cid, record.clone()))
-            .collect(),
-    );
-    let clauses = read_clauses(&before.root, &records, &options.grant, before.me.as_deref())?;
     // Read again: the daemon folds while this runs, and the roster may have changed too.
     let fold = read_fold(&global.root)?;
     let signer_folded_at = unmoved(&before, &fold, options.signer);
     // The stop is asked of the second table and of the log read after it, so one that arrived
     // meanwhile counts. If that table names another store, `unmoved` has refused the signer.
     halt::read_on(&before.root, &mut log)?;
-    let (halts, halt_view) = halt::reading(&fold, &log, &halt::indexed(&log));
+    let records = local_records(
+        log.records
+            .iter()
+            .map(|(_, cid, record)| (*cid, record.clone()))
+            .collect(),
+    );
+    let clauses = read_clauses(&before.root, &records, &options.grant, fold.me.as_deref())?;
+    let (halts, mut halt_view) = halt::reading(&fold, &log, &halt::indexed(&log));
+    // A head heard since that table was read may carry a stop that neither read holds.
+    if heads_moved(&fold, &read_fold(&global.root)?) {
+        halt_view.moved();
+    }
     let decision = admit_update(
         &records,
         &UpdateRequest {
@@ -1277,6 +1309,12 @@ mod tests {
         // The daemon serves another store by the second read: its log was not the one read.
         let (here, there) = (fold("/served", Some(&first)), fold("/other", Some(&first)));
         assert_eq!(super::unmoved(&here, &there, SIGNER), None);
+        // A head heard and not folded yet is what a stop arrives in.
+        let mut heard = fold("/served", Some(&first));
+        assert!(!heads_moved(&here, &heard));
+        let table = heard.heads.as_mut().unwrap();
+        table.channel.advertised.insert(SIGNER.into(), 8);
+        assert!(heads_moved(&here, &heard));
         // Announced again on the same root: the same events, folded later.
         let again = head(8, b"one root", 200);
         assert_eq!(unmoved(Some(&first), Some(&again)), Some(200));

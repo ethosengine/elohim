@@ -20,8 +20,8 @@ use elohim_epr_cli::actor::{
 };
 use elohim_epr_cli::device_key::{self, DeviceKey};
 use elohim_epr_cli::flow::station_crossing::shape_registry;
-use elohim_epr_rea::{FlowEvent, FlowRecord, FlowStore, SidecarFlowStore};
-use eprfs_peer::{via_device, HeadTable, Rules, RulesState, StorePlace, MAX_FOLD_EVENTS};
+use elohim_epr_rea::{FlowEvent, FlowStore, SidecarFlowStore};
+use eprfs_peer::{HeadTable, Rules, RulesState, StorePlace};
 use serde_json::{json, Value};
 use tempfile::TempDir;
 
@@ -598,173 +598,21 @@ fn a_record_no_other_device_would_take_is_not_sent() {
     refused_both(&lone, "no other device");
 }
 
-/// `epr flow fold`, cut short at its event limit, brings the other device's unhalt and not the halt it
-/// pulled beside it. The first halt stands until the daemon folds the rest, and then the second does.
+/// One cut short could bring a lift and not the stop beside it, so it is refused where a daemon folds.
 #[test]
-fn a_one_shot_fold_cut_short_lifts_no_stop() {
+fn nothing_is_folded_by_hand_on_a_device_that_has_served() {
     let (_keys, a, b) = household();
-    let ports: Vec<UdpSocket> = (0..2)
-        .map(|_| UdpSocket::bind("127.0.0.1:0").unwrap())
-        .collect();
-    let [pa, pb] = [0, 1].map(|n: usize| ports[n].local_addr().unwrap().port());
-    drop(ports);
-    let _a_serves = a.serve(pa, &b, pb);
-    let (_, first) = a.halt("the first");
-    let first = text(&first, "cid");
-    let standing = |halts: &Value| -> Vec<String> {
-        let halts = halts["halts"].as_array().unwrap();
-        halts.iter().map(|halt| text(halt, "cid").into()).collect()
-    };
-    {
-        let _b_serves = b.serve(pb, &a, pa);
-        until("B has folded the first halt whole", || {
-            let table = HeadTable::load(&b.peer_dir()).unwrap();
-            let head = table.devices.get(&a.key.did_key())?;
-            head.coverage.filter(|coverage| coverage.events == 1)
-        });
-    }
-
-    // More than one fold takes, in the order of their names: the unhalt early, the second halt late.
-    let template = a.events().remove(0).1;
-    let named = |kind: &str, on: Cid, n: usize| {
-        let mut event = template.clone();
-        event.resource = on;
-        event.classified_as = vec![
-            format!("dev-landing:{kind}"),
-            String::new(),
-            format!("reason:{kind}"),
-            "measure:dev-landing@1".into(),
-            format!("env:dseq={n}"),
-        ];
-        event
-    };
-    let cid = |event: &FlowEvent| elohim_epr_rea::atom_cid(event).unwrap().to_string();
-    let others: Vec<FlowEvent> = (0..MAX_FOLD_EVENTS + 100)
-        .map(|n| {
-            let mut event = named("claim", template.in_scope_of, n);
-            event.classified_as[3] = "measure:dev-berth-events@1".into();
-            event
-        })
-        .collect();
-    let mut names: Vec<String> = others.iter().map(cid).collect();
-    names.sort();
-    let unhalt = (0..)
-        .map(|n| named("unhalt", first.parse().unwrap(), n))
-        .find(|event| cid(event) < names[100])
-        .unwrap();
-    let second = (0..)
-        .map(|n| named("halt", template.in_scope_of, n))
-        .find(|event| cid(event) > names[MAX_FOLD_EVENTS + 20])
-        .unwrap();
-    let second_cid = cid(&second);
-    let mut all = others;
-    all.extend([unhalt, second]);
-    SidecarFlowStore::open(a.root())
-        .unwrap()
-        .append_batch(all.into_iter().map(FlowRecord::Event).collect())
-        .unwrap();
-    let root = until("A announces them", || {
-        let table = HeadTable::load(&a.peer_dir()).unwrap();
-        let last = table.own_log.last()?;
-        (last.last.as_ref() == Some(&second_cid)).then(|| last.root.to_string())
-    });
-
-    let fold = b.folds_once(&a, pa, &root);
-    let from_a = b.events();
-    let from_a = from_a
-        .iter()
-        .filter(|(_, event)| via_device(event).is_some());
-    assert_eq!(from_a.count(), 1 + MAX_FOLD_EVENTS, "{}", said(&fold));
-    let (exit, halts) = b.halts();
-    assert_eq!(
-        (exit, standing(&halts)),
-        (3, vec![first.into()]),
-        "{halts:#}"
-    );
-    assert_eq!(halts["halts"][0]["liftNotCounted"], a.key.did_key());
-    let stops_in_status = || {
-        let status = said(&b.epr(&["peer", "status", "--root", b.root().to_str().unwrap()]));
-        assert!(status.contains("1 stop(s) stand"), "{status}");
-    };
-    stops_in_status();
-
-    let _b_serves = b.serve(pb, &a, pa);
-    until("the rest is folded, and the second halt stands", || {
-        (standing(&b.halts().1) == [second_cid.clone()]).then_some(())
-    });
-    stops_in_status();
+    let [pa, pb] = two_ports();
+    drop(b.serve(pb, &a, pa));
+    let root = eprfs_core::BlobCid::compute_bytes(b"a root of A's").to_string();
+    let refused = b.folds_once(&a, pa, &root);
+    assert_ne!(code(&refused), 0);
+    assert!(said(&refused).contains("by hand"), "{}", said(&refused));
 }
 
 fn two_ports() -> [u16; 2] {
     let ports = [0; 2].map(|_| UdpSocket::bind("127.0.0.1:0").unwrap());
     ports.map(|port| port.local_addr().unwrap().port())
-}
-
-/// A one-shot fold that was cut short may have missed a stop, though this device knows of none.
-#[test]
-fn after_a_one_shot_fold_cut_short_no_view_is_clear_until_a_whole_fold() {
-    let (_keys, a, b) = household();
-    let [pa, pb] = two_ports();
-    let claim = |n: usize| {
-        let (_, mut event) = a.events().remove(0);
-        event.classified_as = vec![
-            "dev-landing:claim".into(),
-            String::new(),
-            "reason:claim".into(),
-            "measure:dev-berth-events@1".into(),
-            format!("env:dseq={n}"),
-        ];
-        FlowRecord::Event(event)
-    };
-    let _a_serves = a.serve(pa, &b, pb);
-    let (_, lifted) = a.halt("only to have one record");
-    let lifted = text(&lifted, "cid").to_string();
-    assert_eq!(code(&a.unhalt(&lifted, last(&lifted))), 3);
-    {
-        let _b_serves = b.serve(pb, &a, pa);
-        until("B has folded A whole", || b.holds(&a, 2));
-    }
-    assert_eq!(b.halts().0, 0);
-
-    let more: Vec<_> = (0..MAX_FOLD_EVENTS + 100).map(claim).collect();
-    let crossing = more.len() as u64 + 2;
-    SidecarFlowStore::open(a.root())
-        .unwrap()
-        .append_batch(more)
-        .unwrap();
-    // The device's own services may write records too.
-    let events = a.events().len() as u64;
-    let root = until("A announces them", || {
-        let table = HeadTable::load(&a.peer_dir()).unwrap();
-        let last = table.own_log.last()?;
-        (last.events >= events).then(|| last.root.to_string())
-    });
-    let fold = b.folds_once(&a, pa, &root);
-    assert!(said(&fold).contains("more remain"), "{}", said(&fold));
-    let (exit, halts) = b.halts();
-    assert_eq!(
-        (exit, &halts["answer"]),
-        (1, &"unknown".into()),
-        "{halts:#}"
-    );
-    assert_eq!(halts["unknown"][0]["device"], a.key.did_key());
-
-    {
-        let _b_serves = b.serve(pb, &a, pa);
-        until("B has folded the rest", || b.holds(&a, crossing));
-        let (exit, halts) = b.halts();
-        assert_eq!((exit, &halts["answer"]), (0, &"clear".into()), "{halts:#}");
-    }
-
-    // One that ends with an error says so too: the mark is there before the fold begins.
-    let absent = eprfs_core::BlobCid::compute_bytes(b"no root of A's").to_string();
-    assert_ne!(code(&b.folds_once(&a, pa, &absent)), 0);
-    let (exit, halts) = b.halts();
-    assert_eq!(
-        (exit, &halts["answer"]),
-        (1, &"unknown".into()),
-        "{halts:#}"
-    );
 }
 
 /// `halt` cannot know yet whether a device takes the record. `halts` says so once that device has

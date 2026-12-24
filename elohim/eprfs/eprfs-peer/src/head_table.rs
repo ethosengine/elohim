@@ -227,8 +227,7 @@ pub struct HeadTable {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChannelCounters {
     /// Highest verified announcement per admitted peer. An older fold may still be in flight. One
-    /// above the last folded where the peer announced again from a lower one, or where
-    /// `epr flow fold` did not finish.
+    /// above the last folded where the peer announced again from a lower one.
     #[serde(default)]
     pub advertised: BTreeMap<String, u64>,
     /// Projections of the channel tree that failed. While failing, the last good root is still
