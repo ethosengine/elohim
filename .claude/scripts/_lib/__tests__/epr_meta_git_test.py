@@ -147,15 +147,15 @@ def _native(evidence):
             "evaluator": {"id": "stub", "version": "0", "cid": "bafkreifzjut3te2nhyekklss27nh3k72ysco7y32koao5eei66wof36n5e"}}
 
 
-def _run_gate(native, fmt=None, argv=("--staged",), files=("docs/w.md",)):
-    """`native` is every file's native payload, or a function of the path."""
+def _run_gate(native, fmt=None, argv=("--staged",), files=("docs/w.md",), unread=()):
+    """`native` is every file's native payload, or a function of the path. `unread` cannot be read."""
     saved = (gg.changed_files, gg.content_of, gg.head_has_parent, gg.verdict_for,
              epr_client.govern, epr_meta.witness, gg.format_phase)
     # The formatting phase has its own fixtures (epr_format_test.py, real repos and hooks); here
     # it is stubbed so these cases isolate the governance fold.
     gg.format_phase = lambda root, **k: (fmt or [], [], {})
     gg.changed_files = lambda mode, rng: [(path, "A") for path in files]
-    gg.content_of = lambda mode, rng, path: "Members hold a self-sovereign identity.\n"
+    gg.content_of = lambda mode, rng, path: None if path in unread else "Members hold a self-sovereign identity.\n"
     gg.head_has_parent = lambda mode, rng, path: True
     gg.verdict_for = lambda path, write: Verdict("dispatch", _REASON, "sovereignty-ontology-guard")
     epr_client.govern = lambda root, path, *a, **k: native(path) if callable(native) else native
@@ -195,6 +195,9 @@ check("--count-native says one of two files got no native answer",
 check("…and changes neither the exit code nor stderr", _counted == _plain and _plain[0] == 0)
 _run_gate(_native(None), argv=("--count-native", "--range", "A..B"), **_two)
 check("--count-native: every file answered for", "answered for 2 of 2 " in _run_gate.stdout)
+_run_gate(_native(None), argv=("--count-native", "--range", "A..B"), unread=("docs/x.md",), **_two)
+check("--count-native: an answer about a file that could not be read is no answer",
+      "answered for 1 of 2 " in _run_gate.stdout)
 _run_gate({"error": "no decision"}, argv=("--count-native", "--range", "A..B"), **_two)
 check("--count-native: a payload that holds no decision is no answer", "answered for 0 of 2 " in _run_gate.stdout)
 

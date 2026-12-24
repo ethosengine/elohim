@@ -108,8 +108,11 @@ def main(argv: list[str]) -> int:
             _witness_format(root, path, v, ack=ack)
     verdicts_by_path: list[tuple[str, object]] = []
     native_by_path: list[tuple[str, dict | None]] = []
+    unread: set[str] = set()
     for path, status in epr_meta_git.changed_files(mode, rng):
         content = epr_meta_git.content_of(mode, rng, path)
+        if content is None:
+            unread.add(path)
         parent_exists = epr_meta_git.head_has_parent(mode, rng, path)
         write = epr_meta_git.build_write(path, status, content, parent_exists)
         verdicts_by_path.append((path, epr_meta_git.verdict_for(path, write)))
@@ -178,8 +181,9 @@ def main(argv: list[str]) -> int:
                         f"(rule `{native.get('ruleId')}`, path {path})")
 
     if "--count-native" in argv:
-        answered = sum(1 for _, native in native_by_path
-                       if isinstance(native, dict) and native.get("decision") in _NATIVE_DECISIONS)
+        # An answer about a file whose content could not be read is no answer about that file.
+        answered = sum(1 for path, native in native_by_path if path not in unread
+                       and isinstance(native, dict) and native.get("decision") in _NATIVE_DECISIONS)
         print(f"native evaluator answered for {answered} of {len(native_by_path)} changed files")
     if ran == 0 and native_by_path:
         msgs.append(epr_client.DEGRADED_NOTICE)

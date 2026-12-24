@@ -45,6 +45,9 @@
 //
 // Whose programs run. This compares landing-checks.mjs with the predecessor's bytes before it starts it,
 // and that program compares every other one, this file included. epr, git and node are this device's.
+// `EPR_BIN` is not passed on: the launcher would run the epr it names. The launcher also keeps a session on
+// the release it began with, and the answer does not name its release. So a session that began before a
+// release that repairs `admit-update` must be started again before it lands anything.
 //
 // By hand: node genesis/orchestrator/landing-move.mjs [--root <repo>] --ref <refs/heads/branch>
 //   --predecessor <commit> --candidate <commit> --receiver <did> --device <did> --grant <cid>
@@ -56,6 +59,7 @@
 // notHeard, gapMs?, openMs? }. Exit 0: `moved` or `already-there`. 3: `refused`. 4: `unknown`. 2: it
 // broke, and `error` says how. Nothing calls this by default.
 import { spawn, spawnSync } from 'node:child_process';
+import { realpathSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { setTimeout as pause } from 'node:timers/promises';
@@ -75,8 +79,8 @@ const QUESTION = ['receiver', 'device', 'grant', 'project', 'closure'];
 const head = text => String(text ?? '').split('\n').filter(line => line.trim()).slice(0, 2).join(' | ').slice(0, 400);
 const parsed = text => { try { return JSON.parse(text); } catch { return null; } };
 
-/** This process's environment without Git's own variables: a hook that calls this sets some. */
-const cleanEnv = () => ({ ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('GIT_'))), GIT_NO_REPLACE_OBJECTS: '1' });
+/** This process's environment without Git's own variables, which a hook that calls this sets, and without a named epr. */
+const cleanEnv = () => ({ ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('GIT_') && name !== 'EPR_BIN')), GIT_NO_REPLACE_OBJECTS: '1' });
 
 /** One `git update-ref` transaction. If its input ends before `commit`, Git gives it up. */
 function openTransaction(root, env) {
@@ -151,6 +155,8 @@ export async function move({ root, ref, predecessor, candidate, receiver, device
     return target && `the branch is a symbolic ref to ${target}`;
   };
   const refuse = why => ({ ...result, why });
+  /** The same after a step that took time: another run may have finished this landing meanwhile. */
+  const refuseNow = why => (!readRef() && result.tip === candidate ? { ...result, state: 'already-there' } : refuse(why));
 
   if (!/^refs\/heads\/[\w.+/-]+$/.test(ref)) return refuse('name one full branch ref');
   if (NOT_YET.test(ref)) return refuse("dev and main are not moved this way yet: switching that on is the steward's act");
@@ -167,9 +173,10 @@ export async function move({ root, ref, predecessor, candidate, receiver, device
   const checked = spawnSync(process.execPath, [checksForTests ?? own, '--root', root, predecessor, candidate],
     { cwd: root, env, encoding: 'utf8', timeout: 1_800_000, maxBuffer: 64 * 1024 * 1024 });
   const checks = parsed(checked.stdout);
-  if (checked.status !== 0 || checks?.ok !== true || checks.predecessor !== predecessor || checks.candidate !== candidate) {
-    const rows = [].concat(checks?.rows ?? []).filter(row => row.status !== 'pass').map(row => `${row.check}: ${row.cause}`);
-    return refuse(`the push's own checks did not pass: ${rows.join(' | ') || checks?.error || head(checked.stderr) || `exit ${checked.status ?? checked.signal}`}`);
+  const every = [].concat(checks?.rows ?? []);
+  const rows = every.filter(row => row?.status !== 'pass').map(row => `${row?.check}: ${row?.cause}`);
+  if (checked.status !== 0 || checks?.ok !== true || !every.length || rows.length || checks.predecessor !== predecessor || checks.candidate !== candidate) {
+    return refuseNow(`the push's own checks did not pass: ${rows.join(' | ') || checks?.error || head(checked.stderr) || `exit ${checked.status ?? checked.signal}`}`);
   }
 
   const asked = { receiver, signer: device, grant, project, closure, commit: candidate, ref };
@@ -179,9 +186,7 @@ export async function move({ root, ref, predecessor, candidate, receiver, device
     const change = openTransaction(root, env);
     try {
       if (!await change.say(['start', `update ${ref} ${candidate} ${predecessor}`, 'prepare'], ['start: ok', 'prepare: ok'])) {
-        const why = `Git did not lock the branch at the predecessor: ${(await change.end()).said}`;
-        readRef(); // The answer names the tip that is there now.
-        return refuse(why);
+        return refuseNow(`Git did not lock the branch at the predecessor: ${(await change.end()).said}`);
       }
       // Git has compared the tip, but it lets a symbolic ref through and would put a plain branch in its
       // place, and it does not mind a worktree.
@@ -215,7 +220,8 @@ export async function move({ root, ref, predecessor, candidate, receiver, device
   }
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+// By real path: through a linked directory the names differ, and nothing would run, with exit 0.
+if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
   let out;
   try {
     const names = ['ref', 'predecessor', 'candidate', ...QUESTION];

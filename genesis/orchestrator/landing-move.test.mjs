@@ -2,7 +2,7 @@
 // stand-in too, except where a test is about them: their own tests are landing-checks.test.mjs.
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { setTimeout as pause } from 'node:timers/promises';
@@ -38,7 +38,7 @@ function world(t) {
   /** The stand-in epr says yes to the question it was asked, unless `body` changes `answer` or `code`. */
   const epr = (body = '') => writeFileSync(join(dir, 'bin/epr'), program(`const [log, argv] = [${JSON.stringify(log)}, process.argv.slice(2)];
 const given = name => argv[argv.indexOf(name) + 1];
-fs.appendFileSync(log, JSON.stringify({ argv, cwd: process.cwd(), git: Object.keys(process.env).filter(name => name.startsWith('GIT_')) }) + '\\n');
+fs.appendFileSync(log, JSON.stringify({ argv, cwd: process.cwd(), git: Object.keys(process.env).filter(name => name.startsWith('GIT_') || name === 'EPR_BIN') }) + '\\n');
 const turn = fs.readFileSync(log, 'utf8').split('\\n').length - 1;
 let answer = { admit: true, reason: 'admitted', receiver: 'did:key:me', signer: given('--device'), grant: given('--grant'), project: given('--project'), closure: given('--closure'),
   commit: given('--commit'), ref: given('--ref'), asOf: new Date().toISOString(), basis: 'computed', checks: [], halts: 'clear', notHeard: ['did:key:asleep'] };
@@ -78,8 +78,8 @@ ${body}`));
 
 test('an admitted candidate moves the branch, and the answer says how long it was open', async t => {
   const { repo, A, B, land, asked, tip, lock } = world(t);
-  process.env.GIT_DIR = '/nowhere';
-  t.after(() => { delete process.env.GIT_DIR; });
+  Object.assign(process.env, { GIT_DIR: '/nowhere', EPR_BIN: '/nowhere/epr' });
+  t.after(() => { delete process.env.GIT_DIR; delete process.env.EPR_BIN; });
   const answer = await land();
   assert.deepEqual([answer.state, answer.predecessor, answer.candidate, answer.tip, answer.asked, answer.why], ['moved', A, B, B, 1, undefined]);
   assert.deepEqual([answer.notHeard, answer.answer.halts, tip()], [['did:key:asleep'], 'clear', B]);
@@ -129,6 +129,11 @@ test("the push's own checks must pass for exactly this pair, or nobody is asked"
     ["answer.ok = false; answer.rows.push({ check: 'fleet-roll', status: 'refuse', cause: 'no tag' }); code = 3;", /did not pass: fleet-roll: no tag$/],
     ['answer.ok = false;', /did not pass/],
     ["answer.ok = 'true';", /did not pass/],
+    // It says that all is well, and its rows do not.
+    ["answer.rows.push({ check: 'fleet-roll', status: 'refuse', cause: 'no tag' });", /did not pass: fleet-roll: no tag$/],
+    ['answer.rows.push(null);', /did not pass/],
+    ['answer.rows = [];', /did not pass/],
+    ['delete answer.rows;', /did not pass/],
     ['code = 3;', /did not pass: exit 3/],
     [`answer.candidate = '${A}';`, /did not pass/],
     ['answer.predecessor = answer.candidate;', /did not pass/],
@@ -318,6 +323,17 @@ test('a branch that a worktree has checked out is not moved', async t => {
   assert.equal((await land()).state, 'already-there', 'a landing that is done is still found');
 });
 
+test('a landing that another run finishes while the checks run is found, and nobody is asked', async t => {
+  const { repo, A, B, at, pushChecks, land, asked, lock } = world(t);
+  for (const checks of ['', 'answer.ok = false;']) {
+    at(A);
+    pushChecks(`execFileSync('git', ${JSON.stringify(['-C', repo.dir, 'update-ref', REF, B])});${checks}`);
+    const done = await land();
+    assert.deepEqual([done.state, done.moved, done.tip, done.why], ['already-there', false, B, undefined], checks);
+  }
+  assert.deepEqual([asked(), existsSync(lock)], [[], false]);
+});
+
 test('a branch that changed before the question refuses, and nobody is asked', async t => {
   const { repo, A, C, at, pushChecks, land, asked, tip, lock } = world(t);
   const whileChecking = (...args) => pushChecks(`execFileSync('git', ${JSON.stringify(['-C', repo.dir, ...args])});`);
@@ -430,20 +446,22 @@ test('a killed Git is not guessed at, and its lock file stays for a person', asy
 test('by hand, the exit code tells the outcomes apart', async t => {
   const { dir, repo, A, at, epr } = world(t);
   // A copy of the program beside checks that always pass, and a predecessor that holds those checks.
-  const checks = `const [predecessor, candidate] = process.argv.slice(-2);\nconsole.log(JSON.stringify({ predecessor, candidate, ok: true }));\n`;
+  const checks = `const [predecessor, candidate] = process.argv.slice(-2);\nconsole.log(JSON.stringify({ predecessor, candidate, ok: true, rows: [{ check: 'doc-cut', status: 'pass' }] }));\n`;
   mkdirSync(join(dir, 'copy'));
   writeFileSync(join(dir, 'copy/landing-checks.mjs'), checks);
   writeFileSync(join(dir, 'copy/landing-move.mjs'), readFileSync(join(HERE, 'landing-move.mjs')));
   const predecessor = repo.commit(A, { 'genesis/orchestrator/landing-checks.mjs': checks });
   const candidate = repo.commit(predecessor, { 'README.md': '4' });
-  const cli = () => {
+  symlinkSync(join(dir, 'copy'), join(dir, 'linked'));
+  const cli = (from = 'copy') => {
     at(predecessor);
     const full = Object.entries({ root: repo.dir, ref: REF, predecessor, candidate, ...WHO }).flatMap(([name, value]) => [`--${name}`, value]);
-    const r = spawnSync(process.execPath, [join(dir, 'copy/landing-move.mjs'), ...full], { encoding: 'utf8' });
+    const r = spawnSync(process.execPath, [join(dir, from, 'landing-move.mjs'), ...full], { encoding: 'utf8' });
     const answer = JSON.parse(r.stdout);
     return [r.status, answer.state, answer.moved];
   };
   assert.deepEqual(cli(), [0, 'moved', true]);
+  assert.deepEqual(cli('linked'), [0, 'moved', true], 'through a linked directory it runs too');
   whenThrough(repo, LOSE);
   assert.deepEqual(cli(), [0, 'already-there', null]);
   whenThrough(repo, `git update-ref ${REF} ${A}\n${LOSE}`);

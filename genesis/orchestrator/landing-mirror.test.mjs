@@ -146,7 +146,7 @@ test('a forge that moves between the read and the push is not overwritten', t =>
 
 test('dev and main are refused before anything is read', t => {
   const { go } = world(t);
-  for (const ref of ['refs/heads/dev', 'refs/heads/main']) {
+  for (const ref of ['refs/heads/dev', 'refs/heads/main', 'refs/heads/Dev']) {
     const w = go({ ref, run: () => assert.fail('nothing is run') });
     assert.deepEqual([w.state, w.moved], ['stopped', [false, false]]);
     assert.match(w.why, /rebase this checkout/);
@@ -160,11 +160,41 @@ test('a push that says it worked is believed only when the forge is at the tip',
   assert.deepEqual([w.state, w.forge], ['stopped', A]);
 });
 
+test('a push whose result cannot be read is unknown, and not a stop that changed nothing', t => {
+  const { C, go, local, dir } = world(t);
+  let pushed = false;
+  const run = args => {
+    if (pushed) return { status: 128, stdout: '', stderr: 'no route' };
+    pushed = args[0] === 'push';
+    return britRunner(local)(args);
+  };
+  const w = go({ run });
+  assert.deepEqual([w.state, w.local, w.forge, w.tip, w.moved], ['unknown', C, null, C, [false, true]]);
+  assert.match(w.why, /could not be read: no route/);
+  // By hand, with a brit that loses the forge once it has pushed.
+  mkdirSync(join(dir, 'bin'));
+  const answers = { 'rev-parse --verify': C, 'rev-parse --abbrev-ref': 'trial', remote: 'forge' };
+  writeFileSync(join(dir, 'bin/brit'), `#!${process.execPath}
+const [fs, argv, answers] = [require('node:fs'), process.argv.slice(2), ${JSON.stringify(answers)}];
+const flag = ${JSON.stringify(join(dir, 'pushed'))};
+if (argv[0] === 'push') fs.writeFileSync(flag, '');
+else if (argv[0] !== '--format') console.log(answers[argv.slice(0, 2).join(' ')] ?? answers[argv[0]] ?? '');
+else if (fs.existsSync(flag)) process.exit(1);
+else console.log(JSON.stringify([{ Direct: { path: '${REF}', object: '${'0'.repeat(40)}' } }]));
+`, { mode: 0o755 });
+  const r = spawnSync(process.execPath, [join(import.meta.dirname, 'landing-mirror.mjs'), '--root', local, 'origin', REF],
+    { encoding: 'utf8', env: { ...process.env, PATH: `${join(dir, 'bin')}:${process.env.PATH}` } });
+  assert.deepEqual([r.status, JSON.parse(r.stdout).state], [4, 'unknown']);
+});
+
 test('the repository\'s own pre-push hook still decides', t => {
   const { A, go, local } = world(t);
   const hooks = join(local, '.git/hooks');
   mkdirSync(hooks, { recursive: true });
-  writeFileSync(join(hooks, 'pre-push'), '#!/bin/sh\necho held by the hook >&2\nexit 1\n');
+  writeFileSync(join(hooks, 'pre-push'), '#!/bin/sh\n[ "$HUSKY" = 0 ] && exit 0\necho held by the hook >&2\nexit 1\n');
+  const before = process.env.HUSKY;
+  process.env.HUSKY = '0'; // The hook's own way out does not reach it from here.
+  t.after(() => { if (before === undefined) delete process.env.HUSKY; else process.env.HUSKY = before; });
   chmodSync(join(hooks, 'pre-push'), 0o755);
   const w = go();
   assert.deepEqual([w.state, w.forge, w.tip], ['stopped', A, A]);

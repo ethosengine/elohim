@@ -7,6 +7,8 @@
 //   the push fails, yet the forge is
 //   at the local tip afterwards        `already-there`: the same commit got there another way
 //   anything else                      it stops, changes nothing and names both tips
+//   a push was sent, and the forge
+//   cannot be read afterwards          `unknown`: the forge may have changed, so a person looks
 // It never forces, never creates or deletes a branch, never fetches and never moves a local ref. It
 // does not ask about a stop: a landing that a stop should have held was held before the ref moved.
 //
@@ -27,8 +29,9 @@
 //
 // By hand: node genesis/orchestrator/landing-mirror.mjs [--root <repo>] <remote> <refs/heads/branch>
 // prints one JSON object: { ref, remote, state, local, forge, why? }. Exit 0: `unchanged`,
-// `forwarded` or `already-there`. 3: `stopped`. Nothing calls this by default.
+// `forwarded` or `already-there`. 3: `stopped`. 4: `unknown`. Nothing calls this by default.
 import { spawnSync } from 'node:child_process';
+import { realpathSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -40,6 +43,7 @@ export function britRunner(root) {
   const env = { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_NO_REPLACE_OBJECTS: '1' };
   // Set by a hook that calls this, each would aim it at another repository than `root`.
   for (const name of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_INDEX_FILE', 'GIT_OBJECT_DIRECTORY', 'GIT_NAMESPACE']) delete env[name];
+  delete env.HUSKY; // With `HUSKY=0` the push hook lets everything through.
   return args => spawnSync('brit', args, { cwd: root, encoding: 'utf8', timeout: 3_600_000, env });
 }
 
@@ -47,7 +51,7 @@ export function mirror({ root, remote, ref, run = britRunner(root) }) {
   const base = { ref, remote };
   const stop = (why, local = null, forge = null) => ({ ...base, state: 'stopped', local, forge, why });
   if (!/^refs\/heads\/[^\s:+*?[\\^~]+$/.test(ref) || !remote || remote.startsWith('-')) return stop('name one remote and one full branch ref');
-  if (/^refs\/heads\/(dev|main)$/.test(ref)) return stop("dev and main are not mirrored yet: the push hook may rebase this checkout, and whether an already judged landing pays for the gates again is the steward's decision");
+  if (/^refs\/heads\/(dev|main)$/i.test(ref)) return stop("dev and main are not mirrored yet: the push hook may rebase this checkout, and whether an already judged landing pays for the gates again is the steward's decision");
 
   /** The forge's one tip for the ref, or `{ why }`. `ls-remote` would not say that a branch is symbolic. */
   const readForge = () => {
@@ -94,15 +98,17 @@ export function mirror({ root, remote, ref, run = britRunner(root) }) {
   const failed = pushed.status !== 0 && `the push did not go through: ${pushed.error?.message ?? line(pushed.stderr)}`;
   if (after.tip === local) return { ...base, state: failed ? 'already-there' : 'forwarded', local, forge: local, from: before.tip, ...(failed && { why: failed }) };
   const said = failed || 'the push reported success, but the forge is not at the local tip';
-  return stop([said, after.why].filter(Boolean).join('; '), local, after.tip ?? null);
+  const answer = stop([said, after.why].filter(Boolean).join('; '), local, after.tip ?? null);
+  return after.why ? { ...answer, state: 'unknown' } : answer;
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+// By real path: through a linked directory the names differ, and nothing would run, with exit 0.
+if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
   const args = process.argv.slice(2);
   const root = resolve(args[0] === '--root' ? args.splice(0, 2)[1] ?? '' : resolve(import.meta.dirname, '../..'));
   const answer = args.length === 2
     ? mirror({ root, remote: args[0], ref: args[1] })
     : { state: 'stopped', why: 'usage: landing-mirror.mjs [--root <repo>] <remote> <refs/heads/branch>' };
   process.stdout.write(`${JSON.stringify(answer)}\n`);
-  process.exitCode = answer.state === 'stopped' ? 3 : 0;
+  process.exitCode = { stopped: 3, unknown: 4 }[answer.state] ?? 0;
 }
