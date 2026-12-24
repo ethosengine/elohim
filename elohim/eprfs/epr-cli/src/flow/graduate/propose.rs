@@ -12,18 +12,20 @@ use elohim_epr_rea::standing::{
 };
 use eprfs_core::{AdoptedHead, BlobCid, DerivationBasis, MethodDescriptor};
 
+use super::account::Account;
 use super::evidence::{
-    Actor, CheckState, Evidence, EvidenceReader, GraduationPolicy, IdentityReader, MemberStanding,
-    Membership, ResultRecord, Sought, WitnessPolicy,
+    Actor, CheckState, Evidence, EvidenceReader, GraduationPolicy, Grant, IdentityReader,
+    MemberStanding, Membership, ResultRecord, Sought, WitnessPolicy,
 };
 use super::frame::{
     encode, input_form, sorted, Bundle, CheckEntry, CountedEntry, Decision, MaterialEntry, Raw,
     UncountedEntry, EPOCH, MAX_BUNDLE_BYTES,
 };
 use super::people::People;
-use super::records::{admit, supports, Admitted, Aside, SetAside};
+use super::records::{admit, supports, Admitted, Aside, Made, SetAside};
 use super::refusal::{Code, Halt, Judgement, Short};
 use super::request::{ActionHash, AgentKey, Request};
+use super::shown::few;
 
 /// The most seats a quorum may ask (§5): the most signatures one entry carries.
 pub const MAX_QUORUM: u32 = 64;
@@ -45,6 +47,8 @@ pub struct Proposal {
     pub bundle: Bundle,
     pub bundle_cid: BlobCid,
     pub bundle_bytes: Vec<u8>,
+    /// For the people whose records did not count.
+    pub account: Account,
 }
 
 /// Judge `request` and, when nothing refuses it, build the bundle and the decision.
@@ -57,10 +61,19 @@ pub fn propose(
     let mut judged = Judgement::default();
     let terms = Terms::read(request, evidence, moment, &mut judged)?;
     let actor = judge_request(request, evidence, &terms, &mut judged)?;
-    let read = Read::gather(request, evidence, identities, &terms, &actor, &judged)?;
-    let tally = judge_evidence(request, &terms, &actor, &read, &mut judged)?;
-    judged.settle()?;
-    write(request, &terms, &actor, read, tally, moment)
+    let found = Found::read(request, evidence, &terms, &mut judged)?;
+    let people = read_people(identities, &terms, &actor, &found, &judged)?;
+    let builder = judge_people(&terms, &actor, &people, &found.evidence, &mut judged);
+    let memberships = read_memberships(evidence, &terms, &actor, &people, &found, &judged)?;
+    let read = Read {
+        found,
+        people,
+        memberships,
+    };
+    let tally = judge_count(request, &terms, &builder, &read, &mut judged)?;
+    let account = Account::of(&tally.aside, &read.people);
+    judged.settle(&account)?;
+    write(request, &terms, &actor, read, tally, account, moment)
 }
 
 /// The result and the policies its own record leads to.
@@ -162,7 +175,6 @@ impl Terms {
         let graduation_action = cover.graduation_policy.clone();
         let witness_action = cover.witness_policy.clone();
         let graduation = judged.whole(evidence.graduation_policy(&graduation_action))?;
-        let witness = judged.whole(evidence.witness_policy(&witness_action))?;
         let graduation = held(graduation, &space, |policy| {
             (&policy.space, policy.authorized)
         })
@@ -175,9 +187,15 @@ impl Terms {
             } else {
                 Ok(policy)
             }
+        })
+        .map_err(|why| {
+            let at = format!("graduation policy {graduation_action}: {why}");
+            judged.refuse(Code::PolicyInvalid, at, None);
         });
-        let witness =
-            held(witness, &space, |policy| (&policy.space, policy.authorized)).and_then(|policy| {
+
+        let witness = judged.whole(evidence.witness_policy(&witness_action))?;
+        let witness = held(witness, &space, |policy| (&policy.space, policy.authorized))
+            .and_then(|policy| {
                 let seats = policy.seats.len();
                 if policy.quorum > MAX_QUORUM {
                     Err(format!(
@@ -193,31 +211,31 @@ impl Terms {
                         .map(|mint_by| (policy, mint_by))
                         .ok_or_else(|| "its age limit is past the end of time".to_string())
                 }
+            })
+            .map_err(|why| {
+                let at = format!("witness policy {witness_action}: {why}");
+                judged.refuse(Code::PolicyInvalid, at, None);
             });
-        match (graduation, witness) {
-            (Ok(graduation), Ok((witness, mint_by))) => Ok(Self {
-                result,
-                declaration,
-                space,
-                graduation_action,
-                graduation,
-                witness_action,
-                witness,
-                mint_by,
-            }),
-            (graduation, witness) => {
-                let at = [
-                    graduation
-                        .err()
-                        .map(|why| format!("graduation policy {graduation_action}: {why}")),
-                    witness
-                        .err()
-                        .map(|why| format!("witness policy {witness_action}: {why}")),
-                ];
-                let at = at.into_iter().flatten().collect::<Vec<_>>().join("; ");
-                Err(judged.stop(Code::PolicyInvalid, at, None))
-            }
+        let (Ok(graduation), Ok((witness, mint_by))) = (graduation, witness) else {
+            return Err(judged.stopped());
+        };
+
+        let seats = witness.seats.len();
+        if witness.quorum as usize * 2 <= seats {
+            let quorum = witness.quorum;
+            let at = format!("{witness_action}: {quorum} of {seats} seats is not a majority");
+            judged.refuse(Code::WitnessPolicyWeak, at, None);
         }
+        Ok(Self {
+            result,
+            declaration,
+            space,
+            graduation_action,
+            graduation,
+            witness_action,
+            witness,
+            mint_by,
+        })
     }
 }
 
@@ -249,15 +267,31 @@ fn judge_request(
     terms: &Terms,
     judged: &mut Judgement,
 ) -> Result<Actor, Halt> {
-    let live = judged.whole(evidence.live_graduations(request))?;
-    let own = terms.result.reach.unwrap_or(Reach::SelfScope);
-    let current = live.into_iter().fold(own, |widest, reach| {
-        if reach.openness() > widest.openness() {
-            reach
-        } else {
-            widest
-        }
-    });
+    // Only an agent key can conflict. A legacy `user@host` is a label.
+    let label = AgentKey::parse(&terms.result.builder_label);
+    if let Some(label) = label.filter(|label| *label != terms.result.signer) {
+        judged.refuse(
+            Code::BuilderConflict,
+            format!(
+                "the record names {label} and {} signed it",
+                terms.result.signer
+            ),
+            None,
+        );
+    }
+
+    // Graduations only widen, so the record's own reach can already settle it.
+    let mut current = terms.result.reach.unwrap_or(Reach::SelfScope);
+    if request.target_reach.openness() > current.openness() {
+        let live = judged.whole(evidence.live_graduations(request))?;
+        current = live.into_iter().fold(current, |widest, reach| {
+            if reach.openness() > widest.openness() {
+                reach
+            } else {
+                widest
+            }
+        });
+    }
     if request.target_reach.openness() <= current.openness() {
         judged.refuse(
             Code::NoWiderReach,
@@ -271,64 +305,68 @@ fn judge_request(
     }
 
     let actor = judged.whole(evidence.actor())?;
-    let stewards = judged.whole(evidence.stewards(&terms.space))?;
-    match &actor.steward {
-        None => judged.refuse(
+    if actor.steward.is_none() {
+        judged.refuse(
             Code::NotASteward,
             format!("no steward is behind {}", actor.agent),
             Some("act from a session whose claim names a steward of the space"),
-        ),
-        Some(steward) if !stewards.contains(steward) => judged.refuse(
+        );
+    }
+    let stewards = judged.whole(evidence.stewards(&terms.space))?;
+    if let Some(steward) = actor.steward.as_ref().filter(|one| !stewards.contains(one)) {
+        judged.refuse(
             Code::NotASteward,
             format!("{steward} is not a current steward of {}", terms.space),
-            None,
-        ),
-        Some(_) => {}
-    }
-
-    // Only an agent key can conflict. A legacy `user@host` is a label.
-    let label = AgentKey::parse(&terms.result.builder_label);
-    if let Some(label) = label.filter(|label| *label != terms.result.signer) {
-        judged.refuse(
-            Code::BuilderConflict,
-            format!(
-                "the record names {label} and {} signed it",
-                terms.result.signer
-            ),
             None,
         );
     }
     Ok(actor)
 }
 
-/// Everything read for the count: whole, or not at all.
-struct Read {
+/// The evidence, read whole, and the records in it.
+struct Found {
     evidence: Evidence,
     /// The candidate records, sorted and each once.
     candidates: Vec<Raw>,
     admitted: Vec<Admitted>,
     aside: Vec<Aside>,
     head: AdoptedHead,
+}
+
+/// Everything read for the count.
+struct Read {
+    found: Found,
     people: People,
     memberships: BTreeMap<ActionHash, Membership>,
 }
 
-impl Read {
-    fn gather(
+impl Found {
+    /// Read the evidence, and judge rows 11 to 13 on it: they need nobody's identity.
+    fn read(
         request: &Request,
         reader: &dyn EvidenceReader,
-        identities: &dyn IdentityReader,
         terms: &Terms,
-        actor: &Actor,
-        judged: &Judgement,
+        judged: &mut Judgement,
     ) -> Result<Self, Halt> {
         let sources = &terms.graduation.sources;
         let evidence = judged.whole(reader.evidence(sources, &request.derivation))?;
+        let bytes = terms.result.signed.len() + weight(&evidence);
+        if bytes > MAX_BUNDLE_BYTES {
+            let why = format!("it is {bytes} bytes, above the limit of {MAX_BUNDLE_BYTES}");
+            return Err(judged.short(Short::new("the evidence", why)));
+        }
         read_whole(request, sources, &evidence).map_err(|short| judged.short(short))?;
+        judge_dependencies(&evidence, judged);
+
         let method = match judged.whole(reader.method(&request.derivation.method))? {
             Sought::Found(method) if describes(&method, &request.derivation.method) => Some(method),
             Sought::Found(_) | Sought::Absent | Sought::Unauthentic(_) => None,
         };
+        let candidates = evidence.records.iter().cloned().map(Raw).collect();
+        let candidates = sorted(candidates).map_err(Halt::fault)?;
+        let (admitted, aside) = admit(&candidates, &request.derivation, method.as_ref());
+        judge_answers(request, &admitted, judged);
+
         let channel = &terms.result.channel;
         let head = judged.whole(reader.adopted_head(channel))?.ok_or_else(|| {
             judged.short(Short::new(
@@ -336,55 +374,106 @@ impl Read {
                 "no head is adopted",
             ))
         })?;
-
-        let candidates = evidence.records.iter().cloned().map(Raw).collect();
-        let candidates = sorted(candidates).map_err(Halt::Fault)?;
-        let (admitted, aside) = admit(&candidates, &request.derivation, method.as_ref());
-
-        let standing = || evidence.grants.iter().filter(|grant| grant.standing);
-        let agents = terms.witness.seats.iter().flatten();
-        let keys: BTreeSet<Signer> = agents
-            .chain([&terms.result.signer, &actor.agent])
-            .map(|agent| Signer::HolochainAgent(agent.as_str().to_string()))
-            .chain(admitted.iter().map(|one| one.signer.clone()))
-            .chain(aside.iter().filter_map(|one| one.signer.clone()))
-            .chain(standing().map(|grant| grant.grantee.clone()))
-            .collect();
-        let roots = standing()
-            .map(|grant| grant.principal.clone())
-            .chain(actor.steward.clone())
-            .collect();
-        let people =
-            People::read(identities, keys.clone(), roots).map_err(|short| judged.short(short))?;
-
-        let builder = Signer::HolochainAgent(terms.result.signer.as_str().to_string());
-        let shown: BTreeSet<ActionHash> = keys
-            .iter()
-            .filter_map(|key| people.person(key).ok())
-            .chain(people.builder(&builder).ok())
-            .chain(actor.steward.clone())
-            .collect();
-        let mut memberships = BTreeMap::new();
-        for root in shown {
-            let membership = judged.whole(reader.membership(&terms.space, &root))?;
-            if membership.standing != MemberStanding::NotAMember && membership.signed.is_none() {
-                return Err(judged.short(Short::new(
-                    format!("the membership of {root}"),
-                    "the record that shows it was not read",
-                )));
-            }
-            memberships.insert(root, membership);
-        }
         Ok(Self {
             evidence,
             candidates,
             admitted,
             aside,
             head,
-            people,
-            memberships,
         })
     }
+}
+
+/// The bytes the bundle would carry of `evidence`, before anything in it is opened.
+fn weight(evidence: &Evidence) -> usize {
+    let Evidence {
+        heads,
+        records,
+        closure,
+        checks,
+        dependency_records,
+        contests,
+        grants,
+    } = evidence;
+    let bytes = records.iter().chain(dependency_records).map(Vec::len);
+    let heads = heads.iter().map(|one| one.source.len() + one.head.len());
+    let closure = closure.iter().map(|one| one.bytes.len());
+    let checks = checks.iter().map(|one| one.name.len());
+    let contests = contests
+        .iter()
+        .map(|one| one.signed.len() + one.reason.len());
+    let grants = grants.iter().map(|one| one.signed.len() + one.id.len());
+    bytes
+        .chain(heads)
+        .chain(closure)
+        .chain(checks)
+        .chain(contests)
+        .chain(grants)
+        .sum()
+}
+
+/// Every key the judgement asks about: the builder's, the actor's, the seats', every verified
+/// signer's and every standing grantee's.
+fn touched(terms: &Terms, actor: &Actor, found: &Found) -> BTreeSet<Signer> {
+    let agents = terms.witness.seats.iter().flatten();
+    agents
+        .chain([&terms.result.signer, &actor.agent])
+        .map(agent_signer)
+        .chain(found.admitted.iter().map(|one| one.signer.clone()))
+        .chain(found.aside.iter().filter_map(|one| one.signer.clone()))
+        .chain(standing(&found.evidence).map(|grant| grant.grantee.clone()))
+        .collect()
+}
+
+fn agent_signer(agent: &AgentKey) -> Signer {
+    Signer::HolochainAgent(agent.as_str().to_string())
+}
+
+fn standing(evidence: &Evidence) -> impl Iterator<Item = &Grant> {
+    evidence.grants.iter().filter(|grant| grant.standing)
+}
+
+fn read_people(
+    reader: &dyn IdentityReader,
+    terms: &Terms,
+    actor: &Actor,
+    found: &Found,
+    judged: &Judgement,
+) -> Result<People, Halt> {
+    let roots = standing(&found.evidence)
+        .map(|grant| grant.principal.clone())
+        .chain(actor.steward.clone())
+        .collect();
+    People::read(reader, touched(terms, actor, found), roots).map_err(|short| judged.short(short))
+}
+
+/// The membership of everyone the judgement turns on.
+fn read_memberships(
+    reader: &dyn EvidenceReader,
+    terms: &Terms,
+    actor: &Actor,
+    people: &People,
+    found: &Found,
+    judged: &Judgement,
+) -> Result<BTreeMap<ActionHash, Membership>, Halt> {
+    let shown: BTreeSet<ActionHash> = touched(terms, actor, found)
+        .iter()
+        .filter_map(|key| people.person(key).ok())
+        .chain(people.builder(&agent_signer(&terms.result.signer)).ok())
+        .chain(actor.steward.clone())
+        .collect();
+    let mut memberships = BTreeMap::new();
+    for root in shown {
+        let membership = judged.whole(reader.membership(&terms.space, &root))?;
+        if membership.standing != MemberStanding::NotAMember && membership.signed.is_none() {
+            return Err(judged.short(Short::new(
+                format!("the membership of {root}"),
+                "the record that shows it was not read",
+            )));
+        }
+        memberships.insert(root, membership);
+    }
+    Ok(memberships)
 }
 
 /// Whether the evidence names one head for every listed source, carries the requested input among
@@ -450,16 +539,25 @@ struct Tally {
     aside: Vec<Aside>,
 }
 
-/// The rest of row 6, and rows 8 to 14 and 16.
-fn judge_evidence(
-    request: &Request,
+/// The builder as the count needs them.
+struct Builder {
+    signer: Signer,
+    root: Result<ActionHash, Uncounted>,
+    side: BTreeSet<ActionHash>,
+    /// The groups whose certificates were already asked for.
+    certified: BTreeSet<ActionHash>,
+}
+
+/// What the identities alone settle: the rest of row 6, rows 8, 9 and 10 for the builder, the actor
+/// and the seats, and the rest of row 16.
+fn judge_people(
     terms: &Terms,
     actor: &Actor,
-    read: &Read,
+    people: &People,
+    evidence: &Evidence,
     judged: &mut Judgement,
-) -> Result<Tally, Halt> {
-    let people = &read.people;
-    let actor_key = Signer::HolochainAgent(actor.agent.as_str().to_string());
+) -> Builder {
+    let actor_key = agent_signer(&actor.agent);
     if let Some(steward) = &actor.steward {
         if !people.acts_for(&actor_key, steward) {
             judged.refuse(
@@ -470,15 +568,22 @@ fn judge_evidence(
         }
     }
 
-    let builder = Signer::HolochainAgent(terms.result.signer.as_str().to_string());
-    let builder_root = people.builder(&builder);
-    let side = builder_root
+    let signer = agent_signer(&terms.result.signer);
+    let root = people.builder(&signer);
+    if let Err(reason) = &root {
+        judged.refuse(
+            Code::BuilderUnresolved,
+            format!("{}: {}", terms.result.signer, reason.as_str()),
+            Some("the builder's key is shown to be one identity's own, by its Human or its roster"),
+        );
+    }
+    let side = root
         .as_ref()
-        .map(|root| people.side_of(root, &read.evidence.grants))
+        .map(|root| people.side_of(root, &evidence.grants))
         .unwrap_or_default();
-    let mut actor_groups = people.groups_of(&actor_key);
-    actor_groups.extend(actor.steward.iter().map(|steward| people.group(steward)));
-    if let Some(shared) = actor_groups.intersection(&side).next() {
+    let mut certified = people.groups_of(&actor_key);
+    certified.extend(actor.steward.iter().map(|steward| people.group(steward)));
+    if let Some(shared) = certified.intersection(&side).next() {
         judged.refuse(
             Code::BuilderIsActor,
             format!("the actor is on the builder's side, in the group {shared}"),
@@ -486,7 +591,40 @@ fn judge_evidence(
         );
     }
 
-    let (supporting, mut aside) = supporting(request, read);
+    // Whoever acts or holds a seat is shown by a complete key set too. A key that nobody named could
+    // put them on the builder's side.
+    certified.extend(judge_seats(terms, people, judged));
+    certified.extend(root.iter().map(|root| people.group(root)));
+    judge_certificates(&certified, people, judged);
+    Builder {
+        signer,
+        root,
+        side,
+        certified,
+    }
+}
+
+/// Row 9 for `groups`.
+fn judge_certificates<'a>(
+    groups: impl IntoIterator<Item = &'a ActionHash>,
+    people: &People,
+    judged: &mut Judgement,
+) {
+    for open in groups.into_iter().filter_map(|one| people.uncertified(one)) {
+        judged.refuse(Code::ClosureUncertified, open, None);
+    }
+}
+
+/// Row 14, and row 9 for everyone who is counted.
+fn judge_count(
+    request: &Request,
+    terms: &Terms,
+    builder: &Builder,
+    read: &Read,
+    judged: &mut Judgement,
+) -> Result<Tally, Halt> {
+    let people = &read.people;
+    let (supporting, mut aside) = supporting(request, &read.found);
     let mut resolved = BTreeMap::new();
     for one in &supporting {
         resolved.insert(one.signer.clone(), counts_as(read, &one.signer));
@@ -516,74 +654,66 @@ fn judge_evidence(
         .into_iter()
         .map(|(signer, root)| (signer, resolution(people, root, Vec::new())))
         .collect();
-    let represents = side.iter().map(principal).collect();
+    let represents = builder.side.iter().map(principal).collect();
     snapshot.insert(
-        builder.clone(),
-        resolution(people, builder_root.clone(), represents),
+        builder.signer.clone(),
+        resolution(people, builder.root.clone(), represents),
     );
     let records: Vec<(&Admitted, Signer)> = voiced
         .into_iter()
         .map(|one| (one, one.signer.clone()))
         .collect();
-    // §5: whoever acts or holds a seat is shown by a complete key set too. A key that nobody named
-    // could put them on the builder's side.
-    let mut shown = actor_groups;
-    shown.extend(seated(terms, people).into_iter().flatten().flatten());
     let mut tally = Tally {
         aside,
         ..Tally::default()
     };
-    match count(
+    let counted = count(
         &records,
         terms.space.as_str(),
-        &read.head.head,
-        &builder,
+        &read.found.head.head,
+        &builder.signer,
         &Snapshot(snapshot),
-    ) {
-        Err(CountRefusal::BuilderUnresolved(reason)) => judged.refuse(
-            Code::BuilderUnresolved,
-            format!("{}: {}", terms.result.signer, reason.as_str()),
-            Some("the builder's key is shown to be one identity's own, by its Human or its roster"),
-        ),
+    );
+    let found = match counted {
+        Ok(found) => found,
+        // Refused with the builder's reason when the identities were read.
+        Err(CountRefusal::BuilderUnresolved(_)) => return Ok(tally),
         Err(CountRefusal::NoCertifiedClosure) => {
             judged.refuse(Code::ClosureUncertified, "the count's own closure", None);
+            return Ok(tally);
         }
-        Ok(found) => {
-            shown.extend(builder_root.ok().map(|root| people.group(&root)));
-            let counted = voices.into_iter();
-            shown.extend(counted.filter(|group| found.principals.contains(&principal(group))));
-            tally.observed_k = u32::try_from(found.principals.len())
-                .map_err(|error| Halt::Fault(error.to_string()))?;
-            if tally.observed_k < terms.graduation.required_k {
-                judged.refuse(
-                    Code::TooFewPrincipals,
-                    format!(
-                        "{} independent reproduction(s) count, {} are asked",
-                        tally.observed_k, terms.graduation.required_k
-                    ),
-                    Some("someone outside the builder's side reproduces the result"),
-                );
-            }
-            let counted = found.counted.into_iter();
-            tally.counted = counted
-                .map(|(one, Principal(name))| (one.id.clone(), name))
-                .collect();
-            let uncounted = found.uncounted.into_iter();
-            tally
-                .aside
-                .extend(uncounted.map(|(one, why)| set_aside(one, SetAside::Uncounted(why))));
-            let builders = found.builder_excluded.into_iter();
-            tally
-                .aside
-                .extend(builders.map(|one| set_aside(one, SetAside::BuildersSide)));
-        }
+    };
+    judge_certificates(
+        voices.iter().filter(|group| {
+            found.principals.contains(&principal(group)) && !builder.certified.contains(*group)
+        }),
+        people,
+        judged,
+    );
+    tally.observed_k =
+        u32::try_from(found.principals.len()).map_err(|error| Halt::fault(error.to_string()))?;
+    if tally.observed_k < terms.graduation.required_k {
+        judged.refuse(
+            Code::TooFewPrincipals,
+            format!(
+                "{} independent reproduction(s) count, {} are asked",
+                tally.observed_k, terms.graduation.required_k
+            ),
+            Some("someone outside the builder's side reproduces the result"),
+        );
     }
-    for open in shown.iter().filter_map(|group| people.uncertified(group)) {
-        judged.refuse(Code::ClosureUncertified, open, None);
-    }
-
-    judge_disputes(request, read, judged);
-    judge_seats(terms, people, judged);
+    let counted = found.counted.into_iter();
+    tally.counted = counted
+        .map(|(one, Principal(name))| (one.id.clone(), name))
+        .collect();
+    let uncounted = found.uncounted.into_iter();
+    tally
+        .aside
+        .extend(uncounted.map(|(one, why)| set_aside(one, SetAside::Uncounted(why))));
+    let builders = found.builder_excluded.into_iter();
+    tally
+        .aside
+        .extend(builders.map(|one| set_aside(one, SetAside::BuildersSide)));
     Ok(tally)
 }
 
@@ -596,24 +726,25 @@ fn set_aside(one: &Admitted, why: SetAside) -> Aside {
 }
 
 /// The admitted records that support the result, and those that do not with their reasons.
-fn supporting<'a>(request: &Request, read: &'a Read) -> (Vec<&'a Admitted>, Vec<Aside>) {
+fn supporting<'a>(request: &Request, found: &'a Found) -> (Vec<&'a Admitted>, Vec<Aside>) {
     let mut supporting = Vec::new();
-    let mut aside = read.aside.clone();
-    for one in &read.admitted {
+    let mut aside = found.aside.clone();
+    let made = Made::by(&found.admitted);
+    let grants: BTreeSet<(&str, &Signer)> = standing(&found.evidence)
+        .map(|grant| (grant.id.as_str(), &grant.grantee))
+        .collect();
+    for one in &found.admitted {
         let judged = match &one.record.basis {
             // Judged by its own grant, before anyone is counted: `count` takes a signer and not a
             // record. The grant's other work, whom the signer represents, is in `side_of`.
-            DerivationBasis::UnderGrant { grant: cited } => {
-                let valid = read.evidence.grants.iter().any(|grant| {
-                    grant.standing && grant.id == *cited && grant.grantee == one.signer
-                });
-                Err(if valid {
+            DerivationBasis::UnderGrant { grant } => {
+                Err(if grants.contains(&(grant.as_str(), &one.signer)) {
                     SetAside::UnderGrant
                 } else {
                     SetAside::Uncounted(Uncounted::GrantInvalid)
                 })
             }
-            _ => supports(one, &read.admitted, &request.output),
+            _ => supports(one, &made, &request.output),
         };
         match judged {
             Ok(()) => supporting.push(one),
@@ -667,9 +798,9 @@ impl StandingResolver for Snapshot {
     }
 }
 
-/// Rows 11 to 13: what the space holds against the input or the result.
-fn judge_disputes(request: &Request, read: &Read, judged: &mut Judgement) {
-    for check in &read.evidence.checks {
+/// Row 11, and the contests of row 13: what the space holds against the input or the result.
+fn judge_dependencies(evidence: &Evidence, judged: &mut Judgement) {
+    for check in &evidence.checks {
         let cure = match check.state {
             CheckState::Green => continue,
             CheckState::Claimed => "settle it",
@@ -685,41 +816,7 @@ fn judge_disputes(request: &Request, read: &Read, judged: &mut Judgement) {
             Some(cure),
         );
     }
-
-    let admitted = &read.admitted;
-    if admitted
-        .iter()
-        .any(|one| one.record.output != request.output)
-    {
-        let outputs: Vec<String> = admitted
-            .iter()
-            .map(|one| format!("{} by {}", one.record.output, one.record.computed_by))
-            .collect();
-        judged.refuse(
-            Code::OutputDiverges,
-            format!("the outputs are {}", outputs.join(", ")),
-            None,
-        );
-    }
-
-    for one in admitted {
-        let failed = matches!(
-            one.record.basis,
-            DerivationBasis::Recomputed { matched: false, .. }
-        );
-        let two_answers = admitted
-            .iter()
-            .any(|other| other.signer == one.signer && other.record.output != one.record.output);
-        if failed || two_answers {
-            let why = if failed {
-                "is a recomputation that did not match"
-            } else {
-                "has a signer with two outputs"
-            };
-            judged.refuse(Code::Contested, format!("{} {why}", one.id), None);
-        }
-    }
-    for contest in read.evidence.contests.iter().filter(|held| held.standing) {
+    for contest in evidence.contests.iter().filter(|held| held.standing) {
         judged.refuse(
             Code::Contested,
             format!("{}: {}", BlobCid::compute(&contest.signed), contest.reason),
@@ -728,9 +825,57 @@ fn judge_disputes(request: &Request, read: &Read, judged: &mut Judgement) {
     }
 }
 
-/// Row 16: a majority of the seats, each a different person's.
-fn judge_seats(terms: &Terms, people: &People, judged: &mut Judgement) {
-    let policy = &terms.witness;
+/// Row 12, and the records of row 13: whether every admitted record gives one answer.
+fn judge_answers(request: &Request, admitted: &[Admitted], judged: &mut Judgement) {
+    let mut by_signer: BTreeMap<&Signer, BTreeSet<&BlobCid>> = BTreeMap::new();
+    for one in admitted {
+        let outputs = by_signer.entry(&one.signer).or_default();
+        outputs.insert(&one.record.output);
+    }
+    if admitted
+        .iter()
+        .any(|one| one.record.output != request.output)
+    {
+        judged.refuse(Code::OutputDiverges, outputs(request, admitted), None);
+    }
+    for one in admitted {
+        let failed = matches!(
+            one.record.basis,
+            DerivationBasis::Recomputed { matched: false, .. }
+        );
+        let why = if failed {
+            "is a recomputation that did not match"
+        } else if by_signer[&one.signer].len() > 1 {
+            "has a signer with two outputs"
+        } else {
+            continue;
+        };
+        judged.refuse(Code::Contested, format!("{} {why}", one.id), None);
+    }
+}
+
+/// The outputs that were made and by whom: one line of each output first, the requested one before
+/// the others, then the records that repeat one.
+fn outputs(request: &Request, admitted: &[Admitted]) -> String {
+    let mut seen = BTreeSet::new();
+    let mut lines: Vec<(bool, bool, String)> = admitted
+        .iter()
+        .map(|one| {
+            let record = &one.record;
+            (
+                !seen.insert(&record.output),
+                record.output != request.output,
+                format!("{} by {}", record.output, record.computed_by),
+            )
+        })
+        .collect();
+    lines.sort();
+    let lines = few(lines.into_iter().map(|(_, _, line)| line));
+    format!("{} outputs were made: {}", seen.len(), lines.join(", "))
+}
+
+/// Row 16, past the majority: each seat a different person's. Returns the groups that hold seats.
+fn judge_seats(terms: &Terms, people: &People, judged: &mut Judgement) -> BTreeSet<ActionHash> {
     let mut weak = |why: String| {
         judged.refuse(
             Code::WitnessPolicyWeak,
@@ -738,16 +883,13 @@ fn judge_seats(terms: &Terms, people: &People, judged: &mut Judgement) {
             None,
         );
     };
-    if policy.quorum as usize * 2 <= policy.seats.len() {
-        weak(format!(
-            "{} of {} seats is not a majority",
-            policy.quorum,
-            policy.seats.len()
-        ));
-    }
-    let mut holders = BTreeMap::new();
-    for (index, held) in seated(terms, people).into_iter().enumerate() {
+    let mut holders: BTreeMap<ActionHash, usize> = BTreeMap::new();
+    for (index, keys) in terms.witness.seats.iter().enumerate() {
         let seat = index + 1;
+        let held: Result<BTreeSet<ActionHash>, &str> = keys
+            .iter()
+            .map(|key| people.seat_holder(&agent_signer(key)))
+            .collect();
         match held {
             Err(why) => weak(format!("seat {seat} is not shown to be a person's: {why}")),
             Ok(groups) if groups.len() != 1 => {
@@ -762,25 +904,7 @@ fn judge_seats(terms: &Terms, people: &People, judged: &mut Judgement) {
             }
         }
     }
-}
-
-/// The groups that hold each witness seat, or why a seat is nobody's. A seat is one person, so a
-/// collective holds none.
-fn seated(terms: &Terms, people: &People) -> Vec<Result<BTreeSet<ActionHash>, &'static str>> {
-    let holder = |key: &AgentKey| {
-        let root = people
-            .person(&Signer::HolochainAgent(key.as_str().to_string()))
-            .map_err(Uncounted::as_str)?;
-        if people.is_collective(&root) {
-            Err("a collective holds it")
-        } else {
-            Ok(people.group(&root))
-        }
-    };
-    let seats = terms.witness.seats.iter();
-    seats
-        .map(|keys| keys.iter().map(holder).collect())
-        .collect()
+    holders.into_keys().collect()
 }
 
 /// The two frames. Everything they say was established above.
@@ -790,19 +914,21 @@ fn write(
     actor: &Actor,
     read: Read,
     tally: Tally,
+    account: Account,
     moment: &Moment,
 ) -> Result<Proposal, Halt> {
+    let found = read.found;
     let first = tally
         .counted
         .first()
-        .and_then(|(id, _)| read.admitted.iter().find(|one| one.id == *id))
-        .ok_or_else(|| Halt::Fault("nothing was counted and nothing refused".to_string()))?;
+        .and_then(|(id, _)| found.admitted.iter().find(|one| one.id == *id))
+        .ok_or_else(|| Halt::fault("nothing was counted and nothing refused"))?;
     let draft = first
         .record
-        .to_attestation(&read.head)
-        .map_err(|error| Halt::Fault(error.to_string()))?;
+        .to_attestation(&found.head)
+        .map_err(|error| Halt::fault(error.to_string()))?;
     let (keys, identities) = read.people.entries(&read.memberships);
-    let evidence = read.evidence;
+    let evidence = found.evidence;
     let closure = evidence.closure.into_iter().map(|object| MaterialEntry {
         cid: object.cid,
         bytes: Raw(object.bytes),
@@ -822,7 +948,7 @@ fn write(
         content_record: Raw(terms.result.signed.clone()),
         closure: closure.collect(),
         checks: checks.collect(),
-        candidate_records: read.candidates,
+        candidate_records: found.candidates,
         dependency_records: evidence.dependency_records.into_iter().map(Raw).collect(),
         contests: evidence
             .contests
@@ -844,8 +970,8 @@ fn write(
         uncounted: uncounted.collect(),
         draft,
     };
-    let bundle = bundle.canonical().map_err(Halt::Fault)?;
-    let (bundle_cid, bundle_bytes) = encode(&bundle).map_err(Halt::Fault)?;
+    let bundle = bundle.canonical().map_err(Halt::fault)?;
+    let (bundle_cid, bundle_bytes) = encode(&bundle).map_err(Halt::fault)?;
     if bundle_bytes.len() > MAX_BUNDLE_BYTES {
         return Err(Halt::Unmeasured(Short::new(
             "the bundle",
@@ -874,7 +1000,7 @@ fn write(
         read_at: moment.read_at,
         mint_by: terms.mint_by,
     };
-    let (decision_cid, decision_bytes) = encode(&decision).map_err(Halt::Fault)?;
+    let (decision_cid, decision_bytes) = encode(&decision).map_err(Halt::fault)?;
     Ok(Proposal {
         decision,
         decision_cid,
@@ -882,6 +1008,7 @@ fn write(
         bundle,
         bundle_cid,
         bundle_bytes,
+        account,
     })
 }
 

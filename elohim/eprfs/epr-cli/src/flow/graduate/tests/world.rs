@@ -23,7 +23,7 @@ use super::super::evidence::{
 };
 use super::super::frame::{encode, Raw};
 use super::super::propose::{Moment, Proposal};
-use super::super::refusal::{Code, Halt, Short};
+use super::super::refusal::{Code, Halt, Refused, Short};
 use super::super::request::{ActionHash, AgentKey, Request};
 use super::super::{propose_and_keep, ProposalStore};
 use crate::derivation_note::{hex, DERIVATION_DOMAIN, DERIVATION_EPOCH};
@@ -396,22 +396,25 @@ impl World {
         self.ask().expect("nothing refuses this proposal")
     }
 
-    /// The first refusal's code, and where it points.
-    pub(super) fn refused(&self) -> (Code, String) {
+    pub(super) fn refusal(&self) -> Refused {
         match self.ask() {
-            Err(Halt::Refused { first, .. }) => (first.code, first.at),
+            Err(Halt::Refused(refused)) => *refused,
             other => panic!("expected a refusal, got {other:?}"),
         }
     }
 
+    /// The first refusal's code, and where it points.
+    pub(super) fn refused(&self) -> (Code, String) {
+        let first = self.refusal().first;
+        (first.code, first.at.to_string())
+    }
+
     pub(super) fn codes(&self) -> Vec<Code> {
-        match self.ask() {
-            Err(Halt::Refused { first, also }) => std::iter::once(first)
-                .chain(also)
-                .map(|refusal| refusal.code)
-                .collect(),
-            other => panic!("expected a refusal, got {other:?}"),
-        }
+        let refused = self.refusal();
+        std::iter::once(refused.first)
+            .chain(refused.also)
+            .map(|refusal| refusal.code)
+            .collect()
     }
 
     pub(super) fn unmeasured(&self) -> Short {
@@ -435,6 +438,7 @@ impl World {
 pub(super) fn ties() -> KeyTies {
     KeyTies {
         holder: KeyHolder::Member,
+        current: true,
         created: BTreeSet::new(),
         bindings: BTreeSet::new(),
         roster: RosterTie::Unnamed,

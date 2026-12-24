@@ -186,11 +186,24 @@ fn open(
     Ok((signer, record, note.body.0))
 }
 
-/// Whether `one` supports `output`, among all the admitted records. A record under a grant is
+/// Every output that was made, under each name `against` may give its maker.
+pub(super) struct Made(BTreeSet<(String, BlobCid)>);
+
+impl Made {
+    pub(super) fn by(admitted: &[Admitted]) -> Self {
+        let names = |key: &Multikey| [hex(key.as_bytes()), hex(key.key_bytes())];
+        let made = admitted
+            .iter()
+            .flat_map(|one| names(&one.key).map(|maker| (maker, one.record.output.clone())));
+        Self(made.collect())
+    }
+}
+
+/// Whether `one` supports `output`, among all the records `made` knows. A record under a grant is
 /// judged by its grant and never comes here.
 pub(super) fn supports(
     one: &Admitted,
-    admitted: &[Admitted],
+    Made(made): &Made,
     output: &BlobCid,
 ) -> Result<(), SetAside> {
     if !one.record.deterministic {
@@ -207,12 +220,8 @@ pub(super) fn supports(
             if !matched || checked != output || one.record.output != *output {
                 return Err(SetAside::RecomputationDiffers);
             }
-            let resolves = admitted.iter().any(|other| {
-                other.key != one.key
-                    && computed_by_names(against, &other.key)
-                    && other.record.output == *checked
-            });
-            if resolves {
+            let checked = (against.to_ascii_lowercase(), checked.clone());
+            if !computed_by_names(against, &one.key) && made.contains(&checked) {
                 Ok(())
             } else {
                 Err(SetAside::RecomputationUnresolved)

@@ -31,7 +31,7 @@ fn fields(request: &Request) -> Vec<(&'static str, String)> {
 
 fn parsed(fields: &[(&'static str, String)]) -> Result<Request, (Code, String)> {
     Request::from_fields(fields.iter().map(|(name, value)| (*name, value.as_str())))
-        .map_err(|refusal| (refusal.code, refusal.at))
+        .map_err(|refusal| (refusal.code, refusal.at.to_string()))
 }
 
 #[test]
@@ -322,6 +322,25 @@ fn row_12_one_other_output_diverges_and_all_three_are_shown() {
 }
 
 #[test]
+fn row_12_of_many_outputs_the_first_few_are_shown_with_a_count() {
+    let mut world = World::passing();
+    for n in 0..9 {
+        world.records(
+            &format!("signer-{n}"),
+            &format!("output {n}"),
+            DerivationBasis::Computed,
+        );
+    }
+    let (code, at) = world.refused();
+    assert_eq!(code, Code::OutputDiverges);
+    // Ben, Cleo and nine others; ten different outputs, the requested one first.
+    let first = format!("10 outputs were made: {} by ", output("output"));
+    assert!(at.starts_with(&first), "{at}");
+    assert_eq!(at.matches(" by ").count(), 6, "{at}");
+    assert!(at.ends_with(", and 5 more"), "{at}");
+}
+
+#[test]
 fn row_13_one_failed_recomputation_blocks_an_otherwise_full_count() {
     let mut world = World::passing();
     world.admit("hal");
@@ -410,12 +429,68 @@ fn a_read_that_is_not_whole_is_unmeasured_and_never_a_count() {
         world.cut.insert(read);
         assert_eq!(world.unmeasured().source, read);
     }
+}
 
-    // A refusal established before the short read still stands.
-    let mut world = World::passing();
-    world.live = vec![Reach::Community];
-    world.cut.insert("evidence");
-    assert_eq!(world.codes(), [Code::NoWiderReach]);
+#[test]
+fn a_refusal_stands_over_every_later_read_that_comes_up_short() {
+    type Case = (&'static str, Code, fn(&mut World));
+    // Each finding, and the first read after it.
+    let cases: [Case; 13] = [
+        ("result", Code::NoWiderReach, |world| {
+            world.request.target_reach = Reach::Intimate;
+        }),
+        ("witness policy", Code::PolicyInvalid, |world| {
+            world.graduation_mut().required_k = 0;
+        }),
+        ("live graduations", Code::WitnessPolicyWeak, |world| {
+            world.witness_mut().quorum = 1;
+        }),
+        ("live graduations", Code::BuilderConflict, |world| {
+            world.result_mut().builder_label = agent("ben").to_string();
+        }),
+        ("actor", Code::NoWiderReach, |world| {
+            world.result_mut().reach = Some(Reach::Community);
+        }),
+        ("stewards", Code::NotASteward, |world| {
+            world.actor.steward = None;
+        }),
+        ("evidence", Code::NotASteward, |world| {
+            world.stewards.clear();
+        }),
+        ("method", Code::InheritedDebt, |world| {
+            world.evidence.checks[0].state = CheckState::Red;
+        }),
+        ("method", Code::Contested, |world| {
+            world.evidence.contests.push(Contest {
+                signed: b"a contest".to_vec(),
+                standing: true,
+                reason: "a contest".to_string(),
+            });
+        }),
+        ("adopted head", Code::OutputDiverges, |world| {
+            world.records("hal", "another output", DerivationBasis::Computed);
+        }),
+        ("membership", Code::BuilderUnresolved, |world| {
+            world.built_by("nobody");
+        }),
+        ("membership", Code::ClosureUncertified, |world| {
+            let held = world.roots.get_mut(&action("ana")).expect("Ana's keys");
+            held.certificate = None;
+        }),
+        ("membership", Code::BuilderIsActor, |world| {
+            world.built_by("dov");
+        }),
+    ];
+    for (read, code, change) in cases {
+        let mut world = World::passing();
+        change(&mut world);
+        world.cut.insert(read);
+        let refused = world.refusal();
+        assert_eq!(refused.first.code, code, "before {read}");
+        assert_eq!(refused.also, [], "before {read}");
+        let short = refused.short.expect("the read that came up short");
+        assert_eq!(short.source, read);
+    }
 }
 
 #[test]
@@ -507,11 +582,18 @@ fn the_adopted_head_is_the_results_own_channels() {
 fn a_bundle_above_its_limit_is_unmeasured_and_not_cut() {
     let mut world = World::passing();
     let bytes = vec![0; MAX_BUNDLE_BYTES];
-    world.evidence.closure.push(ClosureObject {
-        cid: BlobCid::compute_raw(&bytes),
-        bytes,
-    });
+    let ties = world.keys.get_mut(&holochain("ana")).expect("Ana's key");
+    ties.proofs = vec![bytes];
     assert_eq!(world.unmeasured().source, "the bundle");
+}
+
+#[test]
+fn evidence_above_the_bundles_limit_is_unmeasured_before_a_record_is_opened() {
+    let mut world = World::passing();
+    // The method is read after the size is known, and here it cannot be.
+    world.cut.insert("method");
+    world.evidence.records.push(vec![0; MAX_BUNDLE_BYTES]);
+    assert_eq!(world.unmeasured().source, "the evidence");
 }
 
 #[test]

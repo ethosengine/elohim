@@ -258,6 +258,9 @@ impl MemberStanding {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KeyTies {
     pub holder: KeyHolder,
+    /// Whether the key still speaks for anyone: it was not closed or replaced. A former key still
+    /// joins identities and still excludes, and gives no authority to act or to hold a seat.
+    pub current: bool,
     /// The identities this key itself created.
     pub created: BTreeSet<ActionHash>,
     /// The identities a standing binding lets it act for. A right to act, not an identity.

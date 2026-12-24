@@ -9,6 +9,7 @@ use serde::Deserialize;
 
 use super::super::evidence::{KeyHolder, KeyTies, MemberStanding, Members, RosterTie, Sought};
 use super::super::frame::{encode, Bundle};
+use super::super::people::MAX_IDENTITY_READS;
 use super::super::refusal::Code;
 use super::world::{
     action, agent, bound, brit, brit_hex, holochain, keypair, note, output, rostered, signed, ties,
@@ -17,7 +18,7 @@ use super::world::{
 use crate::derivation_note::{DERIVATION_DOMAIN, DERIVATION_EPOCH};
 
 /// The world with the named people's records and nobody else's.
-fn reproduced_by(names: &[&str]) -> World {
+pub(super) fn reproduced_by(names: &[&str]) -> World {
     let mut world = World::passing();
     world.evidence.records.clear();
     for name in names {
@@ -81,7 +82,7 @@ fn row_14_one_person_with_three_keys_is_one_voice() {
 }
 
 /// Ana's node created her `Human` and is also bound as a device of Ben.
-fn with_two_identities(mut world: World) -> World {
+pub(super) fn with_two_identities(mut world: World) -> World {
     world.tie(holochain("ana"), rostered("ana"));
     world.tie(
         brit("ana-node"),
@@ -313,6 +314,24 @@ fn a_former_key_joins_people_and_acts_for_nobody() {
     world.proposal();
     world.actor.agent = agent("dov-former");
     assert_eq!(world.codes(), [Code::NotASteward]);
+
+    // A closed key that once created the identity is a former one too.
+    for (name, code) in [("dov", Code::NotASteward), ("eli", Code::WitnessPolicyWeak)] {
+        let mut world = World::passing();
+        let ties = world.keys.get_mut(&holochain(name)).expect("the key");
+        ties.current = false;
+        assert_eq!(world.codes(), [code]);
+    }
+}
+
+#[test]
+fn identities_above_the_walks_limit_are_unmeasured() {
+    let mut world = World::passing();
+    let many: Vec<String> = (0..MAX_IDENTITY_READS).map(|n| format!("p{n}")).collect();
+    let many: Vec<&str> = many.iter().map(String::as_str).collect();
+    collective(&mut world, "coop", &many, true);
+    world.reproduces("coop");
+    assert_eq!(world.unmeasured().source, "the identities");
 }
 
 #[test]
