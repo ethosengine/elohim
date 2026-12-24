@@ -5,7 +5,7 @@ import groovy.json.JsonSlurper
 import org.codehaus.groovy.runtime.InvokerHelper
 
 def source = new File('Jenkinsfile').text
-def methods = ['checkoutCandidate', 'loadPipelineBaselines', 'analyzeChangeset', 'commitPresent', 'archivePipelineBaselines',
+def methods = ['checkoutCandidate', 'loadPipelineBaselines', 'analyzeChangeset', 'changeRequestBase', 'commitPresent', 'archivePipelineBaselines',
                'autoModeAnalyze', 'applyAlreadyBuiltFilter'].collect { name ->
     def match = source =~ /(?ms)^(?:boolean|def) ${name}\([^\n]*\).*?^\}/
     assert match.find(): "missing Jenkinsfile method ${name}"
@@ -57,6 +57,13 @@ def fixture = { int number, Map history, String force = '', Map knownFiles = [:]
         state.commands << command
         if (command.startsWith('git cat-file')) return knownFiles.keySet().any { command.contains(it) } ? 'commit' : 'missing'
         if (command.startsWith('git diff ')) return knownFiles.find { key, files -> command.contains(key) }?.value ?: ''
+        if (command.startsWith('git rev-parse --is-shallow-repository')) {
+            return (state.shallow == 'stuck' || (state.shallow && !state.commands.any { it.contains('--unshallow') })) ? 'true' : 'false'
+        }
+        if (command.startsWith('git merge-base HEAD refs/remotes/origin/dev ')) {
+            // A shallow history answers with a common commit that is not the last one.
+            return state.shallow == 'stuck' || (state.shallow && !state.commands.any { it.contains('--unshallow') }) ? 'e' * 40 : "${state.mergeBase ?: ''}\n"
+        }
         assert command.startsWith('git fetch '): command
         ''
     })
@@ -170,6 +177,54 @@ def missingObject = fixture(2544, [(2541): full], '', [:])
 try { missingObject.script.autoModeAnalyze(); assert false } catch (IllegalStateException e) {
     assert e.message.contains('unreachable') && missingObject.state.commands.count { it.startsWith('git fetch ') } == 2
     assert !missingObject.state.commands.any { it.startsWith('git diff ') }
+}
+// A change request whose first run ended red saved an empty checkpoint (PR 221). The next run
+// compares the whole request, holds that cut while it is red, and advances once it is green.
+[false, true].each { shallow ->
+    def request = fixture(2, [(1): [:]], '', [(base): 'whole.txt'])
+    request.build.previousCompletedBuild.result = 'FAILURE'
+    request.env.CHANGE_TARGET = 'dev'
+    request.state.shallow = shallow
+    request.state.mergeBase = base
+    assert request.script.autoModeAnalyze().changedFiles == ['whole.txt']
+    assert request.env.LOADED_GLOBAL_BASELINE == base
+    assert request.state.commands.count { it.contains('--unshallow') } == (shallow ? 1 : 0)
+    request.env.GIT_COMMIT_FULL = head
+    request.build.result = 'FAILURE'
+    request.script.archivePipelineBaselines('post')
+    def heldCut = request.state.published.last()
+    assert heldCut.__global__ == base
+    def next = fixture(3, [(1): [:], (2): heldCut], '', [(base): 'whole.txt'])
+    next.build.previousCompletedBuild.result = 'FAILURE'
+    next.build.previousCompletedBuild.buildVariables = [LOADED_GLOBAL_BASELINE: base]
+    assert next.script.autoModeAnalyze().changedFiles == ['whole.txt']
+    next.env.GIT_COMMIT_FULL = head
+    next.script.archivePipelineBaselines('post')
+    assert next.state.published.last().__global__ == head
+}
+// With no checkpoint to load, a run that stopped before analysis (style red, or [skip ci]) asks Git
+// nothing and records no cut.
+['FAILURE', null].each { result ->
+    def stopped = fixture(2, [(1): [:]], '', [(base): 'whole.txt'])
+    stopped.env.CHANGE_TARGET = 'dev'
+    stopped.env.GIT_COMMIT_FULL = head
+    stopped.state.mergeBase = base
+    stopped.build.result = result
+    try { stopped.script.archivePipelineBaselines('post'); assert false } catch (IllegalStateException e) {
+        assert e.message.contains('no usable checkpoint')
+    }
+    assert stopped.state.published.empty && stopped.state.commands.empty
+}
+// No common commit, a history that stays shallow, or a target name the shell should not see, still stops the run.
+[[null, 'dev', false], [base, 'dev', 'stuck'], [base, 'dev;id', false], [base, null, false]].each { found, target, shallow ->
+    def request = fixture(2, [(1): [:]], '', [(base): 'whole.txt'])
+    request.env.CHANGE_TARGET = target
+    request.state.mergeBase = found
+    request.state.shallow = shallow
+    try { request.script.autoModeAnalyze(); assert false } catch (IllegalStateException e) {
+        assert e.message.contains('no usable checkpoint')
+    }
+    assert target == 'dev' || !request.state.commands.any { it.contains('merge-base') }
 }
 println 'PASS: recovered dev #2541 through absent #2542 and sparse #2543; verified history, overrides, bootstrap and checkpoint writes.'
 
