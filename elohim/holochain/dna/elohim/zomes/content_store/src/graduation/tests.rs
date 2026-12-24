@@ -3,6 +3,8 @@
 //! The fixture is one file for three programs. `signed` is made by the verb's own test; this one
 //! mints from it and holds `minted`; the projector's test in elohim-storage projects that.
 
+use crate::attestation::ProvenAttestation;
+
 use super::*;
 
 const FIXTURE: &str =
@@ -64,19 +66,26 @@ impl Case {
     /// What the coordinator says when the result has `reach` and it is `later` seconds after the
     /// reading.
     fn check(&self, reach: &str, later: u64) -> Result<(), &'static str> {
-        let reach = REACHES
-            .iter()
-            .position(|one| *one == reach)
-            .expect("a reach");
+        self.check_with(Ok(place(reach)), later, &verifies)
+    }
+
+    fn check_with(
+        &self,
+        reach: Result<usize, Refusal>,
+        later: u64,
+        verifies: &Verifies,
+    ) -> Result<(), &'static str> {
         let signed = Signed::read(&self.input).map_err(|refusal| refusal.code)?;
-        // The verb's test verified the fixture's signatures. The host checks them on a conductor.
-        let genuine = Self::passing().signed();
-        let verifies = |key: &AgentPubKey, raw: &[u8; 64], bytes: &[u8]| {
-            let mut made = genuine.signatures.iter();
-            genuine.bytes == bytes && made.any(|(signer, one)| signer == key && one == raw)
-        };
         let now = self.read_at + later;
-        check(&signed, &self.author, &self.policy, reach, now, verifies)
+        let (author, policy) = (&self.author, &self.policy);
+        check(&signed, author, policy, || reach, now, verifies).map_err(|refusal| refusal.code)
+    }
+
+    /// What the attestations `about` the output give this result.
+    fn given(&self, about: &ProvenAttestations) -> Result<&'static str, &'static str> {
+        let given = given_reach(about, &self.signed().decision, &verifies);
+        given
+            .map(|reach| REACHES[reach])
             .map_err(|refusal| refusal.code)
     }
 
@@ -102,6 +111,27 @@ impl Case {
         let mut seats = self.policy.seats.iter();
         seats.position(|keys| keys.contains(key)).expect("a seat")
     }
+}
+
+/// The host's answer about the fixture's signatures, which the verb's test verified. They are over
+/// the one decision; every other signature is wrong.
+fn verifies(key: &AgentPubKey, raw: &[u8; 64], bytes: &[u8]) -> ExternResult<bool> {
+    let case = Case::passing();
+    let made = [&case.input, &case.again].map(|input| Signed::read(input).expect("it reads"));
+    Ok(made.iter().any(|genuine| {
+        let mut made = genuine.signatures.iter();
+        genuine.bytes == bytes && made.any(|(signer, one)| signer == key && one == raw)
+    }))
+}
+
+/// The host does not answer.
+fn no_answer(_: &AgentPubKey, _: &[u8; 64], _: &[u8]) -> ExternResult<bool> {
+    Err(wasm_error!(WasmErrorInner::Guest("no answer".to_string())))
+}
+
+fn place(reach: &str) -> usize {
+    let mut reaches = REACHES.iter();
+    reaches.position(|one| *one == reach).expect("a reach")
 }
 
 fn key_of(text: &str) -> AgentPubKey {
@@ -142,6 +172,30 @@ fn to_base64(bytes: &[u8]) -> String {
     text
 }
 
+/// The record of `content`, as `author` creates it at `time`, in seconds since 1970.
+fn issued(content: &Content, author: &AgentPubKey, time: u64) -> Record {
+    let bytes = SerializedBytes::try_from(content.clone()).expect("it encodes");
+    let entry = Entry::App(AppEntryBytes::try_from(bytes).expect("it is small"));
+    let time = i64::try_from(time).expect("a time");
+    let public = AppEntryDef::new(EntryDefIndex(0), ZomeIndex(0), EntryVisibility::Public);
+    let action = Action {
+        header: ActionHeader {
+            author: author.clone(),
+            timestamp: Timestamp::from_micros(time * 1_000_000),
+            action_seq: 7,
+            prev_action: Some(some_action(6)),
+        },
+        data: ActionData::Create(CreateData {
+            entry_type: EntryType::App(public),
+            entry_hash: EntryHash::with_data_sync(&entry),
+        }),
+    };
+    let hash = ActionHash::with_data_sync(&action);
+    let action = ActionHashed::with_pre_hashed(action, hash);
+    let signed = SignedActionHashed::with_presigned(action, Signature([0; 64]));
+    Record::new(signed, RecordEntry::Present(entry))
+}
+
 #[test]
 fn the_passing_case_is_accepted_and_minted_as_the_fixture_says() {
     let case = Case::passing();
@@ -156,13 +210,18 @@ fn the_passing_case_is_accepted_and_minted_as_the_fixture_says() {
     };
     let graduation = mint(&case.input, "12:05");
     let again = mint(&case.again, "12:07");
+    let record =
+        |content: &Content, later: u64| issued(content, &case.author, case.read_at + later);
+    let entry_of = |record: &Record| record.action().entry_hash().expect("an entry").to_string();
 
+    let minted = record(&graduation, 300);
     let metadata = serde_json::from_str(&graduation.metadata_json).expect("JSON");
-    let (action, decision) = revoked(&metadata, Some(&some_action(5))).expect("a graduation");
+    let named = revoked(&metadata, Some(minted.action_address()));
+    let (action, decision) = named.expect("a graduation");
     let block = serde_json::json!({
         "reason": "withdrawn",
         "revoked_at": "12:06",
-        "supersedes_cid": EntryHash::from_raw_32(vec![6; 32]).to_string(),
+        "supersedes_cid": entry_of(&minted),
         "supersedes_action": action,
         "decision_cid": decision,
     });
@@ -172,8 +231,11 @@ fn the_passing_case_is_accepted_and_minted_as_the_fixture_says() {
     };
     let ended = attestation::content_of(&ending, Some(block), &author, "12:06").expect("content");
 
-    let held = |content: &Content| {
+    let held = |content: &Content, later: u64| {
+        let record = record(content, later);
         serde_json::json!({
+            "entryHash": entry_of(&record),
+            "actionHash": record.action_address().to_string(),
             "id": content.id,
             "contentType": content.content_type,
             "authorId": content.author_id,
@@ -182,9 +244,9 @@ fn the_passing_case_is_accepted_and_minted_as_the_fixture_says() {
         })
     };
     let made = serde_json::json!({
-        "graduation": held(&graduation),
-        "again": held(&again),
-        "revocation": held(&ended),
+        "graduation": held(&graduation, 300),
+        "again": held(&again, 420),
+        "revocation": held(&ended, 360),
     });
     assert_eq!(made, case.minted, "{made:#}");
 }
@@ -353,6 +415,51 @@ fn row_5_a_second_mint_and_a_narrow_target_widen_nothing() {
     // Wider than `private`, and still below every reach that a graduation gives.
     case.retarget("intimate");
     assert_eq!(case.check("private", 0), Err("no-wider-reach"));
+    // That needs no reading. Whether another target is wider does.
+    let unread = || Err(Refusal::new("unmeasured", ""));
+    let answer = case.check_with(unread(), 0, &verifies);
+    assert_eq!(answer, Err("no-wider-reach"));
+    let answer = Case::passing().check_with(unread(), 0, &verifies);
+    assert_eq!(answer, Err("unmeasured"));
+}
+
+/// The result's own record gives a reach also after a delete; one that cannot be read gives none.
+#[test]
+fn row_5_the_results_own_record_is_read_or_nothing_is_measured() {
+    let case = Case::passing();
+    let decision = case.signed().decision;
+    let envelope = entry(&case.input, &decision).expect("an entry");
+    let author = case.author.to_string();
+    let content = attestation::content_of(&envelope, None, &author, "now").expect("content");
+    let details = |reach: &str| {
+        let content = Content {
+            reach: reach.to_string(),
+            ..content.clone()
+        };
+        RecordDetails {
+            record: issued(&content, &case.author, case.read_at),
+            validation_status: ValidationStatus::Valid,
+            deletes: Vec::new(),
+            updates: Vec::new(),
+        }
+    };
+    let read = |details| reach_of(Some(Details::Record(details)));
+    assert_eq!(read(details("trusted")), Some(place("trusted")));
+    assert_eq!(read(details("")), Some(place("self")));
+
+    let mut deleted = details("trusted");
+    let delete = issued(&content, &stranger(9), case.read_at);
+    deleted.deletes.push(delete.signed_action().clone());
+    assert_eq!(read(deleted), Some(place("trusted")));
+
+    let mut rejected = details("trusted");
+    rejected.validation_status = ValidationStatus::Rejected;
+    let mut bodiless = details("trusted");
+    bodiless.record.entry = RecordEntry::NotStored;
+    for unread in [rejected, bodiless, details("everyone")] {
+        assert_eq!(read(unread), None);
+    }
+    assert_eq!(reach_of(None), None);
 }
 
 #[test]
@@ -389,6 +496,10 @@ fn row_19_what_was_signed_is_what_is_minted_and_by_its_author() {
     let mut case = Case::passing();
     case.retarget("commons");
     assert_eq!(case.check("intimate", 0), Err("decision-mismatch"));
+
+    // Whether it was signed cannot be checked, which is no answer about the signature.
+    let answer = Case::passing().check_with(Ok(place("intimate")), 0, &no_answer);
+    assert_eq!(answer, Err("unmeasured"));
 
     // Another steward mints it.
     let mut case = Case::passing();
@@ -468,41 +579,121 @@ fn row(minted: &serde_json::Value) -> ProvenAttestation {
     }
 }
 
+/// Whole: every entry about the output was proven.
+fn whole<const N: usize>(attestations: [ProvenAttestation; N]) -> ProvenAttestations {
+    ProvenAttestations {
+        attestations: attestations.into(),
+        unproven: 0,
+    }
+}
+
+/// `row` with one change to what it says.
+fn changed(
+    row: ProvenAttestation,
+    change: impl FnOnce(&mut serde_json::Value),
+) -> ProvenAttestation {
+    let mut metadata = serde_json::from_str(&row.metadata_json).expect("JSON");
+    change(&mut metadata);
+    ProvenAttestation {
+        metadata_json: metadata.to_string(),
+        ..row
+    }
+}
+
 #[test]
 fn a_revocation_ends_its_decision_in_every_entry_and_a_delete_ends_nothing() {
     let case = Case::passing();
-    let decision = case.signed().decision;
-    let result = &decision.result_action;
-    let given = vec![decision.target_reach];
-    let graduation = || row(&case.minted["graduation"]);
-    let again = || row(&case.minted["again"]);
-    let revocation = || row(&case.minted["revocation"]);
+    let named = |name: &'static str| move || row(&Case::passing().minted[name]);
+    let [graduation, again, revocation] = ["graduation", "again", "revocation"].map(named);
 
-    assert_eq!(live_reaches(&[graduation()], result), given);
+    assert_eq!(case.given(&whole([])), Ok("private"));
+    assert_eq!(case.given(&whole([graduation()])), Ok("community"));
     let withdrawn = ProvenAttestation {
         withdrawn: true,
         ..graduation()
     };
-    assert_eq!(live_reaches(&[withdrawn], result), given);
+    assert_eq!(case.given(&whole([withdrawn])), Ok("community"));
     for rows in [
         [graduation(), revocation(), again()],
         [revocation(), again(), graduation()],
     ] {
-        assert!(live_reaches(&rows, result).is_empty());
+        assert_eq!(case.given(&whole(rows)), Ok("private"));
     }
 
-    // A revocation by someone else ends nothing, and another result or kind gives nothing.
+    // A revocation by someone else ends nothing, and neither does one that does not name all three.
     let foreign = ProvenAttestation {
         issuer_cid: stranger(9).to_string(),
         ..revocation()
     };
-    assert_eq!(live_reaches(&[graduation(), foreign], result), given);
-    assert!(live_reaches(&[graduation()], &some_action(9)).is_empty());
+    assert_eq!(case.given(&whole([graduation(), foreign])), Ok("community"));
+    for name in ["supersedes_cid", "supersedes_action", "decision_cid"] {
+        let nameless = changed(revocation(), |metadata| {
+            metadata["revocation"][name] = serde_json::Value::Null;
+        });
+        let given = case.given(&whole([graduation(), nameless]));
+        assert_eq!(given, Ok("community"), "{name}");
+    }
+}
+
+#[test]
+fn only_a_decision_that_its_witnesses_signed_for_this_result_gives_a_reach() {
+    let case = Case::passing();
+    let graduation = || row(&case.minted["graduation"]);
+    let mut decision = case.signed().decision;
+    decision.result_action = some_action(9);
+    let about = whole([graduation()]);
+    assert_eq!(given_reach(&about, &decision, &verifies), Ok(0));
+
     let another_kind = ProvenAttestation {
         attestation_kind: "attestation:device-health".to_string(),
         ..graduation()
     };
-    assert!(live_reaches(&[another_kind], result).is_empty());
+    let another_issuer = ProvenAttestation {
+        issuer_cid: stranger(9).to_string(),
+        ..graduation()
+    };
+    // The first signature stands beside the second signer's name.
+    let wrong = changed(graduation(), |metadata| {
+        let signatures = &mut metadata["evidence_json"]["summary_metric"]["signatures"];
+        signatures[1]["signature"] = signatures[0]["signature"].clone();
+    });
+    for (what, row) in [
+        ("another kind", another_kind),
+        ("another issuer", another_issuer),
+        ("a wrong signature", wrong),
+    ] {
+        assert_eq!(case.given(&whole([row])), Ok("private"), "{what}");
+    }
+    // A check that failed is no answer about the signature.
+    let answer = given_reach(&whole([graduation()]), &case.signed().decision, &no_answer);
+    assert_eq!(answer.expect_err("no answer").code, "unmeasured");
+}
+
+#[test]
+fn an_answer_in_doubt_is_not_measured() {
+    let case = Case::passing();
+    let graduation = || row(&case.minted["graduation"]);
+    // The graduation itself did not arrive, or its revocation did not: the walk says that something
+    // is missing, and not what.
+    let missing = |about: ProvenAttestations| ProvenAttestations {
+        unproven: 1,
+        ..about
+    };
+    assert_eq!(case.given(&missing(whole([]))), Err("unmeasured"));
+    let known = missing(whole([graduation()]));
+    assert_eq!(case.given(&known), Err("unmeasured"));
+
+    // Its issuer has a later act that was not read, known here by a graduation or by another kind.
+    let mut later = graduation();
+    later.newer_unread = true;
+    let another_kind = ProvenAttestation {
+        attestation_kind: "attestation:device-health".to_string(),
+        newer_unread: true,
+        ..graduation()
+    };
+    for row in [later, another_kind] {
+        assert_eq!(case.given(&whole([row])), Err("unmeasured"));
+    }
 }
 
 #[test]
