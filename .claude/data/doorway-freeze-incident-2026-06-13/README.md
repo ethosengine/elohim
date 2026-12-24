@@ -1,5 +1,9 @@
 # Doorway-alpha freeze — incident handoff (2026-06-13)
 
+> **Correction, December 24.** The [thread dump](thread-dump.txt) lists ten threads. Seven are V8 workers (IDs 15–21). The other three are the main thread, the renderer and one Tokio worker. The original handoff below counts eight V8 workers in error.
+>
+> All ten were waiting when the dump was taken. That snapshot alone cannot tell us why the gateway froze. In step 5, a handler waiting for a render can yield the worker to other tasks. Treat the proposed chain of events as a hypothesis.
+
 **For:** dev on `feat/frontend-eyes-sprint`
 **From:** ops (cluster-side investigation). Raw thread dump: `./thread-dump.txt`
 **Severity:** alpha gateway (`doorway-alpha.elohim.host`, and `alpha.elohim.host` SSR) intermittently
