@@ -69,6 +69,21 @@ Before freezing the draft, read across sections for claims that return in differ
 
 Only redundancy calls for consolidation. Compare the passages before cutting. Check who acts, what they may do, what works today and which conditions or limits apply. Preserve local context for readers entering midway. Record consequential decisions and both locations in the existing review notes. Have the independent reviewer check that each removed detail survives and each link lands where promised. Repeated words alone cannot settle this judgment.
 
+### Check technical currency
+
+When prose tells someone what works, date the review and identify the revision and environment. Check the opening, examples, setup steps, status tables and repository map together. Follow a command or request to the code that handles it. Look for newer evidence and for conditions that change the outcome, including feature switches, operating modes and fallback paths.
+
+| Claim | Evidence to look for |
+| --- | --- |
+| Designed | A decision or specification describes the intended behavior. |
+| Implemented | The relevant code exists. Check whether the caller reaches it and under which settings. |
+| Tested | A dated result shows what ran and passed. Name the environment, substitutes and any manual steps. |
+| Deployed | A release record or observation identifies the target and what actually reached it. Check availability separately when the reader depends on it. |
+
+These claims can overlap. A responding homepage tells you nothing about whether a transfer completed. Give each claim the narrowest wording the evidence supports. If you cannot verify a current claim, date the last observation or say what remains unknown. Keep earlier results attached to their original dates.
+
+Record the source, date or revision, limits and unresolved disagreements in the existing review notes. Link consequential claims to evidence the reader can inspect. Recheck commands, version numbers, dated headings and incoming links before adoption. Ask the independent reviewer to flag any stronger claim than the evidence warrants.
+
 ### Compare complete editions
 
 An independent source reviewer compares the full proposal and original. Collect objections for one repair round. Recheck before freezing the reading copies. Use the isolated first reading above. Hold material misunderstandings for the author.
