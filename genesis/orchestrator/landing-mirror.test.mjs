@@ -1,0 +1,121 @@
+// Every repository here is a throwaway one, and the forge is a bare repository beside it.
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { chmodSync, mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { scratchDir, scratchRepo } from './landing-fixture.mjs';
+import { britRunner, mirror } from './landing-mirror.mjs';
+import { git, gitEnv } from './suite-inventory.mjs';
+
+const REF = 'refs/heads/dev';
+
+/** A local line A, B, C and a side commit S from A, with the forge at `at`. */
+function world(t, at = 'A') {
+  const dir = scratchDir(t);
+  const [local, forge] = [join(dir, 'local'), join(dir, 'forge.git')];
+  mkdirSync(local);
+  const repo = scratchRepo(local);
+  const A = repo.commit(null, { a: '1' });
+  const B = repo.commit(A, { a: '2' });
+  const C = repo.commit(B, { a: '3' });
+  const S = repo.commit(A, { b: '1' });
+  const tips = { A, B, C, S };
+  git(['init', '-q', '--bare', '--template=', '-b', 'dev', forge], { cwd: dir });
+  repo.run(['remote', 'add', 'origin', forge]);
+  repo.run(['push', '-q', 'origin', `${A}:refs/heads/seed`, `${C}:refs/heads/line`, `${S}:refs/heads/side`]);
+  const setForge = oid => git(['update-ref', ...(oid ? [REF, oid] : ['-d', REF])], { cwd: forge });
+  setForge(tips[at]);
+  repo.run(['update-ref', REF, C]);
+  const refs = where => git(['for-each-ref', '--format=%(refname) %(objectname)'], { cwd: where });
+  /** Runs the mirror and says what moved, on both sides. */
+  const go = (options = {}) => {
+    const before = [refs(local), refs(forge)];
+    const answer = mirror({ root: local, remote: 'origin', ref: REF, ...options });
+    return { ...answer, moved: [refs(local) !== before[0], refs(forge) !== before[1]], tip: git(['for-each-ref', '--format=%(objectname)', REF], { cwd: forge }).trim() };
+  };
+  /** The real tool, with the forge moved just before the push. */
+  const racing = oid => args => { if (args[0] === 'push') setForge(oid); return britRunner(local)(args); };
+  return { ...tips, dir, local, forge, repo, setForge, go, racing };
+}
+
+test('a forge at the local tip is left alone', t => {
+  const { C, go, local } = world(t, 'C');
+  const asked = [];
+  const w = go({ run: args => { asked.push(args[0]); return britRunner(local)(args); } });
+  assert.deepEqual([w.state, w.local, w.forge, w.moved, asked.includes('push')], ['unchanged', C, C, [false, false], false]);
+});
+
+test('a forge that is behind is fast-forwarded, and nothing else moves', t => {
+  const { A, C, go, forge } = world(t, 'A');
+  const side = git(['rev-parse', 'refs/heads/side'], { cwd: forge });
+  const w = go();
+  assert.deepEqual([w.state, w.from, w.tip, w.moved], ['forwarded', A, C, [false, true]]);
+  assert.equal(git(['rev-parse', 'refs/heads/side'], { cwd: forge }), side);
+  assert.equal(go().state, 'unchanged');
+});
+
+test('a forge that is ahead, diverged or unknown stops it, and both tips are named', t => {
+  const { A, C, S, go, repo, setForge, forge } = world(t, 'S');
+  const diverged = go();
+  assert.deepEqual([diverged.state, diverged.local, diverged.forge, diverged.moved], ['stopped', C, S, [false, false]]);
+  assert.match(diverged.why, /diverged/);
+  setForge(C);
+  repo.run(['update-ref', REF, A]);
+  const ahead = go();
+  assert.deepEqual([ahead.state, ahead.local, ahead.forge, ahead.moved], ['stopped', A, C, [false, false]]);
+  assert.match(ahead.why, /ahead/);
+  const env = { ...gitEnv(), GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' };
+  const foreign = git(['commit-tree', `${C}^{tree}`, '-p', C, '-m', 'made on the forge'], { cwd: forge, env }).trim();
+  setForge(foreign);
+  const unknown = go();
+  assert.deepEqual([unknown.state, unknown.forge, unknown.moved], ['stopped', foreign, [false, false]]);
+  assert.match(unknown.why, /cannot place/);
+});
+
+test('a forge that cannot be read, or lacks the branch, stops it', t => {
+  const { C, go, setForge, dir } = world(t);
+  const lost = go({ remote: join(dir, 'nowhere.git') });
+  assert.deepEqual([lost.state, lost.local, lost.forge, lost.moved], ['stopped', C, null, [false, false]]);
+  assert.match(lost.why, /could not be read/);
+  setForge(null);
+  const absent = go();
+  assert.equal(absent.state, 'stopped');
+  assert.match(absent.why, /creates none/);
+});
+
+test('a forge that moves between the read and the push is not overwritten', t => {
+  const { B, C, S, go, racing, setForge, A } = world(t);
+  // Still behind the local tip, so only the named tip in the push stops this one.
+  const forward = go({ run: racing(B) });
+  assert.deepEqual([forward.state, forward.local, forward.forge, forward.tip], ['stopped', C, B, B]);
+  assert.match(forward.why, /did not go through/);
+  setForge(A);
+  const sideways = go({ run: racing(S) });
+  assert.deepEqual([sideways.state, sideways.forge, sideways.tip], ['stopped', S, S]);
+});
+
+test('a push that says it worked is believed only when the forge is at the tip', t => {
+  const { A, go, local } = world(t);
+  const run = args => (args[0] === 'push' ? { status: 0, stdout: '', stderr: '' } : britRunner(local)(args));
+  const w = go({ run });
+  assert.deepEqual([w.state, w.forge], ['stopped', A]);
+});
+
+test('the repository\'s own pre-push hook still decides', t => {
+  const { A, go, local } = world(t);
+  const hooks = join(local, '.git/hooks');
+  mkdirSync(hooks, { recursive: true });
+  writeFileSync(join(hooks, 'pre-push'), '#!/bin/sh\necho held by the hook >&2\nexit 1\n');
+  chmodSync(join(hooks, 'pre-push'), 0o755);
+  const w = go();
+  assert.deepEqual([w.state, w.forge, w.tip], ['stopped', A, A]);
+});
+
+test('only a full branch ref and a plain remote are taken', t => {
+  const { local, go } = world(t);
+  for (const ref of ['dev', 'refs/tags/x', '+refs/heads/dev', 'refs/heads/*', 'refs/heads/a:refs/heads/dev']) assert.equal(go({ ref }).why, 'name one remote and one full branch ref', ref);
+  assert.equal(go({ remote: '--force' }).why, 'name one remote and one full branch ref');
+  const cli = (...args) => { const r = spawnSync(process.execPath, [join(import.meta.dirname, 'landing-mirror.mjs'), '--root', local, ...args], { encoding: 'utf8' }); return [r.status, JSON.parse(r.stdout).state]; };
+  assert.deepEqual([cli('origin'), cli('origin', REF), cli('origin', REF)], [[3, 'stopped'], [0, 'forwarded'], [0, 'unchanged']]);
+});

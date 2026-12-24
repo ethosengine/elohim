@@ -1,0 +1,82 @@
+#!/usr/bin/env node
+// Publish a branch that a landing already moved here to a forge remote. (Station F3-ready-off.)
+//
+// The landing is decided before this runs. The mirror only copies the result, by fast-forward:
+//   the forge is at the local tip      nothing changes
+//   the forge is behind it             it is fast-forwarded, and read back
+//   anything else                      it stops, changes nothing and names both tips
+// It never forces, never creates or deletes a branch, never fetches and never moves a local ref. It
+// does not ask about a stop: a landing that a stop should have held was held before the ref moved.
+//
+// The forge can move between the read and the push. The push names the tip that was read
+// (--force-with-lease=<ref>:<tip>, which brit pairs with the fast-forward rule), so the forge refuses
+// it, and the mirror stops with the tips as they are then. It does not try again: a forge that moved
+// without a landing is for a person to look at.
+//
+// The repository's own pre-push hook is not bypassed. `--timeout` seconds end the push (default 3600).
+//
+// By hand: node genesis/orchestrator/landing-mirror.mjs [--root <repo>] <remote> <refs/heads/branch>
+// prints one JSON object: { ref, remote, state, local, forge, why? }. Exit 0: `unchanged` or
+// `forwarded`. 3: `stopped`. Nothing calls this by default.
+import { spawnSync } from 'node:child_process';
+import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const OID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+const line = text => String(text ?? '').trim().split('\n').filter(Boolean).slice(-2).join(' | ').slice(0, 400);
+
+/** `run(args)` answers like spawnSync; a test passes its own to move the forge between two steps. */
+export function britRunner(root, timeoutMs = 3_600_000) {
+  const env = { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_NO_REPLACE_OBJECTS: '1' };
+  // Set by a hook that calls this, each would aim it at another repository than `root`.
+  for (const name of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_INDEX_FILE', 'GIT_OBJECT_DIRECTORY', 'GIT_NAMESPACE']) delete env[name];
+  return args => spawnSync('brit', args, { cwd: root, encoding: 'utf8', timeout: timeoutMs, env });
+}
+
+export function mirror({ root, remote, ref, run = britRunner(root) }) {
+  const base = { ref, remote };
+  const stop = (why, local = null, forge = null) => ({ ...base, state: 'stopped', local, forge, why });
+  if (!/^refs\/heads\/[^\s:+*?[\\^~]+$/.test(ref) || !remote || remote.startsWith('-')) return stop('name one remote and one full branch ref');
+
+  /** The forge's one tip for the ref, or `{ why }`. */
+  const readForge = () => {
+    const r = run(['ls-remote', remote, ref]);
+    if (r.error || r.status !== 0) return { why: `the forge could not be read: ${r.error?.message ?? line(r.stderr)}` };
+    const lines = r.stdout.split('\n').filter(Boolean).map(entry => entry.split('\t')).filter(([, name]) => name === ref);
+    if (!lines.length) return { why: 'the forge holds no such branch, and the mirror creates none' };
+    return lines.length === 1 && OID.test(lines[0][0]) ? { tip: lines[0][0] } : { why: 'the forge gave an answer that could not be read' };
+  };
+
+  const own = run(['rev-parse', '--verify', `${ref}^{commit}`]);
+  const local = own.status === 0 ? own.stdout.trim() : '';
+  if (!OID.test(local)) return stop(`the local branch could not be read: ${line(own.stderr)}`);
+  const before = readForge();
+  if (before.why) return stop(before.why, local);
+  if (before.tip === local) return { ...base, state: 'unchanged', local, forge: local };
+
+  const older = run(['merge-base', '--is-ancestor', before.tip, local]);
+  if (older.status !== 0) {
+    // 1 is a plain no. Anything else, such as a tip this repository does not hold, is not known.
+    const ahead = older.status === 1 && run(['merge-base', '--is-ancestor', local, before.tip]).status === 0;
+    const how = ahead ? 'is ahead of the local branch' : older.status === 1 ? 'and the local branch have diverged' : 'is at a commit this repository cannot place';
+    return stop(`the forge ${how}`, local, before.tip);
+  }
+
+  const pushed = run(['push', '--ff-only', `--force-with-lease=${ref}:${before.tip}`, remote, `${local}:${ref}`]);
+  const after = readForge();
+  if (after.tip === local) return { ...base, state: 'forwarded', local, forge: local, from: before.tip };
+  const said = pushed.status === 0 ? 'the push reported success, but the forge is not at the local tip' : `the push did not go through: ${pushed.error?.message ?? line(pushed.stderr)}`;
+  return stop([said, after.why].filter(Boolean).join('; '), local, after.tip ?? null);
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const args = process.argv.slice(2);
+  const option = (name, fallback) => { const at = args.indexOf(name); return at < 0 ? fallback : args.splice(at, 2)[1]; };
+  const root = resolve(option('--root', resolve(import.meta.dirname, '../..')));
+  const seconds = Number(option('--timeout', '3600'));
+  const answer = args.length === 2 && seconds > 0
+    ? mirror({ root, remote: args[0], ref: args[1], run: britRunner(root, seconds * 1000) })
+    : { state: 'stopped', why: 'usage: landing-mirror.mjs [--root <repo>] [--timeout <seconds>] <remote> <refs/heads/branch>' };
+  process.stdout.write(`${JSON.stringify(answer)}\n`);
+  process.exitCode = answer.state === 'stopped' ? 3 : 0;
+}
