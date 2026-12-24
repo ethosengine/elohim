@@ -5276,6 +5276,33 @@ storage builds started cold. The lock protects a slot in use at that second, not
 - Or let `agentic-shift` build its `ark` instead of refusing.
 - The budget itself (`pool_max_gb`, 150) is the steward's standing decision. They were asked on 2026-12-23.
 
+## Row 301 — the pool budget removes a slot that a running landing needs next (OPEN; owner: Ethosengine; push-gate-pays-once, 2026-12-24)
+
+On 2026-12-23 at 21:07Z and 21:56Z `cargo-pool enforce` removed whole `family/lane` slots by age of use (63.6 GB, then
+92.7 GB) while the volume was 35% full. A slot is protected only in the second it is in use, so one landing lost the
+built `ark` its own later gate needed, and that gate refused with "no executable ark".
+
+- **Done means** a landing's planned gates hold their slots until it ends, or `agentic-shift` builds its `ark` when it
+  is missing. The size of the budget is the steward's standing decision and is not part of this row.
+
+## Row 300 — the runner judges a short job by the rule for big builds (OPEN; owner: Ethosengine; measure-runs-on-a-peer/F4, 2026-12-24)
+
+`_capacity_refusal` in `held-tool-watch` counts running cargo builds. On 2026-12-24 it declined `measure-build-forecast`,
+which builds nothing and takes about two seconds, because two builds were running.
+
+- **Done means** a project whose manifest declares no cargo is judged by memory alone, with a test for each side. This
+  is a governance path: it takes an independent review.
+
+## Row 299 — the Node version is not pinned, so keys differ between devices (OPEN; owner: Ethosengine; measure-runs-on-a-peer/F4, 2026-12-24)
+
+`package.json` asks only for `>=24.15`. A gate or measurement whose key has a suite row records the exact version
+(`suite.node`). For commit b14868b70, v24.18.1 on Ethosengine and v24.21.0 on the ThinkPad gave two keys, and a carried
+run was impossible. With v24.18.1 on both the key was the same, 44a1fe7ab521. No such green can be shared until the
+versions agree, and nothing says so: it reads as an ordinary miss.
+
+- **Done means** one version is declared in the repository, as the Rust pin is; `just status device` compares the
+  installed one with it and names the cure; and CI runs the same one.
+
 ## Row 298 — three small ends of the carry path (OPEN; owner: Ethosengine; measure-runs-on-a-peer, 2026-12-23)
 
 - `epr flow claim --supersede --json` labels the claim it REPLACED as `superseded_by`; the name says the opposite.
