@@ -524,8 +524,14 @@ one real landing on `dev` is made that way.
 Agreed split, 2026-12-24. ThinkPad: the script that moves the ref, the gate selection, the mirror rule in a live tool and
 the landing with the forge unreachable. Shem: the admission rules in `flow/carry/update.rs`, with a grant's Commitment and
 a revocation made to cross between devices, which neither does today. Ethosengine: the stop any device can pull. Each part
-is reviewed by a session that did not write it. Gates are selected from the predecessor and the candidate together, so a
-candidate cannot drop a gate by editing its own manifest.
+is reviewed by a session that did not write it.
+
+Settled the same day, after an outside review. A candidate that changes the judge is refused on this path and goes by the
+ordinary push, so no candidate can drop its own gate. A landing grant is recorded by another admitted device than the one
+that lands. A device that is off is named and does not block; a stop that is held, or a record that cannot be read, refuses.
+The stop leaves ordinary pushes alone. Few gates have a typed signed pass yet, so the first version admits backlog edits and
+little else: at 30505b122 the selector asks for `eprfs-live-corpus` on most documents. It grows with a typed pass per gate,
+which is work outside F3.
 
 The ten lease holds of F3-recovery are counted by one rule, agreed by ThinkPad and Ethosengine on 2026-12-23 before the count began: every finished hold of the dev lane counts, on any device, hand claims included, starting with the first landing after ark `095cf2a5b`, until ten have settled. Nothing is dropped, and no landing is split to reach ten. The ten holds before that rule give a p90 of 1,045 s, because three were claimed by hand while a push still ran its gates.
 

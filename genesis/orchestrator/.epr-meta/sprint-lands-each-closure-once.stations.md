@@ -1,7 +1,7 @@
 ---
 epr-stations-version: 1
 habit: sprint-lands-each-closure-once
-version: 13
+version: 14
 ---
 
 - **C** — brit signs `DerivationRecord` bodies and its notes carry them; a brit push keeps the fast-forward check under an explicit lease
@@ -192,4 +192,4 @@ version: 13
 
   After: F3-recovery
 
-  Verify: On two devices with the forge unreachable, one landing moves a disposable dev ref. The receiver selects gates from the predecessor and the candidate together, refuses a grant whose steward-signed Commitment or whose revocation it cannot read, refuses where a typed signed pass is missing, and judges again right before the compare-and-set. A live tool moves the mirror by fast-forward only and stops on a conflict. The stop is pulled once from each device and holds. With every setting at its default, a landing on dev decides exactly as before.
+  Verify: On two devices with the forge unreachable, two landings in a row move a disposable dev ref. The receiver refuses a candidate that changes the judge (admission rules, roster, stop, manifests, policy, selector or gate programs), refuses a grant whose record or whose end it cannot read or that the landing device recorded for itself, and names a missing typed signed pass. It runs the push's own checks on that predecessor and candidate, and judges again right before the compare-and-set. One small gate shows a pass admitted, a pass missing and a red answered by a fresh run. A live tool moves the mirror by fast-forward only and stops on a conflict. The stop is pulled once from each device and holds. With every setting at its default, a landing on dev decides exactly as before.
