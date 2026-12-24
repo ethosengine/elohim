@@ -616,9 +616,11 @@ fn a_device_no_longer_admitted_is_forgotten_and_its_ack_leaves_the_next_head() {
         HeadVerdict::Fold
     );
     channel.folded(&head, 1, None, Default::default(), 3, t0);
+    channel.settle(&h.b.did);
     // Still admitted: nothing is forgotten.
     assert!(channel.forget_unadmitted(|_| true).is_empty());
     assert!(channel.table().devices.contains_key(&h.b.did));
+    assert!(!marked(&channel, &h.b.did));
     // B's binding was contested: its entry goes, and the next head no longer carries it.
     assert_eq!(
         channel.forget_unadmitted(|device| device != h.b.did),
@@ -626,6 +628,8 @@ fn a_device_no_longer_admitted_is_forgotten_and_its_ack_leaves_the_next_head() {
     );
     assert!(channel.table().devices.is_empty());
     assert_eq!(channel.table().channel.advertised.get(&h.b.did), Some(&7));
+    // What it announces from now on is not recorded, so it is in doubt if it returns.
+    assert!(marked(&channel, &h.b.did));
     let next = channel
         .announce(t0 + ANNOUNCE_DEBOUNCE, 2, &signer)
         .expect("announce")
@@ -791,4 +795,131 @@ fn each_new_root_is_logged_with_the_events_it_covers_and_reannounces_are_not() {
         HeadTable::load(dir.path()).expect("loads").own_log,
         channel.table().own_log
     );
+}
+
+fn marked(channel: &Channel, device: &str) -> bool {
+    let unsettled = &channel.table().channel.unsettled;
+    unsettled.as_ref().is_some_and(|list| list.contains(device))
+}
+
+const WHOLE: Option<FoldCoverage> = Some(FoldCoverage {
+    events: 1,
+    log_offset: 10,
+});
+
+/// A counts from 1 again on a root that holds a stop, and then a late head from before arrives with
+/// the recorded root. The numbers agree again, and the root in doubt is still not here.
+#[test]
+fn a_late_head_on_the_recorded_root_does_not_end_the_doubt() {
+    let h = household();
+    let admission = h.admission();
+    let mut channel = Channel::new(h.a.did.clone(), HeadTable::default());
+    let now = Instant::now();
+    let b = h.b.did.as_str();
+    let fold = |channel: &mut Channel, seq, coverage| {
+        let head = head_of(&h, true, seq, "R");
+        assert_eq!(
+            channel.judge(&head, &admission, &*h.verify),
+            HeadVerdict::Fold
+        );
+        channel.folded(&head, 0, coverage, Default::default(), 1, now);
+    };
+    fold(&mut channel, 7, WHOLE);
+    channel.settle(b);
+    assert!(!marked(&channel, b));
+    // A periodic head on the recorded root marks nothing.
+    let periodic = head_of(&h, true, 7, "R");
+    channel.judge(&periodic, &admission, &*h.verify);
+    assert!(!marked(&channel, b));
+
+    let mut restarted = head_of(&h, true, 1, "S");
+    restarted = ChannelHead::sign(
+        restarted.device,
+        restarted.root,
+        1,
+        9_000,
+        BTreeMap::new(),
+        &h.b.signer(),
+    )
+    .expect("signs");
+    assert_eq!(
+        channel.judge(&restarted, &admission, &*h.verify),
+        HeadVerdict::Rollback
+    );
+    assert!(marked(&channel, b));
+    fold(&mut channel, 8, None);
+    let table = channel.table();
+    assert_eq!(
+        (table.channel.advertised[b], table.devices[b].seq),
+        (8, 8),
+        "the numbers agree"
+    );
+    assert!(marked(&channel, b));
+}
+
+/// Also a head that changes nothing else, by its number and by its time.
+#[test]
+fn an_ignored_head_on_another_root_marks_its_device() {
+    let h = household();
+    let admission = h.admission();
+    let mut channel = Channel::new(h.a.did.clone(), HeadTable::default());
+    let nine = head_of(&h, true, 9, "R");
+    channel.judge(&nine, &admission, &*h.verify);
+    assert!(marked(&channel, &h.b.did), "none is recorded");
+    channel.folded(&nine, 0, WHOLE, Default::default(), 1, Instant::now());
+    channel.settle(&h.b.did);
+    let old = head_of(&h, true, 3, "S");
+    channel.judge(&old, &admission, &*h.verify);
+    assert_eq!(channel.table().channel.advertised[&h.b.did], 9);
+    assert!(marked(&channel, &h.b.did));
+}
+
+/// The coverage of a whole fold counts every record held from the device, whichever root brought it.
+#[test]
+fn a_whole_fold_marks_and_settling_takes_the_recorded_number() {
+    let h = household();
+    let mut table = HeadTable::default();
+    table.channel.advertised.insert(h.b.did.clone(), 100_000);
+    let mut channel = Channel::new(h.a.did.clone(), table);
+    let now = Instant::now();
+    channel.settle(&h.b.did);
+    assert_eq!(channel.table().channel.advertised[&h.b.did], 100_000);
+    for seq in [1, 2] {
+        // The second is on the recorded root.
+        let head = head_of(&h, true, seq, "R");
+        channel.folded(&head, 0, WHOLE, Default::default(), 1, now);
+        assert!(marked(&channel, &h.b.did), "{seq}");
+        channel.settle(&h.b.did);
+        assert!(!marked(&channel, &h.b.did), "{seq}");
+        assert_eq!(channel.table().channel.advertised[&h.b.did], seq);
+    }
+    // A head recorded without a listing says nothing new.
+    let head = head_of(&h, true, 3, "R");
+    channel.folded(&head, 0, None, Default::default(), 1, now);
+    assert!(!marked(&channel, &h.b.did));
+}
+
+/// While the roster cannot be read nobody is admitted, and the recorded heads stay.
+#[test]
+fn a_head_heard_while_nobody_is_admitted_marks_its_device_and_does_nothing_else() {
+    let h = household();
+    let nobody = eprfs_peer::Admission::from_roster(&[], &h.a.did, &*h.verify);
+    let mut channel = Channel::new(h.a.did.clone(), HeadTable::default());
+    let judge = |channel: &mut Channel, head: &ChannelHead| {
+        assert_eq!(
+            channel.judge(head, &nobody, &*h.verify),
+            HeadVerdict::Unadmitted
+        );
+        marked(channel, &h.b.did)
+    };
+    let news = head_of(&h, true, 8, "S");
+    assert!(!judge(&mut channel, &news), "nothing is recorded of it");
+    let recorded = head_of(&h, true, 7, "R");
+    channel.folded(&recorded, 0, None, Default::default(), 1, Instant::now());
+    let mut forged = news.clone();
+    forged.seq = 9;
+    assert!(!judge(&mut channel, &forged));
+    assert!(!judge(&mut channel, &head_of(&h, true, 8, "R")));
+    assert!(judge(&mut channel, &news));
+    assert!(channel.table().channel.advertised.is_empty());
 }

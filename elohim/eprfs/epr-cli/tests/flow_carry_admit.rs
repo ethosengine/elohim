@@ -3569,6 +3569,8 @@ fn serving(root: &Path, mut table: eprfs_peer::HeadTable) -> eprfs_peer::HeadTab
         log: root.join(".eprfs/status/flows.jsonl"),
         root,
     });
+    // That daemon keeps the list of devices that have not confirmed what is folded here.
+    table.channel.unsettled.get_or_insert_default();
     table
 }
 
@@ -4476,9 +4478,10 @@ fn an_incomplete_view_of_the_signer_refuses() {
             "signer-view-incomplete",
         ),
         (
-            "a head announced after the folded one",
+            "a head on another root than the folded one",
             |table, signer| {
                 table.channel.advertised.insert(signer.into(), 8);
+                table.channel.unsettled = Some([signer.to_string()].into());
             },
             "halt-view-unknown",
         ),
@@ -4638,6 +4641,7 @@ fn a_known_stop_is_reported_before_an_unknown_view_and_both_before_the_rest() {
     // A head of the third device was heard and never folded: any device's gap counts.
     let mut table = whole_view(&signer, Utc::now());
     table.channel.advertised.insert(third.did(), 1);
+    table.channel.unsettled = Some([third.did()].into());
     b.views(&table);
     let unknown = b.admit_update(&ask);
     assert_reason(&unknown, false, "halt-view-unknown");

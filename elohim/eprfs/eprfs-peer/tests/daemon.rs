@@ -3471,12 +3471,144 @@ async fn a_replaced_log_whose_count_agrees_still_brings_the_stop_back() {
     both_stops_come_back(three, stops).await;
 }
 
+fn signed_head(did: &str, signer: &Device, seq: u64, root: &eprfs_core::BlobCid) -> ChannelHead {
+    ChannelHead::sign(
+        did.to_string(),
+        root.clone(),
+        seq,
+        seq,
+        Default::default(),
+        &signer.signer(),
+    )
+    .expect("signs")
+}
+
+/// What a sibling moved by hand does when it is asked for its latest head.
+#[derive(Debug, Clone)]
+enum Reply {
+    Head(ChannelHead),
+    NoHead,
+    /// Reset the stream, as an epr that does not know the question does.
+    Refuse,
+}
+
+/// Where a sibling moved by hand is asked for its latest head.
+#[derive(Debug)]
+struct Desk {
+    reply: Mutex<Reply>,
+    asked: std::sync::atomic::AtomicUsize,
+    /// How many questions, from the first, may have their answer. Each answer is chosen when the
+    /// question comes.
+    released: std::sync::atomic::AtomicUsize,
+}
+
+impl Desk {
+    fn answer(&self, reply: Reply) {
+        *self.reply.lock().expect("reply") = reply;
+    }
+
+    fn asked(&self) -> usize {
+        self.asked.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    fn release(&self, questions: usize) {
+        self.released
+            .store(questions, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+/// Answers `Head` at the desk and hands every other request on to a real tier behind it, which it
+/// dials with the key of the device that asks.
+#[derive(Debug, Clone)]
+struct DeskTier {
+    desk: Arc<Desk>,
+    behind: iroh::EndpointAddr,
+    dial: iroh::Endpoint,
+}
+
+impl DeskTier {
+    async fn stream(
+        &self,
+        onward: &tokio::sync::OnceCell<Connection>,
+        mut send: iroh::endpoint::SendStream,
+        mut recv: iroh::endpoint::RecvStream,
+    ) {
+        let cap = eprfs_peer::MAX_REQUEST_FRAME_BYTES as usize + 4;
+        let Ok(frame) = recv.read_to_end(cap).await else {
+            return;
+        };
+        let request = frame
+            .get(4..)
+            .and_then(|body| serde_ipld_dagcbor::from_slice(body).ok());
+        let answer = if request == Some(eprfs_peer::TierRequest::Head) {
+            let reply = self.desk.reply.lock().expect("reply").clone();
+            let number = 1 + self
+                .desk
+                .asked
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            while self.desk.released.load(std::sync::atomic::Ordering::SeqCst) < number {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            let head = match reply {
+                Reply::Head(head) => Some(head.to_wire().expect("wire").into()),
+                Reply::NoHead => None,
+                Reply::Refuse => {
+                    let _ = send.reset(VarInt::from_u32(1));
+                    return;
+                }
+            };
+            let body = serde_ipld_dagcbor::to_vec(&eprfs_peer::TierAnswer::Head { head })
+                .expect("an answer");
+            let length = u32::try_from(body.len()).expect("a short answer");
+            [&length.to_be_bytes()[..], &body].concat()
+        } else {
+            let connection = onward
+                .get_or_try_init(|| async {
+                    self.dial
+                        .connect(self.behind.clone(), TIER_ALPN)
+                        .await
+                        .map_err(drop)
+                })
+                .await;
+            let Ok(connection) = connection else { return };
+            let Ok((mut ask, mut answer)) = connection.open_bi().await else {
+                return;
+            };
+            if ask.write_all(&frame).await.is_err() || ask.finish().is_err() {
+                return;
+            }
+            let cap = eprfs_peer::MAX_ANSWER_FRAME_BYTES as usize + 4;
+            let Ok(answer) = answer.read_to_end(cap).await else {
+                return;
+            };
+            answer
+        };
+        if send.write_all(&answer).await.is_ok() {
+            let _ = send.finish();
+        }
+    }
+}
+
+impl ProtocolHandler for DeskTier {
+    async fn accept(&self, connection: Connection) -> Result<(), AcceptError> {
+        let onward = Arc::new(tokio::sync::OnceCell::new());
+        let mut streams = tokio::task::JoinSet::new();
+        while let Ok((send, recv)) = connection.accept_bi().await {
+            let (desk, onward) = (self.clone(), onward.clone());
+            streams.spawn(async move { desk.stream(&onward, send, recv).await });
+        }
+        Ok(())
+    }
+}
+
 /// A sibling moved by hand: it serves the roots it projects and announces only what it is told to.
 struct ByHand {
     device: Device,
     checkout: Checkout,
     store: Arc<ChannelStore>,
-    _router: Router,
+    desk: Arc<Desk>,
+    router: Router,
+    _tier: Router,
     gossip: iroh_gossip::Gossip,
     topic: Option<(iroh_gossip::GossipSender, iroh_gossip::GossipReceiver)>,
     _key: tempfile::TempDir,
@@ -3494,16 +3626,29 @@ impl ByHand {
         tree.root().clone()
     }
 
+    fn head(&self, seq: u64, root: &eprfs_core::BlobCid) -> ChannelHead {
+        signed_head(&self.device.did, &self.device, seq, root)
+    }
+
+    /// Answer from now on that its latest head is `seq` on `root`.
+    fn answers(&self, seq: u64, root: &eprfs_core::BlobCid) {
+        self.desk.answer(Reply::Head(self.head(seq, root)));
+    }
+
     async fn says(&self, seq: u64, root: &eprfs_core::BlobCid) {
-        let head = ChannelHead::sign(
-            self.device.did.clone(),
-            root.clone(),
-            seq,
-            seq,
-            Default::default(),
-            &self.device.signer(),
-        )
-        .expect("signs");
+        self.says_with(seq, root, Default::default()).await;
+    }
+
+    /// Announce it with the acknowledgements `folded`.
+    async fn says_with(
+        &self,
+        seq: u64,
+        root: &eprfs_core::BlobCid,
+        folded: std::collections::BTreeMap<String, u64>,
+    ) {
+        let did = self.device.did.clone();
+        let signer = self.device.signer();
+        let head = ChannelHead::sign(did, root.clone(), seq, seq, folded, &signer).expect("signs");
         let (sender, _) = self.topic.as_ref().expect("on the topic");
         sender
             .broadcast(head.to_wire().expect("wire").into())
@@ -3534,6 +3679,9 @@ async fn with_siblings_by_hand(
         &rows, &a.did, &*known,
     )));
     let port = free_port();
+    let dial = eprfs_peer::bind(&load_key(key_dir.path()), None, vec![])
+        .await
+        .expect("bind");
     let mut by_hand = Vec::new();
     let mut addrs = Vec::new();
     for (device, dir) in siblings.into_iter().zip(dirs) {
@@ -3559,12 +3707,27 @@ async fn with_siblings_by_hand(
             TierLimits::default(),
         )
         .expect("tier");
+        let behind = eprfs_peer::bind(&load_key(dir.path()), None, vec![TIER_ALPN.to_vec()])
+            .await
+            .expect("bind");
+        let desk = Arc::new(Desk {
+            reply: Mutex::new(Reply::NoHead),
+            asked: Default::default(),
+            released: usize::MAX.into(),
+        });
+        let asked = DeskTier {
+            desk: desk.clone(),
+            behind: support::loopback(&behind),
+            dial: dial.clone(),
+        };
         by_hand.push(ByHand {
             device,
             checkout: Checkout::new(),
             store,
-            _router: Router::builder(endpoint)
-                .accept(TIER_ALPN, tier)
+            desk,
+            _tier: Router::builder(behind).accept(TIER_ALPN, tier).spawn(),
+            router: Router::builder(endpoint)
+                .accept(TIER_ALPN, asked)
                 .accept(iroh_gossip::ALPN, gossip.clone())
                 .spawn(),
             gossip,
@@ -3619,7 +3782,7 @@ fn folded_before(a: &Side, sibling: &ByHand, mut held: elohim_epr_rea::FlowEvent
     held.classified_as
         .push(format!("via:{}", sibling.device.did));
     a.checkout.append(held);
-    let mut table = HeadTable::default();
+    let mut table = a.table();
     let end = std::fs::metadata(a.checkout.store().log_path())
         .unwrap()
         .len();
@@ -3781,6 +3944,522 @@ async fn a_first_fold_cut_short_still_brings_the_lost_record() {
     b.says(4, &b.root()).await;
     heard_whole(&a, &b, 4).await;
     assert!(held().contains(&stop));
+    daemon.shutdown().await;
+}
+
+fn is_marked(a: &Side, sibling: &ByHand) -> bool {
+    let list = a.table().channel.unsettled.expect("the daemon keeps it");
+    list.contains(&sibling.device.did)
+}
+
+async fn settled(a: &Side, sibling: &ByHand) {
+    eventually("the device is settled", || !is_marked(a, sibling)).await;
+}
+
+/// `sibling`'s root, folded by A before its start as head 1, in a table that knows the rule.
+fn recorded(a: &Side, sibling: &ByHand, marked: bool) {
+    let record = berth_event("claim", "cargo", "s", "1.0");
+    sibling.checkout.append(record.clone());
+    folded_before(a, sibling, record);
+    let mut table = a.table();
+    let did = sibling.device.did.clone();
+    table.channel.advertised.insert(did.clone(), 1);
+    let unsettled = table.channel.unsettled.get_or_insert_default();
+    if marked {
+        unsettled.insert(did);
+    }
+    table.save(a.state.path()).unwrap();
+}
+
+fn unserved(name: &str) -> eprfs_core::BlobCid {
+    eprfs_core::BlobCid::compute(name.as_bytes())
+}
+
+/// Long enough for a question, its answer and what follows from it on this machine.
+async fn a_moment() {
+    tokio::time::sleep(Duration::from_secs(1)).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_root_is_folded_asked_about_once_and_settled() {
+    let (a, daemon, [b, _c]) = with_siblings_by_hand(|_, _| {}).await;
+    for (seq, asked) in [(1, 1), (3, 2)] {
+        b.checkout
+            .append(berth_event("claim", "cargo", "sb", &format!("{seq}.0")));
+        let root = b.root();
+        // The answer waits, so that the device is seen marked after the fold. The head marked it
+        // first; that a whole fold marks by itself is asserted in tests/head.rs.
+        b.desk.release(asked - 1);
+        b.answers(seq, &root);
+        b.says(seq, &root).await;
+        heard_whole(&a, &b, seq).await;
+        eventually("the question is asked", || b.desk.asked() == asked).await;
+        assert!(is_marked(&a, &b));
+        b.desk.release(asked);
+        settled(&a, &b).await;
+        // The same root again: no doubt and no question.
+        b.says(seq + 1, &root).await;
+        heard_whole(&a, &b, seq + 1).await;
+        a_moment().await;
+        assert!(!is_marked(&a, &b));
+        assert_eq!(b.desk.asked(), asked);
+    }
+    daemon.shutdown().await;
+}
+
+/// The answer may have been chosen before that head, so it says nothing about its root.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_head_with_another_root_heard_before_the_answer_keeps_the_mark() {
+    let (a, daemon, [b, _c]) = with_siblings_by_hand(|a, [b, _]| recorded(a, b, true)).await;
+    let root = b.root();
+    b.desk.release(0);
+    b.answers(5, &root);
+    b.says(5, &root).await;
+    eventually("the question is out", || b.desk.asked() == 1).await;
+    // Ignored by its number, so the recorded root stays the one the question was about.
+    b.says(3, &unserved("another root")).await;
+    eventually("the other head is heard", || {
+        a.table().dropped.rollback == 1
+    })
+    .await;
+    b.desk.release(1);
+    eventually("it is asked again", || b.desk.asked() == 2).await;
+    a_moment().await;
+    assert!(is_marked(&a, &b));
+    assert_eq!(a.table().devices[&b.device.did].root, root);
+    b.desk.release(usize::MAX);
+    b.says(6, &root).await;
+    settled(&a, &b).await;
+    assert_eq!(daemon.fold_stats().tasks, 0);
+    daemon.shutdown().await;
+}
+
+/// The question is the one of a first start, which is asked of an unmarked device too.
+#[tokio::test(flavor = "multi_thread")]
+async fn each_answer_does_what_it_says_and_no_more() {
+    type Answer = fn(&ByHand) -> Reply;
+    /// The answer, whether the device was marked before and is after, and how many folds failed.
+    type Case = (&'static str, Answer, bool, bool, u64);
+    let cases: [[Case; 2]; 4] = [
+        [
+            (
+                "another root with a higher number",
+                |b| Reply::Head(b.head(2, &unserved("another root"))),
+                false,
+                true,
+                1,
+            ),
+            (
+                "another root with no higher number",
+                |b| Reply::Head(b.head(1, &unserved("another root"))),
+                false,
+                true,
+                0,
+            ),
+        ],
+        [
+            ("no head", |_| Reply::NoHead, false, true, 0),
+            ("no answer", |_| Reply::Refuse, false, false, 0),
+        ],
+        [
+            (
+                "another root, signed by another key",
+                |b| {
+                    let stranger = device("Stranger", 9);
+                    let root = unserved("another root");
+                    Reply::Head(signed_head(&b.device.did, &stranger, 2, &root))
+                },
+                false,
+                false,
+                0,
+            ),
+            (
+                "the recorded root, signed by another key",
+                |b| {
+                    let stranger = device("Stranger", 9);
+                    Reply::Head(signed_head(&b.device.did, &stranger, 2, &b.root()))
+                },
+                true,
+                true,
+                0,
+            ),
+        ],
+        [
+            (
+                "the recorded root",
+                |b| Reply::Head(b.head(9, &b.root())),
+                true,
+                false,
+                0,
+            ),
+            (
+                "the recorded root, from another device",
+                |b| {
+                    let own = device("DeviceA", 1);
+                    Reply::Head(signed_head(&own.did, &own, 9, &b.root()))
+                },
+                true,
+                true,
+                0,
+            ),
+        ],
+    ];
+    for pair in cases {
+        let (a, daemon, siblings) = with_siblings_by_hand(|a, siblings| {
+            for (sibling, (_, answer, marked, ..)) in siblings.iter().zip(&pair) {
+                recorded(a, sibling, false);
+                sibling.desk.answer(answer(sibling));
+                let mut table = a.table();
+                // As an older daemon leaves it: the mark is what the numbers say.
+                table.channel.unsettled = None;
+                let heard = 1 + u64::from(*marked);
+                let did = sibling.device.did.clone();
+                table.channel.advertised.insert(did, heard);
+                table.save(a.state.path()).unwrap();
+            }
+        })
+        .await;
+        let failures: u64 = pair.iter().map(|case| case.4).sum();
+        eventually("both are asked", || {
+            siblings.iter().all(|sibling| sibling.desk.asked() >= 1)
+        })
+        .await;
+        a_moment().await;
+        for (sibling, (name, _, before, after, _)) in siblings.iter().zip(&pair) {
+            assert_eq!(is_marked(&a, sibling), *after, "{name}");
+            assert_eq!(sibling.desk.asked(), 1, "{name}");
+            let table = a.table();
+            assert_eq!(table.devices[&sibling.device.did].seq, 1, "{name}");
+            if *before && !*after {
+                assert_eq!(table.channel.advertised[&sibling.device.did], 1, "{name}");
+            }
+        }
+        assert_eq!(a.table().channel.fold_failures, failures, "{}", pair[0].0);
+        daemon.shutdown().await;
+    }
+}
+
+/// Neither its number nor its time makes that head news, and no answer comes.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_ignored_head_marks_at_once_and_a_lost_answer_is_asked_for_again() {
+    let (a, daemon, [b, _c]) = with_siblings_by_hand(|a, [b, _]| recorded(a, b, false)).await;
+    let root = b.root();
+    b.desk.answer(Reply::Refuse);
+    b.says(5, &root).await;
+    heard_whole(&a, &b, 5).await;
+    assert!(!is_marked(&a, &b));
+    assert_eq!(b.desk.asked(), 0);
+    b.says(3, &unserved("another root")).await;
+    eventually("the head is ignored", || a.table().dropped.rollback == 1).await;
+    assert!(is_marked(&a, &b));
+    eventually("the question is asked", || b.desk.asked() == 1).await;
+    a_moment().await;
+    assert!(is_marked(&a, &b));
+    // No head is heard any more: the question comes again by itself.
+    b.answers(5, &root);
+    settled(&a, &b).await;
+    assert_eq!(daemon.fold_stats().tasks, 0);
+    daemon.shutdown().await;
+}
+
+/// A lease reads the acknowledgements and the age of the recorded head. A mark holds back neither.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_marked_device_still_moves_what_a_lease_reads() {
+    let (a, daemon, [b, _c]) = with_siblings_by_hand(|a, [b, _]| recorded(a, b, true)).await;
+    b.desk.answer(Reply::Refuse);
+    let root = b.root();
+    let mut before = a.table().devices[&b.device.did].folded_at;
+    for seq in 2..5 {
+        let folded = std::collections::BTreeMap::from([(device("DeviceA", 1).did, seq * 10)]);
+        b.says_with(seq, &root, folded.clone()).await;
+        heard_whole(&a, &b, seq).await;
+        let head = a.table().devices[&b.device.did].clone();
+        assert_eq!(head.folded, folded);
+        assert!(head.folded_at > before, "{seq}");
+        before = head.folded_at;
+        assert!(is_marked(&a, &b));
+    }
+    daemon.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn after_a_restart_a_marked_device_settles_with_no_listing() {
+    let (a, daemon, [b, c]) = with_siblings_by_hand(|a, siblings| {
+        for sibling in siblings {
+            recorded(a, sibling, true);
+        }
+    })
+    .await;
+    let root = b.root();
+    b.answers(2, &root);
+    b.says(2, &root).await;
+    settled(&a, &b).await;
+    let stats = daemon.fold_stats();
+    assert_eq!((stats.tasks, stats.relists), (0, 0));
+
+    // An epr too old for the question is folded as ever, and never settles.
+    c.desk.answer(Reply::Refuse);
+    c.checkout
+        .append(berth_event("release", "cargo", "s", "2.0"));
+    let root = c.root();
+    for seq in 2..5 {
+        c.says(seq, &root).await;
+        heard_whole(&a, &c, seq).await;
+    }
+    eventually("it is asked", || c.desk.asked() >= 1).await;
+    a_moment().await;
+    assert_eq!(a.table().devices[&c.device.did].root, root);
+    assert!(is_marked(&a, &c));
+    daemon.shutdown().await;
+}
+
+/// What A answers `sibling` when it is asked for its latest head.
+async fn answered_by_a(sibling: &ByHand, id_a: eprfs_peer::NodeId) -> Option<ChannelHead> {
+    let answer = eprfs_peer::tier_call(
+        sibling.router.endpoint(),
+        id_a.into(),
+        eprfs_peer::TierRequest::Head,
+        &eprfs_core::TreeLimits::default(),
+    )
+    .await
+    .expect("A answers");
+    let eprfs_peer::TierAnswer::Head { head } = answer else {
+        panic!("a head, or none");
+    };
+    head.map(|head| ChannelHead::from_wire(&head).expect("a head"))
+}
+
+/// The saved head can be older than a record in the log, so A does not call it its latest.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_head_from_before_the_start_is_never_the_answer() {
+    let old = unserved("the root of an older table");
+    let (_a, daemon, [b, _c]) = with_siblings_by_hand(|a, _| {
+        let me = device("DeviceA", 1);
+        let table = HeadTable {
+            own: Some(signed_head(&me.did, &me, 5, &old)),
+            ..HeadTable::default()
+        };
+        table.save(a.state.path()).unwrap();
+    })
+    .await;
+    let mut answer = answered_by_a(&b, daemon.node_id()).await;
+    let until = Instant::now() + WITHIN;
+    while answer.is_none() {
+        assert!(Instant::now() < until, "A announces");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        answer = answered_by_a(&b, daemon.node_id()).await;
+    }
+    let head = answer.expect("a head");
+    assert!(head.seq > 5 && head.root != old, "seq {}", head.seq);
+    daemon.shutdown().await;
+}
+
+/// The roster file without the rows that name `did`.
+fn roster_without(text: &str, did: &str) -> String {
+    text.lines()
+        .filter(|line| !line.contains(did))
+        .map(|line| line.to_string() + "\n")
+        .collect()
+}
+
+/// Announce with growing numbers from `seq` until `done`: a device that was dropped may not be on the
+/// topic yet, and a head sent then is lost.
+async fn says_until(b: &ByHand, seq: u64, root: &eprfs_core::BlobCid, done: impl Fn() -> bool) {
+    let until = Instant::now() + WITHIN;
+    for seq in seq.. {
+        if done() {
+            return;
+        }
+        assert!(Instant::now() < until, "a head of the device arrives");
+        b.says(seq, root).await;
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_answer_from_before_the_device_left_and_returned_settles_nothing() {
+    let (a, daemon, [b, _c]) = with_siblings_by_hand(|a, [b, _]| recorded(a, b, true)).await;
+    let root = b.root();
+    b.desk.release(0);
+    b.answers(2, &root);
+    b.says(2, &root).await;
+    eventually("the first question is out", || b.desk.asked() == 1).await;
+    let rows = std::fs::read_to_string(a.roster_path()).unwrap();
+    let did = b.device.did.clone();
+    write_atomically(&a.roster_path(), roster_without(&rows, &did).as_bytes());
+    eventually("A drops it", || !a.table().devices.contains_key(&did)).await;
+    write_atomically(&a.roster_path(), rows.as_bytes());
+    says_until(&b, 3, &root, || b.desk.asked() == 2).await;
+    assert_eq!(a.table().devices[&did].root, root);
+    b.desk.release(1);
+    a_moment().await;
+    assert!(is_marked(&a, &b));
+    b.desk.release(usize::MAX);
+    settled(&a, &b).await;
+    daemon.shutdown().await;
+}
+
+/// Off the roster B is a stranger with nothing recorded, so what it announces then leaves no trace of
+/// its own. A roster file that is missing for a moment drops everybody in the same way.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stop_announced_while_the_device_is_off_the_roster_leaves_it_in_doubt() {
+    for missing in [false, true] {
+        let (a, daemon, [b, _c]) = with_siblings_by_hand(|_, _| {}).await;
+        let did = b.device.did.clone();
+        // Nothing of B is in A's log, so nothing but the mark can show the doubt.
+        let empty = b.root();
+        b.answers(1, &empty);
+        b.says(1, &empty).await;
+        heard_whole(&a, &b, 1).await;
+        settled(&a, &b).await;
+        let rows = std::fs::read_to_string(a.roster_path()).unwrap();
+        if missing {
+            std::fs::remove_file(a.roster_path()).unwrap();
+        } else {
+            write_atomically(&a.roster_path(), roster_without(&rows, &did).as_bytes());
+        }
+        eventually("A drops it", || !a.table().devices.contains_key(&did)).await;
+        b.checkout
+            .append(berth_event("claim", "cargo", "sb", "2.0"));
+        let news = b.root();
+        says_until(&b, 2, &news, || a.table().dropped.unadmitted > 0).await;
+        write_atomically(&a.roster_path(), rows.as_bytes());
+        eventually("B is admitted again", || {
+            daemon.recovery_status().devices.contains_key(&did)
+        })
+        .await;
+        a_moment().await;
+        assert!(!a.table().devices.contains_key(&did), "missing: {missing}");
+        assert!(is_marked(&a, &b), "missing: {missing}");
+        // Its next head ends it.
+        b.answers(1_000, &news);
+        says_until(&b, 1_000, &news, || !is_marked(&a, &b)).await;
+        assert_eq!(a.table().devices[&did].root, news);
+        daemon.shutdown().await;
+    }
+}
+
+/// The fold wanted a question while another was out. No head follows, and it is asked all the same.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_question_wanted_while_another_is_out_is_asked_after_it() {
+    let (a, daemon, [b, _c]) = with_siblings_by_hand(|a, [b, _]| recorded(a, b, true)).await;
+    let first = b.root();
+    b.desk.release(0);
+    b.answers(2, &first);
+    b.says(2, &first).await;
+    eventually("the first question is out", || b.desk.asked() == 1).await;
+    b.checkout
+        .append(berth_event("release", "cargo", "s", "2.0"));
+    let second = b.root();
+    b.answers(3, &second);
+    b.says(3, &second).await;
+    heard_whole(&a, &b, 3).await;
+    a_moment().await;
+    assert_eq!(b.desk.asked(), 1, "one question is out at a time");
+    assert!(is_marked(&a, &b));
+    b.desk.release(usize::MAX);
+    settled(&a, &b).await;
+    assert_eq!(b.desk.asked(), 2);
+    daemon.shutdown().await;
+}
+
+/// Nobody is admitted while the roster cannot be read. B says something new meanwhile and C is silent.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_head_heard_while_the_roster_cannot_be_read_is_asked_about_when_it_can() {
+    let (a, daemon, [b, c]) = with_siblings_by_hand(|a, siblings| {
+        for sibling in siblings {
+            recorded(a, sibling, false);
+        }
+    })
+    .await;
+    b.desk.answer(Reply::Refuse);
+    let rows = std::fs::read(a.roster_path()).unwrap();
+    write_atomically(&a.roster_path(), b"not a roster\n");
+    eventually("A admits nobody", || {
+        daemon.recovery_status().devices.is_empty()
+    })
+    .await;
+    let other = unserved("another root");
+    says_until(&b, 2, &other, || a.table().dropped.unadmitted > 0).await;
+    assert!(is_marked(&a, &b));
+    assert!(!is_marked(&a, &c), "a silent device is not marked");
+    let table = a.table();
+    assert_eq!(table.channel.advertised[&b.device.did], 1);
+    assert_eq!(b.desk.asked(), 0, "nobody is admitted, so nobody is asked");
+    write_atomically(&a.roster_path(), &rows);
+    // Without another head of its.
+    eventually("it is asked", || b.desk.asked() >= 1).await;
+    assert_eq!(c.desk.asked(), 0);
+    daemon.shutdown().await;
+}
+
+/// While A cannot read its own log it goes on announcing the root it had, and does not confirm it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_device_that_cannot_project_its_log_does_not_say_which_root_is_its_latest() {
+    let (a, daemon, [b, _c]) = with_siblings_by_hand(|a, _| {
+        a.checkout
+            .append(berth_event("claim", "cargo", "sa", "1.0"));
+    })
+    .await;
+    let id_a = daemon.node_id();
+    eventually("A announces", || a.table().own.is_some()).await;
+    assert!(answered_by_a(&b, id_a).await.is_some());
+    let log = a.checkout.store().log_path().to_path_buf();
+    let text = std::fs::read_to_string(&log).unwrap();
+    write_atomically(&log, text.replace("cargo", "cargx").as_bytes());
+    eventually("the projection fails", || {
+        a.table().channel.last_projection_error.is_some()
+    })
+    .await;
+    assert_eq!(answered_by_a(&b, id_a).await, None);
+    // A head that acknowledges more than A sent makes it announce at once.
+    let announces = async |seq: u64| {
+        let own = a.table().own.unwrap().seq;
+        let folded = [(device("DeviceA", 1).did, own + 10)].into();
+        b.says_with(seq, &unserved("nothing"), folded).await;
+        eventually("A announces again", || {
+            a.table().own.unwrap().seq > own + 10
+        })
+        .await;
+    };
+    announces(1).await;
+    a_moment().await;
+    assert_eq!(answered_by_a(&b, id_a).await, None);
+    write_atomically(&log, text.as_bytes());
+    eventually("the projection succeeds", || {
+        a.table().channel.last_projection_error.is_none()
+    })
+    .await;
+    announces(2).await;
+    a_moment().await;
+    assert!(answered_by_a(&b, id_a).await.is_some());
+    daemon.shutdown().await;
+}
+
+/// The numbers of an older table can hide a doubt, so whoever is there is asked. Nobody who is away
+/// is held to it.
+#[tokio::test(flavor = "multi_thread")]
+async fn at_the_first_start_every_recorded_device_is_asked_once() {
+    let (a, daemon, [b, c]) = with_siblings_by_hand(|a, siblings| {
+        for sibling in siblings {
+            recorded(a, sibling, false);
+        }
+        let [b, c] = siblings;
+        b.answers(1, &b.root());
+        c.desk.answer(Reply::Refuse);
+        let mut table = a.table();
+        table.channel.unsettled = None;
+        table.save(a.state.path()).unwrap();
+    })
+    .await;
+    eventually("both are asked", || {
+        b.desk.asked() == 1 && c.desk.asked() == 1
+    })
+    .await;
+    // Past the first wait after no answer.
+    tokio::time::sleep(Duration::from_secs(7)).await;
+    assert_eq!((b.desk.asked(), c.desk.asked()), (1, 1));
+    assert!(!is_marked(&a, &b) && !is_marked(&a, &c));
     daemon.shutdown().await;
 }
 

@@ -166,8 +166,9 @@ impl Default for TierLimits {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case", rename_all_fields = "camelCase")]
 pub enum TierRequest {
-    /// The device's latest persisted signed channel head. Used only as a cheap liveness probe;
-    /// the caller must apply the same signature, admission and ordering checks as gossip.
+    /// The signed channel head this device announced last in this run. It answers a liveness
+    /// probe, and the question whether the caller has folded the latest root. The caller must apply
+    /// the same signature, admission and ordering checks as gossip.
     Head,
     /// [`TierEndpoint::serve_read`]: one file or symlink and its bytes.
     Read { root: BlobCid, path: TreePath },
@@ -200,7 +201,8 @@ pub enum TierRequest {
 #[serde(rename_all = "kebab-case", rename_all_fields = "camelCase")]
 pub enum TierAnswer {
     /// The latest signed head's canonical wire bytes. `None` is deliberately identical for an
-    /// unadmitted requester and a device that has not announced yet.
+    /// unadmitted requester, a device that has not announced since it started, and one that cannot
+    /// project its log now.
     Head {
         head: Option<Bytes>,
     },
@@ -390,7 +392,7 @@ impl TierProtocol {
         })
     }
 
-    /// Serve the daemon's latest persisted signed head through [`TierRequest::Head`].
+    /// Serve the signed head in `head`, if any, through [`TierRequest::Head`].
     pub fn with_head(mut self, head: Arc<RwLock<Option<ChannelHead>>>) -> TierProtocol {
         Arc::get_mut(&mut self.inner)
             .expect("a newly built tier protocol has one owner")

@@ -14,8 +14,9 @@
 //!
 //! 1. this workspace stands on its roster; no stop on peer landing stands ([`super::halt`]), and
 //!    this device can tell: its head table names the served store, nothing an admitted device sent
-//!    or announced is known to be unreadable here, and the log still holds this device's own
-//!    records; and the roster admits the signer;
+//!    is known to be unreadable here, each admitted device that was heard has said that the root
+//!    folded here is its latest (or is one of the two exceptions below), and the log still holds
+//!    this device's own records; and the roster admits the signer;
 //! 2. the ref is a branch other than `dev` and `main`;
 //! 3. nothing this device has heard ends the grant: no void names it, no grant `Cite` recorded here
 //!    or folded from an admitted device says it is revoked by now, and, where this device holds the
@@ -48,12 +49,15 @@
 //! What an admission does not say. While the first of these stands, no live ref may rely on this answer
 //! alone:
 //!
-//! - A whole fold of one root vouches for every record held from that device, also one that an unfinished
-//!   fold of another root left, and what was heard is remembered as a number, which cannot say the root
-//!   in doubt. After a lost head table or a time off the roster a stop can be missed.
+//! - A device whose own log lost a stop still confirms its latest root, which lacks that stop, so the
+//!   stop can be missed here. So can one of any device after this device's own head table was lost or
+//!   put back from an older copy.
+//! - Two kinds of device count as confirmed and may never have answered: one whose numbers agreed when
+//!   `epr peer serve` first began the list of unconfirmed devices, and one that a person took out of
+//!   that list.
 //! - A stop pulled on a silent device is not known here until that device is next heard.
-//! - A device that lost its head table and whose clock now reads earlier, or that announces again while
-//!   an older head of its is being folded, is not noticed until it has announced further.
+//! - A signer that lost its head table and whose clock now reads earlier is not noticed by checks 3 to 7
+//!   until it has announced further. The stop's check notices it at its first head.
 //! - A log replaced by another that holds as many records from a device below the same offset reads as
 //!   the same log until that device's root moves.
 //! - A lost own log is found only while one of the last 1,024 announced roots names it.
@@ -836,9 +840,20 @@ fn unmoved(before: &DeviceFold, after: &DeviceFold, signer: &str) -> Option<u64>
     (before.root == after.root && first.root == last.root).then_some(last.folded_at)
 }
 
-/// Whether a head was heard, folded, refused or announced, or the served store, the roster or the
-/// silence limit changed, between the two reads. An announcement of an unchanged root counts too:
-/// asking again costs less than telling it apart.
+/// The head table, read a last time, and then the clock. In this order and once: every record is
+/// older than the time of the answer, and a device cannot be silent for one part of the answer and
+/// heard for another.
+pub(super) fn last_look(
+    read: impl FnOnce() -> FlowResult<DeviceFold>,
+    clock: impl FnOnce() -> DateTime<Utc>,
+) -> FlowResult<(DeviceFold, DateTime<Utc>)> {
+    let fold = read()?;
+    Ok((fold, clock()))
+}
+
+/// Whether a head was heard, folded, confirmed, refused or announced, or the served store, the roster
+/// or the silence limit changed, between the two reads. An announcement of an unchanged root counts
+/// too: asking again costs less than telling it apart.
 pub(super) fn heads_moved(first: &DeviceFold, last: &DeviceFold) -> bool {
     let read = |fold: &DeviceFold| {
         let heads = fold.heads.clone().map(|heads| {
@@ -846,6 +861,7 @@ pub(super) fn heads_moved(first: &DeviceFold, last: &DeviceFold) -> bool {
                 heads.store,
                 heads.devices,
                 heads.channel.advertised,
+                heads.channel.unsettled,
                 heads.nacks,
                 heads.own_log,
             )
@@ -879,9 +895,10 @@ pub(in crate::flow) fn run(args: &[String]) -> FlowResult<ExitCode> {
             .collect(),
     );
     let clauses = read_clauses(&before.root, &records, &options.grant, fold.me.as_deref())?;
-    let (halts, mut halt_view) = halt::reading(&fold, &log, &halt::indexed(&log));
+    let (last, now) = last_look(|| read_fold(&global.root), Utc::now)?;
+    let (halts, mut halt_view) = halt::reading(&fold, &log, &halt::indexed(&log), now);
     // A head heard since that table was read may carry a stop that neither read holds.
-    if heads_moved(&fold, &read_fold(&global.root)?) {
+    if heads_moved(&fold, &last) {
         halt_view.moved();
     }
     let decision = admit_update(
@@ -899,7 +916,7 @@ pub(in crate::flow) fn run(args: &[String]) -> FlowResult<ExitCode> {
             halts: &halts,
             halt_view: &halt_view,
             clauses,
-            now: Utc::now(),
+            now,
         },
     );
     if global.json {
@@ -916,6 +933,8 @@ pub(in crate::flow) fn run(args: &[String]) -> FlowResult<ExitCode> {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
     use chrono::TimeDelta;
     use elohim_epr_rea::{atom_cid, AgentRef, Magnitude, ReaVerb};
     use eprfs_peer::DeviceHead;
@@ -1282,6 +1301,28 @@ mod tests {
         }
     }
 
+    /// A head folded between the clock and the table would be later than the answer.
+    #[test]
+    fn the_clock_is_read_after_the_last_look_at_the_table() {
+        let looked = std::cell::Cell::new(false);
+        let read = || {
+            looked.set(true);
+            Ok(DeviceFold {
+                root: "/served".into(),
+                me: None,
+                admission: None,
+                heads: None,
+                freshness_s: None,
+                max_skew_s: None,
+            })
+        };
+        let clock = || {
+            assert!(looked.get(), "the clock was read first");
+            at("11")
+        };
+        assert_eq!(last_look(read, clock).unwrap().1, at("11"));
+    }
+
     /// The daemon may fold part of the signer's next head while the log is read.
     #[test]
     fn a_view_that_moved_while_the_log_was_read_is_not_complete() {
@@ -1326,6 +1367,11 @@ mod tests {
         let table = heard.heads.as_mut().unwrap();
         table.channel.advertised.insert(SIGNER.into(), 8);
         assert!(heads_moved(&here, &heard));
+        // A device marked meanwhile may lack a stop here, whatever its number.
+        let mut marked = fold("/served", Some(&first));
+        let table = marked.heads.as_mut().unwrap();
+        table.channel.unsettled = Some(BTreeSet::from([SIGNER.to_string()]));
+        assert!(heads_moved(&here, &marked));
         let mut other = fold("/served", Some(&first));
         other.me = Some("did:key:another".into());
         assert!(heads_moved(&here, &other));

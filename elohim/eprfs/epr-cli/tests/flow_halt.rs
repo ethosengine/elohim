@@ -142,7 +142,7 @@ impl Device {
         std::fs::create_dir_all(log.parent().unwrap()).unwrap();
         File::options().create(true).append(true).open(log).unwrap();
         let root = self.root().canonicalize().unwrap();
-        let table = HeadTable {
+        let mut table = HeadTable {
             store: Some(StorePlace {
                 log: root.join(LOG),
                 root,
@@ -155,6 +155,7 @@ impl Device {
             }),
             ..HeadTable::default()
         };
+        table.channel.unsettled = Some(Default::default());
         table.save(&self.peer_dir()).unwrap();
     }
 
@@ -464,6 +465,7 @@ fn halts_says_unknown_when_this_device_cannot_tell_and_writes_nothing() {
     // B announced a head, and none was folded.
     let mut table = HeadTable::load(&a.peer_dir()).unwrap();
     table.channel.advertised.insert(b.key.did_key(), 1);
+    table.channel.unsettled = Some([b.key.did_key()].into());
     table.save(&a.peer_dir()).unwrap();
     let (exit, unknown) = a.halts();
     assert_eq!(
@@ -476,10 +478,15 @@ fn halts_says_unknown_when_this_device_cannot_tell_and_writes_nothing() {
     assert!(!a.config.path().join("cache").exists());
 
     // Without the log no stop can be ruled out, and without the policy no silent device be named.
-    let whole = HeadTable {
+    let mut whole = HeadTable {
         channel: Default::default(),
         ..table.clone()
     };
+    whole.save(&a.peer_dir()).unwrap();
+    let (exit, old) = a.halts();
+    assert_eq!(exit, 1, "{old:#}");
+    assert!(old.to_string().contains("Restart `epr peer serve`"));
+    whole.channel.unsettled = Some(Default::default());
     whole.save(&a.peer_dir()).unwrap();
     assert_eq!(a.halts().0, 0);
     for lost in [a.root().join(LOG), a.config.path().join("pool-policy.json")] {
