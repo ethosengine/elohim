@@ -207,9 +207,14 @@ test('an epr that cannot be started refuses', async t => {
 
 test('only an unknown view is asked again, and another writer gets the branch meanwhile', async t => {
   const { dir, repo, epr, land, asked, at, A, C, tip } = world(t);
-  epr("if (turn < 3) refuse('halt-view-unknown', 'did:key:other');");
+  // Each question notes when it starts, by the clock that all processes share and nobody can set.
+  const starts = join(dir, 'starts');
+  epr(`fs.appendFileSync(${JSON.stringify(starts)}, process.hrtime.bigint() + '\\n');
+if (turn < 3) refuse('halt-view-unknown', 'did:key:other');`);
   const answer = await land();
   assert.deepEqual([answer.state, answer.asked, asked().length], ['moved', 3, 3]);
+  const [first, second, third] = readFileSync(starts, 'utf8').trim().split('\n').map(at => Number(BigInt(at) / 1_000_000n));
+  for (const waited of [second - first, third - second]) assert.ok(waited >= 500, `only ${waited} ms between two questions`);
   // Git's hook says when the lock was let go. 200 ms later the other writer tries once, and does not wait.
   at(A);
   epr("refuse('halt-view-unknown', 'did:key:other');");
