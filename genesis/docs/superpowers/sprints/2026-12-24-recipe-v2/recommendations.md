@@ -23,6 +23,8 @@ Suppose DeShawn teaches a new cook without video. The cook can vouch for the les
 
 ## 2. Governance influence before a claim — author decision
 
+The human dignity floor applies to everyone. A person owes the network neither enrollment nor proof of work to deserve that dignity. Counting contributions before a claim puts this principle into practice. Someone who joins later keeps the influence their work has already earned.
+
 Governance influence accumulates with the contributions credited to an unclaimed Contributor Presence. The contributor can generally exercise that influence on the network once they claim their presence.
 
 Suppose the team agrees to credit DeShawn’s teaching while his presence is still unclaimed. When he claims it, the teaching already counts toward his influence. The claim itself casts no vote.
