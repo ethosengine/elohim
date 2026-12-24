@@ -7,3 +7,4 @@ Feature: See distributed verification opportunities before pushing
     And a changed estimate for that gate produces no second notice
 
 # F4 proof, step 1: no device carries this commit.
+# F4 proof, step 4: a sibling carries this commit.
