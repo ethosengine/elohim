@@ -57,7 +57,8 @@ bytes of every path both name.
 
 Today's checks are shown the range the rule read. They see a renamed file under both names, where the live selector sees
 the new one. A carried row is refused, because the check that admits one reads inventories the shadow does not watch.
-Both only lower the count.
+Both only lower the count. A range with a name Git would quote, or with more names than the live selector can read
+(1 MiB), is a failed read here, because the live selector would see other text or none.
 
 Not covered, because the live decision rests on the same ground:
 

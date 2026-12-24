@@ -217,6 +217,18 @@ test('an undecodable or twice-listed path is refused before any class is read', 
   }
 });
 
+test('a names list the live selector would read otherwise is no answer', () => {
+  const asks = minted => push([SUITE_LIST], { minted,
+    eligible: (row, run) => run('git', ['diff', '--name-only', '--end-of-options', row.commit, head], {}).status === 0 });
+  const long = n => Array.from({ length: n }, (_, i) => `docs/${String(i).padStart(1018, '0')}`); // 1024 bytes a line
+  for (const minted of [['docs/a b.md'], long(1024)]) assert.equal(asks(minted).answer, 'proposed-admit');
+  for (const minted of [['.github/a"b.md'], ['docs/a\\b.md'], ['docs/caf\u00e9.md'], ['docs/a\tb.md'], ['docs/a\nb.md'], [...long(1024), 'x']]) {
+    const reading = asks(minted);
+    assert.deepEqual([reading.answer, reading.step, reading.reason],
+      ['would-refuse', 'read', 'a read did not finish: git diff (a range that has no full answer)'], minted.at(-1));
+  }
+});
+
 test('suite-reads.json and the gate tests are per-gate because the orchestrator keys bind them', () => {
   const matcher = viewMatcher(own('suite-reads.json'));
   const paths = [SUITE_LIST, `${O}gate-tap.test.mjs`];

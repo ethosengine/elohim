@@ -435,8 +435,11 @@ export function pushFenceReading({ root, env, spawn, head, project, key, inputs,
     if (ends.every(objectId) && !ranges.has(ends.join(' '))) changes(...ends);
     const known = ranges.get(ends.join(' '));
     if (known && args[1] === '--raw') return { status: 0, stdout: known.text, stderr: '' };
-    if (known && args[1] === '--name-only' && !args.includes('-z') && !known.names.some(name => name.includes('\n'))) {
-      return { status: 0, stdout: known.names.map(name => `${name}\n`).join(''), stderr: '' };
+    if (known && args[1] === '--name-only' && !args.includes('-z')) {
+      // The live selector's own read: Git quotes some names there, and spawnSync cuts it at its default
+      // 1 MiB. Where that text may differ from this one, the range has no answer here.
+      const stdout = known.names.map(name => `${name}\n`).join('');
+      if (stdout.length <= 1024 * 1024 && !known.names.some(name => /[^ -~]|["\\]/.test(name))) return { status: 0, stdout, stderr: '' };
     }
     unread ??= 'git diff (a range that has no full answer)';
     return { status: 1, stdout: '', stderr: '' };
