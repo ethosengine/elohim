@@ -249,33 +249,13 @@ pub struct Artifact {
     /// with [`Self::app`] it names exactly one artifact per (app, kind) pair.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<AppArtifactKind>,
-    /// Which derivation produced these bytes, so that a graduation can be judged against records
-    /// of the same derivation. The output is [`Self::blob_cid`]. Read and never written yet: a
-    /// release first has to exist that reads it. Adoption does not judge it.
+    /// Which derivation produced these bytes, `{ "method": <CID>, "input": { "form": "projected" |
+    /// "raw", "cid": <CID> } }`; the output is [`Self::blob_cid`]. Held as the JSON it came as:
+    /// adoption never reads it, so no shape of it stops an adoption. `epr flow graduate` is its
+    /// only strict reader, as `eprfs_core::DerivationKey`. Nothing writes it yet: a release first
+    /// has to exist that reads it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub derivation: Option<ArtifactDerivation>,
-}
-
-/// The method and input an artifact names, on the wire as
-/// `{ "method": <CID>, "input": { "form": "projected" | "raw", "cid": <CID> } }`.
-///
-/// Text, and open to unknown keys like the rest of this mirror, so that a peer still adopts a
-/// release whose derivation it cannot read. `epr flow graduate` reads the same shape strictly, as
-/// `eprfs_core::DerivationKey`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ArtifactDerivation {
-    pub method: String,
-    pub input: ArtifactDerivationInput,
-}
-
-/// The input half of an [`ArtifactDerivation`].
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ArtifactDerivationInput {
-    /// `projected` (a view-projected tree root) or `raw`.
-    pub form: String,
-    pub cid: String,
+    pub derivation: Option<serde_json::Value>,
 }
 
 /// An artifact's byte profile declaration (release-manifest 2.0).
@@ -532,10 +512,11 @@ pub struct ReleaseManifest {
     pub notes: Option<String>,
     /// The action hash of the declaration that names, for this class of result and each reach,
     /// the space and the policies a graduation is judged by. Named by the result itself, so the
-    /// person who graduates it never chooses. Read and never written yet, like
-    /// [`Artifact::derivation`]; a release without it cannot graduate, and adopts as before.
+    /// person who graduates it never chooses. Held as the JSON it came as and written by nothing
+    /// yet, like [`Artifact::derivation`]; a release without it cannot graduate, and adopts as
+    /// before.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub declaration: Option<String>,
+    pub declaration: Option<serde_json::Value>,
 }
 
 /// What applying a release changes on this peer. Two applications that overlap cannot

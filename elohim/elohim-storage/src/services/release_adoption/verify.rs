@@ -1974,31 +1974,40 @@ mod tests {
         }
     }
 
-    /// The graduation fields are read, and an artifact's `derivation` is the shape a graduation
-    /// reads strictly. A derivation this peer cannot parse, and a key it does not know, do not
-    /// stop the adoption.
+    /// The graduation fields are carried as they came, in the shape a graduation reads strictly.
+    /// No shape of either one stops an adoption: a derivation without its input, one of another
+    /// JSON type, and a declaration that is an object all adopt, and are written back unchanged.
     #[test]
-    fn the_graduation_fields_are_read_and_never_decide_adoption() {
+    fn the_graduation_fields_are_carried_and_never_decide_adoption() {
         let method = elohim_epr::address::compute_bytes_cid(b"method").to_string();
         let input = elohim_epr::address::compute_bytes_cid(b"input").to_string();
-        let mut body = fixture("release-manifest-coordinator-bundle.json");
-        body["declaration"] = serde_json::json!("uhCkkDeclaration");
-        body["artifacts"][0]["derivation"] =
+        let whole =
             serde_json::json!({ "method": method, "input": { "form": "raw", "cid": input } });
-        let manifest = verify_shape(&body).expect("the fields are optional additions");
-        assert_eq!(manifest.declaration.as_deref(), Some("uhCkkDeclaration"));
-        let derivation = manifest.artifacts[0].derivation.as_ref().expect("read");
         let strict: eprfs_core::DerivationKey =
-            serde_json::from_value(serde_json::to_value(derivation).expect("JSON"))
-                .expect("one shape on both sides");
+            serde_json::from_value(whole.clone()).expect("one shape on both sides");
         assert_eq!(strict.method.to_string(), method);
         assert_eq!(strict.input.cid().to_string(), input);
 
-        body["artifacts"][0]["derivation"] = serde_json::json!({
-            "method": "not a CID",
-            "input": { "form": "a later form", "cid": input, "later": true },
-        });
-        verify_shape(&body).expect("adoption does not judge a derivation");
+        let named = serde_json::json!("uhCkkDeclaration");
+        for (declaration, derivation) in [
+            (named.clone(), whole.clone()),
+            (named.clone(), serde_json::json!({ "method": method })),
+            (
+                named.clone(),
+                serde_json::json!({ "method": method, "input": input }),
+            ),
+            (named, serde_json::json!("a derivation of a later form")),
+            (serde_json::json!({ "action": "uhCkkDeclaration" }), whole),
+        ] {
+            let mut body = fixture("release-manifest-coordinator-bundle.json");
+            body["declaration"] = declaration.clone();
+            body["artifacts"][0]["derivation"] = derivation.clone();
+            let manifest = verify_shape(&body)
+                .unwrap_or_else(|e| panic!("{declaration} and {derivation} stopped it: {e}"));
+            let written = serde_json::to_value(&manifest).expect("a manifest is JSON");
+            assert_eq!(written["declaration"], declaration);
+            assert_eq!(written["artifacts"][0]["derivation"], derivation);
+        }
     }
 
     /// The mirror and T1's schema agree on the same fixtures. Two genuinely
