@@ -5,6 +5,8 @@ status: review
 
 # What changed after the first review
 
+The [final review](closeout.md) supersedes the coverage counts and open editorial questions below.
+
 **Twenty-five more works passed both reading orders.** The pass covers fifteen READMEs, eight epics and two manifestos. The [seeder guide](../../../../seeder/README.md) now replaces the held trial. The [original report](report.md) records eleven earlier adoptions. The body of Values Forward and its benchmark stayed unchanged. Only its outgoing citations changed.
 
 Start with [the disagreements and proposed decisions](recommendations.md) for the author’s review. The [reader comparisons](ballots.md) record what became easier and what readers missed. The [preservation notes](preservation.md) recover technical examples and explain which earlier assurances lacked evidence. The [inventory](continuation.csv) identifies each edition by digest.
