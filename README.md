@@ -2,7 +2,11 @@
 
 [![Contribute](https://eclipse.dev/che/contribute.svg)](https://code.ethosengine.com/#https://github.com/ethosengine/elohim/tree/dev) [![Build Status](https://jenkins.ethosengine.com/buildStatus/icon?job=elohim%2Fdev)](https://jenkins.ethosengine.com/view/ethosengine/job/elohim/job/dev/) [![Quality Gate Status](https://sonarqube.ethosengine.com/api/project_badges/measure?project=elohim-app&metric=alert_status&token=sqb_4f435ff318c7541e4d9407bcfdc13e7268549493)](https://sonarqube.ethosengine.com/dashboard?id=elohim-app)
 
-This is the monorepo for the Elohim Protocol: digital infrastructure organized around love, built as a peer-to-peer substrate with constitutionally bounded AI agents. The vision is set out in the [manifesto](./genesis/docs/content/elohim-protocol/manifesto.md). If you are not a developer, start reading at [elohim.host](https://elohim.host), the project site, or let an AI orient you with the badges below. If you want to run the code, go to [Development](#development).
+The Elohim Protocol is an effort to build digital infrastructure organized around love. We're building a peer-to-peer network where people can learn, work and govern together. This repository holds the code and the [manifesto](./genesis/docs/content/elohim-protocol/manifesto.md) that explains why.
+
+**Try it in your browser.** Open [the alpha site](https://alpha.elohim.host) and browse as a visitor. You don't need an account. You'll see the apps on our test network. The personal AI agents we call *elohim* have a written constitution and a place in the design, but they aren't running on that network.
+
+For an introduction, visit [elohim.host](https://elohim.host) or use the badges below. To run the code, go to [Development](#development).
 
 **Bringing your own context?** Let an AI read this repo, ask what *you* care about, then tell you why the Elohim Protocol might matter to you and how you could get involved.
 
@@ -20,13 +24,15 @@ This is the monorepo for the Elohim Protocol: digital infrastructure organized a
 
 ## About
 
-The Elohim Protocol is digital infrastructure organized around love as a fundamental operating principle, implemented through distributed architecture and protected by AI agents that serve human flourishing rather than institutional power. Its network is peer-to-peer and designed so that no single party, including its creator, can own or control it. Its AI agents are designed to be bound by a written constitution and to act under each person's authorization.
+What would it mean to make love a fundamental operating principle of a network? For a start, no single party, including its creator, should be able to own or control it. The agents entrusted with its care should serve human flourishing.
 
-The name comes from *[elohim](https://www.youtube.com/watch?v=U5iyUik97Lg)* (Hebrew, plural), the "heavenly host" of ancient texts, used here to mark the healthy role of AI in human life: powerful, useful, and never an object of devotion. Each person's *[elohim](./genesis/docs/content/elohim-protocol/glossary.md)* acts on their behalf and their community's, under their authorization, holding to what their best self would want in a calm moment. The *Elohim Protocol* is the substrate those agents share. In this document's prose, lowercase *elohim* refers to an agent and the capitalized *Elohim Protocol* refers to the substrate; `elohim` in code font is a directory or package name, and names and titles keep their own capitalization.
+The name comes from *[elohim](https://www.youtube.com/watch?v=U5iyUik97Lg)* (Hebrew, plural), the "heavenly host" of ancient texts, used here to mark the healthy role of AI in human life: powerful enough to help, with limits on what they may do. In the design, each person's *[elohim](./genesis/docs/content/elohim-protocol/glossary.md)* acts on their behalf and their community's, with their authorization and within the bounds of the constitution, holding to what their best self would want in a calm moment. The *Elohim Protocol* is the shared infrastructure, or substrate, those agents would use.
+
+In this document, lowercase *elohim* means an agent. In code font, `elohim` names a directory or package. Names and titles keep their own capitalization.
 
 > The Judeo-Christian ontology and thought here come *with the founder* (introduced under [Why This Exists](#why-this-exists)): a chosen lens, not a claim on the territory. A peer project approaches the same entity through a different tradition, where it is called a Kami: the Shinto word for the spirits that inhabit places and things, and the word Botao "Amber" Hu reaches for in *[Kami of the Commons](https://arxiv.org/abs/2602.14940)* (arXiv:2602.14940, Feb 2026). That project lives at [civic.ai](https://civic.ai) ([audreyt/civic.ai](https://github.com/audreyt/civic.ai)), from Audrey Tang and Caroline Green. Different ontology, kindred aim: two lenses arriving separately at the same shape of bounded, inspectable, community-governed AI held as a commons.
 
-This monorepo holds the substrate being built toward that vision, in Rust, Holochain, libp2p, iroh, Angular and Tauri. Some of it runs today on a household mesh (every kind of peer the network has, run together on one machine) and on an alpha fleet (the deployed test network); some is designed and not yet running. [What runs today](#what-runs-today-september-2026) says which. The design aims at technology that:
+This monorepo holds the substrate being built toward that vision, in Rust, Holochain, libp2p, iroh, Angular and Tauri. The [September snapshot](#what-runs-today-september-2026) distinguishes what ran on the test network from what we hope to build. The design aims at technology that:
 
 - Serves love rather than engagement metrics
 - Protects vulnerability through capture-resistant design
@@ -36,13 +42,19 @@ This monorepo holds the substrate being built toward that vision, in Rust, Holoc
 
 ## Why This Exists
 
-The vision is far older than the tools, and none of the core ideas here are new: this work stands in a lineage, not ahead of it. The oldest part of that lineage is a story: abundance as a garden to be tended rather than a hoard to be guarded; the humility of Job before a creation no one owns; a covenant that refuses idolatry, which is why the elohim here are never objects of devotion; and the land held as a reserve no one can claim. Henry George comes carrying that last thread into political economy with *Progress and Poverty* (1879): rent extracted from the commons, returned to the community. W. Ross Ashby and Stafford Beer named the mechanics of a viable, freedom-preserving system — requisite variety, the algedonic signal, *[Designing Freedom](https://en.wikipedia.org/wiki/Designing_Freedom)* (1973) — cybernetics for human liberty rather than control.
+The vision is far older than the tools. None of the core ideas here are new. This work stands in a lineage, not ahead of it.
 
-And in recent decades brilliant people have built pieces of what a love-organized digital infrastructure could look like. Lynn Foster and Bob Haugen's [ValueFlows](https://valueflo.ws/) ([Mikorizal](https://mikorizal.org/)) ontology for honest economic accounting. The [platform cooperativism](https://platform.coop/) movement for worker-owned digital spaces. Arthur Brock and Eric Harris-Braun's [Metacurrency Project](https://metacurrency.org/) and its runtime lineage, [Holochain](https://holochain.org/) (agent-centric, no global consensus) and [Unyt](https://unyt.co/) (Holochain-native payment rails for mutual credit and community currencies). Jürgen Habermas's account of legitimate deliberation, made mechanical in DeepMind's [Habermas Machine](https://www.science.org/doi/10.1126/science.adq2852) (2024), a machine that mediates a divided group toward common ground without flattening the minority. The [Center for Humane Technology](https://www.humanetech.com/) for articulating what's broken and calling our attention to this. The pieces have been on the table for a long time; what has been missing is the substrate to hold them together.
+The oldest part of that lineage is a story. Abundance is a garden to be tended. Job stands humbled before a creation no one owns. The covenant refuses idolatry, which is why the elohim here are never objects of devotion. And the land is held as a reserve no one can claim.
+
+Henry George comes carrying that last thread into political economy with *Progress and Poverty* (1879). Rent extracted from the commons should return to the community. W. Ross Ashby and Stafford Beer named the mechanics of a viable, freedom-preserving system — requisite variety, the algedonic signal, *[Designing Freedom](https://en.wikipedia.org/wiki/Designing_Freedom)* (1973) — cybernetics for human liberty rather than control.
+
+And in recent decades brilliant people have built pieces of what a love-organized digital infrastructure could look like. Lynn Foster and Bob Haugen's [ValueFlows](https://valueflo.ws/) ([Mikorizal](https://mikorizal.org/)) ontology for honest economic accounting. The [platform cooperativism](https://platform.coop/) movement for worker-owned digital spaces. Arthur Brock and Eric Harris-Braun's [Metacurrency Project](https://metacurrency.org/) and its runtime lineage, [Holochain](https://holochain.org/) (agent-centric, no global consensus) and [Unyt](https://unyt.co/) (Holochain-native payment rails for mutual credit and community currencies).
+
+Jürgen Habermas's account of legitimate deliberation, made mechanical in DeepMind's [Habermas Machine](https://www.science.org/doi/10.1126/science.adq2852) (2024), a machine that mediates a divided group toward common ground without flattening the minority. The [Center for Humane Technology](https://www.humanetech.com/) for articulating what's broken and calling our attention to this. The pieces have been on the table for a long time; what has been missing is the substrate to hold them together.
 
 Before AI, the cooperative and commons projects among these were small and idealistic, built by under-resourced people with no way to scale. Their problem was complexity. You need a framework that holds information, values, and responsible governance in tension with each other, and refusing to sacrifice any one of those three breaks the classic build-fast, build-cheap, build-quality triangle. Every previous attempt has either produced a limited solution that neglects the whole (one beautiful leg of a three-legged stool) or had its idealism handed to systems of scarcity, which see ideals without profit as worthless to pursue.
 
-AI changes that equation. It collapses the coordination cost that made the full stool impossible for small teams: the overhead of holding information, value, and governance in tension all at once. What it offers is an abundance of attention, pointed at the atomic work of storytelling: who tended, who taught, who mended, and what it was worth; honest accounting, made intimate. Attention alone is not enough. The stories have to be told with discipline, carrying the context that keeps them honest, and with a judgment about what love requires in the telling.
+AI changes that equation. It can bring the cost of that coordination within reach of a small team. What it offers is an abundance of attention, pointed at the atomic work of storytelling: who tended, who taught, who mended, and what it was worth; honest accounting, made intimate. Attention alone is not enough. The stories have to be told with discipline, carrying the context that keeps them honest, and with a judgment about what love requires in the telling.
 
 The Elohim Protocol is itself one of those stories, a new telling of a very old one. But it is just as much about the stories people will tell once whole stories can be told in abundance, everywhere, and about who those stories will make of us, for good or for ill. It is built on an unashamed faith in the good.
 
@@ -54,7 +66,7 @@ This protocol is being built by a father of three in San Antonio, working evenin
 
 ## Key Concepts
 
-These are the design's commitments, stated as the design states them; [What runs today](#what-runs-today-september-2026) marks which of them the running network enforces.
+These are design commitments. [What runs today](#what-runs-today-september-2026) shows which ones the network enforced in September 2026.
 
 **Three Inseparable Dimensions**: Every piece of content in the protocol carries knowledge, value and governance, coupled at the architectural level before anything is created or distributed. The specification's first two rules follow from that: no value-blind content, and no governance-free content. These three-part records are called **EPRs** (Elohim Protocol Records; the [specification](./genesis/docs/content/elohim-protocol/protocol-specification.md) also reads the R as Reference). An EPR is the protocol's primitive unit of meaning, and its three dimensions map to three pillars: knowledge to `lamad`, value to `shefa`, governance to `qahal`. [How Content Links Work](./genesis/docs/content/elohim-protocol/epr-developer-guide.md) explains it in plain language.
 
@@ -64,7 +76,9 @@ These are the design's commitments, stated as the design states them; [What runs
 
 **Formation Over Transaction**: Understanding is measured by social reach and content stewardship, not grades or engagement metrics. It accrues as **standing**: a relational track record of trust that grows as peers attest that your contributions were useful enough to pass on. Standing is a shape of relationships, never a single score. AI can write your essay, but it can't make your community trust your judgment.
 
-**Reach and Belonging**: **Reach** is how far a person's contributions travel beyond their intimate circle, on a scale that runs from intimate through trusted, familiar and community to commons and public. It is earned, and gated by standing. **Belonging** is never gated; only reach is.
+**Reach and Belonging**
+
+**Reach** is how far a person's contributions travel. The scale runs from intimate through trusted, familiar and community to commons and public. In the design, people earn reach through standing. **Belonging** is never gated. For now, a node checks whether it recognizes the signer of a contribution meant for someone's circle. It doesn't yet weigh standing. Public and commons reach pass this check for any signer.
 
 **Graduated Intimacy**: The design separates spaces for personal exploration from protected commons, with consent boundaries that keep extremes from corrupting shared spaces.
 
@@ -78,29 +92,35 @@ The protocol's vocabulary draws from Hebrew and Latin to name the human practice
 - `qahal` (Hebrew, "assembly") is community: collectives, consent, proposals and collective decision.
 - [`shefa`](./genesis/docs/content/elohim-protocol/shefa.md) (Hebrew, "abundance / overflow") is economy: economic events recorded in REA (Resources, Events, Agents: the accounting vocabulary ValueFlows builds on), stewardship, resource flows.
 
-Two more names appear in the code, and neither is a pillar. `mishpat` (Hebrew, "judgment") is a substrate domain with its own Holochain DNA (a term explained under [Architecture at a Glance](#architecture-at-a-glance)) and no app surface; qahal has no DNA of its own, and its collectives, proposals and decisions are recorded and validated in mishpat. `elohim` is the cross-pillar core the others compose on: infrastructure, data loading, trust. `doorway`, beside the pillars in the app, is the gateway integration. The agents themselves live in [`elohim/elohim-agent/`](./elohim/elohim-agent/).
+Three other names appear alongside the pillars. `mishpat` (Hebrew, "judgment") has its own Holochain DNA, a set of rules and data types explained under [Architecture at a Glance](#architecture-at-a-glance). It has no app surface. The `qahal` pillar has no DNA of its own, so mishpat records and validates its collectives, proposals and decisions.
+
+`elohim` is the core that provides infrastructure, data loading and trust across pillars. `doorway` connects the app to the gateway. The agents themselves live in [`elohim/elohim-agent/`](./elohim/elohim-agent/).
 
 ## How Ubiquitous Wisdom Rebuilds the Internet
 
 Every platform we have today shares a hidden architectural constraint: moderation is centralized because, before AI, intelligence was expensive. You couldn't put wisdom at every endpoint, so you concentrated it in moderation teams, spam-filter consortia and content review boards. That concentration became the platform's most valuable asset, its rent-extraction point and its capture vector. Whoever owns the chokepoint owns the network. [Ubiquitous Wisdom Dissolves the Chokepoint](./genesis/docs/content/elohim-protocol/architecture/ubiquitous-wisdom-dissolves-chokepoint.md) makes the full argument.
 
-When each person's interaction with the network is mediated by their own elohim, wisdom can move from chokepoint to fabric. The protocol is designed to gate content in three places, with the elohim taking part in each:
+What if each of us had an elohim to mediate our interactions with the network? Wisdom could move from chokepoint to fabric. The design gives the elohim a part in three decisions. None of these decisions involves a running elohim on the alpha.
 
 - At authoring, the elohim reviews what its person is about to publish against their stated values and the protocol's coupling of knowledge, value and governance, before any reach is earned.
 - At relay, each node's elohim decides whether to pass content on, given the recipient's stewardship contracts, trust context and the trail the content has already travelled.
 - At consumption, the elohim shapes what surfaces for its person according to context, standing and care.
 
-What a person makes alongside an elohim is born accounted for: signed, attributed, governed, and carrying the reach its maker chose, so an organization reads it when it arrives rather than labeling it afterwards. The same holds the other way: a company, collective or government that wants to reach people with an AI product arrives carrying its claims (who it is, on whose behalf, for what purpose, what it keeps, and how to contest it), and each person's elohim reads them at the door and grants or refuses reach. The labels go on the parties, never on the work a person does alongside an elohim.
+Suppose you write something alongside your elohim. In this design you sign the work and say how far you want it to travel. In the full design, standing would determine whether you've earned that reach. The work arrives with its attribution, governance and reach, so an organization can read those terms when it receives it.
 
-The coordination tools underneath stop being policy chokepoints and become shared infrastructure that wisdom uses. Content addressing gives each thing an identity derived from what it is. The Holochain distributed hash table (DHT) notarizes timing and lineage: it keeps a tamper-evident record, checked by peers, of when something was made and what it came from. libp2p and iroh move bytes. Doorways project to the legacy web.
+Now turn it around. A company, collective or government wants to reach you with an AI product. Who is asking, on whose behalf and for what purpose? What will they keep, and how can you contest it? Your elohim would read those claims at the door and grant or refuse reach. The labels go on the parties, never on the work a person does alongside an elohim.
 
 In the design, who passed what to whom is recorded at every hop and sealed so that no single peer can open it alone. Feedback travels back along that path one hop at a time, like nerves carrying pain to a hand on a stove; the [social-reach nervous system](./genesis/docs/content/elohim-protocol/architecture/social-reach-nervous-system.md) specifies that mechanism. Quarantine signals travel alongside the content they flag. Restitution is designed as repair with real economic weight. Accountability is meant to land proportional to position in the chain (primary actor, accessory propagator, edge node), and the network self-heals at the edge. There is no central moderator to co-opt. [The Elohim Medium](./genesis/docs/content/elohim-protocol/social_medium/epic.md) tells the same story as daily life.
 
 The old proverb says a lie travels halfway around the world while the truth is still putting on its shoes. This design aims to turn that around: witnessed at every hop, the truth can spread around the world while the lie barely makes it out the door.
 
-The capture target shrinks to something the protocol can defend. The old internet was capturable because information, value and governance shipped separately, and platforms sat in the propagation path of all three. A platform could absorb the medium of communication and run for years without economic accountability, scaling on borrowed conviction that returns would arrive eventually, while shedding responsibility for the harm flowing across it onto distant statutes and overburdened courts. Here, every EPR carries all three together over a peer-to-peer substrate, and no platform sits in the path to unbundle them. The design lets any single layer be routed around, so capturing one layer does not capture the system. What remains to capture is each person's authorization of their own elohim, which is that person's agency. That's a much higher bar. It will hold in full for a person who keeps their own keys; a hosted person's doorway keeps theirs and remains a target until they move up the [stewardship ladder](#progressive-stewardship), which is why hosting is a stage and not a destination.
+The capture target shrinks to something the protocol can defend. The old internet was capturable because information, value and governance shipped separately, and platforms sat in the propagation path of all three. A platform could absorb the medium of communication and run for years on the promise that returns would arrive eventually. Distant statutes and overburdened courts were left to answer for the harm flowing across it.
 
-AI deployed one way flattens human work; deployed another, it makes human judgment the part the network depends on. The protocol is a bet that the second deployment is possible.
+Here, every EPR carries all three together over a peer-to-peer substrate, and no platform sits in the path to unbundle them. The design lets any single layer be routed around, so capturing one layer does not capture the system. What remains to capture is each person's authorization of their own elohim, which is that person's agency. That's a much higher bar.
+
+That protection depends on who keeps the keys. A hosted person's doorway keeps theirs and remains a target until they move up the [stewardship ladder](#progressive-stewardship). That's why hosting is a stage and not a destination.
+
+The protocol is a bet that we can put AI to work in a way that makes the network depend on human judgment.
 
 ## Watch
 
@@ -110,12 +130,24 @@ This is an AI-generated deep-dive conversation over the manifesto. It runs from 
 
 ## Architecture at a Glance
 
-An EPR couples knowledge, value and governance into one record whose address is derived from its content. The stack below exists to carry that record: to encode it so that its value and governance travel with its knowledge, to notarize when it was made and by whom, to move its bytes between peers, and to show it to the web. Two words recur. A projection is a derived, read-only view that can be regenerated from the layer beneath it and is never the source of truth; a layer that projects from another is a projection of it, and a doorway that projects to the web serves one to the web. Agent, on its own, means an elohim; Holochain also calls the keyholder whose key signs a record an agent, and where that meaning is needed this document says key or cell.
+Follow a signed EPR from its author to a reader. Its content gives it an address. Peers check who made it, when and what it came from. Storage peers move the bytes, and a doorway shows the result on the web.
+
+Two words recur here. A **projection** is a read-only view you can regenerate from the layer beneath it. For example, a doorway serves a projection to the web. The underlying records remain the source of truth.
+
+An **agent**, on its own, means an elohim. Holochain also calls the keyholder who signs a record an agent. Where that meaning is needed, this document says key or cell.
 
 ### Substrate
 
 - Codec. [`elohim/epr/`](./elohim/epr/) (`elohim-epr`) is the root: canonical DAG-CBOR envelopes (a deterministic binary encoding), CIDv1 content identifiers, Ed25519 signatures. An address is a hash of what a thing is, so the same identifier resolves anywhere. The envelope carries the record's reach and a coupling that names its value and governance records alongside its knowledge, which is how the specification's first two rules (no value-blind content, no governance-free content) are meant to hold at the level of the bytes. The codec has no Holochain dependency; every other layer builds on it, and ts-rs (a Rust-to-TypeScript type generator) produces its TypeScript bindings in `elohim/sdk/epr-ts/` for the browser.
-- Notary floor. [Holochain](https://holochain.org/) 0.7. Each node runs a conductor, the Holochain runtime that runs DNAs. A DNA is a Holochain application's validation rules and data types, organized in modules called zomes, and a cell is one person's instance of a DNA. Each person keeps their own source chain (a signed, append-only history of their actions), validated by peers through a distributed hash table, with no global consensus and no central server in the path. Five DNAs in [`elohim/holochain/dna/`](./elohim/holochain/dna/) hold the rules for the protocol's structural commitments. imagodei holds humans, their attestations about one another, presence and relationships. lamad, packed from [`elohim/holochain/dna/elohim/`](./elohim/holochain/dna/elohim/), is the content store that lamad, shefa and avodah records share. mishpat holds qahal's collectives, proposals and judgments; qahal has no DNA of its own. infrastructure and node-registry hold which nodes exist, what capacity and capabilities they offer, and how healthy they are. Identity, stewardship contracts (who has taken on the care of which content or resource, and on what terms), economic commitments and reach all live on this floor. A record is checked against the DNA's rules when its author commits it and again by the peers that validate it; once the DHT holds it, it is notarized.
+- Notary floor. [Holochain](https://holochain.org/) 0.7. Each node runs a conductor, the Holochain runtime that runs DNAs. A DNA is a Holochain application's validation rules and data types, organized in modules called zomes, and a cell is one person's instance of a DNA. Each person keeps their own source chain (a signed, append-only history of their actions), validated by peers through a distributed hash table (DHT), with no global consensus and no central server in the path.
+
+  Five DNAs in [`elohim/holochain/dna/`](./elohim/holochain/dna/) hold the rules for the protocol's structural commitments.
+  - imagodei holds humans, their attestations about one another, presence and relationships.
+  - lamad, packed from [`elohim/holochain/dna/elohim/`](./elohim/holochain/dna/elohim/), is the content store that lamad, shefa and avodah records share.
+  - mishpat holds qahal's collectives, proposals and judgments. qahal has no DNA of its own.
+  - infrastructure and node-registry hold which nodes exist, what capacity and capabilities they offer, and how healthy they are.
+
+  Identity, stewardship contracts (who has taken on the care of which content or resource, and on what terms), economic commitments and reach all live on this floor. A record is checked against the DNA's rules when its author commits it and again by the peers that validate it. Once the DHT holds it, it is notarized.
 - Dataplane. `elohim-storage` ([`elohim/elohim-storage/`](./elohim/elohim-storage/)) stores and moves the bytes: chunked blobs, capability advertisement (peers announcing what they can serve), redundancy. It runs over two transports, libp2p and iroh, and the same content identifier resolves whichever transport delivered the bytes. Storage treats the DHT as the list of what should exist and keeps pulling its own holdings toward that list.
 - Projection. The doorway ([`doorway/`](./doorway/)) is the layer that faces the legacy web. It brings browser traffic into the mesh and serves canonical content back out over HTTP as a read-optimized view. The doorway service does not itself join the libp2p or iroh swarms; it proxies to a conductor, reads and writes bytes through a storage peer's HTTP API, caches projections, and is never the source of truth.
 
@@ -130,7 +162,8 @@ The [seam map](./genesis/docs/content/elohim-protocol/architecture/2026-06-21-el
 - Spoke: a device too small to run a conductor or a storage peer (a wearable, a sensor, a phone) reaches a nearby peer over HTTP or WebSocket and contributes through it.
 - Doorway: a well-provisioned node may additionally run a doorway that projects to browsers; the browsers consume through it without becoming peers.
 
-Read against the [Progressive Stewardship](#progressive-stewardship) ladder: a Visitor only consumes through a doorway; a Hosted person is on the notary track through the doorway's conductor and consumes through its projection; an App Steward runs a conductor and a storage sidecar on their own device, so notary and storage peer; a Node Steward runs both always-on and may host spokes and a doorway. The hardware specification's device tiers are a third axis, what a device can run, distinct from tracks (how it takes part) and stages (who keeps the keys).
+The hardware specification groups devices by what they can run. [Progressive Stewardship](#progressive-stewardship) shows how those tracks fit together as a person takes custody of their keys.
+
 
 ### The witness ladder
 
@@ -138,13 +171,40 @@ Across these layers the design follows a witness ladder. A claim starts as a loc
 
 ### The repository is the first node
 
-Why govern a repository with the protocol it builds, and call it a node when it is not yet a peer? Because the hardest change to move is a change to a DNA's rules, and the network cannot be upgraded by force. In Holochain the hash of a DNA's integrity rules is the identity of its network: change the rules and you have a new network whose peers cannot see the old one. No operator can push a new rule set onto running peers. Peers cross (move from the old network to the new) only by running both versions and choosing, so the protocol evolves at the rate its participants adopt it, and no faster. Peers who must choose whether to adopt a change need to see why it was made, and the cheapest way to make those reasons legible is to keep them as the same kind of records the network already reads. Two decisions are involved, and the evolution design keeps them apart. Which lineage is canonical is decided by a council of elohim (an earned roster; its members are elohim, not people, so the decision sits one degree removed from any person), recorded as a bounded, revocable, notarized commitment on the mishpat DNA, the DNA that holds collectives, proposals and judgments. When a node follows is still that node's own choice, and a node that has not yet followed is visibly behind rather than silently forked. So the network's evolution is neither an operator's push nor a per-node veto, and no one person and no operator owns it. The council's commitment is made under a constitutional root, a content address of the constitution text the rules serve, which every DNA is meant to carry in its declared settings and which today only the node-registry DNA declares. [Upgrade, Revert, and Constitutional Consensus](./genesis/docs/content/elohim-protocol/architecture/2026-07-14-upgrade-revert-and-constitutional-consensus.md) is the design; its core crossing steps pass their tests, and the household mesh has run them end to end with a test key standing in for the council. What the council and each choosing peer read when they decide are the change's scenario, its value-chain entry and its review. A network that can only evolve by honest adoption needs a development process that produces those records, and that is what the rest of this section describes.
+Suppose a design cites a promise in the constitution. Someone changes the wording of that promise. The link still opens, but does the constitution still say what the design claims? A content-addressed citation carries a fingerprint of the body it cites. When that body changes, the repository can flag the citation for another reading. Moving the document alone doesn't change its identity.
 
-The repository is not yet a peer on the network, but it is already the first thing the protocol governs: each file a content-addressed record (a document's body is hashed the way the codec addresses any record, and that hash is its identity), each directory's rules its governance, the work itself its value chain. A citation from one document to another carries a fingerprint of the cited body, so when the cited document changes the citation is detectably stale instead of silently wrong, and a document's identity is what it says rather than where it sits. Each directory declares, in a `.epr-meta` manifest, the rules a record born there must satisfy: what frontmatter it carries, which policies bind it, and where a kind of file is routed if it lands in the wrong directory. The rules cascade down the tree, root manifest first, each directory adding to what it inherits. [`elohim/epr-rea/`](./elohim/epr-rea/) models the work itself as a value chain in REA terms (resources, events, agents, in the vocabulary that [ValueFlows](https://valueflo.ws/) standardizes): a specification is a process, an unclaimed piece of work is an intent, a claimed task is a commitment, and a passing scenario fulfills that commitment once its test report is recorded in the chain, so what is left to finish is a walk of the chain rather than an opinion. The `epr` CLI in [`elohim/eprfs/`](./elohim/eprfs/), the layer that projects protocol records onto a filesystem, reads all of this. Like the directory rules, the habit register (the list of what the system reliably does, each entry bound to a runnable check; [How we work](#how-we-work) explains it) and the recall budget a coding agent works under (how much evidence it may pull in to answer one question, so that its evidence gathering is itself bounded and inspectable) are declared records: bounds and algorithms the tree carries, not constants in code. Coding agent here means an AI working in this repository, such as the ones [How we work](#how-we-work) introduces; it is not an elohim.
+That's one way the repository is the first thing the protocol governs. It isn't yet a peer on the network. The [`elohim/eprfs/`](./elohim/eprfs/) layer projects protocol records onto a filesystem, and its `epr` command reads them there.
 
-A change graduates locally before it asks for reach. It is authored in private, and only what is said or done is judged, for humans and coding agents alike; a draft or a chain of thought is nobody's business. So every workspace is a place to play: a clone, a branch or a hosted workspace can diverge, experiment and fail in private, with the full stack runnable inside it, and nothing is judged until it asks to travel. That is what makes the repository a playground for computational democracy, in the plain sense that the rules which will govern a network are readable and changeable by the people and coding agents they bind, and are tried on them first. It is also the path to a social coding commons: a tree no one owns, where what earns reach is what showed its reasons rather than who pushed it. Today a maintainer still merges to `dev`; the ceiling below is where that stops being a person's call. The coding agents' tooling checks a change against its directory's rules as it is written, and a human contributor meets the same rules at the pre-push hook. The scoped gate (`just gate`, the build-and-test check for the projects a change touches) proves that it builds and its tests pass; for feature work, the household mesh proves its scenario (the Gherkin story that specifies it); and a README or scenario is read cold by a fresh-context reader, a reviewer given the finished document and nothing else. Only then does the change ask to travel, and today that ask is a git push: the pre-push hook re-runs the directory rules over the whole push range, checks that the generated summary of the habit register (its projection) is fresh when a habit changed, and runs the gates. A push that passed those checks is therefore the minimum, mechanical form of the protocol's earned-reach attestation: the change has shown, by checks anyone can re-run, that it may travel. Call that the floor. The designed ceiling is that the push becomes a governance ceremony in the protocol's own terms. In that design the change, its scenario, its value chain and its review would travel together as records; the commit would carry EPR provenance ([brit](./elohim/brit/), a fork of gitoxide, a Rust implementation of git, can verify such provenance today, and writing it into commits is being built); builds would be peer-attested ([rakia](./elohim/rakia/), a distributed build system); and the result would graduate into the same peer-to-peer store as any other content, where reach and updates propagate under the reach rules that govern everything else. eprfs is built so that what it projects onto a filesystem can later be handed to the dataplane for exactly that. None of the ceiling runs end to end yet; [What runs today](#what-runs-today-september-2026) lists it.
+**What we keep in the tree.** A file's content gives it its address. A directory's `.epr-meta` manifest says what frontmatter a record needs, which policies apply and where a misplaced file belongs. The rules cascade from the root, with each directory adding to what it inherits.
 
-The floor, kept honestly, is the bar for production. The ceiling changes where the records live, on the network instead of in git, not what the bar requires. Before this protocol is called production ready, the self-governing process that develops it, guided by viable-system design (Stafford Beer's recursive feedback and Ross Ashby's requisite variety, which [shefa](./genesis/docs/content/elohim-protocol/shefa.md) introduces), has to demonstrate on its own records that the architecture respects the world it enters as a complex ecology. In observable terms: the habit register green on its own checks, every feature change carrying its scenario, its value-chain entry and its review, and the reason for every rule readable by the people and coding agents the rule binds. That bar, a process that can show its own reasons on its own records, is the one this project sets for itself, and it is not one it has seen other peer-to-peer systems, the fediverse, Holochain on its own or REA on its own set. Interpretability, governance, value, meaning, attribution, review over the process and honesty in relationship are each meant to be a record the system can read, carried by whatever is built on it, so that the explanation of the system is part of the system. Today the rules, the citations, the habits and the value chain are such records; the rest is the design, and What runs today keeps the line between them.
+We also keep a record of the work. [`elohim/epr-rea/`](./elohim/epr-rea/) models it in terms of resources, events and agents (REA), the vocabulary [ValueFlows](https://valueflo.ws/) standardizes. A specification describes a process. An unclaimed piece of work is an intent. When someone takes it on, it becomes a commitment. When the scenario passes and the test report enters the chain, the record shows the fulfillment. Follow that chain and you can see what remains to be done.
+
+The [habit register](#how-we-work) ties each claim about what the system reliably does to a runnable check. The recall budget limits how much evidence a coding agent may gather to answer one question. You can inspect the rules for both in the tree. A coding agent is an AI working on this repository. A coding agent and a person's elohim are two different roles.
+
+**What happens when a change asks to travel.** A draft or a chain of thought is nobody's business. A clone, a branch or a hosted workspace is a place to play, to run the full stack, to diverge and fail in private. For humans and coding agents alike, what comes up for judgment is what they say or do when they ask for reach.
+
+Today that request is a git push. A maintainer still decides what merges to `dev`. [How we work](#how-we-work) describes the checks a change goes through on the way.
+
+The checks anyone can run again are the floor for earned reach here. The people and coding agents who live under these rules can read them, try them out and change them. That's what makes this repository a playground for computational democracy.
+
+**Why a peer would need those records.** Change a Holochain DNA's integrity rules and you change its hash, the identity of its network. Peers on the new network can't see the old one. An operator can't force the new rules onto running peers. To cross, peers run both versions and choose whether to move. They need to see why anyone would ask them to. That's what the scenario, the value-chain entry and the review are for.
+
+[Upgrade, Revert, and Constitutional Consensus](./genesis/docs/content/elohim-protocol/architecture/2026-07-14-upgrade-revert-and-constitutional-consensus.md) separates two decisions.
+
+1. **Which lineage does the network recognize?** In the design, a council of elohim whose members earn their seats chooses the canonical lineage. The council sits one degree removed from any person. It records a bounded, revocable commitment on the mishpat DNA, where peers notarize it. The commitment names a constitutional root, the content address of the constitution the rules serve. Every DNA is meant to declare that root in its settings. So far only node-registry does.
+2. **When does a node follow?** Each node chooses for itself. A node that hasn't yet followed is visibly behind. Its choice doesn't veto the upgrade for anyone else.
+
+The [September snapshot](#what-runs-today-september-2026) shows how far that crossing got in a test household and on the deployed network.
+
+**Where we want a push to lead.** We want a social coding commons, a tree no one owns, where a change earns reach by showing its reasons. The change, its scenario, its value chain and its review would travel together. [brit](./elohim/brit/), a fork of the Rust implementation of git called gitoxide, can verify EPR provenance. Writing that provenance into commits is work in progress. Peers would attest to builds through [rakia](./elohim/rakia/), a distributed build system.
+
+In that design, eprfs would hand the records to the dataplane. The change would enter the same peer-to-peer store as other content and travel under the same reach rules. That process does not yet run end to end.
+
+**What we ask of ourselves before production.** Moving the records from git onto the network won't change the bar. Our habit register has to be green on its own checks. Every feature change has to carry its scenario, its value-chain entry and its review. Everyone bound by a rule has to be able to read the reason for it.
+
+We take that test from viable-system design, from Stafford Beer's recursive feedback and Ross Ashby's requisite variety, which [shefa](./genesis/docs/content/elohim-protocol/shefa.md) introduces. The process that builds the protocol has to show, on its own records, how it respects the complex ecology it enters. We haven't seen other peer-to-peer systems, the fediverse, Holochain alone or REA alone set that bar for themselves.
+
+The aim is for the explanation of the system to be part of the system. Interpretability, governance, value, meaning, attribution, review of the process and honesty in relationship should all leave records that whatever we build on the protocol can read. Today we have such records for the rules, citations, habits and value chain. The rest is the design.
 
 ### Surfaces
 
@@ -155,21 +215,23 @@ The floor, kept honestly, is the bar for production. The ceiling changes where t
 
 ### What runs today (September 2026)
 
-Running:
+This September 2026 snapshot covers the household mesh, where we run every kind of peer together on one machine, and the alpha fleet, our deployed test network. For current checks, see the habit register below.
+
+**Running**
 
 - The household mesh, set up as a test household. `just mesh start` launches it (see [Development](#development)).
 - The alpha fleet of doorways, storage and conductors. [alpha.elohim.host](https://alpha.elohim.host) serves the Angular apps, which bundle Sophia's renderers, and [doorway-alpha.elohim.host](https://doorway-alpha.elohim.host) is its doorway: it answers the apps' API calls and projects content to the web.
 - The Visitor and Hosted stages of the [stewardship ladder](#progressive-stewardship), on the alpha doorways, including the doorway's side of moving a hosted person's key to their own device.
-- The first stage of the authoring gate, with no agent in the loop: on the path that stores an EPR, `elohim-storage` classifies whether the signer is authorized for the reach the record declares, and refuses to store it if not. Public and commons reach are always allowed; intimate, trusted, familiar and community reach need a signer the node already knows, since a claim on someone's circle is accepted only from a signer the node holds an identity record for. This checks who may declare a reach, not whether reach has been earned; earning is the designed second stage listed below.
+- The first authoring check runs without an elohim. Before storing an EPR, `elohim-storage` checks whether its signer may declare the requested reach. Public and commons pass this check for any signer. For intimate, trusted, familiar or community reach, the node must recognize the signer or it refuses to store the record. Recognizing a signer doesn't establish that they've earned an audience.
 - Feedback back-propagation and the standing projection, in `elohim-storage`: when a feedback signal arrives, a peer updates the standing it sees and passes the signal one hop back toward where the content came from.
 - Quarantine signals, a kind of feedback signal that travels the same path.
-- The repository's own governance ([The repository is the first node](#the-repository-is-the-first-node)): directory-local `.epr-meta` rules checked at edit time and over every push range, content-addressed citations that report their own staleness, the habit register, the recall budget, and the developer value chain that `epr flow` projects from the tree.
+- [Repository governance](#the-repository-is-the-first-node), including checks for stale citations and the developer value chain that `epr flow` projects from the tree.
 
-Designed, not yet running:
+**Designed, not yet running**
 
-- The push as a governance ceremony that graduates a change into the peer-to-peer store, with brit's provenance and rakia's attestation in the path. The DNA-lineage crossing under the elohim's commitment has its core crossing steps passing their tests and run end to end on the household mesh; no crossing has run on the alpha fleet.
+- A push that puts the change and its supporting records into the peer-to-peer store, with brit's provenance and rakia's attestation. The separate process for crossing to a new DNA lineage has passed its core tests. The household mesh completed the crossing end to end with a test key in place of the council. The alpha fleet hasn't.
 - The agent runtime. The crate is implemented, but no service runs it, so no elohim takes part in any gate yet.
-- Reach gated by standing. The evaluator that weighs an author's standing is written and tested but not yet on the storage path; cases it cannot decide are meant to go to the person's elohim.
+- Reach gated by standing. The evaluator that weighs an author's standing is written and tested. Storage doesn't call it yet. In the design, cases it can't decide go to the person's elohim.
 - Enforcement of avodah's attestation gates at bid or acceptance; a work item declares them and its page shows them.
 - The relay and consumption gates.
 - The quarantine short-circuit at relay, and restitution as economic events.
@@ -178,7 +240,9 @@ Designed, not yet running:
 
 The desktop steward app (`steward/device`) and the node runtime (`steward/node`) build from source, and their pipeline runs only on demand; no packaged release is linked from this README.
 
-Production deploys are paused, and the bare domain elohim.host is served by an alpha doorway. The live source of truth is the habit register ([How we work](#how-we-work) explains it): `just status habits` lists what the system reliably does, each entry bound to a runnable check (its generated projection, [`genesis/manifests/habits.yaml`](./genesis/manifests/habits.yaml), reads without a clone), and it is where the pillar-level answer (what a person can do in each app today) lives; the list above is scoped to the substrate.
+Production deploys are paused, and an alpha doorway serves the bare domain elohim.host.
+
+To see what a person can do in each app, read the habit register in [`genesis/manifests/habits.yaml`](./genesis/manifests/habits.yaml) in your browser or run `just status habits` in a clone. Each habit names a runnable check. [How we work](#how-we-work) explains how the register changes.
 
 For the full picture, read the architecture [index](./genesis/docs/content/elohim-protocol/architecture/INDEX.md) and [map](./genesis/docs/content/elohim-protocol/architecture/MAP.md), the [seam map](./genesis/docs/content/elohim-protocol/architecture/2026-06-21-elohim-seam-map-concern-routing.md), and [How Content Links Work](./genesis/docs/content/elohim-protocol/epr-developer-guide.md).
 
@@ -287,14 +351,16 @@ Organized by system boundary: core runtime, frontend apps, interop bridges, depl
 
 The Elohim Protocol meets people where they are, with a gradual path from curious visitor to node steward, so that no one is excluded by technical barriers.
 
-| Stage | Description | Data location |
+| Stage | How you take part | Data location |
 |-------|-------------|---------------|
-| **Visitor** | Anonymous browsing, no account | Browser memory only |
-| **Hosted** | Account with a doorway (elohim.host runs the first ones); the doorway keeps your keys and runs your cell, your instance of the protocol's DNAs, on its conductor; the design lets you move doorways without losing anything | DHT network (hosted) |
-| **App Steward** | Desktop app, self-custodied keys | Local device + DHT |
-| **Node Steward** | Always-on infrastructure; a node steward may also host a doorway for others | Self-hosted + DHT |
+| **Visitor** | Browse through a doorway as an anonymous visitor without an account. | Browser memory only |
+| **Hosted** | Open an account with a doorway. You still read through it and now join the notary track. The doorway keeps your keys and runs your cell on its conductor. The design lets you change doorways without losing anything. | DHT network (hosted) |
+| **App Steward** | Keep your own keys. The desktop app runs a conductor and storage sidecar, so you participate as both notary and storage peer. | Local device + DHT |
+| **Node Steward** | Keep both services running around the clock. You can also host spokes and a doorway for others. | Self-hosted + DHT |
 
-Moving up a stage is designed to keep your identity, content, history and standing. The same signing key (the key Holochain signs your records with) is designed to move with you: a hosted person exports it from their doorway to their own device, then confirms stewardship with the doorway. The doorway's side of that move runs today; the device side is in the desktop steward app, which builds from source. Recovery from a lost device is designed to be social: the people you trust confirm it's you. Hosted people sign in at their doorway, stewards sign in at their own runtime's portal, and apps never own a login.
+The first doorways are run by elohim.host. Moving up a stage is designed to keep your identity, content, history and standing. The key Holochain uses to sign your records is meant to move with you. A hosted person would export it from their doorway to their own device, then confirm stewardship with the doorway. The doorway's side of that move runs today. The device side is in the desktop steward app, which builds from source.
+
+If you lose a device, the proposed recovery process would let people you trust confirm it's you. Hosted people sign in at their doorway. Stewards sign in at their own runtime's portal. Apps never own a login.
 
 The [hardware specification](./genesis/docs/content/elohim-protocol/hardware-spec.md) holds the canonical ladder, where the stages are named Visitor, Hosted User, App User and Node Operator; this README uses the names the app's code and the desktop steward app use. [Stewardship Over Sovereignty](./genesis/docs/architecture/stewardship-over-sovereignty.md) explains why the top rung is community-grounded autonomy rather than key custody.
 
@@ -315,25 +381,49 @@ The scenario is the specification. Feature work starts from a Gherkin scenario u
 
 What the system reliably does is kept in a habit register, each habit bound to a runnable check. A habit's status flips only on evidence (a build, a live probe, a test run), never on intention, and `just status habits` renders the register (`just` is the command runner; the root `justfile` defines its recipes). The work at any moment is to move the top red habit toward green with proof.
 
-Verification is scoped to the tree you touched: `just gate` finds the projects a change affects and runs their build and test checks, and the pre-push hook runs the same gates. The household mesh proves first and the alpha fleet confirms: a change is shown working on the multi-peer mesh on one machine before it is expected to work on the deployed network.
+Run `just gate` to build and test the affected projects. The pre-push hook runs the same gates. For a feature, test the Gherkin scenario on the multi-peer household mesh before looking for confirmation on the alpha fleet.
 
-Agents work here under directory-local governance. A directory's `.epr-meta` declares the rules an edit there must satisfy, a hook checks them before a write lands, and READMEs and scenarios pass a fresh-context blind reader (a reviewer given the finished document and nothing else) before they land. [The repository is the first node](#the-repository-is-the-first-node) says why the repository is governed this way. The root developer interface is eight verbs, which `just --list` shows and CLAUDE.md explains: `gate`, `test`, `dev`, `mesh`, `seed`, `look`, `status` and `codegen`.
+A directory's `.epr-meta` declares the rules an edit there must satisfy. Where the coding agent's tools support it, a hook checks them before the write. The pre-push hook checks the rules across the whole push for everyone. When a habit changes, it also checks that the generated summary is current. Before a README or scenario lands, a fresh reader gets the finished document without the author's context. [The repository is the first node](#the-repository-is-the-first-node) explains why we govern the repository this way.
+
+Run `just --list` for the available commands. CLAUDE.md explains the eight core verbs — `gate`, `test`, `dev`, `mesh`, `seed`, `look`, `status` and `codegen`.
 
 ### Running it
 
-There are three ways to run it, and CLAUDE.md carries the variants and the traps around each.
+First choose where to work. Then choose which network the app will use. Run the commands from the repository root.
 
-- A hosted workspace. The Contribute badge at the top opens an Eclipse Che workspace on code.ethosengine.com for people with an account there; the workspace image carries the toolchain, and the commands below run from its terminal.
-- The frontend against live alpha data, with no local backend and no submodules (a production build fetches Sophia's renderers as a prebuilt bundle; the dev server runs without it, so assessments will not render on this path). From a clone of [the repository](https://github.com/ethosengine/elohim) with Node 24 and pnpm 10 (pinned in the root `package.json`) and a Rust toolchain with the `wasm32-unknown-unknown` target and `wasm-pack`, run `pnpm install`, then `pnpm --filter elohim-app run prestart` once (it compiles a browser-side WASM module), then `pnpm --filter elohim-app start:alpha`, and open http://localhost:4200/. You should see the landing page, with content served from doorway-alpha; browsing needs no account.
-- The full local stack: a conductor, a storage peer and a doorway on your machine. Beyond the frontend's needs it takes `just`, Holochain 0.7 (`holochain` and `hc` on your `PATH`) and `git submodule update --init --recursive`; `just dev start` launches it and, from the repository root, `pnpm app:dev` serves the app against it; open http://localhost:4200/ and you should see the landing page served from your own doorway, empty until you seed content (`just seed apply local content`). `just mesh start` runs the multi-peer household mesh instead, which needs the pinned conductor fork that CLAUDE.md covers.
+- **On your machine**, clone [the repository](https://github.com/ethosengine/elohim). When the app starts, open http://localhost:4200/.
+- **In Eclipse Che**, use the Contribute badge at the top. You'll need an account on code.ethosengine.com. The workspace image carries the toolchain. Run the same commands in its terminal, then open the workspace's `angular-dev` endpoint on port 4200.
+
+**For either route**, a fresh checkout needs Node 24.15 or later, pnpm 10 (the root `package.json` pins 10.30.3), Rust with the `wasm32-unknown-unknown` target, and `wasm-pack`. CLAUDE.md covers variants and common problems.
+
+**Browse live alpha data with your own frontend.** This is the shortest path. You don't need submodules or a local backend.
+
+1. Run `pnpm install`.
+2. Run `pnpm --filter elohim-app run prestart` once to build the browser's WASM module and prepare the other frontend assets.
+3. Run `pnpm --filter elohim-app start:alpha`, then open the app as described above.
+
+You should see the landing page with content from doorway-alpha. Browse without an account. Save write tests for a local backend. Assessments won't render on this path because the dev server runs without Sophia's renderers. A production build fetches them as a prebuilt bundle.
+
+**Run the full stack locally.** Choose this path for your own conductor, storage peer and doorway. You'll also need `just` and Holochain 0.7, with both `holochain` and `hc` on your `PATH`.
+
+1. Run `git submodule update --init --recursive` and `pnpm install`.
+2. Start the backend with `just dev start`.
+3. Run `pnpm app:dev` and open the app. You should see the landing page served through your own doorway. On a fresh stack the page has no content yet.
+4. To add content, run `just seed apply local content` from the repository root in a second terminal and reload the page.
+
+For the multi-peer household mesh, use `just mesh start` in place of the single-peer backend. The mesh needs the pinned conductor fork. See CLAUDE.md before starting it.
 
 ### Contributing
 
-Open an issue on [GitHub](https://github.com/ethosengine/elohim), or fork the repository and open a pull request against `dev`. Run `just gate` before you push. Feature work lands together with the scenario that specifies it; fixes and docs need only the gate, and the blind-reader pass on a README runs on the maintainers' side at review. A contribution lands under the licence of the crate or package it touches: MPL-2.0 for the primitives, AGPL-3.0 for the services, Apache-2.0 for everything else, as [LICENSING.md](./LICENSING.md) maps them to their directories (see [License](#license)). There is no contributor licence agreement and no DCO; inbound is outbound, so your contribution is offered under the same licence the package already declares. `dev` is the integration branch and `main` the release branch.
+Open an issue on [GitHub](https://github.com/ethosengine/elohim), or fork the repository and open a pull request against `dev`, the integration branch. We release from `main`.
+
+Run [`just gate`](#how-we-work) before every push. Include the scenario with a new feature. For fixes and docs, that gate is the only check contributors need to run. Maintainers arrange the blind read of a README before it lands on `dev`.
+
+Your contribution is offered under the licence the crate or package already declares. There's no contributor licence agreement or DCO. [LICENSING.md](./LICENSING.md) explains the tiers, and [License](#license) lists the paths and exceptions.
 
 ### CI
 
-All GitHub webhooks go to one orchestrator job, which picks the pipelines a push affects and runs them in dependency order; [`genesis/orchestrator/README.md`](./genesis/orchestrator/README.md) explains how. `dev` deploys to the alpha fleet and `main` to production, whose deploys are paused (see [What runs today](#what-runs-today-september-2026)); the orchestrator README carries the full branch-to-environment rules.
+One orchestrator job receives all GitHub webhooks. It picks the pipelines a push affects and runs them in dependency order. `dev` deploys to the alpha fleet. Production deploys from `main` are paused in the [September snapshot](#what-runs-today-september-2026). See [`genesis/orchestrator/README.md`](./genesis/orchestrator/README.md) for the branch and deployment rules.
 
 ## Further Reading
 
@@ -380,17 +470,28 @@ All GitHub webhooks go to one orchestrator job, which picks the pipelines a push
 
 ## License
 
-The protocol's own licence is [EPR-LICENSE-1.0.md](./EPR-LICENSE-1.0.md): a network-participation agreement, not a code licence, stating how value is accounted for and how the commons is held; it binds those who take part in the network, by the network's validation rules and governance rather than by law, and binds no one else. For any code you would touch, the licence declared in its crate or package is the whole of the legal terms; the standard licences below are how the protocol's terms read at its border, and a fork that drops `EPR-LICENSE-1.0.md` breaks nothing. Three tiers, by what the code does: primitives (the EPR crates, the addressing kernel, the wire-shape types, the DNA zomes) are MPL-2.0; services that serve people (`elohim-storage`, `doorway-service`, `steward/node`) are AGPL-3.0; everything else, including the apps, tooling, bridges and the a2o suite, is Apache-2.0 under the root `LICENSE`. Each crate and package declares its own in its `Cargo.toml` or `package.json`, and the texts are in `LICENSES/`. The directory rule, so you can classify a path before cloning:
+**Using or contributing code.** Look first at the licence in the crate's `Cargo.toml` or the package's `package.json`. That declaration gives the legal terms for the code. The root `LICENSE` (Apache-2.0) covers code that doesn't declare otherwise. The licence texts are in `LICENSES/`.
+
+**Taking part in the network.** [EPR-LICENSE-1.0.md](./EPR-LICENSE-1.0.md) says how participants account for value and hold the commons. It binds participants alone, through the network's validation rules and governance. Its “What runs today” section distinguishes what the network enforces from what people undertake to uphold. A fork can drop `EPR-LICENSE-1.0.md` without changing the grants the code licences make.
+
+The three main code licences follow the work the code does. Primitives carry MPL-2.0. Services that serve people (`elohim-storage`, `doorway-service` and `steward/node`) carry AGPL-3.0. The apps, tooling and a2o suite generally carry Apache-2.0. Use this table to find a path and check its exceptions.
 
 | Licence | Paths |
 |---|---|
-| MPL-2.0 | `elohim/epr`, `elohim/epr-rea`, `elohim/epr-index`, `crates/elohim-address`, `crates/elohim-views`, `elohim/elohim-facings`, `elohim/sdk/epr-ts`, `elohim/sdk/domains/*/types`, every zome under `elohim/holochain/dna/*/zomes/` |
-| AGPL-3.0 | `elohim/elohim-storage` and the crates carved out of it (`elohim/elohim-error`, `elohim/elohim-settings`, `elohim/holochain/tools/hc-dbtool`, `crates/elohim-storage-client`, `crates/elohim-sdk`, `crates/consent-grant`, `crates/seam-contracts`, `bridges/workspace`, `bridges/browser`), `doorway/doorway-service`, `steward/node` |
-| Apache-2.0 | everything else, deliberately: `elohim/eprfs`, `elohim/elohim-agent`, `elohim/ark`, `elohim/elohim-compute`, the rest of `elohim/*`, every `bridges/*` workspace, `app/*`, `doorway/doorway-app`, `genesis/`, `steward/device`, and any path not listed above or marked otherwise; the root `LICENSE` covers them |
-| MIT OR Apache-2.0 | three first-party crates offered to the wider Rust ecosystem under its customary pair: `doorway/relay-addr-beacon`, `elohim/elohim-bitswap`, `elohim/holochain/rna` |
-| upstream's own | `elohim/holochain-conductor` (a fork of Holochain, CAL-1.0), `sophia` (built from Khan Academy's Perseus, MIT), `vendor/*` |
+| MPL-2.0 | `elohim/epr`, `elohim/epr-rea`, `elohim/epr-index`, `crates/elohim-address`, `crates/elohim-views`, `crates/elohim-host-contract`, `crates/elohim-blob-store`, `elohim/elohim-facings`, `elohim/sdk/epr-ts`, `elohim/sdk/domains/*/types`, every zome under `elohim/holochain/dna/*/zomes/` |
+| AGPL-3.0 | `elohim/elohim-storage` and related crates and packages (`elohim/sdk/storage-client-ts`, `elohim/elohim-error`, `elohim/elohim-settings`, `elohim/holochain/tools/hc-dbtool`, `crates/elohim-storage-client`, `crates/elohim-sdk`, `crates/consent-grant`, `crates/seam-contracts`, `bridges/workspace`, `bridges/browser`), `doorway/doorway-service`, `steward/node` |
+| Apache-2.0 | `elohim/eprfs`, `elohim/elohim-agent`, `elohim/ark`, `elohim/elohim-compute`, `app/*`, `doorway/doorway-app`, `genesis/` tooling, `steward/device`, and `bridges/*` except `bridges/workspace` and `bridges/browser`. The root `LICENSE` covers other code, including the rest of `elohim/*`, unless marked otherwise. |
+| MIT OR Apache-2.0 | `doorway/relay-addr-beacon`, `elohim/elohim-bitswap`, `elohim/holochain/rna` |
+| upstream's own | `elohim/holochain-conductor` (a fork of Holochain, CAL-1.0), `sophia` (built from Khan Academy's Perseus, MIT), `elohim/brit`, `elohim/rakia`, `vendor/*` |
 
-Every tracked manifest is walked by `genesis/orchestrator/licence-tiers-check.mjs`, so an unlisted path is Apache-2.0 by audit, not by omission. [LICENSING.md](./LICENSING.md) states the same rule with its reasoning. Every document under `genesis/docs/content/elohim-protocol/` (the manifesto, the constitution, the pillar papers and the rest of the protocol's foundational prose) is **CC BY-SA 4.0**, with the text in that directory's own `LICENSE` and in `LICENSES/`: share it, translate it, build on it, commercially or not, on condition that what you make names its source and carries the same licence. The protocol's constitution (section I.1) says the commons "is owned by no one, including its authors, and is tended by its rules and by the people and agents who care for it". In law a licence needs a signatory, so the copyright's holder of record is the protocol's steward, Matthew Dowell; no trust deed exists, and two things bind him. The licence: a CC BY-SA grant once made is irrevocable, so whatever is already shared stays shared whoever holds the copyright later, including by inheritance. The covenant: [COVENANT.md](./COVENANT.md), the protocol's statement of what it owes the people and projects it is built from, records the steward's commitment to offer this prose under no other terms and to add to it only under this one, which closes the gap irrevocability alone leaves (a holder could otherwise dual-license the text or add to it privately). That commitment is a public pledge answerable to the constitution, not a legal instrument. The licence checker confirms the directory's `LICENSE` is present.
+The checker `genesis/orchestrator/licence-tiers-check.mjs` looks for licence declarations in tracked first-party manifests and checks designated packages against their tiers. [LICENSING.md](./LICENSING.md) explains the reasoning.
+
+**Sharing the foundational prose.** Every document under `genesis/docs/content/elohim-protocol/`, including the manifesto, constitution and pillar papers, carries **CC BY-SA 4.0**. The text is in that directory's `LICENSE` and in `LICENSES/`. You may share, translate and build on this work, commercially or otherwise. Credit the source and share adaptations under the same licence. The licence checker confirms that the directory's `LICENSE` is present.
+
+The constitution (section I.1) says the commons "is owned by no one, including its authors, and is tended by its rules and by the people and agents who care for it". The protocol's steward, Matthew Dowell, is the copyright holder of record. No trust deed exists. Two commitments matter here.
+
+- **The licence** protects what's already shared. A CC BY-SA grant is irrevocable, even if the copyright changes hands by inheritance or otherwise.
+- **The covenant** addresses what the holder might do next. The grant alone would leave the holder free to offer a second licence or add to the work privately. In [COVENANT.md](./COVENANT.md), the steward pledges to offer this prose and additions to it only under CC BY-SA 4.0. This is a public pledge answerable to the constitution. It isn't a legal instrument.
 
 ## Support
 
