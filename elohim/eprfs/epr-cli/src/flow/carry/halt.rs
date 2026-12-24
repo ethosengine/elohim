@@ -41,7 +41,7 @@ use eprfs_peer::{
 };
 use serde::Serialize;
 
-use super::update::read_fold;
+use super::update::{heads_moved, read_fold};
 use super::{unix_ms, DeviceFold};
 use crate::flow::intend::{self, event_env, event_record, next_dseq, EventCommon};
 use crate::flow::ledger_view::{decode_for_crossing, LocalFlowStore};
@@ -86,15 +86,20 @@ const REFUSED_HERE: &str = "a record of its was refused or quarantined here, and
     admit it. A refused one then clears by itself \
     when `epr peer serve` next folds from that device. One that device no longer offers, or a \
     quarantined one this epr can read by now, stays until a person at this device acts: stop \
-    `epr peer serve`; remove its CID from `nacks`, and that device's `coverage`, so the next fold \
-    lists its records again; start it again";
+    `epr peer serve`, remove its CID from `nacks` and nothing else, start it again. The record itself \
+    may not be offered again, so first ask at that device whether it was a stop; if it was, or nobody \
+    can say, record your own with `epr flow halt`";
 const NOT_FOLDED: &str =
     "a head heard from it is not folded here. This ends when that device is on, this one reaches it and `epr peer serve` completes the \
     fold, or when the roster no longer admits that device";
+const NEVER_WHOLE: &str =
+    "this device's flow log holds records of its, and no whole fold of it is on \
+    record, so some may be missing. This ends when that device is on, this one reaches it and \
+    `epr peer serve` completes a fold, or when the roster no longer admits that device";
 const NOT_COVERED: &str = "this device's flow log does not hold what its last fold from that \
-    device recorded; restarting `epr peer serve` lists that device's records again. If that does not \
-    end it, a record of that device's is in the log twice, as when two logs were joined: a person must \
-    stop `epr peer serve`, take the second copy out of the log and start it again. If this answer then says that this \
+    device recorded. Restart `epr peer serve`: it lists that device's records again, which needs that \
+    device on and reached. If `epr peer status` shows a fold from it since then and this stays, a \
+    record of that device's is in the log twice, as when two logs were joined: a person must stop `epr peer serve`, take the second copy out of the log and start it again. If this answer then says that this \
     device's own log lost records, follow that";
 const OWN_LOG_LOST: &str = "this device's flow log does not hold what this device announced from \
     it, so a stop recorded here may be lost. A person at this device must act, in this order: stop \
@@ -355,8 +360,9 @@ fn unreadable(log: &LeaseStore, heads: &HeadTable, device: &str) -> Option<&'sta
     }
     let heard = heads.channel.advertised.get(device);
     match heads.devices.get(device) {
-        // Never heard at all is silence. Heard and not folded is not.
-        None => heard.is_some().then_some(NOT_FOLDED),
+        None if heard.is_some() => Some(NOT_FOLDED),
+        // Neither heard nor held is silence.
+        None => log.holds_from(device).then_some(NEVER_WHOLE),
         Some(head) if heard != Some(&head.seq) => Some(NOT_FOLDED),
         Some(head) => (!is_covered(log.fold_coverage(device, head))).then_some(NOT_COVERED),
     }
@@ -912,7 +918,10 @@ pub(in crate::flow) fn run_halts(args: &[String]) -> FlowResult<ExitCode> {
     let heads = fold.heads.clone().unwrap_or_default();
     let log = read_log(&fold.root)?;
     let store = indexed(&log);
-    let (halts, view) = reading(&fold, &log, &store);
+    let (halts, mut view) = reading(&fold, &log, &store);
+    if heads_moved(&fold, &read_fold(&global.root)?) {
+        view.moved();
+    }
     let halts: Vec<Standing> = halts
         .into_iter()
         .map(|halt| Standing {

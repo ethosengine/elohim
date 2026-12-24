@@ -610,17 +610,14 @@ fn a_device_no_longer_admitted_is_forgotten_and_its_ack_leaves_the_next_head() {
     let signer = h.a.signer();
     let t0 = Instant::now();
     channel.changed(root("a1"), t0);
-    channel.folded(
-        &head_of(&h, true, 7, "b1"),
-        1,
-        None,
-        Default::default(),
-        3,
-        t0,
+    let head = head_of(&h, true, 7, "b1");
+    assert_eq!(
+        channel.judge(&head, &h.admission(), &*h.verify),
+        HeadVerdict::Fold
     );
+    channel.folded(&head, 1, None, Default::default(), 3, t0);
     // Still admitted: nothing is forgotten.
     assert!(channel.forget_unadmitted(|_| true).is_empty());
-    let heard = channel.table().channel.advertised.get(&h.b.did).copied();
     assert!(channel.table().devices.contains_key(&h.b.did));
     // B's binding was contested: its entry goes, and the next head no longer carries it.
     assert_eq!(
@@ -628,10 +625,7 @@ fn a_device_no_longer_admitted_is_forgotten_and_its_ack_leaves_the_next_head() {
         vec![h.b.did.clone()]
     );
     assert!(channel.table().devices.is_empty());
-    assert_eq!(
-        channel.table().channel.advertised.get(&h.b.did),
-        heard.as_ref()
-    );
+    assert_eq!(channel.table().channel.advertised.get(&h.b.did), Some(&7));
     let next = channel
         .announce(t0 + ANNOUNCE_DEBOUNCE, 2, &signer)
         .expect("announce")

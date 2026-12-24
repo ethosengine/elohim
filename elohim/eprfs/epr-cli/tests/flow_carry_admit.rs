@@ -4416,6 +4416,7 @@ fn a_revocation_recorded_here_or_by_a_third_admitted_device_refuses() {
         ),
     ] {
         b.holds(vec![live_grant(&signer), revocation, green(&signer)]);
+        b.hears_whole(&[&signer, &third.did()]);
         let answer = b.admit_update(&ask);
         assert_eq!(answer["reason"], reason, "{name}: {answer:#}");
     }

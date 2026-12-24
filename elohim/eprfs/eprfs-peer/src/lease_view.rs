@@ -401,6 +401,11 @@ impl LeaseStore {
             .is_some_and(|offset| offset < boundary)
     }
 
+    /// Whether the log holds any event folded from `device`.
+    pub fn holds_from(&self, device: &str) -> bool {
+        self.via_offsets.contains_key(device)
+    }
+
     /// Whether locally present events from `device` are all inside its recorded complete fold.
     pub fn fold_coverage(&self, device: &str, head: &DeviceHead) -> FoldCoverageState {
         let boundary = match self.coverage_offset(device, head) {

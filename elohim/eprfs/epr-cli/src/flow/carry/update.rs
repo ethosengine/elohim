@@ -45,8 +45,12 @@
 //! silent now, and `notAdmitted` each device in the head table that the roster does not admit; only a
 //! silent signer refuses.
 //!
-//! What an admission does not say:
+//! What an admission does not say. While the first of these stands, no live ref may rely on this answer
+//! alone:
 //!
+//! - A whole fold of one root vouches for every record held from that device, also one that an unfinished
+//!   fold of another root left, and what was heard is remembered as a number, which cannot say the root
+//!   in doubt. After a lost head table or a time off the roster a stop can be missed.
 //! - A stop pulled on a silent device is not known here until that device is next heard.
 //! - A device that lost its head table and whose clock now reads earlier, or that announces again while
 //!   an older head of its is being folded, is not noticed until it has announced further.
@@ -73,9 +77,8 @@
 //! - Only carrier records under the green's own grant are held against it. A failed run the signer's
 //!   carrier recorded for the same candidate under another grant, or under none, does not refuse a
 //!   green that agrees with its own record; a red verdict from that run does.
-//! - Completeness has no age. If the signer's newer announcements never reach this device, the last
-//!   head it did fold still reads as complete, however old, and a void, revocation or red since then
-//!   is missed.
+//! - The signer's view is complete up to the last head of its that reached this device, which may be as
+//!   old as the policy's `freshness_s`. A void, revocation or red since then is missed.
 //! - Of the other devices only what was heard is asked about. A void, revocation or red that a
 //!   silent one recorded is not reported.
 //! - Only the ref's name is judged. Where that name is a symbolic ref in the receiving repository, the
@@ -833,18 +836,26 @@ fn unmoved(before: &DeviceFold, after: &DeviceFold, signer: &str) -> Option<u64>
     (before.root == after.root && first.root == last.root).then_some(last.folded_at)
 }
 
-/// Whether a head was heard, folded or refused, or the served store changed, between the two reads.
-/// An announcement of an unchanged root counts too: asking again costs less than telling it apart.
-fn heads_moved(first: &DeviceFold, last: &DeviceFold) -> bool {
+/// Whether a head was heard, folded, refused or announced, or the served store, the roster or the
+/// silence limit changed, between the two reads. An announcement of an unchanged root counts too:
+/// asking again costs less than telling it apart.
+pub(super) fn heads_moved(first: &DeviceFold, last: &DeviceFold) -> bool {
     let read = |fold: &DeviceFold| {
-        fold.heads.clone().map(|heads| {
+        let heads = fold.heads.clone().map(|heads| {
             (
                 heads.store,
                 heads.devices,
                 heads.channel.advertised,
                 heads.nacks,
+                heads.own_log,
             )
-        })
+        });
+        (
+            heads,
+            fold.admission.clone(),
+            fold.me.clone(),
+            fold.freshness_s,
+        )
     };
     read(first) != read(last)
 }
@@ -1315,6 +1326,12 @@ mod tests {
         let table = heard.heads.as_mut().unwrap();
         table.channel.advertised.insert(SIGNER.into(), 8);
         assert!(heads_moved(&here, &heard));
+        let mut other = fold("/served", Some(&first));
+        other.me = Some("did:key:another".into());
+        assert!(heads_moved(&here, &other));
+        let mut other = fold("/served", Some(&first));
+        other.freshness_s = Some(1);
+        assert!(heads_moved(&here, &other));
         // Announced again on the same root: the same events, folded later.
         let again = head(8, b"one root", 200);
         assert_eq!(unmoved(Some(&first), Some(&again)), Some(200));

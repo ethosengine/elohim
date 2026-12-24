@@ -4063,8 +4063,8 @@ pub fn fold(options: &Options, from: &str, root: &str) -> PeerResult<eprfs_peer:
     // it was of, so a head older than that root would end the doubt.
     if table.store.is_some() {
         return Err(PeerCliError::InvalidArguments(
-            "`epr peer serve` folds for this device, whole and in order; nothing is folded by hand \
-             beside it. Start it, and it folds every newer head"
+            "`epr peer serve` has run on this device, and from then on nothing is folded by hand, \
+             also while it is stopped. Start it, and it folds what that device announces"
                 .into(),
         ));
     }

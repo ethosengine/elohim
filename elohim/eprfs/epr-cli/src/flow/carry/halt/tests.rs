@@ -302,7 +302,8 @@ fn a_silent_device_is_named_and_leaves_nothing_unknown() {
         assert_eq!(seen.not_heard.len(), usize::from(silent), "{age}");
         assert!(seen.not_heard.iter().all(|device| device.since.is_some()));
     }
-    let never = see(&heads(None));
+    // Nothing of it was ever here.
+    let never = view(&log(0), &heads(None), &[A], NOW, FRESH);
     assert_eq!(never.unknown, []);
     assert_eq!(
         never.not_heard,
@@ -433,6 +434,12 @@ fn what_was_heard_and_cannot_be_read_is_unknown() {
         };
         assert_eq!(view(&log(2), &table, &[], NOW, FRESH), named);
     }
+    // Records of it are held, and neither a head heard nor a whole fold is on record.
+    let expected = Unknown {
+        device: Some(A.into()),
+        cause: NEVER_WHOLE,
+    };
+    assert_eq!(see(&heads(None)).unknown, [expected]);
     // Which log holds the stops is not known, whoever is admitted.
     let mut nowhere = heads(Some(head()));
     nowhere.store = None;
