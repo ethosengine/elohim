@@ -1,27 +1,29 @@
 /**
- * The inside of one role's box: it takes the commands two-machines.sh leaves in <dir>/queue, one at
- * a time, and prints one JSON line of evidence for each. The devices, landings, cut and mirror rule
- * are the ones the `@confined` scenario of landing-queue.feature uses.
+ * The inside of one role's box: it takes the commands two-machines.sh leaves in the box's queue, one
+ * at a time, and prints one JSON line of evidence for each. two-machines-report.mts judges them. The
+ * devices, landings, cut and mirror rule are the ones the `@confined` scenario of
+ * landing-queue.feature uses.
  *
  *   init [file]           this role's keys, checkout, berth, private dev and mirror; b needs a's a-1.txt
  *   import <file>         take a file the other role exported
  *   serve [listen] [peer] start this role's peer daemon; with no addresses, through the relay alone
  *   status                wait until the other role was heard lately
  *   cut | join            stop, or restore, everything this daemon sends
- *   land [--die]          commit a change and push it to this role's own dev; --die is for a only
+ *   land [--die]          commit a change and push it to this role's own dev; --die is for a only: a
+ *                         rival push loses to it, then every process of a is killed
  *   restart               start the daemon again
  *   settle                a: record by hand that the landing took place
- *   tips <n>              wait until n landings are recorded here; check this role's dev and its pin
+ *   tips <n>              wait until n landings are recorded here; check out the pin at this role's own
  *   mirror <own|other|merge>   move this role's mirror there, if its own records allow it
  *   conflict              a: offer the merge to a mirror that gained another commit
  *   merge                 a: merge b's landing and land the merge
  *   follow                b: fast-forward b's dev to the merge
  *   receipt               export this role's landings and signed receipts
- *   verify-receipt        verify the other role's receipts, and that a copied one does not verify
+ *   verify-receipt        verify the receipts of all landings, and that a copied one does not verify
  *   report | down
  */
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import {
   accessSync,
   appendFileSync,
@@ -33,6 +35,7 @@ import {
   readFileSync,
   realpathSync,
   renameSync,
+  rmSync,
   writeFileSync,
 } from 'node:fs';
 import { basename, dirname, isAbsolute, join } from 'node:path';
@@ -78,34 +81,47 @@ import {
   landedTips,
   leaseHolds,
   linkEnv,
+  lostRace,
   mirrorOnce,
   ownIntent,
   PIN,
   pinOffline,
   prepareLandingDevice,
   privateRemote,
+  processesOf,
   pushMirror,
   realTool,
   receiptsOf,
+  rivalPush,
   seedLanding,
   settleByHand,
   startLanding,
 } from '../../steps/devflow/landing-queue.fixture.js';
+import { judge } from './two-machines-report.mjs';
 
 type Facts = Record<string, unknown>;
+/** Digests and versions, by tool. */
+type Tools = Record<string, string>;
 interface State {
+  /** Made by a at `init`, and carried in every file that crosses. */
+  run: string;
   base: string;
   /** The commit both roles start from. */
   old: string;
   me: Device;
   /** The other role: its name and keys' public halves, and a bare copy of what it landed. */
   far: Device;
+  farTools?: Tools;
   tip?: string;
+  /** The pin found at each of this role's landings. */
+  pins: Record<string, string>;
   farTip?: string;
   merge?: string;
 }
 
 const DIR = String(process.env.F3_DIR);
+/** This box's own folder in it, with `queue` and `in`. */
+const NOW = String(process.env.F3_NOW);
 const role = process.env.F3_ROLE === 'a' ? 'a' : 'b';
 const farRole = role === 'a' ? 'b' : 'a';
 const label = role === 'a' ? 'A' : 'B';
@@ -155,7 +171,10 @@ function assertDisposable(): void {
   if (process.env.F3_BOX === 'bwrap') assertOwnProcesses();
   else assert.ok(existsSync('/run/.containerenv'), 'refused: not in a podman box');
   checkEnv(process.env, OURS);
-  for (const path of ['/', '/usr', repository, dirname(EPR)]) {
+  for (const hidden of ['.git', '.eprfs']) {
+    assert.ok(!existsSync(join(repository, hidden)), `refused: the checkout's ${hidden} is here`);
+  }
+  for (const path of ['/', '/usr', join(repository, 'genesis/a2o/steps'), dirname(EPR)]) {
     assert.throws(() => accessSync(path, constants.W_OK), /EROFS|EACCES/, `${path} is writable`);
   }
   if (!s) return;
@@ -173,9 +192,25 @@ function assertDisposable(): void {
 
 // ---------------------------------------------------------------- files that cross
 
+const digest = (path: string) => createHash('sha256').update(readFileSync(path)).digest('hex');
+const version = (tool: string) =>
+  must(runSync([tool, '--version']), `${tool} version`)
+    .stdout.split('\n')[0]
+    .trim();
+// brit-build-ref has no --version.
+const tools: Tools = {
+  epr: digest(EPR),
+  brit: digest(realTool('brit')),
+  'brit-build-ref': digest(realTool('brit-build-ref')),
+  'epr version': (JSON.parse(version(EPR)) as Tools).version,
+  'brit version': version('brit'),
+  'node version': process.version,
+};
+
 /** Write a text file for the other machine, unless this device's key material is in it. */
 function exportFile(step: string, facts: Facts): string {
-  const body = `${JSON.stringify({ kind: 'f3-two-machines@1', from: role, step, ...facts })}\n`;
+  const head = { kind: 'f3-two-machines@1', run: s.run, from: role, step, tools };
+  const body = `${JSON.stringify({ ...head, ...facts })}\n`;
   for (const name of KEYS.filter(x => existsSync(join(s.me.config, x)))) {
     const key = readFileSync(join(s.me.config, name));
     for (const form of ['hex', 'base64', 'base64url', 'latin1'] as const) {
@@ -187,12 +222,14 @@ function exportFile(step: string, facts: Facts): string {
   return `out/${step}.txt, ${body.length} bytes`;
 }
 
-function readFile(name: string, step: string): Record<string, string> {
-  const facts = JSON.parse(readFileSync(join(DIR, 'in', basename(name)), 'utf8')) as Record<
-    string,
-    string
-  >;
+type Crossing = Record<string, string> & { tools: Tools };
+function readFile(name: string, step: string): Crossing {
+  const facts = JSON.parse(readFileSync(join(NOW, 'in', basename(name)), 'utf8')) as Crossing;
   assert.deepEqual([facts.kind, facts.step], ['f3-two-machines@1', step], 'not the expected file');
+  assert.equal(facts.from, farRole, 'this file came from this role');
+  assert.ok(facts.run, 'the file names no run');
+  if (s) assert.equal(facts.run, s.run, 'this file is of another run');
+  assert.equal(facts.tools.epr, tools.epr, 'refused: the other role has a different epr');
   return facts;
 }
 
@@ -245,7 +282,7 @@ function nameSelf(): void {
 }
 
 /** This role's device, on a copy of dev whose shared server is gone but for the mirror. */
-async function setUp(base: string, old: string): Promise<void> {
+async function setUp(run: string, base: string, old: string): Promise<void> {
   const mirror = join(base, 'origin.git');
   assert.equal(devOf(mirror), old);
   const made = makeDevice(base, role, mirror);
@@ -273,7 +310,8 @@ async function setUp(base: string, old: string): Promise<void> {
   const dir = join(base, `from-${farRole}`);
   must(git(base, ['clone', '-q', '--bare', mirror, dir]), 'room for what the other role lands');
   must(git(dir, ['symbolic-ref', 'HEAD', 'refs/heads/dev']), 'name its head');
-  s = { base, old, me, far: { ...me, label: role === 'a' ? 'B' : 'A', dir, repo: dir, port: 0 } };
+  const far: Device = { ...me, label: role === 'a' ? 'B' : 'A', dir, repo: dir, port: 0 };
+  s = { run, base, old, me, far, pins: {} };
   me.daemonEnv = linkEnv(fixture());
   privateRemote(fixture(), me);
 }
@@ -289,10 +327,11 @@ async function init(file?: string): Promise<Facts> {
   delete process.env.GIT_AUTHOR_DATE;
   delete process.env.GIT_COMMITTER_DATE;
   assert.equal(baseSha, given?.old ?? baseSha, "this checkout's files are not the ones a has");
-  await setUp(base, baseSha);
+  await setUp(given?.run ?? randomUUID(), base, baseSha);
   renameSync(join(seed, PIN), join(base, 'pin-source.gone'));
   if (given) {
     Object.assign(s.far, { did: given.did, node: given.node });
+    s.farTools = given.tools;
     takeRoster(given.roster);
     const request = actor('device', 'enroll', '--handle', HANDLE);
     return { old: s.old, wrote: exportFile('b-1', { request }) };
@@ -310,7 +349,7 @@ async function init(file?: string): Promise<Facts> {
 function importFile(name: string): Facts {
   const step = basename(name, '.txt');
   const given = readFile(name, step);
-  assert.equal(given.from, farRole, 'this file came from this role');
+  s.farTools = given.tools;
   const paper = join(s.base, `${step}.json`);
   if (step === 'b-1') {
     writeFileSync(paper, given.request);
@@ -331,9 +370,12 @@ function importFile(name: string): Facts {
   assert.equal(step, `${farRole}-3`, `unknown file: ${step}`);
   const refs = ['+refs/heads/dev:refs/heads/dev', '+refs/notes/*:refs/notes/*'];
   must(git(s.far.repo, ['fetch', '-q', unbundle(given.landings, step), ...refs]), 'take landings');
+  const dev = devOf(s.far.repo);
+  const parents = must(git(s.far.repo, ['log', '-1', '--format=%P', dev]), 'parents').stdout.trim();
+  assert.equal(dev, given.merge ?? given.tip, 'the landings are not the ones the file names');
   s.farTip = given.tip;
   s.merge ??= given.merge;
-  return { tip: given.tip, merge: given.merge, dev: devOf(s.far.repo) };
+  return { tip: given.tip, intent: given.intent, merge: given.merge, dev, parents };
 }
 
 // ---------------------------------------------------------------- the link
@@ -368,81 +410,104 @@ async function status(): Promise<Facts> {
 
 // ---------------------------------------------------------------- landing and joining
 
+/** Push HEAD through the real hook, and wait for what the hook leaves to finish: the release. */
+async function push(tool: 'git' | 'brit'): Promise<void> {
+  const { status: exit, stdout, stderr } = await startLanding(s.me, tool, session).outcome;
+  assert.equal(exit, 0, `${stdout}\n${stderr}`);
+  const released = () => leaseHolds(ledger(s.me)).at(-1)?.seconds != null;
+  await waitFor('the lease is released', 60_000, released);
+}
+
 async function land(flag?: string): Promise<Facts> {
   const die = flag === '--die';
   assert.ok(!die || role === 'a', 'refused: role b never kills its processes');
-  const cut = existsSync(join(s.base, 'link-cut'));
-  const tip = commitChange(s.me.repo, {
-    path: `app/${label}${s.tip ? '-again' : ''}.txt`,
+  const bare = barePath();
+  assert.equal(devOf(bare), s.old, 'this role has landed already');
+  // A second try pushes the same commit.
+  s.tip ??= commitChange(s.me.repo, {
+    path: `app/${label}.txt`,
     body: `${label}\n`,
     message: `split ${label}`,
     label,
   });
-  s.tip ??= tip;
-  const parent = must(git(s.me.repo, ['rev-parse', `${tip}^`]), 'parent').stdout.trim();
-  const hold = die ? holdAfterMove(barePath()) : undefined;
-  const push = startLanding(s.me, role === 'a' ? 'brit' : 'git', session);
-  let early = '';
-  void push.outcome.then(o => (early = `the push ended first:\n${o.stdout}\n${o.stderr}`));
-  let killed: string[] = [];
-  if (hold) {
+  const parent = must(git(s.me.repo, ['rev-parse', `${s.tip}^`]), 'parent').stdout.trim();
+  const claims = leaseHolds(ledger(s.me)).length;
+  let crash: Facts = {};
+  if (die) crash = await crashAfterMove(bare);
+  else await push('git');
+  const made = leaseHolds(ledger(s.me)).slice(claims);
+  assert.equal(made.length, 1, 'this landing made not one claim');
+  const [hold] = made;
+  const override = ledger(s.me).find(
+    x => x.kind === 'override' && x.resource === DEV && x.session === hold.session
+  );
+  return { tip: s.tip, parent, dev: devOf(bare), hold, overrides: override?.overrode, ...crash };
+}
+
+/** Land; once dev has moved, let a rival push lose, then kill every process of this device. */
+async function crashAfterMove(bare: string): Promise<Facts> {
+  const rival = await rivalPush(fixture(), bare);
+  const hold = holdAfterMove(bare);
+  try {
+    const landing = startLanding(s.me, 'brit', session);
+    let early = '';
+    void landing.outcome.then(o => (early = `the push ended first:\n${o.stdout}\n${o.stderr}`));
     await waitFor('dev moves', 300_000, () => hold.moved() || early !== '');
     assert.equal(early, '');
-    killed = killDevice(fixture(), s.me, assertOwnProcesses);
+    const devBeforeKill = devOf(bare);
+    const rivalLost = lostRace(await rival.send());
+    const killed = killDevice(fixture(), s.me, assertOwnProcesses);
+    await waitFor('every process of a is gone', 10_000, () => processesOf(s.me).length === 0);
+    assert.notEqual((await landing.outcome).status, 0);
+    const parts = ['peer serve', 'brit push', 'pre-push'];
+    const killedParts = parts.filter(x => killed.some(line => line.includes(x)));
+    return { devBeforeKill, rivalLost, killedParts, left: processesOf(s.me).length };
+  } finally {
+    rival.stop();
     hold.lift();
   }
-  const outcome = await push.outcome;
-  assert.equal(outcome.status === 0, !die, `${outcome.stdout}\n${outcome.stderr}`);
-  return {
-    tip,
-    fromOld: parent === s.old,
-    cut,
-    override: ledger(s.me).some(
-      x => x.kind === 'override' && x.resource === DEV && x.overrode === s.far.did
-    ),
-    dev: devOf(barePath()),
-    seconds: outcome.ms / 1000,
-    killed: killed.length,
-    killedParts: ['peer serve', 'brit push', 'pre-push'].filter(x =>
-      killed.some(line => line.includes(x))
-    ),
-  };
 }
 
 function settle(): Facts {
   const tip = String(s.tip);
   assert.equal(devOf(barePath()), tip, 'dev does not hold the landing');
-  const { state: before } = ownIntent(s.me, tip);
+  const { intent, state: before, settled } = ownIntent(s.me, tip);
   must(settleByHand(s.me, tip, session), 'settle');
   const again = settleByHand(s.me, tip, session).status === 0 ? 'taken' : 'refused';
-  return { tip, before, again };
+  const settledAfter = ownIntent(s.me, tip).settled?.length;
+  return { tip, intent, before, settledBefore: settled?.length, again, settledAfter };
 }
 
 async function tips(count: string): Promise<Facts> {
   const enough = () => landedTips(rows()).length === Number(count);
   await waitFor(`${count} landings are recorded here`, 150_000, enough);
   must(git(barePath(), ['fsck', '--strict', '--connectivity-only', 'refs/heads/dev']), 'fsck');
-  // Each commit's pin is checked out once; a second ask for the same commit finds it done.
   const head = must(git(s.me.repo, ['rev-parse', 'HEAD']), 'head').stdout.trim();
-  const done = existsSync(join(s.me.dir, `pin-${head.slice(0, 12)}`));
-  const pin = done ? 'checked before' : await pinOffline(s.me, head);
-  return { landed: landedTips(rows()), own: s.tip, dev: devOf(barePath()), pin };
+  if (!s.pins[head]) {
+    // From an earlier try, if there is one.
+    git(s.me.repo, ['worktree', 'remove', '--force', join(s.me.dir, `pin-${head.slice(0, 12)}`)]);
+    s.pins[head] = await pinOffline(s.me, head);
+  }
+  return { landed: landedTips(rows()), dev: devOf(barePath()), pins: s.pins };
 }
 
 function mirror(which: string): Facts {
-  const landed = rows().find(x => !x.own)?.settled?.[0]?.commit;
-  const candidate = { own: s.tip, other: s.farTip ?? landed, merge: s.merge }[which] ?? 'unknown';
+  const candidate = { own: s.tip, other: s.farTip, merge: s.merge }[which];
+  assert.ok(candidate, `there is no such commit here yet: ${which}`);
   const before = devOf(mirrorPath());
   const refusal = mirrorOnce(fixture(), s.me, mirrorPath(), candidate);
-  const after = devOf(mirrorPath());
-  return { which, candidate, refusal, moved: after !== before, mirror: after };
+  return { candidate, refusal, before, mirror: devOf(mirrorPath()) };
 }
 
 function conflict(): Facts {
+  const candidate = String(s.merge);
+  rmSync(join(s.base, 'diverged.git'), { recursive: true, force: true }); // From an earlier try.
   const { copy, foreign } = divergedMirror(fixture(), mirrorPath(), s.old);
-  const refusal = mirrorOnce(fixture(), s.me, copy, String(s.merge));
-  const pushed = pushMirror(fixture(), copy, String(s.merge), foreign).status === 0;
-  return { refusal, barePush: pushed ? 'taken' : 'refused', kept: devOf(copy) === foreign };
+  const refusal = mirrorOnce(fixture(), s.me, copy, candidate);
+  const push = pushMirror(fixture(), copy, candidate, foreign);
+  const why = `${push.stdout}\n${push.stderr}`.trim();
+  const barePush = push.status !== 0 && /fast-forward/i.test(why) ? 'not a fast-forward' : why;
+  return { candidate, foreign, refusal, barePush, mirror: devOf(copy) };
 }
 
 async function merge(): Promise<Facts> {
@@ -453,97 +518,81 @@ async function merge(): Promise<Facts> {
   must(git(repo, join2, identity(label)), 'merge');
   s.merge = must(git(repo, ['rev-parse', 'HEAD']), 'merge').stdout.trim();
   const { refusal: beforeLanding } = mirror('merge');
-  const { status: exit, stdout, stderr } = await startLanding(s.me, 'brit', session).outcome;
-  assert.equal(exit, 0, `${stdout}\n${stderr}`);
+  await push('brit');
   const hold = leaseHolds(ledger(s.me)).at(-1);
   const parents = must(git(repo, ['log', '-1', '--format=%P']), 'parents').stdout.trim();
   return { merge: s.merge, parents, beforeLanding, hold, dev: devOf(barePath()) };
 }
 
 function follow(): Facts {
+  const before = devOf(barePath());
   // No plus sign, so this refuses anything but a fast-forward.
   must(git(barePath(), ['fetch', '-q', mirrorPath(), 'dev:dev']), 'follow');
-  return { dev: devOf(barePath()), isMerge: devOf(barePath()) === s.merge };
+  return { before, dev: devOf(barePath()) };
 }
 
 function receipt(): Facts {
   const landings = bundle(s.me.repo, [`^${s.old}`, 'dev', '--glob=refs/notes/*']);
-  const wrote = exportFile(`${role}-3`, { tip: s.tip, merge: s.merge, landings });
-  return { tip: s.tip, merge: s.merge, wrote };
+  const { tip } = s;
+  const { intent } = ownIntent(s.me, String(tip));
+  const merge = role === 'a' ? s.merge : undefined;
+  assert.ok(role === 'b' || merge, 'merge first');
+  return { tip, merge, wrote: exportFile(`${role}-3`, { tip, intent, merge, landings }) };
 }
 
+/** The checks the simulated scenario makes of each receipt, as far as one device can make them. */
 async function verifyReceipt(): Promise<Facts> {
-  assert.ok(s.farTip, "import the other role's landings first");
-  const { read, copy } = await receiptsOf(fixture(), s.far);
-  const verified = [s.farTip, ...(role === 'b' && s.merge ? [s.merge] : [])].map(commit => {
+  assert.ok(s.farTip && s.merge, "import the other role's landings first");
+  const { A, B } = fixture().devices;
+  const ofA = await receiptsOf(fixture(), A);
+  const ofB = await receiptsOf(fixture(), B);
+  const [a, b] = role === 'a' ? [s.tip, s.farTip] : [s.farTip, s.tip];
+  const receipts = [
+    { by: A, read: ofA.read, commit: String(a) },
+    { by: B, read: ofB.read, commit: String(b) },
+    { by: A, read: ofA.read, commit: s.merge },
+  ].map(({ by, read, commit }) => {
     const { state, node } = read(commit);
     const row = rows().find(x => x.settled?.some(y => y.commit === commit));
-    // The receipt is for this commit, and for the closure this device was told of over the link.
+    // It is for this commit, of this kind, and for the closure of the one landing recorded here.
     const bound =
       node?.success === true &&
+      node.epoch === 3 &&
       node.commit === commit &&
-      row?.device === s.far.did &&
+      row?.verified === true &&
+      row.settled?.length === 1 &&
+      row.device === by.did &&
+      row.own === (by === s.me) &&
       row.closures.app === node.inputsHash;
-    return { commit, state, bound, signer: node?.agentId };
+    return { by: by.label.toLowerCase(), commit, state, bound, signer: node?.agentId };
   });
+  const { read, copy } = role === 'a' ? ofB : ofA;
   copy(s.farTip, s.old);
-  return { verified, copied: read(s.old).state };
+  return { receipts, copied: read(s.old).state };
 }
 
 // ---------------------------------------------------------------- the report
 
-/* eslint-disable @typescript-eslint/no-explicit-any */
-/** Each clause of the Verify text, from this role's own evidence lines. */
 function report(): Facts {
   const text = readFileSync(evidencePath, 'utf8').trim();
-  const lines = text.split('\n').map(line => JSON.parse(line) as any);
-  const some = (step: string, test: (x: any) => boolean) =>
-    lines.some(x => x.step === step && !x.error && test(x));
-  const refused = (why: string) => some('mirror', x => String(x.refusal).startsWith(why));
-  const landed = (x: any) => x.cut && x.fromOld && x.override && x.dev === x.tip;
-  const seen: Record<string, boolean> = {
-    'the cut dropped what this role sent': some('join', x => x.dropped > 0),
-    'it landed while cut apart, on the shared old commit': some('land', landed),
-    'the pinned submodule checks out without its source': some('tips', x => x.pin.length === 40),
-    'both tips survive': some('tips', x => x.landed.length > 1 && x.landed.includes(x.own)),
-    'no mirror that lacks the other landing': refused('landed tip not contained'),
-    'the mirror fast-forwards to the merge': some('mirror', x => x.which === 'merge' && x.moved),
-    "the other role's receipts verify and a copied one does not": some(
-      'verify-receipt',
-      x =>
-        x.copied === 'misplaced' && x.verified.every((y: any) => y.state === 'verified' && y.bound)
-    ),
-  };
-  if (role === 'a') {
-    seen['killed after its dev moved'] = some('land', x => landed(x) && x.killedParts.length === 3);
-    seen['no mirror before the landing is settled'] = refused('landing not settled');
-    seen['a conflicting mirror stops'] = some(
-      'conflict',
-      x => x.kept && x.barePush === 'refused' && x.refusal?.startsWith('mirror head not contained')
-    );
-  } else {
-    seen["b's dev follows to the merge"] = some('follow', x => x.isMerge);
-  }
-  const digest = (path: string) => createHash('sha256').update(readFileSync(path)).digest('hex');
+  const lines = text.split('\n').map(line => JSON.parse(line) as Facts);
+  const far = s.farTools ?? {};
+  const differ = Object.keys(tools).filter(name => tools[name] !== far[name]);
   const facts = {
+    role,
+    ...judge(role, text),
     from: lines[0].at,
-    to: lines.at(-1).at,
+    to: lines.at(-1)?.at,
     box: process.env.F3_BOX,
     checkout: process.env.F3_COMMIT,
-    epr: digest(EPR),
-    brit: digest(realTool('brit')),
-    britBuildRef: digest(realTool('brit-build-ref')),
-    verify: Object.fromEntries(
-      Object.entries(seen).map(([clause, yes]) => [clause, yes ? 'shown' : 'NOT SHOWN'])
-    ),
-    failed: lines.filter(x => x.error).map(x => `${x.step}: ${x.error.split('\n')[0]}`),
+    tools: { [role]: tools, [farRole]: far },
+    toolsCompared: differ.length ? `THE TWO SIDES DIFFER: ${differ.join(', ')}` : 'the same',
     notInThisRun: 'p90 over ten lease holds, measured before',
   };
   const path = join(DIR, 'out', `report-${role}.json`);
   writeFileSync(path, `${JSON.stringify({ ...facts, lines }, null, 1)}\n`);
   return facts;
 }
-/* eslint-enable @typescript-eslint/no-explicit-any */
 
 // ---------------------------------------------------------------- the box
 
@@ -575,10 +624,12 @@ const commands: Record<string, (...args: string[]) => Facts | Promise<Facts>> = 
 };
 
 async function answer(file: string): Promise<void> {
-  const base = join(DIR, 'queue', basename(file, '.ask'));
+  const base = join(NOW, 'queue', basename(file, '.ask'));
   const [step, ...args] = readFileSync(`${base}.ask`, 'utf8').split('\0').slice(0, -1);
   renameSync(`${base}.ask`, `${base}.taken`);
-  let line: Facts = { at: new Date().toISOString(), role, step };
+  // The addresses given to `serve` stay out of the evidence.
+  const shown = step === 'serve' ? [] : args;
+  let line: Facts = { at: new Date().toISOString(), role, step, args: shown };
   try {
     assertDisposable();
     assert.ok(Object.hasOwn(commands, step), `no such command: ${step}`);
@@ -591,6 +642,7 @@ async function answer(file: string): Promise<void> {
       error: text.length > 2500 ? `${text.slice(0, 500)} … ${text.slice(-2000)}` : text,
     };
   }
+  line = { run: s?.run, ...line };
   if (step !== 'report') appendFileSync(evidencePath, `${JSON.stringify(line)}\n`);
   if (s) {
     // The daemon is a process of this box, not a fact that outlives it.
@@ -608,7 +660,7 @@ if (existsSync(statePath)) s = JSON.parse(readFileSync(statePath, 'utf8')) as St
 assertDisposable();
 process.stdout.write('ready\n');
 for (;;) {
-  const asked = readdirSync(join(DIR, 'queue')).filter(name => name.endsWith('.ask'));
+  const asked = readdirSync(join(NOW, 'queue')).filter(name => name.endsWith('.ask'));
   for (const file of asked) await answer(file);
   await sleep(200);
 }

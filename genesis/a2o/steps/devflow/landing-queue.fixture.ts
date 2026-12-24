@@ -36,6 +36,7 @@ import {
   startDaemon,
   stopDaemon,
   type TrackedOutcome,
+  waitFor,
 } from './devices-share-one-berth.fixture.js';
 import { seedGateClosure, stubTools } from './gate-closure.seed.js';
 
@@ -454,6 +455,22 @@ ssize_t writev(int fd, const struct iovec *iov, int n) {
   for (int i = 0; i < n; i++) sent += iov[i].iov_len;
   return sent;
 }
+ssize_t write(int fd, const void *b, size_t len) {
+  static ssize_t (*real)(int, const void *, size_t);
+  if (!real) real = dlsym(RTLD_NEXT, "write");
+  return cut(fd) ? (ssize_t)len : real(fd, b, len);
+}
+int sendmmsg(int fd, struct mmsghdr *msgs, unsigned int n, int flags) {
+  static int (*real)(int, struct mmsghdr *, unsigned int, int);
+  if (!real) real = dlsym(RTLD_NEXT, "sendmmsg");
+  if (!cut(fd)) return real(fd, msgs, n, flags);
+  for (unsigned int i = 0; i < n; i++) {
+    msgs[i].msg_len = 0;
+    for (size_t j = 0; j < msgs[i].msg_hdr.msg_iovlen; j++)
+      msgs[i].msg_len += msgs[i].msg_hdr.msg_iov[j].iov_len;
+  }
+  return n;
+}
 `;
 
 const linkFlag = (f: Fixture) => join(f.base, 'link-cut');
@@ -539,6 +556,15 @@ function procStrings(pid: string, what: 'environ' | 'cmdline'): string[] {
   }
 }
 
+/** The live processes of device `d`, by the home each was started with. */
+export function processesOf(d: Device): string[] {
+  const home = `HOME=${join(d.dir, 'home')}`;
+  return readdirSync('/proc').filter(
+    pid =>
+      /^\d+$/.test(pid) && pid !== String(process.pid) && procStrings(pid, 'environ').includes(home)
+  );
+}
+
 /**
  * Kill every process of device `d` at once: its pusher, hook, landing agent and daemon. Each is
  * stopped before any is killed, so none can act on another's death. Returns their command lines.
@@ -548,14 +574,7 @@ export function killDevice(f: Fixture, d: Device, guard = assertConfined): strin
   assert.ok(home.startsWith(`${f.base}/`), `refused: ${home} is outside the fixture ${f.base}`);
   guard();
   const stopped = new Map<string, string>();
-  const next = () =>
-    readdirSync('/proc').filter(
-      pid =>
-        /^\d+$/.test(pid) &&
-        pid !== String(process.pid) &&
-        !stopped.has(pid) &&
-        procStrings(pid, 'environ').includes(`HOME=${home}`)
-    );
+  const next = () => processesOf(d).filter(pid => !stopped.has(pid));
   for (let found = next(); found.length > 0; found = next()) {
     for (const pid of found) {
       stopped.set(pid, procStrings(pid, 'cmdline').join(' '));
@@ -564,6 +583,43 @@ export function killDevice(f: Fixture, d: Device, guard = assertConfined): strin
   }
   for (const pid of stopped.keys()) signal(pid, 'SIGKILL');
   return [...stopped.values()];
+}
+
+/** A push to `bare` that has read its dev and waits; `send` lets it go on with what it decided. */
+export async function rivalPush(f: Fixture, bare: string) {
+  const dir = join(f.base, 'rival');
+  const [read, go] = ['rival-read', 'rival-go'].map(name => join(f.base, name));
+  for (const path of [dir, read, go]) rmSync(path, { recursive: true, force: true });
+  must(git(f.base, ['clone', '-q', '-b', 'dev', bare, dir]), 'rival clone');
+  commitChange(dir, { path: 'app/rival.txt', body: 'rival\n', message: 'rival' });
+  // Git reads the advertised refs, then runs this hook, then sends the update it already decided.
+  // The hook ends with the fixture, so a failed scenario leaves nothing waiting.
+  writeFileSync(
+    join(dir, '.git/hooks/pre-push'),
+    `#!/bin/sh\n: > ../rival-read\nwhile [ -e ../rival-read ] && [ ! -e ../rival-go ]; do sleep 0.1; done\n`
+  );
+  chmodSync(join(dir, '.git/hooks/pre-push'), 0o755);
+  const push = spawnTracked(['git', 'push', 'origin', 'HEAD:refs/heads/dev'], {
+    cwd: dir,
+    env: { PATH: process.env.PATH, HOME: dir },
+  });
+  await waitFor('rival read dev', 20_000, () => existsSync(read));
+  return {
+    send: () => {
+      writeFileSync(go, '');
+      return push.outcome;
+    },
+    /** End a rival that was never sent, with its hook. */
+    stop: () => {
+      if (push.child.exitCode === null) process.kill(-Number(push.child.pid), 'SIGKILL');
+    },
+  };
+}
+
+/** The server itself refused this push, because dev had moved since the pusher read it. */
+export function lostRace(push: Outcome): boolean {
+  const why = /\[remote rejected\].*(incorrect old value|cannot lock ref)/;
+  return push.status !== 0 && why.test(push.stderr);
 }
 
 /** Push HEAD to dev with either tool, through the real hook. */
