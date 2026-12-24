@@ -18,7 +18,7 @@ use super::evidence::{
     IdentityReader, MemberStanding, Membership, ResultRecord, Sought, WitnessPolicy,
 };
 use super::frame::{
-    encode, input_form, sorted, Bundle, CheckEntry, CountedEntry, Decision, MaterialEntry, Raw,
+    encode, sorted, Bundle, CheckEntry, CountedEntry, Decision, InputForm, MaterialEntry, Raw,
     UncountedEntry, EPOCH, MAX_BUNDLE_BYTES,
 };
 use super::people::People;
@@ -58,12 +58,32 @@ pub fn propose(
     identities: &dyn IdentityReader,
     moment: &Moment,
 ) -> Result<Proposal, Halt> {
+    judge(request, evidence, identities, moment).map(|judged| judged.proposal)
+}
+
+/// A proposal, and what a witness asks beyond it.
+pub(super) struct Judged {
+    pub(super) proposal: Proposal,
+    pub(super) policy: WitnessPolicy,
+    /// The group of each seat's holder, with the seat's number.
+    pub(super) seats: BTreeMap<ActionHash, usize>,
+    /// Every group on the builder's side, and the actor's own.
+    pub(super) sides: BTreeSet<ActionHash>,
+}
+
+/// The judgement the actor and each witness make, each with their own readers.
+pub(super) fn judge(
+    request: &Request,
+    evidence: &dyn EvidenceReader,
+    identities: &dyn IdentityReader,
+    moment: &Moment,
+) -> Result<Judged, Halt> {
     let mut judged = Judgement::default();
     let terms = Terms::read(request, evidence, moment, &mut judged)?;
     let actor = judge_request(request, evidence, &terms, &mut judged)?;
     let found = Found::read(request, evidence, &terms, &mut judged)?;
     let people = read_people(identities, &terms, &actor, &found, &judged)?;
-    let builder = judge_people(&terms, &actor, &people, &found.evidence, &mut judged);
+    let mut builder = judge_people(&terms, &actor, &people, &found.evidence, &mut judged);
     let memberships = read_memberships(evidence, &terms, &actor, &people, &found, &judged)?;
     let read = Read {
         found,
@@ -72,8 +92,14 @@ pub fn propose(
     };
     let tally = judge_count(request, &terms, &builder, &read, &mut judged)?;
     let account = Account::of(&tally.aside, &read.people);
-    judged.settle(&account)?;
-    write(request, &terms, &actor, read, tally, account, moment)
+    judged.settle(Some(&account))?;
+    builder.side.extend(builder.actor);
+    Ok(Judged {
+        proposal: write(request, &terms, &actor, read, tally, account, moment)?,
+        policy: terms.witness,
+        seats: builder.seats,
+        sides: builder.side,
+    })
 }
 
 /// The result and the policies its own record leads to.
@@ -565,13 +591,17 @@ struct Tally {
     aside: Vec<Aside>,
 }
 
-/// The builder as the count needs them.
+/// The builder as the count needs them, and who stands beside them.
 struct Builder {
     signer: Signer,
     root: Result<ActionHash, Uncounted>,
     side: BTreeSet<ActionHash>,
     /// The groups whose certificates were already asked for.
     certified: BTreeSet<ActionHash>,
+    /// The actor's own groups.
+    actor: BTreeSet<ActionHash>,
+    /// The group of each seat's holder, with the seat's number.
+    seats: BTreeMap<ActionHash, usize>,
 }
 
 /// What the identities alone settle: the rest of row 6, rows 8, 9 and 10 for the builder, the actor
@@ -607,9 +637,9 @@ fn judge_people(
         .as_ref()
         .map(|root| people.side_of(root, &evidence.grants))
         .unwrap_or_default();
-    let mut certified = people.groups_of(&actor_key);
-    certified.extend(actor.steward.iter().map(|steward| people.group(steward)));
-    if let Some(shared) = certified.intersection(&side).next() {
+    let mut acting = people.groups_of(&actor_key);
+    acting.extend(actor.steward.iter().map(|steward| people.group(steward)));
+    if let Some(shared) = acting.intersection(&side).next() {
         judged.refuse(
             Code::BuilderIsActor,
             format!("the actor is on the builder's side, in the group {shared}"),
@@ -619,7 +649,9 @@ fn judge_people(
 
     // Whoever acts or holds a seat is shown by a complete key set too. A key that nobody named could
     // put them on the builder's side.
-    certified.extend(judge_seats(terms, people, judged));
+    let seats = judge_seats(terms, people, judged);
+    let mut certified = acting.clone();
+    certified.extend(seats.keys().cloned());
     certified.extend(root.iter().map(|root| people.group(root)));
     judge_certificates(&certified, people, judged);
     Builder {
@@ -627,6 +659,8 @@ fn judge_people(
         root,
         side,
         certified,
+        actor: acting,
+        seats,
     }
 }
 
@@ -900,8 +934,13 @@ fn outputs(request: &Request, admitted: &[Admitted]) -> Shown {
     Shown::list(format!("{} outputs were made: ", seen.len()), lines)
 }
 
-/// Row 16, past the majority: each seat a different person's. Returns the groups that hold seats.
-fn judge_seats(terms: &Terms, people: &People, judged: &mut Judgement) -> BTreeSet<ActionHash> {
+/// Row 16, past the majority: each seat a different person's. Returns the groups that hold seats,
+/// each with its seat's number.
+fn judge_seats(
+    terms: &Terms,
+    people: &People,
+    judged: &mut Judgement,
+) -> BTreeMap<ActionHash, usize> {
     let mut weak = |why: String| {
         judged.refuse(
             Code::WitnessPolicyWeak,
@@ -930,7 +969,7 @@ fn judge_seats(terms: &Terms, people: &People, judged: &mut Judgement) -> BTreeS
             }
         }
     }
-    holders.into_keys().collect()
+    holders
 }
 
 /// The two frames. Everything they say was established above.
@@ -961,7 +1000,7 @@ fn write(
     });
     let checks = evidence.checks.into_iter().map(|check| CheckEntry {
         name: check.name,
-        state: check.state.as_str(),
+        state: check.state,
     });
     let counted = tally.counted.into_iter();
     let uncounted = tally.aside.into_iter().map(|one| UncountedEntry {
@@ -1012,7 +1051,7 @@ fn write(
         epoch: EPOCH,
         author_agent: actor.agent.clone(),
         method_cid: request.derivation.method.clone(),
-        input_form: input_form(&request.derivation),
+        input_form: InputForm::of(&request.derivation),
         input_cid: request.derivation.input.cid().clone(),
         output_cid: request.output.clone(),
         bundle_cid: bundle_cid.clone(),

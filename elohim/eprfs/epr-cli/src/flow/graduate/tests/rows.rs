@@ -5,7 +5,7 @@ use eprfs_core::{BlobCid, DerivationBasis, EprRef, KeyInput};
 use serde_json::json;
 
 use super::super::evidence::{CheckState, ClosureObject, Contest, KeyTies, Sought};
-use super::super::frame::MAX_BUNDLE_BYTES;
+use super::super::frame::{InputForm, MAX_BUNDLE_BYTES};
 use super::super::propose::Moment;
 use super::super::refusal::{Code, Halt};
 use super::super::request::{AgentKey, Request, FIELDS};
@@ -681,7 +681,7 @@ fn the_passing_case_proposes_what_was_asked_and_found() {
     let decision = &proposal.decision;
     assert_eq!(decision.author_agent, agent("dov"));
     assert_eq!(decision.output_cid, output("output"));
-    assert_eq!(decision.input_form, "raw");
+    assert_eq!(decision.input_form, InputForm::Raw);
     assert_eq!(decision.space_action, action("space"));
     assert_eq!(decision.target_reach, Reach::Community);
     assert_eq!((decision.read_at, decision.mint_by), (NOON, NOON + 600));

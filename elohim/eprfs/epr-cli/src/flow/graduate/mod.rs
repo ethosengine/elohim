@@ -1,15 +1,17 @@
 //! `epr flow graduate`: widen the reach of one result that enough independent people reproduced.
 //!
-//! Its contract names three steps. `propose` is here: it judges the evidence and builds a private
-//! bundle and a decision, which confer nothing. `witness` and `mint` are not built. No reader yet
-//! supplies whole evidence or whole identities, so the command answers `unmeasured`; the judgement
-//! itself is exercised by fixture people in `tests`.
+//! Its contract names three steps. `propose` judges the evidence and builds a private bundle and a
+//! decision. `witness` judges it again with its own readers and signs that decision. Both confer
+//! nothing. `mint` is refused on every network, because no graduation counts yet. No reader
+//! supplies whole evidence or whole identities, so the commands `propose` and `witness` answer
+//! `unmeasured`; the judgement itself is exercised by fixture people in `tests`.
 //!
 //! This is not `epr flow memory graduate`, which rehearses a memory contribution.
 
 use std::collections::BTreeSet;
 use std::process::ExitCode;
 
+use base64::Engine;
 use elohim_epr::Reach;
 use elohim_epr_rea::standing::Signer;
 use eprfs_core::{AdoptedHead, BlobCid, DerivationKey, MethodDescriptor};
@@ -24,12 +26,14 @@ use self::propose::{propose, Moment, Proposal};
 use self::refusal::{Halt, Refusal, Short};
 use self::request::{ActionHash, Request};
 use self::shown::{few, printed_json};
+use self::witness::Statement;
 use super::{FlowError, FlowResult};
 
 pub mod account;
 pub mod evidence;
 pub mod frame;
 mod location;
+pub mod mint;
 mod people;
 pub mod propose;
 mod records;
@@ -38,13 +42,14 @@ pub mod request;
 pub mod shown;
 #[cfg(test)]
 mod tests;
+pub mod witness;
 
 /// The exit code of a refusal, as in `epr flow station check`.
 pub const EXIT_REFUSED: u8 = 3;
 /// The exit code of `unmeasured`: nothing was judged, and nothing is known to be wrong.
 pub const EXIT_UNMEASURED: u8 = 4;
 
-pub const USAGE: &str = "epr flow graduate propose --result-action <uhCkk…> --method <cid> --input-form projected|raw --input <cid> --output <cid> --target-reach trusted|familiar|community|public|commons [--json] [--root DIR]";
+pub const USAGE: &str = "epr flow graduate propose --result-action <uhCkk…> --method <cid> --input-form projected|raw --input <cid> --output <cid> --target-reach trusted|familiar|community|public|commons [--json] [--root DIR] | witness --decision <cid> [--json] | mint --decision <cid> [--json]";
 
 /// Where a proposal is kept: the space's own store, at the space's reach.
 pub trait ProposalStore {
@@ -67,36 +72,105 @@ pub fn propose_and_keep(
 
 /// Run the command. `args` is what follows the shared flags.
 pub(super) fn run(args: &[String], json: bool) -> FlowResult<ExitCode> {
-    match args.split_first() {
-        Some((step, fields)) if step == "propose" => run_propose(fields, json),
-        Some((step, _)) if step == "witness" || step == "mint" => Err(FlowError::InvalidArguments(
-            format!("graduate {step} is not built yet; only `propose` is"),
-        )),
+    match args
+        .split_first()
+        .map(|(step, fields)| (step.as_str(), fields))
+    {
+        Some(("propose", fields)) => Ok(print(&run_propose(fields), json)),
+        Some(("witness", fields)) => Ok(print(&run_witness(fields), json)),
+        Some(("mint", fields)) => Ok(print(&run_mint(fields), json)),
         _ => Err(FlowError::InvalidArguments(format!("usage: {USAGE}"))),
     }
 }
 
-fn run_propose(fields: &[String], json: bool) -> FlowResult<ExitCode> {
+/// Whole seconds since 1970, UTC.
+fn now() -> u64 {
+    u64::try_from(chrono::Utc::now().timestamp()).unwrap_or_default()
+}
+
+fn run_propose(fields: &[String]) -> Result<Proposal, Halt> {
     let mut salt = [0u8; 32];
     OsRng.fill_bytes(&mut salt);
     let moment = Moment {
-        read_at: u64::try_from(chrono::Utc::now().timestamp()).unwrap_or_default(),
+        read_at: now(),
         salt,
     };
-    let answer = Request::from_args(fields)
-        .map_err(Halt::from)
-        .and_then(|request| {
-            propose_and_keep(&request, &NoReader, &NoReader, &moment, &mut NoStore)
-        });
-    if json {
-        println!("{}", printed_json(&as_json(&answer)));
-    } else {
-        println!("{}", as_text(&answer));
-    }
-    Ok(ExitCode::from(exit_code(&answer)))
+    let request = Request::from_args(fields)?;
+    propose_and_keep(&request, &NoReader, &NoReader, &moment, &mut NoStore)
 }
 
-fn exit_code(answer: &Result<Proposal, Halt>) -> u8 {
+/// This program has no reader for a decision and no way to the agent key of a witness.
+fn run_witness(fields: &[String]) -> Result<Statement, Halt> {
+    let cid = request::decision_from_args(fields)?;
+    let short = Short::new(
+        cid.to_string(),
+        "this program has no reader yet that reads it whole",
+    );
+    Err(Halt::Unmeasured(short))
+}
+
+fn run_mint(fields: &[String]) -> Result<Statement, Halt> {
+    request::decision_from_args(fields)?;
+    Err(mint::not_activated().into())
+}
+
+/// What a step answers when nothing stops it, in both forms.
+trait Answer {
+    fn json(&self) -> Value;
+    fn lines(&self) -> Vec<String>;
+}
+
+impl Answer for Proposal {
+    fn json(&self) -> Value {
+        json!({
+            "answer": "proposed",
+            "decision": self.decision_cid,
+            "bundle": self.bundle_cid,
+            "observedK": self.bundle.observed_k,
+            "mintBy": self.decision.mint_by,
+            "account": self.account,
+        })
+    }
+
+    fn lines(&self) -> Vec<String> {
+        let mut lines = vec![format!(
+            "proposed: decision {} over bundle {}; {} independent reproduction(s); it confers nothing until it is witnessed and minted",
+            self.decision_cid, self.bundle_cid, self.bundle.observed_k
+        )];
+        lines.extend(self.account.lines());
+        lines
+    }
+}
+
+impl Answer for Statement {
+    fn json(&self) -> Value {
+        let signature = base64::engine::general_purpose::STANDARD.encode(self.signature);
+        json!({
+            "answer": "witnessed",
+            "decision": self.decision,
+            "signer": self.signer,
+            "signature": signature,
+        })
+    }
+
+    fn lines(&self) -> Vec<String> {
+        vec![format!(
+            "witnessed: decision {} by {}; it confers nothing until a quorum signs and it is minted",
+            self.decision, self.signer
+        )]
+    }
+}
+
+fn print<T: Answer>(answer: &Result<T, Halt>, json: bool) -> ExitCode {
+    if json {
+        println!("{}", printed_json(&as_json(answer)));
+    } else {
+        println!("{}", as_text(answer));
+    }
+    ExitCode::from(exit_code(answer))
+}
+
+fn exit_code<T>(answer: &Result<T, Halt>) -> u8 {
     match answer {
         Ok(_) => 0,
         Err(Halt::Refused(_)) => EXIT_REFUSED,
@@ -105,7 +179,7 @@ fn exit_code(answer: &Result<Proposal, Halt>) -> u8 {
     }
 }
 
-fn as_json(answer: &Result<Proposal, Halt>) -> Value {
+fn as_json<T: Answer>(answer: &Result<T, Halt>) -> Value {
     let refusal = |refusal: &Refusal| {
         json!({
             "code": refusal.code.as_str(),
@@ -115,14 +189,7 @@ fn as_json(answer: &Result<Proposal, Halt>) -> Value {
     };
     let short = |short: &Short| json!({ "source": short.source, "why": short.why });
     match answer {
-        Ok(proposal) => json!({
-            "answer": "proposed",
-            "decision": proposal.decision_cid,
-            "bundle": proposal.bundle_cid,
-            "observedK": proposal.bundle.observed_k,
-            "mintBy": proposal.decision.mint_by,
-            "account": proposal.account,
-        }),
+        Ok(done) => done.json(),
         Err(Halt::Refused(refused)) => json!({
             "answer": "refused",
             "first": refusal(&refused.first),
@@ -140,16 +207,10 @@ fn as_json(answer: &Result<Proposal, Halt>) -> Value {
 }
 
 /// The answer in lines. A long list is cut with a count; the JSON answer holds the whole of it.
-fn as_text(answer: &Result<Proposal, Halt>) -> String {
+fn as_text<T: Answer>(answer: &Result<T, Halt>) -> String {
     let mut lines = Vec::new();
     match answer {
-        Ok(proposal) => {
-            lines.push(format!(
-                "proposed: decision {} over bundle {}; {} independent reproduction(s); it confers nothing until it is witnessed and minted",
-                proposal.decision_cid, proposal.bundle_cid, proposal.bundle.observed_k
-            ));
-            lines.extend(proposal.account.lines());
-        }
+        Ok(done) => lines = done.lines(),
         Err(Halt::Refused(refused)) => {
             lines.push(format!("refused: {}", refused.first));
             lines.extend(few(refused.also.iter().map(|one| format!("also {one}"))));
