@@ -1,4 +1,4 @@
-//! Graduations (`attestation:derivation`): how one is projected, and the reach the live ones give.
+//! Graduations (`attestation:derivation`): how one is projected, and which reaches have arrived.
 //!
 //! Contract: `genesis/docs/superpowers/specs/2026-12-23-graduation-verb-and-derivation-kind-contract.md`,
 //! §6 (the entry and its projection) and §8 (nobody acts on one yet).
@@ -14,6 +14,7 @@ use std::collections::HashSet;
 
 use base64::Engine;
 use diesel::prelude::*;
+use holochain_client::CellInfo;
 use holochain_types::prelude::{ActionHash, AgentPubKey, EntryHash};
 use serde::Deserialize;
 use serde_json::Value;
@@ -240,21 +241,62 @@ fn named_by(revocation: &Value) -> Option<(String, String)> {
     name("decision_cid", is_cid).zip(name("supersedes_cid", is_entry))
 }
 
-/// The reaches that live graduations give to the output `output_cid` of the result `result_action`,
-/// each once.
+/// What a content DNA's properties say of its network. They are part of the DNA hash, so no other
+/// network can say it. Other properties are read past: they are not this program's.
+#[derive(Deserialize)]
+struct NetworkProperties {
+    #[serde(default)]
+    graduation_fixture: bool,
+}
+
+/// Row 22: that graduations may be read here at all. While the switch is off, that is on a fixture
+/// network only, so that nobody acts on one.
+#[derive(Debug)]
+pub struct MayRead(());
+
+impl MayRead {
+    /// Ask the network and this node. `content_cells` are the cells of the content role as the
+    /// conductor reports them.
+    ///
+    /// The network's own mark has the authority. This node's declared stage can only narrow it: an
+    /// operator can declare any stage, and cannot make a network a fixture. A mark that cannot be
+    /// read is none.
+    pub fn on(content_cells: &[CellInfo], stage: NetworkStage) -> Result<Self, StorageError> {
+        let running = content_cells.iter().find_map(|cell| match cell {
+            CellInfo::Provisioned(cell) => Some(cell.dna_modifiers.properties.bytes()),
+            _ => None,
+        });
+        let is_fixture = running
+            .and_then(|bytes| rmp_serde::from_slice::<NetworkProperties>(bytes).ok())
+            .is_some_and(|properties| properties.graduation_fixture);
+        if ACTIVATED || (is_fixture && stage == NetworkStage::Simulacra) {
+            Ok(Self(()))
+        } else {
+            Err(StorageError::Internal(
+                "not-activated: no graduation counts on this network yet".to_string(),
+            ))
+        }
+    }
+}
+
+/// The reaches of the graduations that have arrived here, each once, without those whose revocation
+/// has arrived too.
 ///
-/// Row 22: refused outside a fixture network while the switch is off, so that nobody acts on one.
-pub fn live_reaches(
+/// This is not the result's live reach. A projection cannot know that it is whole: a revocation may
+/// exist that this node has not received. Whoever would act on a reach first reads the network
+/// (contract, §8).
+#[derive(Debug, PartialEq, Eq)]
+pub struct ProjectedReaches {
+    pub seen_so_far: Vec<String>,
+}
+
+/// What this projection has so far about the output `output_cid` of the result `result_action`.
+pub fn projected_reaches(
     conn: &mut SqliteConnection,
-    stage: NetworkStage,
+    _: &MayRead,
     output_cid: &str,
     result_action: &str,
-) -> Result<Vec<String>, StorageError> {
-    if !ACTIVATED && stage != NetworkStage::Simulacra {
-        return Err(StorageError::Internal(
-            "not-activated: no graduation counts on this network yet".to_string(),
-        ));
-    }
+) -> Result<ProjectedReaches, StorageError> {
     let rows: Vec<AttestationRow> = t::attestations
         .filter(t::attestation_kind.eq(KIND))
         .filter(t::subject_cid.eq(output_cid))
@@ -279,12 +321,15 @@ pub fn live_reaches(
             reaches.push(decision.target_reach);
         }
     }
-    Ok(reaches)
+    Ok(ProjectedReaches {
+        seen_so_far: reaches,
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use diesel_migrations::{embed_migrations, EmbeddedMigrations, MigrationHarness};
+    use holochain_types::prelude::{CellId, DnaHash, DnaModifiers, SerializedBytes, UnsafeBytes};
 
     use super::*;
     use crate::services::elohim_content_dispatcher::dispatch;
@@ -314,14 +359,14 @@ mod tests {
         value.as_str().expect("a text").to_string()
     }
 
-    /// The signal of the minted entry called `name`, in an entry of that name.
+    /// The signal of the minted entry called `name`.
     fn signal(name: &str) -> ElohimContentSignal {
         let minted = &fixture()["minted"][name];
         ElohimContentSignal {
             id: text(&minted["id"]),
             content_type: text(&minted["contentType"]),
-            action_hash: format!("action-of-{name}"),
-            entry_hash: Some(format!("entry-of-{name}")),
+            action_hash: text(&minted["actionHash"]),
+            entry_hash: Some(text(&minted["entryHash"])),
             metadata_json: text(&minted["metadataJson"]),
             author_id: Some(text(&minted["authorId"])),
             action_author: Some(text(&minted["authorId"])),
@@ -343,7 +388,27 @@ mod tests {
     fn live(conn: &mut SqliteConnection) -> Vec<String> {
         let signed = &fixture()["signed"];
         let (output, result) = (text(&signed["outputCid"]), text(&signed["resultAction"]));
-        live_reaches(conn, NetworkStage::Simulacra, &output, &result).expect("a fixture network")
+        let given = projected_reaches(conn, &fixture_network(), &output, &result);
+        given.expect("a query").seen_so_far
+    }
+
+    /// The content role's cells on a network whose DNA has `properties`.
+    fn cells(properties: &Value) -> [CellInfo; 1] {
+        let bytes = rmp_serde::to_vec_named(properties).expect("they encode");
+        let id = CellId::new(
+            DnaHash::from_raw_32(vec![1; 32]),
+            AgentPubKey::from_raw_32(vec![2; 32]),
+        );
+        let modifiers = DnaModifiers {
+            network_seed: String::new(),
+            properties: SerializedBytes::from(UnsafeBytes::from(bytes)),
+        };
+        [CellInfo::new_provisioned(id, modifiers, "lamad".into())]
+    }
+
+    fn fixture_network() -> MayRead {
+        let cells = cells(&serde_json::json!({ "graduation_fixture": true }));
+        MayRead::on(&cells, NetworkStage::Simulacra).expect("a fixture network")
     }
 
     fn rows(conn: &mut SqliteConnection) -> Vec<AttestationRow> {
@@ -362,10 +427,14 @@ mod tests {
         // One decision in two entries is two rows, although `Content.id` is the same.
         assert_eq!(signal("again").id, signal("graduation").id);
         let rows = rows(&mut conn);
-        let ids: Vec<&str> = rows.iter().map(|row| row.id.as_str()).collect();
-        assert_eq!(ids, ["entry-of-again", "entry-of-graduation"]);
-        let row = &rows[1];
-        assert_eq!(row.dht_anchor_hash, b"action-of-graduation");
+        assert_eq!(rows.len(), 2);
+        let minted = |name: &str, hash: &str| text(&fixture()["minted"][name][hash]);
+        for name in ["graduation", "again"] {
+            let entry = minted(name, "entryHash");
+            let row = rows.iter().find(|row| row.id == entry).expect("a row");
+            assert_eq!(row.dht_anchor_hash, minted(name, "actionHash").as_bytes());
+        }
+        let row = &rows[0];
         assert_eq!(row.manifest_ref, "infrastructure");
         assert_eq!(row.subject_cid, text(&fixture()["signed"]["outputCid"]));
         assert_eq!(
@@ -543,16 +612,31 @@ mod tests {
     }
 
     #[test]
-    fn row_22_nobody_reads_a_live_reach_outside_a_fixture_network() {
-        let mut conn = setup();
+    fn row_22_the_network_and_this_node_both_say_that_it_is_a_fixture() {
+        let marked = serde_json::json!({ "graduation_fixture": true, "progenitor_pubkey": "a" });
         for stage in NetworkStage::ALL {
-            let answer = live_reaches(&mut conn, stage, "output", "result");
+            let answer = MayRead::on(&cells(&marked), stage);
             assert_eq!(
                 answer.is_ok(),
                 stage == NetworkStage::Simulacra,
                 "{stage:?}"
             );
         }
+        // Without a mark that can be read, a stage alone opens nothing.
+        let unmarked = [
+            serde_json::json!({ "graduation_fixture": false }),
+            serde_json::json!({ "progenitor_pubkey": "a" }),
+            serde_json::json!({ "graduation_fixture": "true" }),
+            serde_json::json!({ "graduation_fixture": 1 }),
+            Value::Null,
+        ];
+        for properties in unmarked {
+            for stage in NetworkStage::ALL {
+                let answer = MayRead::on(&cells(&properties), stage);
+                assert!(answer.is_err(), "{properties} {stage:?}");
+            }
+        }
+        assert!(MayRead::on(&[], NetworkStage::Simulacra).is_err());
     }
 
     #[test]
@@ -560,8 +644,7 @@ mod tests {
         let mut conn = setup();
         dispatch(&mut conn, &signal("graduation")).expect("projected");
         let output = text(&fixture()["signed"]["outputCid"]);
-        let stage = NetworkStage::Simulacra;
-        let given = live_reaches(&mut conn, stage, &output, "another").expect("a fixture network");
-        assert!(given.is_empty());
+        let given = projected_reaches(&mut conn, &fixture_network(), &output, "another");
+        assert!(given.expect("a query").seen_so_far.is_empty());
     }
 }
