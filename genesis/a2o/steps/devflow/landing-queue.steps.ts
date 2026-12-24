@@ -41,10 +41,12 @@ import {
 import { holdWithoutEpr } from './epr-binary.js';
 import {
   addWorktree,
+  ANY_FILE,
   assertConfined,
   commitChange,
   cutLink,
   devOf,
+  divergedMirror,
   eprWrapper,
   gateCalls,
   holdAfterMove,
@@ -63,12 +65,17 @@ import {
   markers,
   mirrorOnce,
   moveBase,
+  ownIntent,
   p90,
   pathWithout,
+  PIN,
+  pinOffline,
   privateRemote,
   push,
   pushMirror,
   realTool,
+  receiptsOf,
+  settleByHand,
   startLanding,
   TAG,
   wireLink,
@@ -1930,8 +1937,6 @@ interface Recovery {
   rival: Pending;
   merge?: string;
 }
-const PIN = 'tools/fixture-pin';
-const ANY_FILE = ['-c', 'protocol.file.allow=always'];
 const both = (s: State) => Object.values(s.f.devices);
 const sessionOf = (d: Device) => (d.label === 'A' ? 'claude-1' : 'codex-1');
 
@@ -1941,15 +1946,6 @@ function recovery(s: State): Recovery {
 
 function allIntents(d: Device): LandingIntent[] {
   return intents(d, { all: true }).intents;
-}
-
-function ownIntent(d: Device, commit: string): LandingIntent {
-  const change = /^Change-Id: (I[0-9a-f]{40})$/m.exec(
-    must(git(d.repo, ['log', '-1', '--format=%B', commit]), 'read change').stdout
-  )?.[1];
-  const row = allIntents(d).find(x => x.own && x.change === change);
-  assert.ok(row, `device ${d.label} holds no intent for ${commit}`);
-  return row;
 }
 
 async function bothHeard(s: State): Promise<void> {
@@ -1964,46 +1960,8 @@ async function landedOnBoth(s: State, tips: string[]): Promise<void> {
   );
 }
 
-/** The signed verdict of `commit`'s check, read from `owner`'s notes in a clone with no key of its own. */
-async function receipt(s: State, owner: Device, commit: string) {
-  const { readBuildNote } = (await import(
-    pathToFileURL(join(repository, 'genesis/orchestrator/scripts/brit-attest.mjs')).href
-  )) as {
-    readBuildNote: (
-      step: string,
-      commit: string,
-      options: object
-    ) => {
-      state: string;
-      node?: {
-        commit: string;
-        epoch: number;
-        inputsHash: string;
-        success: boolean;
-        agentId: string;
-      };
-    };
-  };
-  const reader = join(s.f.base, `reader-${owner.label}`);
-  if (!existsSync(reader)) must(git(s.f.base, ['init', '-q', reader]), 'receipt reader');
-  must(
-    git(reader, ['fetch', '-q', owner.repo, `+HEAD:refs/heads/seen`, '+refs/notes/*:refs/notes/*']),
-    'carry receipts'
-  );
-  return {
-    reader,
-    read: (at: string) =>
-      readBuildNote('gate:app', at, {
-        buildRefBin: realTool('brit-build-ref'),
-        root: reader,
-        env: env(owner.label === 'A' ? s.f.devices.B : s.f.devices.A),
-      }),
-    commit,
-  };
-}
-
 async function checkReceipt(s: State, owner: Device, commit: string): Promise<string> {
-  const { read } = await receipt(s, owner, commit);
+  const { read } = await receiptsOf(s.f, owner);
   const { state: verdict, node } = read(commit);
   assert.equal(verdict, 'verified', `receipt of ${commit}`);
   assert.ok(node);
@@ -2242,26 +2200,8 @@ When(
     const s = state(this);
     const r = recovery(s);
     const { A } = s.f.devices;
-    const row = ownIntent(A, r.tips.A);
-    // The command takes his word that the commit landed; it does not read the server itself.
     assert.equal(devOf(r.bare.A), r.tips.A);
-    const settle = () =>
-      runSync(
-        [
-          'node',
-          'genesis/orchestrator/landing-intent.mjs',
-          ...['--head', r.tips.A, '--root', A.repo],
-          ...['--settle', String(row.intent), '--change', String(row.change)],
-        ],
-        {
-          cwd: A.repo,
-          env: env(A, {
-            ...identity('A'),
-            ELOHIM_SESSION_ID: sessionOf(A),
-            ELOHIM_SESSION_OWNER_PID: String(process.pid),
-          }),
-        }
-      );
+    const settle = () => settleByHand(A, r.tips.A, sessionOf(A));
     must(settle(), 'settle');
     assert.notEqual(settle().status, 0, 'a landing was settled twice');
     await landedOnBoth(s, Object.values(r.tips));
@@ -2346,12 +2286,7 @@ When(
 Then('a mirror that gained another commit refuses the merge and keeps that commit', function () {
   const s = state(this);
   const r = recovery(s);
-  const copy = copyOfMirror(s, 'diverged');
-  const foreign = must(
-    git(copy, ['commit-tree', `${r.old}^{tree}`, '-p', r.old, '-m', 'foreign'], identity('B')),
-    'foreign commit'
-  ).stdout.trim();
-  must(git(copy, ['update-ref', 'refs/heads/dev', foreign]), 'diverge');
+  const { copy, foreign } = divergedMirror(s.f, r.mirror, r.old);
   const refusal = `mirror head not contained: ${foreign}`;
   assert.deepEqual(refusals(s, String(r.merge), copy), [refusal, refusal]);
   assert.notEqual(pushMirror(s.f, copy, String(r.merge), foreign).status, 0);
@@ -2385,15 +2320,8 @@ Then(
     ];
     assert.equal(signers[0], signers[2]);
     assert.notEqual(signers[0], signers[1]);
-    const { reader, read } = await receipt(s, B, r.tips.B);
-    const refs = must(git(reader, ['for-each-ref', '--format=%(refname)', 'refs/notes']), 'notes');
-    const holding = refs.stdout
-      .split('\n')
-      .filter(ref => ref && git(reader, ['notes', '--ref', ref, 'show', r.tips.B]).status === 0);
-    assert.ok(holding.length > 0);
-    for (const ref of holding) {
-      must(git(reader, ['notes', '--ref', ref, 'copy', '-f', r.tips.B, r.old]), 'copy receipt');
-    }
+    const { read, copy } = await receiptsOf(s.f, B);
+    copy(r.tips.B, r.old);
     assert.equal(read(r.old).state, 'misplaced');
     this.log(JSON.stringify({ signers, tips: r.tips, merge: r.merge }));
   }
@@ -2405,27 +2333,13 @@ Then(
   async function () {
     const s = state(this);
     const r = recovery(s);
-    const { pinOf, submoduleCommand } = (await import(
-      pathToFileURL(join(repository, 'genesis/orchestrator/worktree-prep.mjs')).href
-    )) as {
-      pinOf: (root: string, module: string) => string | null;
-      submoduleCommand: (module: string, from: { main: string }) => string[];
-    };
     const { A, B } = s.f.devices;
     for (const [d, commit] of [
       [A, r.tips.A],
       [B, r.tips.B],
       [A, String(r.merge)],
     ] as const) {
-      const tree = join(d.dir, `pin-${commit.slice(0, 12)}`);
-      must(git(d.repo, ['worktree', 'add', '-q', '--detach', tree, commit]), 'fresh worktree');
-      const run = (argv: string[]) => runSync(argv, { cwd: tree, env: env(d) });
-      const plain = run(['git', ...ANY_FILE, 'submodule', 'update', '--init', '--', PIN]);
-      assert.notEqual(plain.status, 0, 'the source of the pin is still reachable');
-      must(run(submoduleCommand(PIN, { main: d.repo })), 'check out the pin offline');
-      const pinned = pinOf(tree, PIN);
-      assert.match(String(pinned), /^[0-9a-f]{40}$/);
-      assert.equal(must(git(join(tree, PIN), ['rev-parse', 'HEAD']), 'pin').stdout.trim(), pinned);
+      await pinOffline(d, commit);
     }
   }
 );
