@@ -19,13 +19,19 @@ Apply this distinction to the [restaurant](../../../content/elohim-protocol/auto
 
 Declining the camera does not erase someone’s work. If a contributor has yet to claim a network identity, an [unclaimed Contributor Presence](../../../content/elohim-protocol/manifesto.md) can hold attribution and recognition for them. A worker with a claimed identity can also decline video. Depending on the worker’s relationship to the network, value can reach them through continuous settlement or a traditional wage.
 
-Suppose DeShawn teaches a new cook without video. The cook can vouch for the lesson. Bringing that account onto the network is a reconciliation in the reverse direction from paying value out. The people involved must agree on what work to credit before it enters the shared account. The exact agreement process and the effect on voting weight remain open.
+Suppose DeShawn teaches a new cook without video. The cook can vouch for the lesson. Bringing that account onto the network is a reconciliation in the reverse direction from paying value out. The people involved must agree on what work to credit before it enters the shared account. The exact agreement process remains open.
+
+## 2. Governance influence before a claim — author decision
+
+Governance influence accumulates with the contributions credited to an unclaimed Contributor Presence. The contributor can generally exercise that influence on the network once they claim their presence.
+
+Suppose the team agrees to credit DeShawn’s teaching while his presence is still unclaimed. When he claims it, the teaching already counts toward his influence. The claim itself casts no vote.
 
 ## Proposals still under review
 
 | Where the stories disagree | Recommended decision | How a reader could check it |
 | --- | --- | --- |
-| Documented work carries weight in decisions and compensation. Refusing video could make teaching invisible. | Once the contribution is agreed and reconciled, give it the same weight regardless of how it was witnessed. Keep a worker’s basic vote regardless of documentation. Allow a challenge before a disputed count affects pay or a vote. | DeShawn teaches the same skill on two shifts. Only one has a camera. The same accepted contribution earns the same credit. |
+| How should the team weigh work established through different witnesses? | Once the contribution is agreed and reconciled, give it the same weight regardless of how it was witnessed. Keep a worker’s basic vote regardless of documentation. Allow a challenge before a disputed count affects pay or a vote. | DeShawn teaches the same skill on two shifts. Only one has a camera. The same accepted contribution earns the same credit. |
 | The [manager](../../../content/elohim-protocol/autonomous_entity/manager/README.md) sees aggregate information. A collective decision may open a private mediation record. | Give the people involved control of routine disclosure. For a contested appeal, name an independent panel in advance. Require a recorded reason, the smallest relevant excerpt and notice to the parties. Publish the outcome without the file. | Marcus can explain staffing pressure without reading a coworker’s mediation notes. Parties can challenge a disclosure. |
 | [Tanya](../../../content/elohim-protocol/value_scanner/vulnerable_temporary/README.md) needs urgent help. Revealing her location could expose her children. Marcus’s agent has a designated care contact in a different story. | Show saved resources offline. Let Tanya choose the recipient, content and timing of each request. Offer an optional, revocable advance instruction with a named contact and specific trigger. Without one, ask first. A risk score alone gives no permission. | Looking up a shelter sends nothing. Requesting food reveals no address. A cancelled instruction cannot trigger an alert. Check that the neighbor chose Tommy before sending him a warning. |
 | [Sarah’s phone](../../../content/elohim-protocol/public_observer/epic.md) recognizes Emma’s bus before Sarah joins other parents. | Match an expressly selected route on the family device. Show how it got there. Ask separately before sharing anything with other parents. | Declining coordination still lets Sarah follow the agenda and speak. The meeting service never needs Emma’s name. |
