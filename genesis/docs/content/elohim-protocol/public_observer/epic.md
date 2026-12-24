@@ -19,7 +19,7 @@ Except tonight is different. In the corner, barely noticeable, sits a small devi
 
 ### **7:00 PM - The Meeting Begins (But Really Begins)**
 
-Board Chair Johnson calls the meeting to order. As usual, he races through the agenda. But Sarah's phone gently vibrates with a notification from the Observer:
+Board Chair Johnson calls the meeting to order. As usual, he races through the agenda. The Public Observer relays the agenda and the debate. On Sarah’s phone, the family Elohim picks out the part she came for.
 
 ```
 JEFFERSON SCHOOL BOARD - LIVE CONTEXT
@@ -30,9 +30,9 @@ Key claim: "Routes optimized for efficiency"
 Reality check: Efficiency ≠ reliability for families
 ```
 
-Sarah isn't lost anymore. For once, she knows which part of the debate matters. Then she looks down again. *How did it know Emma rides the 17?*
+Last Tuesday, when the bus failed to show, the family Elohim helped Emma arrange a ride. Emma had asked it to stop sending her mother updates every few minutes. “I’ll tell Mom when I get there.” It did, and she did.
 
-A family phone could match a route Sarah chose to a public agenda without ever sending Emma's name to the meeting room. A room that knew which children rode which buses would be a very different bargain. Sarah hasn't been told which happened. She'll need an answer even if she never joins a single coalition.
+That’s how it earned their trust with the school run. Tonight it caught a change buried in a 47-page packet while Sarah was finishing her shift. Only her copy of the agenda says “Emma’s Route 17.” The board has no list of children from the family phones.
 
 ### **7:15 PM - The Developer's Pitch**
 
@@ -65,7 +65,7 @@ Sarah wants to speak but doesn't know how to challenge the developer's numbers. 
 
 ```
 COMMUNITY ALIGNMENT DETECTED
-14 other parents present with bus concerns
+13 other parents offering to coordinate on buses
 3 teachers affected by overcrowding
 2 local farmers who use community garden
 
@@ -76,7 +76,7 @@ education when buses can't handle current load?"
 Signal to coordinate? [Yes] [No]
 ```
 
-She could tap [No] and still walk up to the microphone herself. Tonight she wants company. Sarah hits [Yes] to coordinate about the buses. That tap can't explain how Emma's name got onto the first screen half an hour ago. Suddenly, 14 phones gently pulse. Parents make eye contact. Teachers nod. When public comment opens, they're ready.
+She could tap [No] and still walk up to the microphone herself. Tonight she wants company. Sarah hits [Yes] to coordinate about the buses. Fourteen phones gently pulse. Parents make eye contact. Teachers nod. When public comment opens, they're ready.
 
 ### **7:45 PM - The Values Negotiation**
 
@@ -123,7 +123,11 @@ Sarah's hand goes back up. "Wait. We just heard twenty thousand. Where did four 
 
 Is one figure for Route 17 and the other for the whole district? How many adults actually lose time when a child's ride gets longer? Neither screen says. Before the board can compare those costs with a year of tax revenue, somebody has to show the families counted, the days lost and the wage used to price an hour.
 
-Chen is the first board member to speak. "I move to table pending infrastructure study."
+Chen asks the families’ Elohim for an anonymous report. “Where does traffic back up, and how much earlier would children have to leave home?”
+
+The family Elohim bring back a question of their own. “Can we compare both plans by how often children make the first bell?” A shorter trip on paper would have done Emma little good on either morning the bus never came. Chen adds missed pickups and late arrivals to the study, with results grouped broadly enough to keep individual riders private.
+
+“I move to table pending infrastructure study.”
 
 ### **8:15 PM - The Vote (And The Story)**
 
@@ -162,10 +166,14 @@ Sarah stops at “value_preserved.” The board bought sixty days for a study. N
 Usually, parents flee to their cars, frustrated and confused. Tonight, they cluster, phones out, comparing Observer insights:
 
 "Did you see the tax analysis?"
-"Emma's on Route 17 too?"
+"Did they agree to count missed pickups?"
 "Thursday's coalition meeting—you coming?"
 
-Sarah realizes: This isn't just about tonight. Every meeting, every decision, every value trade-off is now **visible**.
+The study team asks whether a student who missed school would tell the board what happened. The family Elohim brings the invitation home.
+
+“Can I tell them what it was like to wait there?” Emma asks. “I don’t want my stop in the minutes.”
+
+Sarah suggests they write it together. Before anything goes to the board, they’ll read it over and decide what they’re willing to put on the public record.
 
 ---
 
@@ -173,7 +181,7 @@ Sarah realizes: This isn't just about tonight. Every meeting, every decision, ev
 
 ### **6:00 AM - The Morning Story (Not Headlines)**
 
-Sarah wakes not to clickbait, but to clarity. The Observer has woven last night into the community story:
+Sarah wakes not to clickbait, but to clarity. Her family Elohim adds a private reminder below the Observer’s public brief.
 
 ```
 JEFFERSON COMMUNITY MORNING BRIEF
@@ -193,6 +201,11 @@ COMMUNITY RESOURCES AVAILABLE:
 - Garden co-op has surplus produce
 - 3 teachers offering afterschool care swap
 
+```
+
+On Sarah’s phone alone, the family Elohim adds
+
+```
 YOUR FAMILY'S STAKE:
 - Emma's bus route under review
 - Coalition meeting Thursday 7pm
@@ -204,8 +217,8 @@ YOUR FAMILY'S STAKE:
 The Observer isn't alone. It's connected to:
 
 **Family Observers** (from the Shopping Protocol):
-- "Parker family lost 90min to bus delays"
-- "Johnson family saved 45min through carpool"
+- Anonymous travel times by corridor and time of day
+- Missed pickups and late arrivals across participating households
 - Pattern: Transportation is major family pain point
 
 **Workplace Observers** (from Autonomous Entity):
