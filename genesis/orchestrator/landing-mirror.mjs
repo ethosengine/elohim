@@ -25,8 +25,6 @@
 // it, and the mirror stops with the tips as they are then. It does not try again: a forge that moved
 // without a landing is for a person to look at.
 //
-// `--timeout` seconds end the push (default 3600).
-//
 // By hand: node genesis/orchestrator/landing-mirror.mjs [--root <repo>] <remote> <refs/heads/branch>
 // prints one JSON object: { ref, remote, state, local, forge, why? }. Exit 0: `unchanged`,
 // `forwarded` or `already-there`. 3: `stopped`. Nothing calls this by default.
@@ -37,12 +35,12 @@ import { fileURLToPath } from 'node:url';
 const OID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const line = text => String(text ?? '').trim().split('\n').filter(Boolean).slice(-2).join(' | ').slice(0, 400);
 
-/** `run(args)` answers like spawnSync; a test passes its own to move the forge between two steps. */
-export function britRunner(root, timeoutMs = 3_600_000) {
+/** `run(args)` answers like spawnSync, and ends brit after one hour. A test passes its own to move the forge between two steps. */
+export function britRunner(root) {
   const env = { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_NO_REPLACE_OBJECTS: '1' };
   // Set by a hook that calls this, each would aim it at another repository than `root`.
   for (const name of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_INDEX_FILE', 'GIT_OBJECT_DIRECTORY', 'GIT_NAMESPACE']) delete env[name];
-  return args => spawnSync('brit', args, { cwd: root, encoding: 'utf8', timeout: timeoutMs, env });
+  return args => spawnSync('brit', args, { cwd: root, encoding: 'utf8', timeout: 3_600_000, env });
 }
 
 export function mirror({ root, remote, ref, run = britRunner(root) }) {
@@ -101,12 +99,10 @@ export function mirror({ root, remote, ref, run = britRunner(root) }) {
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const args = process.argv.slice(2);
-  const option = (name, fallback) => { const at = args.indexOf(name); return at < 0 ? fallback : args.splice(at, 2)[1]; };
-  const root = resolve(option('--root', resolve(import.meta.dirname, '../..')));
-  const seconds = Number(option('--timeout', '3600'));
-  const answer = args.length === 2 && seconds > 0
-    ? mirror({ root, remote: args[0], ref: args[1], run: britRunner(root, seconds * 1000) })
-    : { state: 'stopped', why: 'usage: landing-mirror.mjs [--root <repo>] [--timeout <seconds>] <remote> <refs/heads/branch>' };
+  const root = resolve(args[0] === '--root' ? args.splice(0, 2)[1] ?? '' : resolve(import.meta.dirname, '../..'));
+  const answer = args.length === 2
+    ? mirror({ root, remote: args[0], ref: args[1] })
+    : { state: 'stopped', why: 'usage: landing-mirror.mjs [--root <repo>] <remote> <refs/heads/branch>' };
   process.stdout.write(`${JSON.stringify(answer)}\n`);
   process.exitCode = answer.state === 'stopped' ? 3 : 0;
 }

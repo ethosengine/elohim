@@ -176,4 +176,5 @@ test('only a full branch ref and a plain remote are taken', t => {
   assert.equal(go({ remote: '--force' }).why, 'name one remote and one full branch ref');
   const cli = (...args) => { const r = spawnSync(process.execPath, [join(import.meta.dirname, 'landing-mirror.mjs'), '--root', local, ...args], { encoding: 'utf8' }); return [r.status, JSON.parse(r.stdout).state]; };
   assert.deepEqual([cli('origin'), cli('origin', REF), cli('origin', REF)], [[3, 'stopped'], [0, 'forwarded'], [0, 'unchanged']]);
+  assert.deepEqual(cli('--timeout', '5', 'origin', REF), [3, 'stopped']);
 });
