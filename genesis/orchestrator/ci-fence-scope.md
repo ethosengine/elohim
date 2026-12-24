@@ -68,6 +68,15 @@ Not covered, because the live decision rests on the same ground:
 
 So a count of admissions holds only as far as they do.
 
+Two readings are too strict, so a count of refusals is too high until they are repaired:
+
+- when this workspace has a usable green of its own, the sibling's row is recorded as refused by the ordinary reuse
+  checks, though none refused it;
+- a typed row that is held, not refused, blocks another sibling's healthy green here. Live reuse treats it as absent.
+
+Three guards are right and have no test of their own: the private `reads` and `closures` maps of the shadow's recipe
+state, and the watched process handed to the tree view's inventory.
+
 A reading prepares no Task. Whether a typed row is bound is known only when the live decision has already worked out
 this gate's native pair, or for the corpus, whose driver is one file. Otherwise the reading is `unobserved`. A gate that
 does not run as a native source-view Task here (`GATE_TASK` or `GATE_SOURCE_VIEW` says so) can bind no typed row, and
