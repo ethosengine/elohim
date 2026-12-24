@@ -5447,7 +5447,8 @@ susan (arc 0, same limit) and jessica (full arc, 2.5 GiB) passed. Arc alone does
 the same step at 10:10Z with the old coordinators at about 1.2 GiB. `arc-shrink-ineffective-memory-soak.md` records that
 arc 0 did not bound memory in a soak, so this row does not propose it.
 
-A higher limit for gertrude and eve is the steward's decision and was asked on 2026-12-24. Node shem had about 65 GiB available.
+The steward approved a higher limit for gertrude and eve on 2026-12-24: 4 GiB each in place of 3, so 2.5 GiB for the conductor.
+Node shem had about 65 GiB available. The raise buys room; it does not explain the peak.
 
 **Done when** the swap defers a peer whose free memory is below a measured need, a stopped rollout shows in the build result,
 and a measurement says what the peak is made of. Trying one coordinator at a time is a cheap first test.

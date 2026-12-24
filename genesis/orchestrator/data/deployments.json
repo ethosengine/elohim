@@ -258,7 +258,8 @@
       },
       "resourceOverride": {
         "cpuLimit": "3750m",
-        "justification": "Situational co-location burn, not a class property: one of the 4 co-located shem conductors CFS-throttled 99.9% of periods AT the 2000m class canonical with usage pinned at the cap (n^2-gossip suspect), starving the 15s-budget batch head-resolve that drives content heal. Temporary until the steady-state burn is profiled \u2014 see $cpuThrottleBumpComment for evidence + restoration condition. 2026-11-03: +750m on the STORAGE side only, conductor pinned; see $storageSplitRaiseComment."
+        "memoryLimit": "4Gi",
+        "justification": "Situational co-location burn, not a class property: one of the 4 co-located shem conductors CFS-throttled 99.9% of periods AT the 2000m class canonical with usage pinned at the cap (n^2-gossip suspect), starving the 15s-budget batch head-resolve that drives content heal. Temporary until the steady-state burn is profiled \u2014 see $cpuThrottleBumpComment for evidence + restoration condition. 2026-11-03: +750m on the STORAGE side only, conductor pinned; see $storageSplitRaiseComment. 2026-12-24: memory 4Gi, approved by the steward; see $memoryRaiseComment20261224."
       },
       "role": "grandma",
       "humanLabel": "gertrude-grandma",
@@ -271,7 +272,8 @@
         "remote"
       ],
       "edgenodeMemoryRequest": "768Mi",
-      "edgenodeMemoryLimit": "3Gi",
+      "edgenodeMemoryLimit": "4Gi",
+      "$memoryRaiseComment20261224": "2026-12-24: edgenodeMemoryLimit 3Gi -> 4Gi, approved by the steward (human:matthew) that day. The conductor's 5/8 share goes from 1920Mi to 2560Mi, the share jessica runs at with a full arc. (a) DISTURBANCE: after Edge 2022 the conductor was OOMKilled about 11:04Z at 1920Mi while its cells came up; eve about 11:06Z. Readings by Ethosengine: the three previous starts peaked at 1.16, 1.49 and 1.21 GiB, and ordinary running read 1.80 GiB on 2026-12-23. The cause is not proven. Diagnosis: backlog steward-device-arrival-open-items row 307. (b) SEAM WE OWN: elohim-storage's coordinator sync, which replaces two coordinators in one go at boot; one at a time is the source cure to try (row 307). (c) RESTORE: 3Gi once a boot that replaces two coordinators peaks under 1.5 GiB on this device. FALSIFIER: the conductor is killed again at 2560Mi, which would mean the growth has no ceiling and this was not missing headroom; then revert and do the design pass first.",
       "edgenodeCpuRequest": "250m",
       "edgenodeCpuLimit": "3750m",
       "conductorCpuLimit": "2250m",
@@ -410,7 +412,8 @@
       },
       "resourceOverride": {
         "cpuLimit": "3750m",
-        "justification": "Situational co-location burn, not a class property: one of the 4 co-located shem conductors CFS-throttled 99.97% of periods AT the 2000m class canonical with usage pinned at the cap (n^2-gossip suspect), starving the 15s-budget batch head-resolve that drives content heal. Temporary until the steady-state burn is profiled \u2014 see $cpuThrottleBumpComment for evidence + restoration condition. 2026-11-03: +750m on the STORAGE side only, conductor pinned; see $storageSplitRaiseComment."
+        "memoryLimit": "4Gi",
+        "justification": "Situational co-location burn, not a class property: one of the 4 co-located shem conductors CFS-throttled 99.97% of periods AT the 2000m class canonical with usage pinned at the cap (n^2-gossip suspect), starving the 15s-budget batch head-resolve that drives content heal. Temporary until the steady-state burn is profiled \u2014 see $cpuThrottleBumpComment for evidence + restoration condition. 2026-11-03: +750m on the STORAGE side only, conductor pinned; see $storageSplitRaiseComment. 2026-12-24: memory 4Gi, approved by the steward; see $memoryRaiseComment20261224."
       },
       "role": "firstwoman",
       "humanLabel": "eve-firstwoman",
@@ -423,7 +426,8 @@
         "remote"
       ],
       "edgenodeMemoryRequest": "768Mi",
-      "edgenodeMemoryLimit": "3Gi",
+      "edgenodeMemoryLimit": "4Gi",
+      "$memoryRaiseComment20261224": "2026-12-24: edgenodeMemoryLimit 3Gi -> 4Gi, approved by the steward (human:matthew) that day. The conductor's 5/8 share goes from 1920Mi to 2560Mi, the share jessica runs at with a full arc. (a) DISTURBANCE: after Edge 2022 the conductor was OOMKilled about 11:06Z at 1920Mi while its cells came up; gertrude about 11:04Z. Readings by Ethosengine: the three previous starts peaked at 1.21, 1.53 and 1.26 GiB. The cause is not proven. Diagnosis: backlog steward-device-arrival-open-items row 307. (b) SEAM WE OWN: elohim-storage's coordinator sync, which replaces two coordinators in one go at boot; one at a time is the source cure to try (row 307). (c) RESTORE: 3Gi once a boot that replaces two coordinators peaks under 1.5 GiB on this device. FALSIFIER: the conductor is killed again at 2560Mi, which would mean the growth has no ceiling and this was not missing headroom; then revert and do the design pass first.",
       "edgenodeCpuRequest": "250m",
       "edgenodeCpuLimit": "3750m",
       "conductorCpuLimit": "2250m",
