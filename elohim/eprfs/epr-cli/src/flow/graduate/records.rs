@@ -88,20 +88,30 @@ pub(super) struct Admitted {
     key: Multikey,
 }
 
+/// One record that gives no voice.
+#[derive(Debug, Clone)]
+pub(super) struct Aside {
+    pub(super) id: BlobCid,
+    /// Who signed it, where the signature was verified.
+    pub(super) signer: Option<Signer>,
+    pub(super) why: SetAside,
+}
+
 /// Admit `candidates`, in the order given, against the requested derivation and its method's
 /// authentic descriptor.
 pub(super) fn admit(
     candidates: &[Raw],
     wanted: &DerivationKey,
     method: Option<&MethodDescriptor>,
-) -> (Vec<Admitted>, Vec<(BlobCid, SetAside)>) {
+) -> (Vec<Admitted>, Vec<Aside>) {
     let mut admitted = Vec::new();
     let mut aside = Vec::new();
     let mut bodies = BTreeSet::new();
     let mut epochs = BTreeSet::new();
     for Raw(bytes) in candidates {
         let id = BlobCid::compute(bytes);
-        let judged = open(bytes, &id).and_then(|(key, record, body)| {
+        let mut signer = None;
+        let judged = open(bytes, &id, &mut signer).and_then(|(key, record, body)| {
             if record.key != *wanted {
                 return Err(SetAside::OtherDerivation);
             }
@@ -124,14 +134,19 @@ pub(super) fn admit(
                 key,
             }),
             Err(SetAside::UnknownEpoch(epoch)) if !epochs.insert(epoch) => {}
-            Err(reason) => aside.push((id, reason)),
+            Err(why) => aside.push(Aside { id, signer, why }),
         }
     }
     (admitted, aside)
 }
 
 /// The signer, the record and the exact body of one note, its signature verified over those bytes.
-fn open(bytes: &[u8], id: &BlobCid) -> Result<(Multikey, DerivationRecord, Vec<u8>), SetAside> {
+/// `verified` names the signer from there on, also when the record itself is then set aside.
+fn open(
+    bytes: &[u8],
+    id: &BlobCid,
+    verified: &mut Option<Signer>,
+) -> Result<(Multikey, DerivationRecord, Vec<u8>), SetAside> {
     let epoch = elohim_epr::cbor::decode(bytes)
         .ok()
         .and_then(|frame| FrameEpoch::deserialize(frame).ok())
@@ -157,6 +172,7 @@ fn open(bytes: &[u8], id: &BlobCid) -> Result<(Multikey, DerivationRecord, Vec<u
     let signer = envelope
         .multikey()
         .map_err(|_| SetAside::SignatureInvalid)?;
+    *verified = Some(Signer::BritKey(hex(signer.as_bytes())));
     let witness = Witness::Attestation {
         epr: EprRef::new(format!("brit-derivation:{id}")),
     };

@@ -1,7 +1,7 @@
 //! §4, rows 1 to 14 and 16, and `unmeasured`.
 
 use elohim_epr::Reach;
-use eprfs_core::{BlobCid, DerivationBasis, KeyInput};
+use eprfs_core::{BlobCid, DerivationBasis, EprRef, KeyInput};
 use serde_json::json;
 
 use super::super::evidence::{CheckState, ClosureCheck, ClosureObject, Contest, KeyTies, Sought};
@@ -10,7 +10,11 @@ use super::super::propose::Moment;
 use super::super::refusal::{Code, Halt};
 use super::super::request::{Request, FIELDS};
 use super::super::{propose_and_keep, NoReader, NoStore};
-use super::world::{action, agent, bound, brit_hex, holochain, output, ties, World, NOON, READS};
+use super::world::{
+    action, adopted, agent, bound, brit_hex, holochain, output, signed, ties, World, CHANNEL, NOON,
+    READS,
+};
+use crate::derivation_note::DERIVATION_EPOCH;
 
 /// The passing request, as the caller's fields.
 fn fields(request: &Request) -> Vec<(&'static str, String)> {
@@ -174,9 +178,16 @@ fn row_04_a_policy_that_is_not_the_spaces_own_or_can_never_be_met_is_invalid() {
 
 #[test]
 fn row_05_a_reach_that_is_narrow_or_already_given_is_not_wider() {
-    let mut world = World::passing();
-    world.request.target_reach = Reach::Intimate;
-    assert_eq!(world.refused().0, Code::NoWiderReach);
+    // From `self`, each of these would be wider, and none is a reach a graduation gives.
+    for narrow in [Reach::Private, Reach::SelfScope, Reach::Intimate] {
+        let mut world = World::passing();
+        world.result_mut().reach = Some(Reach::Private);
+        world.declaration_mut().covers[0].reach = narrow;
+        world.request.target_reach = narrow;
+        let (code, at) = world.refused();
+        assert_eq!(code, Code::NoWiderReach);
+        assert!(at.contains("not a reach a graduation gives"), "{at}");
+    }
 
     // Twice to `community`.
     let mut world = World::passing();
@@ -214,8 +225,11 @@ fn row_07_a_builder_agent_that_is_not_the_signer_conflicts_and_a_label_does_not(
     assert_eq!(world.refused().0, Code::BuilderConflict);
 
     let mut world = World::passing();
-    world.result_mut().builder_label = "builder@host".to_string();
-    world.proposal();
+    // A text that only begins like an agent key is a label too.
+    for label in ["builder@host", "uhCAk is how it starts"] {
+        world.result_mut().builder_label = label.to_string();
+        world.proposal();
+    }
 }
 
 #[test]
@@ -249,6 +263,18 @@ fn row_09_a_counted_persons_key_set_has_to_be_shown_complete() {
     let held = world.roots.get_mut(&action("ana")).expect("Ana's keys");
     held.certificate = None;
     assert_eq!(world.refused().0, Code::ClosureUncertified);
+}
+
+#[test]
+fn row_09_the_actors_and_each_seats_key_set_has_to_be_shown_complete() {
+    for name in ["dov", "eli", "fay", "gus"] {
+        let mut world = World::passing();
+        let held = world.roots.get_mut(&action(name)).expect("the keys");
+        held.certificate = None;
+        let (code, at) = world.refused();
+        assert_eq!(code, Code::ClosureUncertified);
+        assert!(at.contains(action(name).as_str()), "{at}");
+    }
 }
 
 #[test]
@@ -399,12 +425,82 @@ fn what_was_not_read_to_every_source_is_unmeasured() {
     assert_eq!(world.unmeasured().source, "store-b");
 
     let mut world = World::passing();
-    world.head = None;
+    world.heads.clear();
     world.unmeasured();
 
     let mut world = World::passing();
     world.evidence.closure[0].bytes = b"other bytes".to_vec();
     world.unmeasured();
+}
+
+#[test]
+fn a_closure_without_the_requested_input_is_unmeasured() {
+    // Nothing at all, and another input's own whole object.
+    let another = ClosureObject {
+        cid: output("another input"),
+        bytes: b"another input".to_vec(),
+    };
+    for closure in [Vec::new(), vec![another]] {
+        let mut world = World::passing();
+        world.evidence.closure = closure;
+        world.evidence.checks.clear();
+        world.evidence.dependency_records.clear();
+        assert_eq!(world.unmeasured().source, "the input closure");
+    }
+}
+
+#[test]
+fn a_standing_grant_or_contest_without_its_record_is_unmeasured() {
+    let mut world = World::passing();
+    world.grant("g1", holochain("hal"), "gus", true);
+    world.proposal();
+    world.evidence.grants[0].signed.clear();
+    world.unmeasured();
+
+    let mut world = World::passing();
+    world.evidence.contests.push(Contest {
+        signed: Vec::new(),
+        standing: true,
+        reason: "a contest".to_string(),
+    });
+    world.unmeasured();
+}
+
+#[test]
+fn the_records_read_are_the_ones_the_result_and_the_request_name() {
+    // The reader holds the fixture's records at their own addresses and nothing at any other.
+    let mut world = World::passing();
+    world.request.result_action = action("another-result");
+    assert_eq!(world.refused().0, Code::ResultUnnamed);
+
+    let mut world = World::passing();
+    world.result_mut().declaration = Some(action("another-declaration"));
+    assert_eq!(world.refused().0, Code::NoDeclaration);
+
+    type Change = fn(&mut World);
+    let changes: [Change; 2] = [
+        |world| world.declaration_mut().covers[1].graduation_policy = action("another-policy"),
+        |world| world.declaration_mut().covers[1].witness_policy = action("another-policy"),
+    ];
+    for change in changes {
+        let mut world = World::passing();
+        change(&mut world);
+        let (code, at) = world.refused();
+        assert_eq!(code, Code::PolicyInvalid);
+        assert!(at.contains("absent"), "{at}");
+    }
+}
+
+#[test]
+fn the_adopted_head_is_the_results_own_channels() {
+    let mut world = World::passing();
+    world
+        .heads
+        .insert("another".to_string(), adopted("another"));
+    let subject = |world: &World| world.proposal().bundle.draft.subject;
+    assert_eq!(subject(&world), EprRef::new(CHANNEL));
+    world.result_mut().channel = "another".to_string();
+    assert_eq!(subject(&world), EprRef::new("another"));
 }
 
 #[test]
@@ -435,11 +531,36 @@ fn the_passing_case_proposes_what_was_asked_and_found() {
     assert_eq!(bundle.observed_k, 2);
     assert!(bundle.uncounted.is_empty());
     assert_eq!(bundle.draft.blob, Some(output("output")));
-    let first = &bundle.candidate_records[0].0;
-    assert!(bundle
-        .counted
+}
+
+#[test]
+fn the_draft_is_of_the_first_counted_record() {
+    // Strangers' records lie around the counted two, the first of all among them.
+    let mut world = World::passing();
+    let counted_first = world.evidence.records.iter().min().cloned();
+    for n in 0.. {
+        world.reproduces(&format!("stranger-{n}"));
+        if world.evidence.records.last() < counted_first.as_ref() {
+            break;
+        }
+    }
+    let bundle = world.proposal().bundle;
+    let record = |bytes: &[u8]| BlobCid::compute(bytes);
+    let counted = |id: &BlobCid| bundle.counted.iter().any(|entry| entry.record == *id);
+    assert!(!counted(&record(&bundle.candidate_records[0].0)));
+    let first = bundle
+        .candidate_records
         .iter()
-        .any(|entry| entry.record == BlobCid::compute(first)));
+        .map(|raw| record(&raw.0))
+        .find(counted)
+        .expect("a counted record");
+    let made = |name: &&str| {
+        let body = world.body(name, "output", DerivationBasis::Computed);
+        record(&signed(name, DERIVATION_EPOCH, &body)) == first
+    };
+    let signer = ["ben", "cleo"].into_iter().find(made).expect("its signer");
+    assert_eq!(bundle.draft.agent_id, brit_hex(signer));
+    assert_eq!(bundle.draft.subject, EprRef::new(CHANNEL));
 }
 
 #[test]

@@ -23,8 +23,11 @@ pub(super) struct People {
     roots: BTreeMap<ActionHash, Root>,
     /// Each key and every identity it is tied to, by its own ties or by the identity's key set.
     tied: BTreeMap<Signer, BTreeSet<ActionHash>>,
-    /// Each identity and the name of its group: the group's lowest identity in byte order.
+    /// Each identity and the name of its group: the group's lowest identity, in the order of
+    /// [`ActionHash`].
     groups: BTreeMap<ActionHash, ActionHash>,
+    /// Each group with a collective in it, and the groups that collective holds.
+    inside: BTreeMap<ActionHash, BTreeSet<ActionHash>>,
 }
 
 #[derive(Debug)]
@@ -50,6 +53,12 @@ impl People {
                     continue;
                 }
                 let ties = reader.roots_of(&key).whole()?;
+                if ties.proofs.is_empty() && says_something(&ties) {
+                    return Err(Short::new(
+                        key_name(&key),
+                        "the record that shows whose it is was not read",
+                    ));
+                }
                 next_roots.extend(own_ties(&ties));
                 keys.insert(key, ties);
             } else if let Some(root) = next_roots.pop_first() {
@@ -89,13 +98,25 @@ impl People {
                 link
             })
             .chain(tied.values().cloned());
-        let groups = grouped(links);
-        Ok(Self {
+        let mut people = Self {
+            groups: grouped(links),
             keys,
             roots,
             tied,
-            groups,
-        })
+            inside: BTreeMap::new(),
+        };
+        let mut inside: BTreeMap<ActionHash, BTreeSet<ActionHash>> = BTreeMap::new();
+        for (root, held) in &people.roots {
+            if let Some(held) = &held.members {
+                let members = held.members.iter().map(|member| people.group(member));
+                inside
+                    .entry(people.group(root))
+                    .or_default()
+                    .extend(members);
+            }
+        }
+        people.inside = inside;
+        Ok(people)
     }
 
     /// The identity `key` counts as, or why it counts as nobody.
@@ -126,7 +147,14 @@ impl People {
         }
     }
 
-    /// The builder, who must be one person. A key tied to several is still the builder when it
+    /// Whether `root` is a collective: an identity with members, and so no single person.
+    pub(super) fn is_collective(&self, root: &ActionHash) -> bool {
+        self.roots
+            .get(root)
+            .is_some_and(|held| held.members.is_some())
+    }
+
+    /// The builder, one person or one collective. A key tied to several is still the builder when it
     /// created exactly one of them. Two roster rows for the key leave no builder at all.
     pub(super) fn builder(&self, key: &Signer) -> Result<ActionHash, Uncounted> {
         self.person(key).or_else(|reason| {
@@ -153,7 +181,7 @@ impl People {
             .unwrap_or_else(|| root.clone())
     }
 
-    /// The groups `key` is tied to in any way, a right to act included.
+    /// The groups `key` is or was tied to in any way, a right to act included.
     pub(super) fn groups_of(&self, key: &Signer) -> BTreeSet<ActionHash> {
         self.tied
             .get(key)
@@ -163,33 +191,28 @@ impl People {
             .collect()
     }
 
-    pub(super) fn is_tied(&self, key: &Signer, root: &ActionHash) -> bool {
-        self.tied.get(key).is_some_and(|tied| tied.contains(root))
+    /// Whether `key` may act for `root` now: by what its own records say today. A key that an
+    /// identity's key set still lists from before joins people, and gives no authority.
+    pub(super) fn acts_for(&self, key: &Signer, root: &ActionHash) -> bool {
+        self.keys
+            .get(key)
+            .is_some_and(|ties| own_ties(ties).contains(root))
     }
 
-    /// The groups inside `root` when it is a collective, through collectives inside it. Empty for
-    /// a person.
-    pub(super) fn members(&self, root: &ActionHash) -> BTreeSet<ActionHash> {
-        let mut seen = BTreeSet::from([root]);
-        let mut next = vec![root];
-        let mut inside = BTreeSet::new();
-        while let Some(one) = next.pop() {
-            let held = self.roots.get(one).and_then(|held| held.members.as_ref());
-            for member in held.into_iter().flat_map(|held| &held.members) {
-                if seen.insert(member) {
-                    inside.insert(self.group(member));
-                    next.push(member);
-                }
-            }
-        }
+    /// The groups inside `group` when it holds a collective, through collectives inside it. Empty
+    /// for a person.
+    pub(super) fn members(&self, group: &ActionHash) -> BTreeSet<ActionHash> {
+        let mut inside = reached(&self.inside, group);
+        inside.remove(group);
         inside
     }
 
-    /// Everyone excluded with the builder: their group, whoever their group represents or is
-    /// represented by under a standing grant, and every collective that holds them.
+    /// Everyone excluded with the builder: their group, everyone inside it when the builder is a
+    /// collective, whoever their group represents or is represented by under a standing grant, and
+    /// every collective that holds them.
     pub(super) fn side_of(&self, builder: &ActionHash, grants: &[Grant]) -> BTreeSet<ActionHash> {
         let own = self.group(builder);
-        let mut side = BTreeSet::from([own.clone()]);
+        let mut side = self.members(&own);
         for grant in grants.iter().filter(|grant| grant.standing) {
             let grantee = self.groups_of(&grant.grantee);
             let principal = self.group(&grant.principal);
@@ -200,33 +223,35 @@ impl People {
                 side.extend(grantee);
             }
         }
-        for root in self.roots.keys() {
-            if self.members(root).contains(&own) {
-                side.insert(self.group(root));
+        let mut holders: BTreeMap<ActionHash, BTreeSet<ActionHash>> = BTreeMap::new();
+        for (collective, members) in &self.inside {
+            for member in members {
+                let held_by = holders.entry(member.clone()).or_default();
+                held_by.insert(collective.clone());
             }
         }
+        side.extend(reached(&holders, &own));
         side
     }
 
-    /// The first identity of the group named `name` whose complete key set, or complete member
-    /// list, nothing certifies.
-    pub(super) fn uncertified(&self, name: &str) -> Option<String> {
-        self.roots
-            .iter()
-            .filter(|(root, _)| self.group(root).as_str() == name)
-            .find_map(|(root, held)| {
-                let members_open = held
-                    .members
-                    .as_ref()
-                    .is_some_and(|members| members.certificate.is_none());
-                if held.keys.certificate.is_none() {
-                    Some(format!("{root}: its complete key set is not shown"))
-                } else if members_open {
-                    Some(format!("{root}: its complete member list is not shown"))
-                } else {
-                    None
-                }
-            })
+    /// What nothing certifies about `group`, if anything: the complete key set of one of its
+    /// identities, or the complete member list of a collective in it or anywhere inside it.
+    pub(super) fn uncertified(&self, group: &ActionHash) -> Option<String> {
+        let inside = reached(&self.inside, group);
+        self.roots.iter().find_map(|(root, held)| {
+            let own = self.group(root);
+            let members_open = held
+                .members
+                .as_ref()
+                .is_some_and(|members| members.certificate.is_none());
+            if own == *group && held.keys.certificate.is_none() {
+                Some(format!("{root}: its complete key set is not shown"))
+            } else if members_open && inside.contains(&own) {
+                Some(format!("{root}: its complete member list is not shown"))
+            } else {
+                None
+            }
+        })
     }
 
     /// Everyone read, as the bundle carries them.
@@ -290,6 +315,13 @@ fn own_ties(ties: &KeyTies) -> BTreeSet<ActionHash> {
         .collect()
 }
 
+/// Whether an answer about a key asserts anything a record has to show.
+fn says_something(ties: &KeyTies) -> bool {
+    ties.holder != KeyHolder::Member
+        || ties.roster != RosterTie::Unnamed
+        || !own_ties(ties).is_empty()
+}
+
 /// Positive evidence that the key is `root`'s own: it created that identity, or the person's roster
 /// names it by a row both keys signed.
 fn is_shown_to_be(ties: &KeyTies, root: &ActionHash) -> bool {
@@ -297,22 +329,44 @@ fn is_shown_to_be(ties: &KeyTies, root: &ActionHash) -> bool {
         || matches!(&ties.roster, RosterTie::Named { identity: Some(own) } if own == root)
 }
 
-/// Join identities that share a link into groups, and name each by its lowest identity.
+/// Join identities that share a link into groups, and name each group by its lowest identity: the
+/// first in the order of [`ActionHash`], which is the order of the printed text.
 fn grouped(links: impl Iterator<Item = BTreeSet<ActionHash>>) -> BTreeMap<ActionHash, ActionHash> {
-    let mut groups: Vec<BTreeSet<ActionHash>> = Vec::new();
-    for mut link in links {
-        let (touching, mut apart): (Vec<_>, Vec<_>) = groups
-            .into_iter()
-            .partition(|group| !group.is_disjoint(&link));
-        link.extend(touching.into_iter().flatten());
-        apart.push(link);
-        groups = apart;
+    let mut beside: BTreeMap<ActionHash, BTreeSet<ActionHash>> = BTreeMap::new();
+    for link in links {
+        let Some(first) = link.first().cloned() else {
+            continue;
+        };
+        for root in link {
+            let others = beside.entry(first.clone()).or_default();
+            others.insert(root.clone());
+            beside.entry(root).or_default().insert(first.clone());
+        }
     }
     let mut named = BTreeMap::new();
-    for group in &groups {
-        if let Some(name) = group.first() {
-            named.extend(group.iter().map(|root| (root.clone(), name.clone())));
+    // The keys come in order, so the first of a group that is met is its lowest.
+    for name in beside.keys() {
+        if !named.contains_key(name) {
+            let group = reached(&beside, name).into_iter();
+            named.extend(group.map(|root| (root, name.clone())));
         }
     }
     named
+}
+
+/// `from`, and everything reached from it by following `steps`.
+fn reached(
+    steps: &BTreeMap<ActionHash, BTreeSet<ActionHash>>,
+    from: &ActionHash,
+) -> BTreeSet<ActionHash> {
+    let mut seen = BTreeSet::from([from.clone()]);
+    let mut next = vec![from];
+    while let Some(one) = next.pop() {
+        for step in steps.get(one).into_iter().flatten() {
+            if seen.insert(step.clone()) {
+                next.push(step);
+            }
+        }
+    }
+    seen
 }

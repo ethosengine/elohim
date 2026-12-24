@@ -57,8 +57,8 @@ pub trait EvidenceReader {
     /// Everything `sources` hold that bears on `derivation` or its input closure.
     fn evidence(&self, sources: &[String], derivation: &DerivationKey) -> Reading<Evidence>;
     fn membership(&self, space: &ActionHash, member: &ActionHash) -> Reading<Membership>;
-    /// The head the result's release channel has adopted.
-    fn adopted_head(&self) -> Reading<Option<AdoptedHead>>;
+    /// The head that `channel`, the result's own release channel, has adopted.
+    fn adopted_head(&self, channel: &str) -> Reading<Option<AdoptedHead>>;
 }
 
 /// Reads which keys and which people belong together.
@@ -88,6 +88,8 @@ pub struct ResultRecord {
     pub signer: AgentKey,
     /// The declaration it names. A record signed before the field existed names none.
     pub declaration: Option<ActionHash>,
+    /// The release channel it was published on, `channelId`.
+    pub channel: String,
     pub artifact_class: String,
     pub reach: Option<Reach>,
     pub artifacts: Vec<ArtifactClaim>,
@@ -153,9 +155,14 @@ pub struct Evidence {
     pub heads: Vec<SourceHead>,
     /// Candidate records of the derivation: brit derivation notes, as received.
     pub records: Vec<Vec<u8>>,
-    /// The input closure as the material it is rebuilt from.
+    /// The input closure as the material it is rebuilt from. A reader answers [`Reading::Whole`]
+    /// only after it rebuilt the closure from exactly this material, every pinned version included.
+    /// Graduation itself checks that each object is what its address says and that the requested
+    /// input is among them; it does not walk the tree.
     pub closure: Vec<ClosureObject>,
-    /// Every check that closure holds. A record about one says nothing about how many there are.
+    /// Every check that closure holds. A record about one says nothing about how many there are, so
+    /// a reader answers [`Reading::Whole`] only after it derived this list from the rebuilt closure.
+    /// An empty list says that the closure holds no check.
     pub checks: Vec<ClosureCheck>,
     /// The signed records that settle or contest those checks.
     pub dependency_records: Vec<Vec<u8>>,
@@ -216,7 +223,8 @@ pub struct Grant {
     pub signed: Vec<u8>,
 }
 
-/// A person's or collective's standing in the space (link d), with the record that shows it.
+/// A person's or collective's standing in the space (link d), with the record that shows it. Only
+/// `NotAMember` has no record to show.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Membership {
     pub standing: MemberStanding,
@@ -255,7 +263,7 @@ pub struct KeyTies {
     /// The identities a standing binding lets it act for. A right to act, not an identity.
     pub bindings: BTreeSet<ActionHash>,
     pub roster: RosterTie,
-    /// The signed records these answers were read from.
+    /// The signed records these answers were read from. A tie without one is not a whole answer.
     pub proofs: Vec<Vec<u8>>,
 }
 

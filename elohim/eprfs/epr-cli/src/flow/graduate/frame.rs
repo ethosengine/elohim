@@ -1,7 +1,8 @@
 //! The bundle and the decision: what a proposal writes (the contract's §5 and §6).
 //!
-//! Both are canonical DAG-CBOR at epoch 1. Every list is sorted by the encoded bytes of its items
-//! and holds no item twice, so two readers of the same evidence write the same bytes. CIDs and
+//! Both are canonical DAG-CBOR at epoch 1. Every list is in the order of its items' encoded
+//! DAG-CBOR bytes, so a shorter text or byte string comes before a longer one, and holds no item
+//! twice, so two readers of the same evidence write the same bytes. CIDs and
 //! hashes are text, the form the rest of the record uses; signed records are byte strings, kept as
 //! received.
 

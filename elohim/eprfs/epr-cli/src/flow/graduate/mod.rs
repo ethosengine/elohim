@@ -201,7 +201,7 @@ impl EvidenceReader for NoReader {
         unread("the space's memberships")
     }
 
-    fn adopted_head(&self) -> Reading<Option<AdoptedHead>> {
+    fn adopted_head(&self, _channel: &str) -> Reading<Option<AdoptedHead>> {
         unread("the release channel's adopted head")
     }
 }
