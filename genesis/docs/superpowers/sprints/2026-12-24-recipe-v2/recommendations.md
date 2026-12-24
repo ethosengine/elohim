@@ -1,0 +1,55 @@
+---
+id: recipe-v2-coherence-2026-12-24
+status: review
+---
+
+# What a person can refuse
+
+A camera covers both the fryer and the register. Maria agrees to document her teaching. Her coworker says no. Moving the coworker off the shift would make consent cost a day’s pay.
+
+These recommendations need author review. They grant no new authority to software, councils or managers.
+
+| Where the stories disagree | Recommended decision | How a reader could check it |
+| --- | --- | --- |
+| The [restaurant](../../../content/elohim-protocol/autonomous_entity/epic.md) promises that cameras never record, then describes safety recordings. The [worker](../../../content/elohim-protocol/autonomous_entity/worker/README.md) controls the use of footage. | Default to local observation with no retained video. Keep a shared camera off when a person in view declines. Treat stored safety clips as a separate proposal. Before enabling it, specify who may request, view and delete a clip and when it expires. | Both workers keep their stations. A manager cannot replay the shift. A safety complaint can proceed without a clip. |
+| Documented work carries weight in decisions and compensation. Refusing video could make teaching invisible. | Give a learner’s confirmation or peer testimony the same weight as a camera-supported account of the same work. Keep a worker’s basic vote regardless of documentation. Allow a challenge before a disputed count affects pay or a vote. | DeShawn teaches the same skill on two shifts. Only one has a camera. The same accepted contribution earns the same credit. |
+| The [manager](../../../content/elohim-protocol/autonomous_entity/manager/README.md) sees aggregate information. A collective decision may open a private mediation record. | Give the people involved control of routine disclosure. For a contested appeal, name an independent panel in advance. Require a recorded reason, the smallest relevant excerpt and notice to the parties. Publish the outcome without the file. | Marcus can explain staffing pressure without reading a coworker’s mediation notes. Parties can challenge a disclosure. |
+| [Tanya](../../../content/elohim-protocol/value_scanner/vulnerable_temporary/README.md) needs urgent help. Revealing her location could expose her children. Marcus’s agent has a designated care contact in a different story. | Show saved resources offline. Let Tanya choose the recipient, content and timing of each request. Offer an optional, revocable advance instruction with a named contact and specific trigger. Without one, ask first. A risk score alone gives no permission. | Looking up a shelter sends nothing. Requesting food reveals no address. A cancelled instruction cannot trigger an alert. Check that the neighbor chose Tommy before sending him a warning. |
+| [Sarah’s phone](../../../content/elohim-protocol/public_observer/epic.md) recognizes Emma’s bus before Sarah joins other parents. | Match an expressly selected route on the family device. Show how it got there. Ask separately before sharing anything with other parents. | Declining coordination still lets Sarah follow the agenda and speak. The meeting service never needs Emma’s name. |
+| The [mutual](../../../content/elohim-protocol/autonomous_entity/mutual/epic-elohim-mutual.md) promises an audit. A migrant in [Global Orchestra](../../../content/elohim-protocol/global-orchestra.md) wants to share skills. Both could expose a private history. | Publish aggregate patterns. Show individuals which evidence a reviewer or prospective employer requests and why. Let a nurse show a qualification without publishing a journey. | A neighbor can question settlement patterns without seeing a roof claim. A clinic can verify a skill without learning a home address. |
+
+## What the author settled
+
+A council can reverse an agent’s decision on appeal. The circumstances matter. In [Marcus’s case](../../../content/elohim-protocol/governance/epic.md), the council weighs the warning signs, the privacy intrusion and the choice of a designated care contact. It upholds that alert. A reversal after disclosure could change future conduct but could never make the recipient forget.
+
+## A note for the next editor of Ms. Johnson’s story
+
+Keep the meal the same. She paid $9.99 and now pays $8.99. Her dollar matters. Ask who paid it.
+
+A grower can keep the tomatoes cheap by paying pickers too little. A neighbor can pay for the runoff. A shopper on a pension can get charged a premium for refusing both bargains. Let workers, growers, neighbors and diners tell those stories and compare their accounts. The truest price they can agree on changes when someone brings evidence of a cost they missed.
+
+Keep a floor under the diner and the people who made lunch. Show the farm payment, the wage, the share of former profits kept locally and the contribution from the senior meal fund. When the fund covers a gap, Ms. Johnson can choose the meal she believes in. If many kitchens insist on those terms, suppliers have a reason to extend them to growers beyond the network. Check whether those outside growers actually benefit before claiming the market changed.
+
+Two meals weekly for 52 weeks cost $934.96. The $900 example divides a separate pool after inputs, rent and utilities. This interpretation preserves the 60/30/10 comparison and leaves room to pay the farm. It is an illustration. A feasibility check would need sales volume, paid hours, supplier bills, overhead and the former shareholder distribution.
+
+### Which dollars are the workers dividing?
+
+The author delegated the choice of a defensible meal price. The accounting treatment is my proposal for review. The [individual](../../../content/elohim-protocol/autonomous_entity/customer/scenarios/individual.feature) and [community](../../../content/elohim-protocol/autonomous_entity/customer/scenarios/community.feature) examples now use the same post-cost pool. The earlier community example assigned 30% of all revenue to programs. That left no way to pay suppliers once the other two percentages were included.
+
+The restaurant epic also describes a 40/30/20/10 vote that includes network support. Keep the 60/30/10 example as a budgeting exercise. Reserve the four-way vote for a surplus after wages and operating costs, if the workers agree. Label the period and the base in both accounts. Never allocate the same money twice. The epic’s 20% competitive discount is a separate ambition. The special in the customer story falls by about 10%.
+
+### Two more checks before a pilot
+
+Make emergency information available without a token balance. Tanya’s safety should never depend on whether someone witnessed her work. Show a household what support is actually funded before offering to cover a purchase. A scarce meal fund needs a public rule for shortfalls and a private way to request help.
+
+For Gertrude, start the recovery clock when she asks for help. Include time waiting for people. Report the time spent on the phone separately. Under that rule the twenty-minute wait misses the five-minute goal, even if the steps on screen take four minutes. Keep the story as a test case until the author settles the timing.
+
+## When a person refuses help or challenges a ruling
+
+The [Protocol Manifesto](../../../content/elohim-protocol/manifesto.md) leaves an exception to ordinary refusal under attack. The [Justice Manifesto](../../../architecture/justice-manifesto.md) asks who can defend you when your own counsel judges your conduct. The author settled the power to reverse a decision. The following choices remain proposals.
+
+* Keep a person’s right to turn off a camera independent of their ability to describe care. Let the person who received the care confirm it privately if they choose. Do not require a second person to make a private record of your own day.
+* Treat an attack declaration as a decision someone must defend. Record who made it, the evidence, what protective action it permits and when it expires. Require independent review for extension. Keep the constitutional rule on higher-layer review during an attack separate from any permission to disclose a person’s location.
+* Give the person contesting a judgment a defender independent of the decision under review. Keep a common record of the challenge and the ruling. On reversal, name who must correct the result and show the affected person what changed. If private information already reached another person, explain what can still be repaired.
+
+For the restaurant, prefer the proposal with an identified operating entity, ordinary payroll and a separate record of care. Before anyone starts a shift, name who is responsible for wages, kitchen safety and complaints. Neither an app nor the popularity of a meal answers those questions.

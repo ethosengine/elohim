@@ -5,6 +5,8 @@ status: review
 
 # What a reader can decide before joining
 
+> **December 24 follow-up** — The [continuation](continuation.md) supersedes the counts, seeder hold and open decisions below. This first report and inventory describe the earlier trial.
+
 A writer may want to share a chapter and still balk at handing an AI agent authority over a common resource. In [Values Forward](../../../content/elohim-protocol/values-forward.md), the writer now learns about that prospect before we ask for the page. A human council could reverse a decision or dismiss an agent. That would give the council no right to allocate the resource itself.
 
 Both comparison readers could explain the distinction. Both paused when the book gave way to land rent. A third reader asked who could act if the council dismissed the last qualified agent. The text leaves that question open. It also leaves the rates for returning shared value and the availability of working safeguards to be established before anyone joins.
