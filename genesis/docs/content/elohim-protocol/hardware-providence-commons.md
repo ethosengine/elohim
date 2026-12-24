@@ -9,9 +9,9 @@ companion_to:
   - genesis/docs/content/elohim-protocol/hardware-spec.md
 cites:
   - "observability-epic | the sibling proof epic that answers this one's first refusal: where the network's telemetry lives, who holds the aggregate, and the operator's bands applied to observation | path: genesis/docs/content/elohim-protocol/observability/epic.md"
-  - "hardware-spec | the physical form-factor, participation, power, serviceability, and sustainability vision whose cybernetic proof obligations this companion makes explicit | sha256:b0400feead19f37f | status: stale — target content moved on; re-verify | path: genesis/docs/content/elohim-protocol/hardware-spec.md"
-  - "resilience-protocol-spec | the operator-as-household-complexity-collapse canon and live-versus-gap substrate assessment this epic extends from digital resilience into physical care | sha256:396d7d7a2b8b354c | path: genesis/docs/content/elohim-protocol/resilience/README.md"
-  - "values-forward | the strict owned-by-no-one, non-extractive, structurally unenclosable commons claim this rack proof must earn rather than merely repeat | sha256:58f62ae2be4a704a | status: stale — target content moved on; re-verify | path: genesis/docs/content/elohim-protocol/values-forward.md"
+  - "hardware-spec | the physical form-factor, participation, power, serviceability, and sustainability vision whose cybernetic proof obligations this companion makes explicit | sha256:230d54b7e8ad2df2 | path: genesis/docs/content/elohim-protocol/hardware-spec.md"
+  - "resilience-protocol-spec | the operator-as-household-complexity-collapse canon and live-versus-gap substrate assessment this epic extends from digital resilience into physical care | sha256:9668b4d05452825f | path: genesis/docs/content/elohim-protocol/resilience/README.md"
+  - "values-forward | the strict owned-by-no-one, non-extractive, structurally unenclosable commons claim this rack proof must earn rather than merely repeat | sha256:17bce15c62d8dd7b | path: genesis/docs/content/elohim-protocol/values-forward.md"
   - "observer-protocol | the witness-not-surveillance privacy posture governing source-proximate hardware, energy, presence, and location observations | sha256:19be3eea323ecd8b | path: genesis/docs/content/elohim-protocol/observer-protocol.md"
   - "observation-event-layer-design | the raw-observation to durable-attestation graduation boundary that keeps telemetry off the DHT while preserving consequential proof | sha256:2b8d214094200bb6 | path: genesis/docs/content/elohim-protocol/architecture/2026-05-11-observation-event-layer-design.md"
   - "requests-offers-application-design | the cooperative procurement, logistics, fulfillment, and commons-allocation composition reused for parts and service | sha256:321ac092b956fe8e | path: genesis/docs/content/elohim-protocol/architecture/applications/requests-offers-application-design.md"
@@ -222,7 +222,15 @@ evidence, not merely an action-name allowlist.
 
 ## 5. The First Proving Story: A Failing SSD
 
-One end-to-end SSD story forces almost every seam into honest composition.
+Suppose the household has already authorized the purchase of a replacement
+drive. The technician arrives with the right part at the agreed hour. Can the
+household still say no at the door?
+
+Yes. The order commits money. The household decides who comes in. And even
+after the technician has installed the drive, the household needs proof that
+the copies it promised to keep are safe again.
+
+Here is what the rack must be able to show at each step.
 
 1. The device authors calibrated SMART and error observations near the drive.
 2. The operator distinguishes a changing observation from the durable hardware
@@ -244,9 +252,11 @@ One end-to-end SSD story forces almost every seam into honest composition.
    a time and place; it does not prove authorization, work, or completion.
 10. The household grants physical entry. The removed drive and replacement
     drive cross explicit custody boundaries.
-11. Work and modification Events record the replacement. A re-probe validates
-    component identity, health, temperature, capacity, boot continuity, and
-    restored quilt commitments.
+11. Work and modification Events record the replacement. The operator probes
+    again to verify component identity, health, temperature, capacity and boot
+    continuity. It also checks whether the rack holds the promised copies in
+    the right places. If the drive boots but the quilt still falls short, the
+    operator must report the gap and escalate recovery.
 12. The old drive follows a governed branch: investigate under sealed custody,
     securely erase for reuse, witness physical destruction, or transfer to a
     qualified recycler.
@@ -413,8 +423,13 @@ progressively less rent extracted.
 
 ### The commons steward is a founding intent, not a blank
 
-The _shape_ of a commons-treasury authority is an open engineering question;
-its _intent_ is not. The protocol's founding wager is that executive
+Suppose the repair agreement directs a share to a commons treasury for
+replacement parts. Who can commit those funds to the next purchase? The
+household's permission to spend its own money on a drive cannot answer that
+question. We have yet to settle how a treasury will grant and verify that
+authority.
+
+The protocol's founding wager is that executive
 stewardship of commons value is exercised by the elohim—distributed,
 constitution-bound agents woven into the economy's runtime fabric—precisely
 because such an agent has no subsistence of its own to defend. Constructed from
@@ -443,19 +458,22 @@ category error before it is an injustice. This project makes no exception of
 itself: it is a product of the commons and exists in service to it, owned by no
 one, including its authors.
 
-This is the sense in which the protocol must be _self-sealing_—its promise kept
-by delivery, not by declaration. The floor (the dignity and provision every
-person is owed) and the ceiling (the limits on power and accumulation) must
-arrive in-kind: as real, distributed, negotiated, interpretable capability. The
-floor is owed to each person and cannot be voted away by any majority; the
-ceiling and the arrangements above the floor are what people negotiate, and the
-test of their legitimacy is whether the vast majority of humanity would choose
-to live within them. Where the protocol falls short, the remedy is not a fixed
-rule but a discipline: under the same human and constitutional floors, the
-substrate uses its witnessed observations to keep evolving toward the broadest
-and most inclusive account of human thriving and agency it can hold—bounded by
-our ecological and interpersonal limits, and informed by our own wisdoms and
-natures rather than any single author's design.
+We call the protocol _self-sealing_ only if it delivers what it promises.
+A person owed provision must receive it. A limit on accumulated power must
+actually restrain the powerful. Both promises must come with real power to
+act, distributed among people who can understand it and negotiate its use.
+
+The dignity and provision owed to each person form the floor. No majority
+can vote it away. People negotiate the ceiling on power and accumulation,
+and the arrangements above the floor. Would the vast majority of humanity
+choose to live within those terms? That is the test of their legitimacy.
+
+When we fall short, no fixed rule can tell us everything we need to learn.
+Under the human and constitutional floors, the substrate must keep revising
+its account of human thriving and agency in light of what it witnesses.
+We seek the broadest, most inclusive account our ecological and interpersonal
+limits allow. It must draw on our own wisdoms and natures. No single
+author can design it for us.
 
 Open questions therefore remain explicit at the level of mechanism: the
 first-class authority shape of a commons treasury, mutual-credit clearing,

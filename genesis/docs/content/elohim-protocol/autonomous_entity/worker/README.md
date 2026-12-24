@@ -176,7 +176,7 @@ As EAE entities multiply, workers participate in building parallel economy. Mari
 
 - **Community Investment Mechanics**: Local investment pool ($50K for ChickenMax acquisition) comes from community members seeking moderate returns plus social benefit. Investment earns fixed return, not equity ownership. Protects workers from investor pressure to maximize profit.
 
-- **Sustainable Business Model**: The math works because extraction stops. Same revenue, same costs, but value circulates instead of extracting. Workers earn 60% more, business remains viable, community benefits. Not charity—better model.
+- **Sustainable Business Model**: A worker who made $11 an hour and now earns the $18 minimum gets a raise of about 64%. Maria’s $28 rate is different. The network development pool funds her transition role as Lead Steward. Once that support ends, can the restaurant still pay the team fairly and keep lunch affordable? Compare payroll for actual hours worked with sales, operating costs and the money that used to go to outside owners.
 
 ### Labor Relations
 - **Power Rebalancing Without Antagonism**: Transformation doesn't eliminate managers—it transforms relationship. Coordination is still needed. Expertise still matters. But power flows from democratic consent, not hierarchical position. Conflict resolution through transparent process, not managerial fiat.

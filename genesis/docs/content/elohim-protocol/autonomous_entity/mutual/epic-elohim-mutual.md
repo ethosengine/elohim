@@ -44,11 +44,11 @@ You have your one house. Your one body. Your one data point. You're structurally
 
 **But Elohim flips this.**
 
-The Observer protocol sees actual behavior—not self-reported questionnaires, not credit scores as proxy, but real care patterns, real maintenance habits, real community support structures. REA tracks actual resource flows—not guesses about income or assets, but verified economic events. Attestation chains provide cryptographic evidence of what happened.
+Take your roof. A table can tell an insurer how often roofs that old fail in a storm. You know you had yours repaired last spring. Can you prove it when the adjuster calls?
 
-When a traditional insurer prices a policy, they're using 20th century actuarial models and proxy data.
+Let's be clear about what we're asking you to live with. The Elohim observers *do* witness, audit, and attest. They see. The stream goes to your node. A physical switch lets you turn the camera off. You choose which stories to share. Your agents negotiate on your behalf within the constitutional limits of the network.
 
-When Elohim prices the same risk, it *actually knows*.
+Observer can witness the maintenance, the care you give and the support your neighbors bring. REA records verified economic events. Together they can give you evidence of the repair that *you* hold and can bring to a claim. They give the mutual a better basis for assessing risk than a guess from your credit score. Nobody knows whether the next storm will take your roof.
 
 The information asymmetry doesn't just level. It inverts.
 
@@ -76,7 +76,7 @@ Disaster-prone area? The network doesn't pretend you don't exist. It coordinates
 
 **The pattern:** individual premiums become collective investment in a world where the risks themselves diminish. Cars fund transit. Fire premiums fund sprinklers. Disaster premiums fund resilience and relocation. Risk pools don't just absorb loss—they build a safer everything.
 
-**And when the accidents happen anyway—because they do, because that's life—you're indemnified.**
+**And when the accidents happen anyway—because they do, because that's life—the mutual pays what your coverage promises.**
 
 The crisis doesn't sever you from the network. It activates it. The Bob Parr adjuster advocates for you. The REA ledger shows your history of contribution to the pool. The community that helped you mitigate risk now helps you recover from what couldn't be mitigated.
 
@@ -94,7 +94,7 @@ The Elohim adjuster:
 
 - **Cannot profit from denial.** There are no shareholders demanding returns. The mutual's surplus stays in reserves or returns to members.
 
-- **Has access to the same information the member has.** No asymmetry to exploit. The Observer protocol and REA ledger are transparent to all parties.
+- **Works from the same claim evidence you can inspect.** If the adjuster relies on an attestation about your roof, you can see it too.
 
 - **Is constitutionally bound to interpret coverage generously within terms.** "Love as flourishing" operationalized, in the covenantal sense of *chesed* (loyal love that reads the terms generously): when ambiguity exists, resolve toward making the member whole.
 
@@ -167,7 +167,9 @@ Event: Claim Settlement
   Adjuster-reasoning: [constitutional-interpretation-log]
 ```
 
-The ledger is transparent. Anyone can audit the pattern of claims, settlements, denials. Systemic bias becomes visible. The "Bob Parr metrics"—adjusters who consistently interpret generously—become a feature, not a bug.
+Anyone can audit patterns of claims, settlements and denials. Did the mutual routinely pay less for the same damage in one neighborhood? That's a question for all of us. That comparison can expose systemic bias. The "Bob Parr metrics"—adjusters who consistently interpret generously—become a feature, not a bug.
+
+The Martinez family and their adjuster can inspect the evidence behind that settlement. If the family disputes it, who else gets to see their evidence? The mutual still owes members that answer.
 
 ---
 
@@ -179,7 +181,7 @@ Elohim Mutual doesn't stand alone. It's made possible by infrastructure develope
 Without Shefa, there's no way to collect premiums, hold reserves, or settle claims outside the legacy banking system. Shefa's mutual credit enables premium payment in network currency. The commons pool pattern holds reserves in constitutional trust. REA event logging makes every premium and settlement auditable. Elohim Mutual is, at its core, a Shefa application—economic coordination for risk.
 
 **Observer Protocol provides the information advantage.**
-Without Observer, we're just another insurer guessing at risk from proxy data. Observer gives us *actual* behavioral attestations—care patterns, maintenance habits, community support structures. But let's be clear: the Elohim observers *do* witness, audit, and attest. They see. This isn't "no surveillance"—it's surveillance redeemed. The difference is *where the data lives* and *who it serves*. Observer streams to your node, not a corporate server. Your Elohim agents negotiate with the constitutional network on your behalf, within the foundational trust and values that center the protocol. The witnessing serves you. The attestation chains provide cryptographic evidence for claims verification, replacing adversarial investigation with transparent proof—proof that *you* hold, that *you* control, that works for *you* when you need it.
+Remember the roof. What you bring to the adjuster is a chain of attestations, cryptographic evidence of what the Observer witnessed. The stream stays on your own network. That's the wager behind what we call *surveillance redeemed*. Where does the evidence live? Who holds it? Who does it serve?
 
 **Qahal (Community Governance) provides the decision-making infrastructure.**
 Without Qahal, coverage decisions would be made by... whom? Executives? Elohim Mutual has no executives. Qahal's graduated governance model lets coverage decisions flow to the appropriate level—individual choices about deductibles, community choices about what to pool locally, network-level decisions about catastrophic coverage. The deliberation patterns (Loomio/Polis-inspired) prevent both mob rule and technocratic capture.
@@ -241,7 +243,7 @@ AI agents bound by constitutional constraints to process claims with member advo
 Risk assessment and claims verification using Observer protocol attestation chains—witnessing that streams to your node and serves your interests—rather than proxy data or credit scores.
 
 ### Feature: REA Claims Ledger
-Full economic event tracking for premiums, claims, settlements, and reserves with network-wide transparency and auditability.
+Track every premium, claim, settlement and reserve movement so the whole network can audit how the mutual handles its members' money.
 
 ### Feature: Mutual Credit Settlement
 Integration with Shefa mutual credit for premium collection and claims payment, with fiat bridge for legacy economy interface.

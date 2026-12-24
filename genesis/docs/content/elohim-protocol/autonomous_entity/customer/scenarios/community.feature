@@ -18,13 +18,13 @@ Feature: Community Institution Participation and Wealth Circulation for Customer
     And customer participation shapes community economic development
 
   Scenario: Customer spending circulates wealth in neighborhood economy
-    Given Ms. Johnson spends $900 annually at democratic ChickenMax/Maria's Kitchen
-    And multiply her spending by hundreds of neighborhood customers
-    When democratic ownership ensures value circulates locally instead of extracting
-    Then $540 of her spending goes to workers who spend in neighborhood
+    Given Ms. Johnson spends about $935 a year on two $8.99 meals a week at ChickenMax/Maria's Kitchen
+    And hundreds of neighbors also eat there regularly
+    When the restaurant shows how it allocates a $900 pool after paying suppliers, rent and utilities
+    Then $540 goes to wages and benefits for workers who spend in the neighborhood
     And $270 supports community programs benefiting neighbors
     And $90 funds environmental stewardship protecting local health
-    And aggregate customer spending ($200K+ annually from regulars) massively benefits community
+    And the restaurant accounts separately for gross spending of $200K or more a year from regulars
     And community_elohim documents wealth circulation vs. previous corporate extraction
 
   Scenario: Customer participates in community stakeholder governance processes
@@ -80,7 +80,7 @@ Feature: Community Institution Participation and Wealth Circulation for Customer
   Scenario: Customer benefits from community programs funded by democratic value distribution
     Given corporate extraction left minimal resources for community benefit
     And neighborhood needed senior support, youth employment, community space
-    When democratic businesses allocate 30% of revenue to community programs
+    When the workers allocate 30% of the pool remaining after suppliers, rent and utilities to community programs
     Then Ms. Johnson accesses subsidized senior meals (sliding scale pricing)
     And neighbors' youth gain employment with dignity and ownership pathway
     And community space is available for organizing and mutual aid

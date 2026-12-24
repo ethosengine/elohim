@@ -118,7 +118,9 @@ operation remain intact.
    and any approved change. The tool checks for processes holding
    `conductor.db` before opening it. That check cannot prevent a restart
    between the check and the write.
-3. Review the `unblock` preview with the exact `--cell` selector. Without
+3. Review the `unblock` preview with the exact `--cell` selector. Use
+   `<dna>:<agent>` with both full hashes from the block, DNA first.
+   Check the syntax with `"$DBTOOL_BIN" unblock --help`. Without
    `--yes` it prints the matching rows and count without deleting them.
    A wildcard selects every blocked agent in that DNA. Stop if the scope
    differs from the household’s decision.

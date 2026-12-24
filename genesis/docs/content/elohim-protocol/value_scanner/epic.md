@@ -8,7 +8,9 @@
 
 Tuesday afternoon, 3:45 PM. Ten-year-old Tommy Parker stands in the produce aisle of his neighborhood corner store, holding his phone over a container of strawberries. The phone vibrates gently: *"Emma will love these! +5 care bonus for thinking of sister."*
 
-This simple moment—a child considering his sister while shopping—represents something revolutionary. Not because of the technology involved (it's just a smartphone and QR codes), but because of what it makes visible: care has become computable, valuable, and exchangeable.
+Imagine a Tuesday in a family pilot. The Parkers are showing us what we'd like to build. Their phone screens and the pilot costs in this story are examples.
+
+Tommy thought of Emma. It took a second. A smartphone and a QR code can put that moment in the family’s account, where the price of the strawberries used to be the only thing that showed up. Now the family can count a kindness, recognize its value and return it.
 
 Tommy doesn't know he's participating in an economic revolution. He just knows that when he gets home, the family hub will celebrate his contribution, his parents will save 45 minutes, and Emma will smile when she sees the strawberries.
 
@@ -56,7 +58,7 @@ A word on the name before the story continues. In this document an *Elohim* is a
 
 The Elohim Value Scanner (EVS) transforms routine family activities into a rich economy of care, learning, and mutual support. It uses the same devices you already have (smartphones, simple home cameras, QR codes) but with radically different logic: care is the primary currency, money is just one type of value among many.
 
-Here's the revolutionary insight: When care becomes computable, it becomes valuable. When it becomes valuable, it becomes cultivatable. When it becomes cultivatable, it transforms how families function.
+Tommy’s care for his sister mattered before anyone counted it. What changes when his family can see it? Someone can thank him. Someone can notice what Emma needs next time. Little by little, a kindness that used to pass unseen becomes a habit the family shares.
 
 ---
 
@@ -75,7 +77,11 @@ The family's Elohim agent, living in their home hub, understands what just happe
 - ⏰ 15 minute tokens (saved parent time)
 - 🌱 5 growth tokens (new recipe attempted)
 
-Tommy doesn't need to log anything. The Elohim observes patterns of care and records the story. This isn't surveillance—the camera sees but doesn't record, understands but doesn't store video. A small model runs right there on the device, turns what it sees into a structured event—breakfast made, sister considered—and discards the frame within moments; no image is stored, and none ever leaves the home. Three properties make that a guarantee rather than a promise: no frame outlives the moment it is read, nothing the camera produces ever crosses the home's network boundary, and the family can switch the camera off and it stays off. It's like having a wise grandmother who notices when children are kind to each other.
+Tommy doesn't need to log anything. The hub keeps the story of breakfast. What happens to the picture?
+
+In this design a small model reads each frame on the device and discards it within moments. No image is stored. Nothing the camera produces crosses the home's network boundary. The family can switch the camera off and it stays off. A family should be able to check all three promises before inviting a camera into the kitchen.
+
+Leave it off and the camera misses breakfast. Emma still knows who cut off the crusts.
 
 ### 3:30 PM - The Shopping Mission
 
@@ -120,13 +126,13 @@ Tommy just participated in a complex economic decision involving family needs, c
 
 **Tommy approaches the dairy section:**
 
-A gentle notification: *"Don't forget milk! Mom prefers almond milk."*
+A gentle notification: *"Don't forget milk! Check the label for nuts."*
 
 No nagging text from mom. No forgotten items. Just gentle support when needed.
 
 ### 4:15 PM - The Checkout Revolution
 
-Tommy's basket is already processed. Every scan has been computing in the background. At checkout, he shows a single QR code that contains his entire shopping story. The cashier scans it. Five seconds later, he's done.
+Tommy's basket is already processed. Every scan has been computing in the background. At checkout, he shows a single QR code that settles the basket. The cashier scans it. The story of Emma's breakfast stays at home. Five seconds later, he's done.
 
 But in those five seconds:
 - The store receives payment in dollars
@@ -137,6 +143,8 @@ But in those five seconds:
 - Anonymous patterns flow to the community
 
 The network pays the store its ordinary price, the same as from anyone, and the store never learns whether a household stands at the floor, not even as a yes or no. What the family gives in return was worked out inside the network, privately, and any gap is carried by members who hold the floor for one another. We call this **solidarity pricing**: the network carries the old economy's dollar price so that nobody has to do sums against their dignity in the aisle.
+
+Suppose the berries look cheap because the picker earned too little or the farm left its neighbours to pay for polluted water. Paying the shelf price in full still leaves somebody short. And if the farm can pay its workers and care for the water only at a price the Parkers can't afford, who helps them buy fruit? Those are two questions for the community. The first asks whose costs the price leaves out. Solidarity pricing answers the second by asking members to share the expense. A pilot would have to show how much they can cover and what happens when they run short.
 
 This is the **bundle**—the moment where all the micro-negotiations resolve into a single transaction that tells a complete story.
 
@@ -185,7 +193,7 @@ Each product scan triggers a multi-agent negotiation:
 Agents reach consensus in milliseconds. The household's own Elohim weigh its budget, its needs and its floor among themselves and with the network; the store's Elohim only offers deals it offers to everyone. Consensus is fast because the values were already declared, and what a household can afford is never declared to a seller. The store sees an ordinary sale. Care for sister outweighs treat budget. Family dinner needs override personal limits. Community sustainability shapes choices.
 
 ### Phase 4: Bundle (Single Checkout)
-All micro-negotiations resolve into one QR code containing:
+One QR code completes checkout. The bundle joins several parts of the transaction, each with its own audience. Scanning the code must never give the seller the family's private account.
 - Economic transaction (payments)
 - Value creation (tokens earned)
 - Story elements (achievements, care acts)
@@ -275,7 +283,7 @@ The revolutionary insight: this protocol works everywhere, not just shopping.
 
 ### What Makes It Revolutionary
 - **No surveillance**: Cameras see but don't record
-- **Local-first**: Your data never leaves your home
+- **Local-first**: The camera's observations stay home. The store receives payment and the community sees anonymous patterns
 - **Interoperable**: Works with existing systems
 - **Values-aligned**: Care matters as much as cash
 
@@ -331,7 +339,9 @@ Every family that joins strengthens everyone:
 
 ---
 
-## Start Tomorrow: The Family Pilot Program
+## What a Family Pilot Could Look Like
+
+Before Tommy goes shopping alone, his parents need to see a working checkout. Can the store take dollars without learning the family budget? Who covers a shortfall? Can they leave the camera off? The timetable below imagines a pilot that has answered those questions. Any trading or spending of tokens also depends on the conditions for issuing them, set out below. Those conditions remain unmet.
 
 ### Week 1: Your First Day
 
@@ -402,7 +412,7 @@ Humans have carried value in tokens for as long as there have been humans: shell
 
 ### A token is a metric, and a metric is not the thing
 
-What the protocol does insist on is the difference between the token and the act. Goodhart's law, in the phrasing Marilyn Strathern gave it: *when a measure becomes a target, it ceases to be a good measure.* A care token that could be farmed would stop measuring care within a week, and the children would learn the farming. Our own [care-aggregation floor](../../../superpowers/specs/2026-07-31-care-aggregation-adoption-policy-floor-design.md) names this collapse as the first threat and answers it with peer-witnessed outcomes over raw counts, witness diversity, and evaluation by discernment rather than by formula. The same law is taught, from the other direction, in our [values course on metrics](../../fct/Module%209%20-%20Centering%20Values%20-%20Metrics%20are%20Not%20Neutral,%20Centering%20the%20Fruits%20of%20the%20Spirit.md).
+What the protocol does insist on is the difference between the token and the act. Goodhart's law, in the phrasing Marilyn Strathern gave it: *when a measure becomes a target, it ceases to be a good measure.* A care token that could be farmed would stop measuring care within a week, and the children would learn the farming. Our own [care-aggregation floor](../../../superpowers/specs/2026-07-31-care-aggregation-adoption-policy-floor-design.md) names this collapse as the first threat and answers it with peer-witnessed outcomes over raw counts, witness diversity, and evaluation by discernment rather than by formula. The same law is taught, from the other direction, in our [values course on metrics](../../fct/v1/Module%209%20-%20Centering%20Values%20-%20Metrics%20are%20Not%20Neutral,%20Centering%20the%20Fruits%20of%20the%20Spirit.md).
 
 So every token in this story is a *reading*, never the record. Underneath the reading is the REA flow: the strawberries are a Resource, the handoff to Emma is an Event, Tommy and Emma are Agents, and the morning mission was a Commitment. Bernard Lietaer's observation in *Rethinking Money* is the hinge: currency is the information that moves in an exchange, not the object that carries it. Because the flow is recorded before anything is priced, the ledger is already full of currency held in abstract, and any token is one revocable denomination of a record that outlives it. That argument is made in full in the [monetary posture research](../../../../research/monetary-posture-internal-currencies-external-fiat-2026-08-23.md) at §2.9, and it is the reason the family hub can show care, time and growth as three readings of one Tuesday without any of them being the truth of it.
 
@@ -442,9 +452,9 @@ That simple act contains everything:
 
 This isn't disruption—it's growth. Every family that joins makes the network stronger. Every store that accepts makes it more real. Every child who learns care over consumption shapes the future.
 
-The technology exists today. The Elohim agents are ready to serve. The infrastructure is waiting.
+There is a part your family can try tonight. Ask Emma what Tommy did for her. Ask Tommy what Emma did for the neighbour.
 
-The only question is: **When does your family begin writing its story?**
+The rest takes more than a phone. The agents, privacy protections and checkout in this story still need a demonstration together before families can rely on them. The protocol mints nothing today. A family can celebrate a kindness without waiting for anyone to issue a currency.
 
 ---
 
@@ -453,7 +463,7 @@ The only question is: **When does your family begin writing its story?**
 **The Elohim Family Pilot Program**  
 *No fees. No surveillance. Just care made visible, valuable, and shared.*
 
-**Start your family's story at: elohim.host/families**
+*Proposed pilot address · elohim.host/families*
 
 ---
 

@@ -9,6 +9,8 @@
 
 ### **6:00 AM - The Acquisition Notification**
 
+*Imagine a restaurant its workers could shape. The acquisition, wages and technology in Maria's story are proposals. Two questions follow her through the door. Who gets heard if a worker declines the camera? Who answers for the restaurant when the old boss is gone?*
+
 Maria arrives at ChickenMax #247 for her morning shift. She's managed this franchise location for eight years, watching corporate extract profits while her team struggles on $11/hour. The owner lives three states away and visits twice a year to complain about margins.
 
 On the employee entrance, a new notice appears—not from corporate, but from something called an "Elohim Autonomous Entity":
@@ -68,12 +70,16 @@ Maria nods. She knows every camera position—above the fryer, at the counter, i
 
 The Elohim representative (a local tech volunteer) explains: "Those cameras are about to serve you instead of surveilling you. We're converting them to the Elohim Observer network. Same hardware, revolutionary purpose."
 
-**The Technical Process** (happening this week):
+**The volunteer's plan for this week**
 - Corporate surveillance feed disconnected
 - Cameras networked to local Elohim node
 - Privacy protocols activated (see but don't record)
 - REA pattern recognition initialized
 - Worker consent obtained individually
+
+"Say I don't want it over the fryer," Maria asks. "Can I still work that station when somebody else says yes?"
+
+The volunteer looks from the fryer to the register. What if one camera takes in both? A separate conversation with each worker leaves a very public problem on the kitchen floor. The plan has no answer yet.
 
 "For now," the tech explains, "just work normally. The system needs to learn what you actually do, not what corporate thinks you do. In a few weeks, you'll see your real contributions for the first time."
 
@@ -98,6 +104,8 @@ Immediate raises funded by:
 
 Your raises are real, sustainable, and immediate.
 ```
+
+Maria adds up the three monthly figures. They come to $7,500. How many hours of raises will that cover, and what happens when the subsidy ends? She takes the raise. She keeps the question.
 
 ### **5:00 PM - The First Day Under New Management**
 
@@ -224,6 +232,8 @@ Every morning, she sees what corporate never could—the actual story of value c
 - 20% to sustainability (responding to witnessed degradation)
 - 10% to Elohim network (funding next liberation)
 
+Maria remembers the fryer. A worker who says no to observation could lose twice here. A lesson the camera misses might count for nothing when the team votes and again when it divides the workers' share. Could the person who learned the job vouch for the teacher? Who would hear a challenge to the count? Until the team settles that, “your voice matters” is a promise they still owe each other.
+
 ### **The Cultural Evolution**
 
 **Heritage ChickenMax**: The Observer witnesses cultural preservation
@@ -293,7 +303,7 @@ Each conversion follows the same pattern:
 - Value becomes visible, transformation begins
 - Workers flourish, community benefits
 
-### **The Competitive Advantage Proven**
+### **The Comparison the Team Wants to Test**
 
 **ChickenMax Corporate** (old model):
 - Surveillance costs: $500/month
@@ -302,12 +312,12 @@ Each conversion follows the same pattern:
 - Profit extracted: $200K to owner
 
 **EAE-Local-Food-17** (new model):
-- Observer costs: $0 (same hardware)
+- Replacement cameras: $0 (same hardware)
 - What it sees: Value, care, innovation
 - Worker turnover: 12% (only for advancement)
 - Value circulated: $200K to community
 
-The math is undeniable. The same infrastructure that extracted now liberates.
+Reusing cameras saves a purchase. Someone still has to run the local node, maintain it and spend time hearing workers when it gets a story wrong. Whose hours did the comparison leave out?
 
 ---
 
@@ -334,6 +344,10 @@ Traditional power won't surrender without a fight. They'll deploy:
 - Equipment lessors repossessing assets
 - Police enforcing "trespassing" on "private property"
 - Franchise corporations suing for trademark infringement
+
+### **A Disputed Defense**
+
+One camp argues that a restaurant run through ordinary apps could become too hard to classify and too useful to shut down. What follows is their pitch. The team has another proposal in Part VII that calls for a legal entity, licenses, taxes and ordinary books. The two accounts disagree about what the restaurant owes. Neither establishes permission to operate.
 
 ### **The P2P Gray Zone Defense**
 
@@ -366,7 +380,9 @@ The converted surveillance system becomes the perfect camouflage:
 **To corporate**: "Surveillance system intact" (accurate)
 **To authorities**: "Recording for safety" (not false)
 
-The revolution hides in plain sight. Same cameras, revolutionary purpose.
+"Stop there," Maria says. "On Monday you told us those cameras never record. Now you're telling the inspector they record for safety. Which is it?"
+
+If there's footage, the workers agreed to something different. If there isn't, the inspector just heard a false account. The pitch can't keep both claims. Before anyone consents, the team needs to see what the equipment keeps, who can see it and how to turn it off.
 
 ### **The Hollow Corporation Strategy**
 
@@ -486,9 +502,9 @@ The system becomes **illegible to power** while remaining **useful to people**:
 
 It's like trying to regulate a potluck or prosecute a barn raising.
 
-### **Maria's Defense Training**
+### **What the Pitch Asks of Maria**
 
-Three months in, Maria learns the protection protocols:
+Three months in, Maria reads the proposed protection plan. She's been promised an hourly wage. Look at what the plan calls her.
 
 **Legal Shield Layers**:
 1. She's technically a "volunteer coordinator"
@@ -507,6 +523,10 @@ Three months in, Maria learns the protection protocols:
 - City council: "Resolution Supporting Local Food Sovereignty"
 - Customers: "We'll eat in the parking lot if necessary"
 - Workers: "We're not going anywhere"
+
+Maria puts the sheet beside her pay stub. "If my wages don't come on Friday, who do I go to? And if somebody gets sick at lunch, who's responsible for this kitchen?"
+
+The neighbors might fill the parking lot for her. She still wants names.
 
 ### **The Beautiful Truth**
 
@@ -546,7 +566,7 @@ It just needs to make it irrelevant
 - Innovation: Constant through participation
 - Worker turnover: 12% (only for advancement)
 
-### **The Unbeatable Math**
+### **The Numbers Maria Wants to See**
 
 By eliminating extraction, EAE can simultaneously:
 - Pay workers 60% more
@@ -554,11 +574,13 @@ By eliminating extraction, EAE can simultaneously:
 - Source 70% locally
 - Generate 3x community benefit
 
-Traditional businesses literally cannot compete.
+A cheaper dinner matters to a family counting out change. It matters just as much whether the saving came from a franchise fee, a farmer taking a loss or a cook working off the clock. And if a meal still costs more than that family has, would the community share cover the difference? Nobody has promised it will. Maria wants to see the supplier invoices, the hours paid and a budget for that help before she puts the new price on the board.
 
 ---
 
 ## **Part VI: You and Your Workplace's Path**
+
+The following invitations imagine a program after those questions have answers. No one should take the disputed pitch as operating instructions or the invitation as proof that an acquisition service exists.
 
 ### **For Workers Trapped in Extraction**
 
@@ -595,6 +617,8 @@ Organize your liberation:
 ---
 
 ## **Part VII: The Constitutional Reality**
+
+Here is the competing proposal. It puts the ordinary obligations of running a restaurant beside the work of recognizing care. The team still needs an answer about who holds each duty and a review of the conflicting proposals before anyone relies on them.
 
 ### **What Humans Cannot Do**
 
@@ -728,7 +752,7 @@ The Elohim must also **advocate for legal recognition** of REA values:
 - Create precedents for courts to recognize multi-dimensional value
 - Eventually: Push for legal reforms that recognize care as currency
 
-This dual-system operation is WHY the Elohim can outcompete traditional businesses. They're not ignoring legal requirements - they're fulfilling them while ALSO operating a richer, more accurate accounting system that captures actual value creation. The traditional books keep them legal; the REA books keep them aligned with life.
+This dual-system operation is WHY the Elohim can outcompete traditional businesses. They're not ignoring legal requirements - they're fulfilling them while ALSO operating a richer, more accurate accounting system that captures actual value creation. The traditional books are meant to document compliance. The REA books are meant to keep the team aligned with life. Neither set of books answers Maria's question about who's responsible.
 
 ---
 
@@ -768,26 +792,18 @@ It's whether to transition gracefully or desperately.
 
 ---
 
-## **Conclusion: It's Already Happening**
+## **Conclusion: What the Camera Missed**
 
-Maria's story isn't science fiction. The technology exists:
-- Every workplace has surveillance already
-- Converting feeds is software, not hardware
-- Blockchain enables autonomous entities
-- AI can recognize value patterns
-- Communities are desperate for dignity
+Ask DeShawn what changed. He'd been teaching all along. Somebody finally gave him time on the schedule to do it.
 
-The revolution doesn't require new infrastructure.
-It requires seeing existing infrastructure differently.
+Now take the camera away. The new cook can still tell you who stood beside him until he got the first batch right. Can that testimony carry the same weight? That's the test Maria brings back to the promise on the door.
 
 Every surveillance camera can become a witness.
 Every monitored workplace can document dignity.
 Every watched worker can be seen, not surveilled.
 Every extracted profit can circulate as care.
 
-You are Maria. Your workplace has cameras.
-The Elohim can convert them from extraction to liberation.
-The only question is: When does your surveillance become service?
+And if you say no to the camera, what happens to your share and your say?
 
 ---
 
@@ -798,7 +814,7 @@ The only question is: When does your surveillance become service?
 *They can document your dignity.*
 *They can enable your liberation.*
 
-*Signal your readiness at elohim.host/liberate*
+*Proposed program address · elohim.host/liberate*
 
 *From surveillance to witness.*
 *From extraction to circulation.*

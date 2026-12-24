@@ -31,7 +31,8 @@ Feature: Ethical Consumption and Dignified Service for Customer
     Given corporate spending is opaque—customers don't know how their payment distributes
     And Ms. Johnson cares about supporting fair wages but had no information
     When democratic business provides complete value distribution transparency
-    Then she sees exactly: 60% to worker wages and benefits, 30% to community programs, 10% to sustainability
+    Then she sees what the restaurant paid the farm and what remains after inputs, rent and utilities
+    And the example divides the remaining pool into 60% for worker wages and benefits, 30% for community programs and 10% for sustainability
     And workers earn $18/hour minimum vs. previous corporate $11/hour
     And her $8.99 meal supports specific visible outcomes
     And transparency enables ethical consumption through informed choice
@@ -101,11 +102,11 @@ Feature: Ethical Consumption and Dignified Service for Customer
     Given corporate model claimed low prices required low wages
     And Ms. Johnson paid $9.99 for meal while workers earned $11/hour
     When extraction is eliminated through democratic ownership
-    Then meal costs $8.99 (11% price reduction)
+    Then the same meal costs $8.99, one dollar less
     And workers earn $18/hour (64% wage increase)
-    And both price and wage improvements are possible by eliminating corporate extraction
-    And false trade-off between customer affordability and worker dignity is exposed
-    And community_elohim documents value distribution showing extraction was the real cost
+    And community_elohim shows how money once paid to shareholders supports the lower price and higher wages
+    And Ms. Johnson can check whether the grower or farmworkers absorbed any of the difference
+    And if the full cost exceeds what she can pay for a senior meal, she can see what the meal fund contributes
 
   Scenario: Customer privacy is protected while patterns inform worker decisions
     Given corporate surveillance tracks customers for manipulative marketing
@@ -121,7 +122,7 @@ Feature: Ethical Consumption and Dignified Service for Customer
     Given corporate consumption felt powerless and alienating
     And Ms. Johnson didn't think her spending mattered politically
     When democratic business makes consumption politically meaningful
-    Then her modest annual spending ($900) supports worker ownership and living wages
+    Then her annual spending (about $935) supports worker ownership and living wages
     And money circulates in community rather than extracting to distant shareholders
     And consumption choice builds democratic economy infrastructure
     And she understands individual actions aggregate into systemic transformation

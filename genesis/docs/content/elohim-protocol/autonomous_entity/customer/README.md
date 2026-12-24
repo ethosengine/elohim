@@ -11,18 +11,24 @@ related_users: [worker, manager, small_business_owner, supplier, community_inves
 
 ## Archetype
 
-Ms. Johnson is a retired teacher, widow of six months, living on modest pension in the neighborhood where she's spent forty years. ChickenMax #247 is part of her routine—Sunday after church, she gets the fried chicken special, sits in the corner booth, exchanges pleasantries with Maria who always remembers her order. In a life suddenly lonely, these small interactions matter. But she's just a customer. The business doesn't know she exists beyond transaction data—$8.99 charged to her card, one senior meal logged in inventory system, aggregated into corporate reports she'll never see. When her husband died, she ate alone at ChickenMax because cooking for one felt unbearable. Maria noticed her grief but corporate cameras don't capture care—they track transaction time, speed of service, compliance with procedures.
+Every Sunday after church, Ms. Johnson orders the fried chicken special at ChickenMax #247 and sits in the corner booth. Maria remembers her order. Six months ago, when Ms. Johnson’s husband died and cooking for one felt unbearable, Maria noticed her grief. The corporate cameras timed the service.
 
-When ChickenMax converts to EAE, Ms. Johnson notices changes. First, the workers seem happier—less harried, more present, genuinely interested in conversation not just processing orders. The food tastes better—still fried chicken but fresher somehow, vegetables actually crisp. Then she sees the notice explaining democratic ownership, worker-control, community stakeholder opportunities. She's skeptical—sounds like marketing, corporate rebranding. But over weeks, the transformation becomes visible. Workers greet her by name, remember her husband, ask how she's doing with genuine concern. The menu changes seasonally—local tomatoes in summer, hearty soups in winter. Prices drop slightly while quality improves. One Sunday, DeShawn invites her to community stakeholder meeting—"You've been coming here for years, Ms. Johnson. You're part of this place. Want to help us decide what to do next?"
+Ms. Johnson is a retired teacher. She’s lived in the neighborhood for forty years, and on her modest pension the $9.99 she pays for the meal matters.
 
-She attends, hesitant. Workers explain: the business is democratically governed, customers who want deeper relationship can become advisors (not controllers—workers maintain final say). They want input on: community meal programs, space usage after hours, menu development, relationship with neighborhood. Ms. Johnson mentions the senior center across the street has no meal program—many isolated elders like her could benefit from affordable, nutritious food and social connection. Workers listen, investigate, implement: partnering with senior center for subsidized community meals, funded by eliminating the corporate profit extraction that used to leave the neighborhood. Ms. Johnson transitions from lone customer to community member, from transaction to relationship, from consumption to stakeholder participation. She starts eating there twice a week, brings other seniors, occasionally volunteers helping organize community meals. The business becomes her business—not through ownership but through genuine democratic inclusion. When corporate chains offer convenience, she chooses dignity.
+When the workers take over ChickenMax through the EAE, the special drops to $8.99. A notice invites customers to help shape the business. Ms. Johnson wonders if it’s another marketing pitch. Then she notices that workers have time to ask how she’s doing. In summer the tomatoes come from a local farm. In winter there’s a hearty soup.
+
+One Sunday DeShawn invites her to a stakeholder meeting. “You’ve been coming here for years, Ms. Johnson. You’re part of this place. Want to help us decide what to do next?”
+
+She could keep coming just for lunch. Instead, she goes to the meeting and learns that customers can offer advice and cast advisory votes. Workers have the final say.
+
+The senior center across the street has no meal program, she tells them. She knows what it’s like to eat alone. The workers look into her idea and partner with the center to offer subsidized meals. Money that used to leave the neighborhood as corporate profit helps pay for them. Now she comes twice a week, brings other seniors and sometimes helps organize the meals. She feels she belongs here. She hasn’t had to buy a stake in the restaurant.
 
 ## Core Needs
 
 ### Ethical Consumption and Value Alignment
 **Current reality**: Corporate consumption is ethically opaque. Ms. Johnson knows ChickenMax workers seem underpaid and stressed, suspects corporate owner extracts profit from community, sees cameras watching workers like criminals, but has no alternative. Corporate marketing claims sustainability and community support but provides no transparency. Ethical consumption means guessing based on branding, hoping corporate social responsibility isn't pure PR. Customers who care about worker dignity, environmental sustainability, community wealth have minimal information and few options.
 
-**Transformation**: Democratic businesses provide transparency enabling ethical consumption. Ms. Johnson sees exactly: how much workers earn ($18/hour minimum vs. previous $11), where her payment goes (60% to workers, 30% to community programs, 10% to sustainability), how food is sourced (Johnson Farm's regenerative tomatoes), what surveillance protects (worker safety, not corporate control). She knows her $8.99 supports worker ownership, fair wages, environmental stewardship, community programs. Consumption aligns with values through transparency and democratic governance. Choosing democratic business becomes meaningful ethical act, not marketing-manipulated gesture.
+**Transformation**. “If I’m paying a dollar less, who’s taking the cut?” Ms. Johnson asks. Maria shows her what the restaurant pays Johnson Farm for its tomatoes. She shows her the wage floor, too. It went from $11 to $18 an hour. The workers can show her what used to go to distant owners and how they use that money now. She has a question about the safety cameras, too. “What do they keep, if anything, and who gets to see it?” That’s more useful to her than a sticker on the menu.
 
 ### Quality and Dignity in Service
 **Current reality**: Corporate service is scripted and transactional. Fast food workers are trained to perform "service with a smile"—forced emotional labor disguising extraction. Speed is prioritized over care, standardization over relationship. Ms. Johnson wants genuine human connection but corporate model makes it impossible—workers are monitored for transaction time, penalized for conversation, surveilled for compliance. The "customer service" is performed indignity, not authentic care.
@@ -65,7 +71,7 @@ She attends, hesitant. Workers explain: the business is democratically governed,
 ### Customer ↔ Community Investor
 **Before**: No relationship. Ms. Johnson doesn't invest—she's retired on fixed pension, stock market seems risky and disconnected from her life.
 
-**After**: Potential pathway. She learns community members invested in ChickenMax acquisition—modest investment supporting worker ownership while earning fair return. If she wants (no pressure), she could invest small amount in next EAE acquisition, earning 4-6% return plus social benefit of supporting democratic business. Connects her financial security with community wealth-building. Or she stays simple customer—either way, the option exists.
+**After**. Neighbors helped finance the acquisition. Ms. Johnson could invest a small amount in a future acquisition if she wanted to. She can also keep her savings and still advise the workers at stakeholder meetings.
 
 **Elohim Mediation**: `community_elohim` manages community investment opportunities, ensures accessible minimum investments, provides clear information, never pressures customers to invest.
 
@@ -90,7 +96,7 @@ Ms. Johnson as neighbor and community member. ChickenMax converting to democrati
 ### Functional
 
 #### Community Economic Development Layer
-Ms. Johnson's consumption choices shape local economy. Supporting democratic businesses builds community wealth, supports living wages, funds community programs. Her modest spending ($8.99 per meal, twice weekly, $~900 annually) becomes community investment when directed toward democratic businesses rather than corporate extraction. Multiply across neighborhood customers and impact is substantial—thousands of dollars circulating locally instead of extracting to shareholders.
+Two lunches a week at $8.99 come to about $935 over a full year. That’s a real commitment on a pension. Ms. Johnson wants to know what stays in the neighborhood and what her neighbors have to give up to keep her lunch affordable.
 
 **Power**: Economic choice shapes community development, consumption becomes political act, collective customer support makes democratic business viable
 **Constraints**: Individual choice is constrained by availability and affordability, not everyone can prioritize ethics over convenience or price
@@ -122,16 +128,18 @@ Ms. Johnson's consumption choices shape local economy. Supporting democratic bus
 - **Accessible Participation**: Stakeholder meetings accommodate elders—convenient times, accessible location (the restaurant itself), clear agendas, patient facilitation, respect for different participation levels. Ms. Johnson can contribute without feeling pressured or inadequate.
 
 ### Economic Mechanics
-- **Fair Pricing**: Democratic businesses can charge less than corporate (eliminating extraction) while paying workers more and sourcing sustainably. Ms. Johnson's $8.99 meal costs less than corporate ChickenMax charged ($9.99) despite higher worker wages and better ingredients—proof that extraction, not sustainability, drives high prices.
+- **Fair Pricing**. The same special costs $9.99 before the sale and $8.99 after it. In this story the workers redirect money that used to go to shareholders. The real test comes when the farm’s costs rise. A cheap tomato can cost a farmworker a decent wage or leave a neighbor to pay for polluted water. Workers, growers and diners compare what it takes to raise the tomatoes, serve the meal and care for the land. That gives them the truest price they can agree on, and a reason to revisit it when someone shows them a cost they missed.
+
+  Ms. Johnson shouldn’t have to pay a premium to live by what she believes. If the full cost puts lunch out of reach, the senior meal fund can cover the gap. The restaurant can show what she paid, what the fund contributed and what the grower received. When enough kitchens buy on those terms, a supplier who wants their business has a reason to offer the same terms to farms outside the network.
 
 - **Sliding Scale Options**: For community programs like senior meals, pricing can be flexible—subsidized for fixed-income elders like Ms. Johnson, full-price for those who can afford it, donation-supported for those who cannot. Democratic governance enables prioritizing access over profit maximization.
 
-- **Community Investment Returns**: If Ms. Johnson invests in EAE community pool, returns are: moderate financial (4-6% annually, better than savings account), social (supporting worker ownership and community wealth), relational (deeper connection to businesses she patronizes), aligned with values (her capital builds dignity not extraction).
+- **Community Investment Returns**. In this example, the EAE community pool offers a fixed annual rate in the 4–6% range. Ms. Johnson can support worker ownership simply by coming in for lunch.
 
 ### Community Impact
 - **Addressing Isolation**: Senior meal programs, community gathering space, intentional relationship-building combat epidemic loneliness. Ms. Johnson's experience—widow eating alone transforms into community member with social connections—scales across isolated elders, struggling youth, disconnected newcomers. Democratic businesses can prioritize social infrastructure because not constrained by profit maximization.
 
-- **Neighborhood Wealth Circulation**: Ms. Johnson's $900 annual spending at democratic ChickenMax supports: worker wages ($540 stays with local workers who spend in neighborhood), community programs ($270 funds senior meals and other initiatives), sustainability ($90 supports environmental stewardship). Compare to corporate: $900 becomes $360 in worker wages (low pay), $90 in community (token CSR), $450 to distant shareholders (extraction). Multiply across hundreds of neighborhood customers and impact is substantial—tens of thousands circulating locally vs. extracting.
+- **Neighborhood Wealth Circulation**. Imagine the restaurant has $900 to allocate after paying the farm, rent, utilities and other operating costs outside this allocation. In the workers’ example, $540 goes to wages and benefits (60%), $270 to community programs (30%) and $90 to sustainability (10%). In the corporate example, workers receive $360, community programs receive $90 and distant shareholders receive $450. Those are two ways to divide the same pool. A year of Ms. Johnson’s lunch receipts alone can’t tell us the size of that pool or prove the restaurant can afford both changes.
 
 - **Democratic Culture Building**: Ms. Johnson participating in stakeholder meetings, learning democratic governance, exercising community voice—this is civic education and empowerment. Extends beyond restaurant to other community contexts. Democratic businesses become schools for democracy, building culture of participation and solidarity.
 

@@ -9,6 +9,8 @@
 
 ### **6:45 PM - The Pre-Meeting Scramble**
 
+*Imagine a school district trying a new way to follow public meetings. Jefferson, its votes and its numbers are part of the story. A town considering a pilot still has to test the equipment and settle what it may record and share.*
+
 Sarah Martinez rushes into Jefferson Middle School's multipurpose room, still in her scrubs from her shift at the hospital. She's here about the bus routes—her daughter Emma missed school twice last week when the bus simply didn't come. Around her, other parents check phones, trying to parse the 47-page board packet released two hours ago.
 
 The local newspaper folded three years ago. The Facebook group is a cesspool of rumors and rage. Nobody really knows what's happening anymore.
@@ -28,7 +30,9 @@ Key claim: "Routes optimized for efficiency"
 Reality check: Efficiency ≠ reliability for families
 ```
 
-**The Revolutionary Part**: Sarah isn't lost anymore. The Elohim Observer isn't just recording—it's making the meeting **legible** to actual humans.
+Sarah isn't lost anymore. For once, she knows which part of the debate matters. Then she looks down again. *How did it know Emma rides the 17?*
+
+A family phone could match a route Sarah chose to a public agenda without ever sending Emma's name to the meeting room. A room that knew which children rode which buses would be a very different bargain. Sarah hasn't been told which happened. She'll need an answer even if she never joins a single coalition.
 
 ### **7:15 PM - The Developer's Pitch**
 
@@ -72,7 +76,7 @@ education when buses can't handle current load?"
 Signal to coordinate? [Yes] [No]
 ```
 
-Sarah hits [Yes]. Suddenly, 14 phones gently pulse. Parents make eye contact. Teachers nod. When public comment opens, they're ready.
+She could tap [No] and still walk up to the microphone herself. Tonight she wants company. Sarah hits [Yes] to coordinate about the buses. That tap can't explain how Emma's name got onto the first screen half an hour ago. Suddenly, 14 phones gently pulse. Parents make eye contact. Teachers nod. When public comment opens, they're ready.
 
 ### **7:45 PM - The Values Negotiation**
 
@@ -84,7 +88,7 @@ The developer stammers. The Observer is already calculating:
 
 ```
 REAL-TIME FACT CHECK
-Parent claim: ✓ Verified
+Parent claim: Estimate within range
 Route extension: 42-48min confirmed
 Parent time cost: $18,400-22,000 annually
 Developer response: No data provided
@@ -115,7 +119,11 @@ BOARD MEMBER CONFLICTS:
 - Chen: No conflicts detected
 ```
 
-Board member Chen speaks first: "I move to table pending infrastructure study."
+Sarah's hand goes back up. "Wait. We just heard twenty thousand. Where did four hundred and twenty thousand come from?"
+
+Is one figure for Route 17 and the other for the whole district? How many adults actually lose time when a child's ride gets longer? Neither screen says. Before the board can compare those costs with a year of tax revenue, somebody has to show the families counted, the days lost and the wage used to price an hour.
+
+Chen is the first board member to speak. "I move to table pending infrastructure study."
 
 ### **8:15 PM - The Vote (And The Story)**
 
@@ -148,6 +156,8 @@ Motion to table passes 4-3. The Observer immediately publishes:
 ```
 
 ### **8:30 PM - The After-Meeting (That Matters)**
+
+Sarah stops at “value_preserved.” The board bought sixty days for a study. Nobody has saved 1,380 hours yet. The developer can come back, and the garden is still on the table.
 
 Usually, parents flee to their cars, frustrated and confused. Tonight, they cluster, phones out, comparing Observer insights:
 
@@ -233,7 +243,7 @@ THE POSSIBILITIES:
 THE STORY:
 Last night, parents discovered their power
 Not through rage but through clarity
-The garden was saved, but the work begins
+The garden has a reprieve. The work begins
 Democracy is more than voting—it's showing up informed
 ```
 
@@ -263,13 +273,13 @@ No editor can kill this story. No advertiser can pull funding. No politician can
 - Preserve complexity while ensuring legibility
 - Serve only flourishing
 
-### **The Technical Reality**
+### **What a Pilot Would Have to Test**
 
-**Hardware:** A $50 device with:
+**Hardware target** of $50 for the device. The PTA would still have to budget for installation, upkeep and the hours someone spends checking the record. The proposed device includes
 - Microphones for meeting recording
 - Edge AI for real-time processing
 - Mesh networking to other nodes
-- Blockchain anchor for tamper-proof record
+- Blockchain anchor to detect later changes to a record
 
 **Software:** Distributed processing that:
 - Transcribes and attributes speech
@@ -447,11 +457,11 @@ Observers don't replace journalism—they create the conditions for its rebirth:
 
 **Regulatory Attack:**
 "Illegal recording of public meetings"
-→ But public meetings are already public record
+→ Find out what the district may record, publish and retain, especially about children
 
 **Technical Sabotage:**
 "Jamming devices" or "network attacks"
-→ Mesh networking and blockchain make this futile
+→ Test what survives an outage and how the town detects gaps
 
 **Information Warfare:**
 "Flood with false claims"
@@ -459,7 +469,7 @@ Observers don't replace journalism—they create the conditions for its rebirth:
 
 **Legal Intimidation:**
 "Defamation lawsuits"
-→ Observers only cite public record and calculate math
+→ Show the sources, distinguish an inference from a vote and check disputed claims
 
 ### **The Beautiful Defense**
 
@@ -530,13 +540,9 @@ Every decision tracked to values...
 Every pattern shared across communities...
 Every citizen empowered to engage...
 
-The infrastructure exists today:
-- Raspberry Pi computers cost $50
-- Whisper AI transcribes in real-time
-- Blockchain ensures tamper-proof records
-- Mesh networking defeats censorship
+A town could start with a Raspberry Pi, Whisper transcription, a mesh network and a way to check whether a published record changed. Ask it to follow one meeting. Can a parent correct a transcript? Can she trace both estimates back to the hours behind them? Can she follow the debate without telling the room which bus her daughter takes?
 
-The only question is: Which community installs their first Observer tomorrow?
+The first test is waiting in Sarah's pocket.
 
 ---
 
@@ -555,6 +561,6 @@ And when we can see clearly, we govern wisely.
 ---
 
 *The parallel democracy starts with your next meeting.*
-*Deploy an Observer at elohim.host/observe*
+*Proposed pilot address · elohim.host/observe*
 
 *Not surveillance. Not extraction. Just clarity.*
