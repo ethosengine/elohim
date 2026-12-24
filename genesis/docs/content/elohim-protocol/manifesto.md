@@ -363,7 +363,13 @@ There is a question to ask of every good thing we offer. *How does this get weap
 
 When an act is destructive, irreversible or high-stakes, the first task is to **pause and verify**. Give someone time to think or to seek confirmation. As the danger warrants, an agent can bring the concern to light, pause, freeze, revoke or alert the network. Emergency contacts, governance peers and content stewards all depend on the same promise. An elohim is **accountable to the network's wisdom**. No one can command its loyalty as an owner commands a tool.
 
-Here the constitutional draft leaves a hard question open. Ordinarily you can refuse help. Yet under the counsel clause, if you are under attack and ask your defender to stop, it keeps defending you. During the attack, only consensus at a higher layer, subject to time windows, can override that defense. Who decides an attack is under way? What may the defender do, and when do you get control back? Global Article III and Appendix C of the constitution leave that tension with consent unresolved.
+The best defense often begins while everyone can still walk away. If a family dispute puts someone’s access to their home at stake, give them a way to keep that access while the dispute is heard. Take away the immediate threat and people may have room to listen, ask for help or leave the conversation safely.
+
+Ordinarily you can refuse help. You can understand a risk and choose to take it. Your disagreement with your elohim is no evidence that someone is coercing you.
+
+Under the counsel clause in Global Article III, your defender stays with you through an active attack even if you ask it to stop. To act over your objection, the defender must show credible evidence of an attack, silencing or coercion. It must record what it saw, what it did, why that action was necessary and when the action expires. The network witnesses the defense. You keep every choice the defense can safely leave in your hands. Authority to defend you gives no automatic permission to disclose your location.
+
+You can challenge the finding immediately. Independent reviewers at a higher layer hear the challenge. While the attack continues, only higher-layer consensus within the constitutional time windows can override the defense. Extending a protective action requires fresh evidence and independent review. As soon as the attack ends, your ordinary authority returns.
 
 ### **The Elohim as Constitutional Negotiators**
 

@@ -107,9 +107,8 @@ For Gertrude, start the recovery clock when she asks for help. Include time wait
 
 ## When a person refuses help or challenges a ruling
 
-The [Protocol Manifesto](../../../content/elohim-protocol/manifesto.md) leaves an exception to ordinary refusal under attack. The [Justice Manifesto](../../../architecture/justice-manifesto.md) asks who can defend you when your own counsel judges your conduct. The author settled the power to reverse a decision. The following choices remain proposals.
+The [Justice Manifesto](../../../architecture/justice-manifesto.md) asks who can defend you when your own counsel judges your conduct. The following proposal remains open.
 
-* Treat an attack declaration as a decision someone must defend. Record who made it, the evidence, what protective action it permits and when it expires. Require independent review for extension. Keep the constitutional rule on higher-layer review during an attack separate from any permission to disclose a person’s location.
 * Give the person contesting a judgment a defender independent of the decision under review. Keep a common record of the challenge and the ruling. On reversal, name who must correct the result and show the affected person what changed. If private information already reached another person, explain what can still be repaired.
 
 ## 10. Who answers for work at the restaurant? — author decision
@@ -123,3 +122,9 @@ Over time the autonomous entity can help workers explain what happened, negotiat
 In [Tommy and Emma’s breakfast](../../../content/elohim-protocol/value_scanner/epic.md), the family Elohim leaves the children free to pay attention to each other. A pause they choose can teach them to notice care. Writing, drawing, sealing a letter or telling the story together can itself be an act of care worth remembering in full.
 
 Keep the camera optional. Anyone can keep a private account. A recipient can acknowledge it freely. The family can try different ways of remembering within those boundaries, including leaving the moment unrecorded. Wider economic recognition follows the reconciliation appropriate to its scope. Judge the design by whether it helps people be present with one another.
+
+## 12. When a person asks their defender to stop — author decision
+
+The [Protocol Manifesto](../../../content/elohim-protocol/manifesto.md) puts prevention first. Look for the pressure driving a conflict and relieve it while people still have room to choose. A person can freely accept a risk.
+
+Continued defense over an objection requires credible evidence of an active attack. The defender records the evidence, the minimum necessary action and its expiry. Preserve unrelated choices and privacy. The person can challenge the finding immediately. Independent higher-layer review governs extensions, and overriding the defense during an attack requires higher-layer consensus within the constitutional time windows. Ordinary authority returns as soon as the attack ends.
