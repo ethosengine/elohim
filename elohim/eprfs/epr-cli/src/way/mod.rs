@@ -22,18 +22,25 @@ use elohim_epr_rea::{WayDeclaration, WayDocument};
 mod evidence;
 mod sign;
 
+use crate::printable::misleads;
 use evidence::{Gatherer, Scope};
 
 const USAGE: &str = "usage: epr way show <dir> [--way <id|file>] [--json]\n       \
                      epr way check <file.way.md | signed file>\n       \
                      epr way sign <file.way.md>\n       \
                      epr way diff <dir> [--json]\n       \
-                     (each takes --root <checkout> and --ledger <checkout>)";
+                     (each takes --root <checkout> and --ledger <checkout>)\n\
+                     A reading covers one directory. How far a plan has come, across all it touches: \
+                     epr flow stations --sprint --on <plan>";
 const WAYS: &str = ".epr-meta/ways";
 const SUFFIX: &str = ".way.md";
 /// The way read when a directory holds several and the reader names none. A starting place only:
 /// the reading names the others.
 const FIRST: &str = "common-life";
+
+/// The shape of the JSON a reading is printed in. It moves when a field changes meaning.
+const READING_VERSION: u32 = 1;
+const FOR_WHOM: &str = "It is for the person reading it, not a statement to pass on.";
 
 type Outcome<T> = Result<T, String>;
 
@@ -139,7 +146,9 @@ fn scope_of(args: &Args) -> Outcome<Scope> {
 
 fn load(root: &Path, path: &Path) -> Outcome<WayDocument> {
     let shown = path.strip_prefix(root).unwrap_or(path).to_string_lossy();
-    let text = std::fs::read_to_string(path).map_err(|e| format!("{shown}: {e}"))?;
+    let text = sign::bounded(path, sign::MAX_BYTES)
+        .and_then(|bytes| String::from_utf8(bytes).map_err(|e| e.to_string()))
+        .map_err(|e| format!("{shown}: {e}"))?;
     document(&shown, &text)
 }
 
@@ -162,8 +171,16 @@ fn ways_in(dir: &Path) -> Vec<String> {
     ids
 }
 
-/// The way to read with, and the ids of the others at the same place.
-fn choose(scope: &Scope, named: Option<&str>) -> Outcome<(WayDocument, Vec<String>)> {
+/// The way to read with, and what else a reader could have chosen.
+struct Chosen {
+    way: WayDocument,
+    /// Ids of the other ways kept here or above.
+    others: Vec<String>,
+    /// Ways of the same name further up that ask something else.
+    eclipsed: Vec<String>,
+}
+
+fn choose(scope: &Scope, named: Option<&str>) -> Outcome<Chosen> {
     if let Some(file) = named.filter(|n| n.ends_with(SUFFIX)) {
         let here = Path::new(file);
         let path = if here.is_file() {
@@ -171,34 +188,62 @@ fn choose(scope: &Scope, named: Option<&str>) -> Outcome<(WayDocument, Vec<Strin
         } else {
             scope.root.join(file)
         };
-        return Ok((load(&scope.root, &path)?, Vec::new()));
+        return Ok(Chosen {
+            way: load(&scope.root, &path)?,
+            others: Vec::new(),
+            eclipsed: Vec::new(),
+        });
     }
     let start = scope.root.join(&scope.rel);
-    for dir in start
+    let kept: Vec<(PathBuf, Vec<String>)> = start
         .ancestors()
         .take_while(|dir| dir.starts_with(&scope.root))
-    {
-        let mut ids = ways_in(dir);
-        let at = match named {
-            Some(id) => ids.iter().position(|have| have == id),
-            None if ids.is_empty() => None,
-            None => Some(ids.iter().position(|have| have == FIRST).unwrap_or(0)),
-        };
-        if let Some(at) = at {
-            let id = ids.remove(at);
-            let way = load(&scope.root, &dir.join(WAYS).join(format!("{id}{SUFFIX}")))?;
-            return Ok((way, ids));
+        .map(|dir| (dir.join(WAYS), ways_in(dir)))
+        .filter(|(_, ids)| !ids.is_empty())
+        .collect();
+    let id = match (named, kept.first()) {
+        (Some(id), _)
+            if kept
+                .iter()
+                .any(|(_, ids)| ids.iter().any(|have| have == id)) =>
+        {
+            id
         }
-    }
-    Err(match named {
-        Some(id) => format!("no way `{id}` in this directory or above it"),
-        None => format!("no way in this directory or above it ({WAYS}/<id>{SUFFIX})"),
+        (Some(id), _) => return Err(format!("no way `{id}` in this directory or above it")),
+        (None, Some((_, ids))) if ids.iter().any(|have| have == FIRST) => FIRST,
+        (None, Some((_, ids))) => &ids[0],
+        (None, None) => {
+            return Err(format!(
+                "no way in this directory or above it ({WAYS}/<id>{SUFFIX})"
+            ))
+        }
+    };
+    let mut same_name = kept
+        .iter()
+        .filter(|(_, ids)| ids.iter().any(|have| have == id))
+        .map(|(dir, _)| dir.join(format!("{id}{SUFFIX}")));
+    let nearest = same_name.next().ok_or("the way chosen is gone")?;
+    let way = load(&scope.root, &nearest)?;
+    let eclipsed = same_name
+        .filter(|path| std::fs::read_to_string(path).ok().as_deref() != Some(way.text()))
+        .map(|path| {
+            let path = path.strip_prefix(&scope.root).unwrap_or(&path);
+            path.to_string_lossy().into_owned()
+        })
+        .collect();
+    let others: BTreeSet<&String> = kept.iter().flat_map(|(_, ids)| ids).collect();
+    let others = others.into_iter().filter(|have| *have != id).cloned();
+    Ok(Chosen {
+        others: others.collect(),
+        way,
+        eclipsed,
     })
 }
 
 fn show(args: &Args) -> Outcome<ExitCode> {
     let scope = scope_of(args)?;
-    let (way, others) = choose(&scope, args.way.as_deref())?;
+    let chosen = choose(&scope, args.way.as_deref())?;
+    let way = &chosen.way;
     let ledger = scope.ledger.clone();
     let rel = scope.rel.clone();
     let wanted: BTreeSet<Source> = way
@@ -208,13 +253,21 @@ fn show(args: &Args) -> Outcome<ExitCode> {
         .flat_map(|q| q.from.iter().flatten())
         .filter_map(|name| Source::parse(name))
         .collect();
-    let evidence = Gatherer::new(scope).gather(&wanted);
+    let mut gatherer = Gatherer::new(scope);
+    let evidence = gatherer.gather(&wanted);
     let reading = way::read(way.declaration(), &evidence).map_err(|e| e.to_string())?;
     if args.json {
         let out = serde_json::json!({
+            "readingVersion": READING_VERSION,
+            "reader": env!("CARGO_PKG_VERSION"),
+            "note": format!("What one device can see in its own records. {FOR_WHOM}"),
             "scope": rel,
-            "ledger": ledger,
-            "otherWays": others,
+            "lookedAt": gatherer.looked_at(),
+            // Where things lie on this device, which another device has no reason to share.
+            "local": { "ledger": ledger },
+            "wayAt": way.path(),
+            "otherWays": chosen.others,
+            "eclipsed": chosen.eclipsed,
             "reading": reading,
         });
         println!(
@@ -222,16 +275,23 @@ fn show(args: &Args) -> Outcome<ExitCode> {
             serde_json::to_string_pretty(&out).map_err(|e| e.to_string())?
         );
     } else {
-        print!("{}", render(&rel, &ledger, &others, &reading));
+        print!("{}", render(&rel, &ledger, &chosen, &reading));
     }
     Ok(ExitCode::SUCCESS)
 }
 
-/// Record text on one terminal line: a control character could start a line of its own.
-fn plain(text: &str) -> String {
+/// Record text on one terminal line: a control character could start a line of its own, and a
+/// bidirectional one could make a line read as another.
+pub fn plain(text: &str) -> String {
     text.chars()
-        .map(|c| if c.is_control() { ' ' } else { c })
+        .map(|c| if misleads(c) { ' ' } else { c })
         .collect()
+}
+
+/// Record text as one run of words, so that no gap in it can pass for the end of a line.
+fn words(text: &str) -> String {
+    let text = plain(text);
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 fn state_words(state: State) -> &'static str {
@@ -245,7 +305,7 @@ fn state_words(state: State) -> &'static str {
     }
 }
 
-fn render(scope: &str, ledger: &Path, others: &[String], reading: &Reading) -> String {
+fn render(scope: &str, ledger: &Path, chosen: &Chosen, reading: &Reading) -> String {
     let mut out = String::new();
     let mut line = |text: String| {
         // Writing to a String cannot fail.
@@ -253,24 +313,36 @@ fn render(scope: &str, ledger: &Path, others: &[String], reading: &Reading) -> S
     };
     let scope = if scope.is_empty() { "." } else { scope };
     line(format!(
-        "{scope}, read with `{}` ({})",
-        reading.way, reading.way_cid
+        "{scope}, read with `{}` ({}, {})",
+        reading.way,
+        chosen.way.path(),
+        reading.way_cid
     ));
+    for path in &chosen.eclipsed {
+        line(format!(
+            "A way of the same name further up asks something else: {path}"
+        ));
+    }
     line(format!(
-        "What this device can see in its own records ({}), not what the network holds.",
+        "What this device can see in its own records ({}), not what the network holds. {FOR_WHOM}",
         ledger.display()
     ));
     line("A line is the word of whoever wrote it unless it says who vouched for it.".into());
     for answer in &reading.answers {
         line(String::new());
-        line(format!("{}  [{}]", answer.ask, state_words(answer.state)));
+        // The answer's state comes first: nothing a way asks can stand where it stands.
+        line(format!(
+            "[{}]  {}",
+            state_words(answer.state),
+            words(&answer.ask)
+        ));
         for found in &answer.lines {
             let standing = match found.line.standing {
                 Standing::Shown => "shown",
                 Standing::Said => "said",
                 Standing::Contrary => "NOT HOLDING",
             };
-            line(format!("  {standing}: {}", found.line.statement));
+            line(format!("  {standing}: {}", words(&found.line.statement)));
             let mut about = vec![found.source.to_string()];
             if let Word::Tended { by } = &found.word {
                 let by: Vec<&str> = by.iter().map(|s| s.as_str()).collect();
@@ -292,17 +364,17 @@ fn render(scope: &str, ledger: &Path, others: &[String], reading: &Reading) -> S
         }
         for gap in &answer.gaps {
             let kind = if gap.unread { "unread" } else { "open" };
-            line(format!("  {kind}: {}: {}", gap.source, gap.reason));
+            line(format!("  {kind}: {}: {}", gap.source, words(&gap.reason)));
         }
         if let Some(reason) = &answer.not_ours {
-            line(format!("  {reason}"));
+            line(format!("  the way's author says: “{}”", words(reason)));
         }
     }
-    if !others.is_empty() {
+    if !chosen.others.is_empty() {
         line(String::new());
         line(format!(
             "Other ways to read it, none above another: {} (--way <id>)",
-            others.join(", ")
+            chosen.others.join(", ")
         ));
     }
     out
@@ -325,14 +397,14 @@ fn check(args: &Args) -> Outcome<ExitCode> {
     if !target.ends_with(SUFFIX) {
         let signed = sign::read(&path)?;
         describe(&signed.way)?;
-        println!("{}", signed_words(&signed));
+        println!("{}", plain(&signed_words(&signed)));
         return Ok(ExitCode::SUCCESS);
     }
     let way = load(&root, &path)?;
     describe(&way)?;
     let (signed, refused) = sign::kept_for(&ledger_of(args, &root)?, &way);
     for one in &signed {
-        println!("{}", signed_words(one));
+        println!("{}", plain(&signed_words(one)));
     }
     for why in &refused {
         println!("  a kept signature does not verify: {}", plain(why));
@@ -361,12 +433,21 @@ fn describe(way: &WayDocument) -> Outcome<()> {
 }
 
 fn signed_words(signed: &sign::Signed) -> String {
+    let ours = crate::device_key::resolve_path()
+        .ok()
+        .and_then(|at| crate::device_key::DeviceKey::load(&at).ok())
+        .is_some_and(|key| key.did_key() == signed.device);
     format!(
-        "  signed {} by the device {} ({}). That says which device spoke; it is not a steward's \
-         word, and nobody is bound by it.",
-        signed.at.to_rfc3339(),
+        "  signed by {} {} ({}), and dated {} by its signer. That says which key spoke; it is not \
+         a steward's word, nobody is bound by it, and the collective it names was not checked.",
+        if ours {
+            "this device's own key"
+        } else {
+            "a key that is not this device's"
+        },
         signed.device,
-        signed.cid
+        signed.cid,
+        signed.at.to_rfc3339()
     )
 }
 
@@ -382,7 +463,7 @@ fn sign_way(args: &Args) -> Outcome<ExitCode> {
         .parent()
         .unwrap_or_else(|| Path::new(""))
         .to_string_lossy();
-    let collective = crate::flow::memory::offer::tending_collective(&home, &place)
+    let collective = crate::flow::memory::offer::tending_collective(&root, &place)
         .map_err(|e| e.to_string())?
         .reference
         .cid;
@@ -398,14 +479,15 @@ fn sign_way(args: &Args) -> Outcome<ExitCode> {
     })?;
     let epr = sign::sign(&way, collective, &key, chrono::Utc::now())?;
     // Read it back the way a stranger would before saying it is signed.
+    sign::verify(&epr)?;
     let path = sign::keep(&home, &epr)?;
     let signed = sign::read(&path)?;
     println!(
         "{}: signed and kept on this device",
         plain(&way.declaration().id)
     );
-    println!("{}", signed_words(&signed));
-    println!("  {}", path.display());
+    println!("{}", plain(&signed_words(&signed)));
+    println!("  {}", plain(&path.to_string_lossy()));
     Ok(ExitCode::SUCCESS)
 }
 
@@ -440,10 +522,10 @@ fn diff(args: &Args) -> Outcome<ExitCode> {
         device.manifest
     );
     if drift.is_empty() {
-        println!("Nothing here is made for a device to follow.");
+        println!("No record names anything made here for a device to follow.");
     }
     for item in &drift {
-        println!("{}", drift_words(item, &channels));
+        println!("{}", plain(&drift_words(item, &channels)));
     }
     Ok(ExitCode::SUCCESS)
 }
@@ -464,15 +546,15 @@ fn drift_words(item: &Drift, channels: &BTreeMap<String, String>) -> String {
             channel(name)
         ),
         Drift::NotObserved { name } => format!(
-            "{name}: followed ({}); which version runs is not observed",
+            "{name}: followed ({}); which version it has is not observed",
             channel(name)
         ),
         Drift::Behind {
             name,
             chosen,
-            running,
-        } => format!("{name}: this device chose {chosen} and runs {running}"),
-        Drift::Settled { name, running } => format!("{name}: followed, running {running}"),
+            applied,
+        } => format!("{name}: this device chose {chosen} and has {applied}"),
+        Drift::Settled { name, applied } => format!("{name}: followed; this device has {applied}"),
     }
 }
 

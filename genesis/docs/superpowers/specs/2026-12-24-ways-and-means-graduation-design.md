@@ -22,7 +22,8 @@ cites: []
 
 The lens in `2026-12-24-ways-and-means-lens-design.md` is useful on one device. This document says what
 would have to be true for it to become something more, who agrees at each step, and what a
-practitioner receives. Steps 1 and 2 are built. Steps 3 to 6 are designed and not built.
+practitioner receives. Step 1 is built. For step 2 a Way can be
+signed, and nothing yet carries it to another device. Steps 3 to 6 are designed and not built.
 
 ## 1. Where the root is
 
@@ -130,7 +131,7 @@ as could help: all of them are read, and the answer is only as strong as its wea
 | `collective`, `steward` | the group it belongs to; the people who hold the trust and answer for it |
 | `offers`, `needs`, `bundles` | what it gives others; what it cannot do without; the app a person opens |
 | `habits`, `checks` | what it promises to keep doing; how each promise is tested |
-| `gate`, `adoption` | what must pass before a change is let in; what this device is running of it |
+| `gate`, `adoption` | what must pass before a change is let in; what this device has installed of it |
 | `bounds`, `corrections` | limits it has set itself; what somebody has said is wrong |
 | `governance`, `stations` | the rules for changing it; work named and still to do |
 | `offer-terms`, `revocation`, `follow` | the terms of what it gives; what was withdrawn; what this device follows, and how to stop |

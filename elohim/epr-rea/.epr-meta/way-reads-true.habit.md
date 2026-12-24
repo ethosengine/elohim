@@ -12,8 +12,8 @@ status: red
 active: false
 checks:
   - "cargo test -p elohim-epr-rea --lib way:: (the fold: every answer state, whose word a line rests on, two ways over one record, no score in the output)"
-  - "cargo test -p elohim-epr-cli --features blob-store --test way (the command over real directories: missing, unreadable, failed and borrowed promises, a signature that gives no standing, a read that leaves nothing behind)"
-  - "cargo test -p elohim-epr-cli --features blob-store --lib way:: (arguments refused by name; record text cannot start a line of its own)"
+  - "cargo test -p elohim-epr-cli --features blob-store --test way (the command over real directories: missing, unreadable, failed and borrowed promises, new files, newer runs, limits nobody hears, a withdrawal and who made it, a signature that gives no standing, a read that leaves nothing behind)"
+  - "cargo test -p elohim-epr-cli --features blob-store --lib way:: (arguments refused by name; record text cannot pass for a line of its own; a signed way verifies or is refused)"
 first_move: >-
   Wire the steps of way-reads-the-whole.feature, which is still @wip, so a person's reading is proved
   end to end and not only by the crates' own tests.
@@ -43,3 +43,11 @@ real files, kept all nine questions and found three faults in the reader, now fi
 the guide each wrote a Way that `epr way check` accepted (12 gaps found in the guide, then 7 smaller ones); two
 blind-reader rounds ended READY on the epic and the story, and both were edited after that. Green waits for
 the story's steps, and is worth more with a second device's reading and a Way approved by a second steward.
+
+DELTA 2026-12-24 (still RED: two reviews found it broken again, and it is repaired): one review by this session's
+readers and one by the CI/CD epic's session, each finding tried by a sceptic. Lines said more than their records:
+a new uncommitted file did not count as a change, so a stale run read as shown; a newer failed run was dropped
+without a word; "no gate covers it" and "nobody is named to hear it" were printed where records said otherwise; an
+unreadable manifest read open. Each now has a test over a real repository, and writing them found one more: an edit
+to the first file listed was missed. Starting point for the design's own stopping rule: `genesis/orchestrator` leaves
+3 of 9 questions open, `app/lamad` 6 of 9.

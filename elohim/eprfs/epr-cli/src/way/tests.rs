@@ -19,6 +19,8 @@ fn arguments_are_read_or_refused_by_name() {
 #[test]
 fn record_text_cannot_start_a_line_of_its_own() {
     assert_eq!(plain("a\nshown: b\u{1b}[2J"), "a shown: b [2J");
+    let gap = format!("a{}\u{202e}shown: b", " ".repeat(120));
+    assert_eq!(words(&gap), "a shown: b");
 }
 
 #[test]

@@ -41,7 +41,8 @@ second half is `2026-12-24-ways-and-means-graduation-design.md`.
 
 **A scope is a directory.** An app or a process is a directory with its own declarations.
 `epr flow context` accepts a file or an address and refuses a directory, so the lens calls the
-readers beneath that command rather than its output. An app gets no new file.
+readers beneath that command rather than its output. An app gets no new file. A plan or an epic spans many
+directories, so a reading does not cover one: `epr flow stations --sprint --on <plan>` says how far it has come.
 
 ## 2. The Way
 
@@ -58,8 +59,10 @@ questions:
 
 - A question has either `from` or `notOurs`, never both and never neither.
 - `from` names sources from the closed list in §3. A Way holds no query, path or code.
-- An unknown source is kept and reads `unread`. An older device can then read a newer Way honestly.
-- An unknown *field* is refused: a term nobody reads must not look as if it were honoured.
+- An unknown source is kept and reads `unread`. An older device can then read a Way that names a newer source.
+- An unknown *field*, or another `wayVersion`, is refused: a term nobody reads must not look as if it were
+  honoured. So a new field needs a new version, and an older device cannot read that Way at all.
+- What a source name means belongs to the reader, not to the Way's address. The JSON output names the reader's version.
 
 ## 3. Sources
 
@@ -71,9 +74,9 @@ questions:
 | `needs` | the scope's `build-manifest.json` `dependsOn` |
 | `bundles` | the app manifest whose bundle is built from this scope |
 | `habits`, `checks` | habit declarations made in the scope |
-| `gate` | gate projects whose directory is in the scope, and their newest recorded runs |
-| `adoption`, `follow` | this device's own manifest: channels followed, and what is running |
-| `bounds`, `corrections` | declared limits, and open corrections, that name the scope |
+| `gate` | the nearest gate that covers the scope, gates declared inside it, and their newest recorded runs. When there are none, gates declared elsewhere that take it as an input are named |
+| `adoption`, `follow` | this device's own manifest: channels followed, and the release installed |
+| `bounds`, `corrections` | declared limits on the scope's habits, and open corrections that name its files, habits or offers. A limit that names nobody to hand a breach to does not answer who hears. A correction's words stay in the ledger, since they can describe a weakness nobody has mended |
 | `governance` | the `.epr-meta` rules in force |
 | `stations` | named work under the scope's habits |
 | `revocation` | withdrawals on record against the scope's offers |
@@ -117,7 +120,8 @@ because the file does not say which. Its checks still read `said`: nobody here s
 **A run speaks for the bytes it judged.** For a gate, the reader compares the newest recorded runs with the
 files that are here. If one judged exactly these files, it speaks: `shown` if it passed, `contrary` if it
 failed. Otherwise the newest run is `said`, with how many files changed since. "These files" are the scope's
-own. A gate also depends on files elsewhere, the toolchain and submodule pins, which the reader does not compare,
+own, new files nobody has committed included. When an older run is the one that judged them, a newer run that ended
+differently is told on the same line. A gate also depends on files elsewhere, the toolchain and submodule pins, which the reader does not compare,
 so the line names what it compared. It also says when the run judged a version this checkout is not built on.
 
 ### Whose word a line rests on
@@ -134,6 +138,9 @@ So each line carries a second fact beside its standing:
 |---|---|
 | `own` | the word of whoever made the record: this device, its author, a single signer |
 | `tended` | a steward other than its author has vouched for it, on record, and has not withdrawn |
+
+A flow record carries no signature, so `tended` is a name on this device's own record. An offer's line says its
+approval is unsigned and gives the approval's address. Stewards' own lines stay `own`, with the sponsor as author.
 
 **Devices are not stewards.** A steward is a person or agent who holds a trust and answers for it to the
 community that gave it. A device is one of the things they act through. So a voucher in the fold is a
@@ -156,8 +163,8 @@ epr way diff <dir> [--json]
 ```
 
 `show` uses the nearest Way unless told otherwise. `check` validates a Way and names unknown sources.
-`diff` compares what a scope declares with what this device follows and runs, and prints the
-`epr device follow … --preview` line a person could run. It does not run it. These three are reads, and
+`diff` compares what a scope declares with what this device follows and has installed, and prints the
+`epr device follow …` line a person could run. It does not run it. These three are reads, and
 their exit code means "could it be read", not "is it good".
 
 `sign` is the one that writes. It signs the author's exact file with this device's key and keeps the result
@@ -165,7 +172,11 @@ beside the device's own records, reaching nobody. It never makes a key in order 
 
 All of them take `--root <checkout>` and `--ledger <checkout>`. The files come from the first. Runs, notes and
 affiliations are kept in one checkout's untracked ledger, so from a second worktree they come from
-the main one, and the reading prints which.
+the main one, and the reading prints which. If the two checkouts hold different versions of the collective, its
+stewards read `unread`.
+
+A Way nearer the scope is read before one of the same name further up. The reading prints the path of the Way it
+used and names any it eclipsed, and a Way's own words are printed as its author's.
 
 ## 6. Local-first reading
 
@@ -228,11 +239,11 @@ else is a Steward's approval for a collective to take a Way up; the signed Way i
 
 ### The decision point: `way::read`
 Pure predicate. C0 answered (device-local); C1 n-a (elects nothing); C2 n-a (moves no state); C3 answered
-(no waits); C4 answered (`open` is not `unread`); C5 answered (a reading grants nothing, and a device's own word is never shown as tended); C6a answered
+(no waits); C4 answered (`open` is not `unread`); C5 answered (a reading grants nothing, and a device's own word is never shown as tended; the record of a voucher is itself unsigned, and says so); C6a answered
 (one pass over supplied evidence); C6b answered (pure); C7 answered (unknown source reads `unread`);
 C8 answered (every line names its record); C9 n-a; C10 answered (`wayVersion`, unknown field refused);
-C11 n-a; C12 partial (a reader sees what this device can already open; reach is enforced where records are
-fetched); C13 n-a; C14 answered (gaps are listed).
+C11 n-a; C12 n-a (it decides no access: a reader sees what this device can already open, and reach is enforced where
+records are fetched); C13 n-a; C14 answered (gaps are listed).
 
 ## 8. Gradient reading
 
@@ -261,7 +272,7 @@ step. Deleting `epr way` breaks nothing.
 One fact with no home is given one: an app's slug, bundle kinds and mount exist only as a list in the
 root `Jenkinsfile`. They move into the app manifest's `bundles`, and a test refuses disagreement with
 the Jenkinsfile until an app build that happens anyway can drop the copy. That move lands by itself: it
-touches the app schema, so it selects many more gates than the lens. Until it lands, `bundles` reads `open`.
+touches the app schema, so it selects many more gates than the lens, and an Edge build with its fleet roll. Until it lands, `bundles` reads `open`.
 
 ## 11. When to stop
 

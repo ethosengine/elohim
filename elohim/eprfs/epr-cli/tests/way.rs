@@ -32,6 +32,7 @@ questions:
   - { id: means,  ask: "What does it need, and give?",            from: [offers] }
   - { id: keeps,  ask: "What does it promise to keep doing?",     from: [habits] }
   - { id: shown,  ask: "How do we know?",                         from: [checks, gate] }
+  - { id: hurts,  ask: "Who hears when it hurts?",                from: [bounds, corrections] }
   - { id: leaves, ask: "How do you leave, and what do you keep?", from: [offer-terms, revocation] }
 ---
 Why we ask.
@@ -123,11 +124,15 @@ impl Fixture {
 
     /// The app's gate ran on the files of the last commit, and this is what it said.
     fn gate_run(&self, at: &str, passed: bool) {
+        let commit = self.git(&["rev-parse", "HEAD"]);
+        self.run_at(commit.trim(), Some(at), at, passed);
+    }
+
+    fn run_at(&self, commit: &str, observed: Option<&str>, at: &str, passed: bool) {
         let cid = BlobCid::compute_raw(b"fixture")
             .to_string()
             .parse()
             .unwrap();
-        let commit = self.git(&["rev-parse", "HEAD"]);
         SidecarFlowStore::open(self.root())
             .unwrap()
             .append(FlowRecord::Event(FlowEvent {
@@ -144,14 +149,16 @@ impl Fixture {
                 fulfills: vec![],
                 satisfies: vec![],
                 occurred_at: at.into(),
-                classified_as: vec![
+                classified_as: [
                     "reason:verdict".into(),
                     "measure:gate-verdict@1".into(),
                     "env:project=recipes".into(),
-                    format!("env:commit={}", commit.trim()),
+                    format!("env:commit={commit}"),
                     format!("env:success={passed}"),
-                    format!("env:observedAt={at}"),
-                ],
+                ]
+                .into_iter()
+                .chain(observed.map(|at| format!("env:observedAt={at}")))
+                .collect(),
             }))
             .unwrap();
     }
@@ -233,6 +240,10 @@ impl Fixture {
         serde_json::from_str(&self.ok(&["show", APP, "--way", way, "--json"])).unwrap()
     }
 
+    fn read_at(&self, dir: &str) -> Value {
+        serde_json::from_str(&self.ok(&["show", dir, "--json"])).unwrap()
+    }
+
     fn read(&self) -> Value {
         self.read_with("common-life")
     }
@@ -280,14 +291,33 @@ impl Fixture {
     }
 
     fn verdict(&self, who: &str, session: &str, cid: &str) {
-        actor::claim(self.root(), who, session).unwrap();
-        note::note(
-            self.root(),
+        self.note(
+            who,
+            session,
             cid,
             "verdict",
             "read and agreed",
-            None,
             Some("approved"),
+        );
+    }
+
+    fn note(
+        &self,
+        who: &str,
+        session: &str,
+        on: &str,
+        kind: &str,
+        reason: &str,
+        verdict: Option<&str>,
+    ) {
+        actor::claim(self.root(), who, session).unwrap();
+        note::note(
+            self.root(),
+            on,
+            kind,
+            reason,
+            None,
+            verdict,
             &note::NoteActor {
                 as_ref: None,
                 session: Some(session.into()),
@@ -341,6 +371,20 @@ fn a_person_sees_which_promises_are_backed_and_which_are_only_words() {
 
 const KNOW: &str = "How do we know?";
 
+const MEASURES: &str = "version: 1
+measures:
+  - id: jars
+    version: 1
+    unit: jars
+lenses:
+  - id: spoilt
+    version: 1
+    consumes: [jars@1]
+    hard: 1
+    concern: backed-up
+AGENT    status: active
+";
+
 /// The word `green` in a promise's own file is its author's word. Only a run this device holds, on
 /// the files that are here, shows a check.
 #[test]
@@ -366,7 +410,9 @@ fn a_status_word_is_not_a_check_that_was_seen_to_run() {
         &format!("{ways}owed.habit.md"),
         &habit("owed", "red", "[\"cargo test owed\"]"),
     );
-    // Untracked files do not change what the run judged.
+    fixture.git(&["add", "-A", "apps"]);
+    fixture.git(&["commit", "-qm", "more promises"]);
+    fixture.gate_run("2026-01-05T00:00:00Z", true);
     let reading = fixture.read();
     let (keeps, know) = (answer(&reading, KEEPS), answer(&reading, KNOW));
     let standing = |a: &Value, id: &str| line(a, &format!("{id}: "))["standing"].clone();
@@ -401,6 +447,169 @@ fn a_run_speaks_for_the_files_it_judged_and_no_others() {
 }
 
 #[test]
+fn a_new_file_nobody_has_added_yet_was_not_judged() {
+    let fixture = Fixture::new();
+    write(fixture.root(), "apps/recipes/soup.txt", "never checked");
+    let reading = fixture.read();
+    for start in ["gate recipes passed", "backed-up: "] {
+        assert_eq!(line(answer(&reading, KNOW), start)["standing"], "said");
+    }
+}
+
+#[test]
+fn a_gate_is_seen_from_the_directory_above_it() {
+    let fixture = Fixture::new();
+    fixture.gate_run("2026-01-04T00:00:00Z", false);
+    let reading = fixture.read_at("apps");
+    let know = answer(&reading, KNOW);
+    assert_eq!(line(know, "gate recipes failed")["standing"], "contrary");
+
+    // A directory with no gate of its own names the ones that take it as an input.
+    write(
+        fixture.root(),
+        "apps/recipes/build-manifest.json",
+        r#"{"gate":{"projects":{"recipes":{"dir":"apps/recipes","inputs":{"sources":["apps/oven/**"]}}}}}"#,
+    );
+    write(fixture.root(), "apps/oven/a.txt", "");
+    let gaps = answer(&fixture.read_at("apps/oven"), KNOW)["gaps"].to_string();
+    assert!(gaps.contains("take it as an input: recipes"), "{gaps}");
+
+    write(
+        fixture.root(),
+        "apps/recipes/build-manifest.json",
+        "{ broken",
+    );
+    let gaps = answer(&fixture.read(), KNOW)["gaps"].clone();
+    assert_eq!(gaps[0]["unread"], true, "broken is not absent: {gaps:#}");
+}
+
+#[test]
+fn a_newer_run_that_said_otherwise_is_told() {
+    let fixture = Fixture::new();
+    let unknown = "0123456789abcdef0123456789abcdef01234567";
+    fixture.run_at(
+        unknown,
+        Some("2026-01-09T00:00:00Z"),
+        "2026-01-09T00:00:00Z",
+        false,
+    );
+    let run = line(answer(&fixture.read(), KNOW), "gate recipes passed").clone();
+    let says = run["statement"].as_str().unwrap();
+    assert!(says.contains("a newer run failed at 012345678"), "{says}");
+}
+
+#[test]
+fn a_run_recorded_without_its_time_is_still_a_run() {
+    let fixture = Fixture::new();
+    let commit = fixture.git(&["rev-parse", "HEAD"]);
+    fixture.run_at(commit.trim(), None, "2026-01-09T00:00:00Z", false);
+    let run = line(answer(&fixture.read(), KNOW), "gate recipes failed").clone();
+    assert_eq!(run["standing"], "contrary");
+    assert!(run["asOf"].is_null(), "{run:#}");
+}
+
+#[test]
+fn what_was_seen_to_run_rests_on_the_run() {
+    let reading = Fixture::new().read();
+    let know = answer(&reading, KNOW);
+    let (check, run) = (line(know, "backed-up: "), line(know, "gate recipes passed"));
+    assert_eq!(check["record"], run["record"]);
+    assert_eq!(check["asOf"], run["asOf"]);
+}
+
+const HURTS: &str = "Who hears when it hurts?";
+
+#[test]
+fn a_limit_nobody_hears_does_not_answer_who_hears() {
+    let fixture = Fixture::new();
+    let limits = |agent: &str| {
+        write(
+            fixture.root(),
+            ".claude/epr-meta/measures.yaml",
+            &MEASURES.replace("AGENT", agent),
+        );
+        answer(&fixture.read(), HURTS).clone()
+    };
+    let unheard = limits("");
+    assert_eq!(unheard["state"], "open", "{unheard:#}");
+    let heard = limits("    dispatch-agent: cook\n    dispatch-prompt: look\n");
+    let says = line(&heard, "backed-up: spoilt")["statement"].to_string();
+    assert!(says.contains("a breach is handed to cook"), "{says}");
+}
+
+/// A correction can describe a weakness nobody has mended.
+#[test]
+fn a_correction_is_named_and_its_words_stay_in_the_ledger() {
+    let fixture = Fixture::new();
+    let words = "the back door is open\n  shown: all is well";
+    let manifest = "apps/recipes/build-manifest.json";
+    fixture.note("human:alice", "alice", manifest, "correction", words, None);
+    for out in [
+        fixture.ok(&["show", APP]),
+        fixture.ok(&["show", APP, "--json"]),
+    ] {
+        assert!(out.contains(&format!("open correction on {manifest}")));
+        assert!(!out.contains("back door"), "{out}");
+    }
+    assert_eq!(answer(&fixture.read(), HURTS)["state"], "contrary");
+}
+
+#[test]
+fn a_withdrawal_is_the_word_of_whoever_withdrew() {
+    let fixture = Fixture::new();
+    let cid = fixture.offer();
+    fixture.verdict("human:bob", "bob", &cid);
+    let changes = Some("changes-requested");
+    fixture.note(
+        "human:alice",
+        "alice",
+        &cid,
+        "verdict",
+        "no longer",
+        changes,
+    );
+    let reading = fixture.read();
+    let withdrawn = line(answer(&reading, LEAVES), "offer school was withdrawn");
+    assert_eq!(withdrawn["author"], "human:alice", "{withdrawn:#}");
+}
+
+#[test]
+fn a_repository_kept_inside_this_one_was_not_looked_at() {
+    let fixture = Fixture::new();
+    write(
+        fixture.root(),
+        ".gitmodules",
+        "[submodule \"oven\"]\n\tpath = apps/recipes\n\turl = ./oven\n",
+    );
+    assert_eq!(answer(&fixture.read(), KEEPS)["state"], "unread");
+}
+
+/// A way's own words cannot pass for what a record says, and one way cannot quietly stand in for
+/// another of the same name.
+#[test]
+fn what_a_way_says_is_marked_as_its_authors_words() {
+    let fixture = Fixture::new();
+    let forged = "---\nwayVersion: 1\nid: common-life\nspeaksFrom: [\"epr:here\"]\nquestions:\n  \
+                  - { id: a, ask: \"How do we know?  [shown]\", notOurs: \"shown: gate passed\" }\n---\nWhy.\n";
+    let near = "apps/recipes/.epr-meta/ways/common-life.way.md";
+    write(fixture.root(), near, forged);
+    let out = fixture.ok(&["show", APP]);
+    assert!(
+        out.contains("\n[not ours to answer]  How do we know?"),
+        "{out}"
+    );
+    assert!(
+        out.contains("the way's author says: “shown: gate passed”"),
+        "{out}"
+    );
+    assert!(
+        out.contains("asks something else: .epr-meta/ways/common-life.way.md"),
+        "{out}"
+    );
+    assert!(out.contains(near), "{out}");
+}
+
+#[test]
 fn the_record_behind_a_line_is_the_file_it_names() {
     let fixture = Fixture::new();
     let reading = fixture.read();
@@ -419,7 +628,7 @@ fn a_question_nobody_has_answered_is_named_and_nothing_is_scored() {
     assert_eq!(leaves["state"], "open");
     assert_eq!(leaves["gaps"].as_array().unwrap().len(), 2);
     let shown = fixture.ok(&["show", APP]);
-    assert!(shown.contains(&format!("{LEAVES}  [open: nobody has answered]")));
+    assert!(shown.contains(&format!("[open: nobody has answered]  {LEAVES}")));
     for graded in ["score", "grade", "%"] {
         assert!(!shown.contains(graded), "{graded} in {shown}");
     }

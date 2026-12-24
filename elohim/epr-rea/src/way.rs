@@ -572,23 +572,23 @@ fn answer(q: &Question, evidence: &Evidence) -> Answer {
 pub enum Drift {
     /// The scope makes this and the device does not follow it.
     NotFollowed { name: String },
-    /// Followed, and nothing of it has been observed running.
+    /// Followed, and nothing of it has been observed on the device.
     NotObserved { name: String },
-    /// Followed, and the running version is not the one the device chose.
+    /// Followed, and the version the device has is not the one it chose.
     Behind {
         name: String,
         chosen: String,
-        running: String,
+        applied: String,
     },
-    /// Followed and running as chosen.
-    Settled { name: String, running: String },
+    /// Followed, and the device has what it chose.
+    Settled { name: String, applied: String },
 }
 
 /// What a device follows and runs of one thing. `chosen` is the version it settled on, if known.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Observed {
     pub chosen: Option<String>,
-    pub running: Option<String>,
+    pub applied: Option<String>,
 }
 
 /// Compare what a scope makes with what this device follows. Pure, and it decides nothing.
@@ -600,21 +600,21 @@ pub fn drift(makes: &[String], follows: &BTreeMap<String, Observed>) -> Vec<Drif
             let name = name.clone();
             match follows.get(&name) {
                 None => Drift::NotFollowed { name },
-                Some(Observed { running: None, .. }) => Drift::NotObserved { name },
+                Some(Observed { applied: None, .. }) => Drift::NotObserved { name },
                 Some(Observed {
                     chosen: Some(chosen),
-                    running: Some(running),
-                }) if chosen != running => Drift::Behind {
+                    applied: Some(applied),
+                }) if chosen != applied => Drift::Behind {
                     name,
                     chosen: chosen.clone(),
-                    running: running.clone(),
+                    applied: applied.clone(),
                 },
                 Some(Observed {
-                    running: Some(running),
+                    applied: Some(applied),
                     ..
                 }) => Drift::Settled {
                     name,
-                    running: running.clone(),
+                    applied: applied.clone(),
                 },
             }
         })
@@ -867,9 +867,9 @@ mod tests {
 
     #[test]
     fn drift_names_each_case_and_an_unknown_choice_is_not_called_behind() {
-        let seen = |chosen: Option<&str>, running: Option<&str>| Observed {
+        let seen = |chosen: Option<&str>, applied: Option<&str>| Observed {
             chosen: chosen.map(Into::into),
-            running: running.map(Into::into),
+            applied: applied.map(Into::into),
         };
         let follows = BTreeMap::from([
             ("b".to_string(), seen(Some("2"), None)),

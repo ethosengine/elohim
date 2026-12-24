@@ -134,7 +134,7 @@ decisionPoints:
   - {id: C0, status: answered, justification: 'Device-local. Nothing is published and no DHT entry is made.'}
   - {id: C4, status: answered, justification: 'A kept file that does not verify is named and never skipped or read as unsigned.'}
   - {id: C5, status: answered, justification: 'The signature is evidence of which device spoke. No path here makes it a steward''s word.'}
-  - {id: C6a, status: partial, justification: 'A payload above 256 KiB is refused, after the file has been read whole. Reading every kept way is linear in how many there are.'}
+  - {id: C6a, status: partial, justification: 'A file is read up to a limit and refused above it, and a payload above 256 KiB is not signed. Reading every kept way is linear in how many there are.'}
   - {id: C6b, status: answered, justification: 'A way is kept under its own address and written whole, so keeping it twice is the same file.'}
   - {id: C9, status: partial, justification: 'The signer slot is derived from the key. Which person a device acts for is not joined here.'}
   - {id: C10, status: answered, justification: 'Another kind, schema key or schema address is refused.'}

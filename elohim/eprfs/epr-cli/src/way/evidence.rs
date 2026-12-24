@@ -1,12 +1,16 @@
 //! Gathering what this device holds about one directory, one source at a time.
 //!
 //! Every function here is a read of records that already have an owner: habit atoms, offers, the
-//! flow ledger, the device's own manifest. None is a second parser of them; each asks the reader
-//! that owns the record. A source that cannot be read says so ([`SourceReading::Unread`]) and never
+//! flow ledger, the device's own manifest. Where a record has a reader, this asks the reader
+//! that owns the record. Two small formats are matched here because their owners offer no reader: the
+//! classification slots of a gate run, and a build manifest's gate projects. A source that cannot be read says so ([`SourceReading::Unread`]) and never
 //! turns into "nothing there".
 
+use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 use cid::Cid;
 use elohim_epr_rea::way::{Evidence, Line, Observed, Source, SourceReading, Standing, Steward};
@@ -21,6 +25,7 @@ use crate::process;
 
 type Gathered = Result<SourceReading, String>;
 
+const LEDGER: &str = ".eprfs/status/flows.jsonl";
 const AFFILIATIONS: &str = ".eprfs/status/affiliations.jsonl";
 const DOMAINS: &str = "elohim/sdk/domains";
 /// One channel carries every app bundle of a doorway; none is named for a single app.
@@ -165,18 +170,43 @@ fn slot<'a>(event: &'a FlowEvent, prefix: &str) -> Option<&'a str> {
 /// One recorded gate run.
 struct Verdict<'a> {
     cid: &'a Cid,
-    at: &'a str,
+    /// When it was observed. Some runs were recorded without that.
+    at: Option<&'a str>,
+    /// What the record itself is dated: for an undated run, not the moment it ran.
+    recorded: &'a str,
     commit: &'a str,
     passed: bool,
     elsewhere: bool,
 }
 
 /// What the recorded runs of one gate say about the files that are here.
+#[derive(Clone)]
 struct Run {
     standing: Standing,
     says: String,
     record: Cid,
-    at: String,
+    at: Option<String>,
+}
+
+/// A promise's checks, seen to pass or to fail, and the runs that show it.
+struct Seen {
+    standing: Standing,
+    runs: Vec<Run>,
+}
+
+impl Seen {
+    fn told(&self) -> String {
+        let says: Vec<&str> = self.runs.iter().map(|run| run.says.as_str()).collect();
+        says.join("; ")
+    }
+}
+
+impl Run {
+    fn line(&self, standing: Standing, says: String) -> Line {
+        let mut line = Line::new(standing, says, self.record).at(LEDGER);
+        line.as_of.clone_from(&self.at);
+        line
+    }
 }
 
 /// How many of a gate's newest runs are compared with what is here.
@@ -189,23 +219,60 @@ impl<'a> Verdict<'a> {
         {
             return None;
         }
+        if !event.classified_as.iter().any(|s| s == "reason:verdict") {
+            return None;
+        }
         Some(Self {
             cid,
-            at: slot(event, "env:observedAt=")?,
+            at: slot(event, "env:observedAt="),
+            recorded: &event.occurred_at,
             commit: slot(event, "env:commit=")?,
-            passed: slot(event, "env:success=") == Some("true"),
+            passed: match slot(event, "env:success=")? {
+                "true" => true,
+                "false" => false,
+                _ => return None,
+            },
             elsewhere: event.classified_as.iter().any(|s| s.starts_with("via:")),
         })
     }
 }
 
+/// One declared gate, and what it runs on.
+#[derive(Clone)]
+struct Gate {
+    project: String,
+    manifest: String,
+    /// The directory it gates; empty for the whole repository.
+    dir: String,
+    /// The directories its steps name whole as inputs.
+    reads: Vec<String>,
+}
+
+impl Gate {
+    /// The part of `rel` this gate's runs speak for.
+    fn over<'a>(&'a self, rel: &'a str) -> &'a str {
+        if within(&self.dir, rel) {
+            &self.dir
+        } else {
+            rel
+        }
+    }
+}
+
+type Records = Rc<Vec<(Cid, FlowRecord)>>;
+
 /// The records a reading needs more than once, each read at most once.
 #[derive(Default)]
 struct Held {
     habits: Option<Result<Vec<HabitEntry>, String>>,
-    records: Option<Result<Vec<(Cid, FlowRecord)>, String>>,
+    records: Option<Result<Records, String>>,
     device: Option<Result<DeviceView, String>>,
     offers: Option<Result<Vec<Offer>, String>>,
+    gates: Option<Result<Vec<Gate>, String>>,
+    /// Files that differ from the last commit, those not added yet included.
+    uncommitted: OnceCell<Option<Vec<String>>>,
+    /// Files that differ between a commit and the last one, by commit.
+    committed: RefCell<BTreeMap<String, Option<Vec<String>>>>,
 }
 
 #[derive(Clone)]
@@ -218,8 +285,9 @@ struct Offer {
     terms: String,
     /// `Err` says in words why this device cannot tell.
     state: Result<OfferState, String>,
-    approved_by: Option<(String, &'static str)>,
-    withdrawn_by: Option<String>,
+    approved_by: Option<offer::OfferApproval>,
+    /// The verdict that withdrew it, and whose verdict that was.
+    withdrawn_by: Option<(Cid, Option<String>)>,
 }
 
 pub struct Gatherer {
@@ -235,6 +303,23 @@ impl Gatherer {
         }
     }
 
+    /// What was looked at, so that two readings can be told apart.
+    pub fn looked_at(&mut self) -> serde_json::Value {
+        let head = process::run("git", &["rev-parse", "HEAD"], &self.scope.root);
+        let commit = head
+            .ok()
+            .filter(|out| out.success)
+            .map(|out| out.stdout.trim().to_string());
+        let changed = commit
+            .as_ref()
+            .and_then(|commit| self.changed_since(commit, &self.scope.rel));
+        serde_json::json!({
+            "commit": commit,
+            "filesNotCommitted": changed,
+            "ledgerRecords": self.records().ok().map(|records| records.len()),
+        })
+    }
+
     /// Look at each source once. A failure is that source's answer, never the reading's.
     pub fn gather(&mut self, sources: &BTreeSet<Source>) -> Evidence {
         sources
@@ -244,6 +329,12 @@ impl Gatherer {
     }
 
     fn source(&mut self, source: Source) -> Gathered {
+        if let Some(home) = self.separate(source) {
+            return Err(format!(
+                "{home} is a repository of its own, and this reader does not look at the promises \
+                 and offers it keeps"
+            ));
+        }
         match source {
             Source::Purpose => self.purpose(),
             Source::Charter | Source::Collective | Source::Steward => self.tending(source),
@@ -278,18 +369,55 @@ impl Gatherer {
         (!within(owner, &self.scope.rel)).then(|| place(owner).to_string())
     }
 
-    fn tracked(&self, tail: &str) -> Result<Vec<String>, String> {
-        let spec = if self.scope.rel.is_empty() {
+    /// The repository this scope belongs to, when it is another one kept inside this one and the
+    /// source is read from files this repository's own listing does not reach.
+    fn separate(&self, source: Source) -> Option<String> {
+        let unreached = matches!(
+            source,
+            Source::Habits
+                | Source::Checks
+                | Source::Stations
+                | Source::Bounds
+                | Source::Offers
+                | Source::OfferTerms
+                | Source::Revocation
+        );
+        let rel = &self.scope.rel;
+        unreached
+            .then(|| self.nested().into_iter().find(|home| within(rel, home)))
+            .flatten()
+    }
+
+    /// The repositories kept inside this one.
+    fn nested(&self) -> Vec<String> {
+        std::fs::read_to_string(self.scope.root.join(".gitmodules"))
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|line| {
+                let (key, path) = line.split_once('=')?;
+                (key.trim() == "path").then(|| path.trim().to_string())
+            })
+            .collect()
+    }
+
+    /// The files under `rel` whose path ends in `tail`, those not added yet included.
+    fn files(&self, rel: &str, tail: &str) -> Result<Vec<String>, String> {
+        let spec = if rel.is_empty() {
             format!(":(glob)**/{tail}")
         } else {
-            format!(":(glob){}/**/{tail}", self.scope.rel)
+            format!(":(glob){}/**/{tail}", literal(rel))
         };
-        let args = ["ls-files", "-co", "--exclude-standard", "--", &spec];
+        let args = ["ls-files", "-coz", "--exclude-standard", "--", &spec];
         let out = process::run("git", &args, &self.scope.root).map_err(text)?;
         if !out.success {
             return Err(format!("git could not list files: {}", out.stderr.trim()));
         }
-        let mut found: Vec<String> = out.stdout.lines().map(str::to_string).collect();
+        let mut found: Vec<String> = out
+            .stdout
+            .split('\0')
+            .filter(|path| !path.is_empty() && self.scope.root.join(path).is_file())
+            .map(str::to_string)
+            .collect();
         found.sort();
         found.dedup();
         Ok(found)
@@ -327,13 +455,27 @@ impl Gatherer {
     }
 
     fn tending(&self, source: Source) -> Gathered {
-        // The sponsorship chain is read beside the declaration it stands on, so both come from
-        // the checkout that holds the affiliations.
-        let home = &self.scope.ledger;
+        // A declaration is a file of the checkout being read. The sponsorship chain is read beside
+        // the declaration it stands on, in the checkout that holds the affiliations.
+        let home = if source == Source::Steward {
+            &self.scope.ledger
+        } else {
+            &self.scope.root
+        };
         if source == Source::Steward && !home.join(AFFILIATIONS).is_file() {
             return Err(format!("{} holds no affiliations", home.display()));
         }
         let found = offer::tending_collective(home, &self.scope.rel).map_err(text)?;
+        if source == Source::Steward && *home != self.scope.root {
+            let here =
+                offer::tending_collective(&self.scope.root, &self.scope.rel).map_err(text)?;
+            if here.reference != found.reference {
+                return Err(format!(
+                    "the stewards on record in {} tend another version of this collective",
+                    home.display()
+                ));
+            }
+        }
         let path = found.reference.path.clone();
         let owner = speaks_for(&path);
         let mut lines = Vec::new();
@@ -382,11 +524,19 @@ impl Gatherer {
                     };
                     let record = Cid::try_from(cid.as_str()).map_err(text)?;
                     let mut line = Line::new(standing, says, record).at(AFFILIATIONS);
-                    line.author = Some(steward.member.clone());
-                    line.vouched_by = steward.sponsor.iter().filter_map(vouch).collect();
+                    // The sponsor writes the row, so it is one participant's word and not two. A
+                    // founding row does not say who wrote it.
+                    line.author.clone_from(&steward.sponsor);
                     line.as_of = Some(steward.since.clone());
                     line.inherited_from = self.wider(&owner);
                     lines.push(line);
+                }
+                if !found.refused.is_empty() {
+                    let says = format!(
+                        "{} of this record did not verify and count for nothing",
+                        count(found.refused.len(), "line")
+                    );
+                    lines.push(file_line(home, Standing::Contrary, says, AFFILIATIONS)?);
                 }
                 if lines.is_empty() {
                     return Ok(SourceReading::nothing(format!(
@@ -446,6 +596,14 @@ impl Gatherer {
                 count(wider, "promise")
             ));
         }
+        let mut nested = self.nested();
+        nested.retain(|home| within(home, &rel));
+        if !nested.is_empty() {
+            said.push(format!(
+                "not looked at, being repositories of their own: {}",
+                nested.join(", ")
+            ));
+        }
         Ok(said.join("; "))
     }
 
@@ -454,9 +612,8 @@ impl Gatherer {
         if habits.is_empty() {
             return Ok(SourceReading::nothing(self.others_promises()?));
         }
-        // An unreadable ledger leaves every check unseen, which is what each line then says.
-        let records = self.records().unwrap_or_default();
-        let gates = self.covering_gates().map(|(p, _)| p).unwrap_or_default();
+        // `None` when the runs could not be read, which each line then says.
+        let runs = self.records().and_then(|r| Ok((r, self.gates()?))).ok();
         let mut lines = Vec::new();
         for habit in habits {
             let path = habit
@@ -465,12 +622,21 @@ impl Gatherer {
                 .ok_or_else(|| format!("habit {} names no atom", habit.id))?;
             let atom = std::fs::read_to_string(self.scope.root.join(&path))
                 .map_err(|e| format!("{path}: {e}"))?;
-            let seen = self.checks_seen(&habit.checks, &gates, &records);
-            let (standing, mut says) = if source == Source::Habits {
-                kept(&habit, &invariant(&atom), seen)
-            } else {
-                checked(&habit, seen)
-            };
+            let seen = runs
+                .as_ref()
+                .map(|(records, gates)| self.checks_seen(&habit.checks, gates, records));
+            let seen = seen.as_ref().map(Option::as_ref);
+            if source == Source::Checks {
+                let (standing, says) = checked(&habit, seen);
+                // What was seen rests on the run, not on the promise's own file.
+                let line = match seen.flatten().and_then(|seen| seen.runs.first()) {
+                    Some(run) => run.line(standing, says),
+                    None => Line::new(standing, says, raw_cid(atom.as_bytes())).at(&path),
+                };
+                lines.push(line);
+                continue;
+            }
+            let (standing, mut says) = kept(&habit, &invariant(&atom), seen.flatten());
             let as_of = last_delta(&atom);
             if as_of.is_none() {
                 says.push_str("; it has no `DELTA <date>` entry");
@@ -483,27 +649,44 @@ impl Gatherer {
     }
 
     /// Whether this device saw a promise's checks pass or fail on the files that are here. The
-    /// ledger keeps gate runs, so only a check that is exactly one gate covering this scope can be
-    /// seen; a status word in the promise's own file is not a sighting.
+    /// ledger keeps gate runs, so only a check that is exactly one gate running on this scope can
+    /// be seen; a status word in the promise's own file is not a sighting.
     fn checks_seen(
         &self,
         checks: &[String],
-        gates: &[String],
+        gates: &[Gate],
         records: &[(Cid, FlowRecord)],
-    ) -> Option<Standing> {
-        let mut all_passed = !checks.is_empty();
+    ) -> Option<Seen> {
+        let rel = &self.scope.rel;
+        // A gate of one part says nothing about the rest, so the whole scope must be its business.
+        let runs_here =
+            |gate: &&Gate| within(rel, &gate.dir) || gate.reads.iter().any(|dir| within(rel, dir));
+        let mut runs = Vec::new();
         for check in checks {
             let run = command(check)
                 .strip_prefix("just gate ")
-                .filter(|project| gates.iter().any(|g| g == project))
-                .and_then(|project| self.run_of(records, project));
-            match run.map(|r| r.standing) {
-                Some(Standing::Contrary) => return Some(Standing::Contrary),
-                Some(Standing::Shown) => {}
-                Some(Standing::Said) | None => all_passed = false,
+                .and_then(|project| {
+                    gates
+                        .iter()
+                        .filter(runs_here)
+                        .find(|g| g.project == project)
+                })
+                .and_then(|gate| self.run_of(records, gate));
+            match run {
+                Some(run) if run.standing == Standing::Contrary => {
+                    return Some(Seen {
+                        standing: Standing::Contrary,
+                        runs: vec![run],
+                    })
+                }
+                Some(run) if run.standing == Standing::Shown => runs.push(run),
+                _ => {}
             }
         }
-        all_passed.then_some(Standing::Shown)
+        (!checks.is_empty() && runs.len() == checks.len()).then_some(Seen {
+            standing: Standing::Shown,
+            runs,
+        })
     }
 
     fn work(&mut self) -> Gathered {
@@ -543,7 +726,7 @@ impl Gatherer {
 
     // ---- how we know
 
-    fn records(&mut self) -> Result<Vec<(Cid, FlowRecord)>, String> {
+    fn records(&mut self) -> Result<Records, String> {
         let ledger = &self.scope.ledger;
         self.held
             .records
@@ -555,42 +738,99 @@ impl Gatherer {
                         ledger.display()
                     ));
                 }
-                ledger_view::read_records(ledger).map_err(text)
+                ledger_view::read_records(ledger).map(Rc::new).map_err(text)
             })
             .clone()
     }
 
-    /// The gate projects that cover this scope, and the manifest that declares them.
-    fn covering_gates(&self) -> Option<(Vec<String>, String)> {
-        let probe = format!("{}/x", self.scope.rel);
-        let view = registers::gate_for_path(&self.scope.root, probe.trim_start_matches('/'))?;
-        let projects = match view.project {
-            Some(project) => vec![project],
-            None => view.ambiguous,
-        };
-        Some((projects, view.manifest))
+    /// Every gate this repository declares.
+    fn gates(&mut self) -> Result<Vec<Gate>, String> {
+        if self.held.gates.is_none() {
+            self.held.gates = Some(self.read_gates());
+        }
+        self.held.gates.clone().unwrap_or_else(|| Ok(Vec::new()))
     }
 
+    fn read_gates(&self) -> Result<Vec<Gate>, String> {
+        let rel = &self.scope.rel;
+        let mut gates = Vec::new();
+        for path in self.files("", "build-manifest.json")? {
+            let home = path.rsplit_once('/').map_or("", |(dir, _)| dir);
+            let manifest = match self.json(&path) {
+                Ok(manifest) => manifest,
+                Err(why) if within(home, rel) || within(rel, home) => return Err(why),
+                // Somebody else's broken file is not this scope's answer.
+                Err(_) => continue,
+            };
+            let projects = manifest["gate"]["projects"].as_object();
+            for (project, declared) in projects.into_iter().flatten() {
+                let steps = strings(&declared["steps"]);
+                let inputs = steps
+                    .iter()
+                    .map(|step| &manifest["steps"][step]["inputs"]["sources"])
+                    .chain([&declared["inputs"]["sources"]]);
+                let dir = declared["dir"].as_str().unwrap_or_default();
+                gates.push(Gate {
+                    project: project.clone(),
+                    manifest: path.clone(),
+                    dir: dir.trim_start_matches("./").trim_matches(['/', '.']).into(),
+                    reads: inputs
+                        .flat_map(strings)
+                        .filter_map(|glob| glob.strip_suffix("/**").map(str::to_string))
+                        .collect(),
+                });
+            }
+        }
+        Ok(gates)
+    }
+
+    /// The gate declared for this directory or the nearest one above it, and every gate inside it.
     fn gate(&mut self) -> Gathered {
-        let Some((projects, manifest)) = self.covering_gates() else {
-            return Ok(SourceReading::nothing("no gate covers it"));
+        let rel = self.scope.rel.clone();
+        let gates = self.gates()?;
+        let probe = join(&rel, "x");
+        let nearest: Vec<String> = registers::gate_for_path(&self.scope.root, &probe)
+            .map(|view| match view.project {
+                Some(project) => vec![project],
+                None => view.ambiguous,
+            })
+            .unwrap_or_default();
+        let is_own = |g: &&Gate| {
+            nearest.contains(&g.project)
+                || (within(&g.dir, &rel) && (!g.dir.is_empty() || rel.is_empty()))
         };
+        let own: Vec<&Gate> = gates.iter().filter(is_own).collect();
+        if own.is_empty() {
+            let readers: Vec<&str> = gates
+                .iter()
+                .filter(|g| g.reads.iter().any(|dir| within(&rel, dir)))
+                .map(|g| g.project.as_str())
+                .collect();
+            return Ok(SourceReading::nothing(if readers.is_empty() {
+                "no gate is declared for it".to_string()
+            } else {
+                format!(
+                    "no gate is declared for it; gates declared elsewhere take it as an input: {}",
+                    readers.join(", ")
+                )
+            }));
+        }
         let records = self.records()?;
         let mut lines = Vec::new();
-        for project in projects {
-            let Some(run) = self.run_of(&records, &project) else {
-                let says = format!("gate {project}: no run on record");
-                lines.push(self.file_line(Standing::Said, says, &manifest)?);
+        for gate in own {
+            let Some(run) = self.run_of(&records, gate) else {
+                let says = format!("gate {}: no verdict on record", gate.project);
+                lines.push(self.file_line(Standing::Said, says, &gate.manifest)?);
                 continue;
             };
-            let mut line = Line::new(run.standing, run.says, run.record);
-            line.as_of = Some(run.at);
-            lines.push(line);
+            lines.push(run.line(run.standing, run.says.clone()));
         }
         Ok(SourceReading::lines(lines))
     }
 
-    fn run_of(&self, records: &[(Cid, FlowRecord)], project: &str) -> Option<Run> {
+    fn run_of(&self, records: &[(Cid, FlowRecord)], gate: &Gate) -> Option<Run> {
+        let project = gate.project.as_str();
+        let over = gate.over(&self.scope.rel);
         let mut verdicts: Vec<Verdict> = records
             .iter()
             .filter_map(|(cid, record)| match record {
@@ -598,17 +838,16 @@ impl Gatherer {
                 _ => None,
             })
             .collect();
-        verdicts.sort_by(|a, b| b.at.cmp(a.at));
+        verdicts.sort_by_key(|v| std::cmp::Reverse(v.at.unwrap_or(v.recorded)));
         verdicts.truncate(VERDICTS_COMPARED);
         // The newest run speaks, unless an earlier one judged exactly what is here now.
-        let compared: Vec<Option<usize>> = verdicts
+        let exact = verdicts
             .iter()
-            .map(|v| self.changed_since(v.commit))
-            .collect();
-        let pick = compared.iter().position(|n| *n == Some(0)).unwrap_or(0);
-        let verdict = verdicts.get(pick)?;
-        let here = place(&self.scope.rel);
-        let (standing, since) = match (compared[pick], verdict.passed) {
+            .find(|v| self.changed_since(v.commit, over) == Some(0));
+        let verdict = exact.or(verdicts.first())?;
+        let compared = self.changed_since(verdict.commit, over);
+        let here = place(over);
+        let (standing, since) = match (compared, verdict.passed) {
             (Some(0), passed) => (
                 if passed {
                     Standing::Shown
@@ -631,17 +870,35 @@ impl Gatherer {
             if verdict.passed { "passed" } else { "failed" },
             verdict.commit.get(..9).unwrap_or(verdict.commit),
         );
-        if compared[pick].is_some() && !self.built_on(verdict.commit) {
+        if compared.is_some() && !self.built_on(verdict.commit) {
             says.push_str(", a version this checkout is not built on");
         }
         if verdict.elsewhere {
             says.push_str(", run on another device");
         }
+        if verdict.at.is_none() {
+            says.push_str(", at a time not recorded");
+        }
+        let mut says = format!("{says}; {since}");
+        // An older run may be the one that judged these files. A newer one that said otherwise is
+        // still told.
+        let newer = verdicts
+            .iter()
+            .take_while(|v| v.cid != verdict.cid)
+            .find(|v| v.passed != verdict.passed);
+        if let Some(newer) = newer {
+            let _ = write!(
+                says,
+                "; a newer run {} at {}, on other files or a version not held here",
+                if newer.passed { "passed" } else { "failed" },
+                newer.commit.get(..9).unwrap_or(newer.commit),
+            );
+        }
         Some(Run {
             standing,
-            says: format!("{says}; {since}"),
+            says,
             record: *verdict.cid,
-            at: verdict.at.to_string(),
+            at: verdict.at.map(str::to_string),
         })
     }
 
@@ -651,20 +908,57 @@ impl Gatherer {
         process::run("git", &args, &self.scope.root).is_ok_and(|out| out.success)
     }
 
-    /// Tracked files under the scope that differ from `commit`. `None` when it cannot be compared.
-    fn changed_since(&self, commit: &str) -> Option<usize> {
+    /// How many files of `over` differ from `commit`, those not added yet included and those git
+    /// is told to ignore left out. `None` when it cannot be compared.
+    fn changed_since(&self, commit: &str, over: &str) -> Option<usize> {
+        let uncommitted = self.held.uncommitted.get_or_init(|| self.uncommitted());
+        let mut committed = self.held.committed.borrow_mut();
+        let committed = committed
+            .entry(commit.to_string())
+            .or_insert_with(|| self.committed_since(commit));
+        // A repository kept inside this one is listed by its own path, which may lie above `over`.
+        let here = |path: &&String| within(path, over) || within(over, path);
+        let differ: BTreeSet<&String> = uncommitted
+            .iter()
+            .flatten()
+            .chain(committed.iter().flatten())
+            .filter(here)
+            .collect();
+        (uncommitted.is_some() && committed.is_some()).then_some(differ.len())
+    }
+
+    fn committed_since(&self, commit: &str) -> Option<Vec<String>> {
         if commit.is_empty() || !commit.bytes().all(|b| b.is_ascii_hexdigit()) {
             return None;
         }
-        let here = if self.scope.rel.is_empty() {
-            "."
-        } else {
-            &self.scope.rel
-        };
-        let args = ["diff", "--name-only", commit, "--", here];
+        let args = ["diff", "--name-only", "--no-renames", "-z", commit, "HEAD"];
         let out = process::run("git", &args, &self.scope.root).ok()?;
-        out.success
-            .then(|| out.stdout.lines().filter(|l| !l.is_empty()).count())
+        out.success.then(|| listed(&out.stdout))
+    }
+
+    fn uncommitted(&self) -> Option<Vec<String>> {
+        let args = [
+            // Without this, looking rewrites the index.
+            "--no-optional-locks",
+            "status",
+            "--porcelain=v1",
+            // Output arrives trimmed, and an entry may start with a space. The branch comes first
+            // and has none.
+            "--branch",
+            "-z",
+            "--no-renames",
+            "--untracked-files=all",
+        ];
+        let out = process::run("git", &args, &self.scope.root).ok()?;
+        // After the branch, each entry is two letters and a space before the path.
+        let entries = listed(&out.stdout);
+        out.success.then(|| {
+            entries
+                .iter()
+                .skip(1)
+                .filter_map(|entry| entry.get(3..).map(str::to_string))
+                .collect()
+        })
     }
 
     // ---- what it needs, gives and withdraws
@@ -672,11 +966,19 @@ impl Gatherer {
     fn needs(&self) -> Gathered {
         let path = join(&self.scope.rel, "build-manifest.json");
         if !self.scope.root.join(&path).is_file() {
-            return Ok(SourceReading::nothing("it declares nothing it needs"));
+            return Ok(SourceReading::nothing(
+                "it has no build manifest to say what it needs",
+            ));
         }
-        let needs = strings(&self.json(&path)?["dependsOn"]);
+        let declared = &self.json(&path)?["dependsOn"];
+        let needs = strings(declared);
+        if !declared.is_null() && declared.as_array().map(Vec::len) != Some(needs.len()) {
+            return Err(format!("{path}: `dependsOn` is not a list of names"));
+        }
         if needs.is_empty() {
-            return Ok(SourceReading::nothing("it declares nothing it needs"));
+            return Ok(SourceReading::nothing(
+                "its build manifest names nothing it depends on",
+            ));
         }
         let line = self.file_line(Standing::Said, format!("needs {}", needs.join(", ")), &path)?;
         Ok(SourceReading::lines(vec![line]))
@@ -744,7 +1046,7 @@ impl Gatherer {
 
     fn read_offers(&mut self) -> Result<Vec<Offer>, String> {
         let mut offers = Vec::new();
-        for path in self.tracked(".epr-meta/offers/*.offer.md")? {
+        for path in self.files(&self.scope.rel, ".epr-meta/offers/*.offer.md")? {
             let doc = offer::load_offer(&self.scope.root, &path).map_err(text)?;
             let declared = doc.declaration();
             let cid = offer::offer_cid(&doc).map_err(text)?;
@@ -780,10 +1082,23 @@ impl Gatherer {
                     .collect::<Vec<_>>()
                     .join(", "),
                 state,
-                withdrawn_by: standing.as_ref().and_then(|s| s.withdrawn_by.clone()),
-                approved_by: standing
-                    .and_then(|s| s.approval)
-                    .map(|a| (a.approver, a.validated_at)),
+                withdrawn_by: match standing.as_ref().and_then(|s| s.withdrawn_by.as_ref()) {
+                    Some(verdict) => {
+                        let verdict = Cid::try_from(verdict.as_str()).map_err(text)?;
+                        let whose = self
+                            .records()?
+                            .iter()
+                            .find_map(|(cid, record)| match record {
+                                FlowRecord::Event(e) if *cid == verdict => {
+                                    Some(e.provider.0.clone())
+                                }
+                                _ => None,
+                            });
+                        Some((verdict, whose))
+                    }
+                    None => None,
+                },
+                approved_by: standing.and_then(|s| s.approval),
                 path,
             });
         }
@@ -799,20 +1114,30 @@ impl Gatherer {
         for o in &offers {
             let (record, says) = match source {
                 Source::Revocation => match &o.withdrawn_by {
-                    Some(verdict) => (
-                        Cid::try_from(verdict.as_str()).map_err(text)?,
-                        format!("offer {} was withdrawn", o.id),
-                    ),
+                    // The withdrawal is the word of whoever withdrew, not of whoever drafted.
+                    Some((verdict, whose)) => {
+                        let says = format!("offer {} was withdrawn", o.id);
+                        let mut line = Line::new(Standing::Shown, says, *verdict);
+                        line.author.clone_from(whose);
+                        line.at = Some(LEDGER.into());
+                        lines.push(line);
+                        continue;
+                    }
                     None => continue,
                 },
                 Source::OfferTerms => (o.cid, format!("offer {}: {}", o.id, o.terms)),
                 _ => (o.cid, format!("offers {} to {}", o.id, o.receiver)),
             };
             let (standing, tail) = match (&o.state, &o.approved_by) {
-                _ if source == Source::Revocation => (Standing::Shown, String::new()),
-                (Ok(OfferState::Active), Some((who, at))) => {
-                    (Standing::Shown, format!(" (approved by {who}, {at})"))
-                }
+                // A flow record carries no signature, so the approval is a name on this device's
+                // record, and its address is where a reader can look.
+                (Ok(OfferState::Active), Some(a)) => (
+                    Standing::Shown,
+                    format!(
+                        " (approved by {}, {}; unsigned record {})",
+                        a.approver, a.validated_at, a.verdict
+                    ),
+                ),
                 (Ok(OfferState::Withdrawn), _) => (Standing::Contrary, " (withdrawn)".into()),
                 (Err(why), _) => (Standing::Said, format!(" ({why})")),
                 _ => (Standing::Said, " (proposed)".into()),
@@ -822,12 +1147,14 @@ impl Gatherer {
             line.vouched_by = o
                 .approved_by
                 .iter()
-                .filter_map(|(who, _)| vouch(who))
+                .filter_map(|a| vouch(&a.approver))
                 .collect();
             lines.push(line);
         }
         if lines.is_empty() {
-            return Ok(SourceReading::nothing("nothing it offered was withdrawn"));
+            return Ok(SourceReading::nothing(
+                "none of its offers stands withdrawn",
+            ));
         }
         Ok(SourceReading::lines(lines))
     }
@@ -857,7 +1184,9 @@ impl Gatherer {
     fn followed(&mut self, source: Source) -> Gathered {
         let makes = self.makes()?;
         if makes.is_empty() {
-            return Ok(SourceReading::nothing("it makes nothing a device follows"));
+            return Ok(SourceReading::nothing(
+                "no record names anything it makes for a device to follow",
+            ));
         }
         let device = self.device()?;
         let mut lines = Vec::new();
@@ -867,6 +1196,7 @@ impl Gatherer {
                 continue;
             };
             let channel = &found.channel;
+            let mut record = device.manifest;
             let (standing, says) = if source == Source::Follow {
                 (
                     Standing::Shown,
@@ -877,20 +1207,27 @@ impl Gatherer {
                     ),
                 )
             } else {
-                match &found.observed.running {
-                    Some(release) => (
-                        Standing::Shown,
-                        format!("this device runs {name} at {release}"),
-                    ),
+                match &found.observed.applied {
+                    Some(release) => {
+                        // The device's manifest names the channel; the release is its own record.
+                        record = Cid::try_from(release.as_str()).unwrap_or(record);
+                        (
+                            Standing::Shown,
+                            format!(
+                                "this device's current {name} is release {release}; a program \
+                                 started earlier may still be an older one"
+                            ),
+                        )
+                    }
                     None => (
                         Standing::Said,
                         format!(
-                            "this device follows {channel}; which {name} it runs is not observed"
+                            "this device follows {channel}; which {name} it has is not observed"
                         ),
                     ),
                 }
             };
-            lines.push(Line::new(standing, says, device.manifest));
+            lines.push(Line::new(standing, says, record));
         }
         if lines.is_empty() {
             let names: Vec<String> = makes.iter().map(Made::name).collect();
@@ -908,6 +1245,7 @@ impl Gatherer {
         let habits = self.own_habits()?;
         let ids: BTreeSet<String> = habits.into_iter().map(|h| h.id).collect();
         let mut lines = Vec::new();
+        let mut any_heard = false;
         for (file, ceiling) in [
             (measures::default_measures(&self.scope.root), false),
             (measures::default_policies(&self.scope.root), true),
@@ -935,15 +1273,26 @@ impl Gatherer {
                     (None, None) => "no limit".into(),
                 };
                 let unit = bound.unit.as_deref().unwrap_or("unit not declared");
-                let says = format!(
-                    "{concern}: {} has {limit} ({unit}); nobody is named to hear it",
-                    bound.bare_id
-                );
+                any_heard |= bound.dispatch_agent.is_some();
+                let heard = match &bound.dispatch_agent {
+                    Some(agent) => format!("a breach is handed to {agent}"),
+                    None => "its row names nobody to hand a breach to".into(),
+                };
+                let says = format!("{concern}: {} has {limit} ({unit}); {heard}", bound.bare_id);
                 lines.push(self.file_line(Standing::Said, says, &path)?);
             }
         }
         Ok(if lines.is_empty() {
             SourceReading::nothing("no declared limit names one of its promises")
+        } else if !any_heard {
+            // A limit nobody hears is not an answer to who hears.
+            SourceReading::nothing(format!(
+                "{} for its promises, and none names who a breach is handed to",
+                match lines.len() {
+                    1 => "1 limit is declared".to_string(),
+                    n => format!("{n} limits are declared"),
+                }
+            ))
         } else {
             SourceReading::lines(lines)
         })
@@ -952,21 +1301,31 @@ impl Gatherer {
     fn corrections(&mut self) -> Gathered {
         let habits = self.own_habits()?;
         let index = closures::index(&self.records()?);
+        let offers = self.offers();
         let rel = &self.scope.rel;
         let mut lines = Vec::new();
         for open in index.open() {
-            let on_work = habits.iter().any(|h| within(&open.target, &h.id));
-            if !(on_work || within(&open.target, rel)) {
+            let target = in_checkout(&open.target);
+            let on_work = habits.iter().any(|h| within(target, &h.id));
+            let on_offer = offers.iter().flatten().any(|o| o.cid.to_string() == target);
+            if !(on_work || on_offer || within(target, rel)) {
                 continue;
             }
-            let says = format!("open correction on {}: {}", open.target, open.reason);
+            // Its words can describe a weakness nobody has mended, and a reading gets copied.
+            let says = format!(
+                "open correction on {}; `epr flow concerns --corrections` shows its words",
+                open.target
+            );
             let record = Cid::try_from(open.cid.as_str()).map_err(text)?;
-            let mut line = Line::new(Standing::Contrary, says, record);
+            let mut line = Line::new(Standing::Contrary, says, record).at(LEDGER);
             line.as_of = Some(open.occurred_at.clone());
             lines.push(line);
         }
+        if lines.is_empty() {
+            offers?;
+        }
         Ok(if lines.is_empty() {
-            SourceReading::nothing("no correction is waiting on it")
+            SourceReading::nothing("no open correction names its files, promises or offers")
         } else {
             SourceReading::lines(lines)
         })
@@ -1002,6 +1361,34 @@ fn vouch(name: impl AsRef<str>) -> Option<Steward> {
     Steward::named(name.as_ref()).ok()
 }
 
+/// A path as a glob that matches only itself.
+fn literal(path: &str) -> String {
+    let mut out = String::with_capacity(path.len());
+    for c in path.chars() {
+        if matches!(c, '*' | '?' | '[' | '\\') {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// A note written from a linked worktree names the same file as one written from the main checkout.
+fn in_checkout(target: &str) -> &str {
+    target
+        .strip_prefix(".worktrees/")
+        .and_then(|rest| rest.split_once('/'))
+        .map_or(target, |(_, path)| path)
+}
+
+/// The entries of a NUL-separated listing.
+fn listed(out: &str) -> Vec<String> {
+    out.split('\0')
+        .filter(|entry| !entry.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
 fn join(rel: &str, name: &str) -> String {
     if rel.is_empty() {
         name.into()
@@ -1035,44 +1422,61 @@ fn command(check: &str) -> &str {
 }
 
 /// A promise as its own file words it, and whose word its status is.
-fn kept(habit: &HabitEntry, invariant: &str, seen: Option<Standing>) -> (Standing, String) {
+fn kept(habit: &HabitEntry, invariant: &str, seen: Option<&Seen>) -> (Standing, String) {
+    let run = |seen: &Seen| {
+        let records: Vec<String> = seen.runs.iter().map(|r| r.record.to_string()).collect();
+        format!("{} (recorded as {})", seen.told(), records.join(", "))
+    };
     let (standing, why) = match (habit.status.as_str(), seen) {
         ("red", _) => (
             Standing::Contrary,
-            " (its file marks it red: broken, or not proven yet)",
+            "; its file marks it red: broken, or not proven yet".into(),
         ),
-        (_, Some(Standing::Contrary)) => (
-            Standing::Contrary,
-            " (one of its checks failed on these files)",
-        ),
-        ("green", Some(Standing::Shown)) => (
+        (_, Some(seen)) if seen.standing == Standing::Contrary => {
+            (Standing::Contrary, format!("; {}", run(seen)))
+        }
+        ("green", Some(seen)) => (
             Standing::Shown,
-            " (its file marks it green, and its checks passed on these files)",
+            format!("; its file marks it green, and {}", run(seen)),
         ),
-        ("green", _) => (
+        ("green", None) => (
             Standing::Said,
-            " (its file marks it green; that is its author's word)",
+            "; its file marks it green, which is its author's word".into(),
         ),
-        _ => (Standing::Said, ""),
+        ("unwired", _) => (
+            Standing::Said,
+            "; its file marks it unwired: nothing shows yet whether it is kept".into(),
+        ),
+        _ => (Standing::Said, String::new()),
     };
     (standing, format!("{}: {invariant}{why}", habit.id))
 }
 
-/// What is known of a promise's checks: seen to pass, seen to fail, or not seen.
-fn checked(habit: &HabitEntry, seen: Option<Standing>) -> (Standing, String) {
+/// What is known of a promise's checks: seen to pass, seen to fail, not seen, or (`None`) not
+/// looked for because the runs could not be read.
+fn checked(habit: &HabitEntry, seen: Option<Option<&Seen>>) -> (Standing, String) {
     let Some(first) = habit.checks.first() else {
         return (Standing::Said, format!("{}: nothing checks it", habit.id));
     };
     let (standing, how) = match seen {
-        Some(Standing::Shown) => (Standing::Shown, "passed on these files"),
-        Some(Standing::Contrary) => (Standing::Contrary, "at least one failed on these files"),
-        Some(Standing::Said) | None => (
+        Some(Some(seen)) => (seen.standing, seen.told()),
+        Some(None) => (
             Standing::Said,
-            "this device's records do not show them all passing on these files",
+            "this device's records do not show them all passing on these files".into(),
+        ),
+        None => (
+            Standing::Said,
+            "the runs this device holds could not be read".into(),
         ),
     };
     let checks = count(habit.checks.len(), "check");
-    let says = format!("{}: {checks}, first `{}`; {how}", habit.id, command(first));
+    let bare = command(first);
+    let cut = if first.trim().trim_matches('`') == bare {
+        ""
+    } else {
+        " …"
+    };
+    let says = format!("{}: {checks}, first `{bare}`{cut}; {how}", habit.id);
     (standing, says)
 }
 
@@ -1100,7 +1504,7 @@ fn device_view() -> Result<DeviceView, String> {
         .map_err(text)?;
     let observation =
         elohim_device_runtime::manifest_store::observe_local(&manifest).map_err(text)?;
-    let running: BTreeMap<String, String> = observation
+    let applied: BTreeMap<String, String> = observation
         .follows
         .into_iter()
         .filter_map(|f| Some((f.channel, f.applied_release?)))
@@ -1111,7 +1515,7 @@ fn device_view() -> Result<DeviceView, String> {
         .map(|f| {
             let observed = Observed {
                 chosen: f.pin.clone(),
-                running: running.get(&f.channel).cloned(),
+                applied: applied.get(&f.channel).cloned(),
             };
             Followed {
                 channel: f.channel.clone(),

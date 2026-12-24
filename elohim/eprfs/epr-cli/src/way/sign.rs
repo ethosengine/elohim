@@ -7,7 +7,7 @@
 //! Nothing downstream checks an envelope for us (storage ingest looks only at a signature's shape),
 //! so [`verify`] re-derives the address, the signer, the couplings and the declaration itself.
 
-use std::io::Write as _;
+use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Utc};
@@ -25,7 +25,9 @@ use crate::device_key::DeviceKey;
 const SIGNED: &str = ".eprfs/status/ways";
 const FILE_SUFFIX: &str = ".epr.json";
 /// A way is a page of text. Anything far larger is not one.
-const MAX_BYTES: usize = 256 * 1024;
+pub const MAX_BYTES: usize = 256 * 1024;
+/// A kept file writes each payload byte as a number, so it is several times longer.
+const MAX_KEPT: usize = 8 * MAX_BYTES;
 
 /// What a verified signature says, and nothing more.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -144,9 +146,24 @@ pub fn keep(home: &Path, epr: &Epr) -> Outcome<PathBuf> {
     Ok(path)
 }
 
+/// A file's bytes, refused before they are held when there are more than `most`.
+pub fn bounded(path: &Path, most: usize) -> Outcome<Vec<u8>> {
+    let mut bytes = Vec::new();
+    if !std::fs::metadata(path).map_err(text)?.is_file() {
+        return Err("it is not a file".into());
+    }
+    std::fs::File::open(path)
+        .and_then(|file| file.take(most as u64 + 1).read_to_end(&mut bytes))
+        .map_err(text)?;
+    if bytes.len() > most {
+        return Err("it is too large to be a way".into());
+    }
+    Ok(bytes)
+}
+
 pub fn read(path: &Path) -> Outcome<Signed> {
     let name = path.display();
-    let bytes = std::fs::read(path).map_err(|e| format!("{name}: {e}"))?;
+    let bytes = bounded(path, MAX_KEPT).map_err(|e| format!("{name}: {e}"))?;
     let epr: Epr = serde_json::from_slice(&bytes).map_err(|e| format!("{name}: {e}"))?;
     verify(&epr).map_err(|e| format!("{name}: {e}"))
 }
