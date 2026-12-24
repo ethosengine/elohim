@@ -206,17 +206,7 @@ Each helper’s elohim also checked whether the response fit that person’s usu
 habits. Matthew often put his phone aside while he worked. His elohim took the
 delay in stride. Each agent sent its own assessment alongside the human answer.
 
-Three humans plus three elohims. Quorum, twice over.
-
-The doorway-side of the recovery — the blind proxy — gathered the responses, never
-holding any of them at rest, and assembled what it needed to assemble. A
-KeyRotation entry was prepared. A new agent key for Gertrude was generated, locally
-on her new phone, never leaving her new phone. The KeyRotation entry was signed by
-the quorum and committed. Her old key was revoked. The home-NUC in her kitchen
-noticed quietly that Gertrude was on a new device, accepted the
-new device into the household ring, and began the small sync that would bring
-Gertrude's photos and recipes and the videos of James reading to her on Sunday
-nights back onto the new phone.
+Three of the five people Gertrude had chosen had now confirmed it was her. Their three elohims agreed.
 
 ---
 
@@ -271,3 +261,19 @@ and James said *Hi Gee-Gee*, and she said *Hi sweetheart*, and the protocol did
 its quiet work in the background and did not announce itself even once.
 
 The grandma-standard had been met. The grandma had not had to know.
+
+---
+
+## What the phone sent and how the keys changed
+
+The request asked the three helpers to confirm Gertrude’s identity. It carried no key material or seed bytes.
+
+The doorway-side of the recovery — the blind proxy — gathered the responses, never
+holding any of them at rest, and assembled what it needed to assemble. A
+KeyRotation entry was prepared. A new agent key for Gertrude was generated, locally
+on her new phone, never leaving her new phone. The KeyRotation entry was signed by
+the quorum and committed. Her old key was revoked. The home-NUC in her kitchen
+noticed quietly that Gertrude was on a new device, accepted the
+new device into the household ring, and began the small sync that would bring
+Gertrude's photos and recipes and the videos of James reading to her on Sunday
+nights back onto the new phone.
