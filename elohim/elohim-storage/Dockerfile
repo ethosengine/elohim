@@ -527,6 +527,10 @@ ENV CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS}
 # blob_store's chunker test include_str!s the kernel's shared tree vectors
 # (src/../../eprfs/fixtures from /app/src resolves to /eprfs/fixtures).
 COPY elohim/eprfs/fixtures/tree-vectors.json /eprfs/fixtures/tree-vectors.json
+# services/graduation.rs embeds the graduation fixtures that the native verb and the coordinator
+# also read (../../../eprfs from /app/src/services resolves to /eprfs). Test inputs only.
+COPY elohim/eprfs/epr-cli/tests/fixtures/graduation-decision-vectors.json /eprfs/epr-cli/tests/fixtures/graduation-decision-vectors.json
+COPY elohim/eprfs/epr-cli/tests/fixtures/graduation-passing-case.json /eprfs/epr-cli/tests/fixtures/graduation-passing-case.json
 # search::measure include_str!s the governed content search declarations from
 # $CARGO_MANIFEST_DIR/.epr-meta/elohim/algorithms/ — their CIDs print on every answer.
 COPY elohim/elohim-storage/.epr-meta/elohim/algorithms/content-lexical-index.json ./.epr-meta/elohim/algorithms/content-lexical-index.json
