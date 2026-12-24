@@ -540,6 +540,7 @@ const PRE_PUSH = '.husky/pre-push.bash';
 const PUSH_RANGE = 'genesis/orchestrator/push-changed-files.sh';
 const NESTED_SHELLS = new Map([
   ['genesis/orchestrator/attested-list.test.mjs', [PRE_PUSH]],
+  ['genesis/orchestrator/landing-checks.test.mjs', [PRE_PUSH]],
   ['genesis/orchestrator/cargo-affected.test.mjs', ['genesis/orchestrator/run-local-gate.sh']],
   ['genesis/orchestrator/ark-deliver.test.mjs', ['genesis/orchestrator/ark-deliver.sh']],
   ['genesis/orchestrator/brit-helper.test.mjs', ['genesis/orchestrator/scripts/brit-helper.sh']],
@@ -1651,7 +1652,7 @@ export function recipeProgramInventoryAt(root, commit, recipe, options = {}) {
       const runner = NAMED_SUITE.path, list = NAMED_SUITE.list;
       readPrograms([runner, list]);
       dispatch = sha(sources.get(runner) ?? '') === 'aabd22670bf5802019746ef19f220e3fecb7f8c59e49a809a4b384c427121f36' &&
-        sha(sources.get(list) ?? '') === 'a2ff12f3587679405120131500624311ba70c6e9d0ef0600cabd2836f26cbd3d';
+        sha(sources.get(list) ?? '') === '23dcb6bc3f3a3c3f872b0e01d4f2324c7cecb37d05dd215be38457fabfa40f93';
       if (!dispatch) unresolved.add(named ? 'gate: named suite dispatch remains unaudited' : 'test-suite-tree: unreviewed dispatch');
       else {
         const listText = sources.get(list);
