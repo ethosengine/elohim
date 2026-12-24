@@ -12,10 +12,7 @@ the example HTTP response below.
 
 ## First successful local run
 
-From the repository root, run `just seed validate` first. It checks the schema
-without writing. Before you apply anything, check the destination. The
-`local` profile inherits connection settings from your shell. If they point
-elsewhere, stop and correct them before starting the local run.
+From the repository root:
 
 ```bash
 just seed validate       # schema check; never writes
@@ -24,19 +21,11 @@ just seed apply local    # seed the corpus
 just seed stats          # verify counts
 ```
 
-The positional parameters are `action [profile] [scope] [limit] [ids]`.
-Choose the destination before you choose the data.
-
-- `local` defaults to the development setup and respects your environment.
-- `alpha` targets the shared alpha deployment.
-- `mesh` uses the household mesh this host owns. It takes its connection
-  settings from `mesh_seed_env` in `app/elohim-app/scripts/hc-mesh.sh`.
-
-Select a scope for a particular part of the corpus. For example,
-`just seed validate local deployments` checks deployment data.
-`just seed apply alpha humans` **writes** to alpha. The numeric limit
-applies to content, as in `just seed apply alpha content 10`.
-The optional comma-separated IDs apply only to `apply content`.
+The positional seed parameters are `action [profile] [scope] [limit]`. Named profiles are
+`local` and `alpha`; specialist corpus facets use a scope instead of a new
+environment-suffixed npm alias, for example `just seed apply alpha humans` or
+`just seed validate local deployments`. The optional numeric limit applies to
+the `content` scope, for example `just seed apply alpha content 10`.
 
 There is intentionally no seed dry-run. The retired `--dry-run` and
 `--validate-only` aliases were ignored by `seed.ts` and could perform a real
@@ -101,7 +90,7 @@ every item.
 That declaration lives **on the artifact, in `corpus.json` at the corpus root**. The
 seeder reads it, verifies it, and mints the grant **once per deployment** as a
 *stakes declaration* — a small JSON record saying which trust stage applies to which
-corpus, on whose authority. The record is intended for the running node. The handoff still awaits a route, as described below.
+corpus, on whose authority. The running node reads that record instead of guessing.
 
 The same file also carries the corpus's **realism rung** — an existing convention in
 this repository requiring every body of seed data to state how real it is, and why:
