@@ -50,8 +50,10 @@ A table that could not be read at the destination is not an absent one: that rea
 gate asks again.
 
 **One question has one answer in a reading.** The same command with the same arguments is started once, and whoever
-asks again is shown that answer. A tree listing or a raw range that is cut, that holds a record Git does not write, or
-that names a path twice is a failed read. The two halves of an inventory must agree on the bytes of every path both name.
+asks again is shown that answer. A tree listing or a raw range that is cut or names a path twice is a failed read, and
+so is one with an unknown mode, type or change letter, or an object id of another length than 40 or 64. Whether the
+fields of a well-formed record agree with each other is not checked. The two halves of an inventory must agree on the
+bytes of every path both name.
 
 Today's checks are shown the range the rule read. They see a renamed file under both names, where the live selector sees
 the new one. A carried row is refused, because the check that admits one reads inventories the shadow does not watch.
