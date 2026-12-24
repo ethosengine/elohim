@@ -2,10 +2,10 @@
 // Move one branch of this device to an admitted candidate. (Station F3-ready-off, rule 10.)
 //
 // In order, and any step that is not a clear yes refuses:
-//   1. the branch is a plain one, not dev or main, and holds the predecessor
+//   1. the branch is a plain one, not dev or main, holds the predecessor, and no worktree has it open
 //   2. the push's own checks pass for the pair (landing-checks.mjs, started as a new process)
 //   3. Git takes the lock on the branch, in one ref transaction from predecessor to candidate
-//   4. under that lock the branch is read again: it is still a direct one
+//   4. under that lock the branch is read again: it is still a direct one that no worktree has open
 //   5. under that lock `epr flow carry admit-update` is asked whether the candidate may move it now
 //   6. the transaction commits, and the branch is read back
 // The question is put under the lock because epr reads only its own records and needs no ref lock. So
@@ -23,8 +23,9 @@
 // commit went through and its report was lost, a second run answers `already-there`. If Git itself is
 // killed outright, its lock file stays and every later run refuses and names it; nothing here removes it.
 //
-// It moves the branch and nothing else. A worktree that has the branch checked out keeps its old files
-// and then shows the landing as undone, so do not name such a branch.
+// It moves the branch and nothing else. A worktree that has the branch checked out would keep its old
+// files, and the next commit there would undo the landing, so such a branch is refused. A checkout takes
+// no lock on the branch: one that opens it between the second reading and the move is not seen.
 //
 // Whose programs run. This compares landing-checks.mjs with the predecessor's bytes before it starts it,
 // and that program compares every other one, this file included. epr, git and node are this device's.
@@ -111,13 +112,15 @@ export async function move({ root, ref, predecessor, candidate, device, grant, p
   const env = cleanEnv();
   const result = { state: 'refused', moved: false, ref, predecessor, candidate, tip: null, asked: 0, answer: null, notHeard: null };
   const git = (...args) => spawnSync('git', args, { cwd: root, env, encoding: 'utf8' });
-  /** Why the branch is not a direct one at `result.tip`, which it sets; or nothing. */
+  let openIn;
+  /** Why the branch is not a direct one at `result.tip`; or nothing. It sets that tip, and `openIn`. */
   const readRef = () => {
-    const r = git('for-each-ref', '--format=%(refname) %(objectname) %(symref)', ref);
-    const [name, tip, target] = r.stdout?.trim().split(' ') ?? [];
+    const r = git('for-each-ref', '--format=%(refname)%00%(objectname)%00%(symref)%00%(worktreepath)', ref);
+    const [name, tip, target, worktree] = r.stdout?.replace(/\n$/, '').split('\0') ?? [];
     result.tip = null;
     if (r.status !== 0 || name !== ref) return `the branch could not be read, or is not there: ${head(r.stderr) || ref}`;
     result.tip = tip;
+    openIn = worktree && `a worktree has the branch checked out: ${worktree}`;
     return target && `the branch is a symbolic ref to ${target}`;
   };
   const refuse = why => ({ ...result, why });
@@ -128,6 +131,7 @@ export async function move({ root, ref, predecessor, candidate, device, grant, p
   const unfit = readRef();
   if (!unfit && result.tip === candidate) return { ...result, state: 'already-there' };
   if (unfit || result.tip !== predecessor) return refuse(unfit || 'the branch is not at the predecessor');
+  if (openIn) return refuse(openIn);
 
   const own = join(import.meta.dirname, 'landing-checks.mjs');
   const [here, held] = [git('hash-object', '--no-filters', own), git('rev-parse', '--verify', `${predecessor}:${CHECKS}`)];
@@ -150,9 +154,10 @@ export async function move({ root, ref, predecessor, candidate, device, grant, p
         readRef(); // The answer names the tip that is there now.
         return refuse(why);
       }
-      // Git has compared the tip, but it lets a symbolic ref through and would put a plain branch in its place.
-      const symbolic = readRef();
-      if (symbolic) return refuse(symbolic);
+      // Git has compared the tip, but it lets a symbolic ref through and would put a plain branch in its
+      // place, and it does not mind a worktree.
+      const changed = readRef() || openIn;
+      if (changed) return refuse(changed);
       const opened = performance.now();
       const said = ask({ root, env, asked, timeout: Math.max(1, Math.floor(deadline - opened)) });
       const answered = performance.now();

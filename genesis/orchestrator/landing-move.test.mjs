@@ -212,17 +212,17 @@ test('only an unknown view is asked again, and the lock is let go meanwhile', as
 
 test('all questions together end within 15 seconds', async t => {
   const { dir, epr, refused } = world(t);
-  const [first, real] = [join(dir, 'first'), performance.now.bind(performance)];
-  let jump = 14_000;
-  // The clock jumps ahead once the first question is out.
-  t.mock.method(performance, 'now', () => real() + (existsSync(first) ? jump : 0));
-  epr(`fs.writeFileSync(${JSON.stringify(first)}, ''); refuse('halt-view-unknown', 'x'); if (turn === 2) setTimeout(() => {}, 60_000);`);
-  const started = real();
-  assert.equal((await refused(/no answer: .*ETIMEDOUT/)).asked, 2);
-  assert.ok(real() - started < 10_000, 'the second question got only what was left');
-  rmSync(first);
-  jump = 14_700;
-  assert.equal((await refused(/halt-view-unknown/)).asked, 1, 'no time is left for another');
+  const answered = join(dir, 'answered');
+  // The clock stands still until epr has answered once, so how long anything takes to start decides nothing.
+  let spent = 14_000;
+  t.mock.method(performance, 'now', () => (existsSync(answered) ? spent : 0));
+  // The second answer is a yes, but it takes longer than the second that is left, and less than 15.
+  epr(`if (fs.existsSync(${JSON.stringify(answered)})) setTimeout(() => {}, 5_000);
+else { refuse('halt-view-unknown', 'x'); fs.writeFileSync(${JSON.stringify(answered)}, ''); }`);
+  assert.equal((await refused(/no answer: .*ETIMEDOUT/)).asked, 2, 'the second question gets only what is left');
+  rmSync(answered);
+  spent = 14_500;
+  assert.equal((await refused(/halt-view-unknown/)).asked, 1, 'after the pause no time is left for another');
 });
 
 test('nothing moves the branch between the question and the move', async t => {
@@ -233,6 +233,23 @@ test('nothing moves the branch between the question and the move', async t => {
   assert.match(readFileSync(said, 'utf8'), /cannot lock ref/);
   assert.equal(tip(), B);
   assert.equal(repo.run(['reflog', 'show', '--format=%gs', REF]).split('\n')[0], 'landing-move');
+});
+
+test('a branch that a worktree has checked out is not moved', async t => {
+  const { dir, repo, A, B, at, pushChecks, land, asked, refused } = world(t);
+  const other = join(dir, 'other tree');
+  repo.run(['worktree', 'add', '-q', '--detach', '--no-checkout', other, A]);
+  const open = ref => repo.run(['-C', other, 'symbolic-ref', 'HEAD', ref]);
+  open(REF);
+  pushChecks('answer.ok = false;');
+  await refused(/a worktree has the branch checked out: .*\/other tree$/); // Before the checks.
+  // It is opened while the checks run.
+  open('refs/heads/elsewhere');
+  pushChecks(`execFileSync('git', ${JSON.stringify(['-C', other, 'symbolic-ref', 'HEAD', REF])});`);
+  await refused(/a worktree has the branch checked out: .*\/other tree$/);
+  assert.deepEqual(asked(), []);
+  at(B);
+  assert.equal((await land()).state, 'already-there', 'a landing that is done is still found');
 });
 
 test('a branch that changed before the question refuses, and nobody is asked', async t => {
