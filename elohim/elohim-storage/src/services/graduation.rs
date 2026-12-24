@@ -14,7 +14,7 @@ use std::collections::HashSet;
 
 use base64::Engine;
 use diesel::prelude::*;
-use holochain_types::prelude::{ActionHash, AgentPubKey};
+use holochain_types::prelude::{ActionHash, AgentPubKey, EntryHash};
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -173,6 +173,10 @@ fn is_action(text: &str) -> bool {
     is_printed_hash(text) && ActionHash::try_from(text).is_ok()
 }
 
+fn is_entry(text: &str) -> bool {
+    is_printed_hash(text) && EntryHash::try_from(text).is_ok()
+}
+
 /// The Ed25519 key in the printed form of an agent key.
 fn public_key(text: &str) -> Option<[u8; 32]> {
     let key = is_printed_hash(text)
@@ -198,26 +202,42 @@ pub(super) fn graduation_row(
         serde_json::from_str(&signal.metadata_json).map_err(|_| "its metadata is not JSON")?;
     let metric = &metadata["evidence_json"]["summary_metric"];
     let revocation = &metadata["revocation"];
-    let decision = if revocation.is_null() {
+    let (decision, supersedes) = if revocation.is_null() {
         let Signed { bytes, decision } = Signed::read(metric)?;
         if decision.output_cid != row.subject_cid || decision.author_agent != row.issuer_cid {
             return Err("its decision is about another output or by another author");
         }
-        eprfs_core::BlobCid::compute(&bytes).to_string()
+        (decision_cid(&bytes), None)
     } else {
-        let ended = revocation["decision_cid"].as_str();
-        ended.ok_or("it revokes and names no decision")?.to_string()
+        let (decision, superseded) = named_by(revocation)
+            .ok_or("it revokes and does not name an entry, its action and its decision")?;
+        (decision, Some(superseded))
     };
     Ok(AttestationRow {
         id: entry,
+        // For looking rows up. Whoever acts on a graduation computes this from its bytes again.
         decision_cid: Some(decision),
         // A revocation is told from a graduation by this column.
-        supersedes_cid: match revocation.is_null() {
-            true => None,
-            false => Some(row.supersedes_cid.unwrap_or_default()),
-        },
+        supersedes_cid: supersedes,
         ..row
     })
+}
+
+/// The address of a decision's bytes, which names the decision in a revocation.
+fn decision_cid(bytes: &[u8]) -> String {
+    eprfs_core::BlobCid::compute(bytes).to_string()
+}
+
+/// The decision and the entry that `revocation` names, if it names all three: the entry, the action
+/// that created it and its decision. That the three belong to one issuance by this author is the
+/// integrity rule's check (§6), which can fetch the action; this projection cannot.
+fn named_by(revocation: &Value) -> Option<(String, String)> {
+    let name = |field: &str, is_one: fn(&str) -> bool| {
+        let text = revocation[field].as_str();
+        text.filter(|text| is_one(text)).map(str::to_string)
+    };
+    name("supersedes_action", is_action)?;
+    name("decision_cid", is_cid).zip(name("supersedes_cid", is_entry))
 }
 
 /// The reaches that live graduations give to the output `output_cid` of the result `result_action`,
@@ -244,15 +264,18 @@ pub fn live_reaches(
         .map_err(|error| StorageError::Internal(format!("Failed to read graduations: {error}")))?;
     let (ending, given): (Vec<_>, Vec<_>) =
         rows.iter().partition(|row| row.supersedes_cid.is_some());
-    let named = |row: &&AttestationRow| (row.issuer_cid.clone(), row.decision_cid.clone());
-    let ended: HashSet<_> = ending.iter().map(named).collect();
+    let named = |row: &&AttestationRow| Some((row.issuer_cid.clone(), row.decision_cid.clone()?));
+    let ended: HashSet<_> = ending.iter().filter_map(named).collect();
     let mut reaches = Vec::new();
-    for row in given.iter().filter(|row| !ended.contains(&named(row))) {
+    for row in given {
         let evidence: Value = serde_json::from_str(&row.evidence_json)?;
-        let Ok(Signed { decision, .. }) = Signed::read(&evidence["summary_metric"]) else {
+        let Ok(Signed { bytes, decision }) = Signed::read(&evidence["summary_metric"]) else {
             continue;
         };
-        if decision.result_action == result_action && !reaches.contains(&decision.target_reach) {
+        // By the bytes that were signed, whatever the row's columns say.
+        let is_ended = ended.contains(&(decision.author_agent, decision_cid(&bytes)));
+        let is_asked = decision.output_cid == output_cid && decision.result_action == result_action;
+        if is_asked && !is_ended && !reaches.contains(&decision.target_reach) {
             reaches.push(decision.target_reach);
         }
     }
@@ -378,7 +401,8 @@ mod tests {
         foreign.author_id = Some("someone-else".to_string());
         foreign.action_author.clone_from(&foreign.author_id);
         let other = changed("revocation", |metadata| {
-            metadata["revocation"]["decision_cid"] = "another".into();
+            let another = decision_cid(b"another decision");
+            metadata["revocation"]["decision_cid"] = another.into();
         });
         for ending in [foreign, other] {
             let mut conn = setup();
@@ -387,6 +411,36 @@ mod tests {
             assert_eq!(rows(&mut conn).len(), 2);
             assert_eq!(live(&mut conn), ["community"]);
         }
+    }
+
+    #[test]
+    fn a_revocation_names_an_entry_an_action_and_a_decision_each_in_its_own_form() {
+        let revocation = signal("revocation").metadata_json;
+        let revocation: Value = serde_json::from_str(&revocation).expect("JSON");
+        let revocation = &revocation["revocation"];
+        assert!(named_by(revocation).is_some());
+        for (name, another) in [
+            ("supersedes_cid", "supersedes_action"),
+            ("supersedes_action", "supersedes_cid"),
+            ("decision_cid", "supersedes_cid"),
+        ] {
+            let mut wrong = revocation.clone();
+            wrong[name] = revocation[another].clone();
+            assert_eq!(named_by(&wrong), None, "{name}");
+        }
+    }
+
+    #[test]
+    fn a_revocation_ends_the_decision_that_was_signed_whatever_the_column_says() {
+        let mut conn = setup();
+        dispatch(&mut conn, &signal("graduation")).expect("projected");
+        diesel::update(t::attestations)
+            .set(t::decision_cid.eq(decision_cid(b"another decision")))
+            .execute(&mut conn)
+            .expect("changed");
+        assert_eq!(live(&mut conn), ["community"]);
+        dispatch(&mut conn, &signal("revocation")).expect("projected");
+        assert!(live(&mut conn).is_empty());
     }
 
     #[test]
@@ -404,6 +458,11 @@ mod tests {
         another_author
             .action_author
             .clone_from(&another_author.author_id);
+        let nameless = |name: &str| {
+            changed("revocation", |metadata| {
+                metadata["revocation"][name] = Value::Null;
+            })
+        };
         let refused = [
             ("no entry hash", no_entry),
             ("another author", another_author),
@@ -440,12 +499,12 @@ mod tests {
                     metric["signatures"][0]["signer"] = "\u{e9}".into();
                 }),
             ),
+            ("a revocation without an entry", nameless("supersedes_cid")),
             (
-                "a revocation of nothing",
-                changed("revocation", |metadata| {
-                    metadata["revocation"]["decision_cid"] = Value::Null;
-                }),
+                "a revocation without an action",
+                nameless("supersedes_action"),
             ),
+            ("a revocation without a decision", nameless("decision_cid")),
         ];
         for (what, signal) in refused {
             let mut conn = setup();
