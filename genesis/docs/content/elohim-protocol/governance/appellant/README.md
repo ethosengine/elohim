@@ -97,7 +97,7 @@ The ultimate recourse: if Marcus's appeal reveals a fundamental gap in the const
 
 ### Democratic Process
 
-**Accessible Participation**: Marcus can present his appeal orally, in writing, via video, or through representative. Language translation available, accessibility accommodations provided, cultural mediation offered if needed. The process cannot privilege the articulate, educated, or tech-savvy. Marcus's nurse working-class voice must be heard as clearly as a lawyer's.
+**Accessible Participation**: Marcus can present his appeal orally, in writing, via video, or through representative. Language translation available, accessibility accommodations provided, cultural mediation offered if needed. The process cannot privilege the articulate, educated, or tech-savvy. The council must hear Marcus as clearly as it hears a lawyer.
 
 **Protection from Retaliation**: Marcus must be able to appeal without fear that agents will punish him with future decisions, that his community will ostracize him, that authorities will target him. The protocol includes protections: appeals are right, not privilege; filing appeal cannot be used against appellant; frivolous appeal filters exist but are calibrated to allow genuine dissent.
 
@@ -109,7 +109,7 @@ The ultimate recourse: if Marcus's appeal reveals a fundamental gap in the const
 
 **Burden of Proof**: The agent must justify its decision with constitutional reasoning and cryptographic proof of alignment. Marcus doesn't have to prove the agent was wrong—the agent has to prove it was right. This is critical: otherwise, appellants face impossible burden of challenging complex AI systems they can't fully understand.
 
-**Independent Review**: Each layer of appeal must be genuinely independent—Community Elohim reviewing Family Elohim isn't conflicted (different agents), peer review uses random selection (can't be gamed), Constitutional Council is sortition-selected (can't be captured). Marcus knows the review isn't rigged in favor of agents.
+**Independent Review**: Marcus needs reviewers who can question the original decision. The Community Elohim and the Family Elohim are different agents, but they can still share a conflict of interest. Choosing peers and council members at random makes it harder to handpick a sympathetic panel. At every stage, reviewers still need to check for conflicts.
 
 **Timely Resolution**: Appeals have mandatory timelines—Level 1 within 24 hours, Level 2 within one week, Level 3 within one month. Delays deny justice. The system must be resourced adequately (enough Constitutional Council members, enough peer agents available, enough technical support) to meet these timelines even under high appeal volume.
 
