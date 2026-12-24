@@ -651,7 +651,17 @@ Organize your liberation:
 
 ## **Part VII: The Constitutional Reality**
 
-Maria points to the blank on the whiteboard. The second proposal gives her a payroll record she can challenge. It still owes her the name of someone who will put the money back in her check. The team needs that answer and a review of both proposals before anyone relies on them.
+Maria taps the blank on the whiteboard. “Who fixes my check?”
+
+The crew chooses the cooperative as the restaurant’s operator and employer. They turn down the plan that calls Maria a volunteer. Before the first shift under the new arrangement, they post the cooperative’s name and three contacts. Rosa handles payroll. DeShawn can take unsafe equipment out of service and arrange repairs. Jo takes complaints in confidence. The cooperative remains responsible for wages and safety whoever is on duty. Workers keep their legal protections and can take a complaint outside the cooperative.
+
+On Friday Maria’s check shows 38 hours. She worked 40. Rosa checks the closing schedule with Maria and the cook she trained. The two hours they spent together after the last order never made it onto the timesheet. Rosa issues the missing $36 and shows Maria the corrected record. The care record can recognize her teaching separately. Her wages were due either way.
+
+**What happens the next time?**
+
+As the network matures, the autonomous entity can bring a question back to the crew. “Why do closing shifts keep running late?” The cooks explain that the last half hour is the only quiet time to teach someone how to clean the fryer safely. They negotiate paid time for training before the dinner rush. The next month the entity asks the cooks whether the new shift works and checks for missing hours again.
+
+If the account is wrong, Maria can challenge it and bring someone she trusts. A reviewer independent of the original decision hears the complaint. She can appeal to a constitutionally authorized council. The cooperative still owes her the correction, and she can pursue her legal remedies at any point.
 
 ### **What Humans Cannot Do**
 
@@ -673,14 +683,14 @@ Maria points to the blank on the whiteboard. The second proposal gives her a pay
 
 #### **1. Maintain Dual Accounting Systems**
 
-**Traditional Legal Layer** (for interfacing with the old economy):
-- Create LLC/Corp/Co-op legal entities as needed
+**Payroll and legal obligations**
+- Identify the operating entity and the people responsible for pay, safety and complaints before work begins
 - File all required GAAP-compliant financial statements
 - Pay taxes, maintain licenses, meet regulatory requirements
 - Generate P&L statements, balance sheets, cash flow reports
 - Interface with banks, insurance, suppliers who only speak "money"
 
-**REA Valueflow Layer** (the real accounting):
+**REA records of work and care**
 - Track every resource transformation (chicken → meal → satisfaction)
 - Record every event (cooking, serving, cleaning, caring)
 - Map every agent relationship (worker, customer, supplier, community)

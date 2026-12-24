@@ -113,4 +113,8 @@ The [Protocol Manifesto](../../../content/elohim-protocol/manifesto.md) leaves a
 * Treat an attack declaration as a decision someone must defend. Record who made it, the evidence, what protective action it permits and when it expires. Require independent review for extension. Keep the constitutional rule on higher-layer review during an attack separate from any permission to disclose a person’s location.
 * Give the person contesting a judgment a defender independent of the decision under review. Keep a common record of the challenge and the ruling. On reversal, name who must correct the result and show the affected person what changed. If private information already reached another person, explain what can still be repaired.
 
-For the restaurant, prefer the proposal with an identified operating entity, ordinary payroll and a separate record of care. Before anyone starts a shift, name who is responsible for wages, kitchen safety and complaints. Neither an app nor the popularity of a meal answers those questions.
+## 10. Who answers for work at the restaurant? — author decision
+
+In the [restaurant story](../../../content/elohim-protocol/autonomous_entity/epic.md), the cooperative employs the crew. Workers retain legal protections, ordinary payroll and access to independent review. Name the people who can correct pay, address hazards and hear complaints before the first shift. Recognition for care remains separate from wages owed.
+
+Over time the autonomous entity can help workers explain what happened, negotiate changes and check whether those changes helped. Keep an accountable operator, a route to appeal and a way for the worker to verify the remedy throughout the transition.
