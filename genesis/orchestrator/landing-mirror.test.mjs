@@ -84,6 +84,50 @@ test('a forge that cannot be read, or lacks the branch, stops it', t => {
   assert.match(absent.why, /creates none/);
 });
 
+test('a remote that is pushed to another address than it is read from stops it', t => {
+  const { A, C, go, dir, forge, repo } = world(t);
+  const other = join(dir, 'other.git');
+  git(['clone', '-q', '--bare', forge, other], { cwd: dir });
+  const tipOf = where => git(['rev-parse', REF], { cwd: where }).trim();
+  const held = why => {
+    const w = go();
+    assert.deepEqual([w.state, w.local, w.moved, tipOf(other)], ['stopped', C, [false, false], A]);
+    assert.match(w.why, why);
+  };
+  repo.run(['config', 'remote.origin.pushurl', other]);
+  held(/pushed to .*other\.git/);
+  // The address it was read from, and a second one.
+  repo.run(['config', 'remote.origin.pushurl', forge]);
+  repo.run(['config', '--add', 'remote.origin.pushurl', other]);
+  held(/forge\.git, .*other\.git/);
+  repo.run(['config', '--unset-all', 'remote.origin.pushurl']);
+  repo.run(['config', `url.${other}.pushInsteadOf`, forge]);
+  held(/pushed to .*other\.git/);
+  repo.run(['config', '--unset', `url.${other}.pushInsteadOf`]);
+  assert.equal(go().state, 'forwarded');
+});
+
+test('a branch that is a symbolic ref stops it, here and on the forge', t => {
+  const { A, C, go, repo, forge, setForge } = world(t);
+  const symbolic = (cwd, target) => git(['symbolic-ref', REF, target], { cwd });
+  symbolic(forge, 'refs/heads/seed');
+  const there = go();
+  assert.deepEqual([there.state, there.local, there.forge, there.moved], ['stopped', C, null, [false, false]]);
+  assert.match(there.why, /on the forge is a symbolic ref to refs\/heads\/seed/);
+  git(['symbolic-ref', '--delete', REF], { cwd: forge });
+  setForge(A);
+  repo.run(['update-ref', 'refs/heads/main', C]);
+  symbolic(repo.dir, 'refs/heads/main');
+  const here = go();
+  assert.deepEqual([here.state, here.forge, here.moved], ['stopped', null, [false, false]]);
+  assert.match(here.why, /leads to main/);
+  // A tag of the same name is no reason to stop.
+  repo.run(['symbolic-ref', '--delete', REF]);
+  repo.run(['update-ref', REF, C]);
+  repo.run(['update-ref', 'refs/tags/dev', A]);
+  assert.equal(go().state, 'forwarded');
+});
+
 test('a forge that moves between the read and the push is not overwritten', t => {
   const { B, C, S, go, racing, setForge, A } = world(t);
   // Still behind the local tip, so only the named tip in the push stops this one.

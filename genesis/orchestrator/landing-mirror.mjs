@@ -8,6 +8,12 @@
 // It never forces, never creates or deletes a branch, never fetches and never moves a local ref. It
 // does not ask about a stop: a landing that a stop should have held was held before the ref moved.
 //
+// It also stops, with nothing sent, when the names do not mean one plain branch in one repository:
+//   the remote is pushed to another address than it is read from, or to more than one
+//   the branch, here or on the forge, is a symbolic ref, so a push would publish or move another one
+// A forge that speaks only the first Git protocol does not say that a branch is symbolic. There the
+// mirror cannot see it.
+//
 // The forge can move between the read and the push. The push names the tip that was read
 // (--force-with-lease=<ref>:<tip>, which brit pairs with the fast-forward rule), so the forge refuses
 // it, and the mirror stops with the tips as they are then. It does not try again: a forge that moved
@@ -38,18 +44,34 @@ export function mirror({ root, remote, ref, run = britRunner(root) }) {
   const stop = (why, local = null, forge = null) => ({ ...base, state: 'stopped', local, forge, why });
   if (!/^refs\/heads\/[^\s:+*?[\\^~]+$/.test(ref) || !remote || remote.startsWith('-')) return stop('name one remote and one full branch ref');
 
-  /** The forge's one tip for the ref, or `{ why }`. */
+  /** The forge's one tip for the ref, or `{ why }`. `ls-remote` would not say that a branch is symbolic. */
   const readForge = () => {
-    const r = run(['ls-remote', remote, ref]);
+    const r = run(['--format', 'json', 'remote', '--name', remote, 'refs']);
     if (r.error || r.status !== 0) return { why: `the forge could not be read: ${r.error?.message ?? line(r.stderr)}` };
-    const lines = r.stdout.split('\n').filter(Boolean).map(entry => entry.split('\t')).filter(([, name]) => name === ref);
-    if (!lines.length) return { why: 'the forge holds no such branch, and the mirror creates none' };
-    return lines.length === 1 && OID.test(lines[0][0]) ? { tip: lines[0][0] } : { why: 'the forge gave an answer that could not be read' };
+    const unread = { why: 'the forge gave an answer that could not be read' };
+    let entries;
+    // Each entry is `{ <kind>: { path, object, target? } }`.
+    try { entries = JSON.parse(r.stdout).flatMap(entry => Object.entries(entry)).filter(([, { path }]) => path === ref); } catch { return unread; }
+    if (!entries.length) return { why: 'the forge holds no such branch, and the mirror creates none' };
+    const [[kind, { object, target }]] = entries;
+    if (target) return { why: `the branch on the forge is a symbolic ref to ${target}` };
+    return entries.length === 1 && kind === 'Direct' && OID.test(object) ? { tip: object } : unread;
   };
 
   const own = run(['rev-parse', '--verify', `${ref}^{commit}`]);
   const local = own.status === 0 ? own.stdout.trim() : '';
   if (!OID.test(local)) return stop(`the local branch could not be read: ${line(own.stderr)}`);
+  // For a symbolic ref this prints the name of the branch it leads to.
+  const short = ref.slice('refs/heads/'.length);
+  const named = run(['rev-parse', '--abbrev-ref', ref]);
+  if (named.status !== 0 || ![short, `heads/${short}`].includes(named.stdout.trim())) {
+    return stop(`the local branch is not a plain one: it leads to ${named.stdout?.trim() || 'a ref that could not be read'}`, local);
+  }
+  const addresses = (...option) => { const r = run(['remote', '--name', remote, 'url', '--all', ...option]); return r.status === 0 ? r.stdout.split('\n').filter(Boolean) : []; };
+  const [from, to] = [addresses(), addresses('--push')];
+  if (from.length !== 1 || to.length !== 1 || from[0] !== to[0]) {
+    return stop(`the remote is read from ${from.join(', ') || 'no address'} and pushed to ${to.join(', ') || 'no address'}, and the mirror needs one address for both`, local);
+  }
   const before = readForge();
   if (before.why) return stop(before.why, local);
   if (before.tip === local) return { ...base, state: 'unchanged', local, forge: local };
