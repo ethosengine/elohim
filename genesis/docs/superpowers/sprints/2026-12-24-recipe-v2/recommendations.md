@@ -51,14 +51,21 @@ Tanya can name a trusted contact in advance and specify when to alert them. She 
 
 In [Sarah’s school board meeting](../../../content/elohim-protocol/public_observer/epic.md), the family Elohim already helps with the school run. It earns that trust by listening to Emma and Sarah and respecting the boundaries each sets. Within that relationship it can notice a proposed change, connect it to their lives and help Sarah respond without making her configure another alert.
 
+**The floor–floor–ceiling gradient.** Explicit authorization gives the relationship a deterministic starting point. As trust grows, repeated requests can give way to an informal understanding within the work entrusted to the Elohim. Where trust is hard to earn, people can keep firm, explicit limits indefinitely. Either choice deserves the same care.
+
 The board can request an anonymous account of traffic patterns. Families’ Elohim can negotiate which effects the study should measure. Sarah can follow the meeting and speak even if she declines to coordinate. If the board wants an identifiable account, bring that request to Emma, Sarah or the family, according to whose story it is. Let them decide what they can truthfully share and with whom.
+
+## 6. Public accountability and private evidence — author decision
+
+Members of [Elohim Mutual](../../../content/elohim-protocol/autonomous_entity/mutual/epic-elohim-mutual.md) can challenge patterns in settlements and denials. An authorized reviewer explains which evidence matters and why. Compelled inspection follows the constitutional limits in section 3. In [Global Orchestra](../../../content/elohim-protocol/global-orchestra.md), a nurse and a clinic can agree on evidence of her competence while keeping her journey private.
+
+The protocol bets that computing close to the people involved makes this negotiation possible at the scale of everyday life. Each side can bring its own concerns to the conversation and seek terms under which both can flourish. Whether most people who experience this would choose it remains a question for them.
 
 ## Proposals still under review
 
 | Where the stories disagree | Recommended decision | How a reader could check it |
 | --- | --- | --- |
 | How should the team weigh work established through different witnesses? | Once the contribution is agreed and reconciled, give it the same weight regardless of how it was witnessed. Keep a worker’s basic vote regardless of documentation. Allow a challenge before a disputed count affects pay or a vote. | DeShawn teaches the same skill on two shifts. Only one has a camera. The same accepted contribution earns the same credit. |
-| The [mutual](../../../content/elohim-protocol/autonomous_entity/mutual/epic-elohim-mutual.md) promises an audit. A migrant in [Global Orchestra](../../../content/elohim-protocol/global-orchestra.md) wants to share skills. Both could expose a private history. | Publish aggregate patterns. Show individuals which evidence a reviewer or prospective employer requests and why. Let a nurse show a qualification without publishing a journey. | A neighbor can question settlement patterns without seeing a roof claim. A clinic can verify a skill without learning a home address. |
 
 ## What the author settled
 

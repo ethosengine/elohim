@@ -32,7 +32,7 @@ Reality check: Efficiency ≠ reliability for families
 
 Last Tuesday, when the bus failed to show, the family Elohim helped Emma arrange a ride. Emma had asked it to stop sending her mother updates every few minutes. “I’ll tell Mom when I get there.” It did, and she did.
 
-That’s how it earned their trust with the school run. Tonight it caught a change buried in a 47-page packet while Sarah was finishing her shift. Only her copy of the agenda says “Emma’s Route 17.” The board has no list of children from the family phones.
+For months Sarah had wanted the family Elohim to ask before it changed a pickup reminder. These days she trusts it to adjust the time when the bus runs late. Emma still wants it to ask every time before it shares her whereabouts. Both arrangements work. Tonight it caught a change buried in a 47-page packet while Sarah was finishing her shift. Only her copy of the agenda says “Emma’s Route 17.” The board has no list of children from the family phones.
 
 ### **7:15 PM - The Developer's Pitch**
 

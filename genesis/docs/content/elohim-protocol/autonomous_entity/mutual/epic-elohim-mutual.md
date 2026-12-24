@@ -169,7 +169,9 @@ Event: Claim Settlement
 
 Anyone can audit patterns of claims, settlements and denials. Did the mutual routinely pay less for the same damage in one neighborhood? That's a question for all of us. That comparison can expose systemic bias. The "Bob Parr metrics"—adjusters who consistently interpret generously—become a feature, not a bug.
 
-The Martinez family and their adjuster can inspect the evidence behind that settlement. If the family disputes it, who else gets to see their evidence? The mutual still owes members that answer.
+The Martinez family and their adjuster can inspect the evidence behind that settlement. Suppose the family disputes the repair estimate. An appointed reviewer asks to see the roof damage around the chimney and explains which part of the estimate turns on it. The family’s Elohim can show them the proposed excerpt at home. They can offer a closer view or object to what the reviewer wants to see.
+
+Only a constitutionally authorized council can compel inspection over that objection when justice requires it. The council hears the appeal, records its reasons and sets the scope and timing. Each inspection leaves a record. Neighbors can learn whether the mutual corrected a pattern of underpayment without seeing inside the Martinez home.
 
 ---
 
@@ -243,7 +245,7 @@ AI agents bound by constitutional constraints to process claims with member advo
 Risk assessment and claims verification using Observer protocol attestation chains—witnessing that streams to your node and serves your interests—rather than proxy data or credit scores.
 
 ### Feature: REA Claims Ledger
-Track every premium, claim, settlement and reserve movement so the whole network can audit how the mutual handles its members' money.
+Record each premium, claim, settlement and reserve movement. Publish totals and patterns that members can challenge. Combine small groups when a breakdown would identify a household. Keep individual evidence within the claim and its authorized review.
 
 ### Feature: Mutual Credit Settlement
 Integration with Shefa mutual credit for premium collection and claims payment, with fiat bridge for legacy economy interface.

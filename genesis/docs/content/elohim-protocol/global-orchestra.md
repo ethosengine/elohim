@@ -78,7 +78,11 @@ No WTO needed. The protocol itself ensures fair trade through transparency.
 
 Maria's cousin is moving from El Salvador. She's a nurse. She wants a clinic in her new town to know what she can do. Should finding work mean letting strangers follow her journey?
 
-She decides whether to share the stories her household Observer witnesses. Now suppose she asks the network to match her with a clinic. Which details of her journey can she withhold and still get that introduction? Who could follow her from one community to the next by piecing together the contributions she shares? We owe her those answers before we celebrate a world that can track every move.
+The clinic needs a nurse who can supervise a shift. Her Elohim finds a former supervisor’s account of her work and shows her which details would identify her old neighborhood. She asks the supervisor to confirm just the responsibility she held. The clinic gets a claim it can check. She keeps her travel dates, route and home address private.
+
+What if that supervisor’s name alone would give her away? She can ask the clinic what other evidence it would accept before agreeing to an introduction.
+
+Our bet is that this kind of negotiation needs computing close to the people involved. Her Elohim can work through the risks with her while her history stays with her. The clinic can explain what it needs to know to trust someone with a shift. We’ll learn whether that bargain works by asking both of them whether they’d choose it again.
 
 **Elohim**: Here's what we want her to gain.
 
