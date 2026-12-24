@@ -37,14 +37,21 @@ When justice requires it, an independently selected council with constitutional 
 
 **The council decides when inspection may proceed.** Setting a waiting period is itself an act of adjudication. The council may allow time for evidence to come to light, for someone to correct incomplete information, or simply for the people involved to absorb the decision and adjust. Even when a machine can carry out the ruling immediately, the people affected may need time and care. The ruling should say why the council chose to wait and when it will revisit the matter or allow inspection.
 
-**Open question about a repeat veto.** The parties can challenge disclosure. If a council has already decided an appeal over a veto, what effect does that ruling have on a renewed objection to the same inspection?
+**A renewed objection.** Once the council has ruled on a veto, its decision stands within the scope and timing it set. Material new evidence or changed circumstances can reopen the appeal. A request to inspect more than the ruling covers needs its own authorization.
+
+## 4. Emergency contact and advance consent — author decision
+
+[Tanya](../../../content/elohim-protocol/value_scanner/vulnerable_temporary/README.md) can look up a shelter offline without sending anyone a message. An unexpected call could reveal where she and her children are staying. Before reaching out, her agent asks whom to contact, what to share and when. A request for food can leave out her address.
+
+Tanya can name a trusted contact in advance and specify when to alert them. She can revoke that instruction at any time. Without an applicable instruction, ask first. A risk score alone never authorizes outreach. Check that the neighbor chose Tommy before his agent sends Tommy a warning.
+
+**Unresolved emergency exception.** If Tanya cannot respond and there is credible evidence of imminent severe harm, authority to contact anyone without her prior consent remains an open question.
 
 ## Proposals still under review
 
 | Where the stories disagree | Recommended decision | How a reader could check it |
 | --- | --- | --- |
 | How should the team weigh work established through different witnesses? | Once the contribution is agreed and reconciled, give it the same weight regardless of how it was witnessed. Keep a worker’s basic vote regardless of documentation. Allow a challenge before a disputed count affects pay or a vote. | DeShawn teaches the same skill on two shifts. Only one has a camera. The same accepted contribution earns the same credit. |
-| [Tanya](../../../content/elohim-protocol/value_scanner/vulnerable_temporary/README.md) needs urgent help. Revealing her location could expose her children. Marcus’s agent has a designated care contact in a different story. | Show saved resources offline. Let Tanya choose the recipient, content and timing of each request. Offer an optional, revocable advance instruction with a named contact and specific trigger. Without one, ask first. A risk score alone gives no permission. | Looking up a shelter sends nothing. Requesting food reveals no address. A cancelled instruction cannot trigger an alert. Check that the neighbor chose Tommy before sending him a warning. |
 | [Sarah’s phone](../../../content/elohim-protocol/public_observer/epic.md) recognizes Emma’s bus before Sarah joins other parents. | Match an expressly selected route on the family device. Show how it got there. Ask separately before sharing anything with other parents. | Declining coordination still lets Sarah follow the agenda and speak. The meeting service never needs Emma’s name. |
 | The [mutual](../../../content/elohim-protocol/autonomous_entity/mutual/epic-elohim-mutual.md) promises an audit. A migrant in [Global Orchestra](../../../content/elohim-protocol/global-orchestra.md) wants to share skills. Both could expose a private history. | Publish aggregate patterns. Show individuals which evidence a reviewer or prospective employer requests and why. Let a nurse show a qualification without publishing a journey. | A neighbor can question settlement patterns without seeing a roof claim. A clinic can verify a skill without learning a home address. |
 
