@@ -31,6 +31,11 @@ impl<T> Reading<T> {
     }
 }
 
+/// Whether the bytes of a record were given. A record that is named and has none was not read.
+pub(super) fn is_given(signed: &[u8]) -> bool {
+    !signed.is_empty()
+}
+
 /// What a whole read of one address found.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Sought<T> {
@@ -181,6 +186,8 @@ pub struct ClosureObject {
 pub struct ClosureCheck {
     pub name: String,
     pub state: CheckState,
+    /// The dependency record that settled it. Only a `Claimed` check has none.
+    pub settled_by: Option<BlobCid>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

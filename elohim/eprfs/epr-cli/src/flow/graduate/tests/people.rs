@@ -250,7 +250,7 @@ fn a_collective_is_not_a_second_voice_beside_its_member() {
 }
 
 /// Make `name` a collective of `members`, with or without the certificate that those are all.
-fn collective(world: &mut World, name: &str, members: &[&str], certified: bool) {
+pub(super) fn collective(world: &mut World, name: &str, members: &[&str], certified: bool) {
     world.admit(name);
     let certificate = certified.then(|| b"the complete member list".to_vec());
     world.collectives.insert(
@@ -296,6 +296,44 @@ fn a_collective_may_build_and_everyone_inside_it_is_on_its_side() {
 }
 
 #[test]
+fn a_collectives_members_have_to_show_their_key_sets_too() {
+    // Ben's former key, a second identity now, reproduces what Coop built. Only his complete key
+    // set could say that it is his.
+    let mut built = reproduced_by(&["ben-former", "cleo"]);
+    built.admit("ben-former");
+    collective(&mut built, "coop", &["ben"], true);
+    built.built_by("coop");
+    built.graduation_mut().required_k = 1;
+    // The same key beside a counted Coop.
+    let mut counted = reproduced_by(&["ben-former", "coop"]);
+    counted.admit("ben-former");
+    collective(&mut counted, "coop", &["ben"], true);
+    for mut world in [built, counted] {
+        world.proposal();
+        let bens = world.roots.get_mut(&action("ben")).expect("Ben's keys");
+        bens.certificate = None;
+        let (code, at) = world.refused();
+        assert_eq!(code, Code::ClosureUncertified);
+        assert!(at.contains(action("ben").as_str()), "{at}");
+    }
+}
+
+#[test]
+fn a_seat_is_judged_by_what_stands_now_and_its_group_by_everything() {
+    // Eli's own key was once listed as Hal's. He holds his seat, as himself.
+    let mut world = World::passing();
+    world.admit("hal");
+    let hals = world.roots.get_mut(&action("hal")).expect("Hal's keys");
+    hals.keys.insert(holochain("eli"));
+    world.proposal();
+    // The former tie still makes the two one group, so Hal holds no other seat.
+    world.witness_mut().seats[1] = vec![agent("hal")];
+    let (code, at) = world.refused();
+    assert_eq!(code, Code::WitnessPolicyWeak);
+    assert!(at.ends_with("seats 1 and 2 are one person's"), "{at}");
+}
+
+#[test]
 fn a_collective_holds_no_witness_seat() {
     let mut world = World::passing();
     collective(&mut world, "coop", &["hal"], true);
@@ -331,7 +369,7 @@ fn identities_above_the_walks_limit_are_unmeasured() {
     let many: Vec<&str> = many.iter().map(String::as_str).collect();
     collective(&mut world, "coop", &many, true);
     world.reproduces("coop");
-    assert_eq!(world.unmeasured().source, "the identities");
+    assert_eq!(world.unmeasured().source, "the identities".into());
 }
 
 #[test]
@@ -347,7 +385,10 @@ fn a_tie_without_its_record_is_unmeasured() {
         let ties = world.keys.get_mut(&key).expect("the key's ties");
         ties.proofs.clear();
         let short = world.unmeasured();
-        assert!(short.source.contains(key.parts().1), "{short:?}");
+        assert!(
+            short.source.to_string().contains(key.parts().1),
+            "{short:?}"
+        );
     }
     // A key tied to nobody has nothing to show.
     let mut world = World::passing();
@@ -367,7 +408,10 @@ fn a_membership_without_its_record_is_unmeasured() {
     let mut world = World::passing();
     world.unshown.insert(action("cleo"));
     let short = world.unmeasured();
-    assert!(short.source.contains(action("cleo").as_str()), "{short:?}");
+    assert!(
+        short.source.to_string().contains(action("cleo").as_str()),
+        "{short:?}"
+    );
 }
 
 #[test]

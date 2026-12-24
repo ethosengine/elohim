@@ -11,7 +11,7 @@ use elohim_epr_rea::standing::{Signer, Uncounted};
 
 use super::account::Joined;
 use super::evidence::{
-    Grant, IdentityReader, KeyHolder, KeyTies, Members, Membership, RootKeys, RosterTie,
+    is_given, Grant, IdentityReader, KeyHolder, KeyTies, Members, Membership, RootKeys, RosterTie,
 };
 use super::frame::{KeyEntry, Raw, RootEntry};
 use super::refusal::Short;
@@ -62,7 +62,8 @@ impl People {
                 }
                 within_limit(keys.len() + roots.len())?;
                 let ties = reader.roots_of(&key).whole()?;
-                if ties.proofs.is_empty() && says_something(&ties) {
+                let shown = !ties.proofs.is_empty() || !says_something(&ties);
+                if !shown || !ties.proofs.iter().all(|proof| is_given(proof)) {
                     return Err(Short::new(
                         key_name(&key),
                         "the record that shows whose it is was not read",
@@ -77,6 +78,18 @@ impl People {
                 within_limit(keys.len() + roots.len())?;
                 let held = reader.keys_of(&root).whole()?;
                 let members = reader.members_of(&root).whole()?;
+                let listed = members.iter().flat_map(|held| &held.certificate);
+                if !held
+                    .certificate
+                    .iter()
+                    .chain(listed)
+                    .all(|one| is_given(one))
+                {
+                    return Err(Short::new(
+                        root.as_str(),
+                        "a certificate it is said to have was not read",
+                    ));
+                }
                 next_keys.extend(held.keys.iter().cloned());
                 next_roots.extend(held.same_as.iter().cloned());
                 next_roots.extend(members.iter().flat_map(|held| held.members.iter().cloned()));
@@ -143,8 +156,17 @@ impl People {
         self.open_members = open_members;
     }
 
-    /// The identity `key` counts as, or why it counts as nobody.
+    /// The identity `key` counts as, or why it counts as nobody: by every tie it has or had.
     pub(super) fn person(&self, key: &Signer) -> Result<ActionHash, Uncounted> {
+        self.one_person(key, self.tied.get(key).unwrap_or(&BTreeSet::new()))
+    }
+
+    /// The one identity among `tied` that `key` is shown to be, or why it is nobody.
+    fn one_person(
+        &self,
+        key: &Signer,
+        tied: &BTreeSet<ActionHash>,
+    ) -> Result<ActionHash, Uncounted> {
         let Some(ties) = self.keys.get(key) else {
             return Err(Uncounted::UnboundSigner);
         };
@@ -156,7 +178,7 @@ impl People {
         if ties.roster == RosterTie::Contested {
             return Err(Uncounted::Contested);
         }
-        let mut tied = self.tied.get(key).into_iter().flatten();
+        let mut tied = tied.iter();
         match (tied.next(), tied.next()) {
             (Some(root), None) if is_shown_to_be(ties, root) => Ok(root.clone()),
             (Some(_), None) => Err(Uncounted::NoAgentBinding),
@@ -223,9 +245,12 @@ impl People {
             .is_some_and(|ties| ties.current && own_ties(ties).contains(root))
     }
 
-    /// The group of the one person who holds the witness seat under `key`, or why nobody does.
+    /// The group of the one person who holds the witness seat under `key`, or why nobody does. The
+    /// person is found by what the key's own records say today; what it was tied to before is in
+    /// the group, which shows two seats of one person.
     pub(super) fn seat_holder(&self, key: &Signer) -> Result<ActionHash, &'static str> {
-        let root = self.person(key).map_err(Uncounted::as_str)?;
+        let own = self.keys.get(key).map(own_ties).unwrap_or_default();
+        let root = self.one_person(key, &own).map_err(Uncounted::as_str)?;
         if self.is_collective(&root) {
             Err("a collective holds it")
         } else if !self.acts_for(key, &root) {
@@ -296,15 +321,19 @@ impl People {
         side
     }
 
-    /// What nothing certifies about `group`, if anything: the complete key set of one of its
-    /// identities, or the complete member list of a collective in it or anywhere inside it.
+    /// What nothing certifies about `group`, if anything: the complete key set of anyone in it or
+    /// inside it, or the complete member list of a collective among them. Whoever is inside shares
+    /// the group's side, so a key of theirs that nobody named would count as a stranger's.
     pub(super) fn uncertified(&self, group: &ActionHash) -> Option<String> {
-        let open_keys = self.open_keys.get(group);
-        let open_keys = open_keys.map(|root| format!("{root}: its complete key set is not shown"));
-        open_keys.or_else(|| {
-            let inside = reached(&self.inside, group);
-            let open = inside.iter().find_map(|one| self.open_members.get(one));
-            open.map(|root| format!("{root}: its complete member list is not shown"))
+        let inside = reached(&self.inside, group);
+        [
+            (&self.open_keys, "key set"),
+            (&self.open_members, "member list"),
+        ]
+        .into_iter()
+        .find_map(|(open, what)| {
+            let root = inside.iter().find_map(|one| open.get(one))?;
+            Some(format!("{root}: its complete {what} is not shown"))
         })
     }
 
