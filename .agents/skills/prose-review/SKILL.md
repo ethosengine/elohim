@@ -57,7 +57,7 @@ Freeze the complete incumbent with metadata and record its revision or digest. K
 
 * For a manifesto keep one Storyteller throughout. Ask an independent Scribe to try three difficult turns, then write one edition around a reader’s decision. Return it to the Storyteller. Where does a person learn the cost of saying yes? What applies today? Who can reverse a decision?
 * For an epic one writer follows each choice and consequence, including the experience of declining. Ask the Cartographer about changes that affect implementation.
-* For a README keep edits local. Check prerequisites, first safe action, failure path and proof against the implementation. For a portrait distinguish the person deciding from those who help.
+* For a README keep edits local. Check prerequisites, first safe action, failure path and proof against the implementation. Trace an operational claim from the command parser through the caller to the code that reads or writes. A comment can outlive the behavior it describes. Verify what a preview still contacts, which files change and what a successful exit actually proves. For a portrait distinguish the person deciding from those who help.
 
 An independent source reviewer compares the full proposal and original. Collect objections for one repair round. Recheck before freezing the reading copies. Use the isolated first reading above. Hold material misunderstandings for the author.
 
