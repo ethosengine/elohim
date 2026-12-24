@@ -33,8 +33,8 @@ epr_alias: "epr:experience-story/gertrude-grandma/as-account-claimant/social-rec
 
 # Other characters and devices that appear in the narrative (not the subject)
 characters:
-  - "human-matthew-manager"              # Gertrude's first call; one of her five share-holders
-  - "human-jessica-spouse"               # second of the five share-holders responding
+  - "human-matthew-manager"              # third to confirm; one of her five share-holders
+  - "human-jessica-spouse"               # one of the five contacts, not selected
   - "collective-household-gertrude"      # the household whose recovery is in motion
   - "collective-household-dowell"        # the household answering the call
 devices:
@@ -82,8 +82,8 @@ sourced_from:
   personas:
     - "human-gertrude-grandma"           # subject; community profileReach; large-text + simple-navigation
                                           # accessibility (per record line 11); communities include garden-club + local-church
-    - "human-matthew-manager"            # her first call; her trusted person; one of five share-holders
-    - "human-jessica-spouse"             # Matthew's spouse; second to respond
+    - "human-matthew-manager"            # third to confirm; her trusted person; one of five share-holders
+    - "human-jessica-spouse"             # Matthew's spouse; not selected
     - "collective-household-gertrude"    # the household; the substrate-side actor restored to wholeness
     - "collective-household-dowell"      # the household answering the call
     # ROLE GAP: no `role-as-account-claimant` record exists. Distinct from role-social-medium-elder
@@ -116,11 +116,11 @@ sourced_from:
     - "memory:project_socially_derived_security"
     # The mechanic. Five share-holders, threshold three. Each contact's elohim evaluates
     # plausibility; the humans confirm; the shares assemble in a blind doorway proxy; a KeyRotation
-    # entry lands on DHT; the old key revokes. Gertrude sees none of this. Gertrude sees a call to
-    # Matthew, a green light on her phone, and her photos coming back.
+    # entry lands on DHT; the old key revokes. Gertrude sees none of this. Gertrude sees familiar
+    # names, her people's confirmations and her photos coming back.
     - "memory:project_graduated_recovery_authority"
     # The community can always make it right. Gertrude exercises layer 1 (intimate circle quorum)
-    # through Matthew/Jessica and three other share-holders. She did not opt into "crypto-only," and
+    # through David, Carol and Matthew. She did not opt into "crypto-only," and
     # the protocol would not have let her if she had tried. The community-mediated path is always
     # the floor.
     - "memory:project_subsume_g_f_a_via_it_just_works"
@@ -155,73 +155,56 @@ your account,* and Gertrude looked at the screen the way she has been looking at
 screens for fifteen years, which is to say with the calm patience of someone who
 expects to be asked something she will not understand.
 
-But the screen, this time, did not ask her something she did not understand.
+This time she knew the answer. She typed the name she used for her account
+and tapped *Find my account*.
 
-The screen said, in plain large letters: *Welcome back, Gertrude. This is a new
-phone. To make sure it's really you, we're going to ask a few of your people. You
-can choose who. There is no hurry.*
+The screen said in large letters, *Who did you ask to help you get back in?
+Name at least three people. Take your time.*
 
-Underneath was a list of names. Her son David, who was standing next to her. Matthew
-and Jessica, the Dowells, who lived three states away. Carol from the garden club.
-Pastor Anne. Five names, each one a small picture, each one with a smaller-letter
-note beneath: *available, will get a quick message on their phone, can answer in a
-minute or two.* At the bottom, the screen said: *Pick at least three. The more you
-pick, the faster this will be. You can also just call them, and we'll know.*
+Gertrude counted on her fingers. Her son David. Matthew and Jessica, the
+Dowells, who lived three states away. Carol from the garden club. Pastor Anne.
 
-Gertrude considered the list. She tapped David, because he was next to her. She
-tapped Matthew, because Matthew was Matthew. She tapped Carol, because Carol was
-the most likely of the five to be sitting in her kitchen with her own phone in her
-hand at eleven on a Tuesday morning.
+She entered David’s name because he was next to her. She added Matthew because
+Matthew was Matthew. She chose Carol because Carol was the most likely of the
+five to be sitting in her kitchen with her own phone in her hand at eleven on
+a Tuesday morning.
 
 The screen said: *Thank you. I'm asking them now.*
 
 ---
 
-What happened next, Gertrude did not see. She put the phone in her purse and went
-with David to the food court because David said this would probably take a few
-minutes and the iced tea at the food court was decent.
+Gertrude put the phone in her purse and went
+with David to the food court. He said the iced tea there was decent.
 
-What happened next, from the protocol's vantage, was this. The doorway in the
-mainboard of the new phone — Gertrude had never heard the word *doorway* and would
-not know to use it — broadcast a small careful request out to the network. *A
-person who says she is Gertrude is sitting in front of a new phone. Here is what
-she knew about herself: she could name three of her people from the small set the
-protocol offered her. Two of the three have already accepted; we are waiting for the
-third.* The request carried no key material, no seed bytes, no anything that could
-hurt Gertrude if it leaked. It carried only a claim, a list of names, and a polite
-request for those names to weigh in.
+The new phone sent a request to the three people Gertrude had chosen.
+*Gertrude is asking for help setting up a new phone. Can you confirm it’s her?*
 
-David, sitting next to her, felt his phone buzz softly. He looked. *Gertrude is
-setting up a new phone. She is sitting next to you. Can you confirm?* He tapped
-Yes.
+David had just watched her choose their names. He tapped Yes.
 
-Carol, in her kitchen, heard her phone make the small sound it made for things that
-were not urgent. She looked. *Gertrude is setting up a new phone with David at the
-mall. She named you as one of her people. Can you confirm she's who she says she
-is?* Carol almost laughed. She had known Gertrude for forty years. She tapped Yes.
+Carol called David on the number she had saved and asked for Gertrude.
+“Is this you asking me about a phone, Gert?”
+
+“It is. And while I’ve got you, did you save me any of those seeds?”
+
+Carol laughed. “Come by after lunch.” She hung up and tapped Yes.
 
 Matthew, in his utility closet two thousand miles away, was rebuilding a kernel and
 had his phone face-down on his desk. The notification did not interrupt him; the
-small green dot on the panel above the family-node lit up gently. He glanced at it
-twenty minutes later. *Gertrude is on a new phone. David and Carol have confirmed.
-Will you?* He thought about whether he would have heard from David first if
-something were actually wrong. He decided he would have. He tapped Yes, and the
+small green dot on the panel above the family-node lit up gently. When he looked
+up, he saw the message. *David and Carol have confirmed. Will you?*
+
+Matthew called David. Gertrude leaned into the picture, iced tea in hand, and
+told him what had happened to the old phone. He asked if she wanted him to
+approve the request. “Please,” she said. He tapped Yes, and the
 panel asked him one further question, in the careful language the protocol used
 for things that mattered: *Do you have any reason to think this is not Gertrude?*
 Matthew thought. He did not. He tapped *No reason.*
 
 ---
 
-Underneath all of this — somewhere in the substrate Gertrude did not need to see —
-three elohim-agents had also been listening. David's elohim had checked: yes, David
-was where his phone said he was, his speech patterns in his Yes-tap context matched
-his baseline, the request was not happening at a time-of-day that David's pattern
-called unusual. Carol's elohim had checked: same. Matthew's elohim had checked:
-same, and also flagged that Matthew had taken slightly longer than usual to respond,
-which was consistent with him being in the closet with the kernel. All three
-elohim-agents had then attested separately — *I confirm this is consistent with my
-human's pattern* — and the protocol had folded those three substrate-attestations
-into the same vote the humans were casting.
+Each helper’s elohim also checked whether the response fit that person’s usual
+habits. Matthew often put his phone aside while he worked. His elohim took the
+delay in stride. Each agent sent its own assessment alongside the human answer.
 
 Three humans plus three elohims. Quorum, twice over.
 
@@ -229,25 +212,21 @@ The doorway-side of the recovery — the blind proxy — gathered the responses,
 holding any of them at rest, and assembled what it needed to assemble. A
 KeyRotation entry was prepared. A new agent key for Gertrude was generated, locally
 on her new phone, never leaving her new phone. The KeyRotation entry was signed by
-the quorum and committed. Her old key was revoked. The home-NUC in her kitchen, two
-hundred miles away, noticed quietly that Gertrude was on a new device, accepted the
+the quorum and committed. Her old key was revoked. The home-NUC in her kitchen
+noticed quietly that Gertrude was on a new device, accepted the
 new device into the household ring, and began the small sync that would bring
 Gertrude's photos and recipes and the videos of James reading to her on Sunday
 nights back onto the new phone.
-
-None of this took more than four minutes.
 
 ---
 
 Gertrude was halfway through her iced tea when her phone buzzed once, gently. She
 took it out. The screen said: *Welcome home, Gertrude. David, Carol, and Matthew
-confirmed. Your phone is ready. Your photos are coming back now — it might take a
-few minutes for all of them; the new ones will arrive first. You can use the phone
+confirmed. Your phone is ready. Your photos are coming back now, newest first. You can use the phone
 while it works.*
 
 Underneath, in smaller letters: *Nobody had to give us a password or a code or
-anything technical. They just said yes because they know you. The old phone, if
-you ever find it, won't work anymore — it doesn't need to. Welcome back.*
+anything technical. They just said yes because they know you. Your old phone can no longer open your account. Welcome back.*
 
 Gertrude looked at the screen for a long moment.
 
@@ -263,7 +242,7 @@ She opened the photos app. There was James, on Saturday at her kitchen table,
 working on his fractions. There was the tomato patch from last August. There was
 the picture David had taken of the three of them at Easter, the one she had set as
 her wallpaper on the old phone, restored to its place on the new one without her
-asking. She scrolled. Everything was there.
+asking. She found every picture she looked for. Older videos were still arriving.
 
 She put the phone away. She finished her iced tea.
 
@@ -286,7 +265,7 @@ phone now. The work that made it Gertrude's phone had been done by three people
 who knew her, two phone calls she did not have to place, and a kind of substrate
 she would never need to learn the name of.
 
-That night, on Tuesday, she called James to wish him happy birthday, and the
+That night, on Tuesday, she called James to wish him a belated happy birthday, and the
 camera on the new phone showed him her face exactly the way the old phone had,
 and James said *Hi Gee-Gee*, and she said *Hi sweetheart*, and the protocol did
 its quiet work in the background and did not announce itself even once.

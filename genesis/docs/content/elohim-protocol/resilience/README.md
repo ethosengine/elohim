@@ -10,9 +10,9 @@ id: resilience-protocol-spec
 
 ## **Executive Summary**
 
-Gertrude’s phone dies. On the new one she sees familiar names and chooses who can help her back in. She knows whom she trusts. Why should she also have to know how a key works?
+Gertrude’s phone dies. On the new one she names the people she trusts to help her back in. She knows whom she trusts. Why should she also have to know how a key works?
 
-Part III follows her choices. Part IV sets the test for alpha. We want her back in **under five minutes**, with her relationships and contributions intact. The story gives us a scene to test. We still need a timed run. Part IX records what we have built and where that promise still depends on unfinished work.
+Part III follows her choices. Part IV sets the test for alpha. Can she pick up where she left off, with her relationships and contributions intact? Part IX records what we have built and where that promise still depends on unfinished work.
 
 The defining failure of consumer-grade digital infrastructure is not that it cannot serve Grandma. It serves her enormously well — by every measure of convenience, the hyperscalers have lapped what households can build for themselves. The failure is in what Grandma trades for that convenience: her attention, her agency, and the texture of her humanity, auctioned in continuous fractions to whichever ad market clears highest at this microsecond.
 
@@ -165,8 +165,6 @@ The three canonical stories show how we mean that agreement to work. Follow it f
 
 **Exercise.** Gertrude's phone dies. In [Gertrude Logs In with Help from Her People](../../../../data/stories/gertrude-grandma--as-account-claimant--social-recovery-with-help-from-family.md), she picks David, her son beside her at the mall, Matthew, far away in his utility closet, and Carol from the garden club. David and Carol tap Yes. Matthew notices the light later, thinks it over and confirms. Their agents also attest. The new phone makes a new key, the old key is revoked and her photos start coming back. She can use the phone while they arrive.
 
-The story gives the recovery sequence four minutes. It also has Matthew notice the light twenty minutes after it comes on. Those details leave the total wait open. Before we test the **under-five-minute** target on alpha, we need to say when the clock starts and how we account for the time Gertrude spends waiting for people.
-
 **Breach and graceful degradation.** What if one of the share custodians is unreachable? What if shem went down — *as it did, on May 4* — and one of the share-holder hubs went with it? This is where the breach-handling discipline of compute commitments transfers directly. A `signal_kind: "recovery-breach"` FeedbackSignal is recorded. The protocol does **not** lock Gertrude out. The protocol *graduates the recovery authority* — intimate circle, then qahal (community), then global witness — per the `project_graduated_recovery_authority` doctrine. Absolute lockout is treated as a substrate failure, not a security feature. At the same time, breach does not contaminate dignity: Gertrude's content, her relationships, her care-work attribution, her affinity for gardening and family history remain unaffected by the recovery-class breach. Compute breach is to attribution as recovery breach is to dignity: deliberately isolated, by design.
 
 **Restoration.** Shem returned on May 18. In the proposed exercise, the substrate's reconciliation controller (see [`project_principle_p1_reconciliation_controller`](../../../../../.claude/memory/project_principle_p1_reconciliation_controller.md)) would bring the share custodians back online — though, important detail, with fresh agent keys: the original chains were lost when the hardware died and its persistent storage could not be recovered. The recovery Agreements between household-gertrude and household-matthew have to be **re-established on the new keys**. This is itself a recovery flow, run through the surviving counterparty. The substrate's commitment is that re-establishment is graceful: a new acceptance ceremony, a new pair of Commitments, the old ones moved to `state: "cancelled"` with an event of cancellation recorded. The history is preserved; the live agreement is current; the relationship continues.
@@ -223,7 +221,7 @@ In rough order of leverage:
 
 The grandma standard, stated as a falsifiable substrate test, is:
 
-> **Gertrude can lose her device and be back, restored to her full self with all her relationships and contributions intact, in under five minutes, with help from people she actually loves, without typing a seed phrase, without calling customer support, without reading a single word of cryptographic jargon, and without giving up any piece of who she is to the network or to its operators.**
+> **Gertrude can lose her device and be back, restored to her full self with all her relationships and contributions intact, with help from people she actually loves, without typing a seed phrase, without calling customer support, without reading a single word of cryptographic jargon, and without giving up any piece of who she is to the network or to its operators.**
 
 The proposed `feature-social-recovery-with-help-from-family.feature` should test that promise on alpha. A passing vote alone would tell us who answered. We also need to see Gertrude use her new phone, find her people and keep the credit for what she contributed. Until that test passes, the substrate has not yet earned its grandma.
 
@@ -741,7 +739,7 @@ The architecture of consumer technology asks Grandma to trade her humanity for c
 
 The protocol's commitment is that none of these trades is actually necessary. The convenience is achievable — the engineering is hard but tractable. The dignity is preservable — the substrate just has to be reciprocal rather than extractive. The AI is alignable — the substrate alignment is what makes the AI alignment possible.
 
-What makes this commitment more than rhetoric is that it is *testable*. We can start with Gertrude and Matthew and Jessica and James. One pair of households, three canonical stories, an REA primitive that already exists and a finite list of feature files to write. The story leaves the wait for help unresolved. The test asks whether Gertrude can be back in under five, with her people around her and her life intact.
+What makes this commitment more than rhetoric is that it is *testable*. We can start with Gertrude and Matthew and Jessica and James. One pair of households, three canonical stories, an REA primitive that already exists and a finite list of feature files to write. The test asks whether Gertrude can pick up her new phone and carry on with her life.
 
 Follow the patron-enabled CDN in Part VI down through the layers in Part VII. Ask who does the work the elohim-operator would take off a household's hands in Part VIII. Then check each answer against the gap matrix in Part IX. That is how we can tell where the trillion-dollar civic claim holds up in production and where we still have work to do. The work is finite. The substrate stack composes.
 

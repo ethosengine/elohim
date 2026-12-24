@@ -101,10 +101,6 @@ The universal dignity floor guarantees access to emergency assistance regardless
 
 Sometimes nobody can meet the need that day. The community shares responsibility for learning from the gap. The person who asked incurs no debt. Count missed meals even when someone agrees to come back. Compare those counts with waste to decide where a little spare capacity would help most.
 
-### Recovery timing still under review
-
-For Gertrude, start the recovery clock when she asks for help. Include time waiting for people. Report the time spent on the phone separately. Under that rule the twenty-minute wait misses the five-minute goal, even if the steps on screen take four minutes. Keep the story as a test case until the author settles the timing.
-
 ## 10. Who answers for work at the restaurant? — author decision
 
 In the [restaurant story](../../../content/elohim-protocol/autonomous_entity/epic.md), the cooperative employs the crew. Workers retain legal protections, ordinary payroll and access to independent review. Name the people who can correct pay, address hazards and hear complaints before the first shift. Recognition for care remains separate from wages owed.
@@ -128,3 +124,7 @@ Continued defense over an objection requires credible evidence of an active atta
 In the [Justice Manifesto](../../../architecture/justice-manifesto.md), ordinary disagreement gives a person and their elohim a chance to understand each other better. When the relationship itself is at issue, make room for both people’s contexts. When a ruling is contested, provide independent counsel, a protected record, appeal and verifiable repair.
 
 **Open work for Mishpat.** A person and their elohim can reinforce a narrow account together. Explore periodic review close to where that person feels they belong. A temporary private council might pass only an audit result to the next layer, dissolve, and leave a finding that can later be archived and cleared. The appropriate setting, authority, consent, access and lifetime of that result remain open. Consider the [AAMFT Code of Ethics, Standard II](https://www.aamft.org/common/Uploaded%20files/Legal%20Ethics/AAMFT%20Code%20of%20Ethics.pdf#page=5) as a guide to confidentiality in relationships and consultation.
+
+## 14. Gertrude’s recovery — author decision
+
+Keep the [recovery story](../../../content/elohim-protocol/resilience/README.md) focused on Gertrude getting back in with people she trusts and finding her relationships and contributions intact. Let the people helping her take the time they need.
