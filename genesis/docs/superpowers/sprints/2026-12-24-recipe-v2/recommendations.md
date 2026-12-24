@@ -105,12 +105,6 @@ Sometimes nobody can meet the need that day. The community shares responsibility
 
 For Gertrude, start the recovery clock when she asks for help. Include time waiting for people. Report the time spent on the phone separately. Under that rule the twenty-minute wait misses the five-minute goal, even if the steps on screen take four minutes. Keep the story as a test case until the author settles the timing.
 
-## When a person refuses help or challenges a ruling
-
-The [Justice Manifesto](../../../architecture/justice-manifesto.md) asks who can defend you when your own counsel judges your conduct. The following proposal remains open.
-
-* Give the person contesting a judgment a defender independent of the decision under review. Keep a common record of the challenge and the ruling. On reversal, name who must correct the result and show the affected person what changed. If private information already reached another person, explain what can still be repaired.
-
 ## 10. Who answers for work at the restaurant? — author decision
 
 In the [restaurant story](../../../content/elohim-protocol/autonomous_entity/epic.md), the cooperative employs the crew. Workers retain legal protections, ordinary payroll and access to independent review. Name the people who can correct pay, address hazards and hear complaints before the first shift. Recognition for care remains separate from wages owed.
@@ -128,3 +122,9 @@ Keep the camera optional. Anyone can keep a private account. A recipient can ack
 The [Protocol Manifesto](../../../content/elohim-protocol/manifesto.md) puts prevention first. Look for the pressure driving a conflict and relieve it while people still have room to choose. A person can freely accept a risk.
 
 Continued defense over an objection requires credible evidence of an active attack. The defender records the evidence, the minimum necessary action and its expiry. Preserve unrelated choices and privacy. The person can challenge the finding immediately. Independent higher-layer review governs extensions, and overriding the defense during an attack requires higher-layer consensus within the constitutional time windows. Ordinary authority returns as soon as the attack ends.
+
+## 13. Disagreement, relationship and judgment — author decision with open design questions
+
+In the [Justice Manifesto](../../../architecture/justice-manifesto.md), ordinary disagreement gives a person and their elohim a chance to understand each other better. When the relationship itself is at issue, make room for both people’s contexts. When a ruling is contested, provide independent counsel, a protected record, appeal and verifiable repair.
+
+**Open work for Mishpat.** A person and their elohim can reinforce a narrow account together. Explore periodic review close to where that person feels they belong. A temporary private council might pass only an audit result to the next layer, dissolve, and leave a finding that can later be archived and cleared. The appropriate setting, authority, consent, access and lifetime of that result remain open. Consider the [AAMFT Code of Ethics, Standard II](https://www.aamft.org/common/Uploaded%20files/Legal%20Ethics/AAMFT%20Code%20of%20Ethics.pdf#page=5) as a guide to confidentiality in relationships and consultation.

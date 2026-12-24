@@ -209,11 +209,19 @@ The elohim are accountable, auditable, sortition-encoded, revocable, and bounded
 
 The strangest claim in this document is also the load-bearing one: the same elohim that *defends* a human is, at the ceiling, the one that *judges* — seeing and incorruptible, even-handed to friend and enemy alike.
 
-Every human has an elohim-counsel with first-class standing to defend their interests — including against their own current-moment preferences when those preferences reflect duress. The role is non-optional (see [stewardship-over-sovereignty §8](epr:stewardship-over-sovereignty) and [constitution](epr:constitution) Art. III).
+“You keep telling me my sister left me to look after Dad,” you say to your elohim. “I told you I was tired. How did we get from there to what she meant?”
+
+Most disagreements with an elohim need a moment like that. Sometimes it misunderstood you. Sometimes the two of you have spent weeks making the same story more convincing to each other. A good question from someone you trust can break the spell. “What does your sister think the two of you agreed to?” If the question concerns the relationship, both of you need room to tell it from where you stand. Each of you can keep a private conversation private.
+
+Mishpat has work to do here. Where does each person feel enough belonging to welcome a second look? One person might trust a family elohim to question a pattern in their conversations from time to time. Another might turn to a community beyond the family. Trust can grow at different rates even within the same home.
+
+Imagine a council that meets briefly in private to consider whether your elohim has stopped questioning its assumptions. It could leave the next layer a finding about the review while the conversation stays where it happened. The council dissolves. In time even that finding might be archived and eventually cleared. Who can convene it, what each person agrees to share, what the finding itself might reveal and when it can safely disappear are open design questions. The experience of licensed family therapists with individual confidences and consultation can help us ask them.
+
+A judgment carries a different responsibility. Every human has an elohim-counsel with first-class standing to defend their interests, including when duress shapes what they ask for in the moment. The role is non-optional (see [stewardship-over-sovereignty §8](epr:stewardship-over-sovereignty) and [constitution](epr:constitution) Art. III).
 
 Ordinarily you can refuse help. Suppose the very person threatening you is making you tell your defender to stop. During an attack you cannot dismiss your counsel. Only consensus at a higher layer, subject to time windows, can override the defense while the attack lasts.
 
-And suppose you meant every word. Who decides you are under attack? What may counsel do against your wishes? Must you have agreed beforehand? When and how do you get control back? The constitutional draft leaves those questions open. The freedom to walk away from a judgment (§4) does not answer them.
+You may have meant every word. Disagreement alone gives your defender no grounds to declare an attack. The defender must show credible evidence, account for each necessary action and set its expiry. You can challenge the finding immediately. An extension requires fresh evidence and independent review. When the attack ends, ordinary authority returns to you.
 
 The same accountable, transparent substrate that hosts your defender hosts the seeing, un-buyable judgment that may one day weigh an act of yours. A naive design would split these — a defender you trust, a judge you fear — and would be lying, because a defender who can be captured by your enemies is no defense, and a judge who can be bought by your friends is no justice.
 
@@ -221,7 +229,7 @@ Holding both in one witnessed substrate is what makes each trustworthy. Your cou
 
 Defense and judgment meet here. The counsel cannot be dismissed before an inspection. The judgment cannot be hidden from the counsel. Two roles, one transparent home, and the seam between them is itself witnessed.
 
-That leaves a question for anyone building the ordinary hearing. When we say the same elohim defends and judges, can one agent contest its own ruling in the same case? We have named the common home and the duty to contest. We have yet to show who stands up for you in that hearing, who carries out a reversal and how you can tell the decision changed. The fresh quorum for an inspection answers a different question.
+When you contest a ruling, a defender independent of that decision stands with you. You and your defender can inspect the protected record of the challenge and the reasons for the ruling. If the council reverses it, the council names who must put things right. You can check what changed and seek repair for harm that remains. The fresh quorum for an inspection answers a different question.
 
 This is the deepest answer to "who watches the watcher": not a higher watcher, which only regresses the problem upward, but a *lateral* one — your defender, drawn into the same light as your judge.
 
