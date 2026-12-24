@@ -68,9 +68,9 @@ export function shimBytes(root, path) {
   return bytes;
 }
 
-export function treeViewInventory(root, commit) {
+export function treeViewInventory(root, commit, spawn = spawnSync) {
   if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(commit)) throw new Error('invalid tree gate commit');
-  const entries = treeEntries(root, commit, env);
+  const entries = treeEntries(root, commit, env, spawn);
   if (!entries.length) throw new Error('empty tree gate commit');
   for (const { path, mode } of entries) {
     if (!['100644', '100755', '120000', '160000'].includes(mode) ||
@@ -81,15 +81,15 @@ export function treeViewInventory(root, commit) {
   // The registry walks ordinary submodules. Read their manifests at the
   // gitlink, never from an installed (possibly dirty) submodule checkout.
   // Even update=none pins need an object store for the bootstrap audit.
-  const none = updateNoneSubmodules({ root, commit, env });
+  const none = updateNoneSubmodules({ root, commit, env, spawn });
   const pins = entries.filter(row => row.mode === '160000').map(({ path, oid }) => {
-    const store = moduleStore(root, path, oid, env);
+    const store = moduleStore(root, path, oid, env, spawn);
     if (!store) throw new Error('missing pinned submodule: ' + path);
-    const manifests = none.has(path) ? [] : treeEntries(store, oid, env).filter(entry =>
+    const manifests = none.has(path) ? [] : treeEntries(store, oid, env, spawn).filter(entry =>
       entry.type === 'blob' && entry.mode !== '120000' && /(^|\/)build-manifest\.json$/.test(entry.path));
     return { path, oid, store, manifests };
   });
-  const graphs = treeGraphs(root, blobAt(root, commit, 'pnpm-lock.yaml', env));
+  const graphs = treeGraphs(root, blobAt(root, commit, 'pnpm-lock.yaml', env, spawn));
   for (const path of Object.keys(shims)) shimBytes(root, path);
   jars(root);
   return { entries, graphs, pins, digest: sha(JSON.stringify({

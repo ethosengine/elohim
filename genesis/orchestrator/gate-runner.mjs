@@ -2649,6 +2649,8 @@ export function runProject(project, printOnly, namesOnly, {
     return { ...range, modes };
   };
   const fenceScopeStarted = clock();
+  // The grade below reads what the live decision found out about the native pair, and only that.
+  const liveDerivation = expectedDerivation;
   if (fenceScopeOn && observedSiblings?.error && !observedSiblings.candidates.length) {
     // No row to ask the rule about, and no knowledge that there is none: ledger only.
     fenceScopeReading = { endedAt: wallClock(), seconds: 0,
@@ -2696,8 +2698,9 @@ export function runProject(project, printOnly, namesOnly, {
         }),
         // Today's per-gate check on the rest of the push: the same function the live fence runs, shown
         // the diff without the governance paths the per-gate rule has already answered for.
-        ordinary: (base, run, governed) => governanceChangeAt({
-          root, base, head: gateCommit, env, project,
+        // It compares against the inventories the rule has already found complete, never a second read of them.
+        ordinary: (base, run, governed, inventoryAt) => governanceChangeAt({
+          root, base, head: gateCommit, env, project, inventoryAt,
           spawn: (command, args, options) => {
             const answer = run(command, args, options);
             return command === 'git' && args[0] === 'diff' && args[1] === '--raw' && typeof answer?.stdout === 'string'
@@ -2742,6 +2745,7 @@ export function runProject(project, printOnly, namesOnly, {
       }
     }
   }
+  expectedDerivation = liveDerivation;
   started += clock() - fenceScopeStarted;
   const fenceScopeRecordState = { dropped: false };
   const recordFenceScope = (outcome, status) => {

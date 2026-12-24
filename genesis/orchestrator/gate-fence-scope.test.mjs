@@ -56,6 +56,7 @@ function push(changed, { minted = [], text = TABLE_TEXT, ...extra } = {}) {
         if (args[1].endsWith(FENCE_SCOPE_TABLE)) return text === null ? { status: 128, stdout: '' } : ok(text);
         return args[1].endsWith(BOOTSTRAP_DECLARATION) ? ok(DECLARATION_TEXT) : { status: 128, stdout: '' };
       }
+      if (args[0] === 'ls-tree') return ok('');
       if (args[0] === 'merge-base') return ok(args[1] === local ? base : args[1] === tip && args[2] === tip ? tip : base);
       if (args[0] === 'diff') return ok(raw(args.at(-2) === mint ? minted : changed));
       return ok(`${options.input?.trim()} commit 1\n`);
@@ -144,6 +145,15 @@ test('the candidate table is never read, and an unreadable one at the destinatio
   assert.deepEqual(asked, [`origin/dev:${FENCE_SCOPE_TABLE}`, `origin/dev:${BOOTSTRAP_DECLARATION}`]);
   assert.equal(read.certified('.gitmodules'), true);
   assert.throws(() => certifiedPaths('{}'), /incomplete/);
+  // A table that could not be read is not an absent one: the reading fails, and the next gate asks again.
+  resetFenceScopeCache();
+  let healthy = false;
+  const flaky = (_command, args) => (args[0] === 'ls-tree' ? { status: 0, stdout: `100644 blob ${'1'.repeat(40)}\t${FENCE_SCOPE_TABLE}\0` }
+    : !healthy ? { status: 128, stdout: '' } : { status: 0, stdout: args[1].endsWith(FENCE_SCOPE_TABLE) ? TABLE_TEXT : DECLARATION_TEXT });
+  const again = () => readDestinationFenceScope({ root: '/fixture-destination', spawn: flaky });
+  assert.throws(again, /unreadable at the destination/);
+  healthy = true;
+  assert.equal(again().state, 'read');
 });
 
 test('generated files, documents and ordinary sources are not classified and ask for no reading', () => {
@@ -192,7 +202,7 @@ test('coverage must be complete at the base, the tip, the head and the minting c
 test('an undecodable or twice-listed path is refused before any class is read', () => {
   const diff = (ranged, minted = '') => (_, args) => ({ status: 0, stdout: args[0] === 'diff' ? (args.at(-2) === mint ? minted : ranged)
     : args[0] === 'show' ? (args[1].endsWith(FENCE_SCOPE_TABLE) ? TABLE_TEXT : DECLARATION_TEXT)
-      : args[0] === 'cat-file' ? `${mint} commit 1` : tip });
+      : args[0] === 'cat-file' ? `${mint} commit 1\n` : tip });
   // What the process returns for a name that is not UTF-8, decoded as every reader here decodes it.
   const undecodable = Buffer.concat([Buffer.from(':100644 100644 a b M\0docs/'), Buffer.from([0xff, 0xfe]), Buffer.from('.md\0')]).toString('utf8');
   const link = `:120000 120000 a b M\0docs/a.md\0${raw(['docs/a.md'])}`;
@@ -264,6 +274,8 @@ test('only a refusal decided from finished reads tries the next row', () => {
     'presence, signal': presence({ status: null, signal: 'SIGKILL', stdout: '' }),
     'presence, error': presence({ status: 128, stdout: '' }),
     'presence, damaged object': presence({ status: 0, stdout: `${local} missing\n`, stderr: 'error: inflate: data stream error' }),
+    'presence, no size': presence({ status: 0, stdout: `${local} commit ` }),
+    'presence, no such answer': presence({ status: 0, stdout: `${local} bad\n` }),
     'minting range': git(args => args[0] === 'diff' && args.at(-2) === local && { status: 128, stdout: '' }),
     'inventory at the mint': { ...git(() => null), inventory: id => (id === local
       ? { ...inventory(), bootstrap: { ...inventory().bootstrap, unavailable: true } } : inventory()) },
@@ -325,6 +337,10 @@ test('only a refusal decided from finished reads tries the next row', () => {
   const denied = push([SUITE_LIST], { candidates: rows, ...git(args => args[0] === 'flow' && { status: 1, stdout: '' }),
     admit: (_row, run) => { run('/epr', ['flow', 'carry', 'admit-verdict'], {}); return { admit: false, reason: 'no-grant' }; } });
   assert.deepEqual([denied.step, denied.reason], ['admission', 'no-grant']);
+  // Another carry command's exit 1 is no such answer, and a diff that is none reaches its reader whole.
+  assert.equal(push([SUITE_LIST], { candidates: rows, ...git(args => args[0] === 'flow' && { status: 1, stdout: '' }),
+    admit: (_row, run) => { run('/epr', ['flow', 'carry', 'show'], {}); return { admit: true }; } }).step, 'read');
+  assert.equal(withoutPaths('garbage', new Set()), 'garbage');
   // One unavailable endpoint inventory is a failed read, whichever other one is merely unresolved.
   const ends = push([SUITE_LIST], { inventory: id => ({ ...inventory(), programs: { ...inventory().programs,
     ...(id === base ? { unresolved: ['computed import'] } : id === head ? { unavailable: true } : {}) } }) });

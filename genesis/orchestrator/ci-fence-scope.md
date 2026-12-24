@@ -45,6 +45,10 @@ ends the reading:
 Signed rows are tried before the others, as live reuse tries them. So the shadow undercounts on purpose, when several
 siblings hold a row and when an own green sits at another commit.
 
+A table that could not be read at the destination is not an absent one: that reading is `unobserved`, and the next
+gate asks again. Not covered: a program that exits 0 and prints a wrong but well-formed answer, such as a rakia
+selection that leaves a reason out. The live decision trusts the same programs in the same way.
+
 **What counts.** A push counts toward CD-fence-scope only if no gate of it reads `unobserved` or step `read`. The
 shadow keeps no state between gates, so whoever counts applies this over the ledger rows of the push. A
 `proposed-admit` is evidence for the proposed definition, and counts toward the station only once that is ruled.

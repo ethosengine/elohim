@@ -185,7 +185,7 @@
     },
     "genesis/orchestrator/gate-evidence.mjs": {
       "mode": "100644",
-      "sha256": "035699b9c359b2d1c6518c5d6a4a00a1f86252330e1213e9feac173e876529c5",
+      "sha256": "a659ea73fe8faa7e0874df6c1d3b76c8498251047020dd0d7037c24b3fbae040",
       "site": "local Git objects, native attestations and existing device binaries"
     },
     "genesis/orchestrator/gate-failure-lines.mjs": {
@@ -195,7 +195,7 @@
     },
     "genesis/orchestrator/gate-fence-scope.mjs": {
       "mode": "100644",
-      "sha256": "9f139f94531e24d3eb52ef5216761c94c3547d7053a6ab0c3475f8c16380f62e",
+      "sha256": "656ff2e2d8f834624d4d54fbbed0290ffa6051df69e8691096964daa908098ea",
       "site": "relative runtime import from the shared gate bootstrap"
     },
     "genesis/orchestrator/gate-governance-paths.mjs": {
@@ -260,7 +260,7 @@
     },
     "genesis/orchestrator/gate-tree-view.mjs": {
       "mode": "100644",
-      "sha256": "ab612ea23bbfe37d72d7b628d8e8aaf98282bf1d8c9a562597034d13e04aa878",
+      "sha256": "e9cd483db5ac396a11c038965b43b85fb23bd800374d3531f199a9161453325c",
       "site": "fresh index and committed tree, device object stores and pinned packages for tree fixtures"
     },
     "genesis/orchestrator/gate-typescript.mjs": {
@@ -275,7 +275,7 @@
     },
     "genesis/orchestrator/gate-recipe-key.mjs": {
       "mode": "100644",
-      "sha256": "b016c4fb24c23b32a0840efd4be0b25d4c6d4bc25c090b009a29283bee6aa633",
+      "sha256": "c1658a6a60a94a1e91d7dd9bc807540fe886121ab9c1f05e3307d289b6736624",
       "site": "typed recipe handoff; per-recipe programs are independently inventoried"
     },
     "genesis/orchestrator/gate-recipe-select.mjs": {
@@ -285,7 +285,7 @@
     },
     "genesis/orchestrator/gate-runner.mjs": {
       "mode": "100755",
-      "sha256": "f153b69e6d8ebb73116ff74c9f58f0d3b7315a7eccda5307970da1dcaa6c7611",
+      "sha256": "1c47a787279999abee8011d5a211168a05cbcc60ea1be1fec0b05e3f1b88bd15",
       "site": "typed gate dispatch, tap, pool source at 735, style runner and measures"
     },
     "genesis/orchestrator/gate-rust-style-once.mjs": {
@@ -455,7 +455,7 @@
     },
     "genesis/orchestrator/suite-inventory.mjs": {
       "mode": "100644",
-      "sha256": "f409b5de6f4943ddd181cfd66c12d8501fbc04e35f0f09eb0c7ab7fa4e9a9ba7",
+      "sha256": "f2442e05fc12e05c21734dd67c6b370e7234b699ae9a5ed9bdf9bfba542b109d",
       "site": "bounded suite input policy, pinned submodules and declared package inputs"
     },
     "package.json": {

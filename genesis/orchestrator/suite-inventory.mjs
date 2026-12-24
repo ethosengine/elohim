@@ -186,8 +186,8 @@ export function declaredPinStores({ root, commit = 'HEAD', env = gitEnv() }) {
 }
 
 /** The text of `path` at `commit`. */
-export function blobAt(root, commit, path, env = gitEnv()) {
-  return git(['show', `${commit}:${path}`], { cwd: root, env });
+export function blobAt(root, commit, path, env = gitEnv(), spawn = spawnSync) {
+  return git(['show', `${commit}:${path}`], { cwd: root, env, spawn });
 }
 
 /**
