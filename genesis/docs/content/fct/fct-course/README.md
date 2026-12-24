@@ -24,7 +24,7 @@ then open `site/index.html` in a browser, or host the `site/` folder as-is.
 
 ## What's here (checked in)
 
-    content/                 the markdown source of truth: m01.md … m15.md,
+    content/                 the site’s Markdown input: m01.md … m15.md,
                              overview.md, verse-appendix.md, bibliography.md
                              (exported from the course document, 2026-09-16)
     Foundations-for-Christians-and-Technology.docx
@@ -74,7 +74,10 @@ design, scope-and-sequence, and packaging on top without rework:
 
 ## Editing
 
-Edit `content/*.md`, run `python3 build.py`, open `site/index.html`, done.
+For a lasting correction, update the author’s Word document and copy the
+revised text into the corresponding Markdown file. For a local preview,
+edit the Markdown directly and send the correction to the author before
+the next export. Run `python3 build.py` and open `site/index.html` to check it.
 
 ## How the site reaches the learning platform
 
@@ -106,20 +109,28 @@ For this course (paths relative to this directory unless stated):
   `blobHash` is the zip's sha256 (with a `sha256-` prefix), and its
   `metadata.resources` names the `.docx` that ships inside the zip.
 
-After changing anything in `content/` or the `.docx`, rebuild and repack,
-from this directory:
+After changing anything in `content/` or the `.docx`, rebuild and repack
+from this directory. Use a fresh build folder and archive so files removed
+from the course cannot survive in an old `site/` or zip. This step needs
+Bash, `zip` and `unzip`.
 
-    python3 build.py
-    ( cd site && zip -rX ../../fct-course.zip . )   # produces ../fct-course.zip;
-                                                    # -X drops owner/permission
-                                                    # metadata so the hash is
-                                                    # reproducible across machines
-    sha256sum ../fct-course.zip                     # macOS: shasum -a 256
+    (
+      set -e
+      work=$(mktemp -d)
+      trap 'rm -rf "$work"' EXIT
+      cp -R build.py content Foundations-for-Christians-and-Technology.docx "$work/"
+      ( cd "$work" && python3 build.py && cd site && zip -rX ../course.zip . )
+      unzip -t "$work/course.zip"
+      homes=$(unzip -Z1 "$work/course.zip" | grep -E '(^|/)index[.]html$')
+      test "$homes" = index.html
+      mv "$work/course.zip" ../fct-course.zip
+      sha256sum ../fct-course.zip    # macOS: shasum -a 256
+    )
 
-The zip must contain exactly one `index.html`. elohim-storage, the
-platform's blob server that unpacks the zip, finds files by path suffix, so
-a second `index.html` anywhere in the zip could shadow the course home.
-Packing from inside `site/`, as above, guarantees this.
+The blob server looks up files by path suffix. A second `index.html`
+could shadow the course home. If the archive check fails or the only
+home is outside the root, the command stops before replacing the old zip.
+Use the printed hash only after a successful run.
 
 Then, in the content node JSON named above, set the new hash (keeping the
 `sha256-` prefix) in the two fields that carry it: the top-level `blobHash`
@@ -159,7 +170,7 @@ recomposes the whole course; name modules to regenerate a slice.
     python3 recompose.py --modules 1-4    # Movement I only
     python3 recompose.py --check          # exit 1 if any output is stale
 
-The markdown here stays the source of truth. What the prose cannot say, a
+Recomposition reads the exported Markdown. What the prose cannot say, a
 module's assessment questions and the simulations it points to, lives in
 `recompose/mNN.yaml` — one per module (Module 15 declares `quiz:` empty on
 purpose: the retrospective is consecration, not content, so it carries only

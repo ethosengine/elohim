@@ -20,8 +20,8 @@ cites: []
 Row 94 of `genesis/data/timeline/backlog/steward-device-arrival-open-items.md` (line 3076) records that one test
 under `elohim/sdk/domains/elohim-agent/scripts/` made CI select an Edge build and made the lander run the storage gate
 for about 100 minutes. This file measures what the storage build and its tests really read under `elohim/sdk/`, so a
-later deliberate change can narrow the declaration. Nothing here is applied. No cargo was run and no manifest or code was
-edited. CONFIRMED means I read the cited line; INFERRED means I concluded it from other lines.
+later deliberate change can narrow the declaration. The initial investigation ran no Cargo commands and changed no manifests or code.
+Section 5 records which proposals the branch later applied. CONFIRMED means I read the cited line; INFERRED means I concluded it from other lines.
 
 ## 1. Where `elohim/sdk` is declared as an input
 
@@ -175,14 +175,14 @@ I enumerated; each one is under a domain already listed as BUILD. Whether `schem
 `zome-inputs/`, `registries/`, `attestation/`, `agent/`, `economic-events/`, `frames/` are read by a helper I did not grep is
 not established; the `schema_dir()` joins I counted are the ones that appeared literally.]
 
-## 5. Proposal, not applied
+## 5. Proposals and branch results
 
 Narrowed source lists. "Stops selecting" is what a change under that path would no longer cause. Applying this edits
 `elohim/holochain/build-manifest.json`, which is itself an Edge input (it is in the Edge pipeline's own build process), so
 the edit belongs with a deliberate roll carrying `[edge:roll]`. Package projections of the agent hooks live under
 `.claude/` and `elohim/sdk/domains/elohim-agent/`; they are named in the last column where they fall out.
 
-| Step or gate | Today | Proposed | Stops selecting | Proof still missing | Branch `ci/edge-sdk-narrow` (2026-11-25) |
+| Step or gate | Before the change | Proposed | Stops selecting | Initial evidence gaps | Branch `ci/edge-sdk-narrow` (2026-11-25) |
 |---|---|---|---|---|---|
 | `cargo-build-storage` step (line 80) and therefore the `elohim-storage` gate | `elohim/sdk/**` | `elohim/sdk/domains/*/manifest.json`, `elohim/sdk/domains/lamad/manifest/**`, `elohim/sdk/domains/lamad/types/**`, `elohim/sdk/domains/shefa/types/**`, `elohim/sdk/schemas/v1/**`, `elohim/sdk/fixtures/**` | `elohim/sdk/domains/elohim-agent/**` (scripts, tests, adapter, schemas, CLAUDE.md), `domains/*/scripts/**`, `domains/*/CLAUDE.md`, `domains/avodah|imagodei|infrastructure|qahal/types/**`, `schemas/{current,generated-ts,generated-ttl,scripts,tests}/**`, `storage-client-ts/**`, `epr-ts/**`, `scripts/**`, `src/**`, top-level seam and config files; also elohim-agent package projections that only touch those paths | see items 1-5 below | APPLIED ON BRANCH, refined by §6: 25 explicit entries (closure-input-digest refuses a `*` inside a source, so `domains/*/manifest.json` became nine named files, elohim-agent and avodah included; `schemas/v1/**` became twelve subtrees) |
 | `build-edge-image` | none of its own; stale through `depends` | no edit | selected only if `cargo-build-storage` is | none; it follows the storage step | NOT APPLIED: no edit needed, it follows the storage step |
@@ -191,7 +191,10 @@ the edit belongs with a deliberate roll carrying `[edge:roll]`. Package projecti
 | Dockerfile `COPY elohim/sdk /sdk` (521, 611) | whole tree | optional: copy the proposed paths only | n/a | the `include_str!` and Cargo paths must still resolve; untested | APPLIED ON BRANCH: 23 COPY lines in each of `check` and `builder`, same `/sdk` paths; equal to the manifest list by test; include targets checked by `check-image-include-targets.py` (exit 0); no image built |
 | `epr-storage` gate | already narrow | no edit | n/a | none | NOT APPLIED: already narrow |
 
-Proof still missing before anyone applies the first row:
+The following checklist records the first investigation, before the branch edits.
+Section 6 reports the follow-up. The branch narrowed both lists, but a new domain
+manifest can still escape test selection and no Edge image was built in this review.
+
 1. [GAP] Run `node genesis/orchestrator/gate-input-audit.mjs elohim-storage` against the proposed list; it must report no
    undeclared Rust reads. I did not run it.
 2. [GAP] Directory-valued reads at run time: `main.rs:3132`, `manifest_registry.rs:519`, and the two directory-walking

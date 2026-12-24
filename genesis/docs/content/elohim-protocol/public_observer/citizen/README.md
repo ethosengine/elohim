@@ -27,11 +27,11 @@ Public Observers transform this dynamic by making civic democracy legible, acces
 
 - **Trust Through Transparency**: Citizens need to see the actual motivations and trade-offs behind civic decisions, not just polished talking points. When politicians claim a development "brings jobs and tax revenue" while hiding that it destroys community spaces and overburdens infrastructure, trust erodes. Observers calculate real value flows—who benefits, who pays, what's being traded—and make conflicts of interest visible. This isn't cynicism breeding, it's reality acknowledgment that allows for genuine negotiation rather than manipulation.
 
-- **Connection to Community**: Citizens need to discover they're not alone in their concerns and that collective action is possible. One person at a meeting is easily dismissed; 14 coordinated voices change outcomes. But discovering those 13 others currently requires luck or exhausting organizing. Observers detect alignment patterns and facilitate coalition formation without requiring anyone to become a full-time activist. Democracy becomes cooperative rather than isolating.
+- **Connection to Community**: Citizens need to discover they're not alone in their concerns and that collective action is possible. One person at a meeting is easily dismissed. Imagine finding 13 neighbors who share your concern. Together, the 14 of you could influence the vote. Finding those neighbors currently takes luck or exhausting organizing. Observers detect alignment patterns and facilitate coalition formation without requiring anyone to become a full-time activist. Democracy becomes cooperative rather than isolating.
 
 ## Key Relationships
 
-**To Parents**: Citizens become parents when civic decisions intersect with their children's needs (schools, safety, recreation). The parent archetype represents this activation—general civic awareness focused through family stakes. Observers help citizens understand when issues affect families and connect them to parent coalitions.
+**To Parents**: Parents may take a new interest in public meetings when civic decisions intersect with their children's needs (schools, safety, recreation). The parent archetype represents this activation—general civic awareness focused through family stakes. Observers help citizens understand when issues affect families and connect them to parent coalitions.
 
 **To Activists**: Some citizens become activists when specific issues demand sustained engagement. The difference is commitment level and expertise depth—activists study policy details and organize campaigns, while citizens engage episodically around personal stakes. Observers help citizens transition to activism when issues warrant it, and help activists communicate to citizens effectively.
 

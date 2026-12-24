@@ -8,6 +8,11 @@ title: "shem household recast on dev 89d4a22ff — second-device validation of R
 Device shem, session `617b9272-adc3-4226-9bd4-cec1ac027767`, for orchestrator `184beb01`.
 Steward of record: Matthew. Recast authorized by the orchestrator's 89d4a22ff landing note.
 
+R1 is the repair for signed custody announcements over iroh. The question was
+whether another peer could receive a holder’s claim and record it in
+`shard_locations`. That worked here. Counting the uploader’s own copy was a
+separate check, and the chaos scenario still failed it.
+
 ## What ran
 
 - Main tree fast-forwarded to dev `89d4a22ff` (carries the node-registry `MAX_SHARD_INDEX = 65_535` ceiling).
@@ -33,8 +38,9 @@ counters since that restart, not cumulative.
 **R1 holds on a second device.** No custody announcement is refused on any peer, and remote custody now
 reaches `shard_locations`. The chaos fold moved from 1 copy (6a31ed270) to 2.
 
-**ethosengine's open observation (jessica received 0) is topology, not a defect.** On shem, jessica received
-38 announcements after the prologue and applied 18.
+**Why did Jessica receive zero announcements on ethosengine?** On shem she received
+38 after the prologue and applied 18. Topology could explain the difference. This run
+shows she could receive announcements on shem and leaves the cause on ethosengine open.
 
 **The remaining chaos red is a different gap: the uploader's own copy is not counted when placement picks
 another peer.** The failing step is `household-chaos.steps.ts:983`. It reports that the fold on matthew counts

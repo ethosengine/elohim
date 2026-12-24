@@ -11,7 +11,7 @@ related_users: [elder, content_creator, community_moderator]
 
 ## Archetype
 
-A child user represents young people (ages 8-17) learning to navigate digital space safely and wisely. In the Social Medium context, children have protected profiles that start with minimal reach and expand gradually as they demonstrate good judgment. The system prioritizes protection through design while actively creating age-appropriate opportunities for growth, creative expression, and community participation.
+A child user represents young people (ages 8-17) learning to navigate digital space safely and wisely. In the Social Medium context, children have protected profiles that start with minimal reach and expand gradually as they demonstrate good judgment. In [Emma’s family](scenarios/family.feature), her guardian agent considers how she treats others, including how she helps her younger sibling. It widens her circle to include vetted neighborhood children and tells her parents. Emma still decides what to share. The system prioritizes protection through design while actively creating age-appropriate opportunities for growth, creative expression, and community participation.
 
 Key characteristics:
 - Age range: 8-17 years old (profile evolves with age and demonstrated wisdom)

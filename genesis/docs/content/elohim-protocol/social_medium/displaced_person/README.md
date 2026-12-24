@@ -37,7 +37,7 @@ Key characteristics:
 - **community_moderator**: Supported by moderators in both origin and destination communities
 - **elder**: May be elder displaced from lifelong home, or receive elder support in new location
 - **Elohim Protection Agent**: Enhanced protection especially for those fleeing violence
-- **Sanctuary Agent**: Critical for those fleeing domestic or state violence
+- **Sanctuary Agent**: Helps a person fleeing domestic or state violence recover their records on a new device. Trusted institutions hold separate fragments. Before returning them, the institutions check that the person is safe and acting freely. A survivor can work with a shelter to confirm that no one is forcing the request.
 
 ## Relevant Governance Layers
 

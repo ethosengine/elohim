@@ -4,7 +4,8 @@ This directory contains sample human profiles and relationships for demonstratin
 
 ## Files
 
-- `humans.json` - All humans and relationships (source of truth)
+- [Human profiles](../../data/humans/) contain the source Markdown.
+- [humans.json](../../data/humans/humans.json) is generated from those profiles.
 - `README.md` - This documentation
 
 ## Human Graph Concept
@@ -17,7 +18,17 @@ Both graphs use the same infrastructure (edges, reach, intimacy) but with differ
 - Content has authors and attestations
 - Humans have agency, consent requirements, and bidirectional relationships
 
-## Managing Humans
+## Inspecting the sample
+
+From the repository root, open `genesis/data/humans/`. Compare a profile
+with its entry in `humans.json`. Make corrections in the Markdown. The JSON
+header identifies the build command that regenerates the data.
+
+## Historical prototype commands
+
+The scripts below are absent from this checkout. These examples preserve
+the prototype’s inputs for readers comparing the two data models. Skip
+them when working with the current profiles.
 
 ### Add a new human (interactive)
 ```bash
@@ -49,7 +60,7 @@ python scripts/add_relationship.py \
 python scripts/import_humans.py
 ```
 
-## Human Categories
+## Human Categories in the original sample
 
 | Category | Description | Count |
 |----------|-------------|-------|
