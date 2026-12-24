@@ -104,14 +104,15 @@ export function presentCarriers(events, { fresh, project, ref, now }) {
  * The claims and declines on one request, in the order they were folded. The request's change joins
  * them: a sibling's `miss` is the id of its folded copy, never the id posted here, while each ask has
  * its own change and a claim carries it unaltered. `ended` marks a claim its own device declined or
- * released since; a release names the claim and not the request.
+ * released since; a release names the claim it ends.
  */
 export function answersTo(events, miss) {
   if (!miss.change) throw new Error('the request names no change');
   const at = event => Number(event.one('at')) * 1000;
   const carries = events.filter(event => event.kind === 'carry'
     && event.one('project') === miss.project && event.one('closure') === miss.closure);
-  const answers = carries.filter(event => event.one('change') === miss.change);
+  // A release carries the change too. It ends a claim and is never an answer itself.
+  const answers = carries.filter(event => event.one('release') !== '1' && event.one('change') === miss.change);
   const ends = (end, claim) => end.device === claim.device && at(end) >= at(claim)
     && (end.one('release') === '1' ? end.one('commitment') === claim.one('commitment') : Boolean(end.one('declined')));
   const enders = [...answers, ...carries.filter(event => event.one('release') === '1')];

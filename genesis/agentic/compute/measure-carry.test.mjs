@@ -30,8 +30,9 @@ const grantLine = ({ device = SIBLING, runner = device, grant = "grant-1", proje
 const claimLine = ({ miss, device = SIBLING, carry = "carry-1", grant = "grant-1", at, until = at + 600_000, declined }) =>
   line("carry", device, [`miss=folded-${miss}`, `change=change-of-${miss}`, `project=${PROJECT}`, `closure=${CLOSURE}`, `commitment=${carry}`, `grant=${grant}`,
     `at=${at / 1000}`, `valid_until=${Math.floor(until / 1000)}`, ...(declined ? [`declined=${declined}`] : [])]);
-const releaseLine = ({ device = SIBLING, carry = "carry-1", at }) =>
-  line("carry", device, [`project=${PROJECT}`, `closure=${CLOSURE}`, `commitment=${carry}`, "grant=grant-1", `at=${at / 1000}`, "release=1"]);
+// A real release carries the change of the claim it ends, and no miss (carry.rs `release_record`).
+const releaseLine = ({ miss = "miss-1", device = SIBLING, carry = "carry-1", at }) =>
+  line("carry", device, [`change=change-of-${miss}`, `project=${PROJECT}`, `closure=${CLOSURE}`, `commitment=${carry}`, "grant=grant-1", `at=${at / 1000}`, "release=1"]);
 const green = (at, more = {}) => ({ device: SIBLING, project: PROJECT, closure: CLOSURE, commit: COMMIT, success: true,
   observedAt: iso(at), underGrant: { grant: "grant-1", signer: "ed01aa", carry: "carry-1" }, ...more });
 const ADMIT = { admit: true, reason: "exec-root", answer: { grant: "grant-1" } };
