@@ -36,3 +36,7 @@ The Gherkin gate parsed 319 features. We separately parsed the two customer scen
 No live seed, database change, rollout or household recovery was attempted. The earlier full genesis-a2o gate stopped on unrelated lint errors. Project selection for the customer scenario and both manifestos is ambiguous. No gate covers the simulation guide. These focused checks establish no overall repository verdict. No shared role or memory changes were made in this continuation.
 
 **Full corpus stasis remains unproven.** The reading loop closed on the revised guides. The remaining choices about consent, payroll responsibility, the accounting example and the authority to act in an emergency need human review. Scan-only coverage cannot establish what a reader understands.
+
+## Independent review
+
+The Librarian passed material fidelity through `7b01da3d72` against `08153207`. All 266 inventory hashes matched. The sole deliberately broken test anchor remains in the reviewer exercise. The review found no remaining preservation blocker. The review branch passed `epr ready` across 74 paths. All four documents with refreshed citations passed verification. The author retains the decisions in the [review table](recommendations.md).
