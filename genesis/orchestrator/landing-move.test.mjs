@@ -265,6 +265,20 @@ test('a yes that comes after the 15 seconds moves nothing', async t => {
   assert.equal((await land()).state, 'moved');
 });
 
+test('a yes that slept with the device moves nothing', async t => {
+  const { dir, epr, refused, land } = world(t);
+  const answered = join(dir, 'answered');
+  const wall = Date.now;
+  let slept = 15_000;
+  // Asleep, only the wall clock goes on. The little that epr itself takes is the rest.
+  t.mock.method(Date, 'now', () => wall() + (existsSync(answered) ? slept : 0));
+  epr(`fs.writeFileSync(${JSON.stringify(answered)}, '');`);
+  assert.equal((await refused(/^the yes came too late: .*wall clock/)).asked, 1);
+  rmSync(answered);
+  slept = 0;
+  assert.equal((await land()).state, 'moved');
+});
+
 test('no question starts when the lock took all but the last second', async t => {
   const { dir, repo, epr, refused } = world(t);
   const [answered, locked] = [join(dir, 'answered'), join(dir, 'locked')];

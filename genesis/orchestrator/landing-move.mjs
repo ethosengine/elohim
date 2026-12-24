@@ -19,7 +19,9 @@
 // Only the answer `halt-view-unknown` is asked again, because the view is incomplete while a new head
 // is folded. The lock is let go for the pause. All questions together end within 15 seconds, by a clock
 // that nobody can set. It is read before each question and again before the commit: a yes that comes
-// later moves nothing.
+// later moves nothing. That clock stands still while the device sleeps, so each question is also timed by
+// the wall clock. `gapMs` and `openMs` do not count sleep: below those 15 seconds, or in the instant
+// after the answer, a sleep is not seen.
 //
 // An interrupt before the commit moves nothing: Git sees its input close, and drops its lock. If Git
 // itself is killed outright, its lock file stays and every later run refuses and names it; nothing here
@@ -126,7 +128,10 @@ function ask({ root, env, asked, timeout }) {
     basis: answer.basis === 'computed', // `channel` is no more than the signer's own statement.
     asOf: asOf >= started && asOf <= ended,
   }).filter(([, good]) => !good).map(([name]) => name);
-  return wanting.length ? no(`epr's answer is not a clear yes: ${wanting.join(', ')}`) : { yes: true, answer };
+  if (wanting.length) return no(`epr's answer is not a clear yes: ${wanting.join(', ')}`);
+  // The clock of the limit stands still while the device sleeps; this one does not.
+  if (ended - started > ASK_MS) return no(`the yes came too late: by the wall clock the question took more than ${ASK_MS / 1000} seconds`);
+  return { yes: true, answer };
 }
 
 /** `checksForTests` lets a test name another checks program; the command line cannot give it. */
