@@ -1,5 +1,6 @@
 //! §5: the exact bytes of the bundle and the decision.
 
+use base64::Engine;
 use elohim_epr::signature::{SignatureCheck, SignatureEnvelope};
 use elohim_epr::{AgentKeypair, Reach};
 use eprfs_core::{AttestationDraft, AttestationKind, BlobCid, EprRef};
@@ -121,6 +122,24 @@ fn the_bundle_is_the_vectors_bytes() {
 fn the_decision_is_the_vectors_bytes() {
     let (cid, bytes) = encode(&decision()).expect("encodes");
     assert_eq!((cid.to_string(), hex(&bytes)), vector("decision"));
+}
+
+/// The coordinator's and the projector's tests run the same file.
+#[test]
+fn a_decision_is_read_in_the_one_form_that_every_program_reads() {
+    let file = include_str!("../../../../tests/fixtures/graduation-decision-vectors.json");
+    let vectors: Value = serde_json::from_str(file).expect("the vectors are JSON");
+    for (list, reads) in [("accepted", true), ("narrow", true), ("refused", false)] {
+        let vectors = vectors["decisions"][list].as_array().expect("vectors");
+        assert!(!vectors.is_empty());
+        for vector in vectors {
+            let text = vector["decision"].as_str().expect("a text");
+            let base64 = base64::engine::general_purpose::STANDARD;
+            let bytes = base64.decode(text).expect("base64");
+            let read = Decision::decode(&bytes);
+            assert_eq!(read.is_ok(), reads, "{}: {read:?}", vector["what"]);
+        }
+    }
 }
 
 /// One variant for each changed author, reach, deadline and bundle: none is what was signed.
