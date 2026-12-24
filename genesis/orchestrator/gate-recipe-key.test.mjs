@@ -1704,6 +1704,22 @@ test('a measurement counts only the declared number of passed scenarios', () => 
   })) assert.throws(() => passedScenarios(value, 1), /expected 1 passed scenario/, name);
 });
 
+test('the whole-tree reads use the inventory runner when one is given, and never the caller\'s bounded one', { skip }, t => {
+  const gate = tsGates.find(row => row.project === 'epr-ts');
+  const { repo, base } = fixtureRepo(t, BASE, { extra: {
+    [gate.file]: gate.recipe + ':\n    ' + gate.line + '\n', [tsLauncher]: '// launcher\n', [gate.manifest]: '{}',
+    'pnpm-lock.yaml': 'lockfileVersion: 9',
+  } });
+  const wholeTree = args => args[0] === 'ls-tree' && args[1] === '-r';
+  const watch = seen => (bin, args, options) => { if (wholeTree(args)) seen.push(args); return spawnSync(bin, args, options); };
+  const options = { env, file: gate.file, project: { dir: gate.dir, manifestPath: gate.manifest, run: { kind: gate.kind, recipe: gate.recipe } } };
+  const live = [], reading = [];
+  recipeProgramInventoryAt(repo, base, gate.recipe, { ...options, run: watch(live), spawn: watch(live) });
+  assert.deepEqual(live, [], 'a live caller\'s deadline does not reach them');
+  recipeProgramInventoryAt(repo, base, gate.recipe, { ...options, spawn: spawnSync, inventorySpawn: watch(reading) });
+  assert.equal(reading.length, 1);
+});
+
 test('F3b carried TypeScript launch refuses a missing or symbolic commit before build', () => {
   for (const ref of ['', 'HEAD', 'refs/heads/dev']) {
     const run = spawnSync(process.execPath, [join(import.meta.dirname, 'gate-typescript.mjs'), 'epr-ts'], {

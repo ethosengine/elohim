@@ -34,7 +34,8 @@ By the ruled text, which joins both halves, no push that names a governance path
 commit, the range, the class, the machinery digest) or as an untyped row under crossing code. Every other refusal
 ends the reading:
 
-- a read that errors, is cut, is ended by a signal or exits non-zero, a range that cannot be read, a failed
+- a read that errors, is cut, is ended by a signal or exits non-zero, a range that cannot be read or that names a
+  path twice or not in UTF-8, a failed
   `just --version`, or an inventory that is incomplete at the row's mint ends it as step `read`. This is decided where
   the program is started, so a helper that goes on without the answer cannot hide it. The one exception is exit 1 of
   `epr flow carry admit-verdict`, which is its no;
@@ -50,7 +51,12 @@ gate asks again. Not covered: a rakia selection that exits 0 and leaves a reason
 empty or damaged text. The live decision trusts the same programs in the same way, so a count of admissions holds only as far as they do.
 
 A reading prepares no Task. Whether a typed row is bound is known only when the live decision has already worked out
-this gate's native pair, or for the corpus, whose driver is one file. Otherwise the reading is `unobserved`.
+this gate's native pair, or for the corpus, whose driver is one file. Otherwise the reading is `unobserved`. A gate that
+does not run as a native source-view Task here (`GATE_TASK` or `GATE_SOURCE_VIEW` says so) can bind no typed row, and
+that is a refusal, as it is in the live decision.
+
+A reading adds nothing to the record in which an enclosing runner keeps the reads of the device's epr. Two effects on
+disk remain, both of the installed programs it starts: brit's launcher refreshes its `.used` file, and epr may create its session lock.
 
 **What counts.** A push counts toward CD-fence-scope only if no gate of it reads `unobserved` or step `read`. The
 shadow keeps no state between gates, so whoever counts applies this over the ledger rows of the push. A

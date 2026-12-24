@@ -2673,9 +2673,11 @@ export function runProject(project, printOnly, namesOnly, {
       began = true;
       const bounded = cutAsBudget((command, args, options) =>
         fenceBudget.spawn(spawn, 'fence-scope', command, args, options));
+      // What this reading reads is not the gate's: it never lands in the record an enclosing runner keeps.
+      const quiet = ({ [DEVICE_EPR_READS_ENV]: _record, ...rest }) => rest;
       let reader = null;
       try {
-        const installed = deviceHead({ env });
+        const installed = deviceHead({ env: quiet(env) });
         if (installed.path === peerReader) {
           const release = JSON.parse(readFileSync(join(dirname(peerReader), 'record.json'), 'utf8'));
           if (release.cid === installed.cid && release.treeClean === true && release.tool === 'epr') {
@@ -2701,13 +2703,13 @@ export function runProject(project, printOnly, namesOnly, {
         recipe: project.run.kind === 'root-just' ? project.run.recipe : null,
         inventory: (id, run) => fenceInventoryAt(root, id, project.run.recipe, {
           file: project.run.kind === 'just' ? join(project.dir, 'justfile') : 'justfile',
-          project, env: childEnv, spawn: run, fresh: true,
+          project, env: quiet(childEnv), spawn: run, inventorySpawn: run, fresh: true,
         }),
         // Today's per-gate check on the rest of the push: the same function the live fence runs, shown
         // the diff without the governance paths the per-gate rule has already answered for.
         // It compares against the inventories the rule has already found complete, never a second read of them.
         ordinary: (base, run, governed, inventoryAt) => governanceChangeAt({
-          root, base, head: gateCommit, env, project, inventoryAt,
+          root, base, head: gateCommit, env: quiet(env), project, inventoryAt,
           spawn: (command, args, options) => {
             const answer = run(command, args, options);
             return command === 'git' && args[0] === 'diff' && args[1] === '--raw' && typeof answer?.stdout === 'string'
@@ -2721,7 +2723,7 @@ export function runProject(project, printOnly, namesOnly, {
         // Any no of the selector refuses, the one about this workspace's own green included: it does not
         // say whether it could read, and reusableHit would go on to the sibling.
         eligible: (row, run) => {
-          const select = reuseSelector(project, gateCommit, { root, env: childEnv, spawn: run, inputs: inputsClass, log: () => {} });
+          const select = reuseSelector(project, gateCommit, { root, env: quiet(childEnv), spawn: run, inputs: inputsClass, log: () => {} });
           let refused = false;
           const hit = reusableHit(evidence, {
             ...reuseContext, candidates: [row], admitCandidate: () => true, bindDerivation: bind,
@@ -2734,7 +2736,7 @@ export function runProject(project, printOnly, namesOnly, {
           return !refused && hit.row === row;
         },
         admit: (row, run) => grantAdmission({ root, project: project.name, closure: evidence.key,
-          commit: row.commit, device: row.device, env, spawn: run, epr: peerReader }),
+          commit: row.commit, device: row.device, env: quiet(env), spawn: run, epr: peerReader }),
       })));
       fenceBudget.check('fence-scope');
       observed(result);

@@ -207,10 +207,11 @@ test('an undecodable or twice-listed path is refused before any class is read', 
   const undecodable = Buffer.concat([Buffer.from(':100644 100644 a b M\0docs/'), Buffer.from([0xff, 0xfe]), Buffer.from('.md\0')]).toString('utf8');
   const link = `:120000 120000 a b M\0docs/a.md\0${raw(['docs/a.md'])}`;
   for (const [text, why] of [[undecodable, 'changed path undecodable'], [link, 'changed path listed twice']]) {
-    const reading = push([], { spawn: diff(text) });
-    assert.deepEqual([reading.answer, reading.step, reading.reason], ['would-refuse', 'destination', why]);
-    assert.deepEqual([push([], { spawn: diff(raw([SUITE_LIST]), text) }).step, push([], { spawn: diff(raw([SUITE_LIST]), text) }).reason],
-      ['mint', `row minted across an unreadable range at ${mint}: ${why}`]);
+    // In the push's range, and in the range since a row was made, where a healthy second row must not be tried.
+    for (const [ranged, minted] of [[text, ''], [raw([SUITE_LIST]), text]]) {
+      const reading = push([], { spawn: diff(ranged, minted), candidates: [{ ...green, commit: mint }, { ...green, commit: local }] });
+      assert.deepEqual([reading.answer, reading.step, reading.reason], ['would-refuse', 'read', `a read did not finish: git diff (${why})`]);
+    }
   }
 });
 
@@ -291,10 +292,18 @@ test('only a refusal decided from finished reads tries the next row', () => {
     assert.deepEqual([reading.answer, reading.step, reading.mint], ['would-refuse', 'read', local], name);
     assert.match(fenceScopeStep(project, reading), /:step=read;.*;why=./, name);
   }
-  // Today's per-gate check reads its own range: garbled text there is a failed read, not a refusal.
-  const garbled = push([SUITE_LIST], { candidates: rows, ...git(args => args.at(-1) === 'ordinary' && { status: 0, stdout: 'garbage' }),
-    ordinary: (_base, run) => (run('git', ['diff', '--raw', 'ordinary'], {}), { changed: true, why: 'unreadable' }) });
-  assert.deepEqual([garbled.answer, garbled.step], ['would-refuse', 'read']);
+  // Today's per-gate check is shown the range that was classed. A second answer from the program, whatever
+  // it says, is never asked for, and a question about another range is a failed read.
+  for (const second of ['', 'garbage', raw(['docs/other.md']), raw([SUITE_LIST, SUITE_LIST])]) {
+    let ranges = 0;
+    let shown = null;
+    push([SUITE_LIST], { candidates: rows, ...git(args => args[0] === 'diff' && args.at(-2) === base && (ranges += 1) > 1 && { status: 0, stdout: second }),
+      ordinary: (from, run) => { shown = run('git', ['diff', '--raw', from, head], {}).stdout; return { changed: false }; } });
+    assert.deepEqual([shown, ranges], [raw([SUITE_LIST]), 1]);
+  }
+  const another = push([SUITE_LIST], { candidates: rows, ...git(() => null),
+    ordinary: (_base, run) => (run('git', ['diff', '--raw', 'x', 'y'], {}), { changed: false }) });
+  assert.deepEqual([another.answer, another.step], ['would-refuse', 'read']);
   // The production selector and admission reader answer no without saying whether they could read. Their
   // first no ends the reading, as live decideReuse ends at its first grant refusal.
   const selected = (oracle, status = 0) => ({ eligible: (row, run) => reuseSelector({ name: project }, head, {
