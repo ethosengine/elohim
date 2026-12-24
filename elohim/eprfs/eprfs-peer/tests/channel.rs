@@ -160,6 +160,46 @@ async fn channel_tree_holds_only_allowed_kinds() {
     assert_eq!(leaf.cid.as_cid().hash(), claim.hash());
 }
 
+/// A policy can withhold every other kind, and it can never withhold a stop on peer landing.
+#[test]
+fn a_landing_stop_crosses_whatever_the_policy_says() {
+    let policies = [
+        ("silent", serde_json::json!({})),
+        (
+            "an empty list",
+            serde_json::json!({"berth": {"channel": {"crosses": {}}}}),
+        ),
+        (
+            "the measure without the stop",
+            serde_json::json!({"berth": {"channel": {"crosses": {"dev-landing@1": ["intent"]}}}}),
+        ),
+        (
+            "the measure shaped, with no validator",
+            serde_json::json!({"berth": {"channel": {"shaped": {
+                "dev-landing@1": {"kinds": ["intent"], "shape": "none-such@1"}
+            }}}}),
+        ),
+    ];
+    for (name, policy) in policies {
+        let allow = CrossingAllowList::from_policy(&policy, &eprfs_peer::ShapeRegistry::none())
+            .expect("policy");
+        for kind in ["halt", "unhalt", "grant-end"] {
+            let event = event_with("dev-landing@1", kind, vec![]);
+            assert!(allow.admits(&event), "{kind} crosses under {name}");
+            // A stop folded from another device still never crosses again from this one.
+            let mut folded = event.clone();
+            folded.classified_as.push("via:did:key:zOther".into());
+            assert!(!allow.admits(&folded), "{kind} re-crosses under {name}");
+        }
+        // The floor is these kinds of this measure only.
+        assert!(!allow.admits(&event_with("dev-landing@1", "grant", vec![])));
+        assert!(!allow.admits(&event_with("dev-berth-events@1", "halt", vec![])));
+        let mut doubled = event_with("dev-landing@1", "halt", vec![]);
+        doubled.classified_as.push("reason:intent".into());
+        assert!(!allow.admits(&doubled), "two kinds are no kind");
+    }
+}
+
 #[tokio::test]
 async fn an_empty_allow_list_projects_an_empty_channel() {
     let checkout = Checkout::new();

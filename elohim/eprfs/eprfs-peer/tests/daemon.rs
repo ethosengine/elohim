@@ -3168,6 +3168,81 @@ async fn a_restart_under_rules_that_admit_a_refused_leaf_relists_it() {
     daemon_b.shutdown().await;
 }
 
+/// A flow log that was replaced while A was down has lost B's stop. The new log has grown past the
+/// old offset, so its length alone shows nothing; A still asks B for everything it offers.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_restart_on_a_replaced_log_brings_a_siblings_stop_back() {
+    let mut s = skewed();
+    let (daemon_a, daemon_b, _verdict) = refused_under_narrow_rules(&mut s).await;
+    let b_did = s.b.did.clone();
+    let halt = s
+        .side_b
+        .checkout
+        .append(event_with("dev-landing@1", "halt", Vec::new()));
+    eventually("A folds B's stop", || {
+        folded_via(&s.side_a, &b_did).len() == 1
+            && s.side_a.table().devices[&b_did]
+                .coverage
+                .is_some_and(|coverage| coverage.events == 1)
+    })
+    .await;
+    let offset = s.side_a.table().devices[&b_did]
+        .coverage
+        .expect("coverage")
+        .log_offset;
+    daemon_a.shutdown().await;
+
+    let log = s.side_a.checkout.store().log_path().to_path_buf();
+    std::fs::remove_file(&log).expect("the log is lost");
+    let mut written = 0;
+    while std::fs::metadata(&log).map_or(0, |log| log.len()) <= offset {
+        written += 1;
+        s.side_a
+            .checkout
+            .append(berth_event("claim", "cargo", "sa", &format!("{written}.0")));
+    }
+    assert!(folded_via(&s.side_a, &b_did).is_empty());
+
+    let restart = |s: &Skewed| {
+        let mut cfg = load_key_again(s);
+        cfg.rules = Rules::from_policy_file(s.policy_a.path(), &eprfs_peer::ShapeRegistry::none())
+            .expect("A rules");
+        cfg
+    };
+    let daemon_a = PeerDaemon::start(restart(&s)).await.expect("A restarts");
+    s.side_b
+        .checkout
+        .append(berth_event("claim", "dev-integration", "sb", "2.0"));
+    eventually("A holds B's stop again", || {
+        s.side_a.checkout.events().iter().any(|(_, event)| {
+            via_device(event) == Some(b_did.as_str())
+                && event.classified_as.iter().any(|slot| slot == "reason:halt")
+        })
+    })
+    .await;
+    eventually("A records the whole fold", || {
+        s.side_a.table().devices[&b_did]
+            .coverage
+            .is_some_and(|coverage| coverage.events == 2)
+    })
+    .await;
+    assert_eq!(daemon_a.fold_stats().relists, 1, "{halt} came by a relist");
+    daemon_a.shutdown().await;
+
+    // An ordinary restart, on the log the daemon left, relists nobody.
+    let daemon_a = PeerDaemon::start(restart(&s)).await.expect("A restarts");
+    s.side_b
+        .checkout
+        .append(berth_event("release", "dev-integration", "sb", "3.0"));
+    eventually("A folds B's next event", || {
+        folded_via(&s.side_a, &b_did).len() == 3
+    })
+    .await;
+    assert_eq!(daemon_a.fold_stats().relists, 0);
+    daemon_a.shutdown().await;
+    daemon_b.shutdown().await;
+}
+
 /// A's restart configuration: the same key, state, checkout and port.
 fn load_key_again(s: &Skewed) -> PeerConfig {
     let key = load_key(s.keys.0.path());

@@ -64,6 +64,7 @@ use crate::gossip::GatedGossip;
 use crate::head::{ChannelHead, HeadSigner};
 use crate::head_table::{FoldCoverage, FoldFailureClass, HeadTable, StorePlace};
 use crate::key::PeerKey;
+use crate::lease_view::{lease_events, FoldCoverageState};
 use crate::local_blob::LocalBlobContext;
 use crate::rules::{Rules, RulesDigest, RulesState};
 use crate::shape::ShapeRegistry;
@@ -494,6 +495,30 @@ pub struct PeerDaemon {
     stats: Arc<RunStats>,
 }
 
+/// The siblings whose recorded fold no longer holds against the flow log, so that their next fold
+/// lists everything they offer. A log that was replaced or cut short has lost records those
+/// siblings already offered, and a fold from the last root would never offer them again: a stop on
+/// peer landing could be missing with nothing to show it.
+///
+/// The recorded coverage stays as it is until a whole fold completes, so a daemon that stops before
+/// then finds the same siblings again. An unreadable log vouches for none of them.
+fn siblings_not_covered(flow: &SidecarFlowStore, table: &HeadTable) -> Vec<String> {
+    let Ok(store) = lease_events(flow) else {
+        return table.devices.keys().cloned().collect();
+    };
+    table
+        .devices
+        .iter()
+        .filter(|(device, head)| {
+            !matches!(
+                store.fold_coverage(device, head),
+                FoldCoverageState::Complete | FoldCoverageState::Incomplete
+            )
+        })
+        .map(|(device, _)| device.clone())
+        .collect()
+}
+
 impl PeerDaemon {
     /// Bind the endpoint, mount the tier and gossip behind admission, join the steward topic and
     /// start the loop.
@@ -700,7 +725,7 @@ impl PeerDaemon {
             }
         }
 
-        let relist: HashSet<String> = if relist_at_start {
+        let mut relist: HashSet<String> = if relist_at_start {
             admission
                 .read()
                 .map(|admission| {
@@ -715,6 +740,7 @@ impl PeerDaemon {
         } else {
             HashSet::new()
         };
+        relist.extend(siblings_not_covered(&flow, &table));
         let stats = Arc::new(RunStats::default());
         let run = Run {
             variant_check,

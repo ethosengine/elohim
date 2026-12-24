@@ -76,7 +76,8 @@ mod transport_store;
 
 pub use admission::{roster_rows_from_file, Admission};
 pub use allow::{
-    slots, via_device, CrossingAllowList, WithheldCrossing, KIND_SLOT, MEASURE_SLOT, VIA_SLOT,
+    slots, via_device, CrossingAllowList, WithheldCrossing, KIND_SLOT, LANDING_MEASURE,
+    LANDING_STOP_KINDS, MEASURE_SLOT, VIA_SLOT,
 };
 pub use announce::{
     topic_for, Channel, HeadVerdict, ANNOUNCE_DEBOUNCE, REANNOUNCE_EVERY, TOPIC_PREFIX,
