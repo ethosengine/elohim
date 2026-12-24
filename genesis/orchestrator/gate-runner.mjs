@@ -2690,7 +2690,7 @@ export function runProject(project, printOnly, namesOnly, {
       // one file read. With neither, whether a typed row is bound was not observed, and is not guessed.
       let pair = expectedDerivation;
       const bind = row => {
-        if (project.name === CORPUS) pair ??= { driver: corpusDriver(root), closure: evidence.key };
+        if (project.name === CORPUS) pair ??= { driver: receiptDriver(root, CORPUS), closure: evidence.key };
         else if (!taskOn || sourceViewMode(env) !== 'on') pair ??= { why: 'this gate does not run as a native source-view Task here' };
         else if (!pair || pair.why) throw new Error('typed row: its native Task was not prepared for a reading');
         return computedBinding(row, pair);
