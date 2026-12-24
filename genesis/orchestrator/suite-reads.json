@@ -234,7 +234,6 @@
       {"file": "prepush-gate-live.test.mjs", "tree": "its fleet-roll CLI tests (added with the fleet-roll preflight on dev) run git rev-parse HEAD on this repository; the view has no repository"},
       {"file": "doc-cut-guard.test.mjs", "reads": []},
       {"file": "landing-judge.test.mjs", "reads": []},
-      {"file": "landing-judge-closure.test.mjs", "tree": "reads every build manifest, every Python script of the rule engine and every Rust source of the crates epr and ark are built from, to hold the landing judge's list to the files they name"},
       {"file": "landing-checks.test.mjs", "reads": [".husky/pre-push.bash", ".claude/scripts/dependabot-paydown.py"]},
       {"file": "station-tick-guard.test.mjs", "reads": []},
       {"file": "station-check-guard.test.mjs", "reads": []},
