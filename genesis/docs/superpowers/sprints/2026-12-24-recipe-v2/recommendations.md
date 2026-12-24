@@ -7,12 +7,25 @@ status: review
 
 A camera covers both the fryer and the register. Maria agrees to document her teaching. Her coworker says no. Moving the coworker off the shift would make consent cost a day’s pay.
 
-These recommendations need author review. They grant no new authority to software, councils or managers.
+## 1. Workplace cameras — author decision
+
+Maria can decline video documentation of her work and keep her station. A shared workplace cannot guarantee that she will never appear in a frame. Limit what the camera captures, process it locally and redact in real time so that only what the purpose requires remains. Discard routine raw video.
+
+**Retain the relevant raw video when an event meets the setting’s threshold for severe harm.** The author compares this duty to mandatory reporting in a licensed setting. A restaurant and a daycare may need different thresholds. The exception preserves evidence. It gives management no general right to replay a shift. Who determines that the threshold is met, who may see the evidence, how long it is kept and when disclosure is required remain open.
+
+Apply this distinction to the [restaurant](../../../content/elohim-protocol/autonomous_entity/epic.md) and [worker](../../../content/elohim-protocol/autonomous_entity/worker/README.md) stories. A worker can bring a safety claim even when no clip exists.
+
+### What abstention means for recognition
+
+Declining the camera does not erase someone’s work. If a contributor has yet to claim a network identity, an [unclaimed Contributor Presence](../../../content/elohim-protocol/manifesto.md) can hold attribution and recognition for them. A worker with a claimed identity can also decline video. Depending on the worker’s relationship to the network, value can reach them through continuous settlement or a traditional wage.
+
+Suppose DeShawn teaches a new cook without video. The cook can vouch for the lesson. Bringing that account onto the network is a reconciliation in the reverse direction from paying value out. The people involved must agree on what work to credit before it enters the shared account. The exact agreement process and the effect on voting weight remain open.
+
+## Proposals still under review
 
 | Where the stories disagree | Recommended decision | How a reader could check it |
 | --- | --- | --- |
-| The [restaurant](../../../content/elohim-protocol/autonomous_entity/epic.md) promises that cameras never record, then describes safety recordings. The [worker](../../../content/elohim-protocol/autonomous_entity/worker/README.md) controls the use of footage. | Default to local observation with no retained video. Keep a shared camera off when a person in view declines. Treat stored safety clips as a separate proposal. Before enabling it, specify who may request, view and delete a clip and when it expires. | Both workers keep their stations. A manager cannot replay the shift. A safety complaint can proceed without a clip. |
-| Documented work carries weight in decisions and compensation. Refusing video could make teaching invisible. | Give a learner’s confirmation or peer testimony the same weight as a camera-supported account of the same work. Keep a worker’s basic vote regardless of documentation. Allow a challenge before a disputed count affects pay or a vote. | DeShawn teaches the same skill on two shifts. Only one has a camera. The same accepted contribution earns the same credit. |
+| Documented work carries weight in decisions and compensation. Refusing video could make teaching invisible. | Once the contribution is agreed and reconciled, give it the same weight regardless of how it was witnessed. Keep a worker’s basic vote regardless of documentation. Allow a challenge before a disputed count affects pay or a vote. | DeShawn teaches the same skill on two shifts. Only one has a camera. The same accepted contribution earns the same credit. |
 | The [manager](../../../content/elohim-protocol/autonomous_entity/manager/README.md) sees aggregate information. A collective decision may open a private mediation record. | Give the people involved control of routine disclosure. For a contested appeal, name an independent panel in advance. Require a recorded reason, the smallest relevant excerpt and notice to the parties. Publish the outcome without the file. | Marcus can explain staffing pressure without reading a coworker’s mediation notes. Parties can challenge a disclosure. |
 | [Tanya](../../../content/elohim-protocol/value_scanner/vulnerable_temporary/README.md) needs urgent help. Revealing her location could expose her children. Marcus’s agent has a designated care contact in a different story. | Show saved resources offline. Let Tanya choose the recipient, content and timing of each request. Offer an optional, revocable advance instruction with a named contact and specific trigger. Without one, ask first. A risk score alone gives no permission. | Looking up a shelter sends nothing. Requesting food reveals no address. A cancelled instruction cannot trigger an alert. Check that the neighbor chose Tommy before sending him a warning. |
 | [Sarah’s phone](../../../content/elohim-protocol/public_observer/epic.md) recognizes Emma’s bus before Sarah joins other parents. | Match an expressly selected route on the family device. Show how it got there. Ask separately before sharing anything with other parents. | Declining coordination still lets Sarah follow the agenda and speak. The meeting service never needs Emma’s name. |
