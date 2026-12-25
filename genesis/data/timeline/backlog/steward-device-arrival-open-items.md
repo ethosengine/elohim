@@ -5605,9 +5605,9 @@ from the bin-store when its key fits.
 By the steward's ruling of 2026-12-25 a carry that a live grant covers runs with no session asked
 (`genesis/docs/superpowers/specs/2026-11-27-carrier-acts-under-a-steward-grant-design.md`, decision 3, amended). Three things are left.
 
-- **The story says the opposite.** `genesis/a2o/features/devflow/carry-under-steward-grant.feature` (tagged `@wip`) still has a session
-  acknowledge each carry within 120 seconds, and the carrier decline when none does. Rewrite it for both forms and take it through the
-  blind-reader loop that `genesis/a2o/.epr-meta` asks for.
+- **The story is corrected but not yet read.** `genesis/a2o/features/devflow/carry-under-steward-grant.feature` (tagged `@wip`) now describes
+  both forms: with the setting `grant` nobody is asked, with `session` the carrier waits 120 seconds. It still owes the blind-reader loop
+  that `genesis/a2o/.epr-meta` asks for.
 - **The record is coarse.** `stopped=switch-off` covers an off switch, a halt, a revoked grant and a check that could not be read; only the
   carrier's log says which. Add an optional slot that names the cause, as `acknowledged` was added: older readers ignore a slot they do
   not know.

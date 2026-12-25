@@ -677,9 +677,10 @@ exit 3, holder named); `MESH_STOP_FORCE=1` overrides, on the record.
 `just measure <feature-path>` with no `--on` takes only a feature listed in
 `genesis/agentic/compute/carried-features.json` and refuses any other. It asks this person's other
 devices to run it, waits at most `MEASURE_WAIT_S` (default 900 s) and only when one of them holds a
-live grant, and runs the feature here when none carries it. It takes no berth lease and needs no
-household. The one feature listed so far, `features/devflow/build-forecast.feature`, needs no
-household either, so carrying it takes no load off one.
+live grant, and runs the feature here when none carries it. Asking takes no berth lease and needs no
+household. `features/devflow/build-forecast.feature` needs none to run either.
+`features/dataplane/household-peers-connected.feature` needs the household of the device that runs it:
+its result names that household, and a run here claims `mesh` itself and refuses when no household runs.
 
 `just measure <feature-path> --on jessica|adam [--gap <id>]`
 (`genesis/agentic/compute/measure.sh`) sends a feature to a household provider without a dev berth

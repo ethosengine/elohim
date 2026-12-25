@@ -4,8 +4,8 @@ Feature: A device carries a sibling's gate miss unattended, under its steward's 
   no evidence yet, another of his devices can run that gate while no session on it was told to. Nothing
   runs unattended in his name unless he said so: his words grant it, for a short time, and the grant can
   be traced back to the session in which those words were recorded. Each run reads as the device's work, not as Matthew's own
-  labour, and a live agent on that device acknowledges each carry before it starts and, asked while it runs,
-  says what the carrier is doing.
+  labour. His grant is enough for a carry to start: no agent has to say yes first. The live agents on that
+  device are told of each carry, and one of them, asked while it runs, says what the carrier is doing.
 
   Words used below:
   - A MISS is a gate result a device posts when it has no evidence yet for the exact inputs of a gate. It
@@ -33,14 +33,16 @@ Feature: A device carries a sibling's gate miss unattended, under its steward's 
     ahead. A grant cannot cover the shared branches "dev" or "main": landing work there is the lander's. It can be recorded only in the main conversation of a session on the device that will carry,
     not by a helper agent that session started. The carrying device keeps it as two things that must agree:
     the CLAUSE, which holds his words, and the PERMISSION the carrier reads (which device, which gates and
-    branches, until when). Before the first carry under any grant, the answering session checks that the two
-    agree. His words stay on that device: what other devices receive is a record of the permission, signed
+    branches, until when). Before each carry, the carrier checks that the two agree. His words stay on that device: what other devices receive is a record of the permission, signed
     by the carrying device's key, that points at the clause without carrying the words. He can revoke a grant before it expires, in the same
     way he gave it.
-  - The ANSWERING SESSION is a live agent session on the carrying device that acknowledges each carry
-    before it starts and answers for it afterwards. The carrier waits 120 seconds for that acknowledgement;
-    with none, it declines the carry as "unanswered". A session is MOORED on a device when it has registered
-    there and receives the notes addressed to it.
+  - The ANSWERING SESSION is a live agent session on the carrying device that answers for a carry when
+    asked. A session is MOORED on a device when it has registered there and receives the notes addressed
+    to it.
+  - The ACKNOWLEDGE SETTING is part of the rules that all of Matthew's devices share. It says what a carry
+    needs besides a grant. Set to "grant", as it is now, the carrier asks nobody, tells each moored session,
+    and stops the gate when the grant ends. Set to "session", the carrier waits 120 seconds for a live
+    session to acknowledge the carry, and with none it declines the carry as "unanswered".
   - A session's MAIN CONVERSATION is the one Matthew types into; a HELPER AGENT is another agent that
     session starts to do part of its work, and it does not talk with him directly.
   - A FEEDBACK ITEM is a record addressed to a person, kept on the device, that the next session to open
@@ -61,13 +63,14 @@ Feature: A device carries a sibling's gate miss unattended, under its steward's 
     Given two standing devices of Matthew, "laptop" and "workstation"
     And "workstation" runs a carrier under its device supervisor, and "laptop" runs none
     And an answering session is moored on "workstation" and reading each note addressed to it as it arrives
+    And the acknowledge setting is "grant"
 
   Scenario: a granted carrier carries a miss with no session told, and the record names who did what
     Given Matthew said, in a session on "workstation", that its carrier may carry orchestrator gates on his hand-over branches for the next eight hours
     And that session's main conversation recorded the grant with his words
     And nobody tells any session on "workstation" about the coming hand-over
     When "laptop" hands over a branch and posts a miss for its orchestrator gate
-    Then the answering session acknowledges the carry within 120 seconds
+    Then the answering session is told of the carry and is not asked to acknowledge it
     And the carrier runs the gate and records a verdict for the exact commit and key the miss named
     And the carry claim and the verdict name no actor, so the work is not counted as Matthew's own labour
     And they name Matthew as the steward who answers for it
@@ -76,8 +79,16 @@ Feature: A device carries a sibling's gate miss unattended, under its steward's 
     And on "laptop", Matthew can read who carried it, under which grant, until when, and how it ended
     And the grant record "laptop" received points at Matthew's words and does not contain them
 
-  Scenario: with no live answering session, the carrier declines instead of running alone
+  Scenario: with no live answering session, a granted carry still runs, and its record says so
     Given a valid grant for the carrier on "workstation"
+    But no session is moored on "workstation"
+    When "laptop" posts a miss the grant covers
+    Then the carrier runs the gate and records a verdict for the exact commit and key the miss named
+    And the record of that run says that no session acknowledged it
+
+  Scenario: when the setting asks for a session and none answers, the carrier declines instead of running alone
+    Given the acknowledge setting is "session"
+    And a valid grant for the carrier on "workstation"
     But the answering session on "workstation" has stopped reading its notes
     When "laptop" posts a miss the grant covers
     Then no acknowledgement arrives within 120 seconds
@@ -127,7 +138,7 @@ Feature: A device carries a sibling's gate miss unattended, under its steward's 
   # No miss has arrived in this scenario, so no carry is declined: the grant is void before it is used.
   Scenario: a grant that does not match its own record is void, and traced to the session that wrote it
     Given a session on "workstation" recorded a grant whose permission covers more gates than its clause
-    When the answering session checks the grant before the first carry under it
+    When the carrier checks the grant before the first carry under it
     Then the check fails and the carrier carries nothing under that grant
     And the answering session revokes the grant, which voids it
     And a breach observation on "workstation" names the session that recorded the grant
@@ -166,7 +177,6 @@ Feature: A device carries a sibling's gate miss unattended, under its steward's 
   Scenario: A sibling draws on the exact signed live corpus run
     Given the workstation holds a valid grant for "eprfs-live-corpus" on "self/*"
     When the laptop hands over a matching miss and the workstation discovers it by reading the ledger without a coordinating note
-    And the answering session acknowledges the proposed carry
     And each of the five live corpus binaries passes at least one live test
     Then the workstation publishes a signed Produce after its final grant and checkout checks
     And the laptop verifies the five counts, driver, closure, commit, carry and grant
