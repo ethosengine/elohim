@@ -9,7 +9,8 @@ Feature: A device carries a sibling's gate miss unattended, under its steward's 
 
   Words used below:
   - A MISS is a gate result a device posts when it has no evidence yet for the exact inputs of a gate. It
-    names the commit, the gate and the KEY: a fingerprint of everything the gate reads.
+    names the commit, the gate and the KEY: a fingerprint of everything the gate reads. Some records call
+    the same fingerprint the CLOSURE.
   - A VERDICT is the recorded outcome of one gate run for one commit and key: passed or failed.
   - CARRYING a miss means another device runs that gate for that commit and records the verdict, so the
     device that posted the miss can reuse it instead of running the gate again. When a carry is declined,
@@ -21,9 +22,12 @@ Feature: A device carries a sibling's gate miss unattended, under its steward's 
     the tests of the build orchestrator). A gate's RECIPE is the commands the gate runs, taken from the commit
     being checked. The recipe is the first code from that commit that runs, so a carry declined before its
     recipe ran none of that commit's code.
-  - The DRIVER runs five test programs against the repository. The CLOSURE is the fingerprint of
-    everything the gate reads. A PRODUCE records the signed result of one run. A USE records which
-    Produce another device relied on when it skipped that run.
+  - The LIVE CORPUS GATE, "eprfs-live-corpus", checks the repository's own documents. Its DRIVER is the
+    program that runs its five test programs and counts the tests that passed in each. A PRODUCE is the
+    signed record of one such run. A USE records which Produce another device relied on when it skipped
+    that run.
+  - The LEDGER is the list of records each device keeps and exchanges with Matthew's other devices. Misses,
+    carry claims and verdicts travel in it, so a carrier finds a miss there without a note from anyone.
   - The LANDER is the hand-over step that moves work onto the shared integration branch. Before running a
     gate itself it looks for a verdict a sibling carried, and reuses it only if it can vouch for it.
   - A HAND-OVER BRANCH is a branch one of Matthew's devices pushes so another device can pick the work up;
@@ -54,8 +58,11 @@ Feature: A device carries a sibling's gate miss unattended, under its steward's 
     on it. A carry claim, and the verdict it leads to, names an ACTOR (the person whose labour it was), a
     STEWARD (the person who answers for it) and a RUNNER (the device that did it). Machine work names no actor,
     so it never counts as anyone's own labour.
-  - To VOID a grant is to end it before its expiry: nothing is carried under it afterwards. A grant is voided
-    when Matthew revokes it, or when the check before its first carry fails. A BREACH OBSERVATION is a record,
+  - A grant ends before its expiry in one of two ways. Matthew REVOKES it, which is his own act in his own
+    words. Or a live session on the carrying device checks the grant, finds that it does not hold, and
+    records that it is VOID: that record says what failed and which session found it, and is never written
+    as Matthew's act. The carrier makes the same check before each carry and declines when it fails, but it
+    voids nothing itself. Nothing is carried under a grant after either. A BREACH OBSERVATION is a record,
     kept on the carrying device, that a grant in Matthew's name failed that check; it names the session that
     recorded the grant.
 
@@ -68,7 +75,7 @@ Feature: A device carries a sibling's gate miss unattended, under its steward's 
   Scenario: a granted carrier carries a miss with no session told, and the record names who did what
     Given Matthew said, in a session on "workstation", that its carrier may carry orchestrator gates on his hand-over branches for the next eight hours
     And that session's main conversation recorded the grant with his words
-    And nobody tells any session on "workstation" about the coming hand-over
+    And no session on "workstation" was given notice of the coming hand-over
     When "laptop" hands over a branch and posts a miss for its orchestrator gate
     Then the answering session is told of the carry and is not asked to acknowledge it
     And the carrier runs the gate and records a verdict for the exact commit and key the miss named
@@ -135,16 +142,17 @@ Feature: A device carries a sibling's gate miss unattended, under its steward's 
     Then the carrier records a declined carry with the reason "grant"
     And it runs nothing
 
-  # No miss has arrived in this scenario, so no carry is declined: the grant is void before it is used.
   Scenario: a grant that does not match its own record is void, and traced to the session that wrote it
     Given a session on "workstation" recorded a grant whose permission covers more gates than its clause
-    When the carrier checks the grant before the first carry under it
-    Then the check fails and the carrier carries nothing under that grant
-    And the answering session revokes the grant, which voids it
+    And no miss the grant covers has arrived yet
+    When the answering session checks the grant
+    Then the check fails, and that session records that the grant is void and which check failed
+    And that record is not written as an act of Matthew's
+    And no declined carry is recorded, because there was no miss to decline
+    And the carrier carries nothing under that grant afterwards
     And a breach observation on "workstation" names the session that recorded the grant
     And a feedback item addressed to Matthew, saying a grant in his name did not check out, is recorded
 
-  # Needs the carrier@<device> berth address, not yet built (the design's slice 5).
   @requires:carrier-address
   Scenario: when asked what it is doing, the answering session answers for the carry
     Given the carrier on "workstation" is carrying a miss under a valid grant
@@ -168,25 +176,25 @@ Feature: A device carries a sibling's gate miss unattended, under its steward's 
 
   Scenario: a lander does not reuse a verdict whose grant expired before the verdict was finished
     Given the carrier on "workstation" started a carry under a grant that expired before the gate finished
-    And the carry recorded its verdict after the expiry
+    And the carrier did not stop the run at the expiry, and recorded its verdict after it
     When "laptop" lands the branch and finds that carried verdict
     Then the lander does not reuse it
     And the reason it gives is that the grant was not valid when the verdict was recorded
     And the lander runs the gate itself
 
-  Scenario: A sibling draws on the exact signed live corpus run
+  Scenario: a sibling relies on the exact signed run of the live corpus gate
     Given the workstation holds a valid grant for "eprfs-live-corpus" on "self/*"
-    When the laptop hands over a matching miss and the workstation discovers it by reading the ledger without a coordinating note
-    And each of the five live corpus binaries passes at least one live test
+    When the laptop hands over a matching miss and the workstation finds it in the ledger, with no note from any session
+    And each of the driver's five test programs passes at least one test
     Then the workstation publishes a signed Produce after its final grant and checkout checks
-    And the laptop verifies the five counts, driver, closure, commit, carry and grant
-    And the landing reports "independence: sibling"
+    And the laptop checks the five counts, the driver, the key, the commit, the carry and the grant
+    And the landing reports "independence: sibling", which says that another of Matthew's devices ran the gate
     And the laptop records a Use naming that Produce and its output
 
-  Scenario: A missing corpus publication cannot be counted as a carried success
-    Given the workstation passed all five live corpus binaries for a granted miss
+  Scenario: a live corpus run whose record was not published does not count as a carried success
+    Given all five test programs passed on the workstation for a miss its grant covers
     When publication of the signed Produce is interrupted before confirmation
     Then the carrier records the publication failure
     And it emits no fallback verdict for that run
-    And a laptop enforcing grant admission refuses that run even if a late verdict arrives
+    And a laptop set to reuse only granted runs refuses that run even if a late verdict arrives
     And it runs the gate locally and records no Use for that verdict
