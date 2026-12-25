@@ -70,7 +70,7 @@ The cluster operator read the node journals. This report was not measured again 
   profiler. james had its first exit 139 in 24 hours at 23:48Z, matthew one at about 23:06Z, both before the new setting
   was live.
 - Switching the profiler off is therefore the repair and not only a test. Release `84ea91c6f2` does it for six peers. adam's
-  own manifest still says `true`, so adam stays exposed until its next roll.
+  own manifest says `false` since 2026-12-25 and takes effect at its next roll.
 - **If a peer with the profiler off ends with exit 139 again,** read the fault address in the node's journal before anything
   else. The same offset means that the process does not read the setting. Another offset is another fault. Neither is a
   reason to switch the profiler back on.

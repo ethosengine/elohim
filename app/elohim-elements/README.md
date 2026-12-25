@@ -1,6 +1,6 @@
 # elohim-elements
 
-Single source of truth for elohim-protocol UI substrate, organised as a constellation of single-concern pnpm workspace packages. Each package ships **both** the styles (CSS custom properties / light-DOM globals where they exist) and the **Lit-based Custom Elements** that consume them.
+The Elohim UI lives in pnpm workspace packages, each with one concern. The design pairs styles with the Lit custom elements that use them. See [Status](#status) for which packages implement elements today.
 
 ## Modules
 
@@ -46,4 +46,4 @@ Pillar modules consume `elohim-core`. Pillars never consume each other — cross
 
 ## Status
 
-Sprint 1 (in progress): `<elohim-button>` end-to-end proof loop in `elohim-core`. All 7 other packages remain placeholder.
+`elohim-core`, `elohim-imagodei` and `elohim-qahal` register custom elements. Start with `<elohim-button>` in `elohim-core` for an end-to-end example. The other five packages have no element implementations yet.

@@ -1,91 +1,70 @@
-# ElohimApp
+# Run the Elohim Angular app
 
-This project was generated using [Angular CLI](https://github.com/angular/angular-cli) version 19.2.15.
-
-## Development server
-
-To start a local development server, run:
+From the repository root, install the workspace dependencies once with
+`pnpm install`. Then start the development server.
 
 ```bash
+cd app/elohim-app
 npm start
 ```
 
-To start with staging configuration (enables the protocol-omni serving-context segment (env badge) and other staging features):
+Wait for Angular to print its local URL, normally `http://localhost:4200/`.
+Open it in a browser. Edit a component and save it to see the page reload.
+The first start builds the storage client, fetches fonts and prepares the
+service worker and WebAssembly files before Angular starts.
+
+If the page loads but data is missing, inspect the failed request in your
+browser. The development server forwards requests according to
+`proxy.conf.mjs`. Check the destination there before starting a backend.
+For a local Doorway, run `just dev start` from the repository root and
+compare its printed address with the proxy target.
+
+## Choose the environment
+
+Run the remaining commands from `app/elohim-app`. To see the environment
+badge in the protocol toolbar, stop the development server and run
+`npm run start:staging`. The browser still opens locally. The staging
+client points to the shared alpha Doorway, so check the target before
+making changes through the app.
+
+Angular selects files in `src/environments/` through `angular.json`.
+Development uses `environment.ts` and staging uses `environment.staging.ts`.
+Both read their settings directly from the selected file.
+
+The production build uses `environment.prod.ts`. In production,
+`src/app/services/config.service.ts` fetches `/assets/config.json`.
+Check the deployed file and its ConfigMap if a deployment shows the wrong
+environment. The file can set `environment`, `gitHash` and `logLevel`
+(`debug`, `info`, `warn` or `error`). If the request fails, the service
+uses the production label, error logging and the build's commit identifier.
+
+## Generate a component and build
+
+The project began with Angular CLI 19.2.15. Use the workspace CLI for
+the current set of generators. Replace `component-name` with your name.
 
 ```bash
-npm run start:staging
+pnpm exec ng generate --help
+pnpm exec ng generate component component-name
 ```
 
-Once the server is running, open your browser and navigate to `http://localhost:4200/`. The application will automatically reload whenever you modify any of the source files.
+Run `pnpm exec ng build` for the optimized production build. Look for
+the output in `dist/elohim-app/`. The [Angular CLI reference](https://angular.dev/tools/cli)
+describes the generator and build options.
 
-## Code scaffolding
+## Run tests
 
-Angular CLI includes powerful code scaffolding tools. To generate a new component, run:
+The unit tests use [Vitest](https://vitest.dev/) with `@analogjs/vitest-angular`.
+Choose the command that fits your change.
 
-```bash
-ng generate component component-name
-```
+| Task | Command |
+| --- | --- |
+| Run the suite once | `pnpm test` |
+| Collect coverage | `pnpm run test:coverage` |
+| Match test paths containing `my-service` | `pnpm exec vitest run --config vite.config.ts "my-service"` |
+| Watch for changes | `pnpm exec vitest --config vite.config.ts` |
 
-For a complete list of available schematics (such as `components`, `directives`, or `pipes`), run:
-
-```bash
-ng generate --help
-```
-
-## Building
-
-To build the project run:
-
-```bash
-ng build
-```
-
-This will compile your project and store the build artifacts in the `dist/` directory. By default, the production build optimizes your application for performance and speed.
-
-## Configuration
-
-The application uses runtime configuration loaded from `/assets/config.json`. Available configurations:
-
-- `logLevel`: `'debug' | 'info' | 'error'` - Controls application logging level
-- `environment`: `'development' | 'staging' | 'production'` - Deployment environment identifier
-
-### Local Development Configuration
-
-Local development uses Angular environment files in `src/environments/`:
-- `environment.ts` - Default development configuration
-- `environment.staging.ts` - Staging configuration (enables the protocol-omni serving-context segment (env badge))
-- `environment.prod.ts` - Production configuration
-
-Use `npm run start:staging` to run locally with staging features enabled.
-
-### Deployment Configuration
-
-In Kubernetes deployments, configuration is provided via ConfigMaps:
-- `elohim-config-staging` - Staging environment config
-- `elohim-config-prod` - Production environment config
-
-Production builds load configuration from `/assets/config.json` which is mounted from ConfigMaps.
-
-## Running unit tests
-
-Unit tests use [Vitest](https://vitest.dev/) with `@analogjs/vitest-angular`:
-
-```bash
-pnpm test                                                    # Run all tests with coverage
-pnpm exec vitest run --config vite.config.ts "my-service"    # Run a single test file
-pnpm exec vitest --config vite.config.ts                     # Watch mode
-```
-
-## Running end-to-end tests
-
-For end-to-end (e2e) testing, run:
-
-```bash
-ng e2e
-```
-
-Angular CLI does not come with an end-to-end testing framework by default. You can choose one that suits your needs.
-
-## Additional Resources
-
-For more information on using the Angular CLI, including detailed command references, visit the [Angular CLI Overview and Command Reference](https://angular.dev/tools/cli) page.
+For end-to-end tests, check the destination and fixture requirements in
+`genesis/a2o` before running `pnpm run e2e`. That script changes into
+the shared test workspace and runs Cucumber scenarios tagged `@e2e`.
+Starting Angular locally does not select the test destination.
