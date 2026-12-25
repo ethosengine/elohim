@@ -37,7 +37,11 @@ Commands:
   berth verify-released --session S [--generation N]               read-only release proof (0/3/2)
   berth touch   --session S [--pid N]                              liveness heartbeat (hooks call it)
   berth claim   RESOURCE --session S [--class verify|measure|mesh] [--ttl SECONDS] [--note TEXT]
-                [--closure KEY] [--offline-ok]                      take one unit; exit 3 if held or refused
+                [--closure KEY] [--offline-ok] [--no-shorten]       take one unit; exit 3 if held or refused.
+                                                                   --no-shorten (with --ttl): a lease this
+                                                                   session already has is left alone when it
+                                                                   lasts longer, else renewed for no less than
+                                                                   its own length, under its own note
   berth claim   cargo --grant CID --pid N --ttl SECONDS [--note TEXT]
                                                                    take one cargo unit for a live grant holder.
                                                                    Any process may name any well-formed cid and
@@ -47,10 +51,16 @@ Commands:
                                                                    renewing at expiry (carry-watch's duty)
   berth claim   mesh --grant CID --pid N --ttl SECONDS [--note TEXT]
                                                                    the same for a carried household run: class
-                                                                   verify, at most 3600 s, never renewed, and
+                                                                   verify, at most 300 s, never renewed, and
                                                                    refused (exit 3) under any other live holder,
                                                                    a daemon lease included. No other resource
-                                                                   takes a grant holder
+                                                                   takes a grant holder. It gives way: a moored
+                                                                   session of this device that is refused `mesh`
+                                                                   by it, at a claim or an owner-check, has asked
+                                                                   for it. `berth who mesh` then says `wanted`,
+                                                                   the carrier ends its run, and no grant takes
+                                                                   mesh until that session has had it, has left,
+                                                                   or 300 s have passed
   berth claim   RESOURCE --session S --check                        read-only steward verdict: exit 0 effective
                                                                    for S, 1 not yet effective/unreadable,
                                                                    3 terminal refusal; writes no berth record
@@ -404,7 +414,13 @@ DEFAULT_RESOURCES = {"mesh": 1, "cargo": 1, "disk-heavy": 1}
 DEFAULT_CLASS = "verify"
 # What a carrier may hold under a grant: a build seat, and the one household for a bounded run in it.
 GRANT_RESOURCES = ("cargo", "mesh")
-GRANT_MESH_MAX_TTL_S = 3600
+# The household for 5 minutes at most, the stop included. A longer hold is a session's own claim.
+GRANT_MESH_MAX_TTL_S = 300
+# How long a carried run may take to end once a session asked for the household: the whole stop and the
+# reads before it (held-tool-watch CARRY_STOP_WAIT_S, CARRY_STOP_EXIT_S, STANDING_READ_S).
+GRANT_MESH_GIVE_WAY_S = 100
+# How long a session's wish keeps other carriers off the household when that session does not come back.
+MESH_WISH_S = 300
 CAPABILITY_VERBS = sorted({
     "acked", "capabilities", "claim", "claim-grant", "holds", "impact", "inbox", "ledger",
     "moor", "observed", "overrun-check", "owner-check", "reap", "release", "release-grant",
@@ -2130,6 +2146,44 @@ class Berth:
     def _write_leases(self, leases):
         write_json_atomic(self.leases_path, leases)
 
+    def _mesh_wish_path(self):
+        return os.path.join(self.dir, "mesh-wish.json")
+
+    def mesh_wish(self):
+        """The session of this device that asked for the household while a carrier held it, or None. The
+        wish ends when that session has had the household or has left, and after MESH_WISH_S."""
+        try:
+            with open(self._mesh_wish_path()) as f:
+                wish = json.load(f)
+            session, at = wish["session"], wish["at"]
+            fresh = 0 <= self.now() - at < MESH_WISH_S
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
+        return session if fresh and self.is_live(self.mooring(session)) else None
+
+    def _carrier_gives_way(self, resource, lease, session):
+        """What a refused session is told of a carried run that holds the household, or "" for any other
+        lease. The refusal is itself the wish; the text says so only once the wish is written."""
+        if resource != "mesh" or not isinstance(lease, dict) or lease.get("kind") != "grant":
+            return ""
+        end = lease["since"] + lease["ttl_s"]
+        said = (f"; a carried check uses the household until {time.strftime('%H:%M:%SZ', time.gmtime(end))} "
+                f"at the latest ({lease.get('note') or 'no note'})")
+        if not session or not self.is_live(self.mooring(session)):
+            return said
+        try:
+            write_json_atomic(self._mesh_wish_path(), {"session": session, "at": round(self.now(), 3)})
+        except OSError:
+            return said
+        within = max(1, min(GRANT_MESH_GIVE_WAY_S, math.ceil(end - self.now())))
+        return said + f". It was told to give way; ask again in {within} s"
+
+    def _end_mesh_wish(self, resource, session):
+        """The household was taken by `session`: its own wish is over, another session's stands."""
+        if resource == "mesh" and self.mesh_wish() == session:
+            with contextlib.suppress(FileNotFoundError):
+                os.remove(self._mesh_wish_path())
+
     def holder_is_live(self, lease):
         if not lease:
             return False
@@ -2301,6 +2355,11 @@ class Berth:
                     self.record("refuse", resource=resource, session=holder, holder=holder, reason="max_ttl",
                                 **{"class": DEFAULT_CLASS}, **self._grant_event_fields(grant))
                     return False, held[0], "already held by this grant and pid; a mesh hold is not renewed"
+                wish = self.mesh_wish()
+                if wish:
+                    self.record("refuse", resource=resource, session=holder, holder=wish, reason="wanted",
+                                **{"class": DEFAULT_CLASS}, **self._grant_event_fields(grant))
+                    return False, None, f"wanted by {wish}, a session of this device"
             return self._claim_locked(resource, holder, note, ttl_s, ttl_s, DEFAULT_CLASS,
                                       None, False, None, grant=grant)
 
@@ -2351,7 +2410,7 @@ class Berth:
         return None
 
     def claim(self, resource, session, note=None, ttl_s=None, klass=None, seat=None, override=False,
-              session_source=None, offline_ok=False, closure=None):
+              session_source=None, offline_ok=False, closure=None, no_shorten=False):
         """Returns (ok, lease, reason). A live holder that is not us ⇒ refused (exit 3): the honest
         answer is 'held by X since T', never a silent queue. Capacity > 1 is modelled as slots.
 
@@ -2369,10 +2428,10 @@ class Berth:
             return False, None, reason
         with self._envelope_guard(session):
             return self._claim_live(resource, session, note, ttl_s, klass, seat, override,
-                                    session_source, offline_ok, closure)
+                                    session_source, offline_ok, closure, no_shorten)
 
     def _claim_live(self, resource, session, note, ttl_s, klass, seat, override,
-                    session_source, offline_ok, closure=None):
+                    session_source, offline_ok, closure=None, no_shorten=False):
         klass = klass or DEFAULT_CLASS
         explicit_ttl = ttl_s is not None
         if explicit_ttl:
@@ -2409,7 +2468,8 @@ class Berth:
         with self._locked():
             ok, lease, reason = self._claim_locked(resource, session, note, ttl_s if explicit_ttl else None,
                                                    ttl_s, klass, seat, overriding, session_source,
-                                                   seen=seen, closure=closure, lane_revision=revision)
+                                                   seen=seen, closure=closure, lane_revision=revision,
+                                                   no_shorten=no_shorten)
         failed = self.take_fold_failures(resource) if ok else []
         if failed:
             if renewing or reason.startswith("renewed"):
@@ -2440,7 +2500,7 @@ class Berth:
         return ok, lease, reason
 
     def _claim_locked(self, resource, session, note, explicit_ttl, ttl_s, klass, seat, overriding, session_source=None,
-                      seen=None, closure=None, grant=None, lane_revision=None):
+                      seen=None, closure=None, grant=None, lane_revision=None, no_shorten=False):
         if resource not in self.capacities:
             self.capacities[resource] = 1
         leases = self.leases()
@@ -2471,6 +2531,10 @@ class Berth:
                     return False, lease, (f"you hold {resource} as {held_class}; a {klass} claim is a class "
                                           f"transition — release it first (`berth release {resource}`), "
                                           f"then claim {klass}")
+                if no_shorten and explicit_ttl is not None and lease.get("ttl_s") is not None:
+                    if lease["since"] + lease["ttl_s"] >= self.now() + explicit_ttl:
+                        return True, lease, "already held for longer"
+                    explicit_ttl, note = max(explicit_ttl, lease["ttl_s"]), None
                 refused = self._renew(lease, explicit_ttl, note, seat, klass=None if held_class else klass,
                                       session_source=session_source, closure=closure)
                 if refused:
@@ -2483,7 +2547,8 @@ class Berth:
                 cur = live[0]
                 self.record("refuse", resource=resource, session=session, holder=cur["holder"], since=cur.get("since"),
                             reason="held", **{"class": klass}, **self._grant_event_fields(grant))
-                return False, cur, f"held by {cur['holder']} since {time.strftime('%H:%M:%SZ', time.gmtime(cur['since']))}"
+                return False, cur, (f"held by {cur['holder']} since {time.strftime('%H:%M:%SZ', time.gmtime(cur['since']))}"
+                                    + ("" if grant else self._carrier_gives_way(resource, cur, session)))
             holders = ",".join(lease["holder"] for lease in live)
             self.record("refuse", resource=resource, session=session, holder=holders, reason="held",
                         **{"class": klass}, **self._grant_event_fields(grant))
@@ -2501,6 +2566,7 @@ class Berth:
                 lease["lane_revision"] = lane_revision
             leases[resource] = lease
             self._write_leases(leases)
+            self._end_mesh_wish(resource, session)
             self.record("claim", resource=resource, session=session, note=note, ttl_s=ttl_s,
                         claimed_at=lease["claimed_at"], seat=seat, took_over_from=takeover,
                         session_source=session_source, seen=seen, closure=closure, **_lease_times(lease),
@@ -2623,7 +2689,8 @@ class Berth:
                 return True, others, f"forced over {holders}"
             self.record("refuse", resource=resource, session=session, reason="owner", action=action,
                         holder=",".join(l["holder"] for l in others))
-            return False, others, f"{action} refused — {resource} is held by {holders}"
+            told = self._carrier_gives_way(resource, others[0], session)
+            return False, others, f"{action} refused — {resource} is held by {holders}{told}"
 
     def overrun_check(self, resource="mesh"):
         """Emit dev-berth-held-by-measure@1 (value = seconds held since claimed_at) ONCE for a lease
@@ -2659,7 +2726,9 @@ class Berth:
         leases = self.leases()
         live = self.live_leases(leases, resource)
         if len(live) == 1 and live[0] is leases.get(resource):
-            return {**live[0], **_lease_times(live[0])}
+            carried = resource == "mesh" and live[0].get("kind") == "grant"
+            wish = self.mesh_wish() if carried else None
+            return {**live[0], **_lease_times(live[0]), **({"wanted": wish} if wish else {})}
         return [{**lease, **_lease_times(lease)} for lease in live] or None
 
     # ------------------------------------------------------------ steward-scoped resources
@@ -5212,7 +5281,7 @@ def _main(argv):
         # Parsed and class-checked BEFORE the session is resolved: a class this berth does not run
         # is refused (exit 3) whether or not the caller can name itself.
         usage = ("usage: berth claim RESOURCE --session S [--class verify|measure|mesh] [--ttl SECONDS] [--note TEXT] "
-                 "[--closure KEY] [--offline-ok] [--check]")
+                 "[--closure KEY] [--offline-ok] [--no-shorten] [--check]")
         ttl = _opt(argv, "--ttl")
         note = _opt(argv, "--note")
         klass = _opt(argv, "--class") or DEFAULT_CLASS
@@ -5221,7 +5290,8 @@ def _main(argv):
             print(usage, file=sys.stderr)
             return 2
         offline_ok = "--offline-ok" in argv
-        argv = [a for a in argv if a not in ("--offline-ok", "--check")]
+        no_shorten = "--no-shorten" in argv
+        argv = [a for a in argv if a not in ("--offline-ok", "--no-shorten", "--check")]
         if not argv:
             print(usage, file=sys.stderr)
             return 2
@@ -5240,7 +5310,7 @@ def _main(argv):
         if reason:
             print(f"{res}: REFUSED — {reason}", file=sys.stderr)
             return 3
-        claim_args = (res, note, ttl_s, klass, override, offline_ok, closure, claim_check)
+        claim_args = (res, note, ttl_s, klass, override, offline_ok, closure, claim_check, no_shorten)
 
     if cmd == "owner-check":
         if not argv:
@@ -5250,13 +5320,18 @@ def _main(argv):
         note = _opt(argv, "--note")
         force = "--force" in argv
         who_am_i = resolve()[0]
-        ok, _, reason = b.owner_check(argv[0], who_am_i, action, force=force, note=note)
+        ok, others, reason = b.owner_check(argv[0], who_am_i, action, force=force, note=note)
         if ok:
             if force and reason.startswith("forced"):
                 print(f"{argv[0]}: {action} — {reason} (override on the record)", file=sys.stderr)
             return 0
         if b.steward_scoped(argv[0]):
             print(f"{argv[0]}: REFUSED — {reason}", file=sys.stderr)
+            return 3
+        if argv[0] == "mesh" and any(held.get("kind") == "grant" for held in others):
+            # Nobody reads a note to a carrier.
+            print(f"mesh: REFUSED — {reason}, or override on the record (MESH_STOP_FORCE=1 for `just mesh stop`)",
+                  file=sys.stderr)
             return 3
         print(f"{argv[0]}: REFUSED — {reason}. Ask them (`berth say --to <holder> …`), or override on the "
               f"record (MESH_STOP_FORCE=1 for `just mesh stop`)", file=sys.stderr)
@@ -5464,7 +5539,7 @@ def _main(argv):
             print(f"{res}: released here, but {why} — the other devices still see it held", file=sys.stderr)
         return 1 if failed else 0
     if cmd == "claim":
-        res, note, ttl_s, klass, override, offline_ok, closure, check = claim_args
+        res, note, ttl_s, klass, override, offline_ok, closure, check, no_shorten = claim_args
         if check:
             state, reason = b.claim_check(res, session)
             if state is True:
@@ -5484,7 +5559,7 @@ def _main(argv):
             ok, lease, reason = b.claim(res, session, note=note, ttl_s=ttl_s, klass=klass,
                                         seat=os.environ.get("BERTH_SEAT") or None,
                                         override=override, session_source=source, offline_ok=offline_ok,
-                                        closure=closure)
+                                        closure=closure, no_shorten=no_shorten)
         except BerthUsage as e:
             print(f"berth: {e}", file=sys.stderr)
             return 2
@@ -5501,6 +5576,9 @@ def _main(argv):
             if b.override_wait:
                 print(f"  override_at_ms={b.override_wait['override_at_ms'] or ''} "
                       f"claimed_at={b.override_wait['claimed_at']}", file=sys.stderr)
+            return 3
+        if res == "mesh" and isinstance(lease, dict) and lease.get("kind") == "grant":
+            print(f"mesh: REFUSED — {reason}", file=sys.stderr)  # nobody reads a note to a carrier
             return 3
         print(f"{res}: REFUSED — {reason}. Ask them, or wait; `berth say --to {getattr(lease, 'get', lambda k: None)('holder') if isinstance(lease, dict) else '<holder>'} …`",
               file=sys.stderr)
