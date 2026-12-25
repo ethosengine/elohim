@@ -5599,3 +5599,19 @@ only looks at the file and so does not mark the slot as used; that was not exami
 from the bin-store when its key fits.
 
 **Done when** an eviction of that slot followed by a push does not stop the push, shown by a test.
+
+## Row 317 — what the carry with no live yes still owes (OPEN; owner: Ethosengine; part of measure-runs-on-a-peer/F4-unattended, 2026-12-25)
+
+By the steward's ruling of 2026-12-25 a carry that a live grant covers runs with no session asked
+(`genesis/docs/superpowers/specs/2026-11-27-carrier-acts-under-a-steward-grant-design.md`, decision 3, amended). Three things are left.
+
+- **The story says the opposite.** `genesis/a2o/features/devflow/carry-under-steward-grant.feature` (tagged `@wip`) still has a session
+  acknowledge each carry within 120 seconds, and the carrier decline when none does. Rewrite it for both forms and take it through the
+  blind-reader loop that `genesis/a2o/.epr-meta` asks for.
+- **The record is coarse.** `stopped=switch-off` covers an off switch, a halt, a revoked grant and a check that could not be read; only the
+  carrier's log says which. Add an optional slot that names the cause, as `acknowledged` was added: older readers ignore a slot they do
+  not know.
+- **A question for the steward.** A halt recorded on a device that has gone silent cannot be seen here, and the carry goes on; the log
+  names the device. Should silence refuse such a carry?
+
+**Done when** the scenarios pass the blind reader and agree with the tracked policy, a record names its cause, and the question is answered.

@@ -969,13 +969,13 @@ fn a_decline_releases_this_devices_live_claim_in_the_same_batch() {
     let (intent, miss) = f.post_miss(PROJECT, MISS_REF);
     let (code, claim, stderr) = f.claim(&intent, &miss, PROJECT, &grant);
     assert_eq!(code, 0, "{stderr}");
-    assert_eq!(
-        miss_row(&f.intents(), &miss.to_string())["carriedBy"]
-            .as_array()
-            .unwrap()
-            .len(),
-        1
-    );
+    let intents = f.intents();
+    let carried = miss_row(&intents, &miss.to_string())["carriedBy"]
+        .as_array()
+        .unwrap();
+    assert_eq!(carried.len(), 1);
+    // The carry-watch settles two devices' claims on one miss by it.
+    assert_eq!(carried[0]["commitment"], claim["commitment"]);
     let before = f.records().len();
 
     let declined = f.decline(&intent, &miss, &grant, "capacity");

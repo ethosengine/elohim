@@ -234,7 +234,8 @@ itself stays on the device (his ruling "Both, quote stays home"): no record that
   nothing already claimed: the carry finishes and records its verdict, but no new claim starts under it, and a
   lander does not reuse a verdict recorded after `validUntil` (it runs the gate itself). That compute is spent
   knowingly, for the record. To keep it rare (the author's derivation, for slice 3): the carrier does not claim a
-  miss whose gate's p90 is longer than the time the grant has left.
+  miss whose gate's p90 is longer than the time the grant has left. *(Since 2026-12-25 a carry that no session
+  acknowledged is stopped when its grant ends: decision 3, amended.)*
 - **Renewal needs new words.** An extension is a new clause whose quote differs from every earlier `grantsCarry`
   clause of the same party on that device, checked against those clauses only (there is no turn log); reusing an
   old quote is refused (today `covenant record` refuses only an empty quote, covenant.rs:1005-1009). A renewal is
@@ -626,6 +627,13 @@ wins, and equal times go to the lower device did, so exactly one releases. This 
 is slower than the wait both still run, their verdicts agree, and the cost is one gate's wall clock. The slice's
 test folds two claims in each order and finds one survivor (the integrator's derivation, 2026-11-28, not the steward's ruling).
 
+*What was built, 2026-12-25.* The 30-second wait was not. The tie-break follows the code, not the paragraph
+above: the claim with the lowest commitment CID keeps the miss (`flow/carry.rs`), so `carriedBy` in
+`epr peer intents` now names each claim's commitment. A carry that no session acknowledged reads the claims once
+more right before its gate starts, after the fetch and the install, and declines `raced` when a sibling's claim
+goes before its own. A claim that arrives later than that, or from an epr that names no commitment, is not seen,
+and then both devices run the gate.
+
 ## One attribution resolver
 
 The read feedback capture needs and the carrier needs are one: for whom does this act, and under what
@@ -696,7 +704,8 @@ independent reader). It is cited here, not fixed here.
   2. *On reading a miss, before any fetch:* the miss's signer is a device on the roster standing for the same
      steward, and its gate project is one the grant covers. Else reason `signer` or `declined-by-grant`.
   3. *At claim:* the grant is unexpired and its answering session has acknowledged (above). Else reason
-     `expired` or `unanswered`.
+     `expired` or `unanswered`. *(Since 2026-12-25 a job that a live grant covers needs no acknowledgement:
+     decision 3, amended.)*
   4. *Fetch, with no checkout:* the commit the miss names is fetched by exact id into the runner's object store,
      and must be reachable from a ref the grant names (`merge-base --is-ancestor`). Else reason `ref`.
   5. *A detached worktree, read as data:* as held-tool-watch does today (:47-60, :1064-1090), a detached
@@ -820,10 +829,16 @@ each hold a grant can both claim one miss is not established (above, "Three case
    above stays as history, and as the rule wherever `berth.carry.acknowledge` in the pool policy is not `grant`.
    What replaces the acknowledgement: the device's stops and the grant are read before the claim, again right
    before the gate starts and again before its result is published, and one that cannot be read refuses the
-   carry. A stop here is the device's own off switch or a standing halt (`epr flow halts`); that a halt on peer
-   landing also stops these carries is this amendment's reading, not something he was asked. So a grant that
-   ends while the gate runs now withholds the result; before, the carry finished and recorded. Each session
-   moored on the device gets one note saying what runs and under which grant, and nothing waits for a reply. The
+   carry. While the gate runs, both are read once a minute, and a definite halt or revocation stops it; an answer
+   that cannot be read then is left to the check before publication. Neither the gate nor its cargo seat is given
+   more time than the grant has left, so the gate is stopped when the grant ends. A gate that ran and left no
+   published verdict is declined for that miss and not run again. A stop here is the device's own off switch or a standing halt (`epr flow halts`); that a halt on peer
+   landing also stops these carries is this amendment's reading, not something he was asked. A device
+   that is only silent is not a stop, as for peer landing: a halt recorded there cannot be seen here until the
+   exchange resumes, and the carrier's log names each device it has not heard from. Whether silence should refuse
+   such a carry was not put to him. A result whose grant ended or was revoked is not published; before, the carry
+   finished and recorded. Each session moored on the device gets one note at the claim, saying which job this
+   device will run if its checks pass and under which grant, and nothing waits for a reply. The
    carrier record says `acknowledged=none`. A grant that has expired still leads to `NotCarried`, and the device
    that asked runs the job itself. All else in this design stands.
 4. **What a branch glob covers.** Asked: "Carrier grant branch patterns: a '*' in a grant's branch list matches
@@ -933,7 +948,8 @@ nothing.
    planning 2b; it was named `gate-carry.mjs` here). Needs slice 1. Status: not built; the integrator's change.
 3. **carry-watch.** Under the supervisor, with steps 1-6, the grant-held cargo lease, the acknowledged answering
    agent and the three measures with their registry declarations and headline slot, together, so no carrier ships
-   without an answering agent. Needs slice 1 (verify-grant) and, before `GATE_CARRY_WAIT` turns on, slice 2b. Its
+   without an answering agent (since 2026-12-25 a job that a live grant covers needs none: decision 3, amended).
+   Needs slice 1 (verify-grant) and, before `GATE_CARRY_WAIT` turns on, slice 2b. Its
    `processes[]` entry in `genesis/orchestrator/manifests/runtime/workspace-device.manifest.json` is an Edge watch
    glob (holochain build-manifest.json:127), and anything under `device-runtime/**` is one too (:126), so it rides
    an authorised roll bundle. The grant-held cargo holder is a berth change in this slice (berth is the agentic

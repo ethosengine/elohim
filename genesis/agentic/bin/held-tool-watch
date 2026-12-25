@@ -131,6 +131,7 @@ import sys
 if __name__ == "__main__" and not sys.flags.safe_path:  # C3 R4 S4: the script's own directory
     del sys.path[0]  # never shadows a standard-library module (the watcher imports no other)
 import argparse
+import base64
 import contextlib
 import datetime
 import fcntl
@@ -2408,6 +2409,12 @@ def _carrier_exit_time():
 
 
 WITHHELD = "withheld before publication: "
+GRANT_ENDED = "the grant ended while the gate ran"
+STOOD_DOWN = "a stop came while the gate ran: "
+
+
+def _grant_refusal(kind):
+    return f"grant not verified ({kind})"
 
 
 def _carrier_stop_kind(reason):
@@ -2418,11 +2425,12 @@ def _carrier_stop_kind(reason):
             or reason.startswith("local cargo started (")
             or reason.startswith("interactive gate started (")):
         return "yield"
-    if (reason in ("carry switched off", "runner parent exited") or reason.startswith("watcher received SIG")
-            or reason.startswith(WITHHELD)):  # what the carry ran under no longer stood at publication
-        return "switch-off"
-    if reason == "carry deadline reached":
+    if reason in ("carry deadline reached", GRANT_ENDED, f"{WITHHELD}{_grant_refusal('expired')}"):
         return "deadline"
+    if (reason in ("carry switched off", "runner parent exited") or reason.startswith("watcher received SIG")
+            # What an unacknowledged carry ran under no longer stood.
+            or reason.startswith((WITHHELD, STOOD_DOWN))):
+        return "switch-off"
     if reason.startswith("gate supervision failed: "):
         return "supervision"
     raise ValueError(f"unknown carrier stop reason: {reason}")
@@ -3593,6 +3601,10 @@ JUST_CLOSED_VERSIONS = ("1.58.0",)
 ACK_WINDOW_S = 120
 ACK_POLL_S = 5
 HALTS_ASKS = 3  # how often one check of the stops asks `epr flow halts` while it answers `unknown`
+# A gate nobody acknowledged has the halts and its grant read again this often while it runs, each read
+# cut short so it cannot hold up the grant's end.
+STANDING_POLL_S = 60
+STANDING_READ_S = 10
 EXEC_ROOT_WORKTREE = "exec-root-carry-watch"  # not `carry-*`: the carry sweep never takes it
 # H5: the watcher's own receipts, one per carry worktree it creates, in its status directory (not
 # in the worktree: the gate must find its tree exactly the commit's, and the fresh checkout clean).
@@ -3703,8 +3715,8 @@ def _notice_text(miss, grant, until, stop_file):
     """What a session is told of a carry nobody was asked about. Not a proposal: no reader offers a
     reply to it."""
     return (f"carry-notice@1 miss={miss['event']} project={miss['project']} commit={miss['commit']} "
-            f"closure={miss['closure']} grant={grant} until={until}; this device is running it under "
-            f"the steward's grant; no session was asked and no reply is needed; to stop this device's "
+            f"closure={miss['closure']} grant={grant} until={until}; this device has claimed it and will "
+            f"run it under the steward's grant if its checks pass; no session was asked and no reply is needed; to stop this device's "
             f"carries: touch {shlex.quote(stop_file)}")
 
 
@@ -3715,6 +3727,18 @@ def acknowledged_by_grant(policy_text):
         return json.loads(policy_text)["berth"]["carry"]["acknowledge"] == "grant"
     except (ValueError, KeyError, TypeError):
         return False
+
+
+def _commitment_key(commitment):
+    """A commitment's place in the order two claims on one miss are settled by, the CID's bytes, as
+    flow/carry.rs commitment_key has it: the text of a CID sorts differently (digits before letters)."""
+    try:
+        body = commitment[1:].upper()
+        if commitment[:1] == "b":
+            return base64.b32decode(body + "=" * (-len(body) % 8))
+    except ValueError:
+        pass
+    return commitment.encode()
 
 
 def _carrier_sender(grant):
@@ -3945,6 +3969,11 @@ class CarryWatch:
         # Ruling 2026-12-25: E's policy lets this pass carry under the grant with no session asked.
         self.under_grant = False
         self.launch_stopped = False  # the launch check of such a carry found a stop, or could not read them
+        self.launch_raced = False  # a sibling's claim on the miss goes before this one's
+        self.grant_ends = None  # when the grant of the running carry ends, on the monotonic clock
+        self.standing_read = 0.0  # when stop_word last read the halts and the grant
+        self.not_heard = []  # the devices the last halts read had no fresh head of
+        self.noticed = set()  # the misses each session has been told of
         # H2, H7: a granted claim this watcher could not confirm released fails the pass.
         self.unreleased = False
         # B: a cleanup step that raised (said with its class) fails the pass too.
@@ -3972,34 +4001,53 @@ class CarryWatch:
     def stop_standing(self):
         """Why a carry nobody acknowledged may not go on, or None: a device switch, a standing halt
         (`epr flow halts`), or halts this device cannot read. Not being able to tell is a stop, once
-        an `unknown` has been asked again: a peer's head arriving during the read gives one."""
+        an `unknown` has been asked again: a peer's head arriving during the read gives one. One thing
+        is not a stop: a device that is only silent. `clear` then covers what this device has folded,
+        and a halt the silent device holds cannot be seen (flow/carry/halt.rs); `not_heard` names it."""
         why = None
         for _ in range(HALTS_ASKS):
-            why, again = self._stop_read()
-            if not again:
+            answer, why = ("off", "carry switched off") if self.off() else self.read_halts()
+            if answer != "unknown":
                 break
         return why
 
-    def _stop_read(self):
-        """(why this may not go on or None, whether the halts answered `unknown`)."""
-        if self.off():
-            return "carry switched off", False
+    def read_halts(self, timeout=60):
+        """(`clear` | `halted` | `unknown` | `unreadable`, why this may not go on or None)."""
+        self.not_heard = []
         try:
-            code, out, err = self.epr(_halts_argv(self.store))
+            code, out, err = self.epr(_halts_argv(self.store), timeout=timeout)
         except (OSError, RuntimeError, subprocess.SubprocessError) as error:
-            return f"halts unreadable: {_one_line(error)}", False
+            return "unreadable", f"halts unreadable: {_one_line(error)}"
         try:
-            answer = json.loads(out)
+            data = json.loads(out)
         except ValueError:
-            answer = None
-        if not isinstance(answer, dict):
-            return f"halts unreadable: {_one_line(err or out) or f'exit {code}'}", False
-        if code == 0 and answer.get("answer") == "clear":
-            return None, False
-        if answer.get("answer") == "halted":
-            return "the steward's devices are halted (epr flow halts)", False
-        return (f"halts not known to be clear: {_one_line(json.dumps(answer.get('unknown')))}",
-                answer.get("answer") == "unknown")
+            data = None
+        if not isinstance(data, dict):
+            return "unreadable", f"halts unreadable: {_one_line(err or out) or f'exit {code}'}"
+        silent = data.get("notHeard")
+        self.not_heard = [str(row.get("device")) for row in silent if isinstance(row, dict)] \
+            if isinstance(silent, list) else []
+        answer = data.get("answer")
+        if code == 0 and answer == "clear":
+            return "clear", None
+        if answer == "halted":
+            return "halted", "the steward's devices are halted (epr flow halts)"
+        return ("unknown" if answer == "unknown" else "unreadable",
+                f"halts not known to be clear: {_one_line(json.dumps(data.get('unknown')))}")
+
+    def standing_stop(self):
+        """Read while the gate of a carry nobody acknowledged runs: why it stops now, or None. Only a
+        definite answer stops it. One that could not be read is left to publication_refusal, so a
+        passing read failure does not throw the run away."""
+        answer, why = self.read_halts(timeout=STANDING_READ_S)
+        if answer == "halted":
+            return f"{STOOD_DOWN}{why}"
+        bound, kind, read = self.grant_answer(timeout=STANDING_READ_S)
+        if bound is None and kind == "expired":
+            return GRANT_ENDED
+        if bound is None and read:
+            return f"{STOOD_DOWN}{_grant_refusal(kind)}"
+        return None
 
     def publication_refusal(self):
         """Read just before the result of a carry nobody acknowledged is published: why it is
@@ -4007,7 +4055,7 @@ class CarryWatch:
         why = self.stop_standing()
         if why is None:
             bound, kind = self.verify_grant()
-            why = f"grant not verified ({kind})" if bound is None else None
+            why = _grant_refusal(kind) if bound is None else None
         return f"{WITHHELD}{why}" if why else None
 
     def now(self):
@@ -4020,12 +4068,12 @@ class CarryWatch:
         """P4/P8/P15: (verified bound, None) or (None, `expired` | `grant`)."""
         return self.grant_answer()[:2]
 
-    def grant_answer(self):
+    def grant_answer(self, timeout=60):
         """(bound, kind, read). `read` (C3 R2 (6)) is True only when the device read the grant:
         verified, or refused (exit 1) with every failed check on the grant's content. A tool
         failure, an unreadable answer or an `unreadable` check is not a reading of the grant."""
         try:
-            code, out, _ = self.epr(_verify_grant_argv(self.grant, self.store))
+            code, out, _ = self.epr(_verify_grant_argv(self.grant, self.store), timeout=timeout)
             data = json.loads(out)
         except (OSError, RuntimeError, subprocess.SubprocessError, ValueError):
             return None, "grant", False
@@ -4306,8 +4354,13 @@ class CarryWatch:
             time.sleep(max(0.0, min(ACK_POLL_S, deadline - time.time())))
 
     def give_notice(self, miss, until):
-        """One note to each moored session saying what this device carries and under which grant.
-        It asks nothing, and nothing waits on it: a failure is said and changes nothing."""
+        """One note to each moored session saying what this device has claimed and under which grant,
+        once per miss however often it is offered again. It asks nothing, and nothing waits on it: a
+        failure is said and changes nothing."""
+        key = self._decline_key(miss)
+        if key in self.noticed:
+            return
+        self.noticed.add(key)
         try:
             text = _notice_text(miss, self.grant, rfc3339(until) if until else "?",
                                 os.path.join(self.status_dir, CARRY_STOP_FILE))
@@ -4341,12 +4394,22 @@ class CarryWatch:
                 or _interactive_gate_holder(self.store, self.now()))
 
     def stop_word(self, last_check):
-        """The running gate's stop reason, or None. A grant that expires while the gate runs does
-        not stop it (R2): the seat's TTL bounds it, so its record is still written."""
+        """The running gate's stop reason, or None. An acknowledged carry's grant that expires while
+        the gate runs does not stop it (R2): the seat's TTL bounds it, so its record is still written.
+        A carry nobody acknowledged stops with its grant (steward ruling 2026-12-25, "until it
+        expires"), and on a halt or a revocation read every STANDING_POLL_S."""
         if self.off():
             return "carry switched off"
         if self.signalled:
             return f"watcher received {self.signalled}"
+        if self.under_grant:
+            if time.monotonic() >= self.grant_ends:
+                return GRANT_ENDED
+            if time.monotonic() - self.standing_read >= STANDING_POLL_S:
+                self.standing_read = time.monotonic()
+                why = self.standing_stop()
+                if why:
+                    return why
         if time.monotonic() - last_check[0] >= 1:
             last_check[0] = time.monotonic()
             # The phrases _carrier_stop_kind reads as `yield`.
@@ -4939,7 +5002,9 @@ class CarryWatch:
             if stop:
                 self.say(carry_line(miss, f"skipped: {stop}; offered again on a later pass"))
                 return "skipped"
-            self.say(carry_line(miss, f"no session was asked; carried under grant {self.grant}"))
+            unseen = (f"; not heard from, so a halt of theirs cannot be seen: {', '.join(self.not_heard)}"
+                      if self.not_heard else "")
+            self.say(carry_line(miss, f"no session was asked; carried under grant {self.grant}{unseen}"))
         else:
             answer = self.seek_answer(miss)  # P7
             if answer is None:
@@ -5009,6 +5074,10 @@ class CarryWatch:
                 raise WatcherSignalled(self.signalled)
             if self.under_grant:
                 self.give_notice(miss, state["until"])
+                # Neither the gate nor its seat outlasts the grant.
+                left = bound["until"] - self.now()
+                self.grant_ends = time.monotonic() + left
+                pass_s = min(pass_s, left)
             return self.after_claim(miss, state["claim"], pass_s, time.monotonic(), state)
         except WatcherSignalled as signalled:
             if state["settled"]:
@@ -5385,6 +5454,7 @@ class CarryWatch:
             state["settled"] = True
             return self.decline(miss, "exec-root", f"no private stage directory: {_one_line(error)}")
         gate_env[CARRY_STAGE_ENV] = stage
+        self.standing_read = time.monotonic()  # the launch check reads both
         try:
             return self._carried_gate(miss, state, worktree, commit, project, commitment, computed,
                                       captured, gate_env, stage, started, pass_s, last_check, runner)
@@ -5399,7 +5469,8 @@ class CarryWatch:
             (code, _, err, stopped_reason, run_log, settled, verdict, exited_at) = self.gate_runner(
                 self.trusted, worktree, commit, project, gate_env, started + pass_s,
                 lambda: self.stop_word(last_check), runner=runner,
-                launch_check=lambda: self.launch_refusal(miss, started + pass_s, state["until"]))
+                launch_check=lambda: self.launch_refusal(miss, started + pass_s, state["until"],
+                                                         state["claim"]))
         except GateNeverStarted as error:
             # Decision 4: nothing ran, so nothing is retained; the claim is released (cleanup).
             # W1: a grant found lapsed at the launch check is the one case recorded, as a decline
@@ -5413,6 +5484,9 @@ class CarryWatch:
                 self.line("a device head moved before the launch; the claim is released at cleanup; "
                           "exiting 4 to refresh")
                 return "refresh"
+            if self.launch_raced:
+                self.say(carry_line(miss, f"gate never started: {_one_line(error)}"))
+                return self.decline(miss, "raced", _one_line(error))
             if self.launch_stopped:  # for now, not for good: nothing is declined
                 self.say(carry_line(miss, f"gate never started: {_one_line(error)}; the claim is released "
                                           f"at cleanup, offered again on a later pass"))
@@ -5422,6 +5496,10 @@ class CarryWatch:
                                       f"at cleanup"))
             return "failed"
         state["settled"] = settled
+        if self.under_grant:
+            # One run per miss: nobody is asked before a repeat, so nothing else would end them. The
+            # declines below tell the other devices; this holds even when one cannot be written.
+            self.declined.add(self._decline_key(miss))
         moved = self.heads_moved(self.barrier_heads) if self.unattended and self.barrier_heads else None
         if moved:  # F1: the gate ran the verified pair; a device act that re-reads the head may not have
             self.say(carry_line(miss, f"{moved} after the launch"))
@@ -5484,6 +5562,9 @@ class CarryWatch:
             # H2: the release is cleanup's, the one place the claim's obligation is discharged.
             self.say(carry_line(miss, f"gate exited {code} with no published verdict; the claim is "
                                       f"released at cleanup"))
+            if self.under_grant and kind in ("veto", "withheld", "unpublished"):
+                return self.decline(miss, "stopped" if kind == "unpublished" else "exec-root",
+                                    detail, limit=CARRY_SETTLE_LINE_LIMIT)
             return "failed"
         state["claim"] = None  # the verdict settles the miss; the claim is not released
         self.say(carry_line(miss, f"gate exited {code}; its verdict was published after the end check"))
@@ -5851,29 +5932,42 @@ class CarryWatch:
                 return expires is None or (isinstance(expires, (int, float)) and expires > self.now())
         return False
 
-    def live_claim_untils(self, miss):
-        """W1: when each of this device's live claims on the miss lapses, read again from the
-        native record (the intents feed's `carriedBy`, which lists only unreleased, unlapsed
-        claims: epr-cli peer.rs carried_by over flow/carry.rs live_carries); empty when it holds
-        none."""
+    def live_claims(self, miss):
+        """The live claims on the miss as (this device's own, its `carriedBy` row), read again from the
+        native record (the intents feed's `carriedBy`, which lists only unreleased, unlapsed claims:
+        epr-cli peer.rs carried_by over flow/carry.rs live_carries)."""
         data = self.intents()
         if not isinstance(data, dict):
             raise RuntimeError("intents feed unreadable")
         me = data.get("device") or "local"
-        untils = []
-        for row in data.get("misses") or []:
-            if not isinstance(row, dict) or any(row.get(key) != miss.get(key) for key in
-                                                ("event", "intent", "project", "closure")):
-                continue
-            for carry in row.get("carriedBy") or []:
-                if not isinstance(carry, dict) or carry.get("device") != me:
-                    continue
-                instant = _parse_instant(carry.get("until"))
-                if instant is not None:
-                    untils.append(instant)
-        return untils
+        return [(carry.get("device") == me, carry)
+                for row in data.get("misses") or []
+                if isinstance(row, dict) and all(row.get(key) == miss.get(key) for key in
+                                                 ("event", "intent", "project", "closure"))
+                for carry in row.get("carriedBy") or [] if isinstance(carry, dict)]
 
-    def launch_refusal(self, miss, deadline, until=None):
+    @staticmethod
+    def own_untils(claims):
+        instants = [_parse_instant(carry.get("until")) for own, carry in claims if own]
+        return [instant for instant in instants if instant is not None]
+
+    def live_claim_untils(self, miss):
+        """W1: when each of this device's live claims on the miss lapses; empty when it holds none."""
+        return self.own_untils(self.live_claims(miss))
+
+    @staticmethod
+    def claim_before(claims, commitment):
+        """The sibling whose live claim on the miss goes before this device's, or None. Two devices
+        that claim inside one exchange each see only their own, so both hold one: the lowest commitment
+        keeps the miss (flow/carry.rs). A row from an epr that names no commitment settles nothing."""
+        for own, carry in claims:
+            other = carry.get("commitment")
+            if (not own and commitment and isinstance(other, str)
+                    and _commitment_key(other) < _commitment_key(commitment)):
+                return str(carry.get("device"))
+        return None
+
+    def launch_refusal(self, miss, deadline, until=None, commitment=None):
         """W1, immediately before the gate process starts, in an order that lets nothing age: the
         seat is still this watcher's; this device's claim on the miss is live in the native record,
         is the one this watcher made (H3: its `until` equals the valid_until this watcher's own
@@ -5881,10 +5975,12 @@ class CarryWatch:
         has not passed. The first that fails, or None. A grant found expired here is flagged
         (launch_expired). Last, F1: each device head is still the follow barrier's (launch_moved,
         exit 4). The grant the claim was made under is checked natively at record time. A carry
-        nobody acknowledged also reads the stops here (launch_stopped), just before the grant."""
+        nobody acknowledged also gives way here to a sibling's claim that goes before its own
+        (launch_raced), and reads the stops (launch_stopped) just before the grant."""
         self.launch_expired = False
         self.launch_moved = False
         self.launch_stopped = False
+        self.launch_raced = False
         try:
             held = self.seat_held()
         except (OSError, RuntimeError, subprocess.SubprocessError) as error:
@@ -5892,9 +5988,10 @@ class CarryWatch:
         if not held:
             return "the cargo seat is no longer held by this watcher"
         try:
-            untils = self.live_claim_untils(miss)
+            claims = self.live_claims(miss)
         except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
             return f"claim unreadable at launch: {_one_line(error)}"
+        untils = self.own_untils(claims)
         if not untils:
             return "this device holds no live claim on the miss"
         if until is None or not any(round(listed) == until for listed in untils):
@@ -5903,6 +6000,10 @@ class CarryWatch:
         if until - self.now() < miss["p90S"]:
             return "the claim has less than the gate's p90 left"
         if self.under_grant:
+            sibling = self.claim_before(claims, commitment)
+            if sibling:
+                self.launch_raced = True
+                return f"{sibling} holds a claim on the miss that goes before this device's"
             stop = self.stop_standing()
             if stop:
                 self.launch_stopped = True

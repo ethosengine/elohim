@@ -3331,6 +3331,8 @@ struct Advisory {
 struct CarriedBy {
     device: String,
     until: String,
+    /// The claim's commitment. The lowest one keeps a miss two devices claimed at once.
+    commitment: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -3991,6 +3993,7 @@ fn carried_by(miss: &OpenMiss, carries: &[LiveCarry], me: Option<&str>) -> Vec<C
                 .unwrap_or("local")
                 .to_string(),
             until: wait_until_iso(carry.valid_until),
+            commitment: carry.commitment.clone(),
         })
         .collect()
 }

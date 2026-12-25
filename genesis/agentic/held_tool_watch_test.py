@@ -2,6 +2,7 @@
 
 Run (from the repository root): python3 -m unittest genesis/agentic/held_tool_watch_test.py
 """
+import base64
 import contextlib
 import io
 import json
@@ -2660,7 +2661,7 @@ class CarryUnderGrantTest(CarryWatchFixture):
         self.calls.clear()
         Path(self.root, W["DECLINE_LEDGER"]).unlink(missing_ok=True)
         self.launch_refusals, self.verify, self.halts = [], [self.verified()], [self.CLEAR]
-        self.during_gate, self.on_install = None, {}
+        self.during_gate, self.on_install, self.gate_stop = None, {}, None
         self.live_claim, self.claim_lost, self.observed = None, False, []
         with contextlib.suppress(FileNotFoundError):
             os.remove(self.stop_file())
@@ -2729,6 +2730,10 @@ class CarryUnderGrantTest(CarryWatchFixture):
                 f"carry-notice@1 miss={self.misses[0]['event']} project=eprfs commit={self.commit} "
                 f"closure={self.closure} grant={GRANT} until="), text)
             self.assertIn("no session was asked", text)
+            # The note goes out at the claim: checks still stand between it and the gate.
+            self.assertIn("this device has claimed it and will run it under the steward's grant if its "
+                          "checks pass", text)
+            self.assertNotIn("is running it", text)
             self.assertIn(str(self.stop_file()), text)
             self.assertNotIn("carry-ack", text)
         self.assertEqual(self.epr_calls("flow", "carry", "answerer"), [])
@@ -2861,11 +2866,150 @@ class CarryUnderGrantTest(CarryWatchFixture):
                 self.assertEqual((len(self.gates()), self.published()), (1, []), lines)
                 [record] = self.records()
                 argv = record["argv"]
-                self.assertEqual(argv[argv.index("--stopped") + 1], "switch-off")
+                self.assertEqual(argv[argv.index("--stopped") + 1],
+                                 "deadline" if name == "expired" else "switch-off")
                 self.assertEqual(argv[argv.index("--acknowledged") + 1], "none")
                 self.assertNotIn("--built-at", argv, "a withheld run states no attestation")
                 self.assertEqual(self.declined(), ["stopped"], lines)
                 self.assertTrue(any("withheld before publication" in line for line in lines), lines)
+
+    def test_neither_the_gate_nor_its_seat_outlasts_the_grant(self):
+        # The steward's condition was "until it expires": p90 1200 s would otherwise allow 4200 s.
+        self.misses = [dict(self.miss(), p90S=1200)]
+        self.verify = [self.verified(validUntil=iso(self.now + 1300))]
+        ends = self.monotonic + 1300
+        _code, lines = self.run_watch()
+        [gate] = self.gates()
+        self.assertLessEqual(gate["timeout"], ends, lines)
+        self.assertGreater(gate["timeout"], ends - 60, "the grant's own time is still usable")
+        [seat] = [argv for argv in self.seats() if argv[1] == "claim"]
+        self.assertLessEqual(int(seat[seat.index("--ttl") + 1]), 1300, lines)
+        # A longer grant leaves the pass its ordinary bound.
+        self.reset()
+        self.misses = [dict(self.miss(), p90S=1200)]
+        begun = self.monotonic
+        self.run_watch()
+        self.assertGreaterEqual(self.gates()[0]["timeout"], begun + 4200)
+
+    def test_a_running_gate_is_stopped_when_the_grant_ends_and_on_a_definite_stop_only(self):
+        def content(*checks):
+            return {"status": "failed", "verifiedBound": None,
+                    "checks": [{"check": check, "passed": False, "basis": "content"} for check in checks]}
+        ended, switched = "deadline", "switch-off"
+        cases = {
+            "the grant's time is over": (1250, None, None, ended),
+            "expired": (61, [content("grant has not expired")], None, ended),
+            "revoked": (61, [content("no revocation names the clause")], None, switched),
+            "halted": (61, None, [self.HALTED], switched),
+            # No gate is killed by one bad read: publication decides.
+            "grant unreadable": (61, [self.grant_failures()["unreadable"], self.verified()], None, None),
+            "halts unknown": (61, None, [self.UNREADABLE["unknown"], self.CLEAR], None),
+            "halts timed out": (61, None, [self.UNREADABLE["timeout"], self.CLEAR], None),
+            "not yet a minute": (30, None, [self.CLEAR], None),
+        }
+        for name, (seconds, grants, halts, word) in cases.items():
+            with self.subTest(case=name):
+                self.reset()
+                self.misses = [dict(self.miss(), p90S=1200)]
+                self.verify = [self.verified(validUntil=iso(self.now + 1240))]
+                self.gate_stop = "polled"
+
+                def later(*_):
+                    self.calls_at_gate = len(self.calls)
+                    self.sleep(seconds)
+                    self.verify = list(grants or self.verify)
+                    self.halts = list(halts or self.halts)
+                self.during_gate = later
+                _code, lines = self.run_watch()
+                [record] = self.records()
+                argv = record["argv"]
+                if word is None:
+                    self.assertNotIn("--stopped", argv, lines)
+                    self.assertEqual(len(self.published()), 1, lines)
+                else:
+                    self.assertEqual(argv[argv.index("--stopped") + 1], word, lines)
+                    self.assertEqual((self.published(), self.declined()), ([], ["stopped"]), lines)
+                    self.assertFalse(any("withheld before publication" in line for line in lines),
+                                     "the gate itself was stopped")
+                if name == "not yet a minute":  # only the read before publication
+                    after = [c for c in self.calls[self.calls_at_gate:] if c["argv"][1:3] == ["flow", "halts"]]
+                    self.assertEqual(len(after), 1, lines)
+
+    def test_a_gate_that_ran_and_settled_nothing_is_not_run_again(self):
+        self.moorings = [OTHER]
+
+        def no_stage(red):
+            self.gate_code, self.gate_verdict = red, False
+        real = self.runner
+
+        def unpublishing(argv, **kwargs):
+            if "--publish-carried" in argv:
+                self.calls.append(dict(argv=[str(v) for v in argv], timeout=0, cwd=None, env=None))
+                return 1, "", "publication refused"
+            return real(argv, **kwargs)
+
+        def undeclinable(argv, **kwargs):
+            if "--declined" in argv:
+                self.calls.append(dict(argv=[str(v) for v in argv], timeout=0, cwd=None, env=None))
+                return 1, "", "store busy"
+            return real(argv, **kwargs)
+        for name, red, runner, reason in (("no usable stage", 1, real, "exec-root"),
+                                          ("not published", 0, unpublishing, "stopped"),
+                                          ("the decline cannot be written", 1, undeclinable, "exec-root")):
+            with self.subTest(case=name):
+                self.reset()
+                self.gate_code, self.gate_verdict = 0, True
+                if red:
+                    no_stage(red)
+                with mock.patch.object(self, "runner", runner):
+                    _code, lines = self.run_watch(passes=3)
+                self.assertEqual((len(self.gates()), len(self.proposals())), (1, 1), lines)
+                self.assertEqual(self.declined(), [reason], lines)
+
+    def test_a_carry_that_never_started_tells_each_session_once(self):
+        self.moorings = [OTHER]
+        self.halts = [self.CLEAR, self.HALTED, self.CLEAR, self.CLEAR]
+        _code, lines = self.run_watch(passes=2)
+        self.assertEqual((len(self.granted_claims()), len(self.gates())), (2, 1), lines)
+        self.assertEqual(len(self.proposals()), 1, lines)
+
+    def test_of_two_claims_the_lower_commitment_runs_and_the_other_withdraws(self):
+        def commitment(byte):
+            return "b" + base64.b32encode(b"\x01\x71\x12\x20\x00" + bytes([byte]) * 31).decode().lower().rstrip("=")
+        # 0x00 encodes to letters and 0xff to digits, so an order by text names the other winner.
+        low, mine, high = commitment(0), commitment(0x55), commitment(0xff)
+        self.assertLess(high, low)
+        real = self.runner
+
+        def claiming(argv, **kwargs):
+            code, out, err = real(argv, **kwargs)
+            if "--valid-for" in argv and code == 0:
+                out = json.dumps(dict(json.loads(out), commitment=mine))
+            return code, out, err
+        for name, sibling, gates in (("the sibling's is lower", {"commitment": low}, 0),
+                                     ("ours is lower", {"commitment": high}, 1),
+                                     ("an epr that names no commitment", {}, 1)):
+            with self.subTest(case=name):
+                self.reset()
+                self.misses = [self.miss()]
+
+                def arrives():
+                    self.misses = [dict(self.misses[0], carriedBy=[
+                        dict(sibling, device="did:key:z6MkOTHER", until=iso(self.now + 600))])]
+                self.on_install = {self.carry_worktree().name: arrives}
+                with mock.patch.object(self, "runner", claiming):
+                    _code, lines = self.run_watch()
+                self.assertEqual((len(self.gates()), self.declined()), (gates, [] if gates else ["raced"]), lines)
+
+    def test_devices_whose_halts_cannot_be_seen_are_named(self):
+        self.halts = [(0, json.dumps({"answer": "clear", "halts": [], "unknown": [], "notHeard": [
+            {"device": "did:key:z6MkSILENT", "since": None}]}), "")]
+        _code, lines = self.run_watch()
+        self.assertEqual(len(self.published()), 1, lines)
+        self.assertTrue(any("no session was asked" in line and "z6MkSILENT" in line for line in lines), lines)
+        self.reset()
+        _code, lines = self.run_watch()
+        self.assertFalse(any("not heard from" in line for line in lines), lines)
 
     def test_an_epr_without_the_field_still_gets_the_record_and_the_log_says_what_it_lacks(self):
         self.old_recorder = True
