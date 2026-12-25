@@ -782,7 +782,8 @@ phase_l_agent_watchdog() { # agent pid, deadline (unix s)
 phase_l_agent_watch() { # deadline: (re)start the watchdog on this agent
   [ -z "$PHASE_L_WATCHDOG" ] || kill "$PHASE_L_WATCHDOG" 2>/dev/null
   PHASE_L_DEADLINE=$1
-  phase_l_agent_watchdog "$BASHPID" "$1" &
+  local agent=$BASHPID # read here: the background child would expand $BASHPID to its own pid
+  phase_l_agent_watchdog "$agent" "$1" &
   PHASE_L_WATCHDOG=$!
 }
 
@@ -1070,6 +1071,7 @@ phase_l_agent_end() { # what happened, optional confirmed landing; runs once
 phase_l_agent() { # dir, session, for whom
   local rc principal out now remote result
   set +m # the hook forked this agent under job control; its own children need none
+  unset TMOUT # an inherited one would put a time limit on every read
   # Ubuntu ships GNU timeout as gnutimeout alongside uutils. Its group KILL
   # closes pipes inherited by a TERM-ignoring grandchild before the lease deadline.
   PHASE_L_TIMEOUT=$(command -v gnutimeout || command -v gtimeout || command -v timeout)

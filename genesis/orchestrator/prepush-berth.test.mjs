@@ -1150,6 +1150,20 @@ test("a_refused_renewal_records_renewal_refused_and_releases_nothing_it_does_not
   );
   assert.equal(releases(fx), 0, calls(fx).join("\n"));
 });
+test("an_agent_stuck_outside_its_bounded_calls_is_ended_by_the_watchdog", async (t) => {
+  // Every call of the agent has a limit of its own; this stands for a wait that has none.
+  const fx = fixture(t),
+    r = await runBlock(fx, {
+      after: "phase_l_alive() { while :; do sleep 0.2; done; }\nexport TMOUT=1\necho GATES-RAN; hook_pass",
+      env: chainEnv(fx, liveBrit(fx, 90098), { REMOTE_SHA: BASE, PHASE_L_LIMIT_S: "1", PHASE_L_SETTLE_S: "1", PHASE_L_GRACE_S: "5" }),
+    });
+  assert.equal(r.status, 0, r.out);
+  const pid = agentPid(fx),
+    s = await pollSettle(fx, / settle /, 8000);
+  assert.match(settleLine(s), new RegExp(`settle ${HEAD} unconfirmed dev= tool=brit reason=terminated:TERM held=\\d+s released=ok`));
+  await pollCalls(fx, () => !alive(pid), 4000);
+  assert.equal(releases(fx), 1, calls(fx).join("\n"));
+});
 test("a_terminated_agent_releases_once_and_records_why", async (t) => {
   const fx = fixture(t),
     r = await runBlock(fx, { env: chainEnv(fx, liveBrit(fx, 90096), { REMOTE_SHA: BASE }) });
