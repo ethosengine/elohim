@@ -72,6 +72,12 @@ spec:
     }
   }
 
+  environment {
+    // Cargo's incremental data serves only a later build in the same target directory. This pod starts empty,
+    // so nothing reads it, and it takes gigabytes of the 20Gi above: run 383 was evicted at that limit during its tests.
+    CARGO_INCREMENTAL = '0'
+  }
+
   options {
     overrideIndexTriggers(false)  // Only orchestrator or manual triggers — no webhook/branch indexing.
     buildDiscarder(logRotator(numToKeepStr: '30'))
