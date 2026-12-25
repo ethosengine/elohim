@@ -17,6 +17,7 @@ export const EPRFS_PROGRAMS = [
   'genesis/orchestrator/eprfs-produce.sh',
   'genesis/orchestrator/gate-eprfs.sh',
   'genesis/orchestrator/eprfs-ingest.sh',
+  'genesis/orchestrator/native-build-path.sh',
 ];
 
 // Every root-just recipe whose body is a repository script (F3 slice 1, ruling H5): the recipe's

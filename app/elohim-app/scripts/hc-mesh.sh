@@ -261,6 +261,11 @@ set -u
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../../.." && pwd)"
+# The fixed PATH of a recorded build, which the gate's builds share: native_build_path.
+# shellcheck source=genesis/orchestrator/native-build-path.sh
+. "$REPO_ROOT/genesis/orchestrator/native-build-path.sh" || {
+  if [ "${BASH_SOURCE[0]}" != "$0" ]; then return 2; else exit 2; fi
+}
 
 DEFAULT_HOUSEHOLD_PEERS="matthew,jessica,james"
 MESH_PEERS="${MESH_PEERS:-$DEFAULT_HOUSEHOLD_PEERS}"
@@ -2060,7 +2065,7 @@ mesh_build_record_env() { # <project> <rustflags>
   local project="$1" rustflags="$2" line v
   MESH_BUILD_ENVS=()
   MESH_BUILD_REC=(env)
-  MESH_BUILD_PATH="${CARGO_HOME:-$HOME/.cargo}/bin:/usr/local/bin:/usr/bin:/bin"
+  MESH_BUILD_PATH="$(native_build_path)"
   while IFS= read -r line; do
     [ -n "$line" ] && MESH_BUILD_ENVS+=("$line")
   done < <(mesh_build_env "$project")

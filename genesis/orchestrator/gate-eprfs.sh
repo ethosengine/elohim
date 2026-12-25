@@ -9,6 +9,9 @@
 # - The bins are built from this checkout before the tests: `bin_build_view` reads the dep-info
 #   (`debug/epr.d`) beside the epr bin, which `cargo test` never rewrites, and the slot is shared by
 #   every claude/* worktree, so without this the test judged whichever checkout last built the bin.
+# - The builds (bins and ark) run under the fixed build PATH (native-build-path.sh, row 328), so the
+#   method that records them is the same in every session; without cargo, rustc, cc or ld on it the
+#   gate refuses before any step. Every other step, the tests among them, keeps the session's PATH.
 # - The test step passes `--no-fail-fast`: it runs every test binary and reports all failures in one
 #   run (2026-11-26: an integration stack failed this gate three times, on three different tests, 15
 #   to 20 minutes each, because cargo test stops after the first failing binary).
@@ -21,6 +24,10 @@
 set -u
 
 repo="$(pwd -P)"
+# shellcheck source=genesis/orchestrator/native-build-path.sh
+. "$repo/genesis/orchestrator/native-build-path.sh" || exit 1
+native_build_tools || exit 1
+build_path="$(native_build_path)"
 
 # The epr that reads epr's source state at both ends of this gate: the device's landed head
 # (device-epr.mjs), else `${EPR_BIN:-epr}`, resolved once to a real executable path. None under
@@ -68,8 +75,8 @@ if [ -n "${GATE_CARGO_PACKAGES:-}" ]; then set --; for package in $GATE_CARGO_PA
   fmt -- cargo fmt --check \
   ::: precheck -- python3 -I -S "$repo/scripts/ci/publish_eprfs.py" --precheck \
   ::: lint -- node "$repo/genesis/orchestrator/cargo-lint.mjs" "$@" --all-targets -- -D warnings \
-  ::: bins -- cargo build -p elohim-epr-cli --bin epr -p elohim-device-runtime --bin bin-launch --features elohim-epr-cli/blob-store \
-  ::: ark -- cargo build --manifest-path ../Cargo.toml -p elohim-ark --bin ark \
+  ::: bins -- env PATH="$build_path" cargo build -p elohim-epr-cli --bin epr -p elohim-device-runtime --bin bin-launch --features elohim-epr-cli/blob-store \
+  ::: ark -- env PATH="$build_path" cargo build --manifest-path ../Cargo.toml -p elohim-ark --bin ark \
   ::: test -- cargo test --no-fail-fast "$@" --features elohim-epr-cli/blob-store -- --skip live_corpus_ \
   ::: nofeature -- cargo test --no-fail-fast -p elohim-epr-cli --features peer --lib -- no_blob_store_build_) || exit $?
 bash "$repo/genesis/orchestrator/eprfs-ingest.sh" build "$before" "$tested_head" "$reader"

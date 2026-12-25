@@ -6,7 +6,10 @@
 #   eprfs-produce.sh <tested-head> <tree-clean> <ingest-json>
 #
 # Called by eprfs-ingest.sh (the root justfile's `_eprfs-ingest-around`) in the same shell environment its
-# `cargo build` ran in, after the baseline ingest has established the release identity. For each
+# `cargo build` ran in. That build ran under the fixed build PATH (native-build-path.sh, row 328), so
+# rustc, the C check, the replay, `describe` and `key` run under it here too, and the method records the
+# PATH that was really used. `put` keeps the session's PATH, where brit-build-ref is.
+# It runs after the baseline ingest has established the release identity. For each
 # of epr and bin-launch it runs `epr artifact describe` and `epr artifact key` against this tested
 # checkout, then annotates that already-held release in place with those keys labelled as producer
 # annotations outside rcid. Only then does it run `epr artifact put --release <ingested release> --release-bin
@@ -34,6 +37,9 @@ set -uo pipefail
 export RUSTUP_AUTO_INSTALL=0
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+# shellcheck source=genesis/orchestrator/native-build-path.sh
+. "$here/native-build-path.sh" || exit 1
+build_path="$(native_build_path)"
 tested_head="${1:-}"
 tree_clean="${2:-}"
 ingest_json="${3:-}"
@@ -87,7 +93,7 @@ release="$(json_field "$ingest_json" 'd.get("cid") or d.get("rcid")')"
 # The triple the build compiled for, from the compiler that built it (`rustc -vV`'s host line, the
 # triple describe records): one source, so the record looked up below is the build's own and an
 # x86_64 musl or gnux32 build never reads the gnu record (E12 L2a rework, ruling 3).
-host_triple="$(rustc -vV 2>/dev/null | sed -n 's/^host: //p')"
+host_triple="$(env PATH="$build_path" rustc -vV 2>/dev/null | sed -n 's/^host: //p')"
 [[ -n "$host_triple" ]] || withhold "rustc -vV names no host triple, so the build's target is unknown"
 
 # The C level, in this same environment the build ran in. A missing checker withholds too: an
@@ -101,7 +107,7 @@ mkdir -p "$out" || skip "$out cannot be created"
 [[ -f "$check" ]] || withhold "the C baseline check $check is not there"
 # The finding is the checker's stdout alone; its stderr (a node warning, a trace) goes to the gate
 # log as it is, never into the withheld reason.
-said="$(node "$check" --triple "$host_triple" 2>"$out/c-baseline.err")"
+said="$(env PATH="$build_path" "$(command -v node)" "$check" --triple "$host_triple" 2>"$out/c-baseline.err")"
 status=$?
 cat "$out/c-baseline.err" >&2
 if ((status != 0)); then
@@ -176,7 +182,7 @@ build_args=(-p elohim-epr-cli --bin epr -p elohim-device-runtime --bin bin-launc
 evidence=()
 if ((${#declared[@]})); then
   messages="$out/build-messages.json"
-  (cd "$repo/elohim/eprfs" && cargo build "${build_args[@]}" --message-format=json) \
+  (cd "$repo/elohim/eprfs" && env PATH="$build_path" cargo build "${build_args[@]}" --message-format=json) \
     >"$messages" 2>"$out/build-messages.err" \
     || withhold "the build's --message-format=json replay failed: $(reason_of "$(cat "$out/build-messages.err")")"
   evidence=(--build-messages "$messages")
@@ -199,10 +205,10 @@ for bin in "${bins[@]}"; do
   method="$out/method-$bin.json"
   bin_features=()
   [[ -n "${features[$bin]}" ]] && bin_features=(--features "${features[$bin]}")
-  said="$("$epr" artifact describe --project eprfs --bin "$bin" "${bin_features[@]}" --rustflags "${RUSTFLAGS-}" \
+  said="$(env PATH="$build_path" "$epr" artifact describe --project eprfs --bin "$bin" "${bin_features[@]}" --rustflags "${RUSTFLAGS-}" \
     --sources "$sources" --crate "${crate[$bin]}" --repo "$repo" --out "$method" \
     "${declared[@]}" "${recorded[@]}" 2>&1)" || skip "describe $bin refused: $(reason_of "$said")"
-  said="$("${unguarded[@]}" "$epr" artifact key --method "$method" --repo "$repo" --print input 2>"$out/key-$bin.err")" \
+  said="$("${unguarded[@]}" PATH="$build_path" "$epr" artifact key --method "$method" --repo "$repo" --print input 2>"$out/key-$bin.err")" \
     || skip "key $bin refused: $(reason_of "$said
 $(cat "$out/key-$bin.err")")"
   input[$bin]="$(tail -n 1 <<<"$said")"

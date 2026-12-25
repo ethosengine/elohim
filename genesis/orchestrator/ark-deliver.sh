@@ -64,11 +64,18 @@ source_commit="$(field "$state" head)"
 [[ "$(field "$state" clean)" == true ]] ||
   skip "release not registered" "ark's sources are dirty in this checkout"
 
+# The build, the C check, `describe` and `key` run under the fixed build PATH (row 328), which the method
+# records. `put` keeps the session's PATH, where brit-build-ref is.
+# shellcheck source=genesis/orchestrator/native-build-path.sh
+. "$here/native-build-path.sh" || skip "release not registered" "native-build-path.sh does not load"
+said="$(native_build_tools 2>&1)" || skip "release not registered" "$said"
+build_path="$(native_build_path)"
+
 target="${CARGO_TARGET_DIR:-}"
 [[ -n "$target" ]] || skip "release not registered" "no gate slot: run it through gate-runner.mjs --recipe _ark-deliver"
 
 # The build's environment, and with it what the offer can say about its C.
-triple="$(rustc -vV 2>/dev/null | sed -n 's/^host: //p')"
+triple="$(env PATH="$build_path" rustc -vV 2>/dev/null | sed -n 's/^host: //p')"
 declared="$(python3 -c 'import json, sys
 target = (json.load(open(sys.argv[1])).get("declared_targets") or {}).get(sys.argv[2])
 if not isinstance(target, dict) or "elohim" not in (target.get("workspaces") or []):
@@ -92,7 +99,7 @@ fi
 
 out="$target/producer-ark"
 mkdir -p "$out" || skip "release not registered" "$out cannot be created"
-(cd "$repo/elohim" && cargo build --locked -p elohim-ark --bin ark --message-format=json) \
+(cd "$repo/elohim" && env PATH="$build_path" cargo build --locked -p elohim-ark --bin ark --message-format=json) \
   >"$out/build-messages.json" 2>"$out/build.err" ||
   skip "release not registered" "the build failed: $(tail -n 1 "$out/build.err" | cut -c1-240)"
 # The build read the tree for minutes: an edit or another HEAD meanwhile, and the bytes are no
@@ -113,7 +120,7 @@ echo "[ark] release $release registered, built from ${source_commit:0:12}; the n
 not_offered="release $release not offered to this person's other devices"
 [[ -n "$declared" ]] ||
   skip "$not_offered" "$policy declares no C baseline for the elohim workspace on ${triple:-this host}"
-finding="$(node "$here/c-baseline.mjs" --triple "$triple" 2>"$out/c-baseline.err")" ||
+finding="$(env PATH="$build_path" "$(command -v node)" "$here/c-baseline.mjs" --triple "$triple" 2>"$out/c-baseline.err")" ||
   skip "$not_offered" "$(reason_of "$finding")"
 while IFS= read -r name; do
   case "$name" in
@@ -122,16 +129,16 @@ while IFS= read -r name; do
   esac
 done < <(compgen -e | LC_ALL=C sort)
 # describe resolves the whole workspace offline, and building ark alone fetched only ark's crates.
-(cd "$repo/elohim" && cargo fetch --locked --target "$triple") >"$out/fetch.err" 2>&1 ||
+(cd "$repo/elohim" && env PATH="$build_path" cargo fetch --locked --target "$triple") >"$out/fetch.err" 2>&1 ||
   skip "$not_offered" "cargo fetch failed: $(tail -n 1 "$out/fetch.err" | cut -c1-240)"
-said="$("$epr" artifact describe --project elohim-ark --bin ark --rustflags "" \
+said="$(env PATH="$build_path" "$epr" artifact describe --project elohim-ark --bin ark --rustflags "" \
   --sources "elohim/ark/build-manifest.json#gate-ark" --crate elohim/ark/cli --repo "$repo" \
   --out "$out/method.json" "${target_args[@]}" "${recorded[@]}" 2>&1)" ||
   skip "$not_offered" "describe refused: $(reason_of "$said")"
 # RUSTUP_AUTO_INSTALL changes no byte, so the method does not record it; `key` and `put` refuse an
 # unrecorded RUST* variable, so they run without it (as in eprfs-produce.sh).
 unguarded=(env -u RUSTUP_AUTO_INSTALL)
-input="$("${unguarded[@]}" "$epr" artifact key --method "$out/method.json" --repo "$repo" --print input 2>"$out/key.err" | tail -n 1)"
+input="$("${unguarded[@]}" PATH="$build_path" "$epr" artifact key --method "$out/method.json" --repo "$repo" --print input 2>"$out/key.err" | tail -n 1)"
 [[ -n "$input" ]] || skip "$not_offered" "key refused: $(reason_of "$(cat "$out/key.err")")"
 said="$(timeout 600 "${unguarded[@]}" "$epr" artifact put --method "$out/method.json" --input "$input" --bytes "$bytes" \
   --project elohim-ark --commit "$landing" --release "$release" --release-bin ark \

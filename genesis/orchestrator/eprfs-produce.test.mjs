@@ -31,11 +31,16 @@ const policyWith = (target, triple = HOST_TRIPLE) => ({
   declared_targets: { _comment: "fixture record", [triple]: { ...target, workspaces: ["elohim/eprfs"] } },
 });
 
+// Every stub notes the PATH it was started under (row 328), beside the argv log.
+const LOG_PATH = `require('node:fs').appendFileSync(process.env.STUB_LOG + '.path', JSON.stringify([
+  require('node:path').basename(process.argv[1]), ...process.argv.slice(2)].concat({ PATH: process.env.PATH })) + '\\n');
+`;
+
 // A stub epr, also the bytes the stub cargo "builds" into debug/epr. Logs its argv as one JSON
 // line. STUB_DIRTY reads the source closure dirty; STUB_PUT_REFUSE refuses every put;
 // STUB_ANNOTATE_REFUSE refuses the in-place annotation.
-const STUB_EPR = `#!/usr/bin/env node
-const { appendFileSync, writeFileSync } = require('node:fs');
+const STUB_EPR = `#!${process.execPath}
+${LOG_PATH}const { appendFileSync, writeFileSync } = require('node:fs');
 const args = process.argv.slice(2);
 appendFileSync(process.env.STUB_LOG, JSON.stringify(['epr', ...args]) + '\\n');
 appendFileSync(process.env.STUB_LOG + '.guard', args.slice(0, 2).join(' ') + '=' + (process.env.RUSTUP_AUTO_INSTALL ?? 'unset') + '\\n');
@@ -70,16 +75,16 @@ if (args[0] === 'bin' && args[3] === 'source-state') {
 
 // A stub rustc: `-vV` names STUB_RUSTC_HOST (default HOST_TRIPLE) as its host, the way the real one
 // names the triple it compiles for; an empty STUB_RUSTC_HOST prints no host line.
-const STUB_RUSTC = `#!/usr/bin/env node
-const host = process.env.STUB_RUSTC_HOST ?? ${JSON.stringify(HOST_TRIPLE)};
+const STUB_RUSTC = `#!${process.execPath}
+${LOG_PATH}const host = process.env.STUB_RUSTC_HOST ?? ${JSON.stringify(HOST_TRIPLE)};
 console.log('rustc 1.100.0 (stub)');
 if (host) console.log('host: ' + host);
 console.log('release: 1.100.0');
 `;
 
 // A stub cargo: logs argv; `build` writes each named --bin (the stub epr for epr) and its dep-info.
-const STUB_CARGO = `#!/usr/bin/env node
-const { appendFileSync, copyFileSync, chmodSync, mkdirSync, writeFileSync } = require('node:fs');
+const STUB_CARGO = `#!${process.execPath}
+${LOG_PATH}const { appendFileSync, copyFileSync, chmodSync, mkdirSync, writeFileSync } = require('node:fs');
 const { spawnSync } = require('node:child_process');
 const args = process.argv.slice(2);
 appendFileSync(process.env.STUB_LOG, JSON.stringify(['cargo', ...args]) + '\\n');
@@ -120,6 +125,7 @@ const FINDING = "CFLAGS_x86_64_unknown_linux_gnu is not set: cc builds ring's C 
 // STUB_CHECK_NOISE: the checker's stderr speaks first (a node warning), ahead of any finding.
 const NOISE = "(node:4242) ExperimentalWarning: stderr noise, never a finding";
 const STUB_CHECK = `import { appendFileSync } from 'node:fs';
+appendFileSync(process.env.STUB_LOG + '.path', JSON.stringify(['c-baseline', { PATH: process.env.PATH }]) + '\\n');
 appendFileSync(process.env.STUB_LOG, JSON.stringify(['c-baseline', ...process.argv.slice(2)]) + '\\n');
 if (process.env.STUB_CHECK_NOISE) console.error(${JSON.stringify(NOISE)});
 if (process.env.STUB_CHECK_FAIL) {
@@ -145,7 +151,7 @@ function fixture(t, { policy } = {}) {
   // The recipe runs the checkout's own scripts from its root (F3 slice 1): the real ones, copied in.
   // device-epr.mjs is not: with no device head here, the source-state reader is the stub epr on PATH.
   mkdirSync(join(repo, "genesis/orchestrator"), { recursive: true });
-  for (const script of ["eprfs-ingest.sh", "eprfs-produce.sh"]) {
+  for (const script of ["eprfs-ingest.sh", "eprfs-produce.sh", "native-build-path.sh"]) {
     copyFileSync(join(ROOT, "genesis/orchestrator", script), join(repo, "genesis/orchestrator", script));
   }
   if (policy !== undefined) {
@@ -163,7 +169,13 @@ function fixture(t, { policy } = {}) {
     writeFileSync(join(stubs, name), body);
     chmodSync(join(stubs, name), 0o755);
   }
-  return { dir, repo, stubs, target, head, log: join(dir, "calls.log") };
+  // The fixed build PATH starts at CARGO_HOME/bin (native-build-path.sh), so the build's tools are there.
+  const cargoHome = join(dir, "cargo-home");
+  mkdirSync(join(cargoHome, "bin"), { recursive: true });
+  for (const [name, body] of [["cargo", STUB_CARGO], ["rustc", STUB_RUSTC], ["cc", "#!/bin/sh\n"], ["ld", "#!/bin/sh\n"]]) {
+    writeFileSync(join(cargoHome, "bin", name), body, { mode: 0o755 });
+  }
+  return { dir, repo, stubs, target, head, cargoHome, log: join(dir, "calls.log") };
 }
 
 // `argv`: run the ingest script itself with gate-eprfs.sh's four arguments (mode, the source state
@@ -179,7 +191,7 @@ function run(f, mode, extra = {}, argv = null) {
   Object.assign(env, {
     PATH: `${f.stubs}:${process.env.PATH}`,
     CARGO_TARGET_DIR: f.target,
-    CARGO_HOME: join(f.dir, "cargo-home"),
+    CARGO_HOME: f.cargoHome,
     CARGO_TARGET_POOL_ROOT: join(f.dir, "pool"),
     RUSTUP_TOOLCHAIN: "1.100.0",
     RUSTFLAGS: "",
@@ -648,7 +660,7 @@ test("a_red_lint_runs_every_step_exits_with_its_code_and_ingests_nothing", (t) =
   for (const [k, v] of Object.entries(process.env)) {
     if (!/^(CARGO_|RUST|EPRFS_|GATE_|EPR_|C(XX)?FLAGS)/.test(k)) env[k] = v;
   }
-  Object.assign(env, { PATH: `${f.stubs}:${process.env.PATH}`, CARGO_TARGET_DIR: f.target, STUB_LOG: f.log,
+  Object.assign(env, { PATH: `${f.stubs}:${process.env.PATH}`, CARGO_HOME: f.cargoHome, CARGO_TARGET_DIR: f.target, STUB_LOG: f.log,
     STUB_EPR: join(f.stubs, "epr") });
   const r = spawnSync("just", ["--justfile", join(ROOT, "justfile"), "--working-directory", f.repo, "_gate-eprfs"],
     { env, encoding: "utf8", timeout: 60000 });
@@ -728,7 +740,7 @@ test("gate_eprfs_resolves_a_launcher_symlink_reader_to_its_selected_release", (t
   for (const [k, v] of Object.entries(process.env)) {
     if (!/^(CARGO_|RUST|EPRFS_|GATE_|EPR_|C(XX)?FLAGS)/.test(k)) env[k] = v;
   }
-  Object.assign(env, { PATH: `${f.stubs}:${process.env.PATH}`, CARGO_TARGET_DIR: f.target, STUB_LOG: f.log,
+  Object.assign(env, { PATH: `${f.stubs}:${process.env.PATH}`, CARGO_HOME: f.cargoHome, CARGO_TARGET_DIR: f.target, STUB_LOG: f.log,
     STUB_EPR: release, STUB_RELEASE: release });
   const r = spawnSync("just", ["--justfile", join(ROOT, "justfile"), "--working-directory", f.repo, "_gate-eprfs"],
     { env, encoding: "utf8", timeout: 60000 });
@@ -755,10 +767,118 @@ test("a_failing_resolver_selects_no_reader_even_when_it_prints_a_path", (t) => {
   for (const [k, v] of Object.entries(process.env)) {
     if (!/^(CARGO_|RUST|EPRFS_|GATE_|EPR_|C(XX)?FLAGS)/.test(k)) env[k] = v;
   }
-  Object.assign(env, { PATH: `${f.stubs}:${process.env.PATH}`, CARGO_TARGET_DIR: f.target, STUB_LOG: f.log,
+  Object.assign(env, { PATH: `${f.stubs}:${process.env.PATH}`, CARGO_HOME: f.cargoHome, CARGO_TARGET_DIR: f.target, STUB_LOG: f.log,
     STUB_EPR: release, STUB_RELEASE: release, STUB_RESOLVE_EXIT: "1" });
   const g = spawnSync("just", ["--justfile", join(ROOT, "justfile"), "--working-directory", f.repo, "_gate-eprfs"],
     { env, encoding: "utf8", timeout: 60000 });
   assert.equal(g.status, 101, g.stdout + g.stderr);
   assert.ok(!existsSync(f.log + ".readers"), "gate-eprfs.sh reads no source state through a failing resolver");
+});
+
+// Row 328: the gate's build runs cargo under one fixed PATH, the mesh's own (native-build-path.sh), so
+// the method that records PATH is the same in every session. The tests keep the session's PATH.
+const fixedPath = (f) => `${f.cargoHome}/bin:/usr/local/bin:/usr/bin:/bin`;
+const started = (f) => readFileSync(f.log + ".path", "utf8").trim().split("\n").map((l) => {
+  const row = JSON.parse(l);
+  return { args: row.slice(0, -1), path: row.at(-1).PATH };
+});
+const pathsOf = (f, ...prefix) => started(f).filter((c) => prefix.every((p, i) => c.args[i] === p)).map((c) => c.path);
+
+function wholeGate(f, extra = {}) {
+  for (const script of ["gate-eprfs.sh", "gate-steps.sh"]) {
+    copyFileSync(join(ROOT, "genesis/orchestrator", script), join(f.repo, "genesis/orchestrator", script));
+  }
+  writeFileSync(join(f.repo, "genesis/orchestrator/cargo-lint.mjs"), "");
+  mkdirSync(join(f.repo, "scripts/ci"), { recursive: true });
+  writeFileSync(join(f.repo, "scripts/ci/publish_eprfs.py"), "\n");
+  const env = {};
+  for (const [k, v] of Object.entries(process.env)) {
+    if (!/^(CARGO_|RUST|EPRFS_|GATE_|EPR_|C(XX)?FLAGS)/.test(k)) env[k] = v;
+  }
+  Object.assign(env, { PATH: `${f.stubs}:${process.env.PATH}`, CARGO_HOME: f.cargoHome, CARGO_TARGET_DIR: f.target,
+    STUB_LOG: f.log, STUB_EPR: join(f.stubs, "epr"), GATE_RECORD: "off", ...extra });
+  const r = spawnSync("bash", ["genesis/orchestrator/gate-eprfs.sh"], { cwd: f.repo, env, encoding: "utf8", timeout: 60000 });
+  return { ...r, session: env.PATH };
+}
+
+test("the_gate_builds_under_the_fixed_path_and_tests_under_the_sessions", (t) => {
+  const f = fixture(t);
+  const r = wholeGate(f);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.deepEqual(pathsOf(f, "cargo", "build"), Array(3).fill(fixedPath(f)), "bins, ark and the ingest's build");
+  assert.deepEqual(pathsOf(f, "cargo", "test"), Array(2).fill(r.session), "test and nofeature");
+});
+
+test("two_sessions_with_different_paths_build_and_describe_under_one", (t) => {
+  const seen = ["session-a", "session-b"].map((session) => {
+    const f = fixture(t, { policy: policyWith(FIXTURE_TARGET) });
+    const r = run(f, "build", { PATH: `/${session}:${f.stubs}:${process.env.PATH}` });
+    assertOffered(f, r, FIXTURE_TARGET);
+    const named = (...prefix) => [...new Set(pathsOf(f, ...prefix))].map((p) => p.replaceAll(f.dir, "<dir>"));
+    return { build: named("cargo", "build"), rustc: named("rustc"), check: named("c-baseline"), describe: named("epr", "artifact", "describe"),
+      key: named("epr", "artifact", "key") };
+  });
+  const only = ["<dir>/cargo-home/bin:/usr/local/bin:/usr/bin:/bin"];
+  assert.deepEqual(seen[0], { build: only, rustc: only, check: only, describe: only, key: only });
+  assert.deepEqual(seen[1], seen[0]);
+});
+
+test("put_keeps_the_sessions_path_where_brit_build_ref_is", (t) => {
+  const f = fixture(t);
+  run(f, "build");
+  assert.deepEqual([...new Set(pathsOf(f, "epr", "artifact", "put"))], [`${f.stubs}:${process.env.PATH}`]);
+});
+
+// cc and ld come from the device's own /usr/bin where it has them, so only the two proxies can be
+// taken away through the scripts; the helper itself is asked about all four below.
+for (const tool of ["cargo", "rustc"]) {
+  test(`a_build_path_without_${tool}_is_refused_and_never_built_with_the_sessions`, (t) => {
+    const f = fixture(t);
+    rmSync(join(f.cargoHome, "bin", tool));
+    const r = wholeGate(f);
+    assert.equal(r.status, 1, r.stdout + r.stderr);
+    assert.match(r.stderr, new RegExp(`${tool} not found on the fixed build PATH ${f.cargoHome}/bin:`));
+    assert.ok(!existsSync(f.log + ".path") || !pathsOf(f, "cargo").length, "no cargo ran, under any PATH");
+    const ingest = run(f, "build");
+    assert.equal(ingest.status, 1, ingest.stdout + ingest.stderr);
+    assert.match(ingest.stderr, new RegExp(`${tool} not found on the fixed build PATH`));
+    assert.equal(verb(ingest.calls, "cargo", "build"), -1);
+  });
+}
+
+test("each_of_the_four_build_tools_is_required_by_name", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "native-build-path-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const tools = ["cargo", "rustc", "cc", "ld"];
+  for (const name of tools) writeFileSync(join(dir, name), "#!/bin/sh\n", { mode: 0o755 });
+  const ask = () => spawnSync("/bin/bash", ["-uc", `. "$1"; dir="$2"; native_build_path() { echo "$dir"; }; native_build_tools`, "ask",
+    join(ROOT, "genesis/orchestrator/native-build-path.sh"), dir], { env: { PATH: process.env.PATH, HOME: dir }, encoding: "utf8" });
+  assert.equal(ask().status, 0, ask().stderr);
+  for (const name of tools) {
+    chmodSync(join(dir, name), 0o644);
+    const r = ask();
+    assert.equal(r.status, 1, name);
+    assert.match(r.stderr, new RegExp(`^build PATH: ${name} not found on the fixed build PATH ${dir};`), "the session's own does not stand in");
+    chmodSync(join(dir, name), 0o755);
+  }
+});
+
+test("the_mesh_and_the_gate_read_the_build_path_from_one_home", (t) => {
+  const home = mkdtempSync(join(tmpdir(), "native-build-path-home-"));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const env = { PATH: process.env.PATH, HOME: home, MESH_DIR: join(home, "mesh") };
+  const ask = (script, extra = {}) => {
+    const r = spawnSync("bash", ["-c", script, "ask", ROOT], { env: { ...env, ...extra }, encoding: "utf8" });
+    assert.equal(r.status, 0, r.stderr);
+    return r.stdout.trim().split("\n").at(-1);
+  };
+  const homeOf = '. "$1/genesis/orchestrator/native-build-path.sh"; native_build_path';
+  const mesh = 'source "$1/app/elohim-app/scripts/hc-mesh.sh" >/dev/null; mesh_build_record_env elohim-storage ""; echo "$MESH_BUILD_PATH"';
+  assert.equal(ask(homeOf), `${home}/.cargo/bin:/usr/local/bin:/usr/bin:/bin`);
+  for (const extra of [{}, { CARGO_HOME: "/opt/x/cargo" }]) assert.equal(ask(mesh, extra), ask(homeOf, extra));
+  const literal = "/usr/local/bin:/usr/bin:/bin";
+  for (const path of ["app/elohim-app/scripts/hc-mesh.sh", ...["gate-eprfs.sh", "eprfs-ingest.sh", "eprfs-produce.sh", "ark-deliver.sh"]
+    .map((name) => `genesis/orchestrator/${name}`)]) {
+    assert.ok(!readFileSync(join(ROOT, path), "utf8").includes(literal), `${path} holds a copy of the build PATH`);
+  }
 });
