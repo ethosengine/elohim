@@ -5599,3 +5599,61 @@ only looks at the file and so does not mark the slot as used; that was not exami
 from the bin-store when its key fits.
 
 **Done when** an eviction of that slot followed by a push does not stop the push, shown by a test.
+
+## Row 12, delta (2026-12-25): the draw judges every offer before it fetches (built; owner: unassigned)
+
+By reading; no test was run for this delta.
+
+- The statement now crosses with the Produce. `admissible` (`elohim/eprfs/epr-cli/src/bin.rs:1715`) judges it on this host,
+  and `draw_first` (`bin.rs:1463`) fetches only the first offer that passes. An offer that fails is a gap that names the
+  requirement. The unattended fetch goes through the same check (`keep_first`, `bin.rs:1551`).
+- The row's probe is a unit test: a host with glibc 2.31 fetches nothing of a release that needs 2.39 (`bin.rs:2656`).
+- Remaining: the probe on a real device with an older glibc. This delta neither ran it nor looked for a record of it.
+
+## Row 14, delta (2026-12-25): the published check comes before the draw (built; owner: unassigned)
+
+By reading; no test was run for this delta.
+
+- `before_landing` asks `published_on` first and returns with nothing fetched when HEAD is on no published ref
+  (`elohim/eprfs/epr-cli/src/bin.rs:1215`). The message names each ref, where it stands, and the cure
+  (`elohim/eprfs/device-runtime/src/bin_store/source.rs:1069`). A test covers it (`elohim/eprfs/epr-cli/tests/artifact.rs:1477`).
+- Remaining: nothing in epr. That `brit fetch origin dev` leaves the remote-tracking ref where it was belongs to row 5; it was
+  not looked at again.
+
+## Row 96, delta (2026-12-25): the first point is repaired in the code (the other three stay open; owner: unassigned)
+
+By reading; not run.
+
+- The peer daemon line compares release CIDs on both sides: the CID in the daemon's lease with the head's
+  (`elohim/eprfs/epr-cli/src/device/arrival.rs:1951`). The launcher writes the release CID into that lease
+  (`elohim/eprfs/device-runtime/src/bin_store/launch.rs:476`). So a device that fetched its epr can read `serving at current`.
+- Remaining: one reading of that line on a device that fetched its epr and restarted its daemon. The other three points were
+  not examined.
+
+## Row 69, delta (2026-12-25): the pin and the red test are cured; the executor's hash form remains (OPEN; owner: unassigned)
+
+By reading rakia at the pin; its tests were not run and the forge was not asked again.
+
+- Dev pins rakia `f2c0d3c0`, the `main` commit this row names as green. The test vector is the true SHA-256 address again
+  (`rakia-executor/tests/contract.rs:36`).
+- Remaining: the executor still describes an artifact by SHA-256, as a raw CID with a `sha256` field beside it
+  (`rakia-executor/src/contract.rs:39-47`). It depends on `elohim-epr` `=0.1.0` (`rakia-executor/Cargo.toml`), and the test of
+  the BLAKE3 form is still ignored (`rakia-executor/tests/contract.rs:47`). The steps are written in those two files: take
+  `elohim-epr` 0.2, describe the artifact through `compute_bytes_cid`, mirror the schemas, and stop ignoring that test.
+
+## Row 291, delta (2026-12-25): two points are repaired, not compiled here (OPEN; owner: unassigned; runtime-upgrade-propagation)
+
+Written on the ThinkPad, which does not compile. Only `rustfmt` ran; the tests have still to run on another device.
+
+- `EPR_UPDATES_EVERY_S=0` now means that the daemon starts no look (`elohim/eprfs/epr-cli/src/device/updates.rs:1069`).
+  `epr device updates run` still looks. The status line for a stale look names the setting (`updates/report.rs:190`); it cannot
+  see whether the running daemon was started with it. A value that cannot be read still gives the ordinary interval.
+- A release whose fetch failed waits 15 minutes, then twice as long after each further failure, at most a day
+  (`updates.rs:214`). A success of that release, or another newest release, ends the wait. While the newest one waits, the
+  next newest is fetched (`updates.rs:787`). The waits are a new field in `updates.json`; its version stays 1, and an older epr
+  that writes the file drops them.
+- This also covers the second point of the row of 2026-12-23: the others are not held up, and a refused output is not
+  fetched at each look.
+- A sibling that was only out of reach counts as a failure too, so its release can wait up to a day after it is back. A look
+  started by hand waits as well.
+- Remaining: every other point of both lists.

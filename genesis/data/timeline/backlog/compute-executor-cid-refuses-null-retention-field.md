@@ -16,6 +16,15 @@ relatedNodeIds:
 tags: [delegated-compute, rakia-executor, cid, retention]
 ---
 
+**DELTA 2026-12-25 — an explicit null is accepted at the pinned commit; the last proof is missing.** Read at rakia
+`f2c0d3c0`, the commit dev pins; nothing was run. `contract::cid` now reads the JSON value into IPLD directly, which keeps null
+(`rakia-executor/src/contract.rs:16-21`), and both `cid` (`rakia-executor/src/main.rs:66`) and `run`
+(`rakia-executor/src/runtime.rs:102`) use it. The task schema allows null for both limits
+(`rakia-executor/schemas/compute-task.schema.json:169-182`). Tests cover a null value in `cid`
+(`rakia-executor/tests/contract.rs:22`) and `"maxAgeSeconds": null` in the task that `run` gets
+(`rakia-executor/tests/contract.rs:115`). Remaining: a test with `"maxRuns": null`, and a mesh run that measures the count-only
+policy from end to end.
+
 **Evidence (household mesh, 2026-09-07):**
 
 ```

@@ -14,6 +14,13 @@ cluster: "arch-dataplane-refactor-backlog"
 tags: [rakia, submodule, delegated-compute, ci]
 ---
 
+**DELTA 2026-12-25 — the source is in the pin; a build is not confirmed here.** By reading; nothing was built. Dev pins rakia
+`f2c0d3c0`. At that commit `rakia-executor` is a workspace member (`Cargo.toml:6`) and declares the binary `compute-executor`
+(`rakia-executor/Cargo.toml`), so a fresh submodule checkout contains `rakia-executor/Cargo.toml`: the first half of "Done when"
+holds. The second half can no longer hold as written: the `rakia` gate is of the kind `attested` (`build-manifest.json`,
+`gate.projects.rakia.run`), so `just gate rakia` reads rakia's own CI check and builds nothing. Remaining: one build of
+`compute-executor` from the pin on a device that runs it, and the follow-ups below, which were not examined.
+
 **DELTA 2026-10-29 — executor source present; dev-slot build still missing.** The source landed
 upstream in rakia `39cd2eb` (2026-10-21, “feat: execute bounded compute tasks with durable
 receipts”) and is present in the current submodule tree at `elohim/rakia/rakia-executor/`.
