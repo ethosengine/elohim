@@ -175,6 +175,17 @@ export function passedScenarios(report, declared) {
   return passed;
 }
 
+/** The peer that a failed step of cucumber's JSON report says gave no answer, in the words of the step file, or null. */
+export function silentPeer(report, peers) {
+  let features;
+  try { features = JSON.parse(readFileSync(report, 'utf8')); } catch { return null; } // it ended before its report
+  for (const { result } of features.flatMap(feature => feature.elements ?? []).flatMap(row => row.steps ?? [])) {
+    const [why, name] = result?.status === 'failed' && /([a-z][a-z0-9-]*) gave no answer on [^\n]*/.exec(result.error_message) || [];
+    if (name && Object.hasOwn(peers, name)) return { why, name };
+  }
+  return null;
+}
+
 // The only places a confined job may write.
 const jobDirs = ['home', 'tmp', 'out'];
 
@@ -258,8 +269,10 @@ export function stagedProblem(entries, dest) {
  * `household` asks the household a feature needs. The job cannot open the household's directory: it
  * is told each peer's name and loopback address in a file beside its view that it can only read, and it
  * reaches the peers over the network, which confinedArgv leaves open. The household is asked again
- * after the run, and the result names it only when the same peers answered both times. When they did
- * not, whether the feature passed or failed, a carried run is told so in HOUSEHOLD_LOST and is no red.
+ * after the run, and the result names it only when the same peers answered both times from the same
+ * processes: a peer that restarts keeps its transport id. When they did not, whether the feature passed
+ * or failed, a carried run is told so in HOUSEHOLD_LOST and is no red. Nor is a feature that failed because
+ * a peer left a question of it unanswered: only a wrong answer is a red.
  */
 export function runMeasure(gate, scratch, { node, view, carried, out, staged = () => null,
   problem = () => confinementProblem(scratch), household = null, write = text => process.stdout.write(text) }) {
@@ -269,14 +282,15 @@ export function runMeasure(gate, scratch, { node, view, carried, out, staged = (
   const differs = staged();
   if (differs) throw new Error('the staged view is not the commit\'s: ' + differs);
   if (open) write(`[measure] ${gate.project}: not confined on this device: ${open}\n`);
-  const lost = why => {
-    if (out) writeFileSync(join(out, HOUSEHOLD_LOST), why.slice(0, 500) + '\n');
+  const lost = (why, missing) => {
+    if (out) writeFileSync(join(out, HOUSEHOLD_LOST), JSON.stringify({ why: why.slice(0, 500), missing }) + '\n');
     throw new Error(why);
   };
   const answering = when => {
     const asked = household();
     const why = householdProblem(asked);
-    return why ? lost(`the household is ${why} (${when} the run)`) : asked;
+    if (why) lost(`the household is ${why} (${when} the run)`, asked.missing?.[0]);
+    return asked;
   };
   const before = gate.measure.household ? answering('before') : null;
   if (before) {
@@ -285,14 +299,18 @@ export function runMeasure(gate, scratch, { node, view, carried, out, staged = (
     }) + '\n');
   }
   const report = join(scratch, 'out/report.json');
-  const answered = before && JSON.stringify(before.household);
+  const same = asked => JSON.stringify([asked.household, asked.processes]);
   let passed;
   try {
     node(open ? [] : confinedArgv(scratch), gate.dir, '@cucumber/cucumber/bin/cucumber.js', '--profile', profile, '--format', 'json:' + report);
     passed = passedScenarios(JSON.parse(readFileSync(report, 'utf8')), scenarios);
+  } catch (error) {
+    const silent = before && silentPeer(report, before.household.peers);
+    if (silent) lost(silent.why, `household-peer-${silent.name}`);
+    throw error;
   } finally {
     // Its throw replaces the feature's own failure, which cucumber has already printed.
-    if (before && JSON.stringify(answering('after').household) !== answered) lost('the household changed during the run');
+    if (before && same(answering('after')) !== same(before)) lost('the household changed during the run', 'household-changed');
   }
   const named = open ? '' : view ? '; view ' + view : '; view: working tree';
   write(`[measure] ${gate.project}: ${passed} scenario(s) passed${named}\n`);
@@ -301,7 +319,7 @@ export function runMeasure(gate, scratch, { node, view, carried, out, staged = (
   // A named view is the repository's inputs, not all inputs: the job could also read this device's /usr
   // and /etc, and a service of the same user could read for it (confinedArgv says what stays open).
   writeFileSync(join(out, 'scenarios'), passed + '\n');
-  if (before) writeFileSync(join(out, 'household'), answered + '\n');
+  if (before) writeFileSync(join(out, 'household'), JSON.stringify(before.household) + '\n');
   if (view && !open) writeFileSync(join(out, 'view'), view + '\n');
 }
 

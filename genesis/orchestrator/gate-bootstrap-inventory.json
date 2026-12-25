@@ -70,12 +70,12 @@
     },
     "genesis/agentic/bin/berth": {
       "mode": "100755",
-      "sha256": "222b4d24b9376ca7c820a3a9375a5de9a61e68843b2fb7ce810d97cff1e5e7fa",
+      "sha256": "a405e4e82014872b8d02bccc80fe5ad3d1196e31d51f8130f9287fdef78e1ac5",
       "site": "ordinary local session and observation adapters; shift proxy out of scope"
     },
     "genesis/agentic/bin/held-tool-watch": {
       "mode": "100755",
-      "sha256": "e9e29e499e81f4b0d62c25b333f3ec3688379a8b5c3bfd5da5fb657ff7722428",
+      "sha256": "22aa38960a8ffe95646d9587d459b29fb5ff242a0b4a304ee10612827ab09546",
       "site": "held-tool watcher checked as governance input"
     },
     "genesis/agentic/bin/pool-lib.sh": {
@@ -85,7 +85,7 @@
     },
     "genesis/agentic/compute/household-check.mjs": {
       "mode": "100644",
-      "sha256": "673cacd65c97d76e03d088b9f2017eebc0ac1feb07a7d019336a3e4251a865df",
+      "sha256": "aeaa2a8a95552dada78ae928ec95ff0fc6119db0e02ecdfdb4eabf2da9ec6eaa",
       "site": "asks the peers of the household on this device by loopback HTTP; started by household.mjs"
     },
     "genesis/agentic/native-epr-bootstrap.mjs": {
@@ -270,7 +270,7 @@
     },
     "genesis/orchestrator/gate-typescript.mjs": {
       "mode": "100644",
-      "sha256": "4ffe125afa8bbf78e94b53a3c5c8ab861a10f54cfb8617a5cb000f1aefaf0164",
+      "sha256": "bca4612cd154af34e3af60d1656feae9cfbf31bf9f7d98d168615548a01bccbb",
       "site": "isolated TypeScript and seeder compiler, validation and test dispatch; a measurement and its probe confined by /usr/bin/setpriv"
     },
     "genesis/orchestrator/gate-python.mjs": {
@@ -290,7 +290,7 @@
     },
     "genesis/orchestrator/gate-runner.mjs": {
       "mode": "100755",
-      "sha256": "641eb19e0f70b88b29b9fc09400c186e66c9978443f65a7f99f16399b8f16f7a",
+      "sha256": "7c140790416b0d81b0639df5088d8c109c9ef828cf88c9ddce2a2cca28df3efc",
       "site": "typed gate dispatch, tap, pool source at 756, style runner and measures"
     },
     "genesis/orchestrator/gate-rust-style-once.mjs": {
@@ -320,7 +320,7 @@
     },
     "genesis/orchestrator/gate-tap.mjs": {
       "mode": "100644",
-      "sha256": "c2e0d6a1b29a270ee61e96ffd5cf327e9d57a9086fa6ee592f35e2619b6233de",
+      "sha256": "5c1159070fe890c3e87098e6005ab583e30eb734a4f2bb122ef706a0f380f5c6",
       "site": "runner-supplied command boundary and gate-live dispatch"
     },
     "genesis/orchestrator/gate-task.mjs": {
@@ -335,7 +335,7 @@
     },
     "genesis/orchestrator/household.mjs": {
       "mode": "100644",
-      "sha256": "85fbcb4469b63fdd0c7c7cf280b9ec713cec3693d789c1500e20868a60f5c4cd",
+      "sha256": "641bcb88e6fe001232508b7eaffcd9f1cbdebb0f4328103b4ee2c24dc9c6a60f",
       "site": "the shape of a household name and the one call that asks whether a household runs"
     },
     "genesis/orchestrator/manifest-utils.mjs": {

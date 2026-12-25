@@ -3,15 +3,19 @@
 //
 //   household-check.mjs --household <dir> [--addresses]
 //   {"ok":true,"household":{"peers":{"<name>":"<peerId>"}}}              exit 0
-//   {"ok":false,"missing":["household-fixture"|"household-peer-<name>"]} exit 1
+//   {"ok":false,"missing":["household-fixture"|"household-peer-<name>"|"household-unreadable"]} exit 1
 //
 // The peers are those household-fixture.json lists. The file stays when a household stops, so it is
 // never proof: each peer must answer /health and state its transport id on /p2p/status. Only peers
 // on this device's loopback count, because the question is about this device's own household.
-// `--addresses` adds {"addresses":{"<name>":"<url>"}} for the program that runs a feature here.
-import { readFileSync, realpathSync } from 'node:fs';
+// `--addresses` adds {"addresses":{"<name>":"<url>"},"processes":{"<name>":"<pid>:<start>[,…]"}} for the program
+// that runs a feature here, and `processes` stays on this device. A peer that restarts keeps its transport id,
+// so only its process shows it: a household whose processes cannot be read (another user's, or another
+// namespace's) is `household-unreadable`, because no run in it could have a result.
+import { readdirSync, readFileSync, readlinkSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { readStat } from '../../orchestrator/gate-stop.mjs';
 import { householdOf, PEER_ID, PEER_NAME } from '../../orchestrator/household.mjs';
 
 const LOOPBACK = /^http:\/\/(?:localhost|127\.0\.0\.1|\[::1\]):[0-9]{1,5}$/;
@@ -39,7 +43,38 @@ async function peerId(url, signal) {
   } catch { return null; }
 }
 
-export async function checkHousehold(dir, { timeoutMs = 8000 } = {}) {
+/**
+ * Who listens on the port of a loopback `url`, from /proc: `<pid>:<start>` of the oldest process of each
+ * socket, in one order. Null when nobody does, or when one of them cannot be read. An older listener on
+ * another address of the port is one of several here and never stands in for the peer.
+ */
+export function servingProcesses(url) {
+  const port = Number(new URL(url).port).toString(16).toUpperCase().padStart(4, '0');
+  const sockets = new Map();
+  for (const table of ['tcp', 'tcp6']) {
+    let rows = [];
+    try { rows = readFileSync(`/proc/net/${table}`, 'utf8').split('\n'); } catch { /* no such family here */ }
+    for (const row of rows) {
+      const [, local, , state, , , , , , inode] = row.trim().split(/\s+/);
+      if (state === '0A' && local.endsWith(':' + port)) sockets.set(`socket:[${inode}]`, null);
+    }
+  }
+  if (!sockets.size) return null;
+  for (const pid of readdirSync('/proc').filter(name => /^\d+$/.test(name))) {
+    let held = [];
+    try { held = readdirSync(`/proc/${pid}/fd`); } catch { /* ended, or another user's */ }
+    for (const fd of held) {
+      let socket;
+      try { socket = readlinkSync(`/proc/${pid}/fd/${fd}`); } catch { continue; }
+      if (!sockets.has(socket)) continue;
+      sockets.set(socket, [sockets.get(socket), readStat(pid)].filter(Boolean).sort((a, b) => a.start - b.start || a.pid - b.pid)[0] ?? null);
+    }
+  }
+  const serving = [...sockets.values()];
+  return serving.every(Boolean) ? [...new Set(serving.map(({ pid, start }) => `${pid}:${start}`))].sort().join() : null;
+}
+
+export async function checkHousehold(dir, { timeoutMs = 8000, serving = servingProcesses } = {}) {
   const listed = listedPeers(dir);
   if (!listed) return { ok: false, missing: ['household-fixture'] };
   const signal = AbortSignal.timeout(timeoutMs);
@@ -47,8 +82,10 @@ export async function checkHousehold(dir, { timeoutMs = 8000 } = {}) {
   // Two names answered by one peer are one peer: the later name has none of its own.
   const missing = listed.filter((_, at) => !ids[at] || ids.indexOf(ids[at]) !== at).map(([name]) => `household-peer-${name}`);
   if (missing.length) return { ok: false, missing };
+  const processes = listed.map(([name, url]) => [name, serving(url)]);
+  if (!processes.every(([, found]) => found)) return { ok: false, missing: ['household-unreadable'] };
   return { ok: true, household: householdOf({ peers: Object.fromEntries(listed.map(([name], at) => [name, ids[at]])) }),
-    addresses: Object.fromEntries(listed) };
+    addresses: Object.fromEntries(listed), processes: Object.fromEntries(processes) };
 }
 
 if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
@@ -57,8 +94,9 @@ if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.me
     process.stderr.write('usage: household-check.mjs --household <dir> [--addresses]\n');
     process.exitCode = 2;
   } else {
-    const { addresses, ...answer } = await checkHousehold(dir);
-    process.stdout.write(JSON.stringify(more && addresses ? { ...answer, addresses } : answer) + '\n');
+    const { addresses, processes, ...answer } = await checkHousehold(dir);
+    if (more && addresses) Object.assign(answer, { addresses, processes });
+    process.stdout.write(JSON.stringify(answer) + '\n');
     process.exitCode = answer.ok ? 0 : 1;
   }
 }

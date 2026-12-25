@@ -121,15 +121,21 @@ const householdWorld = (more, setup = {}) => world({ feature: HOUSEHOLD_FEATURE,
     [10, (_m, at) => green(at, { project: HOUSEHOLD_PROJECT, underGrant: { grant: "grant-1", signer: "ed01aa", carry: "carry-1", ...more } })]], ...setup });
 
 test("a feature that needs a household is carried only with the household its result names", async () => {
-  const w = householdWorld({ household: HOUSE });
+  const view = "0f".repeat(32);
+  const w = householdWorld({ household: HOUSE, view });
   assert.equal(await w.measure(), 0);
   assert.deepEqual(w.said(/^(carried|household)/), [`carried: ${SIBLING} under grant grant-1`, "household: james …AAAAAAAA, jessica …BBBBBBBB"]);
   assert.deepEqual(w.runs, []);
   for (const household of [undefined, null, { peers: {} }, { peers: { ...HOUSE.peers, james: "http://localhost:8092" } }]) {
-    const none = householdWorld({ household }, { here: 3 });
+    const none = householdWorld({ household, view }, { here: 3 });
     assert.equal(await none.measure(), 3);
     assert.deepEqual(none.said(/^(carried|Unfinished)/), [`Unfinished: ${SIBLING} (the result names no household, or this device's epr is older)`]);
     assert.deepEqual(none.runs, [[HOUSEHOLD_PROJECT, COMMIT, true]]);
+  }
+  for (const wrong of [undefined, "not a digest"]) {
+    const none = householdWorld({ household: HOUSE, view: wrong }, { here: 3 });
+    assert.equal(await none.measure(), 3);
+    assert.deepEqual(none.said(/^(carried|Unfinished)/), [`Unfinished: ${SIBLING} (the result names no view, so nothing says it was confined to the commit)`]);
   }
   // A feature that needs none is taken as before, and a household on its row is not shown.
   const other = world({ events: [[5, (miss, at) => claimLine({ miss, at })],
@@ -152,11 +158,11 @@ test("a decline says what the carrier lacked, and only in the closed form", asyn
 });
 
 test("a household feature run here holds this device's mesh lease for the run alone, and does not start without a household", () => {
-  const go = ({ asked = { household: HOUSE, addresses: {} }, who = { status: 0, stdout: "null\n" }, claim = { status: 0, stdout: "mesh: claimed by x" }, run = { status: 0 }, needs = true, env = {} } = {}) => {
+  const go = ({ asked = { household: HOUSE, addresses: {} }, who = { status: 0, stdout: "null\n" }, claim = { status: 0, stdout: "mesh: claimed by x (session from env) claimed_at=100.5" }, run = { status: 0 }, needs = true, env = {} } = {}) => {
     const acts = [];
     const spawn = (bin, args, options) => {
       if (bin === "git") return { status: 0, stdout: "/main/.git\n" };
-      if (bin.endsWith("/berth")) { if (args[0] === "who") return who; acts.push(args.slice(0, 2).join(" ")); return args[0] === "claim" ? claim : { status: 0 }; }
+      if (bin.endsWith("/berth")) { if (args[0] === "who") return who; acts.push(args.slice(0, 2).join(" ")); if (args[0] === "release") assert.deepEqual(args.slice(2), ["--expected-claimed-at", "100.5", "--unrenewed"]); return args[0] === "claim" ? claim : { status: 0, stdout: "mesh: released by x" }; }
       acts.push(["run", args.at(-1), options.env.GATE_HOUSEHOLD_DIR ?? "none"].join(" "));
       if (run instanceof Error) throw run;
       return run;
@@ -173,13 +179,15 @@ test("a household feature run here holds this device's mesh lease for the run al
   assert.deepEqual(go({ run: { status: 7 } }).acts, ["claim mesh", ran, "release mesh"], "a red gives it back too");
   assert.deepEqual(go({ run: new Error("no process") }), { code: "no process", acts: ["claim mesh", ran, "release mesh"], dirs: [dir] });
   // A lease this session already held stays, and with no session there is none to give back.
-  assert.deepEqual(go({ claim: { status: 0, stdout: "mesh: renewed by x" } }).acts, ["claim mesh", ran]);
+  for (const kept of ["renewed", "already held for longer"]) {
+    assert.deepEqual(go({ claim: { status: 0, stdout: `mesh: ${kept} by x (session from env) claimed_at=9` } }).acts, ["claim mesh", ran]);
+  }
   assert.deepEqual(go({ claim: { status: 4, stderr: "no session" } }).acts, ["claim mesh", ran]);
   assert.deepEqual(go({ claim: { status: 3, stdout: "mesh held by session y" } }), { code: 3, acts: ["claim mesh"], dirs: [dir] });
   assert.deepEqual(go({ claim: { status: null, error: new Error("ENOENT") } }).code, 1);
-  for (const who of [{ status: 2, stderr: "berth: the lease file cannot be read" }, { status: 0, stdout: "" }]) {
-    assert.deepEqual(go({ who }), { code: 1, acts: [], dirs: [dir] }, "a holder that cannot be read is not claimed over");
-  }
+  // With no session a known holder is still respected, a carrier included.
+  assert.deepEqual(go({ claim: { status: 4, stderr: "no session" }, who: { status: 0, stdout: '{"holder":"grant:x","expires_at":1000}\n' } }),
+    { code: 3, acts: ["claim mesh"], dirs: [dir] });
   assert.deepEqual(go({ asked: { missing: ["household-peer-james"] } }), { code: 1, acts: [], dirs: [dir] });
   assert.deepEqual(go({ env: { MESH_DIR: "/else" } }).dirs, ["/else"]);
   assert.deepEqual(go({ needs: false }), { code: 0, acts: [`run ${PROJECT} none`], dirs: [] }, "a feature that needs none takes no lease");
@@ -210,7 +218,8 @@ test("a run here leaves a longer mesh lease of the same session as it is, and ne
     const lease = (now) => JSON.parse(at("s1", now, "who", "mesh").stdout);
     const terms = (now) => { const { holder, ttl_s, since, note } = lease(now) ?? {}; return { holder, ttl_s, since, note }; };
     let during;
-    const measure = () => withMeshLease(repo, () => { during = lease(start); return 0; }, { spawn: (_bin, args) => at("s1", start, ...args), say: () => {} });
+    const measure = (meanwhile = () => {}, say = () => {}) => withMeshLease(repo, () => { during = lease(start); meanwhile(); return 0; },
+      { spawn: (_bin, args) => at("s1", start, ...args), say });
     const claim = (now, ...more) => { const run = at("s1", now, "claim", "mesh", ...more); assert.equal(run.status, 0, run.stderr); };
     return { at, lease, terms, measure, claim, during: () => during };
   };
@@ -241,13 +250,23 @@ test("a run here leaves a longer mesh lease of the same session as it is, and ne
   const free = world("free");
   assert.equal(free.measure(), 0);
   assert.deepEqual([free.during().holder, free.during().ttl_s, free.lease(start)], ["s1", 300, null]);
+
+  // Another command of this session that begins meanwhile, as `just test mesh` does, renews the lease and counts on it.
+  const second = world("second");
+  const said = [];
+  assert.equal(second.measure(() => second.claim(start + 5, "--class", "verify", "--ttl", "1800", "--note", "test mesh"), (text) => said.push(text)), 0);
+  assert.deepEqual(second.terms(start + 5), { holder: "s1", ttl_s: 1800, since: start + 5, note: "test mesh" });
+  assert.deepEqual(said, ["the mesh lease stays: another command of this session renewed it, or it was lost. When nothing uses the household: berth release mesh"]);
 });
 
 test("a refused mesh lease is told with its holder", () => {
   const said = [];
-  const spawn = (_bin, args) => args[0] === "who" ? { status: 0, stdout: JSON.stringify({ holder: "y", class: "mesh", ttl_s: null }) } : ({ status: 3, stdout: "mesh held by session y\n" });
+  const spawn = () => ({ status: 3, stdout: "mesh held by session y\n" });
   assert.equal(withMeshLease("/r", () => assert.fail("must not run"), { spawn, say: (line) => said.push(line) }), 3);
   assert.deepEqual(said, ["not run here, the household is not free: mesh held by session y"]);
+  const noSession = (_bin, args) => args[0] === "who" ? { status: 0, stdout: '{"holder":"grant:x","expires_at":1000}' } : { status: 4 };
+  assert.equal(withMeshLease("/r", () => assert.fail("must not run"), { spawn: noSession, say: (line) => said.push(line) }), 3);
+  assert.equal(said[1], "not run here, the household is not free: held by grant:x until 1970-01-01T00:16:40Z");
 });
 
 test("nobody present: the miss is posted, the run here starts with no wait, and its exit code is the result", async () => {

@@ -111,8 +111,10 @@ impl CarriedProject {
                 .as_str()
                 .is_some_and(|v| v.parse::<Cid>().is_ok())
         };
-        // Only a measurement names a view, and those signed before views were named have none.
-        if self.measure && result.get("view").is_some_and(|view| !is_digest(view)) {
+        // Only a measurement names a view. Those signed before views were named have none, and no
+        // measurement of a household is that old.
+        let view_holds = result.get("view").map_or(!self.household, is_digest);
+        if self.measure && !view_holds {
             return Err(format!("invalid {} view", self.name));
         }
         if self.household && !is_household(&result["household"]) {
@@ -795,7 +797,7 @@ mod tests {
         let result = |household: serde_json::Value| {
             serde_json::json!({
                 "project":HOUSEHOLD_PEERS.name, "targets":{"scenarios":1}, "carry":cid,
-                "grant":cid, "household":household
+                "grant":cid, "household":household, "view":"0f".repeat(32)
             })
         };
         let named = serde_json::json!({"peers":{"james":id("A"), "jessica":id("B")}});
@@ -822,6 +824,13 @@ mod tests {
                 "{wrong}"
             );
         }
+        // Without a view nothing says that the run was held to the commit it names.
+        let mut unseen = result(named.clone());
+        unseen.as_object_mut().unwrap().remove("view");
+        assert_eq!(
+            HOUSEHOLD_PEERS.check(&unseen),
+            Err("invalid measure-household-peers view".into())
+        );
         // No other project's result names one, and an older record without the word still checks.
         let mut other = result(named);
         other["project"] = BUILD_FORECAST.name.into();

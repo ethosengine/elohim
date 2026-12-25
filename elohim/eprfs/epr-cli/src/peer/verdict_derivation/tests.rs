@@ -781,15 +781,18 @@ fn a_household_is_shown_as_signed_and_a_later_one_is_refused() {
     let via = did_key(&kp);
     let id = |letter: &str| format!("12D3KooW{}", letter.repeat(44));
     let peers = serde_json::json!({"peers":{"james":id("A"), "jessica":id("B")}});
-    let named = [("household", peers.clone())];
+    let view = ("view", serde_json::Value::from("0f".repeat(32)));
+    let named = [("household", peers.clone()), view.clone()];
     let event = measured_in(&kp, &via, under(NOTE), HOUSEHOLD, &named);
     let got = judge_under_grant(&event, &via).unwrap().unwrap();
     assert_eq!(got.household, Some(peers));
     assert_cause(&event, &via, "basis-not-computed");
 
     // A record that names no household shows no grant for this project, and for another it is as before.
-    let unnamed = measured_in(&kp, &via, under(NOTE), HOUSEHOLD, &[]);
+    let unnamed = measured_in(&kp, &via, under(NOTE), HOUSEHOLD, &[view]);
     assert_no_grant(&unnamed, &via, "invalid measure-household-peers household");
+    let unseen = measured_in(&kp, &via, under(NOTE), HOUSEHOLD, &named[..1]);
+    assert_no_grant(&unseen, &via, "invalid measure-household-peers view");
     let older = measured_in(&kp, &via, under(NOTE), MEASURE, &named);
     let got = judge_under_grant(&older, &via).unwrap().unwrap();
     assert_eq!(got.household, None);
