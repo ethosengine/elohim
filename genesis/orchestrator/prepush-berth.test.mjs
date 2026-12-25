@@ -923,19 +923,24 @@ test("a_marker_naming_the_hooks_own_shell_is_ignored_and_git_still_found", async
   await waitsWhileAliveThenSettles(t, fx, r, 90045, "git");
 });
 test("a_request_that_arrives_in_two_steps_is_heard_whole", async (t) => {
-  // Bash's timed read can end inside a line. Cut after a space too, which a plain read drops.
-  for (const [first, rest] of [["land ", "abc 90045 dev git 1001"], ["land abc 900", "45 dev git 1001"]]) {
+  // A timed read can end inside a line, and in bash 5.2 after its newline, which no test can aim at.
+  assert.doesNotMatch(phaseLBlock().replace(/^\s*#.*$/gm, ""), /\bread\b[^\n]* -t (?!0 )/, "a read with a time limit can lose a request");
+  const whole = ["abc", "90045", "dev", "git", "1001", ""];
+  for (const [first, rest, heard] of [
+    ["land ", "abc 90045 dev git 1001\\n", whole],
+    ["land abc 900", "45 dev git 1001\\n", whole],
+    ["land abc 900", "45 dev", ["", "", "", "", "", "hook gone"]], // the hook died inside its request
+  ]) {
     const fx = fixture(t),
       r = await runBounded("bash", ["-c", `${phaseLBlock()}
 mkfifo "$PWD/f"
-{ printf '%s' '${first}'; sleep 1.6; printf '%s\\n' '${rest}'; } > "$PWD/f" &
+{ printf '${first}'; sleep 1.6; printf '${rest}'; } > "$PWD/f" &
 exec {PHASE_L_IN}<"$PWD/f"
-PHASE_L_HEARD="" PHASE_L_WHY=""
+PHASE_L_WHY=""
 for step in 1 2 3 4; do phase_l_agent_listen 1; [ $? -ne 2 ] || break; done
-echo "heard=$PHASE_L_SHA|$PHASE_L_PUSH|$PHASE_L_TARGET|$PHASE_L_TOOL|$PHASE_L_PUSH_AT|$PHASE_L_WHY|$step"`], { cwd: fx.dir, timeout: 12000, env: envFor(fx) });
-    const [, sha, push, target, tool, at, why, step] = r.stdout.match(/heard=(.*)\|(.*)\|(.*)\|(.*)\|(.*)\|(.*)\|(\d)/) ?? assert.fail(r.stdout + r.stderr);
-    assert.deepEqual([sha, push, target, tool, at, why], ["abc", "90045", "dev", "git", "1001", ""], `cut after '${first}'`);
-    assert.ok(Number(step) > 1, "the request came whole, so this proved nothing");
+echo "heard=$PHASE_L_SHA|$PHASE_L_PUSH|$PHASE_L_TARGET|$PHASE_L_TOOL|$PHASE_L_PUSH_AT|$PHASE_L_WHY|"`], { cwd: fx.dir, timeout: 12000, env: envFor(fx) });
+    const got = r.stdout.match(/heard=(.*)\|/)?.[1].split("|") ?? assert.fail(r.stdout + r.stderr);
+    assert.deepEqual(got, heard, `cut after '${first}'`);
   }
 });
 test("a_marker_naming_a_brit_that_is_not_pushing_is_ignored", async (t) => {
