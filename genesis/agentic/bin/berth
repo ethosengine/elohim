@@ -437,6 +437,7 @@ CAPABILITY_VERBS = sorted({
 # `claim --expect`: the word for "this session holds no live claim", and how its refusal begins.
 EXPECT_NONE = "none"
 UNEXPECTED_CLAIM = "not the expected claim"
+HELD_FOR_LONGER = "already held for longer"
 DEFAULT_CONFIRM_WAIT_S = 10
 DEFAULT_FRESHNESS_S = 90
 DEFAULT_FENCE_MARGIN_S = 30
@@ -2507,7 +2508,10 @@ class Berth:
             self.take_fold_failures(resource)
             return False, None, failed[0]
         if ok and steward:
-            return self._settle_steward(resource, session, lease, offline_ok, renewal=bool(renewing))
+            # What the locked write did, not what the look before it saw: a claim made in between is
+            # renewed here, and must be neither called new nor released as new.
+            renewal = reason.startswith("renewed") or reason == HELD_FOR_LONGER
+            return self._settle_steward(resource, session, lease, offline_ok, renewal=renewal, expect=expect)
         if ok and overriding:
             self.record("override", resource=resource, session=session, holder=session, ttl_s=ttl_s,
                         claimed_at=lease.get("claimed_at"), reason=note, seat=seat,
@@ -2576,7 +2580,7 @@ class Berth:
                                           f"then claim {klass}")
                 if no_shorten and explicit_ttl is not None and lease.get("ttl_s") is not None:
                     if lease["since"] + lease["ttl_s"] >= self.now() + explicit_ttl:
-                        return True, lease, "already held for longer"
+                        return True, lease, HELD_FOR_LONGER
                     explicit_ttl, note = max(explicit_ttl, lease["ttl_s"]), None
                 refused = self._renew(lease, explicit_ttl, note, seat, klass=None if held_class else klass,
                                       session_source=session_source, closure=closure)
@@ -3264,7 +3268,7 @@ class Berth:
     def _has_offline_override(self, resource, session, claimed_at):
         return self._override_row(resource, session, claimed_at) is not None
 
-    def _settle_steward(self, resource, session, lease, offline_ok, renewal=False):
+    def _settle_steward(self, resource, session, lease, offline_ok, renewal=False, expect=None):
         """The lease is written (it crosses on this device's next head); read the view until it leaves
         pending, within confirm_wait_s (plus one second's grace; each read is given the time left, never less than
         the floor `_settle_read` computes, so the last read is not starved below the view's own cost).
@@ -3272,7 +3276,9 @@ class Berth:
         offline_ok keeps it unconfirmed and writes the delayed override naming the silent device. A
         refusal releases the lease, so a claim that did not hold never blocks anyone — except that a
         renew is released only when another device's lease holds it, never on a view it could not read
-        or confirm."""
+        or confirm. A caller that named the claim it renews (`expect`) is never given another one: where
+        a returning device would have an override withdrawn and the lane claimed anew, it is refused
+        and that claim is kept."""
         deadline = self.now() + self.confirm_wait_s + 1
         while True:
             view, err = self._settle_read(deadline)
@@ -3382,6 +3388,11 @@ class Berth:
                         and (not isinstance(overridden_seen, (int, float))
                              or current_seen > overridden_seen)):
                     device = verdict.get("device") or override_row.get("overrode")
+                    if expect is not None:
+                        self.override_wait = {"override_at_ms": verdict.get("override_at"),
+                                              "claimed_at": lease.get("claimed_at")}
+                        return False, None, (f"{reason} — override on the record; {device} is back, and only a "
+                                             f"new claim could withdraw it: the expected claim is kept as it is")
                     self._release(resource, session,
                                   reason=f"steward: {device} is back: override withdrawn",
                                   expected_claimed_at=lease.get("claimed_at"))

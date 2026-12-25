@@ -2156,6 +2156,16 @@ class LeaseClassTest(unittest.TestCase):
         self.assertEqual(self.berth.raw_lease("mesh"), before)
         self.assertEqual(self.rows(), rows)
 
+    def test_another_sessions_lease_is_never_read_as_the_expected_claim(self):
+        self.berth.moor("other")
+        theirs = self.berth.claim("mesh", "other", ttl_s=60)[1]["claimed_at"]
+        code, _, err = self.expect_cli("--expect", "none")
+        self.assertEqual(code, 3)
+        self.assertIn("held by other", err)
+        code, _, err = self.expect_cli("--expect", str(theirs))
+        self.assertEqual(code, 3)
+        self.assertIn(f"expected {theirs}, this session holds none", err)
+
     def test_an_expected_claim_that_is_gone_is_not_taken_anew(self):
         first = self.berth.claim("mesh", "dev", ttl_s=60)[1]["claimed_at"]
         self.berth.release("mesh", "dev")
@@ -4633,6 +4643,46 @@ class StewardClaimTest(unittest.TestCase):
         override = self.rows("override")[-1]
         self.assertNotIn("superseded", _NS["_fmt_ledger"](override))
         self.assertIsNotNone(self.berth._override_row("dev-integration", "codex-1", generation))
+
+    def test_a_returning_sibling_never_replaces_the_expected_claim(self):
+        override_at = NOW_MS + 120_000
+        self.views(view(), view(dev_integration=unconfirmed_a()),
+                   view(dev_integration=unconfirmed_a(override_at=override_at)))
+        self.assertFalse(self.claim(offline_ok=True, ttl_s=60)[0])
+        first = self.berth.who("dev-integration")["claimed_at"]
+        self.clock[0] += 0.001
+        returned = unconfirmed_a(last_seen=NOW_MS - 1_000)
+        self.views(view(dev_integration=returned), view(dev_integration=returned),
+                   view(), view(dev_integration=effective()))
+        ok, _, reason, _ = self.claim(offline_ok=True, ttl_s=60, expect=first)
+        self.assertIs(ok, False)
+        self.assertIn(f"{DEVICE_A} is back, and only a new claim could withdraw it", reason)
+        self.assertEqual(self.berth.who("dev-integration")["claimed_at"], first)
+        self.assertEqual(self.rows("release"), [])
+
+    def slip_in_after_the_first_look(self):
+        """A claim by hand of the same session, made after the free lane was read and before the lock."""
+        look = self.berth._steward_precheck
+        def precheck(resource, session, klass):
+            answer = look(resource, session, klass)
+            with self.berth._locked():
+                self.berth._claim_locked(resource, session, "by hand", 60, 60, "verify", None, False)
+            return answer
+        return mock.patch.object(self.berth, "_steward_precheck", precheck)
+
+    def test_a_claim_that_slipped_in_is_called_renewed_and_never_released_as_new(self):
+        self.views(view(), view(dev_integration=effective()))
+        with self.slip_in_after_the_first_look():
+            ok, _, reason, _ = self.claim(ttl_s=60)
+        self.assertEqual((ok, reason), (True, "renewed"))
+        self.berth.release("dev-integration", "codex-1")
+        released = len(self.rows("release"))
+        self.views(view(), view(dev_integration=unconfirmed_a()))
+        with self.slip_in_after_the_first_look():
+            ok, _, reason, _ = self.claim(ttl_s=60)
+        self.assertIs(ok, False, reason)
+        self.assertIsNotNone(self.berth.who("dev-integration"))
+        self.assertEqual(len(self.rows("release")), released)
 
     def test_a_returning_sibling_withdraws_the_override_and_claims_on_acknowledgement(self):
         override_at = NOW_MS + 120_000
