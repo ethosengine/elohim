@@ -248,5 +248,47 @@ rc=0
 HEALS_AT=4 bash "$DRIVER" --happ "$HAPP" --peers a=http://a,b=http://b,c=http://c,d=http://d --apply --all-apps --json > "$ROOT/settle.json" 2>/dev/null || rc=$?
 [ "$rc" -eq 1 ] && [ "$(grep -c '^sleep' "$CALLS")" -eq 3 ] || fail "a roll waited for more than three peers"
 
-echo 'fleet-coordswap: a second look after the next pass, large report, role-error refusal, first-peer stop, clean apply, all-apps, and stranded hosted apps passed'
+# A peer that took the bundle and then goes away for a moment is waited for, and
+# the peers behind it are reached. A curl that fails is what the driver sees.
+curl() {
+  local url="${!#}" apply=false peer n
+  case "$url" in *'apply=true'*) apply=true ;; esac
+  peer="${url#http://}"; peer="${peer%%/*}"
+  printf '%s %s\n' "$peer" "$apply" >> "$CALLS"
+  n="$(grep -c "^$peer false" "$CALLS" || true)"
+  if [ "$peer" = one ] && [ "$apply" = false ] && [ "$n" -gt 1 ]; then
+    if [ "$n" -le "$((1 + AWAY))" ]; then
+      echo 'curl: (56) Recv failure: Connection reset by peer' >&2
+      return 56
+    fi
+    printf '%s\n200' "$(cat "$ROOT/one-false-after.json")"
+    return 0
+  fi
+  printf '%s\n200' "$(cat "$ROOT/$peer-$apply.json")"
+}
+export -f curl
+printf '%s' '{"appId":"elohim","apply":false,"roles":[{"role":"lamad","drifted":true,"applied":false,"error":null}],"driftedCount":1,"appliedCount":0}' > "$ROOT/one-false.json"
+printf '%s' "$applied" > "$ROOT/one-true.json"
+printf '%s' "$clean" > "$ROOT/one-false-after.json"
+printf '%s' "$clean" > "$ROOT/two-false.json"
+: > "$CALLS"
+AWAY=2 bash "$DRIVER" --happ "$HAPP" --peers one=http://one,two=http://two --apply --json > "$ROOT/away.json" 2>/dev/null \
+  || fail "a peer that came back stopped the rollout"
+[ "$(cat "$CALLS")" = $'one false\none true\none false\nsleep 30\none false\nsleep 30\none false\ntwo false' ] \
+  || fail "the returning peer was not waited for, or was applied to twice: $(cat "$CALLS")"
+jq -e '.[0].verdict == "updated" and .[1].verdict == "up-to-date"' "$ROOT/away.json" >/dev/null \
+  || fail "the returning peer was not reported as updated"
+
+# One that never comes back still stops the rollout, after a bounded wait.
+: > "$CALLS"
+set +e
+AWAY=99 bash "$DRIVER" --happ "$HAPP" --peers one=http://one,two=http://two --apply --json > "$ROOT/gone.json" 2>/dev/null
+rc=$?
+set -e
+[ "$rc" -eq 1 ] || fail "a peer that stayed away returned $rc, expected 1"
+[ "$(grep -c '^sleep 30$' "$CALLS")" -eq 10 ] || fail "the wait for a peer that stays away is not bounded at ten"
+! grep -q '^two' "$CALLS" || fail "a peer that stayed away did not stop the rollout"
+jq -e '.[0].verdict == "failed-verify"' "$ROOT/gone.json" >/dev/null || fail "a peer that stayed away was not reported"
+
+echo 'fleet-coordswap: a returning peer, a second look after the next pass, large report, role-error refusal, first-peer stop, clean apply, all-apps, and stranded hosted apps passed'
 
