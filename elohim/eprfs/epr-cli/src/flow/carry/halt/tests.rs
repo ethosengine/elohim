@@ -210,7 +210,7 @@ fn a_marked_device_is_unknown_and_a_stop_lifted_long_ago_stays_lifted() {
     // Such a device answers that it has no head, for as long as that lasts.
     assert!(NOT_FOLDED.contains("cannot project its log"));
     assert_eq!(standing_of(&log, &table), []);
-    // Removed by hand, as the text says: what the numbers say does not bring the doubt back.
+    // Accepted by a person: what the numbers say does not bring the doubt back.
     table.channel.unsettled = Some(BTreeSet::new());
     table.channel.advertised.insert(A.into(), 8);
     assert_eq!(unknown(&table), []);
@@ -291,6 +291,52 @@ fn a_note_refuses_every_kind_that_always_crosses() {
             panic!("an event");
         };
         assert!(nothing.admits(&event));
+    }
+}
+
+/// What a person is told names the command, and no file to edit.
+#[test]
+fn a_doubt_that_a_person_may_accept_names_the_command_for_it() {
+    for told in [REFUSED_HERE, NOT_FOLDED] {
+        for named in ["`epr flow accept-doubt`", "`epr flow halt`", "ask"] {
+            assert!(told.contains(named), "{named}: {told}");
+        }
+        for by_hand in [
+            "remove",
+            "take it out",
+            "stop `epr peer serve`",
+            "unsettled",
+        ] {
+            assert!(!told.contains(by_hand), "{by_hand}: {told}");
+        }
+    }
+}
+
+/// The record of an accepted doubt crosses under no policy, also one that lists its kind, and nobody
+/// takes it for a stop, for a lift, or for the end of a grant.
+#[test]
+fn an_accepted_doubt_never_crosses_and_is_no_stop() {
+    let kinds = [DOUBT_ACCEPTED, "halt", "unhalt", "grant-end"];
+    let all = CrossingAllowList::new([(LANDING_MEASURE, kinds)], &ShapeRegistry::default());
+    let halt = halt_of("one", None);
+    for kind in kinds {
+        let slots = [
+            format!("reason:{kind}"),
+            "measure:dev-landing@1".into(),
+            "env:why=asked there".into(),
+        ];
+        let slots = slots.each_ref().map(String::as_str);
+        let (_, written) = event(halt.0, &slots);
+        let here = without_measure(written.clone());
+        let admitted = |record: &FlowRecord| match record {
+            FlowRecord::Event(event) => all.admits(event),
+            _ => panic!("an event"),
+        };
+        assert!(admitted(&written), "{kind}");
+        assert!(!admitted(&here), "{kind}");
+        let here = (here.cid().unwrap(), here);
+        assert_eq!(stands(std::slice::from_ref(&here)), Vec::<String>::new());
+        assert_eq!(stands(&[halt.clone(), here]), [halt.0.to_string()]);
     }
 }
 

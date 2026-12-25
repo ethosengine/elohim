@@ -1,4 +1,4 @@
-//! `epr flow halt`, `halts` and `unhalt`: a stop on peer landing that any of a person's devices can
+//! `epr flow halt`, `halts`, `unhalt` and `accept-doubt`: a stop on peer landing that any of a person's devices can
 //! pull, and the one reading of it that `admit-update` asks before it admits anything.
 //!
 //! A `halt` is a `dev-landing@1` event on the repository. An `unhalt` is one on the halt's own CID,
@@ -15,8 +15,12 @@
 //! Even a whole fold counts records that an unfinished fold of another root left. So nothing is
 //! clear until each admitted device whose records were folded, or that named another root, has
 //! itself said that the root recorded here is its latest. `epr peer serve` asks, and keeps the
-//! devices that have not said so in `channel.unsettled` of the head table. Only a device that a
-//! person took out of that list may never have said it.
+//! devices that have not said so in `channel.unsettled` of the head table. Only a device whose doubt
+//! a person accepted may never have said it.
+//!
+//! `accept-doubt` is that act. It asks the running `epr peer serve` to take away the mark of one
+//! device, and its refused and quarantined records, exactly as they were shown. It ends no stop. Its
+//! record names no measure, so it crosses under no policy and no reader takes it for a stop.
 //!
 //! Two pure readings decide, over records already read, so a caller can run them under a lock just
 //! before a ref moves: [`standing`] and [`view`]. Read the head table before the log: a log read
@@ -33,8 +37,9 @@
 //!   its head table was lost too, or since it announced 1,024 more roots; then it confirms a root
 //!   that lacks the stop.
 //! - A head table that was lost, or put back from an older copy, has lost its marks as well.
-//! - An unhalt asks for a terminal and a typed code. A program can drive a terminal, and any program
-//!   that can write the log can append either record, so neither proves that a person acted.
+//! - An unhalt and an accepted doubt ask for a terminal and a typed code. A program can drive a
+//!   terminal, and any program that can write the log or the head table can do without, so neither
+//!   proves that a person acted.
 //! - Ordinary pushes, gates, hooks and the mirror push never ask.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -49,8 +54,10 @@ use cid::Cid;
 use elohim_epr_rea::store::FlowRecordPrefix;
 use elohim_epr_rea::{FlowEvent, FlowRecord, FlowStore, ReaVerb};
 use eprfs_peer::{
-    slots, via_device, CrossingAllowList, FoldCoverageState, HeadTable, LeaseStore, Rules,
-    ShapeRegistry, LANDING_MEASURE, VIA_SLOT,
+    accept_queue_dir, ensure_queue_dir, fetch_done_path, fetch_request_path, read_queue_file,
+    slots, via_device, write_queue_file, AcceptAnswer, AcceptRequest, CrossingAllowList,
+    FetchRequest, FoldCoverageState, HeadTable, InDoubt, LeaseStore, Rules, ShapeRegistry,
+    LANDING_MEASURE, VIA_SLOT,
 };
 use serde::Serialize;
 
@@ -77,6 +84,13 @@ pub(in crate::flow) const UNHALT_USAGE: &str =
     (lift one stop, by the CID `epr flow halts` prints; asks at a terminal for a typed code, which \
     does not prove that a person acted; exit 0, 3 and 2 as for halt)";
 
+pub(in crate::flow) const ACCEPT_DOUBT_USAGE: &str =
+    "epr flow accept-doubt <device> --why <one line> [--json] \
+    (accept that this device may lack a record of that one, by the did `epr flow halts` prints, after \
+    you asked there whether it pulled a stop; asks at a terminal for a typed code, which does not \
+    prove that a person acted; `epr peer serve` must run; exit 0 accepted, 2 nothing accepted, 1 \
+    `epr peer serve` took it and did not answer)";
+
 pub(in crate::flow) const GRANT_END_USAGE: &str =
     "epr flow grant-end <grant-cid> --why <one line> [--json] \
     (end one landing grant for good, by the CID its record or its commitment has; exit 0, 3 and 2 as \
@@ -85,11 +99,16 @@ pub(in crate::flow) const GRANT_END_USAGE: &str =
 /// The kind of the event that gives one device leave to land.
 pub(super) const LANDING_GRANT: &str = "landing-grant";
 
+/// The kind of the event that says who accepted a doubt, and when.
+const DOUBT_ACCEPTED: &str = "doubt-accepted";
+
 const HALTED: u8 = 3;
 const NOT_SENT: u8 = 3;
 const UNKNOWN: u8 = 1;
 const WHY_MAX: usize = 500;
 const TYPED: usize = 8;
+/// How long `epr peer serve` has to answer a request. Its tick can wait for probes of 5 s each.
+const ACCEPT_WAIT: Duration = Duration::from_secs(20);
 
 const NO_ROSTER: &str =
     "this workspace stands on no roster, so it cannot say which devices to hear";
@@ -102,14 +121,13 @@ const NO_POLICY: &str = "the pool policy this device uses cannot be read, or nam
     file `epr peer serve` loaded; put that file right, or restart it with a good one";
 const REFUSED_HERE: &str = "a record of its was refused or quarantined here, and `nacks` in this \
     device's heads.json lists it. Look at it, on that device or, if quarantined, in `quarantine` \
-    beside heads.json. While that device still offers it, do not take it out of `nacks`: that only \
-    hides the doubt until the device's next record, and then it is back, until this device's rules \
-    admit it. A refused one then clears by itself \
-    when `epr peer serve` next folds from that device. One that device no longer offers, or a \
-    quarantined one this epr can read by now, stays until a person at this device acts: stop \
-    `epr peer serve`, remove its CID from `nacks` and nothing else, start it again. The record itself \
-    may not be offered again, so first ask at that device whether it was a stop; if it was, or nobody \
-    can say, record your own with `epr flow halt`";
+    beside heads.json. A refused one clears by itself when this device's rules admit it and \
+    `epr peer serve` next folds from that device. One that device no longer offers, or a \
+    quarantined one this epr can read by now, stays until a person at this device acts. The record \
+    itself may not be offered again, so first ask at that device whether it was a stop. If it was, or \
+    nobody can say, record your own with `epr flow halt`. If it was not, run `epr flow accept-doubt` \
+    with that device. While that device still offers the record, that helps only until this device \
+    next hears from it: then the doubt is back";
 const NOT_FOLDED: &str = "this device may lack a record of its: it has not yet said that the \
     last root folded here is its latest. (1) Turn that device on and let both hear each other, with \
     `epr peer serve` running on both: this ends it, usually within a minute. (2) If it is on and \
@@ -117,10 +135,9 @@ const NOT_FOLDED: &str = "this device may lack a record of its: it has not yet s
     admit this device, it cannot project its log (`epr peer status` there says NOT PROJECTING), or \
     this device cannot open a connection to it. (3) If it is lost or will be away for long, take it off the roster; its own stops \
     here still count. (4) If it stays admitted and cannot come back soon, ask its user whether it \
-    pulled a stop. If yes, or if nobody knows, run `epr flow halt` here. Then stop `epr peer \
-    serve`, remove that device and nothing else from `channel.unsettled` in this device's \
-    heads.json, and start it again. That accepts only what was heard so far: its next new root \
-    brings the doubt back";
+    pulled a stop. If yes, or if nobody knows, run `epr flow halt` here. If it did not, run \
+    `epr flow accept-doubt` with that device, while `epr peer serve` runs here. That accepts only what \
+    was heard so far: its next new root brings the doubt back";
 const OLD_SERVE: &str = "the `epr peer serve` that wrote this device's head table is older than this \
     epr and does not say which devices have confirmed what is folded here. Restart `epr peer serve` \
     with this epr; it takes about a minute";
@@ -388,19 +405,22 @@ pub(crate) fn view(
 fn unreadable(log: &LeaseStore, heads: &HeadTable, device: &str) -> Option<&'static str> {
     // `unrelated` holds only valid station records. Their one measure is the station's, so none can
     // be a stop, which names the landing measure.
-    let nacked = heads.nacks.get(device).is_some_and(|nacks| {
-        !nacks.refused.is_subset(&nacks.unrelated) || !nacks.quarantined.is_empty()
-    });
-    if nacked {
+    let doubt = heads.in_doubt(device);
+    if doubt.has_records() {
         return Some(REFUSED_HERE);
     }
-    let Some(unsettled) = &heads.channel.unsettled else {
+    if heads.channel.unsettled.is_none() {
         return Some(OLD_SERVE);
-    };
+    }
     // The mark and no number: a number cannot say which root is in doubt.
-    if unsettled.contains(device) {
+    if doubt.unsettled {
         return Some(NOT_FOLDED);
     }
+    not_whole(log, heads, device)
+}
+
+/// Why the log does not hold what was folded from `device`. No person can accept that.
+fn not_whole(log: &LeaseStore, heads: &HeadTable, device: &str) -> Option<&'static str> {
     match heads.devices.get(device) {
         // Neither heard nor held is silence.
         None => log.holds_from(device).then_some(NEVER_WHOLE),
@@ -423,11 +443,7 @@ pub(super) fn reading(
     // A clock before 1970 hears nobody.
     let now_ms = u64::try_from(now.timestamp_millis()).unwrap_or(0);
     let mut view = view(indexed, heads, &others, now_ms, fold.freshness_s);
-    if heads
-        .store
-        .as_ref()
-        .is_some_and(|store| !store.log.is_file())
-    {
+    if log_is_gone(heads) {
         view.unknown.push(Unknown {
             device: None,
             cause: NO_LOG,
@@ -442,6 +458,11 @@ pub(super) fn reading(
         });
     }
     (standing(&log.records, indexed, heads, &others), view)
+}
+
+fn log_is_gone(heads: &HeadTable) -> bool {
+    let store = heads.store.as_ref();
+    store.is_some_and(|store| !store.log.is_file())
 }
 
 /// The flow log at `root` as it stands on disk, envelopes and all, since offsets and positions count
@@ -708,6 +729,17 @@ fn checked_why(raw: &str) -> FlowResult<&str> {
 
 /// Append one stop, lift or grant end to the store `fold` serves; `on` is what the last two name.
 fn append(fold: &DeviceFold, kind: &'static str, on: Option<Cid>, why: &str) -> FlowResult<Cid> {
+    append_with(fold, kind, on, why, Vec::new())
+}
+
+/// [`append`], with `more` said in the record. A [`DOUBT_ACCEPTED`] stays on this device.
+fn append_with(
+    fold: &DeviceFold,
+    kind: &'static str,
+    on: Option<Cid>,
+    why: &str,
+    more: Vec<(String, String)>,
+) -> FlowResult<Cid> {
     let root = fold.root.as_path();
     let receiver = repository_agent(root)?;
     let scope = repository_scope(root)?;
@@ -740,6 +772,7 @@ fn append(fold: &DeviceFold, kind: &'static str, on: Option<Cid>, why: &str) -> 
         on.unwrap_or(scope),
         Vec::new(),
         env.into_iter()
+            .chain(more)
             .chain(device.map(|device| ("device".to_string(), device.clone()))),
         &EventCommon {
             provider: &provider,
@@ -750,7 +783,21 @@ fn append(fold: &DeviceFold, kind: &'static str, on: Option<Cid>, why: &str) -> 
             attribution: &attribution,
         },
     );
-    append_crossing(&mut store, event)
+    if kind == DOUBT_ACCEPTED {
+        Ok(store.append(without_measure(event))?)
+    } else {
+        append_crossing(&mut store, event)
+    }
+}
+
+/// `record` as one that no policy, of whatever epr, lets cross: what crosses names one measure. No
+/// reader of the landing measure reads it either.
+fn without_measure(mut record: FlowRecord) -> FlowRecord {
+    if let FlowRecord::Event(event) = &mut record {
+        let slots = &mut event.classified_as;
+        slots.retain(|slot| !slot.starts_with(MEASURE_SLOT_PREFIX));
+    }
+    record
 }
 
 /// Append a stop, a lift or a grant end only when it crosses whatever the policy says. One that
@@ -897,6 +944,29 @@ pub(in crate::flow) fn run_halt(args: &[String]) -> FlowResult<ExitCode> {
     recorded(&fold.root, "halt", &cid).answer(global.json)
 }
 
+/// Show `shown` at the terminal, and go on only when the last characters of `id` are typed there.
+/// `called` is what `id` is, and `act` the act and what did not happen without it.
+fn ask_a_person(shown: &str, called: &str, id: &str, act: [&str; 2]) -> FlowResult<()> {
+    let [act, done] = act;
+    if !std::io::stdin().is_terminal() {
+        return Err(FlowError::InvalidArguments(format!(
+            "nothing was {done}: this asks at a terminal, and stdin is not one"
+        )));
+    }
+    let code = &id[id.len().saturating_sub(TYPED)..];
+    eprintln!("{shown}");
+    eprintln!("This asks for a person. It does not prove that one answered.");
+    eprint!("Type the last {TYPED} characters of {called} ({code}) to {act}: ");
+    let mut typed = String::new();
+    std::io::stdin().lock().read_line(&mut typed)?;
+    if typed.trim() != code {
+        return Err(FlowError::InvalidArguments(format!(
+            "nothing was {done}: the typed characters are not the last of {called}"
+        )));
+    }
+    Ok(())
+}
+
 /// `epr flow unhalt`.
 pub(in crate::flow) fn run_unhalt(args: &[String]) -> FlowResult<ExitCode> {
     let (global, rest) = parse_global(args)?;
@@ -926,25 +996,211 @@ pub(in crate::flow) fn run_unhalt(args: &[String]) -> FlowResult<ExitCode> {
     let cid = halt.cid.parse::<Cid>().map_err(|_| {
         FlowError::InvalidArguments(format!("`{target}` is not a content identifier"))
     })?;
-    if !std::io::stdin().is_terminal() {
-        return Err(FlowError::InvalidArguments(
-            "nothing was lifted: unhalt asks at a terminal, and stdin is not one".into(),
-        ));
-    }
-    let code = &halt.cid[halt.cid.len().saturating_sub(TYPED)..];
-    eprintln!("{}", line(&halt));
-    eprintln!("Lifting it lets peer landing go on once no other stop stands.");
-    eprintln!("This asks for a person. It does not prove that one answered.");
-    eprint!("Type the last {TYPED} characters of its CID ({code}) to lift it: ");
-    let mut typed = String::new();
-    std::io::stdin().lock().read_line(&mut typed)?;
-    if typed.trim() != code {
-        return Err(FlowError::InvalidArguments(
-            "nothing was lifted: the typed characters are not the halt's".into(),
-        ));
-    }
+    let shown = line(&halt) + "\nLifting it lets peer landing go on once no other stop stands.";
+    ask_a_person(&shown, "its CID", &halt.cid, ["lift it", "lifted"])?;
     let cid = append(&fold, "unhalt", Some(cid), why)?;
     recorded(&fold.root, "unhalt", &cid).answer(global.json)
+}
+
+/// What a person reads before they accept `doubt` about `device`.
+fn doubt_text(device: &str, doubt: &InDoubt) -> String {
+    let mut lines = vec![format!("in doubt: {device}")];
+    if doubt.unsettled {
+        lines.push(format!(
+            "  it has not said that the last root folded here is its latest; that root is {}",
+            root_text(doubt)
+        ));
+    }
+    for (how, cids) in [
+        ("refused", &doubt.refused),
+        ("quarantined", &doubt.quarantined),
+    ] {
+        lines.extend(
+            cids.iter()
+                .map(|cid| format!("  a record of its was {how} here: {cid}")),
+        );
+    }
+    lines.push(
+        "Ask at that device whether it pulled a stop. If it did, or if nobody knows, do not go on: \
+         run `epr flow halt` here instead.\n\
+         Accepting this takes away what is listed here and nothing heard later. It lifts no stop."
+            .into(),
+    );
+    lines.join("\n")
+}
+
+fn root_text(doubt: &InDoubt) -> String {
+    doubt
+        .root
+        .as_ref()
+        .map_or_else(|| "none".into(), ToString::to_string)
+}
+
+/// What the running `epr peer serve` made of a request.
+enum Took {
+    Accepted,
+    /// Nothing was changed, and why.
+    Refused(String),
+    /// It took the request and gave no answer.
+    Unanswered,
+}
+
+/// Leave `request` for `epr peer serve` and wait for its answer. What it has not taken by then is
+/// taken back, so that nothing is applied later unseen.
+fn ask_serve(request: &AcceptRequest) -> FlowResult<Took> {
+    let dir = crate::peer::peer_dir().map_err(|error| {
+        FlowError::Unavailable(format!("this device's peer directory: {error}"))
+    })?;
+    let queue = accept_queue_dir(&dir);
+    ensure_queue_dir(&queue)?;
+    let name = FetchRequest::fresh_nonce();
+    let (asked, done) = (
+        fetch_request_path(&queue, &name),
+        fetch_done_path(&queue, &name),
+    );
+    write_queue_file(&asked, request)?;
+    let mut deadline = Instant::now() + ACCEPT_WAIT;
+    let mut taken = false;
+    loop {
+        let answer = read_queue_file(&done)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<AcceptAnswer>(&bytes).ok());
+        if let Some(answer) = answer {
+            // Pruned by `epr peer serve` if it stays.
+            let _ = std::fs::remove_file(&done);
+            return Ok(answer.refused.map_or(Took::Accepted, Took::Refused));
+        }
+        if Instant::now() >= deadline {
+            if taken {
+                return Ok(Took::Unanswered);
+            }
+            if std::fs::remove_file(&asked).is_ok() {
+                return Ok(Took::Refused(format!(
+                    "`epr peer serve` did not take the request within {} s, and it was taken back. \
+                     Start `epr peer serve` with this epr and ask again",
+                    ACCEPT_WAIT.as_secs()
+                )));
+            }
+            // It was taken just now.
+            taken = true;
+            deadline = Instant::now() + ACCEPT_WAIT;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// What `accept-doubt` answers when the doubt is accepted.
+#[derive(Debug, Serialize)]
+struct AcceptedDoubt<'a> {
+    device: &'a str,
+    doubt: &'a InDoubt,
+    /// The record of it in this device's own log.
+    cid: String,
+}
+
+/// `epr flow accept-doubt`.
+pub(in crate::flow) fn run_accept_doubt(args: &[String]) -> FlowResult<ExitCode> {
+    let (global, rest) = parse_global(args)?;
+    if wants_help(&rest) {
+        println!("usage: {ACCEPT_DOUBT_USAGE}");
+        return Ok(ExitCode::SUCCESS);
+    }
+    let usage = || {
+        usage_error(
+            "accept-doubt needs one device and --why",
+            ACCEPT_DOUBT_USAGE,
+        )
+    };
+    let [device, flag, why] = rest.as_slice() else {
+        return Err(usage());
+    };
+    if flag != "--why" {
+        return Err(usage());
+    }
+    let why = checked_why(why)?;
+    let not_accepted =
+        |cause: &str| FlowError::Unavailable(format!("nothing was accepted: {cause}"));
+    // Before the table is read: what is heard from now on is not what is shown.
+    let shown = unix_ms();
+    let fold = read_fold(&global.root)?;
+    let heads = fold.heads.clone().unwrap_or_default();
+    if fold.me.is_none() {
+        return Err(not_accepted(NO_ROSTER));
+    }
+    if log_is_gone(&heads) {
+        return Err(not_accepted(NO_LOG));
+    }
+    if !fold.others().contains(&device.as_str()) {
+        return Err(not_accepted(
+            "the roster admits no other device with that did; `epr flow halts` prints the whole did of \
+             each device in doubt",
+        ));
+    }
+    if heads.channel.unsettled.is_none() {
+        return Err(not_accepted(OLD_SERVE));
+    }
+    let log = indexed(&read_log(&fold.root)?);
+    if let Some(cause) = not_whole(&log, &heads, device) {
+        return Err(not_accepted(cause));
+    }
+    let doubt = heads.in_doubt(device);
+    if !doubt.unsettled && !doubt.has_records() {
+        return Err(not_accepted("nothing is in doubt about that device"));
+    }
+    let store = served(&global.root)?;
+    ask_a_person(
+        &doubt_text(device, &doubt),
+        "its did",
+        device,
+        ["accept this", "accepted"],
+    )?;
+    // Before the request: no doubt is taken away without a record of who did it.
+    let joined = |cids: &BTreeSet<String>| cids.iter().cloned().collect::<Vec<_>>().join(",");
+    let more = [
+        ("doubted", device.clone()),
+        ("root", root_text(&doubt)),
+        ("unsettled", doubt.unsettled.to_string()),
+        ("refused", joined(&doubt.refused)),
+        ("quarantined", joined(&doubt.quarantined)),
+    ];
+    let more = more.map(|(key, value)| (key.to_string(), value)).to_vec();
+    let cid = append_with(&store, DOUBT_ACCEPTED, None, why, more)?.to_string();
+    let request = AcceptRequest {
+        device: device.clone(),
+        doubt,
+        shown,
+        asked: unix_ms(),
+    };
+    match ask_serve(&request)? {
+        Took::Accepted => {}
+        Took::Refused(why) => {
+            return Err(not_accepted(&format!(
+                "{why}. That you asked is recorded here as {cid}, and `epr flow halts` says what is in \
+                 doubt now"
+            )));
+        }
+        Took::Unanswered => {
+            eprintln!(
+                "`epr peer serve` took the request and did not answer; `epr flow halts` says whether \
+                 the doubt is gone. Recorded here as {cid}"
+            );
+            return Ok(ExitCode::from(UNKNOWN));
+        }
+    }
+    if global.json {
+        let accepted = AcceptedDoubt {
+            device,
+            doubt: &request.doubt,
+            cid,
+        };
+        println!("{}", serde_json::to_string_pretty(&accepted)?);
+    } else {
+        println!(
+            "accepted, and recorded on this device only: {cid}\nWhat {device} says next can bring the \
+             doubt back. `epr flow halts` says how peer landing stands"
+        );
+    }
+    Ok(ExitCode::SUCCESS)
 }
 
 /// The CID a grant end must name for the landing grant that `target` names in `records`: the

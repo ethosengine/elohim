@@ -1,4 +1,4 @@
-//! `epr flow halt`, `halts` and `unhalt` through the real binary, and the stop between two real
+//! `epr flow halt`, `halts`, `unhalt` and `accept-doubt` through the real binary, and the stop between two real
 //! peers. What `admit-update` answers is in `flow_carry_admit.rs`; the pure readings are in
 //! `src/flow/carry/halt/tests.rs`.
 //!
@@ -171,9 +171,18 @@ impl Device {
 
     /// `unhalt` with `typed` entered at a terminal.
     fn unhalt(&self, halt: &str, typed: &str) -> Output {
+        self.answered("unhalt", halt, typed)
+    }
+
+    /// `accept-doubt` with `typed` entered at a terminal.
+    fn accept_doubt(&self, device: &str, typed: &str) -> Output {
+        self.answered("accept-doubt", device, typed)
+    }
+
+    fn answered(&self, verb: &str, target: &str, typed: &str) -> Output {
         let (mut person, terminal) = terminal();
         let child = self
-            .command(&["flow", "unhalt", halt, "--why", "looked at it", "--json"])
+            .command(&["flow", verb, target, "--why", "looked at it", "--json"])
             .stdin(Stdio::from(terminal))
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -191,6 +200,39 @@ impl Device {
             .unwrap()
             .events()
             .unwrap()
+    }
+
+    /// The events that this command family writes. A running daemon adds one of its own.
+    fn of_landing(&self) -> Vec<(Cid, FlowEvent)> {
+        let mut events = self.events();
+        events.retain(|(_, event)| {
+            ["halt", "unhalt", "doubt-accepted"]
+                .iter()
+                .any(|kind| event.classified_as.contains(&format!("reason:{kind}")))
+        });
+        events
+    }
+
+    /// Change the head table as a daemon would leave it.
+    fn edit_table(&self, edit: impl FnOnce(&mut HeadTable)) {
+        let mut table = HeadTable::load(&self.peer_dir()).unwrap();
+        edit(&mut table);
+        table.save(&self.peer_dir()).unwrap();
+    }
+
+    fn is_marked(&self, other: &Device) -> bool {
+        let table = HeadTable::load(&self.peer_dir()).unwrap();
+        table
+            .channel
+            .unsettled
+            .unwrap()
+            .contains(&other.key.did_key())
+    }
+
+    /// What waits for `epr peer serve` or was answered by it.
+    fn requests(&self) -> usize {
+        std::fs::read_dir(eprfs_peer::accept_queue_dir(&self.peer_dir()))
+            .map_or(0, |entries| entries.count())
     }
 
     /// `epr flow fold` of `root` from `other`, which serves at `port`.
@@ -784,4 +826,204 @@ fn a_halt_reaches_the_other_device_which_may_lift_it() {
     let (exit, sent) = a.halt("pulled while both are heard");
     assert_eq!(exit, 0, "{sent:#}");
     assert_eq!(sent["notHeard"], Value::Array(Vec::new()));
+}
+
+/// A stop stands here and another device is in doubt. The doubt can be accepted, by a person who types
+/// the code, and the stop still stands.
+#[test]
+fn an_accepted_doubt_is_recorded_here_only_and_lifts_no_stop() {
+    let (_keys, a, b) = household();
+    let [pa, pb] = two_ports();
+    a.served(false);
+    let did = b.key.did_key();
+    a.edit_table(|table| table.channel.unsettled = Some([did.clone()].into()));
+    let _a_serves = a.serve(pa, &b, pb);
+    let (_, halt) = a.halt("a red ref moved");
+
+    let piped = a.epr(&["flow", "accept-doubt", &did, "--why", "asked there"]);
+    assert_eq!(code(&piped), 2, "{}", said(&piped));
+    assert!(said(&piped).contains("terminal"), "{}", said(&piped));
+    let mistyped = a.accept_doubt(&did, "nonsense");
+    assert_eq!(code(&mistyped), 2, "{}", said(&mistyped));
+    assert_eq!(a.of_landing().len(), 1, "nothing was recorded");
+    assert_eq!(a.requests(), 0, "nothing was asked");
+    assert!(a.is_marked(&b));
+
+    let accepted = a.accept_doubt(&did, last(&did));
+    assert_eq!(code(&accepted), 0, "{}", said(&accepted));
+    for told in [
+        &did,
+        "that root is none",
+        "whether it pulled a stop",
+        "run `epr flow halt` here instead",
+        "does not prove",
+    ] {
+        let shown = String::from_utf8_lossy(&accepted.stderr);
+        assert!(shown.contains(told), "{told}: {shown}");
+    }
+    assert!(!a.is_marked(&b));
+    assert_eq!(a.requests(), 0);
+    let (exit, halts) = a.halts();
+    assert_eq!((exit, &halts["answer"]), (3, &"halted".into()), "{halts:#}");
+    assert_eq!(halts["halts"][0]["cid"], halt["cid"]);
+    assert_eq!(halts["unknown"], json!([]));
+
+    let (cid, event) = a.of_landing().pop().unwrap();
+    assert_eq!(answer(&accepted)["cid"], cid.to_string());
+    assert_eq!(event.provider.0, "human:matthew");
+    let doubted = format!("env:doubted={did}");
+    for slot in ["reason:doubt-accepted", "env:why=looked at it", &doubted] {
+        assert!(
+            event.classified_as.iter().any(|held| held == slot),
+            "{slot}"
+        );
+    }
+    // Nothing is in doubt any more.
+    assert_eq!(code(&a.accept_doubt(&did, last(&did))), 2);
+
+    // B folds the stop, which is older, and never the other record.
+    let _b_serves = b.serve(pb, &a, pa);
+    until("B holds A's stop", || (b.halts().0 == 3).then_some(()));
+    a.halt("a later record");
+    until("B holds A's next stop", || {
+        (b.of_landing().len() == 2).then_some(())
+    });
+    let held = |event: &FlowEvent| event.classified_as.contains(&"reason:halt".to_string());
+    assert!(b.of_landing().iter().all(|(_, event)| held(event)));
+}
+
+/// Nothing may be applied later, when the person no longer looks. That they asked stays on record.
+#[test]
+fn a_doubt_is_not_accepted_while_no_daemon_runs() {
+    let (_keys, a, b) = household();
+    a.served(false);
+    let did = b.key.did_key();
+    a.edit_table(|table| table.channel.unsettled = Some([did.clone()].into()));
+    let out = a.accept_doubt(&did, last(&did));
+    assert_eq!(code(&out), 2, "{}", said(&out));
+    assert!(said(&out).contains("it was taken back"), "{}", said(&out));
+    assert_eq!(a.requests(), 0);
+    assert_eq!(a.events().len(), 1);
+    assert!(a.is_marked(&b));
+}
+
+/// A person can vouch for what a device did, and not for what this one failed to read.
+#[test]
+fn only_a_mark_or_a_refused_record_can_be_accepted() {
+    let (_keys, a, b) = household();
+    let did = b.key.did_key();
+    let refused = |cause: &str| {
+        let events = a.events().len();
+        let out = a.accept_doubt(&did, last(&did));
+        assert_eq!(code(&out), 2, "{cause}: {}", said(&out));
+        assert!(said(&out).contains(cause), "{cause}: {}", said(&out));
+        assert_eq!(a.events().len(), events, "{cause}");
+    };
+    let row = |events| eprfs_peer::DeviceHead {
+        seq: 1,
+        root: eprfs_core::BlobCid::compute_bytes(b"a root"),
+        at: 1,
+        highest_at: None,
+        folded: Default::default(),
+        folded_at: 1,
+        events_folded: events,
+        nack: Default::default(),
+        coverage: Some(eprfs_peer::FoldCoverage {
+            events,
+            log_offset: 0,
+        }),
+    };
+    a.served(false);
+    refused("nothing is in doubt");
+    a.edit_table(|table| table.channel.unsettled = None);
+    refused("is older than this epr");
+    // A mark beside each of the others does not make it acceptable.
+    a.edit_table(|table| {
+        table.channel.unsettled = Some([did.clone()].into());
+        table.devices.insert(did.clone(), row(1));
+    });
+    refused("does not hold what its last fold");
+    a.edit_table(|table| {
+        table.devices.clear();
+    });
+    a.halt("a shape");
+    let mut folded = a.events().remove(0).1;
+    folded.classified_as.push(format!("via:{did}"));
+    SidecarFlowStore::open(a.root())
+        .unwrap()
+        .append(FlowRecord::Event(folded))
+        .unwrap();
+    refused("no whole fold of it is on record");
+    let stranger = "did:key:stranger";
+    let out = a.accept_doubt(stranger, last(stranger));
+    assert!(
+        said(&out).contains("admits no other device"),
+        "{}",
+        said(&out)
+    );
+    let log = a.root().join(LOG);
+    let kept = std::fs::read(&log).unwrap();
+    std::fs::remove_file(&log).unwrap();
+    let out = a.accept_doubt(&did, last(&did));
+    assert!(said(&out).contains("serves is gone"), "{}", said(&out));
+    assert!(!log.exists());
+    std::fs::write(&log, kept).unwrap();
+    std::fs::remove_dir_all(a.root().join(".eprfs/status/participants")).unwrap();
+    refused("stands on no roster");
+    assert_eq!(a.requests(), 0);
+}
+
+/// A pulled a stop while nobody heard it, and its log came back from a copy without it. The records
+/// before and after the stop are still there, with one fewer in all or with another in its place. A
+/// says it lost something, and B, which folds all that A has now, does not say that no stop stands.
+#[test]
+fn a_stop_lost_from_the_middle_of_a_log_leaves_both_devices_in_doubt() {
+    for replaced in [false, true] {
+        let (_keys, a, b) = household();
+        let [pa, pb] = two_ports();
+        {
+            let _a_serves = a.serve(pa, &b, pb);
+            let (_, first) = a.halt("the first");
+            a.halt("the one that is lost");
+            let first = text(&first, "cid");
+            let lifted = a.unhalt(first, last(first));
+            assert_eq!(code(&lifted), 3, "{}", said(&lifted));
+        }
+        let mut events: Vec<FlowEvent> = a.events().into_iter().map(|(_, event)| event).collect();
+        let is_lost = |event: &FlowEvent| {
+            let why = "env:why=the one that is lost".to_string();
+            event.classified_as.contains(&why)
+        };
+        let lost = events.iter().position(is_lost).unwrap();
+        assert!(0 < lost && lost + 1 < events.len());
+        if replaced {
+            let slots = &mut events[lost].classified_as;
+            slots.retain(|slot| !slot.starts_with("measure:"));
+        } else {
+            events.remove(lost);
+        }
+        let copy = TempDir::new().unwrap();
+        let mut store = SidecarFlowStore::open(copy.path()).unwrap();
+        for event in events {
+            store.append(FlowRecord::Event(event)).unwrap();
+        }
+        std::fs::copy(store.log_path(), a.root().join(LOG)).unwrap();
+
+        let _a_serves = a.serve(pa, &b, pb);
+        let _b_serves = b.serve(pb, &a, pa);
+        until("B has folded what A has left", || {
+            (b.of_landing().len() == 2).then_some(())
+        });
+        // Long enough for the table to say so, for B's question and for A's answer.
+        std::thread::sleep(Duration::from_secs(3));
+        for (device, about, cause) in [
+            (&a, Value::Null, "does not hold what this device announced"),
+            (&b, a.key.did_key().into(), "it has not yet said"),
+        ] {
+            let (exit, halts) = device.halts();
+            assert_eq!(exit, 1, "replaced: {replaced}: {halts:#}");
+            assert_eq!(halts["unknown"][0]["device"], about, "{halts:#}");
+            assert!(text(&halts["unknown"][0], "cause").contains(cause));
+        }
+    }
 }

@@ -24,7 +24,8 @@
 //!
 //! A device whose records may be incomplete here is marked ([`Channel::doubt`]). It is asked for its
 //! latest head on its own tier, also on a task, and the mark goes only when that head names the root
-//! recorded here ([`Run::ask`], [`Run::answered`]). This device answers the same question with the
+//! recorded here ([`Run::ask`], [`Run::answered`]), or when a person accepts the doubt
+//! ([`Run::accept_queued`]). This device answers the same question with the
 //! head it announced in this run, and with none while it cannot project its log or that log lacks
 //! records it announced.
 //!
@@ -52,6 +53,7 @@ use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
 use url::Url;
 
+use crate::accept_doubt::{accept_queue_dir, AcceptAnswer, AcceptRequest, ACCEPT_WITHIN_MS};
 use crate::admission::{roster_rows_from_file, Admission};
 use crate::announce::{topic_for, Channel, HeadVerdict, REANNOUNCE_EVERY};
 use crate::blob_mount::{
@@ -1069,7 +1071,7 @@ fn is_private_copy(request: &std::path::Path) -> bool {
         .is_some_and(|request| request.conformance_copy)
 }
 
-/// The oldest-named queued fetch request in `queue` and its stem (`<key>-<nonce>`), one for a
+/// The oldest-named queued request in `queue` and its stem (`<key>-<nonce>`), one for a
 /// private copy only when no other waits: a `.json` entry, never an answer (`.done.json`). An
 /// entry that is not a regular file (a link, a FIFO, a device) is removed without being opened.
 fn next_request(
@@ -1092,7 +1094,7 @@ fn next_request(
             Ok(meta) if meta.file_type().is_file() => requests.push((path, stem.to_string())),
             _ => {
                 log(&format!(
-                    "fetch queue entry {name} is not a regular file; removed unread"
+                    "queue entry {name} is not a regular file; removed unread"
                 ));
                 let _ = std::fs::remove_file(&path);
             }
@@ -1788,10 +1790,11 @@ impl Run {
     /// confirm it.
     fn contradicted(&mut self, device: &str) -> Result<(), PeerError> {
         self.unclean(device);
-        if self.channel.is_unsettled(device) {
+        let marked = self.channel.is_unsettled(device);
+        self.channel.doubt(device);
+        if marked {
             return Ok(());
         }
-        self.channel.doubt(device);
         self.save()
     }
 
@@ -2214,6 +2217,7 @@ impl Run {
         self.reindex().await;
         self.record_serves();
         self.fetch_queued();
+        self.accept_queued()?;
         self.maintain_rejoins().await?;
         self.ask_due();
         #[cfg(feature = "testing")]
@@ -2964,8 +2968,71 @@ impl Run {
         self.fetch_task = Some((task, stem, for_request));
     }
 
+    /// Take the next request of `epr flow accept-doubt`, if any, apply or refuse it, and answer it.
+    /// The queue is read under the same conditions as the fetch queue. An error is a table that
+    /// cannot be saved; then nothing is answered.
+    fn accept_queued(&mut self) -> Result<(), PeerError> {
+        let queue = accept_queue_dir(&self.config.state_dir);
+        if !queue_dir_is_private(&queue) {
+            return Ok(());
+        }
+        let Some((path, stem)) = next_request(&queue, &*self.config.log) else {
+            return Ok(());
+        };
+        let read = read_queue_file(&path);
+        // The command takes a request back by removing it, and then nothing may be applied.
+        if std::fs::remove_file(&path).is_err() {
+            return Ok(());
+        }
+        let request = read.and_then(|bytes| {
+            serde_json::from_slice::<AcceptRequest>(&bytes).map_err(|e| e.to_string())
+        });
+        let (device, applied) = match &request {
+            Ok(request) => (request.device.as_str(), self.accept(request)),
+            Err(e) => ("a device", Err(format!("the request cannot be read: {e}"))),
+        };
+        let refused = applied.err();
+        match &refused {
+            None => {
+                self.save()?;
+                self.log(&format!("doubt about {device} accepted at this device"));
+            }
+            Some(why) => self.log(&format!("doubt about {device} not accepted: {why}")),
+        }
+        let done = fetch_done_path(&queue, &stem);
+        if let Err(e) = write_queue_file(&done, &AcceptAnswer { refused }) {
+            self.log(&format!("answer {} not written: {e}", done.display()));
+        }
+        Ok(())
+    }
+
+    /// Take away exactly the doubt that `request` names, or say why nothing was changed.
+    fn accept(&mut self, request: &AcceptRequest) -> Result<(), String> {
+        let device = &request.device;
+        let age = unix_ms().checked_sub(request.asked);
+        if age.is_none_or(|age| age > ACCEPT_WITHIN_MS) {
+            return Err("the request was not written within the last 60 s".into());
+        }
+        if !self.admitted(device) {
+            return Err("the roster does not admit that device".into());
+        }
+        // Its end would replace the index that is dropped below.
+        if self.in_flight.contains_key(device) {
+            return Err("records of that device are being folded now".into());
+        }
+        self.channel
+            .accept_doubt(device, &request.doubt, request.shown)?;
+        if request.doubt.has_records() {
+            // Projected as this device's nacks. And as after a restart, the next fold lists all that
+            // the device offers, so a record that is still refused comes back.
+            self.reproject = true;
+            self.held.remove(device);
+        }
+        Ok(())
+    }
+
     /// Remove answers and withdrawals older than [`QUEUE_RETAIN`] (nobody waits that long), at
-    /// most once per [`REANNOUNCE_EVERY`].
+    /// most once per [`REANNOUNCE_EVERY`]. The answers to `epr flow accept-doubt` too.
     fn prune_queue(&mut self, queue: &std::path::Path) {
         let now = Instant::now();
         if self
@@ -2975,10 +3042,11 @@ impl Run {
             return;
         }
         self.queue_pruned = Some(now);
-        let Ok(entries) = std::fs::read_dir(queue) else {
-            return;
-        };
-        for entry in entries.filter_map(Result::ok) {
+        let accepts = accept_queue_dir(&self.config.state_dir);
+        let queues = [queue, &accepts].into_iter();
+        let queues = queues.filter(|queue| queue_dir_is_private(queue));
+        let entries = queues.filter_map(|queue| std::fs::read_dir(queue).ok());
+        for entry in entries.flatten().filter_map(Result::ok) {
             let name = entry.file_name();
             let name = name.to_string_lossy();
             if !(name.ends_with(".done.json") || name.ends_with(".cancel")) {

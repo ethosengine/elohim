@@ -25,8 +25,8 @@ P = `elohim/eprfs/eprfs-peer/src`, C = `elohim/eprfs/epr-cli/src/flow`. B is the
 A "root" names one full state of A's channel. A "head" is A's signed message `{device, root, seq, at}`.
 
 **In short.** Keep a list of devices that are "not settled". A device goes on the list when it names a root that B has not recorded,
-and after every whole fold. It leaves the list in one way only: B asks A directly, and A says that its latest root is the one B holds
-whole. The question exists on the wire already (`TierRequest::Head`, P/tier.rs:171). Folding does not change. No wire change.
+and after every whole fold. It leaves the list by itself in one way only: B asks A directly, and A says that its latest root is the one
+B holds whole. A person at B can also accept the doubt (section 5). The question exists on the wire already (`TierRequest::Head`, P/tier.rs:171). Folding does not change. No wire change.
 
 ## 1. Today
 | Field in heads.json | Meaning | Written |
@@ -185,8 +185,24 @@ open: a settled device should be able to replace its statement.
    cannot project its log (`epr peer status` there says NOT PROJECTING), or this device cannot open a connection to it.
 3. If it is lost or will be away for long: take it off the roster. Its own stops here still count.
 4. If it stays admitted and cannot come back soon: ask its user whether it pulled a stop. If yes, or if nobody knows, run
-   `epr flow halt` here. Then stop `epr peer serve`, remove that device, and nothing else, from `channel.unsettled` in heads.json, and
-   start it again. This accepts only what was heard so far: the next new root, and the next whole fold, mark it again.
+   `epr flow halt` here. If it did not, run `epr flow accept-doubt <device> --why <one line>` here, while `epr peer serve` runs. This
+   accepts only what was heard so far: the next new root, and the next whole fold, mark it again.
+
+`accept-doubt` shows what is in doubt and asks for a typed code at a terminal, as `unhalt` does. That does not prove that a person
+answered. Then it writes down in this device's own log who accepted what, and leaves one request for the daemon. Only the daemon writes
+heads.json. It takes away the mark and the refused and quarantined records that were shown, and nothing else. It changes nothing when:
+- the recorded root, the mark or those records are no longer as they were shown;
+- that device gave any new reason for doubt since, or its records are being folded;
+- the daemon was started after the doubt was shown, or the request is older than 60 s.
+
+If no daemon takes the request within 20 s, the command takes it back. The record of it names no measure, so it crosses under no policy.
+It stays in the log also when the request was refused, because it is written first.
+
+After a record was accepted, the next head of that device is listed whole, as after a restart. So a record that is still offered and
+still refused is back at once, and that whole fold also marks the device again.
+
+Accepting a refused record also takes it off the list that this device sends to its sibling. So a stop that was refused here and then
+accepted reads `folded` on the device that pulled it. That was so with the edit by hand too, and it is why the person must ask there first.
 
 Step 4 does not help where records of the device are held and no whole fold is recorded (NEVER_WHOLE): there only 1 or 3 end it.
 
@@ -265,10 +281,14 @@ It lasts only while one of the last 1,024 announced roots names the old log, abo
   by the digest over all events that each `own_log` entry carries. Entries from before that field vouch only for their last event, so
   after the release this gap closes for later losses when the last of them has left `own_log`, about 21 hours at the usual pace.
   A record lost before the release is never found this way: the first digest is made over the log as it then is.
-- **Known limits of that check, open until the live switch** (second reading, 2026-12-25): an older daemon drops every digest when it
-  saves, so "no older daemon on any device" means none from before the commit that adds the digest; a digest written as `null` reads as
-  an entry from before the field; a log replaced by hand while the daemon runs, with the same length and time and no failed projection in
-  between, is not seen until a restart; and no test yet takes one lost middle record through the daemon and `halts` together.
+- **Accepted limits of that check** (second reading, 2026-12-25):
+  - An older daemon drops every digest when it saves. Accepted, because the switch needs one release on all devices anyway: that release
+    must not be older than the commit that adds the digest.
+  - A log replaced while the daemon runs, by one with the same length and the same time, and with no failed projection in between, is not
+    seen until a restart. Accepted, because it needs an edit by hand that also sets the time back. No program here does that.
+
+  Closed since: a digest written as `null` now reads as a lost log, and a test takes one lost middle record through the daemon and
+  `halts` together.
 - A fall back to an old daemon and forward again marks every device the table still knows, as a first start does. A device that only the
   mark named (it said "no head" and has no row, number or record here) is lost with the field, and reads clear while it is away. So no
   older daemon runs on any device after the switch.
@@ -296,8 +316,7 @@ It lasts only while one of the last 1,024 announced roots names the old log, abo
    good. It also weakens leases: with no coverage the lease reader counts every row (P/lease_view.rs:358, 387-396).
 
 ## Open choices for the steward
-1. A command for step 4 of section 5, with a typed code as for `unhalt`: about 80 lines. My advice: yes, before the switch, because a hand edit
-   is easy to get wrong. It records who accepted the doubt and when. The rule does not need it.
+None. The command for step 4 of section 5 is built: `epr flow accept-doubt`. It replaces the edit of heads.json by hand.
 
 ## Findings and what became of them
 | # | Finding | Outcome |
