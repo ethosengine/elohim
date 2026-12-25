@@ -816,7 +816,7 @@ impl Store {
         // Resolve for the host that builds epr only: unfiltered, an offline resolve needs every
         // platform's crates (android_system_properties, …) that no host build downloads, so cargo
         // exits 101 and every candidate reads as a dirty build of the whole tree.
-        let Some(host) = self.host_triple() else {
+        let Some(host) = self.host_triple(&CommandSpec::new("rustc", ["-vV"])) else {
             return vec![".".into()];
         };
         let manifest = repo.join("elohim/eprfs/Cargo.toml");
@@ -947,12 +947,9 @@ impl Store {
                     .last_change(repo, revision, &self.source_paths(repo))
                     .is_ok_and(|last| last == commit))
     }
-    /// The host target triple `rustc -vV` reports, or None when rustc cannot answer.
-    fn host_triple(&self) -> Option<String> {
-        let output = self
-            .run(&CommandSpec::new("rustc", ["-vV"]))
-            .ok()
-            .filter(|o| o.success)?;
+    /// The host target triple the `rustc -vV` of `probe` reports, or None when it cannot answer.
+    fn host_triple(&self, probe: &CommandSpec) -> Option<String> {
+        let output = self.run(probe).ok().filter(|o| o.success)?;
         output
             .stdout
             .lines()
@@ -1158,11 +1155,53 @@ impl Store {
                 }
             }
         }
+        let c_target = self.declared_c_target(&policy, repo, &env);
+        env.extend(c_target);
         env.insert("RUSTFLAGS".into(), Some(String::new()));
         env.insert(
             "CARGO_TARGET_DIR".into(),
             Some(target.to_string_lossy().into()),
         );
+        env
+    }
+    /// The C level pool-policy.json `declared_targets` sets for this host and epr's workspace, in
+    /// the variables gate-runner.mjs exports. Without them a sibling refuses the release, because
+    /// no evidence says its C runs there. Only epr: `cargo_dir` answers epr's workspace for a tool
+    /// that declares no manifest (brit), so any other tool could match a record not its own.
+    /// The host is the one the build's own rustc names: `toolchain` is the environment that picks it.
+    fn declared_c_target(
+        &self,
+        policy: &Value,
+        repo: &Path,
+        toolchain: &BTreeMap<String, Option<String>>,
+    ) -> BTreeMap<String, Option<String>> {
+        let mut env = BTreeMap::new();
+        let targets = &policy["declared_targets"];
+        if self.tool != "epr" || !targets.is_object() {
+            return env;
+        }
+        let mut probe = CommandSpec::new("rustc", ["-vV"]);
+        probe.env.clone_from(toolchain);
+        probe.cwd = Some(repo.join(self.cargo_dir()));
+        let Some(triple) = self.host_triple(&probe) else {
+            return env;
+        };
+        let target = &targets[triple.as_str()];
+        let covers = target["workspaces"]
+            .as_array()
+            .is_some_and(|workspaces| workspaces.iter().any(|dir| dir == self.cargo_dir()));
+        let Some(cflags) = target["cflags"].as_str().filter(|_| covers) else {
+            return env;
+        };
+        for (name, value) in target["env"].as_object().into_iter().flatten() {
+            if let Some(value) = value.as_str() {
+                env.insert(name.clone(), Some(value.into()));
+            }
+        }
+        let suffix = triple.replace('-', "_");
+        for language in ["CFLAGS", "CXXFLAGS"] {
+            env.insert(format!("{language}_{suffix}"), Some(cflags.into()));
+        }
         env
     }
 }

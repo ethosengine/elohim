@@ -13,11 +13,13 @@ const HERE = fileURLToPath(new URL('.', import.meta.url));
 const SOURCE = 'c'.repeat(40);
 const TRIPLE = 'x86_64-unknown-linux-gnu';
 const RELEASE = 'bafkrstubarkrelease';
+const OUTPUT = 'bafkrstubarkoutput';
 
 const LOG = `const { appendFileSync, writeFileSync, mkdirSync } = require('node:fs');
 const args = process.argv.slice(2);
 appendFileSync(process.env.STUB_LOG, JSON.stringify({ args, commit: process.env.ARK_SOURCE_COMMIT ?? null,
-  cflags: process.env.CFLAGS_x86_64_unknown_linux_gnu ?? null, install: process.env.RUSTUP_AUTO_INSTALL ?? null, path: process.env.PATH }) + '\\n');
+  leaked: Object.keys(process.env).filter(name => process.env[name].includes('fixture-credential')),
+  offline: process.env.CARGO_NET_OFFLINE ?? null, cflags: process.env.CFLAGS_x86_64_unknown_linux_gnu ?? null, install: process.env.RUSTUP_AUTO_INSTALL ?? null, path: process.env.PATH }) + '\\n');
 const value = flag => args[args.indexOf(flag) + 1];
 `;
 const STUB_EPR = `#!${process.execPath}
@@ -28,10 +30,10 @@ if (args[3] === 'source-state') {
     && !require('node:fs').existsSync(process.env.STUB_LOG + '.edited') }));
 } else if (args[3] === 'ingest') {
   if (process.env.STUB_STORE_REFUSES) { console.error('REFUSED source-mismatch: another commit'); process.exit(2); }
-  console.log(JSON.stringify({ cid: '${RELEASE}' }));
+  console.log(JSON.stringify({ cid: '${RELEASE}', bins: process.env.STUB_NAMES_NO_BIN ? undefined : { ark: '${OUTPUT}' } }));
 } else if (args[1] === 'describe') writeFileSync(value('--out'), '{}');
 else if (args[1] === 'key') console.log('bafkrstubinput');
-else if (args[1] === 'put') console.log(JSON.stringify({ crosses: true }));
+else if (args[1] === 'put') console.log(JSON.stringify({ output: process.env.STUB_PUT_OUTPUT ?? '${OUTPUT}', crosses: true }));
 `;
 const STUB_CARGO = `#!${process.execPath}
 ${LOG}
@@ -131,6 +133,7 @@ test('with the C baseline of the workspace declared the release is offered to th
   assert.equal(flag(put, '--release'), RELEASE);
   assert.equal(flag(put, '--release-bin'), 'ark');
   assert.equal(flag(put, '--commit'), head);
+  assert.equal(flag(put, '--expect-output'), OUTPUT, 'put may record only the ingested bytes');
   assert.ok(put.args.includes('--cross'));
   assert.equal(lines.at(-1), `[ark] release ${RELEASE} offered to this person's other devices`);
 });
@@ -154,6 +157,44 @@ test('ark is built and described under the fixed build PATH', t => {
   assert.deepEqual(['build', 'fetch', 'describe', 'key'].flatMap(under), Array(4).fill(fixed));
   assert.deepEqual(tools, [`rustc ${fixed}`, `c-baseline ${fixed}`]);
   assert.deepEqual(under('put'), [session]);
+});
+
+test('an ingest answer that names no bin pins no output, and the release is offered', t => {
+  const { calls, lines } = deliver(t, { workspaces: ['elohim/eprfs', 'elohim'], env: { STUB_NAMES_NO_BIN: '1' } });
+  assert.equal(calls.find(call => call.args[1] === 'put').args.includes('--expect-output'), false);
+  assert.equal(lines.at(-1), `[ark] release ${RELEASE} offered to this person's other devices`);
+});
+
+test('an offline device stays offline, and a put of other bytes is not reported as an offer', t => {
+  const offline = deliver(t, { workspaces: ['elohim/eprfs', 'elohim'], env: { CARGO_NET_OFFLINE: 'true' } });
+  const seen = name => offline.calls.filter(call => call.args[0] === name || call.args[1] === name).map(call => call.offline);
+  assert.deepEqual([...seen('build'), ...seen('fetch')], ['true', 'true']);
+  assert.deepEqual([...seen('key'), ...seen('put')], [null, null]);
+  assert.equal(offline.lines.at(-1), `[ark] release ${RELEASE} offered to this person's other devices`);
+  const other = deliver(t, { workspaces: ['elohim/eprfs', 'elohim'], env: { STUB_PUT_OUTPUT: 'bafkrother' } });
+  assert.match(other.lines.at(-1), /not offered .*put recorded bafkrother, not the ingested/);
+});
+
+test('both producers keep the same build variables', () => {
+  const block = name => /\n# Only the CARGO_\* and RUST\*[^]*?\ndone\n/.exec(readFileSync(join(HERE, name), 'utf8'))?.[0];
+  assert.ok(block('ark-deliver.sh'));
+  assert.equal(block('ark-deliver.sh'), block('eprfs-produce.sh'));
+});
+
+// Row 327: the method records CARGO_* and RUST* values, and this person's other devices can read it.
+test('a registry credential reaches neither the method nor any command, and the release is offered', t => {
+  const { calls, lines } = deliver(t, { workspaces: ['elohim/eprfs', 'elohim'],
+    env: { CARGO_REGISTRY_TOKEN: 'fixture-credential', CARGO_REGISTRY_PASSWORD: 'fixture-credential',
+      RUST_UPLOAD_TOKEN: 'fixture-credential', CARGO_HTTP_PROXY: 'http://user:fixture-credential@proxy.invalid:8080',
+      CARGO_REGISTRIES_X_KEY: 'fixture-credential', RUST_STYLE_TRIAL: '1', CARGO_PROFILE_DEV_DEBUG: '0' } });
+  assert.equal(calls.some(call => call.args.some(arg =>
+    /fixture-credential|CARGO_REGISTRY_|RUST_UPLOAD_TOKEN|CARGO_HTTP_PROXY/.test(arg))), false);
+  assert.deepEqual(calls.flatMap(call => call.leaked), [], 'no command inherits a credential');
+  const describe = calls.find(call => call.args[1] === 'describe');
+  assert.deepEqual(describe.args.filter(arg => /^(CARGO_|RUST)/.test(arg)), ['CARGO_PROFILE_DEV_DEBUG=0']);
+  assert.ok(lines.some(line => /^\[ark\] build variables unset and not recorded: .*CARGO_REGISTRIES_X_KEY/.test(line)));
+  assert.equal(lines.some(line => line.includes('fixture-credential')), false);
+  assert.equal(lines.at(-1), `[ark] release ${RELEASE} offered to this person's other devices`);
 });
 
 for (const [name, options, said] of [

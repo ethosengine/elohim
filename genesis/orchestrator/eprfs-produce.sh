@@ -13,7 +13,8 @@
 # of epr and bin-launch it runs `epr artifact describe` and `epr artifact key` against this tested
 # checkout, then annotates that already-held release in place with those keys labelled as producer
 # annotations outside rcid. Only then does it run `epr artifact put --release <ingested release> --release-bin
-# <bin> --cross` on the gate's own bytes in $CARGO_TARGET_DIR/debug. No second build: the method
+# <bin> --cross` on the gate's own bytes in $CARGO_TARGET_DIR/debug, and put refuses bytes that are
+# not the ingested ones (--expect-output). No second build: the method
 # records the environment the gate's build ran under, and `put` re-checks that this process's
 # environment is that record.
 # Under a declared target the build is replayed once with --message-format=json (a no-op over its
@@ -35,6 +36,24 @@
 set -uo pipefail
 # This script's own rustc, cargo and `describe` never download a toolchain.
 export RUSTUP_AUTO_INSTALL=0
+# Only the CARGO_* and RUST* variables that can change the bytes, or that say where and how fast a
+# build runs, stay set here. The method below records the first kind, and this person's other
+# devices can read it, so no credential, address or name of this session may reach it. A name that
+# is in no list is unset and named in one line, never with its value.
+dropped=()
+for name in $(compgen -e); do
+  case "$name" in
+    CARGO_HOME | RUSTUP_HOME | CARGO_TARGET_DIR | CARGO_BUILD_JOBS | RUST_TEST_THREADS | RUST_BACKTRACE | RUST_LOG | RUSTUP_AUTO_INSTALL) ;;
+    CARGO_NET_OFFLINE | CARGO_BUILD_BUILD_DIR) ;;
+    RUSTFLAGS | RUSTC | RUSTC_WRAPPER | RUSTC_WORKSPACE_WRAPPER | RUSTC_BOOTSTRAP | RUSTUP_TOOLCHAIN) ;;
+    CARGO_ENCODED_RUSTFLAGS | CARGO_INCREMENTAL | CARGO_PROFILE_*) ;;
+    CARGO_BUILD_RUSTC | CARGO_BUILD_RUSTC_WRAPPER | CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER | CARGO_BUILD_RUSTFLAGS | CARGO_BUILD_TARGET | CARGO_BUILD_INCREMENTAL) ;;
+    CARGO_TARGET_*_RUSTFLAGS | CARGO_TARGET_*_LINKER) ;;
+    CARGO_TARGET_POOL_* | RUST_STYLE_*) unset "$name" ;;
+    CARGO_* | RUST*) unset "$name" && dropped+=("$name") ;;
+  esac
+done
+((${#dropped[@]} == 0)) || echo "[gate] epr producer: build variables unset and not recorded: ${dropped[*]}"
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 # shellcheck source=genesis/orchestrator/native-build-path.sh
@@ -87,6 +106,12 @@ head="$(git -C "$repo" rev-parse HEAD 2>/dev/null)" || skip "HEAD does not resol
   || skip "HEAD ${head:0:12} is not the tested head ${tested_head:0:12}"
 release="$(json_field "$ingest_json" 'd.get("cid") or d.get("rcid")')"
 [[ -n "$release" ]] || skip "no release was ingested"
+# The two bins are one release: neither is put unless the store holds both.
+declare -A ingested
+for bin in "${bins[@]}"; do
+  ingested[$bin]="$(json_field "$ingest_json" "d[\"bins\"][\"$bin\"]")"
+  [[ -n "${ingested[$bin]}" ]] || skip "the ingested release names no $bin"
+done
 [[ -x "$epr" ]] || skip "$epr is not executable"
 [[ -f "$repo/${sources%%#*}" ]] || skip "${sources%%#*} is not in the checkout"
 
@@ -161,6 +186,7 @@ while IFS= read -r name; do
   case "$name" in
     CARGO_HOME | RUSTUP_HOME | CARGO_TARGET_DIR | CARGO_BUILD_JOBS | RUST_TEST_THREADS | RUST_BACKTRACE | RUST_LOG | RUSTUP_AUTO_INSTALL) ;;
     RUSTFLAGS) ;;
+    CARGO_NET_OFFLINE | CARGO_BUILD_BUILD_DIR) ;;
     CARGO_* | RUST*) recorded+=(--env "$name=${!name}") ;;
     CFLAGS_x86_64_unknown_linux_gnu | CXXFLAGS_x86_64_unknown_linux_gnu) recorded+=(--env "$name=${!name}") ;;
   esac
@@ -188,6 +214,12 @@ if ((${#declared[@]})); then
   evidence=(--build-messages "$messages")
 fi
 
+# describe resolves the whole locked workspace offline, and building the two bins alone fetched only
+# their crates. The network is asked only when one is missing, and never under CARGO_NET_OFFLINE.
+fetch=(env PATH="$build_path" cargo fetch --locked --target "$host_triple")
+(cd "$repo/elohim/eprfs" && { "${fetch[@]}" --offline || "${fetch[@]}"; }) >"$out/fetch.err" 2>&1 \
+  || skip "cargo fetch failed: $(tail -n 1 "$out/fetch.err" | cut -c1-240)"
+
 annotate_release=true
 head_before_keys="$(git -C "$repo" rev-parse HEAD 2>/dev/null)" || head_before_keys=""
 if [[ -z "$head_before_keys" || "$head_before_keys" != "$tested_head" ]]; then
@@ -195,10 +227,10 @@ if [[ -z "$head_before_keys" || "$head_before_keys" != "$tested_head" ]]; then
   annotate_release=false
 fi
 
-# RUSTUP_AUTO_INSTALL changes no byte, so the method does not record it and every sibling keeps the
-# same derivation key. `key` and `put` refuse an unrecorded RUST* variable, so they run without it;
+# These three change no byte, so the method does not record them and every sibling keeps the same
+# derivation key. `key` and `put` refuse an unrecorded CARGO_* or RUST* variable, so they run without;
 # the pin has just answered rustc and `describe` under the guard.
-unguarded=(env -u RUSTUP_AUTO_INSTALL)
+unguarded=(env -u RUSTUP_AUTO_INSTALL -u CARGO_NET_OFFLINE -u CARGO_BUILD_BUILD_DIR)
 
 declare -A input
 for bin in "${bins[@]}"; do
@@ -235,21 +267,19 @@ if [[ "$annotate_release" == true ]] && ! annotated="$("$epr" bin --tool epr ann
 $(cat "$out/annotate.err")"))"
 fi
 
-declare -A output
 for bin in "${bins[@]}"; do
   said="$(timeout 600 "${unguarded[@]}" "$epr" artifact put --method "$out/method-$bin.json" --input "${input[$bin]}" \
-    --bytes "$target/debug/$bin" --project eprfs --commit "$tested_head" \
+    --bytes "$target/debug/$bin" --expect-output "${ingested[$bin]}" --project eprfs --commit "$tested_head" \
     --release "$release" --release-bin "$bin" "${evidence[@]}" --cross --repo "$repo" --json \
     2>"$out/put-$bin.err")" \
     || skip "put $bin refused: $(reason_of "$said
 $(cat "$out/put-$bin.err")")"
   printf '%s\n' "$said" >"$out/put-$bin.json"
-  output[$bin]="$(json_field "$said" 'd.get("output")')"
-  ingested="$(json_field "$ingest_json" "d.get(\"bins\", {}).get(\"$bin\")")"
-  if [[ -n "$ingested" && "${output[$bin]}" != "$ingested" ]]; then
-    skip "put $bin recorded ${output[$bin]:-no output}, not the ingested $ingested"
-  fi
+  # An epr from before --expect-output on put takes the option and ignores it.
+  output="$(json_field "$said" 'd.get("output")')"
+  [[ "$output" == "${ingested[$bin]}" ]] \
+    || skip "put $bin recorded ${output:-no output}, not the ingested ${ingested[$bin]}"
   [[ "$(json_field "$said" '"yes" if d.get("crosses") else ""')" == yes ]] \
     || skip "put $bin was recorded but does not cross"
 done
-echo "[gate] epr producer put: release $release at ${tested_head:0:12}, epr ${output[epr]}, bin-launch ${output[bin-launch]} (crosses)"
+echo "[gate] epr producer put: release $release at ${tested_head:0:12}, epr ${ingested[epr]}, bin-launch ${ingested[bin-launch]} (crosses)"

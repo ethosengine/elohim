@@ -237,6 +237,11 @@ pub(super) fn sanitize_location(text: &str) -> String {
 
 /// A bounded, single-line reason with URL credentials and secret-named assignments removed.
 pub(super) fn sanitize_detail(text: &str) -> String {
+    sanitize_within(text, DETAIL_LIMIT)
+}
+
+/// [`sanitize_detail`], bounded to `limit` characters.
+pub(super) fn sanitize_within(text: &str, limit: usize) -> String {
     const SECRET_KEYS: [&str; 6] = [
         "TOKEN",
         "SECRET",
@@ -261,10 +266,10 @@ pub(super) fn sanitize_detail(text: &str) -> String {
         })
         .collect();
     let joined = words.join(" ");
-    if joined.chars().count() <= DETAIL_LIMIT {
+    if joined.chars().count() <= limit {
         return joined;
     }
-    let mut bounded: String = joined.chars().take(DETAIL_LIMIT - 1).collect();
+    let mut bounded: String = joined.chars().take(limit - 1).collect();
     bounded.push('…');
     bounded
 }

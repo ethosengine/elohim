@@ -97,6 +97,8 @@ struct State {
     build_timeout: bool,
     /// `cargo build` writes the epr release fixture and succeeds.
     build_success: bool,
+    /// What the producer (`bash eprfs-produce.sh`) answers; None runs out of its bound.
+    producer: Option<CommandOutput>,
     /// Somebody edits the tool's sources while `cargo build` runs.
     edited_in_build: bool,
     identity_spawn_errno: Option<i32>,
@@ -225,6 +227,17 @@ impl Runner for Fake {
             } else {
                 success = false;
             }
+        } else if c.program == "bash" {
+            let Some(answer) = s.producer.clone() else {
+                return Err(Refusal::new(
+                    "command-timeout",
+                    format!(
+                        "bash exceeded {}ms including pipe drain",
+                        c.timeout.as_millis()
+                    ),
+                ));
+            };
+            return Ok(answer);
         } else if c.program == "node" {
             s.judge_calls += 1;
             out = s
@@ -1949,6 +1962,69 @@ fn test_bootstrap_environment_uses_gate_toolchain_and_resource_caps() {
     assert_eq!(e["RUSTUP_TOOLCHAIN"].as_deref(), Some("1.96.1"));
     assert_eq!(e["CARGO_BUILD_JOBS"].as_deref(), Some("1"));
     assert_eq!(e["RUSTFLAGS"].as_deref(), Some(""));
+}
+#[test]
+fn epr_builds_its_c_at_the_declared_target_as_the_gate_does() {
+    let policy = |workspaces: Value| {
+        json!({"declared_targets": {
+            "_comment": "fixture",
+            "x86_64-unknown-linux-gnu": {
+                "isa": "x86-64",
+                "cflags": "-march=x86-64",
+                "env": {"CC_ENABLE_DEBUG_OUTPUT": "1"},
+                "workspaces": workspaces
+            }
+        }})
+    };
+    let build_env = |tool: &str, policy: &Value| {
+        let f = Fixture::new(tool);
+        atomic_json(&f.path("genesis/agentic/pool-policy.json"), policy).unwrap();
+        f.store
+            .build_environment(f.tmp.path(), &f.path("target"))
+            .into_iter()
+            .filter_map(|(name, value)| Some((name, value?)))
+            .filter(|(name, _)| !matches!(name.as_str(), "RUSTFLAGS" | "CARGO_TARGET_DIR"))
+            .collect::<BTreeMap<String, String>>()
+    };
+    let listed = policy(json!(["elohim/eprfs", "elohim"]));
+    let declared: BTreeMap<String, String> = [
+        ("CC_ENABLE_DEBUG_OUTPUT", "1"),
+        ("CFLAGS_x86_64_unknown_linux_gnu", "-march=x86-64"),
+        ("CXXFLAGS_x86_64_unknown_linux_gnu", "-march=x86-64"),
+    ]
+    .into_iter()
+    .map(|(name, value)| (name.to_owned(), value.to_owned()))
+    .collect();
+    assert_eq!(build_env("epr", &listed), declared);
+    // Another tool, a workspace the record does not list, and no record: as before.
+    assert!(build_env("brit", &listed).is_empty());
+    assert!(build_env("epr", &policy(json!(["elohim"]))).is_empty());
+    assert!(build_env("epr", &json!({})).is_empty());
+}
+#[test]
+fn the_declared_c_target_is_looked_up_for_the_host_of_the_builds_own_toolchain() {
+    let f = Fixture::new("epr");
+    atomic_json(
+        &f.path("genesis/agentic/pool-policy.json"),
+        &json!({
+            "cargo_env_overrides": {"*": {"RUSTUP_TOOLCHAIN": "1.100.0"}},
+            "declared_targets": {"x86_64-unknown-linux-gnu": {
+                "cflags": "-march=x86-64",
+                "workspaces": ["elohim/eprfs"]
+            }}
+        }),
+    )
+    .unwrap();
+    let env = f.store.build_environment(f.tmp.path(), &f.path("target"));
+    assert_eq!(
+        env["CFLAGS_x86_64_unknown_linux_gnu"].as_deref(),
+        Some("-march=x86-64")
+    );
+    let state = f.state.lock().unwrap();
+    let probe = state.calls.iter().find(|c| c.program == "rustc").unwrap();
+    // rustup picks a toolchain by this variable, then by the directory it runs in.
+    assert_eq!(probe.env["RUSTUP_TOOLCHAIN"].as_deref(), Some("1.100.0"));
+    assert_eq!(probe.cwd, Some(f.path("elohim/eprfs")));
 }
 #[test]
 fn test_headless_bootstrap_resumes_an_existing_candidate() {
@@ -6233,6 +6309,9 @@ mod retained;
 
 #[path = "follow_record/tests.rs"]
 mod follow_outcome;
+
+#[path = "offer/tests.rs"]
+mod follow_offer;
 
 #[test]
 fn bootstrap_of_an_unpublished_head_refuses_before_any_compile() {

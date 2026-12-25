@@ -24,6 +24,24 @@
 # steward-device-arrival row 29.2), because a sibling draws nothing whose C level is unmeasured.
 # Until that record lists the `elohim` workspace, the release is registered here and not offered.
 set -uo pipefail
+# Only the CARGO_* and RUST* variables that can change the bytes, or that say where and how fast a
+# build runs, stay set here. The method below records the first kind, and this person's other
+# devices can read it, so no credential, address or name of this session may reach it. A name that
+# is in no list is unset and named in one line, never with its value.
+dropped=()
+for name in $(compgen -e); do
+  case "$name" in
+    CARGO_HOME | RUSTUP_HOME | CARGO_TARGET_DIR | CARGO_BUILD_JOBS | RUST_TEST_THREADS | RUST_BACKTRACE | RUST_LOG | RUSTUP_AUTO_INSTALL) ;;
+    CARGO_NET_OFFLINE | CARGO_BUILD_BUILD_DIR) ;;
+    RUSTFLAGS | RUSTC | RUSTC_WRAPPER | RUSTC_WORKSPACE_WRAPPER | RUSTC_BOOTSTRAP | RUSTUP_TOOLCHAIN) ;;
+    CARGO_ENCODED_RUSTFLAGS | CARGO_INCREMENTAL | CARGO_PROFILE_*) ;;
+    CARGO_BUILD_RUSTC | CARGO_BUILD_RUSTC_WRAPPER | CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER | CARGO_BUILD_RUSTFLAGS | CARGO_BUILD_TARGET | CARGO_BUILD_INCREMENTAL) ;;
+    CARGO_TARGET_*_RUSTFLAGS | CARGO_TARGET_*_LINKER) ;;
+    CARGO_TARGET_POOL_* | RUST_STYLE_*) unset "$name" ;;
+    CARGO_* | RUST*) unset "$name" && dropped+=("$name") ;;
+  esac
+done
+((${#dropped[@]} == 0)) || echo "[ark] build variables unset and not recorded: ${dropped[*]}"
 # This script's own rustc, cargo and `describe` never download a toolchain.
 export RUSTUP_AUTO_INSTALL=0
 
@@ -40,15 +58,17 @@ skip() {
 reason_of() {
   grep -v -e ': pending, not enforced$' -e '^reach: ' -e '^[[:space:]]*$' <<<"$1" | head -n 1 | cut -c1-240
 }
-field() { # field <json> <key>
+field() { # field <json> <key> [<key within it>...]
   python3 -c 'import json, sys
 try:
-    value = json.loads(sys.argv[1]).get(sys.argv[2])
+    value = json.loads(sys.argv[1])
+    for key in sys.argv[2:]:
+        value = value.get(key)
 except Exception:
     value = None
 if isinstance(value, bool):
     value = str(value).lower()
-print(value if isinstance(value, str) else "")' "$1" "$2"
+print(value if isinstance(value, str) else "")' "$@"
 }
 
 [[ "${ARK_PRODUCER:-on}" == off ]] && skip "release not registered" "ARK_PRODUCER=off"
@@ -125,6 +145,7 @@ finding="$(env PATH="$build_path" "$(command -v node)" "$here/c-baseline.mjs" --
 while IFS= read -r name; do
   case "$name" in
     CARGO_HOME | RUSTUP_HOME | CARGO_TARGET_DIR | CARGO_BUILD_JOBS | RUST_TEST_THREADS | RUST_BACKTRACE | RUST_LOG | RUSTFLAGS | RUSTUP_AUTO_INSTALL) ;;
+    CARGO_NET_OFFLINE | CARGO_BUILD_BUILD_DIR) ;;
     CARGO_* | RUST*) recorded+=(--env "$name=${!name}") ;;
   esac
 done < <(compgen -e | LC_ALL=C sort)
@@ -135,15 +156,23 @@ said="$(env PATH="$build_path" "$epr" artifact describe --project elohim-ark --b
   --sources "elohim/ark/build-manifest.json#gate-ark" --crate elohim/ark/cli --repo "$repo" \
   --out "$out/method.json" "${target_args[@]}" "${recorded[@]}" 2>&1)" ||
   skip "$not_offered" "describe refused: $(reason_of "$said")"
-# RUSTUP_AUTO_INSTALL changes no byte, so the method does not record it; `key` and `put` refuse an
-# unrecorded RUST* variable, so they run without it (as in eprfs-produce.sh).
-unguarded=(env -u RUSTUP_AUTO_INSTALL)
+# These three change no byte, so the method does not record them; `key` and `put` refuse an
+# unrecorded CARGO_* or RUST* variable, so they run without (as in eprfs-produce.sh).
+unguarded=(env -u RUSTUP_AUTO_INSTALL -u CARGO_NET_OFFLINE -u CARGO_BUILD_BUILD_DIR)
 input="$("${unguarded[@]}" PATH="$build_path" "$epr" artifact key --method "$out/method.json" --repo "$repo" --print input 2>"$out/key.err" | tail -n 1)"
 [[ -n "$input" ]] || skip "$not_offered" "key refused: $(reason_of "$(cat "$out/key.err")")"
+# Where ingest named the bin's bytes, put refuses to record any others.
+expect=()
+ingested_bin="$(field "$ingested" bins ark)"
+[[ -n "$ingested_bin" ]] && expect=(--expect-output "$ingested_bin")
 said="$(timeout 600 "${unguarded[@]}" "$epr" artifact put --method "$out/method.json" --input "$input" --bytes "$bytes" \
-  --project elohim-ark --commit "$landing" --release "$release" --release-bin ark \
+  "${expect[@]}" --project elohim-ark --commit "$landing" --release "$release" --release-bin ark \
   --build-messages "$out/build-messages.json" --cross --repo "$repo" --json 2>"$out/put.err")" ||
   skip "$not_offered" "put refused: $(reason_of "$said
 $(cat "$out/put.err")")"
+# An epr from before --expect-output on put takes the option and ignores it.
+output="$(field "$said" output)"
+[[ -z "$ingested_bin" || "$output" == "$ingested_bin" ]] ||
+  skip "$not_offered" "put recorded ${output:-no output}, not the ingested $ingested_bin"
 [[ "$(field "$said" crosses)" == true ]] || skip "$not_offered" "put recorded it, but it does not cross"
 echo "[ark] release $release offered to this person's other devices"

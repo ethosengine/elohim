@@ -4494,9 +4494,34 @@ The first staged run on did:key:…VMZB (18:31Z) was NOT recovered: c2cb3501a fo
 
 carry-watch was declared with a PATH that lacked `/projects/.claude-config/tools/bin-store/bin` (brit, brit-build-ref). It exited 1 with "grant unreadable at start", and the missing tool was not named. Cure: name the command that failed and its error.
 
-## Row 249 — a release built by `bin follow` is not `artifact put --cross`, so no sibling can draw it (OPEN; owner: unassigned, epr bin / artifact store; 2026-12-11)
+## Row 249 — a release built by `bin follow` is not `artifact put --cross`, so no sibling can draw it (BUILT, NOT COMPILED, for epr; OPEN for brit; owner: ThinkPad, epr bin / artifact store; 2026-12-11, updated 2026-12-25)
 
 The pre-F1 epr release built on shem had 0 holders, so `epr artifact fetch` could not copy it to this device, and it was rebuilt here (4m08s). The steward expects copying a release between devices to be the artifact store's job. Cure: a follow or ingest that builds a release should publish it for siblings. shem's evidence (#7214): brit 0.3.23 built by follow on 2026-12-10 has 0 holders, while two gate-ingested epr releases (gateRun local-gate, pre-push) have 1 each, so it is specifically the releases that follow builds.
+
+**State on 2026-12-25: built for epr, not compiled and not tested.** The ThinkPad does not compile Rust, so a peer compiles it and runs the tests. The change:
+
+- After `epr bin follow` has landed an epr release that this same follow compiled, it runs the gate's own producer (`genesis/orchestrator/eprfs-produce.sh`) on the slot it was compiled in. A release that the follow takes from the store without compiling it is not offered, whatever its record says of an earlier follow. The code is `elohim/eprfs/device-runtime/src/bin_store/offer.rs`.
+- The record is the one the gate already writes. It names this device and the toolchain. It grants no trust: a sibling still decides by its own rule.
+- It offers only a clean build of a commit on origin/dev. A release that passed its health check and was the head when the offer began may still be offered. It never offers bytes that the store shows a sibling has also supplied when the offer begins, a release from a follow that was given `--closure`, or one that landed in another store through `--store`.
+- `epr artifact put` now takes `--expect-output <CID>`. It refuses other bytes before it records anything, so a slot that changes during the offer publishes nothing under the wrong release. The producer names the stored CID of each binary. If the stored release lacks one of the two binaries, it offers neither.
+- It runs only a producer that names the bytes it records. An older commit's producer does not, and it writes every `CARGO_*` and `RUST*` value it sees into the method record (row 327). A follow of such a commit says so and offers nothing.
+- The result is one line on stderr. A failed offer does not change the follow's result, and a producer that exits with an error is never reported as an offer. The producer gets at most 300 s. The checks before it are not counted in that.
+- The follow now builds epr with the gate's package arguments and the declared C flags. Where a C target is declared, the producer replays the build with those arguments. A sibling refuses a release without evidence of its C level; it does not check the package arguments. Where the C flags change, the next build compiles the C code again.
+- Before it describes the build, the producer makes the workspace's locked crates available, offline if it can and otherwise from the network. With `CARGO_NET_OFFLINE=true` it never asks the network. A device that never ran the gate lacks some of them.
+
+**Not covered.**
+
+- brit, which is the strongest evidence above. A sibling has no path to draw brit through a follow, and brit's workspace is not in `declared_targets`. Both are needed before publishing it helps.
+- A plain `bin ingest` and `bin bootstrap`. Neither publishes what it registers.
+- A pinned follow that the arrival worker runs. It calls the store directly, so it offers nothing and prints no line about it.
+- A throwaway store named by `EPR_STORE` or `BIN_STORE` while `EPR_PAYLOAD_STORE` stays the real one. The offer takes that store for this device's own.
+
+**Still to be shown, on two devices.**
+
+1. On a device that builds, follow an epr commit that is on origin/dev and that no gate built there. The line says `epr producer put: release ... (crosses)`, and `epr artifact holders --output <epr cid>` names that device.
+2. On a sibling, follow the same commit with `EPR_FOLLOW_SIBLING=1`. It takes the release and runs no cargo build.
+3. Record how long the offer took, on a slow device too. The 300 s limit on the producer is a guess. If the producer runs out of time, a put that already started may still finish. So the release may stay unpublished, or be offered with one or both of its binaries. Nothing tries again.
+4. Confirm that the producer's replay of the build compiles nothing.
 
 ## Row 250 — `test_berth_note_inject.py::test_nothing_is_acknowledged_until_the_context_is_written` fails intermittently (OPEN; owner: unassigned, agentic-tools; 2026-12-11)
 
@@ -5942,6 +5967,38 @@ result, never a red. A longer hold needs a session's own yes.
 
 **The household part is done when** the eleven points are closed, a peer has reviewed them, and one carried run on a sibling has
 named that household and its peers.
+
+## Row 327 — the gate's producers write a cargo registry token into the method record (BUILT; owner: ThinkPad; 2026-12-25)
+
+`genesis/orchestrator/eprfs-produce.sh` and `ark-deliver.sh` hand every `CARGO_*` and `RUST*` variable outside a short list to
+`epr artifact describe` as `--env NAME=VALUE`. If the environment held `CARGO_REGISTRIES_ELOHIM_TOKEN` or `CARGO_REGISTRY_TOKEN`, its value
+went onto a command line, into the method file in the build slot and into the payload store. `pool-policy.json` lists `mesh-build` under
+`discloseMethod`, so this person's other devices could read that record.
+
+**Cure.** Both scripts now keep a short list of names. The variables known to change the bytes stay set and are recorded: the compiler, its
+wrappers and flags, the profile settings, the build target, the linker and the toolchain. The known ones that only say where or how fast a build
+runs stay set and are not recorded. Every other `CARGO_*` or `RUST*` variable is unset before anything else happens. Leaving it out of the
+record alone would not do: `epr artifact put` refuses such a variable that is set and not recorded. A name that is in no list is printed once,
+without its value. Known harmless names (`RUST_STYLE_*`, `CARGO_TARGET_POOL_*`) are unset without a line. They also gave one build
+different keys: Ethosengine counted the `RUST_STYLE_*` names in about 28 of its 254 method records.
+
+Neither build needs a credential, because both workspaces read crates.io only. A device that reaches crates.io only through cargo's own proxy
+or certificate variables loses them here; if a crate is then missing, it gets a skip line and no offer. The offer after `epr bin follow`
+(row 249) does not run the script of an older commit, which has no such list.
+
+**What the list cannot see.** A variable that changes the bytes and is not on the list is missing from the record. `--expect-output` (row 249)
+catches it only where the producer replays the build and cargo rebuilds because of the variable. A build script that reads a variable without
+telling cargo is not caught (`thiserror` reads `RUSTC_STAGE` that way). The line in the gate's log is the sign to look for: such a name belongs
+on the list. A follow does not pass that line on. The producer also asks the `rustc` on PATH for the host, so a compiler chosen through `RUSTC`
+is recorded but not asked.
+
+**Looked for on 2026-12-25.**
+
+- ThinkPad: two method records of 2026-12-20 name `CARGO_REGISTRIES_ELOHIM_TOKEN`. The value is the public placeholder, not a credential. No
+  method record under 200 kB holds an address with user information.
+- Shem and Ethosengine report none in their records. Ethosengine did not read files over 200 kB.
+
+**Done when** the change is on dev.
 
 ## Row 328 — the session's PATH gave an unchanged build a new key (REPAIRED by the change that carries this row, live proof OPEN; owner: Ethosengine; push-gate-pays-once, 2026-12-25)
 
