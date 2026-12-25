@@ -5562,8 +5562,15 @@ peer landing included. After a restart it announces nothing. Measured on 2026-12
 17 to 22 days left at its recent pace; Ethosengine 10,888 (36 %); ThinkPad 3,129 (10 %). Berth records are 76 % of Shem's list.
 
 - **First, the warning**: `epr peer status` and the daemon log say how full each list is, from 50 % what to do.
-- **Second, readers** that fold a list split by age. **Third, writers** that split it, behind a switch that starts off. Readers must be
-  on every device before any writer is switched on. The writer keeps every stop on peer landing in the list that all versions read.
+- **Second, readers: written on 2026-12-25, not landed.** A fold reads `channel/parts/<n>` beside `channel/events` and is
+  complete only when all of them are covered. Up to 128 parts, named 0, 1, 2 … without a gap; otherwise no part is read. The parts of the
+  last complete fold are not listed again. Shown between a real daemon and a writer that exists only in the tests, with lists of a few
+  events: a missing part, a changed part, wrong names, and an event that moves or stands in both lists. **Not shown yet:** the test with
+  32,700 events and a later stop did not finish its first fold in 20 s on a busy machine; the cause is not known. Also not shown: a slow
+  relay, and a new device that holds nothing of so long a list.
+- **Third, writers: open.** They split the list by age, behind a switch that starts off. Readers must be on every device before any writer
+  is switched on. The writer keeps every stop on peer landing (`halt`, `unhalt`, `grant-end`) in `channel/events`, whatever its age. It
+  must also change the warning: with parts `channel/events` can reach 2.2 MB, which is over half full and no danger then.
 - **If time runs out**: stop offering old berth records. Dropping those over 7 days old takes Shem's list to about 8,800 events.
 
 **Done when** a list over 30,616 events crosses between two devices, and a stop recorded after that arrives.
