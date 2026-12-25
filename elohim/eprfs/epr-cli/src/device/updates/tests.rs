@@ -522,9 +522,9 @@ fn a_release_that_keeps_failing_waits_twice_as_long_each_time() {
     assert!(world.failing.borrow().releases.is_empty());
 
     assert_eq!(wait_after(1), EVERY);
-    assert_eq!(wait_after(7), EVERY * 64);
-    for many in [8, 40, u32::MAX] {
-        assert_eq!(wait_after(many), LONGEST_WAIT);
+    assert_eq!(wait_after(4), EVERY * 8);
+    for many in [5, 40, u32::MAX] {
+        assert_eq!(wait_after(many), Duration::from_secs(4 * 60 * 60));
     }
 }
 

@@ -5651,7 +5651,7 @@ Written on the ThinkPad, which does not compile. Only `rustfmt` ran; the tests h
   `epr device updates run` still looks. The cure for a stale look names the setting (`updates/report.rs:190`): `epr device
   status` and `epr device updates status --json` show it, plain `epr device updates status` does not. It cannot see whether the
   running daemon was started with it. A value that cannot be read still gives the ordinary interval.
-- A release whose fetch failed waits 15 minutes, then twice as long after each further failure, at most a day
+- A release whose fetch failed waits 15 minutes, then twice as long after each further failure, at most 4 hours
   (`updates.rs:214`). A success of that release, or another newest release, ends the wait. While the newest one waits, the
   next newest is fetched (`updates.rs:787`). The waits are a new field in `updates.json`; its version stays 1, and an older epr
   that writes the file drops them.
@@ -5659,6 +5659,6 @@ Written on the ThinkPad, which does not compile. Only `rustfmt` ran; the tests h
   not fetched at each look. Two devices that offer the same release still share one wait, and of the offers this host can run
   the newer record is always tried first.
 - Every failed try counts, also when the release is not at fault: a sibling out of reach, a full disk or an unreadable store
-  here, or a run whose time ended during the transfer. So a release can wait up to a day after the cause is gone. A look
+  here, or a run whose time ended during the transfer. So a release can wait up to 4 hours after the cause is gone. A look
   started by hand waits as well.
 - Remaining: every other point of both lists.

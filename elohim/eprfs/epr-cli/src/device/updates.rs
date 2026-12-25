@@ -37,8 +37,9 @@ const UPDATES_LOCK: &str = "updates.lock";
 /// device updates run` still looks. A value that is no number of seconds is not read.
 const EVERY_ENV: &str = "EPR_UPDATES_EVERY_S";
 const EVERY: Duration = Duration::from_secs(15 * 60);
-/// The longest wait before a release whose fetch keeps failing is fetched again.
-const LONGEST_WAIT: Duration = Duration::from_secs(24 * 60 * 60);
+/// The longest wait before a release whose fetch keeps failing is fetched again. A sibling that is
+/// asleep fails too, so after a night off its release must not wait another day.
+const LONGEST_WAIT: Duration = Duration::from_secs(4 * 60 * 60);
 /// The daemon kills a run that lasts longer than this.
 const RUN_LIMIT: Duration = Duration::from_secs(10 * 60);
 /// A run ends itself before that, so one whose daemon is gone does not hold the lock.
