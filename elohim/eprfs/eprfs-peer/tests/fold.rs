@@ -2615,6 +2615,29 @@ async fn the_bounds_of_a_fold_hold_for_all_parts_together() {
     router.shutdown().await.expect("shutdown");
 }
 
+/// While the sender moves a record, it may stand in `channel/events` and in a part.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_event_that_stands_in_two_lists_is_read_once() {
+    let h = household();
+    let store = Arc::new(SplitStore::default());
+    let log: Vec<FlowEvent> = (0..4)
+        .map(|n| berth_event("claim", "part-twice", "sb", &format!("{n}.0")))
+        .collect();
+    let root = store.serve(&Split::of(&log[1..], &[&log[..2], &log[1..3]]));
+    let (router, addr) = serve_tier(&h, store).await;
+    let a = bind(&h.key_a, None, vec![]).await.expect("bind A");
+    let connection = a.connect(addr, TIER_ALPN).await.expect("connects");
+    let (tree, limits) = (TreeLimits::default(), FoldLimits::default());
+    let fetched = fetch_channel(&connection, None, &root, &HashSet::new(), &tree, &limits)
+        .await
+        .expect("fetches");
+    assert!(fetched.complete);
+    let read: HashSet<Cid> = fetched.events.iter().map(|event| event.cid).collect();
+    assert_eq!((fetched.events.len(), read.len()), (4, 4));
+    a.close().await;
+    router.shutdown().await.expect("shutdown");
+}
+
 /// A part whose list does not come in time costs the fold only that part and those after it.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_part_that_does_not_come_in_time_leaves_the_events_found_before_it() {
