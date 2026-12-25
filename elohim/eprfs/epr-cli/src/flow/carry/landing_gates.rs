@@ -12,7 +12,9 @@
 //! `env:run=fresh`, because a reused result has seen nothing new.
 //!
 //! What this leaves open. The names are written beside the signature, not under it: they rest on the
-//! device whose record was folded, as a red does. A red on a project no gate here covers, or on
+//! device whose record was folded, as a red does. So does the signer: the signature proves which key
+//! signed, and nothing here ties that key to the device, because the roster holds no signer rows yet.
+//! No time is compared, since a verdict carries its commit's time and not its own. A red on a project no gate here covers, or on
 //! another closure of one, has nothing to be answered with, and the candidate goes by the ordinary
 //! push.
 
