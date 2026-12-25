@@ -45,6 +45,12 @@ Commands:
                                                                    renewal is uncapped in total and berth cannot
                                                                    know the grant's validUntil: the caller stops
                                                                    renewing at expiry (carry-watch's duty)
+  berth claim   mesh --grant CID --pid N --ttl SECONDS [--note TEXT]
+                                                                   the same for a carried household run: class
+                                                                   verify, at most 3600 s, never renewed, and
+                                                                   refused (exit 3) under any other live holder,
+                                                                   a daemon lease included. No other resource
+                                                                   takes a grant holder
   berth claim   RESOURCE --session S --check                        read-only steward verdict: exit 0 effective
                                                                    for S, 1 not yet effective/unreadable,
                                                                    3 terminal refusal; writes no berth record
@@ -60,7 +66,7 @@ Commands:
                                                                    a line); 1 unreadable
   berth release RESOURCE --session S [--expected-claimed-at T] [--force]
                                                                    --force gives back whoever holds it
-  berth release cargo --grant CID --pid N                           give back exactly that grant holder
+  berth release cargo|mesh --grant CID --pid N                      give back exactly that grant holder
   berth owner-check RESOURCE [--action A] [--force]                exit 3 while another live session
                                                                    holds it; --force = override row
   berth say     --session S [--to SESSION] TEXT                    a deliberation note; the addressee reads
@@ -158,7 +164,7 @@ and gets no default ttl). The mesh lease is the dev berth's router:
            expiry, only when its holder's mooring is dead. A lane the holder runs under it is covered;
            any other class change on a held lease is refused (release, then claim)
 A lease carries class · ttl_s · claimed_at · holder · seat (the REA `use` commitment's fields).
-A cargo carrier instead carries `kind: grant`, its commitment CID, pid and pid incarnation, and
+A cargo or mesh carrier instead carries `kind: grant`, its commitment CID, pid and pid incarnation, and
 uses `grant:<cid>` as its holder. It is live only inside its ttl while that exact process incarnation
 is alive; it has no mooring or session envelope.
 A mooring's runtime-asserted pid carries its incarnation (`pid_start`, /proc stat field 22): a live pid
@@ -396,6 +402,9 @@ CONFIG_DIR, PROJECT_DIR, LOCATION_ERROR = resolve_locations()
 DEFAULT_TTL_S = 3 * 3600
 DEFAULT_RESOURCES = {"mesh": 1, "cargo": 1, "disk-heavy": 1}
 DEFAULT_CLASS = "verify"
+# What a carrier may hold under a grant: a build seat, and the one household for a bounded run in it.
+GRANT_RESOURCES = ("cargo", "mesh")
+GRANT_MESH_MAX_TTL_S = 3600
 CAPABILITY_VERBS = sorted({
     "acked", "capabilities", "claim", "claim-grant", "holds", "impact", "inbox", "ledger",
     "moor", "observed", "overrun-check", "owner-check", "reap", "release", "release-grant",
@@ -1162,7 +1171,7 @@ class Berth:
                 reason = kind
                 if ev.get("holder_kind") == "grant":
                     reason = "grant-local"
-                elif resource == "cargo":
+                elif resource in GRANT_RESOURCES:
                     # Mixed session claims and overrides retain their public verb and other
                     # holders. The full takeover/override record stays in the device ledger.
                     for field in ("holder", "took_over_from"):
@@ -2256,17 +2265,20 @@ class Berth:
 
     @staticmethod
     def validate_grant(resource, commitment, pid, ttl_s):
-        if resource != "cargo":
-            raise BerthUsage("--grant holders may claim only exactly cargo")
+        if resource not in GRANT_RESOURCES:
+            raise BerthUsage("--grant holders may claim only exactly cargo or mesh")
         if not isinstance(commitment, str) or not re.fullmatch(r"b[a-z2-7]{39,}", commitment):
             raise BerthUsage("--grant must be a plausible lowercase base32 CID (b…, at least 40 characters)")
         if type(ttl_s) is not int or ttl_s <= 0 or ttl_s > 86400:
             raise BerthUsage("--ttl for a grant must be a positive integer no greater than 86400")
+        if resource == "mesh" and ttl_s > GRANT_MESH_MAX_TTL_S:
+            raise BerthUsage(f"--ttl for a grant on mesh must be no greater than {GRANT_MESH_MAX_TTL_S}")
         if type(pid) is not int or pid <= 0:
             raise BerthUsage("--pid for a grant must be a positive integer")
 
     def claim_grant(self, resource, commitment, pid, ttl_s, note=None):
-        """Claim cargo for a process-bound grant without consulting a session or mooring."""
+        """Claim cargo or mesh for a process-bound grant without consulting a session or mooring. A
+        mesh hold is one bounded run in the household: claiming it again never extends it."""
         self.validate_grant(resource, commitment, pid, ttl_s)
         if self.steward_scoped(resource):
             raise BerthUsage(f"--grant cannot claim steward-scoped resource {resource}")
@@ -2282,6 +2294,13 @@ class Berth:
         grant = {"commitment": commitment, "pid": pid, "pid_start": start}
         holder = f"grant:{commitment}"
         with self._locked():
+            if resource == "mesh":
+                held = [lease for lease in self.live_leases(self.leases(), resource)
+                        if self._same_holder(lease, holder, grant)]
+                if held:
+                    self.record("refuse", resource=resource, session=holder, holder=holder, reason="max_ttl",
+                                **{"class": DEFAULT_CLASS}, **self._grant_event_fields(grant))
+                    return False, held[0], "already held by this grant and pid; a mesh hold is not renewed"
             return self._claim_locked(resource, holder, note, ttl_s, ttl_s, DEFAULT_CLASS,
                                       None, False, None, grant=grant)
 
@@ -5088,7 +5107,7 @@ def _main(argv):
         return 1
 
     if cmd in ("claim", "release") and "--grant" in argv:
-        usage = (f"usage: berth {cmd} cargo --grant CID --pid N"
+        usage = (f"usage: berth {cmd} cargo|mesh --grant CID --pid N"
                  + (" --ttl SECONDS [--note TEXT]" if cmd == "claim" else ""))
         grant = _opt(argv, "--grant")
         pid_text = _opt(argv, "--pid")

@@ -847,6 +847,14 @@ class CarryFixture(Fixture, NoStateDir):
                 if "say" in c["argv"] and any("carry-decline@1" in a for a in c["argv"])]
 
 
+class HouseholdSessionCarryTest(CarryFixture):
+    def test_the_session_carry_never_takes_a_household_gate(self):
+        self.misses = [self.miss(project="measure-household-peers")]
+        code, lines = self.run_carry()
+        self.assertEqual((code, self.claims(), self.gates()), (0, [], []), lines)
+        self.assertTrue(any("only under a grant" in line for line in lines), lines)
+
+
 class CarryTest(CarryFixture):
     def test_default_off_reads_no_misses_and_starts_no_subprocess(self):
         Path(self.root, W["CARRY_ON_FILE"]).unlink()
@@ -2086,6 +2094,9 @@ class CarryWatchArgvContractTest(HeldToolTestCase):
                 "@INTENT@", "eprfs", "abcdef", "@MISS@", "@GRANT@", "unanswered", "@ROOT@")),
             ("declined-claim-stopped", "N2", W["_declined_claim_argv"](
                 "@INTENT@", "eprfs", "abcdef", "@MISS@", "@GRANT@", "stopped", "@ROOT@")),
+            ("declined-claim-missing", "N2", W["_declined_claim_argv"](
+                "@INTENT@", "eprfs", "abcdef", "@MISS@", "@GRANT@", "capacity", "@ROOT@",
+                missing="household-peer-matthew")),
             ("answerer", "N5", W["_answerer_argv"]("@SESSION@", "@ROOT@")),
             ("observe-unanswered", "N6", W["_carry_observe_argv"](
                 "carry-unanswered@1", "@GRANT@", "@MISS@", "@ROOT@")),
@@ -2107,6 +2118,12 @@ class CarryWatchArgvContractTest(HeldToolTestCase):
         # A reason outside R3's closed set is never sent.
         with self.assertRaises(ValueError):
             W["_declined_claim_argv"]("@INTENT@", "eprfs", "abcdef", "@MISS@", "@GRANT@", "busy", "@ROOT@")
+        # Nor is a missing item outside the household's closed form.
+        for item in ("", "household", "household-peer-", "household-peer-A/b", "household-fixture x",
+                     "household-peer-a\n", "fixture"):
+            with self.subTest(item=item), self.assertRaises(ValueError):
+                W["_declined_claim_argv"]("@INTENT@", "eprfs", "abcdef", "@MISS@", "@GRANT@", "capacity",
+                                          "@ROOT@", missing=item)
 
 
 class TrustedNodeEvalTest(HeldToolTestCase):
@@ -3023,6 +3040,274 @@ class CarryUnderGrantTest(CarryWatchFixture):
         policy = json.loads((HERE / "pool-policy.json").read_text())
         self.assertEqual(policy["berth"]["carry"]["acknowledge"], "grant")
         self.assertTrue(W["acknowledged_by_grant"](json.dumps(policy)))
+
+
+class HouseholdCarryTest(CarryWatchFixture):
+    """F4-household: a gate whose feature needs the household runs in this device's own, under a
+    `mesh` lease the grant holds. The household check is a stand-in; the leases are the real berth's,
+    over a store of the test's own."""
+
+    PROJECT = "measure-household-peers"
+    UP = (0, json.dumps({"ok": True, "household": {"peers": {"matthew": "12D3KooWfixture"}}}) + "\n", "")
+
+    @staticmethod
+    def down(*missing):
+        return 1, json.dumps({"ok": False, "missing": list(missing)}) + "\n", ""
+
+    def setUp(self):
+        super().setUp()
+        self.halts = [CarryUnderGrantTest.CLEAR]
+        self.moorings = []
+        self.policy.write_text(json.dumps({"berth": {"carry": {"acknowledge": "grant"}}}))
+        self.trees[self.exec_root][W["POOL_POLICY"]] = self.blob(self.policy.read_bytes())
+        self.misses = [self.miss(project=self.PROJECT, p90S=5)]
+        self.verify = [self.verified(projects=[self.PROJECT, "eprfs"])]
+        self.household = [self.UP]  # the check's answers, the last repeating
+        self.mesh_reply = {}  # a berth verb -> replies that stand in for berth's own
+        observation = SimpleNamespace(available=lambda: False, emit=lambda *_a, **_k: False)
+        self.leases = Berth(str(self.root / "berth"), now=lambda: self.now, obs=observation,
+                            policy_path=str(HERE / "pool-policy.json"))
+        # The real guard would open its fixture session in this device's own store.
+        self.leases._envelope_guard = lambda _session: contextlib.nullcontext()
+
+    def carry_worktree(self):
+        return self.repo / ".worktrees" / f"carry-{self.commit[:12]}-{self.misses[0]['project']}"
+
+    def runner(self, argv, timeout=60, cwd=None, env=None, binary=False):
+        argv = [str(v) for v in argv]
+        record = dict(argv=argv, timeout=timeout, cwd=str(cwd) if cwd else None,
+                      env=dict(env) if env is not None else None)
+        if argv[0] == "node" and argv[1].endswith("/household-check.mjs"):
+            self.calls.append(record)
+            reply = self.household.pop(0) if len(self.household) > 1 else self.household[0]
+            if isinstance(reply, BaseException):
+                raise reply
+            return reply
+        if argv[2:3] == ["mesh"]:
+            self.calls.append(record)
+            replies = self.mesh_reply.get(argv[1])
+            if replies:
+                reply = replies.pop(0)
+                if isinstance(reply, BaseException):
+                    raise reply
+                return reply
+            out, err = io.StringIO(), io.StringIO()
+            with mock.patch.dict(BERTH["_main"].__globals__, {"Berth": lambda **_kw: self.leases}), \
+                    contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                code = BERTH["_main"](["berth", *argv[1:]])
+            return code, out.getvalue(), err.getvalue()
+        return super().runner(argv, timeout=timeout, cwd=cwd, env=env, binary=binary)
+
+    def mesh(self):
+        return [c["argv"] for c in self.calls if c["argv"][2:3] == ["mesh"]]
+
+    def checks(self):
+        return [c for c in self.calls if c["argv"][0] == "node" and c["argv"][1].endswith("/household-check.mjs")]
+
+    def declined_argv(self):
+        return [c["argv"] for c in self.epr_calls("flow", "intend") if "--declined" in c["argv"]]
+
+    def reset(self):
+        self.calls.clear()
+        Path(self.root, W["DECLINE_LEDGER"]).unlink(missing_ok=True)
+        self.household, self.mesh_reply, self.halts = [self.UP], {}, [CarryUnderGrantTest.CLEAR]
+        self.live_claim, self.claim_lost, self.launch_refusals = None, False, []
+
+    def assert_nothing_started(self, lines):
+        self.assertEqual((self.granted_claims(), self.gates(), self.seats(), self.proposals()),
+                         ([], [], [], []), lines)
+        self.assertFalse(any(argv[1] == "claim" for argv in self.mesh()), lines)
+        self.assertFalse(self.carry_worktree().exists())
+
+    def test_the_trusted_list_holds_every_feature_that_says_it_needs_a_household(self):
+        table = json.loads((HERE / "compute/carried-features.json").read_text())
+        needing = {row["project"] for row in table.values() if row.get("household")}
+        self.assertLessEqual(needing, W["CARRY_HOUSEHOLD_GATES"])
+        self.assertIn(self.PROJECT, W["CARRY_HOUSEHOLD_GATES"])
+
+    def test_a_green_runs_in_this_devices_household_under_a_bounded_lease_given_back(self):
+        held = []
+        self.during_gate = lambda *_a: held.append(self.leases.who("mesh"))
+        code, lines = self.run_watch()
+        self.assertEqual(code, 0, lines)
+        self.assertEqual((len(self.gates()), len(self.records()), self.declined()), (1, 1, []), lines)
+        [lease] = held
+        self.assertEqual((lease["holder"], lease["class"], lease["pid"]),
+                         (f"grant:{GRANT}", "verify", os.getpid()))
+        self.assertLessEqual(lease["ttl_s"], 3600)
+        self.assertEqual(self.gates()[0]["env"]["GATE_HOUSEHOLD_DIR"],
+                         str(self.repo / "genesis/local-dev/household-dowell"))
+        self.assertIsNone(self.leases.who("mesh"))
+        # The program is the trusted checkout's own, never the candidate's.
+        trusted = self.repo / ".worktrees" / W["EXEC_ROOT_WORKTREE"]
+        for check in self.checks():
+            self.assertEqual(check["argv"], ["node", str(trusted / "genesis/agentic/compute/household-check.mjs"),
+                                             "--household", str(self.repo / "genesis/local-dev/household-dowell")])
+        self.assertEqual(len(self.checks()), 2, "before the claim and at the launch")
+
+    def test_no_running_household_declines_before_any_claim_and_names_what_is_missing(self):
+        cases = {
+            "peer": (self.down("household-peer-jessica", "household-peer-james"), "household-peer-jessica"),
+            "fixture": (self.down("household-fixture"), "household-fixture"),
+            "a word outside the form": (self.down("/etc/passwd"), None),
+            "not JSON": ((1, "", "Cannot find module"), None),
+            "no peers": ((0, json.dumps({"ok": True, "household": {"peers": {}}}), ""), None),
+            "ok with a failing exit": ((1, self.UP[1], ""), None),
+            "timeout": (subprocess.TimeoutExpired(["node"], 20), None),
+        }
+        for name, (reply, missing) in cases.items():
+            with self.subTest(case=name):
+                self.reset()
+                self.household = [reply]
+                _code, lines = self.run_watch()
+                self.assert_nothing_started(lines)
+                [argv] = self.declined_argv()
+                self.assertEqual(argv[argv.index("--declined") + 1], "capacity")
+                self.assertEqual(argv[argv.index("--missing") + 1] if "--missing" in argv else None, missing)
+                if missing:
+                    self.assertTrue(any(f"missing {missing}" in line for line in lines), lines)
+
+    def test_the_attended_carrier_declines_before_it_asks_a_session(self):
+        self.policy.write_text("{}")
+        self.trees[self.exec_root][W["POOL_POLICY"]] = self.blob(self.policy.read_bytes())
+        self.halts, self.moorings, self.household = None, [ANSWERER], [self.down("household-fixture")]
+        _code, lines = self.run_watch()
+        self.assertEqual(self.declined(), ["capacity"], lines)
+        self.assert_nothing_started(lines)
+
+    def test_a_standing_halt_is_answered_before_the_household_is_asked(self):
+        self.halts = [CarryUnderGrantTest.HALTED]
+        _code, lines = self.run_watch()
+        self.assertEqual((self.checks(), self.mesh(), self.declined()), ([], [], []), lines)
+
+    def test_an_epr_without_the_field_still_gets_the_decline(self):
+        self.household = [self.down("household-fixture")]
+        real = self.runner
+
+        def old(argv, **kwargs):
+            if "--missing" in argv:
+                return 2, "", "invalid arguments: --missing is not valid in intend carry mode\n"
+            return real(argv, **kwargs)
+        with mock.patch.object(self, "runner", old):
+            _code, lines = self.run_watch()
+        self.assertEqual(self.declined(), ["capacity"])
+        self.assertTrue(any("too old for the field" in line for line in lines), lines)
+        self.assertFalse(any("was not written" in line for line in lines), lines)
+
+    def test_another_live_holder_declines_before_the_claim_and_is_not_displaced(self):
+        for klass in ("mesh", "verify"):
+            with self.subTest(klass=klass):
+                self.reset()
+                self.leases.moor("household-session")
+                self.assertTrue(self.leases.claim("mesh", "household-session", klass=klass)[0])
+                before = self.leases.raw_lease("mesh")
+                _code, lines = self.run_watch()
+                self.assert_nothing_started(lines)
+                self.assertEqual(self.declined(), ["capacity"])
+                self.assertTrue(any("mesh held by household-session" in line for line in lines), lines)
+                self.assertEqual(self.leases.raw_lease("mesh"), before)
+                self.leases.release("mesh", "household-session")
+
+    def test_a_holder_that_arrives_after_the_read_is_named_and_kept(self):
+        self.leases.moor("household-session")
+        self.assertTrue(self.leases.claim("mesh", "household-session", klass="mesh")[0])
+        self.mesh_reply = {"who": [(0, "null\n", "")]}
+        _code, lines = self.run_watch()
+        self.assertEqual((self.declined(), self.gates()), (["capacity"], []), lines)
+        self.assertTrue(any("held by household-session" in line for line in lines), lines)
+        self.assertFalse(self.carry_worktree().exists())
+        self.assertEqual([argv[1] for argv in self.seats()], ["claim", "release"])
+        self.assertEqual(self.leases.who("mesh")["holder"], "household-session")
+
+    def test_a_lease_berth_cannot_read_declines(self):
+        self.mesh_reply = {"who": [(4, "", "store unreadable")]}
+        _code, lines = self.run_watch()
+        self.assertEqual(self.declined(), ["capacity"])
+        self.assert_nothing_started(lines)
+
+    def test_a_household_that_stops_meanwhile_starts_no_gate(self):
+        self.household = [self.UP, self.down("household-peer-james")]
+        _code, lines = self.run_watch()
+        self.assertEqual((self.gates(), len(self.launch_refusals)), ([], 1), lines)
+        [argv] = self.declined_argv()
+        self.assertEqual(argv[argv.index("--missing") + 1], "household-peer-james")
+        self.assertIsNone(self.leases.who("mesh"))
+
+    def test_a_lease_lost_before_the_launch_starts_no_gate(self):
+        self.on_install = {self.carry_worktree().name: lambda: self.leases.release_grant("mesh", GRANT, os.getpid())}
+        _code, lines = self.run_watch()
+        self.assertEqual(self.gates(), [], lines)
+        self.assertTrue(any("mesh lease is no longer held" in line for line in lines), lines)
+
+    def test_the_lease_goes_back_on_a_red_a_stop_a_signal_and_a_failed_setup(self):
+        def red():
+            self.gate_code = 1
+
+        def stop():
+            self.gate_code, self.gate_stop = 0, "landing"
+
+        def signalled():
+            self.gate_stop, self.holder = "signal", None
+
+        def setup():
+            self.gate_stop, self.fetch = None, 1
+
+        for arrange in (red, stop, signalled, setup):
+            with self.subTest(end=arrange.__name__):
+                self.reset()
+                arrange()
+                _code, lines = self.run_watch()
+                self.assertEqual([argv[1] for argv in self.mesh() if argv[1] != "who"], ["claim", "release"], lines)
+                self.assertIsNone(self.leases.who("mesh"))
+
+    def test_a_claim_call_that_timed_out_is_still_given_back(self):
+        real = self.runner
+
+        def slow(argv, **kwargs):
+            answer = real(argv, **kwargs)
+            if argv[1:3] == ["claim", "mesh"]:
+                self.assertIsNotNone(self.leases.who("mesh"))
+                raise subprocess.TimeoutExpired(argv, 60)
+            return answer
+        with mock.patch.object(self, "runner", slow):
+            _code, lines = self.run_watch()
+        self.assertEqual(self.gates(), [], lines)
+        self.assertIsNone(self.leases.who("mesh"))
+
+    def test_an_unconfirmed_stop_keeps_the_lease_until_this_process_ends(self):
+        self.gate_settled = False
+        _code, lines = self.run_watch()
+        self.assertNotIn("release", [argv[1] for argv in self.mesh()], lines)
+        self.assertEqual(self.leases.who("mesh")["pid"], os.getpid())
+        self.leases.pid_alive = lambda _pid: False  # the watcher's crash or exit
+        self.assertIsNone(self.leases.who("mesh"))
+
+    def test_a_release_that_fails_twice_fails_the_pass(self):
+        self.mesh_reply = {"release": [(1, "", "store busy")] * 2}
+        code, lines = self.run_watch()
+        self.assertNotEqual(code, 0, lines)
+        self.assertTrue(any("mesh lease release failed twice" in line for line in lines), lines)
+
+    def test_the_longest_pass_and_its_stop_fit_the_lease(self):
+        seen = []
+        real = self.gate
+
+        def gate(*args, **kwargs):
+            seen.append((args[5], self.leases.who("mesh")["ttl_s"]))
+            return real(*args, **kwargs)
+        with mock.patch.object(self, "gate", gate):
+            _code, lines = self.run_watch(carry_deadline_s=5400)
+        [(deadline, ttl)] = seen
+        self.assertEqual(ttl, 3600, lines)
+        self.assertEqual(deadline - self.monotonic + W["CARRY_STOP_WAIT_S"] + W["CARRY_STOP_EXIT_S"], 3600)
+
+    def test_another_gate_reads_no_household_and_takes_no_mesh_lease(self):
+        self.misses = [self.miss()]
+        self.household = [AssertionError("asked")]
+        code, lines = self.run_watch()
+        self.assertEqual((code, len(self.gates()), self.declined()), (0, 1, []), lines)
+        self.assertEqual((self.checks(), self.mesh()), ([], []))
+        self.assertNotIn("GATE_HOUSEHOLD_DIR", self.gates()[0]["env"])
 
 
 class CarryWatchTest(CarryWatchFixture):

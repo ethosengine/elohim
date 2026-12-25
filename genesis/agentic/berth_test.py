@@ -1525,7 +1525,14 @@ class GrantHolderTest(unittest.TestCase):
 
     def test_every_grant_usage_refusal_exits_two_with_a_reason(self):
         cases = [
-            (["claim", "mesh", "--grant", self.CID, "--pid", "10", "--ttl", "60"], "only exactly cargo"),
+            (["claim", "disk-heavy", "--grant", self.CID, "--pid", "10", "--ttl", "60"],
+             "only exactly cargo or mesh"),
+            (["claim", "mesh/slots", "--grant", self.CID, "--pid", "10", "--ttl", "60"],
+             "only exactly cargo or mesh"),
+            (["claim", "mesh", "--grant", self.CID, "--pid", "10", "--ttl", "3601"], "3600"),
+            (["claim", "mesh", "--grant", self.CID, "--pid", "10"], "usage:"),
+            (["claim", "mesh", "--grant", self.CID, "--pid", "30", "--ttl", "60"], "not a live process"),
+            (["claim", "mesh", "--grant", self.CID, "--pid", "10", "--ttl", "60", "--class", "mesh"], "usage:"),
             (["claim", "cargo", "--grant", self.CID, "--pid", "10", "--ttl", "60",
               "--session", "also"], "mutually exclusive"),
             (["claim", "cargo", "--grant", self.CID, "--pid", "10"], "usage:"),
@@ -1549,6 +1556,67 @@ class GrantHolderTest(unittest.TestCase):
                                 "--pid", "10", "--ttl", "60")
         self.assertEqual(code, 2)
         self.assertIn("steward-scoped", err)
+
+    def claim_mesh(self, cid=None, pid=10, ttl=3600):
+        return self.berth.claim_grant("mesh", cid or self.CID, pid, ttl)
+
+    def test_a_grant_holds_mesh_as_verify_once_for_at_most_an_hour(self):
+        self.berth.classes = CLASSES
+        ok, lease, reason = self.claim_mesh()
+        self.assertTrue(ok, reason)
+        self.assertEqual((lease["kind"], lease["class"], lease["ttl_s"], lease["pid"], lease["pid_start"]),
+                         ("grant", "verify", 3600, 10, 100))
+        self.clock[0] += 3000
+        ok, held, reason = self.claim_mesh()
+        self.assertFalse(ok, "a second claim would carry the hold past the cap")
+        self.assertIn("not renewed", reason)
+        self.assertEqual(self.berth.raw_lease("mesh"), lease)
+        self.assertEqual(held["since"], lease["since"])
+        self.clock[0] += 600
+        self.assertIsNone(self.berth.who("mesh"))
+
+    def test_a_mesh_grant_never_displaces_a_live_holder_and_names_it(self):
+        self.berth.classes = CLASSES
+        self.berth.moor("dev")
+        for klass in ("mesh", "verify"):
+            with self.subTest(klass=klass):
+                self.assertTrue(self.berth.claim("mesh", "dev", klass=klass)[0])
+                before = self.berth.raw_lease("mesh")
+                code, _, err = self.cli("claim", "mesh", "--grant", self.CID, "--pid", "10", "--ttl", "60")
+                self.assertEqual(code, 3)
+                self.assertIn("held by dev", err)
+                self.assertEqual(self.berth.raw_lease("mesh"), before)
+                self.assertFalse(self.berth.release_grant("mesh", self.CID, 10))
+                self.assertTrue(self.berth.release("mesh", "dev"))
+        self.assertTrue(self.claim_mesh(self.OTHER_CID, pid=20)[0])
+        self.assertFalse(self.claim_mesh()[0])
+
+    def test_a_mesh_grant_refuses_a_stop_and_ends_with_its_process(self):
+        self.berth.classes = CLASSES
+        self.berth.moor("dev")
+        self.assertTrue(self.claim_mesh()[0])
+        ok, _, why = self.berth.owner_check("mesh", "dev", "stop")
+        self.assertFalse(ok)
+        self.assertIn(f"grant:{self.CID}", why)
+        ok, _, why = self.berth.claim("mesh", "dev", klass="mesh")
+        self.assertFalse(ok)
+        self.assertIn(f"held by grant:{self.CID}", why)
+        self.alive[10] = False
+        self.assertTrue(self.berth.owner_check("mesh", "dev", "stop")[0])
+        self.assertTrue(self.berth.claim("mesh", "dev", klass="mesh")[0])
+        record = next(row for row in self.berth.ledger(10)
+                      if row["kind"] == "claim" and row.get("session") == "dev")
+        self.assertEqual(record["took_over_from"], f"grant:{self.CID}")
+        fold = self.berth.observation().events[-1]
+        self.assertEqual(fold["env"]["took_over_from"], "device-local grant")
+
+    def test_a_mesh_grant_is_given_back_by_its_exact_holder_only(self):
+        self.assertTrue(self.claim_mesh()[0])
+        self.assertFalse(self.berth.release_grant("mesh", self.CID, 20))
+        self.assertFalse(self.berth.release_grant("cargo", self.CID, 10))
+        code, out, err = self.cli("release", "mesh", "--grant", self.CID, "--pid", "10")
+        self.assertEqual(code, 0, err)
+        self.assertIsNone(self.berth.who("mesh"))
 
     def test_liveness_requires_the_same_live_pid_incarnation(self):
         self.assertTrue(self.claim()[0])
