@@ -44,7 +44,7 @@ Feature: A device carries a sibling's gate miss unattended, under its steward's 
     asked. A session is MOORED on a device when it has registered there and receives the notes addressed
     to it.
   - The ACKNOWLEDGE SETTING is part of the rules that all of Matthew's devices share. It says what a carry
-    needs besides a grant. Set to "grant", as it is now, the carrier asks nobody, tells each moored session,
+    needs besides a grant. Set to "grant", the carrier asks nobody, tells each moored session,
     and stops the gate when the grant ends. Set to "session", the carrier waits 120 seconds for a live
     session to acknowledge the carry, and with none it declines the carry as "unanswered". A run that a
     session acknowledged may finish after the grant has ended, unless it uses the household, but no lander
@@ -191,6 +191,13 @@ Feature: A device carries a sibling's gate miss unattended, under its steward's 
     And no verdict is recorded, so the check does not count as failed
     And the carrier records a declined carry that says the household was wanted here
     And no carrier takes the household again before that session has had it, has ended, or five minutes have passed
+
+  Scenario: a carried run in the household ends with its grant, even when a session acknowledged it
+    Given the acknowledge setting is "session", and the answering session acknowledged a carry on "workstation"
+    And that carry is running a check against the household on "workstation"
+    When its grant expires before the check has finished
+    Then the carrier ends the run and gives the household back, without anyone asking for it
+    And no verdict is recorded, so the check does not count as failed
 
   Scenario: a lander does not reuse a verdict whose grant expired before the verdict was finished
     Given the acknowledge setting is "session", and the answering session acknowledged a carry on "workstation"
