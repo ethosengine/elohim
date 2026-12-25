@@ -5,7 +5,8 @@
 // no berth lease and needs no household. The four outcomes, one line each, a second line for the first:
 //
 //   carried: <device> under grant <cid>   a sibling ran it, and its result passed the checks below
-//     view: <digest>                      the files it read, as the carrier's signed result names them
+//     view: <digest>                      the view it was confined to, as the carrier's signed result names it:
+//                                         the repository's inputs, not the carrier's /usr and /etc
 //   NotCarried: <reason>                  nobody claimed it and nobody declined it
 //   Declined: <device> <reason>           a sibling answered no
 //   Unfinished: <device> (<reason>)       a sibling claimed it and gave no result that counts
@@ -320,7 +321,7 @@ export async function measure(feature, { env = process.env, io = liveIo({ env })
   for (let turn = 0; turn < 2; turn += 1) await new Promise(done => setImmediate(done));
   out(outcomeLine(result.outcome));
   if (result.outcome.kind === 'carried') {
-    out(`view: ${result.outcome.view ?? 'not named by this record'}`);
+    out(`view: ${result.outcome.view ?? "not shown (the record names none, or this device's epr is older)"}`);
     return 0;
   }
   out(`running ${row.project} here${result.commit ? ` at ${result.commit.slice(0, 12)}` : ' on the working tree'}`);

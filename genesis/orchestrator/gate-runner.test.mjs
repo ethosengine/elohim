@@ -27,6 +27,7 @@ import {
   GATE_SLOT_BUSY_EXIT,
   oracleMode,
   projectsForChanges,
+  publishCarried,
   readShadowPushBudget,
   readShadowComparison,
   runProject,
@@ -34,6 +35,7 @@ import {
   selectGateProjects,
   slotlessBlockReason,
   worktreeTargetDir,
+  writeCarryStage,
   parseStepTimes,
   eprObservation,
   eprObservationRed,
@@ -4595,6 +4597,105 @@ test('orchestrator-tree: a tool that disappears between the gate\'s check and th
       assert.match(entry.reason, /^environment: envelope cannot be satisfied on this device: cargo does not resolve on PATH/);
     }
   }
+});
+
+test('a carried measurement whose confinement check fails just before its recipe is a staged not-run, never a red', t => {
+  const root = realpathSync(mkdtempSync(resolve(tmpdir(), 'gate-measure-view-')));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const project = { name: 'measure-build-forecast', dir: 'genesis/a2o', steps: ['measure-build-forecast'], measure: true,
+    manifestPath: 'genesis/build-manifest.json', run: { kind: 'root-just', recipe: '_gate-measure-build-forecast' } };
+  const sha = 'e'.repeat(40);
+  const go = (name, answer) => {
+    const stage = join(root, `${name}.json`);
+    const steps = [];
+    let output = '';
+    const status = runProject(project, false, false, { root, carryStage: stage, tap: false,
+      measureView: ({ projects, env }) => { steps.push('asked'); assert.deepEqual([projects, env.GATE_RUN_KIND], [[project], 'carried']); return answer; },
+      spawn: (command, args) => {
+        if (command === 'bash') { steps.push('recipe'); return { status: 1, stdout: '', stderr: '' }; }
+        return args[0] === 'rev-parse' ? { status: 0, stdout: `${sha}\n`, stderr: '' } : { status: 7, stdout: '', stderr: '' };
+      },
+      env: { PATH: '/usr/bin:/bin', HOME: root, GATE_RUN_KIND: 'carried', GATE_TASK: 'off', GATE_DEFER: 'off', GATE_INPUTS: 'off', GATE_RECIPE_KEY: 'off' },
+      write: line => { output += line; }, warn: line => { output += line; } });
+    return { status, steps, output, stage: existsSync(stage) ? JSON.parse(readFileSync(stage, 'utf8')) : null };
+  };
+  const refused = go('refused', { check: 'measure-view', level: 'REFUSED', why: 'this device cannot confine a measurement to its view: the probe ended with SIGTERM' });
+  assert.equal(refused.status, GATE_SLOT_BUSY_EXIT, refused.output);
+  assert.deepEqual(refused.steps, ['asked'], 'the recipe never started');
+  assert.deepEqual([refused.stage?.outcome, refused.stage?.project, refused.stage?.commit], ['not-run', project.name, sha]);
+  assert.equal(refused.stage.reason, 'environment: this device cannot confine a measurement to its view: the probe ended with SIGTERM');
+  assert.match(refused.output, /NOT RUN: this device cannot confine a measurement/);
+  // Controls: a check that passes, or that has no answer for this project, starts the recipe, whose red stays a red.
+  for (const [name, answer] of [['ok', { check: 'measure-view', level: 'ok' }], ['none', null]]) {
+    const ran = go(name, answer);
+    assert.deepEqual([ran.status, ran.steps], [1, ['asked', 'recipe']], ran.output);
+    assert.notEqual(ran.stage?.outcome, 'not-run');
+  }
+});
+
+test('a carried measurement is published only when its receipt names the view of the commit that was keyed', t => {
+  const dir = realpathSync(mkdtempSync(resolve(tmpdir(), 'gate-view-stage-')));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const driver = createHash('sha256').update(readFileSync(join(ROOT, 'genesis/orchestrator/gate-typescript.mjs'))).digest('hex');
+  const project = { name: 'measure-build-forecast', dir: 'genesis/a2o', steps: ['measure-build-forecast'], measure: true,
+    manifestPath: 'genesis/build-manifest.json', run: { kind: 'root-just', recipe: '_gate-measure-build-forecast' } };
+  const commit = 'e'.repeat(40), closure = 'f'.repeat(64), view = '0f'.repeat(32);
+  const cid = letter => 'baf' + letter.repeat(30);
+  let n = 0;
+  const go = (named, viewOf = () => view, more = {}) => {
+    const stage = join(dir, `${n += 1}.json`);
+    assert.equal(writeCarryStage(stage, { outcome: 'verdict', project: project.name, commit, closure, success: true, seconds: 1, dirty: false,
+      corpus: { driver, targets: { scenarios: 1 }, ...named }, ...more }), null);
+    let output = '';
+    const puts = [], asked = [];
+    const status = publishCarried({ stage, root: ROOT, candidate: '/the/candidate', project, commit, closure, exit: more.success === false ? 1 : 0,
+      carry: cid('c'), grant: cid('g'), env: { BRIT_BUILD_REF_BIN: process.execPath, PATH: '/usr/bin:/bin' },
+      viewOf: (...args) => { asked.push(args.slice(0, 3)); return viewOf(); },
+      spawn: (_command, args) => { if (args.includes('put')) puts.push(args); return { status: 1, stdout: '', stderr: 'no' }; },
+      write: line => { output += line; }, warn: line => { output += line; } });
+    return { status, output, puts: puts.length, asked };
+  };
+  for (const [named, viewOf, why] of [
+    [{}, undefined, /the receipt names no view/],
+    [{ view: '1f'.repeat(32) }, undefined, /the receipt names another view than the commit's/],
+    [{ view }, () => { throw new Error('unreviewed installed packages\nmore'); }, /the commit's view cannot be read here: unreviewed installed packages\)/],
+  ]) {
+    const refused = go(named, viewOf);
+    assert.deepEqual([refused.status, refused.puts], [2, 0], refused.output);
+    assert.match(refused.output, why);
+  }
+  const same = go({ view });
+  assert.deepEqual(same.asked, [['/the/candidate', commit, project]]);
+  assert.doesNotMatch(same.output, /refused/);
+  assert.equal(same.puts, 1, 'a receipt with the keyed view goes on to the store');
+  // A red has no receipt, and it is still published.
+  const red = go({}, undefined, { success: false, corpus: undefined });
+  assert.deepEqual([red.puts, red.asked], [1, []], red.output);
+});
+
+test('a run that fails while it is prepared leaves no result directory behind', t => {
+  const root = realpathSync(mkdtempSync(resolve(tmpdir(), 'gate-left-behind-')));
+  const previous = process.env.TMPDIR;
+  t.after(() => {
+    if (previous === undefined) delete process.env.TMPDIR; else process.env.TMPDIR = previous;
+    rmSync(root, { recursive: true, force: true });
+  });
+  const scratch = join(root, 'tmp');
+  mkdirSync(scratch);
+  process.env.TMPDIR = scratch;
+  const project = { name: 'orchestrator', dir: 'genesis/orchestrator', steps: ['test'], manifestPath: 'genesis/orchestrator/build-manifest.json',
+    run: { kind: 'just', recipe: 'gate' } };
+  let seen = null;
+  const write = line => {
+    if (!/^gate-task: ark unavailable/.test(line)) return;
+    seen = readdirSync(scratch).filter(name => name.startsWith('orchestrator-result-'));
+    throw new Error('the output is closed');
+  };
+  assert.throws(() => runProject(project, false, false, { root, tap: false, write, warn: () => {},
+    spawn: () => ({ status: 7, stdout: '', stderr: '' }),
+    env: { PATH: '/usr/bin:/bin', HOME: root, GATE_TASK: 'on', GATE_DEFER: 'off', GATE_INPUTS: 'off', GATE_RECIPE_KEY: 'off' } }), /the output is closed/);
+  assert.equal(seen?.length, 1, 'the directory was there when the preparation failed');
+  assert.deepEqual(readdirSync(scratch).filter(name => name.startsWith('orchestrator-result-')), []);
 });
 
 test('orchestrator-tree: a tool whose version its declared pattern does not match is NOT RUN (73) before anything runs', t => {

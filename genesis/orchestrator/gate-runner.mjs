@@ -45,9 +45,10 @@ import { declaredReadSelection, DEVICE_EPR_MARKER, isReadPattern, SUITE_READ_LIS
 import { DEVICE_EPR_READS_ENV, storeOf } from './device-epr.mjs';
 import { crateAttestations, crateKeys, EPRFS_RECIPE_STEP_COVERAGE, recipeBinaries } from './crate-keys.mjs';
 import { appendEvent, closeRun, formatHarvest, harvest, liveStopIds, openRun, outlook, resolveSession, selfOwner, stopRequested } from './gate-live.mjs';
-import { emitLive, formatRow, oneHopDependents, onRedPolicy, runPreflight } from './gate-preflight.mjs';
+import { checkMeasureView, emitLive, formatRow, oneHopDependents, onRedPolicy, runPreflight } from './gate-preflight.mjs';
 import { RUSTUP_GUARD, pinMissing } from './gate-rustup-guard.mjs';
 import { prepareTask, readTaskStatus, sourceViewMode, taskAnswer, taskEnabled } from './gate-task.mjs';
+import { tsGates, tsInventory } from './gate-typescript.mjs';
 import { SUITE_EXPECT_ENV, SUITE_RESULT_ENV, dirtyAfterRun, encodeExpectation, readResult, suiteDecision } from './suite-inventory.mjs';
 import { ENVELOPE_LISTS, ENVELOPE_REFUSED_ENV, REFUSAL_PREFIX, TREE_ENV_MARKER, gateEnvelope } from './suite-env.mjs';
 import { STYLE_ONCE_ENV, checkerDigest, preparedBatch, sealPreparation, intactPreparation, readStyleResult, styleComparisonKey, writeStyleResult } from './gate-rust-style-once.mjs';
@@ -912,7 +913,8 @@ export function carriedNotRunFact(tapped, slotWait) {
 }
 const CORPUS = 'eprfs-live-corpus';
 // The projects whose granted carried green crosses as a typed receipt: the program that writes the
-// counts, and the names it writes; `view` where it must also name the view it read. epr's gate_produce.rs holds the same two rows.
+// counts, and the names it writes; `view` where it must also name the view its own opens were held to. A view
+// names the repository's inputs, not all of them (the limits: confinedArgv in gate-typescript.mjs). epr's gate_produce.rs holds the same two rows.
 const RECEIPTS = {
   [CORPUS]: { driver: 'genesis/orchestrator/gate-eprfs-live-corpus.sh',
     targets: ['flow_cites', 'flow_scope', 'live_manifest_integrity', 'feedback_judge', 'feedback_readings'] },
@@ -938,7 +940,7 @@ export function corpusCounts(dir, name = CORPUS) {
   return targets;
 }
 
-/** What a carried run's receipt says: the counts, and for a measurement the digest of the view it read. */
+/** What a carried run's receipt says: the counts, and for a measurement the digest of the view it was confined to. */
 export function corpusReceipt(dir, name = CORPUS) {
   const targets = corpusCounts(dir, name);
   if (!RECEIPTS[name].view) return { targets };
@@ -998,6 +1000,17 @@ function withholdBuildNote(project, put, why, write) {
   write(`[gate] ${project.name} signed build note not attached to the crossing row: ${oneLine(why)}\n`);
 }
 
+/** The digest of a commit's view for a measurement, as its closure key holds it (gateEvidence), read again from `root`. */
+const viewDigest = (root, commit, project) => tsInventory(root, commit, tsGates.find(gate => gate.project === project.name)).digest;
+
+/** Why a new measurement's receipt does not name the view its closure was keyed on, or null. Records already published are not read here. */
+function viewProblem(named, keyed) {
+  if (!named) return 'the receipt names no view';
+  try {
+    return named === keyed() ? null : "the receipt names another view than the commit's";
+  } catch (error) { return `the commit's view cannot be read here: ${String(error?.message || error).split('\n')[0]}`; }
+}
+
 /**
  * The carrier's publication (`--publish-carried`): E's gate-runner records a staged verdict with
  * exactly the fields an uncarried run records, after checking that the stage names the project,
@@ -1007,7 +1020,8 @@ function withholdBuildNote(project, put, why, write) {
 const CARRIED_CID = /^baf[a-z2-7]{20,}$/;
 
 export function publishCarried({ stage, root, candidate = root, project, commit, closure, exit, carry = null, grant = null,
-  env = process.env, spawn = spawnSync, write = text => process.stdout.write(text), warn = text => process.stderr.write(text) }) {
+  env = process.env, spawn = spawnSync, viewOf = viewDigest,
+  write = text => process.stdout.write(text), warn = text => process.stderr.write(text) }) {
   const refuse = why => { write(`[gate] ${project?.name || 'carried'} evidence: carried stage refused (${why})\n`); return 2; };
   if (!project) return refuse('no such gate project');
   // The carry claim and its grant, as the carrier names them (content identifiers), go on the verdict.
@@ -1027,6 +1041,8 @@ export function publishCarried({ stage, root, candidate = root, project, commit,
   if (corpus && (entry.dirty !== false || entry.corpus?.driver !== receiptDriver(root, project.name) || !entry.corpus.targets)) {
     return refuse('missing clean corpus execution or projected inputs');
   }
+  const unkeyed = corpus && RECEIPTS[project.name].view ? viewProblem(entry.corpus.view, () => viewOf(candidate, commit, project)) : null;
+  if (unkeyed) return refuse(unkeyed);
   const buildRefBin = buildRefBinOf(env);
   if (!buildRefBin) return refuse('brit-build-ref is not on BRIT_BUILD_REF_BIN or PATH');
   // The program, its imports and the evidence store are E's (`root`); the tested source the native
@@ -1059,7 +1075,8 @@ export function publishCarried({ stage, root, candidate = root, project, commit,
   }
   if (put.status === 0) {
     const crossed = emitGateVerdict(project, closure, { success: entry.success, seconds: entry.seconds, commit, put, root, env, spawn, warn, carried,
-      required: Boolean(grant), native: corpus ? put.verdict : null });
+      // `notice` is stdout, which the carrier prints; it drops the stderr of a publication that succeeded.
+      required: Boolean(grant), native: corpus ? put.verdict : null, notice: write });
     if (grant && !crossed) return 1;
   }
   return put.status === 0 ? 0 : 1;
@@ -1885,7 +1902,7 @@ export function runProject(project, printOnly, namesOnly, {
   readsOf, recipe = null, tap = spawn === spawnSync, clock = () => process.hrtime.bigint(),
   wallClock = () => new Date(), inputsPolicy = null, readingCollector = invocationGateReadings,
   readShadowOf = readShadowComparison, readShadowBudget = null, gradeDeps = {}, verifyJenkinsExecution, carryStage = null,
-  preparedStyle = null, fenceInventoryAt = gateMachineryInventoryAt,
+  preparedStyle = null, fenceInventoryAt = gateMachineryInventoryAt, measureView = checkMeasureView,
 } = {}) {
   const recording = gateRecordingEnabled(env);
   const carried = env.GATE_RUN_KIND === 'carried';
@@ -2992,6 +3009,11 @@ export function runProject(project, printOnly, namesOnly, {
   // A suite's named half writes one result per attempt into a fresh directory outside every
   // checkout (the OS temporary directory, which a Task child writes to as well), removed after.
   const suiteNamed = Boolean(SUITE_READ_LISTS[project.name]);
+  // A carried measurement's confinement is tried once more here, whatever the preflight answered: a
+  // device that cannot confine it now has no verdict, and its carrier declines. The launcher's own
+  // refusal (runMeasure) comes after the recipe has started and could only be a red.
+  const unconfined = carried ? measureView({ projects: [project], env }) : null;
+  if (unconfined?.level === 'REFUSED') return withoutVerdict(envelopeRefusedGate(unconfined.why));
   const corpusRun = Boolean(carried && RECEIPTS[project.name]);
   let corpus = null;
 
@@ -3020,7 +3042,6 @@ export function runProject(project, printOnly, namesOnly, {
     suiteResult = readResult(dir);
     rmSync(dir, { recursive: true, force: true });
   };
-  let resultDir = newResultDir();
   // gate-steps.sh appends each step's seconds here (the OS temporary directory, which a Task child
   // writes to as well); read after the run into one reading row per step, then removed.
   let stepTimesDir = null;
@@ -3044,54 +3065,57 @@ export function runProject(project, printOnly, namesOnly, {
   // Finding 6: the recipe's reads of the device head epr are observed, set before the Task is built.
   const eprObserved = eprObservation({ env: childEnv });
   childEnv[DEVICE_EPR_READS_ENV] = eprObserved.path;
-  let task = null;
-  if (taskOn && childEnv[TREE_ENV_MARKER]) {
-    // A declared envelope is the run's whole environment; a Task child declares only TASK_ENV (gate-task.mjs)
-    // and would lose its TMPDIR, TZ, tool directory and slot token, so it never runs as a Task.
-    write(`gate-task: ${project.name} runs in its declared envelope (suite-env.mjs), which a Task child would not receive whole (TMPDIR, TZ, its tool directory, the slot token) — ran direct\n`);
-  // An Ark task does not forward the carry marker. Keep the full-view
-  // pre-dispatch check active in the named runner, as for the corpus.
-  } else if (taskOn && !corpusRun && !(carried && suiteNamed)) {
-    let recordFor;
-    if (recording && !carried && evidence.key && evidence.buildRefBin && selfId && suiteNamed && sourceViewMode(env) === 'on') {
-      const main = deviceRoot(root, spawn);
-      try {
-        const current = readDevice(['actor', 'current', '--device', '--json', '--root', main],
-          { encoding: 'utf8', timeout: 5000 }, main);
-        const did = current.status === 0 && JSON.parse(current.stdout)?.standing?.device;
-        if (typeof did === 'string' && did.startsWith('did:key:')) recordFor = did;
-      } catch { /* missing device standing leaves the gate unsigned */ }
-      if (!recordFor) write('gate-task: no device standing for a signed derivation\n');
-    }
-    task = prepareTask(project, {
-      root, env, childEnv, args: slotAttempt.argv, evidence, spawn, device: selfId, recordFor,
-      // gate-runner made the reuse decision; the Task is asked to run, never to reuse.
-      reuse: { mode: null, enabled: false, selfId: null, dirty: evidence.dirty ?? null, commit: gateCommit },
-    });
-    if (task.why) {
-      write(`gate-task: ark unavailable (${task.why}) — ran direct\n`);
-      task = null;
-    } else if (suiteNamed && task.dropped.some(key => key === SUITE_RESULT_ENV || key === SUITE_EXPECT_ENV)) {
-      // A Task whose child would not receive the result path or the expectation could never be read.
-      write(`gate-task: ${task.dropped.filter(key => key === SUITE_RESULT_ENV || key === SUITE_EXPECT_ENV).join(' ')} would not reach the Task child (braces are ark template syntax) — ran direct\n`);
-      task = null;
-    } else if (task.dropped.some(key => [DEVICE_EPR_READS_ENV, 'EPR_STORE', 'BIN_STORE'].includes(key))) {
-      // Finding 6: a Task whose child would not receive the observation record, or the store the
-      // runner compares its reads against, would go unobserved or be compared with the wrong store.
-      write(`gate-task: ${task.dropped.filter(key => [DEVICE_EPR_READS_ENV, 'EPR_STORE', 'BIN_STORE'].includes(key)).join(' ')} would not reach the Task child (braces are ark template syntax) — ran direct\n`);
-      task = null;
-    } else if (task.dropped.length > 0) {
-      write(`gate-task: not passed to the Task child (braces are ark template syntax): ${task.dropped.join(' ')}\n`);
-    }
-  }
   const direct = () => gateSpawn(project, 'bash', [resolve(root, 'genesis/orchestrator/run-local-gate.sh'), ...slotAttempt.argv], {
     cwd: root,
     stdio: 'inherit',
     env: childEnv,
   }, { spawn, env, tap });
+  let resultDir = null;
+  let task = null;
   let ran;
   let answer = null;
   try {
+    // Made inside the try: whatever fails from here on, the directory is removed.
+    resultDir = newResultDir();
+    if (taskOn && childEnv[TREE_ENV_MARKER]) {
+      // A declared envelope is the run's whole environment; a Task child declares only TASK_ENV (gate-task.mjs)
+      // and would lose its TMPDIR, TZ, tool directory and slot token, so it never runs as a Task.
+      write(`gate-task: ${project.name} runs in its declared envelope (suite-env.mjs), which a Task child would not receive whole (TMPDIR, TZ, its tool directory, the slot token) — ran direct\n`);
+    // An Ark task does not forward the carry marker. Keep the full-view
+    // pre-dispatch check active in the named runner, as for the corpus.
+    } else if (taskOn && !corpusRun && !(carried && suiteNamed)) {
+      let recordFor;
+      if (recording && !carried && evidence.key && evidence.buildRefBin && selfId && suiteNamed && sourceViewMode(env) === 'on') {
+        const main = deviceRoot(root, spawn);
+        try {
+          const current = readDevice(['actor', 'current', '--device', '--json', '--root', main],
+            { encoding: 'utf8', timeout: 5000 }, main);
+          const did = current.status === 0 && JSON.parse(current.stdout)?.standing?.device;
+          if (typeof did === 'string' && did.startsWith('did:key:')) recordFor = did;
+        } catch { /* missing device standing leaves the gate unsigned */ }
+        if (!recordFor) write('gate-task: no device standing for a signed derivation\n');
+      }
+      task = prepareTask(project, {
+        root, env, childEnv, args: slotAttempt.argv, evidence, spawn, device: selfId, recordFor,
+        // gate-runner made the reuse decision; the Task is asked to run, never to reuse.
+        reuse: { mode: null, enabled: false, selfId: null, dirty: evidence.dirty ?? null, commit: gateCommit },
+      });
+      if (task.why) {
+        write(`gate-task: ark unavailable (${task.why}) — ran direct\n`);
+        task = null;
+      } else if (suiteNamed && task.dropped.some(key => key === SUITE_RESULT_ENV || key === SUITE_EXPECT_ENV)) {
+        // A Task whose child would not receive the result path or the expectation could never be read.
+        write(`gate-task: ${task.dropped.filter(key => key === SUITE_RESULT_ENV || key === SUITE_EXPECT_ENV).join(' ')} would not reach the Task child (braces are ark template syntax) — ran direct\n`);
+        task = null;
+      } else if (task.dropped.some(key => [DEVICE_EPR_READS_ENV, 'EPR_STORE', 'BIN_STORE'].includes(key))) {
+        // Finding 6: a Task whose child would not receive the observation record, or the store the
+        // runner compares its reads against, would go unobserved or be compared with the wrong store.
+        write(`gate-task: ${task.dropped.filter(key => [DEVICE_EPR_READS_ENV, 'EPR_STORE', 'BIN_STORE'].includes(key)).join(' ')} would not reach the Task child (braces are ark template syntax) — ran direct\n`);
+        task = null;
+      } else if (task.dropped.length > 0) {
+        write(`gate-task: not passed to the Task child (braces are ark template syntax): ${task.dropped.join(' ')}\n`);
+      }
+    }
     if (task) {
       ran = gateSpawn(project, task.bin, task.argv, { cwd: root, stdio: 'inherit', env: task.env }, { spawn, env, tap });
       // A stopped Task never falls back to the direct path: the stop ends the gate, not one attempt

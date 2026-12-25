@@ -124,8 +124,9 @@ pub(crate) struct UnderGrant {
     /// As [`VerifiedDerivation::signer_binding`].
     pub signer_binding: String,
     pub carry: String,
-    /// The carrier's signed statement of the view the run read: a digest whose shape alone is
-    /// checked here. Absent when the record names none.
+    /// The carrier's signed statement of the view the run was confined to: a digest whose shape
+    /// alone is checked here. It names the repository's inputs, not the carrier's `/usr` and
+    /// `/etc`, which the run could also read. Absent when the record names none.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub view: Option<String>,
 }

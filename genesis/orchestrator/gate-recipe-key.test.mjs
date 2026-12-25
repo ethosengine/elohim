@@ -12,7 +12,7 @@ import { pyLauncher, pythonEntries, pythonMatcher } from './gate-python.mjs';
 import { MEASURE_PROJECTS } from './pipeline-registry.mjs';
 import { shimBytes, treeGraphs, treeViewInventory } from './gate-tree-view.mjs';
 import {
-  checkTsAncestors, confinedArgv, confinementProblem, judgeEntries, passedScenarios, runMeasure, stagedProblem, tsGates, tsLauncher, tsMatcher, tsPackages, tsViewDigest,
+  checkTsAncestors, confinedArgv, confinementProblem, judgeEntries, measureStagedView, passedScenarios, runMeasure, stagedProblem, tsGates, tsLauncher, tsMatcher, tsPackages, tsViewDigest,
 } from './gate-typescript.mjs';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -1724,11 +1724,15 @@ test('a measurement counts only the declared number of passed scenarios', () => 
 
 // Only a try says whether Landlock works here, and not a try of the code under test: with its prefix
 // broken these tests must fail, not skip.
-const noLandlock = (() => {
-  const cat = path => spawnSync('/usr/bin/setpriv', ['--no-new-privs', '--landlock-access', 'fs',
-    '--landlock-rule', 'path-beneath:execute,read-file,read-dir:/usr', '/usr/bin/cat', path]).status;
-  return cat('/usr/bin/setpriv') === 0 && cat(import.meta.filename) !== 0 ? false : 'setpriv cannot confine with Landlock on this device';
-})();
+const confinedCat = path => spawnSync('/usr/bin/setpriv', ['--no-new-privs', '--landlock-access', 'fs',
+  '--landlock-rule', 'path-beneath:execute,read-file,read-dir:/usr', '/usr/bin/cat', path], { encoding: 'utf8' });
+const noLandlock = confinedCat('/usr/bin/setpriv').status === 0 && confinedCat(import.meta.filename).status !== 0
+  ? false : 'setpriv cannot confine with Landlock on this device';
+/** What setpriv says where it cannot: an unknown option or no file is an old util-linux, anything else the kernel. */
+const setprivSaid = () => {
+  const { error, stderr, status } = confinedCat('/usr/bin/setpriv');
+  return String(error?.message || stderr || 'exit ' + status).split('\n')[0];
+};
 
 /** A scratch directory as the launcher makes it, with one file in its view and one file outside it. */
 function measureScratch(t) {
@@ -1747,7 +1751,7 @@ function measureScratch(t) {
   return { top, scratch, view, job };
 }
 
-test('a measurement cannot read a file its view leaves out, by any path or from a child', { skip: noLandlock }, t => {
+test('a measurement\'s own open of a file its view leaves out is refused, by absolute, relative and linked path, and from a child', { skip: noLandlock }, t => {
   const { top, scratch, view, job } = measureScratch(t);
   symlinkSync(join(top, 'left-out'), join(view, 'link'));
   assert.equal(confinementProblem(scratch), null);
@@ -1760,6 +1764,35 @@ test('a measurement cannot read a file its view leaves out, by any path or from 
   // The child reads the view's file first, so its refusals are not those of a child that never ran.
   assert.deepEqual(job(`console.log(require('node:child_process').execFileSync(process.execPath, ['-e', ${JSON.stringify(child)}, ...process.argv.slice(1)], { encoding: 'utf8' }));`,
     ...paths), answers);
+});
+
+// The one test of the process that run() starts: cucumber's own file is replaced by a script that reads.
+test('the program a measurement starts in cucumber\'s place is refused a file outside the view', t => {
+  const gate = tsGates.find(row => row.measure);
+  const { top, scratch, view } = measureScratch(t);
+  const bin = join(view, gate.dir, 'node_modules/@cucumber/cucumber/bin'), out = join(top, 'result');
+  const answers = join(scratch, 'out/answers.json');
+  for (const dir of [bin, out]) mkdirSync(dir, { recursive: true });
+  writeFileSync(join(bin, 'cucumber.js'), `const { readFileSync, writeFileSync } = require('node:fs');
+    const read = path => { try { return readFileSync(path, 'utf8'); } catch (error) { return error.code; } };
+    const paths = ${JSON.stringify([join(view, 'kept'), join(top, 'left-out')])};
+    writeFileSync(${JSON.stringify(answers)}, JSON.stringify([paths.map(read), process.cwd()]));
+    const report = process.argv.find(word => word.startsWith('json:')).slice(5);
+    writeFileSync(report, JSON.stringify([{ elements: [{ type: 'scenario', steps: [{ result: { status: 'passed' } }] }] }]));`);
+  const staged = { digest: 'd'.repeat(64), entries: [{ path: 'kept', mode: '100644', oid: createHash('sha1').update('blob 4\0kept').digest('hex') }] };
+  const start = () => measureStagedView(gate, scratch, staged, { GATE_RUN_KIND: 'carried', GATE_CORPUS_RESULT: out });
+  if (noLandlock) {
+    // Such a device still has an answer to check: nothing is started.
+    assert.throws(start, /must be confined to its view/);
+    assert.ok(!existsSync(answers));
+    const said = setprivSaid();
+    if (/unrecognized option|ENOENT/.test(said)) t.diagnostic(`confinement itself not tried, setpriv is too old: ${said}`);
+    else t.skip(`the kernel offers no Landlock: ${said}`);
+    return;
+  }
+  start();
+  assert.deepEqual(JSON.parse(readFileSync(answers, 'utf8')), [['kept', 'EACCES'], join(view, gate.dir)]);
+  assert.equal(readFileSync(join(out, 'view'), 'utf8'), staged.digest + '\n');
 });
 
 test('a confined measurement can rewrite and move files of its own, and cannot change its view', { skip: noLandlock }, t => {

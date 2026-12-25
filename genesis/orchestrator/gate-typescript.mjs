@@ -169,9 +169,12 @@ export function passedScenarios(report, declared) {
 const jobDirs = ['home', 'tmp', 'out'];
 
 /**
- * The words that start a measurement so that it and its children can open only the view, the system's
- * programs and three directories of its own. `stat`, sockets and the network stay open to it. This
- * prefix goes away when ark's supervisor confines a run (suite-run.mjs names that plan).
+ * The words that start a measurement so that the kernel refuses it and its children every file they
+ * open themselves outside the view, /usr, /etc, node and three directories of their own. So a view
+ * names the repository's inputs and not all inputs: /usr and /etc are the device's. Nor is this every way to a file's bytes: `stat`, sockets and the network stay open and all of /usr can be
+ * executed, so a service of the same user (its systemd over the user bus, say) could read for the job.
+ * A private network and no user bus belong to ark's supervisor, which replaces this prefix when it
+ * confines a run (suite-run.mjs names that plan).
  */
 export function confinedArgv(scratch) {
   const rules = [
@@ -239,7 +242,8 @@ export function stagedProblem(entries, dest) {
 
 /**
  * Runs the feature. `view` is the digest of a commit's view, or null for the working tree. The view is
- * named only when the job was confined to it. A carried run that cannot be confined does not start.
+ * named only when the job was confined to it. A carried run that cannot be confined does not start;
+ * gate-runner.mjs asks the same just before the recipe and answers not-run, so the throw is the last guard.
  */
 export function runMeasure(gate, scratch, { node, view, carried, out, staged = () => null,
   problem = () => confinementProblem(scratch), write = text => process.stdout.write(text) }) {
@@ -256,6 +260,8 @@ export function runMeasure(gate, scratch, { node, view, carried, out, staged = (
   write(`[measure] ${gate.project}: ${passed} scenario(s) passed${named}\n`);
   // A carrier's receipt names both; gate-runner.mjs gives the directory for a carried run only.
   if (!out) return;
+  // A named view is the repository's inputs, not all inputs: the job could also read this device's /usr
+  // and /etc, and a service of the same user could read for it (confinedArgv says what stays open).
   writeFileSync(join(out, 'scenarios'), passed + '\n');
   if (view && !open) writeFileSync(join(out, 'view'), view + '\n');
 }
@@ -264,16 +270,28 @@ function jobEnv(scratch) {
   return { ...namedEnv(scratch), PATH: '/usr/bin:/bin' };
 }
 
+function invoke(bin, args, cwd, env, { prefix = [], stdio = 'inherit' } = {}) {
+  const [first, ...rest] = [...prefix, bin, ...args];
+  const result = spawnSync(first, rest, { cwd, env, stdio });
+  if (result.error) throw result.error;
+  if (result.status !== 0) throw new Error(bin + ' failed: ' + (result.signal || result.status));
+}
+
+/** Measures the view staged at `scratch`/view. `view` is its commit's inventory, absent for the working tree. */
+export function measureStagedView(gate, scratch, view, outer = process.env) {
+  const dest = join(scratch, 'view');
+  runMeasure(gate, scratch, {
+    node: (prefix, dir, tool, ...args) => invoke(process.execPath, [join(dest, dir, 'node_modules', tool), ...args], join(dest, dir),
+      jobEnv(scratch), { prefix, stdio: ['ignore', 'inherit', 'inherit'] }),
+    staged: () => view ? stagedProblem(view.entries, dest) : null,
+    view: view?.digest ?? null, carried: outer.GATE_RUN_KIND === 'carried', out: outer.GATE_CORPUS_RESULT,
+  });
+}
+
 function run(root, gate, scratch, commit) {
   checkTsAncestors(scratch);
   const dest = join(scratch, 'view');
   const env = jobEnv(scratch);
-  const invoke = (bin, args, cwd, environment = env, { prefix = [], stdio = 'inherit' } = {}) => {
-    const [first, ...rest] = [...prefix, bin, ...args];
-    const result = spawnSync(first, rest, { cwd, env: environment, stdio });
-    if (result.error) throw result.error;
-    if (result.status !== 0) throw new Error(bin + ' failed: ' + (result.signal || result.status));
-  };
   // The ordinary gate retains frozen installation. Carry uses a prepared
   // workspace and verifies its entire copied dependency graph instead.
   if (gate.dir === seed && process.env.GATE_RUN_KIND !== 'carried') {
@@ -297,17 +315,12 @@ function run(root, gate, scratch, commit) {
   if (commit && verifyTools(gate, view.entries, staged.digest) !== view.digest) {
     throw new Error('TypeScript gate inputs changed during staging');
   }
-  const node = (dir, tool, ...args) => invoke(process.execPath, [join(dest, dir, 'node_modules', tool), ...args], join(dest, dir));
-  const build = (dir, ...args) => node(dir, 'typescript/bin/tsc', ...args);
   if (gate.measure) {
-    runMeasure(gate, scratch, {
-      node: (prefix, dir, tool, ...args) => invoke(process.execPath, [join(dest, dir, 'node_modules', tool), ...args], join(dest, dir), env,
-        { prefix, stdio: ['ignore', 'inherit', 'inherit'] }),
-      staged: () => view ? stagedProblem(view.entries, dest) : null,
-      view: view?.digest ?? null, carried: process.env.GATE_RUN_KIND === 'carried', out: process.env.GATE_CORPUS_RESULT,
-    });
+    measureStagedView(gate, scratch, view);
     return;
   }
+  const node = (dir, tool, ...args) => invoke(process.execPath, [join(dest, dir, 'node_modules', tool), ...args], join(dest, dir), env);
+  const build = (dir, ...args) => node(dir, 'typescript/bin/tsc', ...args);
   build(epr);
   if (gate.dir === seed) {
     build(fs);
