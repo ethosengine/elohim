@@ -990,6 +990,9 @@ fn a_capacity_decline_may_name_what_was_missing_in_a_closed_form() {
         (Some("capacity"), "household-peer-james now"),
         (Some("capacity"), "household-peer-../james"),
         (Some("capacity"), longest.as_str()),
+        (Some("capacity"), "mesh"),
+        (Some("capacity"), "mesh-held-by-me"),
+        (Some("stopped"), "mesh-wanted"),
         (Some("unanswered"), "household-fixture"),
         (None, "household-fixture"),
     ] {
@@ -1014,6 +1017,27 @@ fn a_capacity_decline_may_name_what_was_missing_in_a_closed_form() {
     assert_eq!(code, 0, "{stderr}");
     assert_eq!(again["appended"], false);
     assert_eq!(again["missing"], "household-peer-james");
+    for word in ["household-changed", "mesh-held", "mesh-wanted"] {
+        let (intent, miss) = f.post_miss(PROJECT, &format!("refs/heads/self/{word}"));
+        let mut args = carry_args(
+            &f,
+            &intent,
+            &miss,
+            "600",
+            &[
+                "--grant",
+                &grant,
+                "--declined",
+                "capacity",
+                "--missing",
+                word,
+            ],
+        );
+        args.retain(|arg| arg != "--valid-for" && arg != "600");
+        let (code, receipt, stderr) = run_args(&f, &args);
+        assert_eq!(code, 0, "{stderr}");
+        assert_eq!(receipt["missing"], word);
+    }
     // A decline that names nothing missing is written as before.
     let (intent, miss) = f.post_miss(PROJECT, "refs/heads/self/other");
     let plain = f.decline(&intent, &miss, &grant, "capacity");
