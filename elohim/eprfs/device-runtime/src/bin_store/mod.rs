@@ -18,6 +18,7 @@ pub use files::{file_cid, sums_manifest};
 pub use follow_record::{FollowOutcome, FollowRecord, LastFollow};
 pub use landing::{PeerServing, Transition};
 pub use launch::{launch, launch_os, Resolution};
+pub use offer::FollowBuilt;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 pub use source::{

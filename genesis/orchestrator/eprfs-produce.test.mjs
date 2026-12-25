@@ -33,7 +33,7 @@ const policyWith = (target, triple = HOST_TRIPLE) => ({
 
 // A stub epr, also the bytes the stub cargo "builds" into debug/epr. Logs its argv as one JSON
 // line. STUB_DIRTY reads the source closure dirty; STUB_PUT_REFUSE refuses every put;
-// STUB_ANNOTATE_REFUSE refuses the in-place annotation.
+// STUB_ANNOTATE_REFUSE refuses the in-place annotation; STUB_INGEST_BINS replaces the bins the ingest names.
 const STUB_EPR = `#!/usr/bin/env node
 const { appendFileSync, writeFileSync } = require('node:fs');
 const args = process.argv.slice(2);
@@ -44,7 +44,8 @@ if (args[0] === 'bin' && args[3] === 'source-state') {
   appendFileSync(process.env.STUB_LOG + '.readers', require('node:fs').realpathSync(process.argv[1]) + '\\n');
   console.log(JSON.stringify({ clean: !process.env.STUB_DIRTY }));
 } else if (args[0] === 'bin' && args[3] === 'ingest') {
-  console.log(JSON.stringify({ cid: ${JSON.stringify(RELEASE)}, bins: ${JSON.stringify(OUTPUTS)} }));
+  const bins = process.env.STUB_INGEST_BINS ? JSON.parse(process.env.STUB_INGEST_BINS) : ${JSON.stringify(OUTPUTS)};
+  console.log(JSON.stringify({ cid: ${JSON.stringify(RELEASE)}, bins }));
 } else if (args[0] === 'bin' && args[3] === 'annotate') {
   if (process.env.STUB_ANNOTATE_REFUSE) {
     console.error('REFUSED source-head-moved: repository HEAD moved');
@@ -78,6 +79,7 @@ console.log('release: 1.100.0');
 `;
 
 // A stub cargo: logs argv; `build` writes each named --bin (the stub epr for epr) and its dep-info.
+// STUB_FETCH_FAIL=offline refuses `fetch --offline` alone; any other value refuses every fetch.
 const STUB_CARGO = `#!/usr/bin/env node
 const { appendFileSync, copyFileSync, chmodSync, mkdirSync, writeFileSync } = require('node:fs');
 const { spawnSync } = require('node:child_process');
@@ -85,7 +87,10 @@ const args = process.argv.slice(2);
 appendFileSync(process.env.STUB_LOG, JSON.stringify(['cargo', ...args]) + '\\n');
 appendFileSync(process.env.STUB_LOG + '.guard', 'cargo ' + args[0] + '=' + (process.env.RUSTUP_AUTO_INSTALL ?? 'unset') + '\\n');
 if (process.env.STUB_CARGO_FAIL) process.exit(101);
-if (args[0] === 'build' && args.includes('--message-format=json')) {
+if (args[0] === 'fetch') {
+  const refuse = process.env.STUB_FETCH_FAIL;
+  if (refuse && (refuse !== 'offline' || args.includes('--offline'))) { console.error('error: no crate jsonschema'); process.exit(101); }
+} else if (args[0] === 'build' && args.includes('--message-format=json')) {
   // The producer's replay: fresh units, one compiler-artifact line per bin, nothing rebuilt.
   if (process.env.STUB_REPLAY_FAIL) { console.error('error: could not compile'); process.exit(101); }
   if (process.env.STUB_MOVE_HEAD_BEFORE_KEYS) {
@@ -233,7 +238,7 @@ function assertOffered(f, r, target = null) {
     assert.equal(flag(d, "--crate"), bin === "epr" ? "elohim/eprfs/epr-cli" : "elohim/eprfs/device-runtime");
     // The environment the build ran under is recorded as it is, with no scrub and no second build.
     const recorded = d.filter((_, i) => d[i - 1] === "--env");
-    assert.ok(recorded.includes(`CARGO_TARGET_POOL_ROOT=${join(f.dir, "pool")}`), recorded.join(" "));
+    assert.ok(!recorded.some((e) => e.startsWith("CARGO_TARGET_POOL_ROOT=")), recorded.join(" "));
     assert.ok(recorded.includes("RUSTUP_TOOLCHAIN=1.100.0"), recorded.join(" "));
     assert.ok(!recorded.some((e) => /^(CARGO_HOME|CARGO_TARGET_DIR|RUSTFLAGS)=/.test(e)), recorded.join(" "));
     // The declared target, read from the record, is the method's; the C flags the build saw are
@@ -253,6 +258,7 @@ function assertOffered(f, r, target = null) {
     assert.equal(flag(p, "--bytes"), join(f.target, `debug/${bin}`), "the gate's own bytes");
     assert.equal(flag(p, "--commit"), f.head);
     assert.equal(flag(p, "--input"), INPUTS[bin]);
+    assert.equal(flag(p, "--expect-output"), OUTPUTS[bin], "put may record only the ingested bytes");
   }
   assert.deepEqual(skipped(r.stdout), [
     `[gate] epr producer put: release ${RELEASE} at ${f.head.slice(0, 12)}, epr ${OUTPUTS.epr}, bin-launch ${OUTPUTS["bin-launch"]} (crosses)`,
@@ -303,7 +309,43 @@ test("the_toolchain_guard_reaches_cargo_and_describe_and_never_the_method_key_or
   assert.deepEqual(of("artifact put"), ["artifact put=unset"]);
 });
 
-// Row 327: the method records CARGO_* values, and this person's other devices can read it.
+// `describe` resolves the whole locked workspace offline, and a device that only ever built the two
+// bins lacks its other crates.
+test("the_locked_crates_are_present_before_describe_and_the_network_is_asked_only_when_needed", (t) => {
+  const fetches = (r) => r.calls.filter((c) => c[0] === "cargo" && c[1] === "fetch").map((c) => c.slice(2).join(" "));
+  const locked = `--locked --target ${HOST_TRIPLE}`;
+  const warm = fixture(t);
+  const held = run(warm, "build");
+  assertOffered(warm, held);
+  assert.deepEqual(fetches(held), [`${locked} --offline`]);
+  assert.ok(verb(held.calls, "cargo", "fetch") < verb(held.calls, "epr", "artifact", "describe"));
+
+  const cold = fixture(t);
+  const online = run(cold, "build", { STUB_FETCH_FAIL: "offline" });
+  assertOffered(cold, online);
+  assert.deepEqual(fetches(online), [`${locked} --offline`, locked]);
+
+  const none = run(fixture(t), "build", { STUB_FETCH_FAIL: "all" });
+  assert.equal(none.status, 0, none.stderr);
+  assert.deepEqual(skipped(none.stdout), [
+    "[gate] epr producer put skipped (cargo fetch failed: error: no crate jsonschema; gate remains green)",
+  ]);
+  assert.ok(!none.calls.some((c) => c[1] === "artifact"), "nothing is described, keyed or put");
+});
+
+// A device whose registry still lists one bin ingests a release that a sibling refuses as a pair.
+test("a_bin_the_ingest_answer_does_not_name_skips_the_put_of_both", (t) => {
+  for (const [named, missing] of [["epr", "bin-launch"], ["bin-launch", "epr"]]) {
+    const r = run(fixture(t), "build", { STUB_INGEST_BINS: JSON.stringify({ [named]: OUTPUTS[named] }) });
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(skipped(r.stdout), [
+      `[gate] epr producer put skipped (the ingested release names no ${missing}; gate remains green)`,
+    ]);
+    assert.ok(!r.calls.some((c) => c[1] === "artifact"), "nothing is described, keyed or put");
+  }
+});
+
+// Row 327: the method records CARGO_* and RUST* values, and this person's other devices can read it.
 test("a_registry_credential_reaches_neither_the_method_nor_any_command_and_the_release_is_offered", (t) => {
   const f = fixture(t);
   const r = run(f, "build", {
@@ -311,13 +353,36 @@ test("a_registry_credential_reaches_neither_the_method_nor_any_command_and_the_r
     CARGO_REGISTRIES_ELOHIM_TOKEN: "fixture-credential-b",
     CARGO_REGISTRIES_ELOHIM_SECRET_KEY: "fixture-credential-c",
     CARGO_REGISTRIES_ELOHIM_CREDENTIAL_PROVIDER: "fixture-credential-d",
-    CARGO_REGISTRIES_ELOHIM_INDEX: "sparse+https://registry.invalid/",
+    CARGO_REGISTRIES_ELOHIM_PASSWORD: "fixture-credential-e",
+    CARGO_HTTP_PROXY: "http://user:fixture-credential-f@proxy.invalid:8080",
+    RUST_UPLOAD_TOKEN: "fixture-credential-g",
+    RUSTUP_DIST_SERVER: "https://fixture-credential-h@dist.invalid/",
+    CARGO_REGISTRIES_X_KEY: "fixture-credential-i",
   });
   assertOffered(f, r);
   assert.ok(!JSON.stringify(r.calls).includes("fixture-credential"), "a credential value reached a command");
-  assert.ok(!r.calls.flat().some((a) => /^CARGO_\w*(TOKEN|SECRET|CREDENTIAL)/.test(a)));
+  assert.ok(!r.calls.flat().some((a) => /^(CARGO_|RUST)\w*(TOKEN|SECRET|CREDENTIAL|PASSWORD|PROXY|DIST_SERVER)/.test(a)));
   const describe = r.calls[verb(r.calls, "epr", "artifact", "describe")];
-  assert.ok(describe.includes("CARGO_REGISTRIES_ELOHIM_INDEX=sparse+https://registry.invalid/"), describe.join(" "));
+  assert.deepEqual(describe.filter((a) => /^(CARGO_|RUST)/.test(a)), ["RUSTUP_TOOLCHAIN=1.100.0"]);
+  const said = r.stdout.split("\n").filter((l) => l.includes("build variables unset"));
+  assert.equal(said.length, 1, r.stdout);
+  assert.match(said[0], /^\[gate\] epr producer: build variables unset and not recorded: .*CARGO_REGISTRIES_X_KEY/);
+  assert.ok(!(r.stdout + r.stderr).includes("fixture-credential"), "the line names a variable, never its value");
+});
+
+// The same build under another session's settings keeps its key; what can change bytes is recorded.
+test("only_the_variables_that_can_change_the_bytes_are_recorded", (t) => {
+  const f = fixture(t);
+  const counts = {
+    CARGO_BUILD_RUSTFLAGS: "-Cx", CARGO_ENCODED_RUSTFLAGS: "-Cy", CARGO_INCREMENTAL: "0", CARGO_PROFILE_DEV_DEBUG: "0",
+    CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER: "cc", RUSTC_BOOTSTRAP: "1", RUSTC_WRAPPER: "",
+  };
+  const r = run(f, "build", { ...counts, RUST_STYLE_TRIAL: "1", RUST_STYLE_SHADOW_V2: "x", CARGO_TARGET_POOL_FAMILY: "dev" });
+  assertOffered(f, r);
+  const describe = r.calls[verb(r.calls, "epr", "artifact", "describe")];
+  assert.deepEqual(describe.filter((a) => /^(CARGO_|RUST)/.test(a)).sort(),
+    [...Object.entries(counts).map(([k, v]) => `${k}=${v}`), "RUSTUP_TOOLCHAIN=1.100.0"].sort());
+  assert.ok(!r.stdout.includes("build variables unset"), "a known harmless name is not worth a line");
 });
 
 test("test_mode_builds_both_bins_after_the_tests_and_offers_them", (t) => {

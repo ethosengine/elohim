@@ -97,8 +97,13 @@ impl Fixture {
     }
 
     fn command(&self, args: &[&str]) -> Output {
+        self.prepared(args).output().unwrap()
+    }
+
+    fn prepared(&self, args: &[&str]) -> Command {
         let base = self.base();
-        Command::new(env!("CARGO_BIN_EXE_epr"))
+        let mut command = Command::new(env!("CARGO_BIN_EXE_epr"));
+        command
             .args(args)
             .current_dir(base.join("repo"))
             .env("XDG_CONFIG_HOME", base.join("config"))
@@ -117,9 +122,8 @@ impl Fixture {
             )
             .env_remove("ELOHIM_SESSION_ID")
             .env_remove("CLAUDE_CODE_SESSION_ID")
-            .env_remove("CLAUDE_SESSION_ID")
-            .output()
-            .unwrap()
+            .env_remove("CLAUDE_SESSION_ID");
+        command
     }
 
     fn declare_follow(&self) {
@@ -128,7 +132,11 @@ impl Fixture {
     }
 
     fn follow(&self) -> Output {
-        self.command(&[
+        self.prepared_follow().output().unwrap()
+    }
+
+    fn prepared_follow(&self) -> Command {
+        self.prepared(&[
             "bin",
             "follow",
             "--tool",
@@ -952,9 +960,9 @@ fn declared_non_builder_with_a_usable_sibling_release_follows_without_cargo() {
     assert_eq!(value["attempt"]["outcome"], "landed", "{}", text(&output));
 }
 
-/// A device ready to follow a release it built, at a dev commit whose checkout carries `script`
-/// as the gate's producer.
-fn own_build_with_producer(script: &str) -> Fixture {
+/// A device whose cargo builds epr, ready to follow a dev commit whose checkout carries `script` as
+/// the gate's producer.
+fn builder_with_producer(script: &str) -> Fixture {
     let mut fixture = Fixture::new(true);
     let base = fixture.base().to_path_buf();
     let producer = base.join("repo/genesis/orchestrator/eprfs-produce.sh");
@@ -969,35 +977,98 @@ fn own_build_with_producer(script: &str) -> Fixture {
         &base,
         &["update-ref", "refs/remotes/origin/dev", &fixture.head],
     );
-    ingest(
-        &base,
-        &fixture.registry,
-        &fixture.head,
-        "own-build",
-        "follow",
-    );
-    fs::create_dir_all(base.join("target/debug")).unwrap();
-    fs::copy(env!("CARGO_BIN_EXE_epr"), base.join("target/debug/epr")).unwrap();
+    let cargo = base.join("fake-bin/cargo");
+    fs::write(
+        &cargo,
+        format!(
+            "#!/bin/sh\n[ \"$1\" = --exec-probe ] && exit 0\n[ \"$1\" = build ] || exit 7\n\
+             printf 'called\\n' >> '{}'\n\
+             mkdir -p \"$CARGO_TARGET_DIR/debug\" && cp '{}' \"$CARGO_TARGET_DIR/debug/epr\"\n",
+            base.join("cargo.log").display(),
+            env!("CARGO_BIN_EXE_epr"),
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&cargo, fs::Permissions::from_mode(0o755)).unwrap();
+    exec_settle::settle_exec(&cargo, &["--exec-probe"]);
     fixture.declare_follow();
     fixture
 }
 
 #[test]
 fn a_follow_offers_its_own_build_and_a_failed_offer_does_not_fail_it() {
-    for (script, expected) in [
+    let offered = "echo \"[gate] epr producer put: release r at $1 (crosses)\"\n";
+    for (script, expected, crosses) in [
         (
-            "echo \"[gate] epr producer put: release r at $1 (crosses)\"\n",
+            offered.to_owned(),
             "follow: epr producer put: release r at ",
+            true,
         ),
-        ("exit 1\n", "eprfs-produce.sh named no outcome"),
+        ("exit 1\n".into(), "eprfs-produce.sh failed", false),
+        (
+            format!("{offered}exit 1\n"),
+            "eprfs-produce.sh failed",
+            false,
+        ),
     ] {
-        let output = own_build_with_producer(script).follow();
+        let fixture = builder_with_producer(&script);
+        let output = fixture.follow();
         assert!(output.status.success(), "{}", text(&output));
+        assert!(fixture.cargo_ran(), "this follow built it");
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert_eq!(stderr.matches(expected).count(), 1, "{stderr}");
+        assert_eq!(stderr.contains("(crosses)"), crosses, "{stderr}");
         let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
         assert_eq!(value["attempt"]["outcome"], "landed", "{}", text(&output));
     }
+}
+
+#[test]
+fn a_follow_hands_its_producer_no_credential() {
+    // The method records each CARGO_* and RUST* value the producer sees.
+    let fixture = builder_with_producer(
+        "env > \"$CARGO_TARGET_DIR/producer-env\"\necho \"[gate] epr producer put: seen\"\n",
+    );
+    let output = fixture
+        .prepared_follow()
+        .env("CARGO_REGISTRY_TOKEN", "fixture-credential")
+        .env("RUST_UPLOAD_PASSWORD", "fixture-credential")
+        .env("CARGO_HTTP_PROXY", "http://u:fixture-credential@p.invalid")
+        .env("CARGO_FIXTURE_KEPT", "kept")
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", text(&output));
+    let seen = fs::read_to_string(fixture.base().join("target/producer-env")).unwrap();
+    let names: Vec<&str> = seen
+        .lines()
+        .filter_map(|line| line.split_once('=').map(|(name, _)| name))
+        .collect();
+    assert!(names.contains(&"CARGO_FIXTURE_KEPT"), "{names:?}");
+    for withheld in [
+        "CARGO_REGISTRY_TOKEN",
+        "RUST_UPLOAD_PASSWORD",
+        "CARGO_HTTP_PROXY",
+    ] {
+        assert!(!names.contains(&withheld), "{withheld}");
+    }
+    assert!(!seen.contains("fixture-credential"));
+}
+
+#[test]
+fn a_follow_that_lands_a_release_the_store_held_offers_nothing() {
+    let fixture = builder_with_producer("echo ran > \"$CARGO_TARGET_DIR/producer-ran\"\n");
+    let base = fixture.base();
+    // The very bytes an earlier follow would have built and stored.
+    ingest(base, &fixture.registry, &fixture.head, "held", "follow");
+    let output = fixture.follow();
+    assert!(output.status.success(), "{}", text(&output));
+    assert!(!fixture.cargo_ran(), "nothing was built");
+    let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(value["attempt"]["outcome"], "landed", "{}", text(&output));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let refused = "not offered to this person's other devices: this follow did not build it";
+    assert_eq!(stderr.matches(refused).count(), 1, "{stderr}");
+    assert!(!base.join("target/producer-ran").exists(), "{stderr}");
 }
 
 #[test]
@@ -1006,7 +1077,7 @@ fn a_follow_into_another_store_or_from_a_closure_offers_nothing() {
         ("--store", "--store names another store than this device's"),
         ("--closure", "the follow was given a closure"),
     ] {
-        let fixture = own_build_with_producer("echo ran > \"$CARGO_TARGET_DIR/producer-ran\"\n");
+        let fixture = builder_with_producer("echo ran > \"$CARGO_TARGET_DIR/producer-ran\"\n");
         let base = fixture.base();
         let path = if option == "--store" {
             // The same releases and head, in a store that is not this device's.
@@ -1014,7 +1085,10 @@ fn a_follow_into_another_store_or_from_a_closure_offers_nothing() {
             fs::rename(base.join("store/epr"), &other).unwrap();
             other
         } else {
-            base.join("target/debug")
+            let built = base.join("target/debug");
+            fs::create_dir_all(&built).unwrap();
+            fs::copy(env!("CARGO_BIN_EXE_epr"), built.join("epr")).unwrap();
+            built
         };
         let repo = base.join("repo");
         let output = fixture.command(&[

@@ -2,6 +2,7 @@ use super::{
     files,
     follow_record::{FollowOutcome, Noted},
     landing::{Expect, Transition},
+    offer::FollowBuilt,
     source::{self, CommandSpec},
     FollowBuild, IngestOptions, Pin, Refusal, Release, Result, Status, Store,
 };
@@ -15,19 +16,36 @@ use std::{
     time::{Duration, UNIX_EPOCH},
 };
 
+/// How one attempt may compile, and what it compiled.
+struct BuildAttempt<'a> {
+    role: &'a FollowBuild,
+    env: &'a dyn Fn(&str) -> Option<String>,
+    built: RefCell<Option<FollowBuilt>>,
+}
+
+impl<'a> BuildAttempt<'a> {
+    fn new(role: &'a FollowBuild, env: &'a dyn Fn(&str) -> Option<String>) -> Self {
+        Self {
+            role,
+            env,
+            built: RefCell::new(None),
+        }
+    }
+}
+
 struct PrepareOptions<'a> {
     mode: ark_core::declaration::FollowMode,
     pin: Option<&'a str>,
     expect: Expect,
     /// A follow attempt's slot for the release it stages, filled before landing is tried.
     candidate: Option<&'a RefCell<Option<String>>>,
-    build: &'a FollowBuild,
+    build: &'a BuildAttempt<'a>,
 }
 
 struct AdoptOptions<'a> {
     expect: Expect,
     candidate: Option<&'a RefCell<Option<String>>>,
-    build: &'a FollowBuild,
+    build: &'a BuildAttempt<'a>,
 }
 
 /// The bound on one brit build attempt. One that runs out is reported as such, with how to
@@ -248,7 +266,7 @@ impl Store {
             AdoptOptions {
                 expect: Expect::Prior(expected),
                 candidate: None,
-                build,
+                build: &BuildAttempt::new(build, &files::env),
             },
         )
     }
@@ -354,7 +372,7 @@ impl Store {
                 format!("{detail}; {}", attempts.join("; ")),
             ));
         }
-        if let FollowBuild::NotBuilder { role, draw_from } = options.build {
+        if let FollowBuild::NotBuilder { role, draw_from } = options.build.role {
             let sibling = if draw_from.starts_with("no sibling path for ") {
                 draw_from.to_string()
             } else {
@@ -374,20 +392,32 @@ impl Store {
             ));
         }
         // A host with no build target says so, rather than folding it into the build attempts.
-        if let Err(e) = self.build_target_with(repo, &files::env) {
-            return Err(Refusal::new(
-                "cannot-build",
-                format!(
-                    "this host cannot build {} ({}: {}); {}",
-                    self.tool,
-                    e.kind,
-                    e.detail,
-                    attempts.join("; ")
-                ),
-            ));
-        }
-        match self.build_release(repo, commit, gate, &mut attempts, &files::env) {
-            Ok(record) => self.finish_declared(record, commit, repo, &options),
+        let target = match self.build_target_with(repo, options.build.env) {
+            Ok(target) => target,
+            Err(e) => {
+                return Err(Refusal::new(
+                    "cannot-build",
+                    format!(
+                        "this host cannot build {} ({}: {}); {}",
+                        self.tool,
+                        e.kind,
+                        e.detail,
+                        attempts.join("; ")
+                    ),
+                ));
+            }
+        };
+        match self.build_release(repo, commit, gate, &mut attempts, options.build.env) {
+            Ok(record) => {
+                // brit's build may be a download, so only epr's is known to be compiled here.
+                if self.tool == "epr" {
+                    *options.build.built.borrow_mut() = Some(FollowBuilt {
+                        cid: record.cid.clone(),
+                        target,
+                    });
+                }
+                self.finish_declared(record, commit, repo, &options)
+            }
             Err(e) => {
                 attempts.push(format!("{}: {}", e.kind, e.detail));
                 Err(Refusal::new("bootstrap-unavailable", attempts.join("; ")))
@@ -448,9 +478,35 @@ impl Store {
         follow: &ark_core::declaration::Follow,
         build: &FollowBuild,
     ) -> Result<Value> {
-        self.recorded_follow(repo, follow.mode.label(), |noted| {
+        self.follow_noting_build(repo, closure, follow, build)
+            .map(|(value, _)| value)
+    }
+
+    /// [`Self::follow_declared_for_build`], with the epr release this attempt compiled, if it
+    /// compiled one. [`Self::offer_followed`] takes both.
+    pub fn follow_noting_build(
+        &self,
+        repo: &Path,
+        closure: Option<&Path>,
+        follow: &ark_core::declaration::Follow,
+        build: &FollowBuild,
+    ) -> Result<(Value, Option<FollowBuilt>)> {
+        self.follow_declared_with(repo, closure, follow, build, &files::env)
+    }
+
+    /// [`Self::follow_noting_build`], reading the build's environment through `env`.
+    pub(super) fn follow_declared_with(
+        &self,
+        repo: &Path,
+        closure: Option<&Path>,
+        follow: &ark_core::declaration::Follow,
+        build: &FollowBuild,
+        env: &dyn Fn(&str) -> Option<String>,
+    ) -> Result<(Value, Option<FollowBuilt>)> {
+        let attempt = BuildAttempt::new(build, env);
+        let value = self.recorded_follow(repo, follow.mode.label(), |noted| {
             if follow.mode.applies() && follow.pin.is_none() {
-                return self.follow_unrecorded(repo, closure, noted, build);
+                return self.follow_unrecorded(repo, closure, noted, &attempt);
             }
             let expected = self.committed_current();
             let state = self.source_state(repo)?;
@@ -471,11 +527,12 @@ impl Store {
                     pin: follow.pin.as_deref(),
                     expect: Expect::Prior(expected),
                     candidate: Some(&noted.candidate),
-                    build,
+                    build: &attempt,
                 },
             )?;
             Ok(json!({"followed":follow.mode.applies(), "observed":record.cid, "mode":follow.mode}))
-        })
+        })?;
+        Ok((value, attempt.built.into_inner()))
     }
     pub(super) fn build_release(
         &self,
@@ -813,7 +870,8 @@ impl Store {
     /// leaves its outcome in the store's `follow.json` (see `last_follow`).
     pub fn follow(&self, repo: &Path, closure: Option<&Path>) -> Result<Value> {
         self.recorded_follow(repo, "apply", |noted| {
-            self.follow_unrecorded(repo, closure, noted, &FollowBuild::Builder)
+            let attempt = BuildAttempt::new(&FollowBuild::Builder, &files::env);
+            self.follow_unrecorded(repo, closure, noted, &attempt)
         })
     }
     fn same_source_paths(&self, repo: &Path, old: &str, commit: &str) -> bool {
@@ -852,7 +910,7 @@ impl Store {
         repo: &Path,
         closure: Option<&Path>,
         noted: &mut Noted,
-        build: &FollowBuild,
+        build: &BuildAttempt<'_>,
     ) -> Result<Value> {
         use FollowOutcome::{Refused, Unchanged};
         // The head is read once: the decision below, the prior a landing expects and the head an

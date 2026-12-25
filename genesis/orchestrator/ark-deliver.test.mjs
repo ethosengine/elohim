@@ -13,6 +13,7 @@ const HERE = fileURLToPath(new URL('.', import.meta.url));
 const SOURCE = 'c'.repeat(40);
 const TRIPLE = 'x86_64-unknown-linux-gnu';
 const RELEASE = 'bafkrstubarkrelease';
+const OUTPUT = 'bafkrstubarkoutput';
 
 const LOG = `const { appendFileSync, writeFileSync, mkdirSync } = require('node:fs');
 const args = process.argv.slice(2);
@@ -28,7 +29,7 @@ if (args[3] === 'source-state') {
     && !require('node:fs').existsSync(process.env.STUB_LOG + '.edited') }));
 } else if (args[3] === 'ingest') {
   if (process.env.STUB_STORE_REFUSES) { console.error('REFUSED source-mismatch: another commit'); process.exit(2); }
-  console.log(JSON.stringify({ cid: '${RELEASE}' }));
+  console.log(JSON.stringify({ cid: '${RELEASE}', bins: process.env.STUB_NAMES_NO_BIN ? undefined : { ark: '${OUTPUT}' } }));
 } else if (args[1] === 'describe') writeFileSync(value('--out'), '{}');
 else if (args[1] === 'key') console.log('bafkrstubinput');
 else if (args[1] === 'put') console.log(JSON.stringify({ crosses: true }));
@@ -122,6 +123,7 @@ test('with the C baseline of the workspace declared the release is offered to th
   assert.equal(flag(put, '--release'), RELEASE);
   assert.equal(flag(put, '--release-bin'), 'ark');
   assert.equal(flag(put, '--commit'), head);
+  assert.equal(flag(put, '--expect-output'), OUTPUT, 'put may record only the ingested bytes');
   assert.ok(put.args.includes('--cross'));
   assert.equal(lines.at(-1), `[ark] release ${RELEASE} offered to this person's other devices`);
 });
@@ -136,13 +138,30 @@ test('no cargo downloads a toolchain, and the variable that says so stays out of
   assert.equal(describe.args.some(arg => arg.startsWith('RUSTUP_AUTO_INSTALL')), false);
 });
 
-// Row 327: the method records CARGO_* values, and this person's other devices can read it.
+test('an ingest answer that names no bin pins no output, and the release is offered', t => {
+  const { calls, lines } = deliver(t, { workspaces: ['elohim/eprfs', 'elohim'], env: { STUB_NAMES_NO_BIN: '1' } });
+  assert.equal(calls.find(call => call.args[1] === 'put').args.includes('--expect-output'), false);
+  assert.equal(lines.at(-1), `[ark] release ${RELEASE} offered to this person's other devices`);
+});
+
+test('both producers keep the same build variables', () => {
+  const block = name => /\n# Only the CARGO_\* and RUST\*[^]*?\ndone\n/.exec(readFileSync(join(HERE, name), 'utf8'))?.[0];
+  assert.ok(block('ark-deliver.sh'));
+  assert.equal(block('ark-deliver.sh'), block('eprfs-produce.sh'));
+});
+
+// Row 327: the method records CARGO_* and RUST* values, and this person's other devices can read it.
 test('a registry credential reaches neither the method nor any command, and the release is offered', t => {
   const { calls, lines } = deliver(t, { workspaces: ['elohim/eprfs', 'elohim'],
-    env: { CARGO_REGISTRY_TOKEN: 'fixture-credential', CARGO_REGISTRIES_ELOHIM_INDEX: 'sparse+https://registry.invalid/' } });
-  assert.equal(calls.some(call => call.args.some(arg => /fixture-credential|CARGO_REGISTRY_TOKEN/.test(arg))), false);
+    env: { CARGO_REGISTRY_TOKEN: 'fixture-credential', CARGO_REGISTRY_PASSWORD: 'fixture-credential',
+      RUST_UPLOAD_TOKEN: 'fixture-credential', CARGO_HTTP_PROXY: 'http://user:fixture-credential@proxy.invalid:8080',
+      CARGO_REGISTRIES_X_KEY: 'fixture-credential', RUST_STYLE_TRIAL: '1', CARGO_PROFILE_DEV_DEBUG: '0' } });
+  assert.equal(calls.some(call => call.args.some(arg =>
+    /fixture-credential|CARGO_REGISTRY_|RUST_UPLOAD_TOKEN|CARGO_HTTP_PROXY/.test(arg))), false);
   const describe = calls.find(call => call.args[1] === 'describe');
-  assert.ok(describe.args.includes('CARGO_REGISTRIES_ELOHIM_INDEX=sparse+https://registry.invalid/'));
+  assert.deepEqual(describe.args.filter(arg => /^(CARGO_|RUST)/.test(arg)), ['CARGO_PROFILE_DEV_DEBUG=0']);
+  assert.ok(lines.some(line => /^\[ark\] build variables unset and not recorded: .*CARGO_REGISTRIES_X_KEY/.test(line)));
+  assert.equal(lines.some(line => line.includes('fixture-credential')), false);
   assert.equal(lines.at(-1), `[ark] release ${RELEASE} offered to this person's other devices`);
 });
 

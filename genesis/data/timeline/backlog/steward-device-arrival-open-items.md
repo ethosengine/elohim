@@ -4500,12 +4500,14 @@ The pre-F1 epr release built on shem had 0 holders, so `epr artifact fetch` coul
 
 **State on 2026-12-25: built for epr, not compiled and not tested.** The ThinkPad does not compile Rust, so a peer compiles it and runs the tests. The change:
 
-- After `epr bin follow` has landed an epr release that it built itself, it runs the gate's own producer (`genesis/orchestrator/eprfs-produce.sh`) on the same build slot. The code is `elohim/eprfs/device-runtime/src/bin_store/offer.rs`.
+- After `epr bin follow` has landed an epr release that this same follow compiled, it runs the gate's own producer (`genesis/orchestrator/eprfs-produce.sh`) on the slot it was compiled in. A release that the follow takes from the store without compiling it is not offered, whatever its record says of an earlier follow. The code is `elohim/eprfs/device-runtime/src/bin_store/offer.rs`.
 - The record is the one the gate already writes. It names this device and the toolchain. It grants no trust: a sibling still decides by its own rule.
-- It offers only a clean build of a commit on origin/dev, after the health check, while the release is this device's head. It never offers a release that a sibling supplied, one from a follow that was given `--closure`, or one that landed in another store through `--store`.
-- The producer runs without the registry tokens of the environment, because a producer from before row 327 writes every `CARGO_*` value it sees into the method record.
-- The result is one line on stderr. A failed offer does not change the follow's result. The follow waits at most 300 s for it.
-- The follow now builds epr with the gate's package arguments and the declared C flags. Without them a sibling refuses the release. Each device compiles its C code again once.
+- It offers only a clean build of a commit on origin/dev. A release that passed its health check and was the head when the offer began may still be offered. It never offers bytes that a sibling has also supplied, a release from a follow that was given `--closure`, or one that landed in another store through `--store`.
+- `epr artifact put` now takes `--expect-output <CID>`. It refuses other bytes before it records anything, so a slot that changes during the offer publishes nothing under the wrong release. The producer names the stored CID of each binary. If the stored release lacks one of the two binaries, it offers neither.
+- The producer runs without the credentials that row 327 describes, because a producer from before row 327 writes every `CARGO_*` and `RUST*` value it sees into the method record.
+- The result is one line on stderr. A failed offer does not change the follow's result, and a producer that exits with an error is never reported as an offer. The producer gets at most 300 s. The checks before it are not counted in that.
+- The follow now builds epr with the gate's package arguments and the declared C flags. The producer replays the build with those arguments. A sibling refuses a release without evidence of its C level; it does not check the package arguments. Where the C flags change, the next build compiles the C code again.
+- The producer first makes the workspace's locked crates available, offline if it can and otherwise from the network. A device that never ran the gate lacks some of them.
 
 **Not covered.**
 
@@ -4518,7 +4520,7 @@ The pre-F1 epr release built on shem had 0 holders, so `epr artifact fetch` coul
 
 1. On a device that builds, follow an epr commit that is on origin/dev and that no gate built there. The line says `epr producer put: release ... (crosses)`, and `epr artifact holders --output <epr cid>` names that device.
 2. On a sibling, follow the same commit with `EPR_FOLLOW_SIBLING=1`. It takes the release and runs no cargo build.
-3. Record how long the offer took, on a slow device too. The 300 s limit is a guess. If the offer runs out of time, a put that already started may still finish. So the release may stay unpublished, or be offered with one or both of its binaries. Nothing tries again.
+3. Record how long the offer took, on a slow device too. The 300 s limit on the producer is a guess. If the producer runs out of time, a put that already started may still finish. So the release may stay unpublished, or be offered with one or both of its binaries. Nothing tries again.
 4. Confirm that the producer's replay of the build compiles nothing.
 
 ## Row 250 — `test_berth_note_inject.py::test_nothing_is_acknowledged_until_the_context_is_written` fails intermittently (OPEN; owner: unassigned, agentic-tools; 2026-12-11)
@@ -5949,15 +5951,25 @@ By the steward's ruling of 2026-12-25 a carry that a live grant covers runs with
 went onto a command line, into the method file in the build slot and into the payload store. `pool-policy.json` lists `mesh-build` under
 `discloseMethod`, so this person's other devices could read that record.
 
-**Cure.** Both scripts now unset every `CARGO_*` variable whose name holds TOKEN, CREDENTIAL or SECRET before they do anything else. Leaving
-them out of the record alone would not do: `epr artifact put` refuses a `CARGO_*` variable that is set and not recorded. Neither build needs
-a credential, because both workspaces read crates.io only. A test for each script fails without the change. The offer after `epr bin follow`
-(row 249) removes the same variables itself, because it can run the script of an older commit.
+**Cure.** Both scripts now keep a short list of names. Variables that can change the bytes stay set and are recorded: the compiler, its
+wrappers and flags, the profile settings, the build target, the linker and the toolchain. Variables that only say where or how fast a build
+runs stay set and are not recorded. Every other `CARGO_*` or `RUST*` variable is unset before anything else happens. Leaving it out of the
+record alone would not do: `epr artifact put` refuses such a variable that is set and not recorded. A name that is in no list is printed once,
+without its value. Known harmless names (`RUST_STYLE_*`, `CARGO_TARGET_POOL_*`) are unset without a line. They also gave one build
+different keys: Ethosengine counted the `RUST_STYLE_*` names in about 28 of its 254 method records.
 
-**Looked for on the ThinkPad.** On 2026-12-25 no record in its bin store, cargo pool, device state or `.eprfs/status` held such a value.
-That says little about other devices, because the ThinkPad does not build epr. A device that builds should look once in its method records, by
-variable name and without printing values.
+Neither build needs a credential, because both workspaces read crates.io only. A device that reaches crates.io only through cargo's own proxy
+or certificate variables loses them here; if a crate is then missing, it gets a skip line and no offer. The offer after `epr bin follow`
+(row 249) also removes credentials it can recognise, because it can run the script of an older commit.
 
-**Left.** The filter goes by name. A password inside another value, for example a proxy address in `CARGO_HTTP_PROXY`, is still recorded.
+**What the list cannot see.** A variable that changes the bytes and is not on the list is missing from the record. `--expect-output` (row 249)
+catches it only where the producer replays the build and cargo rebuilds because of the variable. A build script that reads a variable without
+telling cargo is not caught. The printed line is the sign to look for: such a name belongs on the list.
 
-**Done when** the change is on dev, and each device that builds has looked once.
+**Looked for on 2026-12-25.**
+
+- ThinkPad: two method records of 2026-12-20 name `CARGO_REGISTRIES_ELOHIM_TOKEN`. The value is the public placeholder, not a credential. No
+  method record under 200 kB holds an address with user information.
+- Shem and Ethosengine report none in their records. Ethosengine did not read files over 200 kB.
+
+**Done when** the change is on dev.

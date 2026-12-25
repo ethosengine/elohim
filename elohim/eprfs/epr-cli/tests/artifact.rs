@@ -2655,6 +2655,15 @@ struct PutRun {
 }
 
 fn put_against(standing: impl FnOnce(&Ids) -> Standing, parent_epoch: Option<&str>) -> PutRun {
+    put_against_with(standing, parent_epoch, |_| Vec::new())
+}
+
+/// [`put_against`], with further arguments to the put.
+fn put_against_with(
+    standing: impl FnOnce(&Ids) -> Standing,
+    parent_epoch: Option<&str>,
+    extra: impl FnOnce(&Ids) -> Vec<String>,
+) -> PutRun {
     let keys = TempDir::new().unwrap();
     let a = Device::new(&keys, "a");
     let scratch = TempDir::new().unwrap();
@@ -2693,6 +2702,7 @@ fn put_against(standing: impl FnOnce(&Ids) -> Standing, parent_epoch: Option<&st
         method: descriptor.cid().unwrap().to_string(),
     };
     let standing = standing(&ids);
+    let extra = extra(&ids);
 
     let dir = scratch.path().join("scripted-brit");
     std::fs::create_dir_all(&dir).unwrap();
@@ -2739,6 +2749,7 @@ fn put_against(standing: impl FnOnce(&Ids) -> Standing, parent_epoch: Option<&st
             &repo,
             "--json",
         ])
+        .args(extra)
         .output()
         .unwrap();
     let puts = std::fs::read_to_string(&log)
@@ -2956,6 +2967,32 @@ fn the_put_child_gets_the_writers_epoch_not_the_shells() {
         },
         Some("2"),
     );
+    assert!(run.out.status.success(), "{}", text(&run.out));
+    assert_eq!(run.puts, ["put epoch=3"]);
+}
+
+#[test]
+fn a_put_records_only_the_bytes_the_caller_expects() {
+    let nothing_stands = |_: &Ids| Standing {
+        get_stdout: String::new(),
+        get_stderr: String::new(),
+        put_exit: 0,
+        put_stderr: String::new(),
+    };
+    let other = BlobCid::compute_bytes(b"other bytes").to_string();
+    let run = put_against_with(nothing_stands, None, |_| {
+        vec!["--expect-output".into(), other.clone()]
+    });
+    assert_eq!(run.out.status.code(), Some(3), "{}", text(&run.out));
+    let said = text(&run.out);
+    let refusal = format!("not the --expect-output {other}");
+    assert!(said.contains(&refusal), "{said}");
+    assert!(run.puts.is_empty(), "nothing was attested");
+    assert_nothing_recorded(&run);
+
+    let run = put_against_with(nothing_stands, None, |ids| {
+        vec!["--expect-output".into(), ids.output.clone()]
+    });
     assert!(run.out.status.success(), "{}", text(&run.out));
     assert_eq!(run.puts, ["put epoch=3"]);
 }
