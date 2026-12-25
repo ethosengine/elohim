@@ -89,6 +89,43 @@
     ]
   },
   {
+    "name": "carrier-record-unacknowledged",
+    "contract": "record",
+    "argv": [
+      "flow",
+      "carry",
+      "record",
+      "@CLAIM@",
+      "--project",
+      "eprfs",
+      "--closure",
+      "abcdef",
+      "--commit",
+      "0123456789abcdef0123456789abcdef01234567",
+      "--machinery",
+      "exec-root",
+      "--exec-root-commit",
+      "1123456789abcdef0123456789abcdef01234567",
+      "--exit-status",
+      "0",
+      "--exited-at",
+      "2026-01-02T03:07:00Z",
+      "--inputs-hash",
+      "abcdef",
+      "--built-at",
+      "2026-01-02T03:04:00Z",
+      "--agent-id",
+      "agent-key",
+      "--acknowledged",
+      "none",
+      "--grant",
+      "@GRANT@",
+      "--json",
+      "--root",
+      "@ROOT@"
+    ]
+  },
+  {
     "name": "granted-release",
     "contract": "N3",
     "argv": [

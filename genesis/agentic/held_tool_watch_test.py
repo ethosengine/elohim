@@ -2077,6 +2077,9 @@ class CarryWatchArgvContractTest(HeldToolTestCase):
             ("carrier-record-granted-stopped", "record", record(
                 "/fixture/epr", "@ROOT@", "@CLAIM@", "eprfs", "abcdef", commit, -15, "2026-01-02T03:06:00Z",
                 None, "deadline", None, grant="@GRANT@")[1:]),
+            ("carrier-record-unacknowledged", "record", record(
+                "/fixture/epr", "@ROOT@", "@CLAIM@", "eprfs", "abcdef", commit, 0, "2026-01-02T03:07:00Z",
+                attestation, None, e, grant="@GRANT@", unacknowledged=True)[1:]),
             ("granted-release", "N3", W["_granted_release_argv"]("@CLAIM@", "@GRANT@", "@ROOT@")),
             ("declined-claim", "N2", W["_declined_claim_argv"](
                 "@INTENT@", "eprfs", "abcdef", "@MISS@", "@GRANT@", "unanswered", "@ROOT@")),
@@ -2185,6 +2188,10 @@ class CarryWatchFixture(CarryFixture):
         self.intents_fail = None  # an exit code the intents read fails with
         self.answerer_seconds = 0  # how long the eligibility read takes on the fixture clock
         self.claim_refusal = None  # an N1 refusal line for the granted claim, as `<code>: <detail>`
+        # What `epr flow halts` answers, the last reply repeating. None: no carry may ask it, so a
+        # call fails the test (the attended carry never reads it).
+        self.halts = None
+        self.old_recorder = False  # an epr from before `carry record --acknowledged`
         self.expected = {"trusted": self.expectation(), "candidate": self.expectation()}
         # W3: berth's policy file, as berth itself resolves it, and E's blobs for the served files.
         self.policy = self.root / "pool-policy.json"
@@ -2501,6 +2508,15 @@ class CarryWatchFixture(CarryFixture):
             self.calls.append(record)
             reply = self.verify.pop(0) if len(self.verify) > 1 else self.verify[0]
             return (0 if reply["status"] == "verified" else 1), json.dumps(reply), ""
+        if argv[:3] == [head, "flow", "halts"] and self.halts is not None:
+            self.calls.append(record)
+            reply = self.halts.pop(0) if len(self.halts) > 1 else self.halts[0]
+            if isinstance(reply, BaseException):
+                raise reply
+            return reply
+        if argv[:4] == [head, "flow", "carry", "record"] and self.old_recorder and "--acknowledged" in argv:
+            self.calls.append(record)
+            return 2, "", "invalid arguments: unknown carry record argument `--acknowledged`\n"
         if argv[:4] == [head, "flow", "carry", "show"]:
             self.calls.append(record)
             return (0 if self.show["status"] == "proposed" else 1), json.dumps(self.show), ""
@@ -2610,6 +2626,242 @@ class CarryWatchFixture(CarryFixture):
 
     def seats(self):
         return [c["argv"] for c in self.calls if c["argv"][1:3] in (["claim", "cargo"], ["release", "cargo"])]
+
+
+class CarryUnderGrantTest(CarryWatchFixture):
+    """The steward's ruling of 2026-12-25: a device may carry with no live yes when a grant he has
+    already given covers the job. `berth.carry.acknowledge: "grant"` in E's pool policy turns it on."""
+
+    CLEAR = (0, json.dumps({"answer": "clear", "halts": [], "unknown": []}), "")
+    HALTED = (3, json.dumps({"answer": "halted", "halts": [{"cid": "bafyreihalt", "why": "stop"}],
+                             "unknown": []}), "")
+    # Every way the device can fail to show that no stop stands. The last is an epr without the verb.
+    UNREADABLE = {
+        "unknown": (1, json.dumps({"answer": "unknown", "halts": [], "unknown": [
+            {"device": None, "cause": "the flow log is gone"}]}), ""),
+        "exit 0 without a clear answer": (0, json.dumps({"answer": "unknown"}), ""),
+        "a clear answer with a failing exit": (1, json.dumps({"answer": "clear"}), ""),
+        "not an object": (0, "[]", ""),
+        "timeout": subprocess.TimeoutExpired(["epr"], 60),
+        "no such verb": (2, "", "invalid arguments: unknown flow subcommand halts\n"),
+    }
+
+    def setUp(self):
+        super().setUp()
+        self.halts = [self.CLEAR]
+        self.moorings = []
+        self.set_policy({"berth": {"carry": {"acknowledge": "grant"}}})
+
+    def set_policy(self, value):
+        self.policy.write_text(value if isinstance(value, str) else json.dumps(value))
+        self.trees[self.exec_root][W["POOL_POLICY"]] = self.blob(self.policy.read_bytes())
+
+    def reset(self):
+        self.calls.clear()
+        Path(self.root, W["DECLINE_LEDGER"]).unlink(missing_ok=True)
+        self.launch_refusals, self.verify, self.halts = [], [self.verified()], [self.CLEAR]
+        self.during_gate, self.on_install = None, {}
+        self.live_claim, self.claim_lost, self.observed = None, False, []
+        with contextlib.suppress(FileNotFoundError):
+            os.remove(self.stop_file())
+
+    def stop_file(self):
+        return Path(self.stasis).parent / W["CARRY_STOP_FILE"]
+
+    def published(self):
+        return [c for c in self.calls if "--publish-carried" in c["argv"]]
+
+    def released(self):
+        return [c for c in self.epr_calls("flow", "intend") if "--release-carry" in c["argv"]]
+
+    def grant_failures(self):
+        return {
+            "expired": self.refused("grant has not expired"),
+            "revoked": self.refused("no revocation names the clause"),
+            "voided": self.refused("no void names the Commitment"),
+            "unreadable": {"status": "failed", "verifiedBound": None, "checks": [
+                {"check": "the flow log is readable", "passed": False, "basis": "unreadable"}]},
+        }
+
+    def test_a_covered_job_runs_with_no_session_and_the_record_says_nobody_acknowledged(self):
+        code, lines = self.run_watch()
+        self.assertEqual(code, 0, lines)
+        self.assertEqual((self.proposals(), self.epr_calls("flow", "carry", "answerer")), ([], []))
+        self.assertEqual((len(self.granted_claims()), len(self.gates()), len(self.published())), (1, 1, 1))
+        self.assertEqual((self.declined(), self.observed), ([], []))
+        [record] = self.records()
+        argv = record["argv"]
+        self.assertEqual(argv[argv.index("--acknowledged") + 1], "none")
+        self.assertEqual(argv[argv.index("--grant") + 1], GRANT)
+        self.assertNotIn("--stopped", argv)
+        self.assertTrue(any("no session was asked" in line and GRANT in line for line in lines), lines)
+        self.assertFalse(any("acknowledged by" in line for line in lines), lines)
+
+    def test_stops_and_the_grant_are_read_again_before_the_claim_the_launch_and_the_publication(self):
+        _code, lines = self.run_watch()
+        kinds = []
+        for call in self.calls:
+            argv = call["argv"]
+            name = ("halts" if argv[1:3] == ["flow", "halts"]
+                    else "grant" if argv[1:4] == ["flow", "carry", "verify-grant"]
+                    else "claim" if "--valid-for" in argv
+                    else "gate" if argv[:2] == ["just", "gate"]
+                    else "publish" if "--publish-carried" in argv else None)
+            if name:
+                kinds.append(name)
+        claim, gate, publish = kinds.index("claim"), kinds.index("gate"), kinds.index("publish")
+        self.assertEqual(kinds[claim - 2:claim], ["halts", "grant"], lines)
+        self.assertEqual(kinds[gate - 2:gate], ["halts", "grant"], lines)
+        self.assertEqual(kinds[gate + 1:publish], ["halts", "grant"], lines)
+
+    def test_each_session_gets_one_note_after_the_claim_and_a_failed_note_changes_nothing(self):
+        self.moorings = [ANSWERER, OTHER]
+        _code, lines = self.run_watch()
+        notes = self.proposals()
+        self.assertEqual([c["argv"][c["argv"].index("--to") + 1] for c in notes], [ANSWERER, OTHER], lines)
+        [claim] = self.granted_claims()
+        for note in notes:
+            text = note["argv"][-1]
+            self.assertGreater(self.calls.index(note), self.calls.index(claim))
+            self.assertLess(self.calls.index(note), self.calls.index(self.gates()[0]))
+            self.assertEqual(note["argv"][3], f"carrier:{GRANT[:12]}")
+            self.assertTrue(text.startswith(
+                f"carry-notice@1 miss={self.misses[0]['event']} project=eprfs commit={self.commit} "
+                f"closure={self.closure} grant={GRANT} until="), text)
+            self.assertIn("no session was asked", text)
+            self.assertIn(str(self.stop_file()), text)
+            self.assertNotIn("carry-ack", text)
+        self.assertEqual(self.epr_calls("flow", "carry", "answerer"), [])
+        self.assertEqual(len(self.published()), 1)
+        real = self.runner
+
+        def refusing(argv, **kwargs):
+            if "say" in argv:
+                raise OSError("no berth")
+            return real(argv, **kwargs)
+        self.reset()
+        with mock.patch.object(self, "runner", refusing):
+            _code, lines = self.run_watch()
+        self.assertTrue(any("notice not delivered" in line for line in lines), lines)
+        self.assertEqual((len(self.gates()), len(self.published())), (1, 1), lines)
+
+    def test_without_the_key_the_carrier_asks_as_before(self):
+        for name, policy in {"absent": {"berth": {}}, "session": {"berth": {"carry": {"acknowledge": "session"}}},
+                             "misspelled": {"berth": {"carry": {"acknowledge": "grants"}}},
+                             "not an object": {"berth": {"carry": "grant"}}, "a list": [],
+                             "not JSON": "{"}.items():
+            with self.subTest(policy=name):
+                self.reset()
+                self.halts = None  # the attended carry reads no stop, as before
+                self.moorings = []
+                self.set_policy(policy)
+                _code, lines = self.run_watch()
+                self.assertEqual((self.declined(), self.granted_claims(), self.gates()),
+                                 (["unanswered"], [], []), lines)
+                self.reset()
+                self.halts = None
+                self.moorings = [ANSWERER]
+                _code, lines = self.run_watch()
+                self.assertEqual((len(self.proposals()), len(self.gates())), (1, 1), lines)
+                [record] = self.records()
+                self.assertNotIn("--acknowledged", record["argv"])
+
+    def test_a_grant_that_does_not_verify_runs_nothing(self):
+        for name, refusal in self.grant_failures().items():
+            for reads, stage in ((0, "before a miss is chosen"), (1, "before the claim")):
+                with self.subTest(grant=name, stage=stage):
+                    self.reset()
+                    self.verify = [self.verified()] * reads + [refusal]
+                    _code, lines = self.run_watch()
+                    self.assertEqual((self.granted_claims(), self.gates(), self.published()), ([], [], []), lines)
+                    self.assertEqual(self.declined(),
+                                     [] if reads == 0 else ["expired" if name == "expired" else "grant"], lines)
+
+    def test_a_job_the_grant_does_not_cover_runs_nothing(self):
+        # A project outside the bound is never chosen. The device's own `carry show` judges the ref,
+        # dev and main included (grant.rs covers_ref), and its refusal ends the carry.
+        self.verify = [self.verified(projects=["schema-dna"])]
+        _code, lines = self.run_watch()
+        self.assertEqual((self.granted_claims(), self.gates(), self.declined()), ([], [], []), lines)
+        for code in ("declined-by-grant", "signer", "grant", "unreadable", "settled", "stale"):
+            with self.subTest(show=code):
+                self.reset()
+                self.show = {"status": "refused", "reasonCode": code, "reason": "outside the grant"}
+                _code, lines = self.run_watch()
+                self.assertEqual((self.granted_claims(), self.gates()), ([], []), lines)
+                self.assertEqual(self.declined(), [code] if code in W["SHOW_DECLINES"] else [], lines)
+
+    def test_a_standing_or_unreadable_stop_runs_nothing_and_the_miss_is_offered_again(self):
+        for name, reply in {"halted": self.HALTED, **self.UNREADABLE}.items():
+            with self.subTest(halts=name):
+                self.reset()
+                self.halts = [reply]
+                _code, lines = self.run_watch()
+                self.assertEqual((self.granted_claims(), self.gates(), self.declined()), ([], [], []), lines)
+                self.assertTrue(any("skipped: " in line for line in lines), lines)
+                self.halts = [self.CLEAR]
+                _code, lines = self.run_watch()
+                self.assertEqual(len(self.published()), 1, lines)
+
+    def test_what_ends_between_the_claim_and_the_launch_starts_no_gate(self):
+        cases = {name: ("verify", refusal) for name, refusal in self.grant_failures().items()}
+        cases.update({name: ("halts", reply) for name, reply in {"halted": self.HALTED, **self.UNREADABLE}.items()})
+        cases["switched off"] = ("off", None)
+        cases["miss withdrawn"] = ("lost", None)
+        for name, (kind, reply) in cases.items():
+            with self.subTest(case=name, kind=kind):
+                self.reset()
+                if kind == "verify":  # chosen, claimed, at P15, then refused at the launch itself
+                    self.verify = [self.verified()] * 3 + [reply]
+                elif kind == "halts":
+                    self.halts = [self.CLEAR, reply]
+                else:
+                    act = (self.stop_file().touch if kind == "off"
+                           else lambda: setattr(self, "claim_lost", True))
+                    self.on_install = {self.carry_worktree().name: act}
+                _code, lines = self.run_watch()
+                self.assertEqual((len(self.granted_claims()), self.gates(), self.published(), self.records()),
+                                 (1, [], [], []), lines)
+                self.assertEqual(len(self.released()), 1, "the claim is released")
+                self.assertIsNone(None if self.claim_lost else self.live_claim)
+                self.assertEqual(self.declined(), {"expired": ["expired"], "switched off": ["stopped"]}
+                                 .get(name, []), lines)
+
+    def test_what_ends_while_the_gate_runs_withholds_its_result(self):
+        cases = {name: ("verify", refusal) for name, refusal in self.grant_failures().items()}
+        cases.update({name: ("halts", reply) for name, reply in {"halted": self.HALTED, **self.UNREADABLE}.items()})
+        cases["switched off"] = ("off", None)
+        for name, (kind, reply) in cases.items():
+            with self.subTest(case=name, kind=kind):
+                self.reset()
+                if kind == "verify":
+                    self.verify = [self.verified()] * 4 + [reply]
+                elif kind == "halts":
+                    self.halts = [self.CLEAR, self.CLEAR, reply]
+                else:
+                    self.during_gate = lambda *_: self.stop_file().touch()
+                _code, lines = self.run_watch()
+                self.assertEqual((len(self.gates()), self.published()), (1, []), lines)
+                [record] = self.records()
+                argv = record["argv"]
+                self.assertEqual(argv[argv.index("--stopped") + 1], "switch-off")
+                self.assertEqual(argv[argv.index("--acknowledged") + 1], "none")
+                self.assertNotIn("--built-at", argv, "a withheld run states no attestation")
+                self.assertEqual(self.declined(), ["stopped"], lines)
+                self.assertTrue(any("withheld before publication" in line for line in lines), lines)
+
+    def test_an_epr_without_the_field_still_gets_the_record_and_the_log_says_what_it_lacks(self):
+        self.old_recorder = True
+        _code, lines = self.run_watch()
+        first, second = self.records()
+        self.assertEqual([a for a in first["argv"] if a not in ("--acknowledged", "none")], second["argv"])
+        self.assertTrue(any("does not say that no session acknowledged" in line for line in lines), lines)
+        self.assertFalse(any("carrier record write failed" in line for line in lines), lines)
+
+    def test_the_tracked_policy_turns_it_on(self):
+        policy = json.loads((HERE / "pool-policy.json").read_text())
+        self.assertEqual(policy["berth"]["carry"]["acknowledge"], "grant")
+        self.assertTrue(W["acknowledged_by_grant"](json.dumps(policy)))
 
 
 class CarryWatchTest(CarryWatchFixture):

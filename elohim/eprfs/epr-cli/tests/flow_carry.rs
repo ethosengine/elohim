@@ -1480,6 +1480,7 @@ fn the_watchers_argv_fixture_parses_under_every_new_flag() {
     f.serve();
     let (intent, miss) = f.post_miss(PROJECT, MISS_REF);
     let (second_intent, second_miss) = f.post_miss(PROJECT, "refs/heads/self/second");
+    let (third_intent, third_miss) = f.post_miss(PROJECT, "refs/heads/self/third");
     let (intent, miss, root) = (intent.to_string(), miss.to_string(), f.root_text());
     let mut claim = String::new();
     let mut contracts = BTreeSet::new();
@@ -1490,11 +1491,16 @@ fn the_watchers_argv_fixture_parses_under_every_new_flag() {
             // Not an epr argv: the watcher's launch argv, held to run_watch's by the code-root test.
             continue;
         }
-        if name == "carrier-record-granted-stopped" {
-            // One carrier record per claim: the stopped run records on a second granted claim.
-            let (code, second, stderr) = f.claim(&second_intent, &second_miss, PROJECT, &grant);
+        // One carrier record per claim: each further run records on a granted claim of its own.
+        let own_claim = match name {
+            "carrier-record-granted-stopped" => Some((&second_intent, &second_miss)),
+            "carrier-record-unacknowledged" => Some((&third_intent, &third_miss)),
+            _ => None,
+        };
+        if let Some((intent, miss)) = own_claim {
+            let (code, made, stderr) = f.claim(intent, miss, PROJECT, &grant);
             assert_eq!(code, 0, "{stderr}");
-            claim = second["commitment"].as_str().unwrap().to_string();
+            claim = made["commitment"].as_str().unwrap().to_string();
         }
         let argv: Vec<String> = case["argv"]
             .as_array()
@@ -1529,6 +1535,22 @@ fn the_watchers_argv_fixture_parses_under_every_new_flag() {
             }
             "carrier-record-granted" | "carrier-record-granted-stopped" => {
                 assert_eq!(answer["written"], true, "{name}: {answer:#}");
+            }
+            "carrier-record-unacknowledged" => {
+                assert_eq!(answer["written"], true, "{name}: {answer:#}");
+                // The word is in the log, on this record and on no other.
+                let log =
+                    std::fs::read_to_string(f.root().join(".eprfs/status/flows.jsonl")).unwrap();
+                let said: Vec<&str> = log
+                    .lines()
+                    .filter(|line| line.contains("env:acknowledged="))
+                    .collect();
+                assert_eq!(said.len(), 1, "{said:?}");
+                assert!(said[0].contains("env:acknowledged=none"), "{said:?}");
+                assert!(
+                    said[0].contains(answer["event"].as_str().unwrap()),
+                    "{said:?}"
+                );
             }
             "declined-claim" => assert_eq!(answer["appended"], true),
             "declined-claim-stopped" => assert_eq!(answer["appended"], false),

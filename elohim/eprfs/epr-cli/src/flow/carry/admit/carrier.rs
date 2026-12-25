@@ -29,8 +29,9 @@
 //! | `execRootCommit` | required for `exec-root` | the trusted tree's full commit id |
 //! | `exitStatus` | required | the exit the carrier itself observed (also when it stopped the run) |
 //! | `exitedAt` | required | RFC3339, when the carrier observed that exit, on its own clock |
-//! | `stopped` | optional | the carrier itself stopped the run: `yield` (to a landing or an interactive gate), `switch-off`, `deadline` or `supervision` (a supervision failure); any other value is malformed |
+//! | `stopped` | optional | the carrier itself stopped the run: `yield` (to a landing or an interactive gate), `switch-off` (a device switch or signal; or, for a run no session acknowledged, a halt, a grant that no longer verified or either unreadable just before publication, so its result was withheld), `deadline` or `supervision` (a supervision failure); any other value is malformed |
 //! | `notPublished` | optional | the run ended and the carrier published no verdict for it: `no-stage` (the run left no usable stage), `end-check` (the execution-root end check failed, so a green was withheld) or `publish-failed` (publication itself failed); absent on a published run; any other value is malformed |
+//! | `acknowledged` | optional | `none`: no session acknowledged this run, which went ahead under its grant alone (steward ruling of 2026-12-25); any other value is malformed. Absent, the record does not say: an acknowledged run and every earlier record carry no such slot. No admission decision reads it |
 //!
 //! An optional slot that is present must still be well formed and given once. `stopped` is the
 //! carrier's word, as forgeable as every other slot here, under the same non-boundary.
@@ -111,6 +112,9 @@ const EXIT_STATUS_SLOT: &str = "exitStatus";
 const EXITED_AT_SLOT: &str = "exitedAt";
 const STOPPED_SLOT: &str = "stopped";
 const NOT_PUBLISHED_SLOT: &str = "notPublished";
+const ACKNOWLEDGED_SLOT: &str = "acknowledged";
+/// The only word `acknowledged` takes: an acknowledgement is never claimed here.
+pub(crate) const ACKNOWLEDGED_NONE: &str = "none";
 /// Allows small scheduling and clock-read jitter while refusing an exit the writer could not yet
 /// have observed.
 const MAX_EXITED_AT_FUTURE_SKEW_SECONDS: i64 = 30;
@@ -218,6 +222,8 @@ pub(crate) struct CarrierRecord {
     /// Why the carrier published no verdict for this run; `None` on a published run and on every
     /// record written before the slot existed.
     pub not_published: Option<NotPublished>,
+    /// The record states that no session acknowledged the run. `false` states nothing.
+    pub unacknowledged: bool,
 }
 
 impl CarrierRecord {
@@ -238,8 +244,8 @@ fn is_carrier_kind(event: &FlowEvent) -> bool {
 
 impl CarrierRecord {
     /// The producer's fixed-order environment. Every required slot occurs exactly once; each
-    /// optional slot (`grant`, the three attestation fields, `execRootCommit`, `stopped`) occurs
-    /// once when present and not at all otherwise.
+    /// optional slot (`grant`, the three attestation fields, `execRootCommit`, `stopped`,
+    /// `notPublished`, `acknowledged`) occurs once when present and not at all otherwise.
     pub(crate) fn env(&self) -> Vec<(String, String)> {
         let mut env = Vec::with_capacity(12);
         if let Some(grant) = &self.grant {
@@ -282,6 +288,9 @@ impl CarrierRecord {
                 not_published.word().to_string(),
             ));
         }
+        if self.unacknowledged {
+            env.push((ACKNOWLEDGED_SLOT.to_string(), ACKNOWLEDGED_NONE.to_string()));
+        }
         env
     }
 
@@ -315,6 +324,11 @@ impl CarrierRecord {
                 })
             })
             .transpose()?;
+        let unacknowledged = match at_most_once(ACKNOWLEDGED_SLOT)?.as_deref() {
+            None => false,
+            Some(ACKNOWLEDGED_NONE) => true,
+            Some(_) => return Err("carrier record's acknowledged is none".into()),
+        };
         let exit_status: i32 = once(EXIT_STATUS_SLOT)?
             .parse()
             .map_err(|_| "carrier record's exitStatus is an integer".to_string())?;
@@ -373,6 +387,7 @@ impl CarrierRecord {
             exit_status,
             stopped,
             not_published,
+            unacknowledged,
             exited_at: DateTime::parse_from_rfc3339(&once(EXITED_AT_SLOT)?)
                 .map_err(|_| "carrier record's exitedAt is RFC3339".to_string())?
                 .with_timezone(&Utc),
@@ -880,6 +895,7 @@ mod tests {
                 .unwrap(),
             stopped: None,
             not_published: None,
+            unacknowledged: false,
         }
     }
 
@@ -939,6 +955,7 @@ mod tests {
         );
         let parsed = CarrierRecord::parse(event(&record)).expect("parses as before");
         assert_eq!(parsed.not_published, None);
+        assert!(!parsed.unacknowledged, "an earlier record states nothing");
         assert_eq!(parsed.exit_status, 0);
         assert!(parsed.ran_clean());
     }
@@ -975,6 +992,34 @@ mod tests {
             }
         }
         assert_eq!(NotPublished::parse("skipped"), None);
+    }
+
+    #[test]
+    fn a_record_says_that_nobody_acknowledged_it_or_says_nothing() {
+        let mut expected = record(Machinery::ExecRoot(EXEC_ROOT.into()), Some(cid("grant")));
+        assert!(env_values(event(&built(&expected)), ACKNOWLEDGED_SLOT).is_empty());
+        expected.unacknowledged = true;
+        let built = built(&expected);
+        assert_eq!(
+            env_values(event(&built), ACKNOWLEDGED_SLOT),
+            [ACKNOWLEDGED_NONE]
+        );
+        let parsed = CarrierRecord::parse(event(&built)).expect("parses");
+        assert!(parsed.ran_clean(), "it changes no reading of the run");
+        assert_eq!(parsed, expected);
+
+        // No record can claim an acknowledgement, and none lets one of two values stand.
+        let none = format!("env:{ACKNOWLEDGED_SLOT}={ACKNOWLEDGED_NONE}");
+        for slots in [
+            vec![format!("env:{ACKNOWLEDGED_SLOT}=session")],
+            vec![format!("env:{ACKNOWLEDGED_SLOT}=")],
+            vec![none.clone(), none.clone()],
+        ] {
+            let mut claimed = event(&built).clone();
+            claimed.classified_as.retain(|slot| slot != &none);
+            claimed.classified_as.extend(slots);
+            assert!(CarrierRecord::parse(&claimed).is_err());
+        }
     }
 
     #[test]

@@ -911,7 +911,7 @@ const ADMIT_UPDATE_USAGE: &str =
     "epr flow carry admit-update (absent: this epr was built without the `peer` feature)";
 #[cfg(feature = "peer")]
 const ADMIT_UPDATE_USAGE: &str = "epr flow carry admit-update --device <did> --grant <commitment-cid> --project P --closure K --commit C --ref refs/heads/NAME [--json] [--root DIR]";
-const CARRY_RECORD_USAGE: &str = "epr flow carry record <carry-claim-commitment> --project P --closure K [--inputs-hash H] --commit C [--built-at T] [--agent-id A] --machinery candidate|exec-root [--exec-root-commit X] --exit-status N --exited-at T [--stopped yield|switch-off|deadline|supervision] [--not-published no-stage|end-check|publish-failed] [--grant G] [--json] [--root DIR]";
+const CARRY_RECORD_USAGE: &str = "epr flow carry record <carry-claim-commitment> --project P --closure K [--inputs-hash H] --commit C [--built-at T] [--agent-id A] --machinery candidate|exec-root [--exec-root-commit X] --exit-status N --exited-at T [--stopped yield|switch-off|deadline|supervision] [--not-published no-stage|end-check|publish-failed] [--acknowledged none] [--grant G] [--json] [--root DIR]";
 
 /// `epr flow carry verify-grant` — read the complete local grant audit; effects require the
 /// explicit failure-void flag and verifying session. `epr flow carry admit-verdict` — whether a
@@ -1026,6 +1026,7 @@ fn run_carry_record(args: &[String]) -> FlowResult<ExitCode> {
         "--exited-at",
         "--stopped",
         "--not-published",
+        "--acknowledged",
         "--grant",
         "--root",
     ];
@@ -1127,6 +1128,15 @@ fn run_carry_record(args: &[String]) -> FlowResult<ExitCode> {
             })
         })
         .transpose()?;
+    let unacknowledged = match take_opt(&rest, "--acknowledged")?.as_deref() {
+        None => false,
+        Some(carry::admit::carrier::ACKNOWLEDGED_NONE) => true,
+        Some(raw) => {
+            return Err(FlowError::InvalidArguments(format!(
+                "carry record --acknowledged takes only none (no session acknowledged the run), got `{raw}`"
+            )))
+        }
+    };
     let owed = carry::admit::carrier::attestation_owed(exit_status, stopped, not_published);
     let attested = |flag: &str| -> FlowResult<Option<String>> {
         match take_opt(&rest, flag)? {
@@ -1159,6 +1169,7 @@ fn run_carry_record(args: &[String]) -> FlowResult<ExitCode> {
         exited_at: parse_time("--exited-at", &exited_at_raw)?,
         stopped,
         not_published,
+        unacknowledged,
     };
     let runner = carry::grant::current_device().map_err(FlowError::InvalidArguments)?;
     let event = carry::admit::carrier::build_event(&opts.root, &record, &runner)?;
@@ -3899,8 +3910,8 @@ fn usage() -> String {
      | carry record <carry-claim-commitment> --project P --closure K [--inputs-hash H] --commit C \
      [--built-at T] [--agent-id A] --machinery candidate|exec-root [--exec-root-commit X] \
      --exit-status N --exited-at T [--stopped yield|switch-off|deadline|supervision] \
-     [--not-published no-stage|end-check|publish-failed] [--grant G] [--json] [--root DIR] \
-     (appends this device's post-exit carrier Cite once; an identical replay is a no-op and any \
+     [--not-published no-stage|end-check|publish-failed] [--acknowledged none] [--grant G] [--json] \
+     [--root DIR] (appends this device's post-exit carrier Cite once; an identical replay is a no-op and any \
      other record on the same carry claim is refused; the three attestation flags are required \
      only for an unstopped, published zero exit, and are independently optional otherwise)\n  \
      | carry admit-verdict --project P --closure K --commit C (--device <did> | --own) [--json] \

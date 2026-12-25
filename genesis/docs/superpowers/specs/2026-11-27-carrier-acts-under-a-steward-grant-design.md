@@ -577,6 +577,9 @@ producer work in the same stack as the record's writer (follow-ups to slice 1b).
 
 ## The live agent that answers for it
 
+*Since 2026-12-25 a job covered by a live grant runs without this acknowledgement (decision 3, amended). This
+section describes the attended form.*
+
 His "in communication with a live agent", made checkable (today proved twice that a moored session with a
 follow can sit for hours without reading a note). Nothing starts or keeps alive an answering session for the
 carrier: it is any session Matthew has open on the carrying device, moored by the start hook, that arms the
@@ -810,6 +813,19 @@ each hold a grant can both claim one miss is not established (above, "Three case
    min": "Same rule, longer bound: a miss can wait up to 10 minutes before being declined." **He chose
    "Acknowledge within 120 s".** The basis offered for 120 s is the author's: the `--wait` wake delivered a note in
    9 seconds when first used, and a session busy in a long tool call acknowledges at its next call.
+   **Amended 2026-12-25.** Asked: "May a device run a job for another without a live yes, as long as you've
+   already given a permission that covers it?" **He answered "Yes".** The condition put to him: only under a
+   permission already given, for the project it names, until it expires. So a job that a live, verified grant
+   covers now runs with no session asked, and the 120-second acknowledgement no longer applies to it. The choice
+   above stays as history, and as the rule wherever `berth.carry.acknowledge` in the pool policy is not `grant`.
+   What replaces the acknowledgement: the device's stops and the grant are read before the claim, again right
+   before the gate starts and again before its result is published, and one that cannot be read refuses the
+   carry. A stop here is the device's own off switch or a standing halt (`epr flow halts`); that a halt on peer
+   landing also stops these carries is this amendment's reading, not something he was asked. So a grant that
+   ends while the gate runs now withholds the result; before, the carry finished and recorded. Each session
+   moored on the device gets one note saying what runs and under which grant, and nothing waits for a reply. The
+   carrier record says `acknowledged=none`. A grant that has expired still leads to `NotCarried`, and the device
+   that asked runs the job itself. All else in this design stands.
 4. **What a branch glob covers.** Asked: "Carrier grant branch patterns: a '*' in a grant's branch list matches
    across '/', so a grant naming '*' would cover every branch, dev and main included. The carrier is meant to
    carry hand-over (self/) branches; landings onto dev are the lander's job. What should a grant be allowed to
