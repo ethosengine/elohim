@@ -2,9 +2,10 @@
 // `just measure <feature>` for a feature in carried-features.json, when no `--on` is given.
 //
 // It asks this person's other devices to run the feature, and runs it here when none does. It takes
-// no berth lease and needs no household. The four outcomes, one line each:
+// no berth lease and needs no household. The four outcomes, one line each, a second line for the first:
 //
 //   carried: <device> under grant <cid>   a sibling ran it, and its result passed the checks below
+//     view: <digest>                      the files it read, as the carrier's signed result names them
 //   NotCarried: <reason>                  nobody claimed it and nobody declined it
 //   Declined: <device> <reason>           a sibling answered no
 //   Unfinished: <device> (<reason>)       a sibling claimed it and gave no result that counts
@@ -157,12 +158,12 @@ export function judgeRow(row, claim, miss, admit) {
 export function readOutcome({ events, rows, miss, present, now, admit, last }) {
   const answers = answersTo(events, miss);
   const claims = answers.filter(answer => !answer.declined);
-  const judged = claims.flatMap(claim => rows.map(row => ({ claim, ...judgeRow(row, claim, miss, admit) })));
+  const judged = claims.flatMap(claim => rows.map(row => ({ claim, view: row.underGrant?.view, ...judgeRow(row, claim, miss, admit) })));
   const unfinished = ({ claim, refused }) => ({ kind: 'unfinished', device: claim.device, reason: refused });
   const red = judged.find(each => each.red);
   if (red) return unfinished(red);
   const carried = judged.find(each => each.carried);
-  if (carried) return { kind: 'carried', device: carried.claim.device, grant: carried.claim.grant };
+  if (carried) return { kind: 'carried', device: carried.claim.device, grant: carried.claim.grant, view: carried.view };
   const final = judged.filter(each => each.final);
   for (const { claim, refused } of judged) if (refused) last[claim.carry] = refused;
   const over = now >= miss.waitUntil * 1000;
@@ -272,7 +273,7 @@ async function ask({ project, seconds, waitS, io, say, own }) {
   const posted = io.post({ commit, ref, project, closure, seconds, waitS });
   own.intent = posted.intent;
   const miss = { ...posted, project, closure, commit };
-  say(`asked: miss ${miss.event}, commit ${commit.slice(0, 12)}, ${ref}`);
+  say(`asked: miss ${miss.event}, commit ${commit.slice(0, 12)}, ${ref}, closure ${closure}`);
 
   const { admitted, fresh } = io.siblings();
   const closed = io.closed(miss);
@@ -318,7 +319,10 @@ export async function measure(feature, { env = process.env, io = liveIo({ env })
   // there, do not run. A timer can fire before the first poll; the second immediate always follows one.
   for (let turn = 0; turn < 2; turn += 1) await new Promise(done => setImmediate(done));
   out(outcomeLine(result.outcome));
-  if (result.outcome.kind === 'carried') return 0;
+  if (result.outcome.kind === 'carried') {
+    out(`view: ${result.outcome.view ?? 'not named by this record'}`);
+    return 0;
+  }
   out(`running ${row.project} here${result.commit ? ` at ${result.commit.slice(0, 12)}` : ' on the working tree'}`);
   return io.runHere(row.project, result.commit);
 }

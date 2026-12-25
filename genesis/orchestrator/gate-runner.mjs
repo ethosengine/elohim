@@ -912,26 +912,39 @@ export function carriedNotRunFact(tapped, slotWait) {
 }
 const CORPUS = 'eprfs-live-corpus';
 // The projects whose granted carried green crosses as a typed receipt: the program that writes the
-// counts, and the names it writes. epr's gate_produce.rs holds the same two rows.
+// counts, and the names it writes; `view` where it must also name the view it read. epr's gate_produce.rs holds the same two rows.
 const RECEIPTS = {
   [CORPUS]: { driver: 'genesis/orchestrator/gate-eprfs-live-corpus.sh',
     targets: ['flow_cites', 'flow_scope', 'live_manifest_integrity', 'feedback_judge', 'feedback_readings'] },
-  'measure-build-forecast': { driver: 'genesis/orchestrator/gate-typescript.mjs', targets: ['scenarios'] },
+  'measure-build-forecast': { driver: 'genesis/orchestrator/gate-typescript.mjs', targets: ['scenarios'], view: true },
 };
 const receiptDriver = (root, name) => createHash('sha256').update(readFileSync(join(root, RECEIPTS[name].driver))).digest('hex');
+
+function receiptText(dir, name, limit) {
+  const file = join(dir, name);
+  const stat = lstatSync(file);
+  if (!stat.isFile() || stat.size > limit) throw new Error('invalid corpus result for ' + name);
+  return readFileSync(file, 'utf8');
+}
 
 // Only the pinned driver writes these counts, after the corresponding Cargo pipeline succeeds.
 export function corpusCounts(dir, name = CORPUS) {
   const targets = {};
   for (const target of RECEIPTS[name].targets) {
-    const file = join(dir, target);
-    const stat = lstatSync(file);
-    if (!stat.isFile() || stat.size > 16) throw new Error('invalid corpus result for ' + target);
-    const count = readFileSync(file, 'utf8');
+    const count = receiptText(dir, target, 16);
     if (!/^[1-9][0-9]*\n$/.test(count)) throw new Error('invalid corpus count for ' + target);
     targets[target] = Number(count);
   }
   return targets;
+}
+
+/** What a carried run's receipt says: the counts, and for a measurement the digest of the view it read. */
+export function corpusReceipt(dir, name = CORPUS) {
+  const targets = corpusCounts(dir, name);
+  if (!RECEIPTS[name].view) return { targets };
+  const view = receiptText(dir, 'view', 65);
+  if (!/^[0-9a-f]{64}\n$/.test(view)) throw new Error('invalid view for ' + name);
+  return { targets, view: view.trimEnd() };
 }
 
 const CARRY_STAGE_MAX_BYTES = 64 * 1024;
@@ -2999,7 +3012,7 @@ export function runProject(project, printOnly, namesOnly, {
     if (!dir) return;
     if (corpusRun) {
       if (ran.result.status === 0 && !ran.tapped?.stopped) {
-        try { corpus = { driver: receiptDriver(root, project.name), targets: corpusCounts(dir, project.name) }; }
+        try { corpus = { driver: receiptDriver(root, project.name), ...corpusReceipt(dir, project.name) }; }
         catch (error) { write('corpus receipt unavailable: ' + error.message + '\n'); }
       }
       return;

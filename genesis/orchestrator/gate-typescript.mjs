@@ -3,7 +3,7 @@
 // only immutable objects. A developer's local gate still sees working edits.
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { namedEnv, runTop } from './suite-env.mjs';
@@ -165,24 +165,112 @@ export function passedScenarios(report, declared) {
   return passed;
 }
 
-function runMeasure(gate, scratch, node) {
+// The only places a confined job may write.
+const jobDirs = ['home', 'tmp', 'out'];
+
+/**
+ * The words that start a measurement so that it and its children can open only the view, the system's
+ * programs and three directories of its own. `stat`, sockets and the network stay open to it. This
+ * prefix goes away when ark's supervisor confines a run (suite-run.mjs names that plan).
+ */
+export function confinedArgv(scratch) {
+  const rules = [
+    ...['/usr', '/etc', scratch].map(path => ['execute,read-file,read-dir', path]),
+    ['execute,read-file', realpathSync(process.execPath)],
+    ['read-file,write-file', '/dev/null'],
+    ...jobDirs.map(name => ['read-file,read-dir,write-file,truncate,make-reg,make-dir,remove-file,remove-dir,refer', join(scratch, name)]),
+  ];
+  return ['/usr/bin/setpriv', '--no-new-privs', '--landlock-access', 'fs',
+    ...rules.flatMap(([rights, path]) => ['--landlock-rule', `path-beneath:${rights}:${path}`])];
+}
+
+// Reads the first file, must be refused the second, then asks the same of a child.
+const PROBE = `const { readFileSync } = require('node:fs');
+const [inside, outside, source] = process.argv.slice(1);
+readFileSync(inside);
+let answer = 'was read';
+try { readFileSync(outside); } catch (error) { answer = error.code; }
+if (!['EACCES', 'EPERM'].includes(answer)) { console.log('a file outside the view: ' + answer); process.exit(1); }
+if (source) {
+  const child = require('node:child_process').spawnSync(process.execPath, ['-e', source, inside, outside], { encoding: 'utf8' });
+  if (child.stdout !== 'confined\\n') { console.log('in a child process: ' + (child.error?.message || child.stdout || child.stderr)); process.exit(1); }
+}
+console.log('confined');`;
+
+/** Why this device cannot confine a measurement, in one line, or null. Only a try decides. Never throws. */
+export function confinementProblem(scratch, { spawn = spawnSync } = {}) {
+  try {
+    for (const name of jobDirs) mkdirSync(join(scratch, name), { recursive: true });
+    const inside = join(scratch, 'probe');
+    writeFileSync(inside, 'probe\n');
+    const [bin, ...args] = [...confinedArgv(scratch), process.execPath, '-e', PROBE, inside, fileURLToPath(import.meta.url), PROBE];
+    const result = spawn(bin, args, { cwd: scratch, env: jobEnv(scratch), encoding: 'utf8', timeout: 20_000 });
+    if (!result.error && result.status === 0 && result.stdout === 'confined\n') return null;
+    const said = result.error?.message || result.stdout?.trim() || result.stderr?.trim() || 'the probe ended with ' + (result.signal || result.status);
+    return said.split('\n')[0];
+  } catch (error) {
+    return String(error?.message || error).split('\n')[0];
+  }
+}
+
+/** The first difference between the files at `dest` and the commit's `entries`, or null. Packages have their own digest. */
+export function stagedProblem(entries, dest) {
+  const missing = new Map(entries.map(row => [row.path, row]));
+  const walk = dir => {
+    for (const entry of readdirSync(join(dest, dir), { withFileTypes: true })) {
+      const path = dir + entry.name;
+      if (entry.isDirectory()) {
+        const found = entry.name === 'node_modules' ? null : walk(path + '/');
+        if (found) return found;
+        continue;
+      }
+      const row = missing.get(path);
+      if (!row || !entry.isFile()) return 'not in the commit: ' + path;
+      const bytes = readFileSync(join(dest, path));
+      const oid = createHash(row.oid.length === 40 ? 'sha1' : 'sha256').update(`blob ${bytes.length}\0`).update(bytes).digest('hex');
+      const mode = lstatSync(join(dest, path)).mode & 0o111 ? '100755' : '100644';
+      if (oid !== row.oid || mode !== row.mode) return 'altered: ' + path;
+      missing.delete(path);
+    }
+    return null;
+  };
+  return walk('') ?? (missing.size ? 'missing: ' + missing.keys().next().value : null);
+}
+
+/**
+ * Runs the feature. `view` is the digest of a commit's view, or null for the working tree. The view is
+ * named only when the job was confined to it. A carried run that cannot be confined does not start.
+ */
+export function runMeasure(gate, scratch, { node, view, carried, out, staged = () => null,
+  problem = () => confinementProblem(scratch), write = text => process.stdout.write(text) }) {
   const { profile, scenarios } = gate.measure;
-  const report = join(scratch, 'report.json');
-  node(gate.dir, '@cucumber/cucumber/bin/cucumber.js', '--profile', profile, '--format', 'json:' + report);
+  const open = problem();
+  if (open && carried) throw new Error('a carried measurement must be confined to its view: ' + open);
+  const differs = staged();
+  if (differs) throw new Error('the staged view is not the commit\'s: ' + differs);
+  if (open) write(`[measure] ${gate.project}: not confined on this device: ${open}\n`);
+  const report = join(scratch, 'out/report.json');
+  node(open ? [] : confinedArgv(scratch), gate.dir, '@cucumber/cucumber/bin/cucumber.js', '--profile', profile, '--format', 'json:' + report);
   const passed = passedScenarios(JSON.parse(readFileSync(report, 'utf8')), scenarios);
-  process.stdout.write(`[measure] ${gate.project}: ${passed} scenario(s) passed\n`);
-  // A carrier's receipt names the count; gate-runner.mjs gives the directory for a carried run only.
-  const out = process.env.GATE_CORPUS_RESULT;
-  if (out) writeFileSync(join(out, 'scenarios'), passed + '\n');
+  const named = open ? '' : view ? '; view ' + view : '; view: working tree';
+  write(`[measure] ${gate.project}: ${passed} scenario(s) passed${named}\n`);
+  // A carrier's receipt names both; gate-runner.mjs gives the directory for a carried run only.
+  if (!out) return;
+  writeFileSync(join(out, 'scenarios'), passed + '\n');
+  if (view && !open) writeFileSync(join(out, 'view'), view + '\n');
+}
+
+function jobEnv(scratch) {
+  return { ...namedEnv(scratch), PATH: '/usr/bin:/bin' };
 }
 
 function run(root, gate, scratch, commit) {
   checkTsAncestors(scratch);
   const dest = join(scratch, 'view');
-  const env = namedEnv(scratch);
-  env.PATH = '/usr/bin:/bin';
-  const invoke = (bin, args, cwd, environment = env) => {
-    const result = spawnSync(bin, args, { cwd, env: environment, stdio: 'inherit' });
+  const env = jobEnv(scratch);
+  const invoke = (bin, args, cwd, environment = env, { prefix = [], stdio = 'inherit' } = {}) => {
+    const [first, ...rest] = [...prefix, bin, ...args];
+    const result = spawnSync(first, rest, { cwd, env: environment, stdio });
     if (result.error) throw result.error;
     if (result.status !== 0) throw new Error(bin + ' failed: ' + (result.signal || result.status));
   };
@@ -212,7 +300,12 @@ function run(root, gate, scratch, commit) {
   const node = (dir, tool, ...args) => invoke(process.execPath, [join(dest, dir, 'node_modules', tool), ...args], join(dest, dir));
   const build = (dir, ...args) => node(dir, 'typescript/bin/tsc', ...args);
   if (gate.measure) {
-    runMeasure(gate, scratch, node);
+    runMeasure(gate, scratch, {
+      node: (prefix, dir, tool, ...args) => invoke(process.execPath, [join(dest, dir, 'node_modules', tool), ...args], join(dest, dir), env,
+        { prefix, stdio: ['ignore', 'inherit', 'inherit'] }),
+      staged: () => view ? stagedProblem(view.entries, dest) : null,
+      view: view?.digest ?? null, carried: process.env.GATE_RUN_KIND === 'carried', out: process.env.GATE_CORPUS_RESULT,
+    });
     return;
   }
   build(epr);
@@ -232,7 +325,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   if (process.env.GATE_RUN_KIND === 'carried' && !commit) throw new Error('missing gate commit');
   const scratch = mkdtempSync(join(runTop(), 'typescript-'));
   try {
-    for (const dir of ['home', 'tmp']) mkdirSync(join(scratch, dir));
+    for (const dir of jobDirs) mkdirSync(join(scratch, dir));
     run(fileURLToPath(new URL('../../', import.meta.url)).slice(0, -1), gate, scratch, commit);
   } finally {
     rmSync(scratch, { recursive: true, force: true });

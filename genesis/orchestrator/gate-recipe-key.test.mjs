@@ -11,9 +11,12 @@ import { test } from 'node:test';
 import { pyLauncher, pythonEntries, pythonMatcher } from './gate-python.mjs';
 import { MEASURE_PROJECTS } from './pipeline-registry.mjs';
 import { shimBytes, treeGraphs, treeViewInventory } from './gate-tree-view.mjs';
-import { checkTsAncestors, judgeEntries, passedScenarios, tsGates, tsLauncher, tsMatcher, tsPackages, tsViewDigest } from './gate-typescript.mjs';
+import {
+  checkTsAncestors, confinedArgv, confinementProblem, judgeEntries, passedScenarios, runMeasure, stagedProblem, tsGates, tsLauncher, tsMatcher, tsPackages, tsViewDigest,
+} from './gate-typescript.mjs';
 import assert from 'node:assert/strict';
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { clearAdmitShadowBudget, grantAdmission } from './gate-grant.mjs';
@@ -1717,6 +1720,156 @@ test('a measurement counts only the declared number of passed scenarios', () => 
     'an undefined step': report(scenario('passed', 'undefined')), 'a failed step': report(scenario('passed', 'failed')),
     'a scenario with no step': report(scenario()), 'one too many': report(pass, pass),
   })) assert.throws(() => passedScenarios(value, 1), /expected 1 passed scenario/, name);
+});
+
+// Only a try says whether Landlock works here, and not a try of the code under test: with its prefix
+// broken these tests must fail, not skip.
+const noLandlock = (() => {
+  const cat = path => spawnSync('/usr/bin/setpriv', ['--no-new-privs', '--landlock-access', 'fs',
+    '--landlock-rule', 'path-beneath:execute,read-file,read-dir:/usr', '/usr/bin/cat', path]).status;
+  return cat('/usr/bin/setpriv') === 0 && cat(import.meta.filename) !== 0 ? false : 'setpriv cannot confine with Landlock on this device';
+})();
+
+/** A scratch directory as the launcher makes it, with one file in its view and one file outside it. */
+function measureScratch(t) {
+  const top = mkdtempSync(join(tmpdir(), 'confined-'));
+  t.after(() => rmSync(top, { recursive: true, force: true }));
+  const scratch = join(top, 'scratch'), view = join(scratch, 'view');
+  for (const dir of ['view', 'home', 'tmp', 'out']) mkdirSync(join(scratch, dir), { recursive: true });
+  writeFileSync(join(top, 'left-out'), 'secret');
+  writeFileSync(join(view, 'kept'), 'kept');
+  const job = (script, ...args) => {
+    const [bin, ...rest] = [...confinedArgv(scratch), process.execPath, '-e', script, ...args];
+    const run = spawnSync(bin, rest, { cwd: view, encoding: 'utf8', env: { PATH: '/usr/bin:/bin' } });
+    assert.equal(run.status, 0, run.stderr);
+    return JSON.parse(run.stdout);
+  };
+  return { top, scratch, view, job };
+}
+
+test('a measurement cannot read a file its view leaves out, by any path or from a child', { skip: noLandlock }, t => {
+  const { top, scratch, view, job } = measureScratch(t);
+  symlinkSync(join(top, 'left-out'), join(view, 'link'));
+  assert.equal(confinementProblem(scratch), null);
+  const read = `const read = path => { try { return require('node:fs').readFileSync(path, 'utf8'); } catch (error) { return error.code; } };
+    const answers = process.argv.slice(1).map(read);`;
+  const child = read + 'console.log(JSON.stringify(answers));';
+  const paths = [join(view, 'kept'), 'kept', join(top, 'left-out'), '../../left-out', 'link'];
+  const answers = ['kept', 'kept', 'EACCES', 'EACCES', 'EACCES'];
+  assert.deepEqual(job(child, ...paths), answers);
+  // The child reads the view's file first, so its refusals are not those of a child that never ran.
+  assert.deepEqual(job(`console.log(require('node:child_process').execFileSync(process.execPath, ['-e', ${JSON.stringify(child)}, ...process.argv.slice(1)], { encoding: 'utf8' }));`,
+    ...paths), answers);
+});
+
+test('a confined measurement can rewrite and move files of its own, and cannot change its view', { skip: noLandlock }, t => {
+  const { scratch, view, job } = measureScratch(t);
+  const answers = job(`const fs = require('node:fs'), { spawnSync } = require('node:child_process');
+    const [scratch, view] = process.argv.slice(1);
+    const at = name => scratch + '/' + name;
+    const attempt = act => { try { act(); return 'done'; } catch (error) { return error.code; } };
+    console.log(JSON.stringify({
+      write: attempt(() => fs.writeFileSync(at('tmp/a'), 'long text')),
+      rewrite: attempt(() => fs.writeFileSync(at('tmp/a'), 'b')),
+      move: attempt(() => { fs.mkdirSync(at('tmp/d')); fs.renameSync(at('tmp/a'), at('tmp/d/a')); }),
+      remove: attempt(() => fs.rmSync(at('tmp/d'), { recursive: true })),
+      report: attempt(() => fs.writeFileSync(at('out/report.json'), '[]')),
+      quietChild: spawnSync(process.execPath, ['-e', ''], { stdio: 'ignore' }).status,
+      changeView: attempt(() => fs.writeFileSync(view + '/kept', 'other')),
+      addToView: attempt(() => fs.writeFileSync(view + '/new', 'x')),
+      addBesideView: attempt(() => fs.writeFileSync(at('new'), 'x')),
+    }));`, scratch, view);
+  assert.deepEqual(answers, { write: 'done', rewrite: 'done', move: 'done', remove: 'done', report: 'done', quietChild: 0,
+    changeView: 'EACCES', addToView: 'EACCES', addBesideView: 'EACCES' });
+  assert.equal(readFileSync(join(view, 'kept'), 'utf8'), 'kept');
+});
+
+test('the confinement check refuses a prefix that confines nothing, one node cannot start under, and a failing try', t => {
+  const { top, scratch } = measureScratch(t);
+  const problem = spawn => confinementProblem(scratch, { spawn });
+  const bare = (more = []) => (_bin, args, options) =>
+    spawnSync(process.execPath, [...more, ...args.slice(args.indexOf(process.execPath) + 1)], options);
+  assert.equal(problem(bare()), 'a file outside the view: was read');
+  // The first process is refused the launcher's file and its child is not.
+  const parentOnly = join(top, 'refuse.cjs');
+  writeFileSync(parentOnly, `const fs = require('node:fs'), read = fs.readFileSync;
+    fs.readFileSync = (path, ...rest) => { if (String(path).endsWith('gate-typescript.mjs')) throw Object.assign(new Error(), { code: 'EACCES' }); return read(path, ...rest); };`);
+  assert.equal(problem(bare(['-r', parentOnly])), 'in a child process: a file outside the view: was read');
+  // A device where cat is confined well and node does not start: only a try with node sees it.
+  const noNode = (_bin, args) => {
+    if (args.includes(process.execPath)) return { status: 126, stdout: '', stderr: 'setpriv: failed to execute node: Permission denied\n' };
+    return String(args.at(-1)).startsWith(scratch) ? { status: 0, stdout: 'probe\n', stderr: '' } : { status: 1, stdout: '', stderr: 'cat: Permission denied\n' };
+  };
+  assert.match(problem(noNode), /failed to execute node/);
+  assert.match(problem(() => ({ status: null, error: new Error('spawn /usr/bin/setpriv ENOENT') })), /ENOENT/);
+  assert.equal(problem(() => { throw new Error('no process\nmore'); }), 'no process');
+  assert.equal(problem(() => ({ status: null, signal: 'SIGTERM', stdout: '', stderr: '' })), 'the probe ended with SIGTERM');
+  assert.match(confinementProblem(join(top, 'left-out', 'below')), /ENOTDIR/);
+  assert.equal(problem(() => ({ status: 0, stdout: 'confined\n', stderr: '' })), null);
+});
+
+test('a staged view with one altered, extra or missing file is refused', t => {
+  const { view } = measureScratch(t);
+  rmSync(join(view, 'kept'));
+  const oid = (text, hash = 'sha1') => createHash(hash).update(`blob ${text.length}\0${text}`).digest('hex');
+  const entries = [{ path: 'a.txt', mode: '100644', oid: oid('a') }, { path: 'dir/run.sh', mode: '100755', oid: oid('run', 'sha256') }];
+  mkdirSync(join(view, 'dir/node_modules/pkg'), { recursive: true });
+  writeFileSync(join(view, 'dir/node_modules/pkg/index.js'), 'has its own digest');
+  const reset = () => {
+    writeFileSync(join(view, 'a.txt'), 'a');
+    writeFileSync(join(view, 'dir/run.sh'), 'run', { mode: 0o755 });
+    chmodSync(join(view, 'dir/run.sh'), 0o755);
+  };
+  reset();
+  assert.equal(stagedProblem(entries, view), null);
+  for (const [change, undo, says] of [
+    [() => writeFileSync(join(view, 'a.txt'), 'b'), reset, 'altered: a.txt'],
+    [() => writeFileSync(join(view, 'dir/run.sh'), 'ruin'), reset, 'altered: dir/run.sh'],
+    [() => chmodSync(join(view, 'dir/run.sh'), 0o644), reset, 'altered: dir/run.sh'],
+    [() => rmSync(join(view, 'a.txt')), reset, 'missing: a.txt'],
+    [() => writeFileSync(join(view, 'dir/more'), ''), () => rmSync(join(view, 'dir/more')), 'not in the commit: dir/more'],
+    [() => { rmSync(join(view, 'a.txt')); symlinkSync('dir/run.sh', join(view, 'a.txt')); }, () => { rmSync(join(view, 'a.txt')); reset(); }, 'not in the commit: a.txt'],
+  ]) {
+    change();
+    assert.equal(stagedProblem(entries, view), says);
+    undo();
+    assert.equal(stagedProblem(entries, view), null, says);
+  }
+});
+
+test('a carried measurement that cannot be confined stops before cucumber; at home it runs and names no view', t => {
+  const gate = tsGates.find(row => row.measure);
+  const digest = 'd'.repeat(64);
+  const go = options => {
+    const { scratch } = measureScratch(t);
+    const out = join(scratch, 'result');
+    mkdirSync(out);
+    const said = [], starts = [];
+    const node = prefix => {
+      starts.push(prefix);
+      writeFileSync(join(scratch, 'out/report.json'), JSON.stringify([{ elements: [{ type: 'scenario', steps: [{ result: { status: 'passed' } }] }] }]));
+    };
+    let error = null;
+    try { runMeasure(gate, scratch, { node, out, view: digest, carried: false, problem: () => null, write: text => said.push(text), ...options }); } catch (thrown) { error = thrown.message; }
+    const file = name => existsSync(join(out, name)) ? readFileSync(join(out, name), 'utf8') : null;
+    return { error, starts, said: said.join(''), prefix: confinedArgv(scratch), scenarios: file('scenarios'), view: file('view') };
+  };
+  const passed = `[measure] ${gate.project}: 1 scenario(s) passed`;
+  const stopped = (run, why) => {
+    assert.match(run.error ?? '', why);
+    assert.deepEqual([run.starts, run.scenarios, run.view], [[], null, null]);
+  };
+  for (const carried of [true, false]) {
+    const run = go({ carried });
+    assert.deepEqual([run.error, run.starts, run.said, run.scenarios, run.view], [null, [run.prefix], `${passed}; view ${digest}\n`, '1\n', digest + '\n']);
+    stopped(go({ carried, staged: () => 'altered: a' }), /staged view is not the commit's: altered: a/);
+  }
+  stopped(go({ carried: true, problem: () => 'no Landlock' }), /must be confined to its view: no Landlock/);
+  const home = go({ problem: () => 'no Landlock' });
+  assert.deepEqual([home.error, home.starts, home.view], [null, [[]], null]);
+  assert.equal(home.said, `[measure] ${gate.project}: not confined on this device: no Landlock\n${passed}\n`);
+  const working = go({ view: null });
+  assert.deepEqual([working.error, working.starts, working.said, working.view], [null, [working.prefix], `${passed}; view: working tree\n`, null]);
 });
 
 test('the whole-tree reads use the inventory runner when one is given, and never the caller\'s bounded one', { skip }, t => {

@@ -4,12 +4,12 @@ import { resolveArk } from './gate-ark.mjs';
 import { spawnSync } from 'node:child_process';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  checkElementDists, checkEvidenceRecordable, checkNodeModules, checkReadSets, checkSophiaUmd,
+  checkElementDists, checkEvidenceRecordable, checkMeasureView, checkNodeModules, checkReadSets, checkSophiaUmd,
   main, cargoInputChange, decisionChanges, checkEprBin, checkArk, checkCargoDeny, checkCargoLocks, checkCBaselineOffer, checkStorageClientDist, checkWorkspaceDists, checkSubmodules, checkTmpdir, emitLive, NAMED_READ_SET_PROJECTS, PREFLIGHT_READ_SET_PROJECTS, onRedPolicy,
   fleetRollRows, docCutRows, stationTickRows, stationCheckRows, stationCheckLines, runPreflight, checkSubmodulePins,
 } from './gate-preflight.mjs';
@@ -823,6 +823,33 @@ test('ark: family slot follows this checkout and executable overrides take prece
   assert.equal(resolveArk({ root, env, executable: path => path !== built }).path, '/usr/bin/ark');
   assert.match(resolveArk({ root, env, executable: path => path === join(cargoBin, 'ark') }).why, /no executable ark/);
   assert.equal(resolveArk({ root, env: { ...env, ARK_BIN: '/chosen' }, executable }).path, '/chosen');
+});
+
+test('measure-view: a carrier that cannot confine a measurement refuses, also when the check throws; nothing else is asked', () => {
+  const measure = { name: 'measure-build-forecast', dir: 'genesis/a2o', run: { kind: 'root-just' } };
+  const carried = { GATE_RUN_KIND: 'carried' };
+  const asked = [];
+  const problem = answer => scratch => { assert.ok(existsSync(scratch)); asked.push(scratch); return answer(); };
+  const check = (projects, env, answer) => checkMeasureView({ projects, env, problem: problem(answer) });
+  const no = () => 'no Landlock';
+  assert.equal(check([measure], {}, no), null, 'a run at home says so itself');
+  assert.equal(check([app, storage], carried, no), null);
+  assert.deepEqual(asked, []);
+  const red = check([app, measure], carried, no);
+  assert.deepEqual([red.check, red.level], ['measure-view', 'REFUSED']);
+  assert.match(red.why, /cannot confine a measurement to its view: no Landlock/);
+  assert.ok(red.cure);
+  const threw = check([measure], carried, () => { throw new Error('disk full'); });
+  assert.equal(threw.level, 'REFUSED', 'a carrier launches on a WARN');
+  assert.match(threw.why, /the check threw: disk full/);
+  assert.equal(check([measure], carried, () => null).level, 'ok');
+  assert.equal(asked.length, 3);
+  assert.deepEqual(asked.filter(existsSync), [], 'each scratch directory is removed');
+  // The preflight asks it for real. Either answer is right, by the device; a WARN or no row is not.
+  const real = env => runPreflight({ root: '/x', projects: [measure], env: { TMPDIR: '/preflight-fixture-tmp', ...env }, spawn: () => ({ status: 0, stdout: '' }), registry: new Map(), changed: [], hostTriple: 'x' })
+    .filter(r => r.check === 'measure-view' || r.check === 'checkMeasureView').map(r => r.level);
+  assert.match(real(carried).join(), /^(ok|REFUSED)$/);
+  assert.deepEqual(real({}), []);
 });
 
 test('workspace dists: a gate whose package.json names @elohim/epr needs its dist', (t) => {
