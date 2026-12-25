@@ -460,7 +460,8 @@ async fn flow_fold_folds_a_devices_channel_root_once_and_status_reads_it() {
         ),
         "{text}"
     );
-    assert!(text.contains("Send fewer `berth say` notes"), "{text}");
+    // A list that is split warns later than one that is not, so nothing is advised yet.
+    assert!(!text.contains("Send fewer `berth say` notes"), "{text}");
     // A's own daemon has not measured A's list.
     assert!(text.contains("event list not measured yet"), "{text}");
     assert!(text.contains("HEARD "), "{text}");
