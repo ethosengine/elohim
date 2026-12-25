@@ -2541,10 +2541,10 @@ habits:
       - "a2o @concern:measure-runs-on-a-peer (genesis/a2o/features/compute/measure-on-a-peer.feature; default profile: cd genesis/a2o && npx cucumber-js --tags '@concern:measure-runs-on-a-peer')"
       - "python3 -m unittest genesis.agentic.berth_test (the --class measure refusal case: a measure-class claim on the dev berth is refused exit 3, naming just measure as the alternative — landing in parallel under lane D1)"
     evidence: >
-      DELTA 2026-12-24 (status stays RED; station F4): `just measure` ran on the carry path between two devices. ThinkPad asked, Ethosengine carried `measure-build-forecast` under a grant: a green used without a second run (record bafyreidquyqgjry…), a red run again by the asker (bafyreicsaftkvhu…), and `NotCarried` with no live grant. A session acknowledged each carry, the feature needs no household, and the carrier read a checkout; F4-unattended, F4-household and F4-projected-view now name those three.
-    evidence-fingerprint: sha256:907facdb78f35530
-    evidence-bytes: 18538
-    evidence-entries: 23
+      DELTA 2026-12-25 (status stays RED; station F4-unattended): built and tested on fixtures only: a measure that a live grant covers can now be carried with no session acknowledging it, by the steward's ruling of 2026-12-25 (decision 3 of the carrier design, amended). The stops and the grant are read again right before the launch and before the result is published, and the carrier record says that nobody acknowledged. A live run between two devices is still owed.
+    evidence-fingerprint: sha256:f1127c0adc43ee76
+    evidence-bytes: 19004
+    evidence-entries: 24
     guard: >
       Regression risks: (1) a RUN_CLASSES vocabulary that drifts from `pipeline-registry.mjs:45`
       (`build|deploy|verify|measure|profile`) — the berth `--class` flag and this habit's checks
@@ -2919,10 +2919,10 @@ habits:
       - "node --test genesis/orchestrator/gate-landing-base.test.mjs (device-DID tiebreak, cap of 4: unobservable in the one-DID fixture)"
       - "over >= 10 pushes, from the device's flow store dev-landing@1 rows and berth's hold fold: hold p50/p90 vs 233/3,321 s; Σ regated_s on landed_as=moved vs Σ gate seconds saved on landed_as=ff; chain_len p90; duplicate gated closures = 0, duplicate claims = 0, >= 2 intents per Jenkins wave (unwired until S6)"
     evidence: >
-      DELTA 2026-12-24 (ThinkPad and Ethosengine, F3-recovery on two real machines, RED preserved). Role a ran on ThinkPad in bwrap and role b on Ethosengine in podman, joined only through alpha's relay, on throwaway repositories, run 2346df7d, 08:28Z to 08:37Z. Cut apart, both landed from one old commit; a was killed after its dev moved. After the link returned both mirrors refused until a's landing was settled and both landings were contained, a landed the merge, a conflicting mirror refused and each role's mirror fast-forwarded. The three signed receipts verified on both sides and a copied one did not. Both reports are complete and name the same run, commits and checkout. Ten real landings on dev, e4bcbc19d to 7589f3fa1, held the lease 16.6 to 62.2 s from claim to release, p90 61.3 s; eight of them released under an override because a sibling had not acknowledged in time. Still true: the crashed landing was settled by hand, the mirror rule is fixture code, each role's mirror is its own, GitHub was never unreachable, the cut stopped both directions, and the two sides ran brit 0.4.3 with node 24.21.0 and brit 0.4.4 with node 24.18.1. No live switch was made. See ThinkPad genesis/a2o/reports/recovery/f3-recovery/f3-recovery-report-2.md.
-    evidence-fingerprint: sha256:efc8c5ffc7ae5c61
-    evidence-bytes: 150279
-    evidence-entries: 205
+      DELTA 2026-12-25 (RED preserved, F4-ask-unattended): built and tested on fixtures only: `carry-watch` runs a gate that a live grant covers with no session asked, by the steward's ruling of 2026-12-25, and stops the gate when the grant ends or a halt or revocation is read, and publishes nothing then. A live run in which a sibling carries a hand-over's gate with no session told is still owed.
+    evidence-fingerprint: sha256:baacf1268b656a59
+    evidence-bytes: 150674
+    evidence-entries: 206
     refs:
       - "spec: genesis/docs/superpowers/specs/2026-10-27-steward-space-landing-plane-design.md (§2 Arm A slices A0-A13; §3 this habit and the WIP fence)"
       - "upstream of: genesis/orchestrator/.epr-meta/push-delivers-within-budget.habit.md (active red; A9/A10 move its measured ratio)"

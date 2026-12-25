@@ -3509,6 +3509,9 @@ fn peer_intents_misses_renders_a_live_carry_in_text_and_json() {
     let miss = misses_record(&intent, "abcdef", "7", &a.key.did_key());
     let miss_cid = atom_cid(&miss).unwrap().to_string();
     let until = now_unix_s() + 3_600;
+    let commitment = atom_cid(&format!("commitment-abcdef-{until}-8"))
+        .unwrap()
+        .to_string();
     append(
         b.checkout.path(),
         [
@@ -3525,7 +3528,7 @@ fn peer_intents_misses_renders_a_live_carry_in_text_and_json() {
     let misses = intents_misses_json(&b, b.checkout.path(), &policy);
     assert_eq!(
         misses[0]["carriedBy"],
-        serde_json::json!([{"device": a.key.did_key(), "until": rfc3339(until)}]),
+        serde_json::json!([{"device": a.key.did_key(), "until": rfc3339(until), "commitment": commitment}]),
         "{misses}"
     );
     let text = intents_misses_text(&b, b.checkout.path(), &policy);

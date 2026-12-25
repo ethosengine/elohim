@@ -23,6 +23,8 @@ retire-when: >
   dataplane in a collective space (S2), so this repo-local queue adds no information; or it retires
   together with push-delivers-within-budget.
 ---
+DELTA 2026-12-25 (RED preserved, F4-ask-unattended): built and tested on fixtures only: `carry-watch` runs a gate that a live grant covers with no session asked, by the steward's ruling of 2026-12-25, and stops the gate when the grant ends or a halt or revocation is read, and publishes nothing then. A live run in which a sibling carries a hand-over's gate with no session told is still owed.
+
 DELTA 2026-12-20 (status unchanged) — ThinkPad edf5dbe5302d checked out absent Brit 8cc1150d, Rakia f2c0d3c0 and Sophia 631f7f4b from the main checkout with network calls denied. All 47 prep tests passed. Six private F3 tests passed with Brit 0.4.3, including ten races over newly imported objects and a synthetic inbox. Cross-device settlement still needs the receiver’s signed result.
 
 DELTA 2026-12-20 (status unchanged) — Shem reused Ethosengine’s 1,192 s eprfs green on 12c501bfbedc after advance notice. Blind pickup edeba6cca577 found a lint error. Interrupted intent writes now report uncertainty and a phase-specific inspection command. 196 tests passed, including declared reads and bootstrap.
