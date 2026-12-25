@@ -857,29 +857,29 @@ phase_l_agent_renew() {
 }
 
 # Wait one step for the parent: 0 = nothing came, 2 = it asked or went away (PHASE_L_WHY set).
-# The step can end inside a line, even one written whole: read then gives the part it has. That part
-# is kept as it is (IFS= keeps a space at its end) for the next step. Without it the rest is no
-# request, the hook is gone after it, and the lease is released while the push still transfers.
+# The wait and the read are apart, and the read has no time limit. A read with one can end inside a
+# line, even one written whole, or after its newline (bash 5.2): the request is then lost, the hook is
+# gone after it, and the lease is released while the push still transfers. `read -t 0` takes nothing;
+# it says that a line or the end is there. The parent writes each line with one printf, far below
+# PIPE_BUF, so the read that follows does not wait.
 phase_l_agent_listen() {
-  local line rc=0
-  IFS= read -r -t "$1" -u "$PHASE_L_IN" line || rc=$?
-  PHASE_L_HEARD+=$line
+  local line rc=0 tries=$(($1 * 5))
+  until read -r -t 0 -u "$PHASE_L_IN"; do
+    [ -z "$PHASE_L_WHY" ] || return 2
+    [ "$tries" -gt 0 ] || return 0
+    tries=$((tries - 1))
+    phase_l_nap 0.2
+  done
+  read -r -u "$PHASE_L_IN" line || rc=$?
   if [ "$rc" -eq 0 ]; then
-    line=$PHASE_L_HEARD
-    PHASE_L_HEARD=""
     case "$line" in
       land\ *) read -r _ PHASE_L_SHA PHASE_L_PUSH PHASE_L_TARGET PHASE_L_TOOL PHASE_L_PUSH_AT <<<"$line"; return 2 ;;
       release\ *) PHASE_L_WHY="${line#release }"; return 2 ;;
     esac
     return 0
   fi
-  # A timeout is above 128; EOF (every writer closed: the hook is gone) is 1.
-  if [ "$rc" -le 128 ]; then
-    PHASE_L_WHY="hook gone"
-    return 2
-  fi
-  [ -z "$PHASE_L_WHY" ] || return 2
-  return 0
+  PHASE_L_WHY="hook gone" # EOF: every writer closed
+  return 2
 }
 
 # What berth's last answer said of the override (backlog row 224): which devices the claim waits on
@@ -1087,7 +1087,6 @@ phase_l_agent() { # dir, session, for whom
   PHASE_L_WATCHDOG=""
   PHASE_L_ENDED=""
   PHASE_L_NOT_HELD=""
-  PHASE_L_HEARD=""
   PHASE_L_KILL_S=${PHASE_L_KILL_S:-5}
   PHASE_L_CALL_S=${BERTH_PREPUSH_CALL_S:-60}
   trap 'phase_l_agent_on_signal EXIT' EXIT
