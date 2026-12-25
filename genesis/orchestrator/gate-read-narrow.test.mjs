@@ -97,7 +97,9 @@ fn computed(which: &str) {
     vcs('add', '-A');
     vcs('commit', '-qm', path);
     const commit = vcs('rev-parse', 'HEAD');
-    return narrowReading(project, { root, commit, base, changed: [path], env: {}, cargoEnv: {}, britBin, crate: CRATE });
+    const reading = narrowReading(project, { root, commit, base, changed: [path], env: {}, cargoEnv: {}, britBin, crate: CRATE });
+    assert.ok(reading.moved, `no reading for ${path}: ${reading.why || reading.baseWhy}`);
+    return reading;
   };
   return { root, project, britBin, vcs, change };
 }
