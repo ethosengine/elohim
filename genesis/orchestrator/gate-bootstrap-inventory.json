@@ -245,7 +245,7 @@
     },
     "genesis/orchestrator/gate-preflight.mjs": {
       "mode": "100644",
-      "sha256": "aff2df2966c93c760d5d15c16214ad9e9d0c2be2f7225e8962f7e78a8f22e247",
+      "sha256": "d2793a4e1cacd8382bee80f3ead2bdc67d1ac416821075004fbf1dd13ff9f70a",
       "site": "literal fleet, document, station-tick and station-check imports; registry, attested list and policy data; the confinement probe of a carried measurement"
     },
     "genesis/orchestrator/gate-python-reads.mjs": {
