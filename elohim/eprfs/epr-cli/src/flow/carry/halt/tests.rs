@@ -652,6 +652,52 @@ fn a_log_is_not_read_in_the_middle_of_a_write() {
     assert_eq!(reader.join().unwrap().unwrap(), 1);
 }
 
+/// Whoever holds the log's lock reads on through its own handle. Any other handle, also one of the same
+/// process, waits for that lock.
+#[test]
+fn the_holder_of_the_logs_lock_reads_on_without_waiting_for_itself() {
+    use elohim_device_runtime::flock::Flock;
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = LocalFlowStore::open(dir.path()).unwrap();
+    store.append(halt_of("one", None).1).unwrap();
+    let mut log = read_log(dir.path()).unwrap();
+    store.append(halt_of("two", None).1).unwrap();
+    let lock = |path: &Path| {
+        let file = File::open(path).unwrap();
+        Flock::exclusive_within(file, Duration::ZERO, Duration::ZERO).unwrap()
+    };
+    let held = lock(store.log_path()).expect("nobody else holds it");
+    assert!(
+        lock(store.log_path()).is_err(),
+        "a second handle is refused"
+    );
+
+    let root = dir.path().to_path_buf();
+    let (done, read) = std::sync::mpsc::channel();
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let result = read_on_held(&root, held.file(), &mut log);
+            done.send(result.is_ok()).unwrap();
+        });
+        let read = read.recv_timeout(Duration::from_secs(10));
+        drop(held.file().unlock());
+        assert_eq!(read, Ok(true), "it did not wait for itself");
+    });
+    drop(held);
+    let whole = read_log(dir.path()).unwrap();
+    assert_eq!(log.records.len(), 2);
+    assert_eq!(log.end_offset, whole.end_offset);
+
+    // A lock on a file that is no longer the log keeps nobody out of the log.
+    let held = lock(store.log_path()).unwrap();
+    let copy = dir.path().join("copy");
+    std::fs::copy(store.log_path(), &copy).unwrap();
+    std::fs::rename(&copy, store.log_path()).unwrap();
+    let refused = read_on_held(dir.path(), held.file(), &mut log).unwrap_err();
+    assert!(refused.to_string().contains("replaced"), "{refused}");
+}
+
 /// `folded` is a claim that the device holds the record, so every doubt reads as something else.
 #[test]
 fn a_device_holds_a_record_only_when_it_acknowledged_it_and_refused_nothing_unnamed() {
