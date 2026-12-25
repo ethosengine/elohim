@@ -627,6 +627,36 @@ fn the_landing_mode_is_read_where_a_move_asks_it() {
     assert_eq!(a.events().len(), 0);
 }
 
+/// `/dev/full` takes no byte, as a terminal that is gone does.
+#[test]
+fn a_move_whose_answer_cannot_be_printed_ends_with_its_own_exit() {
+    let keys = TempDir::new().unwrap();
+    let a = Device::new(&keys, "a");
+    let grant = "bafyreigkgejkb4jrbqg5igrbcdcvgqdhqp5r2ulz6dpspuwi7pexqzxpc4";
+    let (from, to) = ("a".repeat(40), "b".repeat(40));
+    let mut command = a.command(&[
+        "flow",
+        "landing",
+        "move",
+        "--lander",
+        "did:key:zLander",
+        "--grant",
+        grant,
+        "--ref",
+        "refs/trial/one",
+        "--predecessor",
+        &from,
+        "--candidate",
+        &to,
+    ]);
+    let out = command.output().unwrap();
+    assert_eq!(code(&out), 1, "{}", said(&out));
+    let full = std::fs::File::options().write(true).open("/dev/full");
+    let out = command.stdout(full.unwrap()).output().unwrap();
+    assert_eq!(code(&out), 1, "{}", said(&out));
+    assert!(said(&out).contains("the answer could not be printed"));
+}
+
 /// An end names a grant that is known here, by either CID, and says what its own device called it.
 #[test]
 fn a_grant_end_names_a_known_landing_grant_and_nothing_else() {

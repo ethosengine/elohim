@@ -12,7 +12,7 @@
 //! itself for ever on a second one.
 
 use std::fs::File;
-use std::io::{BufRead, IsTerminal};
+use std::io::{BufRead, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
@@ -60,8 +60,8 @@ pub(in crate::flow) const USAGE: &str =
     terminal for a typed code; one for a refs/trial/ ref lasts 31 days at most. \
     admit moves nothing: \
     exit 0 admitted, 1 refused. move: exit 0 moved or already there, 1 refused, 4 unknown: look at \
-    the ref. One that is stopped by SIGHUP, SIGINT or SIGTERM once the ref may have moved still waits for \
-    the answer, records the landing, prints, and exits 129, 130 or 143. A move of refs/heads/dev also \
+    the ref. One that is stopped by SIGHUP, SIGINT, SIGQUIT or SIGTERM once the ref may have moved still waits for \
+    the answer, records the landing, prints, and exits 129, 130, 131 or 143. A move of refs/heads/dev also \
     needs berth.landing.mode `on` in the policy file `epr peer serve` reads and in the commit the landing \
     builds on. mode reads both for refs/heads/dev and writes nothing: exit 0 both on, 1 not, 2 unreadable)";
 
@@ -108,8 +108,13 @@ pub(in crate::flow) fn run(args: &[String]) -> FlowResult<ExitCode> {
         }
         "move" => {
             let done = move_landing(&global.root, &Landing::parse(rest)?)?;
-            print(&done, global.json, Done::text)?;
-            Ok(ExitCode::from(done.exit()))
+            let (mut out, mut err) = (std::io::stdout(), std::io::stderr());
+            Ok(ExitCode::from(answer_move(
+                &mut out,
+                &mut err,
+                &done,
+                global.json,
+            )))
         }
         "mode" => {
             options(rest, [])?;
@@ -126,12 +131,37 @@ fn usage(message: &str) -> FlowError {
 }
 
 fn print<T: Serialize>(value: &T, json: bool, text: impl Fn(&T) -> String) -> FlowResult<()> {
-    if json {
-        println!("{}", serde_json::to_string_pretty(value)?);
-    } else {
-        println!("{}", text(value));
-    }
+    println!("{}", shown(value, json, text)?);
     Ok(())
+}
+
+fn shown<T: Serialize>(
+    value: &T,
+    json: bool,
+    text: impl Fn(&T) -> String,
+) -> serde_json::Result<String> {
+    if json {
+        serde_json::to_string_pretty(value)
+    } else {
+        Ok(text(value))
+    }
+}
+
+/// Print what became of a move, and return its exit. That says whether the ref moved, so an answer that
+/// nobody can read does not change it: the terminal may be gone, and its closing what stopped the move.
+fn answer_move(out: &mut impl Write, err: &mut impl Write, done: &Done, json: bool) -> u8 {
+    let told = shown(done, json, Done::text)
+        .map_err(std::io::Error::from)
+        .and_then(|text| writeln!(out, "{text}"))
+        .and_then(|()| out.flush());
+    if let Err(error) = told {
+        // Where this cannot be said either, the exit still is.
+        let _ = writeln!(
+            err,
+            "epr flow landing: the answer could not be printed: {error}"
+        );
+    }
+    done.exit()
 }
 
 /// The values of exactly these options, each given once.
@@ -1085,6 +1115,45 @@ mod tests {
         }
     }
 
+    /// The terminal whose closing stopped the move is the one its answer goes to.
+    #[test]
+    fn an_answer_that_nobody_can_read_leaves_the_exit_as_it_is() {
+        struct Gone;
+        impl Write for Gone {
+            fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+                Err(std::io::Error::other("the terminal is gone"))
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Err(std::io::Error::other("the terminal is gone"))
+            }
+        }
+        for (outcome, stopped_by, code) in [
+            (Outcome::Moved, Some(("SIGHUP", 1)), 129),
+            (Outcome::Moved, None, 0),
+            (Outcome::Refused, None, 1),
+            (Outcome::MoveUnknown, None, 4),
+        ] {
+            let mut done = Done::refused("", Vec::new());
+            done.outcome = outcome;
+            done.stopped_by = stopped_by;
+            for json in [true, false] {
+                assert_eq!(answer_move(&mut Gone, &mut Gone, &done, json), code);
+                let (mut out, mut err) = (Vec::new(), Vec::new());
+                assert_eq!(answer_move(&mut out, &mut err, &done, json), code);
+                assert!(out.ends_with(b"\n") && err.is_empty());
+                assert_eq!(
+                    serde_json::from_slice::<serde_json::Value>(&out).is_ok(),
+                    json
+                );
+                // Whoever can still be told is told.
+                assert_eq!(answer_move(&mut Gone, &mut err, &done, json), code);
+                assert!(String::from_utf8(err)
+                    .unwrap()
+                    .contains("the terminal is gone"));
+            }
+        }
+    }
+
     const STAND_IN: &str = "EPR_TEST_MOVE_STAND_IN";
 
     /// Not a test: the process that [`a_move_that_is_stopped_is_waited_for_and_recorded`] stops. A signal
@@ -1129,6 +1198,7 @@ mod tests {
         for (signal, name, exit) in [
             (Signal::HUP, "SIGHUP", 129),
             (Signal::INT, "SIGINT", 130),
+            (Signal::QUIT, "SIGQUIT", 131),
             (Signal::TERM, "SIGTERM", 143),
         ] {
             let dir = tempfile::tempdir().unwrap();
