@@ -263,7 +263,12 @@ It lasts only while one of the last 1,024 announced roots names the old log, abo
   record fresh. If it also cannot project its log, it now answers "no head". A lease or a lane then confirms less, never more.
 - A receiver's log replaced by one with equal counts: without end. It needs an edit by hand. A sender's log changed in the middle is noticed
   by the digest over all events that each `own_log` entry carries. Entries from before that field vouch only for their last event, so
-  after the release this gap closes when the last of them has left `own_log`, about 21 hours at the usual pace.
+  after the release this gap closes for later losses when the last of them has left `own_log`, about 21 hours at the usual pace.
+  A record lost before the release is never found this way: the first digest is made over the log as it then is.
+- **Known limits of that check, open until the live switch** (second reading, 2026-12-25): an older daemon drops every digest when it
+  saves, so "no older daemon on any device" means none from before the commit that adds the digest; a digest written as `null` reads as
+  an entry from before the field; a log replaced by hand while the daemon runs, with the same length and time and no failed projection in
+  between, is not seen until a restart; and no test yet takes one lost middle record through the daemon and `halts` together.
 - A fall back to an old daemon and forward again marks every device the table still knows, as a first start does. A device that only the
   mark named (it said "no head" and has no row, number or record here) is lost with the field, and reads clear while it is away. So no
   older daemon runs on any device after the switch.

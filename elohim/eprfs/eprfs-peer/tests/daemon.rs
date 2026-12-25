@@ -4693,8 +4693,9 @@ async fn a_log_that_was_moved_away_and_back_is_projected_again() {
     eventually("A announces", || a.table().own.is_some()).await;
     let log = a.checkout.store().log_path().to_path_buf();
     let away = log.with_extension("away");
-    std::fs::rename(&log, &away).unwrap();
-    std::fs::write(&log, "{not a record\n").unwrap();
+    // No tick may find the log absent or empty: that projection succeeds and moves the stamp.
+    std::fs::hard_link(&log, &away).unwrap();
+    write_atomically(&log, b"{not a record\n");
     eventually("the projection fails", || {
         a.table().channel.last_projection_error.is_some()
     })
