@@ -30,6 +30,13 @@ orchestrator Jenkinsfile" is `genesis/orchestrator/Jenkinsfile`.
 - **Alpha**: the development environment, `alpha.elohim.host`; the fleet is the
   alpha peer pods that `elohim-edge` rolls.
 - **Genesis**: `elohim-genesis`, which seeds content and runs acceptance checks.
+- **Cut**: the commit up to which the orchestrator treats a branch as settled. It is
+  the `__global__` key of the saved `pipeline-baselines.json`, also called the global
+  baseline. Each run compares its commit with the cut to select pipelines.
+- **Settled**: the cut has reached that commit, so no later run compares its changes
+  again. Settled does not always mean built.
+- **Owed work**: the changes between the cut and the last run's commit, when that run
+  did not move the cut. The next run that dispatches compares them again.
 
 ## How it works
 
@@ -243,13 +250,13 @@ Read from the full message of the tip commit on the push being analyzed. Which
 tags a run honors depends on how the run started; see
 [Which runs honor which tags](#which-runs-honor-which-tags).
 
-To force a pipeline into the selection regardless of changeset, name it explicitly.
-Use `[build:edge|dna|app|genesis|sophia|steward|conductor|eprfs|epr]`
+Force-dispatch a pipeline regardless of changeset:
+`[build:edge|dna|app|genesis|sophia|steward|conductor|eprfs|epr]`
 (comma-separated, e.g. `[build:edge,app]`). `dna` names `elohim-holochain`,
 `app` names `elohim`, and the other names add the `elohim-` prefix.
 `[build:steward]` ends `NOT_BUILT`, because that job runs only for a person.
-The orchestrator Jenkinsfile expands `all` in its Checkout stage, before the
-pipeline registry is loaded, so in Jenkins `[build:all]` adds nothing; name the
+Do not use `[build:all]`: the orchestrator Jenkinsfile accepts it but expands it
+before the pipeline registry is loaded, so in Jenkins it adds nothing. Name the
 pipelines instead. No name selects `elohim-storybook`, and an unknown name is
 ignored with a warning in the orchestrator log.
 
@@ -271,11 +278,12 @@ Modes:
 
 | Tag | Effect |
 |---|---|
-| `[skip ci]` (or `[ci skip]`, `[no ci]`) | dispatch nothing; the next run still compares the range if it holds an untagged commit or work an earlier run owes, except on the first run of a branch or change request, which saves its own commit if it ends without a red result and is not a `MODE=status` run |
-| `[owed:let-go]` | beside `[skip ci]` on the same tip: let that owed range go, so no later run compares it, also when the run could not count what the range holds. Alone it does nothing |
+| `[skip ci]` (or `[ci skip]`, `[no ci]`) | dispatch nothing. Commits that carry the tag are settled; an untagged commit in the same push, or work that an earlier run owes, stays owed. See "Owed work" below |
+| `[owed:let-go]` | beside `[skip ci]` on the same tip: settle everything owed without building it. Alone it does nothing |
 | `[deploy-only]` | dispatch only `elohim-edge` (plus Genesis unless `SKIP_GENESIS` is set), which skips its build stages and redeploys image tags already in Harbor, the container registry. Webhook runs only |
 | `[reseed]` | Genesis wipes `content.db` and reseeds from scratch. Webhook runs only |
 | `[edge:validate-only]` | dispatch only `elohim-edge`, which skips build and deploy and runs its Dataplane Validation (the `@dataplane` acceptance scenarios) against alpha's live fleet, so measuring does not restart the pods |
+| `[run:verify]`, `[run:measure]` or `[run:profile]` | dispatch every pipeline that declares a step of that class or a lighter one, and run only those steps, so nothing is built or deployed. A pipeline that `[build:*]` names on the same tip still builds |
 
 When tags combine, `[skip ci]` wins over everything, `[edge:validate-only]`
 wins over `[deploy-only]` and `[build:*]`, and `[deploy-only]` replaces the
@@ -283,43 +291,69 @@ selected set with edge and Genesis. Before pushing `[edge:validate-only]`, run
 the preflight checks under "Measuring without deploying" in the root
 [CLAUDE.md](../../CLAUDE.md).
 
-**Owed work.** A red run, an aborted run, `MODE=status` and a `[skip ci]` tip can
-leave a range that a later run must still compare. That range can hold an Edge
-build, so a later push of documents alone can roll the alpha fleet. The pre-push
-`fleet-roll` check cannot see it: it reads only the push's own range. Read the
-`[owed]` lines in the orchestrator log. One is printed when a run loads a cut
-that is not the previous run's commit, and one when a run holds the cut; the
-second names the pipelines the run had selected and not delivered, or says that
-it did not work them out. A pipeline that went green below the class the range
-asked for, such as an Edge that only validated, counts as not delivered. When an
-untagged commit under a `[skip ci]` tip is what holds the cut, a `[baseline]`
-line names it.
+**Owed work.** Owed work can hold an Edge build, so a later push of documents
+alone can roll the alpha fleet. The pre-push `fleet-roll` check cannot see it,
+because it reads only the push's own range. Read the `[owed]` lines in the last
+orchestrator log before you push.
 
-A run owes work when the cut is behind that run's commit. A commit that is
-already settled can run again and end red; the cut is then that commit, no range
-is left, and nothing is owed. To count the untagged commits, a `[skip ci]` run
-needs the whole range since the previous run. If the shallow clone ends inside
-it, the run fetches the full history once. If the range is still cut short, or
-Git gives no answer, the cut stays.
+What each run does to the cut:
 
-To let the range go on purpose, push a tip with both `[skip ci]` and
-`[owed:let-go]`; an `[owed]` line prints the range as `LET GO on purpose`. The
-word speaks for the whole range from the cut, so it also counts when the number
-of untagged commits is unknown: read the printed range.
-A red or aborted run and `MODE=status` keep the range whatever the tip says. The
-word drops files, not hashes: a build-process input that no planned run has
-recorded yet is still selected by its hash, but only when an earlier hash of it
-is stored to compare with and the stored build state names a successful commit.
-Without both the changed-file list decides, and the released files are no longer
-in it.
+| How the run ends | The cut | What is owed afterwards |
+|---|---|---|
+| green or `UNSTABLE`, with an ordinary tip | moves to this commit | nothing; see the exceptions below for work that is lost |
+| red or aborted | stays | everything since the cut |
+| `MODE=status`, any result | stays | everything since the cut |
+| `[skip ci]`, nothing owed before, every new commit tagged | moves to this commit | nothing |
+| `[skip ci]` over an untagged commit or over owed work | stays | everything since the cut |
+| `[skip ci]` with `[owed:let-go]`, not red and not `MODE=status` | moves to this commit | nothing; the range was not built |
 
-`[edge:validate-only]`, `[deploy-only]`, `[run:…]` and the fixed manual modes also
-move the cut past owed work when their run ends green, and so does an UNSTABLE
-run that delivered nothing for a pipeline, such as one whose job Jenkins does not
-have, Genesis included (backlog rows 321 and 322 of
-`steward-device-arrival-open-items`). No later run compares that range again. A
-third `[owed]` line, `the cut moves past …`, names what was selected and not
-delivered, or says that the run did not work it out.
+So there are two ways to clear owed work, whichever kind of run left it:
+
+- **Build it.** Push a commit without `[skip ci]`, or start a run by hand with
+  `MODE=auto`. When that run ends green, the work is settled.
+- **Let it go.** Push a new tip with both `[skip ci]` and `[owed:let-go]`. This also
+  releases work that an earlier red, aborted or `MODE=status` run left. An `[owed]`
+  line prints the released range as `LET GO on purpose`; read it, because the tag
+  speaks for the whole range from the cut.
+
+If you do nothing, the next ordinary push compares the owed work together with its
+own changes and builds what both select.
+
+Details of the table:
+
+- On the first run of a branch or change request there is no cut yet. A `[skip ci]`
+  tip then sets the cut to its own commit, unless the run ends red or is a
+  `MODE=status` run.
+- A settled commit can run again and end red. The cut is already that commit, so
+  nothing is owed.
+- To find untagged commits, a `[skip ci]` run needs the whole range since the
+  previous run. If the shallow clone ends inside that range, the run fetches the
+  full history once. If the range is still cut short, or Git gives no answer, the
+  cut stays. `[owed:let-go]` settles the range in that case too.
+- Letting work go removes its files from the next comparison. It does not remove
+  changes of a build-process input, such as a Jenkinsfile, which the orchestrator
+  also tracks by hash. If the new hash was not recorded by a planned run, the next
+  run still selects the pipeline by it. This needs an earlier stored hash and a
+  recorded successful commit; when either is missing, only the changed files count.
+
+**Work that is lost without being let go.** `[edge:validate-only]`, `[deploy-only]`,
+`[run:…]` and the fixed manual modes build only part of what the range selects, but
+move the cut when they end green. An `UNSTABLE` run moves it too, even when it
+delivered nothing for a pipeline, such as one whose job Jenkins does not have,
+Genesis included. No later run compares that range again (backlog rows 321 and 322
+of `steward-device-arrival-open-items`). A long-running pipeline that fails after a
+dispatch without waiting is not built again either: see
+[Baseline state](#baseline-state).
+
+The orchestrator log has three `[owed]` lines for this:
+
+- one when a run loads a cut that is not the previous run's commit;
+- one when a run leaves the cut where it was. It names the pipelines that were
+  selected and not delivered, or says that the run did not work them out. A
+  pipeline that went green below the class the range asked for, such as an Edge
+  that only validated, counts as not delivered. When an untagged commit under a
+  `[skip ci]` tip is the reason, a `[baseline]` line names that commit;
+- `the cut moves past …`, when a run moves the cut over work it did not deliver.
 
 `[conductor:…]` parameterizes the custom-conductor image build, so a variant can
 be built from a commit message. The tag also dispatches `elohim-conductor`, so
@@ -355,7 +389,7 @@ tags edge deploys.
 The `[conductor:…]` grammar has one home, `commit-tag-parser.mjs`, which the
 orchestrator Jenkinsfile calls. The `[build:*]` names Jenkins acts on live in
 the `buildTagAliases` map in its Checkout stage, so a new pipeline has no name
-until someone adds one there. The parser's own copy, `BUILD_TAG_ALIASES`, lacks
+until someone adds one to that map in `genesis/orchestrator/Jenkinsfile`. The parser's own copy, `BUILD_TAG_ALIASES`, lacks
 `eprfs` and `epr` and changes nothing in Jenkins.
 
 ### Which runs honor which tags
@@ -377,6 +411,7 @@ The opening banner of every orchestrator run prints the run kind on its
 | `[build:*]` | honored | honored | honored in `auto` mode |
 | `[conductor:…]` | honored | honored | honored in `auto` mode |
 | `[edge:validate-only]` | honored | honored | honored |
+| `[run:…]` | honored | honored | honored in `auto` mode |
 | `[deploy-only]` | honored | ignored | ignored |
 | `[reseed]` | honored | ignored | ignored |
 
@@ -417,14 +452,14 @@ terminal `SUCCESS` result. Advisory classifications do not establish readiness.
 
 A baseline is the last commit the orchestrator treats as built. Each run
 archives `pipeline-baselines.json` as a build artifact. It holds a global
-baseline (the `__global__` key) and one baseline per pipeline. The next run
+baseline (the `__global__` key, called the cut in this guide) and one baseline per pipeline. The next run
 checks up to ten completed builds of that branch, newest first. If a checkpoint
 is missing, incomplete or contains an unverified global from a failed run, it
 retains newer pipeline commits and looks for an earlier verified dispatch base.
 Build #1 can bootstrap. An established job with no usable checkpoint in that
 window stops. To recover, open the last build before the gap whose console
 shows the dispatch range and a completed `[baseline:post] archived` checkpoint.
-Read the full `__global__` SHA from that build's `pipeline-baselines.json` and
+Read the full `__global__` SHA from `pipeline-baselines.json` under **Build Artifacts** on that build's page and
 match its prefix to the post log. For a red build, confirm the log says the
 input global was preserved. A checkpoint with zero pipeline entries can
 certify its range when `__emptyPipelineBaseline__` equals its `__global__`, or
