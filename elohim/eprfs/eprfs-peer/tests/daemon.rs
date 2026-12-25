@@ -5090,6 +5090,44 @@ async fn a_new_device_takes_in_a_whole_split_list_over_several_folds_and_then_a_
     daemon.shutdown().await;
 }
 
+/// B's head 1 as an epr that reads no parts left it: folded whole and settled, though A holds only the
+/// record in `channel/events`. C has no parts and does not answer, as if it were off.
+fn folded_without_parts(a: &Side, [b, c]: &[ByHand; 2], split: &Split) {
+    recorded(a, c, false);
+    c.desk.answer(Reply::Refuse);
+    folded_before(a, b, split.events[0].clone());
+    let root = b.split.serve(split);
+    let mut table = a.table();
+    let did = &b.device.did;
+    table.devices.get_mut(did).expect("recorded").root = root.clone();
+    table.channel.advertised.insert(did.clone(), 1);
+    table.save(a.state.path()).expect("saves");
+    b.answers(1, &root);
+}
+
+/// B has nothing new after A's upgrade, so its root does not move. A must not take that root for
+/// whole. Nothing is announced here: B's answer to the question is what starts the fold.
+#[tokio::test(flavor = "multi_thread")]
+async fn after_an_upgrade_an_unchanged_root_is_in_doubt_until_its_parts_are_read() {
+    let log = records("upgrade", 3);
+    let split = Split::of(&log[..1], &[&log[1..]]);
+    let (a, daemon, [b, c]) =
+        with_siblings_by_hand(|a, siblings| folded_without_parts(a, siblings, &split)).await;
+    assert!(is_marked(&a, &b) && is_marked(&a, &c));
+    eventually("B is asked", || b.desk.asked() == 1).await;
+    a_moment().await;
+    assert!(is_marked(&a, &b), "it confirmed a root that was not read");
+    assert_eq!(held(&a, &b), cids(&log[..1]));
+
+    b.answers(2, &b.split.serve(&split));
+    heard_whole(&a, &b, 2).await;
+    assert_eq!(held(&a, &b), cids(&log));
+    assert_eq!(covered(&a, &b), Some(3));
+    settled(&a, &b).await;
+    assert!(is_marked(&a, &c), "it was not folded since the upgrade");
+    daemon.shutdown().await;
+}
+
 /// With no parts, A asks what it always asked. Then the same records are split: none is lost, none
 /// is there twice, and one that stands in both lists counts once.
 #[tokio::test(flavor = "multi_thread")]
