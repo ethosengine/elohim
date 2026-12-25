@@ -169,7 +169,7 @@ export const NOT_ASKED = Object.freeze({
  */
 export const REVIEWED = Object.freeze({
   '.husky/pre-push.bash': '9212a6cd152aefd6e98108df38ec4d96c97c0b2c0473f5cf08447c537c2e336c',
-  [`${DIR}/gate-preflight.mjs`]: '53c46e3e811020555f84d0c9b0e59923283f0224f2959e3206e1302f158c6d79',
+  [`${DIR}/gate-preflight.mjs`]: '8cf2827ab6a411b02f6bbd7d0e7bb6a4b463a457f520f155706d177e2ee9520a',
   [`${DIR}/scripts/t2-receipt.sh`]: 'fb4941254e4451b82f2acb7eb7a9f26af4157dcdf3d139e3dd7948b16b4c2ec6',
 });
 

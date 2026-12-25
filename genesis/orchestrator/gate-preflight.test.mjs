@@ -11,8 +11,9 @@ import { fileURLToPath } from 'node:url';
 import {
   checkElementDists, checkEvidenceRecordable, checkMeasureView, checkNodeModules, checkReadSets, checkSophiaUmd,
   main, cargoInputChange, decisionChanges, checkEprBin, checkArk, checkCargoDeny, checkCargoLocks, checkCBaselineOffer, checkStorageClientDist, checkWorkspaceDists, checkSubmodules, checkTmpdir, emitLive, NAMED_READ_SET_PROJECTS, PREFLIGHT_READ_SET_PROJECTS, onRedPolicy,
-  fleetRollRows, docCutRows, stationTickRows, stationCheckRows, stationCheckLines, runPreflight, checkSubmodulePins,
+  fleetRollRows, docCutRows, stationTickRows, stationCheckRows, stationCheckLines, runPreflight, checkSubmodulePins, checkReviewedTexts,
 } from './gate-preflight.mjs';
+import { REVIEWED, reviewedDigest } from './landing-checks.mjs';
 import { orderByCost } from './gate-runner.mjs';
 import { appendEvent, closeRun, formatEvent, formatHarvest, harvest, openRun, outlook } from './gate-live.mjs';
 
@@ -604,6 +605,41 @@ test('doc-cut: a guard module that cannot load still gives a row, red on a prote
   assert.equal(red.level, 'REFUSED');
   assert.match(red.why, /^the doc-cut check could not load: Cannot find module x$/);
   assert.equal(docCutRows({ GATE_PUSH_TARGETS: 'refs/heads/self/a' }, {}, null, error).level, 'WARN');
+});
+
+test('reviewed-texts: a text changed since landing-checks.mjs was written from it warns with file and digest, and never refuses', t => {
+  const top = fileURLToPath(new URL('../../', import.meta.url));
+  const HOOK = '.husky/pre-push.bash';
+  const CHECKS = 'genesis/orchestrator/landing-checks.mjs';
+  const live = path => readFileSync(join(top, path), 'utf8');
+  const asked = (edits = {}, changed = [HOOK]) => checkReviewedTexts({ changed,
+    read: path => { const text = path in edits ? edits[path] : live(path); if (text === null) throw new Error('ENOENT'); return text; } });
+  // The repository's own table is read whole, and each digest here is the one that landing-checks.mjs makes.
+  const gone = asked(Object.fromEntries(Object.keys(REVIEWED).map(path => [path, null])));
+  assert.deepEqual(gone.cure.match(/\S+ gone/g), Object.keys(REVIEWED).map(path => `${path} gone`));
+  for (const path of Object.keys(REVIEWED)) {
+    const edited = `${live(path)}\nx = 1\n\n# a note\n// a note\n`;
+    const old = asked({ [path]: edited }, [path]);
+    assert.equal(old.level, 'WARN');
+    assert.ok(old.why.includes(path) && old.why.includes('This push is not affected'), old.why);
+    assert.ok(old.cure.includes(`${path} ${reviewedDigest(path, edited)}`), old.cure);
+  }
+  // Only a push that changes one of them, or the table, is asked; an unknown range is.
+  const edits = { [HOOK]: 'exit 1\n' };
+  assert.equal(asked(edits, ['docs/a.md']), null);
+  assert.equal(asked(edits, ['genesis/orchestrator/gate-live.mjs']), null);
+  assert.equal(asked(edits, [CHECKS]).level, 'WARN');
+  assert.equal(asked(edits, null).level, 'WARN');
+  // A table of another form is said, not passed over; a tree without the landing programs has none.
+  assert.match(asked({ [CHECKS]: 'export const REVIEWED = {};\n' }).why, /could not be read/);
+  assert.match(asked({ [CHECKS]: live(CHECKS).replace(`  '${HOOK}': '`, `  '${HOOK}': "`) }).why, /could not be read/);
+  assert.equal(asked({ [CHECKS]: null }), null);
+
+  const root = scratch(t);
+  for (const path of [CHECKS, ...Object.keys(REVIEWED)]) put(root, path, live(path));
+  put(root, HOOK, 'exit 1\n');
+  const rows = runPreflight({ root, projects: [], env: {}, spawn: () => ({ status: 1, stdout: '', stderr: '' }), registry: new Map(), changed: [HOOK] });
+  assert.equal(rows.find(r => r.check === 'reviewed-texts')?.level, 'WARN', JSON.stringify(rows));
 });
 
 test('station-tick: an unfulfilled tick on a dev push is a WARN preflight row, never a red, and the mark skips it', (t) => {

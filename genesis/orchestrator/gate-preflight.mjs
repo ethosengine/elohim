@@ -15,6 +15,7 @@
 
 import { attestedSubmodules, LIST_PATH, modulePaths } from './attested-list.mjs';
 import { markSlotUsed, resolveArk } from './gate-ark.mjs';
+import { createHash } from 'node:crypto';
 import { existsSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
@@ -750,6 +751,42 @@ export function checkEvidenceRecordable({ root, projects, env = process.env, reu
   return rows;
 }
 
+const LANDING_CHECKS = 'genesis/orchestrator/landing-checks.mjs';
+
+/**
+ * A WARN when this push changes a text that landing-checks.mjs was written from and its table REVIEWED
+ * holds another digest for it. The push is in order. But no document lands peer to peer on it until the
+ * digest is renewed, and without this row nobody would hear of that. The table is read as text: an
+ * import would make every change of a landing program a change of this file's own closure. The digest
+ * is reviewedDigest of landing-checks.mjs written again; a test holds the two together.
+ */
+// gate-reads: genesis/orchestrator/landing-checks.mjs .husky/pre-push.bash genesis/orchestrator/scripts/t2-receipt.sh
+export function checkReviewedTexts({ root = ROOT, changed = null, read = path => readFileSync(join(root, path), 'utf8') }) {
+  if (changed && !changed.some(path => path.startsWith('.husky/') || path.startsWith('genesis/orchestrator/'))) return null;
+  let program;
+  try { program = read(LANDING_CHECKS); } catch { return null; } // a tree without the landing programs
+  const lines = /^export const REVIEWED = Object\.freeze\(\{\n([\s\S]*?)^\}\);$/m.exec(program)?.[1].trim().split('\n') ?? [];
+  const held = lines.map(line => /^(?:'([^']+)'|\[`\$\{DIR\}\/([^`]+)`\]): '([0-9a-f]{64})',$/.exec(line.trim()))
+    .map(found => found && [found[1] ?? `genesis/orchestrator/${found[2]}`, found[3]]);
+  if (!held.length || held.includes(null)) {
+    return row('reviewed-texts', 'WARN', `the table REVIEWED in ${LANDING_CHECKS} could not be read`,
+      'bring checkReviewedTexts in gate-preflight.mjs into step with the form of that table');
+  }
+  if (changed && !changed.some(path => path === LANDING_CHECKS || held.some(([name]) => name === path))) return null;
+  const digest = path => {
+    let text;
+    try { text = read(path); } catch { return 'gone'; }
+    const comment = path.endsWith('.mjs') ? '//' : '#';
+    return createHash('sha256').update(text.split('\n')
+      .filter(line => line.trim() && !line.trim().startsWith(comment)).join('\n')).digest('hex');
+  };
+  const old = held.map(([path, was]) => [path, was, digest(path)]).filter(([, was, is]) => is !== was);
+  if (!old.length) return row('reviewed-texts', 'ok');
+  return row('reviewed-texts', 'WARN',
+    `${old.map(([path]) => path).join(' and ')} changed since ${LANDING_CHECKS} was written from it. This push is not affected, but no document lands peer to peer on it`,
+    `read the change, bring the tables of landing-checks.mjs up to date, then set in REVIEWED: ${old.map(([path, , is]) => `${path} ${is}`).join(', ')}`);
+}
+
 export function runPreflight({ root = ROOT, projects, env = process.env, spawn = spawnSync, registry = loadGateRegistry(root), changed = changedFromEnv(env), hostTriple = hostTripleOf(), onRow = () => {}, fleet = {}, docCut = {}, stationTick = {}, stationCheck = {} }) {
   const read = memoRead(readSet);
   let reuse = [];
@@ -786,6 +823,7 @@ export function runPreflight({ root = ROOT, projects, env = process.env, spawn =
     ...timed(() => checkCBaselineOffer({ root, projects, env, spawn, hostTriple })),
     ...timed(() => checkReadSets({ root, projects, registry, changed, read })),
     ...timed(() => checkEvidenceRecordable({ root, projects, env, reuse, read })),
+    ...timed(() => checkReviewedTexts({ root, changed: exact })),
     // pre-push runs this one alone before its early passes (`--fleet-roll`); it is skipped here only
     // when that run's mark file holds exactly this push's ref list.
     ...(fleetGuard?.fleetRollMarkHonoured(env) ? [] : timed(() => fleetRollRows(env, changed, fleet))),
