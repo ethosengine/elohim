@@ -337,7 +337,7 @@ function openLane({ root, candidate, stop, say }) {
   const lose = why => { held = false; if (!lost.signal.aborted) lost.abort(why); return { status: null, out: '', err: lost.signal.reason }; };
   /** Whether a yes is missing for too long. An answer that comes after that, as when this device slept, is too late. */
   const overdue = () => {
-    if (Date.now() > sure + ttl * 1000) lose('the other devices have heard of no renewal for the whole time of the lease');
+    if (Date.now() >= sure + ttl * 1000) lose('the other devices have heard of no renewal for the whole time of the lease');
     else if (Date.now() > counted + PATIENCE_MS) lose(`berth has not said for ${PATIENCE_MS / 1000} seconds that the lane counts on all devices`);
     return lost.signal.aborted;
   };
@@ -476,7 +476,7 @@ function openLane({ root, candidate, stop, say }) {
       if (theirs) return `not held: ${lost.signal.reason}`;
       if (leave && mine) {
         const r = await claim();
-        return held ? `kept until ${new Date(Date.now() + ttl * 1000).toISOString()}` : `${lost.signal.aborted ? 'not held any more' : 'not renewed, it ends with its lease'}: ${words(r)}`;
+        return held ? `kept until ${new Date(since + ttl * 1000).toISOString()}` : `${lost.signal.aborted ? 'not held any more' : 'not renewed, it ends with its lease'}: ${words(r)}`;
       }
       if (!token) {
         // A claim that was ended before it answered may have written its lease.
