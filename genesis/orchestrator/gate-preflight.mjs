@@ -14,7 +14,7 @@
 // 2026-10-15, -17, -19, -22, -27, -31 and 11-01. Habit `careless-reds-cost-seconds`.
 
 import { attestedSubmodules, LIST_PATH, modulePaths } from './attested-list.mjs';
-import { resolveArk } from './gate-ark.mjs';
+import { markSlotUsed, resolveArk } from './gate-ark.mjs';
 import { existsSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
@@ -440,6 +440,7 @@ export function checkStorageClientDist({ root, projects }) {
 export function checkArk({ projects, root = ROOT, env = process.env, executable }) {
   if (!projects.some(p => p.name === 'agentic-shift')) return null;
   const result = resolveArk({ root, env, executable });
+  if (result.slot) markSlotUsed(result.slot);
   return result.path ? row('ark', 'ok') : row('ark', 'REFUSED', result.why, 'just gate elohim-ark');
 }
 

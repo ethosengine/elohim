@@ -150,7 +150,7 @@
     },
     "genesis/orchestrator/gate-ark.mjs": {
       "mode": "100644",
-      "sha256": "20f699dbd131c6144274691ca5b34667f9a157d3d26182c8ef4a66ae755648f0",
+      "sha256": "bc0310dcc90cfe1fd58bf8cc70356c579c37660fef3870432656caf8be62b7cd",
       "site": "agentic-shift Ark lookup via the audited pool library"
     },
     "genesis/orchestrator/gate-attest.mjs": {
@@ -240,7 +240,7 @@
     },
     "genesis/orchestrator/gate-preflight.mjs": {
       "mode": "100644",
-      "sha256": "473533e0370346bc22ab4b9dc24722b6bee252863f5778a8d19d7711bbb1b52f",
+      "sha256": "e27cc9be46d49ae17c080f342175403a32f11ae17f14026fe7768c18c29766da",
       "site": "literal fleet, document, station-tick and station-check imports; registry, attested list and policy data"
     },
     "genesis/orchestrator/gate-python-reads.mjs": {

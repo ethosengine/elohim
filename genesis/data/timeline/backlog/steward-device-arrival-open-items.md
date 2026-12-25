@@ -5600,6 +5600,14 @@ from the bin-store when its key fits.
 
 **Done when** an eviction of that slot followed by a push does not stop the push, shown by a test.
 
+**2026-12-25, first of the three repairs, by ThinkPad.** Confirmed by reading: `pick_lru_slot` orders slots by `slot_age_epoch`, which is
+when a slot was last built, and the check only looked at the file. `checkArk` (`genesis/orchestrator/gate-preflight.mjs`) now renews the
+slot's `.last-build` when it finds the ark there. The test asks `pool-lib.sh` for the order before and after, and fails without the mark.
+
+- `cargo-pool` prints that same time as "last built", so for this slot it now means "last built or used".
+- **Still open:** a slot that is evicted all the same, because no push came for a while or the pool is full of newer slots, stops the
+  next push as before. The "done when" above is therefore not met. That needs the second or third repair.
+
 ## Row 325 — a pull request whose first run ended red could never build again (REPAIRED in 44922a8c6, live proof OPEN; owner: ThinkPad; 2026-12-24)
 
 Met on PR 221. Its first orchestrator run compared the last commit only, ended red and saved no comparison commit. The second
