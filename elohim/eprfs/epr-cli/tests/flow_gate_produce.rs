@@ -36,6 +36,8 @@ mod carry_local;
 use carry_local::{Local, EXEC_ROOT, MATTHEW, MISS_REF};
 
 const MEASURE: &str = "measure-build-forecast";
+/// The measurement whose feature needs the carrier's running household.
+const HOUSEHOLD_MEASURE: &str = "measure-household-peers";
 const HANDLE: &str = "matthew";
 /// What `epr peer verdicts --json` prints for one carried green and for the same row naming another
 /// grant or claim, with this run's own identities replaced by fixed names ([`Carrier::named`]).
@@ -133,8 +135,9 @@ fn node_id(command: &mut Command) -> String {
     String::from_utf8(out.stdout).unwrap().trim().to_string()
 }
 
-/// A carrier under a grant for [`MEASURE`] alone, and the sibling whose miss it claims.
+/// A carrier under a grant for one measurement alone, and the sibling whose miss it claims.
 struct Carrier {
+    project: &'static str,
     f: Local,
     sibling: Sibling,
     grant: String,
@@ -143,10 +146,12 @@ struct Carrier {
     closure: String,
     /// The view the run's receipt names; a new measurement must name one.
     view: Option<String>,
+    /// The household the run's receipt names, as the launcher measured it.
+    household: Option<Value>,
 }
 
-/// A device whose brit signs with its device key, holding a grant for [`MEASURE`] until `until`.
-fn granted(until: DateTime<Utc>) -> (Local, String) {
+/// A device whose brit signs with its device key, holding a grant for `project` until `until`.
+fn granted(project: &str, until: DateTime<Utc>) -> (Local, String) {
     let f = Local::new();
     let tools = f.tools.path();
     let brit = tools.join("brit-build-ref");
@@ -159,7 +164,7 @@ fn granted(until: DateTime<Utc>) -> (Local, String) {
     }
     wait_for_stub(&brit);
     std::fs::write(tools.join("agent"), agent(&f).1).unwrap();
-    let (_, grant) = f.grant_unbound_for(MEASURE, until);
+    let (_, grant) = f.grant_unbound_for(project, until);
     f.bind_envelope();
     f.stand(MATTHEW);
     (f, grant)
@@ -178,7 +183,11 @@ fn agent(f: &Local) -> (DeviceKey, String) {
 
 impl Carrier {
     fn new() -> Self {
-        let (f, grant) = granted(Utc::now() + TimeDelta::hours(1));
+        Self::of(MEASURE)
+    }
+
+    fn of(project: &'static str) -> Self {
+        let (f, grant) = granted(project, Utc::now() + TimeDelta::hours(1));
         let sibling = Sibling::new();
         let own = DeviceKey::load(&f.key_file).unwrap();
         let request = device_enroll(f.root(), HANDLE, &sibling.key).unwrap();
@@ -196,6 +205,7 @@ impl Carrier {
 
         let commit = git(f.root(), &["rev-parse", "HEAD"], b"");
         let mut carrier = Self {
+            project,
             f,
             sibling,
             grant,
@@ -203,6 +213,7 @@ impl Carrier {
             commit,
             closure: "ab".repeat(32),
             view: Some("0f".repeat(32)),
+            household: None,
         };
         carrier.claim_ask('0');
         carrier
@@ -224,7 +235,7 @@ impl Carrier {
                 format!("env:change={change}"),
                 format!("env:commit={}", self.commit),
                 format!("env:ref={MISS_REF}"),
-                format!("env:miss={MEASURE}={}", self.closure),
+                format!("env:miss={}={}", self.project, self.closure),
                 format!("via:{}", self.sibling.key.did_key()),
             ],
         ));
@@ -234,7 +245,7 @@ impl Carrier {
             "--carry",
             &intent.to_string(),
             "--project",
-            MEASURE,
+            self.project,
             "--closure",
             &self.closure,
             "--miss",
@@ -270,7 +281,10 @@ impl Carrier {
         if let Some(view) = &self.view {
             verdict["corpus"]["view"] = json!(view);
         }
-        let step = format!("gate:{MEASURE}");
+        if let Some(household) = &self.household {
+            verdict["corpus"]["household"] = household.clone();
+        }
+        let step = format!("gate:{}", self.project);
         let (output, _) =
             BlobCid::encode_manifest(&json!({"stepName": step, "verdict": verdict})).unwrap();
         let attestation = BlobCid::compute(b"the gate's build note");
@@ -281,7 +295,7 @@ impl Carrier {
         });
         std::fs::write(self.tool("build.json"), note.to_string()).unwrap();
         let receipt = json!({
-            "project": MEASURE, "commit": self.commit, "closure": self.closure,
+            "project": self.project, "commit": self.commit, "closure": self.closure,
             "attestationId": attestation, "verdict": verdict,
         });
         let mut child = self
@@ -459,7 +473,7 @@ impl Carrier {
         let out = self
             .sibling
             .command()
-            .args(["peer", "verdicts", "--project", MEASURE, "--closure"])
+            .args(["peer", "verdicts", "--project", self.project, "--closure"])
             .args([&self.closure, "--json", "--root"])
             .arg(root)
             .output()
@@ -705,6 +719,64 @@ fn a_red_or_empty_run_or_a_missing_or_malformed_view_signs_nothing_and_writes_no
     assert!(carrier.tool("signed-body").exists());
 }
 
+/// The names and transport ids a launcher measured, in the shape its receipt carries them.
+fn household() -> Value {
+    json!({"peers": {
+        "james": "12D3KooWAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "jessica": "12D3KooWBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB",
+    }})
+}
+
+#[test]
+fn a_household_measurement_is_signed_with_its_household_and_a_sibling_reads_the_name() {
+    let mut carrier = Carrier::of(HOUSEHOLD_MEASURE);
+    // A receipt that names none, or a malformed one, signs nothing.
+    let mut with_url = household();
+    with_url["peers"]["james"] = "http://localhost:8092".into();
+    for wrong in [None, Some(json!({"peers": {}})), Some(with_url)] {
+        carrier.household = wrong;
+        let out = carrier.produce(0, 1);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(!out.status.success());
+        assert!(
+            stderr.contains("invalid measure-household-peers household"),
+            "{stderr}"
+        );
+        assert!(carrier.wrote_nothing());
+    }
+    carrier.household = Some(household());
+    carrier.produce(0, 1);
+    carrier.sign();
+    let out = carrier.produce(0, 1);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{stderr}");
+    let produced = carrier.produced();
+    let [event] = produced.as_slice() else {
+        panic!("one Produce, not {}", produced.len());
+    };
+    let result: Value =
+        serde_json::from_slice(&STANDARD.decode(slot(event, "resultBytes")).unwrap()).unwrap();
+    assert_eq!(result["household"], household());
+    let rows = carrier.read_by_sibling(std::slice::from_ref(event));
+    assert_eq!(rows[0]["underGrant"]["household"], household(), "{rows:#}");
+    assert_eq!(rows[0].get("derivation"), None, "{rows:#}");
+}
+
+#[test]
+fn a_household_named_by_another_measurement_is_not_signed() {
+    let mut carrier = Carrier::new();
+    carrier.household = Some(household());
+    carrier.produce(0, 1);
+    carrier.sign();
+    let out = carrier.produce(0, 1);
+    assert!(out.status.success());
+    let produced = carrier.produced();
+    let result: Value =
+        serde_json::from_slice(&STANDARD.decode(slot(&produced[0], "resultBytes")).unwrap())
+            .unwrap();
+    assert_eq!(result.get("household"), None);
+}
+
 #[test]
 fn a_voided_or_expired_grant_signs_nothing() {
     let carrier = Carrier::new();
@@ -717,7 +789,7 @@ fn a_voided_or_expired_grant_signs_nothing() {
 
     // A grant that has ended is refused by its own end, before any claim is read.
     let mut carrier = Carrier::new();
-    let (f, grant) = granted(Utc::now() + TimeDelta::seconds(3));
+    let (f, grant) = granted(MEASURE, Utc::now() + TimeDelta::seconds(3));
     std::thread::sleep(std::time::Duration::from_secs(4));
     carrier.commit = git(f.root(), &["rev-parse", "HEAD"], b"");
     carrier.grant = grant;

@@ -619,18 +619,19 @@ const MEASURE: &str = "measure-build-forecast";
 /// A measure's row whose body, signed by `kp`, rests on `basis`; the row names grant [`NOTE`] and
 /// carry [`ORIGINAL`], and its result names no view.
 fn measured(kp: &AgentKeypair, via: &str, basis: DerivationBasis) -> FlowEvent {
-    measured_in(kp, via, basis, None)
+    measured_in(kp, via, basis, MEASURE, &[])
 }
 
-/// [`measured`], with `view` in the signed result when given.
+/// [`measured`] for `project`, with each of `more` in the signed result.
 fn measured_in(
     kp: &AgentKeypair,
     via: &str,
     basis: DerivationBasis,
-    view: Option<serde_json::Value>,
+    project: &str,
+    more: &[(&str, serde_json::Value)],
 ) -> FlowEvent {
     resigned_with(kp, via, |body, event| {
-        set_slot(event, "env:project=", MEASURE);
+        set_slot(event, "env:project=", project);
         for link in [format!("env:carry={ORIGINAL}"), format!("env:grant={NOTE}")] {
             event.classified_as.insert(7, link);
         }
@@ -649,10 +650,10 @@ fn measured_in(
         ] {
             result[field] = slot(event, &format!("env:{field}=")).into();
         }
-        if let Some(view) = view {
-            result["view"] = view;
+        for (name, value) in more {
+            result[*name] = value.clone();
         }
-        let key = carried_key(carried_project(MEASURE).unwrap(), &result).unwrap();
+        let key = carried_key(carried_project(project).unwrap(), &result).unwrap();
         let bytes = serde_json::to_vec(&result).unwrap();
         let output = result_tree(&bytes).unwrap();
         event.resource = *output.as_cid();
@@ -747,7 +748,11 @@ fn a_signed_view_is_shown_and_never_moves_the_key() {
     let via = did_key(&kp);
     let digest = "0f".repeat(32);
     for view in [None, Some(digest.clone())] {
-        let event = measured_in(&kp, &via, under(NOTE), view.clone().map(Into::into));
+        let named: Vec<_> = view
+            .iter()
+            .map(|view| ("view", view.clone().into()))
+            .collect();
+        let event = measured_in(&kp, &via, under(NOTE), MEASURE, &named);
         let got = judge_under_grant(&event, &via).unwrap().unwrap();
         assert_eq!(got.view, view);
         let printed = serde_json::to_value(&got).unwrap();
@@ -756,14 +761,46 @@ fn a_signed_view_is_shown_and_never_moves_the_key() {
         assert_eq!(slot(&event, INPUT_SLOT), MEASURE_INPUT);
     }
     for wrong in [digest.to_uppercase().into(), serde_json::Value::Null] {
-        let event = measured_in(&kp, &via, under(NOTE), Some(wrong));
+        let event = measured_in(&kp, &via, under(NOTE), MEASURE, &[("view", wrong)]);
         assert_no_grant(&event, &via, "invalid measure-build-forecast view");
     }
     // Another view put in the result after signing is not the signed output.
-    let mut changed = measured_in(&kp, &via, under(NOTE), Some(digest.clone().into()));
+    let named = [("view", digest.clone().into())];
+    let mut changed = measured_in(&kp, &via, under(NOTE), MEASURE, &named);
     let result = b64().decode(slot(&changed, RESULT_SLOT)).unwrap();
     let result = String::from_utf8(result).unwrap();
     let result = result.replace(&digest, &"1f".repeat(32));
+    set_slot(&mut changed, RESULT_SLOT, &b64().encode(result));
+    assert_no_grant(&changed, &via, "output-not-result");
+}
+
+#[test]
+fn a_household_is_shown_as_signed_and_a_later_one_is_refused() {
+    const HOUSEHOLD: &str = "measure-household-peers";
+    let kp = keypair(71);
+    let via = did_key(&kp);
+    let id = |letter: &str| format!("12D3KooW{}", letter.repeat(44));
+    let peers = serde_json::json!({"peers":{"james":id("A"), "jessica":id("B")}});
+    let named = [("household", peers.clone())];
+    let event = measured_in(&kp, &via, under(NOTE), HOUSEHOLD, &named);
+    let got = judge_under_grant(&event, &via).unwrap().unwrap();
+    assert_eq!(got.household, Some(peers));
+    assert_cause(&event, &via, "basis-not-computed");
+
+    // A record that names no household shows no grant for this project, and for another it is as before.
+    let unnamed = measured_in(&kp, &via, under(NOTE), HOUSEHOLD, &[]);
+    assert_no_grant(&unnamed, &via, "invalid measure-household-peers household");
+    let older = measured_in(&kp, &via, under(NOTE), MEASURE, &named);
+    let got = judge_under_grant(&older, &via).unwrap().unwrap();
+    assert_eq!(got.household, None);
+    let printed = serde_json::to_value(&got).unwrap();
+    assert!(printed.get("household").is_none());
+
+    // Another peer put in the result after signing is not the signed output.
+    let mut changed = event;
+    let result = b64().decode(slot(&changed, RESULT_SLOT)).unwrap();
+    let result = String::from_utf8(result).unwrap();
+    let result = result.replace(&id("A"), &id("C"));
     set_slot(&mut changed, RESULT_SLOT, &b64().encode(result));
     assert_no_grant(&changed, &via, "output-not-result");
 }

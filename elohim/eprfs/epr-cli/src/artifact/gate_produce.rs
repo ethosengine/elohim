@@ -54,6 +54,8 @@ pub(crate) struct CarriedProject {
     /// A measurement: it is signed `under-grant`, which no reuse reader accepts, and its verdict
     /// says nothing about whether a commit passes its gates.
     measure: bool,
+    /// A measurement of the household running on the carrier: its result names that household.
+    household: bool,
 }
 
 const CORPUS: CarriedProject = CarriedProject {
@@ -66,15 +68,23 @@ const CORPUS: CarriedProject = CarriedProject {
         "feedback_readings",
     ],
     measure: false,
+    household: false,
 };
 const BUILD_FORECAST: CarriedProject = CarriedProject {
     name: "measure-build-forecast",
     targets: &["scenarios"],
     measure: true,
+    household: false,
+};
+const HOUSEHOLD_PEERS: CarriedProject = CarriedProject {
+    name: "measure-household-peers",
+    targets: &["scenarios"],
+    measure: true,
+    household: true,
 };
 
 pub(crate) fn carried_project(name: &str) -> Option<&'static CarriedProject> {
-    [&CORPUS, &BUILD_FORECAST]
+    [&CORPUS, &BUILD_FORECAST, &HOUSEHOLD_PEERS]
         .into_iter()
         .find(|project| project.name == name)
 }
@@ -105,6 +115,9 @@ impl CarriedProject {
         if self.measure && result.get("view").is_some_and(|view| !is_digest(view)) {
             return Err(format!("invalid {} view", self.name));
         }
+        if self.household && !is_household(&result["household"]) {
+            return Err(format!("invalid {} household", self.name));
+        }
         if result["project"] != self.name
             || result["targets"].as_object().map(|m| m.len()) != Some(self.targets.len())
             || self
@@ -120,6 +133,11 @@ impl CarriedProject {
             ));
         }
         Ok(())
+    }
+
+    /// The household a checked result of this project names; `None` for a project of any other kind.
+    pub(crate) fn household(&self, result: &serde_json::Value) -> Option<serde_json::Value> {
+        self.household.then(|| result["household"].clone())
     }
 
     /// What the signed record rests on for a run under `grant`.
@@ -142,10 +160,36 @@ fn is_digest(value: &serde_json::Value) -> bool {
         .is_some_and(|bytes| bytes.len() == 32)
 }
 
+/// Whether `value` names a household and nothing else: `{"peers":{"<name>":"<transport id>"}}`, two
+/// to sixteen peers, each with an id of its own. A URL, a path or a further field is refused,
+/// because the result crosses to other devices. The JavaScript side is `household.mjs`.
+fn is_household(value: &serde_json::Value) -> bool {
+    let Some(peers) = value
+        .as_object()
+        .filter(|fields| fields.len() == 1)
+        .and_then(|fields| fields.get("peers"))
+        .and_then(serde_json::Value::as_object)
+    else {
+        return false;
+    };
+    let ids: std::collections::BTreeSet<&str> = peers
+        .values()
+        .filter_map(serde_json::Value::as_str)
+        .filter(|id| {
+            (20..=128).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric())
+        })
+        .collect();
+    (2..=16).contains(&peers.len())
+        && ids.len() == peers.len()
+        && peers
+            .keys()
+            .all(|name| crate::flow::carry::is_peer_name(name))
+}
+
 // A flat whole-tree projection. material.json is the exact canonical gate material:
 // Brit's inputsHash already is its raw SHA-256 digest. The second leaf identifies
 // the particular execution, so different grants and build notes cannot alias.
-// The result's `view` stays out: a reader that does not know it rebuilds this key too.
+// The result's `view` and `household` stay out: a reader that does not know one rebuilds this key too.
 pub(crate) fn carried_key(
     project: &CarriedProject,
     value: &serde_json::Value,
@@ -260,6 +304,9 @@ impl CarriedReceipt {
                 invalid(format!("a new {} receipt must name its view", project.name))
             })?;
             value["view"] = view.clone();
+        }
+        if let Some(household) = project.household(run) {
+            value["household"] = household;
         }
         project.check(&value).map_err(invalid)?;
         let key = carried_key(project, &value).map_err(invalid)?;
@@ -742,7 +789,48 @@ mod tests {
     }
 
     #[test]
-    fn only_the_measure_is_signed_under_its_grant() {
+    fn a_household_measurement_names_its_peers_and_nothing_else() {
+        let cid = "bafyreiepmk3ibsexkx5fwmbtw5usa2y76olpeddovcdzs742qghc4spy4y";
+        let id = |letter: &str| format!("12D3KooW{}", letter.repeat(44));
+        let result = |household: serde_json::Value| {
+            serde_json::json!({
+                "project":HOUSEHOLD_PEERS.name, "targets":{"scenarios":1}, "carry":cid,
+                "grant":cid, "household":household
+            })
+        };
+        let named = serde_json::json!({"peers":{"james":id("A"), "jessica":id("B")}});
+        assert_eq!(HOUSEHOLD_PEERS.check(&result(named.clone())), Ok(()));
+        assert_eq!(
+            HOUSEHOLD_PEERS.household(&result(named.clone())),
+            Some(named.clone())
+        );
+        for wrong in [
+            serde_json::Value::Null,
+            serde_json::json!({}),
+            serde_json::json!({"peers":{}}),
+            serde_json::json!({"peers":{"james":id("A")}}),
+            serde_json::json!({"peers":{"james":id("A"), "jessica":id("A")}}),
+            serde_json::json!({"peers":{"james":id("A"), "Jessica":id("B")}}),
+            serde_json::json!({"peers":{"james":id("A"), "jessica":"short"}}),
+            serde_json::json!({"peers":{"james":id("A"), "jessica":"http://localhost:8091/x"}}),
+            serde_json::json!({"peers":{"james":id("A"), "jessica":7}}),
+            serde_json::json!({"peers":{"james":id("A"), "jessica":id("B")}, "dir":"/home"}),
+        ] {
+            assert_eq!(
+                HOUSEHOLD_PEERS.check(&result(wrong.clone())),
+                Err("invalid measure-household-peers household".into()),
+                "{wrong}"
+            );
+        }
+        // No other project's result names one, and an older record without the word still checks.
+        let mut other = result(named);
+        other["project"] = BUILD_FORECAST.name.into();
+        assert_eq!(BUILD_FORECAST.check(&other), Ok(()));
+        assert_eq!(BUILD_FORECAST.household(&other), None);
+    }
+
+    #[test]
+    fn only_a_measure_is_signed_under_its_grant() {
         assert_eq!(CORPUS.basis("a-grant"), DerivationBasis::Computed);
         let grant = "a-grant".to_string();
         assert_eq!(
@@ -750,6 +838,7 @@ mod tests {
             DerivationBasis::UnderGrant { grant }
         );
         assert!(is_measure("measure-build-forecast"));
+        assert!(is_measure("measure-household-peers"));
         for name in ["eprfs-live-corpus", "eprfs", "measure-eprfs", ""] {
             assert!(!is_measure(name), "{name}");
         }

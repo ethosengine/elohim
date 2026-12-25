@@ -173,6 +173,24 @@ pub const DECLINE_REASONS: [&str; 13] = [
     "raced",
 ];
 
+/// Whether `name` may name a household peer in a record. `household.mjs` holds the same rule.
+pub(crate) fn is_peer_name(name: &str) -> bool {
+    name.len() <= 32
+        && name.starts_with(|c: char| c.is_ascii_lowercase())
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+
+/// The closed form of what a `capacity` decline may say was missing: the household's fixture file,
+/// or one named peer of it.
+fn is_missing_token(token: &str) -> bool {
+    token == "household-fixture"
+        || token
+            .strip_prefix("household-peer-")
+            .is_some_and(is_peer_name)
+}
+
 /// What a carrier declines: one posted miss, under one grant, for one closed reason.
 pub struct DeclineRequest<'a> {
     pub intent: &'a str,
@@ -181,6 +199,8 @@ pub struct DeclineRequest<'a> {
     /// The CID of the `misses` event that posted this miss.
     pub miss: &'a str,
     pub reason: &'a str,
+    /// `--missing`: what a `capacity` decline lacked, in the form [`is_missing_token`] accepts.
+    pub missing: Option<&'a str>,
     pub grant: RunnerGrant<'a>,
     /// The landing change, when no record in this store names it for the intent.
     pub change: Option<&'a str>,
@@ -213,6 +233,9 @@ pub struct CarryReceipt {
     /// The reason of a declined claim: a refusal recorded under the grant, which never holds.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub declined: Option<String>,
+    /// What a `capacity` decline said was missing on the carrier.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub missing: Option<String>,
 }
 
 impl CarryReceipt {
@@ -227,6 +250,9 @@ impl CarryReceipt {
         );
         if let Some(reason) = &self.declined {
             println!("        declined: {reason}");
+        }
+        if let Some(missing) = &self.missing {
+            println!("        missing: {missing}");
         }
         println!("        commitment: {}", short(&self.commitment));
         println!("        event: {}", short(&self.event));
@@ -604,6 +630,7 @@ pub fn write_carry(root: &Path, request: &CarryRequest<'_>) -> FlowResult<CarryR
             .as_ref()
             .map(|granted| granted.grant.to_string()),
         declined: None,
+        missing: None,
     })
 }
 
@@ -702,6 +729,14 @@ pub fn write_decline(root: &Path, request: &DeclineRequest<'_>) -> FlowResult<Ca
             request.reason
         )));
     }
+    if let Some(missing) = request.missing {
+        if request.reason != "capacity" || !is_missing_token(missing) {
+            return Err(FlowError::InvalidArguments(format!(
+                "missing-token: --missing applies to `--declined capacity` and is household-fixture or household-peer-<name>, got `{missing}` with `{}`",
+                request.reason
+            )));
+        }
+    }
     if let Some(change) = request.change {
         validate_one_line(change, "--change")?;
     }
@@ -760,6 +795,7 @@ pub fn write_decline(root: &Path, request: &DeclineRequest<'_>) -> FlowResult<Ca
             appended: false,
             grant: claim.grant,
             declined: claim.declined,
+            missing: env("missing").map(str::to_string),
         });
     }
     let posting = records.iter().find_map(|(cid, record)| match record {
@@ -860,7 +896,7 @@ pub fn write_decline(root: &Path, request: &DeclineRequest<'_>) -> FlowResult<Ca
         bound: None,
     });
     let commitment_cid = commitment.cid()?;
-    let env = BTreeMap::from([
+    let mut env = BTreeMap::from([
         ("at".to_string(), at.clone()),
         ("change".to_string(), change),
         ("closure".to_string(), request.closure.to_string()),
@@ -873,6 +909,9 @@ pub fn write_decline(root: &Path, request: &DeclineRequest<'_>) -> FlowResult<Ca
         ("runner".to_string(), request.grant.runner.to_string()),
         ("valid_until".to_string(), now_s.to_string()),
     ]);
+    if let Some(missing) = request.missing {
+        env.insert("missing".to_string(), missing.to_string());
+    }
     let event = intend::event_record(CARRY_KIND, ReaVerb::Cite, intent, vec![], env, &common);
     let event_cid = event.cid()?;
     if !records.iter().any(|(cid, _)| *cid == commitment_cid) {
@@ -894,6 +933,7 @@ pub fn write_decline(root: &Path, request: &DeclineRequest<'_>) -> FlowResult<Ca
         appended: true,
         grant: Some(request.grant.grant.to_string()),
         declined: Some(request.reason.to_string()),
+        missing: request.missing.map(str::to_string),
     })
 }
 
@@ -1840,6 +1880,7 @@ fn receipt_from_live(
         appended,
         grant: env("grant").map(str::to_string),
         declined: env("declined").map(str::to_string),
+        missing: env("missing").map(str::to_string),
     }
 }
 

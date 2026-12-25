@@ -962,6 +962,67 @@ fn a_declined_claim_does_not_count_as_a_carry_for_admission() {
 }
 
 #[test]
+fn a_capacity_decline_may_name_what_was_missing_in_a_closed_form() {
+    let f = Local::new();
+    let (_, grant) = f.grant(an_hour());
+    f.serve();
+    let (intent, miss) = f.post_miss(PROJECT, MISS_REF);
+    let decline = |reason: Option<&str>, missing: &str| {
+        let mut extra = vec!["--grant", grant.as_str()];
+        extra.extend(
+            reason
+                .map(|reason| ["--declined", reason])
+                .into_iter()
+                .flatten(),
+        );
+        extra.extend(["--missing", missing]);
+        carry_args(&f, &intent, &miss, "600", &extra)
+            .into_iter()
+            .filter(|arg| reason.is_none() || (arg != "--valid-for" && arg != "600"))
+            .collect::<Vec<_>>()
+    };
+    let before = f.records().len();
+    let longest = format!("household-peer-{}", "a".repeat(33));
+    for (reason, missing) in [
+        (Some("capacity"), "household"),
+        (Some("capacity"), "household-peer-"),
+        (Some("capacity"), "household-peer-James"),
+        (Some("capacity"), "household-peer-james now"),
+        (Some("capacity"), "household-peer-../james"),
+        (Some("capacity"), longest.as_str()),
+        (Some("unanswered"), "household-fixture"),
+        (None, "household-fixture"),
+    ] {
+        assert_refused(
+            &f,
+            before,
+            run_args(&f, &decline(reason, missing)),
+            "missing-token",
+        );
+    }
+    let (code, receipt, stderr) = run_args(&f, &decline(Some("capacity"), "household-peer-james"));
+    assert_eq!(code, 0, "{stderr}");
+    assert_eq!(receipt["declined"], "capacity");
+    assert_eq!(receipt["missing"], "household-peer-james");
+    let event = event_of(&f, &receipt["event"]);
+    assert_eq!(
+        env_slot(&event.classified_as, "missing"),
+        Some("household-peer-james")
+    );
+    // The first answer stands, and a replay says what that one named.
+    let (code, again, stderr) = run_args(&f, &decline(Some("capacity"), "household-fixture"));
+    assert_eq!(code, 0, "{stderr}");
+    assert_eq!(again["appended"], false);
+    assert_eq!(again["missing"], "household-peer-james");
+    // A decline that names nothing missing is written as before.
+    let (intent, miss) = f.post_miss(PROJECT, "refs/heads/self/other");
+    let plain = f.decline(&intent, &miss, &grant, "capacity");
+    assert_eq!(plain.get("missing"), None);
+    let event = event_of(&f, &plain["event"]);
+    assert_eq!(env_slot(&event.classified_as, "missing"), None);
+}
+
+#[test]
 fn a_decline_releases_this_devices_live_claim_in_the_same_batch() {
     let f = Local::new();
     let (_, grant) = f.grant(an_hour());

@@ -129,6 +129,10 @@ pub(crate) struct UnderGrant {
     /// `/etc`, which the run could also read. Absent when the record names none.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub view: Option<String>,
+    /// The household the run was made against, as the carrier's signed result names it: each peer
+    /// and the transport id it answered with. Present for a household measurement alone.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub household: Option<serde_json::Value>,
 }
 
 /// The CID of the tree whose one entry is `result.json` holding `result`.
@@ -193,6 +197,8 @@ pub(crate) fn judge_under_grant(
             signer_binding: verified.signer_binding,
             carry: carry.into(),
             view: verified.result["view"].as_str().map(str::to_owned),
+            household: carried_project(project)
+                .and_then(|measured| measured.household(&verified.result)),
         })
     };
     Some(read().map_err(|cause: String| super::bounded(&cause)))

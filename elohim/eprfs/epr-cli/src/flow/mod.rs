@@ -1307,7 +1307,8 @@ fn run_intend(args: &[String]) -> FlowResult<ExitCode> {
             | "--land" | "--tip" | "--commit" | "--landed-as" | "--regated-s" | "--withdraw"
             | "--why" | "--dismiss" | "--capsule" | "--measures" | "--as" | "--carry"
             | "--release-carry" | "--project" | "--valid-for" | "--carry-decision" | "--role"
-            | "--freshness-s" | "--max-wait-s" | "--grant" | "--exec-root" | "--declined" => i += 2,
+            | "--freshness-s" | "--max-wait-s" | "--grant" | "--exec-root" | "--declined"
+            | "--missing" => i += 2,
             other => {
                 return Err(FlowError::InvalidArguments(format!(
                     "unknown intend argument `{other}`{}",
@@ -1354,7 +1355,8 @@ fn run_intend(args: &[String]) -> FlowResult<ExitCode> {
                             "--max-wait-s",
                             "--grant",
                             "--exec-root",
-                            "--declined"
+                            "--declined",
+                            "--missing"
                         ]
                     )
                 )))
@@ -1585,6 +1587,7 @@ fn run_intend_carry(opts: &GlobalOpts, rest: &[String], mode: &str) -> FlowResul
                 "--grant",
                 "--exec-root",
                 "--declined",
+                "--missing",
             ],
         ),
         "--release-carry" => (
@@ -1695,6 +1698,12 @@ fn run_intend_carry(opts: &GlobalOpts, rest: &[String], mode: &str) -> FlowResul
         let miss = need(take_opt(rest, "--miss")?, "--miss")?;
         let change = take_opt(rest, "--change")?;
         let exec_root = take_opt(rest, "--exec-root")?;
+        let missing = take_opt(rest, "--missing")?;
+        if missing.is_some() && !rest.iter().any(|arg| arg == "--declined") {
+            return Err(FlowError::InvalidArguments(
+                "missing-token: --missing applies only beside --declined capacity".to_string(),
+            ));
+        }
         if let Some(reason) = take_opt(rest, "--declined")? {
             // A declined claim records a refusal: it holds nothing, so it has no bound and names
             // no execution root, and it is always the runner's act under a grant.
@@ -1721,6 +1730,7 @@ fn run_intend_carry(opts: &GlobalOpts, rest: &[String], mode: &str) -> FlowResul
                     closure: &closure,
                     miss: &miss,
                     reason: &reason,
+                    missing: missing.as_deref(),
                     grant: carry::RunnerGrant { grant, runner },
                     change: change.as_deref(),
                     measures: measures.as_deref(),
