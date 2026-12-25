@@ -542,6 +542,11 @@ fn a_run_ends_itself_and_its_git_at_its_limit() {
     assert!(!device.fetch_is_queued());
     let status = device.status();
     assert!(status.contains("it was withdrawn"), "{status}");
+    // The next look is a process of its own. It still knows of the failure and fetches nothing.
+    assert!(run("8"));
+    assert!(!device.fetch_is_queued());
+    let status = device.status();
+    assert!(status.contains("failed 1 time(s) in a row"), "{status}");
     drop(daemon);
 
     // A remote that accepts and never answers.
