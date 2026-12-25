@@ -1304,7 +1304,7 @@ landings treated every override alike. Stories 16 to 18 were added and story 10 
 | 9 | A record list past the limit still crosses | Row 313 | Nothing |
 | 10 | 20 landings in a row with no accidental delay that needs a rescue | F3 asks for hold p90 under 120 s over ten landings; row 254 | The count, and a record that tells an override for a switched-off device from one for a running device that answered late |
 | 11 | A landed change runs on a household peer, which then helps land the next | F5, F5-ark and Previous-on-death for tools; `device-supervises-its-manifest`; F4-household | Storage, doorway and conductor released by peers and run under ark on one machine |
-| 12 | A blank machine starts from a sibling alone | `builds-take-nothing-ambient` (Offline-install to Whole-build-from-home), F3-submodules, `workspace-device-arrival` | Git objects, compiler, packages and tools in one arrival |
+| 12 | A blank machine starts from a sibling alone | `builds-take-nothing-ambient` (Offline-install to Whole-build-from-home), F3-submodules, `workspace-device-arrival` | Git objects, compiler, packages and tools in one arrival; the starter package; starting with the machine |
 | 13 | A running program says where it came from and who answers | F5 (a changelog as a projection), F6-signer-read, `acts-attributed-to-participants` | The read itself, offline, from a running program back to its approver |
 | 14 | A wrong release is taken back, with its reason | F5-ark goes back when a release fails to start | A withdrawal by a person of a release that starts well |
 | 15 | Another person uses a tool, counts as a second voice, and can leave | F6 with fixture people, 3D, `sibling-fetches-the-build.feature` (grants) | Leaving: the tool still builds and lands after the first person's devices are gone |
@@ -1342,13 +1342,36 @@ near the root.. I think we can accomplish all the same objectives.. and leave na
 date". The kernel is a chosen foundation and not a gap in the epic. "Ending external dependencies" means the
 ones above it.
 
-**For the device review: does the rest of the base system count as accepted too?** The ruling names the kernel. Story 12
-starts its blank machine with a base system, which also brings a C library, a loader and basic commands. The
-[host-compatibility design](epr:host-compatibility-foundation-design) already has both answers: a *host-bound* binary uses
-the machine's C library, and a *floor-carried* one brings its own and needs only the processor and the kernel. That
-design makes floor-carried the default for shared releases, which fits the ruling. The choice
-matters for story 4 as well, because glibc and libgcc have differed between devices. Until it is settled, the
-review should say which one a story 12 run used.
+**Above the kernel the project supplies its own operating primitives (the steward, 2026-12-25).** "Our own custom packages
+for Linux like eprfs... So we have a native runtime and file structure for that local first to P2P cohesion.. We totally
+can provide our own custom operating primitives as needed for the epic". What the 18 stories need, read from the
+repository on 2026-12-25 and not run:
+
+| Primitive | Stories | Today |
+|---|---|---|
+| Content store and file structure (eprfs) | 2, 3, 12 | Built and in use for tools. It writes a tree out as ordinary files. It is not a mounted filesystem |
+| Supervisor (ark) | 11, 12 | Built, and adopted for the peer daemon. Its habit is still red, and that use sets no bounds or isolation |
+| Launcher, and tools that follow a release (`bin-launch`, `epr`, `brit`, `ark`) | 12, 14, 18 | Built; drawn between devices |
+| Storage, doorway and conductor as releases in the same store | 11, 14 | Missing: release heads were found for `epr`, `brit` and `ark` only |
+| Starter package: the first programs, with nothing of the project's there before | 12 | Missing. Station Row-15 is held, and its ruling R5 takes the first `epr` from a release on GitHub |
+| Start when the machine starts | 7, 11, 12 | Missing: arrival is run by the workspace or a session. No Linux service file was found |
+| The C runtime a program needs, brought with it | 4, 12, 15 | Half built: storage links against a pinned one, but nothing was found that ships it beside the program |
+| Compiler and packages, held and drawn | 12 | `builds-take-nothing-ambient`, mostly not built |
+| Node, Python, `just` and the other programs the checks run | 5, 12 | Missing as packages. Node has a declared version (row 299) |
+
+- **Not needed by any story: a mounted eprfs** that fetches a file when it is first read. It is station 1D of the
+  [on-demand source plan](epr:on-demand-source-and-shared-builds-plan) and would make a large checkout start sooner. It
+  can follow the epic, unless the steward meant it as part of the file structure he names.
+- **R5 and story 12 disagree.** R5 checks the first `epr` against a pin but fetches it from GitHub. The story has a sibling
+  make the package and a person compare its fingerprint. Proposed: the sibling's package is the main way, and R5's stays as
+  a second way for a person who has no other device. R5 is the steward's ruling, so this waits for him.
+- **The C library question, proposed answer: the project brings its own.** The
+  [host-compatibility design](epr:host-compatibility-foundation-design) already makes that the default for shared releases
+  (*floor-carried*: it needs only the processor and the kernel). What is accepted from the base system is then only what
+  starts the machine and installs the starter package. This removes one known cause of differing build inputs between
+  devices, where glibc and libgcc differ. A device's own development builds may still use its own library.
+- **Before story 15:** a shared program that brings a C runtime also passes on that runtime's licence duties. The same
+  design lists that licence reading as unread.
 
 **If accepted**, the last column becomes stations in the habits' own files, declared by the sessions that own them with
 `epr flow station add`, and the design's `graduation-trigger` is widened to name the feature. Each story leaves `@wip` on

@@ -20,6 +20,8 @@ Feature: The project is built, landed, released and run on its own devices, and 
     do not try to replace it.
   - A BASE SYSTEM is what a machine has when Linux has just been installed: the kernel, and the few libraries and
     commands that come with it.
+  - The STARTER PACKAGE is the one thing a new machine is given by hand. It is a small Linux package, made by the
+    project, with the programs that let a machine join Matthew's devices and take everything else from them.
   - Matthew's DEVICE LIST names the devices he accepts as his own. They reach one another directly.
   - A CHECK is a set of tests a change must pass. A device signs the result of each check it runs.
   - A RECORD is a signed note of something that happened, such as a check that passed, a build, a landing or a
@@ -73,7 +75,7 @@ Feature: The project is built, landed, released and run on its own devices, and 
         | "laptop" | "study"  |
 
     @concern:sprint-lands-each-closure-once
-    Scenario Outline: A damaged or missing store costs time and never gives a wrong program
+    Scenario Outline: A damaged or missing store never gives a wrong program
       Given "laptop" is taking the storage program from "study"
       When <fault>
       Then "laptop" <recovery>
@@ -166,12 +168,17 @@ Feature: The project is built, landed, released and run on its own devices, and 
     @concern:builds-take-nothing-ambient
     Scenario: A blank machine becomes a working device with only Matthew's other devices to learn from
       Given "bench" is a new machine with only a base system, and none of the project's code, tools or packages
-      And no outside service can be reached
-      When Matthew adds "bench" to his device list and connects it to "study"
+      And no outside service can be reached, including the one that Linux itself installs programs from
+      And "study" has made the starter package, and Matthew has carried it to "bench" on a memory stick
+      When Matthew sees that its fingerprint on "bench" is the one "study" shows, and installs it
+      And he adds "bench" to his device list and connects it to "study"
       Then "bench" receives the code, the compiler, the packages and the project's own tools from "study"
       And "bench" checks each one against the fingerprint the project records for it
       And "bench" builds one of the project's programs and passes its check
-      When "study" is switched off and another blank machine joins
+      And the programs it received run with the libraries they brought, and not with those of the base system
+      When "bench" is switched off and on again
+      Then the project's own services start by themselves, and "bench" is connected to "study"
+      When "study" is switched off and another blank machine is given a starter package made by "bench"
       Then that machine can receive the same things from "bench"
 
   Rule: Someone answers for every program, and other people can rely on the forge without being held by it
