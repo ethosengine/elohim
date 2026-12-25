@@ -113,7 +113,8 @@ const REFUSED_HERE: &str = "a record of its was refused or quarantined here, and
 const NOT_FOLDED: &str = "this device may lack a record of its: it has not yet said that the \
     last root folded here is its latest. (1) Turn that device on and let both hear each other, with \
     `epr peer serve` running on both: this ends it, usually within a minute. (2) If it is on and \
-    this stays, put right which of these is so: its epr is too old to answer, its roster does not \
+    this stays, put right which of these is so: part of its event list cannot be read here (see \
+    `folds` in `epr peer status`), its epr is too old to answer, its roster does not \
     admit this device, it cannot project its log (`epr peer status` there says NOT PROJECTING), or \
     this device cannot open a connection to it. (3) If it is lost or will be away for long, take it off the roster; its own stops \
     here still count. (4) If it stays admitted and cannot come back soon, ask its user whether it \

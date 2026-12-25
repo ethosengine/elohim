@@ -670,6 +670,7 @@ fn head_table() -> Vec<u8> {
                 event_lists: BTreeMap::new(),
                 // Written by a daemon that knows the rule, and dropped by a release without it.
                 unsettled: None,
+                parts_unread: None,
             },
         };
         let dir = private_dir();

@@ -5584,10 +5584,13 @@ peer landing included. After a restart it announces nothing. Measured on 2026-12
   last complete fold are not listed again. Shown between a real daemon and a writer that exists only in the tests: 32,700 events in
   four lists, of which the reader lacked 82, and a stop recorded after that; a new device that takes in 2,500 events in three folds and
   then a stop; a missing part, a changed part, wrong names, and an event that moves or stands in both lists. **Not shown:** a slow relay,
-  a new device that takes in more than 30,616 events, and two real devices.
+  a new device that takes in more than 30,616 events, and two real devices. **An upgrade while the other device's root does not move:**
+  an epr without parts has recorded that root as whole. A review made this happen: 1 of 3 events held, and no doubt shown. The repair marks every
+  recorded device in doubt at the first start with parts, until it is folded whole again. It has tests and was not yet run.
 - **Third, writers: open.** They split the list by age, behind a switch that starts off. Readers must be on every device before any writer
-  is switched on. The writer keeps every stop on peer landing (`halt`, `unhalt`, `grant-end`) in `channel/events`, whatever its age. It
-  must also change the warning: with parts `channel/events` can reach 2.2 MB, which is over half full and no danger then.
+  is switched on, and nothing tells a writer which devices read parts: today a person has to check. The writer keeps every stop on peer
+  landing (`halt`, `unhalt`, `grant-end`) in `channel/events`, whatever its age. It must also change the warning: with parts
+  `channel/events` can reach 2.2 MB, which is over half full and no danger then.
 - **If time runs out**: stop offering old berth records. Dropping those over 7 days old takes Shem's list to about 8,800 events.
 
 **Done when** a list over 30,616 events crosses between two devices, and a stop recorded after that arrives.
