@@ -76,6 +76,7 @@
 #     1. dry-run; if driftedCount == 0, mark up-to-date, move on;
 #     2. otherwise POST apply=true;
 #     3. re-dry-run to confirm driftedCount == 0 (the per-peer verification);
+#        a peer that took the bundle and then does not answer is waited for;
 #     4. only then continue to the next peer.
 #     The first peer that fails (HTTP/network error, apply error, remaining
 #     drift after apply, 403/503) STOPS the rollout immediately. Exit 1,
@@ -521,6 +522,11 @@ run_status_sweep() {
 # reached). So drift that no error explains gets one more look, after that pass.
 # At most SETTLE_WAITS peers per roll: the pipeline stage ends after 30 minutes.
 SETTLE_SECS=330
+# How long a peer that took the bundle may stay away before its verification
+# fails: a storage process that ends and starts again is back within a minute or
+# two (james, elohim-holochain dev build 1579).
+RETURN_WAITS=10
+RETURN_WAIT_SECS=30
 SETTLE_WAITS=3
 
 run_rolling_apply() {
@@ -617,8 +623,19 @@ run_rolling_apply() {
       return 1
     fi
 
-    # Step 3: re-dry-run to verify drift is now 0.
+    # Step 3: re-dry-run to verify drift is now 0. The apply has answered, so a
+    # peer that does not answer now (no connection, or no conductor attached yet)
+    # is restarting and not refusing: wait for it rather than leave every peer
+    # behind it on the old bundle. Asking again changes nothing on the peer.
     call_sync "${url}" "false"
+    local return_waits=0
+    while { [ "${LAST_HTTP_CODE}" = "000" ] || [ "${LAST_HTTP_CODE}" = "503" ]; } \
+      && [ "${return_waits}" -lt "${RETURN_WAITS}" ]; do
+      return_waits=$((return_waits + 1))
+      echo "${SCRIPT_NAME}: ${name}: no answer to the verification after the apply ($(err_message "${LAST_BODY}")); asking again in ${RETURN_WAIT_SECS}s (${return_waits}/${RETURN_WAITS})" >&2
+      sleep "${RETURN_WAIT_SECS}"
+      call_sync "${url}" "false"
+    done
     if [ "${LAST_HTTP_CODE}" = "200" ] && [ "${settle_waits_left}" -gt 0 ] \
       && [ -z "$(role_errors "${LAST_BODY}")" ] \
       && [ "$(drifted_count "${LAST_BODY}")" -gt "${hosted_unhealed_count}" ] 2>/dev/null; then
