@@ -1843,25 +1843,32 @@ test('a confined household job is told names and loopback addresses, reaches a p
 test('a household measurement does not start without its household, and names it only when it stayed the same', t => {
   const gate = tsGates.find(row => row.measure?.household);
   const other = { peers: { ...HOUSEHOLD.peers, james: '12D3KooW' + 'C'.repeat(44) } };
-  const go = (...asked) => {
+  const run = (step, ...asked) => {
     const { scratch } = measureScratch(t);
     const out = join(scratch, 'result');
     mkdirSync(out);
     let starts = 0, error = null;
     const node = () => {
       starts += 1;
-      writeFileSync(join(scratch, 'out/report.json'), JSON.stringify([{ elements: [{ type: 'scenario', steps: [{ result: { status: 'passed' } }] }] }]));
+      writeFileSync(join(scratch, 'out/report.json'), JSON.stringify([{ elements: [{ type: 'scenario', steps: [{ result: { status: step } }] }] }]));
+      if (step === 'failed') throw new Error('cucumber failed: 1');
     };
     const answer = household => household.peers ? { household, addresses: { james: 'http://localhost:1', jessica: 'http://localhost:2' } } : household;
     try { runMeasure(gate, scratch, { node, out, view: 'd'.repeat(64), carried: true, problem: () => null, household: () => answer(asked.shift()), write: () => {} }); }
     catch (thrown) { error = thrown.message; }
+    const lost = join(out, 'household-lost');
+    if (existsSync(lost)) assert.equal(readFileSync(lost, 'utf8'), error + '\n');
     return { error, starts, receipt: readdirSync(out).sort() };
   };
+  const go = (...asked) => run('passed', ...asked);
   assert.deepEqual(go(HOUSEHOLD, HOUSEHOLD), { error: null, starts: 1, receipt: ['household', 'scenarios', 'view'] });
   const down = { missing: ['household-peer-james'] };
-  assert.deepEqual(go(down), { error: 'the household is not running here, missing household-peer-james (before the run)', starts: 0, receipt: [] });
-  assert.deepEqual(go(HOUSEHOLD, down), { error: 'the household is not running here, missing household-peer-james (after the run)', starts: 1, receipt: [] });
-  assert.deepEqual(go(HOUSEHOLD, other), { error: 'the household changed during the run', starts: 1, receipt: [] });
+  assert.deepEqual(go(down), { error: 'the household is not running here, missing household-peer-james (before the run)', starts: 0, receipt: ['household-lost'] });
+  assert.deepEqual(go(HOUSEHOLD, down), { error: 'the household is not running here, missing household-peer-james (after the run)', starts: 1, receipt: ['household-lost'] });
+  assert.deepEqual(go(HOUSEHOLD, other), { error: 'the household changed during the run', starts: 1, receipt: ['household-lost'] });
+  // A failed scenario is a red only while the household it asked still runs.
+  assert.deepEqual(run('failed', HOUSEHOLD, HOUSEHOLD), { error: 'cucumber failed: 1', starts: 1, receipt: [] });
+  assert.deepEqual(run('failed', HOUSEHOLD, down), { error: 'the household is not running here, missing household-peer-james (after the run)', starts: 1, receipt: ['household-lost'] });
 });
 
 test('a confined measurement can rewrite and move files of its own, and cannot change its view', { skip: noLandlock }, t => {

@@ -10,6 +10,8 @@ export const PEER_NAME = /^[a-z][a-z0-9-]{0,31}$/;
 export const PEER_ID = /^[A-Za-z0-9]{20,128}$/;
 /** What a check may answer is missing: the same closed list `epr flow intend --declined capacity --missing` takes. */
 export const MISSING = /^household-(?:fixture|peer-[a-z][a-z0-9-]{0,31})$/;
+/** In a carried run's result directory: why the run lost its household, so that its end is no red. */
+export const HOUSEHOLD_LOST = 'household-lost';
 const CHECK = fileURLToPath(new URL('../agentic/compute/household-check.mjs', import.meta.url));
 
 const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);

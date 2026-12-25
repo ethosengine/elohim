@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto';
 import { lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { askHousehold, householdProblem } from './household.mjs';
+import { askHousehold, HOUSEHOLD_LOST, householdProblem } from './household.mjs';
 import { namedEnv, runTop } from './suite-env.mjs';
 import {
   blobAt, checkLockVersions, closureDigest, copyClosure, copyWorkingTree,
@@ -258,7 +258,8 @@ export function stagedProblem(entries, dest) {
  * `household` asks the household a feature needs. The job cannot open the household's directory: it
  * is told each peer's name and loopback address in a file beside its view that it can only read, and it
  * reaches the peers over the network, which confinedArgv leaves open. The household is asked again
- * after the run, and the result names it only when the same peers answered both times.
+ * after the run, and the result names it only when the same peers answered both times. When they did
+ * not, whether the feature passed or failed, a carried run is told so in HOUSEHOLD_LOST and is no red.
  */
 export function runMeasure(gate, scratch, { node, view, carried, out, staged = () => null,
   problem = () => confinementProblem(scratch), household = null, write = text => process.stdout.write(text) }) {
@@ -268,11 +269,14 @@ export function runMeasure(gate, scratch, { node, view, carried, out, staged = (
   const differs = staged();
   if (differs) throw new Error('the staged view is not the commit\'s: ' + differs);
   if (open) write(`[measure] ${gate.project}: not confined on this device: ${open}\n`);
+  const lost = why => {
+    if (out) writeFileSync(join(out, HOUSEHOLD_LOST), why.slice(0, 500) + '\n');
+    throw new Error(why);
+  };
   const answering = when => {
     const asked = household();
     const why = householdProblem(asked);
-    if (why) throw new Error(`the household is ${why} (${when} the run)`);
-    return asked;
+    return why ? lost(`the household is ${why} (${when} the run)`) : asked;
   };
   const before = gate.measure.household ? answering('before') : null;
   if (before) {
@@ -281,10 +285,15 @@ export function runMeasure(gate, scratch, { node, view, carried, out, staged = (
     }) + '\n');
   }
   const report = join(scratch, 'out/report.json');
-  node(open ? [] : confinedArgv(scratch), gate.dir, '@cucumber/cucumber/bin/cucumber.js', '--profile', profile, '--format', 'json:' + report);
-  const passed = passedScenarios(JSON.parse(readFileSync(report, 'utf8')), scenarios);
   const answered = before && JSON.stringify(before.household);
-  if (before && JSON.stringify(answering('after').household) !== answered) throw new Error('the household changed during the run');
+  let passed;
+  try {
+    node(open ? [] : confinedArgv(scratch), gate.dir, '@cucumber/cucumber/bin/cucumber.js', '--profile', profile, '--format', 'json:' + report);
+    passed = passedScenarios(JSON.parse(readFileSync(report, 'utf8')), scenarios);
+  } finally {
+    // Its throw replaces the feature's own failure, which cucumber has already printed.
+    if (before && JSON.stringify(answering('after').household) !== answered) lost('the household changed during the run');
+  }
   const named = open ? '' : view ? '; view ' + view : '; view: working tree';
   write(`[measure] ${gate.project}: ${passed} scenario(s) passed${named}\n`);
   // A carrier's receipt names both; gate-runner.mjs gives the directory for a carried run only.

@@ -75,7 +75,7 @@
     },
     "genesis/agentic/bin/held-tool-watch": {
       "mode": "100755",
-      "sha256": "0ff01d5296e43cabdd62c2a4c747217e8a64b843a9f6441d4d3fe9f9ebfda44b",
+      "sha256": "e9e29e499e81f4b0d62c25b333f3ec3688379a8b5c3bfd5da5fb657ff7722428",
       "site": "held-tool watcher checked as governance input"
     },
     "genesis/agentic/bin/pool-lib.sh": {
@@ -270,7 +270,7 @@
     },
     "genesis/orchestrator/gate-typescript.mjs": {
       "mode": "100644",
-      "sha256": "aedbfe31c5070a74a248632f9f471854024d7632697f0393c1324e82ebebefcc",
+      "sha256": "4ffe125afa8bbf78e94b53a3c5c8ab861a10f54cfb8617a5cb000f1aefaf0164",
       "site": "isolated TypeScript and seeder compiler, validation and test dispatch; a measurement and its probe confined by /usr/bin/setpriv"
     },
     "genesis/orchestrator/gate-python.mjs": {
@@ -280,7 +280,7 @@
     },
     "genesis/orchestrator/gate-recipe-key.mjs": {
       "mode": "100644",
-      "sha256": "63af2c5ffffc7ae2e60a53cdd1397f1e2887c6bed94f2c3ddbad2a76ce441bad",
+      "sha256": "dc727fc8709024f05035d859d26883ec6cd81008b3a55d322829e72f816b79e0",
       "site": "typed recipe handoff; per-recipe programs are independently inventoried"
     },
     "genesis/orchestrator/gate-recipe-select.mjs": {
@@ -290,7 +290,7 @@
     },
     "genesis/orchestrator/gate-runner.mjs": {
       "mode": "100755",
-      "sha256": "ca445ff3e191ea81bc6b4b048af8a058929e701b05ecad6fe0b504dda5551f12",
+      "sha256": "dc0efcaa8c53399b4ca58948bf80d6dce4366d039741b2daa6ed4cb54d1eb85f",
       "site": "typed gate dispatch, tap, pool source at 756, style runner and measures"
     },
     "genesis/orchestrator/gate-rust-style-once.mjs": {
@@ -335,7 +335,7 @@
     },
     "genesis/orchestrator/household.mjs": {
       "mode": "100644",
-      "sha256": "20f4fbe7e5c532405eab7f8a8f2b469a95fbd000ce7b529960e8f9fc01e8128d",
+      "sha256": "85fbcb4469b63fdd0c7c7cf280b9ec713cec3693d789c1500e20868a60f5c4cd",
       "site": "the shape of a household name and the one call that asks whether a household runs"
     },
     "genesis/orchestrator/manifest-utils.mjs": {

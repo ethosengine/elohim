@@ -3186,7 +3186,8 @@ class HouseholdCarryTest(CarryWatchFixture):
 
         def old(argv, **kwargs):
             if "--missing" in argv:
-                return 2, "", "invalid arguments: --missing is not valid in intend carry mode\n"
+                # The whole line that the release before this field printed.
+                return 2, "", "epr flow: invalid arguments: unknown intend argument `--missing`\n"
             return real(argv, **kwargs)
         with mock.patch.object(self, "runner", old):
             _code, lines = self.run_watch()

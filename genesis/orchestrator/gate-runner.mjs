@@ -9,7 +9,7 @@ import { createHash } from 'crypto';
 import { resolve, dirname, basename, join, relative } from 'path';
 import { fileURLToPath } from 'url';
 import { loadManifests } from './manifest-utils.mjs';
-import { askHousehold, householdOf, householdProblem } from './household.mjs';
+import { askHousehold, HOUSEHOLD_LOST, householdOf, householdProblem } from './household.mjs';
 import { loadGateRegistry, MEASURE_PROJECTS } from './pipeline-registry.mjs';
 import { ciGlobMatch, projectsFromStale, staleSteps, walkGraph } from './graph-walker.mjs';
 import {
@@ -3022,10 +3022,12 @@ export function runProject(project, printOnly, namesOnly, {
   const unconfined = carried ? measureView({ projects: [project], env }) : null;
   if (unconfined?.level === 'REFUSED') return withoutVerdict(envelopeRefusedGate(unconfined.why));
   // So is the household a carried measurement needs: one that stopped since the carrier asked is no red.
+  // One that stops or changes later is found by the launcher, which says so in HOUSEHOLD_LOST (`lost` below).
   const absent = carried && RECEIPTS[project.name]?.household ? householdProblem(household(env.GATE_HOUSEHOLD_DIR)) : null;
   if (absent) return withoutVerdict(envelopeRefusedGate(`the household is ${absent}`));
   const corpusRun = Boolean(carried && RECEIPTS[project.name]);
   let corpus = null;
+  let lost = null;
 
   delete childEnv.GATE_CORPUS_RESULT;
   let suiteResult = null;
@@ -3046,6 +3048,8 @@ export function runProject(project, printOnly, namesOnly, {
       if (ran.result.status === 0 && !ran.tapped?.stopped) {
         try { corpus = { driver: receiptDriver(root, project.name), ...corpusReceipt(dir, project.name) }; }
         catch (error) { write('corpus receipt unavailable: ' + error.message + '\n'); }
+      } else if (RECEIPTS[project.name].household) {
+        try { lost = oneLine(receiptText(dir, HOUSEHOLD_LOST, 4096)); } catch { /* it ended for another reason */ }
       }
       return;
     }
@@ -3179,6 +3183,7 @@ export function runProject(project, printOnly, namesOnly, {
   });
   const { result, tapped } = ran;
   if (tapped?.stopped) return withoutVerdict(stoppedGate(tapped.stopped));
+  if (lost) return withoutVerdict(envelopeRefusedGate(lost));
   if (result.status === GATE_SLOT_BUSY_EXIT && ENVELOPE_LISTS[project.name] && !carriedNotRunFact(tapped, slotWait)) {
     // A declared envelope refused after the early check passed (the tests stage's own check in
     // suite-run.mjs, when a tool went away between them): NOT RUN, never a verdict, and for a carrier

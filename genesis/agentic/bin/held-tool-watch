@@ -4176,7 +4176,7 @@ class CarryWatch:
                                         self.grant, reason, self.store, missing=item)
         try:
             code, _, err = self.epr(argv(missing))
-            if missing and code == 2 and "--missing is not valid in intend carry mode" in (err or ""):
+            if missing and code == 2 and "unknown intend argument `--missing`" in (err or ""):
                 self.say(carry_line(miss, f"this device's epr is too old for the field: the decline does "
                                           f"not name {missing}"))
                 code, _, err = self.epr(argv(None))

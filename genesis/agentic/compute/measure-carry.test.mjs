@@ -2,9 +2,10 @@
 // Hermetic: the forge, the records, the clock and the run here are all stand-ins.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { tsGates } from "../../orchestrator/gate-typescript.mjs";
 import { answersTo, carriedFeatures, closedCause, judgeRow, liveIo, measure, presentCarriers, siblingEvents, waitSeconds, withMeshLease } from "./measure-carry.mjs";
@@ -151,11 +152,11 @@ test("a decline says what the carrier lacked, and only in the closed form", asyn
 });
 
 test("a household feature run here holds this device's mesh lease for the run alone, and does not start without a household", () => {
-  const go = ({ asked = { household: HOUSE, addresses: {} }, claim = { status: 0, stdout: "mesh: claimed by x" }, run = { status: 0 }, needs = true, env = {} } = {}) => {
+  const go = ({ asked = { household: HOUSE, addresses: {} }, who = { status: 0, stdout: "null\n" }, claim = { status: 0, stdout: "mesh: claimed by x" }, run = { status: 0 }, needs = true, env = {} } = {}) => {
     const acts = [];
     const spawn = (bin, args, options) => {
       if (bin === "git") return { status: 0, stdout: "/main/.git\n" };
-      if (bin.endsWith("/berth")) { acts.push(args.slice(0, 2).join(" ")); return args[0] === "claim" ? claim : { status: 0 }; }
+      if (bin.endsWith("/berth")) { if (args[0] === "who") return who; acts.push(args.slice(0, 2).join(" ")); return args[0] === "claim" ? claim : { status: 0 }; }
       acts.push(["run", args.at(-1), options.env.GATE_HOUSEHOLD_DIR ?? "none"].join(" "));
       if (run instanceof Error) throw run;
       return run;
@@ -176,14 +177,75 @@ test("a household feature run here holds this device's mesh lease for the run al
   assert.deepEqual(go({ claim: { status: 4, stderr: "no session" } }).acts, ["claim mesh", ran]);
   assert.deepEqual(go({ claim: { status: 3, stdout: "mesh held by session y" } }), { code: 3, acts: ["claim mesh"], dirs: [dir] });
   assert.deepEqual(go({ claim: { status: null, error: new Error("ENOENT") } }).code, 1);
+  for (const who of [{ status: 2, stderr: "berth: the lease file cannot be read" }, { status: 0, stdout: "" }]) {
+    assert.deepEqual(go({ who }), { code: 1, acts: [], dirs: [dir] }, "a holder that cannot be read is not claimed over");
+  }
   assert.deepEqual(go({ asked: { missing: ["household-peer-james"] } }), { code: 1, acts: [], dirs: [dir] });
   assert.deepEqual(go({ env: { MESH_DIR: "/else" } }).dirs, ["/else"]);
   assert.deepEqual(go({ needs: false }), { code: 0, acts: [`run ${PROJECT} none`], dirs: [] }, "a feature that needs none takes no lease");
 });
 
+// The real berth on a store of its own: its lease rules, with a session and a clock that the test gives.
+const BERTH = `import json, runpy, sys
+path, store, policy, session, now, *args = sys.argv[1:]
+berth = runpy.run_path(path)
+names = berth["main"].__globals__
+names["Berth"] = lambda **more: berth["Berth"](store, now=lambda: float(now), policy_path=policy, **more)
+names["resolve_session_identity"] = lambda: {"session": session, "ownerPid": None}
+sys.exit(names["_main"](["berth", *args]))`;
+
+test("a run here leaves a longer mesh lease of the same session as it is, and never ends one sooner", (t) => {
+  const repo = join(import.meta.dirname, "../../..");
+  const top = mkdtempSync(join(tmpdir(), "mesh-lease-"));
+  t.after(() => rmSync(top, { recursive: true, force: true }));
+  const start = Math.floor(Date.now() / 1000);
+  const world = (name) => {
+    const at = (session, now, ...args) => {
+      const run = spawnSync("python3", ["-c", BERTH, join(repo, "genesis/agentic/bin/berth"), join(top, name), join(repo, "genesis/agentic/pool-policy.json"),
+        session, String(now), ...args], { encoding: "utf8", timeout: 60_000,
+        env: { PATH: process.env.PATH, HOME: top, XDG_CONFIG_HOME: top, EPR_BIN: "/nonexistent-epr", BERTH_UNDER_TEST: "1", PYTHONDONTWRITEBYTECODE: "1",
+          ELOHIM_DEVICE_KEY_FILE: join(top, "no-device/key"), CLAUDE_CONFIG_DIR: top, CLAUDE_PROJECT_DIR: repo } });
+      return run;
+    };
+    const lease = (now) => JSON.parse(at("s1", now, "who", "mesh").stdout);
+    const terms = (now) => { const { holder, ttl_s, since, note } = lease(now) ?? {}; return { holder, ttl_s, since, note }; };
+    let during;
+    const measure = () => withMeshLease(repo, () => { during = lease(start); return 0; }, { spawn: (_bin, args) => at("s1", start, ...args), say: () => {} });
+    const claim = (now, ...more) => { const run = at("s1", now, "claim", "mesh", ...more); assert.equal(run.status, 0, run.stderr); };
+    return { at, lease, terms, measure, claim, during: () => during };
+  };
+
+  const lane = world("lane");
+  lane.claim(start - 60, "--class", "verify", "--ttl", "3600", "--note", "a longer lane");
+  const before = lane.terms(start);
+  assert.deepEqual(before, { holder: "s1", ttl_s: 3600, since: start - 60, note: "a longer lane" });
+  assert.equal(lane.measure(), 0);
+  assert.deepEqual(lane.terms(start), before);
+  assert.equal(lane.at("s2", start + 301, "claim", "mesh", "--class", "verify").status, 3, "another session cannot take it");
+
+  // One that would end during the run is renewed with its own length and note.
+  const ending = world("ending");
+  ending.claim(start - 1700, "--class", "verify", "--ttl", "1800", "--note", "a longer lane");
+  assert.equal(ending.measure(), 0);
+  assert.deepEqual(ending.terms(start), { holder: "s1", ttl_s: 1800, since: start, note: "a longer lane" });
+
+  // A daemon lease covers the run unchanged, another session's refuses it, and none is taken for the run alone.
+  const daemon = world("daemon");
+  daemon.claim(start - 60, "--class", "mesh", "--note", "the household");
+  assert.equal(daemon.measure(), 0);
+  assert.deepEqual(daemon.terms(start), { holder: "s1", ttl_s: null, since: start - 60, note: "the household" });
+  const other = world("other");
+  assert.equal(other.at("s2", start - 60, "claim", "mesh", "--class", "verify", "--ttl", "3600").status, 0);
+  assert.equal(other.measure(), 3);
+  assert.deepEqual([other.during(), other.terms(start).holder], [undefined, "s2"]);
+  const free = world("free");
+  assert.equal(free.measure(), 0);
+  assert.deepEqual([free.during().holder, free.during().ttl_s, free.lease(start)], ["s1", 300, null]);
+});
+
 test("a refused mesh lease is told with its holder", () => {
   const said = [];
-  const spawn = () => ({ status: 3, stdout: "mesh held by session y\n" });
+  const spawn = (_bin, args) => args[0] === "who" ? { status: 0, stdout: JSON.stringify({ holder: "y", class: "mesh", ttl_s: null }) } : ({ status: 3, stdout: "mesh held by session y\n" });
   assert.equal(withMeshLease("/r", () => assert.fail("must not run"), { spawn, say: (line) => said.push(line) }), 3);
   assert.deepEqual(said, ["not run here, the household is not free: mesh held by session y"]);
 });
