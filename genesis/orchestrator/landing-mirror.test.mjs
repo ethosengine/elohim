@@ -5,7 +5,7 @@ import { chmodSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { scratchDir, scratchRepo } from './landing-fixture.mjs';
-import { britRunner, mirror, twoAddresses } from './landing-mirror.mjs';
+import { britEnv, britRunner, mirror, twoAddresses } from './landing-mirror.mjs';
 import { git, gitEnv } from './suite-inventory.mjs';
 
 const REF = 'refs/heads/trial';
@@ -38,6 +38,14 @@ function world(t, at = 'A') {
   const racing = oid => args => { if (args[0] === 'push') setForge(oid); return britRunner(local)(args); };
   return { ...tips, dir, local, forge, repo, setForge, go, racing };
 }
+
+test('no setting of Git\'s own reaches brit, from this process or from a caller', t => {
+  process.env.GIT_DIR = '/elsewhere';
+  t.after(() => { delete process.env.GIT_DIR; });
+  const env = britEnv({ GIT_SSH_COMMAND: 'another', GIT_TERMINAL_PROMPT: '1', KEPT: 'yes' });
+  assert.deepEqual(Object.entries(env).filter(([name]) => name.startsWith('GIT_')).sort(), [['GIT_NO_REPLACE_OBJECTS', '1'], ['GIT_TERMINAL_PROMPT', '0']]);
+  assert.equal(env.KEPT, 'yes');
+});
 
 test('a forge at the local tip is left alone', t => {
   const { C, go, local } = world(t, 'C');

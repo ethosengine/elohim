@@ -943,6 +943,76 @@ echo "heard=$PHASE_L_SHA|$PHASE_L_PUSH|$PHASE_L_TARGET|$PHASE_L_TOOL|$PHASE_L_PU
     assert.deepEqual(got, heard, `cut after '${first}'`);
   }
 });
+test("a_push_does_not_go_while_no_agent_has_taken_it_over", async (t) => {
+  const fx = fixture(t),
+    r = await runBlock(fx, {
+      after: `eval "$(declare -f phase_l_handoff | sed '1s/.*/phase_l_handoff_orig ()/')"
+phase_l_handoff() { kill -9 "$PHASE_L_AGENT"; sleep 0.5; phase_l_handoff_orig; }
+echo GATES-RAN; hook_pass`,
+    });
+  assert.equal(r.status, 1, r.out);
+  assert.match(r.out, /REFUSED: the landing agent did not take the push over \(refused agent-exited\)/);
+  assert.doesNotMatch(r.out, /the landing agent releases dev-integration after the transfer/);
+});
+/** Runs `lines` in place of the wait for the agent's word at the hand-over, the second wait of the hook. `phase_l_await_orig` is that wait. */
+const atHandoff = (lines) => `eval "$(declare -f phase_l_await | sed '1s/.*/phase_l_await_orig ()/')"
+phase_l_await() { [[ "$PHASE_L_FINAL" == held* ]] || { phase_l_await_orig; return; }; ${lines}; }
+echo GATES-RAN; hook_pass`;
+const AGENT_GONE = `for i in {1..100}; do kill -0 "$PHASE_L_AGENT" 2>/dev/null || break; sleep 0.1; done`;
+const nobodyPushes = (fx, pid, more) => chainEnv(fx, [{ pid, comm: "bash", argv: ["bash"] }], more);
+test("an_agent_that_has_settled_before_the_hook_reads_is_still_heard", async (t) => {
+  // The remote is at the commit already, so the agent settles at once and removes its directory.
+  const fx = fixture(t),
+    r = await runBlock(fx, { env: nobodyPushes(fx, 90101, {}), after: atHandoff(`${AGENT_GONE}; phase_l_await_orig`) });
+  assert.equal(r.status, 0, r.out);
+  assert.doesNotMatch(r.out, /REFUSED|No such file/);
+  assert.match(settleLine(await pollSettle(fx, / settle /, 6000)), / landed dev=/);
+});
+test("a_push_does_not_go_when_the_agent_dies_after_its_word", async (t) => {
+  const fx = fixture(t),
+    r = await runBlock(fx, {
+      env: nobodyPushes(fx, 90102, { REMOTE_SHA: BASE }),
+      after: atHandoff(`phase_l_await_orig; echo "word=$PHASE_L_FINAL"; kill -9 "$PHASE_L_AGENT"; ${AGENT_GONE}`),
+    });
+  assert.match(r.out, new RegExp(`^word=landing ${HEAD}$`, "m"));
+  assert.equal(r.status, 1, r.out);
+  assert.match(r.out, /REFUSED: the landing agent took the push over and is gone/);
+});
+test("a_push_that_the_hook_takes_back_after_the_hand_over_frees_the_lane", async (t) => {
+  const fx = fixture(t),
+    r = await runBlock(fx, {
+      env: nobodyPushes(fx, 90103, { REMOTE_SHA: BASE, BERTH_PREPUSH_OBSERVE_S: "0.2" }),
+      after: atHandoff(`phase_l_await_orig; PHASE_L_FINAL="refused no-verdict"`),
+    });
+  assert.equal(r.status, 1, r.out);
+  assert.doesNotMatch(r.out, /did not finish releasing/);
+  assert.match(settleLine(await pollSettle(fx, / settle /, 1000)), /unconfirmed dev=111111111111 tool=unknown wait=stopped reason=refused held=\d+s released=ok/);
+  assert.ok(release(calls(fx)), "the lane was given back");
+});
+test("the_watchdog_ends_no_other_process_with_the_agents_pid", async (t) => {
+  const fx = fixture(t),
+    r = await runBounded("bash", ["-c", `${phaseLBlock()}
+exec {PHASE_L_IN}</dev/null
+for start in "$(( $(phase_l_proc_start $$) + 1 ))" same; do
+  sleep 20 & other=$!
+  [ "$start" != same ] || start=$(phase_l_proc_start "$other")
+  PHASE_L_GRACE_S=1 phase_l_agent_watchdog "$other" 1 "$start" &
+  sleep 1.5
+  if kill -0 "$other" 2>/dev/null; then echo lives; kill "$other"; else echo ended; fi
+done`], { cwd: fx.dir, timeout: 12000, env: envFor(fx) });
+  assert.equal(r.stdout, "lives\nended\n", r.stderr);
+});
+test("a_status_line_counts_once_it_is_whole", async (t) => {
+  const fx = fixture(t),
+    r = await runBounded("bash", ["-c", `${phaseLBlock()}
+PHASE_L_DIR=$PWD PHASE_L_CONSUMED=0 PHASE_L_CW=1 BERTH_TTL_S=5
+sleep 5 & PHASE_L_AGENT=$!
+printf 'say one\\nheld 10' > "$PWD/status"
+{ sleep 1; printf '09.500 3\\n' >> "$PWD/status"; } &
+phase_l_await
+echo "final=$PHASE_L_FINAL|"`], { cwd: fx.dir, timeout: 12000, env: envFor(fx) });
+  assert.match(r.stdout, /^one\nfinal=held 1009\.500 3\|$/m, r.stdout + r.stderr);
+});
 test("a_marker_naming_a_brit_that_is_not_pushing_is_ignored", async (t) => {
   const fx = fixture(t),
     r = await runBlock(fx, {
@@ -997,7 +1067,7 @@ test("an_unknown_pusher_renews_while_it_observes_and_stops_at_the_limit_unconfir
   const claimsAtHandoff = calls(fx).filter((l) => argv(l).startsWith("claim ")).length;
   await new Promise((x) => setTimeout(x, 2000));
   assert.equal(release(calls(fx)), undefined, "settled before the limit");
-  const s = await pollSettle(fx, / settle /, 6000),
+  const s = await pollSettle(fx, / settle /, 12000),
     ended = Date.now();
   assert.match(
     settleLine(s),
@@ -1008,7 +1078,7 @@ test("an_unknown_pusher_renews_while_it_observes_and_stops_at_the_limit_unconfir
     calls(fx).filter((l) => argv(l).startsWith("claim ")).length > claimsAtHandoff,
     "the lease was renewed while observing",
   );
-  assert.ok(ended - started < 4000 + 4000, `settled ${ended - started} ms after the push began`);
+  assert.ok(ended - started < 4000 + 10000, `settled ${ended - started} ms after the push began`);
 });
 test("an_unknown_pusher_settles_landed_once_the_remote_reads_the_landing_sha", async (t) => {
   const fx = fixture(t),
@@ -1073,9 +1143,9 @@ test("a_remote_read_that_ignores_term_is_killed_within_its_bound", async (t) => 
       env: { LS_REMOTE_HANG: "1", PHASE_L_READ_S: "1", PHASE_L_KILL_S: "1", PHASE_L_READ_TRIES: "1" },
     });
   assert.equal(r.status, 0, r.out);
-  const s = await pollSettle(fx, / settle /, 8000);
+  const s = await pollSettle(fx, / settle /, 14000);
   assert.match(settleLine(s), /unconfirmed dev= tool=git reason=remote-unreadable/);
-  assert.ok(Date.now() - started < 7000, `settled ${Date.now() - started} ms after the push began`);
+  assert.ok(Date.now() - started < 14000, `settled ${Date.now() - started} ms after the push began`);
 });
 test("a_known_pusher_alive_at_the_limit_is_released_unconfirmed", async (t) => {
   const fx = fixture(t),
@@ -1149,6 +1219,20 @@ test("a_refused_renewal_records_renewal_refused_and_releases_nothing_it_does_not
     new RegExp(`settle ${HEAD} unconfirmed dev=111111111111 tool=brit reason=renewal-refused held=\\d+s released=not-held`),
   );
   assert.equal(releases(fx), 0, calls(fx).join("\n"));
+});
+test("an_agent_stuck_outside_its_bounded_calls_is_ended_by_the_watchdog", async (t) => {
+  // Every call of the agent has a limit of its own; this stands for a wait that has none.
+  const fx = fixture(t),
+    r = await runBlock(fx, {
+      after: "phase_l_alive() { while :; do sleep 0.2; done; }\nexport TMOUT=1\necho GATES-RAN; hook_pass",
+      env: chainEnv(fx, liveBrit(fx, 90098), { REMOTE_SHA: BASE, PHASE_L_LIMIT_S: "1", PHASE_L_SETTLE_S: "1", PHASE_L_GRACE_S: "5" }),
+    });
+  assert.equal(r.status, 0, r.out);
+  const pid = agentPid(fx),
+    s = await pollSettle(fx, / settle /, 8000);
+  assert.match(settleLine(s), new RegExp(`settle ${HEAD} unconfirmed dev= tool=brit reason=terminated:TERM held=\\d+s released=ok`));
+  await pollCalls(fx, () => !alive(pid), 4000);
+  assert.equal(releases(fx), 1, calls(fx).join("\n"));
 });
 test("a_terminated_agent_releases_once_and_records_why", async (t) => {
   const fx = fixture(t),

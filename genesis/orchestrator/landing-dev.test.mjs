@@ -22,10 +22,10 @@ const BERTH = `
 const [verb, ...args] = process.argv.slice(2);
 const now = Date.now() / 1000;
 let lease = state.lease;
-const end = (code, text) => { if (text) (code ? process.stderr : process.stdout).write(text + '\\n'); process.exit(code); };
+const end = (code, text) => { if (text) (code && !text.startsWith('{') ? process.stderr : process.stdout).write(text + '\\n'); process.exit(code); };
 if (verb === 'capabilities' && state.broken) { process.stdout.write('verbs: claim claim-expect who\\n'); end(1, 'berth: it broke'); }
 if (verb === 'capabilities') end(0, 'holder_kinds: grant session\\nverbs: claim ' + (state.old ? '' : 'claim-expect ') + 'who');
-if (verb === 'session-show') { log('berth show'); if (state.slowShow) { save({ slowShow: 0 }); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, state.slowShow); } if (state.blind) end(1, 'berth: the store did not answer'); end(0, JSON.stringify({ mooring: { session: state.forge }, leases: lease?.holder === 'me' ? { 'dev-integration': lease } : {} })); }
+if (verb === 'session-show') { log('berth show'); if (state.slowShow) { save({ slowShow: 0 }); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, state.slowShow); } if (state.blind) end(1, 'berth: the store did not answer'); end(state.fails ?? 0, JSON.stringify({ mooring: { session: state.forge }, leases: lease?.holder === 'me' ? { 'dev-integration': lease } : {} })); }
 if (verb === 'release') {
   if (state.vanished) { log('berth release'); end(0, 'dev-integration: was not held by me'); }
   if (state.keeps) { log('berth release'); end(1, 'berth: the store did not answer'); }
@@ -55,6 +55,8 @@ if (lease && lease.holder !== 'me') end(3, 'dev-integration: REFUSED — held by
 const note = args.includes('--note') ? args[args.indexOf('--note') + 1] : lease?.note ?? null;
 const mine = { holder: 'me', note, claimed_at: lease?.claimed_at ?? Math.round(now * 1000) / 1000, since: now, ttl_s: 600 };
 save({ lease: mine });
+// The lease is written, and the answer comes late. The claim after that one can stall.
+if (state.late) { const wait = state.late; save({ late: 0, lateAt: now * 1000, stall: state.stallNext ?? 0 }); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, wait); }
 if (state.silent) end(3, 'dev-integration: REFUSED — unconfirmed: did:key:z last seen 9m ago — override on the record\\n  override_at_ms= claimed_at=' + mine.claimed_at);
 if (state.jump === 'claim') fs.writeFileSync(state.jumped, '');
 // Berth takes this word from what it had seen before the lease was written.
@@ -511,6 +513,32 @@ test('a renewal that berth does not answer does not keep the push going for long
   assert.ok(Date.now() - start < 25_000, 'the hook was not waited for');
 });
 
+test('what berth shows of the session does not count when berth itself failed', async t => {
+  const { A, go, set, tips } = world(t);
+  set({ fails: 1 });
+  const w = await go();
+  assert.deepEqual([w.state, tips(), asked(w, 'berth claim')], ['stopped', [A, A], 0], w.err);
+  assert.match(w.why, /berth finds no session for this process/);
+});
+
+test('a lease is as old as the question for it, not as the answer', async t => {
+  const first = world(t);
+  first.set({ late: 4000 });
+  const w = await first.go({ env: { BERTH_PREPUSH_TTL_S: '3' } });
+  assert.deepEqual([w.state, first.tips()], ['stopped', [first.A, first.A]], w.err);
+  assert.match(w.why, /the lane was not given: the other devices have heard of no renewal for the whole time of the lease/);
+
+  // Asked for after 3 s and answered 5 s later; the next one is never answered. It ends 9 s after the question.
+  const { dir, go, hook, read, set } = world(t);
+  const began = join(dir, 'began');
+  hook(`: > '${began}'; sleep 40`);
+  const later = await go({ env: { BERTH_PREPUSH_TTL_S: '9' }, during: async () => { await until(() => existsSync(began)); set({ late: 5000, stallNext: 30_000 }); } });
+  const age = Date.now() - read().lateAt;
+  assert.equal(later.state, 'not-on-forge', later.err);
+  assert.match(later.why, /the other devices have heard of no renewal/);
+  assert.ok(age >= 8500 && age < 13_000, `the push was ended ${age} ms after the question`);
+});
+
 test('the last yes needs berth to count the lease, and waits for it a while', async t => {
   const wait = [1, 'dev-integration: WAITING — unconfirmed'];
   for (const [checks, state, asks] of [[[wait], 'landed', 4], [[[3, 'dev-integration: REFUSED — held by you']], 'not-on-forge', 2]]) {
@@ -589,6 +617,20 @@ function onPush({ bin, program }, lines) {
   program(join(bin, 'brit'), `#!/bin/bash\ncase " $* " in *' push '*) ${lines};; esac\nexec '${real}' "$@"\n`);
 }
 
+test('a last word of our own hook that is cut off is not taken for a no', async t => {
+  for (const said of ['[landing-push] yes 12', '[landing-push] ', '[landing-pu']) {
+    for (const arrives of [false, true]) {
+      const w = world(t);
+      onPush(w, `${arrives ? `/usr/bin/env git --git-dir='${w.forge}' update-ref ${DEV} ${w.C}; ` : ''}printf '\\n${said}' >&2; exit 1`);
+      const done = await w.go();
+      assert.deepEqual([done.code, done.state, w.tips()], [4, 'unknown', [w.C, arrives ? w.C : w.A]], `${said} ${arrives}: ${done.err}`);
+    }
+  }
+  const w = world(t);
+  onPush(w, `printf '\\n[landing-push] no: the lane is go' >&2; exit 1`);
+  assert.equal((await w.go()).state, 'not-on-forge');
+});
+
 test('a push that ran without our own hook is on the forge and is not called landed', async t => {
   const w = world(t);
   onPush(w, 'set -- "$@" --no-verify');
@@ -598,11 +640,17 @@ test('a push that ran without our own hook is on the forge and is not called lan
   assert.match(readFileSync(join(w.root, '.git/landing/settle.log'), 'utf8'), / unconfirmed dev=\w+ tool=brit reason=ungated held=\d+s released=ok\n$/);
 });
 
+/** The heading under which the hook says what became of the gates. */
+const told = verdict => `echo =====; echo "  PRE-PUSH GATE: ${verdict} (4s)"; echo =====`;
+
 test('a refusal of the worktree\'s hook is told with its reason, and a red gate not with the same command', async t => {
   for (const [body, why, again] of [
-    ['echo "  Failed: eprfs orchestrator"; exit 1', /Nothing was pushed: the gates of this device failed: eprfs orchestrator\..*ask the steward/, false],
+    [`${told('FAILED')}; echo "  Failed: eprfs orchestrator"; exit 1`, /Nothing was pushed: the gates of this device failed: eprfs orchestrator\..*ask the steward/, false],
     ['echo "[pre-push] REFUSED: an earlier one" >&2; echo "[pre-push] REFUSED: the lane is held by you" >&2; echo later; exit 3', /Nothing was pushed: the worktree's hook refused: the lane is held by you\./, true],
-    ['echo "  Not run: another push holds the slot"; exit 1', /Nothing was pushed: the worktree's hook refused: another push holds the slot\./, true],
+    // A gate that passed had printed such a line.
+    [`echo "  Failed: 0 of 12"; ${told('ALL CLEAR')}; echo "[pre-push] REFUSED: the lane is held by you" >&2; exit 1`, /Nothing was pushed: the worktree's hook refused: the lane is held by you\./, true],
+    [`echo "  Failed: 0 of 12"; echo "[pre-push] REFUSED: the lane is held by you" >&2; exit 1`, /Nothing was pushed: the worktree's hook refused: the lane is held by you\./, true],
+    [`${told('NOT RUN')}; echo "  Not run: another push holds the slot"; exit 1`, /Nothing was pushed: the worktree's hook refused: another push holds the slot\./, true],
     ['echo "[pre-push] REFUSED: red before the gates: doc-cut (above)." >&2; exit 1', /Nothing was pushed: the worktree's hook refused: red before the gates: doc-cut.*ask the steward/, false],
     ['echo "[pre-push] REFUSED: red" >&2; exit 1', /Nothing was pushed: the worktree's hook refused: red\..*ask the steward/, false],
     ['echo "[pre-push] RED doc-cut: a document was cut" >&2; exit 1', /Nothing was pushed: a check of this device failed: doc-cut: a document was cut.*ask the steward/, false],

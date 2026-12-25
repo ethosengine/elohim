@@ -134,6 +134,11 @@ const OID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const NAMES = ['worktree', 'remote', 'lander', 'grant', 'predecessor', 'candidate'];
 /** How a line of our own hook begins. */
 export const SAID = '[landing-push] ';
+/** Whether what was heard ends inside the last word of our own hook, and that word can have been its yes. */
+const cutShort = heard => {
+  const last = heard.slice(heard.lastIndexOf('\n') + 1);
+  return last !== '' && (SAID.startsWith(last) || (last.startsWith(SAID) && !last.startsWith(`${SAID}no: `)));
+};
 export const tail = text => String(text ?? '').trim().split('\n').filter(Boolean).slice(-3).join(' | ').slice(0, 600);
 
 /** The signals that end a run, and the exit of a program that one of them ended. */
@@ -316,7 +321,8 @@ function openLane({ root, candidate, stop, say }) {
   let theirs = false; // whether another claim of this session came before our first one
   let before = null; // the time of a claim that the session had made already
   let token = null; // the time of the claim that holds the lane
-  let sure = Date.now(); // when a renewal last went well
+  let sure = Date.now(); // when the renewal was asked for that last went well
+  let since = sure; // when the claim was asked for that berth last agreed to
   let counted = Infinity; // when berth last counted it, while a push is watched
   let known = false; // whether a claim of this run told its time. From then on another time means that it was lost
   let mine = false; // whether the lane was held once
@@ -331,7 +337,7 @@ function openLane({ root, candidate, stop, say }) {
   const lose = why => { held = false; if (!lost.signal.aborted) lost.abort(why); return { status: null, out: '', err: lost.signal.reason }; };
   /** Whether a yes is missing for too long. An answer that comes after that, as when this device slept, is too late. */
   const overdue = () => {
-    if (Date.now() > sure + ttl * 1000) lose('the other devices have heard of no renewal for the whole time of the lease');
+    if (Date.now() >= sure + ttl * 1000) lose('the other devices have heard of no renewal for the whole time of the lease');
     else if (Date.now() > counted + PATIENCE_MS) lose(`berth has not said for ${PATIENCE_MS / 1000} seconds that the lane counts on all devices`);
     return lost.signal.aborted;
   };
@@ -352,6 +358,8 @@ function openLane({ root, candidate, stop, say }) {
     // Once the lane is lost, nothing waits for its renewal.
     // Berth itself refuses any other claim of this session than the one that is meant, under the lock that writes it.
     const fresh = marks && !known;
+    // Berth counts the lease from some time after this. From its answer on would be too long: it can come late.
+    const sent = Date.now();
     const r = await berth(['claim', LANE, '--class', 'verify', '--ttl', String(ttl), '--offline-ok', '--expect', fresh ? 'none' : token, ...(fresh ? ['--note', `${NOTE} ${candidate}`] : [])], { cwd: root, stop: lost.signal });
     const at = /claimed_at=(\d+(?:\.\d+)?)/.exec(r.out + r.err)?.[1] ?? token;
     if (known && Number(at) !== Number(token)) return lose(lostLease({ claimed_at: at }, token));
@@ -367,7 +375,8 @@ function openLane({ root, candidate, stop, say }) {
     // Berth keeps a renewed lease that it could not announce to the other devices, and so does the hook.
     held = r.status === 0 || (r.status === 1 && r.err.includes(`${LANE}: renewed here, but `));
     due = Date.now() + period;
-    if (mine && r.status === 0) { if (overdue()) return lose(); sure = Date.now(); }
+    if (r.status === 0) since = sent;
+    if (mine && r.status === 0) { if (overdue()) return lose(); sure = since; if (overdue()) return lose(); }
     if (!held && mine) {
       if (fenced(r) || taken(r)) return lose(words(r));
       // A renewal can fail for a moment and leave the lease as it is.
@@ -432,7 +441,8 @@ function openLane({ root, candidate, stop, say }) {
       held = held && counts;
       if (!held) return `the lane was not given: ${words(r)}`;
       mine = true;
-      sure = Date.now();
+      sure = since;
+      if (overdue()) return `the lane was not given: ${lost.signal.reason}`;
       timer = setInterval(() => { if (!overdue() && Date.now() >= due) renew(); }, Math.min(1000, period));
     },
     /** Asks for it once more, now. */
@@ -466,7 +476,7 @@ function openLane({ root, candidate, stop, say }) {
       if (theirs) return `not held: ${lost.signal.reason}`;
       if (leave && mine) {
         const r = await claim();
-        return held ? `kept until ${new Date(Date.now() + ttl * 1000).toISOString()}` : `${lost.signal.aborted ? 'not held any more' : 'not renewed, it ends with its lease'}: ${words(r)}`;
+        return held ? `kept until ${new Date(since + ttl * 1000).toISOString()}` : `${lost.signal.aborted ? 'not held any more' : 'not renewed, it ends with its lease'}: ${words(r)}`;
       }
       if (!token) {
         // A claim that was ended before it answered may have written its lease.
@@ -738,7 +748,7 @@ export async function land({ root, worktree, remote, lander, grant, predecessor,
     if (has) {
       leave = false;
       const ours = push.err.includes(`${SAID}yes ${yes}\n`);
-      const heard = push.err.includes(`\n${SAID}`);
+      const heard = push.err.includes(`\n${SAID}`) && !cutShort(push.err);
       const refusedHere = push.status !== 0 && heard && !ours;
       // A no that came after the last yes, and before a timed question. brit may have waited for others in between.
       if (!late && !refusedHere) late = await barred(asked, 'a person has to know that it did', AbortSignal.timeout(60_000));
@@ -753,7 +763,8 @@ export async function land({ root, worktree, remote, lander, grant, predecessor,
       return ours ? end('landed', missed, further()) : end('ungated', 'the push went through, and our own hook did not say yes: no gate and no last question is known to have run', missed, further());
     }
     const [, noWhy, noCure] = push.err.split('\n').findLast(text => text.startsWith(`${SAID}no: `))?.match(/no: (.*?)(?:\. Next: (.*))?$/) ?? [];
-    const sent = push.err.includes(`${SAID}yes ${yes}\n`);
+    const half = cutShort(push.err);
+    const sent = push.err.includes(`${SAID}yes ${yes}\n`) || half;
     const why = [
       late ? late[0] : stop.aborted ? `The push was ended by ${stop.reason}` : push.status === 0 ? `The push reported success${has === false ? ', but the forge does not have it' : ''}` : noWhy ? `Nothing was pushed: ${noWhy}` : `${sent ? 'brit did not confirm the push' : 'The push did not go through'}: ${tail(push.err || push.out)}`,
       rebased,
@@ -761,7 +772,7 @@ export async function land({ root, worktree, remote, lander, grant, predecessor,
     ].filter(Boolean).join('; ');
     const here = tipHere();
     if (sent && (!answer.forge || answer.forge === predecessor)) {
-      return end('unknown', why, `our own hook had said yes, so the commit can have been sent, and the forge can still take it. dev here is at ${here ?? 'a commit that could not be read'}, and on the forge it is ${answer.forge ? `at ${answer.forge}` : 'not known'}. Wait some minutes and read both again. If the forge is at the predecessor then, and dev here at the candidate: ${late?.[1] || SAME}. Nobody should move dev back here by hand`);
+      return end('unknown', why, `our own hook ${half ? 'was cut off in its last word, which can have been a yes' : 'had said yes'}, so the commit can have been sent, and the forge can still take it. dev here is at ${here ?? 'a commit that could not be read'}, and on the forge it is ${answer.forge ? `at ${answer.forge}` : 'not known'}. Wait some minutes and read both again. If the forge is at the predecessor then, and dev here at the candidate: ${late?.[1] || SAME}. Nobody should move dev back here by hand`);
     }
     if (here !== candidate && !goneOn(here)) return end('unknown', why, `dev here is not at the candidate any more: it is at ${here ?? 'a commit that could not be read'}. Look at it before anything else`);
     return ahead(why, late ? late[1] : stop.aborted ? undefined : noCure);

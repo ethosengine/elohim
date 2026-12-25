@@ -765,11 +765,11 @@ phase_l_agent_check() {
 
 # The hard deadline, enforced from outside: TERM the agent when it is passed (its trap then releases
 # once), and KILL it PHASE_L_GRACE_S (100) later. Restarted with the new deadline at the hand-over.
-phase_l_agent_watchdog() { # agent pid, deadline (unix s)
-  local agent=$1 at=$2 sig=TERM
+phase_l_agent_watchdog() { # agent pid, deadline (unix s), its start time (a reused pid is another process)
+  local agent=$1 at=$2 start=${3-} sig=TERM
   trap - EXIT TERM INT HUP
   exec {PHASE_L_IN}<&- </dev/null >/dev/null 2>&1
-  while kill -0 "$agent" 2>/dev/null; do
+  while kill -0 "$agent" 2>/dev/null && [ "$(phase_l_proc_start "$agent")" = "$start" ]; do
     if [ "$(date +%s)" -ge "$at" ]; then
       kill -"$sig" "$agent" 2>/dev/null
       [ "$sig" = TERM ] || exit 0
@@ -782,7 +782,8 @@ phase_l_agent_watchdog() { # agent pid, deadline (unix s)
 phase_l_agent_watch() { # deadline: (re)start the watchdog on this agent
   [ -z "$PHASE_L_WATCHDOG" ] || kill "$PHASE_L_WATCHDOG" 2>/dev/null
   PHASE_L_DEADLINE=$1
-  phase_l_agent_watchdog "$BASHPID" "$1" &
+  local agent=$BASHPID # read here: the background child would expand $BASHPID to its own pid
+  phase_l_agent_watchdog "$agent" "$1" "$(phase_l_proc_start "$agent")" &
   PHASE_L_WATCHDOG=$!
 }
 
@@ -880,6 +881,17 @@ phase_l_agent_listen() {
   fi
   PHASE_L_WHY="hook gone" # EOF: every writer closed
   return 2
+}
+
+# After the hand-over: 0 when the hook has taken the push back (PHASE_L_WHY set), so nothing is pushed.
+# The hook's end is the ordinary case then, and says nothing.
+phase_l_agent_taken_back() {
+  local line
+  [ -z "$PHASE_L_DEAF" ] || return 1
+  read -r -t 0 -u "$PHASE_L_IN" || return 1
+  read -r -u "$PHASE_L_IN" line || { PHASE_L_DEAF=1; return 1; }
+  [[ "$line" == release\ * ]] || return 1
+  PHASE_L_WHY="${line#release }"
 }
 
 # What berth's last answer said of the override (backlog row 224): which devices the claim waits on
@@ -1063,13 +1075,15 @@ phase_l_agent_end() { # what happened, optional confirmed landing; runs once
     "$held_s" "$released"
   phase_l_reexec_after "${2:-}"
   # Before a hand-over the hook still reads the verdict from this directory and removes it itself.
-  [ -z "$PHASE_L_SHA" ] || rm -rf "$PHASE_L_AGENT_DIR"
+  # After one it holds the status file open, so this line is read there even when the file is gone.
+  [ -z "$PHASE_L_SHA" ] || { printf 'settled %s\n' "${2:-no}" >>"$PHASE_L_STATUS"; rm -rf "$PHASE_L_AGENT_DIR"; }
   [ -z "$PHASE_L_WATCHDOG" ] || kill "$PHASE_L_WATCHDOG" 2>/dev/null
 }
 
 phase_l_agent() { # dir, session, for whom
   local rc principal out now remote result
   set +m # the hook forked this agent under job control; its own children need none
+  unset TMOUT # an inherited one would put a time limit on every read
   # Ubuntu ships GNU timeout as gnutimeout alongside uutils. Its group KILL
   # closes pipes inherited by a TERM-ignoring grandchild before the lease deadline.
   PHASE_L_TIMEOUT=$(command -v gnutimeout || command -v gtimeout || command -v timeout)
@@ -1078,6 +1092,7 @@ phase_l_agent() { # dir, session, for whom
   PHASE_L_FOR=$3
   PHASE_L_CA=""
   PHASE_L_WHY=""
+  PHASE_L_DEAF=""
   PHASE_L_SHA=""
   PHASE_L_TOOL=""
   PHASE_L_PUSH_AT=""
@@ -1165,6 +1180,7 @@ phase_l_agent() { # dir, session, for whom
   local limit
   limit=$(($(date +%s) + ${PHASE_L_LIMIT_S:-3600}))
   phase_l_agent_watch $((limit + ${PHASE_L_SETTLE_S:-120}))
+  printf 'landing %s\n' "$PHASE_L_SHA" >>"$PHASE_L_STATUS" # the hook lets the push go only after this
   if [ "$PHASE_L_TOOL" = unknown ]; then
     phase_l_agent_observe "$limit"
     return
@@ -1175,6 +1191,7 @@ phase_l_agent() { # dir, session, for whom
   # it is then recorded as unconfirmed, never as did-not-land.
   local why=""
   while phase_l_alive "$PHASE_L_PUSH" "$PHASE_L_PUSH_AT"; do
+    phase_l_agent_taken_back
     [ -z "$PHASE_L_WHY" ] || { why=$PHASE_L_WHY; break; }
     [ "$(date +%s)" -lt "$limit" ] || { why=limit; break; }
     sleep 0.5
@@ -1259,6 +1276,7 @@ phase_l_agent_settle() { # "tool=… [wait=…]", exited | reason-when-not-lande
 phase_l_agent_observe() { # limit
   local now left why=""
   while :; do
+    phase_l_agent_taken_back
     [ -z "$PHASE_L_WHY" ] || { why=$PHASE_L_WHY; break; }
     now=$(date +%s)
     [ "$now" -lt "$1" ] || break
@@ -1285,14 +1303,23 @@ phase_l_agent_observe() { # limit
 
 # ---- the hook's side ----
 
+# Where the hook reads what the agent says: the file it opened, from its beginning, also when an agent
+# that has settled has removed it.
+phase_l_heard() {
+  local open=/proc/self/fd/${PHASE_L_HEAR:-none}
+  if [ -r "$open" ]; then cat "$open"; else cat "$PHASE_L_DIR/status"; fi 2>/dev/null
+}
+
 phase_l_await() { # print the agent's lines until its verdict; PHASE_L_FINAL = that verdict
   local lines i alive bound
   bound=$(($(date +%s) + BERTH_TTL_S + 2 * (PHASE_L_CW + 1) + 120))
   while :; do
     alive=1
     kill -0 "$PHASE_L_AGENT" 2>/dev/null || alive=""
-    mapfile -t lines <"$PHASE_L_DIR/status" 2>/dev/null || lines=()
+    mapfile lines < <(phase_l_heard)
     for ((i = PHASE_L_CONSUMED; i < ${#lines[@]}; i++)); do
+      [[ "${lines[i]}" == *$'\n' ]] || break # the agent is still writing it
+      lines[i]=${lines[i]%$'\n'}
       PHASE_L_CONSUMED=$((i + 1))
       case "${lines[i]}" in
         say\ *) printf '%s\n' "${lines[i]#say }" ;;
@@ -1380,7 +1407,7 @@ phase_l_claim() {
   if ! PHASE_L_DIR=$(mktemp -d) || ! mkfifo "$PHASE_L_DIR/fifo" || ! : >"$PHASE_L_DIR/status"; then
     phase_l_refuse "[pre-push] REFUSED: could not prepare the landing agent's channel (mktemp/mkfifo). Your gates are recorded."
   fi
-  exec {PHASE_L_FD}<>"$PHASE_L_DIR/fifo"
+  exec {PHASE_L_FD}<>"$PHASE_L_DIR/fifo" {PHASE_L_HEAR}<"$PHASE_L_DIR/status"
   session="pre-push-${HOOK_OWNER_PID}-${EPOCHREALTIME//./}-$RANDOM"
   set -m
   phase_l_agent "$PHASE_L_DIR" "$session" "$whom" </dev/null >>"$PHASE_L_LOG" 2>&1 &
@@ -1637,6 +1664,14 @@ phase_l_handoff() {
   phase_l_pusher
   printf 'land %s %s %s %s %s\n' "${PHASE_L_LAND_SHA:-none}" "${PHASE_L_PUSH_PID:--}" "$PHASE_L_LAND_TARGET" \
     "$PHASE_L_PUSH_TOOL" "${PHASE_L_PUSH_START:--}" >&"$PHASE_L_FD"
+  # This process holds the FIFO open itself, so a write says nothing of a reader. Without the agent's
+  # own word nobody may be there to keep the lane while the push transfers.
+  phase_l_await
+  [ "$PHASE_L_FINAL" = "landing ${PHASE_L_LAND_SHA:-none}" ] ||
+    phase_l_refuse "[pre-push] REFUSED: the landing agent did not take the push over (${PHASE_L_FINAL}). Your gates are recorded; push again."
+  # Its word can outlive it. Then the lane is free, and the push may go only when nothing is left to push.
+  kill -0 "$PHASE_L_AGENT" 2>/dev/null || phase_l_heard | grep -qx 'settled landed' ||
+    phase_l_refuse "[pre-push] REFUSED: the landing agent took the push over and is gone, so nobody holds dev-integration for it (log: $PHASE_L_LOG). Your gates are recorded; push again."
   PHASE_L_DONE=handed
   echo "[pre-push] Phase L: dev-integration held $(($(date +%s) - PHASE_L_HELD_AT))s"
   echo "[pre-push] Phase L: landing ${PHASE_L_LAND_SHA:0:12} on ${PHASE_L_BASE:0:12} as a fast-forward; the landing agent releases dev-integration after the transfer (log: $PHASE_L_LOG)"
