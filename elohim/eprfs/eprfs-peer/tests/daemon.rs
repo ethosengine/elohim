@@ -3245,8 +3245,18 @@ async fn a_restart_under_rules_that_admit_a_refused_leaf_relists_it() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_restart_on_a_replaced_log_brings_a_siblings_stop_back() {
     let mut s = skewed();
-    let (daemon_a, daemon_b, _verdict) = refused_under_narrow_rules(&mut s).await;
+    let (daemon_a, daemon_b, verdict) = refused_under_narrow_rules(&mut s).await;
     let b_did = s.b.did.clone();
+    // A announces its refusal before it folds the stop. Announced later, the head would count the
+    // stop, and the lost log would then lack a record that A announced.
+    eventually("B sees the refusal of its verdict", || {
+        s.side_b
+            .table()
+            .devices
+            .get(&s.a.did)
+            .is_some_and(|head| head.nack.contains(&verdict.to_string()))
+    })
+    .await;
     let halt = s
         .side_b
         .checkout
