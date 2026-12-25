@@ -3309,14 +3309,14 @@ class HouseholdCarryTest(CarryWatchFixture):
         real, asked = self.runner, []
 
         def lost(argv, **kwargs):
-            if argv[0] == "node" and str(argv[1]).endswith("/household-check.mjs"):
+            if argv[1:2] == ["say"] and "A carried check uses" in argv[-1]:  # while the sessions are told
                 asked.append(argv)
-                if len(asked) == 2:  # the launch's own look
-                    self.leases.release_grant("mesh", GRANT, os.getpid())
+                self.leases.release_grant("mesh", GRANT, os.getpid())
             return real(argv, **kwargs)
+        self.moorings = [ANSWERER]
         with mock.patch.object(self, "runner", lost):
             _code, lines = self.run_watch()
-        self.assertEqual(self.gates(), [], lines)
+        self.assertEqual((self.gates(), len(asked)), ([], 1), lines)
         self.assertTrue(any("mesh lease is no longer held" in line for line in lines), lines)
         self.assertEqual(self.declined_as(), ("capacity", "mesh-wanted"))
 
@@ -3367,35 +3367,70 @@ class HouseholdCarryTest(CarryWatchFixture):
         self.assertTrue(any("mesh lease release failed twice" in line for line in lines), lines)
 
     def test_the_longest_pass_and_its_stop_fit_the_lease(self):
-        seen = []
-        real = self.gate
-
-        def gate(*args, **kwargs):
-            seen.append((args[5], self.leases.who("mesh")["ttl_s"], kwargs["stop_s"]))
-            return real(*args, **kwargs)
-        with mock.patch.object(self, "gate", gate):
-            _code, lines = self.run_watch(carry_deadline_s=5400)
-        [(deadline, ttl, stop_s)] = seen
-        self.assertEqual(ttl, 300, lines)
-        self.assertEqual(deadline - self.monotonic + W["MESH_GIVE_WAY_S"], 300)
-        # What berth promises a session that asks: the whole stop, and a poll that is reading two answers.
         self.assertEqual((W["MESH_HOLD_MAX_S"], W["MESH_GIVE_WAY_S"]),
                          (BERTH["GRANT_MESH_MAX_TTL_S"], BERTH["GRANT_MESH_GIVE_WAY_S"]))
-        self.assertGreaterEqual(W["MESH_GIVE_WAY_S"], stop_s + 2 * W["STANDING_READ_S"])
+        room = 300 - W["MESH_GIVE_WAY_S"]
+        for seconds, stopped in ((room - 1, None), (room, "carry deadline reached")):
+            with self.subTest(seconds=seconds):
+                self.reset()
+                self.gate_stop, ttl, ended, real = "polled", [], [], self.gate
+
+                def busy(*_a):
+                    ttl.append(self.leases.who("mesh")["ttl_s"])
+                    self.sleep(seconds)
+                self.during_gate = busy
+                with mock.patch.object(self, "gate", lambda *a, **k: ended.append(real(*a, **k)) or ended[0]):
+                    _code, lines = self.run_watch(carry_deadline_s=5400)
+                self.assertEqual((ttl, ended[0][3], self.stop_seconds), ([300], stopped, 75), lines)
+
+    def test_what_a_waiting_person_is_told_covers_a_poll_whose_reads_are_all_slow_and_the_whole_stop(self):
+        limits, real = [], self.gate
+
+        def due(*_a):
+            self.sleep(61)  # the halts and the grant are read as well
+            limits.append(len(self.calls))
+
+        def gate(*args, **kwargs):
+            result = real(*args, **kwargs)
+            limits[:] = [call["timeout"] for call in self.calls[limits[0]:]]
+            return result
+        self.gate_stop, self.during_gate = "polled", due
+        with mock.patch.object(self, "gate", gate):
+            _code, lines = self.run_watch()
+        self.assertEqual(len(limits), 5, lines)
+        # A wish that comes just after one look at the lease is seen by the next, a second or two after that poll.
+        self.assertLessEqual(self.stop_seconds + sum(limits) + 2, W["MESH_GIVE_WAY_S"])
+
+    def test_telling_the_sessions_does_not_keep_the_household_waiting(self):
+        self.moorings, real, told = [f"session-{n}" for n in range(9)], self.runner, []
+        self.dseq = {session: 7 for session in self.moorings}
+
+        def slow(argv, **kwargs):
+            if argv[1:2] == ["say"] and "A carried check uses" in argv[-1]:
+                told.append(kwargs["timeout"])
+                self.sleep(12)
+            return real(argv, **kwargs)
+        with mock.patch.object(self, "runner", slow):
+            _code, lines = self.run_watch()
+        self.assertEqual((told, len(self.gates())), ([30, 18, 6], 1), lines)
+        self.assertEqual(len([line for line in lines if "no time left" in line]), 6, lines)
 
     def test_the_household_is_taken_last_and_given_back_before_the_result_is_published(self):
         seen = {}
         real = self.runner
 
         def watch(argv, **kwargs):
-            seen.setdefault(next((word for word in ("fetch", "install", "--publish-carried") if word in argv), None),
-                            self.leases.who("mesh"))
+            word = next((word for word in ("fetch", "--publish-carried") if word in argv), None)
+            if not self.gates():  # the last of each before the gate: the launch's own slow reads
+                word = next((word for word in ("intents", "halts", "verify-grant") if word in argv), word)
+            seen[word] = self.leases.who("mesh")
             return real(argv, **kwargs)
         self.on_install = {self.carry_worktree().name: lambda: seen.update(installed=self.leases.who("mesh"))}
         with mock.patch.object(self, "runner", watch):
             code, lines = self.run_watch()
         self.assertEqual((code, len(self.gates())), (0, 1), lines)
-        self.assertEqual([seen[word] for word in ("fetch", "installed", "--publish-carried")], [None] * 3)
+        self.assertEqual([seen[word] for word in ("fetch", "installed", "intents", "halts", "verify-grant",
+                                                  "--publish-carried")], [None] * 6)
 
     def test_each_session_here_is_told_when_the_household_is_used_and_how_to_take_it_back(self):
         self.moorings = [ANSWERER]
@@ -3407,7 +3442,7 @@ class HouseholdCarryTest(CarryWatchFixture):
         until = W["rfc3339"](self.now + 300)
         self.assertEqual(taken, f"A carried check uses this household until {until} at the latest: {self.PROJECT}, "
                                 f"asked by {self.misses[0]['announcer']}. It gives way: claim `mesh` as usual and the "
-                                f"run ends within 100 s. To stop only this run: berth release mesh --grant {GRANT} "
+                                f"run ends within 130 s. To stop only this run: berth release mesh --grant {GRANT} "
                                 f"--pid {os.getpid()}", lines)
 
     def declined_as(self):
@@ -3530,7 +3565,7 @@ class HouseholdCarryTest(CarryWatchFixture):
                 self.assert_no_result(lines, stopped)
 
     def test_a_late_decline_names_what_the_staged_not_run_lacked(self):
-        for word, missing in (("household-changed", "household-changed"), ("household-peer-james",) * 2,
+        for word, missing in (("household-changed",) * 2, ("household-peer-james",) * 2, ("household-unreadable",) * 2,
                               ("rm -rf", None), (None, None)):
             with self.subTest(word=word):
                 self.reset()

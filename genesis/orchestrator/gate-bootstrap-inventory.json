@@ -70,12 +70,12 @@
     },
     "genesis/agentic/bin/berth": {
       "mode": "100755",
-      "sha256": "c678843229f53c6a766c7dd5f9e2803d47e641bbacc3c42631ec63bf6df1edbb",
+      "sha256": "a405e4e82014872b8d02bccc80fe5ad3d1196e31d51f8130f9287fdef78e1ac5",
       "site": "ordinary local session and observation adapters; shift proxy out of scope"
     },
     "genesis/agentic/bin/held-tool-watch": {
       "mode": "100755",
-      "sha256": "c2c4868c4dbff5659b4eb2240acab1c818d5369709605390189b9f632e87dc65",
+      "sha256": "22aa38960a8ffe95646d9587d459b29fb5ff242a0b4a304ee10612827ab09546",
       "site": "held-tool watcher checked as governance input"
     },
     "genesis/agentic/bin/pool-lib.sh": {
@@ -85,7 +85,7 @@
     },
     "genesis/agentic/compute/household-check.mjs": {
       "mode": "100644",
-      "sha256": "443b8d7c71881b1791b59c03bf999b03ff066e2724225997f3a2b56efcbb2244",
+      "sha256": "aeaa2a8a95552dada78ae928ec95ff0fc6119db0e02ecdfdb4eabf2da9ec6eaa",
       "site": "asks the peers of the household on this device by loopback HTTP; started by household.mjs"
     },
     "genesis/agentic/native-epr-bootstrap.mjs": {
@@ -270,7 +270,7 @@
     },
     "genesis/orchestrator/gate-typescript.mjs": {
       "mode": "100644",
-      "sha256": "d27deeae666aff3c571a4561f7e6bd206d8b41eff17766f5f674e2c530e64f59",
+      "sha256": "bca4612cd154af34e3af60d1656feae9cfbf31bf9f7d98d168615548a01bccbb",
       "site": "isolated TypeScript and seeder compiler, validation and test dispatch; a measurement and its probe confined by /usr/bin/setpriv"
     },
     "genesis/orchestrator/gate-python.mjs": {
@@ -335,7 +335,7 @@
     },
     "genesis/orchestrator/household.mjs": {
       "mode": "100644",
-      "sha256": "9989db88f30fa8123d6dbbea0e5ab67045b3ad17695bed3c79187a002bc444de",
+      "sha256": "641bcb88e6fe001232508b7eaffcd9f1cbdebb0f4328103b4ee2c24dc9c6a60f",
       "site": "the shape of a household name and the one call that asks whether a household runs"
     },
     "genesis/orchestrator/manifest-utils.mjs": {

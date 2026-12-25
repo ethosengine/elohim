@@ -64,8 +64,8 @@ already writes and hands what it senses to the native fold.
       feature needs a household (CARRY_HOUSEHOLD_GATES) runs in this device's own: before any claim
       the trusted checkout's household-check.mjs asks each peer, and a household that does not answer,
       or whose `mesh` lease another holder has, is declined as `capacity`, the decline naming the
-      first missing item and the log line the holder. `mesh` is taken under the grant just before the
-      gate, bound to this process and for 300 s at most with the stop, and given back when the gate
+      first missing item and the log line the holder. `mesh` is taken under the grant as the last step before
+      the gate starts, bound to this process and for 300 s at most with the stop, and given back when the gate
       has ended. The run reads that lease about each second and once more before it publishes: when it
       is gone, or a session of this device asked for it, the run ends with no result and is declined
       `missing=mesh-wanted`. A gate whose stop is not confirmed keeps the lease until this process or
@@ -797,18 +797,20 @@ CARRY_FOLLOW_EQUAL = frozenset({"head-is-checkout", "no-source-change", "already
 CARRY_DEVICE_HEAD_GATES = frozenset({"agentic-tools"})
 # The gates whose feature runs in this device's own household, named here in trusted code and never
 # read from a candidate. The carrier declines one before any claim when no household runs, holds `mesh`
-# from just before the gate until it has ended, and gives it back when a session here asks for it.
+# from the last step before the gate until it has ended, and gives it back when a session here asks for it.
 CARRY_HOUSEHOLD_GATES = frozenset({"measure-household-peers"})
 HOUSEHOLD_CHECK = os.path.join("genesis", "agentic", "compute", "household-check.mjs")
 HOUSEHOLD_DIR = os.path.join("genesis", "local-dev", "household-dowell")
 HOUSEHOLD_CHECK_S = 20  # the check answers within 10 s
 MESH_HOLD_MAX_S = 300  # berth's cap for a grant on mesh, the stop included
-# What berth tells a session that asked for the household (GRANT_MESH_GIVE_WAY_S): the whole stop, and
-# the reads that one supervision poll may be in the middle of.
-MESH_GIVE_WAY_S = 100
+# What berth tells a session that asked for the household (GRANT_MESH_GIVE_WAY_S). The worst case: a poll has
+# just read the lease, its four other reads and the next look at the lease each take STANDING_READ_S, a second
+# or two lie between the polls, and the stop takes all of its 75 s. A quick device gives way in seconds.
+MESH_GIVE_WAY_S = 130
+HOUSEHOLD_NOTICE_S = 30  # for telling every session here that the household is taken
 # The closed form of what a household run lacked (`env:missing=` on a declined claim), the one epr
 # (flow/carry.rs is_missing_token) and genesis/orchestrator/household.mjs hold.
-_HOUSEHOLD_MISSING = re.compile(r"household-(?:fixture|changed|peer-[a-z][a-z0-9-]{0,31})|mesh-(?:held|wanted)")
+_HOUSEHOLD_MISSING = re.compile(r"household-(?:fixture|changed|unreadable|peer-[a-z][a-z0-9-]{0,31})|mesh-(?:held|wanted)")
 _FOLLOW_REFUSED = re.compile(r"^REFUSED ([A-Za-z0-9._-]+): (.*)$", re.M)
 LAST_CARRY = "held-tool-watch.last-carry.txt"
 DECLINE_LEDGER = "held-tool-watch.carry-declines.jsonl"
@@ -2701,15 +2703,15 @@ def _capacity_refusal(repo, pool, runner):
     return None
 
 
-def _dev_integration_holder(repo, runner):
-    holder = _json_call(runner, [berth_bin(), "who", "dev-integration"], cwd=repo)
+def _dev_integration_holder(repo, runner, timeout=30):
+    holder = _json_call(runner, [berth_bin(), "who", "dev-integration"], timeout=timeout, cwd=repo)
     return holder.get("holder") if isinstance(holder, dict) else None
 
 
-def _cargo_holder(repo, runner, own=None):
+def _cargo_holder(repo, runner, own=None, timeout=30):
     """A cargo holder other than `own`. `berth who cargo` prints a list (the lease has several
     seats); a single record or null is accepted too, so either shape is read."""
-    rows = _json_call(runner, [berth_bin(), "who", "cargo"], cwd=repo)
+    rows = _json_call(runner, [berth_bin(), "who", "cargo"], timeout=timeout, cwd=repo)
     if isinstance(rows, dict):
         rows = [rows]
     if not isinstance(rows, list):
@@ -4043,6 +4045,7 @@ class CarryWatch:
         self.launch_raced = False  # a sibling's claim on the miss goes before this one's
         self.launch_household = None  # (why, missing item) when the launch check found no household to use
         self.mesh_claim = None  # the `claimed_at` of this pass's own mesh lease
+        self.mesh_deadline = None  # when the gate must stop for its whole stop to fit that lease
         # The grant's end and the stops hold for this run: nobody acknowledged it, or it uses the household.
         self.under_stops = False
         self.grant_ends = None  # when the grant of the running carry ends, on the monotonic clock
@@ -4457,14 +4460,20 @@ class CarryWatch:
         except Exception as error:  # noqa: BLE001 - a notice is never the decision
             self.say(carry_line(miss, f"notice not delivered: {_raised(error)}"))
 
-    def _tell_sessions(self, miss, text):
-        """One note to each session moored on this device. A failure is said and changes nothing."""
+    def _tell_sessions(self, miss, text, within=None):
+        """One note to each session moored on this device, all of them `within` so many seconds. A failure
+        is said and changes nothing."""
+        by = time.monotonic() + within if within else float("inf")
         try:
             for session in moored_sessions(data=moored_status(runner=self.runner)):
                 if not isinstance(session, str) or not _TOKEN.match(session):
                     continue
+                left = by - time.monotonic()
+                if left < 1:
+                    self.say(carry_line(miss, f"notice not delivered to {session[:8]}: no time left"))
+                    continue
                 code, _, err = self.runner([berth_bin(), "say", "--session", _carrier_sender(self.grant),
-                                            "--to", session, text], timeout=30, cwd=self.store)
+                                            "--to", session, text], timeout=min(30, left), cwd=self.store)
                 if code != 0:
                     self.say(carry_line(miss, f"notice not delivered to {session[:8]}: "
                                               f"{_one_line(err) or f'exit {code}'}"))
@@ -4509,7 +4518,7 @@ class CarryWatch:
             if isinstance(missing, list) else []
         if not named:
             return f"household check unreadable: {_one_line(err or out) or f'exit {code}'}", None
-        return f"household not running: missing {', '.join(named)}", named[0]
+        return f"household not usable: missing {', '.join(named)}", named[0]
 
     def mesh_holder(self):
         """The live holder of `mesh`, or None when it is free. Raises when berth cannot say."""
@@ -4538,13 +4547,13 @@ class CarryWatch:
         taken is harmless."""
         state["mesh"] = True
         self.mesh_claim = None
-        self.protected = True
+        protected, self.protected = self.protected, True
         try:
             code, out, err = self.runner([berth_bin(), "claim", "mesh", "--grant", self.grant, "--pid",
                                           str(os.getpid()), "--ttl", str(ttl_s), "--note",
                                           _asked_by(miss)], timeout=60, cwd=self.store)
         finally:
-            self.protected = False
+            self.protected = protected
         if code != 0:
             said = _one_line(err or out)
             missing = next((item for text, item in ((" wanted by ", "mesh-wanted"), (" held by ", "mesh-held"))
@@ -4555,6 +4564,25 @@ class CarryWatch:
             return f"mesh lease unreadable: {_one_line(out)}", None
         self.mesh_claim = float(claimed.group(1))
         return None
+
+    def take_household(self, miss, state, deadline):
+        """The last step before the gate starts, after every read that may be slow, so that nobody waits
+        for a carrier that only reads. Why the gate may not start, or None. The lease is never renewed: the
+        gate's deadline leaves room in it for the whole stop."""
+        taken, now = time.monotonic(), self.now()
+        ttl_s = max(1, min(MESH_HOLD_MAX_S, int(deadline - taken) + MESH_GIVE_WAY_S))
+        try:
+            self.launch_household = self.claim_mesh(miss, ttl_s, state)
+            if self.launch_household:
+                return self.launch_household[0]
+            self.mesh_deadline = taken + ttl_s - MESH_GIVE_WAY_S
+            self._tell_sessions(miss, _household_text(miss, self.grant, now + ttl_s), within=HOUSEHOLD_NOTICE_S)
+            gone = self.mesh_gone()
+        except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+            return f"mesh lease unreadable at launch: {_one_line(error)}"
+        if gone:
+            self.launch_household = gone, "mesh-wanted"
+        return gone
 
     def mesh_gone(self):
         """Why this run may no longer use the household, or None: the lease must be the very one taken
@@ -4600,7 +4628,8 @@ class CarryWatch:
         the gate runs does not stop it (R2): the seat's TTL bounds it, so its record is still written.
         A carry nobody acknowledged stops with its grant (steward ruling 2026-12-25, "until it
         expires"), and on a halt or a revocation read every STANDING_POLL_S. So does one in the
-        household, which also ends when that is wanted back or no longer held."""
+        household, which also ends when that is wanted back or no longer held, and in time for its stop to
+        fit the lease; each read of such a run is short, so that a person does not wait for a slow one."""
         if self.off():
             return "carry switched off"
         if self.signalled:
@@ -4611,6 +4640,8 @@ class CarryWatch:
         gone = self.mesh_gone() if poll and self.mesh_claim is not None else None
         if gone:  # first: a person waits for it
             return gone
+        if self.mesh_deadline is not None and time.monotonic() >= self.mesh_deadline:
+            return "carry deadline reached"
         if self.under_stops:
             if time.monotonic() >= self.grant_ends:
                 return GRANT_ENDED
@@ -4621,10 +4652,11 @@ class CarryWatch:
                     return why
         if poll:
             # The phrases _carrier_stop_kind reads as `yield`.
-            holder = _dev_integration_holder(self.store, self.runner)
+            limit = 30 if self.mesh_claim is None else STANDING_READ_S
+            holder = _dev_integration_holder(self.store, self.runner, timeout=limit)
             if holder:
                 return f"local landing started ({holder})"
-            holder = _cargo_holder(self.store, self.runner, f"grant:{self.grant}")
+            holder = _cargo_holder(self.store, self.runner, f"grant:{self.grant}", timeout=limit)
             if holder:
                 return f"local cargo started ({holder})"
             holder = _interactive_gate_holder(self.store, self.now())
@@ -5243,7 +5275,7 @@ class CarryWatch:
         # (flow/carry.rs write_decline) ends a same-grant live claim in its own batch; the release
         # cleanup then asks for answers "already released", which counts as released (H2).
         self.under_stops = self.under_grant or project in CARRY_HOUSEHOLD_GATES
-        self.mesh_claim = None
+        self.mesh_claim = self.mesh_deadline = None
         state = {"seat": False, "mesh": False, "worktree": None, "settled": True, "modules": {}, "claim": None,
                  "until": None}
 
@@ -5659,17 +5691,6 @@ class CarryWatch:
             self.say(carry_line(miss, f"yielded before launch: held by {holder}; "
                                       f"claim released, offered again on a later pass"))
             return "skipped"
-        deadline = started + pass_s
-        if household:
-            # Last of all, for as short as it can be. The lease is never renewed, so the gate's deadline
-            # leaves room in it for the whole stop.
-            taken, now = time.monotonic(), self.now()
-            ttl_s = max(1, min(MESH_HOLD_MAX_S, int(remaining()) + MESH_GIVE_WAY_S))
-            refused = self.claim_mesh(miss, ttl_s, state)
-            if refused:
-                return self.decline(miss, "capacity", refused[0], missing=refused[1])
-            deadline = min(deadline, taken + ttl_s - MESH_GIVE_WAY_S)
-            self._tell_sessions(miss, _household_text(miss, self.grant, now + ttl_s))
         # P16: the gate, under the grant and the claim. The trusted checkout is replaced next pass.
         # From here a signal stops the gate the normal way instead of unwinding the pass (W7).
         self.protected = True
@@ -5691,7 +5712,7 @@ class CarryWatch:
         self.standing_read = time.monotonic()  # the launch check reads both
         try:
             return self._carried_gate(miss, state, worktree, commit, project, commitment, computed,
-                                      captured, gate_env, stage, deadline, last_check, runner)
+                                      captured, gate_env, stage, started + pass_s, last_check, runner)
         finally:
             shutil.rmtree(stage_dir, ignore_errors=True)
 
@@ -5699,12 +5720,17 @@ class CarryWatch:
                       gate_env, stage, deadline, last_check, runner):
         """P16 and P17: the gate under the grant and the claim, its end check, the F3 publication
         of its staged verdict, then the carrier record."""
+        household = project in CARRY_HOUSEHOLD_GATES
+
+        def launch_check():
+            why = self.launch_refusal(miss, deadline, state["until"], state["claim"])
+            return why or (self.take_household(miss, state, deadline) if household else None)
         try:
             (code, _, err, stopped_reason, run_log, settled, verdict, exited_at) = self.gate_runner(
                 self.trusted, worktree, commit, project, gate_env, deadline,
                 lambda: self.stop_word(last_check), runner=runner,
-                launch_check=lambda: self.launch_refusal(miss, deadline, state["until"], state["claim"]),
-                **({"stop_s": CARRY_STOP_WAIT_S + CARRY_STOP_EXIT_S} if self.mesh_claim is not None else {}))
+                launch_check=launch_check,
+                **({"stop_s": CARRY_STOP_WAIT_S + CARRY_STOP_EXIT_S} if household else {}))
         except GateNeverStarted as error:
             # Decision 4: nothing ran, so nothing is retained; the claim is released (cleanup).
             # W1: a grant found lapsed at the launch check is the one case recorded, as a decline
@@ -6232,14 +6258,13 @@ class CarryWatch:
         exit 4). The grant the claim was made under is checked natively at record time. A carry
         nobody acknowledged also gives way here to a sibling's claim that goes before its own
         (launch_raced), and one under the stops reads them (launch_stopped) just before the grant. A household gate also
-        needs this watcher's mesh lease, and a household that still answers (launch_household)."""
+        needs a household that still answers (launch_household); take_household then takes its lease."""
         self.launch_expired = False
         self.launch_moved = False
         self.launch_stopped = False
         self.launch_raced = False
         self.launch_household = None
-        household = miss["project"] in CARRY_HOUSEHOLD_GATES
-        if household:  # first: it may take seconds, and nothing read below may age meanwhile
+        if miss["project"] in CARRY_HOUSEHOLD_GATES:  # first: it may take seconds, and nothing read below may age meanwhile
             self.launch_household = self.household_refusal()
             if self.launch_household:
                 return self.launch_household[0]
@@ -6249,14 +6274,6 @@ class CarryWatch:
             return f"cargo seat unreadable at launch: {_one_line(error)}"
         if not held:
             return "the cargo seat is no longer held by this watcher"
-        if household:
-            try:
-                gone = self.mesh_gone()
-            except (OSError, RuntimeError, subprocess.SubprocessError) as error:
-                return f"mesh lease unreadable at launch: {_one_line(error)}"
-            if gone:
-                self.launch_household = gone, "mesh-wanted"
-                return gone
         try:
             claims = self.live_claims(miss)
         except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
