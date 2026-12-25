@@ -355,6 +355,18 @@ fn what_changed_since_the_landing_is_not_offered() {
     assert_not_offered(&f, &followed, built, &release, "no longer a clean");
     f.state.lock().unwrap().dirty = false;
 
+    let landed = f.commit();
+    f.state.lock().unwrap().head = "d".repeat(40);
+    assert_not_offered(&f, &followed, built, &release, "no longer a clean");
+    f.state.lock().unwrap().head = landed;
+
+    let other = FollowBuilt {
+        cid: "another release".into(),
+        target: f.path("target"),
+    };
+    let why = "this follow did not build it";
+    assert_not_offered(&f, &followed, Some(&other), &release, why);
+
     let slot = f.path("target/debug/epr");
     atomic_bytes(&slot, b"#!/bin/sh\n# another build\n", 0o755).unwrap();
     assert_not_offered(
