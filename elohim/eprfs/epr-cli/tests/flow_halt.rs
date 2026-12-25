@@ -969,29 +969,41 @@ fn an_accepted_landing_stands_until_the_other_device_pulls_a_stop() {
     ]);
     assert_eq!(code(&granted), 0, "{}", said(&granted));
     let grant = text(&answer(&granted), "grant").to_string();
-    let landing = [
-        "--grant",
-        &grant,
-        "--ref",
-        REF,
-        "--predecessor",
-        &before,
-        "--candidate",
-        &candidate,
-        "--json",
-    ];
-    until("B may offer it", || {
-        let offered = b.epr(&[&["flow", "landing", "offer"], &landing[..]].concat());
-        (code(&offered) == 0).then_some(())
-    });
-    let asked = [
-        &["flow", "landing", "stands", "--lander", &lander],
-        &landing[..],
-    ]
-    .concat();
-    let refused = |reason: &str| {
+    let landing = |candidate: &str| {
+        [
+            "--grant",
+            &grant,
+            "--ref",
+            REF,
+            "--predecessor",
+            &before,
+            "--candidate",
+            candidate,
+            "--json",
+        ]
+        .map(str::to_string)
+    };
+    let offer = |candidate: &str| {
+        let landing = landing(candidate);
+        let asked = ["flow", "landing", "offer"]
+            .into_iter()
+            .chain(landing.iter().map(String::as_str));
+        let asked: Vec<_> = asked.collect();
+        until("B may offer it", || {
+            (code(&b.epr(&asked)) == 0).then_some(())
+        });
+    };
+    offer(&candidate);
+    let stands = |candidate: &str| {
+        let landing = landing(candidate);
+        let asked = ["flow", "landing", "stands", "--lander", &lander]
+            .into_iter()
+            .chain(landing.iter().map(String::as_str));
+        a.epr(&asked.collect::<Vec<_>>())
+    };
+    let refused_for = |candidate: &str, reason: &str| {
         until(reason, || {
-            let out = a.epr(&asked);
+            let out = stands(candidate);
             let said = answer(&out);
             (said["reason"] == reason).then(|| {
                 assert_eq!((code(&out), &said["stands"]), (1, &json!(false)), "{said}");
@@ -999,35 +1011,54 @@ fn an_accepted_landing_stands_until_the_other_device_pulls_a_stop() {
             })
         })
     };
+    let refused = |reason: &str| refused_for(&candidate, reason);
     refused("not-recorded");
 
     // The record that a move writes, made from the offer.
-    let (_, mut record) = a
-        .events()
-        .into_iter()
-        .find(|(_, event)| event.classified_as.contains(&"reason:landing-offer".into()))
-        .unwrap();
-    record
-        .classified_as
-        .retain(|slot| !slot.starts_with("via:"));
-    for slot in &mut record.classified_as {
-        if slot == "reason:landing-offer" {
-            *slot = "reason:accepted".into();
+    let accept = |candidate: &str, seen: &str| {
+        let named = format!("env:candidate={candidate}");
+        let (_, mut record) = a
+            .events()
+            .into_iter()
+            .find(|(_, event)| {
+                event.classified_as.contains(&"reason:landing-offer".into())
+                    && event.classified_as.contains(&named)
+            })
+            .unwrap();
+        record
+            .classified_as
+            .retain(|slot| !slot.starts_with("via:"));
+        for slot in &mut record.classified_as {
+            if slot == "reason:landing-offer" {
+                *slot = "reason:accepted".into();
+            }
         }
-    }
-    record
-        .classified_as
-        .extend([format!("env:lander={lander}"), format!("env:grant={grant}")]);
-    SidecarFlowStore::open(a.root())
-        .unwrap()
-        .append(FlowRecord::Event(record))
-        .unwrap();
+        record.classified_as.extend([
+            format!("env:lander={lander}"),
+            format!("env:grant={grant}"),
+            format!("env:seen={seen}"),
+        ]);
+        SidecarFlowStore::open(a.root())
+            .unwrap()
+            .append(FlowRecord::Event(record))
+            .unwrap();
+    };
+    accept(&candidate, "moved");
     let events = a.events().len();
     until("it stands", || {
-        let out = a.epr(&asked);
+        let out = stands(&candidate);
         (code(&out) == 0).then(|| assert_eq!(answer(&out), json!({"stands": true})))
     });
     assert_eq!(a.events().len(), events, "it writes nothing");
+
+    // One whose move outlasted the lock on the log is no yes, whatever else holds.
+    let other = commit("another change");
+    offer(&other);
+    refused_for(&other, "not-recorded");
+    accept(&other, "moved-unlocked");
+    git(a.root(), &["update-ref", REF, &other]);
+    let why = refused_for(&other, "moved-unlocked");
+    assert!(why.contains("let go before the move had ended"), "{why}");
 
     git(a.root(), &["update-ref", REF, &before]);
     assert!(refused("ref-moved").contains("the predecessor"));
@@ -1040,6 +1071,6 @@ fn an_accepted_landing_stands_until_the_other_device_pulls_a_stop() {
 
     // What cannot be read is no answer, and no yes.
     std::fs::write(a.peer_dir().join("heads.json"), "{").unwrap();
-    let out = a.epr(&asked);
+    let out = stands(&candidate);
     assert_eq!((code(&out), out.stdout.is_empty()), (2, true));
 }

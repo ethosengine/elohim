@@ -67,7 +67,8 @@ pub(in crate::flow) const USAGE: &str =
     SIGHUP, SIGINT, SIGQUIT or SIGTERM once the ref may be moving tells the move to stop, waits for \
     its answer, records a landing that was made, prints, and exits 129, 130, 131 or 143. stands \
     asks, for a landing that moved the ref here already, whether it may be published now: the mode, \
-    the stops, the grant, the lander, the offer, the reds, the record of it here and the ref. It \
+    the stops, the grant, the lander, the offer, the reds, the record of it here and the ref. It also says no when the flow log was let go \
+    before the move had ended. It \
     writes nothing and runs no check again: exit 0 it stands, 1 it does not, 2 that cannot be read. \
     A move of refs/heads/dev also needs berth.landing.mode `on`, as stands does, in the policy file \
     `epr peer serve` reads and in the commit the landing builds on. mode reads both for \
@@ -641,7 +642,9 @@ fn admission_at(
 /// The bytes of the file at `path` in `commit`.
 pub(super) fn file_in(root: &Path, commit: &str, path: &str) -> Result<Vec<u8>, String> {
     let object = format!("{commit}:{path}");
-    let output = build_command("git", &["cat-file", "blob", &object], root, &[])
+    // A replace ref on this device would show another text than the commit holds.
+    let env = [("GIT_NO_REPLACE_OBJECTS", "1")];
+    let output = build_command("git", &["cat-file", "blob", &object], root, &env)
         .output()
         .map_err(|error| format!("git did not start: {error}"))?;
     if output.status.success() {
@@ -681,6 +684,9 @@ struct Done {
     /// The record of the landing, on this device.
     #[serde(skip_serializing_if = "Option::is_none")]
     recorded: Option<String>,
+    /// The flow log was let go while the move still ran, so a stop may have come too late unseen.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    unlocked: bool,
     /// How long nothing else could write to the flow log.
     #[serde(skip_serializing_if = "Option::is_none")]
     locked_ms: Option<u64>,
@@ -708,6 +714,7 @@ impl Done {
             reason: Some(reason.into()),
             why,
             recorded: None,
+            unlocked: false,
             locked_ms: None,
             stopped_by: None,
             decision: None,
@@ -726,14 +733,18 @@ impl Done {
         }
     }
 
-    /// What a landing this device has accepted already is, by where the ref is now.
-    fn repeated(asked: &Landing, tip: Option<String>) -> Self {
+    /// What a landing this device has accepted already, as `record` says, is by where the ref is now.
+    fn repeated(asked: &Landing, record: &FlowEvent, tip: Option<String>) -> Self {
         if tip.as_deref() == Some(asked.candidate.as_str()) {
+            let unlocked = was_unlocked(record);
+            let mut why = vec!["this device has recorded this landing already".to_string()];
+            why.extend(unlocked.then(|| programs::LET_GO_EARLY.to_string()));
             return Self {
                 outcome: Outcome::AlreadyThere,
                 reason: None,
-                why: vec!["this device has recorded this landing already".into()],
+                why,
                 recorded: None,
+                unlocked,
                 locked_ms: None,
                 stopped_by: None,
                 decision: None,
@@ -810,19 +821,27 @@ impl Stands {
         let mut log = halt::read_log(&facts.root)?;
         let (decision, last) =
             facts.judge(asked, &mut log, |log| halt::read_on(&facts.root, log))?;
+        let unlocked = accepted(
+            log.records.iter().map(|(_, cid, record)| (cid, record)),
+            asked,
+        )
+        .is_some_and(|(_, record)| was_unlocked(record));
         Ok(Self::of(
             asked,
             switched_off(asked, &last, &landed),
             &decision,
+            unlocked,
             tip_of(&facts.root, &asked.git_ref).as_deref(),
         ))
     }
 
-    /// The answer, when the mode is `off` for that reason or not, and the ref is at `tip` here.
+    /// The answer, when the mode is `off` for that reason or not, the move was `unlocked` or not, and the
+    /// ref is at `tip` here.
     fn of(
         asked: &Landing,
         off: Option<(&'static str, Vec<String>)>,
         decision: &LandingDecision,
+        unlocked: bool,
         tip: Option<&str>,
     ) -> Self {
         let no = |reason: &str, why| Self {
@@ -835,6 +854,9 @@ impl Stands {
         }
         if !decision.admit {
             return no(&decision.reason.word(), decision.checks.clone());
+        }
+        if unlocked {
+            return no("moved-unlocked", vec![programs::LET_GO_EARLY.into()]);
         }
         if tip != Some(asked.candidate.as_str()) {
             return no("ref-moved", vec![where_it_is(asked, tip)]);
@@ -877,13 +899,12 @@ fn move_landing(root: &Path, asked: &Landing) -> FlowResult<Done> {
     }
     // Asked before the checks, which take minutes.
     let mut log = halt::read_log(&fold.root)?;
-    if accepted(
+    if let Some((_, record)) = accepted(
         log.records.iter().map(|(_, cid, record)| (cid, record)),
         asked,
-    )
-    .is_some()
-    {
-        return Ok(Done::repeated(asked, tip_of(&fold.root, &asked.git_ref)));
+    ) {
+        let tip = tip_of(&fold.root, &asked.git_ref);
+        return Ok(Done::repeated(asked, record, tip));
     }
     let facts = Facts::read(root, asked)?;
     if facts.root != fold.root {
@@ -1005,6 +1026,7 @@ fn move_and_record(
             .into_iter()
             .collect(),
         recorded: None,
+        unlocked: answer.let_go_early,
         locked_ms,
         stopped_by: None,
         decision: None,
@@ -1016,6 +1038,7 @@ fn move_and_record(
     let seen = match outcome {
         // A stop may have been recorded while the move still ran.
         Outcome::Moved if answer.let_go_early => Some("moved-unlocked"),
+        Outcome::AlreadyThere if answer.let_go_early => Some("found-unlocked"),
         Outcome::Moved => Some("moved"),
         // The run that moved it did not record it, or it was no landing of this kind. Which one
         // cannot be known here, and the record says so.
@@ -1087,6 +1110,13 @@ fn accepted<'a>(
                 .iter()
                 .all(|(name, value)| env_values(event, name) == [*value])
     })
+}
+
+/// Whether `record` says that the flow log was let go while the move still ran.
+fn was_unlocked(record: &FlowEvent) -> bool {
+    env_values(record, "seen")
+        .iter()
+        .any(|seen| seen.ends_with("-unlocked"))
 }
 
 /// Record the landing on this device: whose it is, what it relied on, and whether the move was made
@@ -1459,7 +1489,7 @@ mod tests {
     fn a_landing_stands_with_the_mode_the_judgement_and_the_ref_in_place() {
         let asked = landing(DEV_REF);
         let candidate = Some(asked.candidate.as_str());
-        let stands = Stands::of(&asked, None, &admitted(&asked), candidate);
+        let stands = Stands::of(&asked, None, &admitted(&asked), false, candidate);
         assert_eq!(
             serde_json::to_value(&stands).unwrap(),
             json!({"stands": true})
@@ -1478,12 +1508,21 @@ mod tests {
         refused.admit = false;
         refused.reason = super::super::LandingReason::LandingHalted;
         refused.checks = vec!["a stop".into()];
-        for (off, decision, tip, reason, why) in [
-            (off, &refused, None, "switched-off", "mode is not"),
-            (None, &refused, None, "landing-halted", "a stop"),
+        for (off, decision, unlocked, tip, reason, why) in [
+            (off, &refused, true, None, "switched-off", "mode is not"),
+            (None, &refused, true, None, "landing-halted", "a stop"),
             (
                 None,
                 &admitted(&asked),
+                true,
+                candidate,
+                "moved-unlocked",
+                "let go before the move had ended",
+            ),
+            (
+                None,
+                &admitted(&asked),
+                false,
                 Some(asked.predecessor.as_str()),
                 "ref-moved",
                 "the predecessor",
@@ -1491,12 +1530,13 @@ mod tests {
             (
                 None,
                 &admitted(&asked),
+                false,
                 None,
                 "ref-moved",
                 "could not be read",
             ),
         ] {
-            let stands = Stands::of(&asked, off, decision, tip);
+            let stands = Stands::of(&asked, off, decision, unlocked, tip);
             let said = serde_json::to_value(&stands).unwrap();
             assert_eq!(
                 (&said["stands"], &said["reason"]),
@@ -1563,6 +1603,14 @@ mod tests {
         git(&["commit", "-q", "-m", "on"]);
         assert_eq!(file_in(root, &head(), POLICY_REL).unwrap(), ON);
         assert!(file_in(root, &none, POLICY_REL).is_err());
+        // What the commit holds counts, and not what a replace ref shows in its place.
+        let on = head();
+        std::fs::write(&file, "{}").unwrap();
+        git(&["commit", "-q", "-a", "-m", "off"]);
+        let off = head();
+        git(&["replace", &off, &on]);
+        assert_eq!(file_in(root, &off, POLICY_REL).unwrap(), b"{}");
+        std::fs::write(&file, ON).unwrap();
         assert_eq!(tip_of(root, "refs/trial/none"), None);
         assert_eq!(
             loaded_policy(&fold_with(root, Some(file.clone()))).unwrap(),
@@ -1642,10 +1690,28 @@ mod tests {
         assert!(!before(&event(LANDING_OFFER_KIND, &asked, &[])));
         assert!(!before(&event(ACCEPTED, &asked, &["via:did:key:zOther"])));
         assert!(!before(&event(ACCEPTED, &landing("refs/trial/other"), &[])));
-        let there = Done::repeated(&asked, Some(asked.candidate.clone()));
-        assert_eq!(there.outcome, Outcome::AlreadyThere);
+        for (seen, unlocked) in [
+            ("moved", false),
+            ("found", false),
+            ("moved-unlocked", true),
+            ("found-unlocked", true),
+        ] {
+            let record = event(ACCEPTED, &asked, &[&format!("env:seen={seen}")]);
+            let (_, record) = accepted([(&asked.grant, &record)], &asked).unwrap();
+            let there = Done::repeated(&asked, record, Some(asked.candidate.clone()));
+            assert_eq!(there.outcome, Outcome::AlreadyThere);
+            let said = serde_json::to_value(&there).unwrap();
+            assert_eq!(said["unlocked"] == true, unlocked, "{said}");
+            assert_eq!(
+                said["why"].to_string().contains("let go before"),
+                unlocked,
+                "{said}"
+            );
+        }
+        let record = event(ACCEPTED, &asked, &[]);
+        let (_, record) = accepted([(&asked.grant, &record)], &asked).unwrap();
         for tip in [Some(asked.predecessor.clone()), None] {
-            let again = Done::repeated(&asked, tip);
+            let again = Done::repeated(&asked, record, tip);
             assert_eq!(again.outcome, Outcome::Refused);
             assert_eq!(again.reason.as_deref(), Some("landed-before"));
         }

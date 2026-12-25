@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 
 use serde::Deserialize;
 
+use super::command::file_in;
 use super::ChecksAnswer;
 use crate::flow::carry::landing_grant::TRIAL_REFS;
 use crate::process::build_command;
@@ -32,7 +33,8 @@ pub(super) const START_LIMIT: Duration = Duration::from_secs(10);
 /// How long the move is heard out after that. It ends a Git that hangs after 60 s, so by then it has
 /// answered. Its Git lock file must not outlive it, so it is never killed outright.
 const HEARD_OUT: Duration = Duration::from_secs(60);
-const LET_GO_EARLY: &str = "the flow log was let go before the move had ended, so a stop recorded \
+pub(super) const LET_GO_EARLY: &str =
+    "the flow log was let go before the move had ended, so a stop recorded \
     since then may have come too late";
 
 /// What became of the ref.
@@ -66,14 +68,7 @@ fn own_program(root: &Path, predecessor: &str, program: &str) -> Result<String, 
     let relative = format!("{PROGRAMS}/{program}");
     let here = std::fs::read(root.join(&relative))
         .map_err(|error| format!("{relative} is not readable here: {error}"))?;
-    let object = format!("{predecessor}:{relative}");
-    let there = build_command("git", &["cat-file", "blob", &object], root, &[])
-        .output()
-        .map_err(|error| format!("git did not start: {error}"))?;
-    if !there.status.success() {
-        return Err(format!("{predecessor} holds no {relative}"));
-    }
-    if there.stdout != here {
+    if file_in(root, predecessor, &relative)? != here {
         return Err(format!(
             "{relative} here is not the one in {predecessor}; bring this checkout to that commit"
         ));
