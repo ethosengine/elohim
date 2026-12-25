@@ -1322,7 +1322,8 @@ phase_l_fenced_reason() { # berth output
 
 phase_l_claim() {
   local show kept whom out rc session
-  # The pushing session's own lease: renewed as that session and left held.
+  # The pushing session's own lease: renewed as that session and left held. It keeps the note it has, by
+  # which landing-dev.mjs knows a lease of its own again.
   show=$("$BERTH_BIN" session-show 2>/dev/null) || show=""
   read -r kept whom < <(node -e '
     let j = {};
@@ -1331,8 +1332,7 @@ phase_l_claim() {
     console.log(held, (j && j.mooring && j.mooring.session) || "-");
   ' <<<"$show" 2>/dev/null || echo "0 -")
   if [ "${kept:-0}" = 1 ]; then
-    out=$("$BERTH_BIN" claim dev-integration --class verify --ttl "$BERTH_TTL_S" --offline-ok \
-      --note "pre-push to${BERTH_TARGETS}" 2>&1)
+    out=$("$BERTH_BIN" claim dev-integration --class verify --ttl "$BERTH_TTL_S" --offline-ok 2>&1)
     rc=$?
     [ -n "$out" ] && printf '%s\n' "$out" >&2
     if [ "$rc" -eq 0 ] || { [ "$rc" -eq 1 ] && grep -q '^dev-integration: renewed here, but ' <<<"$out"; }; then

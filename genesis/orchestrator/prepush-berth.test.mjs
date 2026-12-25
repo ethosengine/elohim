@@ -422,7 +422,10 @@ test("a_feature_branch_push_makes_no_berth_call", async (t) => {
 test("a_session_that_already_holds_dev_integration_keeps_it", async (t) => {
   const r = await runBlock(fixture(t), { env: { SESSION_HELD: "1" } });
   assert.equal(r.status, 0, r.out);
-  assert.match(r.out, /claimed by this session already/);
+  // landing-dev.mjs writes the settle line itself when it reads these words.
+  assert.match(r.out, /claimed by this session already .*it stays held after the push/);
+  // It knows its lease again by the note, so the renewal names none.
+  assert.deepEqual(r.calls.map(argv).filter((l) => /^claim (?!.*--ready)/.test(l)), ["claim dev-integration --class verify --ttl 600 --offline-ok"]);
   assert.equal(
     r.calls.some((l) => /^(moor|release) /.test(argv(l))),
     false,
