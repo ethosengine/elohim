@@ -1797,6 +1797,41 @@ test('a granted corpus Produce requires a confirmed append and never falls back 
   }
 });
 
+test('a signed result that does not name the view its receipt names is said aloud, and the append stands', t => {
+  const root = mkdtempSync(join(tmpdir(), 'view-dropped-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const env = { BIN_STORE: fixtureBinStore(root) };
+  const cid = 'bafy' + 'a'.repeat(55), other = 'bafy' + 'b'.repeat(55), sha = 'a'.repeat(40), view = '0f'.repeat(32);
+  const log = join(root, '.eprfs/status/flows.jsonl');
+  mkdirSync(dirname(log), { recursive: true });
+  const row = (id, result) => JSON.stringify({ cid: id, record: { classifiedAs: ['env:project=x', 'env:resultBytes=' + Buffer.from(JSON.stringify(result)).toString('base64')] } }) + '\n';
+  const cross = (receipt, text, name = 'measure-build-forecast') => {
+    if (text === null) rmSync(log, { force: true }); else writeFileSync(log, text);
+    const said = [];
+    const fake = fakeSpawn([
+      [(_, args) => args[0] === 'peer', { status: 0, stdout: '{"standing":"device"}' }],
+      [(bin, args) => bin === 'git' && args.includes('rev-parse'), { status: 0, stdout: sha }],
+      [(_, args) => args[1] === 'gate-produce', { status: 0, stdout: cid + '\n' }],
+    ]);
+    // Never a refusal: the green is appended and signed before anyone can look at it.
+    assert.equal(emitGateVerdict({ name }, 'closure', {
+      success: true, seconds: 1, commit: sha, put: { stdout: 'attestation' }, root, env, spawn: fake.spawn, warn() {}, notice: line => said.push(line),
+      native: { corpus: { targets: { scenarios: 1 }, ...receipt } }, carried: { carry: 'claim', grant: 'grant' }, required: true,
+    }), true);
+    return said.join('');
+  };
+  const named = row(other, {}) + row(cid, { view }) + row(other, {});
+  assert.equal(cross({ view }, named), '');
+  assert.equal(cross({}, row(cid, {}), 'eprfs-live-corpus'), '', 'a receipt that names no view asks nothing');
+  assert.match(cross({ view }, row(other, { view }) + row(cid, {})), /^\[gate\] measure-build-forecast WARNING: its signed result names no view \(this device's epr is older\)\n$/);
+  assert.match(cross({ view }, row(cid, { view: '1f'.repeat(32) })), /WARNING: its signed result names another view\n$/);
+  for (const unread of [null, '', row(other, { view }), `{"cid":"${cid}"\n`]) {
+    assert.match(cross({ view }, unread), /WARNING: its signed result could not be read back for its view\n$/);
+  }
+  // Only the end of a long log is read, and it may begin inside a row.
+  assert.equal(cross({ view }, 'x'.repeat(9 * 1024 * 1024) + '\n' + named), '');
+});
+
 test('computedBinding binds a verified row to this gate only on the same method, input and a full keyed pass', () => {
   assert.deepEqual(computedBinding(typedGreen, expectedPair), { ok: true });
   assert.deepEqual(computedBinding(withDerivation({ signerBinding: 'device-key' }), expectedPair), { ok: true });

@@ -107,7 +107,7 @@ test("a carried result names the view its signed record names, or says that it n
   };
   const carried = `carried: ${SIBLING} under grant grant-1`;
   assert.deepEqual(await said({ view }), [carried, `view: ${view}`]);
-  assert.deepEqual(await said({}), [carried, "view: not named by this record"]);
+  assert.deepEqual(await said({}), [carried, "view: not shown (the record names none, or this device's epr is older)"]);
 });
 
 test("nobody present: the miss is posted, the run here starts with no wait, and its exit code is the result", async () => {

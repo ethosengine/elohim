@@ -33,7 +33,7 @@ import { RUSTUP_GUARD, pinMissing } from './gate-rustup-guard.mjs';
 import { nativeGateKey, nativeGateState, usesNativeClosure } from './gate-source-state.mjs';
 import { spawnSync } from 'child_process';
 import { createHash, createPrivateKey, createPublicKey } from 'crypto';
-import { accessSync, constants, existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'fs';
+import { accessSync, closeSync, constants, existsSync, fstatSync, mkdtempSync, openSync, readFileSync, readSync, rmSync, statSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { basename, delimiter, dirname, isAbsolute, join, posix, relative, resolve } from 'path';
 import { ciGlobMatch } from './graph-walker.mjs';
@@ -2160,11 +2160,28 @@ export function answeredReds(asked) {
   return names.every(name => /^did:key:z[A-Za-z0-9]+\/baf[a-z2-7]{20,}$/.test(name)) ? names : null;
 }
 
+/** The result that `gate-produce` signed as the record `cid`, from the end of the device's flow log, or null. */
+function signedResult(device, cid, tail = 8 * 1024 * 1024) {
+  try {
+    const log = join(device, '.eprfs/status/flows.jsonl');
+    const fd = openSync(log, 'r');
+    let text;
+    try {
+      const { size } = fstatSync(fd);
+      const bytes = Buffer.alloc(Math.min(size, tail));
+      text = bytes.toString('utf8', 0, readSync(fd, bytes, 0, bytes.length, size - bytes.length));
+    } finally { closeSync(fd); }
+    const row = JSON.parse(text.split('\n').findLast(line => line.includes(`"${cid}"`) && line.includes('env:resultBytes=')));
+    const slot = row.cid === cid && row.record.classifiedAs.find(word => word.startsWith('env:resultBytes='));
+    return JSON.parse(Buffer.from(slot.slice('env:resultBytes='.length), 'base64').toString('utf8'));
+  } catch { return null; }
+}
+
 /** Append one completed gate verdict to this device's crossing flow. Best effort, never a gate. */
 export function emitGateVerdict(project, key, {
   success, seconds, commit, put, root, env = process.env, spawn = spawnSync,
   warn = line => process.stderr.write(line), capabilityCache = gateVerdictCapabilities, required = false,
-  carried = null, native = null, answers = [],
+  carried = null, native = null, answers = [], notice = warn,
 }) {
   // A device act: the standing read and the crossing verdict run the device's head epr.
   const epr = deviceEpr({ env });
@@ -2209,6 +2226,16 @@ export function emitGateVerdict(project, key, {
         return failed(produced.error?.message || produced.stderr?.trim().split('\n')[0] || 'missing corpus Produce CID');
       }
       warn(`[gate] ${project.name} Produce ${cid}\n`);
+      // An epr that predates the view drops it from the result it signs and says nothing. This warns and
+      // does not fail: the record is appended by now and a sibling may already have read it, so "not
+      // published" would be untrue. A receipt with no view (every other gate's) asks nothing.
+      const { view } = native.corpus;
+      if (view) {
+        const result = signedResult(device, cid);
+        const lacks = !result ? 'could not be read back for its view'
+          : !result.view ? "names no view (this device's epr is older)" : result.view !== view ? 'names another view' : null;
+        if (lacks) notice(`[gate] ${project.name} WARNING: its signed result ${lacks}\n`);
+      }
       return true;
     } catch (error) { return failed(error.message); }
   }
