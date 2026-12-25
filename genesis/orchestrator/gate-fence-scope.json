@@ -60,6 +60,7 @@
       "genesis/orchestrator/gate-steward-node.sh",
       "genesis/orchestrator/eprfs-ingest.sh",
       "genesis/orchestrator/eprfs-produce.sh",
+      "genesis/orchestrator/native-build-path.sh",
       "scripts/ci/check-image-include-targets.py",
       "scripts/ci/publish_eprfs.py"
     ]

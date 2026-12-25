@@ -28,11 +28,15 @@ function gateRecipe() {
   return read('genesis/orchestrator/gate-eprfs.sh');
 }
 
-/** The command of the recipe's `<name> -- <command>` step (gate-steps.sh's form). */
+// A device build step runs under the fixed build PATH (native-build-path.sh, row 328). The pipeline
+// records no method and has the flake's PATH, so the command after this prefix is what must be equal.
+const BUILD_PATH = 'env PATH="$build_path" ';
+
+/** The command of the recipe's `<name> -- <command>` step (gate-steps.sh's form), less BUILD_PATH. */
 function gateStep(name) {
   const step = new RegExp(`^\\s*(?:::: )?${name} -- (.*?)\\s*\\\\$`, 'm').exec(gateRecipe());
   assert.ok(step, `_gate-eprfs has a "${name} --" step on one line`);
-  return step[1];
+  return step[1].startsWith(BUILD_PATH) ? step[1].slice(BUILD_PATH.length) : step[1];
 }
 
 /** The pipeline's tests stage, from its name to the next stage. */
@@ -78,10 +82,16 @@ test('a comment that only mentions the build does not satisfy the check', () => 
 function buildSteps() {
   const recipe = gateRecipe();
   const before = recipe.slice(0, recipe.indexOf('test -- '));
-  return [...before.matchAll(/^\s*(?:::: )?([\w-]+) -- (cargo build\b.*?)\s*\\$/gm)].map(
+  return [...before.matchAll(/^\s*(?:::: )?([\w-]+) -- (?:env PATH="\$build_path" )?(cargo build\b.*?)\s*\\$/gm)].map(
     ([, name, command]) => ({ name, command }),
   );
 }
+
+test('every build step of the device recipe runs under the fixed build PATH', () => {
+  const steps = buildSteps();
+  assert.deepEqual(steps.map(step => step.name), ['bins', 'ark']);
+  for (const { name } of steps) assert.ok(gateRecipe().includes(`${name} -- ${BUILD_PATH}cargo build `), name);
+});
 
 // Row 35: the device_supervise stories run a real ark and fail, naming its build command, when
 // none is found. The device gate and the pipeline therefore build one the way they build epr.

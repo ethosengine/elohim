@@ -21,10 +21,17 @@
 # A carried run (GATE_RUN_KIND=carried) neither ingests nor produces (F3 ruling H1): it is a
 # verdict for another device's landing, and delivery stays with the lander's `_eprfs-deliver`.
 #
+# The build runs under the fixed build PATH (native-build-path.sh, row 328); `cargo test` keeps the
+# session's.
+#
 # Shell semantics are the recipe's: `set -u`, no `-e`.
 set -u
 
 repo="$(pwd -P)"
+# shellcheck source=genesis/orchestrator/native-build-path.sh
+. "$repo/genesis/orchestrator/native-build-path.sh" || exit 1
+native_build_tools || exit 1
+build_path="$(native_build_path)"
 mode="${1:-}"
 
 source_reader() {
@@ -77,7 +84,7 @@ if [[ "$mode" == test ]]; then
   if [ -n "${GATE_CARGO_PACKAGES:-}" ]; then set --; for package in $GATE_CARGO_PACKAGES; do set -- "$@" -p "$package"; done; fi
   (cd elohim/eprfs && cargo test --no-fail-fast "$@" --features elohim-epr-cli/blob-store) || exit $?
 fi
-(cd elohim/eprfs && cargo build -p elohim-epr-cli --bin epr -p elohim-device-runtime --bin bin-launch --features elohim-epr-cli/blob-store) || exit $?
+(cd elohim/eprfs && env PATH="$build_path" cargo build -p elohim-epr-cli --bin epr -p elohim-device-runtime --bin bin-launch --features elohim-epr-cli/blob-store) || exit $?
 if [[ "${GATE_RECORD:-on}" == off ]]; then
   echo "[gate] epr dev-context ingest and producer put skipped (GATE_RECORD=off: a re-execution records nothing)"
   exit 0

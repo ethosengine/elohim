@@ -3,7 +3,7 @@
 // record how they were called.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -17,10 +17,10 @@ const RELEASE = 'bafkrstubarkrelease';
 const LOG = `const { appendFileSync, writeFileSync, mkdirSync } = require('node:fs');
 const args = process.argv.slice(2);
 appendFileSync(process.env.STUB_LOG, JSON.stringify({ args, commit: process.env.ARK_SOURCE_COMMIT ?? null,
-  cflags: process.env.CFLAGS_x86_64_unknown_linux_gnu ?? null, install: process.env.RUSTUP_AUTO_INSTALL ?? null }) + '\\n');
+  cflags: process.env.CFLAGS_x86_64_unknown_linux_gnu ?? null, install: process.env.RUSTUP_AUTO_INSTALL ?? null, path: process.env.PATH }) + '\\n');
 const value = flag => args[args.indexOf(flag) + 1];
 `;
-const STUB_EPR = `#!/usr/bin/env node
+const STUB_EPR = `#!${process.execPath}
 ${LOG}
 if (args[3] === 'source-state') {
   if (process.env.STUB_NO_ARK) { console.error('REFUSED tool-unknown: ark'); process.exit(2); }
@@ -33,7 +33,7 @@ if (args[3] === 'source-state') {
 else if (args[1] === 'key') console.log('bafkrstubinput');
 else if (args[1] === 'put') console.log(JSON.stringify({ crosses: true }));
 `;
-const STUB_CARGO = `#!/usr/bin/env node
+const STUB_CARGO = `#!${process.execPath}
 ${LOG}
 if (process.env.STUB_BUILD_FAILS) { console.error('error: could not compile'); process.exit(101); }
 mkdirSync(process.env.CARGO_TARGET_DIR + '/debug', { recursive: true });
@@ -43,12 +43,14 @@ if (process.env.STUB_COMMIT_IN_BUILD) require('node:child_process').execFileSync
   '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null', 'commit', '-q', '--allow-empty', '-m', 'next']);
 `;
 
-function deliver(t, { workspaces = ['elohim/eprfs'], env = {}, landing } = {}) {
+function deliver(t, { workspaces = ['elohim/eprfs'], env = {}, landing, without } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'ark-deliver-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const repo = join(dir, 'repo');
   for (const path of ['genesis/orchestrator', 'genesis/agentic', 'elohim/ark']) mkdirSync(join(repo, path), { recursive: true });
-  copyFileSync(join(HERE, 'ark-deliver.sh'), join(repo, 'genesis/orchestrator/ark-deliver.sh'));
+  for (const script of ['ark-deliver.sh', 'native-build-path.sh']) {
+    copyFileSync(join(HERE, script), join(repo, 'genesis/orchestrator', script));
+  }
   writeFileSync(join(repo, 'genesis/orchestrator/c-baseline.mjs'), '');
   // Names the device's epr, and notes the read when the runner's observation reaches it.
   writeFileSync(join(repo, 'genesis/orchestrator/device-epr.mjs'), `import { writeFileSync } from 'node:fs';
@@ -60,10 +62,14 @@ console.log(process.env.STUB_DEVICE_EPR);
   }));
   const stubs = join(dir, 'stubs');
   mkdirSync(stubs);
-  for (const [name, body] of [['epr', STUB_EPR], ['cargo', STUB_CARGO],
+  writeFileSync(join(stubs, 'epr'), STUB_EPR, { mode: 0o755 });
+  // The build's tools are where the fixed build PATH starts: CARGO_HOME/bin (native-build-path.sh).
+  const cargoHome = join(dir, 'cargo-home');
+  mkdirSync(join(cargoHome, 'bin'), { recursive: true });
+  for (const [name, body] of [['cargo', STUB_CARGO], ['cc', '#!/bin/sh\n'], ['ld', '#!/bin/sh\n'],
     ['rustc', `#!/bin/sh\necho 'host: ${TRIPLE}'\n`]]) {
-    writeFileSync(join(stubs, name), body);
-    chmodSync(join(stubs, name), 0o755);
+    if (name !== without) writeFileSync(join(cargoHome, 'bin', name), body, { mode: 0o755 });
+    writeFileSync(join(stubs, name), body, { mode: 0o755 });
   }
   const clean = Object.fromEntries(Object.entries(process.env)
     .filter(([name]) => !/^(GIT_|CARGO_|RUST|C(XX)?FLAGS|ARK_|EPR_|GATE_)/.test(name)));
@@ -77,10 +83,10 @@ console.log(process.env.STUB_DEVICE_EPR);
   const run = spawnSync('bash', ['genesis/orchestrator/ark-deliver.sh', landing ?? head], {
     cwd: repo, encoding: 'utf8',
     env: { ...clean, PATH: `${stubs}:${process.env.PATH}`, EPR_PRODUCER_BIN: join(stubs, 'epr'), STUB_DEVICE_EPR: join(stubs, 'epr'),
-      CARGO_TARGET_DIR: join(dir, 'slot'), STUB_LOG: log, ...env },
+      CARGO_HOME: cargoHome, CARGO_TARGET_DIR: join(dir, 'slot'), STUB_LOG: log, ...env },
   });
   const calls = existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n').map(line => JSON.parse(line)) : [];
-  return { head, calls, status: run.status, lines: run.stdout.trim().split('\n') };
+  return { head, calls, cargoHome, session: `${stubs}:${process.env.PATH}`, status: run.status, lines: run.stdout.trim().split('\n') };
 }
 const flag = (call, name) => call.args[call.args.indexOf(name) + 1];
 
@@ -136,7 +142,18 @@ test('no cargo downloads a toolchain, and the variable that says so stays out of
   assert.equal(describe.args.some(arg => arg.startsWith('RUSTUP_AUTO_INSTALL')), false);
 });
 
+// Row 328: the method records PATH, so the build, the fetch, describe and key run under the one the gate
+// and the mesh build under; put keeps the session's, where brit-build-ref is.
+test('ark is built and described under the fixed build PATH', t => {
+  const { calls, cargoHome, session } = deliver(t, { workspaces: ['elohim/eprfs', 'elohim'] });
+  const under = name => calls.filter(call => call.args[0] === name || call.args[1] === name).map(call => call.path);
+  const fixed = `${cargoHome}/bin:/usr/local/bin:/usr/bin:/bin`;
+  assert.deepEqual(['build', 'fetch', 'describe', 'key'].flatMap(under), Array(4).fill(fixed));
+  assert.deepEqual(under('put'), [session]);
+});
+
 for (const [name, options, said] of [
+  ['a build PATH without cargo', { without: 'cargo' }, 'cargo not found on the fixed build PATH'],
   ['a device whose epr knows no ark tool', { env: { STUB_NO_ARK: '1' } }, 'tool-unknown: ark'],
   ['dirty sources', { env: { STUB_DIRTY: '1' } }, 'dirty'],
   ['a failed build', { env: { STUB_BUILD_FAILS: '1' } }, 'could not compile'],
