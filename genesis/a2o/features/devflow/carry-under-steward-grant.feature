@@ -66,7 +66,7 @@ Feature: A device carries a sibling's gate miss unattended, under its steward's 
     as Matthew's act. The carrier makes the same check before it looks for a miss, and again before each carry
     and its gate. When the check fails before it looks, it carries nothing and says so in its log: it has
     taken up no miss, so it records no declined carry. When a check fails later, for a miss it has taken up,
-    it records a declined carry. It voids nothing itself. Nothing is carried under a grant after either. A BREACH OBSERVATION is a record,
+    it records a declined carry. It voids nothing itself. Nothing is carried under a grant after it is revoked or void. A BREACH OBSERVATION is a record,
     kept on the carrying device, that a grant in Matthew's name failed that check; it names the session that
     recorded the grant.
   - The HOUSEHOLD of a device is the set of Matthew's running peers there that checks can be made against.
@@ -81,7 +81,7 @@ Feature: A device carries a sibling's gate miss unattended, under its steward's 
     And an answering session is moored on "workstation" and reading each note addressed to it as it arrives
     And the acknowledge setting is "grant"
 
-  Scenario: a granted carrier carries a miss with no session told, and the record names who did what
+  Scenario: a granted carrier carries a miss without asking any session, and the record names who did what
     Given Matthew said, in a session on "workstation", that its carrier may carry orchestrator gates on his hand-over branches for the next eight hours
     And that session's main conversation recorded the grant with his words
     And no session on "workstation" was given notice of the coming hand-over
@@ -186,6 +186,15 @@ Feature: A device carries a sibling's gate miss unattended, under its steward's 
     When "laptop" posts a miss the grant would have covered
     Then the carrier runs nothing and says in its log that the grant has expired
     And it records no declined carry, because it took up no miss
+
+  Scenario: a gate that is still running when its grant ends is stopped and leaves no verdict
+    Given a valid grant for the carrier on "workstation"
+    And the carrier is running the gate for a miss that "laptop" posted, and no session acknowledged the carry
+    When the grant expires before the gate has finished
+    Then the carrier stops the gate
+    And no verdict is recorded, so the gate does not count as failed
+    And the carrier records a declined carry that says the run was stopped
+    And "laptop" can run the gate itself without waiting
 
   Scenario: a person who wants the household gets it back from a run that was carried for another device
     Given a valid grant for the carrier on "workstation" that covers a check of the running household

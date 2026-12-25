@@ -21,7 +21,7 @@
 
 import { spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { mkdirSync, readFileSync, realpathSync, rmSync, rmdirSync, writeFileSync, existsSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, rmdirSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadGateRegistry } from './pipeline-registry.mjs';
@@ -63,6 +63,17 @@ export function inputFingerprint(project, commit, options) {
   return result.error ? result : result.rows[0];
 }
 
+// A run that is killed cannot remove its own file. Judged by age, not by process id: a run in another
+// PID namespace looks gone from here. No run keeps its file longer than brit's 60 s limit below.
+const LEFTOVER_MS = 60 * 60 * 1000;
+function sweepLeftovers(dir) {
+  for (const name of readdirSync(dir).filter(n => /^\.fp-\d+-[0-9a-f]{12}\.json$/.test(n))) {
+    try {
+      if (Date.now() - statSync(join(dir, name)).mtimeMs > LEFTOVER_MS) rmSync(join(dir, name), { force: true });
+    } catch { /* another run removed it first */ }
+  }
+}
+
 // Stable synthetic names keep project names out of Brit's step namespace.
 // Match by step, since Brit may reorder the results.
 function fingerprintBatch(projects, commit, { britBin, root, spawn = spawnSync }) {
@@ -78,6 +89,7 @@ function fingerprintBatch(projects, commit, { britBin, root, spawn = spawnSync }
   const file = join(dir, `.fp-${process.pid}-${randomBytes(6).toString('hex')}.json`);
   try {
     mkdirSync(dir, { recursive: true });
+    sweepLeftovers(dir);
     const manifest = {
       manifestVersion: '1.0',
       pipeline: 'gate-input-fingerprint',

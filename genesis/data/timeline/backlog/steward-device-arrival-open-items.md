@@ -5998,10 +5998,33 @@ A build made under the session's PATH was still fresh for cargo under the fixed 
 **Limits.**
 - Equal keys come between runs on one device, or between devices with the same system files. Ten link inputs (glibc, libgcc) differ
   between Shem and Ethosengine (row 22), and `CARGO_HOME` is part of the PATH. Drawing a release at a head (row 249) needs no equal keys.
-- A device that has no `cc` or `ld` in `/usr/local/bin`, `/usr/bin` or `/bin` can no longer run the eprfs gate. This was not checked
-  on Shem or ThinkPad.
+- A device that has no `cc` or `ld` in `/usr/local/bin`, `/usr/bin` or `/bin` can no longer run the eprfs gate. Shem and ThinkPad both
+  have all four tools there (each checked its own, 2026-12-25).
 - The refusal is a red of the gate, not a "not run", because the recipe has started by then.
 - Other `CARGO_*`, `RUST*` and compiler variables of a session are still recorded as they are set.
 - `storage-produce.sh` still writes its PATH out, because it must equal a constant in `storage_floor.rs`.
 
 **Done when** the methods that the gate records on one device after this landing hold one PATH value.
+
+## Row 329 — a gate run that is killed turned the next one red (REPAIRED by the change that carries this row; owner: Ethosengine; push-gate-pays-once, 2026-12-25)
+
+`gate-input-fingerprint.mjs` writes `.fp-<pid>-<hex>.json` in `genesis/local-dev/gate-input-fingerprint` and removes it when it ends. A
+run that is killed leaves the file. `gate-input-fingerprint.test.mjs` demands an empty directory, so the next `orchestrator` run went red
+after eight minutes (05:08Z and 05:21Z on 2026-12-25). A second gate at work in the same moment could do the same; that was not seen.
+**Repair.** The test looks only for files of its own process. The program removes such a file once it is an hour old; no run keeps its own
+longer than brit's 60 s limit. Age and not process id, because a run in another PID namespace looks gone from outside.
+
+## Row 330 — a stale reviewed digest closes peer landing without a word (OPEN; owner: Ethosengine; F3-ready-off, 2026-12-25)
+
+`landing-checks.mjs` holds the digests of the hook files somebody reviewed. When `.husky/pre-push.bash`, `gate-preflight.mjs` or
+`scripts/t2-receipt.sh` changes and the digest does not, every peer landing refuses, and `landing-checks.test.mjs` prints that as a
+diagnostic and passes. Refusing is right; nobody hearing of it is not. **Done when** a push that changes one of the three without its
+digest prints a preflight warning that names the file.
+
+## Row 331 — alpha's MongoDB restarts by itself (OPEN; owner: unassigned; not on this epic's path, 2026-12-25)
+
+It has restarted 23 times over its life, twice on 2026-12-25 (11:46Z and 12:17Z), each time with a clean exit, so not for lack of memory.
+Likely cause, by reading and not shown: its liveness probe starts a whole `mongosh` within 15 s on half a processor. That would also
+explain memory peaks from 300 to 500 of 512 MB. The kubelet's probe events would settle it; the operator can read them.
+File: `genesis/orchestrator/manifests/infra/alpha-mongodb.yaml`, lines 87-104.
+**Done when** the cause is confirmed and the probe no longer starts a shell for liveness, for example with `tcpSocket`.

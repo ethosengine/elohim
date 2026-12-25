@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 import {
   checkElementDists, checkEvidenceRecordable, checkMeasureView, checkNodeModules, checkReadSets, checkSophiaUmd,
   main, cargoInputChange, decisionChanges, checkEprBin, checkArk, checkCargoDeny, checkCargoLocks, checkCBaselineOffer, checkStorageClientDist, checkWorkspaceDists, checkSubmodules, checkTmpdir, emitLive, NAMED_READ_SET_PROJECTS, PREFLIGHT_READ_SET_PROJECTS, onRedPolicy,
-  fleetRollRows, docCutRows, stationTickRows, stationCheckRows, stationCheckLines, runPreflight, checkSubmodulePins, checkReviewedTexts,
+  fleetRollRows, docCutRows, stationTickRows, stationCheckRows, stationCheckLines, runPreflight, checkSubmodulePins, checkReviewedTexts, pushedReviewedTexts,
 } from './gate-preflight.mjs';
 import { REVIEWED, reviewedDigest } from './landing-checks.mjs';
 import { orderByCost } from './gate-runner.mjs';
@@ -613,7 +613,7 @@ test('reviewed-texts: a text changed since landing-checks.mjs was written from i
   const CHECKS = 'genesis/orchestrator/landing-checks.mjs';
   const live = path => readFileSync(join(top, path), 'utf8');
   const asked = (edits = {}, changed = [HOOK]) => checkReviewedTexts({ changed,
-    read: path => { const text = path in edits ? edits[path] : live(path); if (text === null) throw new Error('ENOENT'); return text; } });
+    read: paths => paths.map(path => (path in edits ? edits[path] : live(path))) });
   // The repository's own table is read whole, and each digest here is the one that landing-checks.mjs makes.
   const gone = asked(Object.fromEntries(Object.keys(REVIEWED).map(path => [path, null])));
   assert.deepEqual(gone.cure.match(/\S+ gone/g), Object.keys(REVIEWED).map(path => `${path} gone`));
@@ -641,6 +641,71 @@ test('reviewed-texts: a text changed since landing-checks.mjs was written from i
   put(root, HOOK, 'exit 1\n');
   const rows = runPreflight({ root, projects: [], env: {}, spawn: () => ({ status: 1, stdout: '', stderr: '' }), registry: new Map(), changed: [HOOK] });
   assert.equal(rows.find(r => r.check === 'reviewed-texts')?.level, 'WARN', JSON.stringify(rows));
+});
+
+/** A repository with a small hook, the table that names it, and a push of dev that changes only the hook and a document. */
+function reviewedRepo(t) {
+  const { dir, git, spawn } = fleetRepo(t);
+  const HOOK = '.husky/pre-push.bash';
+  const CHECKS = 'genesis/orchestrator/landing-checks.mjs';
+  const table = text => put(dir, CHECKS, `export const REVIEWED = Object.freeze({\n  '${HOOK}': '${reviewedDigest(HOOK, text)}',\n});\n`);
+  const commit = () => { git('add', '-A'); git('commit', '--quiet', '-m', 'x'); return git('rev-parse', 'HEAD'); };
+  put(dir, HOOK, 'one\n');
+  table('one\n');
+  const base = commit();
+  put(dir, HOOK, 'two\n');
+  put(dir, 'docs/a.md', 'a\n');
+  const tip = commit();
+  const push = (to, from = base, ref = 'refs/heads/dev') => ({ GATE_PUSH_REFS: `${ref} ${to} ${from}` });
+  return { dir, spawn, HOOK, table, commit, base, tip, push };
+}
+
+test('reviewed-texts: a push of dev is asked by its commit, not by the working files, and the mark skips the later row', t => {
+  const { dir, spawn, HOOK, table, commit, base, tip, push } = reviewedRepo(t);
+  const asked = [];
+  const ask = env => { asked.length = 0; return pushedReviewedTexts({ root: dir, env, spawn: (cmd, args, options) => { asked.push(args[2]); return spawn(cmd, args, options); } }); };
+  // The working files hold the renewed table already, and the pushed commit does not.
+  table('two\n');
+  const [old, ...more] = ask(push(tip));
+  assert.deepEqual([old.level, more], ['WARN', []]);
+  assert.ok(old.cure.endsWith(`${HOOK} ${reviewedDigest(HOOK, 'two\n')}`), old.cure);
+  assert.equal(asked.filter(verb => verb === 'cat-file').length, 3, 'whether the old tip is here, the table, and all texts at once');
+  assert.equal(ask({ GATE_PUSH_REFS: `${push(tip).GATE_PUSH_REFS}\n${push(tip, base, 'refs/heads/main').GATE_PUSH_REFS}` }).length, 1, 'the same row once');
+  assert.equal(ask(push(tip, base, 'refs/heads/self/x')), null);
+  assert.deepEqual(asked, []);
+  // And the other way round: the commit is in order, and the working files are not.
+  const renewed = commit();
+  put(dir, HOOK, 'three\n');
+  assert.deepEqual(ask(push(renewed)).map(r => r.level), ['ok']);
+  put(dir, 'docs/a.md', 'b\n');
+  assert.deepEqual(ask(push(commit(), base)).map(r => r.level), ['WARN']);
+
+  const mark = join(dir, 'rt-mark');
+  const later = refs => { writeFileSync(mark, refs); return runPreflight({ root: dir, projects: [], env: { ...push(tip), GATE_REVIEWED_TEXTS_MARK: mark }, spawn, registry: new Map(), changed: [HOOK], fleet: { root: dir, spawn } }).some(r => r.check === 'reviewed-texts'); };
+  assert.deepEqual([later(push(tip).GATE_PUSH_REFS), later(push(base).GATE_PUSH_REFS)], [false, true]);
+});
+
+test('reviewed-texts: the hook asks early on a push to dev or main, and no answer or an older program stops it', t => {
+  const { dir, tip, push } = reviewedRepo(t);
+  const hook = readFileSync(fileURLToPath(new URL('../../.husky/pre-push.bash', import.meta.url)), 'utf8');
+  const [start, end] = ['# Reviewed texts (seconds', '# ── Reviewed texts end'].map(mark => hook.indexOf(mark));
+  assert.ok(start > 0 && end > start && end < hook.indexOf('# Nothing changed — let it through') && end < hook.indexOf('# ── .ci-ignore filter'));
+  const PROGRAM = 'genesis/orchestrator/gate-preflight.mjs';
+  const run = (env, program) => {
+    put(dir, PROGRAM, program);
+    const r = spawnSync('bash', ['-c', `${hook.slice(start, end)}\n[ -s "$GATE_REVIEWED_TEXTS_MARK" ] && echo marked\ngate_remove_reviewed_texts_mark\necho goes on`],
+      { cwd: dir, env: { ...process.env, GATE_ROOT: dir, ...env }, encoding: 'utf8' });
+    assert.equal(r.status, 0, r.stderr);
+    return r.stdout;
+  };
+  const real = `import { main } from ${JSON.stringify(new URL('./gate-preflight.mjs', import.meta.url).href)};\nprocess.exitCode = main(process.argv.slice(2)); // '--reviewed-texts'\n`;
+  assert.match(run(push(tip), real), /^\[preflight\] WARN reviewed-texts: \.husky\/pre-push\.bash changed since .*\n\[preflight\] {3}cure: .*\nmarked\ngoes on\n$/);
+  assert.doesNotMatch(run({ GATE_PUSH_REFS: `${push(tip).GATE_PUSH_REFS}\n${push(tip, undefined, 'refs/heads/self/x').GATE_PUSH_REFS}` }, real), /marked/, 'the later preflight still asks for the other branch');
+  assert.match(run({ ...push(tip), GATE_ROOT: join(dir, 'gone') }, real), /^\[preflight\] WARN reviewed-texts: it could not be asked: .*\ngoes on\n$/);
+  const loud = "console.log('started');\nprocess.exitCode = 1;\n";
+  assert.equal(run(push(tip), `${loud}// '--reviewed-texts'\n`), 'started\ngoes on\n');
+  assert.equal(run(push(tip), loud), 'goes on\n', 'an older program would run its whole preflight');
+  assert.equal(run(push(tip, undefined, 'refs/heads/self/x'), `${loud}// '--reviewed-texts'\n`), 'goes on\n');
 });
 
 test('station-tick: an unfulfilled tick on a dev push is a WARN preflight row, never a red, and the mark skips it', (t) => {

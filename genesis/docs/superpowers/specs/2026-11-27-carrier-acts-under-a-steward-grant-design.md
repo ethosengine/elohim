@@ -829,7 +829,8 @@ each hold a grant can both claim one miss is not established (above, "Three case
    above stays as history, and as the rule wherever `berth.carry.acknowledge` in the pool policy is not `grant`.
    What replaces the acknowledgement: the device's stops and the grant are read before the claim, again right
    before the gate starts and again before its result is published, and one that cannot be read refuses the
-   carry. While the gate runs, both are read once a minute, and a definite halt or revocation stops it; an answer
+   carry. While the gate runs, both are read once a minute (a slow answer can make that up to about 20 s
+   later), and a definite halt or revocation stops it; an answer
    that cannot be read then is left to the check before publication. Neither the gate nor its cargo seat is given
    more time than the grant has left, so the gate is stopped when the grant ends. A gate that ran and left no
    published verdict is declined for that miss and not run again. A stop here is the device's own off switch or a standing halt (`epr flow halts`); that a halt on peer

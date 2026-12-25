@@ -156,7 +156,7 @@ test("the push's own checks must pass for exactly this pair, or nobody is asked"
 
 test("the real checks are the ones that run, and only when they are the predecessor's", async t => {
   const { repo, A, B, asked, refused, at } = world(t);
-  await refused(/documents-only: README\.md/, { checksForTests: undefined });
+  await refused(/documents-only: "README\.md"/, { checksForTests: undefined });
   for (const content of ['console.log("yes")', null]) {
     const other = repo.commit(A, { 'genesis/orchestrator/landing-checks.mjs': content });
     at(other);
@@ -171,7 +171,7 @@ test("the real checks are the ones that run, and only when they are the predeces
   const full = Object.entries({ ref: REF, predecessor: A, candidate: B, ...WHO }).flatMap(([name, value]) => [`--${name}`, value]);
   const [status, answer] = cli(...full);
   assert.deepEqual([status, answer.state, answer.tip], [3, 'refused', A]);
-  assert.match(answer.why, /documents-only: README\.md/);
+  assert.match(answer.why, /documents-only: "README\.md"/);
   at(B);
   const [done, there] = cli(...full);
   assert.deepEqual([done, there.state], [0, 'already-there']);
