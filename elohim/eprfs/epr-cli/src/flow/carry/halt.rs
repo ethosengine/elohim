@@ -492,7 +492,7 @@ pub(crate) fn indexed(log: &FlowRecordPrefix) -> LeaseStore {
 /// The head this device first announced with `record` in it.
 fn first_announced(log: &LeaseStore, heads: &HeadTable, record: &str) -> Option<u64> {
     let index = log
-        .events
+        .events()
         .iter()
         .position(|cid| cid.to_string() == record)?;
     heads
@@ -753,7 +753,7 @@ fn send(root: &Path, record: &str) -> Result<(), String> {
         ));
     }
     let position = log()?
-        .events
+        .events()
         .iter()
         .position(|cid| cid.to_string() == record)
         .ok_or("the record cannot be found in the served log")?;

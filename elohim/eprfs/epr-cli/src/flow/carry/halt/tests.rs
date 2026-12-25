@@ -543,21 +543,22 @@ fn this_devices_own_log_must_still_hold_what_it_announced() {
         at: 1,
         events,
         last: last.map(ToString::to_string),
+        digest: None,
     };
     let own = |entries: Vec<OwnAnnounce>| {
         let mut table = heads(Some(head()));
         table.own_log = entries;
         view(&store, &table, &[A], NOW, FRESH).unknown
     };
-    let good = logged(3, store.events.last());
+    let good = logged(3, store.events().last());
     assert_eq!(own(vec![logged(0, None), good.clone()]), []);
     let lost = [Unknown {
         device: None,
         cause: OWN_LOG_LOST,
     }];
     for (name, entry) in [
-        ("another event there", logged(3, store.events.first())),
-        ("a shorter log", logged(4, store.events.last())),
+        ("another event there", logged(3, store.events().first())),
+        ("a shorter log", logged(4, store.events().last())),
         ("no event named", logged(3, None)),
     ] {
         // Wherever in the table the entry sits.
@@ -656,7 +657,7 @@ fn a_log_is_not_read_in_the_middle_of_a_write() {
 #[test]
 fn a_device_holds_a_record_only_when_it_acknowledged_it_and_refused_nothing_unnamed() {
     let store = log(0);
-    let record = store.events[0].to_string();
+    let record = store.events()[0].to_string();
     let state = |acked: Option<u64>, nack: NackLeaf, last: Option<&str>| {
         let mut table = heads(Some(DeviceHead {
             folded: acked
@@ -672,6 +673,7 @@ fn a_device_holds_a_record_only_when_it_acknowledged_it_and_refused_nothing_unna
             at: 1,
             events: 1,
             last: last.map(str::to_string),
+            digest: None,
         });
         reception(&store, &table, Some("me"), &record, A)
     };

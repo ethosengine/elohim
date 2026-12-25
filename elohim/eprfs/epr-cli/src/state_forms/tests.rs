@@ -573,6 +573,8 @@ fn head_table() -> Vec<u8> {
                 at: 1_700_000_000_000,
                 events: 4,
                 last: Some(cid("last event").to_string()),
+                // Written beside `last`, and skipped by a release without it.
+                digest: None,
             }],
             store: Some(StorePlace {
                 root: "/repo".into(),
@@ -701,6 +703,7 @@ fn read_head_table(sample: &[u8]) -> Result<(), String> {
 
 /// The sample does not hold `channel.unsettled`, because an epr that does not know the field reads
 /// the table all the same and drops it. This build stands in for it with a field that no epr knows.
+/// The same holds for the digest of an `own_log` entry.
 #[test]
 fn a_head_table_with_the_list_of_unsettled_devices_is_still_read() {
     let sample: Value = serde_json::Deserializer::from_slice(&head_table())
@@ -712,6 +715,13 @@ fn a_head_table_with_the_list_of_unsettled_devices_is_still_read() {
     for field in ["unsettled", "a field from a later epr"] {
         let mut table = sample.clone();
         table["channel"][field] = json!(["did:key:other"]);
+        let bytes = serde_json::to_vec(&table).expect("bytes");
+        read_head_table(&bytes).expect("the table is read");
+    }
+    assert_eq!(sample["own_log"][0].get("digest"), None);
+    for field in ["digest", "a field from a later epr"] {
+        let mut table = sample.clone();
+        table["own_log"][0][field] = json!("a".repeat(64));
         let bytes = serde_json::to_vec(&table).expect("bytes");
         read_head_table(&bytes).expect("the table is read");
     }

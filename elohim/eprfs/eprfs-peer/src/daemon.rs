@@ -2253,6 +2253,7 @@ impl Run {
         if !self.channel.due(now) {
             return Ok(());
         }
+        let oldest = self.channel.table().own_log.first().cloned();
         let head = match self.channel.announce(now, unix_ms(), &*self.config.signer) {
             Ok(Some(head)) => head,
             Ok(None) => return Ok(()),
@@ -2261,6 +2262,10 @@ impl Run {
                 return Ok(());
             }
         };
+        // The announcement pushed an entry out: it may be the last one the log does not hold.
+        if self.log_lost && self.channel.table().own_log.first() != oldest.as_ref() {
+            self.reproject = true;
+        }
         // Persisted before it is sent: a seq that did not reach the disk is never announced.
         self.save()?;
         // While the log cannot be projected the root announced is an older one, and this device
@@ -3098,8 +3103,11 @@ impl Run {
                     });
                 }
                 self.channel.changed(tree.root().clone(), Instant::now());
-                self.channel
-                    .covers(tree.read(), tree.last().map(ToString::to_string));
+                self.channel.covers(
+                    tree.read(),
+                    tree.last().map(ToString::to_string),
+                    tree.digest(),
+                );
                 if self
                     .channel
                     .counters_mut()
@@ -3112,6 +3120,8 @@ impl Run {
             }
             Err(e) => {
                 self.serve_head(None);
+                // The log that was projected last can come back with its length and time unchanged.
+                self.flow_stamp = None;
                 // Counted and saved once per state of the log, though retried.
                 if self.retry.failed(now, Instant::now()) {
                     self.log(&format!("channel not projected: {e}"));
@@ -3672,6 +3682,7 @@ mod tests {
             at: 1,
             events,
             last,
+            digest: None,
         };
         table.own_log = vec![announced(0, None)];
         assert_eq!(asked_again(&table), 0);

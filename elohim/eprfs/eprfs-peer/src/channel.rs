@@ -29,7 +29,7 @@ use eprfs_core::{
 use crate::allow::CrossingAllowList;
 use crate::error::PeerError;
 use crate::event_list::{EventList, ListReading};
-use crate::head_table::{NackLeaf, OwnAnnounce};
+use crate::head_table::{EventChain, NackLeaf, OwnAnnounce};
 
 /// Where the events sit in a channel tree.
 pub const CHANNEL_EVENTS: &str = "channel/events";
@@ -133,7 +133,7 @@ pub struct ChannelTree {
     leaves: Vec<(BlobCid, Bytes)>,
     events: usize,
     /// Every flow event of the store the tree was projected from, crossing or not, in order.
-    read: Vec<Cid>,
+    read: EventChain,
 }
 
 impl ChannelTree {
@@ -149,18 +149,23 @@ impl ChannelTree {
     /// How many flow events of the store it was projected from, crossing or not: the store is
     /// append-only, so the tree covers exactly its first `read` events.
     pub fn read(&self) -> u64 {
-        u64::try_from(self.read.len()).unwrap_or(u64::MAX)
+        u64::try_from(self.read.events().len()).unwrap_or(u64::MAX)
     }
 
     /// Whether the store it was projected from still holds what each of `own_log` announced.
     pub(crate) fn holds(&self, own_log: &[OwnAnnounce]) -> bool {
-        own_log.iter().all(|logged| logged.counted_in(&self.read))
+        own_log.iter().all(|logged| self.read.counted(logged))
     }
 
     /// The CID of the last flow event it was projected from, `None` for an empty store: with
     /// [`Self::read`], the store's identity at that position.
     pub fn last(&self) -> Option<&Cid> {
-        self.read.last()
+        self.read.events().last()
+    }
+
+    /// The digest over every flow event it was projected from, `None` for an empty store.
+    pub(crate) fn digest(&self) -> Option<String> {
+        self.read.digest()
     }
 
     fn blobs(&self) -> impl Iterator<Item = &(BlobCid, Bytes)> {
@@ -270,7 +275,8 @@ fn project_events(
     let mut leaves = Vec::new();
     let mut entries = Vec::new();
     let mut seen = HashSet::new();
-    let read = events.iter().map(|(cid, _)| *cid).collect();
+    let mut read = EventChain::default();
+    events.iter().for_each(|(cid, _)| read.push(*cid));
     for (cid, event) in events {
         reading.sibling(&event);
         if !allow.admits(&event) || !seen.insert(cid) {

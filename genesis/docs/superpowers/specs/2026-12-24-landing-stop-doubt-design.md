@@ -261,7 +261,9 @@ It lasts only while one of the last 1,024 announced roots names the old log, abo
   roster reads again, B says clear, with the device in `notHeard`. A mark for every stranger would let the list grow without a bound.
 - In one double fault a device looks silent. When its gossip is mute, a recovery probe used to get its saved head, and that kept its
   record fresh. If it also cannot project its log, it now answers "no head". A lease or a lane then confirms less, never more.
-- A receiver's log replaced by one with equal counts, or a sender's log changed in the middle: without end. Both need an edit by hand.
+- A receiver's log replaced by one with equal counts: without end. It needs an edit by hand. A sender's log changed in the middle is noticed
+  by the digest over all events that each `own_log` entry carries. Entries from before that field vouch only for their last event, so
+  after the release this gap closes when the last of them has left `own_log`, about 21 hours at the usual pace.
 - A fall back to an old daemon and forward again marks every device the table still knows, as a first start does. A device that only the
   mark named (it said "no head" and has no row, number or record here) is lost with the field, and reads clear while it is away. So no
   older daemon runs on any device after the switch.

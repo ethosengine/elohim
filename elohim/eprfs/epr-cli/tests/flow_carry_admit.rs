@@ -4674,6 +4674,7 @@ fn a_log_that_lost_this_devices_own_records_refuses() {
         at: 1,
         events: 1,
         last: Some(own.to_string()),
+        digest: None,
     });
     b.views(&table);
     assert_reason(&b.admit_update(&ask), true, "admitted");
@@ -4693,6 +4694,7 @@ fn a_log_that_lost_this_devices_own_records_refuses() {
         at: 2,
         events: 2,
         last: Some(green_cid.to_string()),
+        digest: None,
     });
     b.views(&table);
     let old = || {

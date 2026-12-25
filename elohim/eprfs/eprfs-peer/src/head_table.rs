@@ -8,7 +8,7 @@
 //! {
 //!   "version": 1,
 //!   "own": { "device", "root", "seq", "at", "folded": {"<did>": seq}, "signature" },
-//!   "own_log": [ { "seq", "root", "at", "events", "last" } ],
+//!   "own_log": [ { "seq", "root", "at", "events", "last", "digest" } ],
 //!   "store": { "root", "log" },
 //!   "rules": { "digest", "policy", "loadedAt", "pending" },
 //!   "devices": {
@@ -68,6 +68,8 @@ use std::path::{Path, PathBuf};
 use cid::Cid;
 use eprfs_core::BlobCid;
 use serde::{Deserialize, Serialize};
+use sha2::digest::Output;
+use sha2::{Digest, Sha256};
 
 use crate::error::PeerError;
 use crate::event_list::EventList;
@@ -405,20 +407,55 @@ pub struct OwnAnnounce {
     /// position. An entry whose `last` is not the store's `events`th event counted another store.
     #[serde(default)]
     pub last: Option<String>,
+    /// The [`EventChain`] digest over all of them, in hex: `last` alone does not say what came
+    /// before it. `None` when `events` is 0, and in an entry from before this field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub digest: Option<String>,
 }
 
-impl OwnAnnounce {
-    /// Whether it counted the store whose flow events are `events`, in order: that store holds the
-    /// event it names at the position it counted to.
-    pub(crate) fn counted_in(&self, events: &[Cid]) -> bool {
-        match (self.events, &self.last) {
-            (0, _) => true,
-            (counted, Some(last)) => usize::try_from(counted - 1)
-                .ok()
-                .and_then(|i| events.get(i))
-                .is_some_and(|cid| cid.to_string() == *last),
-            (_, None) => false,
+/// A store's flow events in append order, with a running digest over every one up to each position.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct EventChain {
+    events: Vec<Cid>,
+    digests: Vec<Output<Sha256>>,
+}
+
+impl EventChain {
+    pub(crate) fn push(&mut self, cid: Cid) {
+        let mut next = Sha256::new();
+        if let Some(before) = self.digests.last() {
+            next.update(before);
         }
+        next.update(cid.to_bytes());
+        self.digests.push(next.finalize());
+        self.events.push(cid);
+    }
+
+    pub(crate) fn events(&self) -> &[Cid] {
+        &self.events
+    }
+
+    /// The digest over all of them, in hex.
+    pub(crate) fn digest(&self) -> Option<String> {
+        self.digests.last().map(|digest| format!("{digest:x}"))
+    }
+
+    /// Whether `logged` counted this store: the first `logged.events` events here are the ones it
+    /// counted. An entry without a digest vouches only for the last of them.
+    pub(crate) fn counted(&self, logged: &OwnAnnounce) -> bool {
+        let Some(last) = logged.events.checked_sub(1) else {
+            return true;
+        };
+        let Ok(last) = usize::try_from(last) else {
+            return false;
+        };
+        let same = |here: Option<String>, there: &Option<String>| here.is_some() && here == *there;
+        same(self.events.get(last).map(ToString::to_string), &logged.last)
+            && (logged.digest.is_none()
+                || same(
+                    self.digests.get(last).map(|digest| format!("{digest:x}")),
+                    &logged.digest,
+                ))
     }
 }
 
@@ -974,5 +1011,49 @@ mod tests {
         table.doubt("another");
         let marked = ["another", "same"].map(str::to_string);
         assert_eq!(table.channel.unsettled, Some(BTreeSet::from(marked)));
+    }
+}
+
+#[cfg(test)]
+mod event_chain_tests {
+    use super::*;
+
+    fn chain(events: &[&str]) -> EventChain {
+        let mut chain = EventChain::default();
+        for event in events {
+            chain.push(*BlobCid::compute(event.as_bytes()).as_cid());
+        }
+        chain
+    }
+
+    fn announced(chain: &EventChain) -> OwnAnnounce {
+        OwnAnnounce {
+            seq: 1,
+            root: BlobCid::compute(b"a root"),
+            at: 1,
+            events: chain.events().len() as u64,
+            last: chain.events().last().map(ToString::to_string),
+            digest: chain.digest(),
+        }
+    }
+
+    /// A halt and a record folded from a sibling were announced together. The log came back from a
+    /// copy without the halt, another record was written, and the sibling's was folded again.
+    #[test]
+    fn a_record_lost_before_the_last_one_is_noticed() {
+        let whole = announced(&chain(&["claim", "halt", "folded"]));
+        assert!(chain(&["claim", "halt", "folded"]).counted(&whole));
+        assert!(chain(&["claim", "halt", "folded", "later"]).counted(&whole));
+        assert!(!chain(&["claim", "halt"]).counted(&whole));
+        assert!(!chain(&["claim", "other", "folded"]).counted(&whole));
+        assert!(!chain(&["other", "halt", "folded"]).counted(&whole));
+        // An entry from before the digest vouches only for the last one.
+        let older = OwnAnnounce {
+            digest: None,
+            ..whole
+        };
+        assert!(chain(&["claim", "other", "folded"]).counted(&older));
+        assert!(!chain(&["claim", "halt", "other"]).counted(&older));
+        assert!(chain(&["any"]).counted(&announced(&chain(&[]))));
     }
 }

@@ -69,6 +69,7 @@ pub struct Channel {
     /// How many flow events the current root was projected from, and the CID of the last.
     covers: u64,
     covers_last: Option<String>,
+    covers_digest: Option<String>,
     /// When a change first waited to be announced.
     pending_since: Option<Instant>,
     last_announced: Option<Instant>,
@@ -87,6 +88,7 @@ impl Channel {
             root: None,
             covers: 0,
             covers_last: None,
+            covers_digest: None,
             pending_since: None,
             last_announced: None,
             acked_floor: 0,
@@ -400,12 +402,14 @@ impl Channel {
     }
 
     /// The current root was projected from the store's first `events` flow events, the last of
-    /// them `last` (its CID). Recorded in [`HeadTable::own_log`] with the first head that
-    /// announces each new root, so the lease view can tell which head first carried a claim, and
-    /// over which store. Called after every projection, whether or not the root moved.
-    pub fn covers(&mut self, events: u64, last: Option<String>) {
+    /// them `last` (its CID), all of them under `digest`. Recorded in [`HeadTable::own_log`] with
+    /// the first head that announces each new root, so the lease view can tell which head first
+    /// carried a claim, and over which store. Called after every projection, whether or not the
+    /// root moved.
+    pub fn covers(&mut self, events: u64, last: Option<String>, digest: Option<String>) {
         self.covers = events;
         self.covers_last = last;
+        self.covers_digest = digest;
     }
 
     /// A neighbour joined the topic: it hears the current head within the debounce.
@@ -468,6 +472,7 @@ impl Channel {
                 at,
                 events: self.covers,
                 last: self.covers_last.clone(),
+                digest: self.covers_digest.clone(),
             });
             let excess = self.table.own_log.len().saturating_sub(OWN_LOG_LEN);
             self.table.own_log.drain(..excess);
