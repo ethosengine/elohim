@@ -56,7 +56,7 @@ printf '%s|%s|sid=%s|owner=%s|ppid=%s|self=%s\\n' "$(date +%s.%N)" "$*" "\${ELOH
 mode(){ node -e 'let j=JSON.parse(process.env.BERTH_MODES||"{}");process.stdout.write(String(j[process.argv[1]]??"0"))' "$1"; }
 case "$1" in
  capabilities) echo "\${CAPABILITIES-}"; exit "\${CAP_RC:-0}";;
- session-show) if [ "\${SESSION_HELD-}" = 1 ]; then echo '{"mooring":{"session":"claude-9"},"leases":{"dev-integration":{}}}'; else echo '{"mooring":{"session":"claude-9"},"leases":{}}'; fi;;
+ session-show) if [ "\${SESSION_HELD-}" = 1 ]; then echo '{"mooring":{"session":"claude-9"},"leases":{"dev-integration":{"claimed_at":1001.125}}}'; else echo '{"mooring":{"session":"claude-9"},"leases":{}}'; fi;;
  moor) exit "\${MOOR_RC:-0}";; unmoor) exit 0;;
  owner-check) m=$(mode "owner:$2"); [ "$m" = 0 ] && exit 0; echo "$2: REFUSED — held by a watcher" >&2; exit "$m";;
  release) m=$(mode "release:$2"); [ "$m" = 0 ] || { echo "$2: release failed" >&2; exit 1; }; echo "$2: released"; exit 0;;
@@ -445,6 +445,21 @@ test("a_hand_held_lease_refused_as_fenced_is_released_and_claimed_afresh", async
     .filter((a) => /^(claim|release) dev-integration/.test(a))
     .map((a) => a.split(" ")[0]);
   assert.deepEqual(v.slice(0, 3), ["claim", "release", "claim"], r.calls.join("\n"));
+});
+test("a_landing_goes_out_under_the_claim_it_began_with_or_not_at_all", async (t) => {
+  const push = async (env) => {
+    const r = await runBlock(fixture(t), { env: { LANDING_LANE: "1001.125", ...env } });
+    return { ...r, verbs: r.calls.map(argv).filter((a) => /^(claim (?!.*--ready)|release )/.test(a)).map((a) => a.split(" ")[0]) };
+  };
+  const good = await push({ SESSION_HELD: "1" });
+  assert.deepEqual([good.status, good.verbs], [0, ["claim"]], good.out);
+  const fenced = await push({ SESSION_HELD: "1", BERTH_MODES: '{"dev-integration":"F"}' });
+  assert.deepEqual([fenced.status, fenced.verbs], [1, ["claim"]], fenced.out);
+  for (const env of [{}, { SESSION_HELD: "1", LANDING_LANE: "5" }]) {
+    const other = await push(env);
+    assert.deepEqual([other.status, other.verbs], [1, []], other.out);
+    assert.match(other.out, /does not hold dev-integration by the claim that this landing began with/);
+  }
 });
 test("a_fenced_hand_held_lease_whose_release_fails_refuses_with_the_reason", async (t) => {
   const r = await runBlock(fixture(t), {

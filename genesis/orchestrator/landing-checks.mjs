@@ -170,7 +170,7 @@ export const NOT_ASKED = Object.freeze({
  * Not seen here: a program the hook already calls that starts to refuse for a new reason.
  */
 export const REVIEWED = Object.freeze({
-  '.husky/pre-push.bash': 'c14140a4f40a83ea547ad695af17e35c9a04f153668577b7eebf2262fdc50abe',
+  '.husky/pre-push.bash': 'bb36b206a2c14e4b4b625fecdb536d4b70cab9dd8d513915a5b21bd034cfeb75',
   [`${DIR}/gate-preflight.mjs`]: 'f33b2b4eda85658b6171993310f398745ea30899c4ee6b01fdc2511b3c9bc2e0',
   [`${DIR}/scripts/t2-receipt.sh`]: 'fb4941254e4451b82f2acb7eb7a9f26af4157dcdf3d139e3dd7948b16b4c2ec6',
 });
@@ -221,9 +221,9 @@ function rustStyle({ hook, predecessor, candidate, repo, spawn }) {
 /** What gate-evidence.mjs calls the version of a rustc that ended well and said nothing. */
 const SAID_NOTHING = createHash('sha256').digest('hex');
 
-/** Every program beside this file, those in `scripts/`, and the hook that landing-dev.mjs gives brit. */
+/** Every program beside this file, and those in `scripts/`. */
 const ownPrograms = () => ['', 'scripts/'].flatMap(dir => readdirSync(join(HERE, dir))
-  .filter(file => file.endsWith('.mjs') && !file.endsWith('.test.mjs')).sort().map(file => dir + file)).concat('landing-push/pre-push');
+  .filter(file => file.endsWith('.mjs') && !file.endsWith('.test.mjs')).sort().map(file => dir + file));
 
 /** The files that the gate programs read beside themselves as soon as they are loaded, from the checkout they lie in. */
 export const READ_WHEN_LOADED = Object.freeze(['.ci-ignore', '.gitmodules', `${DIR}/gate-bootstrap-inventory.json`, `${DIR}/scripts/build-note-epochs.json`, `${DIR}/attested-submodules.txt`]);

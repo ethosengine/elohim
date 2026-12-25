@@ -1321,16 +1321,21 @@ phase_l_fenced_reason() { # berth output
 }
 
 phase_l_claim() {
-  local show kept whom out rc session
+  local show kept lane whom out rc session
   # The pushing session's own lease: renewed as that session and left held. It keeps the note it has, by
-  # which landing-dev.mjs knows a lease of its own again.
+  # which landing-dev.mjs knows a lease of its own again. That program names the claim that its landing began
+  # with in LANDING_LANE. Its push goes out under that claim or not at all, so none is given back or made here.
   show=$("$BERTH_BIN" session-show 2>/dev/null) || show=""
-  read -r kept whom < <(node -e '
+  read -r kept lane whom < <(node -e '
     let j = {};
     try { j = JSON.parse(require("fs").readFileSync(0, "utf8")); } catch {}
-    const held = j && j.leases && j.leases["dev-integration"] ? 1 : 0;
-    console.log(held, (j && j.mooring && j.mooring.session) || "-");
-  ' <<<"$show" 2>/dev/null || echo "0 -")
+    const lease = j && j.leases && j.leases["dev-integration"];
+    const begun = process.env.LANDING_LANE;
+    console.log(lease ? 1 : 0, begun && Number(lease && lease.claimed_at) !== Number(begun) ? "other" : "same", (j && j.mooring && j.mooring.session) || "-");
+  ' <<<"$show" 2>/dev/null || echo "0 other -")
+  if [ -n "${LANDING_LANE:-}" ] && [ "$lane" != same ]; then
+    phase_l_refuse "[pre-push] REFUSED: this session does not hold dev-integration by the claim that this landing began with. Your gates are recorded; run the same landing again."
+  fi
   if [ "${kept:-0}" = 1 ]; then
     out=$("$BERTH_BIN" claim dev-integration --class verify --ttl "$BERTH_TTL_S" --offline-ok 2>&1)
     rc=$?
@@ -1340,7 +1345,7 @@ phase_l_claim() {
       echo "[pre-push] Phase L: dev-integration claimed by this session already (renewed); it stays held after the push — release it when done: berth release dev-integration"
       return 0
     fi
-    if [ "$rc" -eq 3 ] && phase_l_fenced_reason "$out"; then
+    if [ -z "${LANDING_LANE:-}" ] && [ "$rc" -eq 3 ] && phase_l_fenced_reason "$out"; then
       # Row 61: hours of gates after a hand claim, the lease reads as fenced by a silent device and a
       # renewal can never write the one-device override. A fresh claim can, so hand the lease back and
       # let the landing agent below claim afresh.

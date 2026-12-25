@@ -18,13 +18,14 @@
 //   7. `epr flow landing stands`: may what moved here still go out? It asks the mode, the stops, the grant,
 //      the lander, reds and this device's record of the landing once more. Without a clear yes, no push
 //   8. the ordinary push of exactly that commit from the worktree, with a hook of our own around the
-//      worktree's (landing-push/pre-push, which runs landing-push.mjs). The worktree's hook runs as for any
-//      other push to dev, with its gates, and claims the lane as this session once more. When it has ended
+//      worktree's (a file made for this one push, which runs landing-push.mjs). The worktree's hook runs as for
+//      any other push to dev, with its gates, and renews the lane as this session once more. When it has ended
 //      well, ours asks whether it said anything, whether brit pushes exactly this from the predecessor to
 //      the judged address, whether the worktree and dev here are at the candidate, whether the lane is still
 //      the lease of step 1, then question 7, and whether berth counts that lease. brit sends nothing without a clear yes to
-//      each. Beside it, question 7 is asked every 30 seconds (LANDING_DEV_ASK_S), only to end a push early.
-//      A lost lane ends it too: another lease, one that berth holds back, or a whole ttl without a renewal
+//      each. Beside it, question 7 and whether berth counts the lease are asked every 30 seconds
+//      (LANDING_DEV_ASK_S), only to end a push early. A lost lane ends it: another lease, one that berth holds
+//      back, two minutes without a yes from berth, or a whole ttl without a renewal
 //   9. read the forge back, and the worktree. If the hook has rebased it, this is no success
 //  10. release the lane, by the time of this claim, so that nobody else's lease is ever given back. A lease
 //      that this run did not begin with is neither released nor renewed, and none is claimed after a loss
@@ -52,12 +53,14 @@
 //     Every commit after that is a new candidate, with an offer of its own
 //   - a stop that reaches this device after the last yes. brit then connects again and sends. Before that it
 //     waits for other brit writers in this repository, for 600 seconds or more, and no setting makes that
-//     shorter for one push. The questions every 30 seconds go on meanwhile and can end it. When the commit is
-//     out before a no is heard, the answer is `landed` and `why` names the no
-//   - someone who takes landing-push/pre-push away, or changes a program here, between the last look at it and
-//     the push. brit sends without a hook that is not there; then the answer is `ungated`
+//     shorter for one push. The questions every 30 seconds go on meanwhile and can end it. They are
+//     asked once more when the commit is out: then the answer is `landed` and `why` names the no
+//   - someone who changes a program here after the checks of the move have compared it, or who takes the file
+//     of our hook away. brit sends without a hook that is not there; then the answer is `ungated`
+//   - a program that the push started and that has left it, once what had started it has ended
 //   - someone else who sends this very commit after the last yes. The answer is `landed` then too
-//   - another claim of this same session in the moment between a look at the lease and its renewal
+//   - another claim of this same session in the moment between a look at the lease and its renewal. Berth has
+//     no renewal that names a claim, so that one is renewed once, and then the push ends
 //   - a grant that ends while epr moves dev. The move can come up to about 13 seconds after that end
 //   - a Ctrl-C in the last milliseconds before the commit is sent. It can come too late, and then the commit
 //     is out
@@ -72,15 +75,18 @@
 // prints one JSON object: { state, ref, remote, predecessor, candidate, local, forge, lane, why? }, with
 // local and forge as they were last read. Progress goes to stderr.
 // The remote is always origin: the checks of the move have read that one.
+// --root is the checkout that this file lies in: the checks of the move compare the programs there.
 // Exit 0: `landed`: our hook said its last yes in this push, and the forge has the candidate. Or
-// `already-there`: the forge got it another way, or is at a commit that comes after it. 3: `stopped`, and dev
+// `already-there`: the forge has it, and this run did not send it. 3: `stopped`, and dev
 // did not move here. 4: a person has to look: `not-on-forge` (dev moved here only, and may have gone on since),
-// `unknown` (also when dev left the candidate), or `ungated` (the push went through without the last yes, so brit
+// `unknown` (also when dev left the candidate, when a tip of the forge could not be placed, or when a push did
+// not end well, our hook had said nothing, and the forge has the candidate), or `ungated` (the push went through without the last yes, so brit
 // ran no hook of ours: neither a gate nor the last question is known to have run). Nothing calls this by default.
 import { spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { accessSync, appendFileSync, constants, mkdirSync, realpathSync } from 'node:fs';
+import { accessSync, appendFileSync, constants, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
+import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { setTimeout as pause } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
@@ -97,7 +103,7 @@ const LANE = 'dev-integration';
 const NOTE = 'landing-dev';
 // What follows a refusal is what stands in the way, or the check that did not hold: `a signed pass proves x`.
 const NAMED = 'epr names: ';
-const HOOKS = join(import.meta.dirname, 'landing-push');
+const OURS = join(import.meta.dirname, 'landing-push.mjs');
 const SAME = 'the same command again finishes the landing';
 const UNLOCKED_CURE = 'Nothing goes out in this run. Ask the steward whether it may go out by an ordinary push';
 /** What a person does after epr refused for a reason. For any other, the steward is asked. */
@@ -110,6 +116,8 @@ const CURES = {
   ...Object.fromEntries(['halt-view-unknown', 'lander-view-incomplete', 'clock-behind-fold', 'offer-not-seen', 'standing-unknown', 'checks-unavailable', 'gate-unavailable', 'disk-busy'].map(reason => [reason, `Once this device can tell, ${SAME}`])),
 };
 const cureOf = reason => (Object.hasOwn(CURES, reason) ? CURES[reason] : 'The same command would be refused again. Ask the steward what becomes of the landing');
+/** How long a push goes on while berth does not say that the lane counts. One question can take a minute. */
+const PATIENCE_MS = 120_000;
 /** While a new head of a device is taken in, epr answers one of these for a moment. */
 const PASSING = ['halt-view-unknown', 'lander-view-incomplete'];
 const OID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
@@ -121,43 +129,59 @@ export const tail = text => String(text ?? '').trim().split('\n').filter(Boolean
 /** The signals that end a run, and the exit of a program that one of them ended. */
 export const SIGNALS = { SIGHUP: 129, SIGINT: 130, SIGQUIT: 131, SIGTERM: 143 };
 
-/** `child` and all it has started: the hook's gates run in sessions of their own. */
-export function treeOf(child) {
-  const all = snapshot();
-  const tree = new Map([[child.pid, all.get(child.pid)]]);
+/** Adds to `tree` what its processes have started. A process id that is another process by now adds nothing. */
+function grow(tree, all = snapshot()) {
   for (let grew = true; grew;) {
     grew = false;
-    for (const stat of all.values()) if (!tree.has(stat.pid) && tree.has(stat.ppid)) { tree.set(stat.pid, stat); grew = true; }
+    for (const stat of all.values()) {
+      const parent = tree.get(stat.ppid);
+      if (!tree.has(stat.pid) && parent && all.get(stat.ppid)?.start === parent.start) { tree.set(stat.pid, stat); grew = true; }
+    }
   }
   return tree;
 }
+/** `child` and all it has started: the hook's gates run in sessions of their own. */
+export function treeOf(child) {
+  const all = snapshot();
+  return grow(new Map([[child.pid, all.get(child.pid)]]), all);
+}
 
+/** Ends them with `first`, and after ten seconds outright. Done when none is left, or two seconds after that. */
 export function endAll(tree, first = 'SIGTERM') {
   const send = signal => {
     for (const [pid, stat] of tree) if (stat && readStat(pid)?.start === stat.start) try { process.kill(pid, signal); } catch { /* it has ended */ }
   };
   const left = () => [...tree].some(([pid, stat]) => { const now = stat && readStat(pid); return now?.start === stat?.start && now && now.state !== 'Z'; });
   send(first);
-  // This keeps the process here until all of them have ended.
   const kill = Date.now() + 10_000;
-  const timer = setInterval(() => { if (!left()) clearInterval(timer); else if (Date.now() > kill) { send('SIGKILL'); clearInterval(timer); } }, 200);
+  // This keeps the process here until then.
+  return new Promise(done => {
+    const timer = setInterval(() => {
+      grow(tree);
+      if (!left() || Date.now() > kill + 2000) { clearInterval(timer); done(); } else if (Date.now() > kill) send('SIGKILL');
+    }, 200);
+  });
 }
 
 /**
  * Runs a program beside the timers and signals of this one: `{ status, signal, out, err }`, with status null
- * when a signal ended it. `stop` ends it with all it has started. `tell` sends one SIGTERM to the program alone.
+ * when a signal ended it. `stop` ends it with all it has started, and so does the `timeout`. `tell` sends one
+ * SIGTERM to the program alone.
  */
 export function start(command, args, { cwd, env = britEnv(), timeout, stop, tell, heard } = {}) {
   // One that is aborted already says so no second time.
   if (stop?.aborted) return Promise.resolve({ status: null, signal: null, out: '', err: '' });
   return new Promise(done => {
-    const child = spawn(command, args, { cwd, env, timeout, stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(command, args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] });
     const said = { out: '', err: '' };
     for (const [name, stream] of [['out', child.stdout], ['err', child.stderr]]) stream.setEncoding('utf8').on('data', text => { said[name] += text; heard?.(text); });
     let left = null;
     const end = () => endAll(treeOf(child));
     const once = () => { left = treeOf(child); child.kill('SIGTERM'); };
+    // Not spawn's own: a program that does not end at one signal would be waited for without an end.
+    const timer = timeout && setTimeout(end, timeout);
     const finish = (status, signal = null) => {
+      clearTimeout(timer);
       stop?.removeEventListener('abort', end);
       tell?.removeEventListener('abort', once);
       done({ status, signal, ...said });
@@ -239,7 +263,8 @@ function openLane({ root, candidate, stop, say }) {
   let note = `${NOTE} ${candidate}`;
   let before = null; // the time of a claim that the session had made already
   let token = null; // the time of the claim that holds the lane
-  let sure = Date.now(); // when all devices last knew of the lease
+  let sure = Date.now(); // when a renewal last went well, or berth last counted the lease
+  let counted = Infinity; // when berth last counted it, while a push is watched
   let mine = false; // whether the lane was held once. From then on another time means that it was lost
   let held = false;
   let asked = false;
@@ -250,17 +275,24 @@ function openLane({ root, candidate, stop, say }) {
   const ask = (...args) => berth(args, { cwd: root });
   const lease = () => readLease({ cwd: root });
   /** Berth holds back a lease whose holder has not heard from another device. A renewal cannot end that. */
-  const fenced = r => r.status === 3 && r.err.includes('self-demoted: no head from');
+  const fenced = r => [1, 3].includes(r.status) && `${r.err}${r.out}`.includes('self-demoted: no head from');
   const lose = why => { held = false; if (!lost.signal.aborted) lost.abort(why); return { status: null, out: '', err: lost.signal.reason }; };
   const claimNow = async () => {
     if (lost.signal.aborted) return lose();
     if (mine) {
       // Berth would claim a free lane anew where a renewal was meant.
       const shown = await lease();
-      const why = !shown.why && lostLease(shown.lease, token);
+      if (shown.why) {
+        // Which lease a claim would renew is not known now.
+        held = false;
+        due = Date.now() + Math.min(10_000, period);
+        return { status: null, out: '', err: shown.why };
+      }
+      const why = lostLease(shown.lease, token);
       if (why) return lose(why);
     }
-    const r = await ask('claim', LANE, '--class', 'verify', '--ttl', String(ttl), '--offline-ok', ...(note ? ['--note', note] : []));
+    // Once the lane is lost, nothing waits for its renewal.
+    const r = await berth(['claim', LANE, '--class', 'verify', '--ttl', String(ttl), '--offline-ok', ...(note ? ['--note', note] : [])], { cwd: root, stop: lost.signal });
     const at = /claimed_at=(\d+(?:\.\d+)?)/.exec(r.out + r.err)?.[1] ?? token;
     if (mine && Number(at) !== Number(token)) return lose(lostLease({ claimed_at: at }, token));
     token = at;
@@ -313,6 +345,7 @@ function openLane({ root, candidate, stop, say }) {
       mine = true;
       timer = setInterval(() => {
         if (Date.now() > sure + ttl * 1000) lose('the other devices have heard of no renewal for the whole time of the lease');
+        else if (Date.now() > counted + PATIENCE_MS) lose(`berth has not said for ${PATIENCE_MS / 1000} seconds that the lane counts on all devices`);
         else if (Date.now() >= due) renew();
       }, Math.min(1000, period));
     },
@@ -320,6 +353,14 @@ function openLane({ root, candidate, stop, say }) {
     async confirm() {
       const r = await claim();
       return held ? null : `the lane ${lost.signal.aborted ? 'is not held any more' : 'could not be renewed'}: ${words(r)}`;
+    },
+    /** Asks berth whether the lane counts on all devices. From the first time on, it has to say so again and again. */
+    async watch(stop) {
+      if (counted === Infinity) counted = Date.now();
+      const r = await checkLane({ cwd: root, stop }, ttl);
+      if (stop.aborted) return;
+      if (r.status === 0) counted = sure = Date.now();
+      else if (r.status === 3 || fenced(r)) lose(words(r));
     },
     /** The hook claims it now, so this process keeps out of its way. */
     hookClaims() { due = Date.now() + period; },
@@ -359,7 +400,9 @@ function openLane({ root, candidate, stop, say }) {
  * unless this session holds the lane, and then it says that the lane stays held.
  */
 function settle({ root, push, predecessor, candidate, state, forge, lane, held }) {
-  if (!`${push.out}\n${push.err}`.includes('it stays held after the push')) return;
+  const said = `${push.out}\n${push.err}`;
+  if (said.includes(`Phase L: ${LANE} claimed in `)) return; // The hook writes its own line about a lane of its own.
+  if (!said.includes('it stays held after the push') && !['landed', 'ungated'].includes(state)) return;
   const result = state === 'landed' ? 'landed' : forge === predecessor && state === 'not-on-forge' ? 'did-not-land' : 'unconfirmed';
   const reason = result === 'unconfirmed' ? ` reason=${forge ? state : 'remote-unreadable'}` : '';
   const released = lane === 'released' ? 'ok' : /^(?:held before, and )?kept/.test(lane) ? 'kept' : lane.startsWith('not held') ? 'not-held' : `failed:${lane}`;
@@ -379,21 +422,38 @@ function devOpen(root) {
 }
 
 /** Why the worktree cannot push the candidate through the hook; or nothing. */
-function unfitWorktree({ root, worktree, candidate }) {
+function unfitWorktree({ root, worktree, candidate, remote, address }) {
   const ask = (dir, ...args) => { const r = britRunner(dir)(args); return r.status === 0 ? r.stdout.trim() : null; };
   const store = dir => ask(dir, 'rev-parse', '--path-format=absolute', '--git-common-dir');
   const home = store(worktree);
   if (!home || realpathSync(home) !== realpathSync(store(root) ?? '/')) return 'the worktree is not one of this repository';
   if (ask(worktree, 'rev-parse', '--verify', 'HEAD^{commit}') !== candidate) return 'the worktree is not at the candidate';
+  if (ask(worktree, 'remote', '--name', remote, 'url', '--all', '--push') !== address) return 'the worktree pushes to another address than the one that was judged: correct its push address';
   const changes = ask(worktree, 'status', '--porcelain', '--no-write');
   if (changes !== '') return `the worktree is not clean: ${tail(changes) || 'its status could not be read'}`;
   try { accessSync(join(worktree, '.husky/_/pre-push'), constants.X_OK); } catch { return 'the worktree has no executable .husky/_/pre-push, so the push would run no gate: run pnpm install there'; }
 }
 
-/** Why brit would run no hook of ours; or nothing. It refuses a hook that is not executable, and skips one that is not there. */
-function noHook() {
-  const hook = join(HOOKS, 'pre-push');
-  try { accessSync(hook, constants.X_OK); } catch { return `${hook} is not there or not executable, and it asks the last question of a push`; }
+/**
+ * Makes the directory that brit takes our hook from in this one push: `{ dir }`, or `{ why }`. It is none of a
+ * checkout, because brit sends without a hook that is not there, and a checkout can change during a push.
+ */
+function makeHook() {
+  try {
+    accessSync(OURS, constants.R_OK);
+    const dir = mkdtempSync(join(tmpdir(), 'landing-push-'));
+    const hook = join(dir, 'pre-push');
+    const [node, program] = [process.execPath, OURS].map(path => `'${path.replaceAll("'", "'\\''")}'`);
+    writeFileSync(hook, `#!/bin/sh\nexec ${node} ${program} "$@"\n`, { mode: 0o700 });
+    accessSync(hook, constants.X_OK);
+    return { dir };
+  } catch (error) { return { why: `our own hook, which asks the last question of a push, could not be made: ${error.message}` }; }
+}
+
+/** Why this program is not the one that the checks of the move compare; or nothing. */
+function elsewhere(root) {
+  try { if (realpathSync(join(root, 'genesis/orchestrator')) === realpathSync(import.meta.dirname)) return; } catch { /* it has none */ }
+  return `this program is not of the checkout at ${root}: start the one that is there`;
 }
 
 /** `stop` is an AbortSignal whose reason names what ended the run. */
@@ -402,19 +462,22 @@ export async function land({ root, worktree, remote, lander, grant, predecessor,
   if (![predecessor, candidate].every(id => OID.test(id ?? '')) || predecessor === candidate) return { ...answer, why: 'name two different commits by their full ids' };
   if (![worktree, remote, lander, grant].every(value => value && !value.startsWith('-'))) return { ...answer, why: 'name the worktree, the remote, the lander and the grant' };
   if (remote !== REMOTE) return { ...answer, why: `the remote must be ${REMOTE}: the checks read that forge and no other` };
+  const foreign = elsewhere(root);
+  if (foreign) return { ...answer, why: foreign };
   const run = britRunner(root);
   const lane = openLane({ root, candidate, stop, say });
   let leave = false; // whether dev may be ahead of the forge here
   let push = null; // what the push said, once one was begun
+  let hook; // the directory of our own hook for it
   let cure; // what a person does after a refused move
   const end = (state, ...why) => { const said = why.filter(Boolean).join('; '); return { state, ...(said && { why: said }) }; };
   const stopped = why => end('stopped', why);
   const readForge = () => { const { tip = null, why } = forgeTip(run, remote, REF); answer.forge = tip; return why; };
   const tipHere = () => { const r = run(['rev-parse', '--verify', `${REF}^{commit}`]); return r.status === 0 ? r.stdout.trim() : null; };
-  /** Whether the candidate is an ancestor of `tip`, which is another commit. One that is not here is fetched. */
+  /** Whether the candidate is an ancestor of `tip`, which is another commit; null when it cannot be told. One that is not here is fetched. */
   const after = tip => {
-    const ask = () => run(['merge-base', '--is-ancestor', candidate, tip]).status;
-    return [0, 1].includes(ask()) || run(['fetch', remote, tip]).status === 0 ? ask() === 0 : false;
+    const ask = () => ({ 0: true, 1: false })[run(['merge-base', '--is-ancestor', candidate, tip]).status] ?? null;
+    return ask() ?? (run(['fetch', remote, tip]).status === 0 ? ask() : null);
   };
   const onForge = () => answer.forge === candidate || Boolean(answer.forge && answer.forge !== predecessor && after(answer.forge));
   const further = () => answer.forge !== candidate && `its dev is at ${answer.forge}, which comes after the candidate`;
@@ -424,7 +487,8 @@ export async function land({ root, worktree, remote, lander, grant, predecessor,
       : answer.forge !== predecessor ? 'Someone else has moved the forge: push nothing, and ask the steward which of the two stands'
         : goneOn() ? 'Other work stands on the candidate here already, and this command pushes the candidate alone: ask the steward what goes out'
           : then;
-    return end('not-on-forge', `${why}. dev on this device is at ${tipHere() ?? 'a commit that could not be read'}, and on the forge it is ${answer.forge ? `at ${answer.forge}` : 'not known'}. ${next}. dev was not moved back here, and nobody should move it back by hand`);
+    const unplaced = answer.forge && ![candidate, predecessor].includes(answer.forge) && after(answer.forge) === null;
+    return end(unplaced ? 'unknown' : 'not-on-forge', `${why}. ${unplaced ? 'Whether the forge has the candidate could not be told. ' : ''}dev on this device is at ${tipHere() ?? 'a commit that could not be read'}, and on the forge it is ${answer.forge ? `at ${answer.forge}` : 'not known'}. ${next}. dev was not moved back here, and nobody should move it back by hand`);
   };
   const asked = { root, lander, grant, predecessor, candidate };
 
@@ -443,8 +507,10 @@ export async function land({ root, worktree, remote, lander, grant, predecessor,
     if (answer.forge !== predecessor) return stopped('the forge is not at the predecessor');
     // As brit prints it, which is as it gives it to a hook.
     const address = run(['remote', '--name', remote, 'url', '--all', '--push']).stdout.trim();
-    const unfit = devOpen(root) || unfitWorktree({ root, worktree, candidate }) || noHook();
+    const unfit = devOpen(root) || unfitWorktree({ root, worktree, candidate, remote, address });
     if (unfit) return stopped(unfit);
+    hook = makeHook();
+    if (hook.why) return stopped(hook.why);
     // The steps above ran without a renewal or a signal being heard, and a fetch can outlast a lease.
     const lost = await lane.confirm();
     if (lost) return stopped(lost);
@@ -453,10 +519,17 @@ export async function land({ root, worktree, remote, lander, grant, predecessor,
 
     say('asking whether it may land, and moving dev here');
     leave = true;
-    const move = await start(deviceEpr(), landing('move', asked), { cwd: root, tell: AbortSignal.any([stop, lane.lost]) });
-    const ended = stop.aborted ? `Ended by ${stop.reason}` : lane.lost.aborted ? `The lane was lost: ${lane.lost.reason}` : null;
+    let move;
     let done = {};
-    try { done = JSON.parse(move.out); } catch { /* it broke, or was ended */ }
+    for (let tries = 0; ; tries += 1) {
+      move = await start(deviceEpr(), landing('move', asked), { cwd: root, tell: AbortSignal.any([stop, lane.lost]) });
+      done = {};
+      try { done = JSON.parse(move.out); } catch { /* it broke, or was ended */ }
+      if (done.outcome !== 'refused' || !PASSING.includes(done.reason) || tries === 4 || stop.aborted || lane.lost.aborted) break;
+      await pause(2000, null, { signal: stop }).catch(() => {});
+      if (stop.aborted || lane.lost.aborted) break;
+    }
+    const ended = stop.aborted ? `Ended by ${stop.reason}` : lane.lost.aborted ? `The lane was lost: ${lane.lost.reason}` : null;
     const there = ['moved', 'already-there'].includes(done.outcome);
     // A signal can reach epr when dev has moved already. epr then says both, and has recorded the move.
     const cut = there && (done.stoppedBy || [null, ...Object.values(SIGNALS)].includes(move.status)) && `The move was done, and epr was ended by ${done.stoppedBy ?? 'a signal'}`;
@@ -491,8 +564,6 @@ export async function land({ root, worktree, remote, lander, grant, predecessor,
     if (away) return ahead(`Nothing was pushed: ${away}`);
     if (gone()) return gone();
     if (bar) return ahead(...bar);
-    const bare = noHook();
-    if (bare) return ahead(`Nothing was pushed: ${bare}`);
 
     say('pushing, with the hook');
     const no = new AbortController();
@@ -503,12 +574,15 @@ export async function land({ root, worktree, remote, lander, grant, predecessor,
       const one = barred(asked, 'the push was ended', stop).then(why => { if (why) refuse(why); }).finally(() => looks.delete(one));
       looks.add(one);
     };
-    const asks = setInterval(() => { if (!looks.size) look(); }, (Number(process.env.LANDING_DEV_ASK_S) || 30) * 1000);
+    const over = new AbortController();
+    let watching = false;
+    const watch = () => { watching = true; lane.watch(over.signal).finally(() => { watching = false; }); };
+    const asks = setInterval(() => { if (!looks.size) look(); if (!watching) watch(); }, (Number(process.env.LANDING_DEV_ASK_S) || 30) * 1000);
     const left = () => refuse([`The lane was lost, so the push was ended: ${lane.lost.reason}`]);
     if (lane.lost.aborted) left(); else lane.lost.addEventListener('abort', left, { once: true });
     const yes = randomUUID(); // Our hook says it with its last yes, and the worktree's hook never hears it.
     let line = '';
-    push = await start('brit', ['-C', worktree, '-c', `core.hooksPath=${HOOKS}`, 'push', remote, `${candidate}:${REF}`], {
+    push = await start('brit', ['-C', worktree, '-c', `core.hooksPath=${hook.dir}`, 'push', remote, `${candidate}:${REF}`], {
       env: britEnv({ LANDING_PUSH: JSON.stringify({ ...asked, worktree, address, claimedAt: lane.token(), yes }) }),
       stop: AbortSignal.any([stop, no.signal]),
       heard: text => {
@@ -519,6 +593,7 @@ export async function land({ root, worktree, remote, lander, grant, predecessor,
       },
     });
     clearInterval(asks);
+    over.abort();
     lane.lost.removeEventListener('abort', left);
     // One that is still open can have a no to tell.
     await Promise.all(looks);
@@ -528,23 +603,29 @@ export async function land({ root, worktree, remote, lander, grant, predecessor,
     if (onForge()) {
       leave = false;
       if (rebased) return end('unknown', `the forge has the candidate, but ${rebased}. Look at both before the next landing`);
+      // A no that came after the last yes, and before a timed question. brit may have waited for others in between.
+      if (!late && push.status === 0 && answer.forge === candidate) late = await barred(asked, 'a person has to know that it did', stop);
       const missed = late && `The commit had gone out already when this was heard: ${late[0]}`;
-      const asked = push.err.includes(`${SAID}yes ${yes}\n`);
-      if (push.status !== 0) return end('already-there', missed || `the push did not end well, and the forge has the candidate: ${tail(push.err)}`, !asked && 'our own hook had not said yes, so this run should not have sent it', further());
-      return asked ? end('landed', missed, further()) : end('ungated', 'the push went through, and our own hook did not say yes: no gate and no last question is known to have run', missed, further());
+      const ours = push.err.includes(`${SAID}yes ${yes}\n`);
+      if (push.status !== 0) {
+        const heard = push.err.includes(`\n${SAID}`);
+        return end(ours || heard ? 'already-there' : 'unknown', missed || `the push did not end well, and the forge has the candidate: ${tail(push.err)}`,
+          !ours && (heard ? 'our own hook had not said yes, so this run did not send it' : 'our own hook said nothing, so whether this run sent it, and whether a gate ran, is not known'), further());
+      }
+      return ours ? end('landed', missed, further()) : end('ungated', 'the push went through, and our own hook did not say yes: no gate and no last question is known to have run', missed, further());
     }
     const [, noWhy, noCure] = push.err.split('\n').findLast(text => text.startsWith(`${SAID}no: `))?.match(/no: (.*?)(?:\. Next: (.*))?$/) ?? [];
     return ahead([
       late ? late[0] : stop.aborted ? `The push was ended by ${stop.reason}` : push.status === 0 ? 'The push reported success, but the forge does not have it' : noWhy ? `Nothing was pushed: ${noWhy}` : `The push did not go through: ${tail(push.err || push.out)}`,
       rebased,
       unsure,
-    ].filter(Boolean).join('; '), late ? late[1] : noCure);
+    ].filter(Boolean).join('; '), late ? late[1] : stop.aborted ? undefined : noCure);
   };
 
   try {
     Object.assign(answer, await steps());
   } catch (error) {
-    Object.assign(answer, leave ? end('unknown', `it broke after the move was begun: ${error.message}`) : stopped(`it broke: ${error.message}`));
+    Object.assign(answer, leave || push ? end('unknown', `it broke after the move was begun: ${error.message}`) : stopped(`it broke: ${error.message}`));
   }
   answer.local = tipHere();
   if (answer.state === 'stopped' && (answer.local === candidate || goneOn())) {
@@ -556,6 +637,7 @@ export async function land({ root, worktree, remote, lander, grant, predecessor,
     }
   }
   answer.lane = await lane.close(leave);
+  if (hook?.dir) rmSync(hook.dir, { recursive: true, force: true });
   // The answer is the same without this line.
   if (push) try { settle({ root, push, predecessor, candidate, state: answer.state, forge: answer.forge, lane: answer.lane, held: lane.age() }); } catch (error) { say(`no line was written to settle.log: ${error.message}`); }
   return answer;

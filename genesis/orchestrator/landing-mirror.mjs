@@ -14,8 +14,8 @@
 //
 // It also stops, with nothing sent, when the names do not mean one plain branch in one repository:
 //   the remote is pushed to another repository than it is read from, or to more than one address. Reading
-//   by https and pushing by ssh is one repository when the host and the path are the same. Two ssh
-//   addresses need the same user and the same kind of path too, but not on github.com (sameRepository)
+//   by https and pushing by ssh is one repository on github.com, when the path is the same. Elsewhere both
+//   must be ssh, with the same user and the same kind of path too, or both https (sameRepository)
 //   the branch, here or on the forge, is a symbolic ref, so a push would publish or move another one
 // It refuses dev and main. The repository's pre-push hook, which is not bypassed, may rebase the
 // checked-out branch when dev moves while it runs, and would pay again for the gates of a landing that
@@ -46,6 +46,8 @@ export function britEnv(more = {}) {
   // Set by a hook that calls this, each would aim it at another repository than `root`.
   for (const name of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_INDEX_FILE', 'GIT_OBJECT_DIRECTORY', 'GIT_NAMESPACE']) delete env[name];
   delete env.HUSKY; // With `HUSKY=0` the push hook lets everything through.
+  // Each can load other code into a program than the one that was compared. The checks go without them too.
+  for (const name of ['NODE_OPTIONS', 'NODE_PATH']) delete env[name];
   return env;
 }
 

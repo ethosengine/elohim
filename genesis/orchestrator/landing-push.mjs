@@ -11,11 +11,12 @@
 //   d. are the worktree and dev on this device at the candidate?
 //   e. does this session hold the lane by the very claim that the landing began with?
 //   f. `epr flow landing stands`, as landing-dev.mjs asks it
-//   g. does berth say that this claim counts on all devices? And e once more, because f can take minutes. When
-//      berth has to be waited for, f is asked again
-// No answer is a no. It says each no in one line, and the last yes with a word that only landing-dev.mjs knows,
-// which is how that program learns that this ran. It needs nobody to listen: when landing-dev.mjs was killed,
-// the push still goes out only after a yes to each of these.
+//   g. does berth say that this claim counts on all devices? And e once more
+// f and g count together, and only when all of it took less than FRESH_MS. Otherwise both are asked again, for
+// a minute after the first time.
+// No answer is a no. Whatever it decides, it says one line, and the last yes with a word that only landing-dev.mjs
+// knows, which is how that program learns that this ran. When that line cannot be written, because landing-dev.mjs
+// was killed, nothing goes out. A signal ends it only when all that the hook had started has ended.
 import { spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { constants } from 'node:os';
@@ -24,43 +25,48 @@ import { setTimeout as pause } from 'node:timers/promises';
 import { barred, checkLane, endAll, lostLease, readLease, SAID, SIGNALS, start, tail, treeOf } from './landing-dev.mjs';
 
 const REF = 'refs/heads/dev';
+/** How old the first of the last answers may be when the push goes out. */
+const FRESH_MS = 30_000;
 const NAMES = ['root', 'worktree', 'lander', 'grant', 'predecessor', 'candidate', 'address', 'claimedAt', 'yes'];
 
 const stopping = new AbortController();
 let hook; // while it runs
+let ending = Promise.resolve(); // of all that a signal ends
 for (const name of Object.keys(SIGNALS)) {
   process.on(name, () => {
     stopping.abort(name);
     // With all that it has started: its shell would end at a signal and leave the gates running.
-    if (hook) endAll(treeOf(hook), name);
+    if (hook) ending = Promise.all([ending, endAll(treeOf(hook), name)]);
   });
 }
 // After landing-dev.mjs was killed nobody reads these.
 for (const stream of [process.stdout, process.stderr]) stream.on('error', () => {});
 
-/** Ends this program, and never returns. What was written before is written out first, or a slow reader would miss the last line. */
-function end(code, text) {
-  const leave = code => process.exit(stopping.signal.aborted ? SIGNALS[stopping.signal.reason] : code);
-  // Nobody has heard a yes that could not be written out.
+/** What was written before is written out, or a slow reader would miss the last line. A reader that is gone is not waited for. */
+const written = () => new Promise(done => { process.stdout.write('', () => process.stderr.write('', () => done())); });
+/** Ends this program, and never returns. */
+function end(code, text = `the push ends here, with ${code}`) {
+  const leave = code => ending.then(() => process.exit(stopping.signal.aborted ? SIGNALS[stopping.signal.reason] : code));
+  // Nobody has heard a yes that could not be written.
   setTimeout(() => leave(code || 1), 30_000);
-  // The hook's last line can be without its end. A reader that is gone is an error here, and no reason to wait.
-  process.stdout.write('', () => process.stderr.write(text ? `\n${SAID}${text}\n` : '', () => leave(code)));
+  // The hook's last line can be without its end.
+  written().then(() => process.stderr.write(`\n${SAID}${text}\n`, error => leave(error ? code || 1 : code)));
   return new Promise(() => {});
 }
 const no = (why, cure) => end(1, `no: ${[why, cure].filter(Boolean).join('. Next: ').replace(/\s+/g, ' ')}`);
 
-/** The exit of the worktree's hook, and what it said. */
-function runHook(path, input) {
+/** The exit of the worktree's hook, and what it said. It keeps to the lease of `claimedAt`, and claims no other. */
+function runHook(path, input, claimedAt) {
   return new Promise(done => {
     const said = []; // one for each stream
-    const child = hook = spawn(path, process.argv.slice(2), { stdio: ['pipe', 'pipe', 'pipe'] });
+    const child = hook = spawn(path, process.argv.slice(2), { env: { ...process.env, LANDING_LANE: claimedAt }, stdio: ['pipe', 'pipe', 'pipe'] });
     for (const [from, to] of [[child.stdout, process.stdout], [child.stderr, process.stderr]]) {
       const own = said.push('') - 1;
       from.on('data', bytes => { to.write(bytes); said[own] += bytes; });
     }
     child.stdin.on('error', () => {}); // It may end without reading.
     child.stdin.end(input);
-    child.on('error', error => no(`the worktree's hook did not start: ${error.message}`));
+    child.on('error', error => no(`the worktree's hook did not start: ${error.message}`, 'Run pnpm install in the worktree, and then the same command again finishes the landing'));
     child.on('close', () => { hook = null; done({ code: child.exitCode ?? 128 + constants.signals[child.signalCode], said: said.join('\n') }); });
     // Something that the hook left running can hold the pipes open.
     child.on('exit', () => setTimeout(() => { child.stdout.destroy(); child.stderr.destroy(); }, 2000).unref());
@@ -75,7 +81,7 @@ const { worktree, predecessor, candidate, address, claimedAt, yes } = settings;
 const stop = stopping.signal;
 
 const input = readFileSync(0);
-const { code, said } = await runHook(join(worktree, '.husky/_/pre-push'), input);
+const { code, said } = await runHook(join(worktree, '.husky/_/pre-push'), input, claimedAt);
 if (code !== 0 || stop.aborted) await end(code);
 
 if (!/^\[pre-push\]/m.test(said)) await no("the worktree's hook said nothing, so no gate is known to have run", 'Find out why before the same command runs again');
@@ -99,15 +105,21 @@ const needLane = async () => {
 };
 await needLane();
 
-// A renewal that other devices have not confirmed yet does not count for some seconds.
-for (const last = Date.now() + 60_000; ;) {
+// Before the last questions: a slow reader would make their answers old.
+await Promise.race([written(), pause(30_000)]);
+for (let last; ;) {
+  const began = Date.now();
   const bar = await barred(settings, 'the hook refused the push', stop);
+  if (stop.aborted) await end(1);
   if (bar) await no(...bar);
   const check = await checkLane({ cwd: worktree, stop });
-  if (check.status === 0) break;
-  if (check.status === 3 || Date.now() > last || stop.aborted) await no(`berth does not say that this session holds the lane: ${tail(check.err || check.out) || 'no answer'}`);
+  if (check.status === 0) await needLane();
+  if (stop.aborted) await end(1);
+  const took = Date.now() - began;
+  if (check.status === 0 && took < FRESH_MS) break;
+  // A renewal that other devices have not confirmed yet does not count for some seconds.
+  last ??= Date.now() + 60_000;
+  if (check.status === 3 || Date.now() > last) await no(check.status === 0 ? `the last answers took ${Math.round(took / 1000)} seconds, and may be old` : `berth does not say that this session holds the lane: ${tail(check.err || check.out) || 'no answer'}`);
   await pause(2000, null, { signal: stop }).catch(() => {});
 }
-await needLane();
-if (stop.aborted) await end(1);
 await end(0, `yes ${yes}`);

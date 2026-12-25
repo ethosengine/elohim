@@ -1,3 +1,0 @@
-#!/bin/sh
-# landing-dev.mjs gives brit this directory as core.hooksPath, for its one push. See ../landing-push.mjs.
-exec node "$(dirname "$0")/../landing-push.mjs" "$@"

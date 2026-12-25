@@ -250,7 +250,6 @@ test('a program that is not the predecessor\'s stops the answer before it is loa
   // Nothing loaded today comes from `scripts/`. The walk above trusts that those are compared too.
   const script = Object.keys(ownPrograms()).find(path => path.startsWith('genesis/orchestrator/scripts/'));
   await stops(repo.commit(base, { [script]: null }), script.slice('genesis/orchestrator/'.length));
-  await stops(repo.commit(base, { 'genesis/orchestrator/landing-push/pre-push': 'other\n' }), 'landing-push/pre-push');
   const answer = cli(other, repo.commit(other, plain));
   assert.deepEqual([answer.status, answer.ok], [2, false]);
   assert.match(answer.error, /not the predecessor's/);
