@@ -18,6 +18,7 @@ use futures_lite::StreamExt;
 use iroh::endpoint::{Connection, VarInt};
 use iroh::protocol::{AcceptError, ProtocolHandler, Router};
 use serde::Deserialize;
+use support::parts::{Split, SplitStore};
 use support::{
     berth_event, binding, contest, device, endpoint_row, event_with, genesis, policy, verifier,
     Checkout, Device, HANDLE,
@@ -3519,6 +3520,8 @@ struct Desk {
     late: std::sync::atomic::AtomicUsize,
     /// Whether every other request, so each fold, waits.
     folds_wait: std::sync::atomic::AtomicBool,
+    /// Every directory that was listed, in order.
+    lists: Mutex<Vec<String>>,
 }
 
 impl Desk {
@@ -3583,6 +3586,10 @@ impl DeskTier {
             let length = u32::try_from(body.len()).expect("a short answer");
             [&length.to_be_bytes()[..], &body].concat()
         } else {
+            if let Some(eprfs_peer::TierRequest::List { path, .. }) = &request {
+                let listed = path.to_string();
+                self.desk.lists.lock().expect("lists").push(listed);
+            }
             while self
                 .desk
                 .folds_wait
@@ -3634,6 +3641,7 @@ struct ByHand {
     device: Device,
     checkout: Checkout,
     store: Arc<ChannelStore>,
+    split: Arc<SplitStore>,
     desk: Arc<Desk>,
     router: Router,
     _tier: Router,
@@ -3728,9 +3736,10 @@ async fn with_siblings_by_hand(
         );
         let gossip = iroh_gossip::Gossip::builder().spawn(endpoint.clone());
         let store = Arc::new(ChannelStore::default());
+        let split = Arc::new(SplitStore::beside(store.clone()));
         let tier = TierProtocol::new(
             eprfs_peer::channel_tier_id(),
-            store.clone(),
+            split.clone(),
             admission.clone(),
             TierLimits::default(),
         )
@@ -3744,6 +3753,7 @@ async fn with_siblings_by_hand(
             released: usize::MAX.into(),
             late: Default::default(),
             folds_wait: Default::default(),
+            lists: Default::default(),
         });
         let asked = DeskTier {
             desk: desk.clone(),
@@ -3754,6 +3764,7 @@ async fn with_siblings_by_hand(
             device,
             checkout: Checkout::new(),
             store,
+            split,
             desk,
             _tier: Router::builder(behind).accept(TIER_ALPN, tier).spawn(),
             router: Router::builder(endpoint)
@@ -4923,4 +4934,247 @@ async fn a_serve_statement_set_after_start_reaches_the_siblings_sink() {
     .await;
     daemon_a.shutdown().await;
     daemon_b.shutdown().await;
+}
+
+/// `count` records of a sibling, none of them like another test's.
+fn records(test: &str, count: usize) -> Vec<elohim_epr_rea::FlowEvent> {
+    (0..count)
+        .map(|n| berth_event("claim", test, "sb", &format!("{n}.0")))
+        .collect()
+}
+
+fn cids(events: &[elohim_epr_rea::FlowEvent]) -> std::collections::BTreeSet<cid::Cid> {
+    let cid = |event| elohim_epr_rea::atom_cid(event).expect("cid");
+    events.iter().map(cid).collect()
+}
+
+/// What A holds from `sibling`, by the CIDs the sibling gave. No record is there twice.
+fn held(a: &Side, sibling: &ByHand) -> std::collections::BTreeSet<cid::Cid> {
+    let via = format!("via:{}", sibling.device.did);
+    let mut events: Vec<_> = a.checkout.events().into_iter().map(|(_, e)| e).collect();
+    events.retain(|event| event.classified_as.contains(&via));
+    for event in &mut events {
+        event.classified_as.retain(|slot| *slot != via);
+    }
+    let held = cids(&events);
+    assert_eq!(held.len(), events.len(), "a record is held once");
+    held
+}
+
+/// How often `list` was asked for since the last time these were taken.
+fn listed(sibling: &ByHand) -> impl Fn(&str) -> usize {
+    let lists = std::mem::take(&mut *sibling.desk.lists.lock().expect("lists"));
+    move |list| lists.iter().filter(|path| *path == list).count()
+}
+
+fn covered(a: &Side, sibling: &ByHand) -> Option<u64> {
+    let table = a.table();
+    let coverage = table.devices.get(&sibling.device.did)?.coverage?;
+    Some(coverage.events)
+}
+
+/// 32,700 records do not fit in one node. A holds most of them already; the rest, which is spread
+/// over all lists, crosses. So does a stop recorded after that, and so does the next cut, which
+/// takes 8,192 records out of `channel/events` at once.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_list_too_long_for_one_node_crosses_in_parts_and_so_does_a_later_stop() {
+    const BLOCK: usize = 8_192;
+    let mut log = records("too-long", 32_700);
+    let before = log.clone();
+    let (a, daemon, [b, _c]) = with_siblings_by_hand(|a, [b, _]| {
+        let via = format!("via:{}", b.device.did);
+        let held = before
+            .into_iter()
+            .enumerate()
+            .filter(|(n, _)| n % 400 != 0)
+            .map(|(_, mut event)| {
+                event.classified_as.push(via.clone());
+                FlowRecord::Event(event)
+            })
+            .collect();
+        let store = a.checkout.store();
+        let mut tx = store.transaction().expect("tx");
+        tx.append_batch(held).expect("append");
+    })
+    .await;
+    assert_eq!(b.split.list(&log), None, "one node cannot hold it all");
+
+    let split = Split::cut(&log, BLOCK);
+    assert_eq!((split.parts.len(), split.events.len()), (2, 16_316));
+    b.says(1, &b.split.serve(&split)).await;
+    heard_whole(&a, &b, 1).await;
+    assert_eq!(held(&a, &b), cids(&log));
+    assert_eq!(covered(&a, &b), Some(32_700));
+    let list = a.table().channel.event_lists[&b.device.did];
+    assert_eq!((list.parts, list.events), (2, 16_316));
+    let asked = listed(&b);
+    for list in ["channel/events", "channel/parts/0", "channel/parts/1"] {
+        assert_eq!(asked(list), 1, "{list}");
+    }
+
+    let stop = event_with("dev-landing@1", "halt", Vec::new());
+    log.push(stop.clone());
+    b.says(2, &b.split.serve(&Split::cut(&log, BLOCK))).await;
+    heard_whole(&a, &b, 2).await;
+    assert!(held(&a, &b).is_superset(&cids(&[stop])));
+    assert_eq!(covered(&a, &b), Some(32_701));
+    let asked = listed(&b);
+    assert_eq!((asked("channel"), asked("channel/parts")), (3, 0));
+
+    // The log fills its fourth block, so the third becomes a part.
+    log.extend(records("too-long-more", 67));
+    let split = Split::cut(&log, BLOCK);
+    assert_eq!((split.parts.len(), split.events.len()), (3, BLOCK));
+    b.says(3, &b.split.serve(&split)).await;
+    heard_whole(&a, &b, 3).await;
+    assert_eq!(held(&a, &b), cids(&log));
+    assert_eq!(covered(&a, &b), Some(32_768));
+    let asked = listed(&b);
+    assert_eq!(asked("channel/events"), 0, "it was folded from a diff");
+    assert_eq!((asked("channel/parts/0"), asked("channel/parts/1")), (0, 0));
+    assert_eq!(asked("channel/parts/2"), 1);
+    daemon.shutdown().await;
+}
+
+/// With no parts, A asks what it always asked. Then the same records are split: none is lost, none
+/// is there twice, and one that stands in both lists counts once.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_record_that_moves_into_a_part_or_stands_in_both_lists_counts_once() {
+    let (a, daemon, [b, _c]) = with_siblings_by_hand(|_, _| {}).await;
+    let log = records("moves", 6);
+    b.says(1, &b.split.serve(&Split::of(&log[..5], &[]))).await;
+    heard_whole(&a, &b, 1).await;
+    let lists = std::mem::take(&mut *b.desk.lists.lock().expect("lists"));
+    let root = eprfs_core::TreePath::root().to_string();
+    let (root, channel) = (root.as_str(), "channel");
+    let events = [root, channel, "channel/events"];
+    let nacks = [root, channel, "channel/nacks"];
+    let binding = [root, channel];
+    assert_eq!(lists, [&events[..], &nacks, &binding].concat());
+
+    // Records 0 to 2 move, 3 is in both, 4 stays, and 5 is new and in both.
+    let split = Split::of(&log[3..], &[&log[..4], &log[5..]]);
+    b.says(2, &b.split.serve(&split)).await;
+    heard_whole(&a, &b, 2).await;
+    assert_eq!(held(&a, &b), cids(&log));
+    assert_eq!(covered(&a, &b), Some(6));
+
+    // All of it back in one list again.
+    b.says(3, &b.split.serve(&Split::of(&log, &[]))).await;
+    heard_whole(&a, &b, 3).await;
+    assert_eq!((held(&a, &b).len(), covered(&a, &b)), (6, Some(6)));
+    daemon.shutdown().await;
+}
+
+/// A part that is named and not served leaves the fold incomplete. What the other lists hold is
+/// kept, a stop in a part too. Once it is served, only that part is still to be listed.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_missing_part_leaves_the_fold_incomplete_until_it_is_served() {
+    let (a, daemon, [b, _c]) = with_siblings_by_hand(|_, _| {}).await;
+    let mut log = records("missing", 5);
+    log.push(event_with("dev-landing@1", "halt", vec!["env:n=1".into()]));
+    let whole = b.split.serve(&Split::of(&log[..1], &[]));
+    b.answers(1, &whole);
+    b.says(1, &whole).await;
+    heard_whole(&a, &b, 1).await;
+    settled(&a, &b).await;
+    b.desk.answer(Reply::NoHead);
+
+    let split = Split::of(&log[..2], &[&log[2..3], &log[3..4], &log[4..]]);
+    let root = b.split.serve(&split);
+    let missing = b.split.list(&log[3..4]).expect("a part");
+    b.split.lose(&missing);
+    drop(listed(&b));
+    b.says(2, &root).await;
+    let without = cids(&[&log[..3], &log[4..]].concat());
+    eventually("the other lists are folded", || held(&a, &b) == without).await;
+    eventually("the failure is counted", || {
+        a.table().channel.fold_failures == 1
+    })
+    .await;
+    let table = a.table();
+    let head = &table.devices[&b.device.did];
+    assert_eq!((head.seq, covered(&a, &b)), (1, Some(1)));
+    assert!(is_marked(&a, &b), "no reader says that no stop stands");
+    let failure = table.channel.last_fold_failure.expect("a failure");
+    assert!(failure.reason.contains("channel/parts/1"), "{failure:?}");
+    let asked = listed(&b);
+    for part in 0..3 {
+        assert_eq!(asked(&format!("channel/parts/{part}")), 1, "{part}");
+    }
+
+    b.split.list(&log[3..4]).expect("it is served again");
+    b.says(3, &root).await;
+    heard_whole(&a, &b, 3).await;
+    assert_eq!(held(&a, &b), cids(&log));
+    assert_eq!(covered(&a, &b), Some(6));
+    let asked = listed(&b);
+    let again = [0, 1, 2].map(|part| asked(&format!("channel/parts/{part}")));
+    assert_eq!(again, [0, 1, 0]);
+    daemon.shutdown().await;
+}
+
+/// A policy change at the sender cuts its parts anew.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_changed_part_is_listed_again_and_an_unchanged_one_is_not() {
+    let (a, daemon, [b, _c]) = with_siblings_by_hand(|_, _| {}).await;
+    let log = records("changed", 6);
+    let split = Split::of(&log[..1], &[&log[1..2], &log[2..4]]);
+    b.says(1, &b.split.serve(&split)).await;
+    heard_whole(&a, &b, 1).await;
+    assert_eq!(held(&a, &b), cids(&log[..4]));
+    drop(listed(&b));
+
+    let changed = [&log[1..2], &log[4..]].concat();
+    let split = Split::of(&log[..1], &[&changed, &log[2..4]]);
+    b.says(2, &b.split.serve(&split)).await;
+    heard_whole(&a, &b, 2).await;
+    assert_eq!(held(&a, &b), cids(&log));
+    assert_eq!(covered(&a, &b), Some(6));
+    let asked = listed(&b);
+    let again = [0, 1].map(|part| asked(&format!("channel/parts/{part}")));
+    assert_eq!((again, asked("channel/events")), ([1, 0], 0));
+    daemon.shutdown().await;
+}
+
+/// Parts that are not named 0, 1, 2 … are not read, and the fold is incomplete. `channel/events` is
+/// folded all the same.
+#[tokio::test(flavor = "multi_thread")]
+async fn parts_with_a_gap_or_another_name_are_refused() {
+    let (a, daemon, [b, _c]) = with_siblings_by_hand(|_, _| {}).await;
+    let log = records("gap", 8);
+    let too_many: Vec<String> = (0..=eprfs_peer::MAX_CHANNEL_PARTS)
+        .map(|n| n.to_string())
+        .collect();
+    let cases = [
+        vec!["0".to_string(), "2".into()],
+        vec!["1".into()],
+        vec!["0".into(), "01".into()],
+        vec!["0".into(), "+1".into()],
+        vec!["0".into(), "one".into()],
+        too_many,
+    ];
+    let cases_count = cases.len();
+    for (n, names) in (1..).zip(cases) {
+        let split = Split {
+            events: log[..n].to_vec(),
+            parts: names
+                .iter()
+                .map(|name| (name.clone(), log[7..].to_vec()))
+                .collect(),
+        };
+        let seq = u64::try_from(n).expect("small");
+        b.says(seq, &b.split.serve(&split)).await;
+        eventually("the refusal is counted", || {
+            a.table().channel.fold_failures_invalid == seq
+        })
+        .await;
+        assert_eq!(held(&a, &b), cids(&log[..n]), "{names:?}");
+        assert!(!a.table().devices.contains_key(&b.device.did), "{names:?}");
+    }
+    let split = Split::of(&log[..cases_count], &[&log[7..]]);
+    b.says(9, &b.split.serve(&split)).await;
+    heard_whole(&a, &b, 9).await;
+    assert!(held(&a, &b).is_superset(&cids(&log[7..])));
+    daemon.shutdown().await;
 }

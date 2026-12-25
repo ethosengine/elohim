@@ -3,9 +3,10 @@
 //! Tier answers prove their own bytes and path. This module joins those answers from the signed
 //! root down to a requested directory, so a self-consistent tree from another root is never folded.
 
-use std::collections::{HashSet, VecDeque};
-use std::sync::{Mutex, OnceLock};
+use std::collections::{BTreeMap, HashSet, VecDeque};
+use std::sync::{Arc, Mutex, OnceLock};
 
+use cid::Cid;
 use eprfs_core::{
     encode_tree, BlobCid, DirListing, TreeChange, TreeEntry, TreeEntryKind, TreeLimits, TreeNode,
     TreePath,
@@ -18,6 +19,14 @@ use crate::tier::{tier_request, TierAnswer, TierRequest};
 /// The number of verified events nodes retained for diff recomputation.
 const VERIFIED_EVENTS_CACHE_LEN: usize = 64;
 
+/// The most events the retained parts hold together: a whole channel of parts
+/// ([`crate::MAX_CHANNEL_PARTS`]) of 8,192. A channel over it still folds while its parts can be
+/// listed within one fold's bounds.
+const VERIFIED_PARTS_CACHE_EVENTS: usize = 1024 * 1024;
+
+/// The most parts retained, whatever they hold.
+const VERIFIED_PARTS_CACHE_LEN: usize = 1024;
+
 /// An events directory whose entries were joined to `root` through a CID-checked spine.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct VerifiedEventsNode {
@@ -29,6 +38,38 @@ pub(crate) struct VerifiedEventsNode {
     pub(crate) entries: Vec<TreeEntry>,
     /// The encoded size of the node, in bytes.
     pub(crate) bytes: usize,
+    /// What `channel/parts` under the same root was read to hold; `None` when there is none.
+    pub(crate) parts: Option<VerifiedParts>,
+}
+
+/// The parts of one root, as far as they were read. When the fold of that root was complete, every
+/// event of every part here is held.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct VerifiedParts {
+    /// The CID of `channel/parts`.
+    pub(crate) cid: BlobCid,
+    /// How many parts it names.
+    pub(crate) named: usize,
+    /// Each part that was read.
+    pub(crate) read: Vec<PartSize>,
+}
+
+/// One part and its size.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PartSize {
+    pub(crate) cid: BlobCid,
+    pub(crate) events: usize,
+    /// The encoded size of the node, in bytes.
+    pub(crate) bytes: usize,
+}
+
+/// A part whose listing was checked against its CID. What it holds follows from that CID, so it is
+/// good under any root and for any device.
+#[derive(Debug)]
+pub(crate) struct VerifiedPart {
+    pub(crate) size: PartSize,
+    /// Each event's own CID and its leaf.
+    pub(crate) events: Vec<(Cid, BlobCid)>,
 }
 
 /// The result of applying a supported diff to a verified events node.
@@ -53,16 +94,22 @@ pub(crate) async fn verify_spine(
     path: &TreePath,
     tree: &TreeLimits,
 ) -> Result<BlobCid, PeerError> {
+    let (cid, _) = verify_spine_listed(connection, root, path, tree).await?;
+    Ok(cid)
+}
+
+/// [`verify_spine`], with the last directory it listed: the one that names `path`.
+pub(crate) async fn verify_spine_listed(
+    connection: &Connection,
+    root: &BlobCid,
+    path: &TreePath,
+    tree: &TreeLimits,
+) -> Result<(BlobCid, DirListing), PeerError> {
     let mut expected = root.clone();
     let mut parent = TreePath::root();
     let components = path.components();
-    if components.is_empty() {
-        verified_listing(connection, root, &parent, &expected, tree).await?;
-        return Ok(expected);
-    }
-
+    let mut listing = verified_listing(connection, root, &parent, &expected, tree).await?;
     for (index, component) in components.iter().enumerate() {
-        let listing = verified_listing(connection, root, &parent, &expected, tree).await?;
         let entry = listing
             .entries
             .iter()
@@ -82,13 +129,13 @@ pub(crate) async fn verify_spine(
             )));
         };
         expected = child.as_blob_cid().clone();
-        if index + 1 == components.len() {
-            return Ok(expected);
+        if index + 1 < components.len() {
+            parent = parent.join(component);
+            listing = verified_listing(connection, root, &parent, &expected, tree).await?;
         }
-        parent = parent.join(component);
     }
 
-    Ok(expected)
+    Ok((expected, listing))
 }
 
 /// List `path` and require the self-consistent answer to have the CID its verified parent names.
@@ -131,7 +178,12 @@ pub(crate) fn recompute_events_node(
     events_dir: &TreePath,
     tree: &TreeLimits,
 ) -> Option<RecomputedEventsNode> {
-    let mut entries = previous.entries.clone();
+    // By name: a sender that splits its list takes thousands of entries out of it at once.
+    let mut entries: BTreeMap<Vec<u8>, TreeEntryKind> = previous
+        .entries
+        .iter()
+        .map(|entry| (entry.name.clone(), entry.kind.clone()))
+        .collect();
     let mut added = Vec::new();
     let mut changed_names = HashSet::new();
     for change in changes {
@@ -145,24 +197,24 @@ pub(crate) fn recompute_events_node(
         if !changed_names.insert(name.clone()) {
             return None;
         }
-        let position = entries.iter().position(|entry| entry.name == name);
-        match (&change.old, &change.new, position) {
-            (Some(old @ TreeEntryKind::File { .. }), None, Some(at))
-                if &entries[at].kind == old =>
-            {
-                entries.remove(at);
+        match (&change.old, &change.new, entries.get(&name)) {
+            (Some(old @ TreeEntryKind::File { .. }), None, Some(held)) if held == old => {
+                entries.remove(&name);
             }
             (None, Some(kind @ TreeEntryKind::File { .. }), None) => {
-                let entry = TreeEntry {
+                entries.insert(name.clone(), kind.clone());
+                added.push(TreeEntry {
                     name,
                     kind: kind.clone(),
-                };
-                entries.push(entry.clone());
-                added.push(entry);
+                });
             }
             _ => return None,
         }
     }
+    let entries = entries
+        .into_iter()
+        .map(|(name, kind)| TreeEntry { name, kind })
+        .collect();
     let node = TreeNode::new(entries).ok()?;
     let (cid, bytes) = encode_tree(&node, tree).ok()?;
     Some(RecomputedEventsNode {
@@ -171,6 +223,7 @@ pub(crate) fn recompute_events_node(
             cid,
             entries: node.entries,
             bytes: bytes.len(),
+            parts: None,
         },
         added,
     })
@@ -186,14 +239,68 @@ pub(crate) fn cached_events_node(root: &BlobCid) -> Option<VerifiedEventsNode> {
         .cloned()
 }
 
-/// How many events the list verified for exactly `root` holds, and its encoded bytes.
-pub(crate) fn verified_list_size(root: &BlobCid) -> Option<(u64, u64)> {
+/// What was read of the parts under exactly `root`.
+pub(crate) fn cached_parts(root: &BlobCid) -> Option<VerifiedParts> {
+    let cache = verified_events_cache().lock().ok()?;
+    cache.iter().find(|node| node.root == *root)?.parts.clone()
+}
+
+/// Keep what was read of the parts beside the events node cached for `root`.
+pub(crate) fn remember_parts(root: &BlobCid, parts: VerifiedParts) {
+    if let Ok(mut cache) = verified_events_cache().lock() {
+        if let Some(node) = cache.iter_mut().find(|node| node.root == *root) {
+            node.parts = Some(parts);
+        }
+    }
+}
+
+/// How many events the list verified for exactly `root` holds, and its encoded bytes; then how many
+/// parts stand beside it. With parts, the size is that of the fullest list that was read.
+pub(crate) fn verified_list_size(root: &BlobCid) -> Option<((u64, u64), u64)> {
     let cache = verified_events_cache().lock().ok()?;
     let node = cache.iter().find(|node| node.root == *root)?;
+    let parts = node.parts.as_ref();
+    let (events, bytes) = parts
+        .into_iter()
+        .flat_map(|parts| &parts.read)
+        .map(|part| (part.events, part.bytes))
+        .chain([(node.entries.len(), node.bytes)])
+        .max_by_key(|(_, bytes)| *bytes)?;
+    let count = |n: usize| u64::try_from(n).ok();
     Some((
-        u64::try_from(node.entries.len()).ok()?,
-        u64::try_from(node.bytes).ok()?,
+        (count(events)?, count(bytes)?),
+        count(parts.map_or(0, |parts| parts.named))?,
     ))
+}
+
+/// The retained part whose node is `cid`.
+pub(crate) fn cached_part(cid: &BlobCid) -> Option<Arc<VerifiedPart>> {
+    let mut cache = verified_parts_cache().lock().ok()?;
+    let at = cache.iter().position(|part| part.size.cid == *cid)?;
+    let part = cache.remove(at)?;
+    cache.push_back(part.clone());
+    Some(part)
+}
+
+/// Retain `part`, so that a fold that ends early does not list it again. The part used longest ago
+/// goes first.
+pub(crate) fn remember_part(part: Arc<VerifiedPart>) {
+    let Ok(mut cache) = verified_parts_cache().lock() else {
+        return;
+    };
+    cache.push_back(part);
+    let mut events: usize = cache.iter().map(|part| part.events.len()).sum();
+    while events > VERIFIED_PARTS_CACHE_EVENTS || cache.len() > VERIFIED_PARTS_CACHE_LEN {
+        let Some(oldest) = cache.pop_front() else {
+            break;
+        };
+        events -= oldest.events.len();
+    }
+}
+
+fn verified_parts_cache() -> &'static Mutex<VecDeque<Arc<VerifiedPart>>> {
+    static CACHE: OnceLock<Mutex<VecDeque<Arc<VerifiedPart>>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(VecDeque::new()))
 }
 
 /// Retain `node` for later diff recomputation, evicting the oldest distinct root at the bound.

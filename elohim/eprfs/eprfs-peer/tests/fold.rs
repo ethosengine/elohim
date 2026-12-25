@@ -28,6 +28,7 @@ use futures_lite::StreamExt;
 use iroh::endpoint::{Connection, VarInt};
 use iroh::protocol::{AcceptError, ProtocolHandler, Router};
 use iroh::{Endpoint, EndpointAddr as NodeAddr};
+use support::parts::{Split, SplitStore};
 use support::{berth_event, household, loopback, policy, Checkout, Household, HANDLE};
 use tokio::time::Instant;
 
@@ -617,9 +618,19 @@ impl ServingB {
 
 async fn serve_b(h: &Household) -> ServingB {
     let store = Arc::new(ChannelStore::default());
+    let (router, addr) = serve_tier(h, store.clone()).await;
+    ServingB {
+        router,
+        addr,
+        store,
+        checkout: Checkout::new(),
+    }
+}
+
+async fn serve_tier(h: &Household, store: Arc<dyn EprfsStorage>) -> (Router, NodeAddr) {
     let protocol = TierProtocol::new(
         channel_tier_id(),
-        store.clone(),
+        store,
         h.shared_admission(),
         TierLimits::default(),
     )
@@ -631,12 +642,7 @@ async fn serve_b(h: &Household) -> ServingB {
     let router = Router::builder(endpoint)
         .accept(TIER_ALPN, protocol)
         .spawn();
-    ServingB {
-        router,
-        addr,
-        store,
-        checkout: Checkout::new(),
-    }
+    (router, addr)
 }
 
 async fn connect_a(h: &Household, b: &ServingB) -> (Endpoint, Connection) {
@@ -2545,4 +2551,112 @@ async fn an_unmodified_v1_peer_still_folds_and_receives_no_new_request_kind() {
     drop(connection);
     a.close().await;
     mounted.router.shutdown().await.expect("shutdown");
+}
+
+/// The bounds of one fold hold for all lists together. A fold that a bound cut short keeps what it
+/// read, and the next ones reach the end.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_bounds_of_a_fold_hold_for_all_parts_together() {
+    let h = household();
+    let store = Arc::new(SplitStore::default());
+    let log: Vec<FlowEvent> = (0..9)
+        .map(|n| berth_event("claim", "part-bounds", "sb", &format!("{n}.0")))
+        .collect();
+    let split = Split::of(&log[..1], &[&log[1..3], &log[3..5], &log[5..7], &log[7..]]);
+    let root = store.serve(&split);
+    let (router, addr) = serve_tier(&h, store).await;
+    let a = bind(&h.key_a, None, vec![]).await.expect("bind A");
+    let connection = a.connect(addr, TIER_ALPN).await.expect("connects");
+    let tree = TreeLimits::default();
+    // Fold until complete, and give how many events each fold read and whether it met a budget.
+    let folds = async |limits: FoldLimits| {
+        let mut known = HashSet::new();
+        let mut folds = Vec::new();
+        loop {
+            let fetched = fetch_channel(&connection, None, &root, &known, &tree, &limits)
+                .await
+                .expect("fetches");
+            known.extend(fetched.events.iter().map(|event| event.cid));
+            folds.push((fetched.events.len(), fetched.over_budget));
+            if fetched.complete {
+                assert_eq!(known.len(), log.len());
+                return folds;
+            }
+            assert!(folds.len() < 20, "{folds:?}");
+        }
+    };
+
+    // One list of a part is over this budget, so each fold lists one part more. This comes first,
+    // while no part is retained yet.
+    let one_list = FoldLimits {
+        max_part_list_bytes: 1,
+        ..FoldLimits::default()
+    };
+    let expected = [(3, true), (2, true), (2, true), (2, false)];
+    assert_eq!(folds(one_list).await, expected);
+
+    let four_events = FoldLimits {
+        max_events: 4,
+        ..FoldLimits::default()
+    };
+    let expected = [(4, false), (4, false), (1, false)];
+    assert_eq!(folds(four_events).await, expected);
+
+    // Each event is over 200 bytes, so the third one crosses this.
+    let bytes = canonical_bytes(&log[0]).expect("bytes").len();
+    let few_bytes = FoldLimits {
+        max_fold_bytes: bytes * 5 / 2,
+        ..FoldLimits::default()
+    };
+    let expected = [(3, true), (3, true), (3, false)];
+    assert_eq!(folds(few_bytes).await, expected);
+
+    a.close().await;
+    router.shutdown().await.expect("shutdown");
+}
+
+/// A part whose list does not come in time costs the fold only that part and those after it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_part_that_does_not_come_in_time_leaves_the_events_found_before_it() {
+    let h = household();
+    let store = Arc::new(SplitStore::default());
+    let log: Vec<FlowEvent> = (0..6)
+        .map(|n| berth_event("claim", "part-late", "sb", &format!("{n}.0")))
+        .collect();
+    let root = store.serve(&Split::of(&log[..2], &[&log[2..4], &log[4..]]));
+    *store.stalled.lock().expect("stalled") = Some(store.list(&log[4..]).expect("a part"));
+    let (router, addr) = serve_tier(&h, store).await;
+    let a = bind(&h.key_a, None, vec![]).await.expect("bind A");
+    let checkout = Checkout::new();
+    let state = tempfile::tempdir().expect("state");
+    let report = fold_root_planned(
+        &a,
+        addr,
+        FoldTarget {
+            device: &h.b.did,
+            since: None,
+            root: &root,
+            admission: None,
+            reader: FoldReader {
+                device: &h.a.did,
+                state_dir: state.path(),
+            },
+        },
+        &checkout.store(),
+        &allow(),
+        &TreeLimits::default(),
+        FoldPlan {
+            limits: FoldLimits::default(),
+            known: None,
+            deadline: Some(Instant::now() + Duration::from_secs(4)),
+        },
+    )
+    .await
+    .expect("folds");
+    assert!(!report.complete && report.deadline_reached);
+    assert_eq!(report.coverage_offset, None);
+    assert_eq!((report.outcome.appended, checkout.events().len()), (4, 4));
+
+    a.close().await;
+    router.shutdown().await.expect("shutdown");
 }

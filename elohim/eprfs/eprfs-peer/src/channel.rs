@@ -34,6 +34,13 @@ use crate::head_table::{EventChain, NackLeaf, OwnAnnounce};
 /// Where the events sit in a channel tree.
 pub const CHANNEL_EVENTS: &str = "channel/events";
 
+/// Where a list too long for one node is split: `channel/parts/<n>` for n = 0, 1, 2 …, each a node
+/// of the same form as [`CHANNEL_EVENTS`]. This device reads parts and writes none yet.
+pub const CHANNEL_PARTS: &str = "channel/parts";
+
+/// The most parts one channel may name. A part of 8,192 events makes that over a million events.
+pub const MAX_CHANNEL_PARTS: usize = 128;
+
 /// Where this device tells each author which records it did not accept.
 pub const CHANNEL_NACKS: &str = "channel/nacks";
 

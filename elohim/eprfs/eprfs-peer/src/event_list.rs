@@ -52,6 +52,14 @@ pub struct EventList {
     /// How fast the list grew before that.
     #[serde(default)]
     pub pace: Pace,
+    /// How many parts stand beside the list at `channel/events`. With parts, the size here is that
+    /// of the fullest list read. An older epr ignores this field.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub parts: u64,
+}
+
+fn is_zero(n: &u64) -> bool {
+    *n == 0
 }
 
 /// How many of one device's events are recent, by the time each event states.
@@ -80,11 +88,15 @@ impl EventList {
 
     /// Days until the list is full, at the faster and the slower of the two rates; no second
     /// number when the slower rate is zero. `None` with under 7 days of history, with no growth,
-    /// or while the events held here and the list differ by over a tenth. Too few held gives a rate
+    /// with parts (a list that is split does not fill at the rate of the device), or while the
+    /// events held here and the list differ by over a tenth. Too few held gives a rate
     /// too low; too many, as when that device stops crossing a kind, one too high.
     pub fn days_left(&self) -> Option<(u64, Option<u64>)> {
         let pace = &self.pace;
-        if pace.span_days <= WEEK || pace.held.abs_diff(self.events) > self.events / 10 {
+        if self.parts > 0
+            || pace.span_days <= WEEK
+            || pace.held.abs_diff(self.events) > self.events / 10
+        {
             return None;
         }
         let room = self
@@ -123,8 +135,13 @@ impl EventList {
                 _ => format!("{} days ago", secs / DAY.as_secs()),
             }
         };
+        let fullest = match self.parts {
+            0 => String::new(),
+            1 => " (the fullest read of its main list and 1 part)".to_string(),
+            parts => format!(" (the fullest read of its main list and {parts} parts)"),
+        };
         format!(
-            "event list {state}: {} of {} bytes, {} events{left}; measured {measured}",
+            "event list {state}: {} of {} bytes, {} events{fullest}{left}; measured {measured}",
             grouped(self.bytes),
             grouped(self.limit),
             grouped(self.events)
@@ -191,11 +208,12 @@ fn grouped(n: u64) -> String {
     out
 }
 
-/// Record that `device`'s list was measured at `at` with this `(events, bytes)`.
+/// Record that `device`'s list was measured at `at` with this `(events, bytes)`, beside `parts`.
 pub(crate) fn record_size(
     lists: &mut BTreeMap<String, EventList>,
     device: &str,
     (events, bytes): (u64, u64),
+    parts: u64,
     limits: &TreeLimits,
     at: u64,
 ) {
@@ -206,6 +224,7 @@ pub(crate) fn record_size(
         limit: u64::try_from(limits.max_node_bytes).unwrap_or(u64::MAX),
         at,
         pace: list.pace,
+        parts,
     };
 }
 
@@ -263,7 +282,8 @@ impl ListReading {
         let Some(size) = self.own_size else {
             return;
         };
-        record_size(lists, device, size, limits, at);
+        // This device writes no parts yet.
+        record_size(lists, device, size, 0, limits, at);
         for (device, pace) in self.siblings.into_iter().chain([(device.into(), self.own)]) {
             if let Some(list) = lists.get_mut(&device) {
                 list.pace = pace;
@@ -332,6 +352,7 @@ mod tests {
                 fortnight,
                 span_days,
             },
+            parts: 0,
         }
     }
 
@@ -415,6 +436,7 @@ mod tests {
                         fortnight: value,
                         span_days: u64::MAX,
                     },
+                    parts: other,
                 };
                 let _ = (odd.line(value), odd.advice(), odd.is_low());
             }
@@ -488,6 +510,20 @@ mod tests {
     }
 
     #[test]
+    fn a_list_with_parts_says_so_and_gives_no_days() {
+        let mut list = list(17_310, 5_397, 8_456, 14);
+        assert!(list.days_left().is_some() && !list.line(0).contains("part"));
+        assert!(!serde_json::to_string(&list).unwrap().contains("parts"));
+        list.parts = 3;
+        assert_eq!(list.days_left(), None);
+        let line = list.line(0);
+        assert!(
+            line.contains("17,310 events (the fullest read of its main list and 3 parts); no"),
+            "{line}"
+        );
+    }
+
+    #[test]
     fn a_reading_without_a_size_leaves_what_was_measured() {
         let measured = list(100, 10, 20, 14);
         let mut lists = BTreeMap::from([("own".to_string(), measured)]);
@@ -501,6 +537,7 @@ mod tests {
             &mut lists,
             "own",
             (200, 27_421),
+            0,
             &TreeLimits::default(),
             50_000,
         );

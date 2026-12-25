@@ -8,18 +8,25 @@
 //! that it is at the path asked; here its name must be that CID, and its bytes must be a FlowEvent
 //! whose canonical encoding they are. Appending is idempotent by event CID: a replay or duplicate
 //! announce appends nothing.
+//!
+//! A list too long for one node is split: `channel/parts/<n>` holds what `channel/events` does not.
+//! Each part is joined to the announced root and checked as `channel/events` is. The fold is
+//! complete only when all of them are covered; a part that cannot be read leaves it incomplete and
+//! holds back nothing else. The parts of the last complete fold are not listed again.
 
 use std::collections::{BTreeMap, HashSet};
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::Path;
+use std::sync::Arc;
 use std::time::Duration;
 
 use cid::Cid;
 use elohim_epr_rea::model::canonical_bytes;
 use elohim_epr_rea::{atom_cid, FlowEvent, FlowRecord, FlowStore, SidecarFlowStore};
 use eprfs_core::{
-    encode_tree, BlobCid, TreeEntry, TreeEntryKind, TreeLimits, TreeNode, TreePath, View,
+    encode_tree, BlobCid, DirListing, TreeEntry, TreeEntryKind, TreeLimits, TreeNode, TreePath,
+    View,
 };
 use iroh::endpoint::{Connection, VarInt};
 use iroh::{Endpoint, EndpointAddr as NodeAddr};
@@ -27,14 +34,17 @@ use tokio::task::JoinSet;
 use tokio::time::Instant;
 
 use crate::allow::{crossing_kind, via_device, without_via, CrossingAllowList, VIA_SLOT};
-use crate::channel::{CHANNEL_EVENTS, CHANNEL_NACKS, MAX_BINDING_BYTES};
+use crate::channel::{
+    CHANNEL_EVENTS, CHANNEL_NACKS, CHANNEL_PARTS, MAX_BINDING_BYTES, MAX_CHANNEL_PARTS,
+};
 use crate::error::PeerError;
 use crate::gate::SharedAdmission;
-use crate::head_table::{NackLeaf, MAX_NACK_CIDS};
+use crate::head_table::{FoldFailureClass, NackLeaf, MAX_NACK_CIDS};
 use crate::lease_view::{LeaseEvent, LeaseKind};
 use crate::proof::{
-    cached_events_node, recompute_events_node, remember_events_node, verified_listing,
-    verify_spine, VerifiedEventsNode,
+    cached_events_node, cached_part, cached_parts, recompute_events_node, remember_events_node,
+    remember_part, remember_parts, verified_listing, verify_spine, verify_spine_listed, PartSize,
+    VerifiedEventsNode, VerifiedPart, VerifiedParts,
 };
 use crate::tier::{tier_request, tier_request_capped, TierAnswer, TierRequest, TIER_ALPN};
 
@@ -69,6 +79,10 @@ pub const MAX_EVENT_BYTES: usize = 64 * 1024;
 /// admitted device that misbehaves costs this device bounded memory per fold.
 pub const MAX_FOLD_BYTES: usize = 8 * 1024 * 1024;
 
+/// The most bytes of parts one fold lists before it stops (and reports itself incomplete). The part
+/// that crosses it is the last. A part listed once is retained, so the next fold goes on from there.
+pub const MAX_PART_LIST_BYTES: usize = 16 * 1024 * 1024;
+
 /// What one read answer may carry beyond the event's own bytes: its path, CIDs and framing.
 const READ_ANSWER_OVERHEAD: usize = 4096;
 
@@ -81,6 +95,8 @@ pub struct FoldLimits {
     pub max_event_bytes: usize,
     /// Event bytes read per fold ([`MAX_FOLD_BYTES`]); the event that crosses it is the last.
     pub max_fold_bytes: usize,
+    /// Bytes of parts listed per fold, all parts together ([`MAX_PART_LIST_BYTES`]).
+    pub max_part_list_bytes: usize,
     /// Event reads kept in flight ([`FOLD_READ_WINDOW`]); values below one act as one.
     pub read_window: usize,
     /// Bound for the one progress-floor event read ([`FOLD_FLOOR_READ`]).
@@ -107,6 +123,7 @@ impl Default for FoldLimits {
             max_events: MAX_FOLD_EVENTS,
             max_event_bytes: MAX_EVENT_BYTES,
             max_fold_bytes: MAX_FOLD_BYTES,
+            max_part_list_bytes: MAX_PART_LIST_BYTES,
             read_window: FOLD_READ_WINDOW,
             floor_read: FOLD_FLOOR_READ,
             read_deadline: None,
@@ -145,16 +162,19 @@ pub struct Quarantined {
 pub struct Fetched {
     pub events: Vec<ChannelEvent>,
     /// False when the fold stopped short of every new event: past the event count, at an event
-    /// over the per-event cap, or past the byte budget ([`FoldLimits`]).
+    /// over the per-event cap, or past the byte budget ([`FoldLimits`]); and when a part of the
+    /// event list was not read.
     pub complete: bool,
     /// Events refused for exceeding the per-event cap (at most one: the fold stops there).
     pub oversized: u64,
-    /// Whether the fold stopped at the byte budget.
+    /// Whether the fold stopped at a byte budget.
     pub over_budget: bool,
     /// Whether the fold stopped at its wall-clock deadline.
     pub deadline_reached: bool,
     /// Event streams the peer shed with its exact BUSY reset and this fold re-issued.
     pub shed: u64,
+    /// Why the parts of the event list, or the first of them that failed, could not be read.
+    pub parts_unread: Option<(FoldFailureClass, String)>,
     /// Leaves skipped without stopping the rest of the fold.
     pub quarantined: Vec<Quarantined>,
     /// The peer's nack leaf for this device, from the root being folded.
@@ -163,22 +183,53 @@ pub struct Fetched {
 
 type EventRead = Result<TierAnswer, PeerError>;
 
+/// An event this device does not hold yet, and the list it was found in.
+struct Offer {
+    cid: Cid,
+    leaf: BlobCid,
+    list: Arc<TreePath>,
+}
+
+impl Offer {
+    fn path(&self) -> TreePath {
+        self.list.join(self.cid.to_string().as_bytes())
+    }
+}
+
+/// The events found in the lists of one root that are not `known`, each once.
+struct Offers<'a> {
+    known: &'a HashSet<Cid>,
+    seen: HashSet<Cid>,
+    fresh: Vec<Offer>,
+}
+
+impl Offers<'_> {
+    fn add<'e>(&mut self, list: TreePath, events: impl IntoIterator<Item = &'e (Cid, BlobCid)>) {
+        let list = Arc::new(list);
+        for (cid, leaf) in events {
+            if !self.known.contains(cid) && self.seen.insert(*cid) {
+                self.fresh.push(Offer {
+                    cid: *cid,
+                    leaf: leaf.clone(),
+                    list: list.clone(),
+                });
+            }
+        }
+    }
+}
+
 fn spawn_event_read(
     reads: &mut JoinSet<(usize, EventRead)>,
     connection: &Connection,
     index: usize,
     root: &BlobCid,
-    cid: &Cid,
+    path: TreePath,
     tree: TreeLimits,
     answer_cap: u32,
 ) {
     let connection = connection.clone();
     let root = root.clone();
-    let cid = *cid;
     reads.spawn(async move {
-        let path = TreePath::from_slash_bytes(CHANNEL_EVENTS.as_bytes())
-            .expect("the static events path is valid")
-            .join(cid.to_string().as_bytes());
         let request = TierRequest::Read { root, path };
         let answer = tier_request_capped(&connection, &request, &tree, answer_cap).await;
         (index, answer)
@@ -298,17 +349,19 @@ async fn fetch_channel_for(
     let events_dir = TreePath::from_slash_bytes(CHANNEL_EVENTS.as_bytes())
         .map_err(|e| integrity(e.to_string()))?;
     let listing = async {
-        let events_cid = verify_spine(connection, root, &events_dir, tree).await?;
-        match since {
+        let (events_cid, channel) =
+            verify_spine_listed(connection, root, &events_dir, tree).await?;
+        let added = match since {
             Some(old) if old == root => Ok(Vec::new()),
             Some(old) => match diff(connection, old, root, &events_cid, &events_dir, tree).await? {
                 Some(added) => Ok(added),
                 None => list(connection, root, &events_cid, &events_dir, tree).await,
             },
             None => list(connection, root, &events_cid, &events_dir, tree).await,
-        }
+        }?;
+        Ok::<_, PeerError>((added, channel))
     };
-    let offered = match progress.deadline {
+    let (offered, channel) = match progress.deadline {
         Some(deadline) => match tokio::time::timeout_at(deadline, listing).await {
             Ok(offered) => offered?,
             Err(_) => {
@@ -321,14 +374,38 @@ async fn fetch_channel_for(
         },
         None => listing.await?,
     };
-    let mut fresh = Vec::new();
-    for (cid, leaf) in offered {
-        if !known.contains(&cid) {
-            fresh.push((cid, leaf));
-        }
-    }
+    let mut offers = Offers {
+        known,
+        seen: HashSet::new(),
+        fresh: Vec::new(),
+    };
+    offers.add(events_dir, &offered);
+    let parts = if since == Some(root) {
+        PartsRead::default()
+    } else {
+        let reader = PartsReader {
+            connection,
+            root,
+            tree,
+            limits,
+            // Half of what is left, so that long parts do not hold back the events found so far.
+            until: progress.deadline.map(|deadline| {
+                let now = Instant::now();
+                now + deadline.saturating_duration_since(now) / 2
+            }),
+        };
+        reader
+            .read(&channel, since.and_then(cached_parts), &mut offers)
+            .await
+    };
+    let mut fresh = offers.fresh;
     let mut fetched = Fetched {
-        complete: fresh.len() <= limits.max_events,
+        complete: parts.whole() && fresh.len() <= limits.max_events,
+        over_budget: parts.over_budget,
+        deadline_reached: parts.late,
+        parts_unread: parts
+            .unread
+            .map(|error| (FoldFailureClass::of(&error), error.to_string())),
         ..Fetched::default()
     };
     fresh.truncate(limits.max_events);
@@ -372,7 +449,7 @@ async fn fetch_channel_for(
                     connection,
                     next_issue,
                     root,
-                    &fresh[next_issue].0,
+                    fresh[next_issue].path(),
                     *tree,
                     answer_cap,
                 );
@@ -483,16 +560,15 @@ async fn fetch_channel_for(
                 connection,
                 next_consume,
                 root,
-                &fresh[next_consume].0,
+                fresh[next_consume].path(),
                 *tree,
                 answer_cap,
             );
             continue;
         }
 
-        let (cid, leaf) = &fresh[next_consume];
-        let cid = *cid;
-        let path = events_dir.join(cid.to_string().as_bytes());
+        let offer = &fresh[next_consume];
+        let (cid, leaf, path) = (offer.cid, &offer.leaf, offer.path());
         next_consume += 1;
         let read = match answer {
             Ok(TierAnswer::Read(read)) if read.bytes.len() <= limits.max_event_bytes => read,
@@ -561,6 +637,190 @@ async fn fetch_channel_for(
         }
     }
     Ok(fetched)
+}
+
+/// How far the parts of one root were read.
+#[derive(Debug, Default)]
+struct PartsRead {
+    late: bool,
+    over_budget: bool,
+    unread: Option<PeerError>,
+}
+
+impl PartsRead {
+    fn whole(&self) -> bool {
+        !self.late && !self.over_budget && self.unread.is_none()
+    }
+}
+
+/// Reads the parts of the event list under `root`, within the bounds of one fold.
+struct PartsReader<'a> {
+    connection: &'a Connection,
+    root: &'a BlobCid,
+    tree: &'a TreeLimits,
+    limits: &'a FoldLimits,
+    until: Option<Instant>,
+}
+
+impl PartsReader<'_> {
+    /// Add to `offers` what the parts named by the verified `channel` directory hold. `base` is
+    /// what was read for the root last folded whole: its parts are covered and are not read again.
+    async fn read(
+        &self,
+        channel: &DirListing,
+        base: Option<VerifiedParts>,
+        offers: &mut Offers<'_>,
+    ) -> PartsRead {
+        let mut read = PartsRead::default();
+        let Some(entry) = channel
+            .entries
+            .iter()
+            .find(|entry| entry.name.as_slice() == b"parts")
+        else {
+            return read;
+        };
+        if let Err(error) = self.read_named(entry, base, offers, &mut read).await {
+            read.unread = Some(error);
+        }
+        read
+    }
+
+    async fn read_named(
+        &self,
+        entry: &TreeEntry,
+        base: Option<VerifiedParts>,
+        offers: &mut Offers<'_>,
+        read: &mut PartsRead,
+    ) -> Result<(), PeerError> {
+        let parts_dir = TreePath::from_slash_bytes(CHANNEL_PARTS.as_bytes())
+            .map_err(|e| integrity(e.to_string()))?;
+        let cid = directory(entry)?;
+        let covered = match base {
+            Some(base) if base.cid == cid => {
+                remember_parts(self.root, base);
+                return Ok(());
+            }
+            Some(base) => base.read,
+            None => Vec::new(),
+        };
+        let Some(listing) = self.list(&parts_dir, &cid).await? else {
+            read.late = true;
+            return Ok(());
+        };
+        let mut record = VerifiedParts {
+            cid,
+            named: listing.entries.len(),
+            read: Vec::new(),
+        };
+        let numbered = numbered_parts(&listing.entries);
+        let mut listed = 0usize;
+        for (n, cid) in numbered.iter().flatten().enumerate() {
+            if let Some(size) = covered.iter().find(|size| size.cid == *cid) {
+                record.read.push(size.clone());
+                continue;
+            }
+            if offers.fresh.len() > self.limits.max_events {
+                // More than this fold reads, so it is incomplete already.
+                break;
+            }
+            let path = parts_dir.join(n.to_string().as_bytes());
+            let part = match cached_part(cid) {
+                Some(part) => part,
+                None if listed >= self.limits.max_part_list_bytes => {
+                    read.over_budget = true;
+                    break;
+                }
+                None => match self.part(&path, cid).await {
+                    Ok(Some(part)) => {
+                        listed = listed.saturating_add(part.size.bytes);
+                        part
+                    }
+                    Ok(None) => {
+                        read.late = true;
+                        break;
+                    }
+                    Err(error) => {
+                        read.unread.get_or_insert(error);
+                        continue;
+                    }
+                },
+            };
+            offers.add(path, &part.events);
+            record.read.push(part.size.clone());
+        }
+        remember_parts(self.root, record);
+        numbered.map(drop)
+    }
+
+    /// The part at `path`, or `None` when the time for the parts is over.
+    async fn part(
+        &self,
+        path: &TreePath,
+        cid: &BlobCid,
+    ) -> Result<Option<Arc<VerifiedPart>>, PeerError> {
+        let Some(listing) = self.list(path, cid).await? else {
+            return Ok(None);
+        };
+        let events = event_entries(listing.entries.clone())?;
+        let (_, bytes) = events_node(listing.entries, self.tree)?;
+        let part = Arc::new(VerifiedPart {
+            size: PartSize {
+                cid: listing.cid,
+                events: events.len(),
+                bytes,
+            },
+            events,
+        });
+        remember_part(part.clone());
+        Ok(Some(part))
+    }
+
+    async fn list(&self, path: &TreePath, cid: &BlobCid) -> Result<Option<DirListing>, PeerError> {
+        let listing = verified_listing(self.connection, self.root, path, cid, self.tree);
+        match self.until {
+            Some(until) => tokio::time::timeout_at(until, listing)
+                .await
+                .ok()
+                .transpose(),
+            None => listing.await.map(Some),
+        }
+    }
+}
+
+/// The nodes of the parts 0, 1, 2 … in that order. Any other name, a gap, or too many is refused.
+fn numbered_parts(entries: &[TreeEntry]) -> Result<Vec<BlobCid>, PeerError> {
+    if entries.len() > MAX_CHANNEL_PARTS {
+        return Err(integrity(format!(
+            "`{CHANNEL_PARTS}` names {} parts, over {MAX_CHANNEL_PARTS}",
+            entries.len()
+        )));
+    }
+    (0..entries.len())
+        .map(|n| {
+            let name = n.to_string();
+            let entry = entries
+                .iter()
+                .find(|entry| entry.name == name.as_bytes())
+                .ok_or_else(|| {
+                    integrity(format!(
+                        "`{CHANNEL_PARTS}` names {} parts and none of them is `{name}`",
+                        entries.len()
+                    ))
+                })?;
+            directory(entry)
+        })
+        .collect()
+}
+
+/// The node `entry` names, when it is a directory.
+fn directory(entry: &TreeEntry) -> Result<BlobCid, PeerError> {
+    match &entry.kind {
+        TreeEntryKind::Directory { tree } => Ok(tree.as_blob_cid().clone()),
+        _ => Err(integrity(format!(
+            "`{}` is not a directory of events",
+            String::from_utf8_lossy(&entry.name)
+        ))),
+    }
 }
 
 async fn read_nack(
@@ -639,6 +899,7 @@ async fn diff(
             cid: previous.cid,
             entries: previous.entries,
             bytes: previous.bytes,
+            parts: None,
         });
         return Ok(Some(Vec::new()));
     }
@@ -671,15 +932,25 @@ async fn list(
 ) -> Result<Vec<(Cid, BlobCid)>, PeerError> {
     let listing = verified_listing(connection, root, events_dir, events_cid, tree).await?;
     let offered = event_entries(listing.entries.clone())?;
-    let node = TreeNode::new(listing.entries).map_err(|e| integrity(e.to_string()))?;
-    let (_, bytes) = encode_tree(&node, tree).map_err(|e| integrity(e.to_string()))?;
+    let (entries, bytes) = events_node(listing.entries, tree)?;
     remember_events_node(VerifiedEventsNode {
         root: root.clone(),
         cid: listing.cid,
-        entries: node.entries,
-        bytes: bytes.len(),
+        entries,
+        bytes,
+        parts: None,
     });
     Ok(offered)
+}
+
+/// The canonical entries of a listed node, and its encoded size in bytes.
+fn events_node(
+    entries: Vec<TreeEntry>,
+    tree: &TreeLimits,
+) -> Result<(Vec<TreeEntry>, usize), PeerError> {
+    let node = TreeNode::new(entries).map_err(|e| integrity(e.to_string()))?;
+    let (_, bytes) = encode_tree(&node, tree).map_err(|e| integrity(e.to_string()))?;
+    Ok((node.entries, bytes.len()))
 }
 
 fn event_entries(entries: Vec<TreeEntry>) -> Result<Vec<(Cid, BlobCid)>, PeerError> {
@@ -930,6 +1201,8 @@ pub struct FoldReport {
     pub over_budget: bool,
     /// Whether the fold stopped at its wall-clock deadline.
     pub deadline_reached: bool,
+    /// Why the parts of the event list, or the first of them that failed, could not be read.
+    pub parts_unread: Option<(FoldFailureClass, String)>,
     /// Leaves skipped by this fold.
     pub quarantined: Vec<Quarantined>,
     /// The author's nack leaf for this device at the folded root.
@@ -1073,6 +1346,7 @@ pub async fn fold_root_planned(
         oversized: fetched.oversized,
         over_budget: fetched.over_budget,
         deadline_reached: fetched.deadline_reached,
+        parts_unread: fetched.parts_unread,
         quarantined: fetched.quarantined,
         peer_nack: fetched.peer_nack,
         store_parses,
