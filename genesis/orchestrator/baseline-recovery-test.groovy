@@ -7,7 +7,8 @@ import org.codehaus.groovy.runtime.InvokerHelper
 def source = new File('Jenkinsfile').text
 def methods = ['checkoutCandidate', 'loadPipelineBaselines', 'analyzeChangeset', 'changeRequestBase', 'commitPresent', 'archivePipelineBaselines',
                'autoModeAnalyze', 'applyAlreadyBuiltFilter', 'runBuildGraph', 'maintainBuildStateContinuity', 'noteSkippedRange',
-               'previousRunCommit', 'owedRange', 'noteOwedCut', 'noteHeldCut', 'notePassedCut', 'rangeNames', 'undelivered', 'refusedInRange', 'holdBarrierConsumers',
+               'previousRunCommit', 'owedRange', 'noteOwedCut', 'noteHeldCut', 'notePassedCut', 'rangeNames', 'undelivered', 'sentClass', 'holdBarrierConsumers',
+               'carriedIn', 'nameUndelivered', 'carryUndelivered', 'putCarried', 'dropCarried', 'settleCarried', 'barrierProducerOf', 'barrierRunId',
                'runClassFor', 'gateOnlyRun', 'rangeCutShort', 'recordPipelineResult', 'recordGenesisResult', 'buildCiSummary',
                'triggerPipeline', 'runClassBelowDeploy']
 // A one-line method also brings the method after it; that one is not called here.
@@ -39,7 +40,8 @@ def fixture = { int number, Map history, String force = '', Map knownFiles = [:]
     def state = [copies: [], dirs: [], messages: [], commands: [], published: [], files: [:], dir: '.', clean: false]
     def env = [JOB_NAME: 'orch/dev', BRANCH_NAME: 'dev', BUILD_NUMBER: "${number}"]
     def build = [number: number, result: null, previousCompletedBuild: prior]
-    def binding = new Binding([env: env, currentBuild: build, params: [FORCE_COMMIT: force]])
+    def binding = new Binding([env: env, currentBuild: build, params: [FORCE_COMMIT: force], BARRIER_PAIRS: ['elohim-holochain': 'elohim-edge'],
+                               BARRIER_FAILED_START: 'FAILED_START', BARRIER_NOT_PROVISIONED: 'NOT_PROVISIONED'])
     def json = new JsonSlurper()
     binding.setVariable('specific', { String n -> n.toInteger() })
     binding.setVariable('dir', { String path, Closure action ->
@@ -66,7 +68,7 @@ def fixture = { int number, Map history, String force = '', Map knownFiles = [:]
         if (opts.returnText) return JsonOutput.toJson(opts.json)
         state.files[state.dir] = json.parseText(JsonOutput.toJson(opts.json))
     })
-    binding.setVariable('archiveArtifacts', { Map opts -> state.published << state.files[state.dir] })
+    binding.setVariable('archiveArtifacts', { Map opts -> state.published << state.files[state.dir]; state.resultThen = build.result })
     binding.setVariable('echo', { message -> state.messages << message.toString() })
     binding.setVariable('error', { message -> throw new IllegalStateException(message.toString()) })
     binding.setVariable('sh', { options ->
@@ -541,8 +543,7 @@ def done = [elohim: head, 'elohim-edge': head]
         assert !holds.state.messages.any { it.contains('the cut moves past') }
     }
 }
-// A green run still moves the cut when a tag or a fixed mode left selected work out, and so does an UNSTABLE one
-// without a refusal or a missing job. That work is lost, so the log names it. An ordinary green run,
+// A green or UNSTABLE run still moves the cut when a tag or a fixed mode left selected work out. That work is lost, so the log names it. An ordinary green run,
 // a rerun of the same commit and a skip tip over tagged commits have nothing to say.
 [[[RANGE_PIPELINES: 'elohim-edge=build,elohim=build', PIPELINES_TO_RUN: 'elohim-edge', EDGE_VALIDATE_ONLY_FROM_TAG: 'true'], ['elohim-edge': head], null, base, 'delivered: elohim-edge, elohim'],
  [[RANGE_PIPELINES: 'elohim=build', PIPELINES_TO_RUN: 'elohim-edge', EDGE_VALIDATE_ONLY_FROM_TAG: 'true'], ['elohim-edge': head], null, base, 'delivered: elohim'],
@@ -564,24 +565,26 @@ def done = [elohim: head, 'elohim-edge': head]
     assert lines.size() == (says ? 1 : 0): "${flags} ${lines}"
     assert !says || (lines[0].contains('the cut moves past 60b3e157..1351b119, and no later run compares it again') && lines[0].endsWith(says)): lines
 }
-// Row 322. A selected pipeline whose deploy was refused, whose job is missing or whose record the barrier put back
-// delivered nothing, so an UNSTABLE run keeps the cut it loaded. The answers go through the production handlers.
+// Row 322. A pipeline whose deploy was refused, whose job is missing or whose record the barrier put back delivered
+// nothing. The UNSTABLE run moves the cut, and the checkpoint names the pipeline until it delivers. No run sends it for that.
+// The answers go through the production handlers.
 def oldEdge = 'a' * 40
 def ordinary = [success: true, unstable: true, result: 'UNSTABLE', duration: 1000]
 def refusal = ordinary + [deployRefused: true]
 def missingJob = [success: true, skipped: true, result: 'NOT_PROVISIONED', error: 'No item named elohim-edge found']
 def greenRun = [success: true, unstable: false, result: 'SUCCESS', duration: 1000]
+def redRun = [success: false, unstable: false, result: 'FAILURE', duration: 1000]
+def howTo = ['elohim-edge': '[build:edge] [edge:roll]', elohim: '[build:app]', 'elohim-holochain': '[build:dna]; a run waits for it only beside a pipeline that needs it, like elohim-edge']
+def owedLine = { name, commit -> "undelivered: ${name} since ${commit.take(8)}, send it with ${howTo[name]}".toString() }
 // The App's archived intent makes the same UNSTABLE a readiness refusal; its own pass sends it again.
 def readiness = ordinary + [readiness: true]
-// Sends the answers through the handlers as one level does, then runs post. `cut` is what the run loaded.
-def settleRun = { Map flags, Map answers, String cut = base ->
+// Sends the answers through the handlers as one level does, then runs post. `prior` is what the run loaded.
+def settleRun = { Map flags, Map answers, Map prior = [:] ->
     def run = fixture(43, [(42): full])
     run.build.previousCompletedBuild.buildVariables = [GIT_COMMIT_FULL: base]
-    def before = full + ['elohim-edge': oldEdge, elohim: oldEdge]
-    if (cut) { before.__global__ = cut } else { before.remove('__global__') }
-    run.env.putAll([GIT_COMMIT_FULL: head, LOADED_GLOBAL_BASELINE: cut ?: '', PIPELINE_BASELINES: JsonOutput.toJson(before)] + flags)
+    def before = full + ['elohim-edge': oldEdge, elohim: oldEdge] + prior
+    run.env.putAll([GIT_COMMIT_FULL: head, LOADED_GLOBAL_BASELINE: before.__global__ ?: '', PIPELINE_BASELINES: JsonOutput.toJson(before)] + flags)
     def vars = run.script.binding
-    vars.setVariable('BARRIER_PAIRS', ['elohim-holochain': 'elohim-edge'])
     vars.setVariable('unstable', { message -> run.build.result = 'UNSTABLE' })
     vars.setVariable('readinessRefusal', { name, result -> result.readiness ? [intentCid: 'x', commit: head] : null })
     def records = [:] + before
@@ -590,84 +593,233 @@ def settleRun = { Map flags, Map answers, String cut = base ->
     run.script.holdBarrierConsumers(results.keySet().toList(), results, records)
     run.env.BUILD_RESULTS = JsonOutput.toJson(results)
     run.env.PIPELINE_BASELINES = JsonOutput.toJson(records)
+    run.build.description = 'auto: x'
     if (results.values().any { it.unstable || it.skipped }) run.build.result = 'UNSTABLE'
+    if (results.values().any { !it.success }) run.build.result = 'FAILURE'
     run.script.archivePipelineBaselines('post')
     run
 }
 def both = [RANGE_PIPELINES: 'elohim-edge=build,elohim=build,elohim-holochain=build', PIPELINES_TO_RUN: 'elohim-holochain,elohim-edge,elohim']
-[['refused deploy', both, ['elohim-edge': refusal, elohim: greenRun], 'elohim-edge'],
- ['missing job', both, ['elohim-edge': missingJob, elohim: greenRun], 'elohim-edge'],
- ['two at once', both, ['elohim-edge': refusal, elohim: missingJob], 'elohim-edge, elohim'],
- ['App publish refused', both, ['elohim-edge': greenRun, elohim: refusal], 'elohim'],
- // Edge ended UNSTABLE before its deploy stage could say so; only the producer's verdict tells.
- ['barrier', both, ['elohim-holochain': ordinary, 'elohim-edge': ordinary + [barrierRun: 'dna#1'], elohim: greenRun], 'elohim-edge'],
- ['deploy-only refused', both + [DEPLOY_ONLY_FROM_TAG: 'true'], ['elohim-edge': refusal], 'elohim-edge'],
- // Delivered, or somebody else's to send again: the cut moves.
- ['tests unstable', both, ['elohim-edge': ordinary, elohim: ordinary], null],
- ['green barrier', both, ['elohim-holochain': greenRun, 'elohim-edge': ordinary + [barrierRun: 'dna#1'], elohim: greenRun], null],
- ['App not ready', both, ['elohim-edge': greenRun, elohim: readiness], null],
- // Not the range's own work: the same range would not select it.
- ['fixed mode', [PIPELINES_TO_RUN: 'elohim-edge'], ['elohim-edge': refusal], null],
- ['pending pass', [RANGE_PIPELINES: 'none', PIPELINES_TO_RUN: 'elohim', PENDING_DEPLOY_DISPATCH: 'elohim'], [elohim: refusal], null],
- ['green validate-only', both + [EDGE_VALIDATE_ONLY_FROM_TAG: 'true'], ['elohim-edge': greenRun], null]].each { at, flags, answers, waits ->
+def barrier = ordinary + [barrierRun: 'dna#1']
+[['refused deploy', both, ['elohim-edge': refusal, elohim: greenRun], ['elohim-edge']],
+ ['missing job', both, ['elohim-edge': missingJob, elohim: greenRun], ['elohim-edge']],
+ ['two at once', both, ['elohim-edge': refusal, elohim: missingJob], ['elohim-edge', 'elohim']],
+ ['App publish refused', both, ['elohim-edge': greenRun, elohim: refusal], ['elohim']],
+ // Edge ended UNSTABLE before its deploy stage could say so; only the producer's verdict tells. DNA is owed with it,
+ // also when only a sweettest had selected DNA.
+ ['barrier', both, ['elohim-holochain': ordinary, 'elohim-edge': barrier, elohim: greenRun], ['elohim-edge', 'elohim-holochain']],
+ ['barrier, DNA to verify', [RANGE_PIPELINES: 'elohim-edge=build,elohim-holochain=verify', PIPELINE_RUN_CLASSES: 'elohim-holochain=verify', PIPELINES_TO_RUN: 'elohim-holochain,elohim-edge'],
+  ['elohim-holochain': ordinary, 'elohim-edge': barrier], ['elohim-edge', 'elohim-holochain']],
+ ['late but green DNA', both, ['elohim-holochain': greenRun, 'elohim-edge': barrier + [deployRefused: true]], ['elohim-edge']],
+ // The range asked for a build, so a refused redeploy of old images leaves it owed.
+ ['deploy-only refused', both + [DEPLOY_ONLY_FROM_TAG: 'true'], ['elohim-edge': refusal], ['elohim-edge']],
+ ['validate-only, job missing', both + [EDGE_VALIDATE_ONLY_FROM_TAG: 'true'], ['elohim-edge': missingJob], ['elohim-edge']],
+ // Not the range's own work, but somebody asked for it.
+ ['fixed mode', [PIPELINES_TO_RUN: 'elohim-edge'], ['elohim-edge': refusal], ['elohim-edge']],
+ // Delivered, somebody else's to send again, or nothing that a later run should build.
+ ['tests unstable', both, ['elohim-edge': ordinary, elohim: ordinary], []],
+ ['green barrier', both, ['elohim-holochain': greenRun, 'elohim-edge': barrier, elohim: greenRun], []],
+ ['App not ready', both, ['elohim-edge': greenRun, elohim: readiness], []],
+ ['pending pass', [RANGE_PIPELINES: 'none', PIPELINES_TO_RUN: 'elohim', PENDING_DEPLOY_DISPATCH: 'elohim'], [elohim: refusal], []],
+ ['deploy-only alone', [RANGE_PIPELINES: 'none', PIPELINES_TO_RUN: 'elohim-edge', DEPLOY_ONLY_FROM_TAG: 'true'], ['elohim-edge': refusal], []],
+ ['verify only', [RANGE_PIPELINES: 'elohim-edge=verify', PIPELINE_RUN_CLASSES: 'elohim-edge=verify', PIPELINES_TO_RUN: 'elohim-edge'], ['elohim-edge': missingJob], []],
+ // Off dev and main the range asked only to verify, and the run sends a full Edge build all the same.
+ ['gate-only build', [BRANCH_NAME: 'topic', RANGE_PIPELINES: 'elohim-edge=verify', PIPELINE_RUN_CLASSES: 'elohim-edge=build', PIPELINES_TO_RUN: 'elohim-edge'], ['elohim-edge': missingJob], ['elohim-edge']],
+ ['green validate-only', both + [EDGE_VALIDATE_ONLY_FROM_TAG: 'true'], ['elohim-edge': greenRun], []]].each { at, flags, answers, waits ->
     def run = settleRun(flags, answers)
     def saved = run.state.published.last()
-    assert saved.__global__ == (waits ? base : head): at
-    assert run.state.messages.any { it.contains('[owed] held for the next run: 60b3e157..1351b119') } == !!waits: at
-    assert run.state.messages.any { it.contains("nothing delivered for ${waits} ") } == !!waits: at
-    assert !waits || !run.state.messages.any { it.contains('the cut moves past') }: at
+    assert saved.__global__ == head: at
+    assert (saved.__undelivered__ ?: [:]) == waits.collectEntries { [(it): head] }: at
+    assert saved.containsKey('__undelivered__') == !!waits: at
+    waits.each { if (it != 'elohim-holochain') assert saved[it] == oldEdge: at }
+    // The log and the description say it, beside what they held. Without a name nothing is said and no colour changes.
+    def says = waits.collect { owedLine(it, head) }
+    assert run.state.messages.findAll { it.contains('undelivered: ') } == says.collect { "⚠️  [owed] ${it}".toString() }: at
+    assert run.build.description == (['auto: x'] + says).join(' | '): at
+    assert run.build.result == (answers.values().any { it.unstable || it.skipped } ? 'UNSTABLE' : null): at
+    // What is carried is not lost.
+    assert !run.state.messages.any { it.contains('the cut moves past') && waits.any { name -> it =~ /delivered: .*\b${name}(,|$)/ } }: at
     if (at == 'App not ready') assert saved.__pendingDeploy__ && saved.elohim == oldEdge
 }
-// The Done-when: Edge was refused, everything else went green. The next run accepts the checkpoint of the UNSTABLE
-// run, compares the whole range again, and hands the filter a record that only lets it drop the finished App. What
-// the filter answers to exactly this record is in timer-dispatch.test.mjs ('row 322').
-def refusedRun = settleRun(both, ['elohim-edge': refusal, elohim: greenRun])
-def nextAfter = { int number, String cut ->
-    def next = fixture(number, [(43): refusedRun.state.published.last()], '', [(cut): 'elohim/elohim-storage/src/lib.rs\ndoc.md'])
+// A name leaves the map when its own build delivers. Else its first commit stays. The name never changes the
+// run's result.
+def owedEdge = [__undelivered__: ['elohim-edge': base]]
+[['green', both, ['elohim-edge': greenRun], null], ['tests unstable', both, ['elohim-edge': ordinary], null],
+ ['fixed mode', [PIPELINES_TO_RUN: 'elohim-edge'], ['elohim-edge': greenRun], null],
+ ['refused again', both, ['elohim-edge': refusal], base], ['job missing', both, ['elohim-edge': missingJob], base],
+ ['refused by tag', [RANGE_PIPELINES: 'elohim-edge=build', PIPELINES_TO_RUN: 'elohim-edge', FORCE_BUILD_PIPELINES: 'elohim-edge'], ['elohim-edge': refusal], base],
+ ['put back by the barrier', both, ['elohim-holochain': ordinary, 'elohim-edge': barrier], base],
+ ['validate-only', both + [EDGE_VALIDATE_ONLY_FROM_TAG: 'true'], ['elohim-edge': greenRun], base],
+ ['measure', both + [PIPELINE_RUN_CLASSES: 'elohim-edge=measure'], ['elohim-edge': greenRun], base],
+ ['deploy-only', both + [DEPLOY_ONLY_FROM_TAG: 'true'], ['elohim-edge': greenRun], base],
+ ['not sent', both, [elohim: greenRun], base],
+ ['red', both, ['elohim-edge': redRun], base],
+ ['delivered beside a red App', both, ['elohim-edge': greenRun, elohim: redRun], null],
+ ['aborted', both, ['elohim-edge': redRun + [wasted: true, result: 'ABORTED']], base]].each { at, flags, answers, left ->
+    def run = settleRun(flags, answers, owedEdge)
+    assert run.state.published.last().__undelivered__?.get('elohim-edge') == left: at
+    assert run.state.messages.any { it.contains(owedLine('elohim-edge', base)) } == !!left: at
+    assert run.build.result == (answers.values().any { !it.success } ? 'FAILURE' : answers.values().any { it.unstable || it.skipped } ? 'UNSTABLE' : null): at
+    assert run.state.resultThen == run.build.result: at
+}
+// DNA and the App leave with a SUCCESS that the run waited for. DNA needs no Edge beside it. UNSTABLE is a verdict on
+// which Edge refuses its deploy, and for the App it can be a readiness refusal whose evidence is missing.
+def owedDna = [__undelivered__: ['elohim-holochain': base]], owedApp = [__undelivered__: [elohim: base]]
+def started = [success: true, dispatched: true, result: 'DISPATCHED']
+[['green', ['elohim-holochain': greenRun, 'elohim-edge': greenRun], null], ['green alone', ['elohim-holochain': greenRun], null],
+ ['green, Edge failed', ['elohim-holochain': greenRun, 'elohim-edge': redRun], null], ['not waited for', ['elohim-holochain': started], base],
+ ['unstable alone', ['elohim-holochain': ordinary], base], ['unstable, Edge failed', ['elohim-holochain': ordinary, 'elohim-edge': redRun], base],
+ ['unstable, Edge refused', ['elohim-holochain': ordinary, 'elohim-edge': barrier], base], ['failed', ['elohim-holochain': redRun], base]].each { at, answers, left ->
+    def run = settleRun(both, answers, owedDna)
+    assert run.state.published.last().__undelivered__?.get('elohim-holochain') == left: at
+    assert run.state.messages.any { it.contains('elohim-holochain: accepted into the queue; start and result unknown. It stays undelivered') } == (at == 'not waited for'): at
+}
+[['green', greenRun, null], ['unstable, evidence missing', ordinary, base], ['not ready', readiness, base], ['refused', refusal, base]].each { at, answer, left ->
+    assert settleRun(both, [elohim: answer], owedApp).state.published.last().__undelivered__?.get('elohim') == left: at
+}
+// The App can stand in both maps. A refusal of the re-dispatch drops the intent and leaves the name; so does a green
+// re-dispatch, because it is sent as a deploy and not as a build.
+def notReady = settleRun(both, [elohim: readiness], owedApp).state.published.last()
+assert notReady.__pendingDeploy__
+def passFlags = [RANGE_PIPELINES: 'none', PIPELINES_TO_RUN: 'elohim', PENDING_DEPLOY_DISPATCH: 'elohim', PIPELINE_RUN_CLASSES: 'elohim=deploy']
+[refusal, redRun, greenRun].each { answer ->
+    def after = settleRun(passFlags, [elohim: answer], notReady).state.published.last()
+    assert after.__undelivered__ == [elohim: base] && !after.containsKey('__pendingDeploy__'): answer
+}
+def appBoth = settleRun(both, [elohim: missingJob], [__pendingDeploy__: [intentCid: 'old', commit: base]]).state.published.last()
+assert appBoth.__undelivered__ == [elohim: head] && appBoth.__pendingDeploy__.intentCid == 'old'
+// No run ever waits for these two, so an accepted dispatch clears the name, and the log says what that is worth.
+['elohim-storybook', 'elohim-steward'].each { name ->
+    def flags = [RANGE_PIPELINES: "${name}=build".toString(), PIPELINES_TO_RUN: name]
+    def run = settleRun(flags, [(name): started], [__undelivered__: [(name): base]])
+    assert !run.state.published.last().containsKey('__undelivered__') && run.build.result == null
+    assert run.state.messages.any { it.contains("${name}: accepted into the queue; start and result unknown. No later run names it") }
+    assert settleRun(flags, [(name): missingJob], [__undelivered__: [(name): base]]).state.published.last().__undelivered__ == [(name): base]
+}
+assert !settleRun(both, ['elohim-holochain': started]).state.messages.any { it.contains('accepted into the queue') }
+// A red run holds the cut and saves the name.
+def redBeside = settleRun(both, ['elohim-edge': refusal, elohim: redRun]).state.published.last()
+assert redBeside.__global__ == base && redBeside.__undelivered__ == ['elohim-edge': head]
+// A deploy that was refused before the child ended red is stored like any other; the red handling stays.
+[redRun, redRun + [wasted: true, result: 'ABORTED']].each { ended ->
+    def run = settleRun(both, [elohim: ended + [deployRefused: true]])
+    assert run.state.published.last().__undelivered__ == [elohim: head] && run.state.published.last().__global__ == base && run.build.result == 'FAILURE'
+    assert !settleRun(passFlags, [elohim: ended + [deployRefused: true]]).state.published.last().containsKey('__undelivered__')
+}
+// The names in the log are the ones Checkout reads. A pipeline without a tag says how it goes out.
+def aliases = new GroovyShell().evaluate(source.find(/(?s)def buildTagAliases = (\[.*?\n +\])/) { all, list -> list })
+def tagged = fixture(43, [(42): full])
+tagged.script.nameUndelivered(aliases.collectEntries { tag, name -> [(name): head] } + ['elohim-storybook': head])
+aliases.each { tag, name -> assert tagged.state.messages.any { it.contains("undelivered: ${name} since 1351b119, send it with [build:${tag}]") }: name }
+assert tagged.state.messages.count { it.contains('send it with') } == aliases.size()
+assert tagged.state.messages.any { it.endsWith('undelivered: elohim-storybook since 1351b119, no build tag; it goes out with a change to its own files. [skip ci] [owed:let-go] drops it with every other name and all owed work') }
+assert tagged.build.description.startsWith('undelivered: ')
+
+// The next run. These two checkpoints are what the handlers save; timer-dispatch.test.mjs ('row 322') reads the same
+// two lines and gives them to the filter, so that the two halves cannot drift.
+String CHECKPOINT_EDGE_REFUSED = '{"__global__":"1351b1194333711ab95b07f2ba64c0a0df9d4e78","elohim-edge":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","elohim":"1351b1194333711ab95b07f2ba64c0a0df9d4e78","__undelivered__":{"elohim-edge":"1351b1194333711ab95b07f2ba64c0a0df9d4e78"}}'
+String CHECKPOINT_APP_MISSING = '{"__global__":"1351b1194333711ab95b07f2ba64c0a0df9d4e78","elohim-edge":"1351b1194333711ab95b07f2ba64c0a0df9d4e78","elohim":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","__undelivered__":{"elohim":"1351b1194333711ab95b07f2ba64c0a0df9d4e78"}}'
+def refusedRun = settleRun(both, ['elohim-edge': refusal, elohim: greenRun]).state.published.last()
+[(CHECKPOINT_EDGE_REFUSED): refusedRun, (CHECKPOINT_APP_MISSING): settleRun(both, ['elohim-edge': greenRun, elohim: missingJob]).state.published.last()].each { text, saved ->
+    assert new JsonSlurper().parseText(text) == saved.subMap(['__global__', 'elohim-edge', 'elohim', '__undelivered__'])
+    def next = fixture(44, [(43): saved], '', [(head): 'doc.md'])
     next.build.previousCompletedBuild.result = 'UNSTABLE'
     next.build.previousCompletedBuild.buildVariables = [LOADED_GLOBAL_BASELINE: base, GIT_COMMIT_FULL: head]
     next.env.GIT_COMMIT_FULL = 'c' * 40
-    next
+    assert next.script.autoModeAnalyze().changedFiles == ['doc.md']
+    def owed = saved.__undelivered__.keySet().toList()
+    next.script.archivePipelineBaselines('plan') // an abort from here on leaves this checkpoint
+    assert next.state.published.last() == saved
+    // What the filter is asked: the names stand in the records only, never among what is sent or forced.
+    ['WEBHOOK', 'TIMER'].each { trigger ->
+        def question = [:]
+        next.env.BUILD_TRIGGER = trigger
+        next.script.binding.setVariable('writeJSON', { Map opts -> question = opts.json })
+        next.script.binding.setVariable('sh', { options -> 1 })
+        assert next.script.applyAlreadyBuiltFilter([]) == []
+        assert question == [trigger: trigger, headSha: 'c' * 40, pipelines: [], baselines: saved, forced: []]
+    }
 }
-def secondTry = nextAfter(44, base)
-assert secondTry.script.autoModeAnalyze().changedFiles == ['elohim/elohim-storage/src/lib.rs', 'doc.md']
-assert secondTry.state.copies == [43] && secondTry.env.LOADED_GLOBAL_BASELINE == base
-assert secondTry.state.messages.any { it.contains('[owed] earlier runs left 60b3e157..1351b119 unsettled') }
-def question = [:]
-secondTry.script.binding.setVariable('writeJSON', { Map opts -> question = opts.json })
-secondTry.script.binding.setVariable('sh', { options -> 1 }) // the filter is Node; this side checks what it is asked
-assert secondTry.script.applyAlreadyBuiltFilter(['elohim-edge', 'elohim']) == ['elohim-edge', 'elohim']
-assert question.headSha == 'c' * 40
-assert ['__global__', 'elohim-edge', 'elohim'].collect { question.baselines[it] } == [base, oldEdge, head]
-// A person's way out when the job stays missing: the skip tip alone keeps the range, the word lets it go.
-[['docs [skip ci]', base], ['docs [skip ci] [owed:let-go]', 'c' * 40]].each { message, expected ->
-    def out = nextAfter(44, base)
-    out.env.SKIP_CI = 'true'
-    out.state.untagged = '0'
-    out.script.noteSkippedRange(message)
-    out.script.archivePipelineBaselines('post')
-    assert out.state.published.last().__global__ == expected: message
+// The third run, a documents push or the timer after two refusals, sends nothing and still names the first commit.
+def third = settleRun([RANGE_PIPELINES: 'none', PIPELINES_TO_RUN: ''], [:], settleRun(both, ['elohim-edge': refusal], owedEdge).state.published.last())
+assert third.state.published.last().__undelivered__ == ['elohim-edge': base] && third.build.result == null
+assert third.build.description == 'auto: x | ' + owedLine('elohim-edge', base)
+// A run that ends red, is aborted, only reads, or skips keeps the map; the word beside the skip tag drops it, also
+// when the UNSTABLE run left no range owed.
+[['docs [skip ci]', null, null, true], ['docs [skip ci] [owed:let-go]', null, null, false],
+ ['docs [skip ci] [owed:let-go]', null, 'FAILURE', true], ['docs [skip ci] [owed:let-go]', 'status', null, true],
+ ['docs [owed:let-go]', null, null, true], ['docs', 'status', null, true], ['docs', null, 'FAILURE', true],
+ ['docs', null, 'ABORTED', true]].each { message, mode, result, stays ->
+    def tip = fixture(44, [(43): refusedRun], '', [(head): 'doc.md'])
+    tip.build.previousCompletedBuild.result = 'UNSTABLE'
+    tip.build.previousCompletedBuild.buildVariables = [LOADED_GLOBAL_BASELINE: base, GIT_COMMIT_FULL: head]
+    tip.build.result = result
+    tip.script.params.MODE = mode
+    tip.env.GIT_COMMIT_FULL = 'c' * 40
+    tip.state.untagged = '0'
+    if (message.contains('[skip ci]')) { tip.env.SKIP_CI = 'true' }
+    tip.script.noteSkippedRange(message)
+    if (!tip.env.SKIP_CI) tip.script.autoModeAnalyze()
+    tip.script.archivePipelineBaselines('post')
+    String at = "'${message}', mode=${mode}, result=${result}"
+    assert tip.state.published.last().__undelivered__ == (stays ? ['elohim-edge': head] : null): at
+    assert tip.state.messages.any { it.contains('LET GO on purpose: elohim-edge. No later run names them') } == !stays: at
+    assert tip.state.messages.any { it.contains(owedLine('elohim-edge', head)) } == stays: at
+    assert tip.build.result == result && (tip.build.description == owedLine('elohim-edge', head)) == stays: at
 }
-// A first run loaded no cut. Without one in its checkpoint no later run could start, so it saves its own commit and
-// says what that costs.
-def firstRefused = settleRun(both, ['elohim-edge': refusal, elohim: greenRun], null)
-assert firstRefused.state.published.last().__global__ == head
-assert firstRefused.state.messages.any { it.contains('[owed] elohim-edge delivered nothing, and this run loaded no cut that it could hold') }
-assert fixture(44, [(43): firstRefused.state.published.last()]).script.loadPipelineBaselines().__global__ == head
-// With no per-pipeline record at all, the held checkpoint still carries the marker that the next run asks for.
+// A lost archive between does not lose the map, because the cut has moved past the work. A later checkpoint without
+// it does: the name was delivered. An old checkpoint has no map, and one that is no map is nothing.
+assert fixture(45, [(43): refusedRun, (44): null]).script.loadPipelineBaselines().__undelivered__ == ['elohim-edge': head]
+assert !fixture(45, [(43): refusedRun, (44): full]).script.loadPipelineBaselines().containsKey('__undelivered__')
+// The same when that later checkpoint has no usable cut and the loader takes the cut from the older one.
+assert fixture(45, [(43): refusedRun, (44): [__global__: 'b' * 40]]).with { !script.loadPipelineBaselines().containsKey('__undelivered__') && state.copies == [44, 43] }
+assert fixture(45, [(44): full]).with { script.loadPipelineBaselines() == full }
+assert fixture(45, [(44): full + [__undelivered__: 'x']]).script.loadPipelineBaselines() == full
+// A damaged entry goes, the good one and the cut stay, and the map cannot outgrow one env string.
+['elohim-app': 'x' * 200000, 'elohim-epr': head.take(8), ('a' * 65): head, 'Not a name': head, 'elohim-dna': null].each { name, since ->
+    assert fixture(45, [(44): full + [__undelivered__: [(name): since, 'elohim-edge': head]]]).script.loadPipelineBaselines() == full + [__undelivered__: ['elohim-edge': head]]: name
+}
+assert fixture(45, [(44): full + [__undelivered__: (1..5000).collectEntries { [("job-${it}".toString()): head] }]]).script.loadPipelineBaselines().__undelivered__.size() == 32
+// A first run loaded no cut. It saves its own commit like any other, and the name goes on without a cut to hold.
+def firstRefused = settleRun(both, ['elohim-edge': refusal, elohim: greenRun], [__global__: null]).state.published.last()
+assert firstRefused.__global__ == head
+assert fixture(44, [(43): firstRefused]).script.loadPipelineBaselines().__undelivered__ == ['elohim-edge': head]
+// With no per-pipeline record at all, the checkpoint still carries the marker that the next run asks for.
 def bare = fixture(3, [(2): [__global__: base, __emptyPipelineBaseline__: base]])
 bare.env.putAll([GIT_COMMIT_FULL: head, LOADED_GLOBAL_BASELINE: base, RANGE_PIPELINES: 'elohim-edge=build', PIPELINES_TO_RUN: 'elohim-edge',
-                 PIPELINE_BASELINES: JsonOutput.toJson([__global__: base]), BUILD_RESULTS: JsonOutput.toJson(['elohim-edge': missingJob])])
+                 PIPELINE_BASELINES: JsonOutput.toJson([__global__: base] + owedEdge)])
 bare.build.result = 'UNSTABLE'
 bare.script.archivePipelineBaselines('post')
 def afterBare = fixture(4, [(3): bare.state.published.last()])
 afterBare.build.previousCompletedBuild.result = 'UNSTABLE'
-assert afterBare.script.loadPipelineBaselines().__global__ == base
+assert afterBare.script.loadPipelineBaselines() == [__global__: head] + owedEdge
+// The names change no parameter of what is sent. An Edge build that goes out without a DNA run while DNA is stored says
+// so once, in every mode.
+def everyName = [__undelivered__: ['elohim-edge', 'elohim-holochain', 'elohim', 'elohim-genesis', 'elohim-steward'].collectEntries { [(it): base] }]
+[[:], [MODE: 'rebuild-edge'], [FORCE_COMMIT: base], [DEPLOY_ONLY: true]].each { params ->
+    [['elohim-holochain', null], ['elohim', null], ['elohim-genesis', null], ['elohim-steward', null], ['elohim-edge', null], ['elohim-edge', 'NOT_PROVISIONED'],
+     ['elohim-edge', 'dna#1'], ['elohim-edge', null, [EDGE_VALIDATE_ONLY_FROM_TAG: 'true']]].each { name, run, flags = [:] ->
+        def calls = [[:], everyName].collect { map ->
+            def sends = fixture(43, [(42): full])
+            sends.script.params.putAll(params)
+            sends.env.putAll([PIPELINE_BASELINES: JsonOutput.toJson(full + map), GIT_COMMIT_FULL: head] + flags)
+            def call = null
+            [getPipelineMetadata: { which -> [jenkinsPath: 'x', deploymentCheck: true] }, booleanParam: { Map opts -> opts }, stringParam: { Map opts -> opts },
+             changedPathsParam: { files -> files.join(',') }, barrierParams: { who, runs -> [] }, orchestratorRevisionParam: { -> [:] },
+             build: { Map opts -> call = opts; throw new Exception("No item named ${opts.job} found") }].each { step, body -> sends.script.binding.setVariable(step, body) }
+            sends.script.triggerPipeline(name, 'dev', true, ['doc.md'], false, run ? ['elohim-holochain': run] : [:])
+            [call: call, warned: sends.state.messages.count { it.contains('elohim-edge goes out without elohim-holochain, undelivered since 60b3e157') }]
+        }
+        assert calls[0].call.parameters.any { it.value == 'doc.md' } && calls[1].call == calls[0].call: "${name} ${params} ${flags}"
+        boolean warns = name == 'elohim-edge' && run != 'dna#1' && !flags && !params.DEPLOY_ONLY
+        assert calls*.warned == [0, warns ? 1 : 0]: "${name} ${params} ${run} ${flags}"
+    }
+}
 // Genesis has its own result handler. A job that Jenkins does not have delivered nothing: it gets no record at
-// this commit, the run turns UNSTABLE, and the cut stays, so the next run selects it again (row 322).
+// this commit, the run turns UNSTABLE, and the checkpoint carries its name (row 322). A dispatch that threw is the same.
 assert source.count('v?.unstable || v?.skipped }') == 2: 'the console list leaves out what the count holds'
 String counts = source.readLines().findAll { it =~ /^ +def (successCount|unstableCount) = results\.count / }.join('\n')
-[['missing', base, 'UNSTABLE'], ['SUCCESS', head, null], ['UNSTABLE', head, null], ['ABORTED', base, null], ['FAILURE', base, 'UNSTABLE']]
+[['missing', base, 'UNSTABLE'], ['SUCCESS', head, null], ['UNSTABLE', head, null], ['ABORTED', base, null], ['FAILURE', base, 'UNSTABLE'], ['ERROR', base, 'UNSTABLE']]
     .each { answer, record, result ->
     def seeds = fixture(43, [(42): full])
     seeds.build.previousCompletedBuild.buildVariables = [GIT_COMMIT_FULL: base]
@@ -676,22 +828,22 @@ String counts = source.readLines().findAll { it =~ /^ +def (successCount|unstabl
     def genesisResult = [success: answer in ['SUCCESS', 'UNSTABLE'], unstable: answer == 'UNSTABLE', wasted: answer == 'ABORTED', result: answer]
     def vars = seeds.script.binding
     vars.setVariable('unstable', { message -> seeds.state.messages << message.toString(); seeds.build.result = 'UNSTABLE' })
-    if (answer == 'missing') {
+    if (answer in ['missing', 'ERROR']) {
         // The real dispatch turns Jenkins' refusal into the answer that the handler reads.
         vars.setVariable('getPipelineMetadata', { name -> [jenkinsPath: 'genesis/Jenkinsfile'] })
         vars.setVariable('booleanParam', { Map opts -> opts })
         vars.setVariable('stringParam', { Map opts -> opts })
         vars.setVariable('changedPathsParam', { files -> '' })
         vars.setVariable('barrierParams', { name, runs -> [] })
-        vars.setVariable('build', { Map opts -> throw new Exception("No item named ${opts.job} found") })
+        vars.setVariable('build', { Map opts -> throw new Exception(answer == 'ERROR' ? 'no such parameter' : "No item named ${opts.job} found") })
         genesisResult = seeds.script.triggerPipeline('elohim-genesis', 'dev', true, [])
-        assert genesisResult.success && genesisResult.skipped
+        assert answer == 'ERROR' ? genesisResult.result == 'ERROR' && !genesisResult.success : genesisResult.success && genesisResult.skipped
     }
     seeds.script.recordGenesisResult(genesisResult, recorded)
     // The summary that post archives says the same: a missing job is no success.
     def results = ['elohim-edge': [success: true, result: 'SUCCESS'], 'elohim-genesis': genesisResult]
     def (succeeded, unstables) = new GroovyShell(new Binding(results: results)).evaluate("${counts}\n[successCount, unstableCount]")
-    int failures = answer == 'FAILURE' ? 1 : 0
+    int failures = answer in ['FAILURE', 'ERROR'] ? 1 : 0
     vars.setVariable('calculateTriagePriority', { failed, unhealthy -> 'x' })
     vars.setVariable('categorizeFailure', { name -> 'x' })
     vars.setVariable('getRemediationHint', { name -> 'x' })
@@ -700,17 +852,24 @@ String counts = source.readLines().findAll { it =~ /^ +def (successCount|unstabl
     String said = answer == 'missing' ? 'UNSTABLE' : answer
     assert summary.pipelines.find { it.name == 'elohim-genesis' }.status == said
     assert succeeded == (said == 'SUCCESS' ? 2 : 1) && unstables == (said == 'UNSTABLE' ? 1 : 0): answer
-    if (answer != 'ABORTED') assert summary.summary.overall_status == said
+    if (answer != 'ABORTED') assert summary.summary.overall_status == (answer == 'ERROR' ? 'FAILURE' : said)
     assert recorded['elohim-genesis'] == record && seeds.build.result == result: answer
     assert seeds.state.messages.any { it.contains('elohim-genesis: SUCCESS') } == (record == head): answer
     assert seeds.state.messages.any { it.contains('elohim-genesis') && it.contains('Jenkins multibranch job missing') } == (answer == 'missing')
     seeds.env.PIPELINE_BASELINES = JsonOutput.toJson(recorded)
     seeds.env.BUILD_RESULTS = JsonOutput.toJson(results)
     seeds.script.archivePipelineBaselines('post')
-    // A missing job is waited for: the cut stays. A Genesis that ran and failed, or was aborted, still lets it go.
-    assert seeds.state.published.last().__global__ == (answer == 'missing' ? base : head): answer
+    // A missing job and a dispatch that threw are carried. A Genesis that ran and failed, or was aborted, is only named.
+    assert seeds.state.published.last().__global__ == head
+    assert seeds.state.published.last().__undelivered__ == (answer in ['missing', 'ERROR'] ? ['elohim-genesis': head] : null): answer
     assert seeds.state.messages.any { it.contains('the cut moves past') && it.endsWith('not delivered: elohim-genesis') } == (answer in ['ABORTED', 'FAILURE']): answer
-    assert seeds.state.messages.any { it.contains('[owed] held for the next run') && it.endsWith('not delivered: elohim-genesis') } == (answer == 'missing'): answer
+    // A carried Genesis is settled by its own green run, through the same handler.
+    // The archived summary names what is stored; its status does not depend on it.
+    def told = seeds.script.buildCiSummary([:], [:], [:], [:], 0, 0, 0, 0, 0).summary
+    assert told.undelivered == (answer in ['missing', 'ERROR'] ? ['elohim-genesis': head] : [:]) && told.overall_status == 'SUCCESS': answer
+    def carriedSeeds = full + [__undelivered__: ['elohim-genesis': base]]
+    if (answer != 'missing') seeds.script.recordGenesisResult(genesisResult, carriedSeeds)
+    assert carriedSeeds.containsKey('__undelivered__') == !(answer in ['SUCCESS', 'UNSTABLE']): answer
 }
 assert source.contains("results['elohim-genesis'] = genesisResult\n\n                            recordGenesisResult(genesisResult, pipelineBaselines)\n")
 def settled = fixture(43, [(42): full])
@@ -721,22 +880,43 @@ settled.script.archivePipelineBaselines('post')
 assert settled.state.messages.any { it.contains('no range is held, the cut is this commit') }
 // The range's own answer is recorded before a tag narrows the set. FORCE_COMMIT and manual modes ask another
 // question. It leaves out what this job never sends: itself, and off dev/main all but Edge.
-def routing = new GroovyShell().parse(['applyBuildGraphRouting', 'gateOnlyRun'].collect(methodText).join('\n')).class
+def routing = new GroovyShell().parse(['applyBuildGraphRouting', 'gateOnlyRun', 'dependentsOf'].collect(methodText).join('\n')).class
 def own = 'elohim-orchestrator'
+def routed = { Map ask, List stale, Map more = [:] ->
+    def env = [JOB_NAME: "${own}/dev", BRANCH_NAME: ask.branch ?: 'dev', RUN_CLASS_FROM_TAG: ask.runTag, FORCE_BUILD_PIPELINES: ask.tag,
+               EDGE_VALIDATE_ONLY_FROM_TAG: ask.validate,
+               PIPELINE_BASELINES: JsonOutput.toJson(full + [__undelivered__: (ask.carried ?: []).collectEntries { [(it): head] }])]
+    def said = []
+    def script = InvokerHelper.createScript(routing, new Binding([env: env, params: [FORCE_COMMIT: ask.force ?: '', SKIP_GENESIS: !ask.genesis],
+        echo: { message -> said << message.toString() }, writeJSON: { Map opts -> }, readJSON: { Map opts -> new JsonSlurper().parseText(opts.text) }, sh: { Map opts -> 0 },
+        runBuildGraph: { files -> [pipelineSteps: stale.collectEntries { [(it): [ask.step ?: 'build']] }, runClasses: ask.classes ?: [:]] },
+        getPipelineMetadata: { name -> [jenkinsPath: 'Jenkinsfile', triggersGenesis: name == 'elohim-edge', dependsOn: name == 'elohim-edge' ? ['elohim-holochain', 'elohim-conductor'] : []] },
+        runClassBelowDeploy: { String c -> c == 'verify' },
+        applyAlreadyBuiltFilter: { names -> names.findAll { !(it in (ask.built ?: [])) } }, applyDeployPendingPass: { m, names, classes -> names }]))
+    def sent = script.applyBuildGraphRouting(ask.mode ?: 'auto', [], [:], ask.fixed ?: ['elohim'])
+    [sent: sent, env: env, said: said, script: script]
+}
 [['auto', '', 'measure', ['elohim-edge'], 'elohim-edge=build', []], ['status', '', null, ['elohim-edge'], 'elohim-edge=build', ['elohim-edge']],
  ['auto', '', null, [], 'none', []], ['auto', base, null, ['elohim-edge'], null, ['elohim-edge']],
  ['auto', '', null, [own, 'elohim-eprfs'], 'elohim-eprfs=build', ['elohim-eprfs']], ['auto', '', null, [own], 'none', []],
  ['auto', '', null, ['elohim', 'elohim-edge'], 'elohim-edge=build', ['elohim', 'elohim-edge'], 'topic'],
  ['rebuild-app', '', null, ['elohim-edge'], null, ['elohim']]].each { mode, force, runTag, stale, range, dispatched, branch = 'dev' ->
-    def env = [JOB_NAME: "${own}/dev", BRANCH_NAME: branch, RUN_CLASS_FROM_TAG: runTag]
-    def script = InvokerHelper.createScript(routing, new Binding([env: env, params: [FORCE_COMMIT: force, SKIP_GENESIS: true],
-        echo: { message -> }, writeJSON: { Map opts -> }, readJSON: { Map opts -> [:] }, sh: { Map opts -> 0 },
-        runBuildGraph: { files -> [pipelineSteps: stale.collectEntries { [(it): ['build']] }, runClasses: [:]] },
-        getPipelineMetadata: { name -> [jenkinsPath: 'Jenkinsfile'] }, runClassBelowDeploy: { String c -> false },
-        applyAlreadyBuiltFilter: { names -> names }, applyDeployPendingPass: { m, names, classes -> names }]))
-    assert script.applyBuildGraphRouting(mode, [], [:], ['elohim']) == dispatched
-    assert env.RANGE_PIPELINES == range: "${mode} ${force} ${runTag} ${stale} ${branch}"
+    def out = routed([mode: mode, force: force, runTag: runTag, branch: branch], stale)
+    assert out.sent == dispatched && out.env.RANGE_PIPELINES == range: "${mode} ${force} ${runTag} ${stale} ${branch}"
 }
+// Stored names change no selection, order, class or line of the plan, whatever chose it.
+[['nothing selected', [genesis: true], [], []], ['status', [mode: 'status'], ['elohim'], ['elohim']], ['Edge by its own files', [:], ['elohim-edge'], ['elohim-edge']],
+ ['Edge by tag', [tag: 'elohim-edge', genesis: true], [], ['elohim-edge', 'elohim-genesis']], ['DNA dropped by the filter', [built: ['elohim-holochain']], ['elohim-holochain', 'elohim-edge'], ['elohim-edge']],
+ ['DNA to verify only', [classes: ['elohim-holochain': 'verify']], ['elohim-edge', 'elohim-holochain'], ['elohim-edge', 'elohim-holochain']],
+ ['another branch', [branch: 'topic'], ['elohim-edge'], ['elohim-edge']], ['FORCE_COMMIT', [force: base], ['elohim-edge'], ['elohim-edge']],
+ ['fixed mode', [mode: 'rebuild-edge', fixed: ['elohim-edge']], [], ['elohim-edge']], ['measure', [runTag: 'measure'], ['elohim-edge'], []]].each { at, ask, stale, dispatched ->
+    def (without, with) = [[], everyName.__undelivered__.keySet()].collect { routed(ask + [carried: it], stale) }
+    [without, with].each { it.env.remove('PIPELINE_BASELINES') }
+    assert with.sent == dispatched && [with.sent, with.env, with.said] == [without.sent, without.env, without.said]: at
+}
+// The conductor moves while DNA is stored, and its build fails. Nothing is left that could reach the fleet.
+def conductor = routed([carried: ['elohim-holochain']], ['elohim-conductor', 'elohim-edge'])
+assert conductor.sent - 'elohim-conductor' - conductor.script.dependentsOf(['elohim-conductor'], conductor.sent) == []
 // A previous run that recorded no commit proves nothing, so the cut stays. With no per-pipeline
 // record yet, the marker follows the held cut, so the next run can use it.
 def emptySet = [__global__: base, __emptyPipelineBaseline__: base]

@@ -158,8 +158,11 @@ export const PENDING_DEPLOY_KEY = '__pendingDeploy__';
 /** The App pipeline — the one whose deploy the readiness precondition refuses. */
 export const APP_PIPELINE = 'elohim';
 
+/** What was sent and not delivered: {pipeline: commit}, see carriedIn in the Jenkinsfile. It selects nothing. */
+export const UNDELIVERED_KEY = '__undelivered__';
+
 /** Baseline keys that are bookkeeping, never dispatchable pipeline names. */
-const RESERVED_BASELINE_KEYS = new Set(['__global__', PENDING_DEPLOY_KEY]);
+const RESERVED_BASELINE_KEYS = new Set(['__global__', PENDING_DEPLOY_KEY, UNDELIVERED_KEY]);
 
 /** genesis/orchestrator/ -> repo root. cwd-independent on purpose. */
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');

@@ -5748,7 +5748,7 @@ The comparison commit is held after such a run, but `runBuildGraph` has already 
 planned. With a stored hash the file list is not consulted (`build-graph.groovy`, the loop that compares `previousHash`), so the
 next run finds the hash equal and does not select the pipeline. The real `build-graph.groovy` functions showed this for a change
 to an Edge Jenkinsfile alone. The repair in row 317 does not cover it, and an `[owed]` line can name a pipeline that the next run
-then does not select. The same holds for an UNSTABLE run that keeps the comparison commit (row 322).
+then does not select.
 
 Of the 33 build-process references in the CI steps, 30 are not covered by the same step's source patterns, so this is the usual
 case. Another changed source in the range can still select the pipeline.
@@ -5776,38 +5776,104 @@ the already-built filter of the next run can read that record as a build and dro
 
 **Done when** the peers have decided which of these may move it, and `baseline-recovery-test.groovy` has a case for each.
 
-## Row 322 — an UNSTABLE run that delivered nothing for a pipeline does not select it again (REPAIRED IN CODE, not yet seen live; owner: unassigned; 2026-12-24)
+## Row 322 — an UNSTABLE run that delivered nothing for a pipeline forgets it (REPAIRED IN CODE, not yet seen live; owner: unassigned; 2026-12-24)
 
 **What was wrong.** When a job is missing in Jenkins, or a deploy is refused, `recordPipelineResult` holds only that pipeline's own
-record. The plan reads only the shared comparison commit, and an UNSTABLE run moved that. The pipeline's own record is used to
-drop work, not to add it, so nothing selected the pipeline again.
+record. The plan reads only the shared comparison commit, and an UNSTABLE run moves that. So nothing selected the pipeline again,
+and nothing said that it was still owed.
 
-**What is in force now** (`refusedInRange`, called by `archivePipelineBaselines`). The run keeps the comparison commit it loaded,
-as a red run does, when a pipeline that the range selected got one of these answers:
+**The rule.** The UNSTABLE run still moves the comparison commit. The checkpoint `pipeline-baselines.json` carries a map,
+`__undelivered__`: pipeline name to the first commit at which it was sent and not delivered. The map is a reminder. It changes
+nothing that a run selects or sends, and never the run's result: a lasting UNSTABLE would hold back the commit that the Rust style
+check compares with. A pipeline goes out as always: by its own changed files, a build tag or a fixed mode. A
+refused Edge must not roll the fleet on a push of documents. A timer run honours a build tag on the tip, like
+any other run; `[deploy-only]` and `[reseed]` count on a webhook run only.
 
-- its deploy was refused (`DEPLOY-REFUSED:`, Edge or App);
-- Jenkins has no such job, Genesis included;
-- `holdBarrierConsumers` put its record back, because the DNA run beside it was not SUCCESS.
+A name goes in when its deploy was refused (`DEPLOY-REFUSED:`), also when the job then ended red or was aborted, when Jenkins has
+no such job, when the Genesis dispatch itself threw, or when `holdBarrierConsumers` put the Edge record back. In the last case DNA goes in too
+if its verdict was not SUCCESS. The map counts what was sent as a build, whatever selected it, and build or deploy work that the range
+asked for.
 
-The next run compares the whole range again, and the already-built filter drops what has its own newer record. The `[owed] held`
-line names the pipeline. An ordinary UNSTABLE still moves the comparison commit, and so does the App's readiness refusal, which
-has its own `pendingDeploy` pass. A tip with both `[skip ci]` and `[owed:let-go]` is the way out when a job stays missing.
+Not carried: the App's readiness refusal and the `pendingDeploy` pass, which have their own rule; a measurement; and a refused
+`[deploy-only]` when no change had asked for a build.
+
+The log and the description of every run that carries a name say `undelivered: <name> since <commit>, send it with [build:<tag>]`;
+for Edge that is `[build:edge] [edge:roll]`. Storybook has no build tag. Its line says that it goes out with a change to its own
+files, and that `[skip ci] [owed:let-go]` drops every name and all owed work with it. `ci-summary.json` lists the names. When a run builds Edge without a DNA
+run while DNA is in the map, the log warns. That run is not held back.
+
+A name leaves the map:
+
+- DNA and the App: when a run waited for the build and it ended SUCCESS. An UNSTABLE App can be a readiness refusal whose evidence
+  is missing.
+- Edge, Genesis and the others that a run waits for: when the build delivered, SUCCESS or UNSTABLE.
+- Storybook and the steward job, which no run waits for: when Jenkins accepted it into the queue. The log says
+  `accepted into the queue; start and result unknown`.
+- All of them: by a tip with both `[skip ci]` and `[owed:let-go]`.
+
+Runs below class build do not clear a name. A failed, aborted, status or skip run clears nothing that it did not deliver. A build
+that delivered stays cleared when the same run later goes red.
+
+**Why not hold the comparison commit.** That was the first repair (`660e02d0a`, never on `dev`). Edge deploys B, the App job is
+missing, and C takes the Edge change back. Compared from A, C has no Edge file, so Edge kept running B.
 
 **Limits.**
 
-- Until the refusal ends, every run tries that pipeline again, the daily timer run too. A later push of documents can therefore
-  roll the fleet, as after a red run.
-- The first run of a branch has no comparison commit to keep. It saves its own commit, because without one no later run could
-  start. The refused pipeline is then not selected again, and an `[owed]` line says so and names the cure, a build tag.
-- A pipeline that only a build tag, a fixed mode, `FORCE_COMMIT`, the `pendingDeploy` pass or the automatic Genesis step sent is not
-  selected again, because the range does not ask for it. After a build tag the comparison commit stays for one more run.
-- A selected pipeline whose only change is a build-process input is still not selected again (row 320).
-- A Genesis that failed or was aborted still moves the comparison commit. The third `[owed]` line names it when the range had
-  selected it.
+- Somebody has to read the reminder and send the name. A green run can carry one.
+- `[build:dna]` alone does not clear DNA, because a run waits for it only beside a pipeline that needs it.
+- A green `pendingDeploy` re-dispatch of the App does not clear the App's name: the orchestrator
+  sends it as a deploy. The App job itself can still build. The next App build that ends SUCCESS clears it.
+- After a gap in the archives the map can be older than the last refusal or delivery, when a run between them loaded an older
+  checkpoint and archived it. A name is then lost, or shown again after it was delivered. An abort before the checkpoint at the
+  end of a level does the same.
+- The newest checkpoint that can be read speaks for the map. If it is partial, or its map is malformed, the names of an older one
+  are lost. Names and commits in the map are not validated. A stale name sends nothing.
+- The console summary says nothing about the map; the lines that name it come after. A run that stops before the
+  plan, like a skip run, does not list the names in `ci-summary.json`.
+- A green `[conductor:no-push]` build clears the conductor's name, although it publishes no image.
+- An Edge that was refused and then failed is stored alone, without the DNA beside it.
+- `[conductor:…]` variants and other tags of the first commit are not carried.
+- A Genesis that ran and failed, or was aborted, is not carried. An `[owed]` line names it when the range had selected it
+  and the cut moves past that range.
+- A refused `pendingDeploy` re-dispatch adds no name.
+- DNA reads as delivered after a half-finished coordinator swap (row 324).
 
-**Evidence.** `baseline-recovery-test.groovy` has the refused Edge deploy in an UNSTABLE run and the next run, which compares the
-range again and asks the filter with the held record. `timer-dispatch.test.mjs` ("the run after a refused Edge deploy") gives a
-record of that shape to the real filter functions, and they send Edge and drop the App.
+**Evidence.** `baseline-recovery-test.groovy` runs the production result handlers, the save and the load. It compares the plan and
+the parameters of a run with and without stored names. In the plan the graph's answer, the already-built filter and the pending
+pass are stubs. In the dispatch the barrier parameters are a stub, every dispatch is a waiting one, and the build step always
+throws, so detached waits are not compared. A second case asserts what the filter is handed. `timer-dispatch.test.mjs` shows that
+the real filter does not read the map as a pipeline, and that a change taken back selects Edge by its own files.
 
-**Done when** a live run after an UNSTABLE one with a refused deploy or a missing job selects that pipeline again. The fixture that
-this row asked for first is there.
+**Done when** a live run after a refused deploy or a missing job names that pipeline and does not send it, and the name is gone
+after a build that delivered.
+
+## Row 323 — after a red run, taking a change back can leave the taken-back version deployed (OPEN; owner: unassigned; 2026-12-24)
+
+A red run holds the comparison commit. B changes Edge and App. Edge deploys B and gets its own record at B; the App build fails, so
+the comparison commit stays A. C takes the Edge change back and repairs the App. The next run compares A with C, and there is no
+Edge file in that range, so Edge is not selected and keeps running B. The already-built filter could tell that B differs from C,
+but it only drops selected work and never adds any.
+
+This is older than row 322 and its repair does not cover it, because Edge did deliver. The selection was shown with the graph
+walker and the filter in `timer-dispatch.test.mjs`, last assertion of the case in which C takes the Edge change back. It has not
+been seen live. Until this is repaired, name the pipeline with a build tag on the push that takes the change back.
+
+Idea, not tried: while the comparison commit is held, also select a pipeline whose own record is newer than that commit and whose
+files differ between the record and the new tip.
+
+**Done when** a fixture has Edge green and the App red at B, C takes the Edge change back, and the next run selects Edge.
+
+## Row 324 — a half-finished coordinator swap reads as a delivered DNA (OPEN; owner: unassigned; 2026-12-24)
+
+The DNA job's stage `Fleet Coordinator Hot-Swap` attempts to update the coordinators on every active alpha peer.
+`scripts/ci/fleet-coordswap-dispatch.sh` always exits 0. When its driver ran, it writes SUCCESS, DEFERRED, UNHEALED or INCOMPLETE to
+`coordswap.result`. Only the hApp roll key reads that file. So the DNA job can end SUCCESS after a swap that did not reach every
+peer, and the orchestrator records DNA as delivered at that commit. Read from the code.
+
+Ethosengine reports DNA #1579 as such a case, with gertrude and eve still on the old `content_store`. This device has not checked
+that.
+
+The header of `elohim/holochain/dna/Jenkinsfile` says "NO deployments". This stage contradicts it.
+
+**Done when** a swap that did not reach every peer arrives at the orchestrator as not delivered, a fixture shows it, and the header
+says what the job does.
