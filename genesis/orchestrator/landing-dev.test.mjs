@@ -47,7 +47,9 @@ const there = git('rev-parse', value('ref')) === value('candidate');
 if (state.slow) { fs.writeFileSync(state.slow, ''); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1500); }
 if (!there) git('update-ref', value('ref'), value('candidate'), value('predecessor'));
 if (state.forgeAfterMove) execFileSync('git', ['update-ref', value('ref'), state.forgeAfterMove], { cwd: state.forge });
-end(0, { outcome: there ? 'already-there' : 'moved', why: [] });
+const outcome = there ? 'already-there' : 'moved';
+if (state.takenBack) git('update-ref', value('ref'), value('predecessor'));
+end(state.exit ?? 0, { outcome, why: [], ...(state.stoppedBy && { stoppedBy: state.stoppedBy }) });
 `;
 
 /** A is dev everywhere. C follows B on it, is published for this device, and is checked out in \`tree\`. */
@@ -278,6 +280,33 @@ test('a move that runs is waited for after a stop, and is not followed by a push
   const w = await go({ during: async child => { await until(() => existsSync(slow)); child.kill('SIGHUP'); } });
   assert.deepEqual([w.code, w.state, asked(w, 'hook'), tips(), read().lease.holder], [4, 'not-on-forge', 0, [C, A], 'me']);
   assert.match(w.why, /Ended by SIGHUP before the push/);
+});
+
+test('a move that was done and then cut off by a signal is not followed by a push, and a second run finishes', async t => {
+  for (const [exit, stoppedBy] of [[129, 'SIGHUP'], [130, 'SIGINT'], [143, 'SIGTERM'], [143, null]]) {
+    const { A, C, go, set, tips, read } = world(t);
+    set({ exit, stoppedBy });
+    // The second time the move answers `already-there`, with the same signal.
+    for (const outcome of ['moved', 'already-there']) {
+      const w = await go();
+      assert.deepEqual([w.code, w.state, w.local, w.forge, asked(w, 'hook'), read().lease.holder, tips()], [4, 'not-on-forge', C, A, 0, 'me', [C, A]], outcome);
+      assert.match(w.why, new RegExp(`ended by ${stoppedBy ?? 'a signal'}.*The same command again finishes`));
+      assert.match(w.lane, /^kept until /);
+    }
+    set({ exit: 0, stoppedBy: null });
+    assert.deepEqual([(await go()).state, tips(), read().lease], ['landed', [C, C], null]);
+  }
+});
+
+test('a cut-off move is not believed when dev is elsewhere, nor one that ends badly for no said reason', async t => {
+  const { A, C, go, set, tips, read } = world(t);
+  set({ exit: 143, stoppedBy: 'SIGTERM', takenBack: true });
+  const w = await go();
+  assert.deepEqual([w.code, w.state, asked(w, 'hook'), tips(), read().lease.holder], [4, 'unknown', 0, [A, A], 'me']);
+  assert.match(w.why, /not at the candidate/);
+  set({ exit: 1, stoppedBy: null, takenBack: false });
+  const bad = await go();
+  assert.deepEqual([bad.code, bad.state, asked(bad, 'hook'), tips(), read().lease.holder], [4, 'unknown', 0, [C, A], 'me']);
 });
 
 test('the lane is renewed while the push runs', async t => {

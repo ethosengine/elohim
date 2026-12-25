@@ -13,7 +13,8 @@
 // does not ask about a stop: a landing that a stop should have held was held before the ref moved.
 //
 // It also stops, with nothing sent, when the names do not mean one plain branch in one repository:
-//   the remote is pushed to another address than it is read from, or to more than one
+//   the remote is pushed to another repository than it is read from, or to more than one address. Reading
+//   by https and pushing by ssh is one repository when the host and the path are the same
 //   the branch, here or on the forge, is a symbolic ref, so a push would publish or move another one
 // It refuses dev and main. The repository's pre-push hook, which is not bypassed, may rebase the
 // checked-out branch when dev moves while it runs, and would pay again for the gates of a landing that
@@ -67,12 +68,33 @@ export function forgeTip(run, remote, ref) {
   return entries.length === 1 && kind === 'Direct' && OID.test(object) ? { tip: object } : unread;
 }
 
-/** Why the remote is not one address for reading and pushing; or nothing. */
+/**
+ * The repository that an https or ssh address names, whoever asks for it; or null for any other address.
+ * Not with URL(), which would rewrite a path before it is compared. A second `@` is no path here: it can
+ * be part of a password.
+ */
+function repositoryAt(address) {
+  const url = /^(https|ssh):\/\/(?:[^/\s]*@)?([a-z\d.-]+)(?::(\d+))?\/([^\s?#%@\\]+)$/i.exec(address);
+  const short = !url && /^(?:[^@/:\s]+@)?([a-z\d.-]+):(?!\/\/)\/?([^\s?#%@\\]+)$/i.exec(address);
+  if (!url && !short) return null;
+  const [scheme, host, port, path] = url ? [url[1].toLowerCase(), url[2], url[3], url[4]] : ['ssh', short[1], undefined, short[2]];
+  // Another port can be another server, and there https and ssh are not the same one.
+  const service = port && Number(port) !== { https: 443, ssh: 22 }[scheme] ? `${scheme}:${Number(port)}` : '';
+  return [host.toLowerCase(), service, path.replace(/\/$/, '').replace(/\.git$/, '')].join(' ');
+}
+
+/** An address without what may be secret in it: all before the last `@`, and all after a `?` or `#`. */
+const shown = address => address.replace(/^([a-z][a-z\d+.-]*:\/\/)?.*@/i, '$1').replace(/[?#].*$/, '');
+
+/** Why the remote is not one repository for reading and pushing; or nothing. */
 export function twoAddresses(run, remote) {
   const addresses = (...option) => { const r = run(['remote', '--name', remote, 'url', '--all', ...option]); return r.status === 0 ? r.stdout.split('\n').filter(Boolean) : []; };
   const [from, to] = [addresses(), addresses('--push')];
-  if (from.length === 1 && to.length === 1 && from[0] === to[0]) return;
-  return `the remote is read from ${from.join(', ') || 'no address'} and pushed to ${to.join(', ') || 'no address'}, and one address for both is needed`;
+  if (from.length === 1 && to.length === 1) {
+    const repository = repositoryAt(from[0]);
+    if (from[0] === to[0] || (repository && repository === repositoryAt(to[0]))) return;
+  }
+  return `the remote is read from ${from.map(shown).join(', ') || 'no address'} and pushed to ${to.map(shown).join(', ') || 'no address'}, and both must be one address of the same repository`;
 }
 
 export function mirror({ root, remote, ref, run = britRunner(root) }) {

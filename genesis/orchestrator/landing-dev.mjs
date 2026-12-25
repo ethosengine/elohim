@@ -33,7 +33,8 @@
 //   - a stop that reaches this device after the move's last look. The hook asks its own questions again
 //   - a renewal in the same seconds as the hook's claim. Berth's store can be busy then, and the hook
 //     refuses the push; the same command again finishes it
-//   - what a Ctrl-C did to a move. A terminal sends it to epr too, and the answer can then be `unknown`
+//   - what a Ctrl-C did to a move, when epr does not say it. A terminal sends it to epr too. If epr answers that
+//     dev has moved, and it has, this is a stop before the push. Without an answer it is `unknown`
 //   - whether the hook ran every gate. It looks for the hook's own lines and nothing more
 //
 // By hand: node genesis/orchestrator/landing-dev.mjs [--root <repo>] --worktree <dir> --remote <name>
@@ -211,6 +212,7 @@ export async function land({ root, worktree, remote, lander, grant, predecessor,
   const end = (state, why) => ({ state, ...(why && { why }) });
   const stopped = why => end('stopped', why);
   const readForge = () => { const { tip = null, why } = forgeTip(run, remote, REF); answer.forge = tip; return why; };
+  const tipHere = () => { const r = run(['rev-parse', '--verify', `${REF}^{commit}`]); return r.status === 0 ? r.stdout.trim() : null; };
   const ahead = why => {
     const next = !answer.forge ? 'Read the forge first. While its dev is at the predecessor, the same command again finishes the landing'
       : answer.forge === predecessor ? 'The same command again finishes the landing'
@@ -243,7 +245,11 @@ export async function land({ root, worktree, remote, lander, grant, predecessor,
     const move = await start(deviceEpr(), ['flow', 'landing', 'move', '--root', root, '--lander', lander, '--grant', grant, '--ref', REF, '--predecessor', predecessor, '--candidate', candidate, '--json'], { cwd: root });
     let done = {};
     try { done = JSON.parse(move.out); } catch { /* it broke, or was ended */ }
-    if (!['moved', 'already-there'].includes(done.outcome) || move.status !== 0) {
+    const there = ['moved', 'already-there'].includes(done.outcome);
+    // A signal can reach epr when dev has moved already. epr then says both, and has recorded the move.
+    const cut = there && (done.stoppedBy || [null, 129, 130, 143].includes(move.status)) && `The move was done, and epr was ended by ${done.stoppedBy ?? 'a signal'}`;
+    if (cut && tipHere() !== candidate) return end('unknown', `${cut}, but dev here is not at the candidate. Look at it before anything else`);
+    if (!cut && !(there && move.status === 0)) {
       const why = [done.reason, ...[].concat(done.why ?? [])].filter(Boolean).join('; ') || tail(move.err) || 'no answer';
       // epr breaks with an error only before the move. After it, every failure is part of its answer.
       const before = done.outcome === 'refused' || (!done.outcome && [1, 2].includes(move.status));
@@ -256,7 +262,7 @@ export async function land({ root, worktree, remote, lander, grant, predecessor,
     const blind = readForge();
     if (answer.forge === candidate) { leave = false; return end('already-there', 'the forge got it another way after the move here'); }
     if (blind || answer.forge !== predecessor) return ahead(blind ?? 'The forge moved before the push');
-    if (stop.aborted) return ahead(`Ended by ${stop.reason} before the push`);
+    if (cut || stop.aborted) return ahead(cut || `Ended by ${stop.reason} before the push`);
 
     say('pushing, with the hook');
     const push = await start('brit', ['-C', worktree, '-c', `core.hooksPath=${join(worktree, '.husky/_')}`, 'push', remote, `${candidate}:${REF}`], {
@@ -283,8 +289,7 @@ export async function land({ root, worktree, remote, lander, grant, predecessor,
   } catch (error) {
     Object.assign(answer, leave ? end('unknown', `it broke after the move was begun: ${error.message}`) : stopped(`it broke: ${error.message}`));
   }
-  const local = run(['rev-parse', '--verify', `${REF}^{commit}`]);
-  answer.local = local.status === 0 ? local.stdout.trim() : null;
+  answer.local = tipHere();
   if (answer.state === 'stopped' && answer.local === candidate && answer.forge !== candidate) {
     // An earlier run moved dev, and this one did not get as far as the push.
     leave = true;
