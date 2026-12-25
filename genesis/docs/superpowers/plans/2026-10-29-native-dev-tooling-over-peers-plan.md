@@ -429,7 +429,7 @@ Two joins have no station here, because the
 station would mint the same promise twice. F1r's two-device receipt is that plan's G1 (met on
 landing 39). F2's fetch between the two devices is its K6, K7 and K12.
 
-- [ ] **A — eprfs-core slice 4 is what the gate keys on: a component's view can be asked for by its `.epr-meta` root, and ark's closure-metadata projection is retired** (serves push-gate-pays-once)
+- [x] **A — eprfs-core slice 4 is what the gate keys on: a component's view can be asked for by its `.epr-meta` root, and ark's closure-metadata projection is retired** (serves push-gate-pays-once)
 
 State: `walk_spine`, `project_view` and `derive_or_reuse` exist in eprfs-core (`walk.rs`,
 `derive.rs`). ark's `material.rs` still builds its view from the closure's field names over one
@@ -614,7 +614,7 @@ re-derives the count, is still proposed. F6 closes with fixture people. The firs
 Two stations stand beside it since 2026-12-22. The first needs no DNA change and comes before F6; the
 second waits for F6.
 
-- [ ] **F6-signer-read** — the key that signed a build record is read as one device's, as claimed by more than one, or as nobody's (serves build-earns-reach-by-attestation)
+- [x] **F6-signer-read** — the key that signed a build record is read as one device's, as claimed by more than one, or as nobody's (serves build-earns-reach-by-attestation)
 - [ ] **F6-recovery-after** — a recovery share is stored on a device only after the network itself holds that a record's named issuer is its author (serves build-earns-reach-by-attestation)
 
 F6-standing and F6 were held from 2026-11-19 to 2026-11-22 because nothing in the register
@@ -711,7 +711,7 @@ arrival backlog row 64: the build hook admits one build where the policy offers 
 
 One station named by the second rung of F4-probe (2026-11-22):
 
-- [ ] **F4-ask — the ask to carry a gate is a record both devices read, raised before the gates, with a bound** (serves sprint-lands-each-closure-once)
+- [x] **F4-ask — the ask to carry a gate is a record both devices read, raised before the gates, with a bound** (serves sprint-lands-each-closure-once)
 
 The second rung carried its ask as `berth say` notes. A note reaches a session, and only while
 the exchange under it moves; when that stopped for more than nine hours, the sender's line said
@@ -946,7 +946,7 @@ State, 2026-11-25: landed in `b92c4aff` (a `peer rules` line comparing the daemo
 
 Verified 2026-12-02 on Shem at `da7af436e6`. Two seats independently ran the normal status command against a live loopback daemon serving the earlier committed rules (`416e19b919`). It showed the daemon’s `4c917dfa` and checkout’s `321674cd`, identified the daemon as stale and named `epr device supervise` as the cure. The native rules check reported skew. Whole-device status also reported an unrelated hook failure. EPR fulfilment `bafyreianuslwhaqlfyivrv4rdvxbfcpbkwdzjzdpage6msz5nt5nuj2mqi` and technical review `bafyreibi6icbjqvigrjq5qfwkpmkyogv2n5i62r2u2tqvfae6hlqkjutbu` record the evidence.
 
-- [ ] **F1r-long-gates — the long gates' verdict rows carry a signature that a sibling verifies** (serves push-gate-pays-once)
+- [x] **F1r-long-gates — the long gates' verdict rows carry a signature that a sibling verifies** (serves push-gate-pays-once)
 
 Found between two stations on 2026-12-22 by Ethosengine and checked by Shem against the station files. F1r-producer is accepted, but only the `orchestrator` gate writes signed Produce rows, so a sibling's green for a long gate still rests on an unsigned claim. Fence-scope decides whether such a green stands in, so it comes after this one. Ethosengine is building it: each gate already signs a build note, and the note is to travel on the verdict row. Ruling 3 of Fence-scope rests on "only a signed, typed row" (`2026-12-18-fence-scope-per-gate-rule-design.md`, section 9), so a build note is less than what the steward agreed to. Accepting this station does not open the crossing-substrate case of Fence-scope: typed rows stay required there until the steward rules.
 

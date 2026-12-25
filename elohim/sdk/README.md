@@ -25,11 +25,13 @@ No pillar stands alone. Wisdom without economics is ivory-tower irrelevance. Eco
 
 ## The Pipeline
 
-The pipeline is the protocol's composition of the pillars. It is the path that any content, any claim, any action takes as it moves through the coupled system. Every stage of the pipeline touches value (shefa) and governance (qahal). Identity (imagodei) grounds who is acting. Domain pillars like lamad and avodah implement the pipeline with their own instruments and vocabulary — lamad's DEMONSTRATE is an assessment, avodah's DEMONSTRATE is a work product, but both produce evidence that flows through the same substrate.
+The seven stages describe how the pillars are meant to work together. In this design every stage touches value (shefa) and governance (qahal). The SDK implements parts of the cycle today. For example, a manifest can declare when a claim needs review, but the SDK cannot track or renew each published claim. See [Developer Ontology](#developer-ontology) for what you can build now.
+
+Identity (imagodei) grounds who is acting. Domain pillars like lamad and avodah implement the pipeline with their own instruments and vocabulary — lamad's DEMONSTRATE is an assessment, avodah's DEMONSTRATE is a work product, but both produce evidence that flows through the same substrate.
 
 No vocabulary is perfect. The seven verbs below are the protocol's names for these stages. But the same pattern has been discovered by every tradition that studies how humans coordinate — cybernetics, economics, philosophy of language, theology. This document is a Rosetta Stone. The protocol verb is the interface. The other lenses are the documentation.
 
-When a verb feels abstract, the other columns give it texture: the cybernetician explains *why* the stage is structurally necessary, the REA economist shows *what economic primitive* it maps to, the speech act philosopher reveals *what kind of binding commitment* it creates, and the Hebrew root reminds us *what the verb meant before we flattened it into English*.
+When a verb feels abstract, read across the row. The cybernetician asks why the stage is necessary. The REA economist identifies its economic primitive. The speech act philosopher asks what commitment the speaker makes. The Hebrew root recalls what the verb meant before we flattened it into English.
 
 ---
 
@@ -58,7 +60,7 @@ When a verb feels abstract, the other columns give it texture: the cybernetician
 ---
 
 ## Developer Ontology
-
+The seven verbs describe the design. The tables below show which parts the SDK can express today. For example, lamad’s article manifest gives a claim of relevance 180 days before it needs fresh evidence. The SDK does not start a timer or schedule a review when you publish an article.
 The seven verbs are the protocol's vision. The schema is what the developer actually touches. This section maps between them — starting from what the schema already declares, walking back to the pipeline verbs.
 
 ### Schema primitives → pipeline verbs
@@ -81,27 +83,29 @@ The seven verbs are the protocol's vision. The schema is what the developer actu
 | `CreateEconomicEventInput` | Wire type (input) | **SETTLE** | Full REA event — `action`, `provider`, `receiver`, `resourceConformsTo`, quantities |
 | REA `action` field | String (REA vocabulary) | **SETTLE** | `use`, `consume`, `produce`, `transfer`, `cite` |
 | `coupling.value.onConsume/onComplete/onContribute` | Manifest declaration | **SETTLE** | Declares what REA events each interaction produces |
-| `ValidationStatus` enum | Protocol enum | **RENEW** | `valid`, `migrated`, `degraded`, `healing` |
+| `ValidationStatus` enum | Protocol enum | **RENEW** (analogy only) | Tracks schema migration for a record (`valid`, `migrated`, `degraded`, `healing`). It says nothing about whether a claim still holds. |
 
 ### Pipeline verbs → schema maturity
 
 | Pipeline Verb | Schema Maturity | What exists | What's missing |
 |--------------|----------------|-------------|----------------|
-| **CLAIM** | Manifest-only | Claims declared per content type in manifest with validity horizons and contradictions | No runtime wire type — no `CreateClaimInput` to track individual claim instances, no claim lifecycle (active → challenged → expired → renewed) |
+| **CLAIM** | Manifest-only | Each content type can declare outcomes, contradictions and validity horizons | The SDK has no type for tracking a published item’s claim through its lifecycle (active → challenged → expired → renewed). |
 | **ENCOUNTER** | Mature | `SubstrateSignal` + `EngagementType` enums, captured automatically via signal harness | Nothing missing — encounters are protocol infrastructure, not domain declarations |
 | **DEMONSTRATE** | Mature | `ContentType` + `ContentFormat` enums, `CreateContentInput` wire type, full rendering pipeline | Nothing missing — this is the most established surface |
 | **WITNESS** | Strong | `CreateAttestationInput` wire type, `InstrumentArchetype` + `ObservationPolarity` enums, manifest observations | No observation accumulation wire type — individual attestations exist but the running tally against a claim is not schematized |
 | **BECOME** | Lamad-only | `MasteryLevel` enum covers learning transformation | No protocol-level transformation primitive — `MasteryLevel` is lamad's projection of BECOME, but qahal ("the polity learned something") and shefa ("contributor standing changed") have no equivalent. Missing: a generic `TransformationRecord` that any domain can project onto. |
 | **SETTLE** | Mature | Full REA wire types (`CreateEconomicEventInput`, `EconomicEventView`), well-typed actions | Nothing missing — REA is the most complete schema surface |
-| **RENEW** | Implicit | `validityHorizon` on claims, `ValidationStatus` enum (`valid`/`degraded`/`healing`) | No explicit renewal cycle — validity decay is declared but the re-evaluation trigger, the renewal event, and the updated claim are not schematized. The loop closure is conceptual, not typed. |
+| **RENEW** | Manifest-only | `validityHorizon` declares how long a claim holds without fresh evidence | No trigger for re-evaluation, renewal event or updated claim. Record migration states such as `valid`, `degraded` and `healing` in `ValidationStatus` serve a different purpose. |
 
 ### The three gaps
 
-Three pipeline verbs have schema gaps that would need to be filled for a domain beyond lamad to implement the full pipeline. These are documented here for review — they become load-bearing when a second domain (qahal, shefa, avodah) tries to implement the full pipeline.
+Three gaps stand in the way of a full pipeline across domains. The types proposed below are open for review.
 
 **Gap 1: CLAIM has no runtime lifecycle.**
 
-Claims exist in the manifest (what a content type *asserts*) but not as runtime objects (what a *specific piece of content* has claimed, whether that claim is still active, and what evidence has accumulated against it). A developer building on the SDK can declare claims but cannot query "show me all degraded claims in my domain."
+In `domains/lamad/manifest/content-types/article.json`, the claim `content-relevant` names `content-outdated` as contrary evidence and sets its horizon to `P180D`. That declaration applies to the article type. The SDK cannot tell you which published articles have attracted contrary evidence or which claims have expired.
+
+You may find `CreateClaimInput` in `src/types.ts`. Shefa uses it to claim a future economic event. It has no fields for the outcome an article asserts or the observation that would contradict it.
 
 *Possible primitive:* `ClaimInstance` — created when content is published, tracks state (`active` → `challenged` → `expired` → `renewed`), links to the manifest claim declaration and the accumulated observations.
 
@@ -113,7 +117,7 @@ Claims exist in the manifest (what a content type *asserts*) but not as runtime 
 
 **Gap 3: RENEW has no explicit cycle.**
 
-Validity horizons exist. `ValidationStatus` captures degradation. But the moment when accumulated negative observations trigger re-evaluation, and the event of a claim being renewed (or retired), are not typed. The loop closure happens "somehow" — it needs to be a first-class protocol event.
+A validity horizon tells you when fresh evidence is due. The SDK has no event for reopening a claim after enough negative observations, renewing it or retiring it. `ValidationStatus` describes how a record fared during schema migration.
 
 *Possible primitive:* `RenewalEvent` — triggered when a claim's validity expires or accumulated observations cross a threshold. Records: which claim, what triggered it, what the new validity horizon is (or that the claim was retired). Links a `ClaimInstance` back to fresh evidence, closing the loop.
 
@@ -156,7 +160,7 @@ The verse names the entire pipeline: transformation (BECOME), renewal (RENEW), d
 
 ## Domain Projections
 
-The seven verbs are the protocol. Each domain fills in what they mean. The following tables show how four domains — two that exist today (lamad, a2o) and two being built (shefa, qahal) — project onto the same pipeline.
+These examples show how the seven verbs would work in four domains. Read each row as part of the design. For example, the lamad RENEW row describes how retention failures should affect a claim once the SDK can track it.
 
 ### Lamad (learning)
 
@@ -216,7 +220,7 @@ The seven verbs are the protocol. Each domain fills in what they mean. The follo
 
 The [feedback lifecycle](../../genesis/docs/superpowers/specs/2026-11-26-feedback-as-a-lifecycle-item-design.md) and [one loop for every producer](../../genesis/docs/superpowers/specs/2026-11-27-one-loop-for-every-producer-design.md) designs take their first shape in the SDK as the [producer-declaration schema](schemas/v1/manifest/producer-declaration.schema.json).
 
-When you build a domain on the protocol, you declare your half. The protocol provides its half. The pipeline is the seam between them.
+Your domain declares what counts as evidence. The protocol design assigns responsibility for tracking that evidence and acting on it. The two tables distinguish what you can declare today from the runtime behavior the design calls for.
 
 ### What you declare (in your domain manifest)
 
@@ -226,22 +230,22 @@ When you build a domain on the protocol, you declare your half. The protocol pro
 | ENCOUNTER | Nothing — the protocol tracks encounters via substrate signals. You get this for free. |
 | DEMONSTRATE | `vocabulary.contentTypes` — what artifacts your domain produces as evidence (assessments, work products, ballots, scenarios) |
 | WITNESS | `vocabulary.observations` — the evidence vocabulary: positive and negative observations, mapped to instrument archetypes. Must include at least one negative-polarity observation. |
-| BECOME | `coupling.value.onComplete` — what transformation your domain recognizes (mastery attestation, contributor standing, governance weight). Coupled to demonstrated evidence. |
-| SETTLE | `coupling.value.onConsume`, `onComplete`, `onContribute` — REA event declarations: what action, what resource, what recognition flows |
-| RENEW | `coupling.claims[].validityHorizon` — how long before the claim must be re-demonstrated. The protocol handles decay, obligation generation, and re-evaluation cycles. |
+| BECOME | Lamad uses `MasteryLevel` to describe what a learner can do. A domain cannot yet declare a general change in contributor standing or governance weight here. |
+| SETTLE | `coupling.value.onConsume`, `onComplete`, `onContribute` — REA event declarations: what action, what resource, what recognition flows. For example, lamad’s assessment `onComplete` declares production of a `mastery-attestation` for `mastery-credit`. It does not advance the learner’s level. |
+| RENEW | `coupling.claims[].validityHorizon` — how long a claim can stand before it needs fresh evidence. Setting this field does not trigger a review. |
 
 ### What the protocol provides
 
-| Pipeline stage | What the protocol gives you |
+| Pipeline stage | Protocol responsibilities under the design |
 |---------------|---------------------------|
-| CLAIM | Conditional commitment infrastructure — claims stored, tracked, expired |
+| CLAIM | **Planned for content claims.** Store each claim as a conditional commitment, track its state and expire it when its validity runs out. |
 | ENCOUNTER | Attention tracking, substrate signal capture, encounter history |
 | DEMONSTRATE | Content rendering, assessment infrastructure (Sophia), artifact storage |
-| WITNESS | Attestation infrastructure, instrument harness, observation accumulation |
+| WITNESS | Attestations and the instrument harness exist. A running tally of observations for each content claim is planned. |
 | *elohim* | Observer (automated witnesses), Discerner (evidence evaluation), Narrator (honest stories) |
-| BECOME | Transformation records, identity state updates, capability graph |
+| BECOME | Lamad records mastery today. The design calls for transformation records across domains, identity state updates and a capability graph. |
 | SETTLE | REA economic event processing, value flow, recognition distribution |
-| RENEW | Validity decay, obligation generation, claim re-evaluation cycles |
+| RENEW | **Planned for content claims.** Handle validity decay, generate obligations and re-evaluate claims as evidence accumulates. |
 
 ### The boundary test
 
@@ -265,7 +269,7 @@ Beneath the seven verbs, the protocol measures substrate signals. These are doma
 | **time** | Duration — the irreversible substrate | All stages |
 | **space** | Place occupied, cohesion, carrying capacity | ENCOUNTER, DEMONSTRATE, SETTLE |
 
-Space is the oldest captured substrate — landlordism predates every other form of rent extraction. The protocol already senses space (`Place`, `CarryingCapacity`, `atLocation` on economic events) but naming it as a substrate signal makes it governable. Space applies at every level: physical (land use, permaculture vs monoculture, suburban sprawl vs community cohesion), digital (namespace, DHT neighborhood), social (governance jurisdictions, household colocation), and pedagogical (where learning happens shapes what can be demonstrated).
+Space is the oldest captured substrate — landlordism predates every other form of rent extraction. The protocol already represents space through `Place`, `CarryingCapacity` and the `atLocation` field on economic events. The table treats space as a proposed signal. The current `SubstrateSignal` enum includes `resource` and has no separate `space` value. Making space a signal would let communities govern how they use it. The same question arises on farmland, in a shared digital namespace, across governance jurisdictions and wherever people learn together.
 
 This is an emergent, open set — these are the substrate signals discovered so far. As new domains are built on the protocol, new substrate primitives may reveal themselves.
 

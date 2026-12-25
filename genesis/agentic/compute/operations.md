@@ -438,6 +438,9 @@ waiting take no berth lease and read no household. Two features are listed.
   household it ends with exit 1, and with a busy one with exit 3 and the holder's name.
 - `just mesh start` leaves the `mesh` lease with the session that started the household. A carrier is refused
   under any other holder, so give it back once the household runs: `berth release mesh --session <own>`;
+- no grant names `measure-household-peers` yet. A peer that restarts during a run keeps its ID, the run does not
+  read its lease again, and its stop can outlast the lease. Row 326 of
+  `genesis/data/timeline/backlog/steward-device-arrival-open-items.md` holds what has to be repaired first;
 - the check compares libp2p IDs. A household on `dual` or `libp2p` answers; one on `iroh` alone reads as not
   connected.
 
