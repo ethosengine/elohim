@@ -857,10 +857,16 @@ phase_l_agent_renew() {
 }
 
 # Wait one step for the parent: 0 = nothing came, 2 = it asked or went away (PHASE_L_WHY set).
+# The step can end inside a line, even one written whole: read then gives the part it has. That part
+# is kept as it is (IFS= keeps a space at its end) for the next step. Without it the rest is no
+# request, the hook is gone after it, and the lease is released while the push still transfers.
 phase_l_agent_listen() {
   local line rc=0
-  read -r -t "$1" -u "$PHASE_L_IN" line || rc=$?
+  IFS= read -r -t "$1" -u "$PHASE_L_IN" line || rc=$?
+  PHASE_L_HEARD+=$line
   if [ "$rc" -eq 0 ]; then
+    line=$PHASE_L_HEARD
+    PHASE_L_HEARD=""
     case "$line" in
       land\ *) read -r _ PHASE_L_SHA PHASE_L_PUSH PHASE_L_TARGET PHASE_L_TOOL PHASE_L_PUSH_AT <<<"$line"; return 2 ;;
       release\ *) PHASE_L_WHY="${line#release }"; return 2 ;;
@@ -1081,6 +1087,7 @@ phase_l_agent() { # dir, session, for whom
   PHASE_L_WATCHDOG=""
   PHASE_L_ENDED=""
   PHASE_L_NOT_HELD=""
+  PHASE_L_HEARD=""
   PHASE_L_KILL_S=${PHASE_L_KILL_S:-5}
   PHASE_L_CALL_S=${BERTH_PREPUSH_CALL_S:-60}
   trap 'phase_l_agent_on_signal EXIT' EXIT
