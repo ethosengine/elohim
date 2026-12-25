@@ -74,8 +74,10 @@ Commands:
                                                                    device's head within confirm_wait_s + 2 s; 0
                                                                    otherwise (a held lane, a silent sibling print
                                                                    a line); 1 unreadable
-  berth release RESOURCE --session S [--expected-claimed-at T] [--force]
-                                                                   --force gives back whoever holds it
+  berth release RESOURCE --session S [--expected-claimed-at T] [--unrenewed] [--force]
+                                                                   --force gives back whoever holds it;
+                                                                   --unrenewed leaves a lease that another
+                                                                   command renewed since it was claimed
   berth release cargo|mesh --grant CID --pid N                      give back exactly that grant holder
   berth owner-check RESOURCE [--action A] [--force]                exit 3 while another live session
                                                                    holds it; --force = override row
@@ -416,9 +418,9 @@ DEFAULT_CLASS = "verify"
 GRANT_RESOURCES = ("cargo", "mesh")
 # The household for 5 minutes at most, the stop included. A longer hold is a session's own claim.
 GRANT_MESH_MAX_TTL_S = 300
-# How long a carried run may take to end once a session asked for the household: the whole stop and the
-# reads before it (held-tool-watch CARRY_STOP_WAIT_S, CARRY_STOP_EXIT_S, STANDING_READ_S).
-GRANT_MESH_GIVE_WAY_S = 100
+# How long a carried run may take to end once a session asked for the household: the whole stop, and one
+# supervision poll whose reads are all slow (held-tool-watch MESH_GIVE_WAY_S).
+GRANT_MESH_GIVE_WAY_S = 130
 # How long a session's wish keeps other carriers off the household when that session does not come back.
 MESH_WISH_S = 300
 CAPABILITY_VERBS = sorted({
@@ -2149,40 +2151,49 @@ class Berth:
     def _mesh_wish_path(self):
         return os.path.join(self.dir, "mesh-wish.json")
 
-    def mesh_wish(self):
-        """The session of this device that asked for the household while a carrier held it, or None. The
-        wish ends when that session has had the household or has left, and after MESH_WISH_S."""
+    def _mesh_wishes(self):
+        """{session: time} of each session of this device that asked for the household while a carrier held
+        it. A wish ends when its session has had the household or has left, and after MESH_WISH_S."""
         try:
             with open(self._mesh_wish_path()) as f:
-                wish = json.load(f)
-            session, at = wish["session"], wish["at"]
-            fresh = 0 <= self.now() - at < MESH_WISH_S
-        except (OSError, ValueError, KeyError, TypeError):
-            return None
-        return session if fresh and self.is_live(self.mooring(session)) else None
+                wishes = json.load(f).items()
+            return {session: at for session, at in wishes
+                    if 0 <= self.now() - at < MESH_WISH_S and self.is_live(self.mooring(session))}
+        except (OSError, ValueError, AttributeError, TypeError):
+            return {}
+
+    def mesh_wish(self):
+        """The session that has waited longest for the household, or None."""
+        wishes = self._mesh_wishes()
+        return min(wishes, key=wishes.get, default=None)
 
     def _carrier_gives_way(self, resource, lease, session):
         """What a refused session is told of a carried run that holds the household, or "" for any other
-        lease. The refusal is itself the wish; the text says so only once the wish is written."""
+        lease. The refusal is itself the wish; the text says so only once the wish is written. Called
+        under the lock."""
         if resource != "mesh" or not isinstance(lease, dict) or lease.get("kind") != "grant":
             return ""
         end = lease["since"] + lease["ttl_s"]
         said = (f"; a carried check uses the household until {time.strftime('%H:%M:%SZ', time.gmtime(end))} "
                 f"at the latest ({lease.get('note') or 'no note'})")
+        unasked = (f"{said}. To end only this run: berth release mesh --grant {lease['commitment']} "
+                   f"--pid {lease['pid']}")
         if not session or not self.is_live(self.mooring(session)):
-            return said
+            return unasked
         try:
-            write_json_atomic(self._mesh_wish_path(), {"session": session, "at": round(self.now(), 3)})
+            write_json_atomic(self._mesh_wish_path(), {**self._mesh_wishes(), session: round(self.now(), 3)})
         except OSError:
-            return said
+            return unasked
         within = max(1, min(GRANT_MESH_GIVE_WAY_S, math.ceil(end - self.now())))
         return said + f". It was told to give way; ask again in {within} s"
 
     def _end_mesh_wish(self, resource, session):
-        """The household was taken by `session`: its own wish is over, another session's stands."""
-        if resource == "mesh" and self.mesh_wish() == session:
-            with contextlib.suppress(FileNotFoundError):
-                os.remove(self._mesh_wish_path())
+        """The household was taken by `session`: its own wish is over, another session's stands. The claim
+        is written by now, so a wish that stays does not fail it; it ends by itself."""
+        wishes = self._mesh_wishes() if resource == "mesh" else {}
+        if wishes.pop(session, None) is not None:
+            with contextlib.suppress(OSError):
+                write_json_atomic(self._mesh_wish_path(), wishes)
 
     def holder_is_live(self, lease):
         if not lease:
@@ -2586,28 +2597,33 @@ class Berth:
                     **self._holder_event_fields(lease))
         return True, lease, "claimed"
 
-    def release(self, resource, session, reason=None, force=False, expected_claimed_at=None):
+    def release(self, resource, session, reason=None, force=False, expected_claimed_at=None, unrenewed=False):
         """Give back this session's lease generation. A caller-held `expected_claimed_at` refuses
         a different generation before deletion; without one this is an explicit operator release of
-        every local generation found under the lock. `force` gives back every holder. Each removed
+        every local generation found under the lock. `unrenewed` leaves a lease renewed since its claim:
+        another command of the session counts on it. `force` gives back every holder. Each removed
         generation gets its own bound release record."""
         with self._envelope_guard(session):
-            return self._release(resource, session, reason, force, expected_claimed_at)
+            return self._release(resource, session, reason, force, expected_claimed_at, unrenewed=unrenewed)
 
     @staticmethod
     def _lease_generation(lease):
         """The generation token of a local lease, including the pre-`claimed_at` storage shape."""
         return lease.get("claimed_at", lease.get("since"))
 
-    def _release(self, resource, session, reason=None, force=False, expected_claimed_at=None, grant=None):
+    def _release(self, resource, session, reason=None, force=False, expected_claimed_at=None, grant=None,
+                 unrenewed=False):
         """Compare and release under the lifecycle guard held by claim, unmoor or release."""
+        def wanted(lease):
+            generation = self._lease_generation(lease)
+            return ((force or self._same_holder(lease, session, grant))
+                    and (expected_claimed_at is None or generation == expected_claimed_at)
+                    and (not unrenewed or lease.get("since") == generation))
         with self._locked():
             leases = self.leases()
             changed = []
             cur = leases.get(resource)
-            if (cur and (force or self._same_holder(cur, session, grant))
-                    and (expected_claimed_at is None
-                         or self._lease_generation(cur) == expected_claimed_at)):
+            if cur and wanted(cur):
                 del leases[resource]
                 changed.append(cur)
             slots = leases.get(resource + "/slots")
@@ -2615,9 +2631,7 @@ class Berth:
                 released = []
                 kept = []
                 for lease in slots:
-                    if ((force or self._same_holder(lease, session, grant))
-                            and (expected_claimed_at is None
-                                 or self._lease_generation(lease) == expected_claimed_at)):
+                    if wanted(lease):
                         released.append(lease)
                     else:
                         kept.append(lease)
@@ -5320,6 +5334,10 @@ def _main(argv):
         note = _opt(argv, "--note")
         force = "--force" in argv
         who_am_i = resolve()[0]
+        carried = b.raw_lease("mesh") if argv[0] == "mesh" else None
+        if who_am_i and not force and carried and carried.get("kind") == "grant" and not b.touch(who_am_i):
+            # As at a claim: only a moored session can take the household back from a carrier.
+            b.moor(who_am_i, pid=resolve_session_identity().get("ownerPid"))
         ok, others, reason = b.owner_check(argv[0], who_am_i, action, force=force, note=note)
         if ok:
             if force and reason.startswith("forced"):
@@ -5585,7 +5603,7 @@ def _main(argv):
         return 3
     if cmd == "release":
         if not argv:
-            print("usage: berth release RESOURCE --session S [--expected-claimed-at T] [--force]",
+            print("usage: berth release RESOURCE --session S [--expected-claimed-at T] [--unrenewed] [--force]",
                   file=sys.stderr)
             return 2
         expected_option = "--expected-claimed-at" in argv
@@ -5599,10 +5617,11 @@ def _main(argv):
             print(f"berth: --expected-claimed-at {expected!r} is not a claim generation",
                   file=sys.stderr)
             return 2
-        force = "--force" in argv
+        force, unrenewed = "--force" in argv, "--unrenewed" in argv
         done = b.release(argv[0], session, force=force, reason="forced" if force else None,
-                         expected_claimed_at=expected_claimed_at)
-        print(f"{argv[0]}: {'released' if done else 'was not held'} by {session}" + (" (forced)" if force and done else ""))
+                         expected_claimed_at=expected_claimed_at, unrenewed=unrenewed)
+        kept = "not released, it was renewed since its claim or is not held," if unrenewed else "was not held"
+        print(f"{argv[0]}: {'released' if done else kept} by {session}" + (" (forced)" if force and done else ""))
         failed = b.take_fold_failures(argv[0])
         if failed:
             print(f"{argv[0]}: released here, but {failed[0]} — the other devices still see it held",

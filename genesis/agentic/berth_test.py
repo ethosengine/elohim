@@ -1611,7 +1611,8 @@ class GrantHolderTest(unittest.TestCase):
         self.assertEqual(fold["env"]["took_over_from"], "device-local grant")
 
     def ask_for_mesh(self, session, how="claim"):
-        with mock.patch.dict(_NS["_main"].__globals__, {"envelope_guard": lambda *_a: contextlib.nullcontext()}):
+        with mock.patch.dict(_NS["_main"].__globals__, {"envelope_guard": lambda *_a: contextlib.nullcontext(),
+                             "resolve_session_identity": lambda: {"session": None, "ownerPid": None}}):
             return self.cli(*(["claim", "mesh", "--session", session, "--class", "mesh"] if how == "claim" else
                               ["owner-check", "mesh", "--action", how, "--session", session]))
 
@@ -1626,7 +1627,7 @@ class GrantHolderTest(unittest.TestCase):
                 self.assertEqual(code, 3)
                 self.assertIn(f"held by grant:{self.CID}", err)
                 self.assertIn("a carried check uses the household until 00:21:40Z at the latest "
-                              "(the peers, asked by z6Mk). It was told to give way; ask again in 100 s", err)
+                              "(the peers, asked by z6Mk). It was told to give way; ask again in 130 s", err)
                 self.assertNotIn("berth say", err)
                 self.assertEqual(self.berth.who("mesh")["wanted"], "dev")
                 self.assertTrue(self.berth.release_grant("mesh", self.CID, 10))
@@ -1648,12 +1649,68 @@ class GrantHolderTest(unittest.TestCase):
             return real(path, value)
         with mock.patch.dict(_NS["_main"].__globals__, {"write_json_atomic": full}):
             code, _, err = self.ask_for_mesh("dev")
-        # Nor does a caller that is no session of this device make one.
+        # Nor does a caller that is no session of this device make one. Each reads what ends the run instead.
         for text in (err, self.berth.owner_check("mesh", "elsewhere", "stop")[2], self.berth.owner_check("mesh", None, "stop")[2]):
             self.assertIn("uses the household until 00:21:40Z", text)
             self.assertNotIn("told", text)
+            self.assertIn(f"To end only this run: berth release mesh --grant {self.CID} --pid 10", text)
         self.assertEqual(code, 3)
         self.assertNotIn("wanted", self.berth.who("mesh"))
+
+    def test_a_stop_by_a_session_with_no_live_mooring_is_a_wish_too(self):
+        self.berth.classes = CLASSES
+        self.assertTrue(self.claim_mesh()[0])
+        self.assertIn("It was told to give way", self.ask_for_mesh("never-moored", "stop")[2])
+        self.assertEqual(self.berth.who("mesh")["wanted"], "never-moored")
+        self.berth.unmoor("never-moored")
+        self.berth.moor("away")
+        self.clock[0] += 4 * 3600  # past the mooring's own limit
+        self.assertFalse(self.berth.is_live(self.berth.mooring("away")))
+        self.assertTrue(self.claim_mesh()[0])
+        self.assertIn("It was told to give way", self.ask_for_mesh("away", "restart")[2])
+        self.assertEqual(self.berth.who("mesh")["wanted"], "away")
+        # Where no carrier holds the household, the question leaves no mooring behind.
+        self.berth.release_grant("mesh", self.CID, 10)
+        self.assertEqual(self.ask_for_mesh("passer-by", "stop")[0], 0)
+        self.assertIsNone(self.berth.mooring("passer-by"))
+
+    def test_each_session_that_asked_keeps_its_own_wish(self):
+        self.berth.classes = CLASSES
+        for session in ("first", "second"):
+            self.berth.moor(session)
+        for leaves in (False, True):  # the second has the household and gives it back, or leaves
+            with self.subTest(leaves=leaves):
+                self.assertTrue(self.claim_mesh()[0])
+                self.assertFalse(self.berth.claim("mesh", "first", klass="verify")[0])
+                self.clock[0] += 1
+                self.assertFalse(self.berth.claim("mesh", "second", klass="verify")[0])
+                self.assertEqual(self.berth.who("mesh")["wanted"], "first")
+                self.berth.release_grant("mesh", self.CID, 10)
+                if leaves:
+                    self.berth.unmoor("second")
+                else:
+                    self.assertTrue(self.berth.claim("mesh", "second", klass="verify")[0])
+                    self.berth.release("mesh", "second")
+                self.assertIn("wanted by first", self.claim_mesh()[2])
+                self.assertTrue(self.berth.claim("mesh", "first", klass="verify")[0])
+                self.berth.release("mesh", "first")
+        self.assertTrue(self.claim_mesh()[0])
+
+    def test_a_release_can_leave_a_lease_that_was_renewed_since_its_claim(self):
+        self.berth.classes = CLASSES
+        self.berth.moor("dev")
+        _, lease, _ = self.berth.claim("mesh", "dev", klass="verify", ttl_s=300)
+        claimed = str(lease["claimed_at"])
+        back = ("release", "mesh", "--session", "dev", "--expected-claimed-at", claimed, "--unrenewed")
+        self.clock[0] += 10
+        self.assertEqual(self.berth.claim("mesh", "dev", klass="verify", ttl_s=1800)[2], "renewed")
+        code, out, _ = self.cli(*back)
+        self.assertEqual((code, out), (0, "mesh: not released, it was renewed since its claim or is not held, by dev\n"))
+        self.assertEqual(self.berth.who("mesh")["ttl_s"], 1800)
+        self.berth.release("mesh", "dev")
+        self.assertTrue(self.berth.claim("mesh", "dev", klass="verify", ttl_s=300)[0])
+        self.assertIn("released", self.cli("release", "mesh", "--session", "dev", "--unrenewed")[1])
+        self.assertIsNone(self.berth.who("mesh"))
 
     def test_only_a_carriers_hold_on_mesh_gives_way(self):
         self.berth.classes = CLASSES
