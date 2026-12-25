@@ -71,9 +71,11 @@
 // `notHeard`. It asks nobody whether the candidate may land: its caller has done that, and holds the
 // exclusive lock of the flow log meanwhile. An epr or a check started here could wait for the lock that
 // the caller holds. So this starts Git and nothing else, and that Git runs no hook and fetches nothing.
-// It asks for the version first, before any question about a commit. Hooks in a directory are switched off. A reference-transaction hook that Git's configuration names cannot be,
-// so with one there this refuses; one that is configured after that look is not seen. A Git before 2.45 cannot
-// be told to fetch nothing, so it is refused too. The full form does run the hooks, and takes any Git.
+// It asks for the version first, before any question about a commit: a Git before 2.45 cannot be told to
+// fetch nothing, so it is refused, also when the branch is at the candidate already. Hooks in a directory are
+// switched off. A reference-transaction hook that Git's configuration names cannot be, so with one there
+// nothing is moved; one that is configured after that look is not seen. The full form does run the hooks, and
+// takes any Git.
 // A normal stop (SIGTERM) moves nothing when this process has taken it before its last look, right before
 // the commit is sent. One that comes in that last instant, or later, changes nothing. In every case
 // this ends only after its Git has ended, so whoever waited for it finds no lock file, and no move that
@@ -90,7 +92,8 @@ import { parseArgs } from 'node:util';
 
 // The switch. While these two are refused, no landing on a shared branch goes this way. Taking this line
 // out is the steward's act alone. Any case, because on some disks `Dev` and `dev` are one file.
-// The links to a branch are looked for with it too, and that look has to stay.
+// The links to a branch are looked for with it too, and that look has to stay. It takes two spellings of a
+// name for one branch everywhere, so where they are two, a link from dev to the other one refuses as well.
 const NOT_YET = /^refs\/heads\/(dev|main)$/i;
 /** A branch, or one plain name under refs/trial/, where a landing is tried. */
 const REF = /^refs\/(?:heads\/[\w.+/-]+|trial\/\w[\w.+-]*)$/;
@@ -106,10 +109,10 @@ const parsed = text => { try { return JSON.parse(text); } catch { return null; }
 
 /**
  * This process's environment without Git's own variables, which a hook that calls this sets, and without a named epr.
- * A relative entry of PATH is dropped, because it would name a directory of the repository.
+ * A relative entry of PATH is dropped, because it would name a directory of the repository. An empty PATH would name it too.
  */
 const cleanEnv = () => ({ ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('GIT_') && name !== 'EPR_BIN')),
-  PATH: String(process.env.PATH ?? '').split(':').filter(isAbsolute).join(':'), GIT_NO_REPLACE_OBJECTS: '1' });
+  PATH: String(process.env.PATH ?? '').split(':').filter(isAbsolute).join(':') || '/dev/null', GIT_NO_REPLACE_OBJECTS: '1' });
 
 /** One `git update-ref` transaction. If its input ends before `commit`, Git gives it up. `settings` come before the command. */
 function openTransaction(root, env, settings = []) {
@@ -173,11 +176,15 @@ function ask({ root, env, asked, timeout }) {
 
 const runGit = (root, env, ...args) => spawnSync('git', args, { cwd: root, env, encoding: 'utf8' });
 
-/** Why this Git, as it is configured here, could run a hook or fetch in the ref part; or nothing. */
-function unfitGit(root, env) {
+/** Why this Git could fetch in the ref part; or nothing. */
+function oldGit(root, env) {
   const { stdout: version } = runGit(root, env, 'version');
   const [, major, minor] = /^git version (\d+)\.(\d+)(?![^.\s])/.exec(version) ?? [];
   if (!(major > 2 || (major === '2' && minor >= 45))) return `Git 2.45 or later is needed, and this one says: ${head(version) || 'nothing'}`;
+}
+
+/** Why Git's configuration could run a hook in the ref part; or nothing. */
+function namedHook(root, env) {
   const events = runGit(root, env, 'config', '-z', '--get-regexp', String.raw`^hook\..*\.event$`);
   if (events.status === 1) return; // Git's word for none.
   if (events.status !== 0) return `Git's configuration could not be read: ${head(events.stderr)}`;
@@ -268,10 +275,12 @@ export async function moveRef({ root, ref, predecessor, candidate, stop }) {
   const misnamed = branch.named();
   if (misnamed) return misnamed;
   // Before the first question about a commit: an older Git would fetch one that is missing.
-  const unfit = unfitGit(root, env);
-  if (unfit) return branch.refuse(unfit);
+  const old = oldGit(root, env);
+  if (old) return branch.refuse(old);
   const early = branch.ready();
   if (early) return early;
+  const hook = namedHook(root, env);
+  if (hook) return branch.refuseNow(hook);
   // A hook could wait for the lock that the caller holds, and nothing here could end that.
   const change = openTransaction(root, env, ['-c', 'core.hooksPath=/dev/null']);
   try {

@@ -206,7 +206,8 @@ export const READ_WHEN_LOADED = Object.freeze(['.ci-ignore', '.gitmodules', `${D
 /** Throws unless each of those programs, and each of `more`, has the predecessor's bytes. It uses nothing but Node and Git. */
 function requireOwnCode({ root, predecessor, more = [] }) {
   if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(String(predecessor))) throw new Error(`not a full commit id: ${predecessor}`);
-  const env = { PATH: absolute(process.env.PATH).join(':'), GIT_NO_REPLACE_OBJECTS: '1', GIT_NO_LAZY_FETCH: '1', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null',
+  // An empty PATH would name the directory it runs in.
+  const env = { PATH: absolute(process.env.PATH).join(':') || '/dev/null', GIT_NO_REPLACE_OBJECTS: '1', GIT_NO_LAZY_FETCH: '1', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null',
     GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'safe.directory', GIT_CONFIG_VALUE_0: '*' };
   const listed = spawnSync('git', ['ls-tree', '-r', '-z', '--full-tree', predecessor, '--', `${DIR}/`, ...more], { cwd: root, env, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
   if (listed.status !== 0) throw new Error(`the predecessor's programs could not be read: ${tail(listed.stderr) || listed.error?.message}`);

@@ -97,6 +97,10 @@ test('a program in the tree being judged is not taken for git by a relative PATH
     { encoding: 'utf8', env: { ...process.env, PATH: `tools:.:${process.env.PATH}` } });
   // It gets as far as the hook's text, which is not the reviewed one here.
   assert.deepEqual([JSON.parse(r.stdout).rows?.[0].status, existsSync(ran)], ['pass', false], r.stdout);
+  // With no other entry nothing is left of PATH, and an empty one names the repository itself.
+  writeFileSync(join(repo.dir, 'git'), `#!/bin/sh\n: > '${ran}'\nexit 1\n`, { mode: 0o755 });
+  const none = spawnSync(process.execPath, [join(HERE, 'landing-checks.mjs'), '--root', repo.dir, base, base], { encoding: 'utf8', env: { ...process.env, PATH: 'tools' } });
+  assert.deepEqual([none.status === 0, existsSync(ran)], [false, false], none.stdout);
 });
 
 test('each check refuses what it is for, or says that it cannot answer', async t => {

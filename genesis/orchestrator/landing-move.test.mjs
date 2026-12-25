@@ -687,8 +687,14 @@ test('a program in the repository is not taken for git or epr by a relative PATH
   for (const name of ['git', 'epr']) writeFileSync(join(repo.dir, 'tools', name), `#!/bin/sh\n: > '${ran}'\nexit 1\n`, { mode: 0o755 });
   process.env.PATH = `tools:.:${process.env.PATH}`; // world() puts the old one back.
   assert.equal((await alone()).state, 'moved');
-  spawnSync('sh', ['-c', `cd '${dir}' && ${realGit} -C '${repo.dir}' update-ref ${REF} ${A}`]);
-  assert.deepEqual([(await land()).tip, existsSync(ran)], [B, false]);
+  const back = () => assert.equal(spawnSync(realGit, ['update-ref', REF, A], { cwd: repo.dir }).status, 0);
+  back();
+  assert.deepEqual([(await land()).state, existsSync(ran)], ['moved', false]);
+  // With no other entry nothing is left of PATH, and an empty one names the repository itself.
+  back();
+  for (const name of ['git', 'epr']) writeFileSync(join(repo.dir, name), `#!/bin/sh\n: > '${ran}'\nexit 1\n`, { mode: 0o755 });
+  process.env.PATH = 'tools';
+  assert.deepEqual([(await alone()).state, (await land()).state, existsSync(ran)], ['refused', 'refused', false]);
 });
 
 test('the ref part alone runs no hook and fetches nothing', async t => {
@@ -720,9 +726,9 @@ test('the ref part alone refuses a Git that could run a hook or fetch all the sa
     gitAfter(seen + body);
     rmSync(started, { force: true });
     const answer = await alone();
-    // Nothing about a commit is asked before the refusal, or an old Git would fetch a missing one.
-    assert.deepEqual(readFileSync(started, 'utf8').trim().split('\n'), ['version', ...before]);
-    assert.deepEqual([answer.state, answer.moved, answer.tip, tip(), existsSync(opened)], ['refused', false, null, A, false], String(why));
+    // Nothing about a commit is asked before the version, or an old Git would fetch a missing one.
+    assert.deepEqual(readFileSync(started, 'utf8').trim().split('\n').slice(0, before.length + 1), ['version', ...before]);
+    assert.deepEqual([answer.state, answer.moved, answer.tip, tip(), existsSync(opened)], ['refused', false, before.length ? A : null, A, false], String(why));
     assert.match(answer.why, why);
   };
   const yes = async (body = '', move = alone) => {
@@ -731,11 +737,12 @@ test('the ref part alone refuses a Git that could run a hook or fetch all the sa
     rmSync(opened);
     at(A);
   };
+  const looked = ['for-each-ref', 'rev-parse', 'config'];
   const says = text => `[ "$1" = version ] && { echo '${text}'; exit; }`;
   for (const old of ['git version 2.44.4', 'git version 1.99.0', 'git version 2.45xyz', 'git version', 'other 2.53.0', '']) await no(/^Git 2\.45 or later is needed/, says(old));
   for (const fit of ['git version 2.45.0', 'git version 2.53.0.windows.1', 'git version 3.0.0']) await yes(says(fit));
   await yes(says('git version 2.44.4'), land);
-  await no(/^Git's configuration could not be read: no such luck$/, `[ "$1" = config ] && { echo 'no such luck' >&2; exit 3; }`, 'config');
+  await no(/^Git's configuration could not be read: no such luck$/, `[ "$1" = config ] && { echo 'no such luck' >&2; exit 3; }`, ...looked);
   // This Git knows nothing of such hooks. One from 2.54 on runs them, whatever core.hooksPath says.
   repo.run(['config', 'hook.push.event', 'pre-push']);
   repo.run(['config', 'hook.push.command', 'true']);
@@ -743,7 +750,10 @@ test('the ref part alone refuses a Git that could run a hook or fetch all the sa
   await yes();
   repo.run(['config', 'hook.Wait.event', 'pre-push']);
   repo.run(['config', '--add', 'hook.Wait.event', 'reference-transaction']);
-  await no(/^Git's configuration names a hook that would run in the move: hook\.Wait\.event$/, '', 'config');
+  await no(/^Git's configuration names a hook that would run in the move: hook\.Wait\.event$/, '', ...looked);
+  at(B);
+  assert.equal((await alone()).state, 'already-there', 'nothing would move');
+  at(A);
   await yes('', land);
   assert.equal(repo.run(['rev-parse', B]), B);
 });
