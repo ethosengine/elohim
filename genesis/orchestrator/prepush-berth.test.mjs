@@ -1026,6 +1026,33 @@ test("a_push_that_the_hook_takes_back_after_the_hand_over_frees_the_lane", async
   assert.match(settleLine(await pollSettle(fx, / settle /, 1000)), /unconfirmed dev=111111111111 tool=unknown wait=stopped reason=refused held=\d+s released=ok/);
   assert.ok(release(calls(fx)), "the lane was given back");
 });
+test("a_push_that_is_taken_back_while_its_brit_still_runs_frees_the_lane", async (t) => {
+  const fx = fixture(t),
+    r = await runBlock(fx, {
+      env: chainEnv(fx, liveBrit(fx, 90108), { REMOTE_SHA: BASE }),
+      after: atHandoff(`phase_l_await_orig; PHASE_L_FINAL="refused no-verdict"`),
+    });
+  assert.equal(r.status, 1, r.out);
+  assert.doesNotMatch(r.out, /did not finish releasing/);
+  assert.match(settleLine(await pollSettle(fx, / settle /, 1000)), /unconfirmed dev=111111111111 tool=brit reason=push-still-running:refused held=\d+s released=ok/);
+});
+test("only_a_release_takes_a_push_back_and_the_hooks_end_does_not", async (t) => {
+  const fx = fixture(t),
+    r = await runBounded("bash", ["-c", `${phaseLBlock()}
+hear() { # a writer: what the agent makes of it, asked twice
+  exec {PHASE_L_IN}< <("$@"); sleep 0.3
+  PHASE_L_WHY="" PHASE_L_DEAF=""
+  phase_l_agent_taken_back; local first=$?
+  phase_l_agent_taken_back; echo "$first $? why=$PHASE_L_WHY"
+  exec {PHASE_L_IN}<&-
+}
+hear printf 'release gate red\n'
+hear printf 'land abc 1 dev git 2\n'
+hear printf 'releases\n'
+hear true
+hear sleep 1`], { cwd: fx.dir, timeout: 12000, env: envFor(fx) });
+  assert.equal(r.stdout, "0 1 why=gate red\n1 1 why=\n1 1 why=\n1 1 why=\n1 1 why=\n", r.stderr);
+});
 test("the_watchdog_ends_no_other_process_with_the_agents_pid", async (t) => {
   const fx = fixture(t),
     r = await runBounded("bash", ["-c", `${phaseLBlock()}
