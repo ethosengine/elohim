@@ -90,6 +90,28 @@ Given(
 );
 
 /**
+ * A browser with nobody signed in. It registers no account: a hosted sign-up installs the full hApp
+ * on the doorway's conductor, which a check that only opens a page does not need.
+ */
+Given(
+  'a visitor without an account has a browser for doorway {string}',
+  async function (this: E2EWorld, doorwayId: string) {
+    if (this.deviceMode !== 'playwright') return 'pending';
+    const doorway = this.getDoorway(doorwayId);
+    const name = '_visitor';
+    const visitor = new Human(name, { identifier: '', password: '', displayName: name });
+    const browser = await this.getBrowser();
+    const appUrl = doorwayToAppUrl(doorway.url);
+    const device = new PlaywrightDevice(`${name}-pw`, appUrl, doorway.url, browser);
+    await device.init();
+    visitor.addDevice(device);
+    this.addHuman(name, visitor);
+    this.onCleanup(async () => device.close());
+    return undefined;
+  }
+);
+
+/**
  * Background step: set up a doorway from env var, supporting both URL formats.
  * Accepts a direct URL or env var name.
  */

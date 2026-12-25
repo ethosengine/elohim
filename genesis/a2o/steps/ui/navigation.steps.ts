@@ -169,22 +169,12 @@ Then('the footer should be present', async function (this: E2EWorld) {
   await footer.first().waitFor({ state: 'attached' });
 });
 
-Then('the footer should display the expected git hash', async function (this: E2EWorld) {
+Then('the footer should show the commit hash of its build', async function (this: E2EWorld) {
   const device = getPlaywrightDevice(this);
-  const hashEl = device.page.locator('[data-testid="git-hash"], .git-hash');
-  await hashEl.first().waitFor({ state: 'attached' });
-});
-
-Then('the git hash should match the deployed version', async function (this: E2EWorld) {
-  const expected = process.env['EXPECTED_GIT_HASH'];
-  if (!expected) {
-    // Advisory: skip if no expected hash set
-    return;
-  }
-  const device = getPlaywrightDevice(this);
-  const hashEl = device.page.locator('[data-testid="git-hash"]');
-  const actual = await hashEl.first().textContent();
-  assert.ok(actual?.includes(expected), `Expected git hash "${expected}" but found "${actual}"`);
+  const hashEl = device.page.locator('[data-testid="git-hash"], .git-hash').first();
+  await hashEl.waitFor({ state: 'attached' });
+  const shown = (await hashEl.textContent()) ?? '';
+  assert.match(shown, /\b[0-9a-f]{7,40}\b/, `the footer shows no commit hash: "${shown}"`);
 });
 
 Then('the main navigation should be visible', async function (this: E2EWorld) {

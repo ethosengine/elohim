@@ -27,7 +27,7 @@
 import { strict as assert } from 'node:assert';
 import { randomUUID } from 'node:crypto';
 
-import { Given, When, Then } from '@cucumber/cucumber';
+import { AfterAll, Given, When, Then } from '@cucumber/cucumber';
 
 import { request } from 'undici';
 
@@ -126,72 +126,97 @@ function doorwayBase(world: E2EWorld, id: string): string {
  * convention as `portal-login-step-domain-scoped-identifier`.
  */
 
+/** The human the portal scenarios sign in, as the doorway stored them. */
+type RegisteredHuman = Pick<PortalState, 'localPart' | 'canonicalIdentifier' | 'password'>;
+
+/**
+ * One hosted human per doorway for the whole run. A hosted sign-up installs the full hApp on the
+ * doorway's conductor, and closing the account does not give that memory back, so a sign-up per
+ * scenario added up until the conductor was killed (backlog: arch-scale-risk-backlog, row 7).
+ * No scenario here changes the account, so they can share it; each still has its own browser.
+ */
+const registeredHumans = new Map<string, Promise<RegisteredHuman>>();
+const closeRegisteredHumans: (() => Promise<void>)[] = [];
+
+async function registerHostedHuman(
+  world: E2EWorld,
+  doorwayId: string,
+  base: string
+): Promise<RegisteredHuman> {
+  // Registered through the API rather than drawn from the fixture cast, so this
+  // feature runs against ANY doorway — local mesh, hybrid, or deployed — without
+  // depending on that doorway having been seeded with the household personas.
+  // Registered under exactly what the portal submits — see the note above.
+  const localPart = `portal-a2o-${randomUUID()}`;
+  const password = `portal-a2o-${randomUUID()}`;
+
+  const res = await request(`${base}/auth/register`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    // The bare local part — see the note above: it is the whole identifier the
+    // portal will submit, so it is what this human is registered under.
+    body: JSON.stringify({ identifier: localPart, password, displayName: 'Portal A2O' }),
+  });
+  const body = await res.body.text();
+  assert.ok(
+    res.statusCode < 300,
+    `could not register a hosted human on "${doorwayId}": ${res.statusCode} ${body}`
+  );
+
+  // The doorway names the human it just stored. Which spelling that is depends
+  // on how THIS doorway is deployed, so it is read rather than derived.
+  const registered = JSON.parse(body) as RegisterResponseBody;
+  const canonicalIdentifier = registered.identifier;
+  assert.ok(
+    typeof canonicalIdentifier === 'string' && canonicalIdentifier.length > 0,
+    `the doorway registered a human without naming it, so nothing downstream can check ` +
+      `whose session the portal mints: ${body}`
+  );
+
+  // Cleanup goes through the product path, same as the API-registered ephemeral
+  // humans in auth-lifecycle.steps.ts: close the account with the bearer this
+  // registration just minted, falling back to the admin soft-delete only if
+  // `POST /auth/close-account` itself is absent. Captured now — at registration
+  // — because the portal never surfaces this bearer; it mints its own session
+  // token when the human signs in, which is a different credential.
+  const registrationToken = registered.token;
+  assert.ok(
+    typeof registrationToken === 'string' && registrationToken.length > 0,
+    `the doorway registered "${canonicalIdentifier}" without a bearer token, so this ` +
+      `step cannot close the account through the product path afterwards: ${body}`
+  );
+  closeRegisteredHumans.push(async () =>
+    closeAccountCleanup(world, base, canonicalIdentifier, registrationToken)
+  );
+
+  // The anchor that stops this being circular: whatever domain the doorway may
+  // qualify with, the LOCAL PART has to be the one-off name minted here. A
+  // doorway cannot satisfy the scenario by answering for a different human.
+  assert.equal(
+    canonicalIdentifier.split('@')[0],
+    localPart,
+    `registration asked for "${localPart}" and the doorway stored ` +
+      `"${canonicalIdentifier}" — that is a different human, not a domain convention`
+  );
+  return { localPart, canonicalIdentifier, password };
+}
+
 Given(
   'a hosted human is registered on doorway {string}',
   async function (this: E2EWorld, doorwayId: string) {
     const base = doorwayBase(this, doorwayId);
-    // Registered through the API rather than drawn from the fixture cast, so this
-    // feature runs against ANY doorway — local mesh, hybrid, or deployed — without
-    // depending on that doorway having been seeded with the household personas.
-    // Registered under exactly what the portal submits — see the note above.
-    const localPart = `portal-a2o-${randomUUID()}`;
-    const password = `portal-a2o-${randomUUID()}`;
-
-    const res = await request(`${base}/auth/register`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      // The bare local part — see the note above: it is the whole identifier the
-      // portal will submit, so it is what this human is registered under.
-      body: JSON.stringify({ identifier: localPart, password, displayName: 'Portal A2O' }),
-    });
-    const body = await res.body.text();
-    assert.ok(
-      res.statusCode < 300,
-      `could not register a hosted human on "${doorwayId}": ${res.statusCode} ${body}`
-    );
-
-    // The doorway names the human it just stored. Which spelling that is depends
-    // on how THIS doorway is deployed, so it is read rather than derived.
-    const registered = JSON.parse(body) as RegisterResponseBody;
-    const canonicalIdentifier = registered.identifier;
-    assert.ok(
-      typeof canonicalIdentifier === 'string' && canonicalIdentifier.length > 0,
-      `the doorway registered a human without naming it, so nothing downstream can check ` +
-        `whose session the portal mints: ${body}`
-    );
-    // The anchor that stops this being circular: whatever domain the doorway may
-    // qualify with, the LOCAL PART has to be the one-off name minted here. A
-    // doorway cannot satisfy the scenario by answering for a different human.
-    assert.equal(
-      canonicalIdentifier.split('@')[0],
-      localPart,
-      `registration asked for "${localPart}" and the doorway stored ` +
-        `"${canonicalIdentifier}" — that is a different human, not a domain convention`
-    );
-
-    const s = stash(this);
-    s.localPart = localPart;
-    s.canonicalIdentifier = canonicalIdentifier;
-    s.password = password;
-    s.doorwayUrl = base;
-
-    // Cleanup goes through the product path, same as the API-registered ephemeral
-    // humans in auth-lifecycle.steps.ts: close the account with the bearer this
-    // registration just minted, falling back to the admin soft-delete only if
-    // `POST /auth/close-account` itself is absent. Captured now — at registration
-    // — because the portal never surfaces this bearer; it mints its own session
-    // token when the human signs in, which is a different credential.
-    const registrationToken = registered.token;
-    assert.ok(
-      typeof registrationToken === 'string' && registrationToken.length > 0,
-      `the doorway registered "${canonicalIdentifier}" without a bearer token, so this ` +
-        `step cannot close the account through the product path afterwards: ${body}`
-    );
-    this.onCleanup(async () => {
-      await closeAccountCleanup(this, base, canonicalIdentifier, registrationToken);
-    });
+    let registering = registeredHumans.get(base);
+    if (!registering) {
+      registering = registerHostedHuman(this, doorwayId, base);
+      registeredHumans.set(base, registering);
+    }
+    Object.assign(stash(this), await registering, { doorwayUrl: base });
   }
 );
+
+AfterAll({ timeout: 60_000 }, async function () {
+  for (const close of closeRegisteredHumans.splice(0)) await close();
+});
 
 Given('a browser is open on doorway {string}', async function (this: E2EWorld, doorwayId: string) {
   const base = doorwayBase(this, doorwayId);
