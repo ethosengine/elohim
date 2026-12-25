@@ -22,15 +22,15 @@
 //      other push to dev, with its gates, and claims the lane as this session once more. When it has ended
 //      well, ours asks whether it said anything, whether brit pushes exactly this from the predecessor to
 //      the judged address, whether the worktree and dev here are at the candidate, whether the lane is still
-//      the lease of step 1, then question 7, and the lease again. brit sends nothing without a clear yes to
+//      the lease of step 1, then question 7, and whether berth counts that lease. brit sends nothing without a clear yes to
 //      each. Beside it, question 7 is asked every 30 seconds (LANDING_DEV_ASK_S), only to end a push early.
 //      A lost lane ends it too: another lease, one that berth holds back, or a whole ttl without a renewal
 //   9. read the forge back, and the worktree. If the hook has rebased it, this is no success
 //  10. release the lane, by the time of this claim, so that nobody else's lease is ever given back. A lease
 //      that this run did not begin with is neither released nor renewed, and none is claimed after a loss
 //  11. write the hook's own kind of line to <git-common-dir>/landing/settle.log. The hook writes none for a
-//      push whose session holds the lane, and starts nothing after it: no landing intent is settled, and no
-//      reused gate is run again (GATE_REEXEC). It says `landed` only where the answer does
+//      push whose session holds the lane. It says `landed` only where the answer does. Where the hook has a
+//      landing intent of its own, it still watches the forge after the push and settles that intent
 //
 // Once dev has moved here and the forge does not have it, this device is ahead. The answer says so with
 // both tips, the lane is renewed once and left to run out, and dev is not moved back: other work may stand
@@ -51,9 +51,13 @@
 //     this one fail. The hook then rebases the worktree, and the answer names the commit it is at.
 //     Every commit after that is a new candidate, with an offer of its own
 //   - a stop that reaches this device after the last yes. brit then connects again and sends. Before that it
-//     waits for other brit writers in this repository, for up to 600 seconds, and no setting makes that
+//     waits for other brit writers in this repository, for 600 seconds or more, and no setting makes that
 //     shorter for one push. The questions every 30 seconds go on meanwhile and can end it. When the commit is
 //     out before a no is heard, the answer is `landed` and `why` names the no
+//   - someone who takes landing-push/pre-push away, or changes a program here, between the last look at it and
+//     the push. brit sends without a hook that is not there; then the answer is `ungated`
+//   - someone else who sends this very commit after the last yes. The answer is `landed` then too
+//   - another claim of this same session in the moment between a look at the lease and its renewal
 //   - a grant that ends while epr moves dev. The move can come up to about 13 seconds after that end
 //   - a Ctrl-C in the last milliseconds before the commit is sent. It can come too late, and then the commit
 //     is out
@@ -132,8 +136,11 @@ export function endAll(tree, first = 'SIGTERM') {
   const send = signal => {
     for (const [pid, stat] of tree) if (stat && readStat(pid)?.start === stat.start) try { process.kill(pid, signal); } catch { /* it has ended */ }
   };
+  const left = () => [...tree].some(([pid, stat]) => { const now = stat && readStat(pid); return now?.start === stat?.start && now && now.state !== 'Z'; });
   send(first);
-  setTimeout(() => send('SIGKILL'), 10_000).unref();
+  // This keeps the process here until all of them have ended.
+  const kill = Date.now() + 10_000;
+  const timer = setInterval(() => { if (!left()) clearInterval(timer); else if (Date.now() > kill) { send('SIGKILL'); clearInterval(timer); } }, 200);
 }
 
 /**
@@ -200,6 +207,8 @@ export async function readLease(options) {
   const r = await berth(['session-show'], options);
   try { const { leases, mooring } = JSON.parse(r.out); return { lease: leases[LANE], session: mooring.session }; } catch { return { why: `berth finds no session for this process: ${words(r)}` }; }
 }
+/** Asks berth whether this session's claim of the lane counts on all devices: status 0 is yes, 3 is no, and others may change. */
+export const checkLane = (options, ttl = 600) => berth(['claim', LANE, '--check', '--class', 'verify', '--ttl', String(ttl)], options);
 /** Why `lease` is not the one that was claimed at `claimedAt`, or does not hold any more; or nothing. */
 export function lostLease(lease, claimedAt) {
   if (!lease) return 'this session does not hold the lane any more';
@@ -230,7 +239,7 @@ function openLane({ root, candidate, stop, say }) {
   let note = `${NOTE} ${candidate}`;
   let before = null; // the time of a claim that the session had made already
   let token = null; // the time of the claim that holds the lane
-  let sure; // when the lane was last claimed or renewed without a doubt
+  let sure = Date.now(); // when all devices last knew of the lease
   let mine = false; // whether the lane was held once. From then on another time means that it was lost
   let held = false;
   let asked = false;
@@ -258,12 +267,11 @@ function openLane({ root, candidate, stop, say }) {
     // Berth keeps a renewed lease that it could not announce to the other devices, and so does the hook.
     held = r.status === 0 || (r.status === 1 && r.err.includes(`${LANE}: renewed here, but `));
     due = Date.now() + period;
-    if (held) sure = Date.now();
-    else if (mine) {
-      // A renewal can fail for a moment and leave the lease as it is. A fence stays until a fresh claim, and
-      // after a whole ttl without a renewal another device may give the lane to someone else.
+    if (r.status === 0) sure = Date.now();
+    if (!held && mine) {
+      // A renewal can fail for a moment and leave the lease as it is. A fence stays until a fresh claim.
       const shown = await lease();
-      if (fenced(r) || Date.now() > sure + ttl * 1000 || (!shown.why && lostLease(shown.lease, token))) return lose(words(r));
+      if (fenced(r) || (!shown.why && lostLease(shown.lease, token))) return lose(words(r));
       due = Date.now() + Math.min(10_000, period);
     }
     return r;
@@ -282,6 +290,7 @@ function openLane({ root, candidate, stop, say }) {
       only = await alone(String(shown.session));
       if (only.why) return only.why;
       asked = true;
+      if (shown.lease) token = String(shown.lease.claimed_at);
       if (shown.lease && !shown.lease.note?.startsWith(`${NOTE} `)) { before = Number(shown.lease.claimed_at); note = shown.lease.note; }
       let r = await claim();
       if (fenced(r) && shown.lease && !before) {
@@ -296,13 +305,16 @@ function openLane({ root, candidate, stop, say }) {
       if (waits()) say(`the lane waits for a silent device: ${words(r)}`);
       while (waits() && !stop.aborted && Date.now() < last) {
         await pause((Number(process.env.BERTH_OVERRIDE_POLL_S) || 10) * 1000, null, { signal: stop }).catch(() => {});
-        const check = await ask('claim', LANE, '--check', '--class', 'verify', '--ttl', String(ttl));
+        const check = await checkLane({ cwd: root }, ttl);
         if (check.status === 3) { r = check; break; }
         if (check.status === 0 || Date.now() >= due) r = await claim();
       }
       if (!held) return `the lane was not given: ${words(r)}`;
       mine = true;
-      timer = setInterval(() => { if (Date.now() >= due) renew(); }, Math.min(1000, period));
+      timer = setInterval(() => {
+        if (Date.now() > sure + ttl * 1000) lose('the other devices have heard of no renewal for the whole time of the lease');
+        else if (Date.now() >= due) renew();
+      }, Math.min(1000, period));
     },
     /** Asks for it once more, now. */
     async confirm() {
@@ -346,9 +358,9 @@ function openLane({ root, candidate, stop, say }) {
  * One line in the log where the hook tells what became of a push, in the hook's form. It writes there itself
  * unless this session holds the lane, and then it says that the lane stays held.
  */
-function settle({ root, push, candidate, state, forge, lane, held }) {
+function settle({ root, push, predecessor, candidate, state, forge, lane, held }) {
   if (!`${push.out}\n${push.err}`.includes('it stays held after the push')) return;
-  const result = state === 'landed' ? 'landed' : forge && state === 'not-on-forge' ? 'did-not-land' : 'unconfirmed';
+  const result = state === 'landed' ? 'landed' : forge === predecessor && state === 'not-on-forge' ? 'did-not-land' : 'unconfirmed';
   const reason = result === 'unconfirmed' ? ` reason=${forge ? state : 'remote-unreadable'}` : '';
   const released = lane === 'released' ? 'ok' : /^(?:held before, and )?kept/.test(lane) ? 'kept' : lane.startsWith('not held') ? 'not-held' : `failed:${lane}`;
   const store = britRunner(root)(['rev-parse', '--path-format=absolute', '--git-common-dir']);
@@ -517,8 +529,9 @@ export async function land({ root, worktree, remote, lander, grant, predecessor,
       leave = false;
       if (rebased) return end('unknown', `the forge has the candidate, but ${rebased}. Look at both before the next landing`);
       const missed = late && `The commit had gone out already when this was heard: ${late[0]}`;
-      if (push.status !== 0) return end('already-there', missed || `the push did not end well, and the forge has the candidate: ${tail(push.err)}`, further());
-      return push.err.includes(`${SAID}yes ${yes}\n`) ? end('landed', missed, further()) : end('ungated', 'the push went through, and our own hook did not say yes: no gate and no last question is known to have run', missed, further());
+      const asked = push.err.includes(`${SAID}yes ${yes}\n`);
+      if (push.status !== 0) return end('already-there', missed || `the push did not end well, and the forge has the candidate: ${tail(push.err)}`, !asked && 'our own hook had not said yes, so this run should not have sent it', further());
+      return asked ? end('landed', missed, further()) : end('ungated', 'the push went through, and our own hook did not say yes: no gate and no last question is known to have run', missed, further());
     }
     const [, noWhy, noCure] = push.err.split('\n').findLast(text => text.startsWith(`${SAID}no: `))?.match(/no: (.*?)(?:\. Next: (.*))?$/) ?? [];
     return ahead([
@@ -544,7 +557,7 @@ export async function land({ root, worktree, remote, lander, grant, predecessor,
   }
   answer.lane = await lane.close(leave);
   // The answer is the same without this line.
-  if (push) try { settle({ root, push, candidate, state: answer.state, forge: answer.forge, lane: answer.lane, held: lane.age() }); } catch (error) { say(`no line was written to settle.log: ${error.message}`); }
+  if (push) try { settle({ root, push, predecessor, candidate, state: answer.state, forge: answer.forge, lane: answer.lane, held: lane.age() }); } catch (error) { say(`no line was written to settle.log: ${error.message}`); }
   return answer;
 }
 

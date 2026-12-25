@@ -228,7 +228,7 @@ for (const [form, from, to] of [
   ['the same other port of the same service', 'ssh://a@h.org:2222/o/r', 'ssh://a@h.org:2222/o/r.git'],
   ['two ssh forms of a path from the root', 'ssh://git@h.org/o/r', 'git@h.org:/o/r.git'],
   ['two ssh forms of a path from a home', 'ssh://git@h.org/~x/r', 'git@h.org:~x/r'],
-  ['https and any ssh form on another host', 'https://h.org/o/r', 'alice@h.org:/o/r'],
+  ['two https forms on another host', 'https://h.org/o/r', 'https://me@h.org/o/r.git'],
   ['one address that cannot be parsed, twice', '/srv/r.git', '/srv/r.git'],
 ]) test(`one repository: ${form}`, () => assert.equal(said(from, to), undefined));
 
@@ -236,6 +236,7 @@ for (const [form, from, to] of [
   ['another host', HTTPS, 'git@gitlab.com:o/r.git'],
   ['another path', HTTPS, 'git@github.com:o/other.git'],
   ['a path in other letters', HTTPS, 'git@github.com:O/r.git'],
+  ['https and ssh on another host', 'https://h.org/o/r', 'alice@h.org:/o/r'],
   ['another ssh user', 'git@h.org:o/r', 'alice@h.org:o/r'],
   ['another user on the same other port', 'ssh://a@h.org:2222/o/r', 'ssh://b@h.org:2222/o/r'],
   ['an ssh user on one side only', 'git@h.org:o/r', 'h.org:o/r'],

@@ -25,8 +25,9 @@ if (verb === 'release') {
   const mine = lease?.holder === 'me' && lease.claimed_at === Number(args[args.indexOf('--expected-claimed-at') + 1]);
   log('berth release'); if (mine) save({ lease: null }); end(0, 'dev-integration: ' + (mine ? 'released' : 'was not held') + ' by me');
 }
-if (args.includes('--check')) { log('berth check'); end(state.silent ? 1 : 0, 'dev-integration: WAITING'); }
+if (args.includes('--check')) { log('berth check'); if (state.checks?.length) { const [one, ...more] = state.checks; save({ checks: more }); end(...one); } end(state.silent ? 1 : 0, 'dev-integration: WAITING'); }
 log('berth claim');
+if (state.stall) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, state.stall);
 if (state.failing) { save({ failing: state.failing - 1 }); end(state.failingAs[0], state.failingAs[1]); }
 if (lease && state.fenced === lease.claimed_at) end(3, 'dev-integration: REFUSED — self-demoted: no head from did:key:z within 570s');
 if (state.slowClaim && state.recorded) { fs.writeFileSync(state.slowClaim, ''); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1000); }
@@ -138,6 +139,7 @@ function world(t) {
   return { A, B, C, S, dir, root, tree, forge, bin, repo, log, hook, go, program, set, read, tips: () => [at(root), at(forge)], file, setForge: oid => git(['update-ref', DEV, oid], { cwd: forge }) };
 }
 const until = async (what, ms = 20_000) => { for (const end = Date.now() + ms; !what();) { assert.ok(Date.now() < end, 'waited in vain'); await pause(20); } };
+const OURS = resolve(import.meta.dirname, 'landing-push/pre-push');
 /** The lease without what each renewal changes. */
 const still = lease => { const { since, ttl_s, ...rest } = lease; return rest; };
 const asked = (w, name) => w.log.filter(entry => entry.startsWith(name)).length;
@@ -146,7 +148,7 @@ test('the lane is taken first and given back last, and the hook sees exactly the
   const { C, go, tips, read } = world(t);
   const w = await go();
   assert.deepEqual([w.code, w.state, w.lane, w.local, w.forge], [0, 'landed', 'released', C, C], w.err);
-  assert.deepEqual(w.log, ['berth show', 'berth claim', 'berth show', 'berth claim', 'epr flow landing move', 'berth show', 'berth claim', 'epr flow landing stands', `hook ${C} ${DEV}`, 'berth show', 'epr flow landing stands', 'berth show', 'berth release']);
+  assert.deepEqual(w.log, ['berth show', 'berth claim', 'berth show', 'berth claim', 'epr flow landing move', 'berth show', 'berth claim', 'epr flow landing stands', `hook ${C} ${DEV}`, 'berth show', 'epr flow landing stands', 'berth check', 'berth show', 'berth release']);
   assert.deepEqual([tips(), read().lease], [[C, C], null]);
   const again = await go();
   assert.deepEqual([again.code, again.state, again.lane, asked(again, 'epr'), asked(again, 'hook')], [0, 'already-there', 'released', 0, 0]);
@@ -190,7 +192,7 @@ test('a lane that is lost while the hook runs ends the push, and is not claimed 
     const began = join(dir, 'began');
     hook(`: > '${began}'; exec sleep 20`);
     const start = Date.now();
-    const w = await go({ env: { BERTH_PREPUSH_TTL_S: '1' }, during: async () => { await until(() => existsSync(began)); set({ lease }); } });
+    const w = await go({ env: { BERTH_PREPUSH_TTL_S: '6' }, during: async () => { await until(() => existsSync(began)); set({ lease }); } });
     assert.deepEqual([w.code, w.state, tips(), read().lease], [4, 'not-on-forge', [C, A], lease], w.err);
     assert.match(w.why, /^The lane was lost, so the push was ended: .*(does not hold the lane any more|held by you).*same command again/);
     assert.match(w.lane, /^not held any more/);
@@ -430,8 +432,8 @@ test('a cut-off move is not believed when dev is elsewhere, nor one that ends ba
 
 test('the lane is renewed while the push runs', async t => {
   const { go, hook } = world(t);
-  hook('sleep 2');
-  const w = await go({ env: { BERTH_PREPUSH_TTL_S: '1' } });
+  hook('sleep 4');
+  const w = await go({ env: { BERTH_PREPUSH_TTL_S: '4' } });
   assert.equal(w.state, 'landed');
   assert.ok(asked({ log: w.log.slice(w.log.findIndex(entry => entry.startsWith('hook'))) }, 'berth claim') >= 2, w.log.join('\n'));
 });
@@ -458,23 +460,69 @@ test('a lane that is lost during the last question holds the push back', async t
 
 test('a renewal that fails for a moment does not end the push, and one that fails for a whole lease does', async t => {
   const failingAs = [3, 'dev-integration: REFUSED — unconfirmed: did:key:z did not acknowledge within 20s'];
-  for (const [failing, state] of [[1, 'landed'], [1000, 'not-on-forge']]) {
+  for (const [failing, state, code = 3] of [[1, 'landed'], [1000, 'not-on-forge'], [1000, 'not-on-forge', 1]]) {
     const { dir, go, hook, set } = world(t);
     const began = join(dir, 'began');
-    hook(`: > '${began}'; sleep ${failing === 1 ? 4 : 20}`);
-    const w = await go({ env: { BERTH_PREPUSH_TTL_S: '3' }, during: async () => { await until(() => existsSync(began)); set({ failing, failingAs }); } });
+    hook(`: > '${began}'; sleep ${failing === 1 ? 10 : 20}`);
+    const w = await go({ env: { BERTH_PREPUSH_TTL_S: failing === 1 ? '9' : '3' }, during: async () => { await until(() => existsSync(began)); set({ failing, failingAs: code === 3 ? failingAs : [1, 'dev-integration: renewed here, but the fold failed'] }); } });
     assert.equal(w.state, state, w.err);
-    assert.match(w.err, /the lane was not renewed: .*did not acknowledge/);
-    if (failing > 1) assert.match(w.why, /^The lane was lost, so the push was ended: .*did not acknowledge/);
+    if (code === 3) assert.match(w.err, /the lane was not renewed: .*did not acknowledge/);
+    if (failing > 1) assert.match(w.why, /^The lane was lost, so the push was ended: the other devices have heard of no renewal/);
   }
+});
+
+test('a renewal that berth does not answer does not keep the push going for longer than the lease', async t => {
+  const { dir, go, hook, set } = world(t);
+  const began = join(dir, 'began');
+  hook(`: > '${began}'; sleep 30`);
+  const start = Date.now();
+  const w = await go({ env: { BERTH_PREPUSH_TTL_S: '3' }, during: async () => { await until(() => existsSync(began)); set({ stall: 12_000 }); } });
+  assert.equal(w.state, 'not-on-forge', w.err);
+  assert.match(w.why, /^The lane was lost, so the push was ended: the other devices have heard of no renewal/);
+  assert.ok(Date.now() - start < 25_000, 'the hook was not waited for');
+});
+
+test('the last yes needs berth to count the lease, and waits for it a while', async t => {
+  const wait = [1, 'dev-integration: WAITING — unconfirmed'];
+  for (const [checks, state, asks] of [[[wait], 'landed', 3], [[[3, 'dev-integration: REFUSED — held by you']], 'not-on-forge', 2]]) {
+    const { go, set } = world(t);
+    set({ checks });
+    const w = await go();
+    assert.deepEqual([w.state, asked(w, 'epr flow landing stands')], [state, asks], w.err);
+    if (state !== 'landed') assert.match(w.why, /Nothing was pushed: berth does not say that this session holds the lane: .*held by you/);
+  }
+});
+
+test('the last line of our own hook is written out for a slow reader', async t => {
+  const { tree, bin, program } = world(t);
+  program(join(tree, '.husky/_/pre-push'), "#!/bin/bash\nhead -c 3000000 /dev/zero | tr '\\0' x >&2\n");
+  const settings = Object.fromEntries(['root', 'worktree', 'lander', 'grant', 'predecessor', 'candidate', 'address', 'claimedAt', 'yes'].map(name => [name, tree]));
+  const child = spawn(OURS, ['origin', 'x'], { cwd: tree, env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, LANDING_PUSH: JSON.stringify(settings) }, stdio: ['ignore', 'ignore', 'pipe'] });
+  const ended = new Promise(done => { child.on('close', done); });
+  await pause(3500);
+  let err = '';
+  child.stderr.on('data', text => { err = (err + text).slice(-1000); });
+  assert.equal(await ended, 1);
+  assert.match(err, /\[landing-push\] no: the worktree's hook said nothing/);
+});
+
+test('what does not end at a signal is killed before the answer is final', async t => {
+  const { dir, go, hook } = world(t);
+  const file = join(dir, 'pid');
+  hook(`setsid bash -c 'trap "" TERM INT; echo $$ > "${file}"; while :; do sleep 1; done' & wait`);
+  await go({ during: async child => { await until(() => existsSync(file) && readFileSync(file, 'utf8').trim()); child.kill('SIGTERM'); } });
+  const gate = Number(readFileSync(file, 'utf8'));
+  t.after(() => { try { process.kill(gate, 'SIGKILL'); } catch { /* it has ended */ } });
+  await until(() => [undefined, 'Z'].includes(readStat(gate)?.state), 2000);
 });
 
 test('a lease of an earlier run that berth holds back is given back and claimed afresh', async t => {
   for (const [note, state] of [['landing-dev x', 'landed'], ['by hand', 'stopped']]) {
-    const { go, set } = world(t);
-    set({ fenced: 5, lease: { holder: 'me', note, claimed_at: 5 } });
+    const { go, set, read } = world(t);
+    const lease = { holder: 'me', note, claimed_at: 5 };
+    set({ fenced: 5, lease });
     const w = await go();
-    assert.equal(w.state, state, w.err);
+    assert.deepEqual([w.state, read().lease], [state, state === 'landed' ? null : lease], w.err);
   }
 });
 
@@ -532,7 +580,6 @@ test('our own hook lets nothing out unless all is as it was judged', async t => 
   }
 });
 
-const OURS = resolve(import.meta.dirname, 'landing-push/pre-push');
 test('our own hook takes the one line of the candidate and no other', async t => {
   const { A, B, C, root, tree, forge, bin, log } = world(t);
   const settings = { root, worktree: tree, lander: 'did:key:zL', grant: 'bafyG', predecessor: A, candidate: C, address: forge, claimedAt: '5', yes: 'y' };
