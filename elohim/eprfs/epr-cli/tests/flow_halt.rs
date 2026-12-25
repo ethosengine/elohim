@@ -1088,6 +1088,14 @@ fn a_person_is_told_what_is_known_of_a_doubt() {
     for said in ["announced a state that this device does not have", &line] {
         assert!(ahead.contains(said), "{said}: {ahead}");
     }
+    assert!(!ahead.contains("parts of its event list"));
+    let unread = told(&|table| table.channel.parts_unread = Some([did.clone()].into()));
+    for said in [
+        "parts of its event list may not have been read here",
+        "accepting this does not make them read",
+    ] {
+        assert!(unread.contains(said), "{said}: {unread}");
+    }
     // The same doubt, and a new reason for it.
     told(&|table| {
         table.channel.doubts.insert(did.clone(), 1);

@@ -214,6 +214,11 @@ its recorded root is its latest. A `clear` with such a line rests on a person's 
 After a record was accepted, the next head of that device is listed whole, also when it names the same root and after a restart. So a
 record that is still offered and still refused is back at once, and that whole fold also marks the device again.
 
+Parts of a device's event list may not have been read here, because an older epr took it in (`channel.parts_unread`). Then the text says
+so, the record that asks says `env:parts_unread=true`, and the code depends on it. Accepting leaves the device on that list, because a
+person's word reads nothing. So its next head is listed whole, also when its root did not move, and only that whole fold takes it off. The
+list alone is no doubt: once the mark is accepted, `epr flow halts` does not count it again.
+
 Accepting a refused record also takes it off the list that this device sends to its sibling. So a stop that was refused here and then
 accepted reads `folded` on the device that pulled it. That was so with the edit by hand too, and it is why the person must ask there first.
 

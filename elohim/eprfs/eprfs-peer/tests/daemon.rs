@@ -4289,7 +4289,7 @@ async fn a_request_that_is_not_what_the_table_says_now_changes_nothing() {
     .await;
     let did = b.device.did.clone();
     let table = a.table();
-    let cases: [(&str, Spoil); 9] = [
+    let cases: [(&str, Spoil); 10] = [
         ("has changed", |s| s.doubt.root = Some(unserved("another"))),
         ("has changed", |s| s.doubt.root = None),
         ("has changed", |s| s.doubt.refused.clear()),
@@ -4298,6 +4298,7 @@ async fn a_request_that_is_not_what_the_table_says_now_changes_nothing() {
         ("has changed", |s| {
             s.doubt.another_root = Some(unserved("another"));
         }),
+        ("has changed", |s| s.doubt.parts_unread = true),
         ("a new reason for doubt", |s| s.doubts += 1),
         ("a new reason for doubt", |s| s.doubts = 7),
         ("was started after", |s| s.run = "an earlier run".into()),
@@ -5580,6 +5581,36 @@ async fn after_an_upgrade_an_unchanged_root_is_in_doubt_until_its_parts_are_read
     assert!(is_marked(&a, &c), "it was not folded since the upgrade");
     let unread = a.table().channel.parts_unread;
     assert_eq!(unread, Some([c.device.did.clone()].into()));
+    daemon.shutdown().await;
+}
+
+/// B is in doubt after A's upgrade, and a person accepts that. The record says that parts of B's list
+/// were not read. They are still not read then, so A reads them when B is next heard, though B's root
+/// did not move.
+#[tokio::test(flavor = "multi_thread")]
+async fn accepting_a_doubt_leaves_the_parts_of_an_older_epr_to_be_read() {
+    let log = records("upgrade-accepted", 3);
+    let split = Split::of(&log[..1], &[&log[1..]]);
+    let (a, daemon, [b, c]) =
+        with_siblings_by_hand(|a, siblings| folded_without_parts(a, siblings, &split)).await;
+    let did = &b.device.did;
+    let recorded = a.table().channel.parts_unread;
+    assert_eq!(recorded, Some([did.clone(), c.device.did.clone()].into()));
+    let request = request(&a, shown(&a, did));
+    let said = "env:parts_unread=true".to_string();
+    assert!(request.shown.slots().contains(&said));
+    assert_eq!(refusal(&a, &request).await, None);
+    assert!(!is_marked(&a, &b));
+    assert_eq!(a.table().channel.parts_unread, recorded);
+    assert_eq!(held(&a, &b), cids(&log[..1]));
+
+    b.says(2, &b.split.serve(&split)).await;
+    heard_whole(&a, &b, 2).await;
+    assert_eq!(held(&a, &b), cids(&log));
+    let unread = a.table().channel.parts_unread;
+    assert_eq!(unread, Some([c.device.did.clone()].into()));
+    // B did not answer since, so the whole fold leaves it marked again.
+    assert!(a.table().channel.accepted.is_empty());
     daemon.shutdown().await;
 }
 

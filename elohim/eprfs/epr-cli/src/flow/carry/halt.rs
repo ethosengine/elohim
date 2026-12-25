@@ -1028,8 +1028,14 @@ fn doubt_text(shown: &ShownDoubt, reasons: &BTreeMap<String, String>, file: &Pat
              here; the root of that state is {root}"
         ));
     }
-    // Here a table with `channel.parts_unread` adds: parts of that root could not be read by an older
-    // epr, so records of its may be missing here. That list then belongs in `InDoubt` too.
+    if doubt.parts_unread {
+        lines.push(
+            "  parts of its event list may not have been read here, because an older epr took it in, so \
+             records of its may be missing here; accepting this does not make them read, and they are \
+             still read when that device is next heard"
+                .into(),
+        );
+    }
     for (how, cids) in [
         ("refused", &doubt.refused),
         ("quarantined", &doubt.quarantined),
