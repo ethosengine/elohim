@@ -1517,6 +1517,26 @@ fn grants_carry_orphan_is_reported_and_repaired_once() {
         &["--kind", "grantsCarry", "--commitment-for", clause],
     );
     assert!(why.contains("already has Commitment"), "{why}");
+
+    f.json(
+        "record",
+        &[
+            "--kind",
+            "revokesClause",
+            "--party",
+            MATTHEW,
+            "--quote",
+            "I take that grant back",
+            "--revokes",
+            clause,
+        ],
+    );
+    std::fs::remove_file(f.root().join(".eprfs/status/flows.jsonl")).unwrap();
+    let why = f.refusal(
+        "record",
+        &["--kind", "grantsCarry", "--commitment-for", clause],
+    );
+    assert!(why.contains("is revoked"), "{why}");
 }
 
 #[test]

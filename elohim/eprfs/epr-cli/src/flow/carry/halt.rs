@@ -100,8 +100,8 @@ pub(in crate::flow) const ACCEPT_DOUBT_USAGE: &str =
 pub(in crate::flow) const GRANT_END_USAGE: &str =
     "epr flow grant-end <grant-cid> --why <one line> [--json] \
     (take back one grant, by the CID its record or its commitment has, on whichever device you are. A \
-    landing grant ends for good. Of a carry grant, only a run that had exited before still counts. A CID \
-    that is not known here is recorded with a warning; exit 0, 3 and 2 as for halt)";
+    landing grant ends for good. Of a carry grant, only the verdict of a run that had exited before still \
+    counts. A CID that is not known here is recorded with a warning; exit 0, 3 and 2 as for halt)";
 
 /// The kind of the event that gives one device leave to land.
 pub(super) const LANDING_GRANT: &str = "landing-grant";
@@ -1339,7 +1339,9 @@ pub(in crate::flow) fn run_grant_end(args: &[String]) -> FlowResult<ExitCode> {
         None => {
             eprintln!(
                 "warning: no grant known here has the CID `{target}`. The end is recorded, and takes \
-                 effect on each device that knows the grant by it. Mistyped, it ends nothing"
+                 effect on each device that knows the grant by it. For a landing grant that is the CID of \
+                 its commitment, or of its record on the device that gave it; the CID of a copy on another \
+                 device ends nothing, nor does a mistyped one"
             );
             named
         }

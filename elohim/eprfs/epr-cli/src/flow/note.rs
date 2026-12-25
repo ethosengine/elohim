@@ -943,7 +943,7 @@ fn observe_dated_inner(
         return Err(FlowError::InvalidArguments(format!(
             "a note may not write `{kind}`: {}",
             if kind == "grant-end" {
-                "the end of a landing grant is written by `epr flow grant-end`"
+                "the end of a grant is written by `epr flow grant-end`"
             } else {
                 "a stop on peer landing is written by `epr flow halt` and lifted by `epr flow unhalt`"
             }

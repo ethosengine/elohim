@@ -301,6 +301,24 @@ test("nobody present: the miss is posted, the run here starts with no wait, and 
   }
 });
 
+test("a grant that is taken back ends the wait, and one that runs out does not", async () => {
+  const grants = [grantLine({ grant: GRANT_CID })];
+  for (const after of [1, 10]) {
+    const w = world({ grants, events: [[after, () => endLine(null)]] });
+    assert.equal(await w.measure(), 0);
+    ranHere(w);
+    assert.ok(w.said(/was taken back/).length === 1 && w.slept < 30_000, `${after}: ${w.slept}`);
+  }
+  // A verdict that is there already is used.
+  const done = world({ grants, events: [[5, (miss, at) => claimLine({ miss, at })], [10, () => endLine(null)], [10, (_m, at) => green(at)]] });
+  assert.equal(await done.measure(), 0);
+  assert.deepEqual(done.runs, []);
+  const out = world({ grants: [grantLine({ until: START + 5_000 })],
+    events: [[3, (miss, at) => claimLine({ miss, at })], [40, (_m, at) => green(at)]] });
+  assert.equal(await out.measure(), 0);
+  assert.deepEqual(out.runs, []);
+});
+
 test("an end of another grant, or by a device that is not admitted, leaves a carrier present", () => {
   const admitted = new Set([SIBLING]);
   const present = (...lines) => presentCarriers(siblingEvents(lines.join("\n"), admitted), { fresh: admitted, project: PROJECT, ref: REF, now: START });
@@ -471,6 +489,7 @@ test("the grant is checked here: a refused, missing or unsigned grant never coun
   const claim = [5, (miss, at) => claimLine({ miss, at })];
   const cases = {
     "expired for the run": { admit: () => ({ admit: false, reason: "outside-window" }), says: /outside-window/ },
+    "taken back": { admit: () => ({ admit: false, reason: "grant-revoked" }), says: /grant-revoked/ },
     "execution root differs": { admit: () => ({ admit: false, reason: "exec-root-unverified" }), says: /exec-root-unverified/ },
     "admitted without a grant": { admit: () => ({ admit: true, reason: "steward-device", answer: {} }), says: /not under the grant/ },
     "admitted under another grant": { admit: () => ({ ...ADMIT, answer: { grant: "grant-9" } }), says: /not under the grant/ },
@@ -483,6 +502,7 @@ test("the grant is checked here: a refused, missing or unsigned grant never coun
     await w.measure();
     assert.equal(w.said(/^carried/).length, 0, name);
     assert.match(w.said(/^Unfinished/)[0], says, name);
+    if (admit) assert.ok(w.slept < 30_000, `${name}: a final answer ends the wait (${w.slept} ms)`);
     ranHere(w);
   }
 });

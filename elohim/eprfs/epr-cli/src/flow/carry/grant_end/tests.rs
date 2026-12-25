@@ -107,3 +107,10 @@ fn an_end_stated_ahead_of_this_clock_counts_from_when_it_was_here() {
     let log = [own("200"), end(&[&far], Some(SIBLING))];
     assert!(ended_at(&log, &grant()).unwrap() <= Utc::now());
 }
+
+/// An own record can be stamped before the end and written after it.
+#[test]
+fn an_end_written_here_counts_from_its_own_time() {
+    let log = [own("100"), end(&["200"], None), own("150")];
+    assert_eq!(ended_at(&log, &grant()), Some(at(200)));
+}

@@ -7,7 +7,8 @@
 //!
 //! Limits. A device that is off or cut off learns of an end when it next exchanges. The end's time is
 //! its own device's clock and the exit is the carrier's, so a run that exits within their difference
-//! can fall on either side. An `epr` from before this module ignores an end of a carry grant.
+//! can fall on either side. A record that this device stamped before it wrote it can put another
+//! device's end that much earlier, which only refuses. An `epr` from before this module ignores an end of a carry grant.
 
 use chrono::{DateTime, Utc};
 use cid::Cid;
@@ -22,7 +23,8 @@ use crate::flow::via_device;
 /// The `dev-landing@1` kind that ends a grant.
 pub(super) const GRANT_END_KIND: &str = "grant-end";
 
-/// Whatever names the measure and the kind, as a halt is read.
+/// Whatever names the measure and the kind, as a halt is read. The log reader that the carry side uses
+/// has already left out what is shaped like a station's record; no writer makes such an end.
 pub(super) fn ends_a_grant(event: &FlowEvent) -> bool {
     let named = |prefix: &str, value| {
         let slots = event.classified_as.iter().skip(2);
@@ -61,8 +63,13 @@ pub(super) fn ended_at(records: &[(Cid, FlowRecord)], commitment: &Cid) -> Optio
     let ends = records.iter().enumerate().filter_map(|(index, record)| {
         let (_, end) = event(record)?;
         (ends_a_grant(end) && names.contains(&end.resource)).then(|| {
+            let from_here = via_device(end).is_none();
             stated_at(end).map_or(DateTime::<Utc>::MIN_UTC, |stated| {
-                stated.min(here_by(records, index))
+                if from_here {
+                    stated
+                } else {
+                    stated.min(here_by(records, index))
+                }
             })
         })
     });

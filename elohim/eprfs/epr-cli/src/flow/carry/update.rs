@@ -133,7 +133,6 @@ use super::admit::{
     Failures, VerdictSource, GATE_VERDICT_MEASURE, HEADS_PREFIX, SHARED_BRANCHES, WINDOW_CHECK,
 };
 use super::grant::{grant_is_voided, inspect_grant, one_slot, GrantCheckBasis};
-use super::grant_end::ended_at;
 use super::{halt, DeviceFold};
 use crate::artifact::gate_produce::is_measure;
 use crate::artifact::gate_use::drawable;
@@ -403,7 +402,8 @@ fn is_heard(event: &FlowEvent, request: &UpdateRequest<'_>, me: &str) -> bool {
             .any(|&device| device == me || (request.admits)(device))
 }
 
-/// Nothing this device has heard ends the grant by now, whoever recorded it.
+/// No void, clause or `revoked_at` that this device has heard ends the grant by now, whoever recorded
+/// it. A `grant-end` is read by [`super::admit::folded_reading`].
 fn grant_stands(
     records: &[(Cid, FlowRecord)],
     request: &UpdateRequest<'_>,
@@ -415,8 +415,7 @@ fn grant_stands(
             "no void names the grant",
         ));
     }
-    let mut revoked =
-        request.clauses == ClauseReading::Revoked || ended_at(records, request.grant).is_some();
+    let mut revoked = request.clauses == ClauseReading::Revoked;
     for raw in grant_cites(records, request.grant, |cite| is_heard(cite, request, me))
         .into_iter()
         .flat_map(|cite| env_values(cite, "revoked_at"))

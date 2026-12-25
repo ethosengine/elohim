@@ -4899,14 +4899,18 @@ path still needs a declaration. This row's title, no key from an observed run, i
 - **Written on 2026-12-25 (Shem), not landed.** `grant-end`, which already ended a landing grant, now ends a carry grant too. Revoking the
   clause writes one, and `epr flow grant-end <grant> --why <text>` writes one on any device. It crosses under every policy and stays
   in the main event list. A device that does not know the grant yet records the end with a warning.
-- **What it does.** `admit-verdict` and `admit-update` refuse `grant-revoked` for a run that exited at or after the end. A run that exited
-  before it still counts. A gate that runs under the grant stops within a minute and is recorded as stopped, never as red; a grant that
-  only ran out does not stop an acknowledged run. `just measure` no longer waits for a device whose grant was ended.
+- **What it does.** `admit-verdict` refuses `grant-revoked` for a run that exited at or after the end; one that exited before it still
+  counts. `admit-update` refuses every update once this device knows the end, because an update is an act now. A gate that runs under
+  the grant is asked about once a minute, stops at the first reading that shows the end, and is recorded as stopped, never as red. A
+  grant that only ran out does not stop an acknowledged run. `just measure` stops waiting when the last grant that covers it is ended.
 - **When an end counts from.** From the time it states, but never later than this device had it: a sibling whose clock is ahead would
   otherwise leave the grant open. That bound is the first record that this device wrote after the end, or now. An end that states no one
   readable time counts from the start.
 - **Known limits.** A device that is off learns of an end at its next exchange. The times are two devices' clocks, so a run that ends within
-  their difference can fall on either side. An epr from before this ignores an end of a carry grant.
+  their difference can fall on either side. An epr from before this ignores an end of a carry
+  grant and honours the grant until it runs out, 24 hours at most, so update every device first. A crash between the revoked clause and
+  its end leaves the other devices untold, and nothing notices; `epr flow grant-end` repairs it. An epr built without `peer` writes no
+  end and gives no warning.
 
 Closes when a grant that is taken back on one device makes `admit-verdict` on another admitted device refuse `grant-revoked` for a run
 that exited after it, before the grant's own expiry, between two running peer daemons.

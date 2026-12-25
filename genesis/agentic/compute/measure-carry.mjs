@@ -50,7 +50,7 @@ const POLL_MS = 3000;
 // How long a run here may hold this device's household. The run is stopped a little before.
 const HOUSEHOLD_LEASE_S = 300;
 // The grant check can still be waiting for a record that has not crossed; these answers are final.
-const FINAL_REFUSALS = new Set(['outside-window', 'voided', 'grant-not-verified', 'target-refused', 'candidate-machinery',
+const FINAL_REFUSALS = new Set(['outside-window', 'voided', 'grant-revoked', 'grant-not-verified', 'target-refused', 'candidate-machinery',
   'carrier-exit-nonzero', 'carrier-stopped', 'carrier-not-published', 'exec-root-unverified']);
 
 export const carriedFeatures = (file = join(HERE, 'carried-features.json')) => JSON.parse(readFileSync(file, 'utf8'));
@@ -108,7 +108,11 @@ export function siblingEvents(text, admitted) {
 
 const covers = (pattern, name) => pattern === name || (pattern.endsWith('/*') && name.startsWith(pattern.slice(0, -1)));
 
-/** The fresh siblings that hold a live grant, as runner, for `project` on `ref`. */
+/**
+ * The fresh siblings that hold a live grant, as runner, for `project` on `ref`. An end that names a grant
+ * by its record, written where the grant was not known yet, is not seen here: the wait then goes on, and
+ * the grant check still refuses the verdict.
+ */
 export function presentCarriers(events, { fresh, project, ref, now }) {
   const grants = events.filter(event => event.kind === 'grant');
   const ended = new Set([...grants.filter(event => event.all('revoked_at').length || event.all('void').length)
@@ -358,15 +362,22 @@ async function ask({ project, seconds, household = false, waitS, io, say, own })
     return { commit, outcome: { kind: 'not-carried', reason: `the request is not open to siblings${closed && `: ${closed}`}` } };
   }
   const read = () => siblingEvents(io.ledger(), admitted);
-  const present = presentCarriers(read(), { fresh, project, ref, now: io.now() });
+  // As of the ask: a grant that runs out leaves an acknowledged run going, one that is taken back does not.
+  const askedAt = io.now();
+  const carriers = events => presentCarriers(events, { fresh, project, ref, now: askedAt });
+  const present = carriers(read());
   if (!present.length) {
     return { commit, outcome: { kind: 'not-carried', reason: `no fresh sibling holds a live grant for ${project} (${fresh.size} of ${admitted.size} siblings fresh)` } };
   }
   say(`waiting at most ${waitS} s for ${present.join(', ')}`);
   const last = {};
   for (;;) {
-    const outcome = readOutcome({ events: read(), rows: io.verdicts(project, closure), miss, present, now: io.now(), admit: io.admit, last });
+    const events = read();
+    const outcome = readOutcome({ events, rows: io.verdicts(project, closure), miss, present, now: io.now(), admit: io.admit, last });
     if (outcome) return { commit, outcome };
+    if (!carriers(events).length) {
+      return { commit, outcome: { kind: 'not-carried', reason: `the grant that covered ${project} was taken back` } };
+    }
     await io.sleep(Math.max(1, Math.min(POLL_MS, miss.waitUntil * 1000 - io.now())));
   }
 }
