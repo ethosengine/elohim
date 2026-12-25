@@ -28,8 +28,8 @@
 //! before a ref moves: [`standing`] and [`view`]. Read the head table before the log: a log read
 //! first may lack a halt whose fold the table already counts. [`reading`] is both, for one device.
 //!
-//! `epr flow grant-end` ends one landing grant. It is no stop and has no lift. The reader of landing
-//! grants judges it.
+//! `epr flow grant-end` ends one landing grant or takes back one carry grant. It is no stop and has no
+//! lift. The reader of each kind judges it ([`super::landing_grant`], [`super::grant_end`]).
 //!
 //! What this does not do:
 //!
@@ -61,10 +61,12 @@ use eprfs_peer::{
     accept_queue_dir, ensure_queue_dir, fetch_done_path, fetch_request_path, quarantine_file,
     quarantine_reasons, read_queue_file, slots, via_device, write_queue_file, AcceptAnswer,
     AcceptRequest, CrossingAllowList, FetchRequest, FoldCoverageState, HeadTable, LeaseStore,
-    Rules, ShapeRegistry, ShownDoubt, DOUBT_ASKED, LANDING_MEASURE, VIA_SLOT,
+    Rules, ShapeRegistry, ShownDoubt, DOUBT_ASKED, LANDING_MEASURE,
 };
 use serde::Serialize;
 
+use super::grant::{commitments_for_clause_in, read_records};
+use super::grant_end::{original_cid, states_a_carry_grant, GRANT_END_KIND};
 use super::update::{heads_moved, last_look, read_fold};
 use super::{unix_ms, DeviceFold};
 use crate::flow::intend::{self, event_env, event_record, next_dseq, EventCommon};
@@ -97,8 +99,9 @@ pub(in crate::flow) const ACCEPT_DOUBT_USAGE: &str =
 
 pub(in crate::flow) const GRANT_END_USAGE: &str =
     "epr flow grant-end <grant-cid> --why <one line> [--json] \
-    (end one landing grant for good, by the CID its record or its commitment has; exit 0, 3 and 2 as \
-    for halt)";
+    (take back one grant, by the CID its record or its commitment has, on whichever device you are. A \
+    landing grant ends for good. Of a carry grant, only a run that had exited before still counts. A CID \
+    that is not known here is recorded with a warning; exit 0, 3 and 2 as for halt)";
 
 /// The kind of the event that gives one device leave to land.
 pub(super) const LANDING_GRANT: &str = "landing-grant";
@@ -297,21 +300,6 @@ fn is_covered(coverage: FoldCoverageState) -> bool {
         coverage,
         FoldCoverageState::Complete | FoldCoverageState::Incomplete
     )
-}
-
-/// The CID the event had on its own device, before a fold here added `via:`.
-pub(super) fn original_cid(cid: &Cid, event: &FlowEvent) -> Cid {
-    if via_device(event).is_none() {
-        return *cid;
-    }
-    let mut written = event.clone();
-    let mut index = 0;
-    written.classified_as.retain(|slot| {
-        index += 1;
-        // The tag and the subject are no slots.
-        index <= 2 || !slot.starts_with(VIA_SLOT)
-    });
-    FlowRecord::Event(written).cid().unwrap_or(*cid)
 }
 
 fn halt(cid: &Cid, event: &FlowEvent) -> Halt {
@@ -666,7 +654,7 @@ impl Recorded {
                     "unhalt" => {
                         "`epr flow halts` on that device shows whether the stop still stands there"
                     }
-                    _ => "until it holds the record, a landing there may still use the grant",
+                    _ => "until it holds the record, a landing or a carried run there may still use the grant",
                 };
                 lines.push(format!("    it has not answered yet; {later}"));
             }
@@ -1226,9 +1214,9 @@ pub(in crate::flow) fn run_accept_doubt(args: &[String]) -> FlowResult<ExitCode>
     Ok(ExitCode::SUCCESS)
 }
 
-/// The CID a grant end must name for the landing grant that `target` names in `records`: the
-/// commitment's as it stands, or the one the grant's record had on its own device, also when `target`
-/// is the CID of the copy folded here.
+/// The CID a grant end must name for the grant that `target` names in `records`: the commitment's as
+/// it stands, or the one a landing grant's record had on its own device, also when `target` is the CID
+/// of the copy folded here. A carry grant is always named by its commitment.
 fn grant_named(records: &[(u64, Cid, FlowRecord)], target: Cid) -> Option<Cid> {
     records.iter().find_map(|(_, cid, record)| {
         let FlowRecord::Event(event) = record else {
@@ -1240,17 +1228,78 @@ fn grant_named(records: &[(u64, Cid, FlowRecord)], target: Cid) -> Option<Cid> {
                     .is_some_and(|named| named == value)
             })
         };
-        if !names(MEASURE_SLOT_PREFIX, LANDING_MEASURE) || !names(REASON_SLOT_PREFIX, LANDING_GRANT)
-        {
+        if !names(MEASURE_SLOT_PREFIX, LANDING_MEASURE) {
             return None;
         }
         let original = original_cid(cid, event);
+        if states_a_carry_grant(event) {
+            return [event.resource, original, *cid]
+                .contains(&target)
+                .then_some(event.resource);
+        }
+        if !names(REASON_SLOT_PREFIX, LANDING_GRANT) {
+            return None;
+        }
         if event.resource == target {
             Some(target)
         } else {
             (target == original || target == *cid).then_some(original)
         }
     })
+}
+
+/// One carry grant that a revoked clause gave, and whether the other devices are told.
+#[derive(Debug, Serialize)]
+pub(crate) struct ClauseEnd {
+    /// The grant's Commitment.
+    grant: String,
+    /// The `grant-end`, or why there is none.
+    #[serde(flatten)]
+    end: EndWritten,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(untagged, rename_all_fields = "camelCase")]
+enum EndWritten {
+    Yes { cid: String, sent: bool },
+    No { not_recorded: String },
+}
+
+/// End every carry grant that `clause` gave, for the other devices, which never see the clause that
+/// revoked it. One that cannot be recorded is said, with what to do: the clause stands on this device.
+pub(crate) fn end_grants_of_clause(root: &Path, clause: &str) -> FlowResult<Vec<ClauseEnd>> {
+    let grants = commitments_for_clause_in(&read_records(root)?, clause);
+    let ends = grants.into_iter().map(|(grant, _)| {
+        let written = served(root).and_then(|fold| {
+            let on = grant
+                .parse()
+                .map_err(|_| FlowError::InvalidArguments(grant.clone()))?;
+            let cid = append(
+                &fold,
+                GRANT_END_KIND,
+                Some(on),
+                "its covenant clause was revoked",
+            )?;
+            Ok(recorded(&fold.root, GRANT_END_KIND, &cid))
+        });
+        let end = match written {
+            Ok(end) => EndWritten::Yes {
+                cid: end.cid,
+                sent: end.sent,
+            },
+            Err(error) => {
+                eprintln!(
+                    "warning: the clause is revoked on this device only. No other device is told, \
+                     because: {error}. `epr flow grant-end {grant} --why …` tells them"
+                );
+                EndWritten::No {
+                    not_recorded: error.to_string(),
+                }
+            }
+        };
+        ClauseEnd { grant, end }
+    });
+    Ok(ends.collect())
 }
 
 /// `epr flow grant-end`. It asks for no person: it only takes leave away.
@@ -1270,16 +1319,33 @@ pub(in crate::flow) fn run_grant_end(args: &[String]) -> FlowResult<ExitCode> {
     let why = checked_why(why)?;
     let fold = served(&global.root)?;
     let log = read_log(&fold.root)?;
-    // A mistyped CID that was recorded would read as an end and end nothing.
-    let named = target.parse().ok();
-    let Some(grant) = named.and_then(|target| grant_named(&log.records, target)) else {
-        return Err(FlowError::InvalidArguments(format!(
-            "nothing was ended: no landing grant known here has the CID `{target}`. If it was given \
-             on another device, end it there. `epr flow halt` stops every peer landing at once"
-        )));
+    let refused = |why: &str| FlowError::InvalidArguments(format!("nothing was ended: {why}"));
+    let named: Cid = target
+        .parse()
+        .map_err(|_| refused(&format!("`{target}` is no CID")))?;
+    let grant = match grant_named(&log.records, named) {
+        Some(grant) => grant,
+        None if log
+            .records
+            .iter()
+            .any(|(_, cid, record)| *cid == named && matches!(record, FlowRecord::Event(_))) =>
+        {
+            return Err(refused(&format!(
+                "`{target}` is known here and is the record of no grant. `epr flow halt` stops every \
+                 peer landing at once"
+            )));
+        }
+        // A person who takes a grant back may be at a device that has not heard of it yet.
+        None => {
+            eprintln!(
+                "warning: no grant known here has the CID `{target}`. The end is recorded, and takes \
+                 effect on each device that knows the grant by it. Mistyped, it ends nothing"
+            );
+            named
+        }
     };
-    let cid = append(&fold, "grant-end", Some(grant), why)?;
-    recorded(&fold.root, "grant-end", &cid).answer(global.json)
+    let cid = append(&fold, GRANT_END_KIND, Some(grant), why)?;
+    recorded(&fold.root, GRANT_END_KIND, &cid).answer(global.json)
 }
 
 fn line(halt: &Halt) -> String {

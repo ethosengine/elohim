@@ -4127,6 +4127,12 @@ class CarryWatch:
             return f"{STOOD_DOWN}{_grant_refusal(kind)}"
         return None
 
+    def grant_taken_back(self):
+        """Read while the gate of an acknowledged carry runs: why it stops, when its grant was read and
+        no longer stands for another cause than that it ran out."""
+        bound, kind, read = self.grant_answer(timeout=STANDING_READ_S)
+        return f"{STOOD_DOWN}{_grant_refusal(kind)}" if bound is None and read and kind != "expired" else None
+
     def publication_refusal(self):
         """Read just before the result of a carry under the stops is published: why it is
         withheld, or None. Any other acknowledged carry is settled as before."""
@@ -4626,6 +4632,7 @@ class CarryWatch:
     def stop_word(self, last_check):
         """The running gate's stop reason, or None. An acknowledged carry's grant that expires while
         the gate runs does not stop it (R2): the seat's TTL bounds it, so its record is still written.
+        One that is taken back does, read every STANDING_POLL_S.
         A carry nobody acknowledged stops with its grant (steward ruling 2026-12-25, "until it
         expires"), and on a halt or a revocation read every STANDING_POLL_S. So does one in the
         household, which also ends when that is wanted back or no longer held, and in time for its stop to
@@ -4650,6 +4657,11 @@ class CarryWatch:
                 why = self.standing_stop()
                 if why:
                     return why
+        elif time.monotonic() - self.standing_read >= STANDING_POLL_S:
+            self.standing_read = time.monotonic()
+            why = self.grant_taken_back()
+            if why:
+                return why
         if poll:
             # The phrases _carrier_stop_kind reads as `yield`.
             limit = 30 if self.mesh_claim is None else STANDING_READ_S

@@ -34,8 +34,9 @@
 //! closure (another gate at the same commit, or another commit) carries no claim and no record,
 //! so it is indistinguishable from the device's own and is admitted as `own-device` or
 //! `steward-device`: today's behaviour, and the accepted same-user residual. A void from any
-//! admitted device denies a grant, while `revoked_at` counts only from the grant's own recording
-//! device: both only deny, and the asymmetry is deliberate.
+//! admitted device denies a grant, and so does a `grant-end` ([`super::grant_end`]) for a run that did
+//! not exit before it, while `revoked_at` counts only from the grant's own recording device: all only
+//! deny, and the asymmetry is deliberate.
 //!
 //! `--carry <claim>` asks about one carried run of a measurement: only the verdicts and carrier
 //! records that name that claim are read, so an earlier run of the same commit neither refuses nor
@@ -62,6 +63,7 @@ use super::grant::{
     grant_is_voided, one_slot, verify_commitment_as_of, GrantCheckBasis, GRANT_KIND,
     PROJECT_PREFIX, REF_PREFIX, RUNNER_PREFIX,
 };
+use super::grant_end::ended_at;
 use crate::covenant::glob_matches;
 use crate::flow::misses;
 use crate::flow::note::{ENV_SLOT_PREFIX, MEASURE_SLOT_PREFIX, REASON_SLOT_PREFIX};
@@ -128,8 +130,9 @@ pub(crate) enum AdmitReason {
     /// its verdict (no usable stage, a failed end check, or a failed publication): such a run
     /// never admits, whatever its exit.
     CarrierNotPublished,
-    /// The grant was revoked at or before the carrier's `exitedAt` (on a sibling, from the grant
-    /// Cite's `env:revoked_at`; on the recording device, from its revocation clauses).
+    /// The grant was taken back at or before the carrier's `exitedAt`: by a `grant-end` of any
+    /// device, by the grant Cite's `env:revoked_at` on a sibling, or by a revocation clause on the
+    /// recording device.
     GrantRevoked,
 }
 
@@ -732,7 +735,7 @@ pub(super) fn folded_reading(
     let cites = statement_cites(records, grant, device);
     let first = *cites.first()?;
     let mut failures = Failures::default();
-    let mut revoked = None;
+    let mut revoked = ended_at(records, grant);
     for raw in grant_cites(records, grant, |cite| via_device(cite) == Some(device))
         .into_iter()
         .flat_map(|cite| env_values(cite, "revoked_at"))

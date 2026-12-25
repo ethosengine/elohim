@@ -27,7 +27,7 @@ use serde::Serialize;
 
 use super::admit::{env_values, GATE_VERDICT_MEASURE};
 use super::grant::one_slot;
-use super::halt::original_cid;
+use super::grant_end::original_cid;
 use super::update::{folding_devices, is_measurement};
 use crate::artifact::gate_use::drawable;
 use crate::flow::note::{MEASURE_SLOT_PREFIX, REASON_SLOT_PREFIX};

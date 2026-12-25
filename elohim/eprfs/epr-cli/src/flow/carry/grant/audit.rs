@@ -328,7 +328,7 @@ pub(super) fn audit(input: AuditInput<'_>) -> GrantVerification {
         result_basis(&input.revoked),
         match input.revoked {
             Ok(false) => "no verified revocation names the clause".into(),
-            Ok(true) => "a verified revocation names the clause".into(),
+            Ok(true) => "a verified revocation names the clause, or a grant-end the grant".into(),
             Err(reason) => reason,
         },
     );

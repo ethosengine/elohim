@@ -8,7 +8,8 @@
 //! folded from the issuer, or in the log of the issuer itself.
 //!
 //! A `grant-end` ends one for good. It may name the Commitment or the event that carried it, it counts
-//! from any device and however malformed, because an end only narrows, and nothing lifts it.
+//! from any device and however malformed, because an end only narrows, and nothing lifts it. The same
+//! event takes back a carry grant, which [`super::grant_end`] reads.
 //!
 //! This is not a carry grant ([`super::grant`]), which lasts a day at most and never reaches `dev`.
 //! Neither is ever read as the other.
@@ -24,15 +25,13 @@ use elohim_epr_rea::{
 use eprfs_peer::{slots, LANDING_MEASURE, VIA_SLOT};
 
 use super::admit::env_values;
-use super::halt::original_cid;
+use super::grant_end::{ends_a_grant, original_cid};
 use crate::flow::note::{MEASURE_SLOT_PREFIX, REASON_SLOT_PREFIX};
 use crate::flow::station_crossing::is_crossing_envelope;
 use crate::flow::FlowResult;
 
 /// The `dev-landing@1` kind that states a permission.
 pub(crate) const LANDING_GRANT_KIND: &str = super::halt::LANDING_GRANT;
-/// The kind that ends one ([`eprfs_peer::LANDING_STOP_KINDS`]).
-const GRANT_END_KIND: &str = "grant-end";
 const CLASS: &str = "landing-grant@1";
 
 /// The branch this whole path is for.
@@ -294,12 +293,6 @@ fn states_a_grant(event: &FlowEvent) -> bool {
         && !is_crossing_envelope(event)
         && values(event, MEASURE_SLOT_PREFIX) == [LANDING_MEASURE]
         && values(event, REASON_SLOT_PREFIX) == [LANDING_GRANT_KIND]
-}
-
-/// Whatever names the measure and the kind, as a halt is read.
-fn ends_a_grant(event: &FlowEvent) -> bool {
-    values(event, MEASURE_SLOT_PREFIX).contains(&LANDING_MEASURE)
-        && values(event, REASON_SLOT_PREFIX).contains(&GRANT_END_KIND)
 }
 
 /// Terms for a permission recorded now by `issuer`, or why it may not record them.

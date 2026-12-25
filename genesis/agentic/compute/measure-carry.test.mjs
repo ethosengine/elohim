@@ -29,6 +29,13 @@ const grantLine = ({ device = SIBLING, runner = device, grant = "grant-1", proje
   from = START - 3.6e6, until = START + 3.6e6, extra = [] } = {}) =>
   line("grant", device, [`grant=${grant}`, `runner=${runner}`, `project=${project}`, `ref=${ref}`,
     `valid_from=${iso(from)}`, `valid_until=${iso(until)}`, ...extra]);
+const GRANT_CID = "bafyreiavgjwkywlykf5hzpo47pdbdocxl42gosg3pvnqs4escr6rka342a";
+// As the log holds it: what an end is about is only in `resource`, as bytes.
+const endLine = (device) => {
+  const end = JSON.parse(line("grant-end", device, [`at=${START / 1000}`]));
+  end.record.resource = [1, 113, 18, 32, 21, 50, 108, 172, 89, 120, 81, 122, 124, 189, 220, 251, 198, 17, 184, 87, 95, 52, 103, 72, 219, 125, 91, 9, 112, 146, 20, 125, 21, 3, 124, 208];
+  return JSON.stringify(end);
+};
 // A sibling names its folded copy of the request: the fold adds `via:`, so that copy has another id.
 const claimLine = ({ miss, device = SIBLING, carry = "carry-1", grant = "grant-1", at, until = at + 600_000, declined }) =>
   line("carry", device, [`miss=folded-${miss}`, `change=change-of-${miss}`, `project=${PROJECT}`, `closure=${CLOSURE}`, `commitment=${carry}`, `grant=${grant}`,
@@ -278,6 +285,8 @@ test("nobody present: the miss is posted, the run here starts with no wait, and 
     "another project": { grants: [grantLine({ project: "eprfs" })] },
     "another ref": { grants: [grantLine({ ref: "topic/*" })] },
     "granted to another runner": { grants: [grantLine({ runner: OTHER })] },
+    "taken back here": { grants: [grantLine({ grant: GRANT_CID }), endLine(null)] },
+    "taken back on another device": { grants: [endLine(SIBLING), grantLine({ grant: GRANT_CID })] },
     "revoked": { grants: [grantLine(), grantLine({ extra: [`revoked_at=${iso(START - 5)}`] })] },
     "this device's own grant": { grants: [grantLine({ device: null, runner: SIBLING })] },
     "not an admitted device": { grants: [grantLine({ device: "did:key:zStranger" })], fresh: ["did:key:zStranger"] },
@@ -290,6 +299,14 @@ test("nobody present: the miss is posted, the run here starts with no wait, and 
     assert.deepEqual(w.withdrawn, ["intent-1"], name);
     ranHere(w);
   }
+});
+
+test("an end of another grant, or by a device that is not admitted, leaves a carrier present", () => {
+  const admitted = new Set([SIBLING]);
+  const present = (...lines) => presentCarriers(siblingEvents(lines.join("\n"), admitted), { fresh: admitted, project: PROJECT, ref: REF, now: START });
+  assert.deepEqual(present(grantLine(), endLine(SIBLING)), [SIBLING]);
+  assert.deepEqual(present(grantLine({ grant: GRANT_CID }), endLine(OTHER)), [SIBLING]);
+  assert.deepEqual(present(grantLine({ grant: GRANT_CID }), endLine(SIBLING)), []);
 });
 
 test("a busy carrier: present, claims nothing, so NotCarried at the bound and not after it", async () => {

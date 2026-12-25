@@ -787,9 +787,11 @@ fn a_move_whose_answer_cannot_be_printed_ends_with_its_own_exit() {
     assert!(said(&out).contains("the answer could not be printed"));
 }
 
-/// An end names a grant that is known here, by either CID, and says what its own device called it.
+/// An end names a grant that is known here by any of its CIDs, and says what its own device called it;
+/// a carry grant is always named by its Commitment. A CID that nothing here has is recorded as it is,
+/// with a warning, because a stop may be given where the grant is not known yet.
 #[test]
-fn a_grant_end_names_a_known_landing_grant_and_nothing_else() {
+fn a_grant_end_names_a_landing_or_a_carry_grant_and_no_other_record() {
     let (_keys, a, _b) = household();
     a.served(false);
     // A stop is the one landing record a command can write here; a grant is made from its shape.
@@ -810,6 +812,20 @@ fn a_grant_end_names_a_known_landing_grant_and_nothing_else() {
         .append(FlowRecord::Event(grant.clone()))
         .unwrap();
     assert_ne!(written, folded);
+    let mut carried = shape.clone();
+    carried.resource =
+        Cid::try_from("bafyreib6wq7emiypz54glkghwobhiwvqn66qxcuyba6u7b7a5ixqikehhq").unwrap();
+    for slot in &mut carried.classified_as {
+        if slot == "reason:halt" {
+            *slot = "reason:grant".into();
+        }
+    }
+    let carry_written = FlowRecord::Event(carried.clone()).cid().unwrap();
+    carried.classified_as.push("via:did:key:other".into());
+    let carry_folded = SidecarFlowStore::open(a.root())
+        .unwrap()
+        .append(FlowRecord::Event(carried.clone()))
+        .unwrap();
 
     let end = |target: &str| {
         a.epr(&[
@@ -826,14 +842,22 @@ fn a_grant_end_names_a_known_landing_grant_and_nothing_else() {
         assert_eq!(code(&refused), 2);
         assert!(said(&refused).contains("nothing was ended"), "{unknown}");
     }
-    assert_eq!(a.events().len(), 2, "a refused end records nothing");
+    assert_eq!(a.events().len(), 3, "a refused end records nothing");
 
+    let unknown =
+        Cid::try_from("bafyreiascifl3fvinzubhsebxl4zlqfd634x66nyg7y2nqn2cmf2vfzjpy").unwrap();
     for (target, named) in [
         (written, written),
         (folded, written),
         (grant.resource, grant.resource),
+        (carry_written, carried.resource),
+        (carry_folded, carried.resource),
+        (carried.resource, carried.resource),
+        (unknown, unknown),
     ] {
         let out = end(&target.to_string());
+        let warned = said(&out).contains("no grant known here has the CID");
+        assert_eq!(warned, target == unknown, "{}", said(&out));
         // No daemon runs here, so it is recorded and not sent.
         assert_eq!(code(&out), 3, "{}", said(&out));
         assert_eq!(answer(&out)["kind"], "grant-end");

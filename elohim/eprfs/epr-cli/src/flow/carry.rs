@@ -38,6 +38,7 @@
 
 pub(crate) mod admit;
 pub(crate) mod grant;
+pub(crate) mod grant_end;
 #[cfg(feature = "peer")]
 pub(crate) mod halt;
 #[cfg(feature = "peer")]

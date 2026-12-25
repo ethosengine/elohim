@@ -3627,6 +3627,38 @@ class CarryWatchTest(CarryWatchFixture):
         self.assertEqual(self.gates(), [])
         self.assertEqual(self.records(), [])
 
+    def test_an_acknowledged_run_stops_when_its_grant_is_taken_back_and_not_when_it_runs_out(self):
+        def content(check):
+            return {"status": "failed", "verifiedBound": None,
+                    "checks": [{"check": check, "passed": False, "basis": "content"}]}
+        unreadable = {"status": "failed", "verifiedBound": None,
+                      "checks": [{"check": "grant signature verifies", "passed": False, "basis": "unreadable"}]}
+        cases = {
+            "taken back": (61, content("no revocation names the clause"), True),
+            "ran out": (61, content("grant has not expired"), False),
+            "one bad read": (61, unreadable, False),
+            "still stands": (61, self.verified(), False),
+            "not yet a minute": (30, content("no revocation names the clause"), False),
+        }
+        for name, (seconds, answer, stops) in cases.items():
+            with self.subTest(case=name):
+                self.calls.clear()
+                Path(self.root, W["DECLINE_LEDGER"]).unlink(missing_ok=True)
+                self.live_claim, self.claim_lost, self.verify = None, False, [self.verified()]
+                self.gate_stop = "polled"
+
+                def later(*_):
+                    self.sleep(seconds)
+                    self.verify = [answer]
+                self.during_gate = later
+                _code, lines = self.run_watch()
+                [record] = self.records()
+                argv = record["argv"]
+                self.assertEqual("--stopped" in argv, stops, lines)
+                if stops:
+                    self.assertEqual(argv[argv.index("--stopped") + 1], "switch-off", lines)
+                    self.assertEqual(self.declined(), ["stopped"], lines)
+
     def test_slice_b_rev3_the_key_is_read_under_the_environment_the_gate_is_launched_with(self):
         code, lines = self.run_watch()
         self.assertEqual(code, 0, lines)
