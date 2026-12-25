@@ -27,6 +27,7 @@ if (verb === 'capabilities' && state.broken) { process.stdout.write('verbs: clai
 if (verb === 'capabilities') end(0, 'holder_kinds: grant session\\nverbs: claim ' + (state.old ? '' : 'claim-expect ') + 'who');
 if (verb === 'session-show') { log('berth show'); if (state.slowShow) { save({ slowShow: 0 }); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, state.slowShow); } if (state.blind) end(1, 'berth: the store did not answer'); end(0, JSON.stringify({ mooring: { session: state.forge }, leases: lease?.holder === 'me' ? { 'dev-integration': lease } : {} })); }
 if (verb === 'release') {
+  if (state.vanished) { log('berth release'); end(0, 'dev-integration: was not held by me'); }
   if (state.keeps) { log('berth release'); end(1, 'berth: the store did not answer'); }
   const mine = lease?.holder === 'me' && lease.claimed_at === Number(args[args.indexOf('--expected-claimed-at') + 1]);
   log('berth release'); if (mine) save({ lease: null }); end(0, 'dev-integration: ' + (mine ? 'released' : 'was not held') + ' by me');
@@ -43,7 +44,8 @@ if (args.includes('--expect')) {
 if (lease && state.back === lease.claimed_at) end(3, 'dev-integration: REFUSED — unconfirmed — override on the record; did:key:z is back, and only a new claim could withdraw it: the expected claim is kept as it is');
 // A silent device is back: berth gives the lease back and claims it anew by itself.
 if (state.anew) { lease = { ...lease, claimed_at: state.anew }; save({ anew: null, lease }); end(0, 'dev-integration: claimed by me claimed_at=' + lease.claimed_at); }
-if (state.fencedOnce) { save({ fencedOnce: 0, slowShow: 6000 }); end(3, 'dev-integration: REFUSED — self-demoted: no head from did:key:z within 570s'); }
+if (state.fencedOnce) { save({ fencedOnce: 0, slowShow: 6000, ...(state.fencedGone ? { lease: null } : {}) }); end(3, 'dev-integration: REFUSED — ' + (state.fencedAs ?? 'self-demoted: no head from did:key:z within 570s')); }
+if (state.loses) { save({ loses: 0, lease: null }); end(3, 'dev-integration: REFUSED — held by did:key:z/you since T'); }
 if (state.deaf) { fs.writeFileSync(state.deaf, String(process.pid)); process.on('SIGTERM', () => {}); setInterval(() => {}, 1000); return; }
 if (state.stall) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, state.stall);
 if (state.failing) { save({ failing: state.failing - 1 }); end(state.failingAs[0], state.failingAs[1]); }
@@ -82,7 +84,7 @@ if (process.argv[4] === 'stands') {
   if (git('rev-parse', value('ref')) !== value('candidate')) no('ref-moved', 'refs/heads/dev is at another commit');
   end(0, { stands: true });
 }
-if (state.moveUnsure) { save({ moveUnsure: state.moveUnsure - 1 }); end(1, { outcome: 'refused', reason: 'halt-view-unknown', why: ['a head is being read'] }); }
+if (state.moveUnsure) { save({ moveUnsure: state.moveUnsure - 1 }); end(1, { outcome: 'refused', reason: state.moveUnsureOf ?? 'halt-view-unknown', why: ['a head is being read'] }); }
 if (state.move === 'refused') end(1, { outcome: 'refused', reason: 'switched-off', why: ['the mode is not on'] });
 if (state.move === 'unknown') end(4, { outcome: 'move-unknown', reason: 'move-unknown', why: ['Git said nothing'] });
 if (state.move === 'halted') end(1, { outcome: 'refused', reason: 'landing-halted', why: ['a stop on peer landing stands: bafyS on did:key:zS: red'] });
@@ -221,7 +223,7 @@ test('a lane that is lost while the hook runs ends the push, and is not claimed 
     const start = Date.now();
     const w = await go({ env: { BERTH_PREPUSH_TTL_S: '6' }, during: async () => { await until(() => existsSync(began)); set({ lease }); } });
     assert.deepEqual([w.code, w.state, tips(), read().lease], [4, 'not-on-forge', [C, A], lease], w.err);
-    assert.match(w.why, /^The lane was lost, so the push was ended: .*(does not hold the lane any more|held by you).*same command again/);
+    assert.match(w.why, /^The lane was lost, so the push was ended: .*(does not hold the lane any more|held by you|this session holds none).*same command again/);
     assert.match(w.lane, /^not held any more/);
     assert.ok(Date.now() - start < 15_000, 'the hook was not waited for');
   }
@@ -311,10 +313,10 @@ test('a move whose end is not known is not followed by a push, and the lane stay
 
 test('a push that fails after the move leaves the lane and names both tips, and a second run finishes it', async t => {
   const { A, C, tree, go, hook, tips, read } = world(t);
-  hook('echo "[pre-push] REFUSED: red" >&2; exit 1');
+  hook('echo "[pre-push] REFUSED: the lane is held by you" >&2; exit 1');
   const w = await go();
   assert.deepEqual([w.code, w.state, w.local, w.forge, asked(w, 'berth release'), read().lease.holder], [4, 'not-on-forge', C, A, 0, 'me']);
-  assert.match(w.why, new RegExp(`did not go through.*this device is at ${C}, and on the forge it is at ${A}. The same command again finishes the landing. dev was not moved back`));
+  assert.match(w.why, new RegExp(`Nothing was pushed: the worktree's hook refused: the lane is held by you.*this device is at ${C}, and on the forge it is at ${A}. The same command again finishes the landing. dev was not moved back`));
   assert.match(w.lane, /^kept until /);
   // A second run that stops early gives nothing back either: dev is still ahead here.
   writeFileSync(join(tree, 'new'), '');
@@ -395,13 +397,13 @@ test('a lane that is lost while epr judges or moves ends the landing there', asy
   early.set({ judging });
   const w = await early.go({ env, during: async () => { await until(() => existsSync(judging)); early.set({ lease: other }); } });
   assert.deepEqual([w.code, w.state, early.tips(), early.read().lease], [3, 'stopped', [early.A, early.A], other], w.err);
-  assert.match(w.why, /^The lane was lost: .*(does not hold the lane any more|held by you)/);
+  assert.match(w.why, /^The lane was lost: .*(does not hold the lane any more|held by you|this session holds none)/);
   const late = world(t);
   const slow = join(late.dir, 'moving');
   late.set({ slow });
   const moved = await late.go({ env, during: async () => { await until(() => existsSync(slow)); late.set({ lease: other }); } });
   assert.deepEqual([moved.code, moved.state, asked(moved, 'hook'), late.tips(), late.read().lease], [4, 'not-on-forge', 0, [late.C, late.A], other], moved.err);
-  assert.match(moved.why, /^The lane was lost: .*(does not hold the lane any more|held by you).* before the push/);
+  assert.match(moved.why, /^The lane was lost: .*(does not hold the lane any more|held by you|this session holds none).* before the push/);
 });
 
 test('a lane that is lost before the push is due is seen without a renewal', async t => {
@@ -596,6 +598,37 @@ test('a push that ran without our own hook is on the forge and is not called lan
   assert.match(readFileSync(join(w.root, '.git/landing/settle.log'), 'utf8'), / unconfirmed dev=\w+ tool=brit reason=ungated held=\d+s released=ok\n$/);
 });
 
+test('a refusal of the worktree\'s hook is told with its reason, and a red gate not with the same command', async t => {
+  for (const [body, why, again] of [
+    ['echo "  Failed: eprfs orchestrator"; exit 1', /Nothing was pushed: the gates of this device failed: eprfs orchestrator\..*ask the steward/, false],
+    ['echo "[pre-push] REFUSED: an earlier one" >&2; echo "[pre-push] REFUSED: the lane is held by you" >&2; echo later; exit 3', /Nothing was pushed: the worktree's hook refused: the lane is held by you\./, true],
+    ['echo "  Not run: another push holds the slot"; exit 1', /Nothing was pushed: the worktree's hook refused: another push holds the slot\./, true],
+    ['echo "[pre-push] REFUSED: red before the gates: doc-cut (above)." >&2; exit 1', /Nothing was pushed: the worktree's hook refused: red before the gates: doc-cut.*ask the steward/, false],
+    ['echo "[pre-push] REFUSED: red" >&2; exit 1', /Nothing was pushed: the worktree's hook refused: red\..*ask the steward/, false],
+    ['echo "[pre-push] RED doc-cut: a document was cut" >&2; exit 1', /Nothing was pushed: a check of this device failed: doc-cut: a document was cut.*ask the steward/, false],
+    ['echo "[pre-push] REFUSED before any gate (4s): it would not be confirmed now." >&2; exit 1', /Nothing was pushed: the worktree's hook refused: it would not be confirmed now/, true],
+    ['echo "it broke" >&2; exit 7', /Nothing was pushed: the worktree's hook ended with 7: .*it broke/, true],
+  ]) {
+    const w = world(t);
+    w.hook(body);
+    const done = await w.go();
+    assert.deepEqual([done.code, done.state, w.tips()], [4, 'not-on-forge', [w.C, w.A]], `${body}: ${done.err}`);
+    assert.match(done.why, why);
+    assert.equal(done.why.includes('he same command again finishes the landing'), again, done.why);
+  }
+});
+
+test('a signal that comes when the forge has the commit is named, and epr is asked all the same', async t => {
+  const w = world(t);
+  const real = process.env.PATH.split(':').map(dir => join(dir, 'brit')).find(existsSync);
+  const once = join(w.dir, 'once');
+  // Just as the forge is read after the push. A stop came as well.
+  w.program(join(w.bin, 'brit'), `#!/bin/bash\ncase " $* " in *' refs ') if [ ! -e '${once}' ] && [ "$(git --git-dir='${w.forge}' rev-parse ${DEV})" = ${w.C} ]; then : > '${once}'; sed -i 's/^{/{"halted":true,/' '${w.file}'; kill -INT $PPID; fi;; esac\nexec '${real}' "$@"\n`);
+  const done = await w.go();
+  assert.deepEqual([done.code, done.state, w.tips(), existsSync(once)], [0, 'landed', [w.C, w.C], true], done.err);
+  assert.match(done.why, /The forge has the commit, and this was heard as well: SIGINT; .*landing-halted/);
+});
+
 test('a push that only notes the first signal, as brit does, sends nothing after a no', async t => {
   const w = world(t);
   const [began, sent] = [join(w.dir, 'began'), join(w.dir, 'sent')];
@@ -608,13 +641,31 @@ test('a push that only notes the first signal, as brit does, sends nothing after
 });
 
 test('a worktree that reaches the forge by settings of its own does not push', async t => {
-  for (const [name, value] of [['core.sshCommand', 'ssh -F other'], ['http.proxy', 'http://other:1'], ['remote.origin.proxy', 'http://other:1']]) {
+  for (const [name, value] of [['core.sshCommand', 'ssh -F other'], ['http.proxy', 'http://other:1'], ['remote.origin.proxy', 'http://other:1'], ['gitoxide.ssh.commandWithoutShellFallback', 'other-ssh']]) {
     const w = world(t);
     git(['config', 'extensions.worktreeConfig', 'true'], { cwd: w.tree });
     git(['config', '--worktree', name, value], { cwd: w.tree });
     const done = await w.go();
     assert.deepEqual([done.code, done.state, w.tips(), asked(done, 'epr')], [3, 'stopped', [w.A, w.A], 0], `${name}: ${done.err}`);
     assert.match(done.why, /does not reach the forge by the same settings/);
+  }
+});
+
+test('a relative path in the way to the forge is refused, and a setting of another remote is not', async t => {
+  for (const command of ['ssh -F ./settings', 'ssh -F settings', '../bin/ssh', 'bin/ssh', 'ssh -F none.conf', "ssh -F 'settings'"]) {
+    const w = world(t);
+    git(['config', 'core.sshCommand', command], { cwd: w.root });
+    const done = await w.go();
+    assert.deepEqual([done.code, done.state, w.tips()], [3, 'stopped', [w.A, w.A]], `${command}: ${done.err}`);
+    assert.match(done.why, /names a relative path/);
+  }
+  for (const command of ['ssh -F /etc/settings -i ~/.ssh/one', 'ssh -F none', 'ssh -i $HOME/.ssh/one -F none', '/usr/bin/ssh']) {
+    const w = world(t);
+    git(['config', 'core.sshCommand', command], { cwd: w.root });
+    git(['config', 'extensions.worktreeConfig', 'true'], { cwd: w.tree });
+    git(['config', '--worktree', 'remote.backup.proxy', 'http://other:1'], { cwd: w.tree });
+    const done = await w.go();
+    assert.deepEqual([done.code, done.state, w.tips()], [0, 'landed', [w.C, w.C]], `${command}: ${done.err}`);
   }
 });
 
@@ -778,6 +829,29 @@ test('a lease that could not be given back is not claimed over', async t => {
   assert.match(w.why, /the store did not answer/);
 });
 
+test('a lease that was gone when it was given back is not claimed over', async t => {
+  const { A, C, go, set, tips } = world(t);
+  set({ lease: { holder: 'me', note: `landing-dev ${C}`, claimed_at: 5, since: Date.now() / 1000, ttl_s: 600 }, fenced: 5, vanished: true });
+  const w = await go();
+  assert.deepEqual([w.code, w.state, asked(w, 'berth claim'), tips()], [3, 'stopped', 1, [A, A]], w.err);
+});
+
+test('a hand claim that another device has won is not called kept', async t => {
+  const { A, go, set, tips } = world(t);
+  set({ lease: { holder: 'me', note: 'by hand', claimed_at: 5, since: Date.now() / 1000, ttl_s: 600 }, loses: 1 });
+  const w = await go();
+  assert.deepEqual([w.code, w.state, w.lane, tips()], [3, 'stopped', 'not held any more: berth gave it back', [A, A]], w.err);
+});
+
+test('a second renewal that the other devices did not hear of does not count either', async t => {
+  const { go, set } = world(t);
+  set({ lease: { holder: 'me', note: 'by hand', claimed_at: 5, since: Date.now() / 1000, ttl_s: 600 }, failing: 2, failingAs: [1, 'dev-integration: renewed here, but the other devices were not told'] });
+  const w = await go({ env: { BERTH_OVERRIDE_POLL_S: '0.05' } });
+  assert.equal(w.state, 'landed', w.err);
+  // Two that nobody heard of, the one that counts, and the last one before the move.
+  assert.equal(w.log.slice(0, w.log.indexOf('epr flow landing move')).filter(entry => entry === 'berth claim').length, 4, w.log.join(', '));
+});
+
 test('a berth that breaks while it names what it can do is not asked for the lane', async t => {
   const { A, go, set, tips } = world(t);
   set({ broken: true });
@@ -851,6 +925,52 @@ test('a lease that berth holds back at a renewal ends the push at once', async t
   const w = await go({ env: { BERTH_PREPUSH_TTL_S: '4' }, during: async () => { await until(() => existsSync(began)); set({ fencedOnce: 1 }); } });
   assert.deepEqual([w.code, w.state, tips()], [4, 'not-on-forge', [C, A]], w.err);
   assert.match(w.why, /self-demoted/);
+});
+
+test('a lane that is lost for good ends the push before berth is asked anything else', async t => {
+  for (const words of ['this claim was given back or replaced while the other devices were asked about it', 'held by did:key:z/you since T', 'refused by did:key:z',
+    "revoked: this device's binding is contested", 'dev-integration frozen pending signed peer agreement and lease drain', 'dev-integration: incomplete lease refusal coverage',
+    'sometimes-on device: ask an always-on peer', 'landing revision changed or is no longer active', 'held by did:key:z/lock-timeout-work since T']) {
+    const { C, A, dir, file, go, hook, set, tips } = world(t);
+    const began = join(dir, 'began');
+    // The lease reads as it was, so only the words of the refusal tell. The next question takes six seconds.
+    hook(`: > '${began}'; until grep -q '"fencedOnce":0' '${file}'; do sleep 0.02; done; sleep 2`);
+    const w = await go({ env: { BERTH_PREPUSH_TTL_S: '4' }, during: async () => { await until(() => existsSync(began)); set({ fencedOnce: 1, fencedAs: words }); } });
+    assert.deepEqual([w.code, w.state, tips()], [4, 'not-on-forge', [C, A]], `${words}: ${w.err}`);
+    assert.ok(w.why.includes(words), w.why);
+  }
+});
+
+test('a refused renewal ends a push that waits to send after the last yes, whatever its words are', async t => {
+  for (const [words, gone] of [
+    ['landing revision changed; release the previous lease and claim again. Ask them, or wait'],
+    ["the override record did not reach this device's channel store (/some/where): it is busy", true],
+    ["revoked: this device's binding is contested"],
+    ['a refusal that nobody has read here'],
+  ]) {
+    const w = world(t);
+    const [began, sent] = [join(w.dir, 'began'), join(w.dir, 'sent')];
+    // As brit does: it runs our hook, waits for others, and sends. The next look at the lease takes six seconds.
+    onPush(w, `cd "$2"; printf 'HEAD ${w.C} ${DEV} ${w.A}\\n' | "\${4#core.hooksPath=}/pre-push" origin '${w.forge}' || exit 1; : > '${began}'; until grep -q '"fencedOnce":0' '${w.file}'; do sleep 0.02; done; sleep 1.5; : > '${sent}'; /usr/bin/env git --git-dir='${w.forge}' update-ref ${DEV} ${w.C}; exit 0`);
+    const done = await w.go({ env: { BERTH_PREPUSH_TTL_S: '4' }, during: async () => { await until(() => existsSync(began)); w.set({ fencedOnce: 1, fencedAs: words, fencedGone: gone }); } });
+    await pause(3500);
+    assert.deepEqual([done.code, done.state, w.tips(), existsSync(began), existsSync(sent)], [4, 'unknown', [w.C, w.A], true, false], `${words}: ${done.err}`);
+    assert.ok(done.why.startsWith('The lane was lost, so the push was ended: ') && done.why.includes(words), done.why);
+  }
+});
+
+test('a push that was ended after the last yes is not called unsent, because the forge can still take it', async t => {
+  const w = world(t);
+  w.hook(HELD);
+  const began = join(w.dir, 'began');
+  mkdirSync(join(w.forge, 'hooks'), { recursive: true });
+  // The forge has everything by now, and works on without the one who sent it.
+  w.program(join(w.forge, 'hooks/pre-receive'), `#!/bin/bash\n(setsid env -u GIT_QUARANTINE_PATH -u GIT_OBJECT_DIRECTORY bash -c "sleep 5; git --git-dir='${w.forge}' update-ref ${DEV} ${w.C}" > /dev/null 2>&1 < /dev/null &)\nsleep 0.2\n: > '${began}'\nsleep 30\nexit 1\n`);
+  const done = await w.go({ during: async child => { await until(() => existsSync(began)); child.kill('SIGINT'); } });
+  assert.deepEqual([done.code, done.state, done.forge], [4, 'unknown', w.A], done.err);
+  assert.match(done.why, /ended by SIGINT.*can have been sent.*Wait some minutes/);
+  assert.match(readFileSync(join(w.root, '.git/landing/settle.log'), 'utf8'), / unconfirmed dev=\w+ tool=brit reason=unknown held=\d+s released=kept\n$/);
+  await until(() => w.tips()[1] === w.C);
 });
 
 test('a program that /proc does not show is ended all the same', async () => {
@@ -967,7 +1087,7 @@ test('a stop that is heard after the last yes and before the commit leaves is na
   w.program(join(w.bin, 'brit'), `#!/bin/bash\n'${real}' "$@"; code=$?\ncase " $* " in *" push origin "*) sed -i 's/^{/{"halted":true,/' '${w.file}';; esac\nexit $code\n`);
   const done = await w.go();
   assert.deepEqual([done.code, done.state, done.lane, w.tips()], [0, 'landed', 'released', [w.C, w.C]], done.err);
-  assert.match(done.why, /had gone out already when this was heard: .*landing-halted/);
+  assert.match(done.why, /The forge has the commit, and this was heard as well: .*landing-halted/);
 });
 
 test('a worktree that pushes to another address is refused before dev moves', async t => {
@@ -984,6 +1104,10 @@ test('a move that epr could not judge for a moment is asked for again', async t 
   w.set({ moveUnsure: 1 });
   const done = await w.go();
   assert.deepEqual([done.state, asked(done, 'epr flow landing move')], ['landed', 2], done.err);
+  const busy = world(t);
+  busy.set({ moveUnsure: 1, moveUnsureOf: 'disk-busy' });
+  const later = await busy.go();
+  assert.deepEqual([later.state, asked(later, 'epr flow landing move')], ['landed', 2], later.err);
 });
 
 test('a hook that is gone when the push comes is named with its cure', async t => {
@@ -1185,7 +1309,7 @@ test('a stop that is heard when the commit is out is told, and a push that stand
   set({ standsOnce: true });
   const w = await go({ env: { LANDING_DEV_ASK_S: '1' } });
   assert.deepEqual([w.code, w.state, tips()], [0, 'already-there', [C, C]], w.err);
-  assert.match(w.why, /had gone out already when this was heard: .*landing-halted/);
+  assert.match(w.why, /The forge has the commit, and this was heard as well: .*landing-halted/);
   const other = world(t);
   other.hook('sleep 1');
   const good = await other.go({ env: { LANDING_DEV_ASK_S: '0.2' } });
@@ -1206,7 +1330,7 @@ test('a question that is still open when the push ends is heard out', async t =>
     w.set({ halted: false, slowStands: 0 });
   } });
   assert.deepEqual([done.code, done.state, w.tips()], [0, 'landed', [w.C, w.C]], done.err);
-  assert.match(done.why, /had gone out already when this was heard: .*landing-halted/);
+  assert.match(done.why, /The forge has the commit, and this was heard as well: .*landing-halted/);
 });
 
 test('a question that epr cannot answer for a moment is asked again', async t => {

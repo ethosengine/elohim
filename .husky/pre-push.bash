@@ -29,6 +29,9 @@
 # so the husky shim (which normally handles this) is not in the call path.
 [ "${HUSKY-}" = "0" ] && { echo "pre-push: HUSKY=0 — skipping all gates"; exit 0; }
 
+# The claim that a landing began with is for this hook alone (phase_l_claim): no gate runs otherwise for it.
+export -n LANDING_LANE
+
 # Treat pipe failures as the pipeline's exit code. -e is intentionally NOT
 # set because many existing gate paths use `command || handle_failure`
 # patterns; -u is unsafe given the optional toolchain vars (NVM_DIR etc.).
@@ -1327,7 +1330,7 @@ phase_l_claim() {
   # which landing-dev.mjs knows a lease of its own again. That program names the claim that its landing began
   # with in LANDING_LANE. Its push goes out under that claim or not at all, so none is given back or made here.
   show=$("$BERTH_BIN" session-show 2>/dev/null) || show=""
-  read -r kept lane whom < <(node -e '
+  read -r kept lane whom < <(LANDING_LANE="${LANDING_LANE:-}" node -e '
     let j = {};
     try { j = JSON.parse(require("fs").readFileSync(0, "utf8")); } catch {}
     const lease = j && j.leases && j.leases["dev-integration"];

@@ -148,7 +148,7 @@ function scriptFor(fx, o = {}) {
   const ref = o.ref ?? "refs/heads/dev",
     local = o.local ?? fx.head,
     after = o.after ?? "echo GATES-RAN; hook_pass";
-  return `set -o pipefail\ndevice_epr(){ echo "$EPR_BIN"; }\nexport HOOK_PID=$$\nZERO_SHA=${ZERO}\nexport HOOK_WORK_TREE='${fx.dir}'\nPUSH_LINES=('refs/heads/feature ${local} ${ref} ${fx.base}')\n${hookBlock()}${phaseLBlock()}${after}\n`;
+  return `set -o pipefail\nexport -n LANDING_LANE\ndevice_epr(){ echo "$EPR_BIN"; }\nexport HOOK_PID=$$\nZERO_SHA=${ZERO}\nexport HOOK_WORK_TREE='${fx.dir}'\nPUSH_LINES=('refs/heads/feature ${local} ${ref} ${fx.base}')\n${hookBlock()}${phaseLBlock()}${after}\n`;
 }
 function envFor(fx, e = {}) {
   return {
@@ -471,6 +471,13 @@ test("a_landing_goes_out_under_the_claim_it_began_with_or_not_at_all", async (t)
     assert.deepEqual([other.status, other.verbs], [1, []], other.out);
     assert.match(other.out, /does not hold dev-integration by the claim that this landing began with/);
   }
+});
+test("the_claim_of_a_landing_is_not_handed_to_what_the_hook_starts", async () => {
+  const top = sliceHook("# Honor HUSKY=0", "# Treat pipe failures");
+  const r = await runBounded("bash", ["-c", `${top}\necho "own:$LANDING_LANE"; bash -c 'echo "gate:\${LANDING_LANE-none}"'`], {
+    cwd: ROOT, timeout: 12000, env: { ...cleanEnv, HUSKY: "", LANDING_LANE: "1001.125" },
+  });
+  assert.equal(r.stdout, "own:1001.125\ngate:none\n", r.stderr);
 });
 test("a_fenced_hand_held_lease_whose_release_fails_refuses_with_the_reason", async (t) => {
   const r = await runBlock(fixture(t), {

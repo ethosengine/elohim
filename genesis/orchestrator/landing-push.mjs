@@ -1,8 +1,9 @@
 // The pre-push hook that landing-dev.mjs puts around the worktree's own one. (Station F3-ready-off.)
 //
 // brit sends nothing unless this ends with 0. It runs <worktree>/.husky/_/pre-push with the same arguments,
-// input and environment, but for LANDING_PUSH and LANDING_LANE, and passes on its output, a signal and its exit. Only when that
-// hook has ended with 0 it asks, in this order, and the first no ends the push:
+// input and environment, but for LANDING_PUSH and LANDING_LANE, and passes on its output, a signal and its exit. When that hook
+// refuses, the line that this program says carries its reason. Only when it has ended with 0 it asks, in this order, and the
+// first no ends the push:
 //   a. did that hook say anything? With HUSKY=0, or without its script, it is silent and has run no gate
 //   b. does brit push the candidate to dev and nothing else, and is the forge at the predecessor? brit looks at
 //      the forge once more before it sends. When the forge has moved since, it refuses, or has nothing to send
@@ -55,7 +56,7 @@ function end(code, text = `the push ends here, with ${code}`, until = Infinity) 
   written().then(() => process.stderr.write(`\n${SAID}${text}\n`, error => leave(error || Date.now() >= until ? code || 1 : code)));
   return new Promise(() => {});
 }
-const no = (why, cure) => end(1, `no: ${[why, cure].filter(Boolean).join('. Next: ').replace(/\s+/g, ' ')}`);
+const no = (why, cure, code = 1) => end(code, `no: ${[why, cure].filter(Boolean).join('. Next: ').replace(/\s+/g, ' ')}`);
 
 /** The exit of the worktree's hook, and what it said. It keeps to the lease of `claimedAt`, and claims no other. */
 function runHook(path, input, claimedAt) {
@@ -85,6 +86,19 @@ function runHook(path, input, claimedAt) {
   });
 }
 
+const CAUSE = 'Read above why. When the cause is the candidate, the same command fails again: ask the steward what becomes of the landing';
+/** What the worktree's hook gave as its reason, and the cure when the same command is not the one. */
+function refusal(code, said) {
+  const last = pattern => said.split('\n').findLast(line => pattern.test(line))?.replace(pattern, '').trim();
+  const red = last(/^\s*Failed: /);
+  if (red) return [`the gates of this device failed: ${red}`, CAUSE];
+  const why = last(/^\[pre-push\] REFUSED(?: before any gate \(\d+s\))?: /) || last(/^\s*Not run: /);
+  const early = !why && last(/^\[pre-push\] RED /);
+  if (early) return [`a check of this device failed: ${early}`, CAUSE];
+  if (/^red\b| is red /.test(why)) return [`the worktree's hook refused: ${why}`, CAUSE];
+  return [why ? `the worktree's hook refused: ${why}` : `the worktree's hook ended with ${code}: ${tail(said) || 'it said nothing'}`, undefined];
+}
+
 let settings;
 try { settings = JSON.parse(process.env.LANDING_PUSH); } catch { /* not started by landing-dev.mjs */ }
 delete process.env.LANDING_PUSH; // The worktree's hook and its gates run as in any other push.
@@ -94,7 +108,8 @@ const stop = stopping.signal;
 
 const input = readFileSync(0);
 const { code, said } = await runHook(join(worktree, '.husky/_/pre-push'), input, claimedAt);
-if (code !== 0 || stop.aborted) await end(code);
+if (stop.aborted) await end(code);
+if (code !== 0) await no(...refusal(code, said), code);
 
 if (!/^\[pre-push\]/m.test(said)) await no("the worktree's hook said nothing, so no gate is known to have run", 'Find out why before the same command runs again');
 
