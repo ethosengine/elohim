@@ -1,9 +1,11 @@
 // What may a landing on a receiving device change? (Station F3-ready-off, rule 5.)
 //
-// Only the documents named here. The list keeps programs, rules and configuration out: those go by the
+// Only the documents named here, a few at a time, and none may go away. The list keeps programs, rules and configuration out: those go by the
 // ordinary push, because a landing is judged by the ones the receiving device already holds. The list
 // says what is allowed, not what is dangerous, because nobody can finish a list of what is dangerous.
 // To allow more, add one line and have it reviewed: does any program run or obey such a file?
+// The backlog is notes that people and agents read. An allowed document may still be shortened or
+// emptied: `doc-cut` in landing-checks.mjs asks about that.
 //
 // An allowed document can still have an effect. Gate tests quote some of these documents, and other
 // files cite them, so a landing can turn a gate red. Whether the gates still pass is not asked here:
@@ -18,9 +20,12 @@ import { git, gitEnv } from './suite-inventory.mjs';
 /** Markdown documents in these directories, or one directory below them, may change. */
 export const ALLOWED_AREAS = Object.freeze([
   'genesis/data/timeline/backlog/',
-  'genesis/docs/superpowers/plans/',
-  'genesis/docs/superpowers/specs/',
 ]);
+
+/** How many documents one landing may change, counted over all of its commits. */
+export const MAX_FILES = 5;
+/** How many bytes the documents may grow in one landing. What one of them loses makes no room for another. */
+export const MAX_GROWTH = 64 * 1024;
 
 // Names without another dot, a space, a quote or an accent: Git, the shell and Python spell them
 // alike, and no hidden or governance directory (`.epr-meta`) fits.
@@ -38,7 +43,13 @@ export function judgePath(path) {
 /** Why one changed entry may not land this way, or null when it may. */
 export function judgeEntry({ path, before, after }) {
   if ([before, after].some(mode => mode && mode !== '100644')) return 'not a plain file on both sides (a link, a submodule pin or an executable)';
-  return judgePath(path);
+  return judgePath(path) ?? (after ? null : 'it is deleted or renamed, and a landing may only add documents and change them');
+}
+
+/** Why this many documents that grow by this many bytes may not land together: no line, or one for each limit. */
+function judgeSize(files, bytes, where) {
+  return [files > MAX_FILES && `${where} ${files} documents, and a landing may change ${MAX_FILES}`,
+    bytes > MAX_GROWTH && `${where} documents that grow by ${bytes} bytes together, and a landing may add ${MAX_GROWTH}`].filter(Boolean);
 }
 
 const OID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
@@ -46,7 +57,7 @@ const OID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 /** The environment every read here uses: no caller GIT_*, no grafts, replacements or system attributes, no transport. */
 export const objectEnv = () => ({ ...gitEnv(), GIT_GRAFT_FILE: '/dev/null', GIT_ATTR_NOSYSTEM: '1', GIT_ALLOW_PROTOCOL: '' });
 
-/** `[{ path, before, after }]`, each side a mode or null, for every entry that differs between the two commits' trees. */
+/** `[{ path, before, after, blobs }]`, each side a mode or null and `blobs` the object ids of both, for every entry that differs between the two commits' trees. */
 export function changedEntries({ root, predecessor, candidate }) {
   for (const oid of [predecessor, candidate]) {
     if (!OID.test(String(oid))) throw new Error(`not a full commit id: ${oid}`);
@@ -59,11 +70,23 @@ export function changedEntries({ root, predecessor, candidate }) {
   if (tokens.pop() !== '' || tokens.length % 2) throw new Error('the tree difference ended inside a record');
   return tokens.flatMap((token, i) => {
     if (i % 2) return [];
-    const head = /^:(\d{6}) (\d{6}) [0-9a-f]+ [0-9a-f]+ [A-Z]\d*$/.exec(token);
+    const head = /^:(\d{6}) (\d{6}) ([0-9a-f]+) ([0-9a-f]+) [A-Z]\d*$/.exec(token);
     if (!head) throw new Error('the tree difference holds a record this reader does not know');
-    const [before, after] = head.slice(1).map(mode => (mode === '000000' ? null : mode));
-    return [{ path: tokens[i + 1], before, after }];
+    const [before, after] = head.slice(1, 3).map(mode => (mode === '000000' ? null : mode));
+    return [{ path: tokens[i + 1], before, after, blobs: head.slice(3) }];
   });
+}
+
+/** The bytes that these allowed entries add: the sum over the documents that grow. */
+function growth(root, entries) {
+  const asked = entries.flatMap(({ before, blobs: [was, is] }) => (before ? [was, is] : [is]));
+  const said = git(['cat-file', '--batch-check=%(objecttype) %(objectsize)'], { cwd: root, env: objectEnv(), input: asked.map(oid => `${oid}\n`).join('') });
+  const sizes = said.split('\n').slice(0, -1).map(line => Number(/^blob (\d+)$/.exec(line)?.[1] ?? NaN));
+  if (sizes.length !== asked.length || sizes.some(Number.isNaN)) throw new Error('the size of a changed document could not be read');
+  return entries.reduce((sum, { before }) => {
+    const was = before ? sizes.shift() : 0;
+    return sum + Math.max(0, sizes.shift() - was);
+  }, 0);
 }
 
 /**
@@ -78,7 +101,9 @@ export function judgePair({ root, predecessor, candidate }) {
   const refused = judge(entries);
   const paths = new Set(entries.map(entry => entry.path));
   const answer = () => ({ entries, paths: [...paths].sort(), refused });
+  if (!refused.length) refused.push(...judgeSize(paths.size, growth(root, entries), 'the pair changes'));
   if (refused.length) return answer();
+  let grown = 0;
   const range = git(['rev-list', '--parents', `${predecessor}..${candidate}`], { cwd: root, env: objectEnv() });
   for (const [commit, ...parents] of range.split('\n').filter(Boolean).map(line => line.split(' '))) {
     const where = `commit ${commit.slice(0, 12)}: `;
@@ -88,7 +113,11 @@ export function judgePair({ root, predecessor, candidate }) {
     }
     const changed = changedEntries({ root, predecessor: parents[0], candidate: commit });
     for (const { path } of changed) paths.add(path);
-    refused.push(...judge(changed, where));
+    const no = judge(changed, where);
+    refused.push(...no);
+    if (!no.length) grown += growth(root, changed);
   }
+  // A text that one commit adds and the next takes away stays in the history, so every commit counts.
+  if (!refused.length) refused.push(...judgeSize(paths.size, grown, 'its commits change'));
   return answer();
 }

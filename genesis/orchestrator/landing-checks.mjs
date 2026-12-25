@@ -8,7 +8,8 @@
 // each: `pass`, `refuse`, or `cannot-run` with its cause. Only a list of passes admits. NEVER and
 // NOT_ASKED name every other check of the push, and why it cannot matter for such a pair.
 //
-// Nothing here reads a checkout's documents, a remote-tracking ref or the network. A check that asks
+// Nothing here reads a checkout's documents or a remote-tracking ref, and only the row `forge-tip` below
+// uses the network. A check that asks
 // Git asks a fresh repository that borrows the objects of `root` and holds none of its refs,
 // configuration or attributes. The compose gate walks files, so the ones it reads are written out there.
 // (Some programs read files of this checkout when they are loaded, .ci-ignore for one: READ_WHEN_LOADED. Only
@@ -36,7 +37,8 @@
 //
 // By hand: node genesis/orchestrator/landing-checks.mjs [--root <repo>] <predecessor> <candidate>
 // prints one JSON object. Exit 0: every row passes. 3: at least one does not. 2: no answer, which is
-// a refusal too. It says nothing about the lane or a stop, and about gates only with --gates. Nothing calls this by default.
+// a refusal too. It says nothing about a stop, about gates only with --gates, and about the lane and the
+// forge only with --ref refs/heads/dev. Nothing calls this by default.
 //
 // With --gates the answer has the form that the admission reads, and no other key:
 //   { answer: "landing-checks@1", predecessor, candidate, mayLand, why: [...],
@@ -46,6 +48,20 @@
 // for the changed paths of the pair and of each commit in it, whatever the checks say. Exit 0 means that
 // every check passes; it says nothing about a gate. An answer that may lack a gate is no answer: exit 2.
 // Nor is one with a closure that names no Rust version, because no pass from a device with Rust can match it.
+// With `--ref <full ref>` before --gates, the answer is for a landing on that ref. For refs/trial/ nothing
+// changes. For refs/heads/dev two more rows follow, asked last, when the pair may land:
+//   lane       the berth lease `dev-integration` is held by the session that asks, all devices agree, and it
+//              has LANE_LEFT_S seconds or more to go
+//   forge-tip  refs/heads/dev of the remote `origin`, read there and then, is the predecessor
+// In this order, because a tip that is read while the lane is held stays the tip as long as every push keeps
+// to the lane. Both are asked once. The caller then locks its flow log, and neither can be asked again under
+// that lock: berth asks epr, which reads that log, and the forge can take many seconds. So the caller relies on
+// this answer, and must run this before it takes the lock. LANE_LEFT_S covers the time from here to the move.
+// A push that goes round the lane, or a lane given up in that time, is not seen; the forge refuses a
+// push of two lines of dev that differ.
+// The session is the one that berth finds: the caller hands its environment on. Whoever can start a
+// program on this device can name another session, so the row keeps sessions apart and proves no person.
+//
 // These are the gates of dev's default push. A device that sets GATE_READ_SELECT=add runs more in its own push.
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -58,6 +74,8 @@ const HERE = import.meta.dirname;
 const TOP = join(HERE, '../..');
 const DIR = 'genesis/orchestrator';
 const REF = 'refs/heads/dev';
+/** The refs a landing may name, as `epr flow landing` takes them. */
+const LANDABLE = /^refs\/(?:heads\/dev|trial\/[A-Za-z0-9][\w-]*)$/;
 
 const pass = (cause = '') => ({ status: 'pass', cause });
 const refuse = cause => ({ status: 'refuse', cause });
@@ -137,10 +155,10 @@ export const NOT_ASKED = Object.freeze({
   'epr-landing': 'an act of the pushing device after its gates; it never refuses',
   'ark-release': 'an act of the pushing device after its gates; it never refuses',
   'handover-record': 'only for a push to refs/heads/self/',
-  'lane-and-flow-store': 'whether berth and the flow store are there to take the lane: it belongs to a push to a shared branch, which landing-move.mjs refuses',
-  'lane-readiness': 'whether the lane would be confirmed now: it belongs to a push to a shared branch, which landing-move.mjs refuses',
-  'gate-stop': 'a stop asked for against the live gate run of a push: a receiver runs no gate, and landing-move.mjs refuses a shared branch',
-  'integration-lease': 'the lease on the lane: it belongs to a push to a shared branch, which landing-move.mjs refuses',
+  'lane-and-flow-store': 'whether berth and the flow store are there to take the lane: with --ref refs/heads/dev the row `lane` asks berth itself and refuses when it cannot answer; no other ref has a lane',
+  'lane-readiness': 'whether a claim on the lane would be confirmed now: with --ref refs/heads/dev the row `lane` asks for one that is confirmed already; no other ref has a lane',
+  'gate-stop': 'a stop asked for against the live gate run of a push: a receiver runs no gate, and a stop on landings is judged by the admission',
+  'integration-lease': 'the lease on the lane: with --ref refs/heads/dev the row `lane` asks for it; nothing here takes it or gives it back, and no other ref has a lane',
 });
 
 /**
@@ -230,6 +248,55 @@ function checkEnv(base, outer) {
   }
   return env;
 }
+
+/** What the lane row runs and reads of this checkout before epr answers it; each is compared with the predecessor's. */
+export const LANE_PROGRAMS = Object.freeze(['genesis/agentic/bin/berth', 'genesis/agentic/agent-runtimes.json',
+  ...['__init__', 'deadline', 'epr_client', 'session'].map(name => `.claude/scripts/_lib/${name}.py`)]);
+const LANE = 'dev-integration';
+/** Between this answer and the end of the move epr reads its log, waits for the lock and holds it for 23 s at most. */
+const LANE_LEFT_S = 120;
+
+/** Whether the session that asks holds the lane. It only reads: it neither takes the lane nor renews it. */
+function laneRow({ root, predecessor, outer }) {
+  requireOwnCode({ root, predecessor, more: LANE_PROGRAMS });
+  // Berth finds the session by these names and by the processes above it, and its store by the last two.
+  const { runtimes } = JSON.parse(readFileSync(join(TOP, 'genesis/agentic/agent-runtimes.json'), 'utf8'));
+  const names = [...runtimes.flatMap(runtime => runtime.sessionEnv), 'ELOHIM_SESSION_ID', 'ELOHIM_SESSION_OWNER_PID', 'ELOHIM_DEVICE_KEY_FILE', 'CLAUDE_CONFIG_DIR'];
+  const { PYTHONPATH, ...env } = { ...checkEnv({ PATH: '/usr/bin:/bin' }, outer), ...Object.fromEntries(names.filter(name => outer[name]).map(name => [name, outer[name]])) };
+  const berth = (...args) => spawnSync(join(TOP, 'genesis/agentic/bin/berth'), args, { cwd: TOP, env, encoding: 'utf8', timeout: 60_000, killSignal: 'SIGKILL', stdio: ['ignore', 'pipe', 'pipe'] });
+  const cure = `the session that lands must hold it: berth claim ${LANE}`;
+  const asked = berth('claim', LANE, '--check');
+  if (asked.status === 3) return refuse(`${tail(asked.stderr)}; ${cure}`);
+  const session = new RegExp(`^${LANE}: effective for (\\S+)\\n$`).exec(asked.stdout)?.[1];
+  if (asked.status !== 0 || !session) return cannot(`${tail(asked.stderr) || `berth gave no answer: ${asked.error?.message ?? asked.signal ?? `exit ${asked.status}`}`}; ${cure}`);
+  const held = berth('who', LANE);
+  let lease;
+  try { lease = held.status === 0 ? JSON.parse(held.stdout) : null; } catch { /* no lease was read */ }
+  if (lease?.holder !== session || !(lease.expires_at === null || Number.isFinite(lease.expires_at))) return cannot(`how long ${session} holds the lane could not be read: ${tail(held.stderr) || tail(held.stdout)}`);
+  const left = lease.expires_at === null ? Infinity : Math.floor(lease.expires_at - Date.now() / 1000);
+  return left >= LANE_LEFT_S ? pass(`held by ${session}`) : refuse(`the lane is held by ${session} for ${left} more seconds, and a landing needs ${LANE_LEFT_S}: claim it again to renew it`);
+}
+
+const FORGE_S = 15;
+
+/** Whether the forge's dev is the predecessor. The remote-tracking ref is not asked, because it says what was once read. */
+function forgeRow({ root, predecessor, outer }) {
+  // The device's own ways to reach the forge are needed: its Git configuration, credentials, proxy and agent.
+  const env = { ...Object.fromEntries(Object.entries(outer).filter(([name]) => !name.startsWith('GIT_'))), PATH: checkEnv({ PATH: '/usr/bin:/bin' }, outer).PATH, GIT_TERMINAL_PROMPT: '0' };
+  const options = { cwd: root, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] };
+  // Without such a remote Git would take the name for a directory.
+  if (spawnSync('git', ['config', '--get', 'remote.origin.url'], options).status !== 0) return cannot('this repository has no remote named origin');
+  // `timeout` ends the helpers that Git starts too, and takes the terminal away from them, so none waits for a password.
+  const r = spawnSync('timeout', ['-k', '2', String(FORGE_S), 'git', 'ls-remote', 'origin', REF], { ...options, timeout: (FORGE_S + 5) * 1000, killSignal: 'SIGKILL' });
+  if (r.status !== 0) return cannot(`the forge could not be read${r.status === 124 ? ` within ${FORGE_S} seconds` : `: ${String(r.stderr ?? '').split('\n').filter(line => line.trim()).slice(0, 2).join(' | ').slice(0, 400) || r.error?.message || `exit ${r.status}`}`}`);
+  // Git gives every ref whose name ends in this one.
+  const tip = r.stdout.split('\n').map(line => line.split('\t')).find(([, name]) => name === REF)?.[0];
+  if (!tip) return cannot(`the forge has no ${REF}`);
+  return tip === predecessor ? pass() : refuse(`the forge's ${REF} is at ${tip.slice(0, 12)}, and this landing builds on ${predecessor.slice(0, 12)}`);
+}
+
+/** The rows that only a landing on dev has, in the order they are asked. */
+export const DEV_ROWS = Object.freeze({ lane: laneRow, 'forge-tip': forgeRow });
 
 /** Makes `repo` a fresh repository that borrows the objects of `root`. `git` is suite-inventory's. */
 function borrow({ git, root, repo, env }) {
@@ -384,12 +451,22 @@ async function gatesFor({ root, predecessor, candidate, paths, outer }) {
   }
 }
 
-/** The answer in the admission's form: the rows of `runChecks` and the gates. It throws where there is no answer. */
-export async function landingAnswer({ root, predecessor, candidate, env = process.env, reviewedForTests }) {
-  const { checked: { ok, rows }, paths, refused } = await checkPair({ root, predecessor, candidate, env, reviewedForTests, more: READ_WHEN_LOADED });
+/**
+ * The answer in the admission's form: the rows of `runChecks`, those of DEV_ROWS when `ref` is dev, and
+ * the gates. It throws where there is no answer.
+ */
+export async function landingAnswer({ root, predecessor, candidate, ref, env = process.env, reviewedForTests }) {
+  if (ref !== undefined && !LANDABLE.test(ref)) throw new Error(`no landing goes to ${ref}: name ${REF} or one name under refs/trial/`);
+  const { checked: { rows }, paths, refused } = await checkPair({ root, predecessor, candidate, env, reviewedForTests, more: READ_WHEN_LOADED });
   const mayLand = refused.length === 0;
   const gates = mayLand ? await gatesFor({ root, predecessor, candidate, paths, outer: env }) : [];
-  return { ok, answer: { answer: 'landing-checks@1', predecessor, candidate, mayLand, why: refused,
+  // Last, because naming the gates can take minutes.
+  if (mayLand && ref === REF) {
+    for (const [check, ask] of Object.entries(DEV_ROWS)) {
+      try { rows.push({ check, ...ask({ root, predecessor, outer: env }) }); } catch (error) { rows.push({ check, ...cannot(String(error?.message || error).split('\n')[0]) }); }
+    }
+  }
+  return { ok: rows.every(row => row.status === 'pass'), answer: { answer: 'landing-checks@1', predecessor, candidate, mayLand, why: refused,
     checks: rows.map(({ check, status, cause }) => ({ name: check, status, detail: cause })), gates } };
 }
 
@@ -399,9 +476,10 @@ if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToP
   try {
     const args = process.argv.slice(2);
     const root = resolve(args[0] === '--root' ? args.splice(0, 2)[1] ?? '' : join(HERE, '../..'));
+    const ref = args[0] === '--ref' ? args.splice(0, 2)[1] ?? '' : undefined;
     const gates = args[0] === '--gates' && Boolean(args.shift());
-    if (args.length !== 2) throw new Error('usage: landing-checks.mjs [--root <repo>] [--gates] <predecessor commit> <candidate commit> (full ids)');
-    const asked = { root, predecessor: args[0], candidate: args[1] };
+    if (args.length !== 2 || (ref !== undefined && !gates)) throw new Error('usage: landing-checks.mjs [--root <repo>] [[--ref <full ref>] --gates] <predecessor commit> <candidate commit> (full ids)');
+    const asked = { root, predecessor: args[0], candidate: args[1], ref };
     const { ok, answer } = gates ? await landingAnswer(asked) : await runChecks(asked).then(answer => ({ ok: answer.ok, answer }));
     out = answer;
     process.exitCode = ok ? 0 : 3;

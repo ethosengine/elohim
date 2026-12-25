@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { scratchDir, scratchRepo } from './landing-fixture.mjs';
-import { ALLOWED_AREAS, changedEntries, judgePair, judgePath } from './landing-judge.mjs';
+import { ALLOWED_AREAS, MAX_FILES, MAX_GROWTH, changedEntries, judgePair, judgePath } from './landing-judge.mjs';
 
-const DOC = 'genesis/data/timeline/backlog/plain.md';
+const AREA = 'genesis/data/timeline/backlog/';
+const DOC = `${AREA}plain.md`;
 
 /** Asks about one change to a small tree. */
 function world(t) {
@@ -13,8 +14,8 @@ function world(t) {
   return { repo, base, judge, ask: changes => judge(repo.commit(base, changes)).refused };
 }
 
-test('documents in the named directories may land, and one directory below them', () => {
-  assert.deepEqual(ALLOWED_AREAS, ['genesis/data/timeline/backlog/', 'genesis/docs/superpowers/plans/', 'genesis/docs/superpowers/specs/']);
+test('backlog documents may land, and one directory below them', () => {
+  assert.deepEqual(ALLOWED_AREAS, ['genesis/data/timeline/backlog/']);
   for (const area of ALLOWED_AREAS) for (const name of ['CLUSTERS.md', '2026-12-24-a_b.md', 'sub-dir/x.md']) assert.equal(judgePath(area + name), null, area + name);
 });
 
@@ -29,17 +30,18 @@ test('everything else is refused', () => {
   // The paths two reviews found missing from the list of dangerous ones.
   for (const path of ['genesis/a2o/src/framework/session.ts', 'elohim/elohim-storage/seam-registry.yaml', 'elohim/sdk/domains/lamad/manifest.json',
     'app/elohim-app/src/test-setup.ts', 'genesis/a2o/features/dataplane/app-delivery-refuses-fast.feature', 'genesis/orchestrator/landing-judge.mjs',
-    '.husky/pre-push.bash', 'genesis/agentic/pool-policy.json', '.eprfs/status/participants/x.jsonl', 'genesis/docs/rust-style-guide.md', 'README.md']) assert.ok(judgePath(path), path);
+    '.husky/pre-push.bash', 'genesis/agentic/pool-policy.json', '.eprfs/status/participants/x.jsonl', 'genesis/docs/rust-style-guide.md', 'README.md',
+    'genesis/docs/superpowers/plans/x.md', 'genesis/docs/superpowers/specs/x.md', 'genesis/data/timeline/chronicle/x.md']) assert.ok(judgePath(path), path);
 });
 
 test('both sides of every change count: a removal, a move, a mode, a link and a pin', t => {
   const { repo, base, judge, ask } = world(t);
   const edit = judge(repo.commit(base, { [DOC]: 'more\n' }));
-  assert.deepEqual(edit, { entries: [{ path: DOC, before: '100644', after: '100644' }], paths: [DOC], refused: [] });
-  assert.deepEqual([ask({ [DOC]: null }), ask({ 'genesis/docs/superpowers/specs/new.md': 'x' })], [[], []]);
+  assert.deepEqual([edit.entries.map(({ blobs, ...entry }) => entry), edit.paths, edit.refused], [[{ path: DOC, before: '100644', after: '100644' }], [DOC], []]);
+  assert.deepEqual(ask({ [`${AREA}new.md`]: 'x' }), []);
   const tool = { oid: repo.run(['rev-parse', `${base}:genesis/orchestrator/tool.mjs`]) };
   const TOOL = 'genesis/orchestrator/tool.mjs: not one of the documents a landing may change this way';
-  assert.deepEqual(ask({ 'genesis/orchestrator/tool.mjs': null, 'genesis/docs/superpowers/plans/tool.md': tool }), [TOOL]);
+  assert.deepEqual(ask({ 'genesis/orchestrator/tool.mjs': null, [`${AREA}tool.md`]: tool }), [TOOL]);
   assert.deepEqual(ask({ 'genesis/orchestrator/tool.mjs': null }), [TOOL]);
   for (const entry of [{ mode: '100755', content: 'plain\n' }, { mode: '120000', content: '../x' }, { mode: '160000', oid: base }]) {
     assert.match(ask({ [DOC]: entry }).join(), /not a plain file on both sides/);
@@ -47,6 +49,48 @@ test('both sides of every change count: a removal, a move, a mode, a link and a 
     const odd = repo.commit(base, { [DOC]: entry });
     assert.match(judge(repo.commit(odd, { [DOC]: null }), odd).refused.join(), /not a plain file on both sides/);
   }
+});
+
+test('a document may not go away: a deletion, and a rename inside the area', t => {
+  const { repo, base, judge, ask } = world(t);
+  const GONE = 'it is deleted or renamed, and a landing may only add documents and change them';
+  assert.deepEqual(ask({ [DOC]: null }), [`${DOC}: ${GONE}`]);
+  const same = { oid: repo.run(['rev-parse', `${base}:${DOC}`]) };
+  assert.deepEqual(ask({ [DOC]: null, [`${AREA}moved.md`]: same }), [`${DOC}: ${GONE}`]);
+  assert.deepEqual(ask({ [DOC]: null, [`${AREA}done/plain.md`]: same }), [`${DOC}: ${GONE}`]);
+  // One that a later commit brings back was away in between.
+  const away = repo.commit(base, { [DOC]: null });
+  assert.deepEqual(judge(repo.commit(away, { [DOC]: 'more\n' })).refused, [`commit ${away.slice(0, 12)}: ${DOC}: ${GONE}`]);
+  assert.deepEqual(ask({ [DOC]: '' }), [], 'an empty document is still there: doc-cut asks about that');
+});
+
+test('a landing changes a few documents, counted over all of its commits', t => {
+  const { repo, base, judge, ask } = world(t);
+  const some = (from, count) => Object.fromEntries(Array.from({ length: count }, (_, i) => [`${AREA}n${from + i}.md`, 'x\n']));
+  assert.equal(MAX_FILES, 5);
+  assert.deepEqual(ask(some(0, 5)), []);
+  assert.deepEqual(ask(some(0, 6)), ['the pair changes 6 documents, and a landing may change 5']);
+  // The sixth one is changed and changed back, so the pair does not show it.
+  const there = repo.commit(base, { ...some(0, 5), [DOC]: 'more\n' });
+  const back = judge(repo.commit(there, { [DOC]: 'plain\n' }));
+  assert.deepEqual([back.entries.length, back.refused], [5, ['its commits change 6 documents, and a landing may change 5']]);
+});
+
+test('the documents of a landing grow by a bounded number of bytes, counted over all of its commits', t => {
+  const { repo, base, judge, ask } = world(t);
+  assert.equal(MAX_GROWTH, 65536);
+  const text = bytes => 'x'.repeat(bytes);
+  const big = repo.commit(base, { [`${AREA}big.md`]: text(100_000) });
+  assert.deepEqual(ask({ [`${AREA}a.md`]: text(MAX_GROWTH) }), []);
+  assert.deepEqual(ask({ [`${AREA}a.md`]: text(MAX_GROWTH + 1) }), ['the pair changes documents that grow by 65537 bytes together, and a landing may add 65536']);
+  assert.match(ask({ [`${AREA}a.md`]: text(40_000), [`${AREA}b.md`]: text(40_000) }).join(), /grow by 80000 bytes together/);
+  // Bytes, not characters. The size of a long document does not count, and what it loses makes no room.
+  assert.match(ask({ [`${AREA}a.md`]: '\u00e9'.repeat(40_000) }).join(), /grow by 80000 bytes together/);
+  assert.deepEqual(judge(repo.commit(big, { [`${AREA}big.md`]: text(100_001) }), big).refused, []);
+  assert.match(judge(repo.commit(big, { [`${AREA}big.md`]: 'x', [`${AREA}a.md`]: text(70_000) }), big).refused.join(), /grow by 70000 bytes together/);
+  // Added by one commit and taken away by the next: it would stay in the history.
+  const there = repo.commit(base, { [DOC]: text(70_000) });
+  assert.deepEqual(judge(repo.commit(there, { [DOC]: 'more\n' })).refused, ['its commits change documents that grow by 69994 bytes together, and a landing may add 65536']);
 });
 
 test('a change that a later commit takes back is still seen, and only plain steps are taken', t => {
