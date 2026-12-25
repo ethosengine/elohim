@@ -271,7 +271,8 @@ Modes:
 
 | Tag | Effect |
 |---|---|
-| `[skip ci]` (or `[ci skip]`, `[no ci]`) | dispatch nothing at all |
+| `[skip ci]` (or `[ci skip]`, `[no ci]`) | dispatch nothing; the next run still compares the range if it holds an untagged commit or work an earlier run owes, except on the first run of a branch or change request, which saves its own commit if it ends without a red result and is not a `MODE=status` run |
+| `[owed:let-go]` | beside `[skip ci]` on the same tip: let that owed range go, so no later run compares it, also when the run could not count what the range holds. Alone it does nothing |
 | `[deploy-only]` | dispatch only `elohim-edge` (plus Genesis unless `SKIP_GENESIS` is set), which skips its build stages and redeploys image tags already in Harbor, the container registry. Webhook runs only |
 | `[reseed]` | Genesis wipes `content.db` and reseeds from scratch. Webhook runs only |
 | `[edge:validate-only]` | dispatch only `elohim-edge`, which skips build and deploy and runs its Dataplane Validation (the `@dataplane` acceptance scenarios) against alpha's live fleet, so measuring does not restart the pods |
@@ -281,6 +282,44 @@ wins over `[deploy-only]` and `[build:*]`, and `[deploy-only]` replaces the
 selected set with edge and Genesis. Before pushing `[edge:validate-only]`, run
 the preflight checks under "Measuring without deploying" in the root
 [CLAUDE.md](../../CLAUDE.md).
+
+**Owed work.** A red run, an aborted run, `MODE=status` and a `[skip ci]` tip can
+leave a range that a later run must still compare. That range can hold an Edge
+build, so a later push of documents alone can roll the alpha fleet. The pre-push
+`fleet-roll` check cannot see it: it reads only the push's own range. Read the
+`[owed]` lines in the orchestrator log. One is printed when a run loads a cut
+that is not the previous run's commit, and one when a run holds the cut; the
+second names the pipelines the run had selected and not delivered, or says that
+it did not work them out. A pipeline that went green below the class the range
+asked for, such as an Edge that only validated, counts as not delivered. When an
+untagged commit under a `[skip ci]` tip is what holds the cut, a `[baseline]`
+line names it.
+
+A run owes work when the cut is behind that run's commit. A commit that is
+already settled can run again and end red; the cut is then that commit, no range
+is left, and nothing is owed. To count the untagged commits, a `[skip ci]` run
+needs the whole range since the previous run. If the shallow clone ends inside
+it, the run fetches the full history once. If the range is still cut short, or
+Git gives no answer, the cut stays.
+
+To let the range go on purpose, push a tip with both `[skip ci]` and
+`[owed:let-go]`; an `[owed]` line prints the range as `LET GO on purpose`. The
+word speaks for the whole range from the cut, so it also counts when the number
+of untagged commits is unknown: read the printed range.
+A red or aborted run and `MODE=status` keep the range whatever the tip says. The
+word drops files, not hashes: a build-process input that no planned run has
+recorded yet is still selected by its hash, but only when an earlier hash of it
+is stored to compare with and the stored build state names a successful commit.
+Without both the changed-file list decides, and the released files are no longer
+in it.
+
+`[edge:validate-only]`, `[deploy-only]`, `[run:…]` and the fixed manual modes also
+move the cut past owed work when their run ends green, and so does an UNSTABLE
+run that delivered nothing for a pipeline, such as one whose job Jenkins does not
+have, Genesis included (backlog rows 321 and 322 of
+`steward-device-arrival-open-items`). No later run compares that range again. A
+third `[owed]` line, `the cut moves past …`, names what was selected and not
+delivered, or says that the run did not work it out.
 
 `[conductor:…]` parameterizes the custom-conductor image build, so a variant can
 be built from a commit message. The tag also dispatches `elohim-conductor`, so
@@ -334,6 +373,7 @@ The opening banner of every orchestrator run prints the run kind on its
 | Tag | Webhook run | Timer run | Manual run |
 |---|---|---|---|
 | `[skip ci]` | honored | honored | honored |
+| `[owed:let-go]`, beside `[skip ci]` | honored | honored | honored in every mode but `status` |
 | `[build:*]` | honored | honored | honored in `auto` mode |
 | `[conductor:…]` | honored | honored | honored in `auto` mode |
 | `[edge:validate-only]` | honored | honored | honored |
@@ -399,7 +439,10 @@ the recovery run produces no usable checkpoint, keep dispatch stopped.
 Each run diffs the commit being built against the global baseline. Plan and
 execute checkpoints retain the input global. A completed post checkpoint for
 `SUCCESS` or `UNSTABLE` advances it to the commit the orchestrator built, so
-the next push does not re-select that range. When the run ends `FAILURE`,
+the next push does not re-select that range. Two kinds of run end green and
+still keep the global they loaded: `MODE=status`, and a `[skip ci]` tip over
+owed work without `[owed:let-go]` (see "Owed work" under
+[Commit-message tags](#commit-message-tags)). When the run ends `FAILURE`,
 `ABORTED`, or `NOT_BUILT`, the global baseline goes back to the one the run
 loaded, so the next run diffs the same range again, plus any new commits, and
 re-selects what failed. A per-pipeline baseline moves to the commit only when

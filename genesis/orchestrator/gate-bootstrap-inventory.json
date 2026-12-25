@@ -145,7 +145,7 @@
     },
     "genesis/orchestrator/fleet-roll-guard.mjs": {
       "mode": "100644",
-      "sha256": "a5294ad89ea0c7b7f8382501ce9910916f7ed5a551db2d92899150130a75c3ac",
+      "sha256": "6670063c5e25d39c88d177b59e2742848f455ed6b7b3c92ae5993f794bb40c3d",
       "site": "relative runtime import from the shared gate bootstrap"
     },
     "genesis/orchestrator/gate-ark.mjs": {
@@ -953,7 +953,7 @@
         "dir": "genesis/orchestrator",
         "workspace": "elohim/eprfs"
       },
-      "interpreter": "Node and Java from the trusted device PATH. The JVM sees only PATH and LANG. The launcher copies the ten pinned jars without manifest Class-Path entries into a private directory in the declared order.",
+      "interpreter": "Node and Java from the trusted device PATH. The JVM sees only PATH and LANG. The fixture starts sh, git and grep from that PATH, only in throwaway repositories inside its private directory and with no user or system Git configuration. The launcher copies the ten pinned jars without manifest Class-Path entries into a private directory in the declared order.",
       "cwd": "The launcher reads its adjacent fixture and Jenkinsfile. The JVM opens their staged copies in a fresh private directory.",
       "cwds": [],
       "cargoCwds": [],
@@ -965,11 +965,11 @@
       "fixtureInputs": {
         "genesis/orchestrator/baseline-recovery-test.groovy": {
           "mode": "100644",
-          "sha256": "e639fc7892e3cef9266df538c800a894eb1db0c50f97cc41a1003feef09f81e6"
+          "sha256": "09b7eb6ffa97a5e0e074cf1c0403b86ffb462771c0af5edf3cec8afffccec18e"
         },
         "genesis/orchestrator/Jenkinsfile": {
           "mode": "100644",
-          "sha256": "f57e8036bcd149f33a10e8d86ff7e250f9e63e7bb4b3bc1143af1d21f12826fe"
+          "sha256": "abc969c4834c3560b9ae9f7a0a79a7273a28226f13a6622b86f8e3160bcdddd0"
         }
       }
     }

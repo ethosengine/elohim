@@ -5599,3 +5599,190 @@ only looks at the file and so does not mark the slot as used; that was not exami
 from the bin-store when its key fits.
 
 **Done when** an eviction of that slot followed by a push does not stop the push, shown by a test.
+
+## Row 325 — a pull request whose first run ended red could never build again (REPAIRED in 44922a8c6, live proof OPEN; owner: ThinkPad; 2026-12-24)
+
+Met on PR 221. Its first orchestrator run compared the last commit only, ended red and saved no comparison commit. The second
+stopped with "no usable checkpoint … supply FORCE_COMMIT", which a push cannot give. The way round was a new branch and a new
+pull request.
+
+- **Cause.** `loadPipelineBaselines` (`genesis/orchestrator/Jenkinsfile`) takes a comparison commit from a red run only when that
+  run had itself loaded it. A red first run has loaded none.
+- **Repair.** `44922a8c6`: a change-request run after the first, with no usable checkpoint, compares the whole request from its merge
+  base with the target branch. It does so only on a whole history, and only while it analyzes, never in the post step. Jobs
+  without `CHANGE_TARGET` behave as before.
+- **Checked** by fixtures in `genesis/orchestrator/baseline-recovery-test.groovy`. GPT-6.3 Astra read two drafts, and its findings
+  on a shallow history and on the wrong node are closed. No outside reader has read the committed version. Two other findings
+  are older than the repair; see row 317.
+- **Not checked.** No live Jenkins run is known to have taken the new path.
+- **Left as it was.** Run 1 still compares the last commit only. If it ends green, the earlier commits of the request are never
+  compared. Today that costs little, because every change request dispatches the Edge pipeline whatever changed
+  (`applyGateOnlyOverride`).
+
+**Done when** a pull request whose first run ended red builds on its second push, with a log line that says "comparing the
+whole change request".
+
+## Row 317 — an orchestrator run that dispatches nothing moved its record forward (REPAIRED by the change that carries this row, live proof OPEN; owner: ThinkPad; 2026-12-24)
+
+Two of these were found by GPT-6.3 Astra while it reviewed the repair in row 325, the third by a later reviewer. The production
+methods show all three in fixtures. This row does not claim that any was seen on the live dev job.
+
+- **`[skip ci]` after a red run.** The skipped run ended green and moved the comparison commit past the red run's work.
+- **`MODE=status`.** It moved the comparison commit, and it also saved the new build-process hashes.
+- **`[skip ci]` over a waiting push.** Checkout takes the branch tip. An ordinary push that still waited in the queue was
+  dropped when a skipped push landed on top of it. No run had to be red, and no log line said it.
+
+**What is in force now** (`archivePipelineBaselines`, `noteSkippedRange`, `runBuildGraph`):
+
+- `MODE=status` saves neither the comparison commit nor the hashes.
+- `[skip ci]` lets go only of commits that carry the tag themselves, and only when no earlier run owes work. Otherwise the next
+  run compares the whole range, the tagged commits too. The log names the untagged commits that hold it, at most five.
+  The first run of a branch or change request is the exception: it saves its own commit if it ends without a red result and is
+  not a `MODE=status` run, and it says so.
+- "An earlier run owes work" means that the comparison commit is behind that run's commit. A settled commit that runs again and
+  ends red leaves no range, so nothing is owed then, also with `FORCE_COMMIT` or a fixed mode.
+- The untagged commits are counted only on a whole range. Checkout takes 200 commits, and a boundary inside the range hides what
+  lies behind it, also when one side of a merge reaches the previous run's commit. The run then fetches the full history once. If
+  the range is still cut short, or Git gives no answer, the comparison commit stays.
+- `[owed:let-go]` beside the skip tag on the same tip lets the owed range go on purpose, and an `[owed]` line prints that range.
+  It speaks for the whole range from the comparison commit, so it also counts when the number of untagged commits is unknown.
+  Alone it does nothing. It does not settle a red run, an aborted run or `MODE=status`.
+- The log names what is owed, in `[owed]` lines: when a run loads a comparison commit that is not the previous run's own, and
+  when a run holds one. The second line names the pipelines this run had selected and not delivered, or says that the run did
+  not work them out. A pipeline sent below the class the range asked for, such as an Edge that only validated, is named too. A
+  third line says when a run settles a range without building all of it (rows 321 and 322).
+- The lines leave out what this job never sends: the orchestrator itself, and off `dev` and `main` every pipeline but Edge.
+
+**Limits.**
+
+- Owed work can hold an Edge build, so a later push of documents can roll the alpha fleet. The pre-push `fleet-roll` check
+  reads only the push's own range and does not see it. Read the `[owed]` lines before such a push.
+- The repair restores changes that source patterns select. **A change that is only a build-process input is still lost after a
+  red run:** row 320.
+- After a force-push, a held commit that can no longer be fetched stops every automatic run with "unreachable after fetching".
+  `FORCE_COMMIT` is the way out. Read from the code, not run.
+- A first run in `MODE=status` saves no comparison commit, so the second run stops and asks for `FORCE_COMMIT`. A change request
+  starts from its merge base instead. This is kept on purpose, with a fixture: a status run never settles work.
+- The count of untagged commits starts at the previous run's `GIT_COMMIT_FULL`, read through `buildVariables`. That a live run
+  returns it is assumed. If it does not, every `[skip ci]` after the first run holds, and more is built than needed.
+- How long the full fetch takes on the live job is not measured. It runs only when the clone ends inside the range.
+
+**Done when** a live `[skip ci]` run that follows a green run, with only tagged commits, logs `[baseline:post] archived` with
+its own commit, and a live run after a red one prints the `[owed]` line with the right range.
+
+## Row 33, delta (2026-12-24): a skipped tip no longer drops the commits under it
+
+This corrects the last of the "three behaviours of CI itself" in the delta of 2026-11-19. A `[skip ci]` tip moves the baseline
+only when every commit since the previous run carries a skip tag and no earlier run owes work, or when the tip also says
+`[owed:let-go]`. A green `[edge:validate-only]` tip still moves it past every commit under it (row 321).
+
+The `fleet-roll` check has a limit to know. It reads only the push's own range, so it does not see work that a red run, a status
+run or a skipped tip left behind. That work can hold an Edge build and go out with a later push of documents. The check's text
+now says so, and the orchestrator log names the range in its `[owed]` lines. This restores changes that source patterns select.
+A change that is only a build-process input is still lost after a red run (row 320).
+
+## Row 226, delta (2026-12-24): stale digest pins cost two more release rounds (OPEN; owner: unassigned)
+
+Two release rounds were lost on 2026-12-24 to a pin that a change had not moved. Row 245 lost a push of 2,329 s to the same
+thing on 2026-12-11 and proposed the cure. It is still not made: `gate-preflight.mjs` names neither file that holds the pins.
+
+- `genesis/orchestrator/gate-bootstrap-inventory.json` holds 109 `sha256` pins, and more under other field names such as
+  `bodySha256` and `fileSha256`. A cure must cover all of them.
+- `genesis/orchestrator/gate-recipe-key.mjs` holds more, written into the code. Among them are those of the suite runner and its
+  list (beside `NAMED_SUITE`), so adding a test to `suite-reads.json` moves one. The inventory test alone may not name these.
+
+Two cures, and the first is enough: the preflight compares each pin with the pushed commit's bytes and names every stale one in
+seconds; or one command rewrites them. A command that rewrites must print what it changed, because a pin stands for a review.
+
+**Done when** a push with one stale pin in either file is refused before the first gate, and the line names the file and the pin.
+
+## Row 318 — brit: a `switch` that was cut off could be neither continued nor aborted (OPEN; owner: brit; 2026-12-24)
+
+Seen once on ThinkPad and not reproduced. The brit version in use at the time was not recorded; the cause below was read in
+0.4.3. A 100 s time limit killed `brit switch` in the middle of its work. A program that only reads the tree then refreshed the
+file times kept in the index. After that `--continue` and `--abort` both refused with `foreign metadata state at …/index`,
+while `--status` still said "abort available".
+
+- The entries of the index (path, mode, object id, stage) were the same as those recorded. Only the kept file times differed.
+- Writing the recorded index bytes back made `--abort` work, and the tree was exactly as before.
+- Cause, read in brit 0.4.3 (`8cc1150df`, `gitoxide-core/src/repository/switch/linux/mod.rs:2115`): recovery compares the whole file,
+  byte for byte, with the recorded state.
+- The switch journal was 67 MB. File bytes in it are written as a JSON list of numbers (`State::File`, same file).
+
+Idea: compare the index by its entries when recovering, or let the refusal name the cure above. Store the bytes beside the
+journal and not inside it. Rows 5 (delta 2) and 288 are other cases of a brit journal that got in the way.
+
+Until then: never run `brit switch` under `timeout` or any other time limit.
+
+**Done when** a brit test kills a switch, refreshes the index's file times and then aborts cleanly, and `--status` offers only what
+will work.
+
+## Row 319 — the gate Jenkins comparison may never be read in a large push (OPEN; owner: unassigned; push-gate-pays-once/CD-jenkins-shadow, 2026-12-24)
+
+After each gate's reuse decision, the runner can compare the result with a Jenkins run of the same gate. It only prints. It shares
+one budget with the read-shadow, 15 s for the whole push by default (`GATE_READ_SHADOW_BUDGET_MS`; `readShadowPushBudget` in
+`genesis/orchestrator/gate-runner.mjs`). Whatever the earlier gates spend is gone when the gate with a Jenkins result has its turn.
+
+Seen in the landing of `84ea91c6f` (Shem; `genesis/a2o/reports/recovery/jenkins-shadow/landing-84ea91c6f-shem.txt`, on ThinkPad, not
+in git):
+
+- **In the push**, doorway read `observation unavailable (read failed or budget exhausted)`, and its next line said the 15,000 ms
+  were `exhausted in jenkins`. The log kept there has only the doorway lines, so it does not show which gates spent them.
+- **In a run of doorway alone** afterwards, the comparison had its turn and read `no harvested Jenkins note`. The read-shadow of that
+  one gate then used up the rest of the 15 s. So one gate can spend a whole push's budget.
+
+This landing could not have matched in any case: Jenkins had run `af2dcbdbb`, and a note counts only for its exact commit. That large
+pushes always end this way is a fear from one landing, not a measurement.
+
+Two cures. Give the comparison its own small budget for each gate, as `GATE_GRADE` has (`gradeBudget`, same file), or read it for
+all gates before the slower shadow starts. The first is the smaller change. Until then, a landing that is meant to show the
+comparison carries `GATE_READ_SHADOW_BUDGET_MS=60000`; that this is enough has not been tried.
+
+**Done when** in a push of at least ten gates with default settings the doorway comparison finishes its read, and the seconds it added
+are written here. Any finished answer counts, `no harvested Jenkins note` too; `observation unavailable` does not. A real match with a
+Jenkins result belongs to station CD-jenkins-shadow, not to this row.
+
+## Row 320 — a red or aborted orchestrator run loses build-process-only changes (OPEN; owner: unassigned; 2026-12-24)
+
+The comparison commit is held after such a run, but `runBuildGraph` has already archived the hashes of its own commit when it
+planned. With a stored hash the file list is not consulted (`build-graph.groovy`, the loop that compares `previousHash`), so the
+next run finds the hash equal and does not select the pipeline. The real `build-graph.groovy` functions showed this for a change
+to an Edge Jenkinsfile alone. The repair in row 317 does not cover it, and an `[owed]` line can name a pipeline that the next run
+then does not select.
+
+Of the 33 build-process references in the CI steps, 30 are not covered by the same step's source patterns, so this is the usual
+case. Another changed source in the range can still select the pipeline.
+
+Do not hold all hashes: an Edge build that went green in the red run would be selected again and roll the fleet again. Idea, not
+tried: when post holds the comparison commit, put back the loaded hashes only for steps whose pipeline has no record at the run's
+own commit. Until then, name the pipeline with a build tag on the next push.
+
+**Done when** a fixture changes only a build-process file, ends red, and the next run selects that pipeline, while a pipeline that
+went green in the red run is not selected.
+
+## Row 321 — a run with a fixed or smaller set moves the whole comparison commit (OPEN; owner: unassigned; 2026-12-24)
+
+This holds for `rebuild-*`, `genesis-only`, `[edge:validate-only]`, `[deploy-only]` and `[run:…]` when the run ends green. The manual
+modes never compare the range, and the tags drop selected work, but the record then says that the range is settled. An ordinary
+push that waited in the queue under such a tip is dropped too. Holding the commit there would change levers that operators use,
+so it needs its own decision.
+
+Until then the loss is visible: the log prints `[owed] the cut moves past …`, with the pipelines that were selected and not
+delivered. The manual modes and `FORCE_COMMIT` cannot name them, and the line says that.
+
+One more case is not covered. A pipeline that went green in a validating run gets that run's commit as its own record
+(`recordPipelineResult` does not look at the run class). If the run as a whole ends red, the `[owed]` line names the pipeline, but
+the already-built filter of the next run can read that record as a build and drop it. Read from the code, not run.
+
+**Done when** the peers have decided which of these may move it, and `baseline-recovery-test.groovy` has a case for each.
+
+## Row 322 — an UNSTABLE run that delivered nothing for a pipeline does not select it again (OPEN; owner: unassigned; 2026-12-24)
+
+When a job is missing in Jenkins, or a deploy is refused, `recordPipelineResult` holds only that pipeline's own record. A missing
+Genesis job goes the same way since the change that carries this row; before, it was recorded as delivered, in a green run. The plan
+reads only the shared comparison commit, and an UNSTABLE run moves that. The pipeline's own record is used to drop work, not to
+add it, so the comment "hold the baseline so the next push re-selects it" is not true there. The App's readiness refusal is
+covered by its own `pendingDeploy` pass. Read from the code and shown for the UNSTABLE case in a fixture, not seen live. The
+`[owed] the cut moves past …` line now names such a pipeline when the range had selected it. It is still not built again.
+
+**Done when** a fixture has a refused Edge deploy in an UNSTABLE run, and the next run selects Edge again.
