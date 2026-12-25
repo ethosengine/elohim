@@ -41,7 +41,11 @@ Given(
         device.id = peerId;
       })
     );
-    assert.equal(new Set(this.devices.map(device => device.id)).size, this.devices.length);
+    const shared = this.devices.filter((device, at) =>
+      this.devices.some((other, index) => index !== at && other.id === device.id)
+    );
+    const names = shared.map(device => device.name).join(', ');
+    assert.equal(names, '', `these devices state the same ID: ${names}`);
   }
 );
 

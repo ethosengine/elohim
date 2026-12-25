@@ -474,6 +474,8 @@ fn checks_pass(request: &LandingRequest<'_>) -> Result<(Vec<String>, Vec<Gate>),
 }
 
 pub(in crate::flow) mod command;
+mod hold;
+mod mode;
 mod programs;
 #[cfg(test)]
 mod tests;

@@ -24,7 +24,8 @@
 // A check that cannot run is REFUSED on a dev or main push and WARN otherwise, saying what failed.
 //
 // COST. One `git diff --numstat` of the two ends, then line counts only for files with more than
-// 100 removed lines (removed >= before - after, so no other file can trip).
+// 100 removed lines (removed >= before - after, so no other file can trip) and for a document
+// whose lines git does not count because it takes the file for binary.
 
 import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
@@ -105,7 +106,10 @@ export function generatedMatcher(attributes) {
 
 // ── Pure judgement ──────────────────────────────────────────────────────────
 
-/** Paths a numstat -z listing names: [{ removed, path, oldPath }], binary and unscoped files dropped. */
+/**
+ * Paths a numstat -z listing names: [{ removed, path, oldPath }]. Git counts no lines (`-`) of a file with a
+ * NUL, or one that an attribute hides from a diff. That is Infinity here, so its lines are counted at both ends.
+ */
 export function parseNumstat(text) {
   const parts = String(text).split('\0');
   const out = [];
@@ -115,8 +119,7 @@ export function parseNumstat(text) {
     let path = m[3];
     let oldPath = m[3];
     if (path === '') { oldPath = parts[i + 1]; path = parts[i + 2]; i += 2; }
-    if (m[2] === '-') continue;
-    out.push({ removed: Number(m[2]), path, oldPath });
+    out.push({ removed: m[2] === '-' ? Infinity : Number(m[2]), path, oldPath });
   }
   return out;
 }

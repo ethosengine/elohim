@@ -51,9 +51,9 @@ test('pure: a cut is under half AND at least 100 lines fewer', () => {
   assert.equal(isCut(200, 100), false, 'exactly half is not under half');
 });
 
-test('pure: numstat -z parsing pairs renames and drops binaries', () => {
+test('pure: numstat -z parsing pairs renames, and what Git counts no lines of may be a cut of any size', () => {
   const text = '3\t200\ta.md\0-\t-\timg.png\0' + '0\t150\t\0old.md\0new.md\0';
-  assert.deepEqual(parseNumstat(text), [{ removed: 200, path: 'a.md', oldPath: 'a.md' }, { removed: 150, path: 'new.md', oldPath: 'old.md' }]);
+  assert.deepEqual(parseNumstat(text), [{ removed: 200, path: 'a.md', oldPath: 'a.md' }, { removed: Infinity, path: 'img.png', oldPath: 'img.png' }, { removed: 150, path: 'new.md', oldPath: 'old.md' }]);
 });
 
 test('pure: .gitattributes linguist-generated, last match wins, basename or anchored', () => {
@@ -129,6 +129,18 @@ test('under half is required, and at least 100 lines fewer', (t) => {
   const base = commit({ 'a.md': doc(150), 'b.md': doc(90) }, 'base');
   const tip = commit({ 'a.md': doc(80), 'b.md': '' }, 'shrink');
   assert.deepEqual(dev(dir, tip, base), []);
+});
+
+test('a document that Git takes for binary is counted all the same', (t) => {
+  const { dir, git, commit } = repo(t);
+  const base = commit({ [BACKLOG]: doc(1500), 'img.png': `${doc(1500)}\0` }, 'start');
+  const why = tip => dev(dir, tip, base).map(row => [row.level, /falls from [\d,]+ to [\d,]+ lines/.exec(row.why)[0]]);
+  const cut = commit({ [BACKLOG]: 'x\0\n', 'img.png': '\0' }, 'docs: tidy');
+  assert.match(git('diff', '--numstat', base, cut), /^-\t-\t.*items\.md$/m);
+  assert.deepEqual(why(cut), [['REFUSED', 'falls from 1,500 to 1 lines']]);
+  assert.deepEqual(why(commit({ [BACKLOG]: `${doc(1500)}\0` }, 'one byte more')), []);
+  // An attribute of the checkout that hides a document from the difference hides no cut.
+  assert.deepEqual(why(commit({ [BACKLOG]: 'x\n', '.gitattributes': '*.md -diff\n' }, 'docs: tidy')), [['REFUSED', 'falls from 1,500 to 1 lines']]);
 });
 
 test('a deleted file and a renamed-and-unchanged file are clear; a renamed-and-cut file is REFUSED', (t) => {

@@ -76,10 +76,11 @@
 // switched off. A reference-transaction hook that Git's configuration names cannot be, so with one there
 // nothing is moved; one that is configured after that look is not seen. The full form does run the hooks, and
 // takes any Git.
-// A normal stop (SIGTERM) moves nothing when this process has taken it before its last look, right before
-// the commit is sent. One that comes in that last instant, or later, changes nothing. In every case
+// A normal stop (SIGTERM), Ctrl-C (SIGINT) and a terminal that goes away (SIGHUP) are all one: each moves
+// nothing when this process has taken it before its last look, right before the commit is sent. One that comes in that last instant, or later, changes nothing. In every case
 // this ends only after its Git has ended, so whoever waited for it finds no lock file, and no move that
-// is still on its way. Do not kill it outright: what Git does then is seen by nobody.
+// is still on its way. The answer is printed as ever and says whether the ref moved. The Git that moves it runs
+// in a session of its own, because a terminal gives Ctrl-C to every process of its group. Do not kill it outright: what Git does then is seen by nobody.
 // A stop in the first moments, before Node runs this file, ends it with no answer and no exit code. No Git
 // was started then, but the caller cannot tell. So no answer always means `unknown`: look at the branch.
 import { spawn, spawnSync } from 'node:child_process';
@@ -114,9 +115,12 @@ const parsed = text => { try { return JSON.parse(text); } catch { return null; }
 const cleanEnv = () => ({ ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('GIT_') && name !== 'EPR_BIN')),
   PATH: String(process.env.PATH ?? '').split(':').filter(isAbsolute).join(':') || '/dev/null', GIT_NO_REPLACE_OBJECTS: '1' });
 
-/** One `git update-ref` transaction. If its input ends before `commit`, Git gives it up. `settings` come before the command. */
-function openTransaction(root, env, settings = []) {
-  const git = spawn('git', [...settings, 'update-ref', '-m', 'landing-move', '--no-deref', '--stdin'], { cwd: root, env, timeout: 60_000 });
+/**
+ * One `git update-ref` transaction. If its input ends before `commit`, Git gives it up. `settings` come before the
+ * command. With `detached`, a stop that a terminal gives to this whole process group does not reach that Git.
+ */
+function openTransaction(root, env, settings = [], detached = false) {
+  const git = spawn('git', [...settings, 'update-ref', '-m', 'landing-move', '--no-deref', '--stdin'], { cwd: root, env, timeout: 60_000, detached });
   let said = '';
   git.stderr.on('data', text => { said += text; });
   git.stdin.on('error', () => {}); // Git ended first; the missing answer shows it.
@@ -282,7 +286,7 @@ export async function moveRef({ root, ref, predecessor, candidate, stop }) {
   const hook = namedHook(root, env);
   if (hook) return branch.refuseNow(hook);
   // A hook could wait for the lock that the caller holds, and nothing here could end that.
-  const change = openTransaction(root, env, ['-c', 'core.hooksPath=/dev/null']);
+  const change = openTransaction(root, env, ['-c', 'core.hooksPath=/dev/null'], true);
   try {
     const no = await branch.lock(change);
     if (no) return no;
@@ -363,7 +367,7 @@ if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToP
     const picked = { ...Object.fromEntries(names.map(name => [name, values[name]])), root: resolve(values.root ?? join(import.meta.dirname, '../..')) };
     const stopped = new AbortController();
     // Every one is taken, or a second would end this before its Git.
-    if (alone) process.on('SIGTERM', () => stopped.abort());
+    if (alone) for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(signal, () => stopped.abort());
     out = await (alone ? moveRef({ ...picked, stop: stopped.signal }) : move(picked));
     process.exitCode = { refused: 3, unknown: 4 }[out.state] ?? 0;
   } catch (error) {

@@ -32,8 +32,8 @@ fn terms() -> Terms {
         issuer: ISSUER.into(),
         lander: LANDER.into(),
         git_ref: DEV.into(),
-        valid_from: at("2026-01-01T00:00:00Z"),
-        valid_until: at("2026-01-31T00:00:00Z"),
+        valid_from: at("2026-01-15T00:00:00Z"),
+        valid_until: at("2026-01-16T00:00:00Z"),
     }
 }
 

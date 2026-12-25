@@ -26,6 +26,7 @@ import {
   GATE_STOPPED_EXIT,
   GATE_SLOT_BUSY_EXIT,
   oracleMode,
+  preflightRefuses,
   projectsForChanges,
   publishCarried,
   readShadowPushBudget,
@@ -4676,6 +4677,29 @@ test('a carried household measurement asks the household just before its recipe,
   // No other measurement asks, and a run of its own leaves the question to its launcher.
   assert.deepEqual(go({ missing: ['household-fixture'] }, { name: 'measure-build-forecast' }).steps, ['recipe /house']);
   assert.deepEqual(go({ missing: ['household-fixture'] }, { kind: 'local' }).steps, ['recipe /house']);
+});
+
+test('a confinement check that is refused only in the preflight of a carried run does not make its run red', () => {
+  const refused = { check: 'measure-view', level: 'REFUSED', why: 'the probe ended with SIGTERM' };
+  const other = { check: 'submodules', level: 'REFUSED', why: 'brit is not checked out' };
+  const ask = (rows, carryStage) => {
+    let printed = '';
+    const live = [];
+    const red = preflightRefuses({ carryStage, run: onRow => { rows.forEach(onRow); return rows; }, write: line => { printed += line; }, live: row => live.push(row.check) });
+    return { red, printed, live };
+  };
+  const carried = ask([refused], '/stage.json');
+  assert.deepEqual([carried.red, carried.live], [false, []], 'the check before the recipe decides, and it stages a not-run');
+  assert.match(carried.printed, /measure-view.*the probe ended with SIGTERM/, 'the refusal is still printed');
+  assert.match(carried.printed, /asked again just before the recipe/);
+  // Controls: an ordinary run stays red on it, and any other refusal stays red in a carried run too.
+  assert.deepEqual([ask([refused], null).red, ask([refused], null).live], [true, ['measure-view']]);
+  assert.deepEqual([ask([refused, other], '/stage.json').red, ask([refused, other], '/stage.json').live], [true, ['submodules']]);
+  assert.equal(ask([{ check: 'measure-view', level: 'ok' }], '/stage.json').red, false);
+  // The runner itself asks its preflight through this function and nowhere else.
+  const source = readFileSync(join(ROOT, 'genesis/orchestrator/gate-runner.mjs'), 'utf8');
+  assert.equal(source.split('runPreflight({').length, 2);
+  assert.match(source, /preflightRefuses\(\{ carryStage,\s+run: onRow => runPreflight\(\{/);
 });
 
 test('a carried measurement is published only when its receipt names the view of the commit that was keyed', t => {

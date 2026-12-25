@@ -24,7 +24,8 @@
 // check can only warn.
 //
 // LIMITS. Not seen: an Edge step left stale by an earlier landing (CI diffs from its stored
-// baseline, which a failed run holds back, Jenkinsfile:217-224, :1450); CI's stored build-process
+// baseline, which a red run, MODE=status or a skip tip over owed work holds back; see
+// archivePipelineBaselines), so a push that selects nothing here can still roll the fleet; CI's stored build-process
 // hashes (a referenced file in the range reads as stale even when the hashed function did not
 // change); CI's already-built filter (:1725-1764), which can drop a pipeline, including a
 // validate-only Edge that [deploy-only] then re-adds as build. A pre-push hook older than the
@@ -47,10 +48,12 @@
 // - Tags: the orchestrator and Edge read ONE message, the tip's (orchestrator :2652, Edge :2552).
 //   Effective order, highest first:
 //   1. [skip ci] / [ci skip] / [no ci] (:2657) sets SKIP_CI; nothing is dispatched (:2758, :2786,
-//      :2877, :2927). The post block still archives baselines and a green run advances __global__
-//      to that tip (:204-230, :3512), so the next run's diff starts past the push. A later change
-//      that selects the same pipeline still builds its bytes; a failed or aborted run keeps the
-//      old baseline (:217-224).
+//      :2877, :2927). The post block still archives baselines (archivePipelineBaselines). A green
+//      run advances __global__ to that tip only when every commit since the previous run carries
+//      a skip tag and no earlier run owes work, when the tip also says [owed:let-go], or on a
+//      branch's first run (never in MODE=status); then a later change that selects the same
+//      pipeline still builds its bytes. Otherwise, and after a failed or aborted run, the old baseline stays and the next
+//      run compares the range.
 //   2. [edge:validate-only] (:2711) dispatches elohim-edge alone (:2841-2844) as verify (:1286),
 //      over [build:edge] and [deploy-only]; Edge runs it validate-only (Edge :2551-2568).
 //   3. [deploy-only] (webhook-gated, :2722-2726): the dispatch becomes Edge (and Genesis)
@@ -106,7 +109,10 @@ const MANIFEST = 'build-manifest.json';
 // build-graph.groovy:27 — `find … -not -path '*/<dir>/*'` for each of these.
 const CI_SKIPPED_DIRS = new Set(['node_modules', '.superpowers', '.claude', 'local-dev']);
 const BUFFER = 64 * 1024 * 1024;
-const BASELINE = "once the run ends green, the next run's diff starts past this push; a later change that selects the same pipeline still builds these bytes; a failed or aborted run keeps the old baseline";
+// Owed work is outside what this check reads, so its words say so (the orchestrator log names the range).
+const OWED = "this check reads only this push's own range, so it does not see what earlier runs still owe: a later push of any files can build that and roll the Edge fleet (read the [owed] lines in the orchestrator log)";
+const BASELINE = `once the run ends green, the next run's diff starts past this push; a later change that selects the same pipeline still builds these bytes; a failed or aborted run keeps the old baseline; ${OWED}`;
+const SKIP_BASELINE = `the next run's diff starts past this push only if every new commit carries a skip tag and no earlier run owes work, or if the tip also says [owed:let-go]; otherwise the next run compares it, even one started by a push of documents (a branch's first run saves its own commit unless it ends red or is a MODE=status run); a failed or aborted run keeps the old baseline; ${OWED}`;
 const short = sha => String(sha ?? '').slice(0, 12);
 const isZero = sha => /^0+$/.test(String(sha ?? ''));
 const isDeploying = branch => DEPLOYING_BRANCHES.includes(branch);
@@ -367,7 +373,7 @@ export function evaluateRef({ target, walked, tip = '', declaredBy = null, mode 
   const inputs = edgeText(p);
   if (p.skipTag) {
     if (p.buildSteps.length) {
-      add(row(CHECK, 'WARN', `the tip's ${p.skipTag} dispatches nothing for this ${where}, so the Edge build inputs it carries (${inputs}) are not built by this run; ${BASELINE}`,
+      add(row(CHECK, 'WARN', `the tip's ${p.skipTag} dispatches nothing for this ${where}, so the Edge build inputs it carries (${inputs}) are not built by this run; ${SKIP_BASELINE}`,
         `push them under a tip without the skip tag (with ${ROLL_TAG} if the selection is meant)`));
     } else if (p.edge) {
       add(row(CHECK, 'ok', `the tip's ${p.skipTag} dispatches nothing for this ${where}; its Edge inputs feed validation only`));
@@ -399,7 +405,7 @@ export function evaluateRef({ target, walked, tip = '', declaredBy = null, mode 
   if (p.skipTag && deploying) {
     const names = walked.pipelines.map(x => x.name).filter(name => dispatchable(walked.meta, name));
     if (names.length) {
-      add(row(SKIP_CHECK, 'WARN', `the tip's ${p.skipTag} dispatches none of ${names.join(', ')}, which this ref's paths select; ${BASELINE}`,
+      add(row(SKIP_CHECK, 'WARN', `the tip's ${p.skipTag} dispatches none of ${names.join(', ')}, which this ref's paths select; ${SKIP_BASELINE}`,
         "move the skip tag to a tip whose paths select no pipeline, or drop it from this push's tip"));
     }
   }
