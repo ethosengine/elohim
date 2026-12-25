@@ -65,6 +65,7 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
+use cid::Cid;
 use eprfs_core::BlobCid;
 use serde::{Deserialize, Serialize};
 
@@ -404,6 +405,21 @@ pub struct OwnAnnounce {
     /// position. An entry whose `last` is not the store's `events`th event counted another store.
     #[serde(default)]
     pub last: Option<String>,
+}
+
+impl OwnAnnounce {
+    /// Whether it counted the store whose flow events are `events`, in order: that store holds the
+    /// event it names at the position it counted to.
+    pub(crate) fn counted_in(&self, events: &[Cid]) -> bool {
+        match (self.events, &self.last) {
+            (0, _) => true,
+            (counted, Some(last)) => usize::try_from(counted - 1)
+                .ok()
+                .and_then(|i| events.get(i))
+                .is_some_and(|cid| cid.to_string() == *last),
+            (_, None) => false,
+        }
+    }
 }
 
 /// Where this device's channel store is: the checkout `epr peer serve` projects, and its flow

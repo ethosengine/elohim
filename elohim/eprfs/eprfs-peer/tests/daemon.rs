@@ -4584,6 +4584,72 @@ async fn a_device_that_cannot_project_its_log_does_not_say_which_root_is_its_lat
     daemon.shutdown().await;
 }
 
+/// A's flow log is replaced by another one that reads well. A's latest root then lacks what the old log
+/// held, a stop perhaps, so A does not say that this root is its latest.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_device_whose_log_was_replaced_does_not_say_which_root_is_its_latest() {
+    let (a, daemon, [b, _c]) = with_siblings_by_hand(|a, _| {
+        a.checkout
+            .append(berth_event("claim", "cargo", "sa", "1.0"));
+    })
+    .await;
+    let id_a = daemon.node_id();
+    eventually("A announces", || a.table().own.is_some()).await;
+    // An ordinary record leaves the log the one it was.
+    a.checkout.append(berth_event("claim", "gate", "sa", "2.0"));
+    eventually("A announces both", || a.table().own_log.len() == 2).await;
+    a_moment().await;
+    assert!(answered_by_a(&b, id_a).await.is_some());
+
+    let other = eprfs_peer::OwnAnnounce {
+        events: 1,
+        ..a.table().own_log[1].clone()
+    };
+    write_atomically(a.checkout.store().log_path(), b"");
+    a.checkout
+        .append(berth_event("claim", "other", "sa", "3.0"));
+    eventually("A announces the other log", || {
+        a.table()
+            .own_log
+            .last()
+            .is_some_and(|last| last.events == other.events && last.root != other.root)
+    })
+    .await;
+    a_moment().await;
+    assert!(a.table().channel.last_projection_error.is_none());
+    assert_eq!(answered_by_a(&b, id_a).await, None);
+    daemon.shutdown().await;
+}
+
+/// The same found at a start, and what ends it: a person who has looked removes `own_log`.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_lost_log_is_known_from_the_start_until_a_person_removes_own_log() {
+    for mended in [false, true] {
+        let (a, daemon, [b, _c]) = with_siblings_by_hand(|a, _| {
+            a.checkout
+                .append(berth_event("claim", "cargo", "sa", "1.0"));
+            let mut table = a.table();
+            table.own_log = vec![eprfs_peer::OwnAnnounce {
+                seq: 1,
+                root: eprfs_core::BlobCid::compute_raw(b"a root of the lost log"),
+                at: 1,
+                events: 1,
+                last: Some("lost".into()),
+            }];
+            if mended {
+                table.own_log.clear();
+            }
+            table.save(a.state.path()).unwrap();
+        })
+        .await;
+        eventually("A announces", || a.table().own.is_some()).await;
+        a_moment().await;
+        let answer = answered_by_a(&b, daemon.node_id()).await;
+        assert_eq!(answer.is_some(), mended);
+        daemon.shutdown().await;
+    }
+}
+
 /// The numbers of an older table can agree and hide a doubt, so every device begins marked. B sends no
 /// head, and is asked all the same. A device that does not answer stays marked.
 #[tokio::test(flavor = "multi_thread")]

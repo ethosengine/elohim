@@ -29,7 +29,7 @@ use eprfs_core::{
 use crate::allow::CrossingAllowList;
 use crate::error::PeerError;
 use crate::event_list::{EventList, ListReading};
-use crate::head_table::NackLeaf;
+use crate::head_table::{NackLeaf, OwnAnnounce};
 
 /// Where the events sit in a channel tree.
 pub const CHANNEL_EVENTS: &str = "channel/events";
@@ -132,10 +132,8 @@ pub struct ChannelTree {
     nodes: Vec<(BlobCid, Bytes)>,
     leaves: Vec<(BlobCid, Bytes)>,
     events: usize,
-    /// How many flow events of the store the tree was projected from, crossing or not.
-    read: u64,
-    /// The CID of the last of them.
-    last: Option<Cid>,
+    /// Every flow event of the store the tree was projected from, crossing or not, in order.
+    read: Vec<Cid>,
 }
 
 impl ChannelTree {
@@ -151,13 +149,18 @@ impl ChannelTree {
     /// How many flow events of the store it was projected from, crossing or not: the store is
     /// append-only, so the tree covers exactly its first `read` events.
     pub fn read(&self) -> u64 {
-        self.read
+        u64::try_from(self.read.len()).unwrap_or(u64::MAX)
+    }
+
+    /// Whether the store it was projected from still holds what each of `own_log` announced.
+    pub(crate) fn holds(&self, own_log: &[OwnAnnounce]) -> bool {
+        own_log.iter().all(|logged| logged.counted_in(&self.read))
     }
 
     /// The CID of the last flow event it was projected from, `None` for an empty store: with
     /// [`Self::read`], the store's identity at that position.
     pub fn last(&self) -> Option<&Cid> {
-        self.last.as_ref()
+        self.read.last()
     }
 
     fn blobs(&self) -> impl Iterator<Item = &(BlobCid, Bytes)> {
@@ -267,8 +270,7 @@ fn project_events(
     let mut leaves = Vec::new();
     let mut entries = Vec::new();
     let mut seen = HashSet::new();
-    let read = u64::try_from(events.len()).unwrap_or(u64::MAX);
-    let last = events.last().map(|(cid, _)| *cid);
+    let read = events.iter().map(|(cid, _)| *cid).collect();
     for (cid, event) in events {
         reading.sibling(&event);
         if !allow.admits(&event) || !seen.insert(cid) {
@@ -359,7 +361,6 @@ fn project_events(
         leaves,
         events,
         read,
-        last,
     })
 }
 

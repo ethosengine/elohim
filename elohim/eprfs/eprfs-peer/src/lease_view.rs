@@ -337,14 +337,7 @@ impl LeaseStore {
     /// Whether `logged` counted this store: the store holds the event it names at the position
     /// it counted to.
     pub fn counted(&self, logged: &OwnAnnounce) -> bool {
-        match (logged.events, &logged.last) {
-            (0, _) => true,
-            (events, Some(last)) => usize::try_from(events - 1)
-                .ok()
-                .and_then(|i| self.events.get(i))
-                .is_some_and(|cid| cid.to_string() == *last),
-            (_, None) => false,
-        }
+        logged.counted_in(&self.events)
     }
 
     /// Whether this store still holds every record of its own that `heads` announced. A table that
