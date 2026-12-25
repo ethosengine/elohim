@@ -40,30 +40,25 @@ their own recent journeys revealed, and whether its table came from the contract
     --test flow_memory_recall_golden -- --nocapture
   ```
 
-## Digests (sha256 of stdout, two fields normalized out — see below)
+## Digests (sha256 of stdout, after normalization — see below)
 
 | Rendering | Test | Digest |
 |---|---|---|
-| Focused open | `focused_open_is_byte_identical` | `dd29eba64596a30b99ba105aa3c9040d58f940155fe90201e12fd2d19860e68a` |
-| Whole open | `whole_open_is_byte_identical` | `6ed2f87ca8b1cc2f2c392bc1a53c4364df52815436500255067346c227e9fe5f` |
+| Focused open | `focused_open_is_byte_identical` | `a906ece4cc9deefe2d6d225bb87fd2fa8af07469703bdc5b2a9ead0e9143addb` |
+| Whole open | `whole_open_is_byte_identical` | `c699e6c51116998f4fa43b2f0037e707132cae6c3c55c1fbaabbcbcce1b5c8e5` |
 | Refusal | `refusal_is_byte_identical` | `882890b4af2e5f60f4d6fbc322377fe4eb9bc12ad495fe4b435fb8d251b1a061` (unchanged: a refusal exits before render()'s lens/floor preamble runs) |
 
-## A discovered seam: two ambient, non-algorithmic fields had to be normalized
+## What the test normalizes
 
-The naive "hash raw stdout" design in the task brief's skeleton digests two fields the
-recall renderer legitimately produces but that are **not** part of the pinned rendering shape:
+Before hashing stdout, `run_text()` in `tests/flow_memory_recall_golden.rs` replaces the
+parts that can vary between runs. This pins what the renderer *decides to say*.
 
-1. `--root <path>` / `--contract <path>` — the renderer echoes the fixture's own
-   `--root` value back into its "Linked choices" next-command suggestions.
-   `tests/common/mod.rs`'s `repo()` returns a `tempfile::tempdir()` with a random suffix, so
-   this path differs every run.
-2. `Usage: elapsed_seconds <n> · …` — a measured wall-clock duration, sub-millisecond and
-   never bit-identical across two invocations of the same binary on the same fixture.
+1. The random temporary directory from `repo()` becomes `<FIXTURE_ROOT>` wherever it
+   appears, including in suggested commands.
+2. The values of `elapsed_seconds` and `semantic_query_ms` become `<FIXTURE_ELAPSED>`.
+3. The rounded duration on the `Accounting:` line becomes `<FIXTURE_ELAPSED>s`.
 
-Both are real product behaviour (not test bugs), so `flow_memory_recall_golden.rs`'s
-`run_text()` normalizes them (`<FIXTURE_ROOT>`, `<FIXTURE_ELAPSED>`) before hashing — pinning
-what the renderer *decides to say*, not incidentals a given run happened to land on. Verified
-stable across 3+ independent `cargo test` invocations after normalization (previously: 2 of the
+The original capture was stable across 3+ independent `cargo test` invocations after normalization (previously: 2 of the
 3 renderings changed digest on every run). If a future split introduces another ambient field
 (another timestamp, another absolute path, a PID, …), add it to the same normalization rather
 than widening this note.
@@ -71,10 +66,10 @@ than widening this note.
 ## Re-baselining
 
 Re-run the capture command above, take the `left:` values from the panic output (one per
-failing test — `focused_open_is_byte_identical`, `whole_open_is_byte_identical`,
-`refusal_is_byte_identical`, in that order when run single-threaded), paste them into the
-`GOLDEN_*` constants, and update this table plus the source commit. A re-baseline commit must
-say *why* the rendering changed.
+failing test, matched by test name in the table above), paste them into the
+`GOLDEN_*` constants, and update the digest table. Leave the original station-zero commit
+under **Captured**. Add a dated entry below with the revision you tested and the reason
+for the new baseline. Give that reason in the re-baseline commit too.
 
 Done when `cargo test --manifest-path elohim/eprfs/Cargo.toml -p elohim-epr-cli --test
 flow_memory_recall_golden` (with the capture command's environment) reports all three tests
