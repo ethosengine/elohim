@@ -46,51 +46,79 @@
 //! silent now, and `notAdmitted` each device in the head table that the roster does not admit; only a
 //! silent signer refuses.
 //!
-//! What an admission does not say. While the first of these stands, no live ref may rely on this answer
-//! alone:
+//! What an admission does not say. This command refuses `dev` and `main` itself, and no live ref may
+//! rely on this answer alone. `epr flow landing` moves `dev`. It has its own judge ([`super::landing`])
+//! and shares with this one only the reading of a stop ([`no_halt_stands`]), the view of the signer
+//! ([`signer_is_in_view`]) and the head table those two need. So each limit here says what it is for
+//! `landing`: closed, not a question there, or open. Whether an open one is accepted is the steward's
+//! to say before landing on `dev` is switched on, and this text does not say that it was.
 //!
-//! - A device whose own log lost a stop still confirms its latest root, which lacks that stop, so the
-//!   stop can be missed here. So can one of any device after this device's own head table was lost or
-//!   put back from an older copy.
+//! - A device whose own log lost a stop confirms no root while it can see the loss, so it stays in doubt
+//!   here. It cannot see it when its head table was lost too, or once it has announced 1,024 more roots;
+//!   then it confirms a root without the stop, and the stop is missed here. So can one of any device be
+//!   after this device's own head table was lost or put back from an older copy. `landing`: open, the
+//!   same reading ([`halt`]).
 //! - A device that a person took out of the list of unconfirmed devices counts as confirmed and may
-//!   never have answered.
-//! - A stop pulled on a silent device is not known here until that device is next heard.
+//!   never have answered. `landing`: open, the same reading.
+//! - A stop pulled on a silent device is not known here until that device is next heard. `landing`: open.
+//!   Only a silent lander refuses; every other silent device is named in `notHeard`.
 //! - A signer that lost its head table and whose clock now reads earlier is not noticed by checks 3 to 7
-//!   until it has announced further. The stop's check notices it at its first head.
+//!   until it has announced further. The stop's check notices it at its first head. `landing`: closed.
+//!   That check comes first there too, and a device in doubt refuses the landing whole. Until that head it
+//!   is a device that is silent, as above.
 //! - A log replaced by another that holds as many records from a device below the same offset reads as
-//!   the same log until that device's root moves.
-//! - A lost own log is found only while one of the last 1,024 announced roots names it.
+//!   the same log until that device's root moves. `landing`: open. It takes an exchange by hand.
+//! - A lost own log is found only while one of the last 1,024 announced roots names it. `landing`: open.
 //! - The grant `Cite` is the signer's own statement, authenticated only by the channel it was folded
-//!   from. A grant the signer states for itself, with no Commitment behind it, admits; no live ref
-//!   may rely on this answer while that holds.
+//!   from. A grant the signer states for itself, with no Commitment behind it, admits. `landing`: closed.
+//!   [`super::landing_grant`] takes only its issuer's own record, the issuer is another device than the
+//!   lander, and both are admitted now and at the commit the landing builds on.
 //! - Where this device does hold the Commitment, only its revocation clauses are read. A `Cite` that
 //!   states another runner, more projects or refs, or a later expiry than the Commitment grants is
-//!   believed over it.
+//!   believed over it. `landing`: closed. [`super::landing_grant`] makes the Commitment again from the
+//!   stated terms, and its CID must be the one the grant names.
 //! - An untyped green (`basis: channel`) is the signer's statement in the same way, and a typed green
 //!   whose typed slots were stripped reads as one. A valid derivation relabelled to another project
-//!   or closure still reads as `computed`: nothing here binds the signed result to either.
+//!   or closure still reads as `computed`: nothing here binds the signed result to either. `landing`:
+//!   closed. [`super::landing_gates`] counts only a signed pass, and only for the method and input that
+//!   this device worked out for the gate itself, whatever the labels say. That the signing key is that
+//!   device's is not shown there either.
 //! - Recording a covenant revocation writes no `env:revoked_at`, so it reaches no sibling: only the
 //!   device that holds the Commitment reads the clause. On any other device a void or the expiry
-//!   stops the grant. `admit-verdict` has the same gap.
-//! - A carried green whose carrier wrote no record is not noticed; `admit-verdict` refuses it.
+//!   stops the grant. `admit-verdict` has the same gap. `landing`: not a question. A landing grant is
+//!   ended by a `grant-end`, which crosses whatever the policy lists ([`eprfs_peer::LANDING_STOP_KINDS`]).
+//!   No covenant clause ends one, on any device.
+//! - A carried green whose carrier wrote no record is not noticed; `admit-verdict` refuses it. `landing`:
+//!   not a question. No carried pass counts there: [`super::landing_gates`] leaves out one that names a
+//!   grant or a carry, and a result signed under a grant is no `computed` one.
 //! - A carried green is held to its carrier's record and no further. The grant it was carried under
 //!   need not be the one asked about, and nothing here asks whether that other grant is voided,
 //!   revoked or expired, or covered the run. The `execRootCommit` the record names is verified by
 //!   nobody: `admit-verdict` returns it for the lander to check, and this answer does not mention it.
+//!   `landing`: not a question, for the same reason.
 //! - Only carrier records under the green's own grant are held against it. A failed run the signer's
 //!   carrier recorded for the same candidate under another grant, or under none, does not refuse a
-//!   green that agrees with its own record; a red verdict from that run does.
+//!   green that agrees with its own record; a red verdict from that run does. `landing`: not a question
+//!   for a pass, since none is carried. Open for a red: a red verdict of such a run counts, a carrier's
+//!   record without one is not read.
 //! - The signer's view is complete up to the last head of its that reached this device, which may be as
-//!   old as the policy's `freshness_s`. A void, revocation or red since then is missed.
+//!   old as the policy's `freshness_s`. A void, revocation or red since then is missed. `landing`: open,
+//!   for an end or a red of the lander's.
 //! - Of the other devices only what was heard is asked about. A void, revocation or red that a
-//!   silent one recorded is not reported.
+//!   silent one recorded is not reported. `landing`: open, also for the issuer, whose `grant-end` may
+//!   not have been heard. A grant for `dev` lasts a day at most, which bounds it.
 //! - Only the ref's name is judged. Where that name is a symbolic ref in the receiving repository, the
 //!   branch it points to is the one that moves, `dev` or `main` included, and this answer does not
-//!   notice. A caller resolves and refuses symbolic refs itself before it moves anything.
+//!   notice. A caller resolves and refuses symbolic refs itself before it moves anything. `landing`:
+//!   closed in `landing-move.mjs`, which refuses one before Git locks the branch and again under that lock.
 //! - The only clock is this device's. One set back is noticed only when it reads earlier than the
-//!   last fold from the signer; one set forward is not noticed.
+//!   last fold from the signer; one set forward is not noticed. `landing`: open. A grant's time and
+//!   silence are read from the same clock.
 //! - The answer is for the moment it is given. A contest, void or red recorded between it and the
-//!   ref's move does not stop that one update.
+//!   ref's move does not stop that one update. `landing`: closed for whatever is recorded or folded
+//!   here, because the last judgement and the move run with the flow log locked, and the record says
+//!   `moved-unlocked` when a move outlasted the lock. Open for a head that arrives after the last look at
+//!   the head table.
 
 use std::collections::BTreeMap;
 use std::path::Path;
