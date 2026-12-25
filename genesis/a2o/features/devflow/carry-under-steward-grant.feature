@@ -121,9 +121,14 @@ Feature: A device carries a sibling's gate miss unattended, under its steward's 
     Examples:
       | differs                                                        | reason            |
       | was posted by a device that does not stand for Matthew         | signer            |
-      | names a gate project the grant does not cover                  | declined-by-grant |
       | names a commit not reachable from a branch the grant names     | ref               |
       | names a key that differs from the key the carrier recomputes   | key               |
+
+  Scenario: a miss for a gate the grant does not name is left alone
+    Given a valid grant for the carrier on "workstation" that covers orchestrator gates on hand-over branches
+    When "laptop" posts a miss for another gate
+    Then the carrier does not take it up, so it runs nothing and records no declined carry
+    And the miss stays open for a device whose grant does name that gate
 
   Scenario Outline: a grant recorded anywhere but the carrying device's main conversation is refused
     When <where> tries to record a grant for the carrier on "workstation"
