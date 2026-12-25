@@ -4973,6 +4973,24 @@ fn covered(a: &Side, sibling: &ByHand) -> Option<u64> {
     Some(coverage.events)
 }
 
+/// [`heard_whole`] for a long log, which a debug build on a busy machine reads slowly. It has the
+/// time of a few folds, and says what A recorded when that is not enough.
+async fn long_list_folded(a: &Side, sibling: &ByHand, seq: u64) {
+    let since = Instant::now();
+    let recorded = || a.table().devices.get(&sibling.device.did).map(|d| d.seq);
+    while recorded() != Some(seq) {
+        let channel = a.table().channel;
+        assert!(
+            since.elapsed() < Duration::from_secs(180),
+            "seq {seq} is not folded whole: at {:?}, {} held, {channel:?}",
+            recorded(),
+            held(a, sibling).len()
+        );
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    println!("seq {seq} folded whole after {:?}", since.elapsed());
+}
+
 /// 32,700 records do not fit in one node. A holds most of them already; the rest, which is spread
 /// over all lists, crosses. So does a stop recorded after that, and so does the next cut, which
 /// takes 8,192 records out of `channel/events` at once.
@@ -5002,7 +5020,7 @@ async fn a_list_too_long_for_one_node_crosses_in_parts_and_so_does_a_later_stop(
     let split = Split::cut(&log, BLOCK);
     assert_eq!((split.parts.len(), split.events.len()), (2, 16_316));
     b.says(1, &b.split.serve(&split)).await;
-    heard_whole(&a, &b, 1).await;
+    long_list_folded(&a, &b, 1).await;
     assert_eq!(held(&a, &b), cids(&log));
     assert_eq!(covered(&a, &b), Some(32_700));
     let list = a.table().channel.event_lists[&b.device.did];
@@ -5015,7 +5033,7 @@ async fn a_list_too_long_for_one_node_crosses_in_parts_and_so_does_a_later_stop(
     let stop = event_with("dev-landing@1", "halt", Vec::new());
     log.push(stop.clone());
     b.says(2, &b.split.serve(&Split::cut(&log, BLOCK))).await;
-    heard_whole(&a, &b, 2).await;
+    long_list_folded(&a, &b, 2).await;
     assert!(held(&a, &b).is_superset(&cids(&[stop])));
     assert_eq!(covered(&a, &b), Some(32_701));
     let asked = listed(&b);
@@ -5026,7 +5044,7 @@ async fn a_list_too_long_for_one_node_crosses_in_parts_and_so_does_a_later_stop(
     let split = Split::cut(&log, BLOCK);
     assert_eq!((split.parts.len(), split.events.len()), (3, BLOCK));
     b.says(3, &b.split.serve(&split)).await;
-    heard_whole(&a, &b, 3).await;
+    long_list_folded(&a, &b, 3).await;
     assert_eq!(held(&a, &b), cids(&log));
     assert_eq!(covered(&a, &b), Some(32_768));
     let asked = listed(&b);
