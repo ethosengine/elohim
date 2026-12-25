@@ -316,7 +316,8 @@ function openLane({ root, candidate, stop, say }) {
   let theirs = false; // whether another claim of this session came before our first one
   let before = null; // the time of a claim that the session had made already
   let token = null; // the time of the claim that holds the lane
-  let sure = Date.now(); // when a renewal last went well
+  let sure = Date.now(); // when the renewal was asked for that last went well
+  let since = sure; // when the claim was asked for that berth last agreed to
   let counted = Infinity; // when berth last counted it, while a push is watched
   let known = false; // whether a claim of this run told its time. From then on another time means that it was lost
   let mine = false; // whether the lane was held once
@@ -352,6 +353,8 @@ function openLane({ root, candidate, stop, say }) {
     // Once the lane is lost, nothing waits for its renewal.
     // Berth itself refuses any other claim of this session than the one that is meant, under the lock that writes it.
     const fresh = marks && !known;
+    // Berth counts the lease from some time after this. From its answer on would be too long: it can come late.
+    const sent = Date.now();
     const r = await berth(['claim', LANE, '--class', 'verify', '--ttl', String(ttl), '--offline-ok', '--expect', fresh ? 'none' : token, ...(fresh ? ['--note', `${NOTE} ${candidate}`] : [])], { cwd: root, stop: lost.signal });
     const at = /claimed_at=(\d+(?:\.\d+)?)/.exec(r.out + r.err)?.[1] ?? token;
     if (known && Number(at) !== Number(token)) return lose(lostLease({ claimed_at: at }, token));
@@ -367,7 +370,8 @@ function openLane({ root, candidate, stop, say }) {
     // Berth keeps a renewed lease that it could not announce to the other devices, and so does the hook.
     held = r.status === 0 || (r.status === 1 && r.err.includes(`${LANE}: renewed here, but `));
     due = Date.now() + period;
-    if (mine && r.status === 0) { if (overdue()) return lose(); sure = Date.now(); }
+    if (r.status === 0) since = sent;
+    if (mine && r.status === 0) { if (overdue()) return lose(); sure = since; if (overdue()) return lose(); }
     if (!held && mine) {
       if (fenced(r) || taken(r)) return lose(words(r));
       // A renewal can fail for a moment and leave the lease as it is.
@@ -432,7 +436,8 @@ function openLane({ root, candidate, stop, say }) {
       held = held && counts;
       if (!held) return `the lane was not given: ${words(r)}`;
       mine = true;
-      sure = Date.now();
+      sure = since;
+      if (overdue()) return `the lane was not given: ${lost.signal.reason}`;
       timer = setInterval(() => { if (!overdue() && Date.now() >= due) renew(); }, Math.min(1000, period));
     },
     /** Asks for it once more, now. */

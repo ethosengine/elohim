@@ -22,10 +22,10 @@ const BERTH = `
 const [verb, ...args] = process.argv.slice(2);
 const now = Date.now() / 1000;
 let lease = state.lease;
-const end = (code, text) => { if (text) (code ? process.stderr : process.stdout).write(text + '\\n'); process.exit(code); };
+const end = (code, text) => { if (text) (code && !text.startsWith('{') ? process.stderr : process.stdout).write(text + '\\n'); process.exit(code); };
 if (verb === 'capabilities' && state.broken) { process.stdout.write('verbs: claim claim-expect who\\n'); end(1, 'berth: it broke'); }
 if (verb === 'capabilities') end(0, 'holder_kinds: grant session\\nverbs: claim ' + (state.old ? '' : 'claim-expect ') + 'who');
-if (verb === 'session-show') { log('berth show'); if (state.slowShow) { save({ slowShow: 0 }); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, state.slowShow); } if (state.blind) end(1, 'berth: the store did not answer'); end(0, JSON.stringify({ mooring: { session: state.forge }, leases: lease?.holder === 'me' ? { 'dev-integration': lease } : {} })); }
+if (verb === 'session-show') { log('berth show'); if (state.slowShow) { save({ slowShow: 0 }); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, state.slowShow); } if (state.blind) end(1, 'berth: the store did not answer'); end(state.fails ?? 0, JSON.stringify({ mooring: { session: state.forge }, leases: lease?.holder === 'me' ? { 'dev-integration': lease } : {} })); }
 if (verb === 'release') {
   if (state.vanished) { log('berth release'); end(0, 'dev-integration: was not held by me'); }
   if (state.keeps) { log('berth release'); end(1, 'berth: the store did not answer'); }
@@ -55,6 +55,8 @@ if (lease && lease.holder !== 'me') end(3, 'dev-integration: REFUSED — held by
 const note = args.includes('--note') ? args[args.indexOf('--note') + 1] : lease?.note ?? null;
 const mine = { holder: 'me', note, claimed_at: lease?.claimed_at ?? Math.round(now * 1000) / 1000, since: now, ttl_s: 600 };
 save({ lease: mine });
+// The lease is written, and the answer comes late. The claim after that one can stall.
+if (state.late) { const wait = state.late; save({ late: 0, lateAt: now * 1000, stall: state.stallNext ?? 0 }); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, wait); }
 if (state.silent) end(3, 'dev-integration: REFUSED — unconfirmed: did:key:z last seen 9m ago — override on the record\\n  override_at_ms= claimed_at=' + mine.claimed_at);
 if (state.jump === 'claim') fs.writeFileSync(state.jumped, '');
 // Berth takes this word from what it had seen before the lease was written.
@@ -509,6 +511,32 @@ test('a renewal that berth does not answer does not keep the push going for long
   assert.equal(w.state, 'not-on-forge', w.err);
   assert.match(w.why, /^The lane was lost, so the push was ended: the other devices have heard of no renewal/);
   assert.ok(Date.now() - start < 25_000, 'the hook was not waited for');
+});
+
+test('what berth shows of the session does not count when berth itself failed', async t => {
+  const { A, go, set, tips } = world(t);
+  set({ fails: 1 });
+  const w = await go();
+  assert.deepEqual([w.state, tips(), asked(w, 'berth claim')], ['stopped', [A, A], 0], w.err);
+  assert.match(w.why, /berth finds no session for this process/);
+});
+
+test('a lease is as old as the question for it, not as the answer', async t => {
+  const first = world(t);
+  first.set({ late: 4000 });
+  const w = await first.go({ env: { BERTH_PREPUSH_TTL_S: '3' } });
+  assert.deepEqual([w.state, first.tips()], ['stopped', [first.A, first.A]], w.err);
+  assert.match(w.why, /the lane was not given: the other devices have heard of no renewal for the whole time of the lease/);
+
+  // Asked for after 3 s and answered 5 s later; the next one is never answered. It ends 9 s after the question.
+  const { dir, go, hook, read, set } = world(t);
+  const began = join(dir, 'began');
+  hook(`: > '${began}'; sleep 40`);
+  const later = await go({ env: { BERTH_PREPUSH_TTL_S: '9' }, during: async () => { await until(() => existsSync(began)); set({ late: 5000, stallNext: 30_000 }); } });
+  const age = Date.now() - read().lateAt;
+  assert.equal(later.state, 'not-on-forge', later.err);
+  assert.match(later.why, /the other devices have heard of no renewal/);
+  assert.ok(age >= 8500 && age < 13_000, `the push was ended ${age} ms after the question`);
 });
 
 test('the last yes needs berth to count the lease, and waits for it a while', async t => {
