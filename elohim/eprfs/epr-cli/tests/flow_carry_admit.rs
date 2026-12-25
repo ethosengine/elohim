@@ -16,7 +16,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use chrono::{DateTime, TimeDelta, Utc};
+use chrono::{DateTime, SecondsFormat, TimeDelta, Utc};
 use cid::Cid;
 use elohim_epr_cli::actor::{
     device_authorize, device_bind, device_contest, device_endpoint, device_enroll, witness,
@@ -156,8 +156,10 @@ fn write(root: &Path, rel: &str, text: &str) {
     std::fs::write(path, text).unwrap();
 }
 
+/// Always nine digits after the second. `to_rfc3339` leaves out the last ones when they are zeros, about
+/// once in a thousand times, and a log written again would then have another length than before.
 fn rfc3339(time: DateTime<Utc>) -> String {
-    time.to_rfc3339()
+    time.to_rfc3339_opts(SecondsFormat::Nanos, false)
 }
 
 // ---------------------------------------------------------------------------------------------
