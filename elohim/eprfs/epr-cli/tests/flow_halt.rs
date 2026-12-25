@@ -555,6 +555,78 @@ fn a_note_may_not_write_a_stop() {
     assert_eq!(a.events().len(), 0);
 }
 
+/// The mode of landing on `dev` is read from the daemon's file and from `dev` itself, and nothing is
+/// written.
+#[test]
+fn the_landing_mode_is_read_where_a_move_asks_it() {
+    let keys = TempDir::new().unwrap();
+    let a = Device::new(&keys, "a");
+    let mode = |a: &Device| {
+        let out = a.epr(&["flow", "landing", "mode", "--json"]);
+        (code(&out), answer(&out))
+    };
+    let unserved = a.epr(&["flow", "landing", "mode"]);
+    assert_eq!(code(&unserved), 2, "{}", said(&unserved));
+
+    a.served(false);
+    let file = a.config.path().join("pool-policy.json");
+    let old = std::fs::read(&file).unwrap();
+    let on = json!({"berth": {
+        "channel": {"crosses": {"dev-landing@1": ["landing-grant", "landing-offer"]}},
+        "landing": {"mode": "on"},
+    }})
+    .to_string();
+    let committed = a.root().join("genesis/agentic/pool-policy.json");
+    std::fs::create_dir_all(committed.parent().unwrap()).unwrap();
+    let commit = |text: &[u8]| {
+        std::fs::write(&committed, text).unwrap();
+        git(a.root(), &["add", "genesis"]);
+        git(a.root(), &["commit", "-q", "-m", "policy"]);
+    };
+
+    // No dev here, then a dev without a policy.
+    git(a.root(), &["branch", "-M", "work"]);
+    let (exit, said) = mode(&a);
+    assert_eq!(exit, 2, "{said}");
+    assert!(text(&said["devCommit"], "unreadable").contains("refs/heads/dev"));
+    git(a.root(), &["branch", "-M", "dev"]);
+    assert_eq!(mode(&a).0, 2);
+
+    commit(on.as_bytes());
+    let (exit, said) = mode(&a);
+    assert_eq!(exit, 1, "{said}");
+    assert_eq!(said["on"], false);
+    let (home, dev) = (&said["policyFile"], &said["devCommit"]);
+    assert_eq!(home["at"], file.display().to_string());
+    assert_eq!(home["mode"], Value::Null);
+    assert_eq!(text(dev, "at").len(), 40);
+    assert_eq!(dev["mode"], "on");
+    for (policy, yes) in [(home, false), (dev, true)] {
+        assert_eq!(policy["on"], yes, "{said}");
+        assert_eq!(policy["grantCrosses"], yes, "{said}");
+        assert_eq!(policy["offerCrosses"], yes, "{said}");
+    }
+    assert_eq!(home["rulesDigest"], said["rulesDigest"]);
+    assert_ne!(dev["rulesDigest"], said["rulesDigest"]);
+
+    std::fs::write(&file, &on).unwrap();
+    let (exit, said) = mode(&a);
+    assert_eq!((exit, &said["on"]), (0, &Value::Bool(true)), "{said}");
+    // The daemon that wrote this table has not loaded the file as it is now.
+    assert_ne!(said["policyFile"]["rulesDigest"], said["rulesDigest"]);
+
+    commit(&old);
+    assert_eq!(mode(&a).0, 1, "dev itself says nothing");
+    commit(on.as_bytes());
+    std::fs::write(&file, "{").unwrap();
+    let (exit, said) = mode(&a);
+    assert_eq!(exit, 2);
+    assert!(text(&said["policyFile"], "unreadable").contains("JSON"));
+    let extra = a.epr(&["flow", "landing", "mode", "--ref", "refs/heads/dev"]);
+    assert_eq!(code(&extra), 2);
+    assert_eq!(a.events().len(), 0);
+}
+
 /// An end names a grant that is known here, by either CID, and says what its own device called it.
 #[test]
 fn a_grant_end_names_a_known_landing_grant_and_nothing_else() {

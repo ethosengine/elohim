@@ -3929,9 +3929,9 @@ fn usage() -> String {
      person acted)\n  \
      | landing grant --lander <did> --ref <ref> --for <hours>h|<days>d [--json] | landing offer \
      --grant <cid> --ref <ref> --predecessor <hex> --candidate <hex> [--json] | landing admit|move --lander <did> \
-     --grant <cid> --ref <ref> --predecessor <hex> --candidate <hex> [--json] (let another device of \
-     yours land without the forge, offer one landing there, ask whether one landing may be accepted, or accept it; `epr flow \
-     landing --help` gives the exits)\n  \
+     --grant <cid> --ref <ref> --predecessor <hex> --candidate <hex> [--json] | landing mode [--json] (let another device of \
+     yours land without the forge, offer one landing there, ask whether one landing may be accepted, accept it, or read \
+     whether landing on dev is on here; `epr flow landing --help` gives the exits)\n  \
      | claim --on <intent-cid|gap-id|path> [--as agent:<role>@<model>] [--brief <path>] \
      [--serves <habit-id|gitlink-path#habit-id>] [--session <id>] [--supersede] [--json] [--root DIR] \
      (--serves checks the local declaration or the explicitly named committed gitlink's pinned \
