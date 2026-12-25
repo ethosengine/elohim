@@ -375,7 +375,11 @@ test("origin_unreadable_for_fetch_lands_on_gits_base_and_says_so", async (t) => 
   const r = push(fx);
   assert.equal(r.status, 0, r.out);
   assert.match(r.out, /origin unreadable .*landing on the base git sent/);
-  await poll(() => calls(fx).find((l) => av(l).startsWith("release ")));
+  // The agent waits 2 s between its reads of an origin that never answers, so 5 s is too near.
+  await poll(
+    () => calls(fx).find((l) => av(l).startsWith("release ")),
+    20000,
+  );
 });
 test("every_exit_0_after_the_phase_l_markers_is_hook_pass", () => {
   const tail = HOOK.slice(

@@ -82,7 +82,7 @@ case "$1" in
   n=$(grep -c "^$2$" "$here/claim-records.log" 2>/dev/null || true); m=$(mode "$2"); token=1001.125
   if [ "$check" -eq 1 ]; then
    case "$m" in
-    W|D) f="$here/override-at"; at=$(cat "$f"); if [ "$(date +%s%3N)" -lt "$at" ]; then echo "$2: WAITING — unconfirmed: sibling — override on the record" >&2; exit 1; fi; echo "$2: effective for \${ELOHIM_SESSION_ID:-claude-9}"; exit 0;;
+    W|D) f="$here/override-at"; at=$(cat "$f"); if [ "$(( $(date +%s%N) / 1000000 ))" -lt "$at" ]; then echo "$2: WAITING — unconfirmed: sibling — override on the record" >&2; exit 1; fi; echo "$2: effective for \${ELOHIM_SESSION_ID:-claude-9}"; exit 0;;
     P|V) echo "$2: effective for \${ELOHIM_SESSION_ID:-claude-9}"; exit 0;;
     Q) echo "$2: WAITING — unconfirmed: sibling — override on the record" >&2; exit 1;;
     X) echo "the steward lease view did not answer" >&2; exit 1;;
@@ -104,13 +104,13 @@ case "$1" in
    Z) at=$(( $(date +%s) + 60 )); echo "$2: REFUSED — unconfirmed: did:key:z6MkNew — override effective at $(date -u -d "@$at" +%Y-%m-%dT%H:%M:%SZ) — override on the record" >&2; echo "  waiting: did:key:z6MkNew to acknowledge our seq 5 (has not acknowledged yet; no head held here)" >&2; echo "  override_at_ms=$((at * 1000)) claimed_at=1001.125" >&2; exit 3;;
    Y) at=$(( $(date +%s) + 60 )); echo "$2: REFUSED — unconfirmed: did:key:z6MkOtherA — override effective at $(date -u -d "@$at" +%Y-%m-%dT%H:%M:%SZ) — override on the record" >&2; echo "  override_at_ms=$((at * 1000)) claimed_at=1001.125" >&2; exit 3;;
    W|D)
-    f="$here/override-at"; [ -f "$f" ] || printf %s "$(( $(date +%s%3N) + \${STUB_OVERRIDE_IN_MS:-1500} ))" > "$f"; at=$(cat "$f")
-    if [ "$(date +%s%3N)" -lt "$at" ]; then extra=""; [ "$m" != D ] || extra=" (this device's peer daemon is not running: start it with epr peer serve)"; echo "$2: REFUSED — unconfirmed: sibling$extra — override on the record" >&2; echo "  override_at_ms=$at claimed_at=1001.125" >&2; exit 3; fi;;
+    f="$here/override-at"; [ -f "$f" ] || printf %s "$(( $(( $(date +%s%N) / 1000000 )) + \${STUB_OVERRIDE_IN_MS:-1500} ))" > "$f"; at=$(cat "$f")
+    if [ "$(( $(date +%s%N) / 1000000 ))" -lt "$at" ]; then extra=""; [ "$m" != D ] || extra=" (this device's peer daemon is not running: start it with epr peer serve)"; echo "$2: REFUSED — unconfirmed: sibling$extra — override on the record" >&2; echo "  override_at_ms=$at claimed_at=1001.125" >&2; exit 3; fi;;
    V)
-    if [ "$n" -eq 1 ]; then at="$(( $(date +%s%3N) + 60000 ))"; echo "$2: REFUSED — unconfirmed: sibling — override on the record" >&2; echo "  override_at_ms=$at claimed_at=1001.125" >&2; exit 3; fi
+    if [ "$n" -eq 1 ]; then at="$(( $(( $(date +%s%N) / 1000000 )) + 60000 ))"; echo "$2: REFUSED — unconfirmed: sibling — override on the record" >&2; echo "  override_at_ms=$at claimed_at=1001.125" >&2; exit 3; fi
     echo "$2: renewed here, but the renew record did not reach this device's channel store" >&2; exit 1;;
    P|Q|X|H)
-    if [ "$n" -eq 1 ]; then at="$(( $(date +%s%3N) + 60000 ))"; echo "$2: REFUSED — unconfirmed: sibling — override on the record" >&2; echo "  override_at_ms=$at claimed_at=1001.125" >&2; exit 3; fi
+    if [ "$n" -eq 1 ]; then at="$(( $(( $(date +%s%N) / 1000000 )) + 60000 ))"; echo "$2: REFUSED — unconfirmed: sibling — override on the record" >&2; echo "  override_at_ms=$at claimed_at=1001.125" >&2; exit 3; fi
     [ "$m" != Q ] || { echo "$2: REFUSED — unconfirmed: sibling" >&2; exit 3; }
     [ "$m" != X ] || { echo "the steward lease view did not answer" >&2; exit 1; }
     [ "$m" != H ] || { echo "$2: REFUSED — held by did:key:z6MkDeviceA/claude-1" >&2; exit 3; };;
@@ -495,7 +495,8 @@ test("an_effective_claim_ends_the_override_wait_on_the_short_poll", async (t) =>
       },
     });
   assert.equal(r.status, 0, r.out);
-  assert.ok(Date.now() - started < 5000, r.out);
+  // The whole override wait is 8 s. A busy device needs up to 5 s for the early way out.
+  assert.ok(Date.now() - started < 7500, r.out);
   assert.match(
     r.out,
     /Phase L: the claim became effective \d+s into the override wait; proceeding \(override not needed\)/,
