@@ -328,7 +328,7 @@ pub(super) fn no_halt_stands(standing: &[halt::Halt], view: &halt::View) -> Resu
     if !standing.is_empty() {
         let checks = standing.iter().map(|halt| {
             format!(
-                "no stop on peer landing stands ({} on {}: {}{})",
+                "a stop on peer landing stands: {} on {}: {}{}",
                 halt.cid,
                 halt::named(halt.device.as_deref()),
                 halt.why,
@@ -342,7 +342,7 @@ pub(super) fn no_halt_stands(standing: &[halt::Halt], view: &halt::View) -> Resu
     if !view.unknown.is_empty() {
         let checks = view.unknown.iter().map(|unknown| {
             format!(
-                "whether a stop on peer landing stands is known ({}: {})",
+                "it is not known whether a stop on peer landing stands ({}: {})",
                 halt::named(unknown.device.as_deref()),
                 unknown.cause
             )

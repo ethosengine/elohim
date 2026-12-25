@@ -210,39 +210,46 @@ pub(super) fn move_program(root: &Path, predecessor: &str) -> Result<String, Str
     own_program(root, predecessor, MOVE)
 }
 
-/// Move `git_ref` from `predecessor` to `candidate`, with the flow log locked since `locked`. `let_go` is
-/// called as soon as the move is over. One that hangs keeps the log until [`LOCKED_LIMIT`] at most, and
-/// the answer says when the log was let go before the end.
+/// The move [`move_ref`] makes.
+pub(super) struct Move<'a> {
+    pub program: &'a str,
+    pub git_ref: &'a str,
+    pub predecessor: &'a str,
+    pub candidate: &'a str,
+}
+
+/// Move the ref from the predecessor to the candidate, with the flow log locked since `locked`. Once
+/// `stopped` says so, a move that still runs is told to stop. `let_go` is called as soon as the move is over.
+/// One that hangs keeps the log until [`LOCKED_LIMIT`] at most, and the answer says when the log was let go
+/// before the end.
 pub(super) fn move_ref(
     root: &Path,
-    program: &str,
-    git_ref: &str,
-    predecessor: &str,
-    candidate: &str,
+    asked: &Move<'_>,
     locked: Instant,
+    stopped: impl Fn() -> bool,
     let_go: impl FnOnce(),
 ) -> MoveAnswer {
     let child = node(
         root,
         &[
-            program,
+            asked.program,
             "--ref-only",
             "--ref",
-            git_ref,
+            asked.git_ref,
             "--predecessor",
-            predecessor,
+            asked.predecessor,
             "--candidate",
-            candidate,
+            asked.candidate,
         ],
     )
     .stdout(Stdio::piped())
     .stderr(Stdio::inherit())
     // A key typed at the terminal signals the whole group of this process. This process holds such a
-    // signal until the move is over ([`super::hold`]), so the move and its Git are not to get it either.
+    // signal until the move is over ([`super::hold`]) and tells the move itself, whose Git is not to get it.
     .process_group(0)
     .spawn();
     match child {
-        Ok(child) => finish(child, &Limits::after(locked.elapsed()), let_go),
+        Ok(child) => finish(child, &Limits::after(locked.elapsed()), stopped, let_go),
         Err(error) => MoveAnswer {
             outcome: RefMove::Refused,
             why: format!("node did not start: {error}"),
@@ -254,7 +261,7 @@ pub(super) fn move_ref(
 
 /// How long each part of waiting for a move lasts.
 struct Limits {
-    /// Until it is told to stop.
+    /// Until it is told to stop, when nothing has stopped this process before.
     run: Duration,
     /// From then until the lock is let go.
     held: Duration,
@@ -273,9 +280,15 @@ impl Limits {
     }
 }
 
-/// Wait for the move, tell it to stop when it is out of time, and read what it says it did.
-fn finish(mut child: Child, limits: &Limits, let_go: impl FnOnce()) -> MoveAnswer {
-    let mut ended = ended_within(&mut child, limits.run);
+/// Wait for the move, tell it to stop when it is out of time or this process is `stopped`, and read what it
+/// says it did.
+fn finish(
+    mut child: Child,
+    limits: &Limits,
+    stopped: impl Fn() -> bool,
+    let_go: impl FnOnce(),
+) -> MoveAnswer {
+    let mut ended = ended_within(&mut child, limits.run, stopped);
     if !ended {
         // A process id the kernel gave this child, which has not been waited for.
         if let Some(pid) = i32::try_from(child.id())
@@ -285,13 +298,13 @@ fn finish(mut child: Child, limits: &Limits, let_go: impl FnOnce()) -> MoveAnswe
             // One that ended in the meantime is what is wanted, so a failure here says nothing.
             let _ = rustix::process::kill_process(pid, rustix::process::Signal::TERM);
         }
-        ended = ended_within(&mut child, limits.held);
+        ended = ended_within(&mut child, limits.held, || false);
     }
     let_go();
     if ended {
         return answer_of(child);
     }
-    let mut answer = if ended_within(&mut child, limits.heard) {
+    let mut answer = if ended_within(&mut child, limits.heard, || false) {
         answer_of(child)
     } else {
         unknown("the move was told to stop and still runs".into())
@@ -345,14 +358,15 @@ fn answer_of(mut child: Child) -> MoveAnswer {
     }
 }
 
-/// Whether `child` has ended within `limit`. A child that cannot be asked has not.
-fn ended_within(child: &mut Child, limit: Duration) -> bool {
+/// Whether `child` has ended within `limit`, and before `cut` says to wait no longer. A child that cannot
+/// be asked has not.
+fn ended_within(child: &mut Child, limit: Duration, cut: impl Fn() -> bool) -> bool {
     let started = Instant::now();
     loop {
         if matches!(child.try_wait(), Ok(Some(_))) {
             return true;
         }
-        if started.elapsed() >= limit {
+        if started.elapsed() >= limit || cut() {
             return false;
         }
         std::thread::sleep(Duration::from_millis(10));
@@ -509,7 +523,12 @@ mod tests {
             held,
             heard: LONG,
         };
-        let answer = finish(shell(&script), &limits, || ended.set(Some(mark.exists())));
+        let answer = finish(
+            shell(&script),
+            &limits,
+            || false,
+            || ended.set(Some(mark.exists())),
+        );
         (answer, ended.get().expect("the lock is given back"))
     }
 

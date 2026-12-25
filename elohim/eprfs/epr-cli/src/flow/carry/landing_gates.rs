@@ -18,6 +18,8 @@
 //! another closure of one, has nothing to be answered with, and the candidate goes by the ordinary
 //! push.
 
+use std::collections::BTreeMap;
+
 use cid::Cid;
 use elohim_epr_rea::{FlowEvent, FlowRecord};
 use eprfs_peer::VIA_SLOT;
@@ -116,21 +118,23 @@ impl Verdict<'_> {
 
     /// Whether this is a signed pass of exactly the derivation `gate` asks for.
     fn proves(&self, gate: &Gate, heard: &Heard<'_>) -> bool {
+        self.is_of(gate) && self.proven(heard).as_ref() == Some(gate)
+    }
+
+    /// The gate and derivation this is a signed pass of, if it is one.
+    fn proven(&self, heard: &Heard<'_>) -> Option<Gate> {
         let slots = &self.event.classified_as;
-        let Some(commit) = self.one("commit") else {
-            return false;
-        };
+        let commit = self.one("commit")?;
         if self.is_red()
             || is_crossing_envelope(self.event)
             || !(self.device == heard.me || (heard.admits)(self.device))
-            || !self.is_of(gate)
             || one_slot(slots, MEASURE_SLOT_PREFIX).as_deref() != Some(GATE_VERDICT_MEASURE)
             || one_slot(slots, REASON_SLOT_PREFIX).as_deref() != Some("verdict")
             || ["grant", "carry"]
                 .iter()
                 .any(|field| !env_values(self.event, field).is_empty())
         {
-            return false;
+            return None;
         }
         // The judge reads a record as a fold leaves it, so this device's own is shown to it the same
         // way: named as folded from here.
@@ -140,17 +144,54 @@ impl Verdict<'_> {
                 .classified_as
                 .push(format!("{VIA_SLOT}{}", self.device));
         }
-        matches!(
-            (heard.judge)(&folded, self.device),
-            DerivationClaim::Verified(pass)
-                if pass.method == gate.method
-                    && pass.input == gate.input
-                    && drawable(commit, &pass).is_ok()
-        )
+        match (heard.judge)(&folded, self.device) {
+            DerivationClaim::Verified(pass) if drawable(commit, &pass).is_ok() => Some(Gate {
+                project: self.one("project")?.to_string(),
+                closure: self.one("closure")?.to_string(),
+                method: pass.method,
+                input: pass.input,
+            }),
+            _ => None,
+        }
     }
 
     fn answers(&self, red: &str) -> bool {
         self.one("run") == Some("fresh") && env_values(self.event, "answers").contains(&red)
+    }
+}
+
+/// The gates that the passes with these names prove now, or the names that prove none. A landing that was
+/// accepted here names its passes, so its gates are known without the checks that chose them.
+pub(crate) fn gates_proven_by(
+    records: &[(Cid, FlowRecord)],
+    passes: &[&str],
+    heard: &Heard<'_>,
+) -> Result<Vec<Gate>, Vec<String>> {
+    let mut proven: BTreeMap<&str, Gate> = BTreeMap::new();
+    for (cid, record) in records {
+        let FlowRecord::Event(event) = record else {
+            continue;
+        };
+        let Some(device) = heard_from(event, heard) else {
+            continue;
+        };
+        let verdict = Verdict { cid, event, device };
+        let name = verdict.name();
+        if let Some(pass) = passes.iter().find(|pass| **pass == name) {
+            if let Some(gate) = verdict.proven(heard) {
+                proven.insert(pass, gate);
+            }
+        }
+    }
+    let unproven: Vec<String> = passes
+        .iter()
+        .filter(|pass| !proven.contains_key(**pass))
+        .map(ToString::to_string)
+        .collect();
+    if unproven.is_empty() {
+        Ok(proven.into_values().collect())
+    } else {
+        Err(unproven)
     }
 }
 

@@ -1,5 +1,5 @@
 //! `epr flow landing mode`: whether this device would take a landing on `dev`, by the two policies a
-//! move asks. It writes nothing.
+//! move asks. It writes nothing. [`switched_on`] is the one answer, here and for a landing.
 //!
 //! The digest of the crossing rules leaves the landing mode out, so equal digests on two devices do not
 //! show equal modes. This prints the mode itself.
@@ -12,18 +12,53 @@ use eprfs_peer::{Rules, LANDING_MEASURE};
 use serde::Serialize;
 use serde_json::Value;
 
-use super::command::{file_in, mode_is_on, tip_of, MODE};
+use super::command::{file_in, tip_of};
 use crate::flow::carry::halt::LANDING_GRANT;
 use crate::flow::carry::landing_grant::DEV_REF;
 use crate::flow::carry::landing_offer::LANDING_OFFER_KIND;
 use crate::flow::carry::update::read_fold;
+use crate::flow::carry::DeviceFold;
 use crate::flow::note::{MEASURE_SLOT_PREFIX, REASON_SLOT_PREFIX};
 use crate::flow::station_crossing::shape_registry;
 use crate::flow::{repository_scope, FlowResult};
 use crate::peer::POLICY_REL;
 
+/// Where a policy says whether landing on `dev` is on.
+const MODE: &str = "/berth/landing/mode";
 /// The exit when one of the two policies cannot be read, as for any error.
 const UNREADABLE: u8 = 2;
+
+/// The bytes of one policy, or why there are none.
+pub(super) type PolicyBytes = Result<Vec<u8>, String>;
+
+/// The policy file `epr peer serve` reads, as it is now.
+pub(super) fn loaded_policy(fold: &DeviceFold) -> PolicyBytes {
+    let rules = fold.heads.as_ref().and_then(|heads| heads.rules.as_ref());
+    let rules = rules.ok_or("`epr peer serve` has recorded no policy file")?;
+    std::fs::read(&rules.policy).map_err(|error| error.to_string())
+}
+
+/// The policy in `bytes` with its crossing rules. One whose rules cannot be read is no policy.
+fn read(bytes: &PolicyBytes) -> Result<(Value, Rules), String> {
+    let policy: Value =
+        serde_json::from_slice(bytes.as_ref()?).map_err(|error| format!("not JSON: {error}"))?;
+    let rules =
+        Rules::from_policy(&policy, &shape_registry()).map_err(|error| error.to_string())?;
+    Ok((policy, rules))
+}
+
+fn mode_is_on(policy: &Value) -> bool {
+    policy.pointer(MODE).is_some_and(|mode| mode == "on")
+}
+
+/// Whether this device may accept a landing on `dev`: both the policy file the daemon reads and the one
+/// in a commit say so. The file alone may hold an edit nobody has landed. Anything that cannot be read is
+/// off.
+pub(super) fn switched_on(loaded: &PolicyBytes, landed: &PolicyBytes) -> bool {
+    [loaded, landed]
+        .into_iter()
+        .all(|bytes| read(bytes).is_ok_and(|(policy, _)| mode_is_on(&policy)))
+}
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -61,15 +96,8 @@ struct Policy {
 }
 
 impl Policy {
-    fn of(at: Option<String>, bytes: Result<Vec<u8>, String>, probe: &Probe) -> Self {
-        let read = || {
-            let policy: Value =
-                serde_json::from_slice(&bytes?).map_err(|error| format!("not JSON: {error}"))?;
-            let rules = Rules::from_policy(&policy, &shape_registry())
-                .map_err(|error| error.to_string())?;
-            Ok::<_, String>((policy, rules))
-        };
-        match read() {
+    fn of(at: Option<String>, bytes: &PolicyBytes, probe: &Probe) -> Self {
+        match read(bytes) {
             Ok((policy, rules)) => Self {
                 at,
                 mode: policy.pointer(MODE).cloned(),
@@ -145,26 +173,21 @@ impl Modes {
     pub(super) fn read(root: &Path) -> FlowResult<Self> {
         let fold = read_fold(root)?;
         let probe = Probe::new(&fold.root)?;
-        let rules = fold.heads.and_then(|heads| heads.rules);
-        let file = rules.as_ref().map(|rules| rules.policy.as_path());
-        let policy_file = Policy::of(
-            file.map(|path| path.display().to_string()),
-            file.ok_or_else(|| "`epr peer serve` has recorded no policy file".to_string())
-                .and_then(|path| std::fs::read(path).map_err(|error| error.to_string())),
-            &probe,
-        );
+        let loaded = loaded_policy(&fold);
         let tip = tip_of(&fold.root, DEV_REF);
-        let dev_commit = Policy::of(
-            tip.clone(),
-            tip.ok_or_else(|| format!("{DEV_REF} is not readable here"))
-                .and_then(|commit| file_in(&fold.root, &commit, POLICY_REL)),
-            &probe,
-        );
+        let landed = tip
+            .as_deref()
+            .ok_or_else(|| format!("{DEV_REF} is not readable here"))
+            .and_then(|commit| file_in(&fold.root, commit, POLICY_REL));
+        let rules = fold.heads.and_then(|heads| heads.rules);
+        let file = rules
+            .as_ref()
+            .map(|rules| rules.policy.display().to_string());
         Ok(Self {
             git_ref: DEV_REF,
-            on: policy_file.on && dev_commit.on,
-            policy_file,
-            dev_commit,
+            on: switched_on(&loaded, &landed),
+            policy_file: Policy::of(file, &loaded, &probe),
+            dev_commit: Policy::of(tip, &landed, &probe),
             rules_digest: rules.as_ref().map(|rules| rules.digest.to_string()),
             rules_pending: rules.and_then(|rules| rules.pending),
         })
@@ -195,5 +218,48 @@ impl Modes {
             lines.push(format!("  the file as it is now is not loaded: {why}"));
         }
         lines.join("\n")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    const ON: &[u8] = br#"{"berth":{"landing":{"mode":"on"}}}"#;
+
+    #[test]
+    fn only_the_word_on_switches_it_on() {
+        assert!(mode_is_on(&json!({"berth": {"landing": {"mode": "on"}}})));
+        for policy in [
+            json!({}),
+            json!({"berth": {}}),
+            json!({"berth": {"landing": {"mode": "off"}}}),
+            json!({"berth": {"landing": {"mode": "On"}}}),
+            json!({"berth": {"landing": {"mode": true}}}),
+            json!({"landing": {"mode": "on"}}),
+        ] {
+            assert!(!mode_is_on(&policy), "{policy}");
+        }
+    }
+
+    /// Both the file and the commit have to say it, and nothing unreadable does. That includes a policy
+    /// whose crossing rules cannot be read beside the word.
+    #[test]
+    fn dev_is_on_only_where_the_file_and_the_commit_say_so() {
+        let on = || Ok(ON.to_vec());
+        assert!(switched_on(&on(), &on()));
+        for other in [
+            Err("absent".to_string()),
+            Ok(b"{}".to_vec()),
+            Ok(br#"{"berth":{"landing":{"mode":"off"}}}"#.to_vec()),
+            Ok(br#"{"berth":{"landing":{"mode":"on""#.to_vec()),
+            Ok(br#"{"berth":{"landing":{"mode":"on"},"channel":{"crosses":7}}}"#.to_vec()),
+            Ok(b"\xff".to_vec()),
+        ] {
+            assert!(!switched_on(&other, &on()), "{other:?}");
+            assert!(!switched_on(&on(), &other), "{other:?}");
+        }
     }
 }

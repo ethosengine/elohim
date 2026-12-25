@@ -133,6 +133,27 @@ impl Default for Facts {
     }
 }
 
+/// The landing the tests ask about, with what `facts` give.
+fn request<'a>(facts: &'a Facts, grant: &'a Cid, repository: &'a Cid) -> LandingRequest<'a> {
+    LandingRequest {
+        lander: LANDER,
+        grant,
+        git_ref: DEV,
+        predecessor: BEFORE,
+        candidate: CANDIDATE,
+        me: Some(ME),
+        admits: &admits_all,
+        admitted_before: Ok(&admits_all),
+        steward: STEWARD,
+        repository,
+        lander_folded_at: Some(FOLDED_AT),
+        halts: &facts.halts,
+        halt_view: &facts.view,
+        evidence: Evidence::Checks(Ok(&facts.checks)),
+        now: at("2026-01-15T00:00:01Z"),
+    }
+}
+
 /// The answer to a landing that `facts` admit, after `change`.
 fn judged_by(
     facts: &Facts,
@@ -153,23 +174,7 @@ fn judged_on(
     change: impl for<'a> FnOnce(&mut LandingRequest<'a>),
 ) -> LandingDecision {
     let (grant, repository) = (grant(), repository());
-    let mut request = LandingRequest {
-        lander: LANDER,
-        grant: &grant,
-        git_ref: DEV,
-        predecessor: BEFORE,
-        candidate: CANDIDATE,
-        me: Some(ME),
-        admits: &admits_all,
-        admitted_before: Ok(&admits_all),
-        steward: STEWARD,
-        repository: &repository,
-        lander_folded_at: Some(FOLDED_AT),
-        halts: &facts.halts,
-        halt_view: &facts.view,
-        checks: Ok(&facts.checks),
-        now: at("2026-01-15T00:00:01Z"),
-    };
+    let mut request = request(facts, &grant, &repository);
     change(&mut request);
     let decision = judge_landing(records, &request);
     assert_eq!(decision.admit, decision.reason == LandingReason::Admitted);
@@ -332,7 +337,7 @@ fn issuer_and_lander_stood_before_the_landing_and_the_issuer_stands_now() {
 #[test]
 fn only_a_whole_yes_of_the_checks_for_these_commits_counts() {
     assert_eq!(
-        reason_of(|r| r.checks = Err("exit 2")),
+        reason_of(|r| r.evidence = Evidence::Checks(Err("exit 2"))),
         LandingReason::ChecksUnavailable
     );
     let good = answer(passed(), json!([]));
@@ -494,4 +499,106 @@ fn only_the_lander_itself_offers_exactly_this_landing() {
     // An offer gives no leave of its own.
     let alone = judged_on(&Facts::default(), &[offered(LANDER, |_| {})], |_| {});
     assert_eq!(alone.reason, LandingReason::GrantAbsent);
+}
+
+/// The answer to whether a landing accepted on `passes` still stands.
+fn standing_on(
+    facts: &Facts,
+    records: &[(Cid, FlowRecord)],
+    passes: Option<&[&str]>,
+    change: impl for<'a> FnOnce(&mut LandingRequest<'a>),
+) -> LandingDecision {
+    let (grant, repository) = (grant(), repository());
+    let mut request = LandingRequest {
+        evidence: Evidence::Accepted(passes),
+        ..request(facts, &grant, &repository)
+    };
+    change(&mut request);
+    judge_landing(&[records, &[offered(LANDER, |_| {})]].concat(), &request)
+}
+
+/// It is judged as when it was accepted, by what has come since, and without the checks.
+#[test]
+fn a_landing_accepted_before_stands_until_something_says_otherwise() {
+    let ok = Facts::default();
+    let reason = |records: &[(Cid, FlowRecord)], passes: Option<&[&str]>| {
+        standing_on(&ok, records, passes, |_| {}).reason
+    };
+    assert_eq!(reason(&[issued()], Some(&[])), LandingReason::Admitted);
+    assert_eq!(reason(&[issued()], None), LandingReason::NotRecorded);
+    assert_eq!(reason(&[], Some(&[])), LandingReason::GrantAbsent);
+
+    // A stop pulled after the move, and a doubt about one.
+    let stopped = Facts {
+        halts: vec![halt::Halt {
+            cid: "bafystop".into(),
+            device: Some(LANDER.into()),
+            why: "a red ref moved".into(),
+            at: None,
+            lift_not_counted: None,
+        }],
+        ..Facts::default()
+    };
+    let decision = standing_on(&stopped, &[issued()], Some(&[]), |_| {});
+    assert_eq!(decision.reason, LandingReason::LandingHalted);
+    assert_eq!(
+        decision.checks,
+        [format!(
+            "a stop on peer landing stands: bafystop on {LANDER}: a red ref moved"
+        )]
+    );
+    let mut unsure = Facts::default();
+    unsure.view.moved();
+    let decision = standing_on(&unsure, &[issued()], Some(&[]), |_| {});
+    assert_eq!(decision.reason, LandingReason::HaltViewUnknown);
+    assert!(decision.checks[0].starts_with("it is not known whether a stop"));
+
+    // The grant.
+    let end = event(
+        grant(),
+        vec![
+            "reason:grant-end".into(),
+            "measure:dev-landing@1".into(),
+            "via:did:key:any".into(),
+        ],
+    );
+    assert_eq!(
+        reason(&[issued(), end], Some(&[])),
+        LandingReason::GrantEnded
+    );
+    let late = standing_on(&ok, &[issued()], Some(&[]), |request| {
+        request.now = at("2026-01-16T00:00:00Z");
+    });
+    assert_eq!(late.reason, LandingReason::GrantOutsideWindow);
+
+    // The lander.
+    let gone = standing_on(&ok, &[issued()], Some(&[]), |request| {
+        request.admits = &|device| device != LANDER;
+    });
+    assert_eq!(gone.reason, LandingReason::LanderNotAdmitted);
+    let another = standing_on(&ok, &[issued()], Some(&[]), |request| {
+        request.candidate = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    });
+    assert_eq!(another.reason, LandingReason::OfferNotSeen);
+
+    // A red heard since, and a pass that is not here any more.
+    let red = event(
+        repository(),
+        vec![
+            "reason:verdict".into(),
+            "measure:gate-verdict@1".into(),
+            "env:project=genesis".into(),
+            "env:closure=c".into(),
+            format!("env:commit={CANDIDATE}"),
+            "env:success=false".into(),
+        ],
+    );
+    assert_eq!(
+        reason(&[issued(), red], Some(&[])),
+        LandingReason::RedUnanswered
+    );
+    assert_eq!(
+        reason(&[issued()], Some(&["did:key:lander/bafypass"])),
+        LandingReason::GateUnproven
+    );
 }

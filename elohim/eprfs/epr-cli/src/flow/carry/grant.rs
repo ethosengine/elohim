@@ -496,7 +496,7 @@ pub(super) fn pinned_steward(
         .as_deref()
         != Some(&lineage.chain_root)
     {
-        return Err("the steward's roster root is unpinned or unreadable".into());
+        return Err("the steward's roster root is unpinned or unreadable; `epr actor current --device` pins one that has no pin yet".into());
     }
     let steward = format!("human:{}", lineage.handle);
     Ok((lineage, steward))

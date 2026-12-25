@@ -3938,10 +3938,10 @@ fn usage() -> String {
      recorded; halts: 0 clear, 3 halted, 1 unknown. Ordinary pushes never ask. unhalt asks at a terminal, which does not prove that a \
      person acted)\n  \
      | landing grant --lander <did> --ref <ref> --for <hours>h|<days>d [--json] | landing offer \
-     --grant <cid> --ref <ref> --predecessor <hex> --candidate <hex> [--json] | landing admit|move --lander <did> \
+     --grant <cid> --ref <ref> --predecessor <hex> --candidate <hex> [--json] | landing admit|move|stands --lander <did> \
      --grant <cid> --ref <ref> --predecessor <hex> --candidate <hex> [--json] | landing mode [--json] (let another device of \
-     yours land without the forge, offer one landing there, ask whether one landing may be accepted, accept it, or read \
-     whether landing on dev is on here; `epr flow landing --help` gives the exits)\n  \
+     yours land without the forge, offer one landing there, ask whether one landing may be accepted, accept it, \
+     ask whether an accepted one still stands, or read whether landing on dev is on here; `epr flow landing --help` gives the exits)\n  \
      | claim --on <intent-cid|gap-id|path> [--as agent:<role>@<model>] [--brief <path>] \
      [--serves <habit-id|gitlink-path#habit-id>] [--session <id>] [--supersede] [--json] [--root DIR] \
      (--serves checks the local declaration or the explicitly named committed gitlink's pinned \

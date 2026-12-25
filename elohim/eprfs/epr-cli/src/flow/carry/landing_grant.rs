@@ -195,7 +195,7 @@ pub(crate) fn read(
     let mut names = vec![*asked.grant];
     names.extend(stated.iter().map(|(cid, event)| original_cid(cid, event)));
     if events().any(|(_, event)| ends_a_grant(event) && names.contains(&event.resource)) {
-        return Err((NoGrant::Ended, "no grant-end names the grant".into()));
+        return Err((NoGrant::Ended, "a grant-end names the grant".into()));
     }
     if stated.is_empty() {
         return Err((
@@ -271,7 +271,12 @@ fn in_window(terms: Terms, now: DateTime<Utc>) -> Result<Terms, (NoGrant, String
     } else {
         Err((
             NoGrant::OutsideWindow,
-            "the time of this landing is inside the grant's window".into(),
+            format!(
+                "it is {} now, and the grant holds from {} until {}",
+                stamp(now),
+                stamp(terms.valid_from),
+                stamp(terms.valid_until)
+            ),
         ))
     }
 }

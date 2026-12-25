@@ -11,6 +11,9 @@
 //! Standing is asked twice. The roster of the commit the landing builds on is asked so that a candidate
 //! cannot bring its own lander in, and the roster read now so that a device revoked since is refused.
 //!
+//! A landing that this device accepted already is asked about again before it is published. The questions are
+//! the same but for the checks: the gates are then those whose passes its record names.
+//!
 //! An admission moves nothing.
 
 use chrono::{DateTime, Utc};
@@ -18,7 +21,7 @@ use cid::Cid;
 use elohim_epr_rea::FlowRecord;
 use serde::{Deserialize, Serialize};
 
-use super::landing_gates::{every_gate_passes, Gate, Heard, NoPass, Proof};
+use super::landing_gates::{every_gate_passes, gates_proven_by, Gate, Heard, NoPass, Proof};
 use super::landing_grant::{self, Asked, NoGrant};
 use super::landing_offer::{self, NoOffer, Offer};
 use super::update::{no_halt_stands, signer_is_in_view, UpdateReason};
@@ -54,6 +57,8 @@ pub(crate) enum LandingReason {
     OfferNotSeen,
     /// Another device than the lander recorded the offer.
     OfferNotTheLanders,
+    /// It was asked whether an accepted landing still stands, and none is recorded here.
+    NotRecorded,
     /// The checks gave no answer, or answered another question.
     ChecksUnavailable,
     /// A changed path is not on the list of what may land this way.
@@ -150,6 +155,16 @@ pub(crate) struct UnavailableGate {
 /// Whether a roster admits the device with this did.
 pub(crate) type Admits<'a> = &'a dyn Fn(&str) -> bool;
 
+/// What says that the change itself may land, and which gates it needs.
+#[derive(Clone, Copy)]
+pub(crate) enum Evidence<'a> {
+    /// What the checks answered now, or why there is no answer.
+    Checks(Result<&'a ChecksAnswer, &'a str>),
+    /// The names of the passes with which this device accepted this landing before; `None` when it has
+    /// no record of that.
+    Accepted(Option<&'a [&'a str]>),
+}
+
 /// One landing, and the facts beside the flow log that it is judged with.
 pub(crate) struct LandingRequest<'a> {
     pub lander: &'a str,
@@ -170,8 +185,7 @@ pub(crate) struct LandingRequest<'a> {
     pub lander_folded_at: Option<u64>,
     pub halts: &'a [halt::Halt],
     pub halt_view: &'a halt::View,
-    /// What the checks answered, or why there is no answer.
-    pub checks: Result<&'a ChecksAnswer, &'a str>,
+    pub evidence: Evidence<'a>,
     pub now: DateTime<Utc>,
 }
 
@@ -189,7 +203,7 @@ pub(crate) struct LandingDecision {
     pub predecessor: String,
     pub candidate: String,
     pub as_of: String,
-    /// The failed checks when refused; empty when admitted.
+    /// Why it is refused: a check that failed, or what stands in the way. Empty when admitted.
     pub checks: Vec<String>,
     /// On an admission only.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -341,33 +355,46 @@ fn decide(
             "the lander itself recorded the offer",
         ),
     })?;
-    let (checks, gates) = checks_pass(request)?;
-    let gates = every_gate_passes(
-        records,
-        request.candidate,
-        &gates,
-        &Heard {
-            me,
-            admits: request.admits,
-            judge: &crate::peer::verdict_derivation::judge,
-        },
-    )
-    .map_err(|why| match why {
-        NoPass::RedUnanswered(names) => (
-            LandingReason::RedUnanswered,
-            names
-                .into_iter()
-                .map(|name| format!("a fresh signed pass answers the red {name}"))
-                .collect(),
-        ),
-        NoPass::Unproven(projects) => (
-            LandingReason::GateUnproven,
-            projects
-                .into_iter()
-                .map(|project| format!("a signed pass heard here proves {project}"))
-                .collect(),
-        ),
-    })?;
+    let heard = Heard {
+        me,
+        admits: request.admits,
+        judge: &crate::peer::verdict_derivation::judge,
+    };
+    let (checks, gates) = match request.evidence {
+        Evidence::Checks(answer) => checks_pass(answer, request)?,
+        Evidence::Accepted(None) => {
+            return Err(refusal(
+                LandingReason::NotRecorded,
+                "this device has no record that it accepted this landing",
+            ))
+        }
+        Evidence::Accepted(Some(passes)) => {
+            let gates = gates_proven_by(records, passes, &heard).map_err(|names| {
+                let lost =
+                    |name| format!("the pass {name}, on which it was accepted, proves nothing now");
+                let why = names.into_iter().map(lost).collect();
+                (LandingReason::GateUnproven, why)
+            })?;
+            (Vec::new(), gates)
+        }
+    };
+    let gates =
+        every_gate_passes(records, request.candidate, &gates, &heard).map_err(|why| match why {
+            NoPass::RedUnanswered(names) => (
+                LandingReason::RedUnanswered,
+                names
+                    .into_iter()
+                    .map(|name| format!("a fresh signed pass answers the red {name}"))
+                    .collect(),
+            ),
+            NoPass::Unproven(projects) => (
+                LandingReason::GateUnproven,
+                projects
+                    .into_iter()
+                    .map(|project| format!("a signed pass heard here proves {project}"))
+                    .collect(),
+            ),
+        })?;
     Ok(ReliedOn {
         halts: "clear",
         issuer: terms.issuer,
@@ -409,14 +436,17 @@ fn both_stand(issuer: &str, request: &LandingRequest<'_>) -> Result<(), Refusal>
 }
 
 /// The names of the checks that passed, and the gates to prove.
-fn checks_pass(request: &LandingRequest<'_>) -> Result<(Vec<String>, Vec<Gate>), Refusal> {
+fn checks_pass(
+    answer: Result<&ChecksAnswer, &str>,
+    request: &LandingRequest<'_>,
+) -> Result<(Vec<String>, Vec<Gate>), Refusal> {
     let unavailable = |cause: &str| {
         refusal(
             LandingReason::ChecksUnavailable,
             format!("this device's own checks answered for this landing ({cause})"),
         )
     };
-    let said = request.checks.map_err(unavailable)?;
+    let said = answer.map_err(unavailable)?;
     if said.answer != CHECKS_ANSWER {
         return Err(unavailable("the answer is of another kind"));
     }
