@@ -332,6 +332,10 @@ pub(super) fn repair(root: &Path, brit: &Brit, cid: &str) -> CovResult<Value> {
             clause.runner
         ));
     }
+    // The revocation ended the Commitments that stood then, so one written now would have no end.
+    if grant_is_revoked(root, cid)? {
+        return Err(format!("grantsCarry clause {cid} is revoked"));
+    }
     if let Some(commitment) =
         flow::carry::grant::commitment_for_clause(root, cid).map_err(|error| error.to_string())?
     {

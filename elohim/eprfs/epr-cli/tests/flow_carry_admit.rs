@@ -1762,6 +1762,48 @@ fn a_run_that_exited_inside_the_window_is_admitted_after_the_local_grant_expires
     assert_reason(&f.admit(&["--own"]), false, "exec-root-unverified");
 }
 
+/// The device that holds the Commitment hears of an end only from another device; no clause here is
+/// revoked. Its own run keeps its answer when it had exited before, and not when it exited at the end.
+#[test]
+fn an_end_from_another_device_refuses_this_devices_own_later_run() {
+    let ms =
+        |time: DateTime<Utc>| DateTime::from_timestamp_millis(time.timestamp_millis()).unwrap();
+    for (after, reason) in [(1, "exec-root-unverified"), (0, "grant-revoked")] {
+        let f = Local::new();
+        let commitment = f.grant(Utc::now() + TimeDelta::hours(1));
+        let exited = ms(Utc::now());
+        let ended = exited + TimeDelta::milliseconds(after);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        let mut end = Carried::new(Some(&commitment), exited, Some("did:key:third")).event();
+        end.resource = commitment.parse().unwrap();
+        end.classified_as = vec![
+            "dev-landing:grant-end".into(),
+            String::new(),
+            "reason:grant-end".into(),
+            "measure:dev-landing@1".into(),
+            format!(
+                "env:at={}.{:03}",
+                ended.timestamp(),
+                ended.timestamp_subsec_millis()
+            ),
+            "via:did:key:third".into(),
+        ];
+        append(
+            f.root(),
+            [
+                miss(MISS_REF),
+                naming(
+                    verdict(Some(&commitment), Some(&rfc3339(exited)), None),
+                    &carried_claim(),
+                ),
+                Carried::new(Some(&commitment), exited, None).event(),
+                end,
+            ],
+        );
+        assert_reason(&f.admit(&["--own"]), false, reason);
+    }
+}
+
 #[test]
 fn a_clause_with_no_agent_id_is_refused_as_grant_not_verified() {
     let f = Local::new();

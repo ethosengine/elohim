@@ -722,6 +722,30 @@ fn a_granted_claim_refuses_expired_revoked_voided_or_foreign_runner_grants() {
         "revoked",
     );
 
+    // Taken back on another device: no clause here is revoked, and only its `grant-end` has folded.
+    let f = Local::new();
+    let (_, grant) = f.grant(an_hour());
+    let now = Utc::now().timestamp();
+    f.append(carry_local::event(
+        grant.parse().unwrap(),
+        vec![
+            "dev-landing:grant-end".into(),
+            String::new(),
+            "reason:grant-end".into(),
+            "measure:dev-landing@1".into(),
+            format!("env:at={now}"),
+            "via:did:key:third".into(),
+        ],
+    ));
+    let (intent, miss) = f.post_miss(PROJECT, MISS_REF);
+    let before = f.records().len();
+    assert_refused(
+        &f,
+        before,
+        f.claim(&intent, &miss, PROJECT, &grant),
+        "revoked",
+    );
+
     // Voided: a verifier recorded a void on the grant Commitment.
     let f = Local::new();
     let (_, grant) = f.grant(an_hour());
