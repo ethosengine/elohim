@@ -15,7 +15,8 @@
       "carry": "the-carry",
       "grant": "the-grant",
       "signer": "ed01a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
-      "signerBinding": "device-key"
+      "signerBinding": "device-key",
+      "view": "0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f"
     }
   },
   "otherCarry": {

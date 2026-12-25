@@ -124,6 +124,10 @@ pub(crate) struct UnderGrant {
     /// As [`VerifiedDerivation::signer_binding`].
     pub signer_binding: String,
     pub carry: String,
+    /// The carrier's signed statement of the view the run read: a digest whose shape alone is
+    /// checked here. Absent when the record names none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub view: Option<String>,
 }
 
 /// The CID of the tree whose one entry is `result.json` holding `result`.
@@ -187,6 +191,7 @@ pub(crate) fn judge_under_grant(
             signer: verified.signer,
             signer_binding: verified.signer_binding,
             carry: carry.into(),
+            view: verified.result["view"].as_str().map(str::to_owned),
         })
     };
     Some(read().map_err(|cause: String| super::bounded(&cause)))

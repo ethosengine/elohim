@@ -617,8 +617,18 @@ fn corpus_binds_the_five_runs_to_the_verified_claim_and_exact_produce() {
 const MEASURE: &str = "measure-build-forecast";
 
 /// A measure's row whose body, signed by `kp`, rests on `basis`; the row names grant [`NOTE`] and
-/// carry [`ORIGINAL`].
+/// carry [`ORIGINAL`], and its result names no view.
 fn measured(kp: &AgentKeypair, via: &str, basis: DerivationBasis) -> FlowEvent {
+    measured_in(kp, via, basis, None)
+}
+
+/// [`measured`], with `view` in the signed result when given.
+fn measured_in(
+    kp: &AgentKeypair,
+    via: &str,
+    basis: DerivationBasis,
+    view: Option<serde_json::Value>,
+) -> FlowEvent {
     resigned_with(kp, via, |body, event| {
         set_slot(event, "env:project=", MEASURE);
         for link in [format!("env:carry={ORIGINAL}"), format!("env:grant={NOTE}")] {
@@ -638,6 +648,9 @@ fn measured(kp: &AgentKeypair, via: &str, basis: DerivationBasis) -> FlowEvent {
             "grant",
         ] {
             result[field] = slot(event, &format!("env:{field}=")).into();
+        }
+        if let Some(view) = view {
+            result["view"] = view;
         }
         let key = carried_key(carried_project(MEASURE).unwrap(), &result).unwrap();
         let bytes = serde_json::to_vec(&result).unwrap();
@@ -722,6 +735,37 @@ fn a_signed_grant_shows_only_when_it_is_the_rows_own() {
         &encode_note(2, 0, &note.key.0, &sig, &note.body.0, None),
     );
     assert_no_grant(&forged, &via, "signature-invalid");
+}
+
+/// The key of [`measured`]'s run, as readers that predate `view` rebuild it.
+const MEASURE_METHOD: &str = "bafyreicdqqvurvzu5l7bkua6atkywkf7cbq7kjf4wotp3yglcqszzfuxta";
+const MEASURE_INPUT: &str = "bafyreid5c6p27ydpdbs27tmq5uetln7qgsx5fjbgqcmw4lhlrc6syy6ige";
+
+#[test]
+fn a_signed_view_is_shown_and_never_moves_the_key() {
+    let kp = keypair(71);
+    let via = did_key(&kp);
+    let digest = "0f".repeat(32);
+    for view in [None, Some(digest.clone())] {
+        let event = measured_in(&kp, &via, under(NOTE), view.clone().map(Into::into));
+        let got = judge_under_grant(&event, &via).unwrap().unwrap();
+        assert_eq!(got.view, view);
+        let printed = serde_json::to_value(&got).unwrap();
+        assert_eq!(printed.get("view").is_some(), view.is_some());
+        assert_eq!(slot(&event, METHOD_SLOT), MEASURE_METHOD);
+        assert_eq!(slot(&event, INPUT_SLOT), MEASURE_INPUT);
+    }
+    for wrong in [digest.to_uppercase().into(), serde_json::Value::Null] {
+        let event = measured_in(&kp, &via, under(NOTE), Some(wrong));
+        assert_no_grant(&event, &via, "invalid measure-build-forecast view");
+    }
+    // Another view put in the result after signing is not the signed output.
+    let mut changed = measured_in(&kp, &via, under(NOTE), Some(digest.clone().into()));
+    let result = b64().decode(slot(&changed, RESULT_SLOT)).unwrap();
+    let result = String::from_utf8(result).unwrap();
+    let result = result.replace(&digest, &"1f".repeat(32));
+    set_slot(&mut changed, RESULT_SLOT, &b64().encode(result));
+    assert_no_grant(&changed, &via, "output-not-result");
 }
 
 #[test]

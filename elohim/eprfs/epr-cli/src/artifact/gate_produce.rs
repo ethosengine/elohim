@@ -101,6 +101,10 @@ impl CarriedProject {
                 .as_str()
                 .is_some_and(|v| v.parse::<Cid>().is_ok())
         };
+        // Records signed before views were named have none.
+        if result.get("view").is_some_and(|view| !is_digest(view)) {
+            return Err(format!("invalid {} view", self.name));
+        }
         if result["project"] != self.name
             || result["targets"].as_object().map(|m| m.len()) != Some(self.targets.len())
             || self
@@ -130,9 +134,18 @@ impl CarriedProject {
     }
 }
 
+/// Whether `value` is a SHA-256 digest in lowercase hex.
+fn is_digest(value: &serde_json::Value) -> bool {
+    value
+        .as_str()
+        .and_then(crate::device_key::hex_decode_lower)
+        .is_some_and(|bytes| bytes.len() == 32)
+}
+
 // A flat whole-tree projection. material.json is the exact canonical gate material:
 // Brit's inputsHash already is its raw SHA-256 digest. The second leaf identifies
 // the particular execution, so different grants and build notes cannot alias.
+// The result's `view` stays out: a reader that does not know it rebuilds this key too.
 pub(crate) fn carried_key(
     project: &CarriedProject,
     value: &serde_json::Value,
@@ -234,12 +247,15 @@ impl CarriedReceipt {
         {
             return Err(invalid("carried execution differs from signed Brit output"));
         }
-        let value = serde_json::json!({
+        let mut value = serde_json::json!({
             "v":1, "full":true, "verdict":"pass", "bytes":"key",
             "project":self.project, "commit":self.commit, "closure":self.closure,
             "carry":run["carry"], "grant":run["grant"], "targets":run["targets"],
             "driver":run["driver"], "attestationId":self.attestation_id, "observedAt":gate.built_at,
         });
+        if let Some(view) = run.get("view").filter(|_| project.measure) {
+            value["view"] = view.clone();
+        }
         project.check(&value).map_err(invalid)?;
         let key = carried_key(project, &value).map_err(invalid)?;
         let grant = run["grant"].as_str().unwrap_or_default();
@@ -683,6 +699,31 @@ mod tests {
                 assert!(project.check(&result).is_err());
                 result[field] = cid.into();
             }
+        }
+    }
+
+    #[test]
+    fn a_view_may_be_absent_and_is_otherwise_a_lowercase_digest() {
+        let cid = "bafyreiepmk3ibsexkx5fwmbtw5usa2y76olpeddovcdzs742qghc4spy4y";
+        let mut result = serde_json::json!({
+            "project":BUILD_FORECAST.name, "targets":{"scenarios":1}, "carry":cid, "grant":cid
+        });
+        assert!(BUILD_FORECAST.check(&result).is_ok());
+        result["view"] = "0f".repeat(32).into();
+        assert!(BUILD_FORECAST.check(&result).is_ok());
+        for wrong in [
+            serde_json::Value::Null,
+            1.into(),
+            "".into(),
+            "0F".repeat(32).into(),
+            "0f".repeat(31).into(),
+            "0f".repeat(33).into(),
+            "0g".repeat(32).into(),
+            format!("{}\n", "0f".repeat(32)).into(),
+        ] {
+            result["view"] = wrong.clone();
+            let error = BUILD_FORECAST.check(&result).unwrap_err();
+            assert_eq!(error, "invalid measure-build-forecast view", "{wrong}");
         }
     }
 
