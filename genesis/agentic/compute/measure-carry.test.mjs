@@ -162,7 +162,7 @@ test("a household feature run here holds this device's mesh lease for the run al
     const acts = [];
     const spawn = (bin, args, options) => {
       if (bin === "git") return { status: 0, stdout: "/main/.git\n" };
-      if (bin.endsWith("/berth")) { if (args[0] === "who") return who; acts.push(args.slice(0, 2).join(" ")); if (args[0] === "release") assert.deepEqual(args.slice(2), ["--expected-claimed-at", "100.5"]); return args[0] === "claim" ? claim : { status: 0 }; }
+      if (bin.endsWith("/berth")) { if (args[0] === "who") return who; acts.push(args.slice(0, 2).join(" ")); if (args[0] === "release") assert.deepEqual(args.slice(2), ["--expected-claimed-at", "100.5", "--unrenewed"]); return args[0] === "claim" ? claim : { status: 0, stdout: "mesh: released by x" }; }
       acts.push(["run", args.at(-1), options.env.GATE_HOUSEHOLD_DIR ?? "none"].join(" "));
       if (run instanceof Error) throw run;
       return run;
@@ -218,7 +218,8 @@ test("a run here leaves a longer mesh lease of the same session as it is, and ne
     const lease = (now) => JSON.parse(at("s1", now, "who", "mesh").stdout);
     const terms = (now) => { const { holder, ttl_s, since, note } = lease(now) ?? {}; return { holder, ttl_s, since, note }; };
     let during;
-    const measure = () => withMeshLease(repo, () => { during = lease(start); return 0; }, { spawn: (_bin, args) => at("s1", start, ...args), say: () => {} });
+    const measure = (meanwhile = () => {}, say = () => {}) => withMeshLease(repo, () => { during = lease(start); meanwhile(); return 0; },
+      { spawn: (_bin, args) => at("s1", start, ...args), say });
     const claim = (now, ...more) => { const run = at("s1", now, "claim", "mesh", ...more); assert.equal(run.status, 0, run.stderr); };
     return { at, lease, terms, measure, claim, during: () => during };
   };
@@ -249,6 +250,13 @@ test("a run here leaves a longer mesh lease of the same session as it is, and ne
   const free = world("free");
   assert.equal(free.measure(), 0);
   assert.deepEqual([free.during().holder, free.during().ttl_s, free.lease(start)], ["s1", 300, null]);
+
+  // Another command of this session that begins meanwhile, as `just test mesh` does, renews the lease and counts on it.
+  const second = world("second");
+  const said = [];
+  assert.equal(second.measure(() => second.claim(start + 5, "--class", "verify", "--ttl", "1800", "--note", "test mesh"), (text) => said.push(text)), 0);
+  assert.deepEqual(second.terms(start + 5), { holder: "s1", ttl_s: 1800, since: start + 5, note: "test mesh" });
+  assert.deepEqual(said, ["the mesh lease stays: another command of this session renewed it, or it was lost. When nothing uses the household: berth release mesh"]);
 });
 
 test("a refused mesh lease is told with its holder", () => {

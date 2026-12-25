@@ -236,7 +236,8 @@ function target(root, project, spawn) {
 }
 
 /**
- * Run `act` while this device's `mesh` lease is held, and give back only the lease that was taken here.
+ * Run `act` while this device's `mesh` lease is held, and give back only the lease that was taken here, and
+ * not when another command of this session renewed it meanwhile: that one now counts on it.
  * `--no-shorten` lets berth decide in one step: a lease this session already holds is left alone when it
  * outlasts the run, and is else renewed for no less than its own length.
  */
@@ -262,7 +263,8 @@ export function withMeshLease(root, act, { spawn, say = line => process.stdout.w
   const taken = /renewed|already held/.test(said) ? null : / claimed_at=(\S+)/.exec(said)?.[1];
   try { return act(); } finally {
     if (taken) {
-      const back = berth('release', 'mesh', '--expected-claimed-at', taken);
+      const back = berth('release', 'mesh', '--expected-claimed-at', taken, '--unrenewed');
+      if (back.status === 0 && !back.stdout?.includes(': released by ')) say('the mesh lease stays: another command of this session renewed it, or it was lost. When nothing uses the household: berth release mesh');
       if (back.status !== 0) say(`the mesh lease was not given back and ends by itself in at most ${HOUSEHOLD_LEASE_S} s: ${oneLine(back.stderr || back.error || '')}`);
     }
   }
