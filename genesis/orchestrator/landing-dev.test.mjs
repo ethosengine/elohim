@@ -640,11 +640,17 @@ test('a push that ran without our own hook is on the forge and is not called lan
   assert.match(readFileSync(join(w.root, '.git/landing/settle.log'), 'utf8'), / unconfirmed dev=\w+ tool=brit reason=ungated held=\d+s released=ok\n$/);
 });
 
+/** The heading under which the hook says what became of the gates. */
+const told = verdict => `echo =====; echo "  PRE-PUSH GATE: ${verdict} (4s)"; echo =====`;
+
 test('a refusal of the worktree\'s hook is told with its reason, and a red gate not with the same command', async t => {
   for (const [body, why, again] of [
-    ['echo "  Failed: eprfs orchestrator"; exit 1', /Nothing was pushed: the gates of this device failed: eprfs orchestrator\..*ask the steward/, false],
+    [`${told('FAILED')}; echo "  Failed: eprfs orchestrator"; exit 1`, /Nothing was pushed: the gates of this device failed: eprfs orchestrator\..*ask the steward/, false],
     ['echo "[pre-push] REFUSED: an earlier one" >&2; echo "[pre-push] REFUSED: the lane is held by you" >&2; echo later; exit 3', /Nothing was pushed: the worktree's hook refused: the lane is held by you\./, true],
-    ['echo "  Not run: another push holds the slot"; exit 1', /Nothing was pushed: the worktree's hook refused: another push holds the slot\./, true],
+    // A gate that passed had printed such a line.
+    [`echo "  Failed: 0 of 12"; ${told('ALL CLEAR')}; echo "[pre-push] REFUSED: the lane is held by you" >&2; exit 1`, /Nothing was pushed: the worktree's hook refused: the lane is held by you\./, true],
+    [`echo "  Failed: 0 of 12"; echo "[pre-push] REFUSED: the lane is held by you" >&2; exit 1`, /Nothing was pushed: the worktree's hook refused: the lane is held by you\./, true],
+    [`${told('NOT RUN')}; echo "  Not run: another push holds the slot"; exit 1`, /Nothing was pushed: the worktree's hook refused: another push holds the slot\./, true],
     ['echo "[pre-push] REFUSED: red before the gates: doc-cut (above)." >&2; exit 1', /Nothing was pushed: the worktree's hook refused: red before the gates: doc-cut.*ask the steward/, false],
     ['echo "[pre-push] REFUSED: red" >&2; exit 1', /Nothing was pushed: the worktree's hook refused: red\..*ask the steward/, false],
     ['echo "[pre-push] RED doc-cut: a document was cut" >&2; exit 1', /Nothing was pushed: a check of this device failed: doc-cut: a document was cut.*ask the steward/, false],

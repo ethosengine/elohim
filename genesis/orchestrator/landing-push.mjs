@@ -89,10 +89,14 @@ function runHook(path, input, claimedAt) {
 const CAUSE = 'Read above why. When the cause is the candidate, the same command fails again: ask the steward what becomes of the landing';
 /** What the worktree's hook gave as its reason, and the cure when the same command is not the one. */
 function refusal(code, said) {
-  const last = pattern => said.split('\n').findLast(line => pattern.test(line))?.replace(pattern, '').trim();
-  const red = last(/^\s*Failed: /);
+  const lines = said.split('\n');
+  const last = (pattern, among = lines) => among.findLast(line => pattern.test(line))?.replace(pattern, '').trim();
+  // What the hook says of all gates stands under its own heading. A gate can print such a line too, and pass.
+  const heading = lines.findLastIndex(line => /^ {2}PRE-PUSH GATE: /.test(line));
+  const verdict = heading < 0 ? [] : lines.slice(heading, heading + 4);
+  const red = last(/^ {2}Failed: /, verdict);
   if (red) return [`the gates of this device failed: ${red}`, CAUSE];
-  const why = last(/^\[pre-push\] REFUSED(?: before any gate \(\d+s\))?: /) || last(/^\s*Not run: /);
+  const why = last(/^\[pre-push\] REFUSED(?: before any gate \(\d+s\))?: /) || last(/^ {2}Not run: /, verdict);
   const early = !why && last(/^\[pre-push\] RED /);
   if (early) return [`a check of this device failed: ${early}`, CAUSE];
   if (/^red\b| is red /.test(why)) return [`the worktree's hook refused: ${why}`, CAUSE];
