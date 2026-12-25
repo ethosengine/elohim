@@ -5054,6 +5054,42 @@ async fn a_list_too_long_for_one_node_crosses_in_parts_and_so_does_a_later_stop(
     daemon.shutdown().await;
 }
 
+/// A holds nothing of B. One fold reads 1,024 records, so the whole split list takes three, and only
+/// the last of them is recorded. No list of a part is asked for twice on the way.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_device_takes_in_a_whole_split_list_over_several_folds_and_then_a_stop() {
+    let (a, daemon, [b, _c]) = with_siblings_by_hand(|_, _| {}).await;
+    let mut log = records("newcomer", 2_500);
+    let split = Split::cut(&log, 500);
+    assert_eq!((split.parts.len(), split.events.len()), (4, 500));
+    let root = b.split.serve(&split);
+    for (seq, holds) in [(1, 1_024), (2, 2_048)] {
+        b.says(seq, &root).await;
+        eventually("the fold keeps what it read", || {
+            held(&a, &b).len() == holds
+        })
+        .await;
+        a_moment().await;
+        assert_eq!(covered(&a, &b), None, "after head {seq}");
+        assert_eq!(held(&a, &b).len(), holds, "one fold reads no more");
+    }
+    b.says(3, &root).await;
+    heard_whole(&a, &b, 3).await;
+    assert_eq!(held(&a, &b), cids(&log));
+    assert_eq!(covered(&a, &b), Some(2_500));
+    let asked = listed(&b);
+    for part in 0..4 {
+        assert_eq!(asked(&format!("channel/parts/{part}")), 1, "{part}");
+    }
+
+    log.push(event_with("dev-landing@1", "halt", vec!["env:n=2".into()]));
+    b.says(4, &b.split.serve(&Split::cut(&log, 500))).await;
+    heard_whole(&a, &b, 4).await;
+    assert_eq!(held(&a, &b), cids(&log));
+    assert_eq!(covered(&a, &b), Some(2_501));
+    daemon.shutdown().await;
+}
+
 /// With no parts, A asks what it always asked. Then the same records are split: none is lost, none
 /// is there twice, and one that stands in both lists counts once.
 #[tokio::test(flavor = "multi_thread")]

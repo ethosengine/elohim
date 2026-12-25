@@ -5564,10 +5564,10 @@ peer landing included. After a restart it announces nothing. Measured on 2026-12
 - **First, the warning**: `epr peer status` and the daemon log say how full each list is, from 50 % what to do.
 - **Second, readers: written on 2026-12-25, not landed.** A fold reads `channel/parts/<n>` beside `channel/events` and is
   complete only when all of them are covered. Up to 128 parts, named 0, 1, 2 … without a gap; otherwise no part is read. The parts of the
-  last complete fold are not listed again. Shown between a real daemon and a writer that exists only in the tests, with lists of a few
-  events: a missing part, a changed part, wrong names, and an event that moves or stands in both lists. **Not shown yet:** the test with
-  32,700 events and a later stop did not finish its first fold in 20 s on a busy machine; the cause is not known. Also not shown: a slow
-  relay, and a new device that holds nothing of so long a list.
+  last complete fold are not listed again. Shown between a real daemon and a writer that exists only in the tests: 32,700 events in
+  four lists, of which the reader lacked 82, and a stop recorded after that; a new device that takes in 2,500 events in three folds and
+  then a stop; a missing part, a changed part, wrong names, and an event that moves or stands in both lists. **Not shown:** a slow relay,
+  a new device that takes in more than 30,616 events, and two real devices.
 - **Third, writers: open.** They split the list by age, behind a switch that starts off. Readers must be on every device before any writer
   is switched on. The writer keeps every stop on peer landing (`halt`, `unhalt`, `grant-end`) in `channel/events`, whatever its age. It
   must also change the warning: with parts `channel/events` can reach 2.2 MB, which is over half full and no danger then.
