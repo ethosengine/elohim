@@ -5371,6 +5371,29 @@ class StewardClaimTest(unittest.TestCase):
         self.assertEqual(len(self.calls()), 1, "no settle: container-scoped")
         self.assertEqual([e for e in self.obs.events if e["reason"] == "claim"][-1]["root"], _NS["REPO_ROOT"])
 
+    def settles_revoked(self, *before, held=False, **asked):
+        """A claim of a device that is revoked while the other devices are asked about it."""
+        if held:
+            self.views(view(), view(dev_integration=effective()))
+            self.assertTrue(self.claim(ttl_s=60)[0])
+        self.views(view(), *before, dict(view(), standing="revoked", why="this device's binding is contested"))
+        ok, _, reason, _ = self.claim(ttl_s=60, **asked)
+        self.assertEqual((ok, reason), (False, "revoked: this device's binding is contested"))
+        # A new claim is given back, and a renewed one is left to run out.
+        self.assertEqual(self.berth.who("dev-integration") is not None, held)
+
+    def test_a_device_revoked_while_its_claim_settles_is_told_so(self):
+        self.settles_revoked()
+
+    def test_a_device_revoked_while_its_renewal_settles_is_told_so(self):
+        self.settles_revoked(held=True)
+
+    def test_a_device_revoked_after_its_override_is_told_so(self):
+        self.settles_revoked(view(dev_integration=unconfirmed_a()), offline_ok=True)
+
+    def test_a_device_revoked_after_the_override_of_a_renewal_is_told_so(self):
+        self.settles_revoked(view(dev_integration=unconfirmed_a()), held=True, offline_ok=True)
+
     def test_a_revoked_device_is_refused_naming_the_contest(self):
         self.views(dict(not_a_device(), standing="revoked", device=DEVICE_B, why="this device's binding is contested"))
         ok, lease, reason, _ = self.claim()

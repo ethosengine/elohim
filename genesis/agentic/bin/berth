@@ -2893,11 +2893,15 @@ class Berth:
         """One read of the lease view inside a settle loop: given the time left to `deadline`, and never
         less than the floor the view's own measured cost sets (READ_FLOOR_S at least, READ_FLOOR_FACTOR
         times the slowest read seen, PEER_TIMEOUT_S at most). Timed here as well as in `peer_leases`, so
-        the floor follows whatever reader is in place."""
+        the floor follows whatever reader is in place. A device revoked meanwhile has no verdict to wait for:
+        that is the answer."""
         started = self.now()
         floor = max(READ_FLOOR_S, READ_FLOOR_FACTOR * self._slowest_view_read_s)
         answer = self.peer_leases(timeout=min(PEER_TIMEOUT_S, max(floor, deadline - started)))
         self._note_view_read(self.now() - started)
+        view, err = answer
+        if not err and view.get("standing") == "revoked":
+            return view, f"revoked: {view.get('why')}"
         return answer
 
     def _read_peer_status(self, timeout=None):
@@ -3352,7 +3356,12 @@ class Berth:
                         continue
                     break
                 delayed_verdict = (delayed or {}).get(resource)
-                if delayed_err:
+                if delayed_err and (delayed or {}).get("standing") == "revoked":
+                    if not renewal:
+                        self._release(resource, session, reason=f"steward: {delayed_err}",
+                                      expected_claimed_at=lease.get("claimed_at"))
+                    return False, None, delayed_err
+                elif delayed_err:
                     reason = f"override on the record, but {delayed_err}"
                     self.override_wait = {"override_at_ms": None,
                                           "claimed_at": lease.get("claimed_at")}
