@@ -599,24 +599,6 @@ impl HeadTable {
         }
     }
 
-    /// Begin the list of devices whose parts may not have been read, in a table that has none, with
-    /// every recorded device, and mark each. Only then: a mark that a person took away stays away.
-    pub(crate) fn begin_parts_unread(&mut self) {
-        if self.channel.parts_unread.is_none() {
-            let recorded: BTreeSet<String> = self.devices.keys().cloned().collect();
-            for device in &recorded {
-                self.doubt(device);
-            }
-            self.channel.parts_unread = Some(recorded);
-        }
-    }
-
-    /// Whether parts of `device`'s recorded root may not have been read.
-    pub(crate) fn has_parts_unread(&self, device: &str) -> bool {
-        let unread = self.channel.parts_unread.as_ref();
-        unread.is_some_and(|devices| devices.contains(device))
-    }
-
     /// Forget the last head of every device `admitted` does not admit and mark it, returning their
     /// did:keys. `own` is this device ([`crate::Channel::forget_unadmitted`]).
     pub(crate) fn forget_unadmitted(
@@ -646,6 +628,24 @@ impl HeadTable {
         if let Some(unsettled) = &mut self.channel.unsettled {
             unsettled.insert(device.to_string());
         }
+    }
+
+    /// Begin the list of devices whose parts may not have been read, in a table that has none, with
+    /// every recorded device, and mark each. Only then: a mark that a person took away stays away.
+    pub(crate) fn begin_parts_unread(&mut self) {
+        if self.channel.parts_unread.is_none() {
+            let recorded: BTreeSet<String> = self.devices.keys().cloned().collect();
+            for device in &recorded {
+                self.doubt(device);
+            }
+            self.channel.parts_unread = Some(recorded);
+        }
+    }
+
+    /// Whether parts of `device`'s recorded root may not have been read.
+    pub(crate) fn has_parts_unread(&self, device: &str) -> bool {
+        let unread = self.channel.parts_unread.as_ref();
+        unread.is_some_and(|devices| devices.contains(device))
     }
 
     /// Count one distinct event refused by this device's crossing allow-list.
