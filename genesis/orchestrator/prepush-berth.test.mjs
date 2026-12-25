@@ -993,7 +993,7 @@ test("the_watchdog_ends_no_other_process_with_the_agents_pid", async (t) => {
   const fx = fixture(t),
     r = await runBounded("bash", ["-c", `${phaseLBlock()}
 exec {PHASE_L_IN}</dev/null
-for start in "$(( $(phase_l_proc_start $$) + 1 ))" same; do
+for start in 1 same; do
   sleep 20 & other=$!
   [ "$start" != same ] || start=$(phase_l_proc_start "$other")
   PHASE_L_GRACE_S=1 phase_l_agent_watchdog "$other" 1 "$start" &
