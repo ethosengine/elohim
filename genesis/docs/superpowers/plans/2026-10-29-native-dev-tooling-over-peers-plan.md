@@ -589,8 +589,9 @@ moves between a person's devices as a native draw (`epr bin follow`, c781db9ab; 
 2026-11-17). The release drawn on 2026-11-18 crashed on shem, because the two devices' C compilers
 default to different instruction levels; the sprint ruled that C compiles at the Rust target's
 baseline (lane E12, not yet landed). A device's first `epr` is ruled to be a forge release asset
-checked by a verifier (R5), and is not built: the laptop still compiles from source. Since 2026-12-25
-the order is: one of the person's own devices first, the GitHub release as the second way
+checked by a verifier (R5), and is not built: the laptop still compiles from source. On 2026-12-25
+the steward put another way first: one of the person's own devices makes the package and the person
+compares its fingerprint. R5's release stays as the second way, for a person who has no other device
 (`workspace-device-arrival/Row-15`).
 
 State, 2026-11-25: a third device (the laptop) fetched `epr` and `bin-launch` from a sibling's published release and ran them without building (backlog row 96; reported by the ThinkPad session, not re-run on shem). Open: a release states no payload format, and two producers' builds of the same sources differ in output CID.

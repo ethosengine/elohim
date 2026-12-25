@@ -68,7 +68,7 @@ version: 1
 
 - **Brit-ref-spellings** — `rev-parse`, `ls-remote`, `for-each-ref` and a global `-C` are discoverable spellings over verbs brit already has
 
-- **Row-15** — a device's first `epr` comes from one of the person's own devices, and from the GitHub release as the second way; a verifier checks it against a pin the steward authenticated before either file runs (ruling R5, order changed 2026-12-25)
+- **Row-15** — a device's first `epr` is in a package that one of the person's own devices makes, and the person compares its fingerprint; for a person who has no other device, the second way is the GitHub release, checked against a pin (ruling R5) before either file runs
 
 - **Row-26.3** — the workspace images are pinned by digest and their build records a package list
 

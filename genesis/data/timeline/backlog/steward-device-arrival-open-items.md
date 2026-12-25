@@ -398,11 +398,15 @@ none, cannot draw; ethosengine built the consumer locally before its draw, and t
 runbook still starts with one local build. Owed: a first-epr path that needs no `epr` (a small
 fetcher, or `bin-launch` carrying the draw), decided against spec §5 before it is built.
 
-**Changed by the steward, 2026-12-25.** The first `epr` comes from one of the person's own devices,
-and the GitHub release is the second way. This changes the order in ruling R5, which named the
-release alone. R5's check stays for both ways: before either file runs, a verifier compares them
-with a pin the steward authenticated. Not designed yet: how a device that has no `epr` finds and
-reaches one of the person's own devices, and what carries the files. Neither way is built.
+**Ruled by the steward, 2026-12-25: a sibling first, GitHub second.** One of the person's own devices
+makes the package, and the person compares its fingerprint. The GitHub release of ruling R5, checked
+against a pin, stays as the second way, for a person who has no other device. The ruling is recorded
+in section 12 of the native dev tooling plan, at commit `48ab6bed` on the branch
+`claude/project-thread-yk1wzw`, which is not on dev yet. Its story 12 tells
+the first way: the person carries the package over, on a memory stick for example, and installs it when
+the fingerprint shown on the new device is the one the making device shows. Not designed yet: the
+package's exact contents, and how a new machine shows a fingerprint before anything of ours runs on it.
+Neither way is built.
 
 ## What the native-throughput sprint changed (2026-11-17, `bea497110`)
 
