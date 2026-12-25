@@ -274,6 +274,16 @@ fn an_end_ends_the_grant_for_good() {
         asked(&[folded.clone(), event(grant, malformed)], grant, ME),
         Err(NoGrant::Ended)
     );
+    // Nor does the shape of another kind of record hide it, though a grant in that shape is none.
+    for shape in ["measure:station-record@1", "measure:feedback-claim@1"] {
+        let mut slots = kind(GRANT_END_KIND);
+        slots.push(shape.into());
+        assert_eq!(
+            asked(&[folded.clone(), event(grant, slots)], grant, ME),
+            Err(NoGrant::Ended),
+            "{shape}"
+        );
+    }
     // It is said also of a grant that would refuse for another cause.
     let end = event(grant, kind(GRANT_END_KIND));
     assert_eq!(

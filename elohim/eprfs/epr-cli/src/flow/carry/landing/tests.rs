@@ -399,4 +399,12 @@ fn a_red_for_the_candidate_refuses_a_landing_that_needs_no_gate() {
     let decision = judged(&[issued(), red.clone()], |_| {});
     assert_eq!(decision.reason, LandingReason::RedUnanswered);
     assert!(decision.checks[0].contains(&format!("{ME}/{}", red.0)));
+    // One written in the shape of a station record is a red all the same.
+    let FlowRecord::Event(mut shaped) = red.1 else {
+        unreachable!("the red is an event")
+    };
+    shaped.classified_as[0] = crate::flow::station_crossing::TAG.into();
+    let shaped = FlowRecord::Event(shaped);
+    let decision = judged(&[issued(), (shaped.cid().unwrap(), shaped)], |_| {});
+    assert_eq!(decision.reason, LandingReason::RedUnanswered);
 }

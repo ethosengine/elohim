@@ -371,7 +371,11 @@ fn a_red_counts_by_the_candidate_or_by_the_closure() {
         set(s, "env:closure=", "a closure of another run");
     }))
     .is_ok());
-    assert!(with(red(&asked_of, Some(STRANGER))).is_ok());
+    // A device that is admitted no longer cannot take its red back by leaving.
+    assert_eq!(
+        with(red(&asked_of, Some(STRANGER))),
+        unanswered(&[name(&asked_of, STRANGER)])
+    );
 }
 
 /// A red that names no gate asked about cannot be answered, whatever a pass says of it.

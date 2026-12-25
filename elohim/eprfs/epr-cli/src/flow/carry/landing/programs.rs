@@ -48,6 +48,9 @@ pub(super) struct MoveAnswer {
     pub outcome: RefMove,
     #[serde(default, alias = "error")]
     pub why: String,
+    /// The flow log was let go while the move still ran.
+    #[serde(skip)]
+    pub let_go_early: bool,
 }
 
 /// The path of `program` in the checkout at `root`, once its bytes are those `predecessor` holds.
@@ -150,28 +153,26 @@ fn durable_write_in(dir: &Path) -> std::io::Result<Duration> {
     written.map(|()| took)
 }
 
+/// The program [`move_ref`] runs. It is asked for before the flow log is locked, since Git answers it.
+pub(super) fn move_program(root: &Path, predecessor: &str) -> Result<String, String> {
+    own_program(root, predecessor, MOVE)
+}
+
 /// Move `git_ref` from `predecessor` to `candidate`. `let_go` is called as soon as the move is over. One
 /// that hangs keeps the flow log for [`MOVE_LIMIT`] and [`HELD_AFTER_STOP`] at most, and the answer says
 /// when the log was let go before the end.
 pub(super) fn move_ref(
     root: &Path,
+    program: &str,
     git_ref: &str,
     predecessor: &str,
     candidate: &str,
     let_go: impl FnOnce(),
 ) -> MoveAnswer {
-    let refused = |why: String| MoveAnswer {
-        outcome: RefMove::Refused,
-        why,
-    };
-    let program = match own_program(root, predecessor, MOVE) {
-        Ok(program) => program,
-        Err(why) => return refused(why),
-    };
     let child = node(
         root,
         &[
-            &program,
+            program,
             "--ref-only",
             "--ref",
             git_ref,
@@ -186,7 +187,11 @@ pub(super) fn move_ref(
     .spawn();
     match child {
         Ok(child) => finish(child, &LIMITS, let_go),
-        Err(error) => refused(format!("node did not start: {error}")),
+        Err(error) => MoveAnswer {
+            outcome: RefMove::Refused,
+            why: format!("node did not start: {error}"),
+            let_go_early: false,
+        },
     }
 }
 
@@ -230,6 +235,7 @@ fn finish(mut child: Child, limits: &Limits, let_go: impl FnOnce()) -> MoveAnswe
         unknown("the move was told to stop and still runs".into())
     };
     if answer.outcome != RefMove::Refused {
+        answer.let_go_early = true;
         answer.why = [answer.why.as_str(), LET_GO_EARLY]
             .into_iter()
             .filter(|why| !why.is_empty())
@@ -243,10 +249,12 @@ fn unknown(why: String) -> MoveAnswer {
     MoveAnswer {
         outcome: RefMove::Unknown,
         why,
+        let_go_early: false,
     }
 }
 
-/// What a move that has ended said.
+/// What a move that has ended said, when it ended as the program does that says so: 0 when the ref is at
+/// the candidate, 3 when it refused. A refusal with another exit may have come after the commit.
 fn answer_of(mut child: Child) -> MoveAnswer {
     let mut said = String::new();
     let read = child
@@ -256,8 +264,22 @@ fn answer_of(mut child: Child) -> MoveAnswer {
     if !matches!(read, Some(Ok(_))) {
         return unknown("the move's answer could not be read".into());
     }
-    serde_json::from_str(&said)
-        .unwrap_or_else(|error| unknown(format!("the move ended without an answer: {error}")))
+    let answer: MoveAnswer = match serde_json::from_str(&said) {
+        Ok(answer) => answer,
+        Err(error) => return unknown(format!("the move ended without an answer: {error}")),
+    };
+    let goes_with = match answer.outcome {
+        RefMove::Moved | RefMove::AlreadyThere => 0,
+        RefMove::Refused => 3,
+        RefMove::Unknown => return answer,
+    };
+    match child.wait().map(|status| status.code()) {
+        Ok(Some(code)) if code == goes_with => answer,
+        ended => unknown(format!(
+            "the move said {:?} and ended with {ended:?}: {}",
+            answer.outcome, answer.why
+        )),
+    }
 }
 
 /// Whether `child` has ended within `limit`. A child that cannot be asked has not.
@@ -358,19 +380,23 @@ mod tests {
     #[test]
     fn a_move_is_believed_only_in_its_own_words() {
         let words = |word: &str| format!(r#"echo '{{"state":"{word}","moved":null,"why":""}}'"#);
-        for (word, want) in [
-            ("moved", RefMove::Moved),
-            ("already-there", RefMove::AlreadyThere),
-            ("refused", RefMove::Refused),
-            ("unknown", RefMove::Unknown),
-            ("landed", RefMove::Unknown),
+        for (word, code, want) in [
+            ("moved", 0, RefMove::Moved),
+            ("already-there", 0, RefMove::AlreadyThere),
+            ("refused", 3, RefMove::Refused),
+            ("unknown", 4, RefMove::Unknown),
+            ("landed", 0, RefMove::Unknown),
+            ("moved", 3, RefMove::Unknown),
+            ("already-there", 2, RefMove::Unknown),
+            ("refused", 0, RefMove::Unknown),
         ] {
-            assert_eq!(outcome(&words(word), LONG, LONG), want, "{word}");
+            let script = format!("{}; exit {code}", words(word));
+            assert_eq!(outcome(&script, LONG, LONG), want, "{word} {code}");
         }
         let broke = r#"echo '{"state":"refused","moved":false,"error":"no such ref"}'; exit 2"#;
         let answer = finished(broke, LONG, LONG).0;
-        assert_eq!(answer.outcome, RefMove::Refused);
-        assert_eq!(answer.why, "no such ref");
+        assert_eq!(answer.outcome, RefMove::Unknown);
+        assert!(answer.why.ends_with("no such ref"));
         assert_eq!(outcome("exit 0", LONG, LONG), RefMove::Unknown);
         assert_eq!(outcome("kill -9 $$", LONG, LONG), RefMove::Unknown);
     }
@@ -394,11 +420,13 @@ mod tests {
         let (answer, ended) = finished(slow, SHORT, LONG);
         assert!(ended);
         assert_eq!((answer.outcome, answer.why.as_str()), (RefMove::Moved, ""));
+        assert!(!answer.let_go_early);
         let (answer, ended) = finished(slow, SHORT, SHORT);
         assert!(!ended);
         assert_eq!(
             (answer.outcome, answer.why.as_str()),
             (RefMove::Moved, LET_GO_EARLY)
         );
+        assert!(answer.let_go_early);
     }
 }

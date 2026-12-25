@@ -26,6 +26,7 @@ use eprfs_peer::{slots, LANDING_MEASURE, VIA_SLOT};
 use super::admit::env_values;
 use super::halt::original_cid;
 use crate::flow::note::{MEASURE_SLOT_PREFIX, REASON_SLOT_PREFIX};
+use crate::flow::station_crossing::is_crossing_envelope;
 use crate::flow::FlowResult;
 
 /// The `dev-landing@1` kind that states a permission.
@@ -274,6 +275,7 @@ fn values<'a>(event: &'a FlowEvent, prefix: &str) -> Vec<&'a str> {
 /// Exactly the measure and the kind, once each.
 fn states_a_grant(event: &FlowEvent) -> bool {
     event.action == ReaVerb::Cite
+        && !is_crossing_envelope(event)
         && values(event, MEASURE_SLOT_PREFIX) == [LANDING_MEASURE]
         && values(event, REASON_SLOT_PREFIX) == [LANDING_GRANT_KIND]
 }
