@@ -585,7 +585,7 @@ async function heldAt(said, it) {
   const [here, go] = [join(dir, 'here'), join(dir, 'go')];
   for (const file of [here, go]) rmSync(file, { force: true });
   between(it, `if [ "$line" = '${said}' ]; then : > ${here}; while [ -e ${here} ] && [ ! -e ${go} ]; do sleep 0.02; done; fi`);
-  const child = spawn(process.execPath, refOnly(), { stdio: ['pipe', 'pipe', 'ignore'] });
+  const child = spawn(process.execPath, refOnly(), { stdio: ['pipe', 'pipe', 'ignore'], detached: true });
   let out = '';
   child.stdout.on('data', text => { out += text; });
   const ended = new Promise(done => child.on('close', (code, signal) => done({ code, signal, out })));
@@ -611,6 +611,33 @@ test('a stop before the commit moves nothing, and the lock is gone when the prog
   assert.deepEqual([code, JSON.parse(out)], [3, { state: 'refused', moved: false, ref: REF, predecessor: it.A, candidate: it.B, tip: it.A, why: 'it was stopped before the commit' }]);
   rmSync(join(it.dir, 'bin/git'));
   assert.equal((await it.alone()).state, 'moved', 'and the next one lands');
+});
+
+test('Ctrl-C and a terminal that goes away are answered like a normal stop, and do not reach the Git that moves the branch', async t => {
+  const it = world(t);
+  // A terminal gives them to the whole process group.
+  for (const signal of ['SIGINT', 'SIGHUP']) {
+    it.at(it.A);
+    const early = await heldAt('prepare: ok', it);
+    process.kill(-early.child.pid, signal);
+    await pause(100);
+    process.kill(-early.child.pid, signal);
+    await pause(100);
+    early.release();
+    const no = await early.ended;
+    assert.equal(no.code, 3, `${signal}: ${no.signal}`);
+    assert.deepEqual([JSON.parse(no.out).state, JSON.parse(no.out).moved, JSON.parse(no.out).why], ['refused', false, 'it was stopped before the commit']);
+    assert.deepEqual([it.tip(), existsSync(it.lock)], [it.A, false]);
+
+    const late = await heldAt('commit: ok', it);
+    process.kill(-late.child.pid, signal);
+    await pause(100);
+    late.release();
+    const yes = await late.ended;
+    assert.equal(yes.code, 0, `${signal}: ${yes.signal}`);
+    assert.deepEqual([JSON.parse(yes.out).state, JSON.parse(yes.out).moved, JSON.parse(yes.out).tip], ['moved', true, it.B]);
+    assert.deepEqual([it.tip(), existsSync(it.lock)], [it.B, false]);
+  }
 });
 
 test('a stop that comes in the last look at the branch still moves nothing', async t => {

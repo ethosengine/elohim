@@ -35,12 +35,9 @@ pub(crate) const LANDING_GRANT_KIND: &str = super::halt::LANDING_GRANT;
 const GRANT_END_KIND: &str = "grant-end";
 const CLASS: &str = "landing-grant@1";
 
-/// The longest a permission may last. A longer one is refused, not shortened.
-pub(crate) const MAX_DAYS: i64 = 31;
-
 /// The branch this whole path is for.
 pub(crate) const DEV_REF: &str = "refs/heads/dev";
-const TRIAL_REFS: &str = "refs/trial/";
+pub(crate) const TRIAL_REFS: &str = "refs/trial/";
 
 /// Whether a permission may name this ref: `dev`, or one plainly spelled name under `refs/trial/`,
 /// which nothing builds or serves from. The spelling is narrower than Git's on purpose.
@@ -52,6 +49,17 @@ pub(crate) fn landable_ref(name: &str) -> bool {
                     .chars()
                     .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
         })
+}
+
+/// The longest a permission for `git_ref` may last, and the same in words. Whoever records one and
+/// whoever reads one ask here, so an older `epr` cannot hand out more: a longer one is refused whole and
+/// not shortened. Only a trial ref, which nothing builds or serves from, may have the long limit.
+fn longest(git_ref: &str) -> (Duration, &'static str) {
+    if git_ref.starts_with(TRIAL_REFS) {
+        (Duration::days(31), "31 days")
+    } else {
+        (Duration::hours(24), "24 hours")
+    }
 }
 
 /// Everything a permission says.
@@ -246,10 +254,13 @@ fn issued(event: &FlowEvent, asked: &Asked<'_>) -> Result<Terms, String> {
         terms.steward == asked.steward,
         "the grant is the steward's this device stands for",
     )?;
+    let (most, said) = longest(&terms.git_ref);
     holds(
-        terms.valid_from < terms.valid_until
-            && terms.valid_until - terms.valid_from <= Duration::days(MAX_DAYS),
-        "the grant lasts more than nothing and at most 31 days",
+        terms.valid_from < terms.valid_until && terms.valid_until - terms.valid_from <= most,
+        &format!(
+            "a grant for {} lasts more than nothing and at most {said}",
+            terms.git_ref
+        ),
     )?;
     Ok(terms)
 }
@@ -307,8 +318,11 @@ pub(crate) fn terms_from_now(
     if !landable_ref(git_ref) {
         return refuse("--ref is refs/heads/dev or one plain name under refs/trial/");
     }
-    if lasts < Duration::hours(1) || lasts > Duration::days(MAX_DAYS) {
-        return refuse("a permission lasts from 1 hour to 31 days");
+    let (most, said) = longest(git_ref);
+    if lasts < Duration::hours(1) || lasts > most {
+        return refuse(&format!(
+            "a permission for {git_ref} lasts from 1 hour to {said}"
+        ));
     }
     Ok(Terms {
         steward: steward.to_string(),

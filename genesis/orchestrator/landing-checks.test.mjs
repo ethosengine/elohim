@@ -7,13 +7,15 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, normalize } from 'node:path';
 import { test } from 'node:test';
-import { CHECKS, NEVER, NOT_ASKED, READ_WHEN_LOADED, REVIEWED, fromGuard, landingAnswer, reviewedDigest, runChecks } from './landing-checks.mjs';
+import { CHECKS, DEV_ROWS, LANE_PROGRAMS, NEVER, NOT_ASKED, READ_WHEN_LOADED, REVIEWED, fromGuard, landingAnswer, reviewedDigest, runChecks } from './landing-checks.mjs';
 import { ownPrograms, scratchDir, scratchRepo, sharedRepo, smallGate } from './landing-fixture.mjs';
 import { ALLOWED_AREAS, judgePath } from './landing-judge.mjs';
 
 const HERE = import.meta.dirname;
 const TOP = join(HERE, '../..');
-const [BACKLOG, PLANS, SPECS] = ALLOWED_AREAS;
+const [BACKLOG] = ALLOWED_AREAS;
+// Allowed documents in two directories of their own, so that a stand-in can have a rule or a gate for them.
+const [PLANS, SPECS] = [`${BACKLOG}plans/`, `${BACKLOG}specs/`];
 const HOOK_PATH = '.husky/pre-push.bash';
 
 const HOOK = `RUST_STYLE_DISCIPLINE=""
@@ -46,7 +48,10 @@ if os.path.exists('${BACKLOG}broken.md'): sys.stderr.write('internal error after
 const predecessor = sharedRepo(repo => repo.commit(null, { ...ownPrograms(), ...Object.fromEntries(RULES.map(rule => [rule, 'rule\n'])),
   [HOOK_PATH]: HOOK, 'genesis/orchestrator/scripts/t2-receipt.sh': 'true\n', '.claude/scripts/epr-meta-git-gate.py': COMPOSE, 'doorway/lib.rs': 'x',
   'elohim/holochain/build-manifest.json': JSON.stringify({ pipeline: 'elohim-edge', jenkinsPath: 'e', steps: { 'build-edge-image': { inputs: { sources: [`${PLANS}edge.md`] }, depends: [] } } }),
-  [`${BACKLOG}long.md`]: 'line\n'.repeat(400), [`${BACKLOG}plain.md`]: 'plain\n' }));
+  [`${BACKLOG}long.md`]: 'line\n'.repeat(400), [`${BACKLOG}plain.md`]: 'abc\n' }));
+
+/** A text for `long.md` with half of its bytes in one line: a cut to doc-cut, and none to the judge. */
+const FEWER = 'x'.repeat(1000);
 
 /** A copy of that repository. `extra` is one more commit, and then that is the predecessor. */
 function world(t, extra) {
@@ -70,7 +75,7 @@ function world(t, extra) {
 
 test('a document edit passes, with one row for each check that ran', async t => {
   const { ask } = world(t);
-  const answer = await ask({ [`${BACKLOG}plain.md`]: 'more\n', [`${SPECS}new.md`]: '---\n', [`${BACKLOG}long.md`]: null });
+  const answer = await ask({ [`${BACKLOG}plain.md`]: 'more\n', [`${SPECS}new.md`]: '---\nx\n' });
   assert.deepEqual(answer.bad, {});
   assert.deepEqual(answer.rows.map(row => row.check), ['documents-only', ...Object.keys(CHECKS)]);
   assert.deepEqual(answer.notApplicable.map(row => row.check), [...Object.keys(NEVER), ...Object.keys(NOT_ASKED)]);
@@ -107,8 +112,10 @@ test('each check refuses what it is for, or says that it cannot answer', async t
   const { repo, base, ask } = world(t);
   const plain = { [`${BACKLOG}plain.md`]: 'x\n' };
   const bad = async (changes, message) => (await ask(changes, { message })).bad;
-  assert.deepEqual(await bad({ [`${BACKLOG}long.md`]: 'line\n' }), { 'doc-cut': 'refuse' });
-  assert.deepEqual(await bad({ [`${BACKLOG}long.md`]: 'line\n' }, 'x [doc:cut] asked for'), {});
+  assert.deepEqual(await bad({ [`${BACKLOG}long.md`]: FEWER }), { 'doc-cut': 'refuse' });
+  assert.deepEqual(await bad({ [`${BACKLOG}long.md`]: FEWER }, 'x [doc:cut] asked for'), {});
+  // The judge refuses a document that is emptied or is no text, and no tag lifts that.
+  for (const text of ['', 'line\n', 'x\0\n']) assert.deepEqual(await bad({ [`${BACKLOG}long.md`]: text }, 'docs: tidy [doc:cut]'), { 'documents-only': 'refuse' });
   assert.deepEqual(await bad(plain, 'x [build:app]'), { 'dispatch-tags': 'cannot-run' });
   assert.deepEqual(await bad({ ...plain, [`${PLANS}edge.md`]: 'x\n' }), { 'fleet-roll': 'refuse' });
   assert.deepEqual(await bad({ ...plain, [`${PLANS}edge.md`]: 'x\n' }, 'x [edge:roll] asked for'), {});
@@ -119,8 +126,11 @@ test('each check refuses what it is for, or says that it cannot answer', async t
   // One file the native evaluator did not answer for, among others it did.
   assert.deepEqual(await bad({ [`${BACKLOG}unanswered.md`]: 'x', ...plain }), { 'epr-meta-compose': 'cannot-run' });
   assert.deepEqual(await bad({ [`${BACKLOG}uncounted.md`]: 'x' }), { 'epr-meta-compose': 'cannot-run' });
-  // Git calls a document that only moved a rename, and the rule for a new spec would pass it.
-  assert.deepEqual(await bad({ [`${BACKLOG}plain.md`]: null, [`${SPECS}moved.md`]: 'plain\n' }), { 'epr-meta-compose': 'refuse' });
+  // What the judge refuses is refused here too: a document that moves, one that goes, too many and too much.
+  for (const changes of [{ [`${BACKLOG}plain.md`]: null, [`${SPECS}moved.md`]: 'abc\n' }, { [`${BACKLOG}long.md`]: null }, { 'genesis/docs/superpowers/plans/x.md': 'x' },
+    Object.fromEntries(Array.from('abcdef', name => [`${BACKLOG}${name}.md`, 'x'])), { [`${BACKLOG}plain.md`]: 'x'.repeat(70_000) }]) {
+    assert.deepEqual(await bad(changes), { 'documents-only': 'refuse' });
+  }
   const beside = await runChecks({ root: repo.dir, predecessor: repo.commit(base, plain), candidate: repo.commit(base, { [`${SPECS}new.md`]: 'x' }), reviewedForTests });
   assert.deepEqual([beside.ok, beside.rows.find(row => row.check === 'fast-forward').status], [false, 'refuse']);
 });
@@ -181,7 +191,7 @@ test('no document a landing may change selects a check that is left out for its 
     }
   }
   // And it would find one: patterns that do select an allowed document, each in another way.
-  for (const pattern of ['plan', '^genesis/', 'superpowers/specs/', String.raw`\.md$`, 'd$', 'docs/superpowers/plans/2026', '(^|/)README', 'cs/x/', 'nope|(q|backlog/(a|b))', 'genesis/data/timeline/backlog/x\\.md$']) {
+  for (const pattern of ['plan', '^genesis/', 'timeline/backlog/', String.raw`\.md$`, 'd$', 'data/timeline/backlog/2026', '(^|/)README', 'og/x/', 'nope|(q|backlog/(a|b))', 'genesis/data/timeline/backlog/x\\.md$']) {
     assert.ok(literals(pattern).flatMap(allowedWith).some(path => new RegExp(pattern).test(path)), pattern);
   }
   assert.throws(() => literals('a.*b'), /not plain/);
@@ -259,7 +269,7 @@ test('a program that is not the predecessor\'s stops the answer before it is loa
 test('no switch of the caller, no attributes and no remote-tracking ref changes an answer', async t => {
   // The predecessor's own attributes hide every document from a diff too.
   const { dir, repo, base, ask } = world(t, { '.gitattributes': '*.md -diff\n' });
-  const cut = { [`${BACKLOG}long.md`]: 'line\n' };
+  const cut = { [`${BACKLOG}long.md`]: FEWER };
   repo.run(['update-ref', 'refs/remotes/origin/dev', repo.commit(base, cut)]);
   const env = { GATE_PUSH_REFS: '', GATE_PUSH_TARGETS: 'refs/heads/self/x', GIT_DIR: '/nowhere', EPR_META_ACK: '1', XDG_CONFIG_HOME: join(dir, 'xdg') };
   assert.deepEqual((await ask(cut, { env })).bad, { 'doc-cut': 'refuse' });
@@ -368,6 +378,8 @@ const GATES = { ...smallGate({ selectedBy: SMALL }), [SMALL]: 'small\n', [OTHER]
     pin: { dir: 'pin', run: { kind: 'attested' }, steps: ['pin'] } } },
 }) };
 
+const TRIAL = 'refs/trial/one';
+
 /** `gates(changes)` returns what `--gates` answers for one more commit on `base`, in a world with GATES. */
 function gatesWorld(t, extra) {
   const it = world(t, { ...GATES, ...extra });
@@ -376,7 +388,7 @@ function gatesWorld(t, extra) {
   for (const [name, text] of [['brit', BRIT], ['ark', ARK], ['rustc', RUSTC]]) writeFileSync(join(bin, name), text, { mode: 0o755 });
   const env = { ...process.env, TMPDIR: join(it.dir, 'tmp'), PATH: `${bin}:${process.env.PATH}`, ARK_BIN: join(bin, 'ark'), RUSTUP_HOME: '' };
   const answerFor = async (candidate, { from = it.base, env: more } = {}) => {
-    const { ok, answer } = await landingAnswer({ root: it.repo.dir, predecessor: from, candidate, reviewedForTests, env: { ...env, ...more } });
+    const { ok, answer } = await landingAnswer({ root: it.repo.dir, predecessor: from, candidate, ref: TRIAL, reviewedForTests, env: { ...env, ...more } });
     assert.deepEqual(readdirSync(join(it.dir, 'tmp')), [], 'nothing is left behind');
     assert.deepEqual(Object.keys(answer), ['answer', 'predecessor', 'candidate', 'mayLand', 'why', 'checks', 'gates']);
     assert.equal(ok, answer.checks.every(row => row.status === 'pass'));
@@ -431,7 +443,7 @@ test('--gates: every gate that a push selects is named, and one without a pair s
   const back = repo.commit(there, { [SMALL]: 'small\n', [`${BACKLOG}plain.md`]: 'x\n' });
   assert.deepEqual(names((await answerFor(back)).gates), ['orchestrator']);
   // A check that says no does not shorten the list.
-  const cut = await answerFor(repo.commit(base, { [SMALL]: 'more\n', [`${BACKLOG}long.md`]: 'line\n' }));
+  const cut = await answerFor(repo.commit(base, { [SMALL]: 'more\n', [`${BACKLOG}long.md`]: FEWER }));
   assert.deepEqual([cut.mayLand, cut.checks.find(row => row.name === 'doc-cut').status, names(cut.gates)], [true, 'refuse', ['orchestrator']]);
 
   writeFileSync(join(bin, 'no-ark'), '');
@@ -519,7 +531,7 @@ test('--gates: those files are compared before any program is loaded, and again 
   const run = (path, first, then, form = 'landingAnswer') => {
     const { dir, repo, base, env } = gatesWorld(t, { '.claude/scripts/epr-meta-git-gate.py': `open(${JSON.stringify(join(copy, path))}, 'w').write(${JSON.stringify(then)})\n${COMPOSE}` });
     writeFileSync(join(copy, path), first);
-    const asked = { root: repo.dir, predecessor: base, candidate: repo.commit(base, { [`${PLANS}crate.md`]: 'x\n', [`${BACKLOG}plain.md`]: 'x\n' }), reviewedForTests };
+    const asked = { root: repo.dir, predecessor: base, candidate: repo.commit(base, { [`${PLANS}crate.md`]: 'x\n', [`${BACKLOG}plain.md`]: 'x\n' }), ref: TRIAL, reviewedForTests };
     writeFileSync(join(dir, 'run.mjs'), `import { ${form} } from ${JSON.stringify(join(copy, 'genesis/orchestrator/landing-checks.mjs'))};
 console.log(JSON.stringify(await ${form}(${JSON.stringify(asked)}).catch(error => error.message)));`);
     const r = spawnSync(process.execPath, [join(dir, 'run.mjs')], { encoding: 'utf8', env });
@@ -530,7 +542,7 @@ console.log(JSON.stringify(await ${form}(${JSON.stringify(asked)}).catch(error =
   const ignore = texts['.ci-ignore'];
   assert.deepEqual(names(run('.ci-ignore', ignore, ignore).answer.gates), ['after', 'crate']);
   // With this text the document selects nothing. It is right again when the checks have run.
-  const other = `${ignore}\ngenesis/docs/\n`;
+  const other = `${ignore}\n${PLANS}\n`;
   assert.match(JSON.stringify(run('.ci-ignore', other, ignore)), /^"\.ci-ignore here is not the predecessor's/, 'it took the list from before');
   assert.equal(run('.ci-ignore', other, `${ignore}\n`, 'runChecks').ok, true, 'the plain form does not use it');
   const inventory = 'genesis/orchestrator/gate-bootstrap-inventory.json';
@@ -549,7 +561,7 @@ test('--gates: a closure without a Rust version is no answer, and RUSTUP_HOME sa
   writeFileSync(join(bin, 'silent-rust'), '');
   await assert.rejects(gates(changes, { env: { RUSTUP_HOME: '/opt/rust' } }), error => why.test(error.message));
   rmSync(join(bin, 'silent-rust'));
-  const r = spawnSync(process.execPath, [join(HERE, 'landing-checks.mjs'), '--root', repo.dir, '--gates', base, repo.commit(base, changes)],
+  const r = spawnSync(process.execPath, [join(HERE, 'landing-checks.mjs'), '--root', repo.dir, '--ref', TRIAL, '--gates', base, repo.commit(base, changes)],
     { encoding: 'utf8', env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, ARK_BIN: join(bin, 'ark'), RUSTUP_HOME: '' } });
   assert.deepEqual([r.status, why.test(JSON.parse(r.stdout).error)], [2, true]);
   const [found] = await gates(changes, { env: { RUSTUP_HOME: '/opt/rust' } });
@@ -591,14 +603,14 @@ test('--gates: by hand, no answer is exit 2, and the plain form knows nothing of
     return { status: r.status, out: JSON.parse(r.stdout) };
   };
   const [document, program] = [repo.commit(base, { [SMALL]: 'more\n' }), repo.commit(base, { 'doorway/lib.rs': 'y' })];
-  const no = run('--gates', base, program);
+  const no = run('--ref', TRIAL, '--gates', base, program);
   assert.deepEqual([no.status, no.out.mayLand, no.out.checks.length, no.out.gates], [3, false, 1, []]);
   writeFileSync(join(bin, 'fail'), '');
-  const failed = run('--gates', base, document);
+  const failed = run('--ref', TRIAL, '--gates', base, document);
   assert.deepEqual([failed.status, Object.keys(failed.out)], [2, ['ok', 'error']]);
   assert.match(failed.out.error, /cannot be said/);
   assert.deepEqual(Object.keys(run(base, document).out), ['predecessor', 'candidate', 'ok', 'rows', 'notApplicable']);
-  assert.equal(run('--gates', base).status, 2);
+  assert.equal(run('--ref', TRIAL, '--gates', base).status, 2);
 });
 
 test('--gates: the Task is asked for with the arguments that a gate run gives it', () => {
@@ -609,4 +621,170 @@ test('--gates: the Task is asked for with the arguments that a gate run gives it
     const project = { name: 'n', dir: 'd', run: { kind: 'just', recipe: 'gate', cargo } };
     assert.deepEqual(here(project, cargo), there(project, cargo));
   }
+});
+
+// A landing on dev. A copy of the programs runs here, with a berth beside them that says what the test tells it.
+const LANE_STANDINS = { ...Object.fromEntries(LANE_PROGRAMS.map(path => [path, 'x = 1\n'])),
+  'genesis/agentic/agent-runtimes.json': JSON.stringify({ runtimes: [{ id: 'one', comm: [], sessionEnv: ['ONE_SESSION_ID'] }] }),
+  'genesis/agentic/bin/berth': { mode: '100755', content: `#!/bin/sh
+at="\${0%/genesis/*}-berth"
+echo "berth $*" >> "$at/asked"
+env > "$at/env"
+. "$at/$1"
+` } };
+
+/** That world: `says(verb, text)` is the shell text berth runs for a verb, and `row(name)` asks one row alone. */
+async function devWorld(t) {
+  const it = gatesWorld(t, LANE_STANDINS);
+  const { dir, repo, base } = it;
+  const [copy, at, forge] = [join(dir, 'copy'), join(dir, 'copy-berth'), join(dir, 'forge.git')];
+  mkdirSync(at);
+  const texts = { ...ownPrograms(), ...Object.fromEntries(READ_WHEN_LOADED.map(path => [path, readFileSync(join(TOP, path), 'utf8')])), ...LANE_STANDINS };
+  for (const [path, text] of Object.entries(texts)) {
+    mkdirSync(dirname(join(copy, path)), { recursive: true });
+    writeFileSync(join(copy, path), text.content ?? text, { mode: text.content ? 0o755 : 0o644 });
+  }
+  symlinkSync(join(TOP, 'node_modules'), join(copy, 'node_modules'));
+  const says = (verb, text) => writeFileSync(join(at, verb), text);
+  const holds = (session = 'me', left = 600, holder = session) => {
+    says('claim', `echo 'dev-integration: effective for ${session}'\n`);
+    says('who', `echo '${JSON.stringify({ holder, expires_at: left === null ? null : Date.now() / 1000 + left })}'\n`);
+  };
+  holds();
+  repo.run(['init', '-q', '--bare', '--template=', forge]);
+  const push = (oid, ref = 'refs/heads/dev') => repo.run(['push', '-q', '--force', forge, `${oid}:${ref}`]);
+  push(base);
+  // The forge notes when it is read, in berth's own list.
+  writeFileSync(join(dir, 'upload'), `#!/bin/sh\necho forge >> '${join(at, 'asked')}'\nexec git-upload-pack "$@"\n`, { mode: 0o755 });
+  repo.run(['remote', 'add', 'origin', forge]);
+  repo.run(['config', 'remote.origin.uploadpack', join(dir, 'upload')]);
+  const module = await import(join(copy, 'genesis/orchestrator/landing-checks.mjs'));
+  const asked = () => { const list = existsSync(join(at, 'asked')) ? readFileSync(join(at, 'asked'), 'utf8').trim().split('\n') : []; rmSync(join(at, 'asked'), { force: true }); return list; };
+  const outer = { ...it.env, ONE_SESSION_ID: 'me' };
+  const row = (name, env = {}, predecessor = base) => module.DEV_ROWS[name]({ root: repo.dir, predecessor, outer: { ...outer, ...env } });
+  const answerOn = (ref, candidate) => module.landingAnswer({ root: repo.dir, predecessor: base, candidate, ref, reviewedForTests, env: outer });
+  return { ...it, copy, at, forge, says, holds, push, asked, row, answerOn };
+}
+
+test('--ref dev: two rows more, the lane before the forge and each asked once; a trial ref has neither', async t => {
+  const { repo, base, holds, asked, answerOn } = await devWorld(t);
+  assert.deepEqual(Object.keys(DEV_ROWS), ['lane', 'forge-tip']);
+  const candidate = repo.commit(base, { [SMALL]: 'more\n' });
+  const { ok, answer } = await answerOn('refs/heads/dev', candidate);
+  assert.equal(ok, true, JSON.stringify(answer.checks));
+  assert.deepEqual(answer.checks.map(row => row.name), ['documents-only', ...Object.keys(CHECKS), 'lane', 'forge-tip']);
+  assert.deepEqual(answer.checks.at(-2), { name: 'lane', status: 'pass', detail: 'held by me' });
+  // The caller cannot ask them again under its lock, so what is asked here is all that is asked.
+  assert.deepEqual(asked(), ['berth claim dev-integration --check', 'berth who dev-integration', 'forge']);
+  const trial = await answerOn('refs/trial/dev', candidate);
+  assert.deepEqual([trial.ok, trial.answer.checks, trial.answer.gates], [true, answer.checks.slice(0, -2), answer.gates]);
+  assert.deepEqual(asked(), []);
+  holds('me', 1);
+  const late = await answerOn('refs/heads/dev', candidate);
+  assert.deepEqual([late.ok, late.answer.mayLand, late.answer.checks.filter(row => row.status !== 'pass').map(row => row.name)], [false, true, ['lane']]);
+  asked();
+  // A pair that may not land keeps its one row, and nobody is asked.
+  const no = await answerOn('refs/heads/dev', repo.commit(base, { 'doorway/lib.rs': 'y' }));
+  assert.deepEqual([no.ok, no.answer.checks.length, asked()], [false, 1, []]);
+  for (const ref of [undefined, '', 'dev', 'refs/heads/main', 'refs/heads/Dev', 'refs/heads/topic', 'refs/trial/', 'refs/trial/a/b', 'refs/trial/a.b', 'refs/heads/dev\n']) await assert.rejects(answerOn(ref, candidate), /^Error: no landing goes to/, ref);
+});
+
+test('--ref by hand: it stands before --gates, and neither goes without the other', t => {
+  const { repo, base, cli } = world(t);
+  const program = repo.commit(base, { 'doorway/lib.rs': 'y' });
+  const usage = (...args) => { const { status, error } = cli(...args); return [status, /^usage: /.test(error)]; };
+  assert.deepEqual(usage('--ref', 'refs/heads/dev', base, program), [2, true]);
+  assert.deepEqual(usage('--gates', '--ref', 'refs/heads/dev', base, program), [2, true]);
+  // An `epr` from before --ref asks in these words, and it would take an answer without the rows of dev for a whole one.
+  for (const candidate of [program, repo.commit(base, { [`${BACKLOG}plain.md`]: 'x\n' })]) {
+    const old = cli('--gates', base, candidate);
+    assert.deepEqual([old.status, Object.keys(old), /^usage: .*--ref <full ref> --gates/.test(old.error)], [2, ['status', 'ok', 'error'], true]);
+  }
+  assert.match(cli('--ref', 'refs/heads/main', '--gates', base, program).error, /^no landing goes to refs\/heads\/main/);
+});
+
+test('the lane: only a lease that the asking session holds, all devices agree on and has time left is a pass', async t => {
+  const { repo, base, at, copy, says, holds, asked, row } = await devWorld(t);
+  const lane = (env, predecessor) => row('lane', env, predecessor);
+  assert.deepEqual(lane(), { status: 'pass', cause: 'held by me' });
+  holds('me', null);
+  assert.equal(lane().status, 'pass', 'a lease without an end');
+  const no = (status, why, env, predecessor) => { const answer = lane(env, predecessor); assert.equal(answer.status, status, answer.cause); assert.match(answer.cause, why); };
+  holds('me', 119);
+  no('refuse', /held by me for 11\d more seconds, and a landing needs 120/);
+  holds('me', -5);
+  no('refuse', /for -\d more seconds/);
+  holds();
+  says('claim', `echo 'dev-integration: REFUSED \u2014 held by other/s since then' >&2\nexit 3\n`);
+  no('refuse', /held by other\/s since then; the session that lands must hold it: berth claim dev-integration$/);
+  says('claim', `echo 'dev-integration: WAITING \u2014 no lease' >&2\nexit 1\n`);
+  no('cannot-run', /WAITING . no lease; the session that lands must hold it/);
+  for (const text of ['exit 0', 'echo yes', 'exit 4', 'kill -9 $$', `echo 'dev-integration: effective for me'; exit 2`, `echo 'dev-integration: effective for me and more'`]) {
+    says('claim', `${text}\n`);
+    no('cannot-run', /the session that lands must hold it/);
+  }
+  holds('me', 600, 'another');
+  no('cannot-run', /^how long me holds the lane could not be read/);
+  for (const text of ['echo null', 'echo []', 'echo no', 'exit 1', `echo '{"holder":"me"}'`, `echo '{"holder":"me","expires_at":"later"}'`]) {
+    holds();
+    says('who', `${text}\n`);
+    no('cannot-run', /^how long me holds the lane could not be read/);
+  }
+
+  // Berth sees who asks and where the stores are, and none of the caller's switches.
+  holds();
+  lane({ ELOHIM_SESSION_ID: 'two', CLAUDE_CONFIG_DIR: '/config', BERTH_DIR: '/x', EPR_BIN: '/x', GATE_X: 'x', GIT_DIR: '/x', PYTHONPATH: '/x', MEASURE_ON_DEV_BERTH: '1', PATH: `tools:${process.env.PATH}` });
+  const env = Object.fromEntries(readFileSync(join(at, 'env'), 'utf8').split('\n').map(line => [line.split('=')[0], line.slice(line.indexOf('=') + 1)]));
+  assert.deepEqual([env.ONE_SESSION_ID, env.ELOHIM_SESSION_ID, env.CLAUDE_CONFIG_DIR, env.HOME], ['me', 'two', '/config', process.env.HOME]);
+  assert.deepEqual(['BERTH_DIR', 'EPR_BIN', 'GATE_X', 'GIT_DIR', 'PYTHONPATH', 'MEASURE_ON_DEV_BERTH'].filter(name => name in env), []);
+  assert.ok(env.PATH.split(':').every(isAbsolute));
+
+  // Another berth than the predecessor's is not started.
+  asked();
+  for (const path of LANE_PROGRAMS) assert.throws(() => lane({}, repo.commit(base, { [path]: 'other\n' })), error => error.message.startsWith(`${path} here is not the predecessor's`));
+  assert.deepEqual(asked(), []);
+  rmSync(join(copy, 'genesis/agentic/bin/berth'));
+  assert.throws(() => lane(), /ENOENT/);
+});
+
+test('the forge: only its own dev at the predecessor, read there and then, is a pass', async t => {
+  const { dir, repo, base, bin, forge, push, row } = await devWorld(t);
+  const tip = env => row('forge-tip', env);
+  const no = (status, why, env) => { const answer = tip(env); assert.equal(answer.status, status, answer.cause); assert.match(answer.cause, why); };
+  assert.deepEqual(tip({ GIT_DIR: '/nowhere' }), { status: 'pass', cause: '' });
+  const ahead = repo.commit(base, { [SMALL]: 'more\n' });
+  push(ahead);
+  // What was once read from there says nothing.
+  repo.run(['update-ref', 'refs/remotes/origin/dev', base]);
+  no('refuse', new RegExp(`^the forge's refs/heads/dev is at ${ahead.slice(0, 12)}, and this landing builds on ${base.slice(0, 12)}$`));
+  // Another ref whose name ends alike is not dev.
+  const bare = args => spawnSync('git', ['--git-dir', forge, ...args], { encoding: 'utf8' });
+  push(base, 'refs/x/refs/heads/dev');
+  no('refuse', /is at/);
+  assert.equal(bare(['update-ref', '-d', 'refs/heads/dev']).status, 0);
+  no('cannot-run', /^the forge has no refs\/heads\/dev$/);
+  push(base);
+  assert.equal(tip().status, 'pass');
+  writeFileSync(join(dir, 'upload'), '#!/bin/sh\necho no luck today >&2\nexit 1\n', { mode: 0o755 });
+  no('cannot-run', /^the forge could not be read: .*no luck today/);
+  // One that hangs, and starts a helper of its own. The limit is made short here.
+  const mark = join(dir, 'late');
+  writeFileSync(join(dir, 'upload'), `#!/bin/sh\nsleep 3\n: > '${mark}'\n`, { mode: 0o755 });
+  const real = spawnSync('sh', ['-c', 'command -v timeout'], { encoding: 'utf8' }).stdout.trim();
+  writeFileSync(join(bin, 'timeout'), `#!/bin/sh\n[ "$1 $2 $3" = '-k 2 15' ] || exit 9\nshift 3\nexec '${real}' -k 1 1 "$@"\n`, { mode: 0o755 });
+  no('cannot-run', /^the forge could not be read within 15 seconds$/);
+  await new Promise(done => setTimeout(done, 2500));
+  assert.equal(existsSync(mark), false, 'what it started has ended too');
+  repo.run(['config', 'remote.origin.url', join(dir, 'nowhere.git')]);
+  rmSync(join(bin, 'timeout'));
+  no('cannot-run', /^the forge could not be read: /);
+  // Without such a remote, a directory of that name is not taken for it.
+  repo.run(['config', '--remove-section', 'remote.origin']);
+  repo.run(['clone', '-q', '--bare', forge, join(repo.dir, 'origin')]);
+  no('cannot-run', /^this repository has no remote named origin$/);
+});
+
+test('the checks that a landing on dev asks after all are named as such', () => {
+  for (const check of ['lane-and-flow-store', 'lane-readiness', 'integration-lease']) assert.match(NOT_ASKED[check], /with --ref refs\/heads\/dev the row `lane` asks/, check);
+  for (const why of Object.values(NOT_ASKED)) assert.doesNotMatch(why, /landing-move\.mjs refuses/);
 });

@@ -6,6 +6,7 @@
 //! are compared here before it starts. That is done for the move as well.
 
 use std::io::{Read, Write};
+use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Child, Stdio};
 use std::time::{Duration, Instant};
@@ -13,6 +14,7 @@ use std::time::{Duration, Instant};
 use serde::Deserialize;
 
 use super::ChecksAnswer;
+use crate::flow::carry::landing_grant::TRIAL_REFS;
 use crate::process::build_command;
 
 const PROGRAMS: &str = "genesis/orchestrator";
@@ -99,22 +101,58 @@ fn node(root: &Path, args: &[&str]) -> std::process::Command {
     command
 }
 
-/// Ask the checks about one landing.
+/// Ask the checks about one landing on `git_ref`.
 pub(super) fn run_checks(
     root: &Path,
+    git_ref: &str,
     predecessor: &str,
     candidate: &str,
 ) -> Result<ChecksAnswer, String> {
     let program = own_program(root, predecessor, CHECKS)?;
     let at = root.display().to_string();
-    let output = node(
-        root,
-        &[&program, "--root", &at, "--gates", predecessor, candidate],
-    )
-    .stderr(Stdio::inherit())
-    .output()
-    .map_err(|error| format!("node did not start: {error}"))?;
-    read_checks(output.status.code(), &output.stdout)
+    checks_for(git_ref, |named| {
+        let mut args = vec![program.as_str(), "--root", &at];
+        args.extend(named.iter().flat_map(|name| ["--ref", name]));
+        args.extend(["--gates", predecessor, candidate]);
+        node(root, &args)
+            .stderr(Stdio::inherit())
+            .output()
+            .map(|output| (output.status.code(), output.stdout))
+            .map_err(|error| format!("node did not start: {error}"))
+    })
+}
+
+/// The answer of the checks to `ask`, which is given the ref to name.
+///
+/// The program is the one the landing builds on, so it may be from before `--ref`. That one ends with its
+/// usage and has judged nothing. It leaves out what only a branch needs, so for a branch there is then no
+/// answer. A trial ref needs nothing more than it asks, so there it is asked again in its own words.
+fn checks_for(
+    git_ref: &str,
+    ask: impl Fn(Option<&str>) -> Result<(Option<i32>, Vec<u8>), String>,
+) -> Result<ChecksAnswer, String> {
+    let (code, stdout) = ask(Some(git_ref))?;
+    if !takes_no_ref(code, &stdout) {
+        return read_checks(code, &stdout);
+    }
+    if !git_ref.starts_with(TRIAL_REFS) {
+        return Err(format!(
+            "the {CHECKS} this landing builds on is from before --ref and leaves out what a landing on \
+             {git_ref} needs; bring a newer one there by an ordinary push first"
+        ));
+    }
+    let (code, stdout) = ask(None)?;
+    read_checks(code, &stdout)
+}
+
+/// Whether the program ended with a usage that names no `--ref`.
+fn takes_no_ref(code: Option<i32>, stdout: &[u8]) -> bool {
+    code == Some(2)
+        && serde_json::from_slice::<serde_json::Value>(stdout).is_ok_and(|said| {
+            said["error"]
+                .as_str()
+                .is_some_and(|error| error.starts_with("usage: ") && !error.contains("--ref"))
+        })
 }
 
 /// The answer in `stdout`, when the program ended as one that answered: 0 every check passes, 3 no.
@@ -199,6 +237,9 @@ pub(super) fn move_ref(
     )
     .stdout(Stdio::piped())
     .stderr(Stdio::inherit())
+    // A key typed at the terminal signals the whole group of this process. This process holds such a
+    // signal until the move is over ([`super::hold`]), so the move and its Git are not to get it either.
+    .process_group(0)
     .spawn();
     match child {
         Ok(child) => finish(child, &Limits::after(locked.elapsed()), let_go),
@@ -367,6 +408,55 @@ mod tests {
         }
         let broke = read_checks(Some(2), br#"{"ok":false,"error":"no oracle"}"#);
         assert!(broke.unwrap_err().ends_with("no answer: no oracle"));
+    }
+
+    /// What the program printed before it knew `--ref`, for the five words it is then given.
+    const OLD_USAGE: &[u8] = br#"{"ok":false,"error":"usage: landing-checks.mjs [--root <repo>] [--gates] <predecessor commit> <candidate commit> (full ids)"}"#;
+
+    /// A program from before `--ref` judges a trial ref as it always did, and a branch not at all.
+    #[test]
+    fn an_older_checks_program_is_no_answer_for_a_branch() {
+        let asked = |git_ref: &str, old: bool| {
+            let words = std::cell::RefCell::new(Vec::new());
+            let answer = checks_for(git_ref, |named| {
+                words.borrow_mut().push(named.map(str::to_string));
+                Ok(if old && named.is_some() {
+                    (Some(2), OLD_USAGE.to_vec())
+                } else {
+                    (Some(0), said(true, "pass"))
+                })
+            });
+            (answer, words.into_inner())
+        };
+        for name in ["refs/heads/dev", "refs/trial/one"] {
+            let (answer, words) = asked(name, false);
+            assert!(answer.is_ok(), "{name}");
+            assert_eq!(words, [Some(name.to_string())]);
+        }
+        let (answer, words) = asked("refs/heads/dev", true);
+        assert!(answer.unwrap_err().contains("from before --ref"));
+        assert_eq!(words, [Some("refs/heads/dev".to_string())]);
+        let (answer, words) = asked("refs/trial/one", true);
+        assert!(answer.is_ok());
+        assert_eq!(words, [Some("refs/trial/one".to_string()), None]);
+        // Any other failure is one, and is not asked about again.
+        for (code, stdout) in [
+            (Some(2), &br#"{"ok":false,"error":"no oracle"}"#[..]),
+            (
+                Some(2),
+                br#"{"ok":false,"error":"usage: landing-checks.mjs [--ref <ref>] <p> <c>"}"#,
+            ),
+            (Some(1), OLD_USAGE),
+            (None, OLD_USAGE),
+        ] {
+            let times = Cell::new(0);
+            let answer = checks_for("refs/trial/one", |_| {
+                times.set(times.get() + 1);
+                Ok((code, stdout.to_vec()))
+            });
+            assert!(answer.is_err(), "{code:?}");
+            assert_eq!(times.get(), 1, "{code:?}");
+        }
     }
 
     #[test]
