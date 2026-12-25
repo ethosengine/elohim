@@ -12,43 +12,20 @@ The connection module implements a **Strategy Pattern** that encapsulates the lo
 | **Direct** | `DirectConnectionStrategy` | Native/Tauri/CLI deployments |
 
 ```
-┌─────────────────────────────────────────────────────────────────────┐
-│                        Connection Architecture                       │
-├─────────────────────────────────────────────────────────────────────┤
-│                                                                      │
-│   Browser/Web                           Native/Tauri/CLI             │
-│        │                                      │                      │
-│        ▼                                      ▼                      │
-│  ┌─────────────┐                       ┌─────────────┐              │
-│  │   Doorway   │                       │   Direct    │              │
-│  │  Strategy   │                       │  Strategy   │              │
-│  └──────┬──────┘                       └──────┬──────┘              │
-│         │                                     │                      │
-│         ▼                                     ▼                      │
-│  ┌─────────────┐                       ┌─────────────┐              │
-│  │   Doorway   │                       │    Local    │              │
-│  │    Proxy    │                       │  Conductor  │              │
-│  │ (wss://...) │                       │(ws://4444)  │              │
-│  └──────┬──────┘                       └──────┬──────┘              │
-│         │                                     │                      │
-│         ▼                                     ▼                      │
-│  ┌─────────────┐                       ┌─────────────┐              │
-│  │ Projection  │                       │   elohim-   │              │
-│  │   (Mongo)   │                       │   storage   │              │
-│  └──────┬──────┘                       │  (8090)     │              │
-│         │                              └──────┬──────┘              │
-│         ▼                                     │                      │
-│  ┌─────────────┐                              │                      │
-│  │ Conductor   │◄─────────────────────────────┘                      │
-│  │    (DHT)    │                                                     │
-│  └─────────────┘                                                     │
-│                                                                      │
-└─────────────────────────────────────────────────────────────────────┘
+Conductor connections (WebSocket)
+  Browser → Doorway strategy → Doorway proxy → hosted conductor
+  Native  → Direct strategy  → local conductor
+
+Storage requests (HTTP)
+  Browser → Doorway proxy → elohim-storage
+  Tauri   → local elohim-storage (port 8090)
 ```
 
 ## Quick Start
 
 ### Basic Usage (Framework-Agnostic)
+
+Run this example in a web browser where `auto` selects Doorway. It selects a strategy and leaves the configuration to you. In Node.js, direct mode uses the supplied `adminUrl` and builds the app URL from `localhost` and the conductor’s app port, ignoring `appUrl`. Use your conductor’s admin URL there instead of the proxy address below.
 
 ```typescript
 import {
@@ -64,7 +41,7 @@ const config: ConnectionConfig = {
   mode: strategy.mode,
   adminUrl: 'wss://doorway-alpha.elohim.host',
   appUrl: 'wss://doorway-alpha.elohim.host',
-  appId: 'elohim',
+  hAppId: 'elohim',
   proxyApiKey: 'your-api-key',
 };
 
@@ -100,7 +77,7 @@ export class MyComponent {
       mode: this.strategy.mode,
       adminUrl: environment.holochain.adminUrl,
       appUrl: environment.holochain.appUrl,
-      appId: 'elohim',
+      hAppId: 'elohim',
     });
   }
 }
