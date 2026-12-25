@@ -76,18 +76,32 @@ export function closedCause(text, miss) {
   return { landing: 'its commit is already on dev or main', waitUntil: 'its wait is over' }[by] ?? '';
 }
 
-/** The landing events admitted siblings published, each with its device and its named fields. */
+/** The text of a CID that the log holds as bytes. */
+function cidText(bytes) {
+  let text = 'b', held = 0, bits = 0;
+  for (const byte of bytes) {
+    held = (held << 8 | byte) & 0xfff;
+    for (bits += 8; bits >= 5;) text += 'abcdefghijklmnopqrstuvwxyz234567'[held >> (bits -= 5) & 31];
+  }
+  return bits ? text + 'abcdefghijklmnopqrstuvwxyz234567'[held << 5 - bits & 31] : text;
+}
+
+/**
+ * The landing events admitted siblings published, each with its device, what it is about and its named
+ * fields. Of this device's own only the ends of grants are here: it may take back one that a sibling holds.
+ */
 export function siblingEvents(text, admitted) {
   const events = [];
   for (const line of text.split('\n')) {
-    if (!line.includes('"measure:dev-landing@1"') || !line.includes('"via:')) continue;
-    if (!line.includes('"reason:carry"') && !line.includes('"reason:grant"')) continue;
-    let slots;
-    try { slots = JSON.parse(line).record.classifiedAs; } catch { continue; } // the last line may be half written
+    if (!line.includes('"measure:dev-landing@1"')) continue;
+    const end = line.includes('"reason:grant-end"');
+    if (!end && (!line.includes('"via:') || (!line.includes('"reason:carry"') && !line.includes('"reason:grant"')))) continue;
+    let slots, on;
+    try { ({ classifiedAs: slots, resource: on } = JSON.parse(line).record); } catch { continue; } // the last line may be half written
     const all = prefix => slots.filter(slot => slot.startsWith(prefix)).map(slot => slot.slice(prefix.length));
     const [device, extra] = all('via:');
-    if (extra || !admitted.has(device)) continue;
-    events.push({ device, kind: all('reason:')[0], all: name => all(`env:${name}=`), one: name => all(`env:${name}=`)[0] });
+    if (extra || !(admitted.has(device) || (end && !device))) continue;
+    events.push({ device, on: end ? cidText(on) : undefined, kind: end ? 'grant-end' : all('reason:')[0], all: name => all(`env:${name}=`), one: name => all(`env:${name}=`)[0] });
   }
   return events;
 }
@@ -97,8 +111,9 @@ const covers = (pattern, name) => pattern === name || (pattern.endsWith('/*') &&
 /** The fresh siblings that hold a live grant, as runner, for `project` on `ref`. */
 export function presentCarriers(events, { fresh, project, ref, now }) {
   const grants = events.filter(event => event.kind === 'grant');
-  const ended = new Set(grants.filter(event => event.all('revoked_at').length || event.all('void').length)
-    .flatMap(event => [...event.all('grant'), ...event.all('void')]));
+  const ended = new Set([...grants.filter(event => event.all('revoked_at').length || event.all('void').length)
+    .flatMap(event => [...event.all('grant'), ...event.all('void')]),
+  ...events.filter(event => event.kind === 'grant-end').map(event => event.on)]);
   const name = ref.replace(/^refs\/heads\//, '');
   return [...new Set(grants.filter(event => fresh.has(event.device)
     && event.one('runner') === event.device

@@ -774,7 +774,7 @@ impl Local {
     }
 
     /// Take the grant clause back, by its own party in its own session.
-    fn revoke(&self, clause: &str) {
+    fn revoke(&self, clause: &str) -> Value {
         self.covenant(
             "record",
             &[
@@ -787,7 +787,7 @@ impl Local {
                 "--revokes",
                 clause,
             ],
-        );
+        )
     }
 
     fn bind_envelope(&self) {
@@ -4330,25 +4330,32 @@ fn a_typed_verdict_for_another_commit_is_refused() {
 }
 
 /// A real `revokesClause`, with no `env:revoked_at` written by hand. The device that issued the
-/// grant holds its Commitment, reads the clause and refuses. The revocation writes no record that
-/// folds, so a second device still admits, and `admit-verdict` there still passes every grant check
-/// for a run that exited after it. That second half pins a gap, not a promise: when a revocation
-/// also folds on siblings, both of its answers must become `grant-revoked`.
+/// grant holds its Commitment, reads the clause and refuses. The `grant-end` recorded with the clause
+/// folds, so a second device refuses too: it takes no update under the grant, and no verdict of a run
+/// that exited after it. The verdict of a run that had exited before still passes every grant check.
 #[test]
-fn a_covenant_revocation_refuses_where_it_was_recorded_and_does_not_reach_a_sibling() {
+fn a_covenant_revocation_refuses_where_it_was_recorded_and_on_a_sibling() {
     for revoked in [false, true] {
         let issuer = Local::new();
         let sibling = Device::new(&issuer.tools, "sibling");
         issuer.enroll(&sibling);
         carry_roster(issuer.root(), &sibling);
         let (clause, grant) = issuer.grant_unbound(Utc::now() + TimeDelta::hours(1));
-        if revoked {
-            issuer.revoke(&clause);
-        }
-        issuer.bind_envelope();
         serving(issuer.root(), eprfs_peer::HeadTable::default())
             .save(&issuer.tools.path().join("config/epr/peer"))
             .unwrap();
+        let before = Utc::now();
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        if revoked {
+            let answer = issuer.revoke(&clause);
+            let [end] = answer["grantEnds"].as_array().unwrap().as_slice() else {
+                panic!("one grant, one end: {answer:#}");
+            };
+            assert_eq!(end["grant"], grant.as_str(), "{answer:#}");
+            assert!(end["cid"].is_string(), "{answer:#}");
+            assert_eq!(end["sent"], false, "no daemon runs here: {answer:#}");
+        }
+        issuer.bind_envelope();
         let signer = issuer.did.as_str();
         let ask = Ask::of(signer, &grant);
 
@@ -4364,7 +4371,7 @@ fn a_covenant_revocation_refuses_where_it_was_recorded_and_does_not_reach_a_sibl
 
         // Every grant record the issuer wrote, as the sibling folds it.
         let commitment: Cid = grant.parse().unwrap();
-        let mut folded: Vec<FlowEvent> = SidecarFlowStore::open(issuer.root())
+        let folded: Vec<FlowEvent> = SidecarFlowStore::open(issuer.root())
             .unwrap()
             .events()
             .unwrap()
@@ -4373,21 +4380,34 @@ fn a_covenant_revocation_refuses_where_it_was_recorded_and_does_not_reach_a_sibl
             .filter(|event| event.resource == commitment)
             .map(|event| with_slot(event, format!("via:{signer}")))
             .collect();
-        assert_eq!(folded.len(), 1, "revoking writes no second grant record");
-        let exited = Utc::now();
-        folded.extend([
-            miss(MISS_REF),
-            naming(
-                verdict(Some(&grant), Some(&rfc3339(exited)), Some(signer)),
-                &carried_claim(),
-            ),
-            Carried::new(Some(&grant), exited, Some(signer)).event(),
-        ]);
-        sibling.hears(signer);
-        sibling.holds(folded);
-        let there = sibling.admit_update(&ask);
-        assert_eq!(there["reason"], "admitted", "revoked={revoked}: {there:#}");
-        assert_reason(&sibling.admit(signer), false, "exec-root-unverified");
+        assert_eq!(
+            folded.len(),
+            1 + usize::from(revoked),
+            "the grant, and its end"
+        );
+        let (update, verdict_after) = if revoked {
+            ("grant-revoked", "grant-revoked")
+        } else {
+            ("admitted", "exec-root-unverified")
+        };
+        for (exited, judged) in [
+            (Utc::now(), verdict_after),
+            (before, "exec-root-unverified"),
+        ] {
+            let run = [
+                miss(MISS_REF),
+                naming(
+                    verdict(Some(&grant), Some(&rfc3339(exited)), Some(signer)),
+                    &carried_claim(),
+                ),
+                Carried::new(Some(&grant), exited, Some(signer)).event(),
+            ];
+            sibling.hears(signer);
+            sibling.holds(folded.iter().cloned().chain(run).collect());
+            let there = sibling.admit_update(&ask);
+            assert_eq!(there["reason"], update, "revoked={revoked}: {there:#}");
+            assert_reason(&sibling.admit(signer), false, judged);
+        }
     }
 }
 

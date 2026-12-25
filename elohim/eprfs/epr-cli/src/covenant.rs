@@ -1200,11 +1200,37 @@ fn record(root: &Path, session: &str, facet_session: &str, args: &Args) -> CovRe
         .get("cid")
         .cloned()
         .ok_or("brit-build-ref covenant put returned no cid")?;
-    Ok(json!({
+    #[cfg_attr(
+        not(feature = "peer"),
+        expect(unused_mut, reason = "only the peer build adds to it")
+    )]
+    let mut answer = json!({
         "status": "recorded",
         "cid": cid,
         "clause": stored.get("clause").cloned().unwrap_or(Value::Null),
-    }))
+    });
+    #[cfg(feature = "peer")]
+    if let Some(clause) = args.revokes.as_deref().filter(|_| kind == REVOKES) {
+        end_grants(root, clause, &mut answer);
+    }
+    Ok(answer)
+}
+
+/// Tell the other devices that a carry grant's clause is revoked. The clause is recorded by now, so
+/// nothing here may answer that it is not.
+#[cfg(feature = "peer")]
+fn end_grants(root: &Path, clause: &str, answer: &mut Value) {
+    let ends = crate::flow::carry::halt::end_grants_of_clause(root, clause)
+        .map_err(|error| error.to_string())
+        .and_then(|ends| serde_json::to_value(ends).map_err(|error| error.to_string()));
+    match ends {
+        Ok(Value::Array(ends)) if ends.is_empty() => {}
+        Ok(ends) => answer["grantEnds"] = ends,
+        Err(why) => eprintln!(
+            "warning: whether the clause gave a carry grant could not be read ({why}), so no other \
+             device was told that it is revoked; `epr flow grant-end <grant> --why …` tells them"
+        ),
+    }
 }
 
 fn revokes_payload(covenant: &Covenant, brit: &Brit, party: &str, args: &Args) -> CovResult<Value> {

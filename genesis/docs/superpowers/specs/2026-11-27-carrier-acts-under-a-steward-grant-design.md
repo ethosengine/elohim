@@ -244,8 +244,8 @@ itself stays on the device (his ruling "Both, quote stays home"): no record that
   that moment, before its expiry. Corrected (found while planning slice 2b, the integrator, 2026-11-28): nothing writes a record that settles the Commitment. The
   only Commitment write sets it Active (grant.rs:93); a revocation is read from the recording device's covenant
   notes (`grant_is_revoked`, grant.rs:583, :629), and the only records that cross are the grant Cite and a void.
-  So a REVOCATION IS INVISIBLE ON A SIBLING until something crosses it; a settling or crossing writer is open
-  work, not built. In today's code no
+  So a revocation was invisible on a sibling. Since 2026-12-25 it also writes a `grant-end`, which crosses (see
+  "Revocation on a sibling"). In today's code no
   path writes a `grantsCarry` successor or revocation except `covenant record` run in a session, and slice 1's
   design adds no other writer.
 - **How it crosses.** A Commitment stays on the device that wrote it, so the grant crosses as one signed `Cite`
@@ -573,8 +573,11 @@ recipe's execution envelope (an ark Task with real isolation), which does not ex
 `Isolation::None`); until it does, this record narrows what is admitted and is accountability, not containment.
 
 **Revocation on a sibling.** The lander reads an optional `revoked_at` slot (RFC3339) on a folded grant Cite and
-refuses `grant-revoked` for an `exitedAt` at or after the earliest. Writing that Cite when the steward revokes, and adding the clause's party to the grant Cite, are
-producer work in the same stack as the record's writer (follow-ups to slice 1b).
+refuses `grant-revoked` for an `exitedAt` at or after the earliest. Nothing writes that slot. Since 2026-12-25 the taking back crosses as a
+`grant-end` event that names the Commitment, the kind that also ends a landing grant. `epr covenant record --kind revokesClause` writes one
+for each grant of the clause, and `epr flow grant-end` writes one on any admitted device. It is read as another revocation time: the
+earlier of the time that it states and the time by which this device had it. A run that is still going under the grant is stopped, and is
+recorded as stopped. Adding the clause's party to the grant Cite is still a follow-up to slice 1b.
 
 ## The live agent that answers for it
 

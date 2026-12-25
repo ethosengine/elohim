@@ -23,6 +23,7 @@ use crate::covenant::grant::{
 use crate::covenant::{grant_clause_status, grant_is_revoked, GrantClause, GrantClauseStatus};
 use crate::{actor, device_key, session_envelope};
 
+use super::grant_end::ended_at;
 use crate::flow::intend::EventCommon;
 use crate::flow::note::{self, REASON_SLOT_PREFIX};
 use crate::flow::{
@@ -250,7 +251,7 @@ pub(crate) fn commitment_for_clause(root: &Path, clause: &str) -> FlowResult<Opt
         .map(|(cid, _)| cid.clone()))
 }
 
-fn commitments_for_clause_in(
+pub(super) fn commitments_for_clause_in(
     records: &[(Cid, FlowRecord)],
     clause: &str,
 ) -> Vec<(String, Commitment)> {
@@ -1058,6 +1059,13 @@ fn verify_one(
             )
         },
     );
+    // A run that exited before the end keeps its answer; to act now, any end heard is in force.
+    let taken_back = commitment_cid
+        .parse::<Cid>()
+        .ok()
+        .and_then(|cid| ended_at(records, &cid))
+        .is_some_and(|end| as_of.is_none_or(|time| time >= end));
+    let revoked = if taken_back { Ok(true) } else { revoked };
     let mut result = audit(AuditInput {
         commitment_cid,
         commitment,

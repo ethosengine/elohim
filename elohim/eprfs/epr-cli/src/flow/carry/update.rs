@@ -83,11 +83,10 @@
 //!   closed. [`super::landing_gates`] counts only a signed pass, and only for the method and input that
 //!   this device worked out for the gate itself, whatever the labels say. That the signing key is that
 //!   device's is not shown there either.
-//! - Recording a covenant revocation writes no `env:revoked_at`, so it reaches no sibling: only the
-//!   device that holds the Commitment reads the clause. On any other device a void or the expiry
-//!   stops the grant. `admit-verdict` has the same gap. `landing`: not a question. A landing grant is
-//!   ended by a `grant-end`, which crosses whatever the policy lists ([`eprfs_peer::LANDING_STOP_KINDS`]).
-//!   No covenant clause ends one, on any device.
+//! - A covenant revocation reaches a sibling only as the `grant-end` recorded with it. Where that could
+//!   not be written, or an older `epr` recorded the clause, only the device that holds the Commitment
+//!   knows. `admit-verdict` has the same gap. `landing`: not a question. No covenant clause ends a
+//!   landing grant, on any device.
 //! - A carried green whose carrier wrote no record is not noticed; `admit-verdict` refuses it. `landing`:
 //!   not a question. No carried pass counts there: [`super::landing_gates`] leaves out one that names a
 //!   grant or a carry, and a result signed under a grant is no `computed` one.
@@ -134,6 +133,7 @@ use super::admit::{
     Failures, VerdictSource, GATE_VERDICT_MEASURE, HEADS_PREFIX, SHARED_BRANCHES, WINDOW_CHECK,
 };
 use super::grant::{grant_is_voided, inspect_grant, one_slot, GrantCheckBasis};
+use super::grant_end::ended_at;
 use super::{halt, DeviceFold};
 use crate::artifact::gate_produce::is_measure;
 use crate::artifact::gate_use::drawable;
@@ -415,7 +415,8 @@ fn grant_stands(
             "no void names the grant",
         ));
     }
-    let mut revoked = request.clauses == ClauseReading::Revoked;
+    let mut revoked =
+        request.clauses == ClauseReading::Revoked || ended_at(records, request.grant).is_some();
     for raw in grant_cites(records, request.grant, |cite| is_heard(cite, request, me))
         .into_iter()
         .flat_map(|cite| env_values(cite, "revoked_at"))

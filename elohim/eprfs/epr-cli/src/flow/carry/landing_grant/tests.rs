@@ -1,5 +1,6 @@
 use elohim_epr_rea::{atom_cid, Magnitude};
 
+use super::super::grant_end::GRANT_END_KIND;
 use super::*;
 
 /// What is changed, in words, and the change.

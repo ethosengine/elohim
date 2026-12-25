@@ -11,7 +11,7 @@ use elohim_epr_rea::{FlowEvent, FlowRecord, ReaVerb};
 use eprfs_peer::LANDING_MEASURE;
 
 use super::admit::env_values;
-use super::halt::original_cid;
+use super::grant_end::original_cid;
 use super::update::folding_devices;
 use crate::flow::note::{MEASURE_SLOT_PREFIX, REASON_SLOT_PREFIX};
 use crate::flow::station_crossing::is_crossing_envelope;

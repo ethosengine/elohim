@@ -4892,28 +4892,24 @@ gate names through its imports and the paths it builds from its own location
 opens in ways the finder cannot follow. The finder states what it does not follow, so a new computed
 path still needs a declaration. This row's title, no key from an observed run, is unchanged.
 
-## Row 272 — revoking a carry grant is not seen by a sibling (OPEN; owner: unassigned; 2026-12-22)
+## Row 272 — revoking a carry grant is not seen by a sibling (OPEN; owner: Shem; 2026-12-22)
 
-Checked in code at `7f0908b64`; not run between two devices.
+- **What was wrong** (read at `7f0908b64`). Revoking stored one signed `revokesClause` in brit, on that device only. A sibling honoured the
+  grant until it ran out, at most 24 hours. Nor could the steward take a permission back from any device but the one that recorded it.
+- **Written on 2026-12-25 (Shem), not landed.** `grant-end`, which already ended a landing grant, now ends a carry grant too. Revoking the
+  clause writes one, and `epr flow grant-end <grant> --why <text>` writes one on any device. It crosses under every policy and stays
+  in the main event list. A device that does not know the grant yet records the end with a warning.
+- **What it does.** `admit-verdict` and `admit-update` refuse `grant-revoked` for a run that exited at or after the end. A run that exited
+  before it still counts. A gate that runs under the grant stops within a minute and is recorded as stopped, never as red; a grant that
+  only ran out does not stop an acknowledged run. `just measure` no longer waits for a device whose grant was ended.
+- **When an end counts from.** From the time it states, but never later than this device had it: a sibling whose clock is ahead would
+  otherwise leave the grant open. That bound is the first record that this device wrote after the end, or now. An end that states no one
+  readable time counts from the start.
+- **Known limits.** A device that is off learns of an end at its next exchange. The times are two devices' clocks, so a run that ends within
+  their difference can fall on either side. An epr from before this ignores an end of a carry grant.
 
-- **What happens.** Revoking stores one signed `revokesClause` in brit and returns (`covenant.rs`). Only
-  the `grantsCarry` kind goes on to write a flow record. Covenant notes stay on the device, so nothing
-  about the revocation crosses.
-- **What a sibling reads.** `epr flow carry admit-verdict` judges a folded grant by the grant Cite it
-  received. It does read a revocation time there (`env:revoked_at`, `flow/carry/admit.rs`) and refuses a
-  run that exited at or after it. Nothing writes that slot: outside `admit.rs` it appears only in the test
-  `tests/flow_carry_admit.rs`. On the recording device the revocation counts at once, from the clause.
-- **The bound.** A grant is refused at issue when it runs longer than 24 hours, so a sibling honours a
-  revoked grant for at most what is left of that. Until then the steward's "stop" holds on one device.
-- **Already known.** The carrier design says it in "Renewal needs new words" and "Revocation on a
-  sibling" (`genesis/docs/superpowers/specs/2026-11-27-carrier-acts-under-a-steward-grant-design.md`),
-  as a follow-up. No backlog row carried it.
-- **Missing node.** Between "the steward revokes" and "a sibling refuses": revoking also writes a grant
-  Cite with `env:revoked_at`, and it crosses. The design notes that a channel cursor may already have
-  passed a repeated record, so the test is a receipt on the second device and not the write.
-
-Closes when a grant revoked on one device makes `admit-verdict` on another admitted device refuse
-`grant-revoked` for a run that exited after it, before the grant's own expiry.
+Closes when a grant that is taken back on one device makes `admit-verdict` on another admitted device refuse `grant-revoked` for a run
+that exited after it, before the grant's own expiry, between two running peer daemons.
 
 ## Row 273 — an acceptance recorded on another device does not count at home until its report file is there too (OPEN; owner: Shem; agents-arrive-briefed, 2026-12-22)
 
