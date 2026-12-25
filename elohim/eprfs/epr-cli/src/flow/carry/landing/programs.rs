@@ -20,10 +20,13 @@ const CHECKS: &str = "landing-checks.mjs";
 const MOVE: &str = "landing-move.mjs";
 /// How long the move may take before it is told to stop.
 const MOVE_LIMIT: Duration = Duration::from_secs(3);
-/// How long the flow log stays locked for a move that was told to stop. Until it has ended it may still
-/// commit, and a stop recorded meanwhile would come too late unseen. With [`MOVE_LIMIT`] this stays
-/// below the 30 s a fold waits for the log.
-const HELD_AFTER_STOP: Duration = Duration::from_secs(20);
+/// How long the flow log is locked at most, counted from taking the lock, for a move that was told to
+/// stop. Until it has ended it may still commit, and a stop recorded meanwhile would come too late
+/// unseen. This stays below the 30 s a fold waits for the log.
+const LOCKED_LIMIT: Duration = Duration::from_secs(23);
+/// How long after taking the lock a move may still start: one told to stop is then heard for ten
+/// seconds or more with the log locked.
+pub(super) const START_LIMIT: Duration = Duration::from_secs(10);
 /// How long the move is heard out after that. It ends a Git that hangs after 60 s, so by then it has
 /// answered. Its Git lock file must not outlive it, so it is never killed outright.
 const HEARD_OUT: Duration = Duration::from_secs(60);
@@ -48,6 +51,9 @@ pub(super) struct MoveAnswer {
     pub outcome: RefMove,
     #[serde(default, alias = "error")]
     pub why: String,
+    /// Where the move found the ref, when it could read it.
+    #[serde(default)]
+    pub tip: Option<String>,
     /// The flow log was let go while the move still ran.
     #[serde(skip)]
     pub let_go_early: bool,
@@ -73,15 +79,23 @@ fn own_program(root: &Path, predecessor: &str, program: &str) -> Result<String, 
     Ok(root.join(relative).display().to_string())
 }
 
-/// `node <args>` at `root` with nothing of a Git hook's or of another `epr`'s environment.
+/// Whether a program of a landing may not see this variable of the caller's: a Git hook's, one that
+/// changes how the gates are selected or answered, one that loads other code into node, or another `epr`.
+fn withheld(name: &str) -> bool {
+    name.starts_with("GIT_")
+        || name.starts_with("GATE_")
+        || matches!(name, "NODE_OPTIONS" | "NODE_PATH" | "EPR_BIN")
+}
+
+/// `node <args>` at `root` without what [`withheld`] names.
 fn node(root: &Path, args: &[&str]) -> std::process::Command {
     let mut command = build_command("node", args, root, &[]);
     for (name, _) in std::env::vars_os() {
-        if name.to_string_lossy().starts_with("GIT_") {
+        if withheld(&name.to_string_lossy()) {
             command.env_remove(name);
         }
     }
-    command.env_remove("EPR_BIN").stdin(Stdio::null());
+    command.stdin(Stdio::null());
     command
 }
 
@@ -158,15 +172,16 @@ pub(super) fn move_program(root: &Path, predecessor: &str) -> Result<String, Str
     own_program(root, predecessor, MOVE)
 }
 
-/// Move `git_ref` from `predecessor` to `candidate`. `let_go` is called as soon as the move is over. One
-/// that hangs keeps the flow log for [`MOVE_LIMIT`] and [`HELD_AFTER_STOP`] at most, and the answer says
-/// when the log was let go before the end.
+/// Move `git_ref` from `predecessor` to `candidate`, with the flow log locked since `locked`. `let_go` is
+/// called as soon as the move is over. One that hangs keeps the log until [`LOCKED_LIMIT`] at most, and
+/// the answer says when the log was let go before the end.
 pub(super) fn move_ref(
     root: &Path,
     program: &str,
     git_ref: &str,
     predecessor: &str,
     candidate: &str,
+    locked: Instant,
     let_go: impl FnOnce(),
 ) -> MoveAnswer {
     let child = node(
@@ -186,10 +201,11 @@ pub(super) fn move_ref(
     .stderr(Stdio::inherit())
     .spawn();
     match child {
-        Ok(child) => finish(child, &LIMITS, let_go),
+        Ok(child) => finish(child, &Limits::after(locked.elapsed()), let_go),
         Err(error) => MoveAnswer {
             outcome: RefMove::Refused,
             why: format!("node did not start: {error}"),
+            tip: None,
             let_go_early: false,
         },
     }
@@ -205,11 +221,16 @@ struct Limits {
     heard: Duration,
 }
 
-const LIMITS: Limits = Limits {
-    run: MOVE_LIMIT,
-    held: HELD_AFTER_STOP,
-    heard: HEARD_OUT,
-};
+impl Limits {
+    /// Those of a move that starts when the flow log has been locked for `locked`.
+    fn after(locked: Duration) -> Self {
+        Self {
+            run: MOVE_LIMIT,
+            held: LOCKED_LIMIT.saturating_sub(locked + MOVE_LIMIT),
+            heard: HEARD_OUT,
+        }
+    }
+}
 
 /// Wait for the move, tell it to stop when it is out of time, and read what it says it did.
 fn finish(mut child: Child, limits: &Limits, let_go: impl FnOnce()) -> MoveAnswer {
@@ -249,6 +270,7 @@ fn unknown(why: String) -> MoveAnswer {
     MoveAnswer {
         outcome: RefMove::Unknown,
         why,
+        tip: None,
         let_go_early: false,
     }
 }
@@ -345,6 +367,34 @@ mod tests {
         }
         let broke = read_checks(Some(2), br#"{"ok":false,"error":"no oracle"}"#);
         assert!(broke.unwrap_err().ends_with("no answer: no oracle"));
+    }
+
+    #[test]
+    fn a_program_sees_nothing_that_changes_its_answer() {
+        for name in [
+            "GIT_DIR",
+            "GATE_ORACLE",
+            "GATE_RECIPE_SELECT",
+            "NODE_OPTIONS",
+            "NODE_PATH",
+            "EPR_BIN",
+        ] {
+            assert!(withheld(name), "{name}");
+        }
+        for name in ["PATH", "HOME", "XDG_CONFIG_HOME", "NODE_EXTRA_CA_CERTS"] {
+            assert!(!withheld(name), "{name}");
+        }
+    }
+
+    /// The bound counts from taking the lock, whatever was judged before the move started.
+    #[test]
+    fn the_log_is_locked_no_longer_for_a_move_that_starts_late() {
+        for locked in [Duration::ZERO, Duration::from_secs(4), START_LIMIT] {
+            let limits = Limits::after(locked);
+            assert_eq!(locked + limits.run + limits.held, LOCKED_LIMIT);
+            assert!(limits.held >= Duration::from_secs(10));
+        }
+        assert_eq!(Limits::after(LOCKED_LIMIT).held, Duration::ZERO);
     }
 
     fn shell(script: &str) -> Child {

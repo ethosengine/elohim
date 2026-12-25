@@ -46,6 +46,7 @@ pub(crate) mod landing;
 pub(crate) mod landing_gates;
 #[cfg(feature = "peer")]
 pub(crate) mod landing_grant;
+#[cfg(feature = "peer")]
 pub(crate) mod landing_offer;
 pub(super) mod proposal;
 #[cfg(feature = "peer")]

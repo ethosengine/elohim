@@ -2168,6 +2168,8 @@ export function emitGateVerdict(project, key, {
 }) {
   // A device act: the standing read and the crossing verdict run the device's head epr.
   const epr = deviceEpr({ env });
+  // A landing holds the flow log for up to 23 s. A green lost to that is made again; a red is waited for.
+  const boundMs = success ? 5_000 : 60_000;
   const failed = reason => {
     warn(`[gate] ${project.name} verdict crossing: not emitted (${reason})\n`);
     return false;
@@ -2178,7 +2180,7 @@ export function emitGateVerdict(project, key, {
   let standing;
   try {
     const leases = spawn(epr, ['peer', 'leases', '--json', '--root', device], {
-      cwd: device, encoding: 'utf8', timeout: 5_000,
+      cwd: device, encoding: 'utf8', timeout: boundMs,
     });
     if (leases.status !== 0) return failed('device standing unavailable');
     standing = JSON.parse(leases.stdout);
@@ -2297,12 +2299,12 @@ export function emitGateVerdict(project, key, {
     } else if (!capability.ok) {
       warn(`[gate] ${project.name} verdict crossing: --dated-by capability probe failed twice; written without --dated-by or observedAt\n`);
     }
-    const emitted = spawn(epr, noteArgs(dated), { cwd: device, encoding: 'utf8', timeout: 5_000 });
+    const emitted = spawn(epr, noteArgs(dated), { cwd: device, encoding: 'utf8', timeout: boundMs });
     if (emitted.status === 0) return true;
     // A call the bound killed has no exit status. Whether its append reached the store is not
     // known, and it is not retried: say both, so the line is not read as a refusal.
     if (emitted.status == null && (emitted.signal || emitted.error?.code === 'ETIMEDOUT')) {
-      return failed(`killed by the 5 s bound${emitted.signal ? ` (${emitted.signal})` : ''}; the append is unconfirmed`);
+      return failed(`killed by the ${boundMs / 1000} s bound${emitted.signal ? ` (${emitted.signal})` : ''}; the append is unconfirmed`);
     }
     return failed((emitted.stderr || '').trim().split('\n').pop() || `exit ${emitted.status}`);
   } catch (error) {

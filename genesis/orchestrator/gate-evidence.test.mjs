@@ -971,6 +971,25 @@ test('re-emitting one recorded run probes each EPR binary once and produces byte
     'a different EPR_BIN has its own capability probe');
 });
 
+test('a red waits a minute for the flow log, where a green gives up after five seconds', () => {
+  for (const [success, bound] of [[true, 5_000], [false, 60_000]]) {
+    const fake = fakeSpawn([
+      [(_bin, args) => args[1] === 'leases', { status: 0, stdout: '{"standing":"device"}' }],
+      [isRevParse, { status: 0, stdout: `${'a'.repeat(40)}\n` }],
+      [(_bin, args) => args.includes('--help'), { status: 0, stdout: '--dated-by' }],
+      [(_bin, args) => args[1] === 'note', { status: null, signal: 'SIGTERM', stdout: '' }],
+    ]);
+    const said = [];
+    assert.equal(emitGateVerdict(project, 'closure', {
+      success, seconds: 1, commit: 'abc', put: { builtAt: '2026-11-25T05:15:42Z' }, root: '/repo', env: {},
+      spawn: fake.spawn, warn: line => said.push(line), capabilityCache: new Map(),
+    }), false);
+    const asked = fake.calls.filter(call => ['leases', 'note'].includes(call.args[1]) && !call.args.includes('--help'));
+    assert.deepEqual(asked.map(call => call.opts.timeout), [bound, bound]);
+    assert.match(said.join(''), new RegExp(`killed by the ${bound / 1000} s bound`));
+  }
+});
+
 for (const [name, helpReply] of [
   ['timeout', () => { const error = new Error('timed out'); error.code = 'ETIMEDOUT'; throw error; }],
   ['empty output', { status: 0, stdout: '', stderr: '' }],
