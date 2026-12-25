@@ -4663,8 +4663,9 @@ class StewardClaimTest(unittest.TestCase):
     def slip_in_after_the_first_look(self):
         """A claim by hand of the same session, made after the free lane was read and before the lock."""
         look = self.berth._steward_precheck
-        def precheck(resource, session, klass):
-            answer = look(resource, session, klass)
+        def precheck(*asked):
+            resource, session = asked[:2]
+            answer = look(*asked)
             with self.berth._locked():
                 self.berth._claim_locked(resource, session, "by hand", 60, 60, "verify", None, False)
             return answer
@@ -4691,6 +4692,62 @@ class StewardClaimTest(unittest.TestCase):
         self.assertIs(ok, False, reason)
         self.assertEqual(self.berth.who("dev-integration")["ttl_s"], 60)
         self.assertEqual(self.rows("release"), [])
+
+    def slip_in_after(self, name):
+        """A claim by hand of the same session, made right after the first call of `name` has answered."""
+        call, done = getattr(self.berth, name), []
+        def slipped(*args, **kwargs):
+            answer = call(*args, **kwargs)
+            if not done:
+                done.append(1)
+                with self.berth._locked():
+                    self.berth._claim_locked("dev-integration", "codex-1", "by hand", 60, 60, "verify", None, False)
+            return answer
+        return mock.patch.object(self.berth, name, slipped)
+
+    def test_a_lane_held_elsewhere_releases_no_claim_but_the_expected_one(self):
+        self.views(view(dev_integration=held_by_a()))
+        with self.slip_in_after("_unexpected_claim"):
+            ok, _, reason, _ = self.claim(ttl_s=60, expect="none")
+        self.assertIs(ok, False, reason)
+        by_hand = self.berth.who("dev-integration")
+        self.assertIsNotNone(by_hand)
+        self.assertEqual(self.rows("release"), [])
+        self.views(view(dev_integration=held_by_a()))
+        self.assertIs(self.claim(ttl_s=60, expect=by_hand["claimed_at"])[0], False)
+        self.assertIsNone(self.berth.who("dev-integration"))
+
+    def replace_while_settling(self, *verdicts, at=1, **asked):
+        """The answer of a claim that is given back and made again by hand while the other devices are asked."""
+        self.views(view(), *verdicts)
+        read, done = self.berth._settle_read, []
+        def settle(deadline):
+            done.append(1)
+            if len(done) == at:
+                self.berth.release("dev-integration", "codex-1")
+                self.clock[0] += 0.001
+                with self.berth._locked():
+                    self.berth._claim_locked("dev-integration", "codex-1", "by hand", 60, 60, "verify", None, False)
+            return read(deadline)
+        with mock.patch.object(self.berth, "_settle_read", settle):
+            ok, _, reason, _ = self.claim(ttl_s=60, **asked)
+        self.assertIs(ok, False, reason)
+        return reason, self.berth.who("dev-integration")
+
+    def test_a_claim_replaced_while_it_settles_is_no_yes_and_marks_no_other(self):
+        reason, by_hand = self.replace_while_settling(view(dev_integration=effective()))
+        self.assertIn("given back or replaced", reason)
+        self.assertEqual(by_hand["note"], "by hand")
+        self.assertNotIn("effective", by_hand)
+        self.berth.release("dev-integration", "codex-1")
+        _, by_hand = self.replace_while_settling(view(dev_integration=unconfirmed_a(fenced=True)))
+        self.assertEqual(by_hand["note"], "by hand")
+        self.assertNotIn("effective", by_hand)
+        self.berth.release("dev-integration", "codex-1")
+        reason, by_hand = self.replace_while_settling(
+            view(dev_integration=unconfirmed_a()), view(dev_integration=effective()), at=2, offline_ok=True)
+        self.assertIn("given back or replaced", reason)
+        self.assertNotIn("override_state", by_hand)
 
     def test_a_returning_sibling_withdraws_the_override_and_claims_on_acknowledgement(self):
         override_at = NOW_MS + 120_000

@@ -437,6 +437,7 @@ CAPABILITY_VERBS = sorted({
 # `claim --expect`: the word for "this session holds no live claim", and how its refusal begins.
 EXPECT_NONE = "none"
 UNEXPECTED_CLAIM = "not the expected claim"
+REPLACED_CLAIM = "this claim was given back or replaced while the other devices were asked about it"
 HELD_FOR_LONGER = "already held for longer"
 DEFAULT_CONFIRM_WAIT_S = 10
 DEFAULT_FRESHNESS_S = 90
@@ -2474,7 +2475,7 @@ class Berth:
         if unexpected:
             return False, None, unexpected
         if steward:
-            steward, seen, renewing, refused, revision = self._steward_precheck(resource, session, klass)
+            steward, seen, renewing, refused, revision = self._steward_precheck(resource, session, klass, expect)
             if refused:
                 return False, None, refused
             if revision is not None:
@@ -3001,12 +3002,13 @@ class Berth:
                           "through normal gates: " + ", ".join(required))
         return set(required), None
 
-    def _steward_precheck(self, resource, session, klass):
+    def _steward_precheck(self, resource, session, klass, expect=None):
         """Before any steward lease is written: (steward, seen, renewing, refusal, revision). A lease this session
         already holds is still read and settled after its renew; an unreadable view preserves the old
         effective lease but reports that its renew was not confirmed. A workspace that is not a device
         claims container-scoped, with one line; a revoked device or another device's lease already in
-        the view refuses, and nothing is written. `seen` is what this device had folded, carried by the
+        the view refuses, and nothing is written. A lease of this session that another device's beats is given
+        back, unless the caller named another claim (`expect`). `seen` is what this device had folded, carried by the
         claim it writes."""
         mine = self._mine(resource, session)
         view, err = self.peer_leases()
@@ -3034,7 +3036,7 @@ class Berth:
             reason = steward_reason(verdict, self._view_now(view))
             self.record("refuse", resource=resource, session=session, reason="held",
                         holder=f"{verdict['device']}/{verdict['session']}", **{"class": klass})
-            if mine:
+            if mine and not self._unexpected_claim(resource, session, expect, [mine]):
                 # This session's own unsettled lease lost: it must not linger here or on the channel.
                 self._release(resource, session, reason=f"steward: {reason}",
                               expected_claimed_at=mine.get("claimed_at"))
@@ -3232,12 +3234,16 @@ class Berth:
             return "cannot", lines
         return ("continue" if lines else "ready"), lines
 
-    def _mark_effective(self, resource, session, effective=True, override_row=None,
+    def _mark_effective(self, resource, session, claimed_at, effective=True, override_row=None,
                         supersede_override=False):
+        """Whether this session still holds the lease of that generation, and so whether it was marked."""
+        marked = False
         with self._locked():
             leases = self.leases()
             for lease in [leases.get(resource)] + leases.get(resource + "/slots", []):
-                if isinstance(lease, dict) and self._same_holder(lease, session):
+                if (isinstance(lease, dict) and self._same_holder(lease, session)
+                        and lease.get("claimed_at") == claimed_at):
+                    marked = True
                     lease["effective"] = effective
                     if override_row:
                         if supersede_override:
@@ -3247,6 +3253,7 @@ class Berth:
                         else:
                             lease["override_state"] = "needed"
             self._write_leases(leases)
+        return marked
 
     def _mark_override_wait(self, resource, session, claimed_at, override_at_ms):
         if not isinstance(override_at_ms, (int, float)):
@@ -3309,14 +3316,15 @@ class Berth:
             override_at = lease.get("override_at_ms")
             supersede = bool(override_row and isinstance(override_at, (int, float))
                              and self._view_now(view) < override_at)
-            self._mark_effective(resource, session, override_row=override_row,
-                                 supersede_override=supersede)
+            if not self._mark_effective(resource, session, lease.get("claimed_at"), override_row=override_row,
+                                        supersede_override=supersede):
+                return False, None, REPLACED_CLAIM
             return True, lease, "renewed" if renewal else "claimed"
         elif kind == "unconfirmed":
             fence_after_s = None
             if verdict.get("fenced") and lease.get("ttl_s") is not None:
                 fence_after_s = max(0, int(lease["ttl_s"]) - self.fence_margin_s)
-                self._mark_effective(resource, session, False)
+                self._mark_effective(resource, session, lease.get("claimed_at"), False)
             reason = steward_reason(verdict, self._view_now(view), fence_after_s)
             override_row = self._override_row(resource, session, lease.get("claimed_at"))
             if (offline_ok and not verdict.get("fenced") and not override_row
@@ -3358,8 +3366,10 @@ class Berth:
                     delayed_override_at = delayed_verdict.get("override_at")
                     supersede = bool(isinstance(delayed_override_at, (int, float))
                                      and self._view_now(delayed) < delayed_override_at)
-                    self._mark_effective(resource, session, override_row=override_written,
-                                         supersede_override=supersede)
+                    if not self._mark_effective(resource, session, lease.get("claimed_at"),
+                                                override_row=override_written,
+                                                supersede_override=supersede):
+                        return False, None, REPLACED_CLAIM
                     return True, lease, f"claimed; override on the record — {reason}"
                 elif (isinstance(delayed_verdict, dict)
                       and delayed_verdict.get("verdict") in ("held_by", "refused_by")):
