@@ -260,7 +260,7 @@ impl UpdateDecision {
 }
 
 /// Why the first failing check refused, and the checks that failed there.
-type Refusal = (UpdateReason, Vec<String>);
+pub(super) type Refusal = (UpdateReason, Vec<String>);
 
 fn refusal(reason: UpdateReason, check: &str) -> Refusal {
     (reason, vec![check.to_string()])
@@ -296,7 +296,7 @@ pub(crate) fn admit_update(
 }
 
 /// No stop on peer landing stands, and this device can tell. A known one is reported first.
-fn no_halt_stands(standing: &[halt::Halt], view: &halt::View) -> Result<(), Refusal> {
+pub(super) fn no_halt_stands(standing: &[halt::Halt], view: &halt::View) -> Result<(), Refusal> {
     if !standing.is_empty() {
         let checks = standing.iter().map(|halt| {
             format!(
@@ -355,7 +355,13 @@ fn decide(records: &[(Cid, FlowRecord)], request: &UpdateRequest<'_>) -> Result<
         ));
     }
     grant_stands(records, request, me)?;
-    signer_is_in_view(request, me)?;
+    signer_is_in_view(
+        request.signer,
+        me,
+        request.signer_folded_at,
+        request.halt_view,
+        request.now,
+    )?;
     grant_covers(records, request, branch)?;
     candidate_is_green(records, request, me)
 }
@@ -413,33 +419,33 @@ fn grant_stands(
 
 /// The signer is a sibling whose latest announced head this device has folded whole, by a clock
 /// that has not gone back since, and it is not silent now.
-fn signer_is_in_view(request: &UpdateRequest<'_>, me: &str) -> Result<(), Refusal> {
-    if request.signer == me {
+pub(super) fn signer_is_in_view(
+    signer: &str,
+    me: &str,
+    folded_at: Option<u64>,
+    view: &halt::View,
+    now: DateTime<Utc>,
+) -> Result<(), Refusal> {
+    if signer == me {
         return Err(refusal(
             UpdateReason::SignerNotAdmitted,
             "the signer is another device than the receiver",
         ));
     }
-    let Some(folded_at) = request.signer_folded_at else {
+    let Some(folded_at) = folded_at else {
         return Err(refusal(
             UpdateReason::SignerViewIncomplete,
             "every record of the signer's latest announced head is folded here",
         ));
     };
-    let clock_holds =
-        u64::try_from(request.now.timestamp_millis()).is_ok_and(|now| now >= folded_at);
+    let clock_holds = u64::try_from(now.timestamp_millis()).is_ok_and(|now| now >= folded_at);
     if !clock_holds {
         return Err(refusal(
             UpdateReason::ClockBehindFold,
             "this device's clock is not behind its last fold from the signer",
         ));
     }
-    if request
-        .halt_view
-        .not_heard
-        .iter()
-        .any(|silent| silent.device == request.signer)
-    {
+    if view.not_heard.iter().any(|silent| silent.device == signer) {
         return Err(refusal(
             UpdateReason::SignerViewIncomplete,
             "the signer is not silent: a head of its was folded here of late",
@@ -538,7 +544,9 @@ fn candidate_is_green(
             FlowRecord::Event(event) => Some(event),
             _ => None,
         })
-        .filter(|event| bears_on_candidate(event, request) && !is_measurement(event, request, me))
+        .filter(|event| {
+            bears_on_candidate(event, request) && !is_measurement(event, &[request.closure], me)
+        })
         .collect();
     if verdicts.iter().any(|&event| {
         is_heard(event, request, me) && env_values(event, "success").as_slice() != ["true"]
@@ -683,17 +691,19 @@ fn bears_on_candidate(event: &FlowEvent, request: &UpdateRequest<'_>) -> bool {
 ///
 /// Three things on the row must agree, and any doubt leaves it a gate verdict, so that a red still
 /// refuses: its one `env:project` is exactly a name of the closed list
-/// ([`crate::artifact::gate_produce::is_measure`]); it does not name the closure asked about, which
-/// is a gate's; and a signed build note, if it carries one, verifies, which binds the note's step
+/// ([`crate::artifact::gate_produce::is_measure`]); it names none of the closures asked about,
+/// which are gates'; and a signed build note, if it carries one, verifies, which binds the note's step
 /// `gate:<project>`, closure, commit and success to the row. A label of any other kind is not read.
 ///
 /// A red has no signed derivation, so a device that writes a wholly false measure row, note left
 /// out, is believed. It gains nothing by that: it could as well have recorded no red.
-fn is_measurement(event: &FlowEvent, request: &UpdateRequest<'_>, me: &str) -> bool {
+pub(super) fn is_measurement(event: &FlowEvent, closures: &[&str], me: &str) -> bool {
     let named = matches!(env_values(event, "project").as_slice(), [one] if is_measure(one));
     let via = folding_devices(event).first().copied().unwrap_or(me);
     named
-        && !env_values(event, "closure").contains(&request.closure)
+        && !env_values(event, "closure")
+            .iter()
+            .any(|closure| closures.contains(closure))
         && !matches!(
             signed_build::judge(event, via),
             SignedBuildClaim::Refused(_)
@@ -714,7 +724,7 @@ fn is_signers_green(event: &FlowEvent, request: &UpdateRequest<'_>) -> bool {
 }
 
 /// Every device the event says it was folded from; none for this device's own record.
-fn folding_devices(event: &FlowEvent) -> Vec<&str> {
+pub(super) fn folding_devices(event: &FlowEvent) -> Vec<&str> {
     eprfs_peer::slots(event)
         .filter_map(|slot| slot.strip_prefix(eprfs_peer::VIA_SLOT))
         .collect()
@@ -834,7 +844,7 @@ pub(super) fn read_fold(root: &Path) -> FlowResult<DeviceFold> {
 /// between the two may have been folded in part when the log was read, a green before the red beside
 /// it. A head announced again on an unchanged root names the same events, so it is no reason to
 /// refuse.
-fn unmoved(before: &DeviceFold, after: &DeviceFold, signer: &str) -> Option<u64> {
+pub(super) fn unmoved(before: &DeviceFold, after: &DeviceFold, signer: &str) -> Option<u64> {
     let (first, last) = (before.station_head(signer)?, after.station_head(signer)?);
     (before.root == after.root && first.root == last.root).then_some(last.folded_at)
 }

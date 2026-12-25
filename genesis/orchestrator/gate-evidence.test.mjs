@@ -41,6 +41,7 @@ import {
   deviceRoot,
   dirtyPaths,
   GATE_EXHAUST,
+  answeredReds,
   emitGateVerdict,
   findEvidence,
   gateEvidence,
@@ -799,6 +800,17 @@ test('recordEvidence names REFUSED concurrent update and refusing-to-write as ex
   assert.equal(r.stderr, 'boom\n', 'any other failure passes through unchanged');
 });
 
+test('a run names the reds it was asked to answer, and anything else is refused', () => {
+  const one = `did:key:z6MkOne/bafyrei${'a'.repeat(52)}`;
+  const two = `did:key:z6MkTwo/bafyrei${'b'.repeat(52)}`;
+  assert.deepEqual(answeredReds(undefined), []);
+  assert.deepEqual(answeredReds(''), []);
+  assert.deepEqual(answeredReds(` ${two}, ${one},${two}`), [one, two]);
+  for (const wrong of ['latest', one.split('/')[1], 'did:key:z6MkOne/', `${one} --force`, `${one},x`]) {
+    assert.equal(answeredReds(wrong), null, wrong);
+  }
+});
+
 test('native Produce crosses the exact signed result bytes and a refusal cannot become a legacy verdict', t => {
   const run = mkdtempSync(join(tmpdir(), 'gate-produce-'));
   t.after(() => rmSync(run, { recursive: true, force: true }));
@@ -808,7 +820,7 @@ test('native Produce crosses the exact signed result bytes and a refusal cannot 
   const record = { output: 'tree' };
   const env = { BIN_STORE: fixtureBinStore(run) };
   const sha = 'f'.repeat(40);
-  for (const status of [0, 2]) {
+  for (const [status, answers] of [[0, []], [2, []], [0, ['did:key:z6MkOne/bafyred']]]) {
     const fake = fakeSpawn([
       [(_, args) => args[0] === 'peer', { status: 0, stdout: '{"standing":"device"}' }],
       [(bin, args) => bin === 'git' && args.includes('rev-parse'), { status: 0, stdout: sha }],
@@ -816,11 +828,12 @@ test('native Produce crosses the exact signed result bytes and a refusal cannot 
     ]);
     assert.equal(emitGateVerdict({ name: 'orchestrator' }, 'closure', {
       success: true, seconds: 1, commit: sha, put: { stdout: 'attestation' },
-      root: run, env, spawn: fake.spawn, warn() {}, native: { run, record },
+      root: run, env, spawn: fake.spawn, warn() {}, native: { run, record }, answers,
     }), status === 0);
     const receipt = fake.calls.find(c => c.args[1] === 'gate-produce');
     assert.deepEqual(JSON.parse(receipt.opts.input), {
       commit: sha, closure: 'closure', attestationId: 'attestation', record, resultBytes: bytes.toString('base64'),
+      ...(answers.length ? { answers } : {}),
     });
     assert.ok(!fake.calls.some(c => c.args[1] === 'note'));
   }
@@ -2897,6 +2910,48 @@ test('runProject reuses a sibling green, labels it sibling, and records sibling 
   assert.equal(calls.filter(c => c.bin === 'bash' || isPut(c.bin, c.args)).length, 0);
   const cycle = calls.find(c => c.bin === 'epr' && c.args.includes('run-kind=sibling-reused'));
   assert.ok(cycle, 'sibling reuse has its own gate-cycle run kind');
+});
+
+test('a run asked to answer a red reuses nothing and hands the names to nobody, and a wrong name runs nothing', async t => {
+  const { runProject } = await import('./gate-runner.mjs');
+  const { root, env } = evidenceFixture(t);
+  mkdirSync(join(root, 'genesis/agentic'), { recursive: true });
+  writeFileSync(join(root, 'genesis/agentic/pool-policy.json'), JSON.stringify({ gate_reuse: { projects: [project.name] } }));
+  mkdirSync(join(root, '.git/brit'), { recursive: true });
+  writeFileSync(join(root, '.git/brit/agent-key'), Buffer.from(seed, 'hex'));
+  // A sibling's green stands ready: with no names given, this run reuses it.
+  const ran = asked => {
+    const { spawn, calls } = fakeSpawn([
+      [isFingerprint, fingerprintReply('bafy-a')],
+      [(bin, args) => isRevParse(bin, args) && args[1] === '--git-common-dir', { status: 0, stdout: '.git\n' }],
+      ...closureReplies,
+      [isStatus, { status: 0, stdout: '' }],
+      [isFind, { status: 0, stdout: '[]' }],
+      signerReply,
+      [isPeerVerdicts, (_bin, args) => ({ status: 0, stdout: JSON.stringify([{
+        ...siblingGreen, closure: args[args.indexOf('--closure') + 1],
+      }]) })],
+      [isMergeBase, { status: 0, stdout: 'base\n' }],
+      [(bin, args) => bin === 'git' && args[0] === 'diff', { status: 0, stdout: '' }],
+      [() => true, { status: 0, stdout: '', stderr: '' }],
+    ]);
+    const lines = [];
+    const status = runProject({ ...project, run: { kind: 'just', recipe: 'gate' } }, false, false, {
+      root, env: { ...env, GATE_EVIDENCE: 'reuse', GATE_ANSWERS: asked }, spawn, tap: false,
+      write: line => lines.push(line), warn: () => {},
+    });
+    return { status, calls, said: lines.join('') };
+  };
+  const fresh = ran(`did:key:z6MkOne/bafyrei${'a'.repeat(52)}`);
+  assert.equal(fresh.status, 0, fresh.said);
+  assert.doesNotMatch(fresh.said, /reused: green/);
+  assert.equal(fresh.calls.filter(c => c.bin === 'bash').length, 1);
+  assert.ok(fresh.calls.every(c => c.opts?.env?.GATE_ANSWERS === undefined));
+  assert.match(ran('').said, /reused: green/);
+  const wrong = ran('the last red');
+  assert.equal(wrong.status, 2);
+  assert.match(wrong.said, /refused: GATE_ANSWERS/);
+  assert.equal(wrong.calls.length, 0);
 });
 
 test('a governance-class change refuses a sibling verdict and runs the gate', async function governance_change_runs_gate(t) {

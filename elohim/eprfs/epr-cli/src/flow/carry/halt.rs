@@ -467,13 +467,6 @@ pub(super) fn read_on(root: &Path, log: &mut FlowRecordPrefix) -> FlowResult<()>
 /// [`read_on`] for a caller that holds the exclusive lock of the flow log at `root` on `held`. Every
 /// other reader here opens the log again and waits for its lock, so that caller would wait for
 /// itself. Refuses when `held` is no longer the file at that path: its lock then keeps nobody out.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "called by the landing move of F3-ready-off, which lands next"
-    )
-)]
 pub(super) fn read_on_held(root: &Path, held: &File, log: &mut FlowRecordPrefix) -> FlowResult<()> {
     use std::os::unix::fs::MetadataExt as _;
     let path = plane::flows_path(root)?;
