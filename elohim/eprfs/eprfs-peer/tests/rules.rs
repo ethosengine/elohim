@@ -267,3 +267,25 @@ fn the_rules_digest_names_the_gate_semantics() {
         hex(br#"{"crosses":{},"floor":{"dev-landing@1":["grant-end","halt","unhalt"]},"steward":{"names":[],"prefixes":[]},"serves":{"mesh-build":["steward"]},"gate_semantics":2}"#)
     );
 }
+
+/// The switch is off unless the policy says `"on"`, and any other value is refused rather than read
+/// as one of the two. It says how a device writes, so two devices that differ in it show equal rules.
+#[test]
+fn a_device_splits_its_event_list_only_when_its_policy_says_on() {
+    let read = |value: Option<serde_json::Value>| {
+        let mut policy = serde_json::json!({"berth": {"channel": {}}});
+        if let Some(value) = value {
+            policy["berth"]["channel"]["event_parts"] = value;
+        }
+        Rules::from_policy(&policy, &eprfs_peer::ShapeRegistry::none())
+    };
+    let absent = read(None).expect("absent");
+    let on = read(Some("on".into())).expect("on");
+    assert!(!absent.event_parts() && on.event_parts());
+    assert!(!read(Some("off".into())).expect("off").event_parts());
+    assert_eq!(absent.digest(), on.digest());
+    for odd in [true.into(), "On".into(), "".into(), serde_json::Value::Null] {
+        let refused = read(Some(odd)).expect_err("not on or off").to_string();
+        assert!(refused.contains("event_parts"), "{refused}");
+    }
+}

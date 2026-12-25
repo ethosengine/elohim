@@ -5582,6 +5582,89 @@ async fn a_list_too_long_for_one_node_crosses_in_parts_and_so_does_a_later_stop(
     daemon.shutdown().await;
 }
 
+/// B is a real device whose list is too long for one node: nothing of it crosses. Its steward turns
+/// `event_parts` on in the policy file, and without a restart the whole list crosses, and a stop
+/// after it. The root is the one the test writer makes, so what holds for that writer holds here.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_device_whose_list_is_full_splits_it_when_its_policy_says_so() {
+    let mut s = skewed();
+    let mut log = records("full", 32_700);
+    // An old stop, which stays in the main list.
+    log[7] = event_with("dev-landing@1", "halt", vec!["env:n=old".into()]);
+    let via = format!("via:{}", s.b.did);
+    let known = log.iter().enumerate().filter(|(n, _)| n % 400 != 7);
+    let known = known.map(|(_, event)| {
+        let mut event = event.clone();
+        event.classified_as.push(via.clone());
+        FlowRecord::Event(event)
+    });
+    let append = |side: &Side, records: Vec<FlowRecord>| {
+        let store = side.checkout.store();
+        let mut tx = store.transaction().expect("tx");
+        tx.append_batch(records).expect("append");
+    };
+    append(&s.side_a, known.collect());
+    append(
+        &s.side_b,
+        log.iter().cloned().map(FlowRecord::Event).collect(),
+    );
+    let before = folded_via(&s.side_a, &s.b.did).len();
+
+    let cfg_b = s.cfg_b.take().expect("B config");
+    let policy_b = cfg_b.policy.clone().expect("B's policy file");
+    let daemon_a = PeerDaemon::start(s.cfg_a.take().expect("A config"));
+    let daemon_a = daemon_a.await.expect("A starts");
+    let daemon_b = PeerDaemon::start(cfg_b).await.expect("B starts");
+    let long = |what: &'static str, check: &dyn Fn() -> bool| {
+        let since = Instant::now();
+        while !check() {
+            assert!(since.elapsed() < Duration::from_secs(180), "{what}");
+            std::thread::sleep(Duration::from_millis(200));
+        }
+    };
+    let own = || s.side_b.table().channel;
+    long("B says that its list does not fit", &|| {
+        own().last_projection_error.is_some()
+    });
+    let list = own().event_lists[&s.b.did];
+    assert_eq!((list.events, list.parts, list.is_full()), (32_700, 0, true));
+    assert_eq!(folded_via(&s.side_a, &s.b.did).len(), before);
+
+    let mut splitting = broad_policy();
+    splitting["berth"]["channel"]["event_parts"] = "on".into();
+    write_atomically(&policy_b, &serde_json::to_vec(&splitting).expect("policy"));
+    let covered = |events: u64| {
+        let table = s.side_a.table();
+        let device = table.devices.get(&s.b.did);
+        device
+            .and_then(|device| device.coverage.as_ref())
+            .is_some_and(|coverage| coverage.events == events)
+    };
+    long("A folds B's list whole", &|| covered(32_700));
+    assert_eq!(folded_via(&s.side_a, &s.b.did).len(), log.len());
+    assert_eq!(own().last_projection_error, None);
+    // 16,316 of the newest, and the old stop.
+    let list = own().event_lists[&s.b.did];
+    assert_eq!((list.events, list.parts, list.is_low()), (16_317, 2, false));
+    let by_hand = SplitStore::default().serve(&Split::cut(&log, eprfs_peer::PART_EVENTS));
+    assert_eq!(s.side_a.table().devices[&s.b.did].root, by_hand);
+
+    let stop = event_with("dev-landing@1", "halt", vec!["env:n=new".into()]);
+    s.side_b.checkout.append(stop);
+    long("A folds the stop", &|| covered(32_701));
+    assert_eq!(folded_via(&s.side_a, &s.b.did).len(), log.len() + 1);
+
+    // The switch is taken over when it moves, not when the next record is written.
+    splitting["berth"]["channel"]["event_parts"] = "off".into();
+    write_atomically(&policy_b, &serde_json::to_vec(&splitting).expect("policy"));
+    long("B's list is whole again, and does not fit", &|| {
+        own().last_projection_error.is_some()
+    });
+    assert_eq!(own().event_lists[&s.b.did].parts, 0);
+    daemon_a.shutdown().await;
+    daemon_b.shutdown().await;
+}
+
 /// A holds nothing of B. One fold reads 1,024 records, so the whole split list takes three, and only
 /// the last of them is recorded. No list of a part is asked for twice on the way.
 #[tokio::test(flavor = "multi_thread")]

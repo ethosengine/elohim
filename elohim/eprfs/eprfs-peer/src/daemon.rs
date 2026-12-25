@@ -2454,6 +2454,15 @@ impl Run {
                 let old = self.config.rules.digest();
                 let new = rules.digest();
                 if old == new {
+                    if rules.event_parts() != self.config.rules.event_parts() {
+                        // Not in the digest, so it is taken over here.
+                        self.log(&format!(
+                            "event list parts: {}",
+                            if rules.event_parts() { "on" } else { "off" }
+                        ));
+                        self.config.rules = rules;
+                        self.reproject = true;
+                    }
                     let pending = self
                         .channel
                         .rules_state_mut()
@@ -3178,7 +3187,7 @@ impl Run {
             .collect();
         match project_bound(
             &self.flow,
-            self.config.rules.allow(),
+            &self.config.rules,
             &nacks,
             self.config.binding.own.as_deref(),
             &self.tree,

@@ -29,6 +29,7 @@ pub struct Rules {
     /// `None` when no serve policy was loaded: the gate then serves no artifact at all, by row or
     /// by reach (K12 threat T5), rather than reading an empty list.
     serves: Option<ArtifactServeList>,
+    event_parts: bool,
 }
 
 impl Rules {
@@ -43,10 +44,11 @@ impl Rules {
     /// gate refuses every artifact; it is never read as an empty list, which narrows nothing and
     /// would serve every `self` record (K12 threat T5 through a lost or misspelled section).
     pub fn from_policy(policy: &Value, shapes: &ShapeRegistry) -> Result<Rules, PeerError> {
-        let rules = Rules::new(
+        let mut rules = Rules::new(
             CrossingAllowList::from_policy(policy, shapes)?,
             StewardScope::from_policy(policy)?,
         );
+        rules.event_parts = event_parts(policy)?;
         if policy.pointer("/berth/artifacts").is_none() {
             return Ok(rules);
         }
@@ -84,6 +86,7 @@ impl Rules {
             allow,
             scope,
             serves: None,
+            event_parts: false,
         }
     }
 
@@ -114,6 +117,13 @@ impl Rules {
     /// its shared policy and builds [`crate::ServePolicy`] from it.
     pub fn serve_policy(&self) -> Option<&ArtifactServeList> {
         self.serves.as_ref()
+    }
+
+    /// Whether this device splits a long event list into parts ([`crate::CHANNEL_PARTS`]):
+    /// `berth.channel.event_parts` is `"on"`. It says how this device writes and not what it lets
+    /// cross, so it is not in the digest, and two devices that differ here still show equal rules.
+    pub fn event_parts(&self) -> bool {
+        self.event_parts
     }
 
     /// The digest of only the crossing kinds, the kinds no policy can withhold, the
@@ -164,6 +174,19 @@ impl Rules {
         let bytes = serde_json::to_vec(&canonical)
             .expect("canonical rules contain only JSON strings and ordered collections");
         RulesDigest(format!("{:x}", Sha256::digest(bytes)))
+    }
+}
+
+/// `berth.channel.event_parts`: `"on"`, or `"off"` as when it is not there. Anything else is refused.
+fn event_parts(policy: &Value) -> Result<bool, PeerError> {
+    match policy.pointer("/berth/channel/event_parts") {
+        None => Ok(false),
+        Some(Value::String(said)) if said == "off" => Ok(false),
+        Some(Value::String(said)) if said == "on" => Ok(true),
+        Some(other) => Err(PeerError::Policy {
+            path: PathBuf::from("pool-policy.json"),
+            reason: format!("`berth.channel.event_parts` is \"on\" or \"off\", not {other}"),
+        }),
     }
 }
 

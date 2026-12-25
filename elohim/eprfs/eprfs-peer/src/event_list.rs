@@ -26,6 +26,10 @@ const FORTNIGHT: u64 = 14;
 /// A list this full, in percent, is warned about.
 const WARN_PERCENT: u64 = 50;
 
+/// A split list this full, in percent, is warned about. Just before the next part is cut the main list
+/// is 53 percent full, and the cut makes room.
+const WARN_PERCENT_SPLIT: u64 = 75;
+
 /// A list with fewer days left than this is warned about.
 const WARN_DAYS: u64 = 30;
 
@@ -114,7 +118,12 @@ impl EventList {
 
     /// Whether a person should hear about it now.
     pub fn is_low(&self) -> bool {
-        self.percent() >= WARN_PERCENT || self.days_left().is_some_and(|(days, _)| days < WARN_DAYS)
+        let warn = if self.parts > 0 {
+            WARN_PERCENT_SPLIT
+        } else {
+            WARN_PERCENT
+        };
+        self.percent() >= warn || self.days_left().is_some_and(|(days, _)| days < WARN_DAYS)
     }
 
     /// The size, the days left and the age of the measurement, in one line.
@@ -186,8 +195,9 @@ impl EventList {
             };
             Some(format!(
                 "when the list is full, nothing new of that device crosses.{edge} Send fewer \
-                 `berth say` notes from it, and tell the steward: the list cannot be made shorter \
-                 without a cost yet"
+                 `berth say` notes from it, and tell the steward. Once every device runs an epr that \
+                 reads parts, `\"event_parts\": \"on\"` under berth.channel in that device's policy \
+                 file splits its list from 16,384 events on"
             ))
         } else {
             None
@@ -237,6 +247,8 @@ pub(crate) struct ListReading {
     siblings: BTreeMap<String, Pace>,
     /// This device's `(events, bytes)`, set as soon as its list is encoded, over the limit or not.
     pub(crate) own_size: Option<(u64, u64)>,
+    /// How many parts this device's list is split into, beside `channel/events`.
+    pub(crate) parts: u64,
 }
 
 impl ListReading {
@@ -250,6 +262,7 @@ impl ListReading {
             own: Pace::default(),
             siblings: BTreeMap::new(),
             own_size: None,
+            parts: 0,
         }
     }
 
@@ -282,8 +295,7 @@ impl ListReading {
         let Some(size) = self.own_size else {
             return;
         };
-        // This device writes no parts yet.
-        record_size(lists, device, size, 0, limits, at);
+        record_size(lists, device, size, self.parts, limits, at);
         for (device, pace) in self.siblings.into_iter().chain([(device.into(), self.own)]) {
             if let Some(list) = lists.get_mut(&device) {
                 list.pace = pace;
@@ -521,6 +533,18 @@ mod tests {
             line.contains("17,310 events (the fullest read of its main list and 3 parts); no"),
             "{line}"
         );
+    }
+
+    /// Just before a part is cut the main list holds 16,383 events, which is over half full.
+    #[test]
+    fn a_split_list_is_not_warned_about_before_its_next_cut() {
+        let mut list = list(16_383, 0, 0, 0);
+        assert_eq!(list.percent(), 53);
+        assert!(list.advice().expect("one list").contains("event_parts"));
+        list.parts = 1;
+        assert_eq!(list.advice(), None);
+        list.bytes = LIMIT / 4 * 3;
+        assert!(list.is_low(), "a part never gets this large");
     }
 
     #[test]

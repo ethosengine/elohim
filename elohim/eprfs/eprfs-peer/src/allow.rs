@@ -293,7 +293,7 @@ impl CrossingAllowList {
             return false;
         }
         // Before any policy branch: see [`LANDING_STOP_KINDS`].
-        if measure == LANDING_MEASURE && LANDING_STOP_KINDS.contains(&kind) {
+        if is_landing_stop(event) {
             return true;
         }
         if let Some(shaped) = self.shaped.get(measure) {
@@ -417,6 +417,13 @@ pub(crate) fn without_via(mut event: FlowEvent) -> Option<FlowEvent> {
         }
     }
     Some(event)
+}
+
+/// Whether `event` is one of [`LANDING_STOP_KINDS`].
+pub(crate) fn is_landing_stop(event: &FlowEvent) -> bool {
+    crossing_kind(event).is_some_and(|(measure, kind)| {
+        measure == LANDING_MEASURE && LANDING_STOP_KINDS.contains(&kind)
+    })
 }
 
 /// The device an event was folded from, when it carries a [`VIA_SLOT`].
