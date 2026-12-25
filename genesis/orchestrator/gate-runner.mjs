@@ -243,6 +243,24 @@ export function projectsForChanges(root, changedFiles, opts = {}) {
 }
 
 /**
+ * What a miss may owe to the Node version (arrival backlog row 299): a key that names Node never
+ * matches one computed under another version, and `.nvmrc` at the root declares the one every
+ * device should run. Null when the key names no Node, when the versions agree, or when either
+ * cannot be read. It only words a line; no key and no decision reads it.
+ */
+export function nodeVersionNote(material, root = ROOT) {
+  try {
+    const key = JSON.parse(material);
+    const keyed = (key.suite?.node ?? key.envelope?.node)?.replace(/^v/, '');
+    const declared = /^v?(\d+\.\d+\.\d+)$/.exec(readFileSync(resolve(root, '.nvmrc'), 'utf8').trim())?.[1];
+    if (!keyed || !declared || keyed === declared) return null;
+    return `the key names Node ${keyed} and .nvmrc declares ${declared}; no result from a device on ${declared} can match it`;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * The one reuse decision, for the Task path and the direct path alike. The sibling channel is
  * asked first, so a red from either device for the same closure runs the gate before this
  * workspace's own green is accepted; a sibling green stands in only when the push leaves the
@@ -2689,6 +2707,9 @@ export function runProject(project, printOnly, namesOnly, {
   // The decision above is untouched, and the `not reused:` line where the gate starts is kept.
   if (env.GATE_EVIDENCE === 'reuse' && !decision.reuse) {
     write(`[gate] ${project.name} evidence: not reused: ${oneLine(decision.why)}${admitTook(decision)}\n`);
+    // No device holds a verdict for this key: the one miss another Node version can explain.
+    const nodeNote = reuseContext.enabled && !evidence.rows?.length && !siblingRows.length ? nodeVersionNote(evidence.material, root) : null;
+    if (nodeNote) write(`[gate] ${project.name} evidence: ${nodeNote}\n`);
   }
   // The decision is final. Exclude the observation from recorded gate time.
   if (jenkinsShadowMode(env) === 'shadow' && evidence.key) {

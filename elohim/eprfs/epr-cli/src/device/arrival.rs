@@ -196,6 +196,7 @@ pub(crate) fn status_at(
         supervisor_check(root),
         // Restart-arrival facts (backlog container-restart-strands-session-envelope).
         toolchain_check(&toolchain, capacity.does_not_build),
+        node::line(root, &env, capacity.does_not_build),
         sysroot::line(
             &env,
             device_layout
@@ -1197,6 +1198,8 @@ fn shell_word(path: &Path) -> Option<String> {
     })
 }
 
+#[path = "arrival_node.rs"]
+mod node;
 #[path = "arrival_sysroot.rs"]
 mod sysroot;
 

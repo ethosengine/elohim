@@ -231,6 +231,7 @@ fn status_keeps_dependency_order_and_does_not_mint_a_key() {
             "sibling exchange",
             "device supervisor",
             "rust toolchain",
+            "node version",
             "sysroot",
             "git hooks",
             "brit trust",
@@ -244,12 +245,12 @@ fn status_keeps_dependency_order_and_does_not_mint_a_key() {
         ]
     );
     // A status read runs no probe: with nothing recorded, the sysroot is not yet observed.
-    assert_eq!(checks[13]["state"], "unknown");
-    assert!(checks[13]["detail"]
+    assert_eq!(checks[14]["state"], "unknown");
+    assert!(checks[14]["detail"]
         .as_str()
         .unwrap()
         .starts_with("not yet observed; an arrival records it"));
-    assert_eq!(checks[13]["cure"], "epr device arrive");
+    assert_eq!(checks[14]["cure"], "epr device arrive");
     // No serve lock is held: siblings read this device as silent.
     assert_eq!(checks[8]["state"], "degraded");
     assert!(checks[8]["detail"].as_str().unwrap().contains("silent"));
@@ -260,9 +261,14 @@ fn status_keeps_dependency_order_and_does_not_mint_a_key() {
         .as_str()
         .unwrap()
         .contains("stands on no roster"));
-    // The fixture pins no toolchain and declares no governed hooks.
+    // The fixture pins no toolchain, and declares no Node version and no governed hooks.
     assert_eq!(checks[12]["state"], "ok");
-    assert_eq!(checks[14]["state"], "ok");
+    assert_eq!(checks[13]["state"], "ok");
+    assert_eq!(
+        checks[13]["detail"],
+        "this checkout declares no Node version"
+    );
+    assert_eq!(checks[15]["state"], "ok");
     assert_eq!(checks[2]["state"], "refused");
     assert_eq!(checks[4]["state"], "degraded");
     assert_eq!(checks[5]["state"], "degraded");
@@ -270,7 +276,7 @@ fn status_keeps_dependency_order_and_does_not_mint_a_key() {
     // The committed base declares no process: nothing to supervise is not a lack.
     assert_eq!(checks[11]["state"], "ok");
     assert!(checks[11]["cure"].is_null());
-    let capacity = &checks[18];
+    let capacity = &checks[19];
     assert_eq!(capacity["state"], "ok");
     assert_eq!(capacity["capacity"]["cargoPoolPresent"], true);
     assert!(capacity["capacity"]["cargoPoolFreeBytes"].is_u64());
@@ -296,8 +302,8 @@ fn status_keeps_dependency_order_and_does_not_mint_a_key() {
         .unwrap()
         .contains("pool present"));
     // A device that never looked says so, and does not claim to be up to date.
-    assert_eq!(checks[21]["state"], "unknown");
-    assert!(checks[21]["detail"]
+    assert_eq!(checks[22]["state"], "unknown");
+    assert!(checks[22]["detail"]
         .as_str()
         .unwrap()
         .contains("not looked"));
@@ -374,6 +380,40 @@ fn only_an_explicit_non_builder_makes_a_missing_pin_ok() {
         !base.join("device/manifest/head").exists(),
         "a build role never enters the runtime manifest chain"
     );
+}
+
+#[test]
+fn a_node_other_than_the_declared_one_degrades_and_names_the_cure() {
+    let temp = fixture();
+    let base = temp.path();
+    let bin = base.join("test-bin");
+    fs::create_dir(&bin).unwrap();
+    // Written by a child, so no sibling test thread's fork can hold the program open for writing.
+    assert!(Command::new("/bin/sh")
+        .args([
+            "-c",
+            r#"printf '#!/bin/sh\necho v1.2.3\n' > "$0" && chmod 755 "$0""#,
+        ])
+        .arg(bin.join("node"))
+        .status()
+        .unwrap()
+        .success());
+    let node = |pin: &str| {
+        fs::write(base.join("repo/.nvmrc"), pin).unwrap();
+        checks(base)
+            .1
+            .into_iter()
+            .find(|check| check["name"] == "node version")
+            .unwrap()
+    };
+    let same = node("1.2.3\n");
+    assert_eq!(same["state"], "ok", "{same}");
+    let other = node("1.2.4\n");
+    assert_eq!(other["state"], "degraded", "{other}");
+    assert!(other["cure"]
+        .as_str()
+        .unwrap()
+        .starts_with("nvm install 1.2.4 "));
 }
 
 #[test]

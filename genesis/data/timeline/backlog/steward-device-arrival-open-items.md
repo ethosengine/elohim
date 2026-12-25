@@ -5309,6 +5309,23 @@ versions agree, and nothing says so: it reads as an ordinary miss.
 - **Done means** one version is declared in the repository, as the Rust pin is; `just status device` compares the
   installed one with it and names the cure; and CI runs the same one.
 
+**2026-12-25, the first version (the row stays OPEN).** It warns and never refuses; no key and no decision changed.
+
+- `.nvmrc` at the root declares 24.24.0, the version Jenkins ran that day. It is the one declaration.
+- `just status device` has a `node version` line beside `rust toolchain`. Another version is `degraded` and names the
+  cure, also on a device that does not build: that device still computes keys to take another's results.
+- Under `GATE_EVIDENCE=reuse`, when no device holds a result for a key that names Node and the key's version is not
+  the declared one, the gate says so in one line under `not reused`.
+
+Still open:
+
+- The devices have to move. The ThinkPad runs 24.21.0 and Ethosengine 24.18.1. With nvm, move the `default` alias too:
+  the pre-push hook selects it.
+- The status line reads the first `node` on the caller's `PATH`; the pre-push hook runs nvm's `default`. Where the two
+  differ, the status line can say `ok` for a Node the gates do not use. The gate's own line names the one they use.
+- The Jenkins image follows Node's `latest`, and nothing compares it with `.nvmrc`. When the image moves on, the
+  declaration is wrong and no check says so.
+
 ## Row 298 — three small ends of the carry path (OPEN; owner: Ethosengine; measure-runs-on-a-peer, 2026-12-23)
 
 - `epr flow claim --supersede --json` labels the claim it REPLACED as `superseded_by`; the name says the opposite.

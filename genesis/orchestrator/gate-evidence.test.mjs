@@ -4237,6 +4237,26 @@ test('a local green is refused when a fresh read finds a newer local red, or its
 });
 
 
+test('a miss names the Node version only when the key holds one that .nvmrc does not declare', async t => {
+  const { nodeVersionNote } = await import('./gate-runner.mjs');
+  const root = mkdtempSync(join(tmpdir(), 'gate-node-note-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const declare = text => writeFileSync(join(root, '.nvmrc'), text);
+  const suite = JSON.stringify({ suite: { node: 'v1.2.3' } });
+  const said = 'the key names Node 1.2.3 and .nvmrc declares 1.2.4; no result from a device on 1.2.4 can match it';
+  assert.equal(nodeVersionNote(suite, root), null, 'no .nvmrc');
+  declare('1.2.4\n');
+  assert.equal(nodeVersionNote(suite, root), said);
+  assert.equal(nodeVersionNote(JSON.stringify({ envelope: { node: 'v1.2.3' } }), root), said, 'the tree half names it in its envelope');
+  for (const material of [JSON.stringify({ project: 'eprfs' }), 'not json', undefined]) {
+    assert.equal(nodeVersionNote(material, root), null, `${material}`);
+  }
+  for (const text of ['1.2.3\n', 'v1.2.3', '', 'lts/*\n', '24\n']) {
+    declare(text);
+    assert.equal(nodeVersionNote(suite, root), null, JSON.stringify(text));
+  }
+});
+
 // The named half's builder writes one result per attempt; the gate decides from it, never from the
 // status alone: no result is a red, a pass on other bytes records nothing, a red on the key's bytes
 // is recorded, and a pass on the key's bytes records a green.
@@ -4273,7 +4293,7 @@ test('a named run is decided from its written result, through runProject', async
   chmodSync(ark, 0o755);
   // `write(expected)` returns the result the stub builder writes, or null for none. With `task`, the
   // first attempt runs as an ark Task whose status log is never written (unreadable to the gate).
-  const run = (exit, write, { task = false } = {}) => {
+  const run = (exit, write, { task = false, extraEnv = {} } = {}) => {
     const puts = [];
     const lines = [];
     const attempts = [];
@@ -4299,7 +4319,7 @@ test('a named run is decided from its written result, through runProject', async
       root, spawn, write: line => lines.push(line), warn: () => {},
       // A test in the named suite gives device acts a fixture store (finding 6): no device read happens.
       env: { ...cleanEnv, BIN_STORE: fixtureBinStore(root), BRIT_BIN: brit, BRIT_BUILD_REF_BIN: buildRef, EPR_BIN: join(root, 'no-epr'), GATE_RUN_KIND: 'full-gate', JUST_NO_DEPS: 'true',
-        ...(task ? { GATE_TASK: 'on', GATE_SOURCE_VIEW: 'off', ARK_BIN: ark } : { GATE_TASK: 'off' }) },
+        ...(task ? { GATE_TASK: 'on', GATE_SOURCE_VIEW: 'off', ARK_BIN: ark } : { GATE_TASK: 'off' }), ...extraEnv },
     });
     assert.ok(resultDir && !existsSync(resultDir), 'the attempt\'s result directory is removed');
     return { status, puts, out: lines.join(''), attempts };
@@ -4327,6 +4347,23 @@ test('a named run is decided from its written result, through runProject', async
   assert.equal(green.status, 0, green.out);
   assert.equal(green.puts.length, 1, green.out);
   assert.ok(green.puts[0].includes('--success'), green.puts[0].join(' '));
+  // Row 299: this key names Node, so a miss under a version `.nvmrc` does not declare says so.
+  const pass = extraEnv => run(0, e => result(e, 'pass'), { extraEnv });
+  const nodeLine = /^\[gate\] orchestrator evidence: the key names Node .*$/m;
+  mkdirSync(join(root, 'genesis', 'agentic'), { recursive: true });
+  writeFileSync(join(root, 'genesis', 'agentic', 'pool-policy.json'), JSON.stringify({ gate_reuse: { projects: ['orchestrator'] } }));
+  assert.doesNotMatch(pass({ GATE_EVIDENCE: 'reuse' }).out, nodeLine, 'nothing declared');
+  writeFileSync(join(root, '.nvmrc'), `${process.versions.node}\n`);
+  assert.doesNotMatch(pass({ GATE_EVIDENCE: 'reuse' }).out, nodeLine, 'the declared version');
+  writeFileSync(join(root, '.nvmrc'), '0.0.1\n');
+  const differs = pass({ GATE_EVIDENCE: 'reuse' });
+  assert.equal(differs.out.match(nodeLine)?.[0],
+    `[gate] orchestrator evidence: the key names Node ${process.versions.node} and .nvmrc declares 0.0.1; no result from a device on 0.0.1 can match it`);
+  assert.ok(differs.out.indexOf('evidence: not reused: ') < differs.out.search(nodeLine), 'beside the miss');
+  assert.equal(differs.status, 0);
+  assert.deepEqual(differs.attempts, ['direct'], 'the gate ran as it does without the line');
+  assert.equal(differs.puts.length, 1, 'and recorded its verdict');
+  assert.doesNotMatch(pass({}).out, nodeLine, 'no reuse was asked');
   // A Task whose builder reported fail, with ark's status log unreadable: red, no second attempt.
   const taskRed = run(1, e => result(e, 'fail'), { task: true });
   assert.equal(taskRed.status, 1, taskRed.out);
