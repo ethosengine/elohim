@@ -2541,10 +2541,10 @@ habits:
       - "a2o @concern:measure-runs-on-a-peer (genesis/a2o/features/compute/measure-on-a-peer.feature; default profile: cd genesis/a2o && npx cucumber-js --tags '@concern:measure-runs-on-a-peer')"
       - "python3 -m unittest genesis.agentic.berth_test (the --class measure refusal case: a measure-class claim on the dev berth is refused exit 3, naming just measure as the alternative — landing in parallel under lane D1)"
     evidence: >
-      DELTA 2026-12-25 (status stays RED; station F4-household): a carried run in the household gives way to a session of that device. It takes `mesh` last and for 5 minutes at most, ends within 130 s of a refused claim, and then has no result, never a red; a restarted or silent peer and a killed carrier end it too. Proven by unit tests and by the launcher against fake peers only. No grant names `measure-household-peers` until a peer has reviewed it; row 326 of `steward-device-arrival-open-items.md` holds the list.
-    evidence-fingerprint: sha256:163d581eba0c6b7a
-    evidence-bytes: 19520
-    evidence-entries: 25
+      DELTA 2026-12-25, later (status stays RED; stations F4-unattended and F4-projected-view fulfilled, review by Shem asked): Shem asked for `measure-build-forecast` and Ethosengine carried it under a live grant with no session asked (`carried:` in the asker's log; record bafyreih3irbvftq…, `acknowledged=none`). The same ask with only an ended grant gave `NotCarried`, and Shem ran it itself. The signed result names the view the job read; a step that reads a repository file outside the view got EACCES when carried, and the same commit is red outside the view because the file is readable there; Shem's own checkout gave the same closure and the same view for the first commit. Still open: F4-household, which waits for a grant. The confinement covers opening files, not `stat`, sockets or the network.
+    evidence-fingerprint: sha256:f972b71a862b03d9
+    evidence-bytes: 20326
+    evidence-entries: 26
     guard: >
       Regression risks: (1) a RUN_CLASSES vocabulary that drifts from `pipeline-registry.mjs:45`
       (`build|deploy|verify|measure|profile`) — the berth `--class` flag and this habit's checks
