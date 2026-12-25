@@ -2803,6 +2803,23 @@ class CarryUnderGrantTest(CarryWatchFixture):
                 _code, lines = self.run_watch()
                 self.assertEqual(len(self.published()), 1, lines)
 
+    def test_an_unknown_answer_is_asked_again_twice_and_a_halt_never(self):
+        # Live, 2026-12-25: 2 of 15 reads answered `unknown` because a peer's head arrived during the
+        # read ("ask again"). One such answer must not throw a finished gate's result away.
+        moved = (1, json.dumps({"answer": "unknown", "halts": [], "unknown": [
+            {"device": None, "cause": "a head was heard or folded while this was read; ask again"}]}), "")
+        self.halts = [self.CLEAR, self.CLEAR, moved, moved, self.CLEAR]
+        _code, lines = self.run_watch()
+        self.assertEqual((len(self.published()), len(self.epr_calls("flow", "halts"))), (1, 5), lines)
+        for name, replies, asked in (("unknown throughout", [moved], 3), ("halted", [self.HALTED], 1),
+                                     ("halted when asked again", [moved, self.HALTED], 2)):
+            with self.subTest(case=name):
+                self.reset()
+                self.halts = list(replies)
+                _code, lines = self.run_watch()
+                self.assertEqual((self.granted_claims(), self.gates()), ([], []), lines)
+                self.assertEqual(len(self.epr_calls("flow", "halts")), asked, lines)
+
     def test_what_ends_between_the_claim_and_the_launch_starts_no_gate(self):
         cases = {name: ("verify", refusal) for name, refusal in self.grant_failures().items()}
         cases.update({name: ("halts", reply) for name, reply in {"halted": self.HALTED, **self.UNREADABLE}.items()})
