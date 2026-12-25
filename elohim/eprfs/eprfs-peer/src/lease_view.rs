@@ -336,7 +336,7 @@ impl LeaseStore {
 
     /// Whether `logged` counted this store: the store holds the event it names at the position
     /// it counted to.
-    fn counted(&self, logged: &OwnAnnounce) -> bool {
+    pub fn counted(&self, logged: &OwnAnnounce) -> bool {
         match (logged.events, &logged.last) {
             (0, _) => true,
             (events, Some(last)) => usize::try_from(events - 1)
@@ -345,6 +345,13 @@ impl LeaseStore {
                 .is_some_and(|cid| cid.to_string() == *last),
             (_, None) => false,
         }
+    }
+
+    /// Whether this store still holds every record of its own that `heads` announced. A table that
+    /// announced and no longer says from which store vouches for nothing.
+    pub fn holds_own(&self, heads: &HeadTable) -> bool {
+        (heads.own.is_none() || !heads.own_log.is_empty())
+            && heads.own_log.iter().all(|logged| self.counted(logged))
     }
 
     fn coverage_offset(&self, device: &str, head: &DeviceHead) -> CoverageOffset {
@@ -392,6 +399,11 @@ impl LeaseStore {
             .and_then(|index| self.event_offsets.get(index))
             .and_then(|offset| *offset)
             .is_some_and(|offset| offset < boundary)
+    }
+
+    /// Whether the log holds any event folded from `device`.
+    pub fn holds_from(&self, device: &str) -> bool {
+        self.via_offsets.contains_key(device)
     }
 
     /// Whether locally present events from `device` are all inside its recorded complete fold.

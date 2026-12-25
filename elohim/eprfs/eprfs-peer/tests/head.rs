@@ -180,6 +180,126 @@ fn lower_seq_head_refused_as_rollback() {
     );
 }
 
+/// A device whose head table was lost counts from 1 again. Until its numbers climb past the last
+/// folded one, only the number it is marked with says that it has news.
+#[test]
+fn a_device_that_starts_counting_again_is_heard_and_not_folded_until_it_is() {
+    let h = household();
+    let admission = h.admission();
+    let signed = |seq, label, at| {
+        ChannelHead::sign(
+            h.b.did.clone(),
+            root(label),
+            seq,
+            at,
+            BTreeMap::new(),
+            &h.b.signer(),
+        )
+        .expect("signs")
+    };
+    for (seq, verdict) in [(1, HeadVerdict::Rollback), (9, HeadVerdict::Replayed)] {
+        let mut channel = Channel::new(h.a.did.clone(), HeadTable::default());
+        let judge = |channel: &mut Channel, head: &ChannelHead| {
+            let verdict = channel.judge(head, &admission, &*h.verify);
+            (verdict, channel.table().channel.advertised[&h.b.did])
+        };
+        let nine = signed(9, "r9", 100);
+        assert_eq!(judge(&mut channel, &nine), (HeadVerdict::Fold, 9));
+        channel.folded(&nine, 0, None, Default::default(), 1, Instant::now());
+
+        // Announced again on the root folded here, it has no news.
+        let same = signed(seq, "r9", 101);
+        assert_eq!(judge(&mut channel, &same), (verdict, 9));
+        let news = signed(seq, "a new count", 102);
+        assert_eq!(judge(&mut channel, &news), (verdict, 10));
+        // The folded head heard once more does not clear that.
+        assert_eq!(judge(&mut channel, &nine), (HeadVerdict::Replayed, 10));
+        // B hears that A folded 9 of its, and goes on from there.
+        let ten = signed(10, "a new count", 103);
+        assert_eq!(judge(&mut channel, &ten), (HeadVerdict::Fold, 10));
+        channel.folded(&ten, 1, None, Default::default(), 2, Instant::now());
+        assert_eq!(channel.table().devices[&h.b.did].seq, 10);
+    }
+}
+
+/// Whoever resends what a device once signed changes nothing here, however often: it was signed
+/// before the head folded last. Nor can they give it a later time.
+#[test]
+fn an_old_head_sent_again_leaves_the_last_fold_complete() {
+    let h = household();
+    let admission = h.admission();
+    let mut channel = Channel::new(h.a.did.clone(), HeadTable::default());
+    let last = head_of(&h, true, 9, "r9");
+    channel.judge(&last, &admission, &*h.verify);
+    channel.folded(&last, 0, None, Default::default(), 1, Instant::now());
+    for _ in 0..3 {
+        // Folded here once, or never seen here at all: both are old.
+        for old in (1..9).map(|seq| head_of(&h, true, seq, &format!("r{seq}"))) {
+            channel.judge(&old, &admission, &*h.verify);
+            let mut later = old;
+            later.at = last.at + 1;
+            assert_eq!(
+                channel.judge(&later, &admission, &*h.verify),
+                HeadVerdict::Forged
+            );
+        }
+    }
+    assert_eq!(channel.table().dropped.rollback, 24);
+    assert_eq!(channel.table().channel.advertised[&h.b.did], 9);
+}
+
+/// A device's clock ran fast, was set back, and the device went on. The head folded while it ran fast
+/// changes nothing when it is sent again after any later fold, or after this device restarts.
+#[test]
+fn a_folded_head_sent_again_after_a_clock_was_set_back_changes_nothing() {
+    let h = household();
+    let admission = h.admission();
+    let signed = |seq, label: &str, at| {
+        ChannelHead::sign(
+            h.b.did.clone(),
+            root(label),
+            seq,
+            at,
+            BTreeMap::new(),
+            &h.b.signer(),
+        )
+        .expect("signs")
+    };
+    let mut table = HeadTable::default();
+    let fold = |table: HeadTable, head: &ChannelHead| {
+        let mut channel = Channel::new(h.a.did.clone(), table);
+        assert_eq!(
+            channel.judge(head, &admission, &*h.verify),
+            HeadVerdict::Fold
+        );
+        channel.folded(head, 0, None, Default::default(), 1, Instant::now());
+        channel
+    };
+    let fast = signed(5, "r5", 1_000_000);
+    table = fold(table, &fast).table().clone();
+    let dir = tempfile::tempdir().expect("tempdir");
+    for seq in 6..30 {
+        let mut channel = fold(table, &signed(seq, &format!("r{seq}"), 1_000 - seq));
+        assert_eq!(
+            channel.judge(&fast, &admission, &*h.verify),
+            HeadVerdict::Rollback
+        );
+        assert_eq!(channel.table().channel.advertised[&h.b.did], seq);
+        channel.table().save(dir.path()).expect("saves");
+        table = HeadTable::load(dir.path()).expect("loads");
+    }
+    // One that counts again is still noticed, once its clock is above all that were folded.
+    let mut channel = Channel::new(h.a.did.clone(), table);
+    for (at, advertised) in [(1_000_000, 29), (1_000_001, 30)] {
+        channel.judge(&signed(1, "a new count", at), &admission, &*h.verify);
+        assert_eq!(channel.table().channel.advertised[&h.b.did], advertised);
+    }
+    // Once a head has that time or a later one, it alone is kept.
+    let caught_up = signed(31, "r31", 1_000_002);
+    let device = fold(channel.table().clone(), &caught_up).table().devices[&h.b.did].clone();
+    assert_eq!((device.at, device.highest_at), (1_000_002, None));
+}
+
 #[test]
 fn a_completed_head_and_its_coverage_share_one_atomic_table_write() {
     let h = household();
@@ -490,23 +610,26 @@ fn a_device_no_longer_admitted_is_forgotten_and_its_ack_leaves_the_next_head() {
     let signer = h.a.signer();
     let t0 = Instant::now();
     channel.changed(root("a1"), t0);
-    channel.folded(
-        &head_of(&h, true, 7, "b1"),
-        1,
-        None,
-        Default::default(),
-        3,
-        t0,
+    let head = head_of(&h, true, 7, "b1");
+    assert_eq!(
+        channel.judge(&head, &h.admission(), &*h.verify),
+        HeadVerdict::Fold
     );
+    channel.folded(&head, 1, None, Default::default(), 3, t0);
+    channel.settle(&h.b.did);
     // Still admitted: nothing is forgotten.
     assert!(channel.forget_unadmitted(|_| true).is_empty());
     assert!(channel.table().devices.contains_key(&h.b.did));
+    assert!(!marked(&channel, &h.b.did));
     // B's binding was contested: its entry goes, and the next head no longer carries it.
     assert_eq!(
         channel.forget_unadmitted(|device| device != h.b.did),
         vec![h.b.did.clone()]
     );
     assert!(channel.table().devices.is_empty());
+    assert_eq!(channel.table().channel.advertised.get(&h.b.did), Some(&7));
+    // What it announces from now on is not recorded, so it is in doubt if it returns.
+    assert!(marked(&channel, &h.b.did));
     let next = channel
         .announce(t0 + ANNOUNCE_DEBOUNCE, 2, &signer)
         .expect("announce")
@@ -672,4 +795,131 @@ fn each_new_root_is_logged_with_the_events_it_covers_and_reannounces_are_not() {
         HeadTable::load(dir.path()).expect("loads").own_log,
         channel.table().own_log
     );
+}
+
+fn marked(channel: &Channel, device: &str) -> bool {
+    let unsettled = &channel.table().channel.unsettled;
+    unsettled.as_ref().is_some_and(|list| list.contains(device))
+}
+
+const WHOLE: Option<FoldCoverage> = Some(FoldCoverage {
+    events: 1,
+    log_offset: 10,
+});
+
+/// A counts from 1 again on a root that holds a stop, and then a late head from before arrives with
+/// the recorded root. The numbers agree again, and the root in doubt is still not here.
+#[test]
+fn a_late_head_on_the_recorded_root_does_not_end_the_doubt() {
+    let h = household();
+    let admission = h.admission();
+    let mut channel = Channel::new(h.a.did.clone(), HeadTable::default());
+    let now = Instant::now();
+    let b = h.b.did.as_str();
+    let fold = |channel: &mut Channel, seq, coverage| {
+        let head = head_of(&h, true, seq, "R");
+        assert_eq!(
+            channel.judge(&head, &admission, &*h.verify),
+            HeadVerdict::Fold
+        );
+        channel.folded(&head, 0, coverage, Default::default(), 1, now);
+    };
+    fold(&mut channel, 7, WHOLE);
+    channel.settle(b);
+    assert!(!marked(&channel, b));
+    // A periodic head on the recorded root marks nothing.
+    let periodic = head_of(&h, true, 7, "R");
+    channel.judge(&periodic, &admission, &*h.verify);
+    assert!(!marked(&channel, b));
+
+    let mut restarted = head_of(&h, true, 1, "S");
+    restarted = ChannelHead::sign(
+        restarted.device,
+        restarted.root,
+        1,
+        9_000,
+        BTreeMap::new(),
+        &h.b.signer(),
+    )
+    .expect("signs");
+    assert_eq!(
+        channel.judge(&restarted, &admission, &*h.verify),
+        HeadVerdict::Rollback
+    );
+    assert!(marked(&channel, b));
+    fold(&mut channel, 8, None);
+    let table = channel.table();
+    assert_eq!(
+        (table.channel.advertised[b], table.devices[b].seq),
+        (8, 8),
+        "the numbers agree"
+    );
+    assert!(marked(&channel, b));
+}
+
+/// Also a head that changes nothing else, by its number and by its time.
+#[test]
+fn an_ignored_head_on_another_root_marks_its_device() {
+    let h = household();
+    let admission = h.admission();
+    let mut channel = Channel::new(h.a.did.clone(), HeadTable::default());
+    let nine = head_of(&h, true, 9, "R");
+    channel.judge(&nine, &admission, &*h.verify);
+    assert!(marked(&channel, &h.b.did), "none is recorded");
+    channel.folded(&nine, 0, WHOLE, Default::default(), 1, Instant::now());
+    channel.settle(&h.b.did);
+    let old = head_of(&h, true, 3, "S");
+    channel.judge(&old, &admission, &*h.verify);
+    assert_eq!(channel.table().channel.advertised[&h.b.did], 9);
+    assert!(marked(&channel, &h.b.did));
+}
+
+/// The coverage of a whole fold counts every record held from the device, whichever root brought it.
+#[test]
+fn a_whole_fold_marks_and_settling_takes_the_recorded_number() {
+    let h = household();
+    let mut table = HeadTable::default();
+    table.channel.advertised.insert(h.b.did.clone(), 100_000);
+    let mut channel = Channel::new(h.a.did.clone(), table);
+    let now = Instant::now();
+    channel.settle(&h.b.did);
+    assert_eq!(channel.table().channel.advertised[&h.b.did], 100_000);
+    for seq in [1, 2] {
+        // The second is on the recorded root.
+        let head = head_of(&h, true, seq, "R");
+        channel.folded(&head, 0, WHOLE, Default::default(), 1, now);
+        assert!(marked(&channel, &h.b.did), "{seq}");
+        channel.settle(&h.b.did);
+        assert!(!marked(&channel, &h.b.did), "{seq}");
+        assert_eq!(channel.table().channel.advertised[&h.b.did], seq);
+    }
+    // A head recorded without a listing says nothing new.
+    let head = head_of(&h, true, 3, "R");
+    channel.folded(&head, 0, None, Default::default(), 1, now);
+    assert!(!marked(&channel, &h.b.did));
+}
+
+/// While the roster cannot be read nobody is admitted, and the recorded heads stay.
+#[test]
+fn a_head_heard_while_nobody_is_admitted_marks_its_device_and_does_nothing_else() {
+    let h = household();
+    let nobody = eprfs_peer::Admission::from_roster(&[], &h.a.did, &*h.verify);
+    let mut channel = Channel::new(h.a.did.clone(), HeadTable::default());
+    let judge = |channel: &mut Channel, head: &ChannelHead| {
+        assert_eq!(
+            channel.judge(head, &nobody, &*h.verify),
+            HeadVerdict::Unadmitted
+        );
+        marked(channel, &h.b.did)
+    };
+    let news = head_of(&h, true, 8, "S");
+    assert!(!judge(&mut channel, &news), "nothing is recorded of it");
+    let recorded = head_of(&h, true, 7, "R");
+    channel.folded(&recorded, 0, None, Default::default(), 1, Instant::now());
+    let mut forged = news.clone();
+    forged.seq = 9;
+    assert!(!judge(&mut channel, &forged));
+    assert!(!judge(&mut channel, &head_of(&h, true, 8, "R")));
+    assert!(judge(&mut channel, &news));
+    assert!(channel.table().channel.advertised.is_empty());
 }

@@ -20,7 +20,14 @@
 //! of its own, at most one per device: a newer head for a device whose fold is in flight waits,
 //! coalesced to the newest, and the result comes back to the loop to be recorded. A slow or
 //! silent device therefore never holds back another device's fold, this device's announce, or a
-//! roster reload. The head table is persisted after every change so `epr peer status` and the
+//! roster reload.
+//!
+//! A device whose records may be incomplete here is marked ([`Channel::doubt`]). It is asked for its
+//! latest head on its own tier, also on a task, and the mark goes only when that head names the root
+//! recorded here ([`Run::ask`], [`Run::answered`]). This device answers the same question with the
+//! head it announced in this run, and with none while it cannot project its log.
+//!
+//! The head table is persisted after every change so `epr peer status` and the
 //! steward lease view read what the daemon knows. Nothing here logs a key: the log sink sees
 //! device did:keys, seqs, roots and counts only.
 
@@ -53,6 +60,7 @@ use crate::channel::{channel_tier_id, project_bound, BindingSlot, ChannelStore};
 use crate::connections::{ConnectionBook, RECOVERY_RESET};
 use crate::endpoint::bind_on;
 use crate::error::PeerError;
+use crate::event_list::{record_size, ListWarnings};
 use crate::fetch::{
     admitted_holders, ensure_queue_dir, fetch_authorized_until, fetch_cancel_path, fetch_done_path,
     fetch_queue_dir, queue_dir_is_private, read_queue_file, write_queue_file, FetchDone, FetchFor,
@@ -64,7 +72,9 @@ use crate::gossip::GatedGossip;
 use crate::head::{ChannelHead, HeadSigner};
 use crate::head_table::{FoldCoverage, FoldFailureClass, HeadTable, StorePlace};
 use crate::key::PeerKey;
+use crate::lease_view::{lease_events, FoldCoverageState};
 use crate::local_blob::LocalBlobContext;
+use crate::proof::verified_list_size;
 use crate::rules::{Rules, RulesDigest, RulesState};
 use crate::shape::ShapeRegistry;
 use crate::tier::{
@@ -101,6 +111,16 @@ const TOPIC_SILENCE_AFTER: Duration = Duration::from_secs(10 * 60);
 const PROBE_DEADLINE: Duration = Duration::from_secs(5);
 #[cfg(feature = "testing")]
 const PROBE_DEADLINE: Duration = Duration::from_millis(250);
+/// How long a device has to answer what its latest head is ([`Run::ask`]).
+#[cfg(not(feature = "testing"))]
+const ASK_DEADLINE: Duration = Duration::from_secs(5);
+/// Longer than any test holds an answer back, also on a slow machine.
+#[cfg(feature = "testing")]
+const ASK_DEADLINE: Duration = Duration::from_secs(30);
+/// The first and the longest wait before a marked device that did not answer is asked again. Each
+/// head heard from it asks too, so this matters only where its heads are lost.
+const ASK_RETRY_FIRST: Duration = Duration::from_secs(5);
+const ASK_RETRY_MAX: Duration = Duration::from_secs(10 * 60);
 const RESET_RETRY_FIRST: Duration = Duration::from_secs(90);
 const RESET_RETRY_MAX: Duration = Duration::from_secs(15 * 60);
 
@@ -317,8 +337,10 @@ pub struct FoldStats {
     pub tasks: u64,
     /// Calls to `folded_from` made to build a device's lazy held-CID index.
     pub store_parses: u64,
-    /// Folds that listed a sibling's whole channel because the rules changed (design §9).
+    /// Folds that listed a sibling's whole channel and trusted nothing remembered of it.
     pub relists: u64,
+    /// Times a running daemon read the flow log to see which siblings' records it still holds.
+    pub coverage_checks: u64,
 }
 
 #[derive(Debug, Default)]
@@ -326,6 +348,7 @@ struct RunStats {
     tasks: AtomicU64,
     store_parses: AtomicU64,
     relists: AtomicU64,
+    coverage_checks: AtomicU64,
     #[cfg(feature = "testing")]
     index_flow_reads: AtomicU64,
     #[cfg(feature = "testing")]
@@ -494,6 +517,40 @@ pub struct PeerDaemon {
     stats: Arc<RunStats>,
 }
 
+/// The siblings whose recorded fold no longer holds against the flow log, so that their next fold
+/// lists everything they offer. A log that was replaced or cut short has lost records those
+/// siblings already offered, and a fold from the last root would never offer them again: a stop on
+/// peer landing could be missing with nothing to show it.
+///
+/// The recorded coverage stays as it is until a whole fold completes, so a daemon that stops before
+/// then finds the same siblings again. A log that is unreadable, or no longer holds this device's
+/// own announced records, vouches for none of them. `own_lost` keeps that finding: only a person
+/// ends it, so while it lasts each sibling is judged by its own records again.
+fn siblings_not_covered(
+    flow: &SidecarFlowStore,
+    table: &HeadTable,
+    own_lost: &mut bool,
+) -> Vec<String> {
+    let store = lease_events(flow).ok();
+    let holds_own = store.as_ref().is_some_and(|store| store.holds_own(table));
+    let known_lost = std::mem::replace(own_lost, !holds_own);
+    let store = store
+        .filter(|_| holds_own || known_lost)
+        // The default store was read from no log, so it covers nobody.
+        .unwrap_or_default();
+    table
+        .devices
+        .iter()
+        .filter(|(device, head)| {
+            !matches!(
+                store.fold_coverage(device, head),
+                FoldCoverageState::Complete | FoldCoverageState::Incomplete
+            )
+        })
+        .map(|(device, _)| device.clone())
+        .collect()
+}
+
 impl PeerDaemon {
     /// Bind the endpoint, mount the tier and gossip behind admission, join the steward topic and
     /// start the loop.
@@ -568,6 +625,8 @@ impl PeerDaemon {
         now: Arc<dyn Fn() -> Instant + Send + Sync>,
         #[cfg(unix)] live_options: Option<crate::live::Options>,
     ) -> Result<PeerDaemon, PeerError> {
+        // Taken before the roster is read, so a roster replaced meanwhile is read again.
+        let roster_stamp = stamp(&config.roster);
         let rows = roster_rows_from_file(&config.roster)?;
         let admission: SharedAdmission = Arc::new(RwLock::new(Admission::from_roster(
             &rows,
@@ -575,7 +634,20 @@ impl PeerDaemon {
             &*config.verifier,
         )));
         let mut table = HeadTable::load(&config.state_dir)?;
-        let served_head = Arc::new(RwLock::new(table.own.clone()));
+        // Empty until this run announces: the saved head may be older than a record in the log, and
+        // answering with it would confirm a root that lacks that record.
+        let served_head = Arc::new(RwLock::new(None));
+        table.begin_unsettled();
+        // The roster may have dropped a device while this daemon was down, and the first reload
+        // compares with the file as it is now.
+        let forgotten = table.forget_unadmitted(&config.device, |device| {
+            admission
+                .read()
+                .is_ok_and(|admission| admission.admits_device(device))
+        });
+        if !forgotten.is_empty() {
+            (config.log)(&forgot(&forgotten));
+        }
         let flow = crate::open_transport_store(&config.flow_root).map_err(PeerError::FlowStore)?;
         // Rules that differ from the ones the table recorded last relist every sibling once: a
         // leaf refused under the old rules is otherwise never offered again (design §9).
@@ -681,6 +753,7 @@ impl PeerDaemon {
         let topic = topic_for(&config.chain_root);
         let (sender, receiver) = subscribe(&gossip, topic, bootstrap.clone()).await?;
         let (folds_tx, folds_rx) = mpsc::unbounded_channel();
+        let (answers_tx, answers_rx) = mpsc::unbounded_channel();
 
         let clock_now = now();
         let mut recovery = HashMap::new();
@@ -700,7 +773,7 @@ impl PeerDaemon {
             }
         }
 
-        let relist: HashSet<String> = if relist_at_start {
+        let mut relist: HashSet<String> = if relist_at_start {
             admission
                 .read()
                 .map(|admission| {
@@ -715,10 +788,14 @@ impl PeerDaemon {
         } else {
             HashSet::new()
         };
+        let mut own_lost = false;
+        relist.extend(siblings_not_covered(&flow, &table, &mut own_lost));
         let stats = Arc::new(RunStats::default());
         let run = Run {
             variant_check,
             relist,
+            own_lost,
+            coverage_checked: HashSet::new(),
             channel: Channel::new(config.device.clone(), table),
             admission,
             book,
@@ -747,13 +824,18 @@ impl PeerDaemon {
             resubscribe_requested: None,
             resubscriptions: 0,
             served_head,
-            roster_stamp: stamp(&config.roster),
-            policy_stamp: config.policy.as_deref().and_then(stamp),
+            roster_stamp,
+            policy_stamp: None,
             flow_stamp: None,
             reproject: true,
             retry: ProjectionRetry::default(),
+            list_warnings: ListWarnings::default(),
             tree: limits.tree,
             folds_tx,
+            answers_tx,
+            asking: HashMap::new(),
+            questions: 0,
+            ask_again: HashMap::new(),
             in_flight: HashMap::new(),
             waiting: HashMap::new(),
             held: HashMap::new(),
@@ -775,7 +857,7 @@ impl PeerDaemon {
             config,
         };
         let (stop, stopped) = oneshot::channel();
-        let task = tokio::spawn(run.run(receiver, folds_rx, stopped));
+        let task = tokio::spawn(run.run(receiver, folds_rx, answers_rx, stopped));
         Ok(PeerDaemon {
             router,
             #[cfg(unix)]
@@ -803,6 +885,7 @@ impl PeerDaemon {
             tasks: self.stats.tasks.load(Ordering::Relaxed),
             store_parses: self.stats.store_parses.load(Ordering::Relaxed),
             relists: self.stats.relists.load(Ordering::Relaxed),
+            coverage_checks: self.stats.coverage_checks.load(Ordering::Relaxed),
         }
     }
 
@@ -1027,6 +1110,14 @@ fn stamp(path: &std::path::Path) -> Stamp {
     Some((meta.len(), meta.modified().ok()?))
 }
 
+fn forgot(devices: &[String]) -> String {
+    format!(
+        "forgot the last head of {} device(s) no longer admitted: {}",
+        devices.len(),
+        devices.join(", ")
+    )
+}
+
 fn index_rebuild_due(
     indexed_once: bool,
     stamp_unchanged: bool,
@@ -1077,12 +1168,34 @@ fn ended(reason: impl Into<String>) -> PeerError {
 /// A fold task's result, back on the loop.
 struct FoldDone {
     head: ChannelHead,
-    /// Whether this fold listed the whole tree because the rules changed (design §9).
+    /// Whether this fold listed the whole tree because the device was in [`Run::relist`].
     relisted: bool,
-    recheck: bool,
+    /// Whether the index of what is held from the device was built from the log for this fold.
+    rebuilt: bool,
     /// The rules used inside this fold, which may no longer be current when it finishes.
     rules_digest: RulesDigest,
     result: Result<FoldReport, PeerError>,
+}
+
+/// The question to a device that is out: what is its latest head?
+struct Question {
+    /// Only the answer with this number can settle the device, so none from before it left the
+    /// roster and came back does.
+    number: u64,
+    /// The recorded root it was asked about.
+    root: eprfs_core::BlobCid,
+    /// Whether nothing since it was asked says that the device has another root, or that more is
+    /// held of it than it was asked about.
+    clean: bool,
+    /// Whether there was a reason to ask again meanwhile.
+    owed: bool,
+}
+
+/// What came of a [`Question`], back on the loop.
+struct Answered {
+    device: String,
+    number: u64,
+    result: TierProbe,
 }
 
 type VariantCheck = fn(&FetchRequest, &str) -> Result<(), FetchGap>;
@@ -1141,10 +1254,15 @@ fn conformance_store() -> Result<ConformanceStore, FetchGap> {
 
 struct Run {
     variant_check: Option<VariantCheck>,
-    /// The devices whose next fold lists their whole channel because the rules digest changed
-    /// since their last fold (design §9). Only the fold base is reset: `seq` and rollback state
-    /// are kept, and the held-CID filter still fetches only leaves not appended before.
+    /// The devices whose folds list their whole channel until one is whole: the rules digest
+    /// changed since their last fold (design §9), or the flow log may have lost their records. Only
+    /// the fold base is reset: `seq` and rollback state are kept, and the held-CID filter still
+    /// fetches only leaves not appended before.
     relist: HashSet<String>,
+    /// Whether the last coverage check found that the flow log lost this device's own records.
+    own_lost: bool,
+    /// The devices whose coverage was checked since the start or since their last failed fold.
+    coverage_checked: HashSet<String>,
     config: PeerConfig,
     channel: Channel,
     admission: SharedAdmission,
@@ -1181,15 +1299,26 @@ struct Run {
     resubscriptions: u64,
     served_head: Arc<RwLock<Option<ChannelHead>>>,
     roster_stamp: Stamp,
-    policy_stamp: Stamp,
+    /// The policy file as it was last read here. `None` before the first tick, which reads it again:
+    /// the caller read the rules before this start, and the file may have been replaced or removed.
+    policy_stamp: Option<Stamp>,
     flow_stamp: Stamp,
     /// A changed rule or nack set reprojects even when the flow log itself did not move.
     reproject: bool,
     /// The state of the log the last failed projection read, counted once and retried with a
     /// growing wait rather than re-parsed every tick.
     retry: ProjectionRetry<Stamp>,
+    /// When each device's event list was last logged as filling.
+    list_warnings: ListWarnings,
     tree: TreeLimits,
     folds_tx: mpsc::UnboundedSender<FoldDone>,
+    answers_tx: mpsc::UnboundedSender<Answered>,
+    /// Per device, the one question that is out.
+    asking: HashMap<String, Question>,
+    /// How many questions were asked in this run: the number of the last.
+    questions: u64,
+    /// Per marked device that did not answer, when to ask it again.
+    ask_again: HashMap<String, RetryBackoff>,
     /// Per device, the seq of the head whose fold is in flight, and its task (aborted when a
     /// reload drops the device).
     in_flight: HashMap<String, (u64, tokio::task::AbortHandle)>,
@@ -1238,6 +1367,7 @@ impl Run {
         mut self,
         receiver: GossipReceiver,
         mut folds: mpsc::UnboundedReceiver<FoldDone>,
+        mut answers: mpsc::UnboundedReceiver<Answered>,
         mut stopped: oneshot::Receiver<()>,
     ) -> Result<(), PeerError> {
         let mut tick = tokio::time::interval(TICK);
@@ -1306,6 +1436,11 @@ impl Run {
                 }
                 Some(done) = folds.recv() => {
                     if let Err(e) = self.fold_done(done) {
+                        break Err(e);
+                    }
+                }
+                Some(answer) = answers.recv() => {
+                    if let Err(e) = self.answered(answer) {
                         break Err(e);
                     }
                 }
@@ -1580,52 +1715,195 @@ impl Run {
         })
     }
 
-    async fn probe(&self, node: NodeId) -> TierProbe {
-        let deadline = tokio::time::Instant::now() + PROBE_DEADLINE;
-        let connection = match tokio::time::timeout_at(
-            deadline,
-            self.endpoint.connect(self.peer_addr(node), TIER_ALPN),
-        )
-        .await
-        {
-            Ok(Ok(connection)) => connection,
-            Ok(Err(error)) => {
-                return TierProbe::Unreachable {
-                    error: error.to_string(),
-                    connection: None,
+    /// Ask `device` what its latest head is, on a task of its own. Only when a head of its is
+    /// recorded and no fold of its runs: the answer is held against the recorded root. While a
+    /// question is out the next one is owed to it.
+    fn ask(&mut self, device: &str) {
+        if self.in_flight.contains_key(device) {
+            return;
+        }
+        if let Some(question) = self.asking.get_mut(device) {
+            question.owed = true;
+            return;
+        }
+        let Some(root) = self
+            .channel
+            .last_folded(device)
+            .map(|(_, root)| root.clone())
+        else {
+            return;
+        };
+        let node = self
+            .admission
+            .read()
+            .ok()
+            .and_then(|admission| admission.node_for(device));
+        let Some(node) = node else {
+            return;
+        };
+        self.questions = self.questions.saturating_add(1);
+        let number = self.questions;
+        self.asking.insert(
+            device.to_string(),
+            Question {
+                number,
+                root,
+                clean: true,
+                owed: false,
+            },
+        );
+        if let Some(retry) = self.ask_again.get_mut(device) {
+            retry.requested();
+        }
+        let endpoint = self.endpoint.clone();
+        let peer = self.peer_addr(node);
+        let tree = self.tree;
+        let device = device.to_string();
+        let answers = self.answers_tx.clone();
+        tokio::spawn(async move {
+            let result = probe(&endpoint, peer, &tree, ASK_DEADLINE).await;
+            // The loop has stopped when nobody receives.
+            let _ = answers.send(Answered {
+                device,
+                number,
+                result,
+            });
+        });
+    }
+
+    /// The question that is out to `device`, if any, settles nothing any more.
+    fn unclean(&mut self, device: &str) {
+        if let Some(question) = self.asking.get_mut(device) {
+            question.clean = false;
+        }
+    }
+
+    /// `device` itself said that its latest root is another than the recorded one, or did not
+    /// confirm it.
+    fn contradicted(&mut self, device: &str) -> Result<(), PeerError> {
+        self.unclean(device);
+        if self.channel.is_unsettled(device) {
+            return Ok(());
+        }
+        self.channel.doubt(device);
+        self.save()
+    }
+
+    fn ask_if_marked(&mut self, device: &str) {
+        if self.channel.is_unsettled(device) {
+            self.ask(device);
+        }
+    }
+
+    /// Ask each marked device that no question is out to, unless its wait after the last answer is
+    /// not over. So a device that sends no head here is asked too, from the first tick on.
+    fn ask_due(&mut self) {
+        let now = (self.now)();
+        let channel = &self.channel;
+        self.ask_again
+            .retain(|device, _| channel.is_unsettled(device));
+        let marked = self.channel.table().channel.unsettled.iter().flatten();
+        let due: Vec<String> = marked
+            .filter(|device| {
+                !self.asking.contains_key(*device)
+                    && self
+                        .ask_again
+                        .get(*device)
+                        .is_none_or(|retry| !retry.scheduled() || retry.due(now))
+                    && self.admitted(device)
+            })
+            .cloned()
+            .collect();
+        for device in due {
+            self.ask(&device);
+        }
+    }
+
+    /// Hold a device's answer against what is recorded of it. Its mark goes only when it signed that
+    /// its latest root is the recorded one, and nothing heard since the question says otherwise.
+    ///
+    /// Only the answer to the question that is out can do that. An answer that does not confirm marks
+    /// the device whatever its number, for the same devices as a head does ([`Channel::judge`]).
+    fn answered(
+        &mut self,
+        Answered {
+            device,
+            number,
+            result,
+        }: Answered,
+    ) -> Result<(), PeerError> {
+        // Another device's signature, or none that holds, is no answer of this one.
+        let answer = match result {
+            TierProbe::Answered(None) => Some(None),
+            TierProbe::Answered(Some(bytes)) => ChannelHead::from_wire(&bytes)
+                .ok()
+                .filter(|head| head.verify(&device, &*self.config.verifier).is_ok())
+                .map(|head| Some((head, bytes))),
+            TierProbe::Unsupported(_) | TierProbe::Unreachable { .. } => None,
+        };
+        let admitted = self.admitted(&device);
+        let against = match &answer {
+            None => false,
+            Some(None) => true,
+            Some(Some((head, _))) => self.channel.names_another_root(head),
+        };
+        if against && (admitted || self.channel.last_folded(&device).is_some()) {
+            self.contradicted(&device)?;
+        }
+        if !admitted {
+            return Ok(());
+        }
+        let question = match self.asking.remove(&device) {
+            Some(question) if question.number == number => question,
+            other => {
+                // A late answer. It settles nothing, and what it says against the device is asked.
+                if let Some(question) = other {
+                    self.asking.insert(device.clone(), question);
                 }
-            }
-            Err(_) => {
-                return TierProbe::Unreachable {
-                    error: format!("no tier connection within {PROBE_DEADLINE:?}"),
-                    connection: None,
+                if against {
+                    self.ask_if_marked(&device);
                 }
+                return Ok(());
             }
         };
-        match tokio::time::timeout_at(
-            deadline,
-            tier_request(&connection, &TierRequest::Head, &self.tree),
-        )
-        .await
-        {
-            Ok(Ok(TierAnswer::Head { head })) => {
-                connection.close(VarInt::from_u32(0), b"");
-                TierProbe::Answered(head.map(|head| head.to_vec()))
+        let mut again = question.owed;
+        let now = (self.now)();
+        self.ask_again
+            .entry(device.clone())
+            .or_insert_with(|| RetryBackoff::new(ASK_RETRY_FIRST, ASK_RETRY_MAX))
+            .schedule(now);
+        match answer {
+            // No answer, or it is there and does not confirm: it has not announced since its start,
+            // cannot project its log, or does not admit this device.
+            None | Some(None) => {}
+            Some(Some((head, bytes))) => {
+                if against {
+                    let newer = self
+                        .channel
+                        .last_folded(&device)
+                        .is_none_or(|(seq, _)| head.seq > seq);
+                    if newer {
+                        self.heard(&bytes, now)?;
+                    }
+                } else if question.clean
+                    && question.root == head.root
+                    && !self.in_flight.contains_key(&device)
+                {
+                    // A fold of the same root leaves the question clean while it runs, and it can add
+                    // rows. The comparison of the roots is a second line: what moves the recorded
+                    // root makes the question unclean, and no test fails without it.
+                    self.channel.settle(&device);
+                    self.ask_again.remove(&device);
+                    self.save()?;
+                } else {
+                    again = true;
+                }
             }
-            Ok(Ok(_)) => TierProbe::Unreachable {
-                error: "the tier answered the head probe with another answer".into(),
-                connection: Some(connection),
-            },
-            Ok(Err(error)) if is_peer_stream_refusal(&error) => TierProbe::Unsupported(connection),
-            Ok(Err(error)) => TierProbe::Unreachable {
-                error: error.to_string(),
-                connection: Some(connection),
-            },
-            Err(_) => TierProbe::Unreachable {
-                error: format!("no tier answer within {PROBE_DEADLINE:?}"),
-                connection: Some(connection),
-            },
         }
+        if again {
+            self.ask_if_marked(&device);
+        }
+        Ok(())
     }
 
     fn close_outbound_probe(connection: Option<Connection>) -> usize {
@@ -1716,7 +1994,14 @@ impl Run {
         let Some(device) = self.recovery.get(&node).map(|state| state.device.clone()) else {
             return Ok(false);
         };
-        match self.probe(node).await {
+        let probed = probe(
+            &self.endpoint,
+            self.peer_addr(node),
+            &self.tree,
+            PROBE_DEADLINE,
+        )
+        .await;
+        match probed {
             TierProbe::Answered(head) => {
                 let status = self
                     .recovery_status
@@ -1740,6 +2025,8 @@ impl Run {
                     // rollback and replay judgment, then fold only on HeadVerdict::Fold.
                     matches!(self.heard(&head, now)?, Some(HeadVerdict::Fold))
                 } else {
+                    // It is there and does not confirm, as in [`Run::answered`].
+                    self.contradicted(&device)?;
                     false
                 };
                 if folded_new {
@@ -1916,12 +2203,13 @@ impl Run {
     }
 
     async fn tick(&mut self) -> Result<(), PeerError> {
-        self.reload_roster().await;
+        self.reload_roster().await?;
         self.reload_rules()?;
         self.reindex().await;
         self.record_serves();
         self.fetch_queued();
         self.maintain_rejoins().await?;
+        self.ask_due();
         #[cfg(feature = "testing")]
         {
             *self
@@ -1955,6 +2243,7 @@ impl Run {
         }
         self.reproject()?;
         let now = Instant::now();
+        self.warn_lists(now);
         if !self.channel.due(now) {
             return Ok(());
         }
@@ -1968,11 +2257,20 @@ impl Run {
         };
         // Persisted before it is sent: a seq that did not reach the disk is never announced.
         self.save()?;
-        if let Ok(mut served) = self.served_head.write() {
-            *served = Some(head.clone());
+        // While the log cannot be projected the root announced is an older one, and this device
+        // must not say that it is its latest.
+        if self.channel.table().channel.last_projection_error.is_none() {
+            self.serve_head(Some(head.clone()));
         }
         self.broadcast(&head).await;
         Ok(())
+    }
+
+    /// What this device answers when it is asked for its latest head.
+    fn serve_head(&self, head: Option<ChannelHead>) {
+        if let Ok(mut served) = self.served_head.write() {
+            *served = head;
+        }
     }
 
     async fn broadcast(&self, head: &ChannelHead) {
@@ -1992,11 +2290,12 @@ impl Run {
     }
 
     /// Re-read admission when the roster file changed. A roster that no longer reads admits
-    /// nobody (fail closed) until it does.
-    async fn reload_roster(&mut self) {
+    /// nobody (fail closed) until it does. A marked device is asked at once when it is admitted
+    /// again.
+    async fn reload_roster(&mut self) -> Result<(), PeerError> {
         let now = stamp(&self.config.roster);
         if now == self.roster_stamp {
-            return;
+            return Ok(());
         }
         self.roster_stamp = now;
         let (rows, read) = match roster_rows_from_file(&self.config.roster) {
@@ -2027,8 +2326,10 @@ impl Run {
         };
         self.held.retain(|device, _| admitted_device(device));
         self.last_heard.retain(|device, _| admitted_device(device));
+        self.asking.retain(|device, _| admitted_device(device));
+        self.ask_again.retain(|device, _| admitted_device(device));
         if read {
-            self.forget_unadmitted_heads();
+            self.forget_unadmitted_heads()?;
         }
         let me = self.endpoint.id();
         let admitted = others(&self.admission, me);
@@ -2067,12 +2368,17 @@ impl Run {
             &admitted,
             &self.peers,
         );
+        // A head heard while its device was not admitted left a mark and no question.
+        let recorded: Vec<String> = self.channel.table().devices.keys().cloned().collect();
+        for device in recorded {
+            self.ask_if_marked(&device);
+        }
         let fresh: Vec<NodeId> = admitted
             .into_iter()
             .filter(|node| !self.joined.contains(node))
             .collect();
         if fresh.is_empty() {
-            return;
+            return Ok(());
         }
         let now = (self.now)();
         for node in fresh {
@@ -2081,6 +2387,7 @@ impl Run {
                 .or_insert_with(|| RejoinState::immediate(now));
             self.join_node(node, now).await;
         }
+        Ok(())
     }
 
     /// Re-read the enforced rule sets when their policy file changed. A bad replacement keeps
@@ -2106,10 +2413,10 @@ impl Run {
             return Ok(());
         };
         let now = stamp(&policy);
-        if now == self.policy_stamp {
+        if self.policy_stamp == Some(now) {
             return Ok(());
         }
-        self.policy_stamp = now;
+        self.policy_stamp = Some(now);
         match Rules::from_policy_file(&policy, &self.config.shapes) {
             Ok(rules) => {
                 // Restored on every policy that reads, a revocation's included.
@@ -2715,7 +3022,7 @@ impl Run {
 
     /// Drop from the head table every device the roster no longer admits, and persist it: its
     /// last seq is no longer carried in this device's heads (spent of `MAX_HEAD_BYTES`) or kept.
-    fn forget_unadmitted_heads(&mut self) {
+    fn forget_unadmitted_heads(&mut self) -> Result<(), PeerError> {
         let admission = self.admission.clone();
         let admitted = |device: &str| {
             admission
@@ -2724,16 +3031,10 @@ impl Run {
         };
         let forgotten = self.channel.forget_unadmitted(admitted);
         if forgotten.is_empty() {
-            return;
+            return Ok(());
         }
-        self.log(&format!(
-            "forgot the last head of {} device(s) no longer admitted: {}",
-            forgotten.len(),
-            forgotten.join(", ")
-        ));
-        if let Err(e) = self.save() {
-            self.log(&format!("head table not saved after forgetting: {e}"));
-        }
+        self.log(&forgot(&forgotten));
+        self.save()
     }
 
     /// Re-project the channel tree when the flow store changed. A failure is recorded where
@@ -2767,6 +3068,9 @@ impl Run {
             self.config.rules.allow(),
             &nacks,
             self.config.binding.own.as_deref(),
+            &self.tree,
+            &self.config.device,
+            &mut self.channel.counters_mut().event_lists,
         ) {
             Ok(tree) => {
                 // Only a projection that succeeded settles this state of the log; a failed one
@@ -2789,6 +3093,7 @@ impl Run {
                 }
             }
             Err(e) => {
+                self.serve_head(None);
                 // Counted and saved once per state of the log, though retried.
                 if self.retry.failed(now, Instant::now()) {
                     self.log(&format!("channel not projected: {e}"));
@@ -2800,6 +3105,24 @@ impl Run {
             }
         }
         Ok(())
+    }
+
+    /// Log each device's event list that is filling. It reads what is held in memory, so it costs
+    /// nothing on a tick.
+    fn warn_lists(&mut self, now: Instant) {
+        let mut lines = Vec::new();
+        for (device, list) in &self.channel.table().channel.event_lists {
+            if self.list_warnings.due(device, list, now) {
+                lines.push(format!(
+                    "WARN {device}: {}. {}",
+                    list.line(unix_ms()),
+                    list.advice().unwrap_or_default()
+                ));
+            }
+        }
+        for line in lines {
+            self.log(&line);
+        }
     }
 
     fn heard(&mut self, bytes: &[u8], now: Instant) -> Result<Option<HeadVerdict>, PeerError> {
@@ -2821,7 +3144,11 @@ impl Run {
             HeadVerdict::Fold | HeadVerdict::Rollback | HeadVerdict::Replayed
         ) {
             self.heard_device(&head.device, now);
+            if self.channel.names_another_root(&head) {
+                self.unclean(&head.device);
+            }
         }
+        let device = head.device.clone();
         match verdict {
             HeadVerdict::Fold => {
                 self.reset_probe_backoff(&head.device);
@@ -2838,6 +3165,9 @@ impl Run {
             )),
         }
         self.save()?;
+        if !matches!(verdict, HeadVerdict::Unadmitted | HeadVerdict::Forged) {
+            self.ask_if_marked(&device);
+        }
         Ok(Some(verdict))
     }
 
@@ -2855,10 +3185,26 @@ impl Run {
             }
             return;
         }
+        // The index of what is held from this device is built from the log again: after a start, or
+        // after a fold that failed. The log may be another one by now, which is asked once: a
+        // device that repeats an unchanged head builds no index.
+        let rebuilt = !self.held.contains_key(&head.device);
+        if rebuilt
+            && !self.relist.contains(&head.device)
+            && self.coverage_checked.insert(head.device.clone())
+        {
+            self.stats.coverage_checks.fetch_add(1, Ordering::Relaxed);
+            let table = self.channel.table();
+            let lost = siblings_not_covered(&self.flow, table, &mut self.own_lost);
+            self.relist.extend(lost);
+            if self.own_lost {
+                self.relist.insert(head.device.clone());
+            }
+        }
         let relisted = self.relist.contains(&head.device);
         // Even an unchanged head needs one coverage check after restart if
         // a refusal survived the append of the corresponding event.
-        let recheck = (relisted || !self.held.contains_key(&head.device))
+        let recheck = (relisted || rebuilt)
             && self
                 .channel
                 .table()
@@ -2896,7 +3242,9 @@ impl Run {
                 None => addr,
             }
         });
-        let since = if relisted {
+        // The last root vouches only for the index it was folded with. A rebuilt index may lack a
+        // record that root held, so it is compared with everything the device offers.
+        let since = if relisted || rebuilt {
             None
         } else {
             self.channel
@@ -2914,7 +3262,8 @@ impl Run {
         let rules_digest = self.config.rules.digest();
         let tree = self.tree;
         let done = self.folds_tx.clone();
-        let known = self.held.get(&device).cloned();
+        // A relist trusts nothing remembered: the index may count records the log has lost.
+        let known = self.held.get(&device).filter(|_| !relisted).cloned();
         let pending = recheck.then(|| self.channel.table().nacks[&device].clone());
         self.stats.tasks.fetch_add(1, Ordering::Relaxed);
         if relisted {
@@ -2981,7 +3330,7 @@ impl Run {
             let _ = done.send(FoldDone {
                 head,
                 relisted,
-                recheck,
+                rebuilt,
                 rules_digest,
                 result,
             });
@@ -2995,7 +3344,7 @@ impl Run {
         FoldDone {
             head,
             relisted,
-            recheck,
+            rebuilt,
             rules_digest,
             result,
         }: FoldDone,
@@ -3010,6 +3359,18 @@ impl Run {
             ));
             return Ok(());
         }
+        // Read even from a fold that failed or stopped short: the whole list was verified before any
+        // event was fetched. A head whose list was not listed leaves the last size and its time.
+        if let Some(size) = verified_list_size(&head.root) {
+            record_size(
+                &mut self.channel.counters_mut().event_lists,
+                &head.device,
+                size,
+                &self.tree,
+                unix_ms(),
+            );
+        }
+        let whole = result.as_ref().is_ok_and(|report| report.complete);
         match result {
             Ok(report) => {
                 fold_succeeded(self.channel.counters_mut(), &head.device);
@@ -3032,12 +3393,11 @@ impl Run {
                 if rules_digest == self.config.rules.digest() {
                     self.reproject |= self.channel.unnack(&head.device, &report.outcome.held_cids);
                 }
-                if recheck && !report.complete {
-                    // Revisit prior refusals when the remaining batches are covered.
-                    self.held.remove(&head.device);
-                } else {
-                    self.held
-                        .insert(head.device.clone(), Arc::new(report.known.clone()));
+                self.held
+                    .insert(head.device.clone(), Arc::new(report.known.clone()));
+                if rebuilt && !report.complete {
+                    // What the log lost, and what was refused before, may be in the rest.
+                    self.relist.insert(head.device.clone());
                 }
                 let coverage = if report.complete {
                     Some(FoldCoverage {
@@ -3063,6 +3423,10 @@ impl Run {
                             root: &head.root,
                             bytes,
                         });
+                    }
+                    if coverage.is_some() {
+                        // An answer from before this fold does not speak for all it counts.
+                        self.unclean(&head.device);
                     }
                     self.channel.folded(
                         &head,
@@ -3113,6 +3477,7 @@ impl Run {
             }
             Err(e) => {
                 self.held.remove(&head.device);
+                self.coverage_checked.remove(&head.device);
                 record_fold_failure(
                     self.channel.counters_mut(),
                     &head.device,
@@ -3130,12 +3495,70 @@ impl Run {
             .channel
             .last_folded(&head.device)
             .map_or(0, |(seq, _)| seq);
-        if let Some(next) = self.waiting.remove(&head.device) {
+        let next = self.waiting.remove(&head.device);
+        let waited = next.is_some();
+        if let Some(next) = next {
             if next.seq > folded {
                 self.fold(next);
             }
         }
-        self.save()
+        self.save()?;
+        // Not after a fold that failed or was cut short: the answer would start the same fold again
+        // at once. The device's next head does that.
+        if whole || waited {
+            self.ask_if_marked(&head.device);
+        }
+        Ok(())
+    }
+}
+
+/// Ask the tier at `peer` for its latest head, within `within`.
+async fn probe(
+    endpoint: &Endpoint,
+    peer: NodeAddr,
+    tree: &TreeLimits,
+    within: Duration,
+) -> TierProbe {
+    let deadline = tokio::time::Instant::now() + within;
+    let connection =
+        match tokio::time::timeout_at(deadline, endpoint.connect(peer, TIER_ALPN)).await {
+            Ok(Ok(connection)) => connection,
+            Ok(Err(error)) => {
+                return TierProbe::Unreachable {
+                    error: error.to_string(),
+                    connection: None,
+                }
+            }
+            Err(_) => {
+                return TierProbe::Unreachable {
+                    error: format!("no tier connection within {within:?}"),
+                    connection: None,
+                }
+            }
+        };
+    match tokio::time::timeout_at(
+        deadline,
+        tier_request(&connection, &TierRequest::Head, tree),
+    )
+    .await
+    {
+        Ok(Ok(TierAnswer::Head { head })) => {
+            connection.close(VarInt::from_u32(0), b"");
+            TierProbe::Answered(head.map(|head| head.to_vec()))
+        }
+        Ok(Ok(_)) => TierProbe::Unreachable {
+            error: "the tier answered the head probe with another answer".into(),
+            connection: Some(connection),
+        },
+        Ok(Err(error)) if is_peer_stream_refusal(&error) => TierProbe::Unsupported(connection),
+        Ok(Err(error)) => TierProbe::Unreachable {
+            error: error.to_string(),
+            connection: Some(connection),
+        },
+        Err(_) => TierProbe::Unreachable {
+            error: format!("no tier answer within {within:?}"),
+            connection: Some(connection),
+        },
     }
 }
 
@@ -3182,6 +3605,83 @@ fn roster_named_nodes(rows: &[ParticipantRow], chain_root: &str) -> Vec<String> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Whichever log stands where the one that was folded into stood, it is asked for again unless
+    /// it holds both what the siblings' folds recorded and what this device announced.
+    #[test]
+    fn a_log_that_is_not_the_one_folded_into_covers_no_sibling() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let flow = SidecarFlowStore::open(dir.path()).expect("store");
+        let root = eprfs_core::BlobCid::compute(b"a root");
+        let signer = |_: &[u8]| Vec::new();
+        let mut table = HeadTable::default();
+        table.devices.insert(
+            "did:key:b".into(),
+            crate::head_table::DeviceHead {
+                seq: 1,
+                root: root.clone(),
+                at: 1,
+                highest_at: None,
+                folded: Default::default(),
+                folded_at: 1,
+                events_folded: 0,
+                nack: Default::default(),
+                coverage: Some(FoldCoverage {
+                    events: 0,
+                    log_offset: 0,
+                }),
+            },
+        );
+        let asked_again = |table: &HeadTable| siblings_not_covered(&flow, table, &mut false).len();
+        assert_eq!(asked_again(&table), 0);
+
+        // This device announced, and the table no longer says from which log.
+        table.own = Some(
+            ChannelHead::sign(
+                "did:key:a".into(),
+                root.clone(),
+                1,
+                1,
+                Default::default(),
+                &signer,
+            )
+            .expect("signs"),
+        );
+        assert_eq!(asked_again(&table), 1);
+        let announced = |events, last| crate::head_table::OwnAnnounce {
+            seq: 1,
+            root: root.clone(),
+            at: 1,
+            events,
+            last,
+        };
+        table.own_log = vec![announced(0, None)];
+        assert_eq!(asked_again(&table), 0);
+        // It announced a record this log does not hold.
+        table.own_log.push(announced(1, Some("lost".into())));
+        assert_eq!(asked_again(&table), 1);
+        // Found once, that asks again only for a device whose own records are not all there.
+        let mut own_lost = false;
+        for asked in [1, 0, 0] {
+            let lost = siblings_not_covered(&flow, &table, &mut own_lost);
+            assert_eq!((lost.len(), own_lost), (asked, true));
+        }
+        let covered = |events| {
+            Some(FoldCoverage {
+                events,
+                log_offset: 0,
+            })
+        };
+        table.devices.get_mut("did:key:b").expect("b").coverage = covered(1);
+        assert_eq!(siblings_not_covered(&flow, &table, &mut own_lost).len(), 1);
+        table.devices.get_mut("did:key:b").expect("b").coverage = covered(0);
+        table.own_log.pop();
+        assert!(siblings_not_covered(&flow, &table, &mut own_lost).is_empty());
+        assert!(!own_lost);
+
+        std::fs::write(flow.log_path(), "{not a record\n").expect("the log is damaged");
+        assert_eq!(asked_again(&table), 1);
+    }
 
     #[test]
     fn unreachable_fold_failure_records_ours_with_its_reason() {

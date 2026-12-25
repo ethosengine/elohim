@@ -5503,3 +5503,87 @@ Added from the cluster operator's reading of the same day:
 
 **Done when** a conductor's panic message reaches its standard error and so the pod's log, and a killed conductor on the fleet is
 restarted within the time the probe declares, and the unclean start is explained or shown to be harmless.
+
+restarted within the time the probe declares.
+
+## Row 311 — small ends of `just measure` found by the review of F4 (OPEN; owner: Ethosengine; measure-runs-on-a-peer/F4, 2026-12-24)
+
+From ThinkPad's review, with a GPT-6.3 Astra reading. They were read as plausible in `genesis/agentic/compute/measure-carry.mjs`
+and not reproduced. None lets an unsigned or refused result count.
+
+- A claim made with `--change` for another open request of the same commit and key can answer this one.
+- A green first seen after the deadline is still taken. It is a valid green.
+- One slow read can pass the wait bound: each read has its own timeout, and some Git reads have none.
+- The same commit asked on `self/a` and then on `self/b` can be refused under a grant for `self/b` only. The cost is a local run.
+- `covers()` knows only a trailing `/*`, while the native matcher takes `*` anywhere, and void records are read by another field.
+  The command can then say `NotCarried` where a carrier exists.
+- No test runs the real `runHere` or the scenario count inside `runMeasure`.
+
+**Done when** each is repaired with a test, or written here as intended with its reason.
+
+## Row 312 — what the stop on peer landing cannot yet tell (OPEN; owner: Ethosengine; part of sprint-lands-each-closure-once/F3-ready-off, 2026-12-24)
+
+Four readings by ThinkPad and GPT-6.3 Astra found these. Live landing is off, so none decides anything today. **The first four
+need one design and must close before the steward is asked to switch live landing on.**
+
+- A whole fold of one root vouches for every record held from that device, also one that an unfinished fold of another root left.
+- What was heard is kept as a number, which cannot say which root is in doubt. A device that loses its head table starts again at
+  1, and a delayed older head can then end the doubt. One rule may close both: keep the root in doubt, and let a fold vouch only
+  for records in the listing it just completed. A sender that stops offering a record must not then be blocked for good.
+- A device that leaves the roster, loses its head table and returns reads unknown until its new number passes the old one. That is
+  safe, and at one head in 30 seconds 100,000 numbers take about 35 days. It needs a way out.
+- The signer's silence is judged by an earlier clock than the decision.
+
+Smaller, and also safe:
+
+- `admit-update` can answer "ask again" to a busy device many times in a row. Measure it in the two-machine trial.
+- About 137 refused records of 60 KiB fill one device's budget for refused records and block it.
+- After a rules change, a daemon stopped before it has listed every record again does not start over at its next start.
+- After a failed fold the daemon reads the whole flow log again for each head of that device.
+- An acknowledgement of an older head can still be shown after a device starts its numbers again.
+- A record that is in the log twice reads unknown until a person takes one copy out.
+- Two branches have no test: a device off the roster in `epr flow halts` without a roster, and a flow log named by `own` alone.
+- `admit-update` does not name the epr release that answers, and the launcher keeps a session on the release it began with. A session
+  older than the doubt check could still be told clear. Before the switch every landing session starts again after that release, and no
+  device goes back to an older daemon. A release field in the answer would let the landing program check it (found by ThinkPad).
+- A read of the roster or the policy that fails is not tried again while the file keeps its length and time. It refuses more, never less.
+
+**Design, read by ThinkPad and GPT-6.3 Astra:** `genesis/docs/superpowers/specs/2026-12-24-landing-stop-doubt-design.md`. A device is in doubt until
+it names, when asked, the root this device holds whole. It also rejects the rule in the second point above.
+
+**Done when** the first four have a design read by another device, a repair and a test for each case named here, and the rest are
+repaired or written here as accepted.
+
+## Row 313 — a device's event list ends at 4 MiB (OPEN; owner: Ethosengine; devices-share-one-berth, 2026-12-24)
+
+A device offers its siblings one list of events, and that list is one tree node of at most 4 MiB, about 30,600 events. Past it
+the device's whole projection fails: it keeps announcing its last root, and no sibling can tell that anything is missing, a stop on
+peer landing included. After a restart it announces nothing. Measured on 2026-12-24 at 15:32Z: Shem's device 17,310 events (56 %),
+17 to 22 days left at its recent pace; Ethosengine 10,888 (36 %); ThinkPad 3,129 (10 %). Berth records are 76 % of Shem's list.
+
+- **First, the warning**: `epr peer status` and the daemon log say how full each list is, from 50 % what to do.
+- **Second, readers** that fold a list split by age. **Third, writers** that split it, behind a switch that starts off. Readers must be
+  on every device before any writer is switched on. The writer keeps every stop on peer landing in the list that all versions read.
+- **If time runs out**: stop offering old berth records. Dropping those over 7 days old takes Shem's list to about 8,800 events.
+
+**Done when** a list over 30,616 events crosses between two devices, and a stop recorded after that arrives.
+
+## Row 314 — a sibling that is on line but whose heads never arrive is not probed (OPEN; owner: Ethosengine; devices-share-one-berth, 2026-12-24)
+
+Found by ThinkPad and GPT-6.3 Astra by reading; not seen happening. The recovery probe of `epr peer serve` runs for a device only when it
+was rejoined several times without a head **and** no `NeighborUp` came after the last join (`elohim/eprfs/eprfs-peer/src/daemon.rs`). If
+each rejoin gives a `NeighborUp`, its heads still do not arrive and a third device keeps the topic busy, there is no probe. Nothing of that
+device is taken in then, its stop on peer landing included, which reads unknown and never clear.
+
+**Repair:** probe also after a number of rejoins without a head, whatever the neighbour flag says. The head goes through the normal
+admission, as today.
+
+**Done when** a test with three devices, neighbour events and no heads from one of them shows that it is probed and folded.
+
+## Row 315 — some tests of the doubt rule can pass by timing (OPEN; owner: Ethosengine; part of sprint-lands-each-closure-once/F3-ready-off, 2026-12-24)
+
+In `elohim/eprfs/eprfs-peer/tests/daemon.rs`, on a slow machine, these can pass without the line they hold: the answer during a running fold,
+the owed question (the 5 s retry can stand in for it), the retry after "no head", and the head from before the start (it can begin watching
+after the first announcement). Each does go red here when its line is taken out, except the last, which was not tried.
+
+**Done when** they run on the injected clock.

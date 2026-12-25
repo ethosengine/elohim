@@ -1,9 +1,10 @@
 //! The crossing allow-list: which of a device's flow events may enter its channel tree, and so
 //! reach the person's other devices (spec §3.3).
 //!
-//! Default deny. An event crosses only when it names exactly one measure on the list and exactly
-//! one kind (`reason:<kind>`) listed for that measure, and was authored on this device: an event
-//! folded from another device carries a [`VIA_SLOT`] and never re-crosses. Recall sessions,
+//! Default deny, except for the stop on peer landing ([`LANDING_STOP_KINDS`]), which no policy
+//! can withhold. Any other event crosses only when it names exactly one measure on the list and
+//! exactly one kind (`reason:<kind>`) listed for that measure. No event crosses unless it was
+//! authored on this device: one folded from another device carries a [`VIA_SLOT`] and never re-crosses. Recall sessions,
 //! private memory, session transcripts and anything else not listed never cross. Nothing here
 //! reads the process environment: the `env:<k>=<v>` slots an event carries are the berth
 //! record's own fields, written by `epr flow note --env`.
@@ -27,6 +28,14 @@ pub const VIA_SLOT: &str = "via:";
 pub const MEASURE_SLOT: &str = "measure:";
 /// The slot naming a crossing record's kind within its measure: `reason:<kind>`.
 pub const KIND_SLOT: &str = "reason:";
+
+/// The measure of the landing plane, which the stop belongs to.
+pub const LANDING_MEASURE: &str = "dev-landing@1";
+/// The kinds of [`LANDING_MEASURE`] that cross whatever the policy says: a stop on peer landing,
+/// the act that lifts one stop, and the end of one grant. The vocabulary that narrows can never be
+/// narrowed (steward-space landing plane design, floor 4), so a policy file that drops these kinds,
+/// lists the measure as shaped, or predates them still lets a stop through.
+pub const LANDING_STOP_KINDS: [&str; 3] = ["halt", "unhalt", "grant-end"];
 
 /// `classifiedAs` is tag first, subject second; the prefixed slots follow (epr-rea
 /// `FlowEvent::classified_as`). A subject is never read as a slot.
@@ -241,7 +250,7 @@ impl CrossingAllowList {
         Ok(list)
     }
 
-    /// Whether nothing crosses.
+    /// Whether the policy lets nothing cross. The [`LANDING_STOP_KINDS`] cross even then.
     pub fn is_empty(&self) -> bool {
         self.crosses.values().all(BTreeSet::is_empty)
             && self
@@ -282,6 +291,10 @@ impl CrossingAllowList {
         // grants even when cargo is device-local. Keep those records on their authoring device.
         if measure == crate::BERTH_EVENTS_MEASURE && carries_grant_holder(event) {
             return false;
+        }
+        // Before any policy branch: see [`LANDING_STOP_KINDS`].
+        if measure == LANDING_MEASURE && LANDING_STOP_KINDS.contains(&kind) {
+            return true;
         }
         if let Some(shaped) = self.shaped.get(measure) {
             return shaped.kinds.contains(kind)

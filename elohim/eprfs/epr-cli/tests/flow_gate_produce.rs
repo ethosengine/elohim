@@ -392,23 +392,43 @@ impl Carrier {
         )
     }
 
-    /// The sibling's head table says it has folded all this carrier announced.
+    /// The sibling's head table says it has folded all this carrier announced, and its policy says
+    /// when a device is silent.
     fn sibling_hears_all(&self) {
-        let mut table = eprfs_peer::HeadTable::default();
+        let root = self.sibling.checkout.path().canonicalize().unwrap();
+        carry_local::write(
+            &root,
+            "genesis/agentic/pool-policy.json",
+            r#"{"berth":{"channel":{"freshness_s":90}}}"#,
+        );
+        let mut table = eprfs_peer::HeadTable {
+            store: Some(eprfs_peer::StorePlace {
+                log: root.join(".eprfs/status/flows.jsonl"),
+                root,
+            }),
+            ..eprfs_peer::HeadTable::default()
+        };
         table.devices.insert(
             self.f.did.clone(),
             eprfs_peer::DeviceHead {
                 seq: 7,
                 root: BlobCid::compute(b"the carrier's channel root"),
                 at: 1,
+                highest_at: None,
                 folded: std::collections::BTreeMap::new(),
-                folded_at: 1,
+                // Just now: a signer that is silent is refused before its verdict is read.
+                folded_at: u64::try_from(Utc::now().timestamp_millis()).unwrap(),
                 events_folded: 1,
                 nack: eprfs_peer::NackLeaf::default(),
-                coverage: None,
+                // Holds against any log: no event of the signer's lies before its first byte.
+                coverage: Some(eprfs_peer::FoldCoverage {
+                    events: 0,
+                    log_offset: 0,
+                }),
             },
         );
         table.channel.advertised.insert(self.f.did.clone(), 7);
+        table.channel.unsettled = Some(Default::default());
         table
             .save(&self.sibling.dir.path().join("config/epr/peer"))
             .unwrap();

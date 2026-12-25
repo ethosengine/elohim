@@ -3350,6 +3350,7 @@ mod tests {
             seq: 4,
             root: eprfs_core::BlobCid::compute_bytes(b"sibling root"),
             at: NOW_MS,
+            highest_at: None,
             folded: std::collections::BTreeMap::from([(ours.to_owned(), acked_seq)]),
             folded_at: NOW_MS.saturating_sub(fold_age_s.saturating_mul(1000)),
             events_folded: 0,
@@ -3455,6 +3456,7 @@ mod tests {
             seq: 4,
             root: eprfs_core::BlobCid::compute_bytes(b"sibling root"),
             at: NOW_MS,
+            highest_at: None,
             folded: std::collections::BTreeMap::new(),
             folded_at: NOW_MS - 10_000,
             events_folded: 0,
@@ -3875,6 +3877,7 @@ mod tests {
             seq: 7,
             root: eprfs_core::BlobCid::compute_bytes(b"sibling root"),
             at: 0,
+            highest_at: None,
             folded: acked
                 .map(|seq| std::collections::BTreeMap::from([(ours.to_owned(), seq)]))
                 .unwrap_or_default(),

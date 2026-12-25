@@ -25,9 +25,11 @@
 //!     "<rules-digest>": { "count", "first_seen", "last_seen", "devices": { "<author-did>": { "count", "first_seen", "last_seen" } } }
 //!   },
 //!   "evicted_totals": { "<author-did>": { "count", "last_seen" } },
-//!   "channel": { "projection_failures", "last_projection_error", "fold_failures",
+//!   "channel": { "advertised": {"<did>": seq}, "unsettled": ["<did>"],
+//!                "projection_failures", "last_projection_error", "fold_failures",
 //!                "fold_failures_ours", "fold_failures_invalid", "last_fold_failure",
-//!                "oversized_events", "over_budget_folds" }
+//!                "oversized_events", "over_budget_folds",
+//!                "event_lists": { "<did>": { "events", "bytes", "limit", "at", "pace" } } }
 //! }
 //! ```
 //!
@@ -43,12 +45,18 @@
 //! steward channel reads (and berth writes its steward records to). A file written before these
 //! fields existed loads with an empty log and no store.
 //! `devices` holds, per other device, the last head folded: its `seq`, `root`, `at` (that
-//! device's clock, display only) and `folded` (its acknowledgement vector), with `folded_at`
-//! (this device's clock, unix milliseconds) and the running count of events appended from it.
+//! device's clock, compared only with itself; `highest_at` when an earlier one was higher) and
+//! `folded` (its acknowledgement vector), with `folded_at` (this device's clock, unix
+//! milliseconds) and the running count of events appended from it.
 //! A device's optional `coverage` is in that SAME JSON object and atomic file replacement as its
 //! head. It names the complete fold's flow-log prefix: a sender event whose JSONL line starts below
 //! `log_offset` is covered. Older epr builds ignore this unknown head-table field; no new flow
 //! record or field is written to `flows.jsonl`.
+//! `channel.unsettled` names the devices of which this one may lack a record: each that named a root
+//! other than its recorded one, was folded whole since, or was forgotten when the roster dropped it.
+//! The daemon takes a device out only when it answers a direct question that the recorded root is
+//! its latest. A table without the field was written by a daemon that does not know this rule, and
+//! says nothing about any device. An older epr ignores the field and drops it when it saves.
 //! `dropped` counts heads refused: from a device not admitted, failing their signature, with a
 //! lower `seq` than the last folded (rollback), the same `seq` again (replay), or not decoding.
 
@@ -61,6 +69,7 @@ use eprfs_core::BlobCid;
 use serde::{Deserialize, Serialize};
 
 use crate::error::PeerError;
+use crate::event_list::EventList;
 use crate::head::ChannelHead;
 use crate::rules::RulesState;
 
@@ -225,9 +234,15 @@ pub struct HeadTable {
 /// than only the daemon's log.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChannelCounters {
-    /// Highest verified announcement per admitted peer. An older fold may still be in flight.
+    /// Highest verified announcement per admitted peer. An older fold may still be in flight. One
+    /// above the last folded where the peer announced again from a lower one.
     #[serde(default)]
     pub advertised: BTreeMap<String, u64>,
+    /// The devices that have not said that their recorded root is their latest, since this device
+    /// heard another root, folded them whole or forgot them. `None` in a table written by a daemon
+    /// that does not know this rule. It is then not written, as in the shared sample.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unsettled: Option<BTreeSet<String>>,
     /// Projections of the channel tree that failed. While failing, the last good root is still
     /// announced and nothing new crosses.
     pub projection_failures: u64,
@@ -256,6 +271,10 @@ pub struct ChannelCounters {
     /// Connections refused from node ids the roster does not name, in one total.
     #[serde(default)]
     pub refused_strangers: u64,
+    /// How full the event list of each device is, this one's included, by did:key. An older epr
+    /// ignores this field.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub event_lists: BTreeMap<String, EventList>,
 }
 
 /// Which side of the fold boundary caused a failure.
@@ -400,8 +419,13 @@ pub struct StorePlace {
 pub struct DeviceHead {
     pub seq: u64,
     pub root: BlobCid,
-    /// The device's own clock when it announced, unix milliseconds. Display only.
+    /// The device's own clock when it announced, unix milliseconds. Compared only with the same
+    /// device's.
     pub at: u64,
+    /// The highest `at` of any head folded from it, when that is above this head's: its clock was
+    /// set back since. Absent in a table written before this field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub highest_at: Option<u64>,
     /// Its acknowledgement vector: for each device, the highest seq it has folded from it.
     pub folded: BTreeMap<String, u64>,
     /// This device's clock when the head was folded, unix milliseconds.
@@ -488,6 +512,46 @@ pub struct EvictedCrossingDropTotal {
 impl HeadTable {
     /// The table's file name inside the peer state dir.
     pub const FILE_NAME: &'static str = "heads.json";
+
+    /// Begin the list of unsettled devices in a table that has none, with every device it knows: the
+    /// numbers of an older table can agree and hide a doubt. Each answer then takes one out.
+    pub(crate) fn begin_unsettled(&mut self) {
+        if self.channel.unsettled.is_none() {
+            let known = self.devices.keys().chain(self.channel.advertised.keys());
+            self.channel.unsettled = Some(known.cloned().collect());
+        }
+    }
+
+    /// Forget the last head of every device `admitted` does not admit and mark it, returning their
+    /// did:keys. `own` is this device ([`crate::Channel::forget_unadmitted`]).
+    pub(crate) fn forget_unadmitted(
+        &mut self,
+        own: &str,
+        admitted: impl Fn(&str) -> bool,
+    ) -> Vec<String> {
+        let forgotten: Vec<String> = self
+            .devices
+            .keys()
+            .filter(|device| !admitted(device))
+            .cloned()
+            .collect();
+        self.channel
+            .event_lists
+            .retain(|device, _| device == own || admitted(device));
+        for device in &forgotten {
+            self.devices.remove(device);
+            self.doubt(device);
+        }
+        forgotten
+    }
+
+    /// Mark `device`: this device may lack a record of its until it is asked.
+    pub(crate) fn doubt(&mut self, device: &str) {
+        self.begin_unsettled();
+        if let Some(unsettled) = &mut self.channel.unsettled {
+            unsettled.insert(device.to_string());
+        }
+    }
 
     /// Count one distinct event refused by this device's crossing allow-list.
     pub fn record_crossing_drop(
@@ -829,5 +893,70 @@ fn merge_crossing_drops(target: &mut CrossingDrops, source: CrossingDrops) {
                 drop.last_seen = drop.last_seen.max(incoming.last_seen);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn numbers(rows: &[(&str, u64)], advertised: &[(&str, u64)]) -> HeadTable {
+        let mut table = HeadTable::default();
+        for (device, seq) in rows {
+            table.devices.insert(
+                device.to_string(),
+                DeviceHead {
+                    seq: *seq,
+                    root: BlobCid::compute(b"a root"),
+                    at: 1,
+                    highest_at: None,
+                    folded: BTreeMap::new(),
+                    folded_at: 1,
+                    events_folded: 0,
+                    nack: NackLeaf::default(),
+                    coverage: None,
+                },
+            );
+        }
+        for (device, seq) in advertised {
+            table.channel.advertised.insert(device.to_string(), *seq);
+        }
+        table
+    }
+
+    #[test]
+    fn a_table_without_the_list_begins_it_with_every_device_and_only_once() {
+        let mut table = numbers(
+            &[("same", 7), ("ahead", 7), ("unsaid", 7)],
+            &[("same", 7), ("ahead", 8), ("never folded", 3)],
+        );
+        let dir = tempfile::tempdir().expect("dir");
+        table.save(dir.path()).expect("saves");
+        let text = std::fs::read_to_string(dir.path().join(HeadTable::FILE_NAME)).expect("text");
+        assert!(!text.contains("unsettled"), "{text}");
+        assert_eq!(HeadTable::load(dir.path()).expect("loads"), table);
+
+        table.begin_unsettled();
+        let marked = ["ahead", "never folded", "same", "unsaid"].map(str::to_string);
+        assert_eq!(table.channel.unsettled, Some(BTreeSet::from(marked)));
+        table.save(dir.path()).expect("saves");
+        let mut table = HeadTable::load(dir.path()).expect("loads");
+        // A person took one out by hand, and it stays out.
+        let list = table.channel.unsettled.as_mut().expect("a list");
+        assert!(list.remove("ahead"));
+        table.save(dir.path()).expect("saves");
+        let mut table = HeadTable::load(dir.path()).expect("loads");
+        table.begin_unsettled();
+        let marked = ["never folded", "same", "unsaid"].map(str::to_string);
+        assert_eq!(table.channel.unsettled, Some(BTreeSet::from(marked)));
+    }
+
+    /// One mark in a table without the list does not hide that nobody else has confirmed.
+    #[test]
+    fn a_first_mark_marks_every_known_device() {
+        let mut table = numbers(&[("same", 7)], &[("same", 7)]);
+        table.doubt("another");
+        let marked = ["another", "same"].map(str::to_string);
+        assert_eq!(table.channel.unsettled, Some(BTreeSet::from(marked)));
     }
 }

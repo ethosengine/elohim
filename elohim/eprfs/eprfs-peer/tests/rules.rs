@@ -232,12 +232,17 @@ fn the_rules_digest_names_the_gate_semantics() {
     assert_eq!(GATE_SEMANTICS, 2);
     assert_eq!(
         digest.as_str(),
+        hex(br#"{"crosses":{},"floor":{"dev-landing@1":["grant-end","halt","unhalt"]},"steward":{"names":[],"prefixes":[]},"gate_semantics":2}"#)
+    );
+    // A binary from before the compiled floor shows another digest for the same policy.
+    assert_ne!(
+        digest.as_str(),
         hex(br#"{"crosses":{},"steward":{"names":[],"prefixes":[]},"gate_semantics":2}"#)
     );
     // The pre-K12 canonical form of the same policy had no such field.
     assert_ne!(
         digest.as_str(),
-        hex(br#"{"crosses":{},"steward":{"names":[],"prefixes":[]}}"#)
+        hex(br#"{"crosses":{},"floor":{"dev-landing@1":["grant-end","halt","unhalt"]},"steward":{"names":[],"prefixes":[]}}"#)
     );
     // A policy with no `berth.artifacts` section loads no serve policy: the gate refuses every
     // artifact, unlike a loaded empty list, which serves `self` records. They differ in the digest.
@@ -245,7 +250,7 @@ fn the_rules_digest_names_the_gate_semantics() {
     assert!(absent.serve_policy().is_none());
     assert_eq!(
         absent.digest().as_str(),
-        hex(br#"{"crosses":{},"steward":{"names":[],"prefixes":[]},"no_serve_policy":true,"gate_semantics":2}"#)
+        hex(br#"{"crosses":{},"floor":{"dev-landing@1":["grant-end","halt","unhalt"]},"steward":{"names":[],"prefixes":[]},"no_serve_policy":true,"gate_semantics":2}"#)
     );
     assert_ne!(absent.digest(), digest);
     // The field is present whether or not anything is served.
@@ -259,6 +264,6 @@ fn the_rules_digest_names_the_gate_semantics() {
     .digest();
     assert_eq!(
         serving.as_str(),
-        hex(br#"{"crosses":{},"steward":{"names":[],"prefixes":[]},"serves":{"mesh-build":["steward"]},"gate_semantics":2}"#)
+        hex(br#"{"crosses":{},"floor":{"dev-landing@1":["grant-end","halt","unhalt"]},"steward":{"names":[],"prefixes":[]},"serves":{"mesh-build":["steward"]},"gate_semantics":2}"#)
     );
 }

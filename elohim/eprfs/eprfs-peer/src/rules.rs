@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-use crate::allow::{CrossingAllowList, ShapedCanonical};
+use crate::allow::{CrossingAllowList, ShapedCanonical, LANDING_MEASURE, LANDING_STOP_KINDS};
 use crate::error::PeerError;
 use crate::serves::{ArtifactServeList, NO_SERVE_LIST};
 use crate::shape::ShapeRegistry;
@@ -116,8 +116,8 @@ impl Rules {
         self.serves.as_ref()
     }
 
-    /// The digest of only the crossing kinds, the steward-scoped resource names and prefixes, the
-    /// artifact serve grant and the gate's semantics version ([`GATE_SEMANTICS`]). An empty grant
+    /// The digest of only the crossing kinds, the kinds no policy can withhold, the
+    /// steward-scoped resource names and prefixes, the artifact serve grant and the gate's semantics version ([`GATE_SEMANTICS`]). An empty grant
     /// is left out of the canonical form, so a policy that serves nothing keeps the digest of
     /// the same policy before the grant existed, under the same gate.
     pub fn digest(&self) -> RulesDigest {
@@ -130,6 +130,9 @@ impl Rules {
         #[derive(Serialize)]
         struct Canonical<'a> {
             crosses: &'a BTreeMap<String, BTreeSet<String>>,
+            // The kinds that cross whatever the policy says. A binary from before the floor has no
+            // such field, so it never shows the digest of one that carries a stop.
+            floor: BTreeMap<&'a str, BTreeSet<&'a str>>,
             // Left out when empty, so a policy with no shaped measure keeps its digest.
             #[serde(skip_serializing_if = "BTreeMap::is_empty")]
             shaped: BTreeMap<String, ShapedCanonical>,
@@ -147,6 +150,7 @@ impl Rules {
 
         let canonical = Canonical {
             crosses: self.allow.crosses(),
+            floor: BTreeMap::from([(LANDING_MEASURE, BTreeSet::from(LANDING_STOP_KINDS))]),
             shaped: self.allow.shaped_canonical(),
             steward: Steward {
                 names: self.scope.names(),

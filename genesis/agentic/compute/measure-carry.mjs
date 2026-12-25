@@ -137,7 +137,11 @@ export function judgeRow(row, claim, miss, admit) {
     const why = answer.admit === true ? `admitted as ${answer.reason}, not under the grant` : answer.reason;
     return { refused: `the grant check answered ${why}${answer.detail ? `: ${oneLine(answer.detail)}` : ''}`, final: answer.admit === true || FINAL_REFUSALS.has(answer.reason) };
   }
-  // No signed grant, so only the time ties the row to this claim. Such a row never counts.
+  // No signed grant, so only the time ties the row to this claim. Such a row never counts as a green.
+  // A red with no usable time (a red that kept an earlier green has none) is taken as this claim's:
+  // if it was an older one, the cost is one run here.
+  const timeless = !Number.isFinite(Date.parse(row.observedAt));
+  if (row.success !== true && timeless) return { refused: 'it reported a red', final: true, red: true };
   if (!(Date.parse(row.observedAt) >= Math.floor(claim.at / 1000) * 1000)) return null;
   if (row.success !== true) return { refused: 'it reported a red', final: true, red: true };
   return { refused: `its green has no verified grant signature${row.underGrantRefused ? `: ${oneLine(row.underGrantRefused)}` : ''}`, final: true };
@@ -260,6 +264,7 @@ async function ask({ project, seconds, waitS, io, say, own }) {
   const notPosted = why => ({ kind: 'not-carried', reason: `the request could not be posted: ${why}` });
   if (found.why) return { commit: found.commit ?? null, outcome: notPosted(found.why) };
   const { commit, ref } = found;
+  own.commit = commit;
   const { closure, error } = io.closure(project, commit);
   if (!closure) return { commit, outcome: notPosted(error || 'no closure key') };
   const older = io.verdicts(project, closure);
@@ -301,8 +306,9 @@ export async function measure(feature, { env = process.env, io = liveIo({ env })
   try {
     result = await ask({ ...row, waitS, io, say: out, own });
   } catch (error) {
-    result = { commit: null, outcome: { kind: 'not-carried', reason: `asking failed: ${oneLine(error)}` } };
-    try { result.commit = io.target(row.project).commit ?? null; } catch { /* the working tree is measured */ }
+    // HEAD may have moved while this waited: the run here is of the commit that was asked about.
+    result = { commit: own.commit ?? null, outcome: { kind: 'not-carried', reason: `asking failed: ${oneLine(error)}` } };
+    if (!own.commit) try { result.commit = io.target(row.project).commit ?? null; } catch { /* the working tree is measured */ }
   }
   if (own.intent) {
     try { io.withdraw(own.intent, 'the measurement is over'); } catch (error) { out(`the request was not withdrawn: ${oneLine(error)}`); }

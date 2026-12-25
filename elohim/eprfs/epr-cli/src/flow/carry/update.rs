@@ -12,7 +12,11 @@
 //!
 //! The checks run in a fixed order and the first that fails decides:
 //!
-//! 1. this workspace stands on its roster, and the roster admits the signer;
+//! 1. this workspace stands on its roster; no stop on peer landing stands ([`super::halt`]), and
+//!    this device can tell: its head table names the served store, nothing an admitted device sent
+//!    is known to be unreadable here, each admitted device that was heard has said that the root
+//!    folded here is its latest (or is the exception below), and the log still holds
+//!    this device's own records; and the roster admits the signer;
 //! 2. the ref is a branch other than `dev` and `main`;
 //! 3. nothing this device has heard ends the grant: no void names it, no grant `Cite` recorded here
 //!    or folded from an admitted device says it is revoked by now, and, where this device holds the
@@ -37,8 +41,25 @@
 //! A signer equal to the receiver is refused: the question is about a sibling, this device's own
 //! records name no folding device, and the head table has no entry for this device to be complete.
 //!
-//! What an admission does not say:
+//! An admission says `halts: "clear"`, and a caller requires it, so that an `epr` from before the stop
+//! cannot stand in for this one. No refusal says it. `notHeard` names each admitted device that is
+//! silent now, and `notAdmitted` each device in the head table that the roster does not admit; only a
+//! silent signer refuses.
 //!
+//! What an admission does not say. While the first of these stands, no live ref may rely on this answer
+//! alone:
+//!
+//! - A device whose own log lost a stop still confirms its latest root, which lacks that stop, so the
+//!   stop can be missed here. So can one of any device after this device's own head table was lost or
+//!   put back from an older copy.
+//! - A device that a person took out of the list of unconfirmed devices counts as confirmed and may
+//!   never have answered.
+//! - A stop pulled on a silent device is not known here until that device is next heard.
+//! - A signer that lost its head table and whose clock now reads earlier is not noticed by checks 3 to 7
+//!   until it has announced further. The stop's check notices it at its first head.
+//! - A log replaced by another that holds as many records from a device below the same offset reads as
+//!   the same log until that device's root moves.
+//! - A lost own log is found only while one of the last 1,024 announced roots names it.
 //! - The grant `Cite` is the signer's own statement, authenticated only by the channel it was folded
 //!   from. A grant the signer states for itself, with no Commitment behind it, admits; no live ref
 //!   may rely on this answer while that holds.
@@ -59,11 +80,10 @@
 //! - Only carrier records under the green's own grant are held against it. A failed run the signer's
 //!   carrier recorded for the same candidate under another grant, or under none, does not refuse a
 //!   green that agrees with its own record; a red verdict from that run does.
-//! - Completeness has no age. If the signer's newer announcements never reach this device, the last
-//!   head it did fold still reads as complete, however old, and a void, revocation or red since then
-//!   is missed.
-//! - Completeness is asked of the signer alone. A void, revocation or red that another device
-//!   recorded, and this one refused or has not folded yet, is not reported.
+//! - The signer's view is complete up to the last head of its that reached this device, which may be as
+//!   old as the policy's `freshness_s`. A void, revocation or red since then is missed.
+//! - Of the other devices only what was heard is asked about. A void, revocation or red that a
+//!   silent one recorded is not reported.
 //! - Only the ref's name is judged. Where that name is a symbolic ref in the receiving repository, the
 //!   branch it points to is the one that moves, `dev` or `main` included, and this answer does not
 //!   notice. A caller resolves and refuses symbolic refs itself before it moves anything.
@@ -79,19 +99,19 @@ use std::process::ExitCode;
 use chrono::{DateTime, Utc};
 use cid::Cid;
 use elohim_epr_rea::{FlowEvent, FlowRecord};
-use eprfs_peer::DeviceHead;
 use serde::Serialize;
 
 use super::admit::{
     carrier, covers_project, env_values, folded_reading, grant_cites, stamp, AdmitRequest, Class,
     Failures, VerdictSource, GATE_VERDICT_MEASURE, HEADS_PREFIX, SHARED_BRANCHES, WINDOW_CHECK,
 };
-use super::grant::{grant_is_voided, inspect_grant, one_slot, read_records, GrantCheckBasis};
-use super::DeviceFold;
+use super::grant::{grant_is_voided, inspect_grant, one_slot, GrantCheckBasis};
+use super::{halt, DeviceFold};
 use crate::artifact::gate_produce::is_measure;
 use crate::artifact::gate_use::drawable;
 use crate::covenant::glob_matches;
 use crate::flow::note::{MEASURE_SLOT_PREFIX, REASON_SLOT_PREFIX};
+use crate::flow::station_crossing::local_records;
 use crate::flow::{flag_hint, intend, parse_global, FlowError, FlowResult, ADMIT_UPDATE_USAGE};
 use crate::peer::signed_build::{self, SignedBuildClaim};
 use crate::peer::verdict_derivation::{judge, DerivationClaim, VerifiedDerivation};
@@ -104,6 +124,10 @@ pub(crate) enum UpdateReason {
     Admitted,
     /// This workspace stands on no roster, so it can admit no device.
     NotADevice,
+    /// A stop on peer landing stands, whoever pulled it.
+    LandingHalted,
+    /// No stop is known, and something this device cannot read could be one.
+    HaltViewUnknown,
     /// The roster does not admit the signer now, or the signer is this device itself.
     SignerNotAdmitted,
     /// This device refused or quarantined a record of the signer's, or has not folded the last
@@ -182,6 +206,10 @@ pub(crate) struct UpdateRequest<'a> {
     /// When this device last folded the signer's head, unix milliseconds on this device's clock;
     /// `None` when its view of the signer is not complete.
     pub signer_folded_at: Option<u64>,
+    /// The stops that stand, by the whole log. The `records` judged beside them lack the station
+    /// envelopes, and a malformed stop can look like one.
+    pub halts: &'a [halt::Halt],
+    pub halt_view: &'a halt::View,
     pub clauses: ClauseReading,
     pub now: DateTime<Utc>,
 }
@@ -206,6 +234,13 @@ pub(crate) struct UpdateDecision {
     pub basis: Option<Basis>,
     /// The failed checks when refused; empty when admitted.
     pub checks: Vec<String>,
+    /// `clear` on an admission, which no standing or unknown stop allows; absent on every refusal.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub halts: Option<&'static str>,
+    /// The admitted devices that are silent now, whose stops may not be known here.
+    pub not_heard: Vec<halt::NotHeard>,
+    /// The devices in the head table that the roster does not admit.
+    pub not_admitted: Vec<String>,
 }
 
 impl UpdateDecision {
@@ -219,6 +254,8 @@ impl UpdateDecision {
         } else {
             println!("refused: {reason} ({})", self.checks.join("; "));
         }
+        halt::print_not_heard(&self.not_heard);
+        halt::print_not_admitted(&self.not_admitted);
     }
 }
 
@@ -229,7 +266,8 @@ fn refusal(reason: UpdateReason, check: &str) -> Refusal {
     (reason, vec![check.to_string()])
 }
 
-/// Answer one update question from `records`, this device's flow log. Pure over its inputs.
+/// Answer one update question from `records`, this device's flow log without its station
+/// envelopes. Pure over its inputs.
 pub(crate) fn admit_update(
     records: &[(Cid, FlowRecord)],
     request: &UpdateRequest<'_>,
@@ -251,7 +289,39 @@ pub(crate) fn admit_update(
         as_of: stamp(request.now),
         basis,
         checks,
+        halts: basis.is_some().then_some("clear"),
+        not_heard: request.halt_view.not_heard.clone(),
+        not_admitted: request.halt_view.not_admitted.clone(),
     }
+}
+
+/// No stop on peer landing stands, and this device can tell. A known one is reported first.
+fn no_halt_stands(standing: &[halt::Halt], view: &halt::View) -> Result<(), Refusal> {
+    if !standing.is_empty() {
+        let checks = standing.iter().map(|halt| {
+            format!(
+                "no stop on peer landing stands ({} on {}: {}{})",
+                halt.cid,
+                halt::named(halt.device.as_deref()),
+                halt.why,
+                halt.why_not_lifted()
+                    .map(|why| format!("; {why}"))
+                    .unwrap_or_default()
+            )
+        });
+        return Err((UpdateReason::LandingHalted, checks.collect()));
+    }
+    if !view.unknown.is_empty() {
+        let checks = view.unknown.iter().map(|unknown| {
+            format!(
+                "whether a stop on peer landing stands is known ({}: {})",
+                halt::named(unknown.device.as_deref()),
+                unknown.cause
+            )
+        });
+        return Err((UpdateReason::HaltViewUnknown, checks.collect()));
+    }
+    Ok(())
 }
 
 fn decide(records: &[(Cid, FlowRecord)], request: &UpdateRequest<'_>) -> Result<Basis, Refusal> {
@@ -261,6 +331,7 @@ fn decide(records: &[(Cid, FlowRecord)], request: &UpdateRequest<'_>) -> Result<
             "this workspace stands on its roster",
         ));
     };
+    no_halt_stands(request.halts, request.halt_view)?;
     if !(request.admits)(request.signer) {
         return Err(refusal(
             UpdateReason::SignerNotAdmitted,
@@ -341,7 +412,7 @@ fn grant_stands(
 }
 
 /// The signer is a sibling whose latest announced head this device has folded whole, by a clock
-/// that has not gone back since.
+/// that has not gone back since, and it is not silent now.
 fn signer_is_in_view(request: &UpdateRequest<'_>, me: &str) -> Result<(), Refusal> {
     if request.signer == me {
         return Err(refusal(
@@ -361,6 +432,17 @@ fn signer_is_in_view(request: &UpdateRequest<'_>, me: &str) -> Result<(), Refusa
         return Err(refusal(
             UpdateReason::ClockBehindFold,
             "this device's clock is not behind its last fold from the signer",
+        ));
+    }
+    if request
+        .halt_view
+        .not_heard
+        .iter()
+        .any(|silent| silent.device == request.signer)
+    {
+        return Err(refusal(
+            UpdateReason::SignerViewIncomplete,
+            "the signer is not silent: a head of its was folded here of late",
         ));
     }
     Ok(())
@@ -736,7 +818,7 @@ fn read_clauses(
 /// The served fold, or an error where the head table cannot be read. A missing table loads as an
 /// empty one, so `None` is a table that could not be read. The fold then falls back to the caller's
 /// checkout, whose log and roster may be older than the served store's.
-fn read_fold(root: &Path) -> FlowResult<DeviceFold> {
+pub(super) fn read_fold(root: &Path) -> FlowResult<DeviceFold> {
     let fold = DeviceFold::read(root);
     if fold.heads.is_none() {
         return Err(FlowError::Unavailable(
@@ -748,12 +830,49 @@ fn read_fold(root: &Path) -> FlowResult<DeviceFold> {
 }
 
 /// When the signer's head was last folded, if the view of it was complete on both sides of the log
-/// read and names one channel root; `None` otherwise. A head whose root moved between the two may
-/// have been folded in part when the log was read, a green before the red beside it. A head announced
-/// again on an unchanged root names the same events, so it is no reason to refuse.
-fn unmoved(before: Option<&DeviceHead>, after: Option<&DeviceHead>) -> Option<u64> {
-    let (before, after) = (before?, after?);
-    (before.root == after.root).then_some(after.folded_at)
+/// read, over one store, and names one channel root; `None` otherwise. A head whose root moved
+/// between the two may have been folded in part when the log was read, a green before the red beside
+/// it. A head announced again on an unchanged root names the same events, so it is no reason to
+/// refuse.
+fn unmoved(before: &DeviceFold, after: &DeviceFold, signer: &str) -> Option<u64> {
+    let (first, last) = (before.station_head(signer)?, after.station_head(signer)?);
+    (before.root == after.root && first.root == last.root).then_some(last.folded_at)
+}
+
+/// The head table, read a last time, and then the clock. In this order and once: every record is
+/// older than the time of the answer, and a device cannot be silent for one part of the answer and
+/// heard for another.
+pub(super) fn last_look(
+    read: impl FnOnce() -> FlowResult<DeviceFold>,
+    clock: impl FnOnce() -> DateTime<Utc>,
+) -> FlowResult<(DeviceFold, DateTime<Utc>)> {
+    let fold = read()?;
+    Ok((fold, clock()))
+}
+
+/// Whether a head was heard, folded, confirmed, refused or announced, or the served store, the roster
+/// or the silence limit changed, between the two reads. An announcement of an unchanged root counts
+/// too: asking again costs less than telling it apart.
+pub(super) fn heads_moved(first: &DeviceFold, last: &DeviceFold) -> bool {
+    let read = |fold: &DeviceFold| {
+        let heads = fold.heads.clone().map(|heads| {
+            (
+                heads.store,
+                heads.devices,
+                heads.channel.advertised,
+                heads.channel.unsettled,
+                heads.nacks,
+                heads.own_log,
+            )
+        });
+        (
+            heads,
+            fold.admission.clone(),
+            fold.me.clone(),
+            fold.freshness_s,
+        )
+    };
+    read(first) != read(last)
 }
 
 /// `epr flow carry admit-update`. The clock is read last, after every record it is held against.
@@ -761,18 +880,26 @@ pub(in crate::flow) fn run(args: &[String]) -> FlowResult<ExitCode> {
     let (global, rest) = parse_global(args)?;
     let options = Options::parse(&rest)?;
     let before = read_fold(&global.root)?;
-    let records = read_records(&before.root)?;
-    let clauses = read_clauses(&before.root, &records, &options.grant, before.me.as_deref())?;
+    let mut log = halt::read_log(&before.root)?;
     // Read again: the daemon folds while this runs, and the roster may have changed too.
     let fold = read_fold(&global.root)?;
-    let signer_folded_at = (fold.root == before.root)
-        .then(|| {
-            unmoved(
-                before.station_head(options.signer),
-                fold.station_head(options.signer),
-            )
-        })
-        .flatten();
+    let signer_folded_at = unmoved(&before, &fold, options.signer);
+    // The stop is asked of the second table and of the log read after it, so one that arrived
+    // meanwhile counts. If that table names another store, `unmoved` has refused the signer.
+    halt::read_on(&before.root, &mut log)?;
+    let records = local_records(
+        log.records
+            .iter()
+            .map(|(_, cid, record)| (*cid, record.clone()))
+            .collect(),
+    );
+    let clauses = read_clauses(&before.root, &records, &options.grant, fold.me.as_deref())?;
+    let (last, now) = last_look(|| read_fold(&global.root), Utc::now)?;
+    let (halts, mut halt_view) = halt::reading(&fold, &log, &halt::indexed(&log), now);
+    // A head heard since that table was read may carry a stop that neither read holds.
+    if heads_moved(&fold, &last) {
+        halt_view.moved();
+    }
     let decision = admit_update(
         &records,
         &UpdateRequest {
@@ -785,8 +912,10 @@ pub(in crate::flow) fn run(args: &[String]) -> FlowResult<ExitCode> {
             me: fold.me.as_deref(),
             admits: &|device: &str| fold.admits(device),
             signer_folded_at,
+            halts: &halts,
+            halt_view: &halt_view,
             clauses,
-            now: Utc::now(),
+            now,
         },
     );
     if global.json {
@@ -803,8 +932,11 @@ pub(in crate::flow) fn run(args: &[String]) -> FlowResult<ExitCode> {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
     use chrono::TimeDelta;
     use elohim_epr_rea::{atom_cid, AgentRef, Magnitude, ReaVerb};
+    use eprfs_peer::DeviceHead;
     use serde_json::json;
 
     use super::*;
@@ -930,6 +1062,8 @@ mod tests {
                 me: Some(RECEIVER),
                 admits: &|device: &str| device == SIGNER || device == SIBLING,
                 signer_folded_at,
+                halts: &[],
+                halt_view: &halt::View::default(),
                 clauses,
                 now,
             },
@@ -1100,6 +1234,8 @@ mod tests {
                 me: Some(RECEIVER),
                 admits: &|device: &str| device == SIGNER,
                 signer_folded_at: Some(0),
+                halts: &[],
+                halt_view: &halt::View::default(),
                 clauses: ClauseReading::NotHeld,
                 now: at("11"),
             },
@@ -1164,6 +1300,28 @@ mod tests {
         }
     }
 
+    /// A head folded between the clock and the table would be later than the answer.
+    #[test]
+    fn the_clock_is_read_after_the_last_look_at_the_table() {
+        let looked = std::cell::Cell::new(false);
+        let read = || {
+            looked.set(true);
+            Ok(DeviceFold {
+                root: "/served".into(),
+                me: None,
+                admission: None,
+                heads: None,
+                freshness_s: None,
+                max_skew_s: None,
+            })
+        };
+        let clock = || {
+            assert!(looked.get(), "the clock was read first");
+            at("11")
+        };
+        assert_eq!(last_look(read, clock).unwrap().1, at("11"));
+    }
+
     /// The daemon may fold part of the signer's next head while the log is read.
     #[test]
     fn a_view_that_moved_while_the_log_was_read_is_not_complete() {
@@ -1171,14 +1329,54 @@ mod tests {
             seq,
             root: eprfs_core::BlobCid::compute(root),
             at: 1,
+            highest_at: None,
             folded: BTreeMap::new(),
             folded_at,
             events_folded: 1,
             nack: eprfs_peer::NackLeaf::default(),
             coverage: None,
         };
+        // A fold of the store at `root`, with `head` the last one heard from the signer.
+        let fold = |root: &str, head: Option<&DeviceHead>| {
+            let mut heads = eprfs_peer::HeadTable::default();
+            if let Some(head) = head {
+                heads.channel.advertised.insert(SIGNER.into(), head.seq);
+                heads.devices.insert(SIGNER.into(), head.clone());
+            }
+            DeviceFold {
+                root: root.into(),
+                me: None,
+                admission: None,
+                heads: Some(heads),
+                freshness_s: None,
+                max_skew_s: None,
+            }
+        };
+        let unmoved = |before, after| {
+            super::unmoved(&fold("/served", before), &fold("/served", after), SIGNER)
+        };
         let first = head(7, b"one root", 100);
         assert_eq!(unmoved(Some(&first), Some(&first)), Some(100));
+        // The daemon serves another store by the second read: its log was not the one read.
+        let (here, there) = (fold("/served", Some(&first)), fold("/other", Some(&first)));
+        assert_eq!(super::unmoved(&here, &there, SIGNER), None);
+        // A head heard and not folded yet is what a stop arrives in.
+        let mut heard = fold("/served", Some(&first));
+        assert!(!heads_moved(&here, &heard));
+        let table = heard.heads.as_mut().unwrap();
+        table.channel.advertised.insert(SIGNER.into(), 8);
+        assert!(heads_moved(&here, &heard));
+        // A device marked meanwhile may lack a stop here, whatever its number.
+        let mut marked = fold("/served", Some(&first));
+        let table = marked.heads.as_mut().unwrap();
+        table.channel.unsettled = Some(BTreeSet::from([SIGNER.to_string()]));
+        assert!(heads_moved(&here, &marked));
+        let mut other = fold("/served", Some(&first));
+        other.me = Some("did:key:another".into());
+        assert!(heads_moved(&here, &other));
+        let mut other = fold("/served", Some(&first));
+        other.freshness_s = Some(1);
+        assert!(heads_moved(&here, &other));
         // Announced again on the same root: the same events, folded later.
         let again = head(8, b"one root", 200);
         assert_eq!(unmoved(Some(&first), Some(&again)), Some(200));

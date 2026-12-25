@@ -53,6 +53,7 @@ mod connections;
 mod daemon;
 mod endpoint;
 mod error;
+mod event_list;
 mod family;
 mod fetch;
 mod fold;
@@ -76,7 +77,8 @@ mod transport_store;
 
 pub use admission::{roster_rows_from_file, Admission};
 pub use allow::{
-    slots, via_device, CrossingAllowList, WithheldCrossing, KIND_SLOT, MEASURE_SLOT, VIA_SLOT,
+    slots, via_device, CrossingAllowList, WithheldCrossing, KIND_SLOT, LANDING_MEASURE,
+    LANDING_STOP_KINDS, MEASURE_SLOT, VIA_SLOT,
 };
 pub use announce::{
     topic_for, Channel, HeadVerdict, ANNOUNCE_DEBOUNCE, REANNOUNCE_EVERY, TOPIC_PREFIX,
@@ -104,6 +106,7 @@ pub use daemon::{
 pub use endpoint::{bind, bind_on, peer_from_arg, relay_from_env, relay_from_value, RELAY_ENV};
 pub use eprfs_storage::{TierBlobChunk, TierBlobStreamDraw};
 pub use error::PeerError;
+pub use event_list::{EventList, Pace};
 pub use family::{family_variants, Requires, RequiresClaim, Variant};
 pub use fetch::{
     ensure_queue_dir, fetch_artifact, fetch_artifact_until, fetch_authorized_until,

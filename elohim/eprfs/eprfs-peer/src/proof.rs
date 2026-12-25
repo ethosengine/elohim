@@ -27,6 +27,8 @@ pub(crate) struct VerifiedEventsNode {
     pub(crate) cid: BlobCid,
     /// The directory's canonical entries.
     pub(crate) entries: Vec<TreeEntry>,
+    /// The encoded size of the node, in bytes.
+    pub(crate) bytes: usize,
 }
 
 /// The result of applying a supported diff to a verified events node.
@@ -162,12 +164,13 @@ pub(crate) fn recompute_events_node(
         }
     }
     let node = TreeNode::new(entries).ok()?;
-    let (cid, _) = encode_tree(&node, tree).ok()?;
+    let (cid, bytes) = encode_tree(&node, tree).ok()?;
     Some(RecomputedEventsNode {
         node: VerifiedEventsNode {
             root: new_root.clone(),
             cid,
             entries: node.entries,
+            bytes: bytes.len(),
         },
         added,
     })
@@ -181,6 +184,16 @@ pub(crate) fn cached_events_node(root: &BlobCid) -> Option<VerifiedEventsNode> {
         .iter()
         .find(|node| node.root == *root)
         .cloned()
+}
+
+/// How many events the list verified for exactly `root` holds, and its encoded bytes.
+pub(crate) fn verified_list_size(root: &BlobCid) -> Option<(u64, u64)> {
+    let cache = verified_events_cache().lock().ok()?;
+    let node = cache.iter().find(|node| node.root == *root)?;
+    Some((
+        u64::try_from(node.entries.len()).ok()?,
+        u64::try_from(node.bytes).ok()?,
+    ))
 }
 
 /// Retain `node` for later diff recomputation, evicting the oldest distinct root at the bound.

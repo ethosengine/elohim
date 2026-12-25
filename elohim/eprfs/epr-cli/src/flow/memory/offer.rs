@@ -29,7 +29,7 @@ use elohim_epr_rea::{atom_cid, FlowRecord, Intent, OfferDeclaration, OfferDocume
 use eprfs_agent::memory::{requires_non_fixture_stewards, Affiliation, AffiliationStanding};
 use serde::Serialize;
 
-use super::validation::{validated_at, Reader};
+use super::validation::{validated_at, Governance, Reader};
 use super::{refused, steward_approval};
 use crate::flow::{FlowError, FlowResult};
 
@@ -110,6 +110,20 @@ impl OfferStanding {
             ),
         }
     }
+}
+
+/// The collective that tends `path` (a directory or a file under `root`), with its stewards: the
+/// nearest declaration walking up, verified as every other reader verifies it.
+pub(crate) fn tending_collective(root: &Path, path: &str) -> FlowResult<Governance> {
+    let mut reader = Reader::new(root)?;
+    // A path here is never empty, so the root is named by its own declaration.
+    let path = if path.is_empty() {
+        super::COLLECTIVE_PATH
+    } else {
+        path
+    };
+    let declaration = reader.nearest_declaration(path)?;
+    reader.governance(&declaration)
 }
 
 fn slot(classified_as: &[String], value: &str) -> bool {
