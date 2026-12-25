@@ -436,6 +436,10 @@ waiting take no berth lease and read no household. Two features are listed.
 - a carrier with no running household declines, and the `Declined` line says what is missing;
 - a run on this device first asks its own household, then holds the `mesh` lease for the run. With no
   household it ends with exit 1, and with a busy one with exit 3 and the holder's name.
+- `just mesh start` leaves the `mesh` lease with the session that started the household. A carrier is refused
+  under any other holder, so give it back once the household runs: `berth release mesh --session <own>`;
+- the check compares libp2p IDs. A household on `dual` or `libp2p` answers; one on `iroh` alone reads as not
+  connected.
 
 `just measure <feature-path> --on jessica|adam [--gap <id>]` sends one feature to a household
 provider as a stage and returns immediately. `--on jessica` is a same-host run: jessica is a guest on

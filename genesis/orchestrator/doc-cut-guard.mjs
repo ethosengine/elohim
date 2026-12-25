@@ -12,8 +12,9 @@
 // count at the pushed tip is under half its count at the base AND at least 100 lines fewer. Scope:
 // `.md`, `.feature`, `.yaml`, `.yml`, except generated files (genesis/manifests/habits.yaml and
 // any path the pushed tip's root .gitattributes marks linguist-generated). A deleted file does not
-// trip it. A renamed file is compared with its old path where git pairs them at 20% similarity;
-// a rename git cannot pair reads as a delete plus an add, which is not seen.
+// trip it, and an added one has no earlier length. A renamed file is compared with its old path
+// where git pairs them at 20% similarity; a rename git cannot pair reads as a delete plus an add,
+// which is not seen.
 //
 // CLEARED BY. A pushed commit that touches that file (old or new path) carries `[doc:cut]`. A
 // reason beside it is asked for and not checked. A clear check adds no row; a declared cut adds one
@@ -150,7 +151,7 @@ export function failureRows({ error, deploying, target = null }) {
 /** Rows for one base..tip comparison. `deploying` decides REFUSED or WARN. */
 export function judgeRange({ root, base, tip, target, deploying, spawn = spawnSync }) {
   try {
-    const stat = parseNumstat(git(spawn, root, ['diff', '--numstat', '-z', '-M20%', '--diff-filter=d', '--ignore-submodules=none', '--no-relative', '--no-ext-diff', '--no-color', base, tip]));
+    const stat = parseNumstat(git(spawn, root, ['diff', '--numstat', '-z', '-M20%', '--diff-filter=ad', '--ignore-submodules=none', '--no-relative', '--no-ext-diff', '--no-color', base, tip]));
     const candidates = stat.filter(f => f.removed > MIN_REMOVED - 1 && SCOPE.test(f.path) && !GENERATED.includes(f.path));
     if (!candidates.length) return [];
     let attrs = '';

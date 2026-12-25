@@ -139,6 +139,8 @@ test('a document that Git takes for binary is counted all the same', (t) => {
   assert.match(git('diff', '--numstat', base, cut), /^-\t-\t.*items\.md$/m);
   assert.deepEqual(why(cut), [['REFUSED', 'falls from 1,500 to 1 lines']]);
   assert.deepEqual(why(commit({ [BACKLOG]: `${doc(1500)}\0` }, 'one byte more')), []);
+  // A document that the destination does not hold cannot be cut, whatever Git takes it for.
+  assert.deepEqual(why(commit({ 'genesis/data/timeline/backlog/new.md': 'one line\0\n' }, 'docs: a new one')), []);
   // An attribute of the checkout that hides a document from the difference hides no cut.
   assert.deepEqual(why(commit({ [BACKLOG]: 'x\n', '.gitattributes': '*.md -diff\n' }, 'docs: tidy')), [['REFUSED', 'falls from 1,500 to 1 lines']]);
 });
