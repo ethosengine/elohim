@@ -2731,3 +2731,55 @@ async fn a_part_that_does_not_come_in_time_leaves_the_events_found_before_it() {
     a.close().await;
     router.shutdown().await.expect("shutdown");
 }
+
+/// The list of a part is held in memory only until its root is folded whole.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_whole_fold_drops_the_part_lists_it_read() {
+    let h = household();
+    let store = Arc::new(SplitStore::default());
+    let log: Vec<FlowEvent> = (0..4)
+        .map(|n| berth_event("claim", "part-dropped", "sb", &format!("{n}.0")))
+        .collect();
+    let root = store.serve(&Split::of(&log[..2], &[&log[2..]]));
+    let (router, addr) = serve_tier(&h, store.clone()).await;
+    let a = bind(&h.key_a, None, vec![]).await.expect("bind A");
+    let checkout = Checkout::new();
+    let state = tempfile::tempdir().expect("state");
+    let flow = checkout.store();
+    let (allow, tree) = (allow(), TreeLimits::default());
+    let fold = || {
+        fold_root_planned(
+            &a,
+            addr.clone(),
+            FoldTarget {
+                device: &h.b.did,
+                since: None,
+                root: &root,
+                admission: None,
+                reader: FoldReader {
+                    device: &h.a.did,
+                    state_dir: state.path(),
+                },
+            },
+            &flow,
+            &allow,
+            &tree,
+            FoldPlan {
+                limits: FoldLimits::default(),
+                known: None,
+                deadline: None,
+            },
+        )
+    };
+    let report = fold().await.expect("folds");
+    assert!(report.complete);
+    assert_eq!(report.outcome.appended, 4);
+
+    // A second fold from nothing would find a list that is still held, and be complete.
+    store.lose(&store.list(&log[2..]).expect("a part"));
+    let report = fold().await.expect("folds");
+    assert!(!report.complete && report.parts_unread.is_some());
+
+    a.close().await;
+    router.shutdown().await.expect("shutdown");
+}
