@@ -1,31 +1,73 @@
-# Doorway Manifests
+# Doorway deployment manifests
 
-Doorway is the agency on-ramp — separate from the P2P StatefulSet, it provides five services in one Deployment:
+**None of the five Doorway configurations here is ready to enforce
+delegated writes for Eclipse Che.** All five set `DEV_MODE` to `"true"`.
+If you are reviewing a candidate, check the manifest and the storage
+node it uses before enabling Che access.
 
-1. **DNS/TLS gateway** — stateless HTTP/WebSocket routing
-2. **Bootstrap/Signal** — agent discovery + WebRTC relay for the DHT
-3. **Projection cache** — serves DHT content via REST API
-4. **Identity host** — custodial agent keys for users transitioning from web2 to P2P
-5. **Recovery registrar** — relationship-based identity recovery contracts
+| Manifest | What to check |
+| --- | --- |
+| `alpha.yaml`, `alpha-b.yaml` | Both observe authorization decisions. A denied decision in the log can still accompany a forwarded write. |
+| `staging.yaml`, `prod.yaml` | Both enable development mode despite the warning in the alpha configuration. |
+| `staging-read.yaml` | The read replicas also enable development mode. |
 
-Connects to the edgenode StatefulSet via ClusterIP service for conductor and storage access.
-Scaling is via the conductor pool behind doorway, not doorway replicas.
+These files describe the intended deployments. Check separate deployment
+evidence to establish what a running instance uses.
 
-See `doorway/SCALING.md` for the full scaling model (graduation flywheel, conductor pool, human topology).
+## Follow a Che write
 
-## Che-facing keyless peer-client posture (deploy-posture honesty gate)
+The [keyless Che client](../../../docs/superpowers/specs/2026-06-26-che-keyless-governed-peer-client-design.md)
+uses a portal JWT to identify the caller when it asks Doorway to distribute
+shards. The workspace holds no signing key. Doorway needs to verify the
+token and check that the caller still has permission to act.
 
-The keyless Eclipse Che peer-client (`genesis/docs/superpowers/specs/2026-06-26-che-keyless-governed-peer-client-design.md`, Slice 1) drives `distribute_shards` on the live mesh **through a doorway** carrying only a portal JWT — no on-device key. That governance spine is only honest if the doorway it drives runs a coherent, non-dev posture. A **Che-facing** doorway deploy MUST set:
+For `POST /db/content` and `POST /db/content/bulk`, Doorway asks storage
+to authorize the operation through `POST /api/v1/authorize-operation`.
+In enforcement mode, a missing or revoked `delegates-compute` commitment
+returns 403. If a legitimate write fails, check that the commitment covers
+this caller and operation on the storage node behind this Doorway.
 
-| Env | Required value | Why |
-|-----|----------------|-----|
-| `CHE_FACING` | `1` | Arms the boot-refusal below. |
-| `DELEGATES_COMPUTE_OP_GATE` | `enforce` | `POST /db/content` + `/db/content/bulk` are gated per-request (fail-closed) by storage's `POST /api/v1/authorize-operation`; a revoked/absent `delegates-compute` commitment → 403. |
-| `DEV_MODE` | unset / `false` | `DEV_MODE=true` disables auth and forces JWT passthrough (`config.rs::jwt_secret` → `dev-only-insecure-secret`), which would make the whole gate theater. |
-| `JWT_SECRET` | present, **≥32 chars** | The credential carrier is the portal JWT; a weak/absent secret defeats performer-binding. |
-| `ALLOW_SEED_SHARD_MANIFEST` | unset | Governed lighting only — never hand-seed shard manifests on a Che-facing node. |
-| `ALLOW_SEED_DELEGATES_COMPUTE` | `1` **only** on the dogfood node that intentionally seeds the Matthew→Che self-contract; unset on any production-class node | The flag IS the dev/prod boundary (the `seed_shard_manifest` honesty model). |
+## Review the startup settings
 
-**Runtime enforcement is already wired** — not a documentation promise. `doorway-service/src/config.rs::Args::validate()` (the `che_facing` block) **refuses to boot** on any incoherent combination: `CHE_FACING=1` with the gate not `enforce`, with `DEV_MODE=true`, or with a missing/`<32`-char `JWT_SECRET`. An incoherent Che-facing deploy fails fast at startup (`main.rs` → `process::exit(1)`) rather than serving an ungoverned surface.
+In `doorway/doorway-service/src/config.rs`, `Args::validate()` checks the
+following combination when `CHE_FACING` is enabled. An invalid combination
+stops Doorway at startup.
 
-**Load-bearing tension — read before designating a Che-facing node.** All four doorway deploys in this directory (`alpha.yaml`, `prod.yaml`, `staging.yaml`, `staging-read.yaml`) currently set `DEV_MODE: "true"` (alpha for the `FIXTURE_ONLY` steward-grant surface; the others carry it as drift against alpha's own "NEVER set on staging/prod" note). **None of them is a valid Che-facing `enforce` node as-is.** The Che-facing dogfood deploy is therefore a **distinct posture** (a dedicated deploy, or alpha shedding `DEV_MODE` — which would break the portal-handoff fixture scenarios). Choosing/provisioning that node, and flipping it to `enforce`, is an **operator/architect decision** — and it is coupled to first seeding the bounded `delegates-compute` commitment **on that node** (else `enforce` 403s all `POST /db/content` there). That live step is held with the live-mesh legs; this README intentionally flips **no** live manifest.
+| Doorway setting | Required value | Purpose |
+| --- | --- | --- |
+| `CHE_FACING` | `true` | Enable the startup checks. |
+| `DELEGATES_COMPUTE_OP_GATE` | `enforce` | Require authorization for each covered request. |
+| `DEV_MODE` | Unset or `false` | Disable development shortcuts required to be off at boot. |
+| `JWT_SECRET` | A strong secret of at least 32 bytes | Verify the portal JWT. Rust checks the UTF-8 byte length. |
+
+Check the declared network stage and configured secret separately.
+Development mode alone cannot tell you whether Doorway verifies a JWT.
+The effective secret must remain nonblank after trimming.
+
+Check the two storage permissions separately. Doorway can start even if
+the storage node has the wrong seed permissions.
+
+- Leave `ALLOW_SEED_SHARD_MANIFEST` unset. Use the governed process to
+  create shard manifests.
+- Leave `ALLOW_SEED_DELEGATES_COMPUTE` unset in production. Only the
+  designated test node should use `1` to seed the bounded Matthew-to-Che
+  commitment.
+
+The operator and architect choose the node. A dedicated deployment can
+keep alpha's portal handoff fixtures running. Reusing alpha requires a
+plan for those fixtures because they rely on development mode. Arrange
+the bounded commitment on the chosen node before enabling enforcement.
+A successful startup alone cannot show that a caller has that grant.
+
+## Where Doorway fits
+
+Doorway routes HTTP and WebSocket traffic, helps peers discover and
+signal one another, and serves cached content through REST. It can also
+hold keys for hosted users and register relationship-based recovery
+agreements.
+
+The gateway runs separately from the edge StatefulSet. ClusterIP services
+connect it to conductors and storage. Increase hosted agent capacity through
+the conductor pool. The staging read replicas serve a different need.
+See the [scaling guide](../../../../doorway/doorway-service/SCALING.md)
+for placement and capacity planning.
