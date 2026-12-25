@@ -101,8 +101,8 @@ impl CarriedProject {
                 .as_str()
                 .is_some_and(|v| v.parse::<Cid>().is_ok())
         };
-        // Records signed before views were named have none.
-        if result.get("view").is_some_and(|view| !is_digest(view)) {
+        // Only a measurement names a view, and those signed before views were named have none.
+        if self.measure && result.get("view").is_some_and(|view| !is_digest(view)) {
             return Err(format!("invalid {} view", self.name));
         }
         if result["project"] != self.name
@@ -253,7 +253,12 @@ impl CarriedReceipt {
             "carry":run["carry"], "grant":run["grant"], "targets":run["targets"],
             "driver":run["driver"], "attestationId":self.attestation_id, "observedAt":gate.built_at,
         });
-        if let Some(view) = run.get("view").filter(|_| project.measure) {
+        if project.measure {
+            // Readers accept an older record without a view; nothing new is signed without one.
+            // Its publisher (gate-runner.mjs) has compared it with the view the closure was keyed on.
+            let view = run.get("view").ok_or_else(|| {
+                invalid(format!("a new {} receipt must name its view", project.name))
+            })?;
             value["view"] = view.clone();
         }
         project.check(&value).map_err(invalid)?;
@@ -725,6 +730,15 @@ mod tests {
             let error = BUILD_FORECAST.check(&result).unwrap_err();
             assert_eq!(error, "invalid measure-build-forecast view", "{wrong}");
         }
+        // Only a measurement names a view: in another project's result the word means nothing.
+        let mut corpus = serde_json::json!({
+            "project":CORPUS.name, "carry":cid, "grant":cid, "view":null,
+            "targets":{"flow_cites":1, "flow_scope":1, "live_manifest_integrity":1,
+                "feedback_judge":1, "feedback_readings":1}
+        });
+        assert_eq!(CORPUS.check(&corpus), Ok(()));
+        corpus["view"] = "not a digest".into();
+        assert_eq!(CORPUS.check(&corpus), Ok(()));
     }
 
     #[test]

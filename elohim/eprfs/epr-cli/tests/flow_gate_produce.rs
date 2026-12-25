@@ -141,7 +141,7 @@ struct Carrier {
     carry: String,
     commit: String,
     closure: String,
-    /// The view the run says it read, when it names one.
+    /// The view the run's receipt names; a new measurement must name one.
     view: Option<String>,
 }
 
@@ -202,7 +202,7 @@ impl Carrier {
             carry: String::new(),
             commit,
             closure: "ab".repeat(32),
-            view: None,
+            view: Some("0f".repeat(32)),
         };
         carrier.claim_ask('0');
         carrier
@@ -527,9 +527,8 @@ fn void(f: &Local, grant: &str) {
 
 #[test]
 fn a_carried_green_is_signed_under_its_grant_and_no_reader_reuses_it() {
-    let mut carrier = Carrier::new();
-    let view = "0f".repeat(32);
-    carrier.view = Some(view.clone());
+    let carrier = Carrier::new();
+    let view = carrier.view.clone().unwrap();
     // brit has not signed yet, so the first call stops after handing over the body.
     let unsigned = carrier.produce(0, 1);
     assert!(!unsigned.status.success());
@@ -672,7 +671,7 @@ fn the_same_commit_is_claimed_and_published_again_after_a_carried_green() {
 }
 
 #[test]
-fn a_red_or_empty_run_or_a_malformed_view_signs_nothing_and_writes_nothing() {
+fn a_red_or_empty_run_or_a_missing_or_malformed_view_signs_nothing_and_writes_nothing() {
     let mut carrier = Carrier::new();
     for (exit, scenarios) in [(1, 1), (0, 0)] {
         let out = carrier.produce(exit, scenarios);
@@ -682,17 +681,26 @@ fn a_red_or_empty_run_or_a_malformed_view_signs_nothing_and_writes_nothing() {
             "exit {exit}, {scenarios} scenarios"
         );
     }
-    carrier.view = Some("not a digest".into());
-    let out = carrier.produce(0, 1);
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(!out.status.success());
-    assert!(
-        stderr.contains("invalid measure-build-forecast view"),
-        "{stderr}"
-    );
-    assert!(carrier.wrote_nothing());
-    // The fixture is otherwise whole: the same run, green and naming no view, reaches the signer.
-    carrier.view = None;
+    let named = carrier.view.take();
+    for (view, why) in [
+        (
+            None,
+            "a new measure-build-forecast receipt must name its view",
+        ),
+        (
+            Some("not a digest".into()),
+            "invalid measure-build-forecast view",
+        ),
+    ] {
+        carrier.view = view;
+        let out = carrier.produce(0, 1);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(!out.status.success());
+        assert!(stderr.contains(why), "{stderr}");
+        assert!(carrier.wrote_nothing());
+    }
+    // The fixture is otherwise whole: the same run, green and naming its view, reaches the signer.
+    carrier.view = named;
     carrier.produce(0, 1);
     assert!(carrier.tool("signed-body").exists());
 }
