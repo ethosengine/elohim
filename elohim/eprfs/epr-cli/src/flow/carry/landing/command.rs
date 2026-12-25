@@ -36,7 +36,7 @@ use crate::flow::carry::{halt, DeviceFold};
 use crate::flow::intend::{self, event_record, next_dseq, EventCommon};
 use crate::flow::ledger_view::LocalFlowStore;
 use crate::flow::note::resolve_attribution;
-use crate::flow::station_crossing::{local_records, shape_registry};
+use crate::flow::station_crossing::shape_registry;
 use crate::flow::{
     head_commit_provenance, parse_global, plane, repository_agent, repository_scope,
     resolve_session, wants_help, FlowError, FlowResult,
@@ -77,7 +77,8 @@ pub(in crate::flow) fn run(args: &[String]) -> FlowResult<ExitCode> {
             let asked = Landing::parse(rest)?;
             let facts = Facts::read(&global.root, &asked)?;
             let mut log = halt::read_log(&facts.root)?;
-            let decision = facts.judge(&asked, &mut log, |log| halt::read_on(&facts.root, log))?;
+            let (decision, _) =
+                facts.judge(&asked, &mut log, |log| halt::read_on(&facts.root, log))?;
             print(&decision, global.json, LandingDecision::text)?;
             Ok(if decision.admit {
                 ExitCode::SUCCESS
@@ -332,25 +333,27 @@ impl Facts {
         })
     }
 
-    /// Judge from `log`, which `read_on` brings up to now, and from the head table read around it.
+    /// Judge from `log`, which `read_on` brings up to now, and from the head table read around it. With the
+    /// answer comes the last table read, so that whoever acts on it need not read another one, which could
+    /// show a head this judgement has not seen.
     fn judge(
         &self,
         asked: &Landing,
         log: &mut FlowRecordPrefix,
         read_on: impl Fn(&mut FlowRecordPrefix) -> FlowResult<()>,
-    ) -> FlowResult<LandingDecision> {
+    ) -> FlowResult<(LandingDecision, DeviceFold)> {
         let first = self.fold()?;
         read_on(log)?;
         // The daemon may fold while this runs, and the roster may have changed too. The stop is asked
         // of the second table and of the log read after it.
         let fold = self.fold()?;
         read_on(log)?;
-        let records = local_records(
-            log.records
-                .iter()
-                .map(|(_, cid, record)| (*cid, record.clone()))
-                .collect(),
-        );
+        // Whole, with the station envelopes: a grant's end or a red may be written in the shape of one.
+        let records: Vec<_> = log
+            .records
+            .iter()
+            .map(|(_, cid, record)| (*cid, record.clone()))
+            .collect();
         let now = Utc::now();
         let (halts, halt_view) = halt::reading(&fold, log, &halt::indexed(log), now);
         let admits = |device: &str| fold.admits(device);
@@ -378,18 +381,20 @@ impl Facts {
         };
         let decision = judge_landing(&records, &request);
         // The last look at the table: a head heard since the second one may carry a stop.
-        if !decision.admit || !heads_moved(&fold, &self.fold()?) {
-            return Ok(decision);
+        let last = self.fold()?;
+        if !decision.admit || !heads_moved(&fold, &last) {
+            return Ok((decision, last));
         }
         let mut moved = halt_view.clone();
         moved.moved();
-        Ok(judge_landing(
+        let decision = judge_landing(
             &records,
             &LandingRequest {
                 halt_view: &moved,
                 ..request
             },
-        ))
+        );
+        Ok((decision, last))
     }
 
     /// The head table and roster now, refused when the served store is no longer the one judged from.
@@ -509,11 +514,15 @@ fn move_landing(root: &Path, asked: &Landing) -> FlowResult<Done> {
     }
     let facts = Facts::read(root, asked)?;
     let mut log = halt::read_log(&facts.root)?;
-    let decision = facts.judge(asked, &mut log, |log| halt::read_on(&facts.root, log))?;
+    let (decision, _) = facts.judge(asked, &mut log, |log| halt::read_on(&facts.root, log))?;
     if !decision.admit {
         return Ok(Done::not_admitted(decision));
     }
 
+    let program = match programs::move_program(&facts.root, &asked.predecessor) {
+        Ok(program) => program,
+        Err(why) => return Ok(Done::refused("move-unavailable", vec![why])),
+    };
     // Asked before the lock, so that a flooded disk keeps nobody waiting for the log. It is no promise
     // for the move itself, which has its own time limit.
     match programs::durable_write_time(&facts.root) {
@@ -545,18 +554,19 @@ fn move_landing(root: &Path, asked: &Landing) -> FlowResult<Done> {
         ));
     };
     let taken = Instant::now();
-    let decision = facts.judge(asked, &mut log, |log| {
+    let (decision, last) = facts.judge(asked, &mut log, |log| {
         halt::read_on_held(&facts.root, lock.file(), log)
     })?;
     if !decision.admit {
         return Ok(Done::not_admitted(decision));
     }
-    if switched_off(&facts.fold()?) {
+    if switched_off(&last) {
         return Ok(off());
     }
     let mut locked_ms = None;
     let answer = programs::move_ref(
         &facts.root,
+        &program,
         &asked.git_ref,
         &asked.predecessor,
         &asked.candidate,
@@ -583,6 +593,8 @@ fn move_landing(root: &Path, asked: &Landing) -> FlowResult<Done> {
         decision: None,
     };
     let seen = match outcome {
+        // A stop may have been recorded while the move still ran.
+        Outcome::Moved if answer.let_go_early => Some("moved-unlocked"),
         Outcome::Moved => Some("moved"),
         // The run that moved it did not record it, or it was no landing of this kind. Which one
         // cannot be known here, and the record says so.

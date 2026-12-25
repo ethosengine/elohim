@@ -27,6 +27,7 @@ use super::halt::original_cid;
 use super::update::{folding_devices, is_measurement};
 use crate::artifact::gate_use::drawable;
 use crate::flow::note::{MEASURE_SLOT_PREFIX, REASON_SLOT_PREFIX};
+use crate::flow::station_crossing::is_crossing_envelope;
 use crate::peer::verdict_derivation::DerivationClaim;
 
 /// One gate the receiver's own selector chose, with the derivation it would run.
@@ -107,6 +108,8 @@ impl Verdict<'_> {
             return false;
         };
         if self.is_red()
+            || is_crossing_envelope(self.event)
+            || !(self.device == heard.me || (heard.admits)(self.device))
             || !self.is_of(gate)
             || one_slot(slots, MEASURE_SLOT_PREFIX).as_deref() != Some(GATE_VERDICT_MEASURE)
             || one_slot(slots, REASON_SLOT_PREFIX).as_deref() != Some("verdict")
@@ -198,7 +201,8 @@ pub(crate) fn every_gate_passes(
     }
 }
 
-/// The device whose gate verdict this is: this one, or an admitted one it was folded from alone.
+/// The device whose gate verdict this is: this one, or the one it was folded from. A red of a device that
+/// is admitted no longer still stands, as a stop of it does; its passes prove nothing.
 fn heard_from<'a>(event: &'a FlowEvent, heard: &Heard<'a>) -> Option<&'a str> {
     let is_verdict = event
         .classified_as
@@ -214,7 +218,8 @@ fn heard_from<'a>(event: &'a FlowEvent, heard: &Heard<'a>) -> Option<&'a str> {
         devices => devices
             .iter()
             .copied()
-            .find(|&device| device == heard.me || (heard.admits)(device)),
+            .find(|&device| device == heard.me || (heard.admits)(device))
+            .or_else(|| devices.first().copied()),
     }
 }
 

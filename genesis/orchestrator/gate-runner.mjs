@@ -3267,6 +3267,14 @@ export function runProject(project, printOnly, namesOnly, {
       // finds the gated commit's own bytes; the plain row crosses either way.
       withholdBuildNote(project, put, changedDuringRun(project, evidence, { root, commit: gateCommit, head: revParse('HEAD'), spawn }), write);
     }
+    if (put.keptGreen && answers.length) {
+      // The store keeps the earlier green, and this run was asked to answer a red and is red itself. Were
+      // that not said, the next green could answer the first red with nobody knowing of the second.
+      const crossed = emitGateVerdict(project, evidence.key, {
+        success: false, seconds: executionSeconds, commit: gateCommit, put, root, env, spawn, warn, required: true,
+      });
+      write(`[gate] ${project.name}: this red answer ${crossed ? 'crossed as a red of its own' : 'did NOT cross; nobody else knows of it'}\n`);
+    }
     if (put.status === 0 && !put.keptGreen) {
       evidenceCid = String(put.stdout || '').trim().split('\n').pop() || null;
       if (project.name === 'eprfs' && env.GATE_CRATE_ATTEST === 'shadow' && status === 0 && put.builtAt) {

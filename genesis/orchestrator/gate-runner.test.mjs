@@ -3015,14 +3015,21 @@ test('a red run keeps its non-zero status when its same-device green note is kep
     if (args[3] === 'put') { puts++; return ok('written'); }
     return { status: 7, stdout: '', stderr: '' };
   };
-  const status = runProject(project, false, false, { root, spawn,
+  const run = answers => runProject(project, false, false, { root, spawn,
     env: { PATH: '', BRIT_BIN: bin, BRIT_BUILD_REF_BIN: bin, GATE_TASK: 'off',
-      GATE_EVIDENCE: 'off', GATE_INPUTS: 'off', GATE_RECIPE_KEY: 'off' },
+      GATE_EVIDENCE: 'off', GATE_INPUTS: 'off', GATE_RECIPE_KEY: 'off', ...answers },
     write: line => { output += line; }, warn: line => { output += line; } });
-  assert.equal(status, 7);
+  assert.equal(run({}), 7);
   assert.equal(puts, 0);
   assert.match(output, /kept green for closure .*this run was red/);
   assert.doesNotMatch(output, /evidence: recorded/);
+  assert.doesNotMatch(output, /red answer/);
+  // Asked to answer a red, its own red is said to the others, and where that fails the line says so.
+  output = '';
+  assert.equal(run({ GATE_ANSWERS: `did:key:z6MkOne/bafyrei${'a'.repeat(52)}` }), 7);
+  assert.match(output, /kept green for closure .*this run was red/);
+  assert.match(output, /fixture: this red answer did NOT cross; nobody else knows of it/);
+  assert.equal(puts, 0);
 });
 
 test('recorded evidence duration excludes a simulated cargo slot wait', t => {

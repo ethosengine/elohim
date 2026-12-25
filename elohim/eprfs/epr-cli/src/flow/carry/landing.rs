@@ -10,6 +10,10 @@
 //! Standing is asked twice. The roster of the commit the landing builds on is asked so that a candidate
 //! cannot bring its own lander in, and the roster read now so that a device revoked since is refused.
 //!
+//! What this does not ask: whether the lander itself proposed this candidate. Its name is given with the
+//! question, and where a gate is selected some admitted device signed a pass; a change that selects no
+//! gate carries nobody's signature.
+//!
 //! An admission moves nothing.
 
 use chrono::{DateTime, Utc};
@@ -238,8 +242,8 @@ fn shared((reason, checks): (UpdateReason, Vec<String>)) -> Refusal {
     (reason, checks)
 }
 
-/// Judge one landing from `records`, this device's flow log without its station envelopes. Pure over
-/// its inputs.
+/// Judge one landing from `records`, this device's whole flow log. Its station envelopes are among them:
+/// they grant and prove nothing, and an end or a red written as one still counts. Pure over its inputs.
 pub(crate) fn judge_landing(
     records: &[(Cid, FlowRecord)],
     request: &LandingRequest<'_>,
