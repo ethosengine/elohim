@@ -4641,13 +4641,17 @@ test('a carried household measurement asks the household just before its recipe,
     manifestPath: 'genesis/build-manifest.json', run: { kind: 'root-just', recipe: '_gate-measure-household-peers' } };
   const sha = 'e'.repeat(40);
   let n = 0;
-  const go = (answer, { name = project.name, kind = 'carried', lost = null } = {}) => {
+  const go = (answer, { name = project.name, kind = 'carried', lost = null, carrier = null } = {}) => {
     const stage = join(root, `${n += 1}.json`);
     const steps = [];
     let output = '';
-    const status = runProject({ ...project, name }, false, false, { root, carryStage: stage, tap: false, measureView: () => null,
+    const status = runProject({ ...project, name }, false, false, { root, carryStage: stage, tap: Boolean(carrier), measureView: () => null,
       household: dir => { steps.push('asked ' + dir); return answer; },
       spawn: (command, args, options) => {
+        if (carrier && args[0]?.endsWith('/gate-tap.mjs')) {
+          steps.push(args.slice(5, args.indexOf('--')).join(' '));
+          return { status: 1, output: [] };
+        }
         if (command === 'bash') {
           steps.push('recipe ' + options.env.GATE_HOUSEHOLD_DIR);
           if (lost) writeFileSync(join(options.env.GATE_CORPUS_RESULT, 'household-lost'), lost);
@@ -4655,7 +4659,8 @@ test('a carried household measurement asks the household just before its recipe,
         }
         return args[0] === 'rev-parse' ? { status: 0, stdout: `${sha}\n`, stderr: '' } : { status: 7, stdout: '', stderr: '' };
       },
-      env: { PATH: '/usr/bin:/bin', HOME: root, GATE_HOUSEHOLD_DIR: '/house', GATE_RUN_KIND: kind, GATE_TASK: 'off', GATE_DEFER: 'off', GATE_INPUTS: 'off', GATE_RECIPE_KEY: 'off' },
+      env: { PATH: '/usr/bin:/bin', HOME: root, GATE_HOUSEHOLD_DIR: '/house', GATE_RUN_KIND: kind, GATE_TASK: 'off', GATE_DEFER: 'off', GATE_INPUTS: 'off', GATE_RECIPE_KEY: 'off',
+        ...(carrier && { GATE_HOUSEHOLD_CARRIER: carrier, GATE_TAP: 'off' }) },
       write: line => { output += line; }, warn: line => { output += line; } });
     return { status, steps, output, stage: existsSync(stage) ? JSON.parse(readFileSync(stage, 'utf8')) : null };
   };
@@ -4663,15 +4668,23 @@ test('a carried household measurement asks the household just before its recipe,
   assert.deepEqual([refused.status, refused.steps], [GATE_SLOT_BUSY_EXIT, ['asked /house']], refused.output);
   assert.equal(refused.stage?.outcome, 'not-run');
   assert.equal(refused.stage.reason, 'environment: the household is not running here, missing household-peer-james');
+  assert.equal(refused.stage.missing, 'household-peer-james', 'the carrier can say which');
   const runs = go({ household: { peers: {} }, addresses: {} });
   assert.deepEqual([runs.status, runs.steps], [1, ['asked /house', 'recipe /house']], runs.output);
   assert.notEqual(runs.stage?.outcome, 'not-run');
   // One that its launcher lost during the recipe is no red either; a mark that no other gate can make.
   const why = 'the household is not running here, missing household-peer-james (after the run)';
-  const gone = go({ household: { peers: {} }, addresses: {} }, { lost: why + '\n' });
+  const lost = missing => JSON.stringify({ why, missing }) + '\n';
+  const gone = go({ household: { peers: {} }, addresses: {} }, { lost: lost('household-changed') });
   assert.deepEqual([gone.status, gone.steps], [GATE_SLOT_BUSY_EXIT, ['asked /house', 'recipe /house']], gone.output);
   assert.deepEqual([gone.stage?.outcome, gone.stage?.reason], ['not-run', `environment: ${why}`]);
-  const elsewhere = go({}, { name: 'measure-build-forecast', lost: why + '\n' });
+  assert.equal(gone.stage.missing, 'household-changed');
+  for (const word of [undefined, 'rm -rf']) {
+    assert.equal('missing' in go({ household: { peers: {} }, addresses: {} }, { lost: lost(word) }).stage, false, 'only a word of the closed list');
+  }
+  // The tap is told who carries the run, also where it would else be left out.
+  assert.deepEqual(go({ household: { peers: {} }, addresses: {} }, { carrier: '12:345' }).steps, ['asked /house', '--carrier 12:345']);
+  const elsewhere = go({}, { name: 'measure-build-forecast', lost: lost('household-changed') });
   assert.equal(elsewhere.status, 1);
   assert.notEqual(elsewhere.stage?.outcome, 'not-run');
   // No other measurement asks, and a run of its own leaves the question to its launcher.

@@ -18,8 +18,13 @@ interface HouseholdWorld {
   devices: Device[];
 }
 
+// The check before the run waits 8 s for a peer (household-check.mjs), so a peer that is only slow gets
+// longer than that here, and the two steps that ask get room for two such answers.
+const ANSWER_MS = 12_000;
+const ASKING = { timeout: 30_000 };
+
 async function read<T>(device: Device, path: string): Promise<T> {
-  const response = await fetch(`${device.url}${path}`, { signal: AbortSignal.timeout(5_000) });
+  const response = await fetch(`${device.url}${path}`, { signal: AbortSignal.timeout(ANSWER_MS) });
   assert.ok(response.ok, `${device.name} answered ${response.status} on ${path}`);
   return (await response.json()) as T;
 }
@@ -33,6 +38,7 @@ Given('the household record lists at least two devices', function (this: Househo
 
 Given(
   'each listed device answers and states an ID that no other listed device states',
+  ASKING,
   async function (this: HouseholdWorld) {
     await Promise.all(
       this.devices.map(async device => {
@@ -51,6 +57,7 @@ Given(
 
 When(
   'each device is asked which devices it has found and how many it is connected to',
+  ASKING,
   async function (this: HouseholdWorld) {
     await Promise.all(
       this.devices.map(async device => {

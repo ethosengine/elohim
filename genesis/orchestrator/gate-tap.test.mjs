@@ -1,11 +1,12 @@
 import { describe, test } from 'node:test';
 import { strict as assert } from 'node:assert';
-import { closeSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { spawnSync } from 'node:child_process';
+import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { spawn, spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { resolve, dirname } from 'path';
 import { fileURLToPath } from 'url';
 import { attributor, createCostSampler, drainSlotSession, lineSplitter, tapChildEnv } from './gate-tap.mjs';
+import { readStat } from './gate-stop.mjs';
 
 const TAP = resolve(dirname(fileURLToPath(import.meta.url)), 'gate-tap.mjs');
 
@@ -118,6 +119,42 @@ describe('gate-tap', () => {
   test('carries a signal death through', { timeout: 60_000 }, t => {
     const { result } = tap(t, 'kill -TERM $$');
     assert.equal(result.signal, 'SIGTERM');
+  });
+
+  test('a run whose carrier is gone ends with its whole tree and records no verdict', { timeout: 60_000 }, async t => {
+    const sleeper = () => {
+      const child = spawn('sleep', ['600'], { stdio: 'ignore' });
+      t.after(() => child.kill('SIGKILL'));
+      return child;
+    };
+    const dir = mkdtempSync(resolve(tmpdir(), 'gate-tap-carrier-'));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    const start = (carrier, script) => {
+      const env = nodeCliEnv({ GATE_STOP_GRACE_MS: '1000' });
+      const child = spawn(process.execPath, [TAP, '--project', 'fixture', '--carrier', carrier, '--', 'bash', '-c', script],
+        { stdio: ['ignore', 'pipe', 'pipe', 'pipe'], env });
+      t.after(() => child.kill('SIGKILL'));
+      const said = [];
+      child.stdio[3].on('data', data => said.push(data));
+      return { child, closed: new Promise(done => child.once('close', (code, signal) => done({ code, signal, summary: JSON.parse(Buffer.concat(said)) }))) };
+    };
+    const carrier = sleeper();
+    const named = `${carrier.pid}:${readStat(carrier.pid).start}`;
+    // While the carrier lives the run keeps its own end.
+    assert.equal((await start(named, 'sleep 1; exit 3').closed).code, 3);
+    const pidFile = resolve(dir, 'pid');
+    const run = start(named, `sleep 600 & echo $! > ${pidFile}; wait`);
+    while (!existsSync(pidFile) || !readFileSync(pidFile, 'utf8').trim()) await new Promise(done => setTimeout(done, 20));
+    const inner = Number(readFileSync(pidFile, 'utf8'));
+    carrier.kill('SIGKILL');
+    const ended = await run.closed;
+    assert.equal(ended.signal, 'SIGTERM');
+    assert.equal(ended.summary.stopped.reason, 'the process it was started for is gone');
+    const left = readStat(inner);
+    assert.ok(!left || left.state === 'Z', 'its child ended too');
+    // The same pid with another start time is another process.
+    const other = sleeper();
+    assert.ok((await start(`${other.pid}:1`, 'sleep 600').closed).summary.stopped);
   });
 
   test('refuses a missing command with usage', { timeout: 60_000 }, () => {

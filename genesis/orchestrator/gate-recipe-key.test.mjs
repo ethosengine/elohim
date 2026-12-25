@@ -1798,6 +1798,7 @@ test('the program a measurement starts in cucumber\'s place is refused a file ou
   assert.equal(readFileSync(join(out, 'view'), 'utf8'), staged.digest + '\n');
 });
 
+const PROCESSES = { james: '10:100', jessica: '20:200' };
 const HOUSEHOLD = { peers: { james: '12D3KooW' + 'A'.repeat(44), jessica: '12D3KooW' + 'B'.repeat(44) } };
 
 test('a confined household job is told names and loopback addresses, reaches a peer, and cannot open the household\'s directory', { skip: noLandlock }, async t => {
@@ -1833,7 +1834,7 @@ test('a confined household job is told names and loopback addresses, reaches a p
   mkdirSync(out);
   const dirs = [];
   measureStagedView(gate, scratch, { digest: 'd'.repeat(64), entries: [{ path: 'job.mjs', mode: '100644', oid }] },
-    { GATE_RUN_KIND: 'carried', GATE_CORPUS_RESULT: out, GATE_HOUSEHOLD_DIR: house }, dir => { dirs.push(dir); return { household: HOUSEHOLD, addresses }; });
+    { GATE_RUN_KIND: 'carried', GATE_CORPUS_RESULT: out, GATE_HOUSEHOLD_DIR: house }, dir => { dirs.push(dir); return { household: HOUSEHOLD, addresses, processes: PROCESSES }; });
   assert.deepEqual(dirs, [house, house], 'asked before and after the run');
   assert.deepEqual(JSON.parse(readFileSync(answers, 'utf8')), { storagePeers: { james: { url: addresses.james }, jessica: { url: addresses.jessica } },
     change: 'EACCES', house: 'EACCES', named: ['E2E_HOUSEHOLD_FIXTURE_PATH'], peer: 'peer /health' });
@@ -1853,22 +1854,32 @@ test('a household measurement does not start without its household, and names it
       writeFileSync(join(scratch, 'out/report.json'), JSON.stringify([{ elements: [{ type: 'scenario', steps: [{ result: { status: step } }] }] }]));
       if (step === 'failed') throw new Error('cucumber failed: 1');
     };
-    const answer = household => household.peers ? { household, addresses: { james: 'http://localhost:1', jessica: 'http://localhost:2' } } : household;
+    const answer = given => given.missing ? given : { household: HOUSEHOLD, addresses: { james: 'http://localhost:1', jessica: 'http://localhost:2' }, processes: PROCESSES, ...given };
     try { runMeasure(gate, scratch, { node, out, view: 'd'.repeat(64), carried: true, problem: () => null, household: () => answer(asked.shift()), write: () => {} }); }
     catch (thrown) { error = thrown.message; }
     const lost = join(out, 'household-lost');
-    if (existsSync(lost)) assert.equal(readFileSync(lost, 'utf8'), error + '\n');
-    return { error, starts, receipt: readdirSync(out).sort() };
+    const said = existsSync(lost) ? JSON.parse(readFileSync(lost, 'utf8')) : null;
+    if (said) assert.equal(said.why, error);
+    return { error, starts, receipt: readdirSync(out).sort(), missing: said?.missing };
   };
   const go = (...asked) => run('passed', ...asked);
-  assert.deepEqual(go(HOUSEHOLD, HOUSEHOLD), { error: null, starts: 1, receipt: ['household', 'scenarios', 'view'] });
+  const none = undefined;
+  assert.deepEqual(go({}, {}), { error: null, starts: 1, receipt: ['household', 'scenarios', 'view'], missing: none });
   const down = { missing: ['household-peer-james'] };
-  assert.deepEqual(go(down), { error: 'the household is not running here, missing household-peer-james (before the run)', starts: 0, receipt: ['household-lost'] });
-  assert.deepEqual(go(HOUSEHOLD, down), { error: 'the household is not running here, missing household-peer-james (after the run)', starts: 1, receipt: ['household-lost'] });
-  assert.deepEqual(go(HOUSEHOLD, other), { error: 'the household changed during the run', starts: 1, receipt: ['household-lost'] });
+  assert.deepEqual(go(down), { error: 'the household is not running here, missing household-peer-james (before the run)', starts: 0, receipt: ['household-lost'], missing: 'household-peer-james' });
+  const gone = { error: 'the household is not running here, missing household-peer-james (after the run)', starts: 1, receipt: ['household-lost'], missing: 'household-peer-james' };
+  const changed = { error: 'the household changed during the run', starts: 1, receipt: ['household-lost'], missing: 'household-changed' };
+  assert.deepEqual(go({}, down), gone);
+  assert.deepEqual(go({}, { household: other }), changed);
+  // A peer that restarted answers with its old id: neither its green nor its red counts.
+  const restarted = { processes: { ...PROCESSES, james: '11:900' } };
+  for (const step of ['passed', 'failed']) assert.deepEqual(run(step, {}, restarted), changed, step);
+  const unread = when => ({ error: `the processes that serve the household could not be read (${when} the run)`, starts: when === 'before' ? 0 : 1, receipt: ['household-lost'], missing: none });
+  assert.deepEqual(go({ processes: null }), unread('before'));
+  assert.deepEqual(go({}, { processes: null }), unread('after'));
   // A failed scenario is a red only while the household it asked still runs.
-  assert.deepEqual(run('failed', HOUSEHOLD, HOUSEHOLD), { error: 'cucumber failed: 1', starts: 1, receipt: [] });
-  assert.deepEqual(run('failed', HOUSEHOLD, down), { error: 'the household is not running here, missing household-peer-james (after the run)', starts: 1, receipt: ['household-lost'] });
+  assert.deepEqual(run('failed', {}, {}), { error: 'cucumber failed: 1', starts: 1, receipt: [], missing: none });
+  assert.deepEqual(run('failed', {}, down), gone);
 });
 
 test('a confined measurement can rewrite and move files of its own, and cannot change its view', { skip: noLandlock }, t => {

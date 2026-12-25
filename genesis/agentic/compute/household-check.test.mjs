@@ -4,11 +4,12 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createServer } from "node:http";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { askHousehold, householdLine, householdOf, householdProblem } from "../../orchestrator/household.mjs";
-import { checkHousehold } from "./household-check.mjs";
+import { readStat } from "../../orchestrator/gate-stop.mjs";
+import { checkHousehold, servingProcess } from "./household-check.mjs";
 
 const id = (letter) => "12D3KooW" + letter.repeat(44);
 
@@ -49,6 +50,26 @@ test("a running household is named by its peers and their ids, with no url, path
   const more = JSON.parse((await run("--household", dir, "--addresses")).out);
   assert.deepEqual([more.household, Object.keys(more.addresses)], [named, ["matthew", "jessica", "james"]]);
   assert.match(more.addresses.james, /^http:\/\/localhost:\d+$/);
+  // This test serves all three. The process is told only to the program that compares it.
+  const here = `${process.pid}:${readStat(process.pid).start}`;
+  assert.deepEqual(more.processes, { matthew: here, jessica: here, james: here });
+});
+
+test("a peer that restarted on its address is another process, and an address nobody serves is none", async (t) => {
+  const serve = async (port) => {
+    const child = spawn(process.execPath, ["-e", `const s = require("node:http").createServer().listen(${port}, "127.0.0.1", () => console.log(s.address().port))`],
+      { stdio: ["ignore", "pipe", "inherit"] });
+    t.after(() => child.kill("SIGKILL"));
+    return { child, port: Number(await new Promise((done) => child.stdout.once("data", done))) };
+  };
+  const first = await serve(0);
+  const url = `http://localhost:${first.port}`;
+  assert.equal(servingProcess(url), `${first.child.pid}:${readStat(first.child.pid).start}`);
+  first.child.kill("SIGKILL");
+  await new Promise((done) => first.child.once("close", done));
+  assert.equal(servingProcess(url), null);
+  const second = await serve(first.port);
+  assert.equal(servingProcess(url), `${second.child.pid}:${readStat(second.child.pid).start}`);
 });
 
 test("the fixture file alone proves nothing: each peer that does not answer is named", async (t) => {
@@ -81,12 +102,23 @@ test("a file that lists no household is missing, and a peer off this device is n
   assert.equal((await run("--household", "/x", "--other")).code, 2);
 });
 
+test("the step waits longer for a peer than the check that let the run begin", () => {
+  const root = join(import.meta.dirname, "../../..");
+  const number = (file, pattern) => Number(pattern.exec(readFileSync(join(root, file), "utf8"))[1].replaceAll("_", ""));
+  const step = "genesis/a2o/steps/dataplane/household-peers-connected.steps.ts";
+  const answer = number(step, /ANSWER_MS = ([\d_]+)/);
+  assert.ok(answer > number("genesis/agentic/compute/household-check.mjs", /timeoutMs = (\d+)/));
+  assert.ok(number(step, /ASKING = \{ timeout: ([\d_]+) \}/) > 2 * answer, "one step asks twice");
+});
+
 test("a caller takes only an answer of the agreed shape", () => {
   const household = { peers: { jessica: id("B"), james: id("A") } };
   const addresses = { jessica: "http://localhost:1", james: "http://localhost:2" };
   const ask = (answer) => askHousehold("/house", { spawn: () => ({ status: 0, stdout: "", stderr: "", ...answer }) });
   const good = ask({ stdout: JSON.stringify({ ok: true, household, addresses }) });
-  assert.deepEqual(good, { household, addresses });
+  assert.deepEqual(good, { household, addresses, processes: null });
+  const processes = { jessica: "1:2", james: "3:4" };
+  assert.deepEqual(ask({ stdout: JSON.stringify({ ok: true, household, addresses, processes }) }).processes, processes);
   assert.equal(householdProblem(good), null);
   assert.equal(JSON.stringify(good.household), JSON.stringify({ peers: { james: id("A"), jessica: id("B") } }), "peers are in one order");
   assert.equal(householdLine(good.household), "james …AAAAAAAA, jessica …BBBBBBBB");

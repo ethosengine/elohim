@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Runs one gate command and reads its output as it prints, without changing it.
 //
-//   node gate-tap.mjs --project <name> [--run <gate-live run path>] [--dir <project dir>] -- <command> [args…]
+//   node gate-tap.mjs --project <name> [--run <gate-live run path>] [--dir <project dir>] [--carrier <pid>:<start>] -- <command> [args…]
 //
 // Bytes reach this process's stdout/stderr unchanged and the command's exit status (or
 // signal) is this process's. Failure-level lines (gate-failure-lines.mjs) are appended to
@@ -455,6 +455,7 @@ function parseArgs(argv) {
     project: opt('--project') || 'gate',
     run: opt('--run') || null,
     dir: opt('--dir') || null,
+    carrier: opt('--carrier') || null,
     command: argv[split + 1],
     args: argv.slice(split + 2),
   };
@@ -593,10 +594,10 @@ export function createCostSampler(pid, { readFile = readFileSync, listDir = read
 async function main() {
   const parsed = parseArgs(process.argv.slice(2));
   if (!parsed) {
-    process.stderr.write('usage: gate-tap.mjs --project <name> [--run <path>] [--dir <project dir>] -- <command> [args…]\n');
+    process.stderr.write('usage: gate-tap.mjs --project <name> [--run <path>] [--dir <project dir>] [--carrier <pid>:<start>] -- <command> [args…]\n');
     process.exit(2);
   }
-  const { project, run, dir, command, args } = parsed;
+  const { project, run, dir, carrier, command, args } = parsed;
   const label = attributor({ run, dir });
   // The first red inside a gate carries the decision with it, mid-gate: the rest of this gate and
   // every gate after it (GATE_REMAINING, set by the hook and gate-runner) with their recorded cost.
@@ -759,13 +760,26 @@ async function main() {
   let stray = null;
   // Set when the tap stopped reading the gate's output before its writers closed it.
   let truncated = false;
-  const probeStop = () => {
-    if (!run || stopping) return;
+  // `--carrier <pid>:<start>`: the process this run was started for. Without it nothing holds what the
+  // run uses (its leases end with it), so the run ends as on a request.
+  const carrierGone = () => {
+    if (!carrier) return false;
+    const [pid, start] = carrier.split(':');
+    const stat = readStat(pid);
+    return !stat || stat.start !== start || stat.state === 'Z';
+  };
+  const askedToStop = () => {
+    if (carrierGone()) return { by: 'gate-tap', reason: 'the process it was started for is gone' };
+    if (!run) return null;
     let size;
-    try { size = statSync(run).size; } catch { return; }
-    if (size === probedSize) return;
+    try { size = statSync(run).size; } catch { return null; }
+    if (size === probedSize) return null;
     probedSize = size;
-    const request = stopNowRequest(run);
+    return stopNowRequest(run);
+  };
+  const probeStop = () => {
+    if (stopping) return;
+    const request = askedToStop();
     if (!request) return;
     stopping = { by: request.by ?? null, reason: request.reason ?? null, id: request.id ?? null };
     stopSlot();
@@ -779,7 +793,7 @@ async function main() {
       .catch(() => nothing)
       .then(result => { stopWaitingOnOutput(result.survivors); return result; });
   };
-  const stopProbe = run ? setInterval(probeStop, 250) : null;
+  const stopProbe = run || carrier ? setInterval(probeStop, 250) : null;
   probeStop();
 
   // When the leader's exit was observed, on the clock endTree stamps its deliveries with.
