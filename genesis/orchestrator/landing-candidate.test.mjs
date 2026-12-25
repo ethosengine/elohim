@@ -1,0 +1,115 @@
+// Every repository here is a throwaway one: an offering device, a judging device and a bare forge.
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdirSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { test } from 'node:test';
+import { carryCandidate, forgeRef, heldRef } from './landing-candidate.mjs';
+import { scratchDir, scratchRepo } from './landing-fixture.mjs';
+import { britRunner } from './landing-mirror.mjs';
+import { git } from './suite-inventory.mjs';
+
+/** A is on both devices. B and C follow it on the offering device only; S is beside them. */
+function world(t) {
+  const dir = scratchDir(t);
+  const [here, there, forge] = ['here', 'there', 'forge.git'].map(name => join(dir, name));
+  mkdirSync(here);
+  const repo = scratchRepo(here);
+  const A = repo.commit(null, { a: '1' });
+  const B = repo.commit(A, { a: '2' });
+  const C = repo.commit(B, { a: '3' });
+  const S = repo.commit(A, { b: '1' });
+  git(['init', '-q', '--bare', '--template=', '-b', 'dev', forge], { cwd: dir });
+  repo.run(['remote', 'add', 'origin', forge]);
+  repo.run(['push', '-q', 'origin', `${A}:refs/heads/dev`]);
+  git(['clone', '-q', '--template=', forge, there], { cwd: dir });
+  const refs = where => git(['for-each-ref', '--format=%(refname) %(objectname)'], { cwd: where }).trim().split('\n');
+  const own = where => refs(where).filter(ref => !ref.startsWith('refs/remotes/'));
+  const go = (act, options = {}) => carryCandidate({ act, root: act === 'put' ? here : there, remote: 'origin', predecessor: A, candidate: C, ...options });
+  const setForge = (ref, oid) => git(['update-ref', ref, oid], { cwd: forge });
+  return { A, B, C, S, here, there, forge, refs, own, go, setForge };
+}
+
+test('a candidate is published once, taken and held, and no branch of either device moves', t => {
+  const { A, C, here, there, forge, refs, own, go } = world(t);
+  const before = [own(here), own(there)];
+  assert.equal(go('put').state, 'published');
+  assert.deepEqual(refs(forge), [`refs/heads/dev ${A}`, `${forgeRef(C)} ${C}`]);
+  assert.equal(go('put').state, 'already-there');
+  const w = go('take');
+  assert.deepEqual([w.state, w.held], ['here', heldRef(C)]);
+  assert.deepEqual([own(here), own(there)], [before[0], [...before[1], `${heldRef(C)} ${C}`]]);
+  assert.equal(git(['show', `${heldRef(C)}:a`], { cwd: there }).trim(), '3');
+});
+
+test('a candidate that is held is read again without the forge', t => {
+  const { C, there, go } = world(t);
+  go('put');
+  go('take');
+  const asked = [];
+  const run = args => { asked.push(args[0]); return britRunner(there)(args); };
+  assert.equal(go('take', { run }).state, 'here');
+  assert.deepEqual(asked.filter(name => !['rev-parse', 'merge-base'].includes(name)), []);
+  assert.equal(go('take', { predecessor: C }).state, 'stopped');
+});
+
+test('an unpublished candidate and a branch at another commit are named, and nothing is fetched', t => {
+  const { B, there, refs, go, setForge, C } = world(t);
+  const before = refs(there);
+  assert.match(go('take').why, /holds no such branch/);
+  go('put', { candidate: B });
+  setForge(forgeRef(C), B);
+  assert.match(go('take').why, new RegExp(`is at ${B}`));
+  assert.match(go('put').why, new RegExp(`is at ${B}`));
+  assert.deepEqual(refs(there), before);
+});
+
+test('a branch that moves between the read and the fetch brings no other commit', t => {
+  const { B, C, there, own, go, setForge } = world(t);
+  go('put', { candidate: B });
+  go('put');
+  const before = own(there);
+  const run = args => { if (args[0] === 'fetch') setForge(forgeRef(C), B); return britRunner(there)(args); };
+  const w = go('take', { run });
+  const held = own(there).filter(ref => !before.includes(ref));
+  // The forge may still serve the exact commit, or refuse it. It is never another one.
+  assert.deepEqual(held, w.state === 'here' ? [`${heldRef(C)} ${C}`] : []);
+  setForge(forgeRef(C), C);
+  assert.equal(go('take').state, 'here');
+});
+
+test('a candidate beside its predecessor is not published, and not called ready where it is held', t => {
+  const { B, S, forge, refs, go } = world(t);
+  const before = refs(forge);
+  assert.match(go('put', { predecessor: B, candidate: S }).why, /does not descend/);
+  assert.deepEqual(refs(forge), before);
+  go('put', { candidate: S });
+  assert.equal(go('take', { candidate: S }).state, 'here');
+  assert.match(go('take', { predecessor: B, candidate: S }).why, /does not hold the predecessor/);
+  go('put');
+  go('take');
+  assert.match(go('take', { predecessor: B, candidate: S }).why, /does not descend/);
+});
+
+test('a forge that cannot be read and a push that fails stop it', t => {
+  const { here, go } = world(t);
+  const failing = verb => args => args.includes(verb) ? { status: 1, stdout: '', stderr: 'no route' } : britRunner(here)(args);
+  assert.match(go('put', { run: failing('refs') }).why, /could not be read: no route/);
+  assert.match(go('put', { run: failing('push') }).why, /did not go through: no route; the forge holds no such branch/);
+});
+
+test('short ids, an option in place of a remote, and a candidate equal to its predecessor are refused unread', t => {
+  const { A, go } = world(t);
+  const run = () => assert.fail('nothing may run');
+  for (const options of [{ candidate: 'abc' }, { predecessor: 'dev' }, { remote: '--all' }, { candidate: A }]) assert.equal(go('take', { ...options, run }).state, 'stopped');
+  assert.equal(go('drop', { run }).state, 'stopped');
+});
+
+test('by hand it prints one JSON object, and its exit code says whether it stopped', t => {
+  const { A, C, here, there } = world(t);
+  const hand = (...args) => { const r = spawnSync(process.execPath, [resolve(import.meta.dirname, 'landing-candidate.mjs'), ...args], { encoding: 'utf8' }); return [r.status, JSON.parse(r.stdout).state]; };
+  assert.deepEqual(hand('--root', there, 'take', 'origin', A, C), [3, 'stopped']);
+  assert.deepEqual(hand('--root', here, 'put', 'origin', A, C), [0, 'published']);
+  assert.deepEqual(hand('--root', there, 'take', 'origin', A, C), [0, 'here']);
+  assert.deepEqual(hand('take'), [3, 'stopped']);
+});
