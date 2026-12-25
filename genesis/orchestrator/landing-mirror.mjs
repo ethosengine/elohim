@@ -42,9 +42,10 @@ const line = text => String(text ?? '').trim().split('\n').filter(Boolean).slice
 
 /** This process's environment for a program that must work on the repository it is told, with the push hook on. */
 export function britEnv(more = {}) {
-  const env = { ...process.env, ...more, GIT_TERMINAL_PROMPT: '0', GIT_NO_REPLACE_OBJECTS: '1' };
-  // Set by a hook that calls this, each would aim it at another repository than `root`.
-  for (const name of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_INDEX_FILE', 'GIT_OBJECT_DIRECTORY', 'GIT_NAMESPACE']) delete env[name];
+  // One of Git's own could aim it at another repository than `root`, or at another forge than the one that the
+  // checks have read: they go without all of these too.
+  const env = Object.fromEntries(Object.entries({ ...process.env, ...more }).filter(([name]) => !name.startsWith('GIT_')));
+  Object.assign(env, { GIT_TERMINAL_PROMPT: '0', GIT_NO_REPLACE_OBJECTS: '1' });
   delete env.HUSKY; // With `HUSKY=0` the push hook lets everything through.
   // Each can load other code into a program than the one that was compared. The checks go without them too.
   for (const name of ['NODE_OPTIONS', 'NODE_PATH']) delete env[name];
