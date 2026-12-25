@@ -76,7 +76,9 @@ mod steward_scope;
 mod tier;
 mod transport_store;
 
-pub use accept_doubt::{accept_queue_dir, AcceptAnswer, AcceptRequest, ACCEPT_WITHIN_MS};
+pub use accept_doubt::{
+    accept_queue_dir, AcceptAnswer, AcceptRequest, ACCEPT_WITHIN_MS, DOUBT_ACCEPTED, DOUBT_ASKED,
+};
 pub use admission::{roster_rows_from_file, Admission};
 pub use allow::{
     slots, via_device, CrossingAllowList, WithheldCrossing, KIND_SLOT, LANDING_MEASURE,
@@ -121,9 +123,10 @@ pub use fetch::{
     FETCH_MANIFEST_CAP, FETCH_QUEUE, FETCH_STALL, FETCH_TOTAL, MAX_QUEUE_FILE_BYTES,
 };
 pub use fold::{
-    fetch_channel, fold_events, fold_root, fold_root_planned, folded_from, ChannelEvent, Fetched,
-    FoldLimits, FoldOutcome, FoldPlan, FoldReader, FoldReport, FoldTarget, Quarantined,
-    RefusedCrossing, FOLD_BATCH_EVENTS, MAX_EVENT_BYTES, MAX_FOLD_BYTES, MAX_FOLD_EVENTS,
+    fetch_channel, fold_events, fold_root, fold_root_planned, folded_from, quarantine_file,
+    quarantine_reasons, ChannelEvent, Fetched, FoldLimits, FoldOutcome, FoldPlan, FoldReader,
+    FoldReport, FoldTarget, Quarantined, RefusedCrossing, FOLD_BATCH_EVENTS, MAX_EVENT_BYTES,
+    MAX_FOLD_BYTES, MAX_FOLD_EVENTS,
 };
 pub use gate::{
     serve_blob_standing, ServeScope, Served, SharedAdmission, StewardDevicesGate, WholeStoreScope,
@@ -131,11 +134,11 @@ pub use gate::{
 pub use gossip::GatedGossip;
 pub use head::{ChannelHead, HeadSigner, MAX_HEAD_BYTES};
 pub use head_table::{
-    ChannelCounters, CrossingDrop, CrossingDropGroups, CrossingDropOverflow, CrossingDrops,
-    DeviceHead, DroppedHeads, EvictedCrossingDropTotal, FoldCoverage, FoldFailureClass, HeadTable,
-    InDoubt, LastFoldFailure, LeaseRefusals, NackLeaf, NackState, OwnAnnounce, StorePlace,
-    HEAD_TABLE_VERSION, MAX_CROSSING_DROP_ROWS_PER_RULE_GROUP, MAX_CROSSING_DROP_RULE_GROUPS,
-    MAX_NACK_CIDS, OWN_LOG_LEN,
+    AcceptedDoubt, ChannelCounters, CrossingDrop, CrossingDropGroups, CrossingDropOverflow,
+    CrossingDrops, DeviceHead, DroppedHeads, EvictedCrossingDropTotal, FoldCoverage,
+    FoldFailureClass, HeadTable, InDoubt, LastFoldFailure, LeaseRefusals, NackLeaf, NackState,
+    OwnAnnounce, ShownDoubt, StorePlace, HEAD_TABLE_VERSION, MAX_CROSSING_DROP_ROWS_PER_RULE_GROUP,
+    MAX_CROSSING_DROP_RULE_GROUPS, MAX_NACK_CIDS, OWN_LOG_LEN,
 };
 /// The iroh address types a dialer names peers with, so a consumer needs no iroh dependency of
 /// its own.

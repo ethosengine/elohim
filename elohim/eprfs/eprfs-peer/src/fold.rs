@@ -10,9 +10,9 @@
 //! announce appends nothing.
 
 use std::collections::{BTreeMap, HashSet};
-use std::fs::{self, OpenOptions};
-use std::io::Write;
-use std::path::Path;
+use std::fs::{self, File, OpenOptions};
+use std::io::{BufRead as _, BufReader, Write};
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use cid::Cid;
@@ -1152,19 +1152,8 @@ struct QuarantineLine<'a> {
     bytes: Option<&'a [u8]>,
 }
 
-fn write_quarantine(
-    state_dir: &Path,
-    device: &str,
-    quarantined: &[Quarantined],
-) -> Result<(), PeerError> {
-    if quarantined.is_empty() {
-        return Ok(());
-    }
-    let dir = state_dir.join("quarantine");
-    fs::create_dir_all(&dir).map_err(|source| PeerError::HeadTableIo {
-        path: dir.clone(),
-        source,
-    })?;
+/// The file that lists what was quarantined of `device`, beside the head table in `state_dir`.
+pub fn quarantine_file(state_dir: &Path, device: &str) -> PathBuf {
     let safe: String = device
         .chars()
         .map(|c| {
@@ -1175,7 +1164,39 @@ fn write_quarantine(
             }
         })
         .collect();
-    let path = dir.join(format!("{safe}.jsonl"));
+    state_dir.join("quarantine").join(format!("{safe}.jsonl"))
+}
+
+/// Why each record of `device` was quarantined, by CID, the latest reason of each. What cannot be
+/// read is left out.
+pub fn quarantine_reasons(state_dir: &Path, device: &str) -> BTreeMap<String, String> {
+    #[derive(serde::Deserialize)]
+    struct Line {
+        cid: String,
+        reason: String,
+    }
+    let Ok(file) = File::open(quarantine_file(state_dir, device)) else {
+        return BTreeMap::new();
+    };
+    BufReader::new(file)
+        .split(b'\n')
+        .map_while(Result::ok)
+        .filter_map(|line| serde_json::from_slice::<Line>(&line).ok())
+        .map(|line| (line.cid, line.reason))
+        .collect()
+}
+
+fn write_quarantine(
+    state_dir: &Path,
+    device: &str,
+    quarantined: &[Quarantined],
+) -> Result<(), PeerError> {
+    if quarantined.is_empty() {
+        return Ok(());
+    }
+    let dir = state_dir.join("quarantine");
+    fs::create_dir_all(&dir).map_err(|source| PeerError::HeadTableIo { path: dir, source })?;
+    let path = quarantine_file(state_dir, device);
     let mut file = OpenOptions::new()
         .create(true)
         .append(true)

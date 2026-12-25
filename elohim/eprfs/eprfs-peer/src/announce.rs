@@ -16,13 +16,12 @@ use eprfs_core::BlobCid;
 use iroh_gossip::TopicId;
 
 use crate::admission::Admission;
-use crate::daemon::unix_ms;
 use crate::error::PeerError;
 use crate::fold::RefusedCrossing;
 use crate::head::{ChannelHead, HeadSigner};
 use crate::head_table::{
-    ChannelCounters, DeviceHead, FoldCoverage, HeadTable, InDoubt, NackLeaf, OwnAnnounce,
-    OWN_LOG_LEN,
+    AcceptedDoubt, ChannelCounters, DeviceHead, FoldCoverage, HeadTable, NackLeaf, OwnAnnounce,
+    ShownDoubt, OWN_LOG_LEN,
 };
 
 /// How long a change waits for others before it is announced.
@@ -79,11 +78,6 @@ pub struct Channel {
     /// device whose head table was lost resumes above it, so its next head is not refused as a
     /// rollback; no clock is compared.
     acked_floor: u64,
-    /// When this run began, and when each device last gave a reason to doubt it in this run, also
-    /// one marked already; unix milliseconds. A person accepts nothing that is newer than what they
-    /// were shown ([`Channel::accept_doubt`]).
-    began: u64,
-    doubted: BTreeMap<String, u64>,
 }
 
 impl Channel {
@@ -99,8 +93,6 @@ impl Channel {
             pending_since: None,
             last_announced: None,
             acked_floor: 0,
-            began: unix_ms(),
-            doubted: BTreeMap::new(),
         }
     }
 
@@ -203,9 +195,10 @@ impl Channel {
     /// Each verified head that names another root than the recorded one marks its device as
     /// unsettled ([`ChannelCounters::unsettled`]), whatever its `seq`, its `at` and the verdict: a
     /// number cannot say which root is in doubt. Only [`Channel::settle`] and a person
-    /// ([`Channel::accept_doubt`]) take the mark away. A device that is not admitted but still recorded gets that mark and nothing else: while the
-    /// roster cannot be read nobody is admitted, and its news would be dropped without a trace. The
-    /// rest of this text is about `advertised`, which readers other than the stop's compare.
+    /// ([`Channel::accept_doubt`]) take the mark away. A device that is not admitted but still
+    /// recorded gets that mark and nothing else: while the roster cannot be read nobody is admitted,
+    /// and its news would be dropped without a trace. The rest of this text is about `advertised`,
+    /// which readers other than the stop's compare.
     ///
     /// A device whose head table was lost counts from 1 again, and what it announces then is news
     /// though its `seq` is not above the last folded. Such a head names another root and an `at`
@@ -234,7 +227,7 @@ impl Channel {
                 && self.names_another_root(head)
                 && head.verify(&head.device, verifier).is_ok()
             {
-                self.doubt(&head.device);
+                self.doubt_for(head);
             }
             HeadVerdict::Unadmitted
         } else if head.verify(&head.device, verifier).is_err() {
@@ -252,7 +245,7 @@ impl Channel {
         ) {
             self.acknowledged(head);
             if self.names_another_root(head) {
-                self.doubt(&head.device);
+                self.doubt_for(head);
             }
             let advertised = self
                 .table
@@ -298,41 +291,58 @@ impl Channel {
     /// Mark `device` as unsettled: this device may lack a record of its.
     pub fn doubt(&mut self, device: &str) {
         self.table.doubt(device);
-        self.doubted.insert(device.to_string(), unix_ms());
     }
 
-    /// A person took the doubt about `device` upon themselves, as it was `shown` to them at that
-    /// time. Take away its mark and the records named there, and nothing else. What brings a doubt
-    /// back is as it was.
+    /// Mark the device of `head`, a verified one that names another root than the recorded one, and
+    /// keep that root: a person is told that this device does not have it.
+    pub(crate) fn doubt_for(&mut self, head: &ChannelHead) {
+        self.doubt(&head.device);
+        let named = &mut self.table.channel.another_root;
+        named.insert(head.device.clone(), head.root.clone());
+    }
+
+    /// Whether a person may still accept `shown`.
     ///
     /// # Errors
     ///
-    /// Why nothing was changed: more was heard since, or the table no longer says the same.
-    pub(crate) fn accept_doubt(
-        &mut self,
-        device: &str,
-        doubt: &InDoubt,
-        shown: u64,
-    ) -> Result<(), &'static str> {
-        if self.began >= shown {
+    /// Why not: more was heard since, or the table no longer says the same.
+    pub(crate) fn still_shows(&self, shown: &ShownDoubt) -> Result<(), &'static str> {
+        let now = self.table.shown_doubt(&shown.device);
+        let Some(now) = now.filter(|now| now.run == shown.run) else {
             return Err("`epr peer serve` was started after the doubt was shown");
-        }
-        if self.doubted.get(device).is_some_and(|at| *at >= shown) {
+        };
+        if now.doubts != shown.doubts {
             return Err("that device gave a new reason for doubt after this one was shown");
         }
-        if self.table.in_doubt(device) != *doubt {
+        if now.doubt != shown.doubt {
             return Err("what is recorded of that device has changed since it was shown");
         }
-        if let Some(unsettled) = &mut self.table.channel.unsettled {
-            unsettled.remove(device);
-        }
+        Ok(())
+    }
+
+    /// A person took what was `shown` upon themselves, as `event` in this device's flow log says.
+    /// Take away the device's mark and the records named there, and nothing else. What brings a doubt
+    /// back is as it was. The caller has asked [`Channel::still_shows`].
+    pub(crate) fn accept_doubt(&mut self, shown: &ShownDoubt, event: String) {
+        let ShownDoubt { device, doubt, .. } = shown;
+        self.unmark(device);
+        let records = doubt.has_records();
+        let accepted = &mut self.table.channel.accepted;
+        accepted.insert(device.clone(), AcceptedDoubt { event, records });
         if let Some(nacks) = self.table.nacks.get_mut(device) {
             nacks.refused.retain(|cid| !doubt.refused.contains(cid));
             nacks
                 .quarantined
                 .retain(|cid| !doubt.quarantined.contains(cid));
         }
-        Ok(())
+    }
+
+    /// Take away `device`'s mark, and the root that is missing here with it.
+    fn unmark(&mut self, device: &str) {
+        if let Some(unsettled) = &mut self.table.channel.unsettled {
+            unsettled.remove(device);
+        }
+        self.table.channel.another_root.remove(device);
     }
 
     /// `device` answered that its recorded root is its latest, and no head with another root was
@@ -343,9 +353,8 @@ impl Channel {
         let Some(seq) = self.table.devices.get(device).map(|head| head.seq) else {
             return;
         };
-        if let Some(unsettled) = &mut self.table.channel.unsettled {
-            unsettled.remove(device);
-        }
+        self.unmark(device);
+        self.table.channel.accepted.remove(device);
         self.table
             .channel
             .advertised
@@ -391,6 +400,10 @@ impl Channel {
     ) {
         if coverage.is_some() {
             self.doubt(&head.device);
+            let named = &mut self.table.channel.another_root;
+            if named.get(&head.device) == Some(&head.root) {
+                named.remove(&head.device);
+            }
         }
         let previous = self.table.devices.get(&head.device);
         let moved = previous.is_none_or(|previous| previous.root != head.root);

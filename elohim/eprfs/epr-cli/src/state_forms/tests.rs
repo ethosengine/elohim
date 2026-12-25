@@ -670,6 +670,10 @@ fn head_table() -> Vec<u8> {
                 event_lists: BTreeMap::new(),
                 // Written by a daemon that knows the rule, and dropped by a release without it.
                 unsettled: None,
+                run: None,
+                doubts: BTreeMap::new(),
+                another_root: BTreeMap::new(),
+                accepted: BTreeMap::new(),
             },
         };
         let dir = private_dir();
@@ -712,9 +716,19 @@ fn a_head_table_with_the_list_of_unsettled_devices_is_still_read() {
         .expect("one table")
         .expect("json");
     assert_eq!(sample["channel"].get("unsettled"), None);
-    for field in ["unsettled", "a field from a later epr"] {
+    for (field, value) in [
+        ("unsettled", json!(["did:key:other"])),
+        ("run", json!("a run")),
+        ("doubts", json!({"did:key:other": 2})),
+        (
+            "accepted",
+            json!({"did:key:other": {"event": "a record", "records": true}}),
+        ),
+        ("a field from a later epr", json!(["did:key:other"])),
+    ] {
+        assert_eq!(sample["channel"].get(field), None);
         let mut table = sample.clone();
-        table["channel"][field] = json!(["did:key:other"]);
+        table["channel"][field] = value;
         let bytes = serde_json::to_vec(&table).expect("bytes");
         read_head_table(&bytes).expect("the table is read");
     }

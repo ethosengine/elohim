@@ -7,7 +7,7 @@
 #![cfg(all(unix, feature = "peer"))]
 
 use std::fs::File;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read as _, Write};
 use std::net::UdpSocket;
 use std::os::fd::{FromRawFd, OwnedFd};
 use std::path::{Path, PathBuf};
@@ -156,6 +156,7 @@ impl Device {
             ..HeadTable::default()
         };
         table.channel.unsettled = Some(Default::default());
+        table.channel.run = Some("a run".into());
         table.save(&self.peer_dir()).unwrap();
     }
 
@@ -171,25 +172,33 @@ impl Device {
 
     /// `unhalt` with `typed` entered at a terminal.
     fn unhalt(&self, halt: &str, typed: &str) -> Output {
-        self.answered("unhalt", halt, typed)
+        self.ask("unhalt", halt).typed(typed)
     }
 
-    /// `accept-doubt` with `typed` entered at a terminal.
-    fn accept_doubt(&self, device: &str, typed: &str) -> Output {
-        self.answered("accept-doubt", device, typed)
+    /// `accept-doubt`, answered with the code it asks for, if it asks.
+    fn accept_doubt(&self, device: &str) -> Output {
+        let mut question = self.ask("accept-doubt", device);
+        let code = question.code().unwrap_or_default();
+        question.typed(&code)
     }
 
-    fn answered(&self, verb: &str, target: &str, typed: &str) -> Output {
-        let (mut person, terminal) = terminal();
-        let child = self
+    /// Start `verb` at a terminal, where nobody has typed yet.
+    fn ask(&self, verb: &str, target: &str) -> Question {
+        let (person, terminal) = terminal();
+        let mut child = self
             .command(&["flow", verb, target, "--why", "looked at it", "--json"])
             .stdin(Stdio::from(terminal))
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
             .unwrap();
-        writeln!(person, "{typed}").unwrap();
-        child.wait_with_output().unwrap()
+        let stderr = BufReader::new(child.stderr.take().unwrap());
+        Question {
+            child,
+            person,
+            stderr,
+            shown: Vec::new(),
+        }
     }
 
     fn events(&self) -> Vec<(Cid, FlowEvent)> {
@@ -206,7 +215,7 @@ impl Device {
     fn of_landing(&self) -> Vec<(Cid, FlowEvent)> {
         let mut events = self.events();
         events.retain(|(_, event)| {
-            ["halt", "unhalt", "doubt-accepted"]
+            ["halt", "unhalt", "doubt-accept-asked", "doubt-accepted"]
                 .iter()
                 .any(|kind| event.classified_as.contains(&format!("reason:{kind}")))
         });
@@ -288,6 +297,40 @@ impl Drop for Serving {
     fn drop(&mut self) {
         let _ = self.0.kill();
         let _ = self.0.wait();
+    }
+}
+
+/// A command that waits for a person at its terminal.
+struct Question {
+    child: Child,
+    person: File,
+    stderr: BufReader<std::process::ChildStderr>,
+    shown: Vec<u8>,
+}
+
+impl Question {
+    /// Wait for the question and give the code it asks for. `None` when the command ended first.
+    fn code(&mut self) -> Option<String> {
+        while self.stderr.read_until(b':', &mut self.shown).unwrap() > 0 {
+            let shown = self.shown();
+            if let Some((_, asked)) = shown.rsplit_once("Type the last ") {
+                let code = asked.split_once('(')?.1.split_once(')')?.0;
+                return Some(code.to_string());
+            }
+        }
+        None
+    }
+
+    fn shown(&self) -> String {
+        String::from_utf8(self.shown.clone()).unwrap()
+    }
+
+    fn typed(mut self, typed: &str) -> Output {
+        writeln!(self.person, "{typed}").unwrap();
+        self.stderr.read_to_end(&mut self.shown).unwrap();
+        let mut out = self.child.wait_with_output().unwrap();
+        out.stderr = self.shown;
+        out
     }
 }
 
@@ -843,13 +886,16 @@ fn an_accepted_doubt_is_recorded_here_only_and_lifts_no_stop() {
     let piped = a.epr(&["flow", "accept-doubt", &did, "--why", "asked there"]);
     assert_eq!(code(&piped), 2, "{}", said(&piped));
     assert!(said(&piped).contains("terminal"), "{}", said(&piped));
-    let mistyped = a.accept_doubt(&did, "nonsense");
-    assert_eq!(code(&mistyped), 2, "{}", said(&mistyped));
+    // The code belongs to this doubt, and is not the end of the did that every doubt about B shares.
+    for typed in ["nonsense", last(&did)] {
+        let mistyped = a.ask("accept-doubt", &did).typed(typed);
+        assert_eq!(code(&mistyped), 2, "{}", said(&mistyped));
+    }
     assert_eq!(a.of_landing().len(), 1, "nothing was recorded");
     assert_eq!(a.requests(), 0, "nothing was asked");
     assert!(a.is_marked(&b));
 
-    let accepted = a.accept_doubt(&did, last(&did));
+    let accepted = a.accept_doubt(&did);
     assert_eq!(code(&accepted), 0, "{}", said(&accepted));
     for told in [
         &did,
@@ -868,18 +914,34 @@ fn an_accepted_doubt_is_recorded_here_only_and_lifts_no_stop() {
     assert_eq!(halts["halts"][0]["cid"], halt["cid"]);
     assert_eq!(halts["unknown"], json!([]));
 
-    let (cid, event) = a.of_landing().pop().unwrap();
-    assert_eq!(answer(&accepted)["cid"], cid.to_string());
-    assert_eq!(event.provider.0, "human:matthew");
+    // Who asked, and that it was done.
     let doubted = format!("env:doubted={did}");
-    for slot in ["reason:doubt-accepted", "env:why=looked at it", &doubted] {
-        assert!(
-            event.classified_as.iter().any(|held| held == slot),
-            "{slot}"
-        );
+    let mut events = a.of_landing();
+    assert_eq!(events.len(), 3);
+    for (named, kind) in [("cid", "doubt-accepted"), ("asked", "doubt-accept-asked")] {
+        let (cid, event) = events.pop().unwrap();
+        assert_eq!(answer(&accepted)[named], cid.to_string());
+        assert_eq!(event.provider.0, "human:matthew");
+        let kind = format!("reason:{kind}");
+        for slot in [&kind, "env:why=looked at it", &doubted] {
+            assert!(
+                event.classified_as.iter().any(|held| held == slot),
+                "{slot}"
+            );
+        }
     }
+    // The answer rests on a person's word, and says so.
+    let word = &halts["accepted"];
+    assert_eq!(word.as_array().unwrap().len(), 1, "{halts:#}");
+    assert_eq!(word[0]["device"], did);
+    assert_eq!(word[0]["cid"], answer(&accepted)["cid"]);
+    assert_eq!(word[0]["why"], "looked at it");
+    assert!(word[0]["at"].is_string());
+    let told = said(&a.epr(&["flow", "halts"]));
+    assert!(told.contains("a person at this device accepted"), "{told}");
     // Nothing is in doubt any more.
-    assert_eq!(code(&a.accept_doubt(&did, last(&did))), 2);
+    let again = a.accept_doubt(&did);
+    assert!(said(&again).contains("nothing is in doubt"));
 
     // B folds the stop, which is older, and never the other record.
     let _b_serves = b.serve(pb, &a, pa);
@@ -890,6 +952,108 @@ fn an_accepted_doubt_is_recorded_here_only_and_lifts_no_stop() {
     });
     let held = |event: &FlowEvent| event.classified_as.contains(&"reason:halt".to_string());
     assert!(b.of_landing().iter().all(|(_, event)| held(event)));
+    // B is on and has answered for itself.
+    until("A no longer goes by a person's word", || {
+        (a.halts().1["accepted"] == json!([])).then_some(())
+    });
+}
+
+/// What this device knows of the doubt is said, and each doubt has a code of its own.
+#[test]
+fn a_person_is_told_what_is_known_of_a_doubt() {
+    let (_keys, a, b) = household();
+    a.served(false);
+    let did = b.key.did_key();
+    let root = |name: &[u8]| eprfs_core::BlobCid::compute_bytes(name);
+    let mut codes = std::collections::BTreeSet::new();
+    let mut told = |edit: &dyn Fn(&mut HeadTable)| {
+        a.edit_table(edit);
+        let mut question = a.ask("accept-doubt", &did);
+        assert!(codes.insert(question.code().unwrap()), "a new code");
+        let out = question.typed("nonsense");
+        assert_eq!(code(&out), 2);
+        said(&out)
+    };
+    let marked = told(&|table| table.channel.unsettled = Some([did.clone()].into()));
+    assert!(marked.contains("may be missing here; that root is none"));
+    assert!(!marked.contains("does not have"));
+    let named = root(b"another");
+    let ahead = told(&|table| {
+        let named = named.clone();
+        table.channel.another_root.insert(did.clone(), named);
+    });
+    let line = format!("the root of that state is {named}");
+    for said in ["announced a state that this device does not have", &line] {
+        assert!(ahead.contains(said), "{said}: {ahead}");
+    }
+    // The same doubt, and a new reason for it.
+    told(&|table| {
+        table.channel.doubts.insert(did.clone(), 1);
+    });
+    let file = eprfs_peer::quarantine_file(&a.peer_dir(), &did);
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let lines = [
+        json!({"cid": "a record", "path": "p", "reason": "an older reason"}),
+        json!({"cid": "a record", "path": "p", "reason": "\u{1b}[2Jtoo\nlarge", "bytes": [1]}),
+    ];
+    std::fs::write(&file, format!("{}\nno line\n{}\n", lines[0], lines[1])).unwrap();
+    let quarantined = told(&|table| {
+        let nacks = table.nacks.entry(did.clone()).or_default();
+        nacks.quarantined = ["a record", "one more"].map(String::from).into();
+    });
+    let missing = format!("its reason is not on record in {}", file.display());
+    for said in [
+        "quarantined here: a record\n    because [2Jtoolarge\n",
+        &missing,
+    ] {
+        assert!(quarantined.contains(said), "{said}: {quarantined}");
+    }
+    assert!(!quarantined.contains('\u{1b}'));
+}
+
+/// The code is typed after the device named another root. Nothing else in the table changed: one of the
+/// records of that root is too large, and this device cannot write down that it is, so each fold fails.
+#[test]
+fn what_a_device_says_while_the_question_is_open_is_not_accepted() {
+    let (_keys, a, b) = household();
+    let [pa, pb] = two_ports();
+    a.served(false);
+    b.served(false);
+    b.halt("a shape");
+    let mut large = b.events().remove(0).1;
+    for slot in &mut large.classified_as {
+        if slot.starts_with("reason:") {
+            *slot = "reason:claim".into();
+        } else if slot.starts_with("measure:") {
+            *slot = "measure:dev-berth-events@1".into();
+        }
+    }
+    let text = "x".repeat(eprfs_peer::MAX_EVENT_BYTES);
+    large.classified_as.push(format!("env:large={text}"));
+    let mut store = SidecarFlowStore::open(b.root()).unwrap();
+    store.append(FlowRecord::Event(large)).unwrap();
+    let did = b.key.did_key();
+    std::fs::write(a.peer_dir().join("quarantine"), "no directory").unwrap();
+    a.edit_table(|table| table.channel.unsettled = Some([did.clone()].into()));
+    let _a_serves = a.serve(pa, &b, pb);
+    let mut question = a.ask("accept-doubt", &did);
+    let typed = question.code().unwrap();
+
+    let _b_serves = b.serve(pb, &a, pa);
+    until("A has failed to fold a root that it heard", || {
+        let table = HeadTable::load(&a.peer_dir()).unwrap();
+        assert_eq!(table.devices.get(&did), None);
+        table.channel.another_root.get(&did)?;
+        table.channel.last_fold_failure.map(|_| ())
+    });
+    let out = question.typed(&typed);
+    assert_eq!(code(&out), 2, "{}", said(&out));
+    assert!(
+        said(&out).contains("new reason for doubt"),
+        "{}",
+        said(&out)
+    );
+    assert!(a.is_marked(&b));
 }
 
 /// Nothing may be applied later, when the person no longer looks. That they asked stays on record.
@@ -899,11 +1063,14 @@ fn a_doubt_is_not_accepted_while_no_daemon_runs() {
     a.served(false);
     let did = b.key.did_key();
     a.edit_table(|table| table.channel.unsettled = Some([did.clone()].into()));
-    let out = a.accept_doubt(&did, last(&did));
+    let out = a.accept_doubt(&did);
     assert_eq!(code(&out), 2, "{}", said(&out));
     assert!(said(&out).contains("it was taken back"), "{}", said(&out));
     assert_eq!(a.requests(), 0);
-    assert_eq!(a.events().len(), 1);
+    let [(_, asked)] = a.events().try_into().unwrap();
+    let kind = "reason:doubt-accept-asked".to_string();
+    assert!(asked.classified_as.contains(&kind));
+    assert_eq!(a.halts().1["accepted"], json!([]));
     assert!(a.is_marked(&b));
 }
 
@@ -914,7 +1081,7 @@ fn only_a_mark_or_a_refused_record_can_be_accepted() {
     let did = b.key.did_key();
     let refused = |cause: &str| {
         let events = a.events().len();
-        let out = a.accept_doubt(&did, last(&did));
+        let out = a.accept_doubt(&did);
         assert_eq!(code(&out), 2, "{cause}: {}", said(&out));
         assert!(said(&out).contains(cause), "{cause}: {}", said(&out));
         assert_eq!(a.events().len(), events, "{cause}");
@@ -937,6 +1104,14 @@ fn only_a_mark_or_a_refused_record_can_be_accepted() {
     refused("nothing is in doubt");
     a.edit_table(|table| table.channel.unsettled = None);
     refused("is older than this epr");
+    // An older epr that saved the table since drops the run too, whatever else it left.
+    a.edit_table(|table| {
+        table.channel.unsettled = Some([did.clone()].into());
+        table.channel.run = None;
+    });
+    refused("is older than this epr");
+    assert!(a.is_marked(&b));
+    a.edit_table(|table| table.channel.run = Some("a run".into()));
     // A mark beside each of the others does not make it acceptable.
     a.edit_table(|table| {
         table.channel.unsettled = Some([did.clone()].into());
@@ -955,7 +1130,7 @@ fn only_a_mark_or_a_refused_record_can_be_accepted() {
         .unwrap();
     refused("no whole fold of it is on record");
     let stranger = "did:key:stranger";
-    let out = a.accept_doubt(stranger, last(stranger));
+    let out = a.accept_doubt(stranger);
     assert!(
         said(&out).contains("admits no other device"),
         "{}",
@@ -964,7 +1139,7 @@ fn only_a_mark_or_a_refused_record_can_be_accepted() {
     let log = a.root().join(LOG);
     let kept = std::fs::read(&log).unwrap();
     std::fs::remove_file(&log).unwrap();
-    let out = a.accept_doubt(&did, last(&did));
+    let out = a.accept_doubt(&did);
     assert!(said(&out).contains("serves is gone"), "{}", said(&out));
     assert!(!log.exists());
     std::fs::write(&log, kept).unwrap();

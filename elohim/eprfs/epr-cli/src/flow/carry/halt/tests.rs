@@ -316,7 +316,13 @@ fn a_doubt_that_a_person_may_accept_names_the_command_for_it() {
 /// takes it for a stop, for a lift, or for the end of a grant.
 #[test]
 fn an_accepted_doubt_never_crosses_and_is_no_stop() {
-    let kinds = [DOUBT_ACCEPTED, "halt", "unhalt", "grant-end"];
+    let kinds = [
+        DOUBT_ASKED,
+        eprfs_peer::DOUBT_ACCEPTED,
+        "halt",
+        "unhalt",
+        "grant-end",
+    ];
     let all = CrossingAllowList::new([(LANDING_MEASURE, kinds)], &ShapeRegistry::default());
     let halt = halt_of("one", None);
     for kind in kinds {
