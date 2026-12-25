@@ -2472,10 +2472,10 @@ habits:
       - "a2o @concern:devices-share-one-berth (genesis/a2o/features/devflow/devices-share-one-berth.feature, two devices in one container: a held claim refused naming the holder; a push stopped at its landing while the other device holds dev-integration, alpha-fleet or jenkins-dispatch; a silent device read as unconfirmed; an override in effect at once after a long silence that binds the returning device; concurrent claims settled once; a retired device's lease dropped without restart; @act:host; cd genesis/a2o && EPR_BIN=<the pinned epr, not the launcher> pnpm exec cucumber-js --profile devices-share-one-berth --tags '@concern:devices-share-one-berth and not @requires:shem and not @wip'. it selects all ten in-container scenarios)"
       - "a2o @concern:devices-share-one-berth and @requires:shem (the same feature's cross-workspace scenario: the held-claim refusal between the ethosengine and shem workspaces over their own link, no coordination record carried by git, a shared server or the operator; holder/contender halves selected by A2O_T8_ROLE, held when unset; green requires the joined real-workspace receipt)"
     evidence: >
-      DELTA 2026-12-22 (one-baseline DoD-5 read against code at 6a4374f0c; status unchanged) — The preflight's `fleet-roll` check (0f48e02fb, mode `refuse`) refuses a push to dev or main that CI would answer with an Edge roll, unless a pushed commit carries `[edge:roll]`. Whether every landing that touched the shared trees was announced ahead was never counted, so that half is not shown. When a `berth say` write times out or finds the store busy it is tried up to three times, each cut at 5 s, inside 18 s for the whole command; any other refusal ends it at once. A note that fails all its tries is not queued: it stays in the sender's own ledger, the sender is told no other device will read it, and nothing sends it later (backlog `steward-device-arrival-open-items` row 30). Read from code; not reproduced under load.
-    evidence-fingerprint: sha256:7da076fdada74b30
-    evidence-bytes: 41929
-    evidence-entries: 54
+      DELTA 2026-12-25 (Shem, backlog `steward-device-arrival-open-items` row 313, readers only, tests only, status unchanged). A fold reads an event list that is split into parts (`channel/parts/<n>` beside `channel/events`), and at the first start after an upgrade each recorded device is in doubt until it is folded whole again. Nothing writes parts yet, so a list still ends at 4 MiB; not shown between two real devices.
+    evidence-fingerprint: sha256:2e22801692c34ed2
+    evidence-bytes: 42349
+    evidence-entries: 55
     refs:
       - "spec: genesis/docs/superpowers/specs/2026-10-23-workspaces-cooperate-as-devices-design.md §3.4 (steward-scoped resources, effectiveness, tie-break, refusal wording), §3.5 (pre-push claims dev-integration), §6 (this habit)"
       - "plan: genesis/docs/superpowers/plans/2026-10-23-workspaces-cooperate-as-devices-plan.md (T0 story and habit; T6 lease view; T7 pre-push and status; T8 the cross-workspace receipt that flips this green)"
@@ -2919,10 +2919,10 @@ habits:
       - "node --test genesis/orchestrator/gate-landing-base.test.mjs (device-DID tiebreak, cap of 4: unobservable in the one-DID fixture)"
       - "over >= 10 pushes, from the device's flow store dev-landing@1 rows and berth's hold fold: hold p50/p90 vs 233/3,321 s; Σ regated_s on landed_as=moved vs Σ gate seconds saved on landed_as=ff; chain_len p90; duplicate gated closures = 0, duplicate claims = 0, >= 2 intents per Jenkins wave (unwired until S6)"
     evidence: >
-      DELTA 2026-12-25 (RED preserved, F4-ask-unattended): built and tested on fixtures only: `carry-watch` runs a gate that a live grant covers with no session asked, by the steward's ruling of 2026-12-25, and stops the gate when the grant ends or a halt or revocation is read, and publishes nothing then. A live run in which a sibling carries a hand-over's gate with no session told is still owed.
-    evidence-fingerprint: sha256:baacf1268b656a59
-    evidence-bytes: 150674
-    evidence-entries: 206
+      DELTA 2026-12-25 (Shem, F3-ready-off, tests only, RED preserved). `epr flow accept-doubt <device> --why <one line>` lets a person at a terminal accept what is shown to be in doubt about one device; only `epr peer serve` writes heads.json, it accepts nothing heard later, and it records who asked and that it did so. Parts of an event list that an older epr did not read are named in the question and stay to be read. Shown in tests with real daemons and hand-written siblings, not between two real devices.
+    evidence-fingerprint: sha256:f35eb22a64abfb7e
+    evidence-bytes: 151182
+    evidence-entries: 207
     refs:
       - "spec: genesis/docs/superpowers/specs/2026-10-27-steward-space-landing-plane-design.md (§2 Arm A slices A0-A13; §3 this habit and the WIP fence)"
       - "upstream of: genesis/orchestrator/.epr-meta/push-delivers-within-budget.habit.md (active red; A9/A10 move its measured ratio)"
