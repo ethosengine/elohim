@@ -5587,3 +5587,15 @@ the owed question (the 5 s retry can stand in for it), the retry after "no head"
 after the first announcement). Each does go red here when its line is taken out, except the last, which was not tried.
 
 **Done when** they run on the injected clock.
+
+## Row 316 — the pool's clean-up takes away the ark that every push needs (OPEN; owner: Ethosengine; push-delivers-within-budget, 2026-12-25)
+
+On ethosengine the pool evicts its least recently used slots. The slot `family/lane/elohim/dev` holds the debug `ark` that the pre-push
+check asks for, and it was evicted six times between 2026-12-23 and 2026-12-25T00:20:14Z (`pool.log`, `lru-evict`). Every push then ends
+within seconds with `REFUSED ark: no executable ark` until someone builds it again (about 27 s, once one knows). Probably the check
+only looks at the file and so does not mark the slot as used; that was not examined. The pool's size limit is right as it is and is not part of the repair.
+
+**Repair, one of these:** the check marks the slot as used; or it builds the missing ark itself and says so; or it takes the released ark
+from the bin-store when its key fits.
+
+**Done when** an eviction of that slot followed by a push does not stop the push, shown by a test.
