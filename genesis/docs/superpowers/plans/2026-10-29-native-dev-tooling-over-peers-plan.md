@@ -1362,9 +1362,10 @@ repository on 2026-12-25 and not run:
 - **Not needed by any story: a mounted eprfs** that fetches a file when it is first read. It is station 1D of the
   [on-demand source plan](epr:on-demand-source-and-shared-builds-plan) and would make a large checkout start sooner. It
   can follow the epic, unless the steward meant it as part of the file structure he names.
-- **R5 and story 12 disagree.** R5 checks the first `epr` against a pin but fetches it from GitHub. The story has a sibling
-  make the package and a person compare its fingerprint. Proposed: the sibling's package is the main way, and R5's stays as
-  a second way for a person who has no other device. R5 is the steward's ruling, so this waits for him.
+- **Where the first package comes from (ruled by the steward, 2026-12-25).** One of the person's own devices makes the
+  package and the person compares its fingerprint, as story 12 says. The GitHub release of ruling R5, checked against a
+  pin, stays as the second way, for a person who has no other device. Station Row-15 still names only the GitHub release;
+  the device sessions own that station and need to bring it into line.
 - **The C library question, proposed answer: the project brings its own.** The
   [host-compatibility design](epr:host-compatibility-foundation-design) already makes that the default for shared releases
   (*floor-carried*: it needs only the processor and the kernel). What is accepted from the base system is then only what

@@ -420,7 +420,10 @@ Journal: `genesis/docs/superpowers/sprints/2026-11-17-native-throughput/journal.
   controller's branch filter), and steps 2 to 4.
 - **Row 13.** `family_busy` has a test (idle, live, a family named with the same prefix).
 - **Row 15.** Ruled (R5): a forge release asset carrying the exact pair, verified against a
-  steward-authenticated pin before first run. Not built.
+  steward-authenticated pin before first run. Not built. Ruled again by the steward, 2026-12-25:
+  the first package comes from one of the person's own devices, fingerprint compared by the person;
+  R5's release asset is the second way, for a person with no other device. See section 12 of
+  `genesis/docs/superpowers/plans/2026-10-29-native-dev-tooling-over-peers-plan.md`.
 
 ## Row 16 — a warn-only leg prints `REFUSED`
 
