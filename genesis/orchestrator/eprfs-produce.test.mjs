@@ -40,6 +40,7 @@ const args = process.argv.slice(2);
 appendFileSync(process.env.STUB_LOG, JSON.stringify(['epr', ...args]) + '\\n');
 appendFileSync(process.env.STUB_LOG + '.seen', Object.entries(process.env).filter(([, v]) => v.includes('fixture-credential')).map(([k]) => args.slice(0, 2).join(' ') + ' ' + k + '\\n').join(''));
 appendFileSync(process.env.STUB_LOG + '.offline', args.slice(0, 2).join(' ') + '=' + (process.env.CARGO_NET_OFFLINE ?? 'unset') + '\\n');
+appendFileSync(process.env.STUB_LOG + '.builddir', args.slice(0, 2).join(' ') + '=' + (process.env.CARGO_BUILD_BUILD_DIR ? 'set' : 'unset') + '\\n');
 appendFileSync(process.env.STUB_LOG + '.guard', args.slice(0, 2).join(' ') + '=' + (process.env.RUSTUP_AUTO_INSTALL ?? 'unset') + '\\n');
 const value = flag => args[args.indexOf(flag) + 1];
 if (args[0] === 'bin' && args[3] === 'source-state') {
@@ -67,7 +68,7 @@ if (args[0] === 'bin' && args[3] === 'source-state') {
     console.log('unrecorded: missing attribution: this workspace has no device key');
     process.exit(3);
   }
-  console.log(JSON.stringify({ output: process.env.STUB_PUT_OUTPUT ?? ${JSON.stringify(OUTPUTS)}[value('--release-bin')], crosses: true }));
+  console.log(JSON.stringify({ output: process.env.STUB_PUT_OUTPUT ?? ${JSON.stringify(OUTPUTS)}[value('--release-bin')], crosses: !process.env.STUB_PUT_PRIVATE }));
 }
 `;
 
@@ -89,6 +90,7 @@ const args = process.argv.slice(2);
 appendFileSync(process.env.STUB_LOG, JSON.stringify(['cargo', ...args]) + '\\n');
 appendFileSync(process.env.STUB_LOG + '.seen', Object.entries(process.env).filter(([, v]) => v.includes('fixture-credential')).map(([k]) => args.slice(0, 2).join(' ') + ' ' + k + '\\n').join(''));
 appendFileSync(process.env.STUB_LOG + '.offline', args.slice(0, 2).join(' ') + '=' + (process.env.CARGO_NET_OFFLINE ?? 'unset') + '\\n');
+appendFileSync(process.env.STUB_LOG + '.builddir', args.slice(0, 2).join(' ') + '=' + (process.env.CARGO_BUILD_BUILD_DIR ? 'set' : 'unset') + '\\n');
 appendFileSync(process.env.STUB_LOG + '.guard', 'cargo ' + args[0] + '=' + (process.env.RUSTUP_AUTO_INSTALL ?? 'unset') + '\\n');
 if (process.env.STUB_CARGO_FAIL) process.exit(101);
 if (args[0] === 'fetch') {
@@ -345,6 +347,8 @@ test("an_offline_device_stays_offline_and_the_setting_is_no_part_of_the_method",
   const of = (name) => [...new Set(seen.filter((l) => l.startsWith(name)).map((l) => l.split("=")[1]))];
   assert.deepEqual(of("fetch"), ["true"]);
   assert.deepEqual([of("artifact key"), of("artifact put")], [["unset"], ["unset"]], "both refuse an unrecorded variable");
+  const dirs = readFileSync(f.log + ".builddir", "utf8").trim().split("\n").filter((l) => /^artifact (key|put)=/.test(l));
+  assert.deepEqual([...new Set(dirs)].sort(), ["artifact key=unset", "artifact put=unset"]);
   assert.ok(!r.calls.flat().some((a) => /^CARGO_(NET_OFFLINE|BUILD_BUILD_DIR)=/.test(a)));
   assert.ok(!r.stdout.includes("build variables unset"));
 });
@@ -355,6 +359,14 @@ test("a_put_that_recorded_other_bytes_is_not_reported_as_an_offer", (t) => {
   assert.equal(r.status, 0, r.stderr);
   assert.deepEqual(skipped(r.stdout), [
     `[gate] epr producer put skipped (put epr recorded bafkrother, not the ingested ${OUTPUTS.epr}; gate remains green)`,
+  ]);
+});
+
+test("a_put_that_stays_private_is_not_reported_as_an_offer", (t) => {
+  const r = run(fixture(t), "build", { STUB_PUT_PRIVATE: "1" });
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(skipped(r.stdout), [
+    "[gate] epr producer put skipped (put epr was recorded but does not cross; gate remains green)",
   ]);
 });
 
