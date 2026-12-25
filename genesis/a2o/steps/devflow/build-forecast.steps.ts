@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { resolve } from 'node:path';
 
@@ -40,6 +41,8 @@ When(
 Then(
   'I receive one coordination notice and no permission to execute',
   function (this: ForecastWorld) {
+    // Throwaway: a repository file that the view leaves out cannot be read. Never for dev.
+    assert.throws(() => readFileSync('/projects/elohim/CLAUDE.md'), { code: 'EACCES' });
     assert.deepEqual(
       this.changes(this.initial, this.current).map(row => row.kind),
       ['coordinate']
