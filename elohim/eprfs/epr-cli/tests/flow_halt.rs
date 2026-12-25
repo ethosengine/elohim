@@ -20,7 +20,7 @@ use elohim_epr_cli::actor::{
 };
 use elohim_epr_cli::device_key::{self, DeviceKey};
 use elohim_epr_cli::flow::station_crossing::shape_registry;
-use elohim_epr_rea::{FlowEvent, FlowStore, SidecarFlowStore};
+use elohim_epr_rea::{FlowEvent, FlowRecord, FlowStore, SidecarFlowStore};
 use eprfs_peer::{HeadTable, Rules, RulesState, StorePlace};
 use serde_json::{json, Value};
 use tempfile::TempDir;
@@ -550,9 +550,68 @@ fn a_note_may_not_write_a_stop() {
         let told = said(&out);
         let ends_one_grant = kind == "grant-end";
         assert_eq!(told.contains("epr flow halt"), !ends_one_grant, "{told}");
-        assert_eq!(told.contains("ends one carry grant"), ends_one_grant);
+        assert_eq!(told.contains("epr flow grant-end"), ends_one_grant);
     }
     assert_eq!(a.events().len(), 0);
+}
+
+/// An end names a grant that is known here, by either CID, and says what its own device called it.
+#[test]
+fn a_grant_end_names_a_known_landing_grant_and_nothing_else() {
+    let (_keys, a, _b) = household();
+    a.served(false);
+    // A stop is the one landing record a command can write here; a grant is made from its shape.
+    a.halt("a shape");
+    let (halt, shape) = a.events().remove(0);
+    let commitment = Cid::try_from("bafyreigkgejkb4jrbqg5igrbcdcvgqdhqp5r2ulz6dpspuwi7pexqzxpc4");
+    let mut grant = shape.clone();
+    grant.resource = commitment.unwrap();
+    for slot in &mut grant.classified_as {
+        if slot == "reason:halt" {
+            *slot = "reason:landing-grant".into();
+        }
+    }
+    let written = FlowRecord::Event(grant.clone()).cid().unwrap();
+    grant.classified_as.push("via:did:key:other".into());
+    let folded = SidecarFlowStore::open(a.root())
+        .unwrap()
+        .append(FlowRecord::Event(grant.clone()))
+        .unwrap();
+    assert_ne!(written, folded);
+
+    let end = |target: &str| {
+        a.epr(&[
+            "flow",
+            "grant-end",
+            target,
+            "--why",
+            "no longer needed",
+            "--json",
+        ])
+    };
+    for unknown in [halt.to_string(), "not-a-cid".into(), String::new()] {
+        let refused = end(&unknown);
+        assert_eq!(code(&refused), 2);
+        assert!(said(&refused).contains("nothing was ended"), "{unknown}");
+    }
+    assert_eq!(a.events().len(), 2, "a refused end records nothing");
+
+    for (target, named) in [
+        (written, written),
+        (folded, written),
+        (grant.resource, grant.resource),
+    ] {
+        let out = end(&target.to_string());
+        // No daemon runs here, so it is recorded and not sent.
+        assert_eq!(code(&out), 3, "{}", said(&out));
+        assert_eq!(answer(&out)["kind"], "grant-end");
+        let (cid, event) = a.events().pop().unwrap();
+        assert_eq!(answer(&out)["cid"], cid.to_string());
+        assert_eq!(event.resource, named);
+        assert!(event.classified_as.contains(&"reason:grant-end".into()));
+    }
+    // It neither stops landing nor lifts a stop.
+    assert_eq!(a.halts().1["halts"].as_array().unwrap().len(), 1);
 }
 
 fn until<T>(what: &str, mut ready: impl FnMut() -> Option<T>) -> T {

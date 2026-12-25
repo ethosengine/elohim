@@ -22,6 +22,9 @@
 //! before a ref moves: [`standing`] and [`view`]. Read the head table before the log: a log read
 //! first may lack a halt whose fold the table already counts. [`reading`] is both, for one device.
 //!
+//! `epr flow grant-end` ends one landing grant. It is no stop and has no lift. The reader of landing
+//! grants judges it.
+//!
 //! What this does not do:
 //!
 //! - A device that is only silent blocks nothing. It is named in `notHeard`, and a halt it holds
@@ -73,6 +76,14 @@ pub(in crate::flow) const UNHALT_USAGE: &str =
     "epr flow unhalt <halt-cid> --why <one line> [--json] \
     (lift one stop, by the CID `epr flow halts` prints; asks at a terminal for a typed code, which \
     does not prove that a person acted; exit 0, 3 and 2 as for halt)";
+
+pub(in crate::flow) const GRANT_END_USAGE: &str =
+    "epr flow grant-end <grant-cid> --why <one line> [--json] \
+    (end one landing grant for good, by the CID its record or its commitment has; exit 0, 3 and 2 as \
+    for halt)";
+
+/// The kind of the event that gives one device leave to land.
+pub(super) const LANDING_GRANT: &str = "landing-grant";
 
 const HALTED: u8 = 3;
 const NOT_SENT: u8 = 3;
@@ -270,7 +281,7 @@ fn is_covered(coverage: FoldCoverageState) -> bool {
 }
 
 /// The CID the event had on its own device, before a fold here added `via:`.
-fn original_cid(cid: &Cid, event: &FlowEvent) -> Cid {
+pub(super) fn original_cid(cid: &Cid, event: &FlowEvent) -> Cid {
     if via_device(event).is_none() {
         return *cid;
     }
@@ -447,11 +458,43 @@ pub(super) fn read_log(root: &Path) -> FlowResult<FlowRecordPrefix> {
 /// Add to `log` what was written to the flow log at `root` since it was read.
 pub(super) fn read_on(root: &Path, log: &mut FlowRecordPrefix) -> FlowResult<()> {
     let path = plane::flows_path(root)?;
-    let text = match since(&path, log.end_offset) {
-        Ok(text) => text,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(source) => return Err(FlowError::Read { path, source }),
-    };
+    match since(&path, log.end_offset) {
+        Ok(text) => add(log, &text),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(source) => Err(FlowError::Read { path, source }),
+    }
+}
+
+/// [`read_on`] for a caller that holds the exclusive lock of the flow log at `root` on `held`. Every
+/// other reader here opens the log again and waits for its lock, so that caller would wait for
+/// itself. Refuses when `held` is no longer the file at that path: its lock then keeps nobody out.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "called by the landing move of F3-ready-off, which lands next"
+    )
+)]
+pub(super) fn read_on_held(root: &Path, held: &File, log: &mut FlowRecordPrefix) -> FlowResult<()> {
+    use std::os::unix::fs::MetadataExt as _;
+    let path = plane::flows_path(root)?;
+    let text = (|| {
+        let (ours, there) = (held.metadata()?, std::fs::metadata(&path)?);
+        if (ours.dev(), ours.ino()) != (there.dev(), there.ino()) {
+            return Err(std::io::Error::other(
+                "the flow log was replaced after its lock was taken",
+            ));
+        }
+        text_between(held, log.end_offset, ours.len())
+    })();
+    match text {
+        Ok(text) => add(log, &text),
+        Err(source) => Err(FlowError::Read { path, source }),
+    }
+}
+
+/// Add to `log` the whole lines of `text`, which follow it in the file.
+fn add(log: &mut FlowRecordPrefix, text: &str) -> FlowResult<()> {
     let mut starts = Vec::new();
     for line in text.split_inclusive('\n') {
         if !line.trim().is_empty() {
@@ -463,7 +506,7 @@ pub(super) fn read_on(root: &Path, log: &mut FlowRecordPrefix) -> FlowResult<()>
     log.records.extend(
         starts
             .into_iter()
-            .zip(decode_for_crossing(&text)?)
+            .zip(decode_for_crossing(text)?)
             .map(|(start, (cid, record))| (start, cid, record)),
     );
     Ok(())
@@ -472,10 +515,14 @@ pub(super) fn read_on(root: &Path, log: &mut FlowRecordPrefix) -> FlowResult<()>
 /// The text of the file at `path` from `start` to its end. A writer holds the file's lock for its
 /// whole batch, so an end taken under the shared lock is never inside a line.
 fn since(path: &Path, start: u64) -> std::io::Result<String> {
-    let mut file = File::open(path)?;
+    let file = File::open(path)?;
     file.lock_shared()?;
     let end = file.metadata()?.len();
     file.unlock()?;
+    text_between(&file, start, end)
+}
+
+fn text_between(mut file: &File, start: u64, end: u64) -> std::io::Result<String> {
     let length = end
         .checked_sub(start)
         .ok_or_else(|| std::io::Error::other("the flow log was cut short while it was read"))?;
@@ -597,10 +644,12 @@ impl Recorded {
         for device in &self.devices {
             lines.push(format!("  {}  {}", device.device, device.state));
             if device.state == "waiting" {
-                let later = if self.kind == "halt" {
-                    "`epr flow halts` shows later whether it took or refused the record"
-                } else {
-                    "`epr flow halts` on that device shows whether the stop still stands there"
+                let later = match self.kind {
+                    "halt" => "`epr flow halts` shows later whether it took or refused the record",
+                    "unhalt" => {
+                        "`epr flow halts` on that device shows whether the stop still stands there"
+                    }
+                    _ => "until it holds the record, a landing there may still use the grant",
                 };
                 lines.push(format!("    it has not answered yet; {later}"));
             }
@@ -664,7 +713,7 @@ fn checked_why(raw: &str) -> FlowResult<&str> {
     Ok(raw)
 }
 
-/// Append one `halt` or `unhalt` to the store `fold` serves; `on` is the halt an unhalt names.
+/// Append one stop, lift or grant end to the store `fold` serves; `on` is what the last two name.
 fn append(fold: &DeviceFold, kind: &'static str, on: Option<Cid>, why: &str) -> FlowResult<Cid> {
     let root = fold.root.as_path();
     let receiver = repository_agent(root)?;
@@ -711,8 +760,8 @@ fn append(fold: &DeviceFold, kind: &'static str, on: Option<Cid>, why: &str) -> 
     append_crossing(&mut store, event)
 }
 
-/// Append a stop, or an unhalt, only when it crosses whatever the policy says. One that stayed here
-/// would stop this device and no other.
+/// Append a stop, a lift or a grant end only when it crosses whatever the policy says. One that
+/// stayed here would count on this device and no other.
 fn append_crossing(store: &mut impl FlowStore, record: FlowRecord) -> FlowResult<Cid> {
     let no_policy = CrossingAllowList::new(
         std::iter::empty::<(String, Vec<String>)>(),
@@ -903,6 +952,62 @@ pub(in crate::flow) fn run_unhalt(args: &[String]) -> FlowResult<ExitCode> {
     }
     let cid = append(&fold, "unhalt", Some(cid), why)?;
     recorded(&fold.root, "unhalt", &cid).answer(global.json)
+}
+
+/// The CID a grant end must name for the landing grant that `target` names in `records`: the
+/// commitment's as it stands, or the one the grant's record had on its own device, also when `target`
+/// is the CID of the copy folded here.
+fn grant_named(records: &[(u64, Cid, FlowRecord)], target: Cid) -> Option<Cid> {
+    records.iter().find_map(|(_, cid, record)| {
+        let FlowRecord::Event(event) = record else {
+            return None;
+        };
+        let names = |prefix, value| {
+            slots(event).any(|slot| {
+                slot.strip_prefix(prefix)
+                    .is_some_and(|named| named == value)
+            })
+        };
+        if !names(MEASURE_SLOT_PREFIX, LANDING_MEASURE) || !names(REASON_SLOT_PREFIX, LANDING_GRANT)
+        {
+            return None;
+        }
+        let original = original_cid(cid, event);
+        if event.resource == target {
+            Some(target)
+        } else {
+            (target == original || target == *cid).then_some(original)
+        }
+    })
+}
+
+/// `epr flow grant-end`. It asks for no person: it only takes leave away.
+pub(in crate::flow) fn run_grant_end(args: &[String]) -> FlowResult<ExitCode> {
+    let (global, rest) = parse_global(args)?;
+    if wants_help(&rest) {
+        println!("usage: {GRANT_END_USAGE}");
+        return Ok(ExitCode::SUCCESS);
+    }
+    let usage = || usage_error("grant-end needs one CID and --why", GRANT_END_USAGE);
+    let [target, flag, why] = rest.as_slice() else {
+        return Err(usage());
+    };
+    if flag != "--why" {
+        return Err(usage());
+    }
+    let why = checked_why(why)?;
+    let fold = served(&global.root)?;
+    let log = read_log(&fold.root)?;
+    // A mistyped CID that was recorded would read as an end and end nothing.
+    let named = target.parse().ok();
+    let Some(grant) = named.and_then(|target| grant_named(&log.records, target)) else {
+        return Err(FlowError::InvalidArguments(format!(
+            "nothing was ended: no landing grant known here has the CID `{target}`. If it was given \
+             on another device, end it there. `epr flow halt` stops every peer landing at once"
+        )));
+    };
+    let cid = append(&fold, "grant-end", Some(grant), why)?;
+    recorded(&fold.root, "grant-end", &cid).answer(global.json)
 }
 
 fn line(halt: &Halt) -> String {

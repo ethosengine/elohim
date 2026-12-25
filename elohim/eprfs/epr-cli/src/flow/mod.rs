@@ -197,6 +197,8 @@ const SUBCOMMANDS: &[&str] = &[
     "halts",
     #[cfg(feature = "peer")]
     "unhalt",
+    #[cfg(feature = "peer")]
+    "grant-end",
     "graduate",
     "stations",
     "presence",
@@ -387,6 +389,8 @@ pub fn run(args: &[String]) -> FlowResult<ExitCode> {
         "halts" => carry::halt::run_halts(&args[1..]),
         #[cfg(feature = "peer")]
         "unhalt" => carry::halt::run_unhalt(&args[1..]),
+        #[cfg(feature = "peer")]
+        "grant-end" => carry::halt::run_grant_end(&args[1..]),
         "graduate" => {
             let (opts, rest) = parse_global(&args[1..])?;
             if wants_help(&rest) {
@@ -3903,8 +3907,9 @@ fn usage() -> String {
      closed refusal reason; writes nothing; exit 0 admitted, 1 refused, 2 usage or unreadable \
      flow log)\n  \
      | halt --why <line> [--json] | halts [--json] | unhalt <halt-cid> --why <line> [--json] \
-     (stop peer landing on every device of yours, read whether a stop stands, lift one. halt and \
-     unhalt: exit 0 taken by epr peer serve to announce, 3 recorded here and not sent, 2 not \
+     | grant-end <grant-cid> --why <line> [--json] \
+     (stop peer landing on every device of yours, read whether a stop stands, lift one; end one landing grant for good. halt, \
+     unhalt and grant-end: exit 0 taken by epr peer serve to announce, 3 recorded here and not sent, 2 not \
      recorded; halts: 0 clear, 3 halted, 1 unknown. Ordinary pushes never ask. unhalt asks at a terminal, which does not prove that a \
      person acted)\n  \
      | claim --on <intent-cid|gap-id|path> [--as agent:<role>@<model>] [--brief <path>] \
