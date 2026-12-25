@@ -76,6 +76,10 @@ spec:
     // Cargo's incremental data serves only a later build in the same target directory. This pod starts empty,
     // so nothing reads it, and it takes gigabytes of the 20Gi above: run 383 was evicted at that limit during its tests.
     CARGO_INCREMENTAL = '0'
+    // The same limit evicted run 384 too. About half of each of the 160 test programs is debug information that nothing
+    // here reads, and the device_supervise tests copy epr for each store they make. Rehearsed from an empty target
+    // without it on 2026-12-25: 5.4 GB built, 7.7 GB at the peak of the tests.
+    CARGO_PROFILE_DEV_DEBUG = '0'
   }
 
   options {
@@ -179,6 +183,7 @@ spec:
                 # ark lives in the elohim workspace, whose target directory is ../target here.
                 cargo build --manifest-path ../Cargo.toml -p elohim-ark --bin ark
                 export ARK_BIN="${CARGO_TARGET_DIR:-$PWD/../target}/debug/ark"
+                echo "disk before the tests:"; du -sh target ../target /tmp || true
                 cargo nextest run --workspace --all-targets --no-fail-fast --features elohim-epr-cli/blob-store
               '
             '''
