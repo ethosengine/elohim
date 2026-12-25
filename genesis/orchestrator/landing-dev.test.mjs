@@ -2,7 +2,8 @@
 // `epr` and the hook are small stand-ins that write down when they were asked. brit is the device's own.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import fs, { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
 import { setTimeout as pause } from 'node:timers/promises';
 import { test } from 'node:test';
@@ -19,15 +20,19 @@ const HELD = 'echo "[pre-push] Phase L: dev-integration claimed by this session 
 /** One lease in a file, with berth's own words. `plan.berth` lists answers that come before the ordinary ones. */
 const BERTH = `
 const [verb, ...args] = process.argv.slice(2);
-const now = Date.now() / 1000, lease = state.lease;
+const now = Date.now() / 1000;
+let lease = state.lease;
 const end = (code, text) => { if (text) (code ? process.stderr : process.stdout).write(text + '\\n'); process.exit(code); };
-if (verb === 'session-show') { log('berth show'); if (state.blind) end(1, 'berth: the store did not answer'); end(0, JSON.stringify({ mooring: { session: state.forge }, leases: lease?.holder === 'me' ? { 'dev-integration': lease } : {} })); }
+if (verb === 'session-show') { log('berth show'); if (state.slowShow) { save({ slowShow: 0 }); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, state.slowShow); } if (state.blind) end(1, 'berth: the store did not answer'); end(0, JSON.stringify({ mooring: { session: state.forge }, leases: lease?.holder === 'me' ? { 'dev-integration': lease } : {} })); }
 if (verb === 'release') {
   const mine = lease?.holder === 'me' && lease.claimed_at === Number(args[args.indexOf('--expected-claimed-at') + 1]);
   log('berth release'); if (mine) save({ lease: null }); end(0, 'dev-integration: ' + (mine ? 'released' : 'was not held') + ' by me');
 }
-if (args.includes('--check')) { log('berth check'); if (state.slowCheck) { const wait = state.slowCheck; save({ slowCheck: 0 }); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, wait); } if (state.checks?.length) { const [one, ...more] = state.checks; save({ checks: more }); end(...one); } end(state.silent ? 1 : 0, 'dev-integration: WAITING'); }
+if (args.includes('--check')) { log('berth check'); if (state.slowCheck && process.cwd().endsWith('/tree')) { const wait = state.slowCheck; save({ slowCheck: state.slowAgain ?? 0, slowAgain: 0 }); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, wait); } if (state.checks?.length) { const [one, ...more] = state.checks; save({ checks: more }); end(...one); } end(state.silent ? 1 : 0, 'dev-integration: WAITING'); }
 log('berth claim');
+// Another process of the same session claims it by hand just before this claim, or just before a later one.
+if (state.slip) { if (state.slipAfter) save({ slipAfter: state.slipAfter - 1 }); else { lease = state.slip; save({ slip: null, lease }); } }
+if (state.fencedOnce) { save({ fencedOnce: 0, slowShow: 6000 }); end(3, 'dev-integration: REFUSED — self-demoted: no head from did:key:z within 570s'); }
 if (state.deaf) { fs.writeFileSync(state.deaf, String(process.pid)); process.on('SIGTERM', () => {}); setInterval(() => {}, 1000); return; }
 if (state.stall) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, state.stall);
 if (state.failing) { save({ failing: state.failing - 1 }); end(state.failingAs[0], state.failingAs[1]); }
@@ -128,7 +133,7 @@ function world(t) {
     const given = { root, worktree: tree, remote: 'origin', lander: 'did:key:zL', grant: 'bafyG', predecessor: A, candidate: C, ...args };
     const child = spawn(process.execPath, [file, ...Object.entries(given).flatMap(([name, value]) => [`--${name}`, value])], {
       // No bin store there, so the epr that is asked is the one on this PATH.
-      env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, EPR_STORE: join(dir, 'none'), EPR_BIN: '', HUSKY: '0', ...env }, stdio: ['ignore', 'pipe', 'pipe'],
+      env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, EPR_STORE: join(dir, 'none'), EPR_BIN: '', XDG_CONFIG_HOME: join(dir, 'config'), HUSKY: '0', ...env }, stdio: ['ignore', 'pipe', 'pipe'],
     });
     let [out, err] = ['', ''];
     child.stdout.on('data', text => { out += text; });
@@ -640,11 +645,14 @@ test('berth is asked beside the push whether the lane still counts', async t => 
   }
 });
 
-test('the last answers are asked for again when they are old by the time they are all there', async t => {
-  const { go, set } = world(t);
-  set({ slowCheck: 31_000 });
-  const w = await go({ env: { LANDING_DEV_ASK_S: '600' } });
-  assert.deepEqual([w.state, asked(w, 'epr flow landing stands'), asked(w, 'berth check')], ['landed', 4, 2], w.err);
+test('the last answers are asked for again when they are old by the time they are all there, for a minute', async t => {
+  const [old, late] = [world(t), world(t)];
+  old.set({ slowCheck: 31_000 });
+  // The second try is quick enough by itself, and ends 62 seconds after the first one began.
+  late.set({ slowCheck: 31_000, slowAgain: 29_000 });
+  const [w, refused] = await Promise.all([old.go(), late.go()]);
+  assert.deepEqual([w.state, refused.state, late.tips()], ['landed', 'not-on-forge', [late.C, late.A]], refused.err);
+  assert.match(refused.why, /came too late/);
 });
 
 test('a lease that cannot be read is not renewed', async t => {
@@ -656,6 +664,66 @@ test('a lease that cannot be read is not renewed', async t => {
   const w = await go({ env: { BERTH_PREPUSH_TTL_S: '9' }, during: async () => { await until(() => existsSync(began)); set({ blind: true }); await pause(500); before = claims(); await pause(4500); assert.equal(claims(), before); set({ blind: false }); } });
   assert.match(w.err, /the lane was not renewed: berth finds no session/);
   assert.equal(w.state, 'landed', w.err);
+});
+
+test('only the checkout that epr judges may be named', async t => {
+  const { A, dir, root, tree, go, tips } = world(t);
+  const file = join(dir, 'config/epr/peer/heads.json');
+  mkdirSync(dirname(file), { recursive: true });
+  for (const [text, why] of [[JSON.stringify({ store: { root: tree } }), /epr judges the checkout at .*tree, which the peer daemon/], ['{', /which checkout epr judges could not be read/]]) {
+    writeFileSync(file, text);
+    const w = await go();
+    assert.deepEqual([w.code, w.state, w.log, tips()], [3, 'stopped', [], [A, A]], w.err);
+    assert.match(w.why, why);
+  }
+  writeFileSync(file, JSON.stringify({ store: { root } }));
+  assert.equal((await go()).state, 'landed');
+});
+
+test('a hand claim that comes just before a claim of ours is neither released nor marked as ours', async t => {
+  const now = Date.now() / 1000;
+  const hand = { holder: 'me', note: 'by hand', claimed_at: 7, since: now, ttl_s: 600 };
+  // Before the first claim, on a free lane and on one that was held; and before the first renewal.
+  for (const [first, slipAfter] of [[null, 0], [{ ...hand, claimed_at: 5 }, 0], [null, 1]]) {
+    const { A, go, set, read, tips } = world(t);
+    set({ lease: first, slip: hand, slipAfter });
+    const w = await go();
+    assert.deepEqual([w.code, w.state, tips(), read().lease?.claimed_at], [3, 'stopped', [A, A], 7], w.err);
+    assert.doesNotMatch(read().lease.note, /^landing-dev/);
+    if (first || slipAfter) assert.equal(read().lease.note, 'by hand');
+    // A later run leaves it, too.
+    assert.deepEqual([(await go()).lane, read().lease.claimed_at], ['held before, and kept', 7]);
+  }
+});
+
+test('a lease that berth holds back at a renewal ends the push at once', async t => {
+  const { C, A, dir, file, go, hook, set, tips } = world(t);
+  const began = join(dir, 'began');
+  // The fence is over when the hook ends, so every later question would get a yes.
+  hook(`: > '${began}'; until grep -q '"fencedOnce":0' '${file}'; do sleep 0.02; done`);
+  const w = await go({ env: { BERTH_PREPUSH_TTL_S: '4' }, during: async () => { await until(() => existsSync(began)); set({ fencedOnce: 1 }); } });
+  assert.deepEqual([w.code, w.state, tips()], [4, 'not-on-forge', [C, A]], w.err);
+  assert.match(w.why, /self-demoted/);
+});
+
+test('a program that /proc does not show is ended all the same', async () => {
+  const real = fs.readFileSync;
+  fs.readFileSync = (path, ...rest) => { if (String(path).startsWith('/proc/')) throw Object.assign(new Error('no memory'), { code: 'ENOMEM' }); return real(path, ...rest); };
+  syncBuiltinESMExports();
+  try {
+    const began = Date.now();
+    const { status, signal } = await start('sleep', ['30'], { env: process.env, timeout: 300 });
+    assert.deepEqual([status, signal], [null, 'SIGKILL']);
+    assert.ok(Date.now() - began < 10_000);
+  } finally { fs.readFileSync = real; syncBuiltinESMExports(); }
+});
+
+test('dev here that left the candidate while the hook ran is not called ahead', async t => {
+  const { A, root, go, hook, tips } = world(t);
+  hook(`git -C '${root}' update-ref ${DEV} ${A}`);
+  const w = await go();
+  assert.deepEqual([w.code, w.state, tips()], [4, 'unknown', [A, A]], w.err);
+  assert.match(w.why, /dev here is not at the candidate any more/);
 });
 
 test('a time limit ends all that a program had started, and is waited for', async t => {

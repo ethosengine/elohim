@@ -13,7 +13,7 @@
 //   f. `epr flow landing stands`, as landing-dev.mjs asks it
 //   g. does berth say that this claim counts on all devices? And e once more
 // f and g count together, and only when it all, up to the written yes, took less than FRESH_MS. Otherwise both
-// are asked again. No yes that comes more than a minute after the first try counts. A lease that berth holds back
+// are asked again. No yes that is written more than a minute after the first try began counts. A lease that berth holds back
 // because another device is silent is a no at once.
 // No answer is a no. Whatever it decides, it says one line, and the last yes with a word that only landing-dev.mjs
 // knows, which is how that program learns that this ran. When that line cannot be written, because landing-dev.mjs
@@ -38,7 +38,8 @@ for (const name of Object.keys(SIGNALS)) {
   process.on(name, () => {
     stopping.abort(name);
     // With all that it has started: its shell would end at a signal and leave the gates running.
-    if (hook) ending = Promise.all([ending, endAll(treeOf(hook), name)]);
+    // Its entry in /proc could have been unreadable just then, so at last it is ended by its handle.
+    if (hook) ending = Promise.all([ending, endAll(treeOf(hook), name)]).then(() => { hook?.kill('SIGKILL'); });
   });
 }
 // After landing-dev.mjs was killed nobody reads these.
@@ -46,13 +47,13 @@ for (const stream of [process.stdout, process.stderr]) stream.on('error', () => 
 
 /** What was written before is written out, or a slow reader would miss the last line. A reader that is gone is not waited for. */
 const written = () => new Promise(done => { process.stdout.write('', () => process.stderr.write('', () => done())); });
-/** Ends this program, and never returns. After the time `until`, what it says is a yes no more. */
+/** Ends this program, and never returns. From the time `until` on, what it says is a yes no more. */
 function end(code, text = `the push ends here, with ${code}`, until = Infinity) {
   const leave = code => ending.then(() => process.exit(stopping.signal.aborted ? SIGNALS[stopping.signal.reason] : code));
   // Nobody has heard a yes that could not be written.
   setTimeout(() => leave(code || 1), 30_000);
   // The hook's last line can be without its end.
-  written().then(() => process.stderr.write(`\n${SAID}${text}\n`, error => leave(error || Date.now() > until ? code || 1 : code)));
+  written().then(() => process.stderr.write(`\n${SAID}${text}\n`, error => leave(error || Date.now() >= until ? code || 1 : code)));
   return new Promise(() => {});
 }
 const no = (why, cure) => end(1, `no: ${[why, cure].filter(Boolean).join('. Next: ').replace(/\s+/g, ' ')}`);
@@ -109,7 +110,7 @@ await needLane();
 
 // Before the last questions: a slow reader would make their answers old.
 if (!await Promise.race([written().then(() => true), pause(30_000, false)])) await no('what the hook said could not be written out, so nobody is known to listen');
-for (let last; ;) {
+for (const last = Date.now() + 60_000; ;) {
   const began = Date.now();
   const bar = await barred(settings, 'the hook refused the push', stop);
   if (stop.aborted) await end(1);
@@ -118,10 +119,9 @@ for (let last; ;) {
   if (check.status === 0) await needLane();
   if (stop.aborted) await end(1);
   const took = Date.now() - began;
-  const late = Date.now() > last;
-  if (check.status === 0 && took < FRESH_MS && !late) await end(0, `yes ${yes}`, began + FRESH_MS);
+  const late = Date.now() >= last;
+  if (check.status === 0 && took < FRESH_MS && !late) await end(0, `yes ${yes}`, Math.min(began + FRESH_MS, last));
   // A renewal that other devices have not confirmed yet does not count for some seconds.
-  last ??= Date.now() + 60_000;
   if (check.status === 3 || fenced(check) || late) await no(check.status === 0 ? `the last answers took ${Math.round(took / 1000)} seconds, and came too late` : `berth does not say that this session holds the lane: ${tail(check.err || check.out) || 'no answer'}`);
   await pause(2000, null, { signal: stop }).catch(() => {});
 }
