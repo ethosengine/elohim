@@ -3,9 +3,11 @@ import json
 import os
 from pathlib import Path
 import runpy
+import shlex
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 
@@ -93,6 +95,33 @@ class GateLiveInjectTest(Harness):
         self.assertEqual(tapped.returncode, 0, tapped.stderr)
         context = self.hook({'session_id': 's-main', 'tool_name': 'Read', 'tool_input': {}})
         self.assertEqual(context, f'[gate-live] NOTICE eprfs offer-withheld: {text}')
+
+    def slow_node(self, body):
+        node = self.root / 'bin' / 'node'
+        node.parent.mkdir()
+        node.write_text(f'#!/bin/sh\n{body}\n')
+        node.chmod(0o755)
+        self.env['PATH'] = f'{node.parent}:{self.env["PATH"]}'
+
+    def test_a_slow_inbox_does_not_cost_the_red_already_read(self):
+        # Each helper alone is inside its own bound; together they would pass the harness's 5 s.
+        slow = self.root / 'slow-berth'
+        slow.write_text('#!/bin/sh\nexec sleep 2.9\n')
+        slow.chmod(0o755)
+        self.red(self.open_run())
+        self.env['GATE_LIVE_BERTH_BIN'] = str(slow)
+        self.slow_node(f'sleep 2.5\nPATH={shlex.quote(os.environ["PATH"])} exec node "$@"')
+        began = time.monotonic()
+        context = self.hook({'session_id': 's-main', 'tool_name': 'Bash', 'tool_input': {}})
+        self.assertLess(time.monotonic() - began, 4.8)
+        self.assertIn('RED storage test adds', context)
+
+    def test_a_reader_that_hangs_does_not_cost_the_monitor_command(self):
+        self.red(self.open_run())
+        self.slow_node('exec sleep 9')
+        context = self.hook({'session_id': 's-main', 'tool_name': 'Bash', 'tool_input': {
+            'command': 'brit -C /w -c core.hooksPath=/w/.husky/_ push origin HEAD:dev', 'run_in_background': True}})
+        self.assertIn('arm Monitor now', context)
 
     def test_a_subagent_and_its_parent_each_hear_the_red(self):
         self.red(self.open_run())

@@ -24,7 +24,20 @@ ROOT = Path(os.environ.get("CLAUDE_PROJECT_DIR") or CODE)
 GATE_LIVE = CODE / "genesis" / "orchestrator" / "gate-live.mjs"
 OPERATORS = "();&|\n"
 ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+# The harness kills this hook after 5 s (settings.json). What was read is printed only at the end, so
+# the helpers share one budget: one that is slow must not lose the reds that another already marked
+# as shown.
+BUDGET_S = 4.0
+STARTED = time.monotonic()
 RUNNER = "genesis/orchestrator/gate-runner.mjs"
+
+
+def left(most):
+    """Seconds a helper may take: its own bound, or what is left of the hook's budget."""
+    rest = BUDGET_S - (time.monotonic() - STARTED)
+    if rest < 0.1:
+        raise TimeoutError("the hook's time is spent")
+    return min(most, rest)
 
 
 def filename(value):
@@ -64,7 +77,7 @@ def has_news(live, session, reader):
 def unseen(session, reader):
     result = subprocess.run(
         ["node", str(GATE_LIVE), "unseen", "--session", session, "--reader", reader],
-        cwd=str(ROOT), capture_output=True, text=True, timeout=4,
+        cwd=str(ROOT), capture_output=True, text=True, timeout=left(3.5),
         # A hook inherits nothing from git normally, but never let a pinned GIT_DIR move the log.
         env={k: v for k, v in os.environ.items() if not k.startswith("GIT_")},
     )
@@ -166,7 +179,7 @@ def own_device(live, now=None):
         pass
     try:
         result = subprocess.run([os.environ.get("EPR_BIN") or "epr", "peer", "leases", "--json"],
-                                capture_output=True, text=True, timeout=2)
+                                capture_output=True, text=True, timeout=left(2))
         did = json.loads(result.stdout).get("device") if result.returncode == 0 else None
     except (OSError, ValueError, subprocess.SubprocessError, AttributeError):
         did = None
@@ -225,7 +238,7 @@ def sibling_unseen(live, session, reader, now=None):
         return []
     result = subprocess.run(
         [berth_bin(), "inbox", "--session", session, "--peek", "--all", "--json"],
-        capture_output=True, text=True, timeout=3,
+        capture_output=True, text=True, timeout=left(3),
     )
     if result.returncode != 0:
         return []
@@ -349,8 +362,8 @@ def starts_gate_run(command):
         if not words:
             continue
         head, args = os.path.basename(words[0]), words[1:]
-        if head == "git":
-            # Global git options precede the subcommand; -C and -c consume a value.
+        if head in ("git", "brit"):
+            # Global options precede the subcommand; -C and -c consume a value.
             while args and args[0].startswith("-"):
                 if args[0] in ("-C", "-c", "--git-dir", "--work-tree"):
                     args = args[2:]
@@ -394,8 +407,11 @@ def main():
         lines.append(arm_line(session))
 
     live = live_root()
-    if has_news(live, session, reader):
-        lines.extend(unseen(session, str(reader)))
+    try:
+        if has_news(live, session, reader):
+            lines.extend(unseen(session, str(reader)))
+    except Exception:  # noqa: BLE001 — node missing or slow: what is already read is still printed
+        pass
 
     try:
         lines.extend(sibling_unseen(live, session, str(reader)))
