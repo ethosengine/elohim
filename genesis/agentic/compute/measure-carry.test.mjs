@@ -90,10 +90,24 @@ test("carried: a green signed under the claim's own grant is taken, names device
   const w = world({ events: [[5, (miss, at) => claimLine({ miss, at })], [10, (_m, at) => green(at)]] });
   assert.equal(await w.measure(), 0);
   assert.deepEqual(w.said(/^carried/), [`carried: ${SIBLING} under grant grant-1`]);
+  assert.deepEqual(w.said(/^asked/), [`asked: miss miss-1, commit ${COMMIT.slice(0, 12)}, ${REF}, closure ${CLOSURE}`]);
   assert.deepEqual(w.runs, []);
   assert.deepEqual(w.withdrawn, ["intent-1"]);
   assert.deepEqual(w.asked, ["carry-1"], "the grant check is asked about this claim alone");
   assert.deepEqual([w.posts[0].seconds, w.posts[0].ref, w.posts[0].commit], [5, REF, COMMIT]);
+});
+
+test("a carried result names the view its signed record names, or says that it names none", async () => {
+  const view = "0f".repeat(32);
+  const said = async (more) => {
+    const w = world({ events: [[5, (miss, at) => claimLine({ miss, at })],
+      [10, (_m, at) => green(at, { underGrant: { grant: "grant-1", signer: "ed01aa", carry: "carry-1", ...more } })]] });
+    assert.equal(await w.measure(), 0);
+    return w.lines.slice(-2);
+  };
+  const carried = `carried: ${SIBLING} under grant grant-1`;
+  assert.deepEqual(await said({ view }), [carried, `view: ${view}`]);
+  assert.deepEqual(await said({}), [carried, "view: not named by this record"]);
 });
 
 test("nobody present: the miss is posted, the run here starts with no wait, and its exit code is the result", async () => {

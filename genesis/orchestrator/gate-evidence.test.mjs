@@ -23,7 +23,7 @@ import { FENCE_SCOPE_TABLE, readDestinationFenceScope } from './gate-fence-scope
 import { closureOfDump } from './gate-recipe-key.mjs';
 import { nativeGateState } from './gate-source-state.mjs';
 import { COST_FIELDS, recordCycle } from './gate-cycle.mjs';
-import { architectureLedgerPath, corpusCounts } from './gate-runner.mjs';
+import { architectureLedgerPath, corpusCounts, corpusReceipt } from './gate-runner.mjs';
 import {
   COMPILER_GATE_INPUTS,
   attestationStep,
@@ -1733,11 +1733,25 @@ test('corpus evidence requires the five successful targets and this checkout’s
     writeFileSync(join(dir, target), '2\n');
   }
   const targets = corpusCounts(dir);
+  assert.deepEqual(corpusReceipt(dir), { targets }, 'the corpus receipt needs no view');
   assert.equal(Object.keys(targets).length, 5);
   // The measurement's receipt has its own one name, and zero scenarios is no receipt.
   assert.throws(() => corpusCounts(dir, 'measure-build-forecast'));
   writeFileSync(join(dir, 'scenarios'), '1\n');
   assert.deepEqual(corpusCounts(dir, 'measure-build-forecast'), { scenarios: 1 });
+  // It must also name the view it read, without the newline: epr refuses a green whose view is malformed.
+  const receipt = () => corpusReceipt(dir, 'measure-build-forecast');
+  const view = '0f'.repeat(32);
+  assert.throws(receipt, /ENOENT/);
+  writeFileSync(join(dir, 'view'), view + '\n');
+  assert.deepEqual(receipt(), { targets: { scenarios: 1 }, view });
+  for (const bad of ['', '\n', view, view.toUpperCase() + '\n', view.slice(1) + '\n', view + '0\n', 'g' + view.slice(1) + '\n']) {
+    writeFileSync(join(dir, 'view'), bad);
+    assert.throws(receipt, /invalid (view|corpus result) for/, JSON.stringify(bad));
+  }
+  rmSync(join(dir, 'view'));
+  mkdirSync(join(dir, 'view'));
+  assert.throws(receipt, /invalid corpus result for view/);
   writeFileSync(join(dir, 'scenarios'), '0\n');
   assert.throws(() => corpusCounts(dir, 'measure-build-forecast'), /invalid corpus count/);
   for (const bad of ['0\n', '-1\n', '1\n2\n', '2']) {

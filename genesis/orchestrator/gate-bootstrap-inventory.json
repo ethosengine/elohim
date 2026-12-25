@@ -240,8 +240,8 @@
     },
     "genesis/orchestrator/gate-preflight.mjs": {
       "mode": "100644",
-      "sha256": "473533e0370346bc22ab4b9dc24722b6bee252863f5778a8d19d7711bbb1b52f",
-      "site": "literal fleet, document, station-tick and station-check imports; registry, attested list and policy data"
+      "sha256": "7fe6f6183512aa428dd9322364a53d7e78b12e032ed91312e848ce7252ca2983",
+      "site": "literal fleet, document, station-tick and station-check imports; registry, attested list and policy data; the confinement probe of a carried measurement"
     },
     "genesis/orchestrator/gate-python-reads.mjs": {
       "mode": "100644",
@@ -265,8 +265,8 @@
     },
     "genesis/orchestrator/gate-typescript.mjs": {
       "mode": "100644",
-      "sha256": "c8257f9ca74759facf2df592330d73a14d03786d74f97336d5d4ff42c3ecb749",
-      "site": "isolated TypeScript and seeder compiler, validation and test dispatch"
+      "sha256": "de09f8d0f33dce5373a744a1b63edc3d31948399e3f544e71921b45c715a57b9",
+      "site": "isolated TypeScript and seeder compiler, validation and test dispatch; a measurement and its probe confined by /usr/bin/setpriv"
     },
     "genesis/orchestrator/gate-python.mjs": {
       "mode": "100644",
@@ -285,8 +285,8 @@
     },
     "genesis/orchestrator/gate-runner.mjs": {
       "mode": "100755",
-      "sha256": "c802f076ba952e234ff6c94d3f10db63ae5400e82a50bec2f2180b74d2757731",
-      "site": "typed gate dispatch, tap, pool source at 735, style runner and measures"
+      "sha256": "e6cdc187aac9a2516cf1f9b89f2a6d9b9af6cc6f722948986c4333b879cfb4a3",
+      "site": "typed gate dispatch, tap, pool source at 755, style runner and measures"
     },
     "genesis/orchestrator/gate-rust-style-once.mjs": {
       "mode": "100644",

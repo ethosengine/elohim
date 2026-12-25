@@ -15,7 +15,7 @@
 
 import { attestedSubmodules, LIST_PATH, modulePaths } from './attested-list.mjs';
 import { resolveArk } from './gate-ark.mjs';
-import { existsSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -31,6 +31,8 @@ import { applicableTargets, checkCBaseline, hostTripleOf, readDeclaredTargets } 
 // gate-runner imports this module too; the cycle is safe because neither calls the other while loading.
 import { gateChildEnv, projectsForChanges } from './gate-runner.mjs';
 import { RUSTUP_GUARD } from './gate-rustup-guard.mjs';
+import { confinementProblem } from './gate-typescript.mjs';
+import { runTop } from './suite-env.mjs';
 // Loaded so that a module that fails to load still gives a row, not a stack trace (fleetRollRows).
 let fleetGuard = null;
 let fleetGuardError = null;
@@ -443,6 +445,21 @@ export function checkArk({ projects, root = ROOT, env = process.env, executable 
   return result.path ? row('ark', 'ok') : row('ark', 'REFUSED', result.why, 'just gate elohim-ark');
 }
 
+/**
+ * A carried measurement must be confined to its view, and a device that cannot do it declines before
+ * the run. A throw is a refusal here: runPreflight would make it a WARN, and a carrier runs on a WARN.
+ */
+export function checkMeasureView({ projects, env = process.env, problem = confinementProblem }) {
+  if (env.GATE_RUN_KIND !== 'carried' || !projects.some(p => MEASURE_PROJECTS.includes(p.name))) return null;
+  let why;
+  try {
+    const scratch = mkdtempSync(join(runTop(), 'measure-view-'));
+    try { why = problem(scratch); } finally { rmSync(scratch, { recursive: true, force: true }); }
+  } catch (error) { why = `the check threw: ${String(error?.message || error).split('\n')[0]}`; }
+  return why ? row('measure-view', 'REFUSED', `this device cannot confine a measurement to its view: ${why}`,
+    'util-linux 2.40 or newer (setpriv --landlock-access) and a kernel with Landlock, or another device') : row('measure-view', 'ok');
+}
+
 /** Workspace libraries a gate imports from a built dist/ (nothing builds them before lint). */
 export const WORKSPACE_DISTS = [
   { name: '@elohim/epr', dist: 'elohim/sdk/epr-ts/dist/index.js' },
@@ -762,6 +779,7 @@ export function runPreflight({ root = ROOT, projects, env = process.env, spawn =
     ...timed(() => checkNodeModules({ root, projects })),
     ...DIST_CHECKS.flatMap(check => timed(() => check({ root, projects }))),
     ...timed(() => checkArk({ projects, root, env })),
+    ...timed(() => checkMeasureView({ projects, env })),
     ...timed(() => checkCargoDeny({ root, projects, spawn, changed: exact })),
     ...timed(() => checkCargoLocks({ root, projects, spawn, env, changed: exact })),
     ...timed(() => checkCBaselineOffer({ root, projects, env, spawn, hostTriple })),
