@@ -90,15 +90,15 @@ function repositoryAt(address) {
 
 /**
  * Whether two addresses name one repository. An address that is neither https nor ssh is only the same as
- * itself. For two ssh addresses another user, or a path from another start, can be another repository.
- * github.com takes them all for one. `r` and `r.git` count as one everywhere, though a server of one's own can
+ * itself. Elsewhere than on github.com an ssh address can name another repository than the https one, and so can
+ * another user or a path from another start. `r` and `r.git` count as one everywhere, though a server of one's own can
  * hold both.
  */
 export function sameRepository(a, b) {
   if (a === b) return Boolean(a);
   const [one, two] = [a, b].map(repositoryAt);
   if (!one || one.place !== two?.place) return false;
-  return one.host === 'github.com' || !one.login || !two.login || one.login === two.login;
+  return one.host === 'github.com' || one.login === two.login;
 }
 
 /** An address without what may be secret in it: all before the last `@`, and all after a `?` or `#`. */
