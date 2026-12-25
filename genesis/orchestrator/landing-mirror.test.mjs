@@ -5,7 +5,7 @@ import { chmodSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { scratchDir, scratchRepo } from './landing-fixture.mjs';
-import { britRunner, mirror } from './landing-mirror.mjs';
+import { britRunner, mirror, twoAddresses } from './landing-mirror.mjs';
 import { git, gitEnv } from './suite-inventory.mjs';
 
 const REF = 'refs/heads/trial';
@@ -207,4 +207,45 @@ test('only a full branch ref and a plain remote are taken', t => {
   const cli = (...args) => { const r = spawnSync(process.execPath, [join(import.meta.dirname, 'landing-mirror.mjs'), '--root', local, ...args], { encoding: 'utf8' }); return [r.status, JSON.parse(r.stdout).state]; };
   assert.deepEqual([cli('origin'), cli('origin', REF), cli('origin', REF)], [[3, 'stopped'], [0, 'forwarded'], [0, 'unchanged']]);
   assert.deepEqual(cli('--timeout', '5', 'origin', REF), [3, 'stopped']);
+});
+
+/** What is said of a remote with these addresses to read from and to push to. */
+const said = (from, to) => twoAddresses(args => ({ status: 0, stdout: [].concat(args.includes('--push') ? to : from).join('\n') }), 'origin');
+const HTTPS = 'https://github.com/o/r.git';
+
+for (const [form, from, to] of [
+  ['https and the short ssh form', HTTPS, 'git@github.com:o/r.git'],
+  ['https and an ssh URL', HTTPS, 'ssh://git@github.com/o/r'],
+  ['an ssh URL and the short form', 'ssh://git@github.com/o/r', 'git@github.com:o/r.git'],
+  ['the short form without a user', HTTPS, 'github.com:o/r'],
+  ['a short form with a leading slash', HTTPS, 'git@github.com:/o/r.git'],
+  ['a path that ends in a slash', HTTPS, 'https://github.com/o/r/'],
+  ['a host in capitals', HTTPS, 'git@GitHub.com:o/r.git'],
+  ['default ports that are named', 'https://github.com:443/o/r', 'ssh://git@github.com:22/o/r'],
+  ['a user and a token on one side', 'https://me:tok@github.com/o/r', HTTPS],
+  ['the same other port of the same service', 'ssh://a@h.org:2222/o/r', 'ssh://b@h.org:2222/o/r.git'],
+  ['one address that cannot be parsed, twice', '/srv/r.git', '/srv/r.git'],
+]) test(`one repository: ${form}`, () => assert.equal(said(from, to), undefined));
+
+for (const [form, from, to] of [
+  ['another host', HTTPS, 'git@gitlab.com:o/r.git'],
+  ['another path', HTTPS, 'git@github.com:o/other.git'],
+  ['a path in other letters', HTTPS, 'git@github.com:O/r.git'],
+  ['another port', HTTPS, 'ssh://git@github.com:2222/o/r'],
+  ['one other port for two services', 'https://h.org:8443/o/r', 'ssh://h.org:8443/o/r'],
+  ['two addresses to read from', [HTTPS, HTTPS], HTTPS],
+  ['two addresses to push to', HTTPS, ['git@github.com:o/r.git', 'git@github.com:o/r.git']],
+  ['no address to push to', HTTPS, []],
+  ['two that cannot be parsed', '/srv/r', '/srv/r.git'],
+  ['a scheme that is not taken for another', 'http://github.com/o/r', HTTPS],
+]) test(`not one repository: ${form}`, () => assert.match(said(from, to), /must be one address of the same repository/));
+
+test('a refusal shows the host and the path, and no user, password or token', () => {
+  for (const secret of ['https://me:s3cret@github.com/o/r', 'https://s3cret@github.com/o/r', 'https://me:s3cret@x@github.com/o/r', 'https://me:12/s3cret@github.com/o/r',
+    'me:s3cret@github.com:o/r', 'http://me:s3cret@github.com/o/r', 'https://github.com/o/r?token=s3cret']) {
+    for (const why of [said(secret, 'https://gitlab.com/o/r'), said('https://gitlab.com/o/r', secret), said([secret, secret], secret)]) {
+      assert.match(why, /github\.com[/:]o\/r/);
+      assert.doesNotMatch(why, /s3cret|me:/);
+    }
+  }
 });

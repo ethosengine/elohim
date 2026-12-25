@@ -260,6 +260,8 @@
     { "runner": "node", "files": [
       {"file": "cargo-lint.test.mjs", "tree": "runs the device's cargo and rustup against fixtures; neither is on the view's PATH, so there it would skip its proofs"},
       {"file": "device-notes-publish.test.mjs", "tree": "brit --version reads its untracked feedback state under .eprfs/status, which no commit key covers"},
+      {"file": "landing-candidate.test.mjs", "tree": "runs the device's brit against throwaway repositories; brit is not on the view's PATH, and it reads its untracked feedback state"},
+      {"file": "landing-dev.test.mjs", "tree": "runs the device's brit against throwaway repositories; brit is not on the view's PATH, and it reads its untracked feedback state"},
       {"file": "landing-mirror.test.mjs", "tree": "runs the device's brit against throwaway repositories; brit is not on the view's PATH, and it reads its untracked feedback state"}
     ] }
   ],
