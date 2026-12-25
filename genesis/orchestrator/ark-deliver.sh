@@ -24,6 +24,11 @@
 # steward-device-arrival row 29.2), because a sibling draws nothing whose C level is unmeasured.
 # Until that record lists the `elohim` workspace, the release is registered here and not offered.
 set -uo pipefail
+# No cargo registry credential stays set here. The method below records every CARGO_* value, and this
+# person's other devices can read a method. The builds here need none: they read crates.io only.
+for name in $(compgen -e); do
+  case "$name" in CARGO_*TOKEN* | CARGO_*CREDENTIAL* | CARGO_*SECRET*) unset "$name" ;; esac
+done
 # This script's own rustc, cargo and `describe` never download a toolchain.
 export RUSTUP_AUTO_INSTALL=0
 

@@ -303,6 +303,23 @@ test("the_toolchain_guard_reaches_cargo_and_describe_and_never_the_method_key_or
   assert.deepEqual(of("artifact put"), ["artifact put=unset"]);
 });
 
+// Row 327: the method records CARGO_* values, and this person's other devices can read it.
+test("a_registry_credential_reaches_neither_the_method_nor_any_command_and_the_release_is_offered", (t) => {
+  const f = fixture(t);
+  const r = run(f, "build", {
+    CARGO_REGISTRY_TOKEN: "fixture-credential-a",
+    CARGO_REGISTRIES_ELOHIM_TOKEN: "fixture-credential-b",
+    CARGO_REGISTRIES_ELOHIM_SECRET_KEY: "fixture-credential-c",
+    CARGO_REGISTRIES_ELOHIM_CREDENTIAL_PROVIDER: "fixture-credential-d",
+    CARGO_REGISTRIES_ELOHIM_INDEX: "sparse+https://registry.invalid/",
+  });
+  assertOffered(f, r);
+  assert.ok(!JSON.stringify(r.calls).includes("fixture-credential"), "a credential value reached a command");
+  assert.ok(!r.calls.flat().some((a) => /^CARGO_\w*(TOKEN|SECRET|CREDENTIAL)/.test(a)));
+  const describe = r.calls[verb(r.calls, "epr", "artifact", "describe")];
+  assert.ok(describe.includes("CARGO_REGISTRIES_ELOHIM_INDEX=sparse+https://registry.invalid/"), describe.join(" "));
+});
+
 test("test_mode_builds_both_bins_after_the_tests_and_offers_them", (t) => {
   const f = fixture(t);
   const r = run(f, "test");

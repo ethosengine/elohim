@@ -32,6 +32,11 @@
 set -uo pipefail
 # This script's own rustc, cargo and `describe` never download a toolchain.
 export RUSTUP_AUTO_INSTALL=0
+# No cargo registry credential stays set here. The method below records every CARGO_* value, and this
+# person's other devices can read a method. The builds here need none: they read crates.io only.
+for name in $(compgen -e); do
+  case "$name" in CARGO_*TOKEN* | CARGO_*CREDENTIAL* | CARGO_*SECRET*) unset "$name" ;; esac
+done
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 tested_head="${1:-}"

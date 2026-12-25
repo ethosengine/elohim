@@ -136,6 +136,16 @@ test('no cargo downloads a toolchain, and the variable that says so stays out of
   assert.equal(describe.args.some(arg => arg.startsWith('RUSTUP_AUTO_INSTALL')), false);
 });
 
+// Row 327: the method records CARGO_* values, and this person's other devices can read it.
+test('a registry credential reaches neither the method nor any command, and the release is offered', t => {
+  const { calls, lines } = deliver(t, { workspaces: ['elohim/eprfs', 'elohim'],
+    env: { CARGO_REGISTRY_TOKEN: 'fixture-credential', CARGO_REGISTRIES_ELOHIM_INDEX: 'sparse+https://registry.invalid/' } });
+  assert.equal(calls.some(call => call.args.some(arg => /fixture-credential|CARGO_REGISTRY_TOKEN/.test(arg))), false);
+  const describe = calls.find(call => call.args[1] === 'describe');
+  assert.ok(describe.args.includes('CARGO_REGISTRIES_ELOHIM_INDEX=sparse+https://registry.invalid/'));
+  assert.equal(lines.at(-1), `[ark] release ${RELEASE} offered to this person's other devices`);
+});
+
 for (const [name, options, said] of [
   ['a device whose epr knows no ark tool', { env: { STUB_NO_ARK: '1' } }, 'tool-unknown: ark'],
   ['dirty sources', { env: { STUB_DIRTY: '1' } }, 'dirty'],
