@@ -48,10 +48,10 @@ if os.path.exists('${BACKLOG}broken.md'): sys.stderr.write('internal error after
 const predecessor = sharedRepo(repo => repo.commit(null, { ...ownPrograms(), ...Object.fromEntries(RULES.map(rule => [rule, 'rule\n'])),
   [HOOK_PATH]: HOOK, 'genesis/orchestrator/scripts/t2-receipt.sh': 'true\n', '.claude/scripts/epr-meta-git-gate.py': COMPOSE, 'doorway/lib.rs': 'x',
   'elohim/holochain/build-manifest.json': JSON.stringify({ pipeline: 'elohim-edge', jenkinsPath: 'e', steps: { 'build-edge-image': { inputs: { sources: [`${PLANS}edge.md`] }, depends: [] } } }),
-  [`${BACKLOG}long.md`]: 'line\n'.repeat(400), [`${BACKLOG}plain.md`]: 'abc\n' }));
+  [`${BACKLOG}long.md`]: 'line\n'.repeat(400), [`${BACKLOG}plain.md`]: 'x y\n' }));
 
-/** A text for `long.md` with half of its bytes in one line: a cut to doc-cut, and none to the judge. */
-const FEWER = 'x'.repeat(1000);
+/** A text for `long.md` with half of its bytes and most of its letters in one line: a cut to doc-cut, and none to the judge. */
+const FEWER = 'line'.repeat(250);
 
 /** A copy of that repository. `extra` is one more commit, and then that is the predecessor. */
 function world(t, extra) {
@@ -127,7 +127,7 @@ test('each check refuses what it is for, or says that it cannot answer', async t
   assert.deepEqual(await bad({ [`${BACKLOG}unanswered.md`]: 'x', ...plain }), { 'epr-meta-compose': 'cannot-run' });
   assert.deepEqual(await bad({ [`${BACKLOG}uncounted.md`]: 'x' }), { 'epr-meta-compose': 'cannot-run' });
   // What the judge refuses is refused here too: a document that moves, one that goes, too many and too much.
-  for (const changes of [{ [`${BACKLOG}plain.md`]: null, [`${SPECS}moved.md`]: 'abc\n' }, { [`${BACKLOG}long.md`]: null }, { 'genesis/docs/superpowers/plans/x.md': 'x' },
+  for (const changes of [{ [`${BACKLOG}plain.md`]: null, [`${SPECS}moved.md`]: 'x y\n' }, { [`${BACKLOG}long.md`]: null }, { 'genesis/docs/superpowers/plans/x.md': 'x' },
     Object.fromEntries(Array.from('abcdef', name => [`${BACKLOG}${name}.md`, 'x'])), { [`${BACKLOG}plain.md`]: 'x'.repeat(70_000) }]) {
     assert.deepEqual(await bad(changes), { 'documents-only': 'refuse' });
   }

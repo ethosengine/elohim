@@ -78,9 +78,10 @@ test('a document keeps a text: not emptied, not bytes that are no text, and at l
   }
   const latin = { oid: repo.run(['hash-object', '-w', '--stdin'], { input: Buffer.from([0x72, 0xe9, 0x73, 0x75, 0x6d, 0xe9]) }) };
   assert.deepEqual(ask({ [DOC]: latin }), [`${DOC}: ${BINARY}`]);
-  // Half may go, and no byte more. Bytes count, so fewer and longer lines are no cut.
-  assert.deepEqual(say({ [LONG]: 'x'.repeat(12_500) }, long), []);
-  assert.deepEqual(say({ [LONG]: 'x'.repeat(12_499) }, long), [`${LONG}: it falls from 25000 to 12499 bytes, and a landing may take away half of a document at most`]);
+  // Half may go, and no byte more. Lines do not count, so fewer and longer ones are no cut.
+  assert.deepEqual(say({ [LONG]: 'line'.repeat(5000) }, long), []);
+  assert.deepEqual(say({ [LONG]: 'line\n'.repeat(2500) }, long), []);
+  assert.deepEqual(say({ [LONG]: 'line\n'.repeat(2500).slice(1) }, long), [`${LONG}: it falls from 25000 to 12499 bytes, and a landing may take away half of a document at most`]);
   assert.match(ask({ [DOC]: 'x\n' }).join(), /falls from 6 to 2 bytes/, 'a short one too');
   // In steps: the pair sees what they come to, and a commit sees what the next one puts back.
   const steps = [3000, 1800].reduce((from, lines) => repo.commit(from, { [LONG]: 'line\n'.repeat(lines) }), long);
@@ -89,6 +90,24 @@ test('a document keeps a text: not emptied, not bytes that are no text, and at l
     const away = repo.commit(long, { [LONG]: text });
     assert.deepEqual(judge(repo.commit(away, { [LONG]: 'line\n'.repeat(5001) }), long).refused, [`commit ${away.slice(0, 12)}: ${LONG}: ${why}`]);
   }
+});
+
+test('padding does not stand in for a text: half of the letters and digits stay too', t => {
+  const { repo, base, judge } = world(t);
+  const LONG = `${AREA}long.md`;
+  const long = repo.commit(base, { [LONG]: 'line\n'.repeat(5000) });
+  const say = text => judge(repo.commit(long, { [LONG]: text }), long).refused;
+  const fell = to => [`${LONG}: it falls from 20000 to ${to} letters and digits, each run of the same one counted once, and a landing may take away half of a document at most`];
+  // Line ends, invisible characters, letters among them, marks, and one letter many times, also with spaces between.
+  for (const pad of ['\n', '\u200b\ufeff', '\u3164\u115f', '|-- ', 'a', 'a ', 'a\u200b']) assert.deepEqual(say(`a${pad.repeat(50_000 / Buffer.byteLength(pad))}`), fell(1), JSON.stringify(pad));
+  const half = 'line\n'.repeat(2500);
+  assert.deepEqual(say(half + '\n'.repeat(12_500)), []);
+  assert.deepEqual(say(half.slice(1) + '\n'.repeat(12_500)), fell(9999));
+  // A commit in between counts too.
+  const away = repo.commit(long, { [LONG]: `a${'\n'.repeat(25_000)}` });
+  assert.deepEqual(judge(repo.commit(away, { [LONG]: 'line\n'.repeat(5001) }), long).refused, fell(1).map(line => `commit ${away.slice(0, 12)}: ${line}`));
+  // Not seen: one line many times over.
+  assert.deepEqual(say('nonsense\n'.repeat(3000)), []);
 });
 
 test('a landing changes a few documents, counted over all of its commits', t => {

@@ -1,13 +1,16 @@
 // What may a landing on a receiving device change? (Station F3-ready-off, rule 5.)
 //
 // Only the documents named here, a few at a time. None may go away, and neither may its text: a landing
-// may not empty a document, put bytes there that are no text, or take away more than half of it. The list keeps programs, rules and configuration out: those go by the
-// ordinary push, because a landing is judged by the ones the receiving device already holds. The list
-// says what is allowed, not what is dangerous, because nobody can finish a list of what is dangerous.
+// may not empty a document, put bytes there that are no text, or take away more than half of it. Half is
+// counted twice: in bytes, and in letters and digits, where the same one several times in a row counts
+// once. So line ends, invisible characters and one repeated letter do not stand in for a text.
+// The list keeps programs, rules and configuration out: those go by the ordinary push, because a landing
+// is judged by the ones the receiving device already holds. The list says what is allowed, not what is
+// dangerous, because nobody can finish a list of what is dangerous.
 // To allow more, add one line and have it reviewed: does any program run or obey such a file?
 // The backlog is notes that people and agents read. No tag lifts a limit here, `[doc:cut]` neither: a real
-// cut goes by the ordinary push. What this cannot see: a text replaced by another one of a like size, and
-// a document that several landings shorten one after the other.
+// cut goes by the ordinary push. What this cannot see: a text replaced by another one of a like size, be it
+// nonsense or one line many times over, and a document that several landings shorten one after the other.
 //
 // An allowed document can still have an effect. Gate tests quote some of these documents, and other
 // files cite them, so a landing can turn a gate red. Whether the gates still pass is not asked here:
@@ -92,24 +95,33 @@ function withSizes(root, entries) {
 /** The bytes that these entries add: the sum over the documents that grow. */
 const growth = sized => sized.reduce((sum, { was, is }) => sum + Math.max(0, is - was), 0);
 
-/** Why the bytes a document would hold are no text, or null when they are one. Rules, spaces and marks alone are none. */
-function judgeText(bytes) {
-  if (bytes.includes(0) || !isUtf8(bytes)) return 'it holds a NUL or is not UTF-8, so it is no text';
-  return /[\p{L}\p{N}]/u.test(bytes.toString()) ? null : 'it would hold no text, and a landing may not empty a document';
+/** How many letters and digits these bytes hold, the same one in a row once. Some letters are invisible, and count nothing. */
+const letters = bytes => [...bytes.toString().replace(/[^\p{L}\p{N}]|\p{Default_Ignorable_Code_Point}/gu, '').replace(/(.)\1+/gu, '$1')].length;
+
+/** Why a document may not hold the bytes `after` where it held `before`, or null when it may. Rules, spaces and marks alone are no text. */
+function judgeText(before, after) {
+  if (after.includes(0) || !isUtf8(after)) return 'it holds a NUL or is not UTF-8, so it is no text';
+  const is = letters(after);
+  if (!is) return 'it would hold no text, and a landing may not empty a document';
+  const falls = (was, now, what) => (now * 2 < was ? `it falls from ${was} to ${now} ${what}, and a landing may take away half of a document at most` : null);
+  return falls(before.length, after.length, 'bytes') ?? falls(letters(before), is, 'letters and digits, each run of the same one counted once');
 }
 
 /** One line for each of these entries that loses its text, or more than half of it. */
 function judgeTexts(root, sized, where = '') {
-  const said = batch(root, '--batch', sized.map(({ blobs }) => blobs[1]), { encoding: 'buffer' });
+  const said = batch(root, '--batch', sized.flatMap(({ before, blobs: [was, is] }) => (before ? [was, is] : [is])), { encoding: 'buffer' });
   let at = 0;
-  return sized.flatMap(({ path, blobs, was, is }) => {
+  const next = (oid, size) => {
     // Git says `<oid> blob <size>`, the bytes and a line end for each.
-    const head = `${blobs[1]} blob ${is}\n`;
+    const head = `${oid} blob ${size}\n`;
     const from = at + head.length;
-    if (said.toString('latin1', at, from) !== head || said[from + is] !== 10) throw new Error('a changed document could not be read');
-    at = from + is + 1;
-    const why = judgeText(said.subarray(from, from + is))
-      ?? (is * 2 < was ? `it falls from ${was} to ${is} bytes, and a landing may take away half of a document at most` : null);
+    if (said.toString('latin1', at, from) !== head || said[from + size] !== 10) throw new Error('a changed document could not be read');
+    at = from + size + 1;
+    return said.subarray(from, from + size);
+  };
+  return sized.flatMap(({ path, before, blobs, was, is }) => {
+    const old = before ? next(blobs[0], was) : Buffer.alloc(0);
+    const why = judgeText(old, next(blobs[1], is));
     return why ? [`${where}${path}: ${why}`] : [];
   });
 }
