@@ -2128,6 +2128,66 @@ class LeaseClassTest(unittest.TestCase):
         self.assertEqual(self.berth.raw_lease("mesh")["claimed_at"], second["claimed_at"])
         self.assertEqual(self.rows("release"), before)
 
+    def expect_cli(self, *args):
+        main, out, err = _NS["main"], io.StringIO(), io.StringIO()
+        with mock.patch.dict(main.__globals__, {"Berth": lambda **_: self.berth}):
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                code = main(["berth", "claim", "mesh", "--session", "dev", "--ttl", "500", "--note", "hook", *args])
+        return code, out.getvalue(), err.getvalue()
+
+    def test_an_expected_claim_is_renewed_and_keeps_its_generation(self):
+        first = self.berth.claim("mesh", "dev", ttl_s=60)[1]["claimed_at"]
+        self.clock[0] += 5
+        code, out, err = self.expect_cli("--expect", str(first))
+        self.assertEqual(code, 0, err)
+        self.assertIn(f"claimed_at={first}", out)
+        self.assertEqual((self.berth.raw_lease("mesh")["note"], self.berth.raw_lease("mesh")["ttl_s"]), ("hook", 500))
+
+    def test_another_claim_of_the_same_session_is_refused_and_left_alone(self):
+        first = self.berth.claim("mesh", "dev", ttl_s=60)[1]["claimed_at"]
+        self.berth.release("mesh", "dev")
+        self.clock[0] += 5
+        self.berth.claim("mesh", "dev", ttl_s=60, note="by hand")
+        before, rows = self.berth.raw_lease("mesh"), self.rows()
+        for expected in (str(first), "none"):
+            code, out, err = self.expect_cli("--expect", expected)
+            self.assertEqual((code, out), (3, ""))
+            self.assertIn("mesh: REFUSED — not the expected claim: expected " + expected, err)
+        self.assertEqual(self.berth.raw_lease("mesh"), before)
+        self.assertEqual(self.rows(), rows)
+
+    def test_an_expected_claim_that_is_gone_is_not_taken_anew(self):
+        first = self.berth.claim("mesh", "dev", ttl_s=60)[1]["claimed_at"]
+        self.berth.release("mesh", "dev")
+        self.assertEqual(self.expect_cli("--expect", str(first))[0], 3)
+        self.assertIsNone(self.berth.raw_lease("mesh"))
+        self.assertEqual(self.expect_cli("--expect", "none")[0], 0)
+
+    def test_a_hand_claim_between_the_first_look_and_the_lock_is_not_renewed(self):
+        steps, look = [], self.berth._unexpected_claim
+        def slips_in(resource, session, expect, mine=None):
+            answer = look(resource, session, expect, mine)
+            if mine is None and not steps:
+                steps.append(answer)
+                self.berth.claim("mesh", "dev", ttl_s=60, note="by hand")
+            return answer
+        with mock.patch.object(self.berth, "_unexpected_claim", slips_in):
+            ok, lease, reason = self.berth.claim("mesh", "dev", ttl_s=500, note="hook", expect="none")
+        self.assertEqual((steps, ok, lease), ([None], False, None))
+        self.assertIn("not the expected claim: expected none", reason)
+        self.assertEqual((self.berth.raw_lease("mesh")["note"], self.berth.raw_lease("mesh")["ttl_s"]), ("by hand", 60))
+
+    def test_expect_with_no_usable_value_is_a_usage_error(self):
+        for args in (["--expect"], ["--expect", "soon"], ["--expect", "nan"], ["--expect", "-1"],
+                     ["--expect", "none", "--check"], ["--expect", "none", "--expect", "1.0"]):
+            code, _, err = self.expect_cli(*args)
+            self.assertEqual(code, 2, args)
+            self.assertIn("--expect", err)
+        self.assertIsNone(self.berth.raw_lease("mesh"))
+
+    def test_the_expect_flag_is_a_named_capability(self):
+        self.assertIn("claim-expect", _NS["CAPABILITY_VERBS"])
+
     def test_operator_release_without_a_token_stamps_the_removed_generation(self):
         ok, lease, reason = self.berth.claim("mesh", "dev", ttl_s=60)
         self.assertTrue(ok, reason)
@@ -4195,6 +4255,18 @@ class StewardClaimTest(unittest.TestCase):
     def test_the_exit_codes_document_exit_1(self):
         doc = _NS["__doc__"]
         self.assertRegex(doc, r"1 (a|the) (renew|release)")
+
+    def test_an_unexpected_claim_is_refused_before_the_devices_are_read(self):
+        # That read releases this session's own lease when another device holds the lane.
+        self.views(view(), view(dev_integration=effective()))
+        ok, lease, reason, _ = self.claim(note="by hand")
+        self.assertTrue(ok, reason)
+        before, rows = self.berth.raw_lease("dev-integration"), self.rows()
+        self.views(view(dev_integration=held_by_a()))
+        ok, _, reason, _ = self.claim(note="hook", expect="none")
+        self.assertIs(ok, False)
+        self.assertIn("not the expected claim", reason)
+        self.assertEqual((self.calls(), self.berth.raw_lease("dev-integration"), self.rows()), ([], before, rows))
 
     def test_a_pre_check_held_by_releases_this_sessions_unsettled_lease(self):
         with self.berth._locked():
