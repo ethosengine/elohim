@@ -24,6 +24,6 @@ native_build_tools() {
     [ -f "$found" ] && [ -x "$found" ] || missing="${missing:+$missing, }$tool"
   done
   [ -z "$missing" ] && return 0
-  echo "build PATH: $missing not found on the fixed build PATH $path; nothing is built, and the session's PATH is not used instead. Cure: put it in one of these directories (cargo and rustc: set CARGO_HOME)" >&2
+  echo "build PATH: $missing not found on the fixed build PATH $path; nothing is built, and the session's PATH is not used instead. Cure: put it in one of these directories; CARGO_HOME names the first" >&2
   return 1
 }
