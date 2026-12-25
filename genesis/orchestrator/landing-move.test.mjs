@@ -7,11 +7,12 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { setTimeout as pause } from 'node:timers/promises';
 import { ownPrograms, sharedRepo } from './landing-fixture.mjs';
-import { move } from './landing-move.mjs';
+import { move, moveRef } from './landing-move.mjs';
 
 const HERE = import.meta.dirname;
 const REF = 'refs/heads/trial';
 const WHO = { receiver: 'did:key:me', device: 'did:key:signer', grant: 'bafygrant', project: 'small', closure: 'closure-a' };
+const realGit = spawnSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim();
 const program = body => `#!${process.execPath}
 const { execFileSync, spawnSync } = require('node:child_process');
 const fs = require('node:fs');
@@ -73,7 +74,12 @@ ${body}`));
     assert.equal(existsSync(lock), false, 'no lock is left');
     return answer;
   };
-  return { dir, repo, A, B, C, at, epr, pushChecks, input, lock, asked, tip, land, refused };
+  /** A git that runs `body` first, and then the real one unless `body` ends it. `$real` is that one. */
+  const gitAfter = body => writeFileSync(join(dir, 'bin/git'), `#!/bin/sh\nreal='${realGit}'\n${body}\nexec "$real" "$@"\n`, { mode: 0o755 });
+  /** The ref part alone: called, and as a command line. */
+  const alone = (options = {}) => moveRef({ root: repo.dir, ref: REF, predecessor: A, candidate: B, ...options });
+  const refOnly = () => [join(HERE, 'landing-move.mjs'), '--ref-only', '--root', repo.dir, '--ref', REF, '--predecessor', A, '--candidate', B];
+  return { dir, repo, A, B, C, at, epr, pushChecks, input, lock, asked, tip, land, refused, alone, refOnly, gitAfter };
 }
 
 test('an admitted candidate moves the branch, and the answer says how long it was open', async t => {
@@ -368,7 +374,8 @@ test('an interrupt before the commit leaves the branch and no lock, and the next
     child.kill(signal);
     await until('the lock is gone', () => !existsSync(lock));
     assert.equal(tip(), A);
-    process.kill(Number(readFileSync(pid, 'utf8')), 'SIGKILL');
+    // Its answer has no reader any more, so it may have ended by itself.
+    try { process.kill(Number(readFileSync(pid, 'utf8')), 'SIGKILL'); } catch (error) { assert.equal(error.code, 'ESRCH'); }
     rmSync(pid);
   }
   epr();
@@ -418,16 +425,26 @@ test('a move that Git confirmed is this run\'s, wherever the branch has gone sin
   }
 });
 
-test('a failure that Git reports, with the branch at the predecessor, is a refusal', async t => {
-  const { C, epr, lock, refused, land } = world(t);
+test('a failure that Git reports after the commit was sent is no refusal, wherever the branch is', async t => {
+  const { repo, A, B, C, at, epr, lock, land, alone, tip, gitAfter } = world(t);
   const unlock = `fs.rmSync(${JSON.stringify(lock)});`; // Git cannot put a lock file in place that is gone.
   epr(unlock);
-  await refused(/did not say that the move is done: .*fatal/);
+  const failed = await land();
+  assert.deepEqual([failed.state, failed.moved, failed.tip], ['unknown', null, A]);
+  assert.match(failed.why, /did not say that the move is done: .*fatal.*may have happened/);
   // The same failure, but somebody else has moved the branch meanwhile.
   epr(`${unlock} execFileSync('git', ['update-ref', '${REF}', '${C}']);`);
   const elsewhere = await land();
   assert.deepEqual([elsewhere.state, elsewhere.moved, elsewhere.tip], ['unknown', null, C]);
   assert.match(elsewhere.why, /did not say that the move is done: .*fatal.*may have happened/);
+  // Git can fail when the move is through, and then somebody takes it back: this run did move the branch.
+  at(A);
+  gitAfter(`case "$*" in *--stdin) read start; read update; read prepare; printf 'start: ok\\nprepare: ok\\n'; read commit
+$real update-ref ${REF} ${B} ${A} && $real update-ref ${REF} ${A} ${B}; exit 1 ;; esac`);
+  const back = await alone();
+  assert.deepEqual([back.state, back.moved, back.tip, tip()], ['unknown', null, A, A]);
+  assert.match(back.why, /did not say that the move is done: exit 1.*may have happened/);
+  assert.match(repo.run(['reflog', 'show', '--format=%H', REF]), new RegExp(`^${A}\n${B}\n`), 'it was at the candidate');
 });
 
 test('a killed Git is not guessed at, and its lock file stays for a person', async t => {
@@ -468,4 +485,293 @@ test('by hand, the exit code tells the outcomes apart', async t => {
   assert.deepEqual(cli(), [4, 'unknown', null]);
   epr("refuse('candidate-red');");
   assert.deepEqual(cli(), [3, 'refused', false]);
+});
+
+test('one plain name under refs/trial/ may be moved too, and nothing else beside the branches', async t => {
+  const { A, B, at, land, refused, alone, tip } = world(t);
+  for (const move of [land, alone]) {
+    at(A, 'refs/trial/f3');
+    assert.equal((await move({ ref: 'refs/trial/f3' })).state, 'moved');
+    assert.equal(tip('refs/trial/f3'), B);
+  }
+  at(A, 'refs/trial/two/names');
+  for (const ref of ['refs/trial/', 'refs/trial/two/names', 'refs/trial/.hidden', 'refs/trial/f*', 'refs/trials/f3', 'refs/notes/f3']) {
+    await refused(/one full branch ref/, { ref });
+    assert.match((await alone({ ref })).why, /one full branch ref/);
+  }
+  for (const name of ['dev', 'main', 'DEV']) {
+    at(A, `refs/heads/${name}`);
+    assert.match((await alone({ ref: `refs/heads/${name}` })).why, /steward's act/);
+    assert.equal(tip(`refs/heads/${name}`), A);
+  }
+});
+
+test('the ref part alone moves the branch, and starts nothing but Git', async t => {
+  const { dir, repo, A, B, C, at, alone, refOnly, asked, tip, lock } = world(t);
+  // Names every program that this Node starts, by each way it has. What a Git starts is not seen here.
+  const [trace, names] = [join(dir, 'trace.cjs'), join(dir, 'names')];
+  writeFileSync(trace, `const child = require('node:child_process');
+const note = file => require('node:fs').appendFileSync(${JSON.stringify(names)}, file + '\\n');
+const { spawn } = child.ChildProcess.prototype;
+child.ChildProcess.prototype.spawn = function (options) { note(options.file); return spawn.call(this, options); };
+for (const name of ['spawnSync', 'execFileSync', 'execSync']) {
+  const real = child[name];
+  child[name] = (file, ...rest) => { note(file); return real(file, ...rest); };
+}
+require('node:module').syncBuiltinESMExports();`);
+  const started = () => { const list = readFileSync(names, 'utf8').trim().split('\n'); rmSync(names); return list; };
+  const env = { ...process.env, NODE_OPTIONS: `--require ${trace}`, EPR_BIN: join(dir, 'bin/epr'), GIT_DIR: '/nowhere' };
+  const ways = ['spawn', 'execFile', 'fork', 'spawnSync', 'execFileSync', 'execSync'];
+  writeFileSync(join(dir, 'ways.mjs'), `import { ${ways} } from 'node:child_process';
+${ways.map(way => `${way}('./${way}', { stdio: 'ignore' })`).join('\n').replace(/^(?:spawn|exec)\w*Sync.*$/gm, 'try { $& } catch {}').replace(/^(spawn|execFile)\(.*$/gm, "$&.on('error', () => {})")}`);
+  spawnSync(process.execPath, [join(dir, 'ways.mjs')], { env });
+  assert.deepEqual(started(), ways.map(way => (way === 'fork' ? process.execPath : `./${way}`)), 'the trace sees each way');
+  const run = () => {
+    const r = spawnSync(process.execPath, refOnly(), { encoding: 'utf8', env });
+    assert.deepEqual([...new Set(started())], ['git'], 'it started something else than git');
+    return [r.status, JSON.parse(r.stdout)];
+  };
+  const pair = { ref: REF, predecessor: A, candidate: B };
+  assert.deepEqual(run(), [0, { state: 'moved', moved: true, ...pair, tip: B }]);
+  assert.equal(tip(), B);
+  assert.deepEqual(run(), [0, { state: 'already-there', moved: false, ...pair, tip: B }]);
+  at(C);
+  assert.deepEqual(run(), [3, { state: 'refused', moved: false, ...pair, tip: C, why: 'the branch is not at the predecessor' }]);
+  assert.deepEqual(asked(), []);
+  assert.equal(existsSync(lock), false);
+  // What the full form asks with has no place here: a caller that gives it has mixed up the two.
+  const mixed = spawnSync(process.execPath, [...refOnly(), '--grant', 'g'], { encoding: 'utf8' });
+  assert.equal(mixed.status, 2);
+  assert.match(JSON.parse(mixed.stdout).error, /--grant/);
+  assert.match(spawnSync(process.execPath, [join(HERE, 'landing-move.mjs'), '--ref-only'], { encoding: 'utf8' }).stdout, /not given: ref, predecessor, candidate/);
+
+  at(A);
+  repo.run(['symbolic-ref', 'refs/trial/link', REF]);
+  assert.match((await alone({ ref: 'refs/trial/link' })).why, /symbolic ref to/);
+  repo.run(['worktree', 'add', '-q', join(dir, 'open'), 'trial']);
+  assert.match((await alone()).why, /worktree has the branch checked out/);
+  assert.equal(tip(), A);
+});
+
+test('the ref part alone reads the branch again under the lock', async t => {
+  const { repo, A, at, alone, tip, gitAfter } = world(t);
+  at(A, 'refs/heads/other');
+  // Between the first look and the lock, the branch becomes a link to another one at the same commit.
+  gitAfter(`[ "$3" = update-ref ] && $real symbolic-ref ${REF} refs/heads/other`);
+  const answer = await alone();
+  assert.deepEqual([answer.state, answer.moved], ['refused', false]);
+  assert.match(answer.why, /symbolic ref to refs\/heads\/other/);
+  assert.deepEqual([repo.run(['symbolic-ref', REF]), tip('refs/heads/other')], ['refs/heads/other', A]);
+});
+
+/**
+ * The ref part alone runs no hook, so here a stand-in git stands between the program and the real one. It passes
+ * the transaction on, and runs `body` for each line (`$line`) that Git answers, before the program sees it.
+ */
+function between({ dir }, body) {
+  writeFileSync(join(dir, 'bin/git'), `#!/usr/bin/env bash
+case " $* " in *' --stdin '*) ;; *) exec ${realGit} "$@" ;; esac
+set -o pipefail
+${realGit} "$@" | while IFS= read -r line; do
+${body}
+printf '%s\\n' "$line"
+done
+`, { mode: 0o755 });
+}
+
+/** Starts the ref part alone, and holds back Git's word `said` until `release()`. */
+async function heldAt(said, it) {
+  const { dir, refOnly } = it;
+  const [here, go] = [join(dir, 'here'), join(dir, 'go')];
+  for (const file of [here, go]) rmSync(file, { force: true });
+  between(it, `if [ "$line" = '${said}' ]; then : > ${here}; while [ -e ${here} ] && [ ! -e ${go} ]; do sleep 0.02; done; fi`);
+  const child = spawn(process.execPath, refOnly(), { stdio: ['pipe', 'pipe', 'ignore'] });
+  let out = '';
+  child.stdout.on('data', text => { out += text; });
+  const ended = new Promise(done => child.on('close', (code, signal) => done({ code, signal, out })));
+  for (let i = 0; !existsSync(here); i++) { assert.ok(i < 500, `Git says ${said}`); await pause(20); }
+  return { child, ended, release: () => writeFileSync(go, '') };
+}
+
+test('a stop before the commit moves nothing, and the lock is gone when the program has ended', async t => {
+  const it = world(t);
+  const { child, ended, release } = await heldAt('prepare: ok', it);
+  assert.equal(existsSync(it.lock), true);
+  // As its caller does: the input is closed, then a normal stop. A second one changes nothing.
+  child.stdin.end();
+  child.kill('SIGTERM');
+  await pause(100);
+  child.kill('SIGTERM');
+  await pause(200);
+  assert.deepEqual([child.exitCode, child.signalCode, existsSync(it.lock)], [null, null, true], 'it waits for its Git');
+  release();
+  const { code, out } = await ended;
+  assert.equal(existsSync(it.lock), false, 'no lock is left');
+  assert.equal(it.tip(), it.A);
+  assert.deepEqual([code, JSON.parse(out)], [3, { state: 'refused', moved: false, ref: REF, predecessor: it.A, candidate: it.B, tip: it.A, why: 'it was stopped before the commit' }]);
+  rmSync(join(it.dir, 'bin/git'));
+  assert.equal((await it.alone()).state, 'moved', 'and the next one lands');
+});
+
+test('a stop that comes in the last look at the branch still moves nothing', async t => {
+  const { dir, A, refOnly, tip, lock, gitAfter } = world(t);
+  // The second look is the one under the lock, and the program waits for it without hearing anything.
+  gitAfter(`if [ "$1" = for-each-ref ]; then
+  [ -e ${join(dir, 'looked')} ] && kill -TERM $PPID
+  : > ${join(dir, 'looked')}
+fi`);
+  const r = spawnSync(process.execPath, refOnly(), { encoding: 'utf8' });
+  assert.deepEqual([r.status, JSON.parse(r.stdout).why, tip(), existsSync(lock)], [3, 'it was stopped before the commit', A, false]);
+});
+
+test('a stop after the commit was sent does not take the move back, and an answer that is lost is a move all the same', async t => {
+  const it = world(t);
+  const { child, ended, release } = await heldAt('commit: ok', it);
+  child.kill('SIGTERM');
+  await pause(100);
+  release();
+  const { code, out } = await ended;
+  assert.deepEqual([code, JSON.parse(out).state, it.tip(), existsSync(it.lock)], [0, 'moved', it.B, false]);
+
+  // Killed outright, it says nothing. Only the branch tells, so without an answer the caller knows nothing.
+  it.at(it.A);
+  const lost = await heldAt('commit: ok', it);
+  lost.child.kill('SIGKILL');
+  const { signal, out: nothing } = await lost.ended;
+  lost.release();
+  assert.deepEqual([signal, nothing, it.tip()], ['SIGKILL', '', it.B]);
+});
+
+test('the ref part alone tells a lost word from Git apart too', async t => {
+  const it = world(t);
+  const { A, B, C, alone, at, tip, refOnly } = it;
+  const loseWord = (then = '') => between(it, `if [ "$line" = 'commit: ok' ]; then ${then}
+kill -9 $$; exit; fi`);
+  loseWord();
+  const there = await alone();
+  assert.deepEqual([there.state, there.moved, tip()], ['already-there', null, B]);
+  at(A);
+  loseWord(`git update-ref ${REF} ${C}`);
+  const r = spawnSync(process.execPath, refOnly(), { encoding: 'utf8' });
+  const unknown = JSON.parse(r.stdout);
+  assert.deepEqual([r.status, unknown.state, unknown.moved, unknown.tip], [4, 'unknown', null, C]);
+});
+
+test('the ref part alone runs no hook and fetches nothing', async t => {
+  const { dir, repo, A, B, at, alone, land } = world(t);
+  // Either one could wait for the lock that the caller holds.
+  const [hooked, fetched] = [join(dir, 'hooked'), join(dir, 'fetched')];
+  mkdirSync(join(repo.dir, '.git/hooks'), { recursive: true });
+  writeFileSync(join(repo.dir, '.git/hooks/reference-transaction'), `#!/bin/sh\n: > '${hooked}'\n`, { mode: 0o755 });
+  assert.deepEqual([(await alone()).state, existsSync(hooked)], ['moved', false]);
+  at(A);
+  assert.deepEqual([(await land()).state, existsSync(hooked)], ['moved', true], 'the hook is one that Git runs');
+
+  // A repository that fetches a missing object as soon as somebody asks for it.
+  at(A);
+  writeFileSync(join(dir, 'upload'), `#!/bin/sh\n: > '${fetched}'\nexit 1\n`, { mode: 0o755 });
+  for (const [name, value] of [['remote.far.url', repo.dir], ['remote.far.uploadpack', join(dir, 'upload')], ['remote.far.promisor', 'true'], ['extensions.partialClone', 'far'], ['core.repositoryFormatVersion', '1']]) repo.run(['config', name, value]);
+  const missing = 'a'.repeat(40);
+  assert.deepEqual([(await alone({ candidate: missing })).state, existsSync(fetched)], ['refused', false]);
+  spawnSync('git', ['cat-file', '-e', missing], { cwd: repo.dir });
+  assert.equal(existsSync(fetched), true, 'without that setting Git asks for it');
+  assert.equal(repo.run(['rev-parse', B]), B);
+});
+
+test('the ref part alone refuses a Git that could run a hook or fetch all the same, and opens no transaction', async t => {
+  const { dir, repo, A, B, at, alone, land, tip, gitAfter } = world(t);
+  const opened = join(dir, 'opened');
+  const seen = `case " $* " in *' update-ref '*) : > '${opened}' ;; esac\n`;
+  const no = async (why, body = '') => {
+    gitAfter(seen + body);
+    const answer = await alone();
+    assert.deepEqual([answer.state, answer.moved, answer.tip, tip(), existsSync(opened)], ['refused', false, A, A, false], String(why));
+    assert.match(answer.why, why);
+  };
+  const yes = async (body = '', move = alone) => {
+    gitAfter(seen + body);
+    assert.equal((await move()).state, 'moved');
+    rmSync(opened);
+    at(A);
+  };
+  const says = text => `[ "$1" = version ] && { echo '${text}'; exit; }`;
+  for (const old of ['git version 2.44.4', 'git version 1.99.0', 'git version', 'other 2.53.0', '']) await no(/^Git 2\.45 or later is needed/, says(old));
+  for (const fit of ['git version 2.45.0', 'git version 2.53.0.windows.1', 'git version 3.0.0']) await yes(says(fit));
+  await yes(says('git version 2.44.4'), land);
+  await no(/^Git's configuration could not be read: no such luck$/, `[ "$1" = config ] && { echo 'no such luck' >&2; exit 3; }`);
+  // This Git knows nothing of such hooks. One from 2.54 on runs them, whatever core.hooksPath says.
+  repo.run(['config', 'hook.push.event', 'pre-push']);
+  repo.run(['config', 'hook.Wait.command', 'true']);
+  await yes();
+  repo.run(['config', 'hook.Wait.event', 'pre-push']);
+  repo.run(['config', '--add', 'hook.Wait.event', 'reference-transaction']);
+  await no(/^Git's configuration names a hook that would run in the move: hook\.Wait\.event$/);
+  await yes('', land);
+  assert.equal(repo.run(['rev-parse', B]), B);
+});
+
+test('only commits of this repository are moved between', async t => {
+  const { repo, A, B, at, land, alone, tip, asked } = world(t);
+  const blob = repo.run(['rev-parse', `${A}:README.md`]);
+  const tag = repo.run(['mktag'], { input: `object ${B}\ntype commit\ntag x\ntagger t <t@t> 0 +0000\n\nx\n` });
+  for (const ref of [REF, 'refs/trial/f3']) {
+    for (const move of [land, alone]) {
+      for (const [predecessor, candidate] of [[A, '0'.repeat(40)], [A, blob], [A, tag], [A, 'a'.repeat(40)], [A, 'a'.repeat(64)], ...(ref === REF ? [] : [[blob, B], [tag, B]])]) {
+        at(predecessor, ref);
+        const answer = await move({ ref, predecessor, candidate });
+        assert.deepEqual([answer.state, answer.moved, tip(ref)], ['refused', false, predecessor], `${ref} to ${candidate}`);
+        assert.match(answer.why, /must both be commits that are in this repository$/);
+      }
+    }
+  }
+  assert.deepEqual(asked(), []);
+});
+
+test('a name under refs/trial/ that a worktree has open is not moved', async t => {
+  const { dir, repo, A, at, pushChecks, land, alone, tip, gitAfter } = world(t);
+  const ref = 'refs/trial/f3';
+  at(A, ref);
+  const other = join(dir, 'other tree');
+  repo.run(['worktree', 'add', '-q', '--detach', '--no-checkout', other, A]);
+  const open = target => ['-C', other, 'symbolic-ref', 'HEAD', target];
+  const no = async (move, why) => {
+    const answer = await move({ ref });
+    assert.deepEqual([answer.state, answer.moved, tip(ref)], ['refused', false, A]);
+    assert.match(answer.why, why);
+  };
+  repo.run(open(ref));
+  await no(alone, /^a worktree has the branch checked out: .*\/other tree$/);
+  await no(land, /^a worktree has the branch checked out: .*\/other tree$/);
+  // It is opened after the first look.
+  repo.run(open('refs/heads/elsewhere'));
+  pushChecks(`execFileSync('git', ${JSON.stringify(open(ref))});`);
+  await no(land, /^a worktree has the branch checked out/);
+  repo.run(open('refs/heads/elsewhere'));
+  gitAfter(`[ "$3" = update-ref ] && $real -C '${other}' symbolic-ref HEAD ${ref}`);
+  await no(alone, /^a worktree has the branch checked out/);
+  repo.run(open('refs/heads/elsewhere'));
+  gitAfter('[ "$1" = worktree ] && exit 1');
+  await no(alone, /^the worktrees could not be read/);
+  gitAfter('');
+  assert.equal((await alone({ ref })).state, 'moved');
+});
+
+test('a branch that dev or main is a link to is not moved', async t => {
+  const { repo, A, B, at, land, alone, refused, tip } = world(t);
+  for (const name of ['refs/heads/dev', 'refs/heads/main', 'refs/heads/DEV', 'refs/heads/Main']) {
+    at(A);
+    repo.run(['symbolic-ref', name, REF]);
+    await refused(new RegExp(`^${name} is a link to this branch`));
+    assert.match((await alone()).why, new RegExp(`^${name} is a link to this branch`));
+    assert.deepEqual([tip(), tip(name)], [A, A]);
+    at(B);
+    assert.deepEqual([(await land()).state, (await alone()).state], ['already-there', 'already-there'], 'nothing would move');
+    repo.run(['symbolic-ref', '--delete', name]);
+  }
+  // A name below them is another branch, and so is a link with another name.
+  for (const name of ['refs/heads/dev/topic', 'refs/heads/develop']) repo.run(['symbolic-ref', name, REF]);
+  for (const move of [land, alone]) {
+    at(A);
+    assert.equal((await move()).state, 'moved');
+  }
 });

@@ -11,7 +11,8 @@
 // Nothing here reads a checkout's documents, a remote-tracking ref or the network. A check that asks
 // Git asks a fresh repository that borrows the objects of `root` and holds none of its refs,
 // configuration or attributes. The compose gate walks files, so the ones it reads are written out there.
-// (ci-ignore.mjs reads the checkout's .ci-ignore when it is loaded; nothing here uses it.)
+// (Some programs read files of this checkout when they are loaded, .ci-ignore for one: READ_WHEN_LOADED. Only
+// --gates uses what they say. It compares them before it loads any program, and again before the gates' own.)
 //
 // Whose programs run. This file imports only Node's own modules. Before it loads any other program of
 // genesis/orchestrator it compares every one of them, and itself, with the predecessor's bytes, and
@@ -20,20 +21,39 @@
 // epr are this device's; and a process that lives on keeps the modules it loaded first. So a caller
 // starts this as a new process for each pair, and does not import it.
 //
+// brit, rakia's reader, ark, python3, rustc and git are the ones that this device's PATH, PYTHONPATH, ARK_BIN
+// and RUSTUP_HOME name, and nothing here checks them. The caller is trusted with that, and only with that:
+// another brit or ark can give another list of gates, or another pair. The candidate has no say in it: in
+// PATH, PYTHONPATH and RUSTUP_HOME a path that is not absolute is dropped, because it could lie in the tree
+// being judged, and a relative ARK_BIN is looked for in this checkout. HOME and the places of the device's
+// stores and scratch files are passed on too (checkEnv), and a program may look there. The caller's switches
+// are not.
+//
 // REVIEWED holds the digests of the texts the three tables were written from. With any other text in
 // the predecessor no pair passes, until a person has read the change and brought the tables up to date.
 //
 // By hand: node genesis/orchestrator/landing-checks.mjs [--root <repo>] <predecessor> <candidate>
 // prints one JSON object. Exit 0: every row passes. 3: at least one does not. 2: no answer, which is
-// a refusal too. It says nothing about gates, the lane or a stop. Nothing calls this by default.
+// a refusal too. It says nothing about the lane or a stop, and about gates only with --gates. Nothing calls this by default.
+//
+// With --gates the answer has the form that the admission reads, and no other key:
+//   { answer: "landing-checks@1", predecessor, candidate, mayLand, why: [...],
+//     checks: [{ name, status, detail }], gates: [{ project, closure, method, input } | { project, unavailable }] }
+// `mayLand` is the first row alone: does the pair change only documents that may land. If not, `why`
+// names them and `gates` is empty. If so, `gates` names every gate that the push's own selector chooses
+// for the changed paths of the pair and of each commit in it, whatever the checks say. Exit 0 means that
+// every check passes; it says nothing about a gate. An answer that may lack a gate is no answer: exit 2.
+// Nor is one with a closure that names no Rust version, because no pass from a device with Rust can match it.
+// These are the gates of dev's default push. A device that sets GATE_READ_SELECT=add runs more in its own push.
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const HERE = import.meta.dirname;
+const TOP = join(HERE, '../..');
 const DIR = 'genesis/orchestrator';
 const REF = 'refs/heads/dev';
 
@@ -174,17 +194,20 @@ function rustStyle({ hook, predecessor, candidate, repo, spawn }) {
 const ownPrograms = () => ['', 'scripts/'].flatMap(dir => readdirSync(join(HERE, dir))
   .filter(file => file.endsWith('.mjs') && !file.endsWith('.test.mjs')).sort().map(file => dir + file));
 
-/** Throws unless each of those programs has the predecessor's bytes. It uses nothing but Node and Git. */
-function requireOwnCode({ root, predecessor }) {
+/** The files that the gate programs read beside themselves as soon as they are loaded, from the checkout they lie in. */
+export const READ_WHEN_LOADED = Object.freeze(['.ci-ignore', '.gitmodules', `${DIR}/gate-bootstrap-inventory.json`, `${DIR}/scripts/build-note-epochs.json`, `${DIR}/attested-submodules.txt`]);
+
+/** Throws unless each of those programs, and each of `more`, has the predecessor's bytes. It uses nothing but Node and Git. */
+function requireOwnCode({ root, predecessor, more = [] }) {
   if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(String(predecessor))) throw new Error(`not a full commit id: ${predecessor}`);
   const env = { PATH: process.env.PATH, GIT_NO_REPLACE_OBJECTS: '1', GIT_NO_LAZY_FETCH: '1', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null',
     GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'safe.directory', GIT_CONFIG_VALUE_0: '*' };
-  const listed = spawnSync('git', ['ls-tree', '-r', '-z', '--full-tree', predecessor, '--', `${DIR}/`], { cwd: root, env, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+  const listed = spawnSync('git', ['ls-tree', '-r', '-z', '--full-tree', predecessor, '--', `${DIR}/`, ...more], { cwd: root, env, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
   if (listed.status !== 0) throw new Error(`the predecessor's programs could not be read: ${tail(listed.stderr) || listed.error?.message}`);
   const held = new Map(listed.stdout.split('\0').filter(Boolean).map(entry => entry.split('\t')).map(([head, path]) => [path, head.split(' ')[2]]));
-  for (const name of ownPrograms()) {
-    const bytes = readFileSync(join(HERE, name));
-    const oid = held.get(`${DIR}/${name}`);
+  for (const [name, path] of [...ownPrograms().map(name => [name, `${DIR}/${name}`]), ...more.map(path => [path, path])]) {
+    const bytes = readFileSync(join(TOP, path));
+    const oid = held.get(path);
     const own = createHash(oid?.length === 64 ? 'sha256' : 'sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex');
     if (own !== oid) throw new Error(`${name} here is not the predecessor's: run this from a checkout of ${predecessor.slice(0, 12)}`);
   }
@@ -196,10 +219,20 @@ function checkEnv(base, outer) {
   const absolute = list => String(list ?? '').split(':').filter(isAbsolute);
   const env = { ...base, PATH: [...absolute(outer.PATH), ...base.PATH.split(':')].join(':'), PYTHONDONTWRITEBYTECODE: '1' };
   if (absolute(outer.PYTHONPATH).length) env.PYTHONPATH = absolute(outer.PYTHONPATH).join(':');
+  if (isAbsolute(outer.RUSTUP_HOME ?? '')) env.RUSTUP_HOME = outer.RUSTUP_HOME;
   for (const name of ['HOME', 'TMPDIR', 'EPR_STORE', 'BIN_STORE', 'XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_STATE_HOME', 'XDG_CACHE_HOME']) {
     if (outer[name]) env[name] = outer[name];
   }
   return env;
+}
+
+/** Makes `repo` a fresh repository that borrows the objects of `root`. `git` is suite-inventory's. */
+function borrow({ git, root, repo, env }) {
+  git(['init', '-q', '--template='], { cwd: repo, env });
+  // Without this, Git reads the caller's own attributes file, which can hide a document from a diff.
+  git(['config', 'core.attributesFile', '/dev/null'], { cwd: repo, env });
+  mkdirSync(join(repo, '.git/objects/info'), { recursive: true });
+  writeFileSync(join(repo, '.git/objects/info/alternates'), git(['rev-parse', '--path-format=absolute', '--git-path', 'objects'], { cwd: root, env }));
 }
 
 /**
@@ -208,13 +241,16 @@ function checkEnv(base, outer) {
  * predecessor's or the pair cannot be read. `reviewedForTests` lets a test bring its own small hook with
  * its own digests; the command line cannot give it.
  */
-export async function runChecks({ root, predecessor, candidate, env: outer = process.env, reviewedForTests = REVIEWED }) {
-  requireOwnCode({ root, predecessor });
+export const runChecks = async asked => (await checkPair(asked)).checked;
+
+/** `{ checked, paths, refused }`: that answer, and what the judge said of the pair. */
+async function checkPair({ root, predecessor, candidate, env: outer = process.env, reviewedForTests = REVIEWED, more }) {
+  requireOwnCode({ root, predecessor, more });
   const [{ judgePair, objectEnv }, { blobAt, git, treeEntries, writeBlobs }, { checkDocCut }, { checkFleetRoll }] = await Promise.all(
     ['./landing-judge.mjs', './suite-inventory.mjs', './doc-cut-guard.mjs', './fleet-roll-guard.mjs'].map(name => import(name)));
-  const answer = rows => ({ predecessor, candidate, ok: rows.every(row => row.status === 'pass'), rows,
-    notApplicable: [...Object.keys(NEVER).map(check => ({ check, why: 'only other paths select it' })), ...Object.entries(NOT_ASKED).map(([check, why]) => ({ check, why }))] });
-  const { entries, refused } = judgePair({ root, predecessor, candidate });
+  const { entries, paths, refused } = judgePair({ root, predecessor, candidate });
+  const answer = rows => ({ paths, refused, checked: { predecessor, candidate, ok: rows.every(row => row.status === 'pass'), rows,
+    notApplicable: [...Object.keys(NEVER).map(check => ({ check, why: 'only other paths select it' })), ...Object.entries(NOT_ASKED).map(([check, why]) => ({ check, why }))] } });
   const documents = { check: 'documents-only', ...(refused.length ? refuse(refused.join(' | ')) : pass()) };
   if (refused.length) return answer([documents]);
   /** The predecessor's text, or null when it is not there or cannot be read. */
@@ -239,11 +275,7 @@ export async function runChecks({ root, predecessor, candidate, env: outer = pro
     for (const link of [false, true]) writeBlobs(root, files.filter(entry => (entry.mode === '120000') === link), repo, env);
   };
   try {
-    git(['init', '-q', '--template='], { cwd: repo, env });
-    // Without this, Git reads the caller's own attributes file, which can hide a document from a diff.
-    git(['config', 'core.attributesFile', '/dev/null'], { cwd: repo, env });
-    mkdirSync(join(repo, '.git/objects/info'), { recursive: true });
-    writeFileSync(join(repo, '.git/objects/info/alternates'), git(['rev-parse', '--path-format=absolute', '--git-path', 'objects'], { cwd: root, env }));
+    borrow({ git, root, repo, env });
     const context = {
       repo, predecessor, candidate, entries, spawn, writeFor, checkDocCut, checkFleetRoll, hook: texts['.husky/pre-push.bash'],
       inGit: (...args) => spawn('git', args, { cwd: repo, encoding: 'utf8' }),
@@ -257,15 +289,117 @@ export async function runChecks({ root, predecessor, candidate, env: outer = pro
   }
 }
 
+/**
+ * The gates that a push of this pair to dev must pass, each as `{ project, closure, method, input }` for
+ * the candidate, or `{ project, unavailable: <why> }`. It throws where it could miss one.
+ *
+ * The hook gives the paths of its range to `gate-runner.mjs --changed-file-list`; this asks the same
+ * function, and with the paths of every commit between too. More paths never select fewer gates. What
+ * selection reads is written out from the predecessor.
+ */
+async function gatesFor({ root, predecessor, candidate, paths, outer }) {
+  requireOwnCode({ root, predecessor, more: READ_WHEN_LOADED });
+  const [{ gateChildEnv, projectsForChanges }, { SOURCE_VIEW_PROJECTS, prepareTask, resolveArk, taskEnabled }, { gateKeyMaterial }, inventory, { objectEnv }] = await Promise.all(
+    ['./gate-runner.mjs', './gate-task.mjs', './gate-evidence.mjs', './suite-inventory.mjs', './landing-judge.mjs'].map(name => import(name)));
+  const { copyClosure, git, moduleStore, packageClosure, treeEntries, updateNoneSubmodules, writeBlobs } = inventory;
+  const parent = realpathSync(outer.TMPDIR || tmpdir());
+  // Git reads the ceiling below as a list of paths with colons between them.
+  if (parent.includes(':')) throw new Error(`which gates are needed cannot be said: the scratch directory has a colon in its path: ${parent}`);
+  const scratch = mkdtempSync(join(parent, 'landing-gates-'));
+  // Outside a repository brit walks the files it is given. A repository above would show it its own instead.
+  const env = { ...checkEnv(objectEnv(), outer), GIT_CEILING_DIRECTORIES: scratch, GATE_RECIPE_SELECT: 'off', GATE_INPUTS: 'off' };
+  const spawn = (bin, args, options = {}) => spawnSync(bin, args, { ...options, env: options.env ?? env });
+  const isManifest = ({ type, path }) => type === 'blob' && /(^|\/)build-manifest\.json$/.test(path);
+  try {
+    // A pin's own manifests are part of the build graph, as in a checkout with its submodules.
+    const entries = treeEntries(root, predecessor, env);
+    const none = updateNoneSubmodules({ root, commit: predecessor, env });
+    const pins = entries.filter(entry => entry.type === 'commit' && !none.has(entry.path)).map(({ path, oid }) => {
+      const store = moduleStore(root, path, oid, env);
+      if (!store) throw new Error(`which gates are needed cannot be said: ${path} at ${oid.slice(0, 12)} is in no object store here; run: git submodule update --init ${path}`);
+      return { path, store, manifests: treeEntries(store, oid, env).filter(isManifest) };
+    });
+    const write = (dest, wanted) => {
+      mkdirSync(dest, { recursive: true });
+      writeBlobs(root, entries.filter(entry => entry.type === 'blob' && wanted(entry)), dest, env);
+      for (const { path, store, manifests } of pins) writeBlobs(store, manifests, join(dest, path), env);
+    };
+    const tree = join(scratch, 'tree');
+    write(tree, isManifest);
+    let unsure = null;
+    const chosen = projectsForChanges(tree, paths, { env, oracle: 'rakia', spawn, log: () => {}, inputsLog: () => {},
+      onOracle: (asked, why) => { unsure = asked ? null : why; } });
+    if (unsure !== null) throw new Error(`which gates are needed cannot be said: ${unsure}`);
+
+    /** A repository at the candidate with the files that a key and a Task are made from. Allowed documents change none of them. */
+    let made;
+    const candidateRepo = () => {
+      if (made) return made;
+      const repo = join(scratch, 'repo');
+      write(repo, entry => isManifest(entry) || /^genesis\/(orchestrator|agentic)\//.test(entry.path));
+      borrow({ git, root, repo, env });
+      for (const { path, store } of pins) {
+        mkdirSync(dirname(join(repo, '.git/modules', path)), { recursive: true });
+        symlinkSync(git(['rev-parse', '--path-format=absolute', '--git-common-dir'], { cwd: store, env }).trim(), join(repo, '.git/modules', path));
+      }
+      const { modules } = JSON.parse(readFileSync(join(repo, inventory.SUITE_LIST), 'utf8'));
+      copyClosure(packageClosure(TOP, modules), repo, { root: TOP });
+      return made = repo;
+    };
+    let noRust;
+    const pairOf = project => {
+      if (project.run.kind === 'attested') return { unavailable: 'an attested pin: its answer is the check of the pinned commit at its own forge, and this gate has no closure' };
+      if (project.name === 'eprfs-live-corpus') return { unavailable: 'no method and input: a green of this gate is signed only for a granted carry, and that receipt is bound to its driver and closure' };
+      if (!taskEnabled(project, env) || !SOURCE_VIEW_PROJECTS.includes(project.name)) return { unavailable: 'no method and input: this gate does not run as a native source-view Task, and nothing else signs them' };
+      const ark = resolveArk({ root: TOP, env: { ...env, ...(outer.ARK_BIN && { ARK_BIN: outer.ARK_BIN }) }, spawn });
+      if (ark.why) return { unavailable: ark.why };
+      const repo = candidateRepo();
+      const childEnv = gateChildEnv(project, env, repo);
+      const evidence = gateKeyMaterial(project, { env: childEnv, root: repo, commit: candidate, cargoEnv: JSON.parse(childEnv.GATE_CARGO_ENV || '{}'), spawn });
+      if (!evidence.key) return { unavailable: evidence.line };
+      if (!JSON.parse(evidence.material).rustc) noRust = project.name;
+      // As gate-runner.mjs asks for what this device's own Task would be keyed on. The same arguments
+      // too: landing-checks.test.mjs compares the two lists.
+      const cargo = project.run.cargo ?? {};
+      const args = [repo, project.name, project.dir, project.run.kind, project.run.recipe, cargo.workspace || '', cargo.targetDir || '', cargo.profile || 'dev',
+        Object.hasOwn(cargo, 'rustflags') ? cargo.rustflags : '__inherit__'];
+      const task = prepareTask(project, { root: repo, env: { ...env, ARK_BIN: ark.bin }, childEnv: {}, args, evidence, spawn, device: null, write: () => {}, warn: () => {},
+        reuse: { mode: null, enabled: false, selfId: null, dirty: false, commit: candidate } });
+      const { method, input } = task.derivation ?? {};
+      if (task.why || !task.nativeRun || typeof method !== 'string' || typeof input !== 'string') return { unavailable: task.why || 'the prepared Task is not a native source-view Task' };
+      return { closure: evidence.key, method, input };
+    };
+    const gates = chosen.map(project => {
+      try { return { project: project.name, ...pairOf(project) }; } catch (error) { return { project: project.name, unavailable: String(error?.message || error).split('\n')[0] }; }
+    });
+    if (noRust) throw new Error(`the closure of ${noRust} cannot be said: no Rust version here. rustc -vV gave none; it is looked for on PATH, and its toolchains in RUSTUP_HOME or under HOME`);
+    return gates;
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+}
+
+/** The answer in the admission's form: the rows of `runChecks` and the gates. It throws where there is no answer. */
+export async function landingAnswer({ root, predecessor, candidate, env = process.env, reviewedForTests }) {
+  const { checked: { ok, rows }, paths, refused } = await checkPair({ root, predecessor, candidate, env, reviewedForTests, more: READ_WHEN_LOADED });
+  const mayLand = refused.length === 0;
+  const gates = mayLand ? await gatesFor({ root, predecessor, candidate, paths, outer: env }) : [];
+  return { ok, answer: { answer: 'landing-checks@1', predecessor, candidate, mayLand, why: refused,
+    checks: rows.map(({ check, status, cause }) => ({ name: check, status, detail: cause })), gates } };
+}
+
 // By real path: through a linked directory the names differ, and nothing would run, with exit 0.
 if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
   let out;
   try {
     const args = process.argv.slice(2);
     const root = resolve(args[0] === '--root' ? args.splice(0, 2)[1] ?? '' : join(HERE, '../..'));
-    if (args.length !== 2) throw new Error('usage: landing-checks.mjs [--root <repo>] <predecessor commit> <candidate commit> (full ids)');
-    out = await runChecks({ root, predecessor: args[0], candidate: args[1] });
-    process.exitCode = out.ok ? 0 : 3;
+    const gates = args[0] === '--gates' && Boolean(args.shift());
+    if (args.length !== 2) throw new Error('usage: landing-checks.mjs [--root <repo>] [--gates] <predecessor commit> <candidate commit> (full ids)');
+    const asked = { root, predecessor: args[0], candidate: args[1] };
+    const { ok, answer } = gates ? await landingAnswer(asked) : await runChecks(asked).then(answer => ({ ok: answer.ok, answer }));
+    out = answer;
+    process.exitCode = ok ? 0 : 3;
   } catch (error) {
     out = { ok: false, error: String(error?.message || error).split('\n')[0] };
     process.exitCode = 2;

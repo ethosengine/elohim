@@ -35,7 +35,7 @@ test('everything else is refused', () => {
 test('both sides of every change count: a removal, a move, a mode, a link and a pin', t => {
   const { repo, base, judge, ask } = world(t);
   const edit = judge(repo.commit(base, { [DOC]: 'more\n' }));
-  assert.deepEqual(edit, { entries: [{ path: DOC, before: '100644', after: '100644' }], refused: [] });
+  assert.deepEqual(edit, { entries: [{ path: DOC, before: '100644', after: '100644' }], paths: [DOC], refused: [] });
   assert.deepEqual([ask({ [DOC]: null }), ask({ 'genesis/docs/superpowers/specs/new.md': 'x' })], [[], []]);
   const tool = { oid: repo.run(['rev-parse', `${base}:genesis/orchestrator/tool.mjs`]) };
   const TOOL = 'genesis/orchestrator/tool.mjs: not one of the documents a landing may change this way';
@@ -54,6 +54,7 @@ test('a change that a later commit takes back is still seen, and only plain step
   const there = repo.commit(base, { [DOC]: 'more\n', 'doorway/src/lib.rs': 'x' });
   const back = repo.commit(there, { 'doorway/src/lib.rs': null });
   assert.deepEqual(judge(back).entries.map(entry => entry.path), [DOC]);
+  assert.deepEqual([...judge(back).paths].sort(), ['doorway/src/lib.rs', DOC]);
   assert.deepEqual(judge(back).refused, [there, back].reverse().map(oid => `commit ${oid.slice(0, 12)}: doorway/src/lib.rs: not one of the documents a landing may change this way`));
   const two = repo.commit(repo.commit(base, { [DOC]: 'a\n' }), { [DOC]: 'b\n' });
   assert.deepEqual(judge(two).refused, []);

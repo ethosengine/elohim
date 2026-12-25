@@ -67,20 +67,28 @@ export function changedEntries({ root, predecessor, candidate }) {
 }
 
 /**
- * `{ entries, refused }` for one pair: what differs between the two, and one line for each change
- * that may not land this way. It throws, and the caller refuses, when the pair cannot be read.
+ * `{ entries, paths, refused }` for one pair: what differs between the two, every path that the pair or
+ * a commit in it changes, and one line for each change that may not land this way; with such a line
+ * `paths` may be short. It throws, and the caller refuses, when the pair cannot be read.
  */
 export function judgePair({ root, predecessor, candidate }) {
   const judge = (entries, where = '') => entries.map(entry => [entry.path, judgeEntry(entry)])
     .filter(([, why]) => why).map(([path, why]) => `${where}${path}: ${why}`);
   const entries = changedEntries({ root, predecessor, candidate });
   const refused = judge(entries);
-  if (refused.length) return { entries, refused };
+  const paths = new Set(entries.map(entry => entry.path));
+  const answer = () => ({ entries, paths: [...paths].sort(), refused });
+  if (refused.length) return answer();
   const range = git(['rev-list', '--parents', `${predecessor}..${candidate}`], { cwd: root, env: objectEnv() });
   for (const [commit, ...parents] of range.split('\n').filter(Boolean).map(line => line.split(' '))) {
     const where = `commit ${commit.slice(0, 12)}: `;
-    if (parents.length !== 1) refused.push(`${where}not one step from one parent`);
-    else refused.push(...judge(changedEntries({ root, predecessor: parents[0], candidate: commit }), where));
+    if (parents.length !== 1) {
+      refused.push(`${where}not one step from one parent`);
+      continue;
+    }
+    const changed = changedEntries({ root, predecessor: parents[0], candidate: commit });
+    for (const { path } of changed) paths.add(path);
+    refused.push(...judge(changed, where));
   }
-  return { entries, refused };
+  return answer();
 }

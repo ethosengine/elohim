@@ -2,7 +2,8 @@
 // Move one branch of this device to an admitted candidate. (Station F3-ready-off, rule 10.)
 //
 // In order, and any step that is not a clear yes refuses:
-//   1. the branch is a plain one, not dev or main, holds the predecessor, and no worktree has it open
+//   1. the branch is a plain one, or one name under refs/trial/; it is not dev or main, holds the
+//      predecessor, and no worktree has it open. Both ids are commits that are here
 //   2. the push's own checks pass for the pair (landing-checks.mjs, started as a new process)
 //   3. Git takes the lock on the branch, in one ref transaction from predecessor to candidate
 //   4. under that lock the branch is read again: it is still a direct one that no worktree has open
@@ -27,21 +28,26 @@
 // itself is killed outright, its lock file stays and every later run refuses and names it; nothing here
 // removes it.
 //
-// Once `commit` has gone to Git, the answer is one of four:
+// Once `commit` has gone to Git, the answer is one of three, and never `refused`:
 //   moved          Git said that it is done. This run moved the branch, even when somebody has moved it
 //                  on since or it cannot be read; `tip` is what was read afterwards, or null.
 //   already-there  Git's word was lost, and the branch is at the candidate. `moved` is null, because this
 //                  run or another may have put it there.
-//   refused        Git reported a failure, and the branch is still at the predecessor.
-//   unknown        anything else, with `moved: null`. The move may have happened, and `why` says what
-//                  was seen. A person has to look, for example in the branch's reflog.
+//   unknown        anything else, with `moved: null`. The move may have happened, also when Git reported a
+//                  failure and the branch is at the predecessor: Git can fail after it moved the branch, and
+//                  somebody else can take it back. `why` says what was seen. A person has to look, for
+//                  example in the branch's reflog.
 // A second run looks only at where the branch is now, and not at what a run before it did. At the
 // candidate it answers `already-there` with `moved: false`, and no `why`. At the predecessor it starts afresh, also when somebody took a
 // finished landing back. Anywhere else it refuses, although the first run may have moved the branch.
 //
 // It moves the branch and nothing else. A worktree that has the branch checked out would keep its old
 // files, and the next commit there would undo the landing, so such a branch is refused. A checkout takes
-// no lock on the branch: one that opens it between the second reading and the move is not seen.
+// no lock on the branch: one that opens it between the second reading and the move is not seen. Nor is a
+// worktree in the middle of a bisect or a rebase of the branch, because its HEAD names a commit then.
+// A branch that `dev` or `main`, in any letter case, is a link to is refused too, because the shared branch
+// would move with it. Git's lock is on this branch and not on such a link, so a link that is made after the
+// second reading is not seen.
 //
 // Whose programs run. This compares landing-checks.mjs with the predecessor's bytes before it starts it,
 // and that program compares every other one, this file included. epr, git and node are this device's.
@@ -49,7 +55,7 @@
 // the release it began with, and the answer does not name its release. So a session that began before a
 // release that repairs `admit-update` must be started again before it lands anything.
 //
-// By hand: node genesis/orchestrator/landing-move.mjs [--root <repo>] --ref <refs/heads/branch>
+// By hand: node genesis/orchestrator/landing-move.mjs [--root <repo>] --ref <refs/heads/branch or refs/trial/name>
 //   --predecessor <commit> --candidate <commit> --receiver <did> --device <did> --grant <cid>
 //   --project <P> --closure <K>
 // with full commit ids. `--receiver` is this device, as the caller knows it: an answer that names another
@@ -58,17 +64,35 @@
 // It prints one JSON object: { state, moved, why?, ref, predecessor, candidate, tip, asked, answer,
 // notHeard, gapMs?, openMs? }. Exit 0: `moved` or `already-there`. 3: `refused`. 4: `unknown`. 2: it
 // broke, and `error` says how. Nothing calls this by default.
+//
+// The ref part alone: landing-move.mjs --ref-only [--root <repo>] --ref <ref> --predecessor <commit>
+//   --candidate <commit>
+// It does steps 1, 3, 4 and 6 with the same code, and the same answers without `asked`, `answer` and
+// `notHeard`. It asks nobody whether the candidate may land: its caller has done that, and holds the
+// exclusive lock of the flow log meanwhile. An epr or a check started here could wait for the lock that
+// the caller holds. So this starts Git and nothing else, and that Git runs no hook and fetches nothing.
+// Hooks in a directory are switched off. A reference-transaction hook that Git's configuration names cannot be,
+// so with one there this refuses; one that is configured after that look is not seen. A Git before 2.45 cannot
+// be told to fetch nothing, so it is refused too. The full form does run the hooks, and takes any Git.
+// A normal stop (SIGTERM) before the commit moves nothing. Afterwards it changes nothing. In both cases
+// this ends only after its Git has ended, so whoever waited for it finds no lock file, and no move that
+// is still on its way. Do not kill it outright: what Git does then is seen by nobody.
+// A stop in the first moments, before Node runs this file, ends it with no answer and no exit code. No Git
+// was started then, but the caller cannot tell. So no answer always means `unknown`: look at the branch.
 import { spawn, spawnSync } from 'node:child_process';
 import { realpathSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
-import { setTimeout as pause } from 'node:timers/promises';
+import { setImmediate as turn, setTimeout as pause } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
 // The switch. While these two are refused, no landing on a shared branch goes this way. Taking this line
 // out is the steward's act alone. Any case, because on some disks `Dev` and `dev` are one file.
+// The links to a branch are looked for with it too, and that look has to stay.
 const NOT_YET = /^refs\/heads\/(dev|main)$/i;
+/** A branch, or one plain name under refs/trial/, where a landing is tried. */
+const REF = /^refs\/(?:heads\/[\w.+/-]+|trial\/\w[\w.+-]*)$/;
 
 const CHECKS = 'genesis/orchestrator/landing-checks.mjs';
 const ASK_MS = 15_000;
@@ -82,9 +106,9 @@ const parsed = text => { try { return JSON.parse(text); } catch { return null; }
 /** This process's environment without Git's own variables, which a hook that calls this sets, and without a named epr. */
 const cleanEnv = () => ({ ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('GIT_') && name !== 'EPR_BIN')), GIT_NO_REPLACE_OBJECTS: '1' });
 
-/** One `git update-ref` transaction. If its input ends before `commit`, Git gives it up. */
-function openTransaction(root, env) {
-  const git = spawn('git', ['update-ref', '-m', 'landing-move', '--no-deref', '--stdin'], { cwd: root, env, timeout: 60_000 });
+/** One `git update-ref` transaction. If its input ends before `commit`, Git gives it up. `settings` come before the command. */
+function openTransaction(root, env, settings = []) {
+  const git = spawn('git', [...settings, 'update-ref', '-m', 'landing-move', '--no-deref', '--stdin'], { cwd: root, env, timeout: 60_000 });
   let said = '';
   git.stderr.on('data', text => { said += text; });
   git.stdin.on('error', () => {}); // Git ended first; the missing answer shows it.
@@ -97,11 +121,11 @@ function openTransaction(root, env) {
       for (const answer of answers) if ((await lines.next()).value !== answer) return false;
       return true;
     },
-    /** Closes the input. A Git that was killed has not reported a failure: it said nothing. */
+    /** Closes the input, waits for Git, and returns its last words. */
     async end() {
       git.stdin.end();
       const { code, signal } = await ended;
-      return { failed: code > 0, said: head(said) || (signal ? `it was ended by ${signal}` : `exit ${code}`) };
+      return head(said) || (signal ? `it was ended by ${signal}` : `exit ${code}`);
     },
   };
 }
@@ -138,34 +162,132 @@ function ask({ root, env, asked, timeout }) {
   return { yes: true, answer };
 }
 
-/** `checksForTests` lets a test name another checks program; the command line cannot give it. */
-export async function move({ root, ref, predecessor, candidate, receiver, device, grant, project, closure, checksForTests }) {
-  const env = cleanEnv();
-  const result = { state: 'refused', moved: false, ref, predecessor, candidate, tip: null, asked: 0, answer: null, notHeard: null };
-  const git = (...args) => spawnSync('git', args, { cwd: root, env, encoding: 'utf8' });
+const runGit = (root, env, ...args) => spawnSync('git', args, { cwd: root, env, encoding: 'utf8' });
+
+/** Why this Git, as it is configured here, could run a hook or fetch in the ref part; or nothing. */
+function unfitGit(root, env) {
+  const { stdout: version } = runGit(root, env, 'version');
+  const [, major, minor] = /^git version (\d+)\.(\d+)/.exec(version) ?? [];
+  if (!(major > 2 || (major === '2' && minor >= 45))) return `Git 2.45 or later is needed, and this one says: ${head(version) || 'nothing'}`;
+  const events = runGit(root, env, 'config', '-z', '--get-regexp', String.raw`^hook\..*\.event$`);
+  if (events.status === 1) return; // Git's word for none.
+  if (events.status !== 0) return `Git's configuration could not be read: ${head(events.stderr)}`;
+  const named = events.stdout.split('\0').find(entry => entry.endsWith('\nreference-transaction'));
+  return named && `Git's configuration names a hook that would run in the move: ${named.split('\n')[0]}`;
+}
+
+/** The part of a move that both forms share. It starts Git and nothing else, and it fills in `result`. */
+function refMove({ root, env, result }) {
+  const { ref, predecessor, candidate } = result;
+  /** Why the branch may not be moved from where `readRef` found it; or nothing. */
   let openIn;
+  /** The same for a name under refs/trial/: Git's %(worktreepath) is empty for a ref that is not under refs/heads/. */
+  const trialOpenIn = () => {
+    const r = runGit(root, env, 'worktree', 'list', '--porcelain', '-z');
+    if (r.status !== 0) return `the worktrees could not be read: ${head(r.stderr)}`;
+    const open = r.stdout.split('\0\0').map(entry => entry.split('\0')).find(entry => entry.includes(`branch ${ref}`));
+    return open && `a worktree has the branch checked out: ${open[0].slice('worktree '.length)}`;
+  };
   /** Why the branch is not a direct one at `result.tip`; or nothing. It sets that tip, and `openIn`. */
   const readRef = () => {
-    const r = git('for-each-ref', '--format=%(refname)%00%(objectname)%00%(symref)%00%(worktreepath)', ref);
-    const [name, tip, target, worktree] = r.stdout?.replace(/\n$/, '').split('\0') ?? [];
+    const r = runGit(root, env, 'for-each-ref', '--format=%(refname)%00%(objectname)%00%(symref)%00%(worktreepath)', ref, 'refs/heads/*');
+    const refs = r.stdout?.split('\n').map(line => line.split('\0')) ?? [];
+    const [name, tip, target, worktree] = refs.find(([name]) => name === ref) ?? [];
+    const shared = refs.find(([name, , target]) => target === ref && NOT_YET.test(name))?.[0];
     result.tip = null;
-    if (r.status !== 0 || name !== ref) return `the branch could not be read, or is not there: ${head(r.stderr) || ref}`;
+    if (r.status !== 0 || !name) return `the branch could not be read, or is not there: ${head(r.stderr) || ref}`;
     result.tip = tip;
-    openIn = worktree && `a worktree has the branch checked out: ${worktree}`;
+    openIn = () => {
+      if (shared) return `${shared} is a link to this branch and would move with it`;
+      if (worktree) return `a worktree has the branch checked out: ${worktree}`;
+      if (!ref.startsWith('refs/heads/')) return trialOpenIn();
+    };
     return target && `the branch is a symbolic ref to ${target}`;
   };
   const refuse = why => ({ ...result, why });
   /** The same after a step that took time: another run may have finished this landing meanwhile. */
   const refuseNow = why => (!readRef() && result.tip === candidate ? { ...result, state: 'already-there' } : refuse(why));
+  return {
+    refuse,
+    refuseNow,
+    /** The refusal when this ref or this pair may not be moved at all; or nothing. */
+    named() {
+      if (!REF.test(ref)) return refuse('name one full branch ref');
+      if (NOT_YET.test(ref)) return refuse("dev and main are not moved this way yet: switching that on is the steward's act");
+      if (![predecessor, candidate].every(id => OID.test(id)) || predecessor === candidate) return refuse('name two different commits by their full ids');
+    },
+    /** The answer when there is nothing to move, or no way to; or nothing. */
+    ready() {
+      const unfit = readRef();
+      if (unfit) return refuse(unfit);
+      // Zeroes would delete the branch, and under refs/trial/ Git takes any object. A tag's commit has another id.
+      const commits = runGit(root, env, 'rev-parse', `${predecessor}^{commit}`, `${candidate}^{commit}`);
+      if (commits.stdout !== `${predecessor}\n${candidate}\n`) return refuse('the predecessor and the candidate must both be commits that are in this repository');
+      if (result.tip === candidate) return { ...result, state: 'already-there' };
+      if (result.tip !== predecessor) return refuse('the branch is not at the predecessor');
+      const open = openIn();
+      if (open) return refuse(open);
+    },
+    /** Git takes its lock in `change`, and the branch is read again under it. The answer when that fails; or nothing. */
+    async lock(change) {
+      if (!await change.say(['start', `update ${ref} ${candidate} ${predecessor}`, 'prepare'], ['start: ok', 'prepare: ok'])) {
+        return refuseNow(`Git did not lock the branch at the predecessor: ${await change.end()}`);
+      }
+      // Git has compared the tip, but it lets a symbolic ref through and would put a plain branch in its
+      // place, and it does not mind a worktree.
+      const changed = readRef() || openIn();
+      if (changed) return refuse(changed);
+    },
+    /** Commits `change` and says what is known afterwards. `atOnce` is asked as soon as Git has said that it is done. */
+    async commit(change, atOnce = () => ({})) {
+      const done = await change.say(['commit'], ['commit: ok']);
+      const more = done && atOnce();
+      const last = done || await change.end();
+      const unread = readRef();
+      if (done) return { ...result, state: 'moved', moved: true, ...more };
+      const why = `Git did not say that the move is done: ${last}`;
+      if (!unread && result.tip === candidate) return { ...result, state: 'already-there', moved: null, why };
+      return { ...result, state: 'unknown', moved: null, why: `${why}. The move may have happened: ${unread || `the branch is at ${result.tip} now`}` };
+    },
+  };
+}
 
-  if (!/^refs\/heads\/[\w.+/-]+$/.test(ref)) return refuse('name one full branch ref');
-  if (NOT_YET.test(ref)) return refuse("dev and main are not moved this way yet: switching that on is the steward's act");
-  if (![predecessor, candidate].every(id => OID.test(id)) || predecessor === candidate) return refuse('name two different commits by their full ids');
+/** The ref part alone. `stop` is an AbortSignal: once it is given, nothing is committed any more. */
+export async function moveRef({ root, ref, predecessor, candidate, stop }) {
+  const env = { ...cleanEnv(), GIT_NO_LAZY_FETCH: '1' };
+  const branch = refMove({ root, env, result: { state: 'refused', moved: false, ref, predecessor, candidate, tip: null } });
+  const early = branch.named() ?? branch.ready();
+  if (early) return early;
+  const unfit = unfitGit(root, env);
+  if (unfit) return branch.refuse(unfit);
+  // A hook could wait for the lock that the caller holds, and nothing here could end that.
+  const change = openTransaction(root, env, ['-c', 'core.hooksPath=/dev/null']);
+  try {
+    const no = await branch.lock(change);
+    if (no) return no;
+    // A stop that came while a Git was waited for has not been seen yet. Node sees it between two of these.
+    await turn();
+    await turn();
+    if (stop?.aborted) return branch.refuse('it was stopped before the commit');
+    return await branch.commit(change);
+  } finally {
+    await change.end();
+  }
+}
+
+/** `checksForTests` lets a test name another checks program; the command line cannot give it. */
+export async function move({ root, ref, predecessor, candidate, receiver, device, grant, project, closure, checksForTests }) {
+  const env = cleanEnv();
+  const result = { state: 'refused', moved: false, ref, predecessor, candidate, tip: null, asked: 0, answer: null, notHeard: null };
+  const git = (...args) => runGit(root, env, ...args);
+  const branch = refMove({ root, env, result });
+  const { refuse, refuseNow } = branch;
+
+  const misnamed = branch.named();
+  if (misnamed) return misnamed;
   if (!receiver || receiver === device) return refuse('say which device this is, by its did: it is not the one that signed');
-  const unfit = readRef();
-  if (!unfit && result.tip === candidate) return { ...result, state: 'already-there' };
-  if (unfit || result.tip !== predecessor) return refuse(unfit || 'the branch is not at the predecessor');
-  if (openIn) return refuse(openIn);
+  const early = branch.ready();
+  if (early) return early;
 
   const own = join(import.meta.dirname, 'landing-checks.mjs');
   const [here, held] = [git('hash-object', '--no-filters', own), git('rev-parse', '--verify', `${predecessor}:${CHECKS}`)];
@@ -185,13 +307,8 @@ export async function move({ root, ref, predecessor, candidate, receiver, device
   for (;;) {
     const change = openTransaction(root, env);
     try {
-      if (!await change.say(['start', `update ${ref} ${candidate} ${predecessor}`, 'prepare'], ['start: ok', 'prepare: ok'])) {
-        return refuseNow(`Git did not lock the branch at the predecessor: ${(await change.end()).said}`);
-      }
-      // Git has compared the tip, but it lets a symbolic ref through and would put a plain branch in its
-      // place, and it does not mind a worktree.
-      const changed = readRef() || openIn;
-      if (changed) return refuse(changed);
+      const no = await branch.lock(change);
+      if (no) return no;
       const opened = performance.now();
       if (deadline - opened < LEAST_MS) return refuse(`no time is left for a question: all of them end within ${ASK_MS / 1000} seconds${said ? `. The last answer: ${said.why}` : ''}`);
       said = ask({ root, env, asked, timeout: Math.floor(deadline - opened) });
@@ -199,18 +316,11 @@ export async function move({ root, ref, predecessor, candidate, receiver, device
       Object.assign(result, { asked: result.asked + 1, answer: said.answer, notHeard: said.answer?.notHeard ?? null });
       if (said.yes) {
         if (answered > deadline) return refuse(`the yes came too late: all questions end within ${ASK_MS / 1000} seconds`);
-        const done = await change.say(['commit'], ['commit: ok']);
-        const now = performance.now();
-        const { failed, said: last } = done ? {} : await change.end();
-        const unread = readRef();
-        if (!done) {
-          const why = `Git did not say that the move is done: ${last}`;
-          if (!unread && result.tip === candidate) return { ...result, state: 'already-there', moved: null, why };
-          if (!unread && result.tip === predecessor && failed) return refuse(why);
-          return { ...result, state: 'unknown', moved: null, why: `${why}. The move may have happened: ${unread || `the branch is at ${result.tip} now`}` };
-        }
-        const ms = from => Math.round((now - from) * 10) / 10;
-        return { ...result, state: 'moved', moved: true, gapMs: ms(answered), openMs: ms(opened) };
+        return await branch.commit(change, () => {
+          const now = performance.now();
+          const ms = from => Math.round((now - from) * 10) / 10;
+          return { gapMs: ms(answered), openMs: ms(opened) };
+        });
       }
       if (!said.again || answered + PAUSE_MS + LEAST_MS > deadline) return refuse(said.why);
     } finally {
@@ -224,12 +334,16 @@ export async function move({ root, ref, predecessor, candidate, receiver, device
 if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
   let out;
   try {
-    const names = ['ref', 'predecessor', 'candidate', ...QUESTION];
-    const { values } = parseArgs({ options: Object.fromEntries(['root', ...names].map(name => [name, { type: 'string' }])) });
+    const alone = process.argv.includes('--ref-only');
+    const names = ['ref', 'predecessor', 'candidate', ...(alone ? [] : QUESTION)];
+    const { values } = parseArgs({ options: { ...Object.fromEntries(['root', ...names].map(name => [name, { type: 'string' }])), ...(alone && { 'ref-only': { type: 'boolean' } }) } });
     const absent = names.filter(name => !values[name]);
-    if (absent.length) throw new Error(`usage: landing-move.mjs [--root <repo>] ${names.map(name => `--${name} <value>`).join(' ')}; not given: ${absent.join(', ')}`);
-    const picked = Object.fromEntries(names.map(name => [name, values[name]]));
-    out = await move({ ...picked, root: resolve(values.root ?? join(import.meta.dirname, '../..')) });
+    if (absent.length) throw new Error(`usage: landing-move.mjs ${alone ? '--ref-only ' : ''}[--root <repo>] ${names.map(name => `--${name} <value>`).join(' ')}; not given: ${absent.join(', ')}`);
+    const picked = { ...Object.fromEntries(names.map(name => [name, values[name]])), root: resolve(values.root ?? join(import.meta.dirname, '../..')) };
+    const stopped = new AbortController();
+    // Every one is taken, or a second would end this before its Git.
+    if (alone) process.on('SIGTERM', () => stopped.abort());
+    out = await (alone ? moveRef({ ...picked, stop: stopped.signal }) : move(picked));
     process.exitCode = { refused: 3, unknown: 4 }[out.state] ?? 0;
   } catch (error) {
     out = { state: 'refused', moved: false, error: String(error?.message || error).split('\n')[0] };

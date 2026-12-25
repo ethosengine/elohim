@@ -22,6 +22,25 @@ export const ownPrograms = () => Object.fromEntries(['', 'scripts/'].flatMap(dir
   .filter(name => name.endsWith('.mjs') && !name.endsWith('.test.mjs'))
   .map(name => [`genesis/orchestrator/${dir}${name}`, readFileSync(join(import.meta.dirname, dir, name), 'utf8')])));
 
+/**
+ * The files of a small gate that has a method and an input, as `changes` for a commit that holds
+ * `ownPrograms()` too. Only the gate named `orchestrator` has such a pair, so that is its name. The
+ * document `selectedBy` selects it, and `testText` is the one test file that it runs.
+ */
+export const smallGate = ({ selectedBy, testText = "import { test } from 'node:test';\ntest('small', () => {});\n" }) => ({
+  ...Object.fromEntries(['../../.ci-ignore', '../../.gitmodules', 'attested-submodules.txt', 'gate-bootstrap-inventory.json', 'run-local-gate.sh', 'scripts/build-note-epochs.json']
+    .map(path => [join('genesis/orchestrator', path), readFileSync(join(import.meta.dirname, path), 'utf8')])),
+  ...Object.fromEntries(['.npmrc', 'package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml'].map(path => [path, path === 'package.json' ? '{}\n' : '\n'])),
+  'genesis/agentic/pool-policy.json': '{}\n',
+  'genesis/orchestrator/.epr-meta/manifest.md': '# small\n',
+  'genesis/orchestrator/justfile': 'gate:\n    node suite-run.mjs named\n',
+  'genesis/orchestrator/small.test.mjs': testText,
+  'genesis/orchestrator/suite-reads.json': JSON.stringify({ tools: [['bash', '-c', ''], ['git', '--version'], ['python3', '-I', '-S', '-c', ''], ['sleep', '0'], ['curl', '--version']], allowedSkips: [], modules: {}, groups: [{ runner: 'node', files: [{ file: 'small.test.mjs', reads: [] }] }] }),
+  'genesis/orchestrator/build-manifest.json': JSON.stringify({ manifestVersion: '1.0', pipeline: 'small', jenkinsPath: 'j', manualOnly: false, triggersGenesis: false, cascades: false, dependsOn: [], description: 'small',
+    steps: { check: { description: 'small', inputs: { sources: ['genesis/orchestrator/**', selectedBy], buildProcess: [] }, outputs: { artifacts: [], verify: null }, depends: [], executor: { stage: 's', function: null } } },
+    gate: { projects: { orchestrator: { dir: 'genesis/orchestrator', run: { kind: 'just', recipe: 'gate' } } } } }),
+});
+
 /** `run` and `commit` for a repository that is there. */
 function openRepo(dir) {
   const env = { ...gitEnv(), ...WHO, GIT_INDEX_FILE: join(dir, 'test-index') };

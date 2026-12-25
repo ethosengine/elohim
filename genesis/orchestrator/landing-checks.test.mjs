@@ -4,11 +4,11 @@
 // until someone reads that change and brings the tables and REVIEWED in landing-checks.mjs up to date.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, normalize } from 'node:path';
 import { test } from 'node:test';
-import { CHECKS, NEVER, NOT_ASKED, REVIEWED, fromGuard, reviewedDigest, runChecks } from './landing-checks.mjs';
-import { ownPrograms, scratchDir, sharedRepo } from './landing-fixture.mjs';
+import { CHECKS, NEVER, NOT_ASKED, READ_WHEN_LOADED, REVIEWED, fromGuard, landingAnswer, reviewedDigest, runChecks } from './landing-checks.mjs';
+import { ownPrograms, scratchDir, scratchRepo, sharedRepo, smallGate } from './landing-fixture.mjs';
 import { ALLOWED_AREAS, judgePath } from './landing-judge.mjs';
 
 const HERE = import.meta.dirname;
@@ -45,7 +45,7 @@ if os.path.exists('${BACKLOG}broken.md'): sys.stderr.write('internal error after
 
 const predecessor = sharedRepo(repo => repo.commit(null, { ...ownPrograms(), ...Object.fromEntries(RULES.map(rule => [rule, 'rule\n'])),
   [HOOK_PATH]: HOOK, 'genesis/orchestrator/scripts/t2-receipt.sh': 'true\n', '.claude/scripts/epr-meta-git-gate.py': COMPOSE, 'doorway/lib.rs': 'x',
-  'elohim/holochain/build-manifest.json': JSON.stringify({ pipeline: 'elohim-edge', jenkinsPath: 'e', steps: { 'build-edge-image': { inputs: { sources: [`${PLANS}edge.md`] } } } }),
+  'elohim/holochain/build-manifest.json': JSON.stringify({ pipeline: 'elohim-edge', jenkinsPath: 'e', steps: { 'build-edge-image': { inputs: { sources: [`${PLANS}edge.md`] }, depends: [] } } }),
   [`${BACKLOG}long.md`]: 'line\n'.repeat(400), [`${BACKLOG}plain.md`]: 'plain\n' }));
 
 /** A copy of that repository. `extra` is one more commit, and then that is the predecessor. */
@@ -175,7 +175,7 @@ test('no document a landing may change selects a check that is left out for its 
 /** What the entry file loads after it compared: the programs it names, and further ones that those import. */
 function loadedPrograms() {
   const held = ownPrograms();
-  const imports = name => [...held[`genesis/orchestrator/${name}`].matchAll(/(?:^(?:import|export)\b[^;'"]*?\bfrom|^import|\bimport\()\s*['"]([^'"]+)['"]/gm)].map(match => match[1]);
+  const imports = name => [...held[`genesis/orchestrator/${name}`].replace(/\/\*\* @type .*\*\//g, '').matchAll(/(?:^(?:import|export)\b[^;'"]*?\bfrom|^import|\bimport\()\s*['"]([^'"]+)['"]/gm)].map(match => match[1]);
   const seen = new Set();
   const walk = name => {
     if (seen.has(name)) return;
@@ -184,7 +184,9 @@ function loadedPrograms() {
     for (const from of imports(name)) if (from.startsWith('.')) walk(normalize(join(dirname(name), from)));
   };
   const own = held['genesis/orchestrator/landing-checks.mjs'];
-  const named = [.../\[([^\]]*)\]\.map\(name => import\(name\)\)/.exec(own)[1].matchAll(/'\.\/([^']+)'/g)].map(match => match[1]);
+  const lists = [...own.matchAll(/\[([^\]]*)\]\.map\(name => import\(name\)\)/g)].map(list => [...list[1].matchAll(/'\.\/([^']+)'/g)].map(match => match[1]));
+  assert.deepEqual(lists.map(list => list.length), [4, 5], 'the checks and the gates each name what they load');
+  const named = [...new Set(lists.flat())];
   named.forEach(walk);
   return { named, further: [...seen].filter(name => !named.includes(name)), before: imports('landing-checks.mjs') };
 }
@@ -192,8 +194,22 @@ function loadedPrograms() {
 test('every program this loads is one it compares first', () => {
   const { named, further, before } = loadedPrograms();
   assert.deepEqual(before.filter(from => !from.startsWith('node:')), [], 'the entry file loads something before it compares');
-  assert.equal(named.length, 4);
   assert.ok(further.length, 'the walk goes past the first step');
+});
+
+test('every file that the gate programs read when they are loaded is compared too', () => {
+  const { named } = loadedPrograms();
+  const r = spawnSync(process.execPath, ['--input-type=module', '-e', `
+    import fs from 'node:fs';
+    import { syncBuiltinESMExports } from 'node:module';
+    const { readFileSync } = fs, read = new Set();
+    fs.readFileSync = (path, ...rest) => { read.add(path instanceof URL ? path.pathname : String(path)); return readFileSync(path, ...rest); };
+    syncBuiltinESMExports();
+    await Promise.all(${JSON.stringify(named)}.map(name => import(${JSON.stringify(`${HERE}/`)} + name)));
+    process.stdout.write(JSON.stringify([...read]));`, '/program'], { encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  const read = JSON.parse(r.stdout).filter(path => path.startsWith(`${TOP}/`) && !path.endsWith('.mjs') && !path.includes('/node_modules/'));
+  assert.deepEqual(read.map(path => path.slice(TOP.length + 1)).sort(), [...READ_WHEN_LOADED].sort());
 });
 
 test('a program that is not the predecessor\'s stops the answer before it is loaded', async t => {
@@ -276,5 +292,301 @@ test('the repository\'s own hook: what was read is held to the tables, and a cha
   for (const [check, pattern] of Object.entries(NEVER)) if (!inCode.includes(check)) assert.ok([`'${pattern}'`, `"${pattern}"`].some(quoted => hook.includes(quoted)), check);
   for (const [, pattern] of live['genesis/orchestrator/scripts/t2-receipt.sh'].matchAll(/^(?:DATAPLANE|SERVING)_RE='(.*)'$/gm)) {
     for (const literal of literals(pattern)) assert.match(literal.replace(/[\x02\x03]/g, ''), new RegExp(NEVER['t2-receipt']));
+  }
+});
+
+// The gates. brit and ark are stand-ins here, because the suite's view has neither. This brit has the one
+// habit of the real one that matters: inside a repository it sees only the manifests that Git tracks.
+const BRIT = `#!${process.execPath}
+const { execFileSync, spawnSync } = require('node:child_process');
+const fs = require('node:fs'), path = require('node:path');
+const argv = process.argv.slice(2), given = name => argv[argv.indexOf(name) + 1];
+fs.appendFileSync(path.join(__dirname, 'asked'), argv.slice(0, 2).join(' ') + '\\n');
+if (fs.existsSync(path.join(__dirname, 'fail'))) { console.error('no graph today'); process.exit(1); }
+if (argv[1] === 'fingerprint') {
+  console.log(JSON.stringify({ fingerprints: [{ step: given('--step'), fingerprint: 'f' }] }));
+  process.exit(0);
+}
+const repo = given('--repo'), files = given('--files').split(',');
+const tracked = spawnSync('git', ['ls-files', '-z'], { cwd: repo, encoding: 'utf8' });
+const all = tracked.status === 0 ? tracked.stdout.split('\\0') : fs.readdirSync(repo, { recursive: true });
+const steps = all.filter(file => path.basename(file) === 'build-manifest.json').flatMap(file => {
+  const { pipeline, steps } = JSON.parse(fs.readFileSync(path.join(repo, file)));
+  return Object.entries(steps ?? {}).map(([name, step]) => ({ name: pipeline + ':' + name, ...step }));
+});
+const direct = steps.filter(step => step.inputs?.sources?.some(source => files.includes(source))).map(step => step.name);
+console.log(JSON.stringify({ affected: steps.map(step => ({ qualified_name: step.name, affected_by: [
+  ...files.filter(file => step.inputs?.sources?.includes(file)).map(path => ({ kind: 'changedFile', path })),
+  ...(step.depends ?? []).filter(name => direct.includes(name)).map(upstream => ({ kind: 'upstreamNode', upstream })),
+] })).filter(step => step.affected_by.length) }));
+`;
+const ARK = `#!${process.execPath}
+const fs = require('node:fs'), path = require('node:path');
+const argv = process.argv.slice(2), given = name => argv[argv.indexOf(name) + 1];
+if (fs.existsSync(path.join(__dirname, 'no-ark'))) { console.error('no store today'); process.exit(1); }
+const id = text => require('node:crypto').createHash('sha256').update(text).digest('hex');
+if (argv[1] === 'source-root') {
+  const at = given('--checkout'), files = JSON.parse(fs.readFileSync(given('--files')));
+  const root = 'tree-' + id(files.map(file => file + id(fs.readFileSync(path.join(at, file)))).join());
+  console.log(JSON.stringify({ projected: root, captured: root }));
+} else {
+  const root = given('--root'), { method, child } = JSON.parse(fs.readFileSync(given('--request')));
+  console.log(JSON.stringify({ derivation: { method: 'method-' + id(JSON.stringify([method, child])), input: root }, spec: { input: { root } } }));
+}
+`;
+/** Without the file `no-rust` there is a Rust. With it there is one only for a caller that says where: an absolute RUSTUP_HOME. */
+const RUSTC = `#!/bin/sh
+[ ! -e "\${0%/*}/no-rust" ] || [ -n "$RUSTUP_HOME" ] || exit 1
+echo 'rustc 1.0.0'
+`;
+const OTHER = 'crates/other/build-manifest.json';
+const SMALL = `${BACKLOG}small-gate.md`;
+const NO_TASK = 'no method and input: this gate does not run as a native source-view Task, and nothing else signs them';
+const step = (sources, more) => ({ inputs: { sources, buildProcess: [] }, depends: [], ...more });
+const gate = (dir, more) => ({ dir, run: { kind: 'root-just', recipe: '_gate' }, ...more });
+/** One gate with a pair, and gates of every kind that has none. */
+const GATES = { ...smallGate({ selectedBy: SMALL }), [SMALL]: 'small\n', [OTHER]: JSON.stringify({
+  pipeline: 'other',
+  steps: { corpus: step([`${PLANS}live.md`]), crate: step([`${PLANS}crate.md`]), after: step([], { depends: ['other:crate'] }), pin: step([`${PLANS}pin.md`]) },
+  gate: { projects: { 'eprfs-live-corpus': gate('.', { steps: ['corpus'] }), crate: gate('crates/other', { steps: ['crate'] }), after: gate('crates/after', { steps: ['after'] }),
+    pin: { dir: 'pin', run: { kind: 'attested' }, steps: ['pin'] } } },
+}) };
+
+/** `gates(changes)` returns what `--gates` answers for one more commit on `base`, in a world with GATES. */
+function gatesWorld(t, extra) {
+  const it = world(t, { ...GATES, ...extra });
+  const bin = join(it.dir, 'bin');
+  mkdirSync(bin);
+  for (const [name, text] of [['brit', BRIT], ['ark', ARK], ['rustc', RUSTC]]) writeFileSync(join(bin, name), text, { mode: 0o755 });
+  const env = { ...process.env, TMPDIR: join(it.dir, 'tmp'), PATH: `${bin}:${process.env.PATH}`, ARK_BIN: join(bin, 'ark'), RUSTUP_HOME: '' };
+  const answerFor = async (candidate, { from = it.base, env: more } = {}) => {
+    const { ok, answer } = await landingAnswer({ root: it.repo.dir, predecessor: from, candidate, reviewedForTests, env: { ...env, ...more } });
+    assert.deepEqual(readdirSync(join(it.dir, 'tmp')), [], 'nothing is left behind');
+    assert.deepEqual(Object.keys(answer), ['answer', 'predecessor', 'candidate', 'mayLand', 'why', 'checks', 'gates']);
+    assert.equal(ok, answer.checks.every(row => row.status === 'pass'));
+    for (const row of answer.checks) assert.deepEqual(Object.keys(row), ['name', 'status', 'detail']);
+    for (const row of answer.gates) assert.ok(['project closure method input', 'project unavailable'].includes(Object.keys(row).join(' ')), JSON.stringify(row));
+    return answer;
+  };
+  const gates = async (changes, options = {}) => (await answerFor(it.repo.commit(options.from ?? it.base, changes), options)).gates;
+  const britAsked = () => (existsSync(join(bin, 'asked')) ? readFileSync(join(bin, 'asked'), 'utf8').trim().split('\n') : []);
+  return { ...it, bin, env, answerFor, gates, britAsked };
+}
+const names = gates => gates.map(gate => gate.project).sort();
+
+test('--gates: the answer has the contract\'s form, with a pair for the gate that has one', async t => {
+  const { repo, base, answerFor } = gatesWorld(t);
+  const candidate = repo.commit(base, { [SMALL]: 'more\n' });
+  const answer = await answerFor(candidate);
+  assert.deepEqual([answer.answer, answer.predecessor, answer.candidate, answer.mayLand, answer.why], ['landing-checks@1', base, candidate, true, []]);
+  assert.deepEqual(answer.checks.map(row => row.name), ['documents-only', ...Object.keys(CHECKS)]);
+  const [{ project, closure, method, input }] = answer.gates;
+  assert.deepEqual([answer.gates.length, project], [1, 'orchestrator']);
+  assert.match(closure, /^[0-9a-f]{64}$/);
+  assert.match(method, /^method-/);
+  assert.match(input, /^tree-/);
+  // The pair is the candidate's: its method names the commit. Another commit on the same files has another one.
+  const [again] = (await answerFor(repo.commit(base, { [SMALL]: 'other\n' }))).gates;
+  assert.deepEqual([again.closure, again.input], [closure, input]);
+  assert.notEqual(again.method, method);
+});
+
+test('--gates: a pair that may not land has one row and no gates, and no selector is asked', async t => {
+  const { repo, base, answerFor, britAsked } = gatesWorld(t);
+  const answer = await answerFor(repo.commit(base, { [SMALL]: 'more\n', 'doorway/lib.rs': 'y' }));
+  const why = 'doorway/lib.rs: not one of the documents a landing may change this way';
+  assert.deepEqual([answer.mayLand, answer.why, answer.gates], [false, [why], []]);
+  assert.deepEqual(answer.checks, [{ name: 'documents-only', status: 'refuse', detail: why }]);
+  assert.deepEqual(britAsked(), []);
+});
+
+test('--gates: every gate that a push selects is named, and one without a pair says why', async t => {
+  const { repo, base, bin, answerFor, gates } = gatesWorld(t);
+  assert.deepEqual(await gates({ [`${BACKLOG}plain.md`]: 'x\n' }), [], 'a document that selects no gate');
+  const all = await gates({ [`${PLANS}live.md`]: 'x\n', [`${PLANS}crate.md`]: 'x\n', [`${PLANS}pin.md`]: 'x\n' });
+  const why = Object.fromEntries(all.map(gate => [gate.project, gate.unavailable]));
+  assert.deepEqual(Object.keys(why).sort(), ['after', 'crate', 'eprfs-live-corpus', 'pin'], 'the gate one step downstream too');
+  assert.deepEqual([why.crate, why.after], [NO_TASK, NO_TASK]);
+  assert.match(why['eprfs-live-corpus'], /signed only for a granted carry/);
+  assert.match(why.pin, /^an attested pin/);
+
+  // A path that one commit changes and the next takes back is in no difference of the pair.
+  const there = repo.commit(base, { [SMALL]: 'more\n' });
+  const back = repo.commit(there, { [SMALL]: 'small\n', [`${BACKLOG}plain.md`]: 'x\n' });
+  assert.deepEqual(names((await answerFor(back)).gates), ['orchestrator']);
+  // A check that says no does not shorten the list.
+  const cut = await answerFor(repo.commit(base, { [SMALL]: 'more\n', [`${BACKLOG}long.md`]: 'line\n' }));
+  assert.deepEqual([cut.mayLand, cut.checks.find(row => row.name === 'doc-cut').status, names(cut.gates)], [true, 'refuse', ['orchestrator']]);
+
+  writeFileSync(join(bin, 'no-ark'), '');
+  const [broken] = await gates({ [SMALL]: 'more\n' });
+  assert.deepEqual([broken.project, /no store today/.test(broken.unavailable)], ['orchestrator', true]);
+  const [none] = await gates({ [SMALL]: 'more\n' }, { env: { ARK_BIN: join(bin, 'nowhere') } });
+  assert.match(none.unavailable, /ARK_BIN .* is not executable/);
+});
+
+test('--gates: a gate whose pair breaks on the way is named all the same', async t => {
+  const { gates } = gatesWorld(t, { 'genesis/orchestrator/suite-reads.json': 'not a list' });
+  const [gate] = await gates({ [SMALL]: 'more\n' });
+  assert.equal(gate.project, 'orchestrator');
+  assert.match(gate.unavailable, /not a list|JSON/);
+});
+
+test('--gates: a selector that fails or cannot be sure is no answer', async t => {
+  const { repo, base, bin, gates } = gatesWorld(t);
+  const changes = { [SMALL]: 'more\n' };
+  writeFileSync(join(bin, 'fail'), '');
+  await assert.rejects(gates(changes), /which gates are needed cannot be said: .*no graph today/);
+  rmSync(join(bin, 'fail'));
+  // A manifest that nobody can read, or two that name one gate.
+  await assert.rejects(gates(changes, { from: repo.commit(base, { [OTHER]: 'not a manifest' }) }), /JSON/);
+  await assert.rejects(gates(changes, { from: repo.commit(base, { 'crates/twice/build-manifest.json': GATES[OTHER] }) }), /Duplicate gate project/);
+  rmSync(join(bin, 'brit'));
+  await assert.rejects(gates(changes, { env: { PATH: `${bin}:${dirname(process.execPath)}:/usr/bin:/bin`, HOME: '/nowhere' } }), /cannot be said: no brit/);
+});
+
+test('--gates: a submodule\'s own manifests take part, and a pin whose objects are not here is no answer', async t => {
+  const { repo, base, gates } = gatesWorld(t);
+  // Two paths of the real .gitmodules: an ordinary pin, and one with `update = none`.
+  const [PIN, NONE] = ['elohim/brit', 'elohim/holochain-conductor'];
+  const store = join(repo.dir, '.git/modules', PIN);
+  mkdirSync(store, { recursive: true });
+  const inner = { pipeline: 'inner', steps: { one: step([`${PLANS}inner.md`]) }, gate: { projects: { inner: gate('pin') } } };
+  const oid = scratchRepo(store).commit(null, { 'build-manifest.json': JSON.stringify(inner) });
+  const pinned = (path, at) => repo.commit(base, { [path]: { mode: '160000', oid: at } });
+  const changes = { [`${PLANS}inner.md`]: 'x\n' };
+  assert.deepEqual(names(await gates(changes, { from: pinned(PIN, oid) })), ['inner']);
+  const gone = 'a'.repeat(40);
+  await assert.rejects(gates(changes, { from: pinned(PIN, gone) }), /elohim\/brit at aaaaaaaaaaaa is in no object store here; run: git submodule update --init elohim\/brit/);
+  // A pin that no clone ever fills has no manifest for a push either.
+  assert.deepEqual(await gates(changes, { from: pinned(NONE, gone) }), []);
+});
+
+test('--gates: a gate that reads a pinned submodule has its pair too', async t => {
+  const PIN = 'elohim/brit';
+  const reads = JSON.parse(GATES['genesis/orchestrator/suite-reads.json']);
+  reads.groups[0].files[0].reads = [PIN];
+  const { repo, base, gates } = gatesWorld(t, { 'genesis/orchestrator/suite-reads.json': JSON.stringify(reads) });
+  const store = join(repo.dir, '.git/modules', PIN);
+  mkdirSync(store, { recursive: true });
+  const inner = scratchRepo(store);
+  const pairAt = async text => (await gates({ [SMALL]: 'more\n' }, { from: repo.commit(base, { [PIN]: { mode: '160000', oid: inner.commit(null, { 'lib.rs': text }) } }) }))[0];
+  const [one, two] = [await pairAt('one'), await pairAt('two')];
+  assert.deepEqual([one.project, one.unavailable, two.unavailable], ['orchestrator', undefined, undefined]);
+  assert.notEqual(one.closure, two.closure, 'the pin is part of the closure');
+});
+
+test('--gates: what selection reads is the predecessor\'s', async t => {
+  const { repo, base, gates } = gatesWorld(t);
+  const changes = { [SMALL]: 'more\n' };
+  // Read from this checkout when the gate programs are loaded. Another text there is another rule.
+  for (const path of READ_WHEN_LOADED) {
+    await assert.rejects(gates(changes, { from: repo.commit(base, { [path]: 'other\n' }) }), error => error.message.startsWith(`${path} here is not the predecessor's`), path);
+  }
+  // The checkout of `root` stands somewhere else, and says that this document selects nothing.
+  mkdirSync(join(repo.dir, 'genesis/orchestrator'), { recursive: true });
+  writeFileSync(join(repo.dir, 'genesis/orchestrator/build-manifest.json'), JSON.stringify({ pipeline: 'small', steps: {} }));
+  assert.deepEqual(names(await gates(changes)), ['orchestrator']);
+  const moved = repo.commit(base, { [OTHER]: GATES[OTHER].replace('crate.md', 'elsewhere.md') });
+  assert.deepEqual([await gates({ [`${PLANS}crate.md`]: 'x\n' }, { from: moved }), names(await gates({ [`${PLANS}elsewhere.md`]: 'x\n' }, { from: moved }))], [[], ['after', 'crate']]);
+});
+
+test('--gates: those files are compared before any program is loaded, and again before the gates\' own', async t => {
+  // A copy of this checkout's part, and a compose gate that writes `then` into one file of it while the checks run.
+  const copy = join(scratchDir(t), 'copy');
+  const texts = { ...ownPrograms(), ...Object.fromEntries(READ_WHEN_LOADED.map(path => [path, readFileSync(join(TOP, path), 'utf8')])) };
+  for (const [path, text] of Object.entries(texts)) {
+    mkdirSync(dirname(join(copy, path)), { recursive: true });
+    writeFileSync(join(copy, path), text);
+  }
+  symlinkSync(join(TOP, 'node_modules'), join(copy, 'node_modules'));
+  const run = (path, first, then, form = 'landingAnswer') => {
+    const { dir, repo, base, env } = gatesWorld(t, { '.claude/scripts/epr-meta-git-gate.py': `open(${JSON.stringify(join(copy, path))}, 'w').write(${JSON.stringify(then)})\n${COMPOSE}` });
+    writeFileSync(join(copy, path), first);
+    const asked = { root: repo.dir, predecessor: base, candidate: repo.commit(base, { [`${PLANS}crate.md`]: 'x\n', [`${BACKLOG}plain.md`]: 'x\n' }), reviewedForTests };
+    writeFileSync(join(dir, 'run.mjs'), `import { ${form} } from ${JSON.stringify(join(copy, 'genesis/orchestrator/landing-checks.mjs'))};
+console.log(JSON.stringify(await ${form}(${JSON.stringify(asked)}).catch(error => error.message)));`);
+    const r = spawnSync(process.execPath, [join(dir, 'run.mjs')], { encoding: 'utf8', env });
+    assert.equal(readFileSync(join(copy, path), 'utf8') === then, form === 'runChecks' || first === texts[path], 'the checks ran only when the files were right');
+    writeFileSync(join(copy, path), texts[path]);
+    return JSON.parse(r.stdout || JSON.stringify(r.stderr));
+  };
+  const ignore = texts['.ci-ignore'];
+  assert.deepEqual(names(run('.ci-ignore', ignore, ignore).answer.gates), ['after', 'crate']);
+  // With this text the document selects nothing. It is right again when the checks have run.
+  const other = `${ignore}\ngenesis/docs/\n`;
+  assert.match(JSON.stringify(run('.ci-ignore', other, ignore)), /^"\.ci-ignore here is not the predecessor's/, 'it took the list from before');
+  assert.equal(run('.ci-ignore', other, `${ignore}\n`, 'runChecks').ok, true, 'the plain form does not use it');
+  const inventory = 'genesis/orchestrator/gate-bootstrap-inventory.json';
+  assert.match(JSON.stringify(run(inventory, texts[inventory], `${texts[inventory]}\n`)), /^"genesis\/orchestrator\/gate-bootstrap-inventory\.json here is not the predecessor's/);
+});
+
+test('--gates: a closure without a Rust version is no answer, and RUSTUP_HOME says where Rust is', async t => {
+  const { repo, base, bin, gates } = gatesWorld(t);
+  const changes = { [SMALL]: 'more\n' };
+  const [{ closure }] = await gates(changes);
+  writeFileSync(join(bin, 'no-rust'), '');
+  const why = /^the closure of orchestrator cannot be said: no Rust version here\./;
+  await assert.rejects(gates(changes), error => why.test(error.message));
+  await assert.rejects(gates(changes, { env: { RUSTUP_HOME: 'genesis/rust' } }), error => why.test(error.message), 'a relative one could lie in the candidate');
+  const r = spawnSync(process.execPath, [join(HERE, 'landing-checks.mjs'), '--root', repo.dir, '--gates', base, repo.commit(base, changes)],
+    { encoding: 'utf8', env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, ARK_BIN: join(bin, 'ark'), RUSTUP_HOME: '' } });
+  assert.deepEqual([r.status, why.test(JSON.parse(r.stdout).error)], [2, true]);
+  const [found] = await gates(changes, { env: { RUSTUP_HOME: '/opt/rust' } });
+  assert.deepEqual([found.closure, found.unavailable], [closure, undefined]);
+  // A gate without a pair has no closure here, so it needs no Rust.
+  assert.deepEqual(names(await gates({ [`${PLANS}crate.md`]: 'x\n' })), ['after', 'crate']);
+});
+
+test('--gates: a colon in the scratch directory\'s real path is no answer', async t => {
+  const { dir, gates } = gatesWorld(t);
+  mkdirSync(join(dir, 'a:b'));
+  symlinkSync(join(dir, 'a:b'), join(dir, 'plain'));
+  await assert.rejects(gates({ [`${PLANS}crate.md`]: 'x\n' }, { env: { TMPDIR: join(dir, 'plain') } }), /cannot be said: the scratch directory has a colon in its path: .*a:b$/);
+  assert.deepEqual(readdirSync(join(dir, 'a:b')), []);
+});
+
+test('--gates: no switch of the caller and no repository above the scratch directory changes the list', async t => {
+  const { dir, env, gates } = gatesWorld(t);
+  const plain = await gates({ [`${PLANS}live.md`]: 'x\n', [SMALL]: 'more\n' });
+  assert.deepEqual(names(plain), ['eprfs-live-corpus', 'orchestrator']);
+  const switches = { GATE_ORACLE: 'path', GATE_TASK: 'off', GATE_SOURCE_VIEW: 'off', GATE_RECIPE_SELECT: 'on', GATE_INPUTS: 'x', GATE_CARGO_PACKAGES: 'p', GATE_CARGO_ENV: '{"A":"b"}', BRIT_BIN: '/nowhere', GIT_DIR: '/nowhere' };
+  const kept = Object.keys(switches).filter(name => name in process.env).map(name => [name, process.env[name]]);
+  Object.assign(process.env, switches);
+  t.after(() => { for (const name of Object.keys(switches)) delete process.env[name]; Object.assign(process.env, Object.fromEntries(kept)); });
+  const switched = await gates({ [`${PLANS}live.md`]: 'x\n', [SMALL]: 'more\n' }, { env: switches });
+  // The commit is another one, and with it the method.
+  assert.deepEqual(switched.map(({ method, ...rest }) => rest), plain.map(({ method, ...rest }) => rest));
+  const crate = { [`${PLANS}crate.md`]: 'x\n' };
+  const above = join(dir, 'above');
+  mkdirSync(join(above, 'tmp'), { recursive: true });
+  spawnSync('git', ['init', '-q', '--template=', above], { env: { PATH: env.PATH } });
+  assert.deepEqual(names(await gates(crate, { env: { TMPDIR: join(above, 'tmp') } })), ['after', 'crate']);
+});
+
+test('--gates: by hand, no answer is exit 2, and the plain form knows nothing of it', async t => {
+  const { repo, base, bin } = gatesWorld(t);
+  const run = (...args) => {
+    const r = spawnSync(process.execPath, [join(HERE, 'landing-checks.mjs'), '--root', repo.dir, ...args], { encoding: 'utf8', env: { ...process.env, PATH: `${bin}:${process.env.PATH}` } });
+    return { status: r.status, out: JSON.parse(r.stdout) };
+  };
+  const [document, program] = [repo.commit(base, { [SMALL]: 'more\n' }), repo.commit(base, { 'doorway/lib.rs': 'y' })];
+  const no = run('--gates', base, program);
+  assert.deepEqual([no.status, no.out.mayLand, no.out.checks.length, no.out.gates], [3, false, 1, []]);
+  writeFileSync(join(bin, 'fail'), '');
+  const failed = run('--gates', base, document);
+  assert.deepEqual([failed.status, Object.keys(failed.out)], [2, ['ok', 'error']]);
+  assert.match(failed.out.error, /cannot be said/);
+  assert.deepEqual(Object.keys(run(base, document).out), ['predecessor', 'candidate', 'ok', 'rows', 'notApplicable']);
+  assert.equal(run('--gates', base).status, 2);
+});
+
+test('--gates: the Task is asked for with the arguments that a gate run gives it', () => {
+  const list = file => /const args = \[\s*(?:root|repo),\s*project\.name,([\s\S]*?)\];/.exec(readFileSync(join(HERE, file), 'utf8'))[1];
+  const made = file => (project, cargo) => new Function('project', 'cargo', 'recipe', 'targetDir', `return [${list(file)}]`)(project, cargo, null, cargo.targetDir || '');
+  const [here, there] = ['landing-checks.mjs', 'gate-runner.mjs'].map(made);
+  for (const cargo of [{}, { workspace: 'w', targetDir: 't', profile: 'p', rustflags: '' }]) {
+    const project = { name: 'n', dir: 'd', run: { kind: 'just', recipe: 'gate', cargo } };
+    assert.deepEqual(here(project, cargo), there(project, cargo));
   }
 });
