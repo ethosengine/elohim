@@ -146,6 +146,9 @@ export function judgeRow(row, claim, miss, admit) {
       if (miss.household && !householdOf(signed.household)) {
         return { refused: "the result names no household, or this device's epr is older", final: true };
       }
+      if (miss.household && !/^[0-9a-f]{64}$/.test(signed.view ?? '')) {
+        return { refused: 'the result names no view, so nothing says it was confined to the commit', final: true };
+      }
       return { carried: claim };
     }
     const why = answer.admit === true ? `admitted as ${answer.reason}, not under the grant` : answer.reason;
@@ -233,46 +236,33 @@ function target(root, project, spawn) {
 }
 
 /**
- * This session's own live `verify` lease on `mesh`, or null when nobody or somebody else holds it. A
- * daemon lease (class `mesh`) is left to the claim, which it covers unchanged. Throws when berth cannot say.
- */
-function ownMeshLease(berth) {
-  const read = (...args) => {
-    const shown = berth(...args);
-    if (shown.status === 4) return null; // no berth store, or no session
-    if (shown.status !== 0) throw new Error(shown.stderr || shown.error?.message || `berth ended with ${shown.status}`);
-    return JSON.parse(shown.stdout);
-  };
-  const held = read('who', 'mesh');
-  if (held?.class !== 'verify' || held.kind === 'grant' || !Number.isFinite(held.ttl_s)) return null;
-  return read('session-show')?.leases?.mesh?.claimed_at === held.claimed_at ? held : null;
-}
-
-/**
- * Run `act` while this device's `mesh` lease is held, and give back only a lease that was taken here.
- * A claim on a lease this session already holds sets that lease's length and note, so one that outlasts
- * the run is used without a claim, and a shorter one is renewed for no less than its own length.
+ * Run `act` while this device's `mesh` lease is held, and give back only the lease that was taken here.
+ * `--no-shorten` lets berth decide in one step: a lease this session already holds is left alone when it
+ * outlasts the run, and is else renewed for no less than its own length.
  */
 export function withMeshLease(root, act, { spawn, say = line => process.stdout.write(`measure: ${line}\n`) }) {
   const berth = (...args) => spawn(join(root, 'genesis/agentic/bin/berth'), args, { cwd: root, encoding: 'utf8', timeout: 60_000 });
-  let own;
-  try { own = ownMeshLease(berth); } catch (error) {
-    say(`not run here, the holder of the household could not be read: ${oneLine(error)}`);
-    return 1;
-  }
-  if (own && own.since + own.ttl_s - Date.now() / 1000 > HOUSEHOLD_LEASE_S) return act();
-  const claim = berth('claim', 'mesh', '--class', 'verify', '--ttl', String(Math.max(HOUSEHOLD_LEASE_S, own?.ttl_s ?? 0)),
-    ...(own ? [] : ['--note', 'just measure, run here']));
+  const claim = berth('claim', 'mesh', '--class', 'verify', '--ttl', String(HOUSEHOLD_LEASE_S), '--no-shorten', '--note', 'just measure, run here');
   const said = `${claim.stdout ?? ''}${claim.stderr ?? ''}`.trim();
-  // As `just test mesh`: 4 is no session to hold a lease for, and a lease this session already had is kept.
-  if (claim.status !== 0 && claim.status !== 4) {
+  if (claim.status === 4) {
+    // No session to hold a lease for. The household may still be somebody's; with no holder known it runs.
+    let held = null;
+    try { held = JSON.parse(berth('who', 'mesh').stdout); } catch { /* no berth store */ }
+    if (held) {
+      const ends = Number.isFinite(held.expires_at) ? ` until ${new Date(held.expires_at * 1000).toISOString().slice(0, 19)}Z` : '';
+      say(`not run here, the household is not free: held by ${held.holder ?? 'several holders'}${ends}`);
+      return 3;
+    }
+    return act();
+  }
+  if (claim.status !== 0) {
     say(`not run here, the household is not free: ${said || oneLine(claim.error ?? `berth ended with ${claim.status}`)}`);
     return claim.status || 1;
   }
-  const mine = claim.status === 0 && !said.includes('renewed');
+  const taken = /renewed|already held/.test(said) ? null : / claimed_at=(\S+)/.exec(said)?.[1];
   try { return act(); } finally {
-    if (mine) {
-      const back = berth('release', 'mesh');
+    if (taken) {
+      const back = berth('release', 'mesh', '--expected-claimed-at', taken);
       if (back.status !== 0) say(`the mesh lease was not given back and ends by itself in at most ${HOUSEHOLD_LEASE_S} s: ${oneLine(back.stderr || back.error || '')}`);
     }
   }
