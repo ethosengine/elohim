@@ -147,6 +147,7 @@ export const NOT_ASKED = Object.freeze({
   submodules: 'every submodule pin is refused before any check',
   'security-paydown': 'advisory at its default (SECURITY_PAYDOWN=warn never refuses), and it reads a ledger only this device holds',
   'station-tick': 'advisory: it never refuses a push',
+  'reviewed-texts': 'advisory: it never refuses a push, and here a text that nobody read refuses by itself',
   'brit-advisory': 'advisory: it never refuses a push',
   'input-policy': 'a reading for the gates; it decides nothing',
   'ci-ignore': 'a filter that lets a push skip checks; here nothing is skipped by it',
@@ -169,12 +170,15 @@ export const NOT_ASKED = Object.freeze({
  * Not seen here: a program the hook already calls that starts to refuse for a new reason.
  */
 export const REVIEWED = Object.freeze({
-  '.husky/pre-push.bash': 'da85c985f2b7ea1143697bb5485d47518efc9218a0f0b517833a8f66b26b24c5',
-  [`${DIR}/gate-preflight.mjs`]: 'd658918bbb06a174020b5c3427348bd521caa951171ae3496870eaeafb912894',
+  '.husky/pre-push.bash': '6571d969b2510e037b3e811d2c447b978e27c988c5128d496afadc6723e62b2b',
+  [`${DIR}/gate-preflight.mjs`]: 'f33b2b4eda85658b6171993310f398745ea30899c4ee6b01fdc2511b3c9bc2e0',
   [`${DIR}/scripts/t2-receipt.sh`]: 'fb4941254e4451b82f2acb7eb7a9f26af4157dcdf3d139e3dd7948b16b4c2ec6',
 });
 
-/** The digest REVIEWED holds of the text at `path`. */
+/**
+ * The digest REVIEWED holds of the text at `path`. It reads lines, not the language: a line that starts with
+ * the comment mark inside a quoted program or text is passed over too, so a change of it is not seen here.
+ */
 export const reviewedDigest = (path, text) => createHash('sha256').update(text.split('\n')
   .filter((line, i, all) => all[i - 1]?.endsWith('\\') || (line.trim() && !line.trim().startsWith(path.endsWith('.mjs') ? '//' : '#'))).join('\n')).digest('hex');
 
@@ -225,7 +229,7 @@ const ownPrograms = () => ['', 'scripts/'].flatMap(dir => readdirSync(join(HERE,
 export const READ_WHEN_LOADED = Object.freeze(['.ci-ignore', '.gitmodules', `${DIR}/gate-bootstrap-inventory.json`, `${DIR}/scripts/build-note-epochs.json`, `${DIR}/attested-submodules.txt`]);
 
 /** Throws unless each of those programs, and each of `more`, has the predecessor's bytes. It uses nothing but Node and Git. */
-function requireOwnCode({ root, predecessor, more = [] }) {
+export function requireOwnCode({ root, predecessor, more = [] }) {
   if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(String(predecessor))) throw new Error(`not a full commit id: ${predecessor}`);
   // An empty PATH would name the directory it runs in.
   const env = { PATH: absolute(process.env.PATH).join(':') || '/dev/null', GIT_NO_REPLACE_OBJECTS: '1', GIT_NO_LAZY_FETCH: '1', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null',

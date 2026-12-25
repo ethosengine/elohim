@@ -758,13 +758,14 @@ const LANDING_CHECKS = 'genesis/orchestrator/landing-checks.mjs';
  * holds another digest for it. The push is in order. But no document lands peer to peer on it until the
  * digest is renewed, and without this row nobody would hear of that. The table is read as text: an
  * import would make every change of a landing program a change of this file's own closure. The digest
- * is reviewedDigest of landing-checks.mjs written again; a test holds the two together.
+ * is reviewedDigest of landing-checks.mjs written again; a test holds the two together. `read` gives
+ * the text of each path, or null for one that is gone.
  */
 // gate-reads: genesis/orchestrator/landing-checks.mjs .husky/pre-push.bash genesis/orchestrator/scripts/t2-receipt.sh
-export function checkReviewedTexts({ root = ROOT, changed = null, read = path => readFileSync(join(root, path), 'utf8') }) {
+export function checkReviewedTexts({ root = ROOT, changed = null, read = workingTexts(root) }) {
   if (changed && !changed.some(path => path.startsWith('.husky/') || path.startsWith('genesis/orchestrator/'))) return null;
-  let program;
-  try { program = read(LANDING_CHECKS); } catch { return null; } // a tree without the landing programs
+  const [program] = read([LANDING_CHECKS]);
+  if (program === null) return null; // a tree without the landing programs
   const lines = /^export const REVIEWED = Object\.freeze\(\{\n([\s\S]*?)^\}\);$/m.exec(program)?.[1].trim().split('\n') ?? [];
   const held = lines.map(line => /^(?:'([^']+)'|\[`\$\{DIR\}\/([^`]+)`\]): '([0-9a-f]{64})',$/.exec(line.trim()))
     .map(found => found && [found[1] ?? `genesis/orchestrator/${found[2]}`, found[3]]);
@@ -773,18 +774,57 @@ export function checkReviewedTexts({ root = ROOT, changed = null, read = path =>
       'bring checkReviewedTexts in gate-preflight.mjs into step with the form of that table');
   }
   if (changed && !changed.some(path => path === LANDING_CHECKS || held.some(([name]) => name === path))) return null;
-  const digest = path => {
-    let text;
-    try { text = read(path); } catch { return 'gone'; }
+  const digest = (path, text) => {
+    if (text === null) return 'gone';
     const comment = path.endsWith('.mjs') ? '//' : '#';
     return createHash('sha256').update(text.split('\n')
       .filter((line, i, all) => all[i - 1]?.endsWith('\\') || (line.trim() && !line.trim().startsWith(comment))).join('\n')).digest('hex');
   };
-  const old = held.map(([path, was]) => [path, was, digest(path)]).filter(([, was, is]) => is !== was);
+  const texts = read(held.map(([path]) => path));
+  const old = held.map(([path, was], i) => [path, was, digest(path, texts[i])]).filter(([, was, is]) => is !== was);
   if (!old.length) return row('reviewed-texts', 'ok');
   return row('reviewed-texts', 'WARN',
     `${old.map(([path]) => path).join(' and ')} changed since ${LANDING_CHECKS} was written from it. This push is not affected, but no document lands peer to peer on it`,
     `read the change, bring the tables of landing-checks.mjs up to date, then set in REVIEWED: ${old.map(([path, , is]) => `${path} ${is}`).join(', ')}`);
+}
+
+const workingTexts = root => paths => paths.map(path => { try { return readFileSync(join(root, path), 'utf8'); } catch { return null; } });
+
+/** The same of one commit, with one process for all of them. */
+const committedTexts = (root, commit, spawn) => paths => {
+  const r = spawn('git', ['-C', root, 'cat-file', '--batch'], { input: paths.map(path => `${commit}:${path}\n`).join(''), maxBuffer: 64 * 1024 * 1024 });
+  if (r.status !== 0) throw new Error(`git cat-file: ${String(r.stderr || r.error?.message || `exit ${r.status}`).trim().split('\n')[0]}`);
+  let at = 0;
+  return paths.map(path => {
+    const end = r.stdout.indexOf(10, at);
+    const head = r.stdout.toString('utf8', at, end);
+    at = end + 1;
+    if (head === `${commit}:${path} missing`) return null;
+    const size = Number(/^[0-9a-f]+ blob (\d+)$/.exec(head)?.[1] ?? NaN);
+    if (Number.isNaN(size)) throw new Error(`git cat-file gave no text of ${path}`);
+    at += size + 1;
+    return r.stdout.toString('utf8', at - size - 1, at - 1);
+  });
+};
+
+/**
+ * The rows of checkReviewedTexts for each pushed dev and main, or null when neither is pushed. Both the
+ * texts and the table are those of the pushed commit; the working files can be others.
+ */
+export function pushedReviewedTexts({ root = ROOT, env = process.env, spawn = spawnSync } = {}) {
+  const pushed = String(env.GATE_PUSH_REFS ?? '').split('\n').filter(ref => /^refs\/heads\/(dev|main) /.test(ref));
+  if (!pushed.length) return null;
+  const rows = pushed.flatMap(ref => checkReviewedTexts({
+    changed: decisionChanges([], { env: { ...env, GATE_PUSH_REFS: ref }, root, spawn, newRefs: true }),
+    read: committedTexts(root, ref.split(' ')[1], spawn),
+  }) ?? []);
+  return rows.filter((row, i) => rows.findIndex(other => formatRow(other) === formatRow(row)) === i);
+}
+
+/** Whether the hook's early `--reviewed-texts` already judged exactly this push's ref list. */
+function reviewedTextsMarkHonoured(env) {
+  if (!env.GATE_REVIEWED_TEXTS_MARK || !env.GATE_PUSH_REFS) return false;
+  try { return readFileSync(env.GATE_REVIEWED_TEXTS_MARK, 'utf8') === env.GATE_PUSH_REFS; } catch { return false; }
 }
 
 export function runPreflight({ root = ROOT, projects, env = process.env, spawn = spawnSync, registry = loadGateRegistry(root), changed = changedFromEnv(env), hostTriple = hostTripleOf(), onRow = () => {}, fleet = {}, docCut = {}, stationTick = {}, stationCheck = {} }) {
@@ -823,7 +863,8 @@ export function runPreflight({ root = ROOT, projects, env = process.env, spawn =
     ...timed(() => checkCBaselineOffer({ root, projects, env, spawn, hostTriple })),
     ...timed(() => checkReadSets({ root, projects, registry, changed, read })),
     ...timed(() => checkEvidenceRecordable({ root, projects, env, reuse, read })),
-    ...timed(() => checkReviewedTexts({ root, changed: exact })),
+    // On a push to dev or main pre-push runs this one alone first (`--reviewed-texts`), with a mark like the checks below.
+    ...(reviewedTextsMarkHonoured(env) ? [] : timed(() => checkReviewedTexts({ root, changed: exact }))),
     // pre-push runs this one alone before its early passes (`--fleet-roll`); it is skipped here only
     // when that run's mark file holds exactly this push's ref list.
     ...(fleetGuard?.fleetRollMarkHonoured(env) ? [] : timed(() => fleetRollRows(env, changed, fleet))),
@@ -1050,6 +1091,19 @@ export function main(argv, env = process.env) {
       try { writeFileSync(process.env.GATE_DOC_CUT_MARK, process.env.GATE_PUSH_REFS); } catch { /* no mark: the later preflight runs the check again */ }
     }
     return rows.some(r => r.level === 'REFUSED') ? 3 : 0;
+  }
+  if (argv.includes('--reviewed-texts')) {
+    // As --station-tick: it only warns. On a push without dev or main it does nothing, and the later preflight asks.
+    try {
+      const rows = pushedReviewedTexts({ env });
+      for (const r of rows ?? []) process.stdout.write(`${formatRow(r)}\n`);
+      // Another branch in the same push is still for the later preflight.
+      const all = String(env.GATE_PUSH_REFS ?? '').split('\n').filter(Boolean).every(ref => /^refs\/heads\/(dev|main) /.test(ref));
+      if (rows && all && env.GATE_REVIEWED_TEXTS_MARK) writeFileSync(env.GATE_REVIEWED_TEXTS_MARK, env.GATE_PUSH_REFS);
+    } catch (error) {
+      process.stdout.write(`${formatRow(row('reviewed-texts', 'WARN', `it could not be asked: ${String(error?.message || error).split('\n')[0]}`))}\n`);
+    }
+    return 0;
   }
   if (argv.includes('--station-tick')) {
     // As --doc-cut, with its own mark, but warn only: it exits 0 whatever it finds.

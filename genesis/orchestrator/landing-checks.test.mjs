@@ -90,7 +90,7 @@ test('a pair that changes anything else stops at that row, and nothing runs for 
   writeFileSync(python, `#!/bin/sh\ntouch ${mark}\n`, { mode: 0o755 });
   const changes = { [`${BACKLOG}plain.md`]: 'x\n', '.claude/scripts/epr-meta-git-gate.py': `open(${JSON.stringify(mark)}, 'w')\n` };
   const answer = await ask(changes, { env: { PATH: `${dirname(python)}:${process.env.PATH}` } });
-  assert.deepEqual(answer.rows, [{ check: 'documents-only', status: 'refuse', cause: '.claude/scripts/epr-meta-git-gate.py: not one of the documents a landing may change this way' }]);
+  assert.deepEqual(answer.rows, [{ check: 'documents-only', status: 'refuse', cause: '".claude/scripts/epr-meta-git-gate.py": not one of the documents a landing may change this way' }]);
   assert.equal(existsSync(mark), false);
   assert.equal(cli(base, repo.commit(base, changes)).status, 3);
 });
@@ -433,7 +433,7 @@ test('--gates: the answer has the contract\'s form, with a pair for the gate tha
 test('--gates: a pair that may not land has one row and no gates, and no selector is asked', async t => {
   const { repo, base, answerFor, britAsked } = gatesWorld(t);
   const answer = await answerFor(repo.commit(base, { [SMALL]: 'more\n', 'doorway/lib.rs': 'y' }));
-  const why = 'doorway/lib.rs: not one of the documents a landing may change this way';
+  const why = '"doorway/lib.rs": not one of the documents a landing may change this way';
   assert.deepEqual([answer.mayLand, answer.why, answer.gates], [false, [why], []]);
   assert.deepEqual(answer.checks, [{ name: 'documents-only', status: 'refuse', detail: why }]);
   assert.deepEqual(britAsked(), []);

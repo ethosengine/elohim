@@ -1321,26 +1321,35 @@ phase_l_fenced_reason() { # berth output
 }
 
 phase_l_claim() {
-  local show kept whom out rc session
+  local show kept lane whom out rc session
   # The pushing session's own lease: renewed as that session and left held. It keeps the note it has, by
-  # which landing-dev.mjs knows a lease of its own again.
+  # which landing-dev.mjs knows a lease of its own again. That program names the claim that its landing began
+  # with in LANDING_LANE. Its push goes out under that claim or not at all, so none is given back or made here.
   show=$("$BERTH_BIN" session-show 2>/dev/null) || show=""
-  read -r kept whom < <(node -e '
+  read -r kept lane whom < <(node -e '
     let j = {};
     try { j = JSON.parse(require("fs").readFileSync(0, "utf8")); } catch {}
-    const held = j && j.leases && j.leases["dev-integration"] ? 1 : 0;
-    console.log(held, (j && j.mooring && j.mooring.session) || "-");
-  ' <<<"$show" 2>/dev/null || echo "0 -")
+    const lease = j && j.leases && j.leases["dev-integration"];
+    const begun = process.env.LANDING_LANE;
+    console.log(lease ? 1 : 0, begun && Number(lease && lease.claimed_at) !== Number(begun) ? "other" : "same", (j && j.mooring && j.mooring.session) || "-");
+  ' <<<"$show" 2>/dev/null || echo "0 other -")
+  if [ -n "${LANDING_LANE:-}" ] && [ "$lane" != same ]; then
+    phase_l_refuse "[pre-push] REFUSED: this session does not hold dev-integration by the claim that this landing began with. Your gates are recorded; run the same landing again."
+  fi
   if [ "${kept:-0}" = 1 ]; then
     out=$("$BERTH_BIN" claim dev-integration --class verify --ttl "$BERTH_TTL_S" --offline-ok 2>&1)
     rc=$?
     [ -n "$out" ] && printf '%s\n' "$out" >&2
     if [ "$rc" -eq 0 ] || { [ "$rc" -eq 1 ] && grep -q '^dev-integration: renewed here, but ' <<<"$out"; }; then
+      # Berth claims a lease anew that has gone since the look above. A renewal that it could not announce names no time.
+      if [ -n "${LANDING_LANE:-}" ] && ! awk -v begun="$LANDING_LANE" 'match($0, /claimed_at=[0-9.]+/) && substr($0, RSTART + 11, RLENGTH - 11) + 0 != begun + 0 { exit 1 }' <<<"$out"; then
+        phase_l_refuse "[pre-push] REFUSED: dev-integration was lost and claimed anew just now, so another landing may have come between. Your gates are recorded; run the same landing again."
+      fi
       PHASE_L_KEPT=1
       echo "[pre-push] Phase L: dev-integration claimed by this session already (renewed); it stays held after the push — release it when done: berth release dev-integration"
       return 0
     fi
-    if [ "$rc" -eq 3 ] && phase_l_fenced_reason "$out"; then
+    if [ -z "${LANDING_LANE:-}" ] && [ "$rc" -eq 3 ] && phase_l_fenced_reason "$out"; then
       # Row 61: hours of gates after a hand claim, the lease reads as fenced by a silent device and a
       # renewal can never write the one-device override. A fresh claim can, so hand the lease back and
       # let the landing agent below claim afresh.
@@ -2305,6 +2314,23 @@ if [ -n "$GATE_PUSH_REFS" ]; then
   fi
 fi
 # ── Doc cut end
+
+# Reviewed texts (seconds, warn only): does a push to dev or main change a text that landing-checks.mjs
+# was written from, this hook for one, and leave its digest in REVIEWED? .ci-ignore drops this hook,
+# so a push of it alone selects no gate project, and the later preflight never runs. The mark is as above.
+# A worktree older than this arm would run its whole preflight for it, so the program is looked at first.
+GATE_REVIEWED_TEXTS_MARK=$(mktemp 2>/dev/null) || GATE_REVIEWED_TEXTS_MARK=""
+gate_remove_reviewed_texts_mark() { [ -z "$GATE_REVIEWED_TEXTS_MARK" ] || rm -f -- "$GATE_REVIEWED_TEXTS_MARK"; }
+HOOK_ON_EXIT="$HOOK_ON_EXIT gate_remove_reviewed_texts_mark"
+export GATE_REVIEWED_TEXTS_MARK
+case $'\n'"$GATE_PUSH_REFS" in
+  *$'\n'"refs/heads/dev "* | *$'\n'"refs/heads/main "*)
+    if grep -qs -e "'--reviewed-texts'" genesis/orchestrator/gate-preflight.mjs; then
+      node genesis/orchestrator/gate-preflight.mjs --reviewed-texts || true
+    fi
+    ;;
+esac
+# ── Reviewed texts end
 
 # Station check (seconds): does a pushed dev or main range break one of the ten refusals of a
 # stations file's history (§5 of the 2026-12-10 station design)? A push that changes only a
