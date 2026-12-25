@@ -4903,8 +4903,10 @@ path still needs a declaration. This row's title, no key from an observed run, i
   counts. `admit-update` refuses every update once this device knows the end, because an update is an act now. A gate that runs under
   the grant is asked about once a minute, stops at the first reading that shows the end, and is recorded as stopped, never as red. A
   grant that only ran out does not stop an acknowledged run, except one that holds the household. `just measure` stops waiting when the last grant that covers it is ended.
-- **When an end counts from.** From the time it states, but never later than the first record that this device wrote after it, or now
-  while there is none: a sibling whose clock is ahead would otherwise leave the grant open. Until that record is there, the end of such a
+  It can still wait out its limit of 900 seconds when the end names the grant by its record, or when the ended device's claim still
+  stands while another device declined.
+- **When an end counts from.** From the time it states, but never later than the first record with a written time (`env:at`) that this
+  device wrote after it, or now while there is none (the record of a carried run has no such time): a sibling whose clock is ahead would otherwise leave the grant open. Until that record is there, the end of such a
   sibling moves with the clock, and a run that exits meanwhile can still count. An end that states no one
   readable time counts from the start.
 - **Known limits.** A device that is off learns of an end at its next exchange. The times are two devices' clocks, so a run that ends within
