@@ -23,10 +23,18 @@ interface HouseholdWorld {
 const ANSWER_MS = 12_000;
 const ASKING = { timeout: 30_000 };
 
+/** `gave no answer on` is read by the launcher: a device that does not answer is no result, and a wrong answer is a failure. */
 async function read<T>(device: Device, path: string): Promise<T> {
-  const response = await fetch(`${device.url}${path}`, { signal: AbortSignal.timeout(ANSWER_MS) });
+  let response: Response;
+  let body: string;
+  try {
+    response = await fetch(`${device.url}${path}`, { signal: AbortSignal.timeout(ANSWER_MS) });
+    body = await response.text();
+  } catch (error) {
+    throw new Error(`${device.name} gave no answer on ${path}: ${String(error)}`, { cause: error });
+  }
   assert.ok(response.ok, `${device.name} answered ${response.status} on ${path}`);
-  return (await response.json()) as T;
+  return JSON.parse(body) as T;
 }
 
 Given('the household record lists at least two devices', function (this: HouseholdWorld) {

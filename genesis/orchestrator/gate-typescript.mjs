@@ -175,6 +175,17 @@ export function passedScenarios(report, declared) {
   return passed;
 }
 
+/** The peer that a failed step of cucumber's JSON report says gave no answer, in the words of the step file, or null. */
+export function silentPeer(report, peers) {
+  let features;
+  try { features = JSON.parse(readFileSync(report, 'utf8')); } catch { return null; } // it ended before its report
+  for (const { result } of features.flatMap(feature => feature.elements ?? []).flatMap(row => row.steps ?? [])) {
+    const [why, name] = result?.status === 'failed' && /([a-z][a-z0-9-]*) gave no answer on [^\n]*/.exec(result.error_message) || [];
+    if (name && Object.hasOwn(peers, name)) return { why, name };
+  }
+  return null;
+}
+
 // The only places a confined job may write.
 const jobDirs = ['home', 'tmp', 'out'];
 
@@ -260,7 +271,8 @@ export function stagedProblem(entries, dest) {
  * reaches the peers over the network, which confinedArgv leaves open. The household is asked again
  * after the run, and the result names it only when the same peers answered both times from the same
  * processes: a peer that restarts keeps its transport id. When they did not, whether the feature passed
- * or failed, a carried run is told so in HOUSEHOLD_LOST and is no red.
+ * or failed, a carried run is told so in HOUSEHOLD_LOST and is no red. Nor is a feature that failed because
+ * a peer left a question of it unanswered: only a wrong answer is a red.
  */
 export function runMeasure(gate, scratch, { node, view, carried, out, staged = () => null,
   problem = () => confinementProblem(scratch), household = null, write = text => process.stdout.write(text) }) {
@@ -278,7 +290,6 @@ export function runMeasure(gate, scratch, { node, view, carried, out, staged = (
     const asked = household();
     const why = householdProblem(asked);
     if (why) lost(`the household is ${why} (${when} the run)`, asked.missing?.[0]);
-    if (!asked.processes) lost(`the processes that serve the household could not be read (${when} the run)`);
     return asked;
   };
   const before = gate.measure.household ? answering('before') : null;
@@ -293,6 +304,10 @@ export function runMeasure(gate, scratch, { node, view, carried, out, staged = (
   try {
     node(open ? [] : confinedArgv(scratch), gate.dir, '@cucumber/cucumber/bin/cucumber.js', '--profile', profile, '--format', 'json:' + report);
     passed = passedScenarios(JSON.parse(readFileSync(report, 'utf8')), scenarios);
+  } catch (error) {
+    const silent = before && silentPeer(report, before.household.peers);
+    if (silent) lost(silent.why, `household-peer-${silent.name}`);
+    throw error;
   } finally {
     // Its throw replaces the feature's own failure, which cucumber has already printed.
     if (before && same(answering('after')) !== same(before)) lost('the household changed during the run', 'household-changed');

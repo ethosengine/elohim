@@ -1845,14 +1845,15 @@ test('a household measurement does not start without its household, and names it
   const gate = tsGates.find(row => row.measure?.household);
   const other = { peers: { ...HOUSEHOLD.peers, james: '12D3KooW' + 'C'.repeat(44) } };
   const run = (step, ...asked) => {
+    const result = typeof step === 'string' ? { status: step } : step;
     const { scratch } = measureScratch(t);
     const out = join(scratch, 'result');
     mkdirSync(out);
     let starts = 0, error = null;
     const node = () => {
       starts += 1;
-      writeFileSync(join(scratch, 'out/report.json'), JSON.stringify([{ elements: [{ type: 'scenario', steps: [{ result: { status: step } }] }] }]));
-      if (step === 'failed') throw new Error('cucumber failed: 1');
+      writeFileSync(join(scratch, 'out/report.json'), JSON.stringify([{ elements: [{ type: 'scenario', steps: [{ result }] }] }]));
+      if (result.status === 'failed') throw new Error('cucumber failed: 1');
     };
     const answer = given => given.missing ? given : { household: HOUSEHOLD, addresses: { james: 'http://localhost:1', jessica: 'http://localhost:2' }, processes: PROCESSES, ...given };
     try { runMeasure(gate, scratch, { node, out, view: 'd'.repeat(64), carried: true, problem: () => null, household: () => answer(asked.shift()), write: () => {} }); }
@@ -1874,12 +1875,19 @@ test('a household measurement does not start without its household, and names it
   // A peer that restarted answers with its old id: neither its green nor its red counts.
   const restarted = { processes: { ...PROCESSES, james: '11:900' } };
   for (const step of ['passed', 'failed']) assert.deepEqual(run(step, {}, restarted), changed, step);
-  const unread = when => ({ error: `the processes that serve the household could not be read (${when} the run)`, starts: when === 'before' ? 0 : 1, receipt: ['household-lost'], missing: none });
-  assert.deepEqual(go({ processes: null }), unread('before'));
-  assert.deepEqual(go({}, { processes: null }), unread('after'));
+  const unreadable = { missing: ['household-unreadable'] };
+  assert.deepEqual(go(unreadable), { error: 'the household is not usable here, the processes that serve it cannot be read (before the run)', starts: 0, receipt: ['household-lost'], missing: 'household-unreadable' });
   // A failed scenario is a red only while the household it asked still runs.
   assert.deepEqual(run('failed', {}, {}), { error: 'cucumber failed: 1', starts: 1, receipt: [], missing: none });
   assert.deepEqual(run('failed', {}, down), gone);
+  // So is one that left a question unanswered and answers the check again: slow or stalled is not wrong.
+  const failed = text => ({ status: 'failed', error_message: `Error: ${text}\n    at read (steps.ts:1:1)` });
+  const silent = 'james gave no answer on /api/v1/peers/delivery: TimeoutError: The operation was aborted due to timeout';
+  assert.deepEqual(run(failed(silent), {}, {}), { error: silent, starts: 1, receipt: ['household-lost'], missing: 'household-peer-james' });
+  assert.deepEqual(run(failed(silent), {}, restarted), changed);
+  for (const wrong of ['james answered 500 on /p2p/status', 'james has not found: jessica', 'adam gave no answer on /p2p/status: x']) {
+    assert.deepEqual(run(failed(wrong), {}, {}), { error: 'cucumber failed: 1', starts: 1, receipt: [], missing: none }, wrong);
+  }
 });
 
 test('a confined measurement can rewrite and move files of its own, and cannot change its view', { skip: noLandlock }, t => {
