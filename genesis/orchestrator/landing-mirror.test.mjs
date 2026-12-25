@@ -225,10 +225,10 @@ for (const [form, from, to] of [
   ['a user and a token on one side', 'https://me:tok@github.com/o/r', HTTPS],
   ['another user on GitHub', 'alice@github.com:o/r', 'ssh://git@github.com/o/r.git'],
   ['a leading slash on GitHub', 'git@github.com:/o/r', 'git@github.com:o/r'],
-  ['the same other port of the same service', 'ssh://a@h.org:2222/o/r', 'ssh://a@h.org:2222/o/r.git'],
-  ['two ssh forms of a path from the root', 'ssh://git@h.org/o/r', 'git@h.org:/o/r.git'],
+  ['the same other port of the same service', 'ssh://a@h.org:2222/o/r', 'ssh://a@h.org:2222/o/r/'],
+  ['two ssh forms of a path from the root', 'ssh://git@h.org/o/r.git', 'git@h.org:/o/r.git'],
   ['two ssh forms of a path from a home', 'ssh://git@h.org/~x/r', 'git@h.org:~x/r'],
-  ['two https forms on another host', 'https://h.org/o/r', 'https://me@h.org/o/r.git'],
+  ['two https forms on another host', 'https://h.org/o/r.git', 'https://me@h.org/o/r.git'],
   ['one address that cannot be parsed, twice', '/srv/r.git', '/srv/r.git'],
 ]) test(`one repository: ${form}`, () => assert.equal(said(from, to), undefined));
 
@@ -244,6 +244,7 @@ for (const [form, from, to] of [
   ['an ssh URL and the short form of another path', 'ssh://git@h.org/o/r', 'git@h.org:o/r'],
   ['a home and a directory of that name', 'ssh://git@h.org/~x/r', 'git@h.org:/~x/r'],
   ['a host whose name ends like GitHub', 'git@notgithub.com:o/r', 'alice@notgithub.com:o/r'],
+  ['`r` and `r.git` on another host', 'git@h.org:o/r', 'git@h.org:o/r.git'],
   ['another port', HTTPS, 'ssh://git@github.com:2222/o/r'],
   ['one other port for two services', 'https://h.org:8443/o/r', 'ssh://h.org:8443/o/r'],
   ['two addresses to read from', [HTTPS, HTTPS], HTTPS],

@@ -42,9 +42,10 @@ const line = text => String(text ?? '').trim().split('\n').filter(Boolean).slice
 
 /** This process's environment for a program that must work on the repository it is told, with the push hook on. */
 export function britEnv(more = {}) {
-  const env = { ...process.env, ...more, GIT_TERMINAL_PROMPT: '0', GIT_NO_REPLACE_OBJECTS: '1' };
-  // Set by a hook that calls this, each would aim it at another repository than `root`.
-  for (const name of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_INDEX_FILE', 'GIT_OBJECT_DIRECTORY', 'GIT_NAMESPACE']) delete env[name];
+  // One of Git's own could aim it at another repository than `root`, or at another forge than the one that the
+  // checks have read: they go without all of these too.
+  const env = Object.fromEntries(Object.entries({ ...process.env, ...more }).filter(([name]) => !name.startsWith('GIT_')));
+  Object.assign(env, { GIT_TERMINAL_PROMPT: '0', GIT_NO_REPLACE_OBJECTS: '1' });
   delete env.HUSKY; // With `HUSKY=0` the push hook lets everything through.
   // Each can load other code into a program than the one that was compared. The checks go without them too.
   for (const name of ['NODE_OPTIONS', 'NODE_PATH']) delete env[name];
@@ -54,7 +55,7 @@ export function britEnv(more = {}) {
 /** `run(args)` answers like spawnSync, and ends brit after one hour. A test passes its own to move the forge between two steps. */
 export function britRunner(root, more = {}) {
   const env = britEnv(more);
-  return args => spawnSync('brit', args, { cwd: root, encoding: 'utf8', timeout: 3_600_000, env });
+  return args => spawnSync('brit', args, { cwd: root, encoding: 'utf8', timeout: 3_600_000, killSignal: 'SIGKILL', env });
 }
 
 /** The forge's one tip for the ref, or `{ why }`. `ls-remote` would not say that a branch is symbolic. */
@@ -87,20 +88,20 @@ function repositoryAt(address) {
   const service = port && Number(port) !== { https: 443, ssh: 22 }[scheme] ? `${scheme}:${Number(port)}` : '';
   // The path of an ssh URL starts at the root, unless it starts with `~`. The short form starts at the user's home, unless a `/` leads it.
   const start = (url ? !path.startsWith('~') : short[3]) ? '/' : '';
-  return { host, place: [host, service, path.replace(/\/$/, '').replace(/\.git$/, '')].join(' '), ...(scheme === 'ssh' && { login: `${user ?? ''} ${start}` }) };
+  const [, bare, git] = /^(.*?)(\.git)?\/?$/.exec(path);
+  return { host, git, place: [host, service, bare].join(' '), ...(scheme === 'ssh' && { login: `${user ?? ''} ${start}` }) };
 }
 
 /**
  * Whether two addresses name one repository. An address that is neither https nor ssh is only the same as
  * itself. Elsewhere than on github.com an ssh address can name another repository than the https one, and so can
- * another user or a path from another start. `r` and `r.git` count as one everywhere, though a server of one's own can
- * hold both.
+ * another user or a path from another start, and a server of one's own can hold both `r` and `r.git`.
  */
 export function sameRepository(a, b) {
   if (a === b) return Boolean(a);
   const [one, two] = [a, b].map(repositoryAt);
   if (!one || one.place !== two?.place) return false;
-  return one.host === 'github.com' || one.login === two.login;
+  return one.host === 'github.com' || (one.login === two.login && one.git === two.git);
 }
 
 /** An address without what may be secret in it: all before the last `@`, and all after a `?` or `#`. */

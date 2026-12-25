@@ -450,10 +450,13 @@ test("a_hand_held_lease_refused_as_fenced_is_released_and_claimed_afresh", async
 test("a_landing_goes_out_under_the_claim_it_began_with_or_not_at_all", async (t) => {
   const push = async (env) => {
     const r = await runBlock(fixture(t), { env: { LANDING_LANE: "1001.125", ...env } });
-    return { ...r, verbs: r.calls.map(argv).filter((a) => /^(claim (?!.*--ready)|release )/.test(a)).map((a) => a.split(" ")[0]) };
+    return { ...r, named: r.calls.map(argv).filter((a) => a.includes("--expect 1001.125")).length, verbs: r.calls.map(argv).filter((a) => /^(claim (?!.*--ready)|release )/.test(a)).map((a) => a.split(" ")[0]) };
   };
   const good = await push({ SESSION_HELD: "1" });
-  assert.deepEqual([good.status, good.verbs], [0, ["claim"]], good.out);
+  assert.deepEqual([good.status, good.verbs, good.named], [0, ["claim"], 1], good.out);
+  // Any other push names no claim, as before.
+  const plain = await push({ SESSION_HELD: "1", LANDING_LANE: "" });
+  assert.deepEqual([plain.status, plain.calls.filter((l) => l.includes("--expect"))], [0, []], plain.out);
   const fenced = await push({ SESSION_HELD: "1", BERTH_MODES: '{"dev-integration":"F"}' });
   assert.deepEqual([fenced.status, fenced.verbs], [1, ["claim"]], fenced.out);
   // This answer names no claim.
