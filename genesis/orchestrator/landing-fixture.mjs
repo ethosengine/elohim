@@ -19,8 +19,8 @@ export function scratchDir(t) {
  * the landing tools refuse to judge from here.
  */
 export const ownPrograms = () => Object.fromEntries(['', 'scripts/'].flatMap(dir => readdirSync(join(import.meta.dirname, dir))
-  .filter(name => name.endsWith('.mjs') && !name.endsWith('.test.mjs'))
-  .map(name => [`genesis/orchestrator/${dir}${name}`, readFileSync(join(import.meta.dirname, dir, name), 'utf8')])));
+  .filter(name => name.endsWith('.mjs') && !name.endsWith('.test.mjs')).map(name => dir + name)).concat('landing-push/pre-push')
+  .map(name => [`genesis/orchestrator/${name}`, readFileSync(join(import.meta.dirname, name), 'utf8')]));
 
 /**
  * The files of a small gate that has a method and an input, as `changes` for a commit that holds

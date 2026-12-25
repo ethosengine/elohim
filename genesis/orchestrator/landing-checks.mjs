@@ -147,6 +147,7 @@ export const NOT_ASKED = Object.freeze({
   submodules: 'every submodule pin is refused before any check',
   'security-paydown': 'advisory at its default (SECURITY_PAYDOWN=warn never refuses), and it reads a ledger only this device holds',
   'station-tick': 'advisory: it never refuses a push',
+  'reviewed-texts': 'advisory: it never refuses a push, and here a text that nobody read refuses by itself',
   'brit-advisory': 'advisory: it never refuses a push',
   'input-policy': 'a reading for the gates; it decides nothing',
   'ci-ignore': 'a filter that lets a push skip checks; here nothing is skipped by it',
@@ -169,12 +170,15 @@ export const NOT_ASKED = Object.freeze({
  * Not seen here: a program the hook already calls that starts to refuse for a new reason.
  */
 export const REVIEWED = Object.freeze({
-  '.husky/pre-push.bash': 'da85c985f2b7ea1143697bb5485d47518efc9218a0f0b517833a8f66b26b24c5',
-  [`${DIR}/gate-preflight.mjs`]: 'd658918bbb06a174020b5c3427348bd521caa951171ae3496870eaeafb912894',
+  '.husky/pre-push.bash': 'c14140a4f40a83ea547ad695af17e35c9a04f153668577b7eebf2262fdc50abe',
+  [`${DIR}/gate-preflight.mjs`]: 'f33b2b4eda85658b6171993310f398745ea30899c4ee6b01fdc2511b3c9bc2e0',
   [`${DIR}/scripts/t2-receipt.sh`]: 'fb4941254e4451b82f2acb7eb7a9f26af4157dcdf3d139e3dd7948b16b4c2ec6',
 });
 
-/** The digest REVIEWED holds of the text at `path`. */
+/**
+ * The digest REVIEWED holds of the text at `path`. It reads lines, not the language: a line that starts with
+ * the comment mark inside a quoted program or text is passed over too, so a change of it is not seen here.
+ */
 export const reviewedDigest = (path, text) => createHash('sha256').update(text.split('\n')
   .filter((line, i, all) => all[i - 1]?.endsWith('\\') || (line.trim() && !line.trim().startsWith(path.endsWith('.mjs') ? '//' : '#'))).join('\n')).digest('hex');
 
@@ -217,9 +221,9 @@ function rustStyle({ hook, predecessor, candidate, repo, spawn }) {
 /** What gate-evidence.mjs calls the version of a rustc that ended well and said nothing. */
 const SAID_NOTHING = createHash('sha256').digest('hex');
 
-/** Every program beside this file, and those in `scripts/`. */
+/** Every program beside this file, those in `scripts/`, and the hook that landing-dev.mjs gives brit. */
 const ownPrograms = () => ['', 'scripts/'].flatMap(dir => readdirSync(join(HERE, dir))
-  .filter(file => file.endsWith('.mjs') && !file.endsWith('.test.mjs')).sort().map(file => dir + file));
+  .filter(file => file.endsWith('.mjs') && !file.endsWith('.test.mjs')).sort().map(file => dir + file)).concat('landing-push/pre-push');
 
 /** The files that the gate programs read beside themselves as soon as they are loaded, from the checkout they lie in. */
 export const READ_WHEN_LOADED = Object.freeze(['.ci-ignore', '.gitmodules', `${DIR}/gate-bootstrap-inventory.json`, `${DIR}/scripts/build-note-epochs.json`, `${DIR}/attested-submodules.txt`]);

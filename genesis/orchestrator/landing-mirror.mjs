@@ -14,7 +14,8 @@
 //
 // It also stops, with nothing sent, when the names do not mean one plain branch in one repository:
 //   the remote is pushed to another repository than it is read from, or to more than one address. Reading
-//   by https and pushing by ssh is one repository when the host and the path are the same
+//   by https and pushing by ssh is one repository when the host and the path are the same. Two ssh
+//   addresses need the same user and the same kind of path too, but not on github.com (sameRepository)
 //   the branch, here or on the forge, is a symbolic ref, so a push would publish or move another one
 // It refuses dev and main. The repository's pre-push hook, which is not bypassed, may rebase the
 // checked-out branch when dev moves while it runs, and would pay again for the gates of a landing that
@@ -69,18 +70,35 @@ export function forgeTip(run, remote, ref) {
 }
 
 /**
- * The repository that an https or ssh address names, whoever asks for it; or null for any other address.
+ * What an https or ssh address names, or null for any other address: `place`, whoever asks for it, and
+ * `login`, the user and where the path starts, for ssh alone.
  * Not with URL(), which would rewrite a path before it is compared. A second `@` is no path here: it can
  * be part of a password.
  */
 function repositoryAt(address) {
-  const url = /^(https|ssh):\/\/(?:[^/\s]*@)?([a-z\d.-]+)(?::(\d+))?\/([^\s?#%@\\]+)$/i.exec(address);
-  const short = !url && /^(?:[^@/:\s]+@)?([a-z\d.-]+):(?!\/\/)\/?([^\s?#%@\\]+)$/i.exec(address);
+  const url = /^(https|ssh):\/\/(?:([^/\s]*)@)?([a-z\d.-]+)(?::(\d+))?\/([^\s?#%@\\]+)$/i.exec(address);
+  const short = !url && /^(?:([^@/:\s]+)@)?([a-z\d.-]+):(?!\/\/)(\/?)([^\s?#%@\\]+)$/i.exec(address);
   if (!url && !short) return null;
-  const [scheme, host, port, path] = url ? [url[1].toLowerCase(), url[2], url[3], url[4]] : ['ssh', short[1], undefined, short[2]];
+  const [scheme, user, name, port, path] = url ? [url[1].toLowerCase(), ...url.slice(2)] : ['ssh', short[1], short[2], undefined, short[4]];
+  const host = name.toLowerCase();
   // Another port can be another server, and there https and ssh are not the same one.
   const service = port && Number(port) !== { https: 443, ssh: 22 }[scheme] ? `${scheme}:${Number(port)}` : '';
-  return [host.toLowerCase(), service, path.replace(/\/$/, '').replace(/\.git$/, '')].join(' ');
+  // The path of an ssh URL starts at the root, unless it starts with `~`. The short form starts at the user's home, unless a `/` leads it.
+  const start = (url ? !path.startsWith('~') : short[3]) ? '/' : '';
+  return { host, place: [host, service, path.replace(/\/$/, '').replace(/\.git$/, '')].join(' '), ...(scheme === 'ssh' && { login: `${user ?? ''} ${start}` }) };
+}
+
+/**
+ * Whether two addresses name one repository. An address that is neither https nor ssh is only the same as
+ * itself. For two ssh addresses another user, or a path from another start, can be another repository.
+ * github.com takes them all for one. `r` and `r.git` count as one everywhere, though a server of one's own can
+ * hold both.
+ */
+export function sameRepository(a, b) {
+  if (a === b) return Boolean(a);
+  const [one, two] = [a, b].map(repositoryAt);
+  if (!one || one.place !== two?.place) return false;
+  return one.host === 'github.com' || !one.login || !two.login || one.login === two.login;
 }
 
 /** An address without what may be secret in it: all before the last `@`, and all after a `?` or `#`. */
@@ -90,10 +108,7 @@ const shown = address => address.replace(/^([a-z][a-z\d+.-]*:\/\/)?.*@/i, '$1').
 export function twoAddresses(run, remote) {
   const addresses = (...option) => { const r = run(['remote', '--name', remote, 'url', '--all', ...option]); return r.status === 0 ? r.stdout.split('\n').filter(Boolean) : []; };
   const [from, to] = [addresses(), addresses('--push')];
-  if (from.length === 1 && to.length === 1) {
-    const repository = repositoryAt(from[0]);
-    if (from[0] === to[0] || (repository && repository === repositoryAt(to[0]))) return;
-  }
+  if (from.length === 1 && to.length === 1 && sameRepository(from[0], to[0])) return;
   return `the remote is read from ${from.map(shown).join(', ') || 'no address'} and pushed to ${to.map(shown).join(', ') || 'no address'}, and both must be one address of the same repository`;
 }
 

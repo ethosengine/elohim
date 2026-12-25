@@ -40,7 +40,7 @@ test('both sides of every change count: a removal, a move, a mode, a link and a 
   assert.deepEqual([edit.entries.map(({ blobs, ...entry }) => entry), edit.paths, edit.refused], [[{ path: DOC, before: '100644', after: '100644' }], [DOC], []]);
   assert.deepEqual(ask({ [`${AREA}new.md`]: 'x' }), []);
   const tool = { oid: repo.run(['rev-parse', `${base}:genesis/orchestrator/tool.mjs`]) };
-  const TOOL = 'genesis/orchestrator/tool.mjs: not one of the documents a landing may change this way';
+  const TOOL = '"genesis/orchestrator/tool.mjs": not one of the documents a landing may change this way';
   assert.deepEqual(ask({ 'genesis/orchestrator/tool.mjs': null, [`${AREA}tool.md`]: tool }), [TOOL]);
   assert.deepEqual(ask({ 'genesis/orchestrator/tool.mjs': null }), [TOOL]);
   for (const entry of [{ mode: '100755', content: 'plain\n' }, { mode: '120000', content: '../x' }, { mode: '160000', oid: base }]) {
@@ -54,13 +54,13 @@ test('both sides of every change count: a removal, a move, a mode, a link and a 
 test('a document may not go away: a deletion, and a rename inside the area', t => {
   const { repo, base, judge, ask } = world(t);
   const GONE = 'it is deleted or renamed, and a landing may only add documents and change them';
-  assert.deepEqual(ask({ [DOC]: null }), [`${DOC}: ${GONE}`]);
+  assert.deepEqual(ask({ [DOC]: null }), [`"${DOC}": ${GONE}`]);
   const same = { oid: repo.run(['rev-parse', `${base}:${DOC}`]) };
-  assert.deepEqual(ask({ [DOC]: null, [`${AREA}moved.md`]: same }), [`${DOC}: ${GONE}`]);
-  assert.deepEqual(ask({ [DOC]: null, [`${AREA}done/plain.md`]: same }), [`${DOC}: ${GONE}`]);
+  assert.deepEqual(ask({ [DOC]: null, [`${AREA}moved.md`]: same }), [`"${DOC}": ${GONE}`]);
+  assert.deepEqual(ask({ [DOC]: null, [`${AREA}done/plain.md`]: same }), [`"${DOC}": ${GONE}`]);
   // One that a later commit brings back was away in between.
   const away = repo.commit(base, { [DOC]: null });
-  assert.deepEqual(judge(repo.commit(away, { [DOC]: 'more\n' })).refused, [`commit ${away.slice(0, 12)}: ${DOC}: ${GONE}`]);
+  assert.deepEqual(judge(repo.commit(away, { [DOC]: 'more\n' })).refused, [`commit ${away.slice(0, 12)}: "${DOC}": ${GONE}`]);
 });
 
 test('a document keeps a text: not emptied, not bytes that are no text, and at least half of what it was', t => {
@@ -98,7 +98,15 @@ test('a document holds no character that steers a terminal', t => {
   for (const code of [1, 7, 8, 11, 12, 14, 27, 31, 127]) {
     assert.deepEqual(says(`a text ${String.fromCharCode(code)}[2J`), [`${AREA}new.md: it holds a control character, which a terminal that shows the text could obey`], String(code));
   }
-  assert.deepEqual(says('a\ttext\r\n\u00e9 \u2713\n'), []);
+  // These are two bytes each. The last text holds the same second byte in other letters.
+  for (const code of [0x80, 0x85, 0x9b, 0x9d, 0x9f]) assert.match(says(`a text ${String.fromCharCode(code)}2J`).join(), /holds a control character/, String(code));
+  assert.deepEqual(says('a\ttext\r\n\u00e9 \u2713 \u00a0 \u00db \u015b\n'), []);
+});
+
+test('a refused name is written so that a terminal cannot obey it', t => {
+  const { ask } = world(t);
+  const why = 'not one of the documents a landing may change this way';
+  assert.deepEqual(ask({ 'a\x1b]0;x\x07b"\x7f\x9b\u202ec': 'x' }), [`"a\\u001b]0;x\\u0007b\\"\\u007f\\u009b\\u202ec": ${why}`]);
 });
 
 test('padding does not stand in for a text: half of the letters and digits stay too', t => {
@@ -154,7 +162,7 @@ test('a change that a later commit takes back is still seen, and only plain step
   const back = repo.commit(there, { 'doorway/src/lib.rs': null });
   assert.deepEqual(judge(back).entries.map(entry => entry.path), [DOC]);
   assert.deepEqual([...judge(back).paths].sort(), ['doorway/src/lib.rs', DOC]);
-  assert.deepEqual(judge(back).refused, [there, back].reverse().map(oid => `commit ${oid.slice(0, 12)}: doorway/src/lib.rs: not one of the documents a landing may change this way`));
+  assert.deepEqual(judge(back).refused, [there, back].reverse().map(oid => `commit ${oid.slice(0, 12)}: "doorway/src/lib.rs": not one of the documents a landing may change this way`));
   const two = repo.commit(repo.commit(base, { [DOC]: 'one\n' }), { [DOC]: 'two\n' });
   assert.deepEqual(judge(two).refused, []);
   const merge = repo.run(['commit-tree', `${two}^{tree}`, '-p', two, '-p', repo.commit(base, { 'app/x': 'x' }), '-m', 'x']);
