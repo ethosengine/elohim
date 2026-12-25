@@ -1083,13 +1083,20 @@ fn a_stop_lost_from_the_middle_of_a_log_leaves_both_devices_in_doubt() {
     for replaced in [false, true] {
         let (_keys, a, b) = household();
         let [pa, pb] = two_ports();
+        a.served(false);
+        let (_, first) = a.halt("the first");
+        a.halt("the one that is lost");
+        let first = text(&first, "cid");
+        let lifted = a.unhalt(first, last(first));
+        assert_eq!(code(&lifted), 3, "{}", said(&lifted));
+        // Announced only now: no announcement ends with the record that will be lost, so in a log of
+        // the same length only the digest tells.
         {
             let _a_serves = a.serve(pa, &b, pb);
-            let (_, first) = a.halt("the first");
-            a.halt("the one that is lost");
-            let first = text(&first, "cid");
-            let lifted = a.unhalt(first, last(first));
-            assert_eq!(code(&lifted), 3, "{}", said(&lifted));
+            until("A announces all of them", || {
+                let table = HeadTable::load(&a.peer_dir()).unwrap();
+                (table.own_log.last()?.events >= 3).then_some(())
+            });
         }
         let mut events: Vec<FlowEvent> = a.events().into_iter().map(|(_, event)| event).collect();
         let is_lost = |event: &FlowEvent| {
