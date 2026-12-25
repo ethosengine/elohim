@@ -2541,9 +2541,9 @@ habits:
       - "a2o @concern:measure-runs-on-a-peer (genesis/a2o/features/compute/measure-on-a-peer.feature; default profile: cd genesis/a2o && npx cucumber-js --tags '@concern:measure-runs-on-a-peer')"
       - "python3 -m unittest genesis.agentic.berth_test (the --class measure refusal case: a measure-class claim on the dev berth is refused exit 3, naming just measure as the alternative — landing in parallel under lane D1)"
     evidence: >
-      DELTA 2026-12-25 (status stays RED; station F4-household): a carried run in the household gives way to a session of that device. It takes `mesh` last and for 5 minutes at most, ends within 100 s of a refused claim, and then has no result, never a red; a restarted peer and a killed carrier end it too. Proven by unit tests and by the launcher against fake peers only. No grant names `measure-household-peers` until a peer has reviewed it; row 326 of `steward-device-arrival-open-items.md` holds the list.
-    evidence-fingerprint: sha256:cd48162dd01e23bd
-    evidence-bytes: 19510
+      DELTA 2026-12-25 (status stays RED; station F4-household): a carried run in the household gives way to a session of that device. It takes `mesh` last and for 5 minutes at most, ends within 130 s of a refused claim, and then has no result, never a red; a restarted or silent peer and a killed carrier end it too. Proven by unit tests and by the launcher against fake peers only. No grant names `measure-household-peers` until a peer has reviewed it; row 326 of `steward-device-arrival-open-items.md` holds the list.
+    evidence-fingerprint: sha256:163d581eba0c6b7a
+    evidence-bytes: 19520
     evidence-entries: 25
     guard: >
       Regression risks: (1) a RUN_CLASSES vocabulary that drifts from `pipeline-registry.mjs:45`

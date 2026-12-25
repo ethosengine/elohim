@@ -437,15 +437,17 @@ waiting take no berth lease and read no household. Two features are listed.
 - a carrier with no running household declines, and the `Declined` line says what is missing;
 - a run on this device first asks its own household, then holds the `mesh` lease for the run. With no
   household it ends with exit 1, and with a busy one with exit 3 and the holder's name. A lease this session
-  already has is kept when it lasts longer than the run. Without a session it runs with no lease, but only
+  already has is kept when it lasts longer than the run, and one that another command of this session renewed
+  meanwhile is left to that command. Without a session it runs with no lease, but only
   while `berth` names no holder;
 - a carried run takes the household last, when everything is prepared, for 5 minutes at most with its stop, and
   tells each session moored on that device until when. It gives way: `just mesh start`, `stop`, `build`, a restart
-  or `berth claim mesh` is refused once, says so, and the run ends within 100 s. The asker comes first for the
-  next 5 minutes. `berth release mesh --grant <cid> --pid <n>`, from the note, ends that run alone;
-- a run that gave way, or whose household stopped, changed or restarted, has no result and is never a red. The
-  asker reads `Declined: <device> capacity, missing mesh-wanted` (or `mesh-held`, `household-changed`,
-  `household-peer-<name>`, `household-fixture`);
+  or `berth claim mesh` is refused once, says so, and the run ends within 130 s, mostly in a few. Each asker comes
+  first for the next 5 minutes. `berth release mesh --grant <cid> --pid <n>`, from the note, ends that run alone;
+- a run that gave way, or whose household stopped, changed, restarted or left a question of the feature
+  unanswered, has no result and is never a red. The asker reads `Declined: <device> capacity, missing
+  mesh-wanted` (or `mesh-held`, `household-changed`, `household-peer-<name>`, `household-fixture`, or
+  `household-unreadable` where the peers' processes belong to another user or namespace);
 - when the carrier itself is killed, the gate's tap ends the run within a second;
 - `just mesh start` leaves the `mesh` lease with the session that started the household. A carrier is refused
   under any other holder, so give it back once the household runs: `berth release mesh --session <own>`;
