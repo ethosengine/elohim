@@ -55,7 +55,7 @@
 //! `channel.unsettled` names the devices of which this one may lack a record: each that named a root
 //! other than its recorded one, was folded whole since, or was forgotten when the roster dropped it.
 //! The daemon takes a device out only when it answers a direct question that the recorded root is
-//! its latest. A table without the field was written by a daemon that does not know this rule, and
+//! its latest, or when a person accepts the doubt (`epr flow accept-doubt`). A table without the field was written by a daemon that does not know this rule, and
 //! says nothing about any device. An older epr ignores the field and drops it when it saves.
 //! `dropped` counts heads refused: from a device not admitted, failing their signature, with a
 //! lower `seq` than the last folded (rollback), the same `seq` again (replay), or not decoding.
@@ -167,6 +167,27 @@ pub struct NackState {
     pub unrelated: BTreeSet<String>,
     #[serde(default)]
     pub quarantined: BTreeSet<String>,
+}
+
+/// What is in doubt about one device and a person at this one may accept: the mark, and the refused
+/// and quarantined records of it that could be a stop on peer landing.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InDoubt {
+    /// The root recorded of the device, if any.
+    pub root: Option<BlobCid>,
+    /// Whether the device has yet to say that this root is its latest
+    /// ([`ChannelCounters::unsettled`]).
+    pub unsettled: bool,
+    /// Without the records known to be unrelated: none of those can be a stop.
+    pub refused: BTreeSet<String>,
+    pub quarantined: BTreeSet<String>,
+}
+
+impl InDoubt {
+    /// Whether a record is among it.
+    pub fn has_records(&self) -> bool {
+        !self.refused.is_empty() || !self.quarantined.is_empty()
+    }
 }
 
 impl NackState {
@@ -432,9 +453,22 @@ pub struct OwnAnnounce {
     #[serde(default)]
     pub last: Option<String>,
     /// The [`EventChain`] digest over all of them, in hex: `last` alone does not say what came
-    /// before it. `None` when `events` is 0, and in an entry from before this field.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// before it. `None` when `events` is 0, and in an entry from before this field. An explicit
+    /// `null`, which nothing here writes, reads as the digest of no log, so as a lost one.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_digest"
+    )]
     pub digest: Option<String>,
+}
+
+/// Runs only when the field is there.
+fn deserialize_digest<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Ok(Some(Option::deserialize(deserializer)?.unwrap_or_default()))
 }
 
 /// A store's flow events in append order, with a running digest over every one up to each position.
@@ -596,6 +630,18 @@ impl HeadTable {
         if self.channel.unsettled.is_none() {
             let known = self.devices.keys().chain(self.channel.advertised.keys());
             self.channel.unsettled = Some(known.cloned().collect());
+        }
+    }
+
+    /// What is in doubt about `device`. A table without the list of unsettled devices names none.
+    pub fn in_doubt(&self, device: &str) -> InDoubt {
+        let nacks = self.nacks.get(device).cloned().unwrap_or_default();
+        let unsettled = self.channel.unsettled.as_ref();
+        InDoubt {
+            root: self.devices.get(device).map(|head| head.root.clone()),
+            unsettled: unsettled.is_some_and(|list| list.contains(device)),
+            refused: &nacks.refused - &nacks.unrelated,
+            quarantined: nacks.quarantined,
         }
     }
 
@@ -1117,6 +1163,15 @@ mod event_chain_tests {
             ..whole
         };
         assert!(chain(&["claim", "other", "folded"]).counted(&older));
+        let mut written = serde_json::to_value(&older).unwrap();
+        assert_eq!(written.get("digest"), None);
+        let read = |entry: &serde_json::Value| -> OwnAnnounce {
+            serde_json::from_value(entry.clone()).unwrap()
+        };
+        assert_eq!(read(&written), older);
+        // A digest that says nothing vouches for no log.
+        written["digest"] = serde_json::Value::Null;
+        assert!(!chain(&["claim", "halt", "folded"]).counted(&read(&written)));
         assert!(!chain(&["claim", "halt", "other"]).counted(&older));
         assert!(chain(&["any"]).counted(&announced(&chain(&[]))));
     }

@@ -198,6 +198,8 @@ const SUBCOMMANDS: &[&str] = &[
     #[cfg(feature = "peer")]
     "unhalt",
     #[cfg(feature = "peer")]
+    "accept-doubt",
+    #[cfg(feature = "peer")]
     "grant-end",
     #[cfg(feature = "peer")]
     "landing",
@@ -391,6 +393,8 @@ pub fn run(args: &[String]) -> FlowResult<ExitCode> {
         "halts" => carry::halt::run_halts(&args[1..]),
         #[cfg(feature = "peer")]
         "unhalt" => carry::halt::run_unhalt(&args[1..]),
+        #[cfg(feature = "peer")]
+        "accept-doubt" => carry::halt::run_accept_doubt(&args[1..]),
         #[cfg(feature = "peer")]
         "grant-end" => carry::halt::run_grant_end(&args[1..]),
         #[cfg(feature = "peer")]
@@ -3932,11 +3936,12 @@ fn usage() -> String {
      closed refusal reason; writes nothing; exit 0 admitted, 1 refused, 2 usage or unreadable \
      flow log)\n  \
      | halt --why <line> [--json] | halts [--json] | unhalt <halt-cid> --why <line> [--json] \
-     | grant-end <grant-cid> --why <line> [--json] \
-     (stop peer landing on every device of yours, read whether a stop stands, lift one; end one landing grant for good. halt, \
+     | accept-doubt <device> --why <line> [--json] | grant-end <grant-cid> --why <line> [--json] \
+     (stop peer landing on every device of yours, read whether a stop stands, lift one; accept what `halts` says this device \
+     may lack from another; end one landing grant for good. halt, \
      unhalt and grant-end: exit 0 taken by epr peer serve to announce, 3 recorded here and not sent, 2 not \
-     recorded; halts: 0 clear, 3 halted, 1 unknown. Ordinary pushes never ask. unhalt asks at a terminal, which does not prove that a \
-     person acted)\n  \
+     recorded; halts: 0 clear, 3 halted, 1 unknown; accept-doubt: 0 accepted, 2 not, 1 no answer. Ordinary pushes never ask. unhalt and accept-doubt ask at a \
+     terminal, which does not prove that a person acted)\n  \
      | landing grant --lander <did> --ref <ref> --for <hours>h|<days>d [--json] | landing offer \
      --grant <cid> --ref <ref> --predecessor <hex> --candidate <hex> [--json] | landing admit|move --lander <did> \
      --grant <cid> --ref <ref> --predecessor <hex> --candidate <hex> [--json] | landing mode [--json] (let another device of \

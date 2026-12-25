@@ -44,6 +44,7 @@
 //! remote is therefore held by the device the roster names. No further challenge is needed —
 //! provided the caller passes only `remote_id`, never an id a peer merely claims.
 
+mod accept_doubt;
 mod admission;
 mod allow;
 mod announce;
@@ -75,6 +76,7 @@ mod steward_scope;
 mod tier;
 mod transport_store;
 
+pub use accept_doubt::{accept_queue_dir, AcceptAnswer, AcceptRequest, ACCEPT_WITHIN_MS};
 pub use admission::{roster_rows_from_file, Admission};
 pub use allow::{
     slots, via_device, CrossingAllowList, WithheldCrossing, KIND_SLOT, LANDING_MEASURE,
@@ -131,7 +133,7 @@ pub use head::{ChannelHead, HeadSigner, MAX_HEAD_BYTES};
 pub use head_table::{
     ChannelCounters, CrossingDrop, CrossingDropGroups, CrossingDropOverflow, CrossingDrops,
     DeviceHead, DroppedHeads, EvictedCrossingDropTotal, FoldCoverage, FoldFailureClass, HeadTable,
-    LastFoldFailure, LeaseRefusals, NackLeaf, NackState, OwnAnnounce, StorePlace,
+    InDoubt, LastFoldFailure, LeaseRefusals, NackLeaf, NackState, OwnAnnounce, StorePlace,
     HEAD_TABLE_VERSION, MAX_CROSSING_DROP_ROWS_PER_RULE_GROUP, MAX_CROSSING_DROP_RULE_GROUPS,
     MAX_NACK_CIDS, OWN_LOG_LEN,
 };
