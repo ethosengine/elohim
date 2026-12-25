@@ -14,8 +14,12 @@ Feature: The project is built, landed, released and run on its own devices, and 
     the builds, the stored programs, and the releases.
   - An OUTSIDE SERVICE is any server the project does not run on its own devices: GitHub, Jenkins, the
     image and package stores named Harbor and Nexus, and the public sites that compilers and packages come
-    from. An internet connection, the operating system and the AI models Matthew works with are not counted
+    from. An internet connection and the AI models Matthew works with are not counted
     here. The project still depends on those.
+  - The LINUX KERNEL, the core of the operating system, is something Matthew has chosen to build on. These stories
+    do not try to replace it.
+  - A BASE SYSTEM is what a machine has when Linux has just been installed: the kernel, and the few libraries and
+    commands that come with it.
   - Matthew's DEVICE LIST names the devices he accepts as his own. They reach one another directly.
   - A CHECK is a set of tests a change must pass. A device signs the result of each check it runs.
   - A RECORD is a signed note of something that happened, such as a check that passed, a build, a landing or a
@@ -161,7 +165,7 @@ Feature: The project is built, landed, released and run on its own devices, and 
 
     @concern:builds-take-nothing-ambient
     Scenario: A blank machine becomes a working device with only Matthew's other devices to learn from
-      Given "bench" is a new machine with an operating system and none of the project's code, tools or packages
+      Given "bench" is a new machine with only a base system, and none of the project's code, tools or packages
       And no outside service can be reached
       When Matthew adds "bench" to his device list and connects it to "study"
       Then "bench" receives the code, the compiler, the packages and the project's own tools from "study"

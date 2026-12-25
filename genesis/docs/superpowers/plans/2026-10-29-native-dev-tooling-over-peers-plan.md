@@ -1334,8 +1334,21 @@ one household machine. The comparison is fair only for the same kind of change, 
 run. No native reading of the whole path was found, so whether it is faster today is **unmeasured**.
 
 **What stays outside.** Stories 15 and 18 use a fixture person, as F6 was ruled to; the first real one is row 296. Alpha's fleet,
-guest isolation and `lvi` workspaces, and live shared editing come after. An internet connection, the operating system and
+guest isolation and `lvi` workspaces, and live shared editing come after. An internet connection and
 the AI models are named in the story as dependencies that remain.
+
+**Where the stack ends (ruled by the steward, 2026-12-25).** "I think I'm still okay with the Linux kernel being at or
+near the root.. I think we can accomplish all the same objectives.. and leave native kernel development to a very future
+date". The kernel is a chosen foundation and not a gap in the epic. "Ending external dependencies" means the
+ones above it.
+
+**For the device review: does the rest of the base system count as accepted too?** The ruling names the kernel. Story 12
+starts its blank machine with a base system, which also brings a C library, a loader and basic commands. The
+[host-compatibility design](epr:host-compatibility-foundation-design) already has both answers: a *host-bound* binary uses
+the machine's C library, and a *floor-carried* one brings its own and needs only the processor and the kernel. That
+design makes floor-carried the default for shared releases, which fits the ruling. The choice
+matters for story 4 as well, because glibc and libgcc have differed between devices. Until it is settled, the
+review should say which one a story 12 run used.
 
 **If accepted**, the last column becomes stations in the habits' own files, declared by the sessions that own them with
 `epr flow station add`, and the design's `graduation-trigger` is widened to name the feature. Each story leaves `@wip` on
