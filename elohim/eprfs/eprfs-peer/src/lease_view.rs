@@ -84,7 +84,7 @@ use serde::Serialize;
 use crate::admission::Admission;
 use crate::allow::{single_slot, slots, via_device, KIND_SLOT, MEASURE_SLOT};
 use crate::error::PeerError;
-use crate::head_table::{DeviceHead, HeadTable, OwnAnnounce};
+use crate::head_table::{DeviceHead, EventChain, HeadTable, OwnAnnounce};
 use crate::steward_scope::Settlement;
 
 /// The measure berth records are folded under (T1).
@@ -277,7 +277,7 @@ fn unix_ms(seconds: &str) -> Option<u64> {
 pub struct LeaseStore {
     pub own: Vec<LeaseEvent>,
     pub folded: Vec<LeaseEvent>,
-    pub events: Vec<Cid>,
+    events: EventChain,
     event_offsets: Vec<Option<u64>>,
     record_offsets: BTreeSet<u64>,
     via_offsets: BTreeMap<String, Vec<u64>>,
@@ -337,7 +337,12 @@ impl LeaseStore {
     /// Whether `logged` counted this store: the store holds the event it names at the position
     /// it counted to.
     pub fn counted(&self, logged: &OwnAnnounce) -> bool {
-        logged.counted_in(&self.events)
+        self.events.counted(logged)
+    }
+
+    /// Every flow event's CID, in store order.
+    pub fn events(&self) -> &[Cid] {
+        self.events.events()
     }
 
     /// Whether this store still holds every record of its own that `heads` announced. A table that

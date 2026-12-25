@@ -187,8 +187,9 @@ fn table(
                 events,
                 last: events
                     .checked_sub(1)
-                    .and_then(|i| store.events.get(i as usize))
+                    .and_then(|i| store.events().get(i as usize))
                     .map(ToString::to_string),
+                digest: None,
             })
             .collect(),
         ..HeadTable::default()
@@ -424,7 +425,7 @@ fn only_required_peers_must_acknowledge_the_lane() {
     roles.always_on = [h.a.did.clone()].into_iter().collect();
     let nack = &mut heads.devices.get_mut(&h.b.did).expect("head").nack;
     nack.refused_total = 1;
-    nack.refused.push(s.events[0].to_string());
+    nack.refused.push(s.events()[0].to_string());
     assert!(matches!(
         judge(&heads, roles),
         Some(LeaseVerdict::RefusedBy { .. })
@@ -473,7 +474,7 @@ fn unrelated_overflow_never_masks_a_lease_refusal() {
         judge(malformed),
         Some(LeaseVerdict::Unconfirmed { .. })
     ));
-    state.refused.insert(s.events[0].to_string());
+    state.refused.insert(s.events()[0].to_string());
     assert!(matches!(
         judge(state.leaf()),
         Some(LeaseVerdict::RefusedBy { .. })
@@ -491,7 +492,7 @@ fn unrelated_overflow_never_masks_a_lease_refusal() {
 fn a_nacked_claim_is_refused_and_an_overflowed_nack_is_unconfirmed() {
     let h = household();
     let s = store(vec![own(claim("claude-1", T0))]);
-    let claim_cid = s.events[0].to_string();
+    let claim_cid = s.events()[0].to_string();
     let mut heads = table(&h.a.did, &[(3, 1)], &s, &[(&h.b.did, 3, ms(T0) + 500)]);
     heads.devices.get_mut(&h.b.did).expect("B head").nack = NackLeaf {
         refused: vec![],
@@ -602,7 +603,7 @@ fn a_nack_inside_a_heard_but_unfolded_head_applies_only_after_the_fold() {
     let h = household();
     let admission = h.admission();
     let claims = store(vec![own(claim("claude-1", T0))]);
-    let claim_cid = claims.events[0].to_string();
+    let claim_cid = claims.events()[0].to_string();
     let heads = table(
         &h.a.did,
         &[(2, 0), (3, 1)],
@@ -2156,7 +2157,7 @@ fn an_overridden_device_that_refuses_the_claim_refuses_it() {
     let h = household();
     let now = ms(T0) + 20_000;
     let ((overridden, mut heads), _) = overridden_and_plain(&h, 4, now - 1_000);
-    let claim_cid = overridden.events[0].to_string();
+    let claim_cid = overridden.events()[0].to_string();
     heads.devices.get_mut(&h.a.did).expect("A head").nack = NackLeaf {
         refused: vec![],
         quarantined: vec![claim_cid],

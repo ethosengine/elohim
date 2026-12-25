@@ -3882,6 +3882,7 @@ async fn while_the_own_log_is_lost_only_the_sibling_that_fails_is_listed_again()
             at: 1,
             events: 1,
             last: Some("lost".into()),
+            digest: None,
         });
         table.save(a.state.path()).unwrap();
     })
@@ -4286,6 +4287,20 @@ fn roster_without(text: &str, did: &str) -> String {
         .collect()
 }
 
+/// The roster becomes unreadable, and A has noticed. Before its first tick A names no device either, so
+/// it must first have named both.
+async fn admits_nobody(a: &Side, daemon: &PeerDaemon) {
+    eventually("A admits both", || {
+        daemon.recovery_status().devices.len() == 2
+    })
+    .await;
+    write_atomically(&a.roster_path(), b"not a roster\n");
+    eventually("A admits nobody", || {
+        daemon.recovery_status().devices.is_empty()
+    })
+    .await;
+}
+
 /// Announce with growing numbers from `seq` until `done`: a device that was dropped may not be on the
 /// topic yet, and a head sent then is lost.
 async fn says_until(b: &ByHand, seq: u64, root: &eprfs_core::BlobCid, done: impl Fn() -> bool) {
@@ -4398,11 +4413,7 @@ async fn a_late_answer_with_another_root_keeps_the_mark() {
     let root = b.root();
     eventually("the first question is out", || b.desk.asked() == 1).await;
     let rows = std::fs::read(a.roster_path()).unwrap();
-    write_atomically(&a.roster_path(), b"not a roster\n");
-    eventually("A admits nobody", || {
-        daemon.recovery_status().devices.is_empty()
-    })
-    .await;
+    admits_nobody(&a, &daemon).await;
     b.answers(3, &root);
     write_atomically(&a.roster_path(), &rows);
     says_until(&b, 3, &root, || b.desk.asked() == 2).await;
@@ -4430,11 +4441,7 @@ async fn a_late_answer_with_another_root_marks_a_settled_device() {
     eventually("the first question is out", || b.desk.asked() == 1).await;
     b.answers(1, &b.root());
     let rows = std::fs::read(a.roster_path()).unwrap();
-    write_atomically(&a.roster_path(), b"not a roster\n");
-    eventually("A admits nobody", || {
-        daemon.recovery_status().devices.is_empty()
-    })
-    .await;
+    admits_nobody(&a, &daemon).await;
     write_atomically(&a.roster_path(), &rows);
     settled(&a, &b).await;
     assert_eq!(b.desk.asked(), 2);
@@ -4522,11 +4529,7 @@ async fn a_head_heard_while_the_roster_cannot_be_read_is_asked_about_when_it_can
     .await;
     b.desk.answer(Reply::Refuse);
     let rows = std::fs::read(a.roster_path()).unwrap();
-    write_atomically(&a.roster_path(), b"not a roster\n");
-    eventually("A admits nobody", || {
-        daemon.recovery_status().devices.is_empty()
-    })
-    .await;
+    admits_nobody(&a, &daemon).await;
     let other = unserved("another root");
     says_until(&b, 2, &other, || a.table().dropped.unadmitted > 0).await;
     assert!(is_marked(&a, &b));
@@ -4598,6 +4601,11 @@ async fn a_device_whose_log_was_replaced_does_not_say_which_root_is_its_latest()
     // An ordinary record leaves the log the one it was.
     a.checkout.append(berth_event("claim", "gate", "sa", "2.0"));
     eventually("A announces both", || a.table().own_log.len() == 2).await;
+    assert!(a
+        .table()
+        .own_log
+        .iter()
+        .all(|logged| logged.digest.is_some()));
     a_moment().await;
     assert!(answered_by_a(&b, id_a).await.is_some());
 
@@ -4621,33 +4629,84 @@ async fn a_device_whose_log_was_replaced_does_not_say_which_root_is_its_latest()
     daemon.shutdown().await;
 }
 
-/// The same found at a start, and what ends it: a person who has looked removes `own_log`.
+/// What a table says of a log that this device no longer has.
+fn of_a_lost_log() -> eprfs_peer::OwnAnnounce {
+    eprfs_peer::OwnAnnounce {
+        seq: 1,
+        root: eprfs_core::BlobCid::compute_raw(b"a root of the lost log"),
+        at: 1,
+        events: 1,
+        last: Some("lost".into()),
+        digest: None,
+    }
+}
+
+/// A sibling acknowledges more than A sent, so that A announces at once.
+async fn announces_again(a: &Side, b: &ByHand, seq: u64) {
+    let own = a.table().own.unwrap().seq;
+    let folded = [(device("DeviceA", 1).did, own + 10)].into();
+    b.says_with(seq, &unserved("nothing"), folded).await;
+    eventually("A announces again", || {
+        a.table().own.unwrap().seq > own + 10
+    })
+    .await;
+    a_moment().await;
+}
+
+/// The same found at a start. It lasts while `own_log` names the lost log, and ends by itself with the
+/// announcement that pushes the last such entry out, also when no new record is written.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_lost_log_is_known_from_the_start_until_a_person_removes_own_log() {
-    for mended in [false, true] {
+async fn a_log_lost_before_the_start_is_known_until_own_log_no_longer_names_it() {
+    for (kept, answers) in [(1, false), (eprfs_peer::OWN_LOG_LEN - 1, true)] {
         let (a, daemon, [b, _c]) = with_siblings_by_hand(|a, _| {
             a.checkout
                 .append(berth_event("claim", "cargo", "sa", "1.0"));
             let mut table = a.table();
-            table.own_log = vec![eprfs_peer::OwnAnnounce {
-                seq: 1,
-                root: eprfs_core::BlobCid::compute_raw(b"a root of the lost log"),
-                at: 1,
-                events: 1,
-                last: Some("lost".into()),
-            }];
-            if mended {
-                table.own_log.clear();
-            }
+            table.own_log = vec![of_a_lost_log()];
+            table
+                .own_log
+                .extend((0..kept).map(|_| eprfs_peer::OwnAnnounce {
+                    events: 0,
+                    last: None,
+                    ..of_a_lost_log()
+                }));
             table.save(a.state.path()).unwrap();
         })
         .await;
         eventually("A announces", || a.table().own.is_some()).await;
         a_moment().await;
+        announces_again(&a, &b, 1).await;
         let answer = answered_by_a(&b, daemon.node_id()).await;
-        assert_eq!(answer.is_some(), mended);
+        assert_eq!(answer.is_some(), answers, "{kept} entries after it");
         daemon.shutdown().await;
     }
+}
+
+/// The log is moved away and back: its length and time are the ones A last projected.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_log_that_was_moved_away_and_back_is_projected_again() {
+    let (a, daemon, [b, _c]) = with_siblings_by_hand(|a, _| {
+        a.checkout
+            .append(berth_event("claim", "cargo", "sa", "1.0"));
+    })
+    .await;
+    eventually("A announces", || a.table().own.is_some()).await;
+    let log = a.checkout.store().log_path().to_path_buf();
+    let away = log.with_extension("away");
+    std::fs::rename(&log, &away).unwrap();
+    std::fs::write(&log, "{not a record\n").unwrap();
+    eventually("the projection fails", || {
+        a.table().channel.last_projection_error.is_some()
+    })
+    .await;
+    std::fs::rename(&away, &log).unwrap();
+    eventually("the projection succeeds", || {
+        a.table().channel.last_projection_error.is_none()
+    })
+    .await;
+    announces_again(&a, &b, 1).await;
+    assert!(answered_by_a(&b, daemon.node_id()).await.is_some());
+    daemon.shutdown().await;
 }
 
 /// The numbers of an older table can agree and hide a doubt, so every device begins marked. B sends no

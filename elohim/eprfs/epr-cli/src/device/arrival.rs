@@ -3367,6 +3367,7 @@ mod tests {
                 at: NOW_MS.saturating_sub(root_age_s.saturating_mul(1000)),
                 events: 1,
                 last: Some("event-cid".into()),
+                digest: None,
             }],
             devices: std::collections::BTreeMap::from([(sibling.to_owned(), sibling_head)]),
             ..Default::default()

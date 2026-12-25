@@ -734,7 +734,7 @@ fn each_new_root_is_logged_with_the_events_it_covers_and_reannounces_are_not() {
     // The root is projected from the store's first 3 events; the head announcing it says so,
     // naming the last event it counted.
     channel.changed(root("a1"), now);
-    channel.covers(3, last(3));
+    channel.covers(3, last(3), Some("d3".into()));
     now += ANNOUNCE_DEBOUNCE;
     let first = channel
         .announce(now, 1_000, &signer)
@@ -748,9 +748,10 @@ fn each_new_root_is_logged_with_the_events_it_covers_and_reannounces_are_not() {
             &log[0].root,
             log[0].at,
             log[0].events,
-            &log[0].last
+            &log[0].last,
+            log[0].digest.as_deref()
         ),
-        (first.seq, &first.root, 1_000, 3, &last(3))
+        (first.seq, &first.root, 1_000, 3, &last(3), Some("d3"))
     );
 
     // The periodic re-announce of an unchanged root mints a new seq but no new entry: the entry
@@ -766,7 +767,7 @@ fn each_new_root_is_logged_with_the_events_it_covers_and_reannounces_are_not() {
     // Bounded: only the last OWN_LOG_LEN roots are kept, oldest dropped first.
     for i in 0..(OWN_LOG_LEN as u64 + 10) {
         channel.changed(root(&format!("a{}", i + 2)), now);
-        channel.covers(4 + i, last(4 + i));
+        channel.covers(4 + i, last(4 + i), None);
         now += ANNOUNCE_DEBOUNCE;
         channel
             .announce(now, 3_000 + i, &signer)
