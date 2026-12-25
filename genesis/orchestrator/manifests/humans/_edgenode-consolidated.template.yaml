@@ -494,15 +494,10 @@ spec:
             # CPU profiling exposition — arms GET /debug/pprof/profile?seconds=N
             # on the storage-http port for the Alloy/Pyroscope scraper (see the
             # profiles.grafana.com/cpu.* annotations on this pod template).
-            # Default OFF in the binary; it was ON here because the alpha fleet IS the
-            # profiling target — the profile is what discriminates the shem
-            # host-starvation remedy (gossip-n² vs corpus-size vs write-backlog).
-            # Sampling is 100Hz for the requested window only, no steady-state cost.
-            # OFF since 2026-12-24 to test a crash lead: elohim-storage died with
-            # exit 139 about six times that morning on susan, eve, gertrude and
-            # jessica, some within two seconds of a sampler start. adam keeps it on.
-            # If the crashes go on without it, turn it back on. Backlog:
-            # runtime-shem-edgenode-container-exit-139-chronic.
+            # Default OFF in the binary, and OFF here since 2026-12-24: pprof 0.15 unwinds the
+            # stack inside its signal handler, and that ended elohim-storage with exit
+            # 139. Do not switch it on again before the repair that is named in the
+            # backlog, runtime-shem-edgenode-container-exit-139-chronic.
             - name: ELOHIM_PPROF_ENABLED
               value: "false"
           ports:
