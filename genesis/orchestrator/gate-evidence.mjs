@@ -33,6 +33,7 @@ import { RUSTUP_GUARD, pinMissing } from './gate-rustup-guard.mjs';
 import { nativeGateKey, nativeGateState, usesNativeClosure } from './gate-source-state.mjs';
 import { spawnSync } from 'child_process';
 import { createHash, createPrivateKey, createPublicKey } from 'crypto';
+import { isDeepStrictEqual } from 'util';
 import { accessSync, closeSync, constants, existsSync, fstatSync, mkdtempSync, openSync, readFileSync, readSync, rmSync, statSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { basename, delimiter, dirname, isAbsolute, join, posix, relative, resolve } from 'path';
@@ -48,7 +49,7 @@ import { deviceEpr, deviceHead } from './device-epr.mjs';
 import { ENVELOPE_REFUSED_ENV, TREE_ENV_MARKER, envelopeDeclaration, envelopeRow, gateEnvelope } from './suite-env.mjs';
 import { recipeBody } from './gate-read-recipe.mjs';
 import { gateMachineryInventoryAt, recipeClosureAt, recipeNamesAt } from './gate-recipe-key.mjs';
-import { gateTriggerSteps } from './pipeline-registry.mjs';
+import { gateTriggerSteps, MEASURE_PROJECTS } from './pipeline-registry.mjs';
 import { resolveStep } from './manifest-utils.mjs';
 
 /** The attestation step name a gate PROJECT writes under: one closure per project, not per manifest step. */
@@ -2211,7 +2212,7 @@ export function emitGateVerdict(project, key, {
   const sha = gitRead(root, ['rev-parse', '--verify', `${commit}^{commit}`], spawn)?.trim();
   if (!sha) return failed(`commit ${commit} does not resolve`);
   const identity = buildPutIdentity(put?.stdout);
-  if (success && carried?.grant && ['eprfs-live-corpus', 'measure-build-forecast'].includes(project.name)) {
+  if (success && carried?.grant && ['eprfs-live-corpus', ...MEASURE_PROJECTS].includes(project.name)) {
     if (!native?.corpus?.targets || !carried.carry) return failed('missing corpus receipt');
     const receipt = {
       project: project.name, commit: sha, closure: key, attestationId: identity.attestationId,
@@ -2226,14 +2227,15 @@ export function emitGateVerdict(project, key, {
         return failed(produced.error?.message || produced.stderr?.trim().split('\n')[0] || 'missing corpus Produce CID');
       }
       warn(`[gate] ${project.name} Produce ${cid}\n`);
-      // An epr that predates the view drops it from the result it signs and says nothing. This warns and
-      // does not fail: the record is appended by now and a sibling may already have read it, so "not
-      // published" would be untrue. A receipt with no view (every other gate's) asks nothing.
-      const { view } = native.corpus;
-      if (view) {
-        const result = signedResult(device, cid);
-        const lacks = !result ? 'could not be read back for its view'
-          : !result.view ? "names no view (this device's epr is older)" : result.view !== view ? 'names another view' : null;
+      // An epr that predates the view or the household drops it from the result it signs and says nothing.
+      // This warns and does not fail: the record is appended by now and a sibling may already have read it,
+      // so "not published" would be untrue. A receipt with neither (every other gate's) asks nothing.
+      const named = ['view', 'household'].filter(name => native.corpus[name]);
+      const result = named.length ? signedResult(device, cid) : null;
+      for (const name of named) {
+        const lacks = !result ? `could not be read back for its ${name}`
+          : !result[name] ? `names no ${name} (this device's epr is older)`
+            : isDeepStrictEqual(result[name], native.corpus[name]) ? null : `names another ${name}`;
         if (lacks) notice(`[gate] ${project.name} WARNING: its signed result ${lacks}\n`);
       }
       return true;

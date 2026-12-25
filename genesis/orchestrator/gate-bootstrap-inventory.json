@@ -83,6 +83,11 @@
       "sha256": "a521efa48690dfa10f0bf6971a56446a24ae05eec0a4c94dc5ef3a7587336997",
       "site": "normal detect_family and slot_path; pool-policy default at 1605; worktree store archiving at removal"
     },
+    "genesis/agentic/compute/household-check.mjs": {
+      "mode": "100644",
+      "sha256": "673cacd65c97d76e03d088b9f2017eebc0ac1feb07a7d019336a3e4251a865df",
+      "site": "asks the peers of the household on this device by loopback HTTP; started by household.mjs"
+    },
     "genesis/agentic/native-epr-bootstrap.mjs": {
       "mode": "100644",
       "sha256": "abf73afa4bb241b5faa64f6c7f2a954baef7ea52f283997624eb087c8ebcf41f",
@@ -185,7 +190,7 @@
     },
     "genesis/orchestrator/gate-evidence.mjs": {
       "mode": "100644",
-      "sha256": "00e5b7d26eaa4812fdc4fb35169abbf6fb731deac2ae0f6f618a2ae114146315",
+      "sha256": "6ddcf43cfee775f697a620f6733f720389d67ea2f3343e4194dd8979e9ac842c",
       "site": "local Git objects, native attestations and existing device binaries"
     },
     "genesis/orchestrator/gate-failure-lines.mjs": {
@@ -200,7 +205,7 @@
     },
     "genesis/orchestrator/gate-governance-paths.mjs": {
       "mode": "100644",
-      "sha256": "1ea8b9d70c3c209f54a58243fd390a29f091120563eafe295d55b8891515c3ad",
+      "sha256": "29763da55cebaf338e13c2f64486c86c9a9a1e5ee03439ff8b45ab6adb8e87dd",
       "site": "relative runtime import from the shared gate bootstrap"
     },
     "genesis/orchestrator/gate-grade.mjs": {
@@ -265,7 +270,7 @@
     },
     "genesis/orchestrator/gate-typescript.mjs": {
       "mode": "100644",
-      "sha256": "efb0772c9ff6fec02639a37410de18194779c1b3f5d54fad5b08287d66d91382",
+      "sha256": "aedbfe31c5070a74a248632f9f471854024d7632697f0393c1324e82ebebefcc",
       "site": "isolated TypeScript and seeder compiler, validation and test dispatch; a measurement and its probe confined by /usr/bin/setpriv"
     },
     "genesis/orchestrator/gate-python.mjs": {
@@ -275,7 +280,7 @@
     },
     "genesis/orchestrator/gate-recipe-key.mjs": {
       "mode": "100644",
-      "sha256": "2d2ece276f86b926871e6543df8daa90d4b75687caf8065eed896b29caa70a5d",
+      "sha256": "63af2c5ffffc7ae2e60a53cdd1397f1e2887c6bed94f2c3ddbad2a76ce441bad",
       "site": "typed recipe handoff; per-recipe programs are independently inventoried"
     },
     "genesis/orchestrator/gate-recipe-select.mjs": {
@@ -285,7 +290,7 @@
     },
     "genesis/orchestrator/gate-runner.mjs": {
       "mode": "100755",
-      "sha256": "7196e592e6302e607f67bbb98b66972d104fe9d63a4e6c2517719223910f190d",
+      "sha256": "ca445ff3e191ea81bc6b4b048af8a058929e701b05ecad6fe0b504dda5551f12",
       "site": "typed gate dispatch, tap, pool source at 756, style runner and measures"
     },
     "genesis/orchestrator/gate-rust-style-once.mjs": {
@@ -328,6 +333,11 @@
       "sha256": "c0354ad7159cca45c1622a06042099a66fea384b11aeddbd87e919fcbfacfead",
       "site": "relative runtime import from the shared gate bootstrap"
     },
+    "genesis/orchestrator/household.mjs": {
+      "mode": "100644",
+      "sha256": "20f4fbe7e5c532405eab7f8a8f2b469a95fbd000ce7b529960e8f9fc01e8128d",
+      "site": "the shape of a household name and the one call that asks whether a household runs"
+    },
     "genesis/orchestrator/manifest-utils.mjs": {
       "mode": "100644",
       "sha256": "698c074819ca4206d8c5a2bd6cc68072907f43351c02059abb82f8001f5a2c6b",
@@ -340,7 +350,7 @@
     },
     "genesis/orchestrator/pipeline-registry.mjs": {
       "mode": "100644",
-      "sha256": "b2bca3a5ec3e17eee3fb39eab0344d90e16b2576a57b59352bf2ac479d71f793",
+      "sha256": "625ea0b845aca9170a1ea14a92f9e7ce54f12742a0d69cb8e973581a84eb62c8",
       "site": "relative runtime import from the shared gate bootstrap"
     },
     "genesis/orchestrator/run-local-gate.sh": {

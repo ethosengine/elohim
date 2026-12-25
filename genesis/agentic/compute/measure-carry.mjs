@@ -1,18 +1,22 @@
 #!/usr/bin/env node
 // `just measure <feature>` for a feature in carried-features.json, when no `--on` is given.
 //
-// It asks this person's other devices to run the feature, and runs it here when none does. It takes
-// no berth lease and needs no household. The four outcomes, one line each, a second line for the first:
+// It asks this person's other devices to run the feature, and runs it here when none does. Asking and
+// waiting take no berth lease and need no household here. A row with `"household": true` needs the
+// household of the device that runs it: a sibling's result must name that household, and only a run here
+// takes this device's `mesh` lease. The four outcomes, one line each, with more lines for the first:
 //
 //   carried: <device> under grant <cid>   a sibling ran it, and its result passed the checks below
 //     view: <digest>                      the view it was confined to, as the carrier's signed result names it:
 //                                         the repository's inputs, not the carrier's /usr and /etc
+//     household: <peer> …<end of its id>  the household it asked, for a feature that needs one
 //   NotCarried: <reason>                  nobody claimed it and nobody declined it
-//   Declined: <device> <reason>           a sibling answered no
+//   Declined: <device> <reason>           a sibling answered no, with what it lacked when it says so
 //   Unfinished: <device> (<reason>)       a sibling claimed it and gave no result that counts
 //
 // After the last three the feature runs here, and the exit code is that run's own. Only a carried
-// green is taken instead. A sibling's red is told and then run again here: a red has no signed grant.
+// green is taken instead. A feature that needs a household does not run here without one: that ends
+// with exit 1 and names what is missing, or exit 3 and who holds the lease. A sibling's red is told and then run again here: a red has no signed grant.
 // An older result for the same inputs is shown with its age and never decides anything.
 //
 // What is checked before a green counts. The native reader (`epr peer verdicts`) verifies the
@@ -36,12 +40,15 @@ import { fileURLToPath } from 'node:url';
 import { deviceEpr } from '../../orchestrator/device-epr.mjs';
 import { deviceRoot, dirtyPaths, siblingVerdicts } from '../../orchestrator/gate-evidence.mjs';
 import { grantAdmission } from '../../orchestrator/gate-grant.mjs';
+import { askHousehold, householdLine, householdOf, householdProblem, MISSING } from '../../orchestrator/household.mjs';
 import { channelFreshness, postMeasureMiss, registryLookup, withdrawMeasureMiss } from '../../orchestrator/handover-record.mjs';
 import { loadGateRegistry } from '../../orchestrator/pipeline-registry.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(HERE, '../../..');
 const POLL_MS = 3000;
+// How long a run here may hold this device's household. The run is stopped a little before.
+const HOUSEHOLD_LEASE_S = 300;
 // The grant check can still be waiting for a record that has not crossed; these answers are final.
 const FINAL_REFUSALS = new Set(['outside-window', 'voided', 'grant-not-verified', 'target-refused', 'candidate-machinery',
   'carrier-exit-nonzero', 'carrier-stopped', 'carrier-not-published', 'exec-root-unverified']);
@@ -119,7 +126,7 @@ export function answersTo(events, miss) {
     && (end.one('release') === '1' ? end.one('commitment') === claim.one('commitment') : Boolean(end.one('declined')));
   const enders = [...answers, ...carries.filter(event => event.one('release') === '1')];
   return answers.map(event => ({ device: event.device, carry: event.one('commitment'), grant: event.one('grant'),
-    declined: event.one('declined'), until: Number(event.one('valid_until')) * 1000, at: at(event),
+    declined: event.one('declined'), missing: event.all('missing').find(token => MISSING.test(token)), until: Number(event.one('valid_until')) * 1000, at: at(event),
     ended: enders.some(end => end !== event && ends(end, event)) }));
 }
 
@@ -135,7 +142,12 @@ export function judgeRow(row, claim, miss, admit) {
     if (signed.carry !== claim.carry || row.success !== true) return null;
     if (signed.grant !== claim.grant || !signed.signer) return { refused: 'its signed grant is not the one it claimed under', final: true };
     const answer = admit(row, claim.carry);
-    if (answer.admit === true && answer.reason === 'exec-root' && answer.answer?.grant === claim.grant) return { carried: claim };
+    if (answer.admit === true && answer.reason === 'exec-root' && answer.answer?.grant === claim.grant) {
+      if (miss.household && !householdOf(signed.household)) {
+        return { refused: "the result names no household, or this device's epr is older", final: true };
+      }
+      return { carried: claim };
+    }
     const why = answer.admit === true ? `admitted as ${answer.reason}, not under the grant` : answer.reason;
     return { refused: `the grant check answered ${why}${answer.detail ? `: ${oneLine(answer.detail)}` : ''}`, final: answer.admit === true || FINAL_REFUSALS.has(answer.reason) };
   }
@@ -159,12 +171,13 @@ export function judgeRow(row, claim, miss, admit) {
 export function readOutcome({ events, rows, miss, present, now, admit, last }) {
   const answers = answersTo(events, miss);
   const claims = answers.filter(answer => !answer.declined);
-  const judged = claims.flatMap(claim => rows.map(row => ({ claim, view: row.underGrant?.view, ...judgeRow(row, claim, miss, admit) })));
+  const judged = claims.flatMap(claim => rows.map(row => ({ claim, view: row.underGrant?.view, household: row.underGrant?.household, ...judgeRow(row, claim, miss, admit) })));
   const unfinished = ({ claim, refused }) => ({ kind: 'unfinished', device: claim.device, reason: refused });
   const red = judged.find(each => each.red);
   if (red) return unfinished(red);
   const carried = judged.find(each => each.carried);
-  if (carried) return { kind: 'carried', device: carried.claim.device, grant: carried.claim.grant, view: carried.view };
+  if (carried) return { kind: 'carried', device: carried.claim.device, grant: carried.claim.grant, view: carried.view,
+      ...(miss.household && { household: householdOf(carried.household) }) };
   const final = judged.filter(each => each.final);
   for (const { claim, refused } of judged) if (refused) last[claim.carry] = refused;
   const over = now >= miss.waitUntil * 1000;
@@ -180,7 +193,8 @@ export function readOutcome({ events, rows, miss, present, now, admit, last }) {
   const givenBack = claims.filter(claim => !declines.some(answer => answer.device === claim.device));
   if (over && givenBack.length) return { kind: 'unfinished', device: givenBack.at(-1).device, reason: 'it gave the run back' };
   if (declines.length && (over || present.every(device => declines.some(answer => answer.device === device)))) {
-    return { kind: 'declined', device: declines.at(-1).device, reason: declines.at(-1).declined };
+    const { device, declined, missing } = declines.at(-1);
+    return { kind: 'declined', device, reason: missing ? `${declined}, missing ${missing}` : declined };
   }
   if (over) return { kind: 'not-carried', reason: `${present.join(', ')} could carry it and did not claim it in time` };
   return null;
@@ -218,8 +232,27 @@ function target(root, project, spawn) {
   return ref ? { commit, ref } : { commit, why: `commit ${commit.slice(0, 12)} is on no self/* branch of origin` };
 }
 
+/** Run `act` while this device's `mesh` lease is held, and give back only a lease that was taken here. */
+export function withMeshLease(root, act, { spawn, say = line => process.stdout.write(`measure: ${line}\n`) }) {
+  const berth = (...args) => spawn(join(root, 'genesis/agentic/bin/berth'), args, { cwd: root, encoding: 'utf8', timeout: 60_000 });
+  const claim = berth('claim', 'mesh', '--class', 'verify', '--ttl', String(HOUSEHOLD_LEASE_S), '--note', 'just measure, run here');
+  const said = `${claim.stdout ?? ''}${claim.stderr ?? ''}`.trim();
+  // As `just test mesh`: 4 is no session to hold a lease for, and a lease this session already had is kept.
+  if (claim.status !== 0 && claim.status !== 4) {
+    say(`not run here, the household is not free: ${said || oneLine(claim.error ?? `berth ended with ${claim.status}`)}`);
+    return claim.status || 1;
+  }
+  const mine = claim.status === 0 && !said.includes('renewed');
+  try { return act(); } finally {
+    if (mine) {
+      const back = berth('release', 'mesh');
+      if (back.status !== 0) say(`the mesh lease was not given back and ends by itself in at most ${HOUSEHOLD_LEASE_S} s: ${oneLine(back.stderr || back.error || '')}`);
+    }
+  }
+}
+
 /** The real reads and writes. Tests give their own. */
-export function liveIo({ root = ROOT, env = process.env, spawn = spawnSync } = {}) {
+export function liveIo({ root = ROOT, env = process.env, spawn = spawnSync, household = askHousehold } = {}) {
   let epr;
   let store;
   const device = () => { epr ??= deviceEpr({ env }); store ??= deviceRoot(root, spawn); return { root, epr, store, spawn }; };
@@ -250,18 +283,27 @@ export function liveIo({ root = ROOT, env = process.env, spawn = spawnSync } = {
     admit: (row, carry) => grantAdmission({
       root, project: row.project, closure: row.closure, commit: row.commit, device: row.device, carry, env, spawn }),
     // `commit` null: the working tree is measured as it is. Nothing is recorded either way.
-    runHere: (project, commit) => {
+    runHere: (project, commit, needsHousehold = false) => {
       const child = { ...env };
       for (const name of ['GATE_RUN_KIND', 'GATE_CORPUS_RESULT', 'GATE_TS_COMMIT']) delete child[name];
       if (commit) child.GATE_TS_COMMIT = commit;
-      const r = spawn(process.execPath, [join(root, 'genesis/orchestrator/gate-typescript.mjs'), project], { cwd: root, env: child, stdio: 'inherit' });
-      return r.status ?? 1;
+      const run = () => spawn(process.execPath, [join(root, 'genesis/orchestrator/gate-typescript.mjs'), project],
+        { cwd: root, env: child, stdio: 'inherit', ...(needsHousehold && { timeout: (HOUSEHOLD_LEASE_S - 10) * 1000 }) }).status ?? 1;
+      if (!needsHousehold) return run();
+      // One household for each device, in the main checkout, as hc-mesh.sh places it.
+      child.GATE_HOUSEHOLD_DIR = resolve(env.MESH_DIR || join(deviceRoot(root, spawn), 'genesis/local-dev/household-dowell'));
+      const why = householdProblem(household(child.GATE_HOUSEHOLD_DIR));
+      if (why) {
+        process.stdout.write(`measure: not run here, the household is ${why}. Start it with: just mesh start && just mesh prologue\n`);
+        return 1;
+      }
+      return withMeshLease(root, run, { spawn });
     },
   };
 }
 
 /** Ask, wait inside the bound, and return the outcome with the commit that a run here should use. */
-async function ask({ project, seconds, waitS, io, say, own }) {
+async function ask({ project, seconds, household = false, waitS, io, say, own }) {
   const found = io.target(project);
   const notPosted = why => ({ kind: 'not-carried', reason: `the request could not be posted: ${why}` });
   if (found.why) return { commit: found.commit ?? null, outcome: notPosted(found.why) };
@@ -273,7 +315,7 @@ async function ask({ project, seconds, waitS, io, say, own }) {
   for (const row of older) say(olderLine(row, io.now()));
   const posted = io.post({ commit, ref, project, closure, seconds, waitS });
   own.intent = posted.intent;
-  const miss = { ...posted, project, closure, commit };
+  const miss = { ...posted, project, closure, commit, household };
   say(`asked: miss ${miss.event}, commit ${commit.slice(0, 12)}, ${ref}, closure ${closure}`);
 
   const { admitted, fresh } = io.siblings();
@@ -322,10 +364,11 @@ export async function measure(feature, { env = process.env, io = liveIo({ env })
   out(outcomeLine(result.outcome));
   if (result.outcome.kind === 'carried') {
     out(`view: ${result.outcome.view ?? "not shown (the record names none, or this device's epr is older)"}`);
+    if (result.outcome.household) out(`household: ${householdLine(result.outcome.household)}`);
     return 0;
   }
   out(`running ${row.project} here${result.commit ? ` at ${result.commit.slice(0, 12)}` : ' on the working tree'}`);
-  return io.runHere(row.project, result.commit);
+  return io.runHere(row.project, result.commit, row.household === true);
 }
 
 /** Ctrl-C, a kill or a closed terminal withdraws the open request, so no sibling starts it later. */

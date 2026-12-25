@@ -1790,7 +1790,7 @@ test('a change set never selects a measurement; its name alone does', () => {
   const name = 'measure-build-forecast';
   const registry = loadGateRegistry(MANIFESTS);
   assert.equal(registry.get(name).measure, true);
-  assert.deepEqual([...registry.values()].filter(project => project.measure).map(project => project.name), [name]);
+  assert.deepEqual([...registry.values()].filter(project => project.measure).map(project => project.name).sort(), [name, 'measure-household-peers']);
   assert.deepEqual(selectGateProjects(registry, name).map(project => project.name), [name]);
   assert.deepEqual(withHalves(registry, [registry.get(name)], { env: {} }).map(project => project.name), [name]);
   const feature = 'genesis/a2o/features/devflow/build-forecast.feature';
@@ -4633,6 +4633,39 @@ test('a carried measurement whose confinement check fails just before its recipe
   }
 });
 
+test('a carried household measurement asks the household just before its recipe, and one that does not run is a staged not-run', t => {
+  const root = realpathSync(mkdtempSync(resolve(tmpdir(), 'gate-household-')));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const project = { name: 'measure-household-peers', dir: 'genesis/a2o', steps: ['measure-household-peers'], measure: true,
+    manifestPath: 'genesis/build-manifest.json', run: { kind: 'root-just', recipe: '_gate-measure-household-peers' } };
+  const sha = 'e'.repeat(40);
+  let n = 0;
+  const go = (answer, { name = project.name, kind = 'carried' } = {}) => {
+    const stage = join(root, `${n += 1}.json`);
+    const steps = [];
+    let output = '';
+    const status = runProject({ ...project, name }, false, false, { root, carryStage: stage, tap: false, measureView: () => null,
+      household: dir => { steps.push('asked ' + dir); return answer; },
+      spawn: (command, args, options) => {
+        if (command === 'bash') { steps.push('recipe ' + options.env.GATE_HOUSEHOLD_DIR); return { status: 1, stdout: '', stderr: '' }; }
+        return args[0] === 'rev-parse' ? { status: 0, stdout: `${sha}\n`, stderr: '' } : { status: 7, stdout: '', stderr: '' };
+      },
+      env: { PATH: '/usr/bin:/bin', HOME: root, GATE_HOUSEHOLD_DIR: '/house', GATE_RUN_KIND: kind, GATE_TASK: 'off', GATE_DEFER: 'off', GATE_INPUTS: 'off', GATE_RECIPE_KEY: 'off' },
+      write: line => { output += line; }, warn: line => { output += line; } });
+    return { status, steps, output, stage: existsSync(stage) ? JSON.parse(readFileSync(stage, 'utf8')) : null };
+  };
+  const refused = go({ missing: ['household-peer-james'] });
+  assert.deepEqual([refused.status, refused.steps], [GATE_SLOT_BUSY_EXIT, ['asked /house']], refused.output);
+  assert.equal(refused.stage?.outcome, 'not-run');
+  assert.equal(refused.stage.reason, 'environment: the household is not running here, missing household-peer-james');
+  const runs = go({ household: { peers: {} }, addresses: {} });
+  assert.deepEqual([runs.status, runs.steps], [1, ['asked /house', 'recipe /house']], runs.output);
+  assert.notEqual(runs.stage?.outcome, 'not-run');
+  // No other measurement asks, and a run of its own leaves the question to its launcher.
+  assert.deepEqual(go({ missing: ['household-fixture'] }, { name: 'measure-build-forecast' }).steps, ['recipe /house']);
+  assert.deepEqual(go({ missing: ['household-fixture'] }, { kind: 'local' }).steps, ['recipe /house']);
+});
+
 test('a carried measurement is published only when its receipt names the view of the commit that was keyed', t => {
   const dir = realpathSync(mkdtempSync(resolve(tmpdir(), 'gate-view-stage-')));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -4643,12 +4676,13 @@ test('a carried measurement is published only when its receipt names the view of
   const cid = letter => 'baf' + letter.repeat(30);
   let n = 0;
   const go = (named, viewOf = () => view, more = {}) => {
+    const { project: measured = project.name } = more;
     const stage = join(dir, `${n += 1}.json`);
     assert.equal(writeCarryStage(stage, { outcome: 'verdict', project: project.name, commit, closure, success: true, seconds: 1, dirty: false,
       corpus: { driver, targets: { scenarios: 1 }, ...named }, ...more }), null);
     let output = '';
     const puts = [], asked = [];
-    const status = publishCarried({ stage, root: ROOT, candidate: '/the/candidate', project, commit, closure, exit: more.success === false ? 1 : 0,
+    const status = publishCarried({ stage, root: ROOT, candidate: '/the/candidate', project: { ...project, name: measured }, commit, closure, exit: more.success === false ? 1 : 0,
       carry: cid('c'), grant: cid('g'), env: { BRIT_BUILD_REF_BIN: process.execPath, PATH: '/usr/bin:/bin' },
       viewOf: (...args) => { asked.push(args.slice(0, 3)); return viewOf(); },
       spawn: (_command, args) => { if (args.includes('put')) puts.push(args); return { status: 1, stdout: '', stderr: 'no' }; },
@@ -4668,6 +4702,12 @@ test('a carried measurement is published only when its receipt names the view of
   assert.deepEqual(same.asked, [['/the/candidate', commit, project]]);
   assert.doesNotMatch(same.output, /refused/);
   assert.equal(same.puts, 1, 'a receipt with the keyed view goes on to the store');
+  const household = { peers: { james: '12D3KooW' + 'A'.repeat(44), jessica: '12D3KooW' + 'B'.repeat(44) } };
+  for (const [more, puts] of [[{ household }, 1], [{}, 0], [{ household: { peers: {} } }, 0]]) {
+    const asked = go({ view, ...more }, undefined, { project: 'measure-household-peers' });
+    assert.equal(asked.puts, puts, asked.output);
+    if (!puts) assert.match(asked.output, /the receipt names no household/);
+  }
   // A red has no receipt, and it is still published.
   const red = go({}, undefined, { success: false, corpus: undefined });
   assert.deepEqual([red.puts, red.asked], [1, []], red.output);

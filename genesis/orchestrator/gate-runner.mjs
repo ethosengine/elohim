@@ -9,7 +9,8 @@ import { createHash } from 'crypto';
 import { resolve, dirname, basename, join, relative } from 'path';
 import { fileURLToPath } from 'url';
 import { loadManifests } from './manifest-utils.mjs';
-import { loadGateRegistry } from './pipeline-registry.mjs';
+import { askHousehold, householdOf, householdProblem } from './household.mjs';
+import { loadGateRegistry, MEASURE_PROJECTS } from './pipeline-registry.mjs';
 import { ciGlobMatch, projectsFromStale, staleSteps, walkGraph } from './graph-walker.mjs';
 import {
   LEGACY_ALL, SOURCES, anyProcessFileTouched, endShadow, inShadowBudget, oracleFilesFor, processFileTouched, resolveGateInputs,
@@ -914,11 +915,13 @@ export function carriedNotRunFact(tapped, slotWait) {
 const CORPUS = 'eprfs-live-corpus';
 // The projects whose granted carried green crosses as a typed receipt: the program that writes the
 // counts, and the names it writes; `view` where it must also name the view its own opens were held to. A view
-// names the repository's inputs, not all of them (the limits: confinedArgv in gate-typescript.mjs). epr's gate_produce.rs holds the same two rows.
+// names the repository's inputs, not all of them (the limits: confinedArgv in gate-typescript.mjs). `household`
+// where it must name the household it asked (household.mjs). epr's gate_produce.rs holds the same rows.
 const RECEIPTS = {
   [CORPUS]: { driver: 'genesis/orchestrator/gate-eprfs-live-corpus.sh',
     targets: ['flow_cites', 'flow_scope', 'live_manifest_integrity', 'feedback_judge', 'feedback_readings'] },
   'measure-build-forecast': { driver: 'genesis/orchestrator/gate-typescript.mjs', targets: ['scenarios'], view: true },
+  'measure-household-peers': { driver: 'genesis/orchestrator/gate-typescript.mjs', targets: ['scenarios'], view: true, household: true },
 };
 const receiptDriver = (root, name) => createHash('sha256').update(readFileSync(join(root, RECEIPTS[name].driver))).digest('hex');
 
@@ -940,13 +943,16 @@ export function corpusCounts(dir, name = CORPUS) {
   return targets;
 }
 
-/** What a carried run's receipt says: the counts, and for a measurement the digest of the view it was confined to. */
+/** What a carried run's receipt says: the counts, for a measurement the digest of the view it was confined to, and the household it asked. */
 export function corpusReceipt(dir, name = CORPUS) {
   const targets = corpusCounts(dir, name);
   if (!RECEIPTS[name].view) return { targets };
   const view = receiptText(dir, 'view', 65);
   if (!/^[0-9a-f]{64}\n$/.test(view)) throw new Error('invalid view for ' + name);
-  return { targets, view: view.trimEnd() };
+  if (!RECEIPTS[name].household) return { targets, view: view.trimEnd() };
+  const household = householdOf(JSON.parse(receiptText(dir, 'household', 4096)));
+  if (!household) throw new Error('invalid household for ' + name);
+  return { targets, view: view.trimEnd(), household };
 }
 
 const CARRY_STAGE_MAX_BYTES = 64 * 1024;
@@ -1043,6 +1049,7 @@ export function publishCarried({ stage, root, candidate = root, project, commit,
   }
   const unkeyed = corpus && RECEIPTS[project.name].view ? viewProblem(entry.corpus.view, () => viewOf(candidate, commit, project)) : null;
   if (unkeyed) return refuse(unkeyed);
+  if (corpus && RECEIPTS[project.name].household && !householdOf(entry.corpus.household)) return refuse('the receipt names no household');
   const buildRefBin = buildRefBinOf(env);
   if (!buildRefBin) return refuse('brit-build-ref is not on BRIT_BUILD_REF_BIN or PATH');
   // The program, its imports and the evidence store are E's (`root`); the tested source the native
@@ -1902,7 +1909,7 @@ export function runProject(project, printOnly, namesOnly, {
   readsOf, recipe = null, tap = spawn === spawnSync, clock = () => process.hrtime.bigint(),
   wallClock = () => new Date(), inputsPolicy = null, readingCollector = invocationGateReadings,
   readShadowOf = readShadowComparison, readShadowBudget = null, gradeDeps = {}, verifyJenkinsExecution, carryStage = null,
-  preparedStyle = null, fenceInventoryAt = gateMachineryInventoryAt, measureView = checkMeasureView,
+  preparedStyle = null, fenceInventoryAt = gateMachineryInventoryAt, measureView = checkMeasureView, household = askHousehold,
 } = {}) {
   const recording = gateRecordingEnabled(env);
   const carried = env.GATE_RUN_KIND === 'carried';
@@ -2997,7 +3004,7 @@ export function runProject(project, printOnly, namesOnly, {
     return completed;
   }
   if (env.GATE_EVIDENCE === 'reuse') write(`[gate] ${project.name} not reused: ${oneLine(decision.why)}${admitTook(decision)}\n`);
-  if (['genesis', 'epr-ts', 'measure-build-forecast'].includes(project.name) && (carried || (evidence.key && evidence.dirty === false))) {
+  if (['genesis', 'epr-ts', ...MEASURE_PROJECTS].includes(project.name) && (carried || (evidence.key && evidence.dirty === false))) {
     childEnv.GATE_TS_COMMIT = gateCommit;
   }
   // A suite's named half is handed what its key expects (the gated sha and the inventory, package
@@ -3014,6 +3021,9 @@ export function runProject(project, printOnly, namesOnly, {
   // refusal (runMeasure) comes after the recipe has started and could only be a red.
   const unconfined = carried ? measureView({ projects: [project], env }) : null;
   if (unconfined?.level === 'REFUSED') return withoutVerdict(envelopeRefusedGate(unconfined.why));
+  // So is the household a carried measurement needs: one that stopped since the carrier asked is no red.
+  const absent = carried && RECEIPTS[project.name]?.household ? householdProblem(household(env.GATE_HOUSEHOLD_DIR)) : null;
+  if (absent) return withoutVerdict(envelopeRefusedGate(`the household is ${absent}`));
   const corpusRun = Boolean(carried && RECEIPTS[project.name]);
   let corpus = null;
 

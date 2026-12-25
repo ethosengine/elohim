@@ -427,9 +427,15 @@ them holds a live grant. Its answer is one line:
 - `NotCarried: <reason>`, `Declined: <device> <reason>` or `Unfinished: <device> (<reason>)`: the
   feature then runs on this device, and the exit code is that run's own.
 
-The checks, and what they do not establish, are in the header of `measure-carry.mjs`. This form takes
-no berth lease and reads no household. The one feature listed so far,
-`features/devflow/build-forecast.feature`, needs no household, so carrying it takes no load off one.
+The checks, and what they do not establish, are in the header of `measure-carry.mjs`. Asking and
+waiting take no berth lease and read no household. Two features are listed.
+`features/devflow/build-forecast.feature` needs no household.
+`features/dataplane/household-peers-connected.feature` needs the household of the device that runs it:
+
+- a carried result names that household, by its peers and their transport IDs, and is refused without it;
+- a carrier with no running household declines, and the `Declined` line says what is missing;
+- a run on this device first asks its own household, then holds the `mesh` lease for the run. With no
+  household it ends with exit 1, and with a busy one with exit 3 and the holder's name.
 
 `just measure <feature-path> --on jessica|adam [--gap <id>]` sends one feature to a household
 provider as a stage and returns immediately. `--on jessica` is a same-host run: jessica is a guest on

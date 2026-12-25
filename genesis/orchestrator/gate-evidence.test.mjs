@@ -1752,6 +1752,20 @@ test('corpus evidence requires the five successful targets and this checkout’s
   rmSync(join(dir, 'view'));
   mkdirSync(join(dir, 'view'));
   assert.throws(receipt, /invalid corpus result for view/);
+  // A household measurement's receipt must also name the household, in the one agreed shape.
+  rmSync(join(dir, 'view'), { recursive: true });
+  writeFileSync(join(dir, 'view'), view + '\n');
+  const asked = () => corpusReceipt(dir, 'measure-household-peers');
+  const household = { peers: { james: '12D3KooW' + 'A'.repeat(44), jessica: '12D3KooW' + 'B'.repeat(44) } };
+  assert.throws(asked, /ENOENT/);
+  writeFileSync(join(dir, 'household'), JSON.stringify(household) + '\n');
+  assert.deepEqual(asked(), { targets: { scenarios: 1 }, view, household });
+  assert.deepEqual(receipt(), { targets: { scenarios: 1 }, view }, 'another measurement names none');
+  for (const bad of ['', 'null', '{"peers":{}}', JSON.stringify({ ...household, dir: '/home' }), JSON.stringify({ peers: { ...household.peers, james: 'http://localhost:1' } }),
+    ' '.repeat(5000)]) {
+    writeFileSync(join(dir, 'household'), bad);
+    assert.throws(asked, /JSON|invalid (household|corpus result) for/, JSON.stringify(bad.slice(0, 40)));
+  }
   writeFileSync(join(dir, 'scenarios'), '0\n');
   assert.throws(() => corpusCounts(dir, 'measure-build-forecast'), /invalid corpus count/);
   for (const bad of ['0\n', '-1\n', '1\n2\n', '2']) {
@@ -1776,7 +1790,7 @@ test('a granted corpus Produce requires a confirmed append and never falls back 
   const carried = { carry: 'claim', grant: 'grant' };
   const sha = 'a'.repeat(40);
   const native = { corpus: { ...carried, targets: { flow_scope: 2 } } };
-  for (const name of ['eprfs-live-corpus', 'measure-build-forecast']) for (const [reply, ok] of [
+  for (const name of ['eprfs-live-corpus', 'measure-build-forecast', 'measure-household-peers']) for (const [reply, ok] of [
     [{ status: 0, stdout: 'bafy' + 'a'.repeat(55) }, true],
     [{ status: 0, stdout: '' }, false],
     [{ status: null, error: new Error('interrupted') }, false],
@@ -1828,6 +1842,12 @@ test('a signed result that does not name the view its receipt names is said alou
   for (const unread of [null, '', row(other, { view }), `{"cid":"${cid}"\n`]) {
     assert.match(cross({ view }, unread), /WARNING: its signed result could not be read back for its view\n$/);
   }
+  // The household is held to the same: read back, whatever the order of its keys.
+  const household = { peers: { james: 'A', jessica: 'B' } };
+  const asked = signed => cross({ view, household }, row(cid, { view, ...signed }), 'measure-household-peers');
+  assert.equal(asked({ household: { peers: { jessica: 'B', james: 'A' } } }), '');
+  assert.match(asked({}), /WARNING: its signed result names no household \(this device's epr is older\)\n$/);
+  assert.match(asked({ household: { peers: { james: 'A', jessica: 'C' } } }), /WARNING: its signed result names another household\n$/);
   // Only the end of a long log is read, and it may begin inside a row.
   assert.equal(cross({ view }, 'x'.repeat(9 * 1024 * 1024) + '\n' + named), '');
 });
@@ -1873,8 +1893,10 @@ test('a measurement verdict is no computed binding and no reuse, however it is s
     ...reuseContext, candidates: [typed], admitCandidate: () => true, bindDerivation: row => computedBinding(row, expectedPair),
   }).reuse, false);
   const policy = JSON.parse(readFileSync(join(import.meta.dirname, '../agentic/pool-policy.json'), 'utf8')).gate_reuse;
-  assert.ok(!policy.projects.includes('measure-build-forecast'));
-  assert.match(policy.withheld['measure-build-forecast'], /measurement, not a gate/);
+  for (const name of ['measure-build-forecast', 'measure-household-peers']) {
+    assert.ok(!policy.projects.includes(name));
+    assert.match(policy.withheld[name], /measurement, not a gate/);
+  }
 });
 
 test('reusableHit reuses a bound typed sibling row and says its basis is computed', () => {

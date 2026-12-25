@@ -1,3 +1,4 @@
 {
-  "features/devflow/build-forecast.feature": { "project": "measure-build-forecast", "seconds": 5 }
+  "features/devflow/build-forecast.feature": { "project": "measure-build-forecast", "seconds": 5 },
+  "features/dataplane/household-peers-connected.feature": { "project": "measure-household-peers", "seconds": 10, "household": true }
 }

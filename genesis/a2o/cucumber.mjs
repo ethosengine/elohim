@@ -66,6 +66,12 @@ export default function () {
       paths: ['features/devflow/build-forecast.feature'],
       format: ['progress'],
     },
+    'household-peers': {
+      requireModule: ['tsx'],
+      require: ['steps/dataplane/household-peers-connected.steps.ts'],
+      paths: ['features/dataplane/household-peers-connected.feature'],
+      format: ['progress'],
+    },
     'station-rollup': {
       requireModule: ['tsx'],
       require: ['steps/devflow/station-rollup.steps.ts'],

@@ -17,7 +17,7 @@ import {
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { clearAdmitShadowBudget, grantAdmission } from './gate-grant.mjs';
 import { SIBLING_REUSE_GOVERNANCE_PATHS, execRootExpectation, execRootRefusal, governanceChangeAt, siblingGovernanceChange } from './gate-evidence.mjs';
@@ -1659,6 +1659,9 @@ test('F3b TypeScript gate contracts require the full manifest-selected launch', 
         gate.dir + '/' + gate.measure.steps, 'genesis/orchestrator/sprint-forecast.mjs', tsLauncher]) assert.ok(view.has(path), path);
       for (const path of ['genesis/orchestrator/gate-runner.test.mjs', 'genesis/a2o/steps/common.steps.ts',
         'genesis/orchestrator/data/deployments.json', 'justfile']) assert.ok(!view.has(path), path);
+      for (const path of ['genesis/a2o/src/framework/fixtures/household-mesh.ts', 'genesis/agentic/compute/household-check.mjs']) {
+        assert.equal(view.has(path), gate.measure.household === true, path);
+      }
       continue;
     }
     for (const path of ['pnpm-lock.yaml', 'elohim/epr/tests/vectors/signed_eprs.json',
@@ -1793,6 +1796,72 @@ test('the program a measurement starts in cucumber\'s place is refused a file ou
   start();
   assert.deepEqual(JSON.parse(readFileSync(answers, 'utf8')), [['kept', 'EACCES'], join(view, gate.dir)]);
   assert.equal(readFileSync(join(out, 'view'), 'utf8'), staged.digest + '\n');
+});
+
+const HOUSEHOLD = { peers: { james: '12D3KooW' + 'A'.repeat(44), jessica: '12D3KooW' + 'B'.repeat(44) } };
+
+test('a confined household job is told names and loopback addresses, reaches a peer, and cannot open the household\'s directory', { skip: noLandlock }, async t => {
+  const gate = tsGates.find(row => row.measure?.household);
+  const { top, scratch, view } = measureScratch(t);
+  const house = join(top, 'house');
+  mkdirSync(house);
+  writeFileSync(join(house, 'household-fixture.json'), '{"secret":true}');
+  // The peer is another process: the launcher's own starts block this one.
+  const peer = spawn(process.execPath, ['-e', `const s = require('node:http').createServer((q, a) => a.end('peer ' + q.url));
+    s.listen(0, '127.0.0.1', () => console.log(s.address().port));`], { stdio: ['ignore', 'pipe', 'inherit'] });
+  t.after(() => peer.kill());
+  const port = await new Promise(done => peer.stdout.once('data', text => done(Number(text))));
+  const addresses = { james: 'http://localhost:' + port, jessica: 'http://localhost:1' };
+  const answers = join(scratch, 'out/answers.json');
+  const script = join(view, 'job.mjs');
+  writeFileSync(script, `import { readFileSync, writeFileSync } from 'node:fs';
+    const attempt = act => { try { return act(); } catch (error) { return error.code; } };
+    const told = process.env.E2E_HOUSEHOLD_FIXTURE_PATH;
+    const { storagePeers } = JSON.parse(readFileSync(told, 'utf8'));
+    writeFileSync(${JSON.stringify(answers)}, JSON.stringify({ storagePeers,
+      change: attempt(() => writeFileSync(told, '{}')),
+      house: attempt(() => readFileSync(${JSON.stringify(join(house, 'household-fixture.json'))}, 'utf8')),
+      named: Object.keys(process.env).filter(name => /HOUSEHOLD|MESH/.test(name)),
+      peer: await (await fetch(storagePeers.james.url + '/health')).text() }));
+    writeFileSync(process.argv.at(-1).slice(5), JSON.stringify([{ elements: [{ type: 'scenario', steps: [{ result: { status: 'passed' } }] }] }]));`);
+  const bin = join(view, gate.dir, 'node_modules/@cucumber/cucumber/bin');
+  mkdirSync(bin, { recursive: true });
+  writeFileSync(join(bin, 'cucumber.js'), `import(${JSON.stringify(script)});`);
+  rmSync(join(view, 'kept'));
+  const oid = createHash('sha1').update(`blob ${readFileSync(script).length}\0`).update(readFileSync(script)).digest('hex');
+  const out = join(top, 'result');
+  mkdirSync(out);
+  const dirs = [];
+  measureStagedView(gate, scratch, { digest: 'd'.repeat(64), entries: [{ path: 'job.mjs', mode: '100644', oid }] },
+    { GATE_RUN_KIND: 'carried', GATE_CORPUS_RESULT: out, GATE_HOUSEHOLD_DIR: house }, dir => { dirs.push(dir); return { household: HOUSEHOLD, addresses }; });
+  assert.deepEqual(dirs, [house, house], 'asked before and after the run');
+  assert.deepEqual(JSON.parse(readFileSync(answers, 'utf8')), { storagePeers: { james: { url: addresses.james }, jessica: { url: addresses.jessica } },
+    change: 'EACCES', house: 'EACCES', named: ['E2E_HOUSEHOLD_FIXTURE_PATH'], peer: 'peer /health' });
+  assert.deepEqual(JSON.parse(readFileSync(join(out, 'household'), 'utf8')), HOUSEHOLD);
+});
+
+test('a household measurement does not start without its household, and names it only when it stayed the same', t => {
+  const gate = tsGates.find(row => row.measure?.household);
+  const other = { peers: { ...HOUSEHOLD.peers, james: '12D3KooW' + 'C'.repeat(44) } };
+  const go = (...asked) => {
+    const { scratch } = measureScratch(t);
+    const out = join(scratch, 'result');
+    mkdirSync(out);
+    let starts = 0, error = null;
+    const node = () => {
+      starts += 1;
+      writeFileSync(join(scratch, 'out/report.json'), JSON.stringify([{ elements: [{ type: 'scenario', steps: [{ result: { status: 'passed' } }] }] }]));
+    };
+    const answer = household => household.peers ? { household, addresses: { james: 'http://localhost:1', jessica: 'http://localhost:2' } } : household;
+    try { runMeasure(gate, scratch, { node, out, view: 'd'.repeat(64), carried: true, problem: () => null, household: () => answer(asked.shift()), write: () => {} }); }
+    catch (thrown) { error = thrown.message; }
+    return { error, starts, receipt: readdirSync(out).sort() };
+  };
+  assert.deepEqual(go(HOUSEHOLD, HOUSEHOLD), { error: null, starts: 1, receipt: ['household', 'scenarios', 'view'] });
+  const down = { missing: ['household-peer-james'] };
+  assert.deepEqual(go(down), { error: 'the household is not running here, missing household-peer-james (before the run)', starts: 0, receipt: [] });
+  assert.deepEqual(go(HOUSEHOLD, down), { error: 'the household is not running here, missing household-peer-james (after the run)', starts: 1, receipt: [] });
+  assert.deepEqual(go(HOUSEHOLD, other), { error: 'the household changed during the run', starts: 1, receipt: [] });
 });
 
 test('a confined measurement can rewrite and move files of its own, and cannot change its view', { skip: noLandlock }, t => {

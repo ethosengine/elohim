@@ -223,7 +223,7 @@ export function gateTriggerSteps(config, content) {
  * The gate projects that may be measurements: the `measure` rows of gate-typescript.mjs `tsGates`.
  * The list is code: no manifest can take a gate out of selection by calling itself a measurement.
  */
-export const MEASURE_PROJECTS = Object.freeze(['measure-build-forecast']);
+export const MEASURE_PROJECTS = Object.freeze(['measure-build-forecast', 'measure-household-peers']);
 
 /**
  * Whether a gate project is a measurement: it is in MEASURE_PROJECTS and triggers on steps alone.

@@ -829,6 +829,11 @@ _gate-epr-ts:
 _gate-measure-build-forecast:
     node genesis/orchestrator/gate-typescript.mjs measure-build-forecast
 
+# The same, for a feature that asks the household running here. GATE_HOUSEHOLD_DIR names its directory;
+# `just measure features/dataplane/household-peers-connected.feature` sets it, and so does a carrier.
+_gate-measure-household-peers:
+    node genesis/orchestrator/gate-typescript.mjs measure-household-peers
+
 # The eprfs gate. Its steps, and why they run in that order, are in the script (F3 slice 1: one
 # audited program a carrier's start check binds; gate-bootstrap-inventory.json `recipes`).
 _gate-eprfs:

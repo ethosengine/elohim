@@ -146,6 +146,24 @@
       "depends": [],
       "executor": {}
     },
+    "measure-household-peers": {
+      "description": "Measurement of the household-peers-connected feature against the household running on the device that runs it; a sibling device can carry it. No push selects its gate project",
+      "inputs": {
+        "sources": [
+          "genesis/a2o/features/dataplane/household-peers-connected.feature",
+          "genesis/a2o/steps/dataplane/household-peers-connected.steps.ts",
+          "genesis/a2o/src/framework/fixtures/household-mesh.ts",
+          "genesis/agentic/compute/household-check.mjs"
+        ],
+        "buildProcess": []
+      },
+      "outputs": {
+        "artifacts": [],
+        "verify": null
+      },
+      "depends": [],
+      "executor": {}
+    },
     "gherkin-prepush-lint": {
       "description": "Parse every A2O Gherkin feature before E2E execution",
       "inputs": {
@@ -286,6 +304,14 @@
         "run": {
           "kind": "root-just",
           "recipe": "_gate-measure-build-forecast"
+        }
+      },
+      "measure-household-peers": {
+        "dir": "genesis/a2o",
+        "steps": ["measure-household-peers"],
+        "run": {
+          "kind": "root-just",
+          "recipe": "_gate-measure-household-peers"
         }
       },
       "memory-ceremony": {

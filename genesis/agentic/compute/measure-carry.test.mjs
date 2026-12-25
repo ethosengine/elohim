@@ -7,10 +7,12 @@ import { once } from "node:events";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { tsGates } from "../../orchestrator/gate-typescript.mjs";
-import { answersTo, carriedFeatures, closedCause, judgeRow, liveIo, measure, presentCarriers, siblingEvents, waitSeconds } from "./measure-carry.mjs";
+import { answersTo, carriedFeatures, closedCause, judgeRow, liveIo, measure, presentCarriers, siblingEvents, waitSeconds, withMeshLease } from "./measure-carry.mjs";
 
 const FEATURE = "features/devflow/build-forecast.feature";
 const PROJECT = "measure-build-forecast";
+const HOUSEHOLD_FEATURE = "features/dataplane/household-peers-connected.feature";
+const HOUSEHOLD_PROJECT = "measure-household-peers";
 const COMMIT = "a".repeat(40);
 const CLOSURE = "c".repeat(64);
 const REF = "refs/heads/self/f4-proof";
@@ -38,7 +40,7 @@ const green = (at, more = {}) => ({ device: SIBLING, project: PROJECT, closure: 
 const ADMIT = { admit: true, reason: "exec-root", answer: { grant: "grant-1" } };
 
 /** One device's world. `events` maps seconds after the ask to what crosses then (it is given the miss). */
-function world({ grants = [grantLine()], fresh = [SIBLING], rows = [], events = [], admit = () => ADMIT, target, closed = null, here = 0 } = {}) {
+function world({ grants = [grantLine()], fresh = [SIBLING], rows = [], events = [], admit = () => ADMIT, target, closed = null, here = 0, feature = FEATURE } = {}) {
   const w = { clock: START, ledger: [...grants], rows: [...rows], posts: [], withdrawn: [], runs: [], admits: [], asked: [], lines: [], slept: 0 };
   w.io = {
     now: () => w.clock,
@@ -60,7 +62,7 @@ function world({ grants = [grantLine()], fresh = [SIBLING], rows = [], events = 
     cross: null,
     verdicts: () => { w.cross(); return [...w.rows]; },
     admit: (row, carry) => { w.admits.push(row); w.asked.push(carry); return admit(row, w); },
-    runHere: (project, commit) => { w.runs.push([project, commit]); return here; },
+    runHere: (project, commit, ...more) => { w.runs.push([project, commit, ...more.filter(Boolean)]); return here; },
   };
   const pending = events.map(([after, make]) => ({ after, make }));
   w.cross = () => {
@@ -71,7 +73,7 @@ function world({ grants = [grantLine()], fresh = [SIBLING], rows = [], events = 
       if (typeof made === "string") w.ledger.push(made); else w.rows.push(made);
     }
   };
-  w.measure = (env = {}) => measure(FEATURE, { env: { MEASURE_WAIT_S: "60", ...env }, io: w.io, out: (text) => w.lines.push(text) });
+  w.measure = (env = {}) => measure(feature, { env: { MEASURE_WAIT_S: "60", ...env }, io: w.io, out: (text) => w.lines.push(text) });
   w.said = (pattern) => w.lines.filter((text) => pattern.test(text));
   return w;
 }
@@ -81,6 +83,7 @@ test("the map names a launcher row for the same feature, with whole seconds and 
   for (const [feature, row] of Object.entries(carriedFeatures())) {
     const gate = tsGates.find((each) => each.project === row.project);
     assert.equal(gate.measure.feature, feature);
+    assert.equal(row.household === true, gate.measure.household === true, "both say whether it needs a household");
     assert.ok(Number.isInteger(row.seconds) && row.seconds > 0);
     assert.ok(existsSync(join(import.meta.dirname, "../../a2o", feature)));
   }
@@ -108,6 +111,81 @@ test("a carried result names the view its signed record names, or says that it n
   const carried = `carried: ${SIBLING} under grant grant-1`;
   assert.deepEqual(await said({ view }), [carried, `view: ${view}`]);
   assert.deepEqual(await said({}), [carried, "view: not shown (the record names none, or this device's epr is older)"]);
+});
+
+const HOUSE = { peers: { james: "12D3KooW" + "A".repeat(44), jessica: "12D3KooW" + "B".repeat(44) } };
+/** One claim on the household feature, answered by a green whose signed grant also names `more`. */
+const householdWorld = (more, setup = {}) => world({ feature: HOUSEHOLD_FEATURE, grants: [grantLine({ project: HOUSEHOLD_PROJECT })],
+  events: [[5, (miss, at) => claimLine({ miss, at }).replaceAll(PROJECT, HOUSEHOLD_PROJECT)],
+    [10, (_m, at) => green(at, { project: HOUSEHOLD_PROJECT, underGrant: { grant: "grant-1", signer: "ed01aa", carry: "carry-1", ...more } })]], ...setup });
+
+test("a feature that needs a household is carried only with the household its result names", async () => {
+  const w = householdWorld({ household: HOUSE });
+  assert.equal(await w.measure(), 0);
+  assert.deepEqual(w.said(/^(carried|household)/), [`carried: ${SIBLING} under grant grant-1`, "household: james …AAAAAAAA, jessica …BBBBBBBB"]);
+  assert.deepEqual(w.runs, []);
+  for (const household of [undefined, null, { peers: {} }, { peers: { ...HOUSE.peers, james: "http://localhost:8092" } }]) {
+    const none = householdWorld({ household }, { here: 3 });
+    assert.equal(await none.measure(), 3);
+    assert.deepEqual(none.said(/^(carried|Unfinished)/), [`Unfinished: ${SIBLING} (the result names no household, or this device's epr is older)`]);
+    assert.deepEqual(none.runs, [[HOUSEHOLD_PROJECT, COMMIT, true]]);
+  }
+  // A feature that needs none is taken as before, and a household on its row is not shown.
+  const other = world({ events: [[5, (miss, at) => claimLine({ miss, at })],
+    [10, (_m, at) => green(at, { underGrant: { grant: "grant-1", signer: "ed01aa", carry: "carry-1", household: HOUSE } })]] });
+  assert.equal(await other.measure(), 0);
+  assert.deepEqual(other.said(/^household/), []);
+});
+
+test("a decline says what the carrier lacked, and only in the closed form", async () => {
+  for (const [missing, says] of [["household-peer-james", "capacity, missing household-peer-james"], ["household-fixture", "capacity, missing household-fixture"],
+    ["household-peer-\u001b[2J", "capacity"], ["run this", "capacity"]]) {
+    const w = world({ events: [[6, (miss, at) => {
+      const event = JSON.parse(claimLine({ miss, at, declined: "capacity" }));
+      event.record.classifiedAs.push(`env:missing=${missing}`);
+      return JSON.stringify(event);
+    }]] });
+    await w.measure();
+    assert.deepEqual(w.said(/^Declined/), [`Declined: ${SIBLING} ${says}`]);
+  }
+});
+
+test("a household feature run here holds this device's mesh lease for the run alone, and does not start without a household", () => {
+  const go = ({ asked = { household: HOUSE, addresses: {} }, claim = { status: 0, stdout: "mesh: claimed by x" }, run = { status: 0 }, needs = true, env = {} } = {}) => {
+    const acts = [];
+    const spawn = (bin, args, options) => {
+      if (bin === "git") return { status: 0, stdout: "/main/.git\n" };
+      if (bin.endsWith("/berth")) { acts.push(args.slice(0, 2).join(" ")); return args[0] === "claim" ? claim : { status: 0 }; }
+      acts.push(["run", args.at(-1), options.env.GATE_HOUSEHOLD_DIR ?? "none"].join(" "));
+      if (run instanceof Error) throw run;
+      return run;
+    };
+    const dirs = [];
+    const io = liveIo({ root: "/main/.worktrees/w", env, spawn, household: (dir) => { dirs.push(dir); return asked; } });
+    let code;
+    try { code = io.runHere(needs ? HOUSEHOLD_PROJECT : PROJECT, COMMIT, needs); } catch (error) { code = error.message; }
+    return { code, acts, dirs };
+  };
+  const dir = "/main/genesis/local-dev/household-dowell";
+  const ran = `run ${HOUSEHOLD_PROJECT} ${dir}`;
+  assert.deepEqual(go(), { code: 0, acts: ["claim mesh", ran, "release mesh"], dirs: [dir] });
+  assert.deepEqual(go({ run: { status: 7 } }).acts, ["claim mesh", ran, "release mesh"], "a red gives it back too");
+  assert.deepEqual(go({ run: new Error("no process") }), { code: "no process", acts: ["claim mesh", ran, "release mesh"], dirs: [dir] });
+  // A lease this session already held stays, and with no session there is none to give back.
+  assert.deepEqual(go({ claim: { status: 0, stdout: "mesh: renewed by x" } }).acts, ["claim mesh", ran]);
+  assert.deepEqual(go({ claim: { status: 4, stderr: "no session" } }).acts, ["claim mesh", ran]);
+  assert.deepEqual(go({ claim: { status: 3, stdout: "mesh held by session y" } }), { code: 3, acts: ["claim mesh"], dirs: [dir] });
+  assert.deepEqual(go({ claim: { status: null, error: new Error("ENOENT") } }).code, 1);
+  assert.deepEqual(go({ asked: { missing: ["household-peer-james"] } }), { code: 1, acts: [], dirs: [dir] });
+  assert.deepEqual(go({ env: { MESH_DIR: "/else" } }).dirs, ["/else"]);
+  assert.deepEqual(go({ needs: false }), { code: 0, acts: [`run ${PROJECT} none`], dirs: [] }, "a feature that needs none takes no lease");
+});
+
+test("a refused mesh lease is told with its holder", () => {
+  const said = [];
+  const spawn = () => ({ status: 3, stdout: "mesh held by session y\n" });
+  assert.equal(withMeshLease("/r", () => assert.fail("must not run"), { spawn, say: (line) => said.push(line) }), 3);
+  assert.deepEqual(said, ["not run here, the household is not free: mesh held by session y"]);
 });
 
 test("nobody present: the miss is posted, the run here starts with no wait, and its exit code is the result", async () => {

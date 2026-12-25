@@ -1,11 +1,13 @@
 // Each row runs a fixed program in a private projection: two TypeScript gates
-// and one measurement (a cucumber feature that needs no household). Carry reads
+// and two measurements (a cucumber feature each, the second against this device's
+// own running household). Carry reads
 // only immutable objects. A developer's local gate still sees working edits.
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { askHousehold, householdProblem } from './household.mjs';
 import { namedEnv, runTop } from './suite-env.mjs';
 import {
   blobAt, checkLockVersions, closureDigest, copyClosure, copyWorkingTree,
@@ -47,6 +49,14 @@ export const tsGates = [
     packages: 'f30501b50e90d7263627f4be61dcccae186ce0bf939da3a317a651cdbe4fc34c',
     measure: { profile: 'build-forecast', feature: 'features/devflow/build-forecast.feature',
       steps: 'steps/devflow/build-forecast.steps.ts', scenarios: 1 } },
+  // The same, for a feature that asks the household running on this device. GATE_HOUSEHOLD_DIR names the
+  // household's directory; `extra` is what the view holds besides a measurement's usual files.
+  { project: 'measure-household-peers', file: 'justfile', recipe: '_gate-measure-household-peers', dir: a2o, kind: 'root-just',
+    manifest: 'genesis/build-manifest.json', line: 'node genesis/orchestrator/gate-typescript.mjs measure-household-peers',
+    packages: 'f30501b50e90d7263627f4be61dcccae186ce0bf939da3a317a651cdbe4fc34c',
+    measure: { profile: 'household-peers', feature: 'features/dataplane/household-peers-connected.feature',
+      steps: 'steps/dataplane/household-peers-connected.steps.ts', scenarios: 1, household: true,
+      extra: ['genesis/a2o/src/framework/fixtures/household-mesh.ts', 'genesis/agentic/compute/household-check.mjs'] } },
 ];
 
 export function checkTsAncestors(dir) {
@@ -61,8 +71,8 @@ export function checkTsAncestors(dir) {
 
 // The feature imports sprint-forecast.mjs, which imports about thirty orchestrator modules. The view
 // takes every top-level module except the tests, so a new import there cannot break the measurement.
-function measureMatcher({ feature, steps }) {
-  const files = new Set(['.ci-ignore', 'pnpm-lock.yaml', 'pnpm-workspace.yaml',
+function measureMatcher({ feature, steps, extra = [] }) {
+  const files = new Set(['.ci-ignore', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', ...extra,
     ...['cucumber.mjs', 'mesh-profile.mjs', 'package.json', 'tsconfig.json', feature, steps].map(name => a2o + '/' + name),
     ...['package.json', 'gate-bootstrap-inventory.json', 'scripts/build-note-epochs.json', 'scripts/brit-attest.mjs']
       .map(name => 'genesis/orchestrator/' + name)]);
@@ -244,18 +254,37 @@ export function stagedProblem(entries, dest) {
  * Runs the feature. `view` is the digest of a commit's view, or null for the working tree. The view is
  * named only when the job was confined to it. A carried run that cannot be confined does not start;
  * gate-runner.mjs asks the same just before the recipe and answers not-run, so the throw is the last guard.
+ *
+ * `household` asks the household a feature needs. The job cannot open the household's directory: it
+ * is told each peer's name and loopback address in a file beside its view that it can only read, and it
+ * reaches the peers over the network, which confinedArgv leaves open. The household is asked again
+ * after the run, and the result names it only when the same peers answered both times.
  */
 export function runMeasure(gate, scratch, { node, view, carried, out, staged = () => null,
-  problem = () => confinementProblem(scratch), write = text => process.stdout.write(text) }) {
+  problem = () => confinementProblem(scratch), household = null, write = text => process.stdout.write(text) }) {
   const { profile, scenarios } = gate.measure;
   const open = problem();
   if (open && carried) throw new Error('a carried measurement must be confined to its view: ' + open);
   const differs = staged();
   if (differs) throw new Error('the staged view is not the commit\'s: ' + differs);
   if (open) write(`[measure] ${gate.project}: not confined on this device: ${open}\n`);
+  const answering = when => {
+    const asked = household();
+    const why = householdProblem(asked);
+    if (why) throw new Error(`the household is ${why} (${when} the run)`);
+    return asked;
+  };
+  const before = gate.measure.household ? answering('before') : null;
+  if (before) {
+    writeFileSync(join(scratch, HOUSEHOLD_FILE), JSON.stringify({
+      storagePeers: Object.fromEntries(Object.keys(before.household.peers).map(name => [name, { url: before.addresses[name] }])),
+    }) + '\n');
+  }
   const report = join(scratch, 'out/report.json');
   node(open ? [] : confinedArgv(scratch), gate.dir, '@cucumber/cucumber/bin/cucumber.js', '--profile', profile, '--format', 'json:' + report);
   const passed = passedScenarios(JSON.parse(readFileSync(report, 'utf8')), scenarios);
+  const answered = before && JSON.stringify(before.household);
+  if (before && JSON.stringify(answering('after').household) !== answered) throw new Error('the household changed during the run');
   const named = open ? '' : view ? '; view ' + view : '; view: working tree';
   write(`[measure] ${gate.project}: ${passed} scenario(s) passed${named}\n`);
   // A carrier's receipt names both; gate-runner.mjs gives the directory for a carried run only.
@@ -263,11 +292,16 @@ export function runMeasure(gate, scratch, { node, view, carried, out, staged = (
   // A named view is the repository's inputs, not all inputs: the job could also read this device's /usr
   // and /etc, and a service of the same user could read for it (confinedArgv says what stays open).
   writeFileSync(join(out, 'scenarios'), passed + '\n');
+  if (before) writeFileSync(join(out, 'household'), answered + '\n');
   if (view && !open) writeFileSync(join(out, 'view'), view + '\n');
 }
 
-function jobEnv(scratch) {
-  return { ...namedEnv(scratch), PATH: '/usr/bin:/bin' };
+// What a confined job is told of the household: beside its view, where it reads and cannot write.
+const HOUSEHOLD_FILE = 'household-peers.json';
+
+function jobEnv(scratch, household = false) {
+  return { ...namedEnv(scratch), PATH: '/usr/bin:/bin',
+    ...(household && { E2E_HOUSEHOLD_FIXTURE_PATH: join(scratch, HOUSEHOLD_FILE) }) };
 }
 
 function invoke(bin, args, cwd, env, { prefix = [], stdio = 'inherit' } = {}) {
@@ -278,12 +312,13 @@ function invoke(bin, args, cwd, env, { prefix = [], stdio = 'inherit' } = {}) {
 }
 
 /** Measures the view staged at `scratch`/view. `view` is its commit's inventory, absent for the working tree. */
-export function measureStagedView(gate, scratch, view, outer = process.env) {
+export function measureStagedView(gate, scratch, view, outer = process.env, ask = askHousehold) {
   const dest = join(scratch, 'view');
   runMeasure(gate, scratch, {
     node: (prefix, dir, tool, ...args) => invoke(process.execPath, [join(dest, dir, 'node_modules', tool), ...args], join(dest, dir),
-      jobEnv(scratch), { prefix, stdio: ['ignore', 'inherit', 'inherit'] }),
+      jobEnv(scratch, gate.measure.household), { prefix, stdio: ['ignore', 'inherit', 'inherit'] }),
     staged: () => view ? stagedProblem(view.entries, dest) : null,
+    household: () => ask(outer.GATE_HOUSEHOLD_DIR),
     view: view?.digest ?? null, carried: outer.GATE_RUN_KIND === 'carried', out: outer.GATE_CORPUS_RESULT,
   });
 }

@@ -99,6 +99,7 @@
       "rust-style-checker", "orchestrator-tree"],
     "withheld": {
       "measure-build-forecast": "a measurement, not a gate: each ask is a fresh run, and an older result is only ever shown with its age",
+      "measure-household-peers": "a measurement, not a gate: its answer is about the household running at that moment, which no key can see",
       "agentic-tools": "a new gate held out of reuse until its cost and reds have been seen on a few pushes (ruled 2026-11-26)",
       "elohim-app": "the lint-a11y recipe reads the moving origin/dev baseline, which the step fingerprint cannot see",
       "elohim-library": "the TypeScript build chain resolves workspace packages and root dependency state outside lint-library inputs",

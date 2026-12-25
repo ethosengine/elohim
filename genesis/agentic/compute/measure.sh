@@ -44,7 +44,8 @@ usage: measure.sh grant  --on jessica|adam [--renew] [--recipient <agent key>]
 <feature-path> alone asks this person's other devices to run it, for a feature
 listed in carried-features.json. It waits at most MEASURE_WAIT_S (default 900)
 when one of them holds a grant, and runs the feature here in every other case.
-It needs no household. --on jessica is a same-host run: a guest on this device.
+A row there that needs a household uses the one of the device that runs it, and
+takes this device's mesh lease only when it runs here. --on jessica is a same-host run: a guest on this device.
 
 grant refuses to reissue while a stored grant file is already on record for
 the provider — pass --renew to replace it deliberately. The validity window
@@ -130,8 +131,8 @@ resolve_feature_arg() { # <feature-arg> -> a2o-relative (or absolute passthrough
 }
 
 # ---- no --on: ask a sibling device, else run here ---------------------------------------------
-# Placed above the household block on purpose: this path reads no household, claims no berth and
-# starts nothing. A feature with no row in carried-features.json has no such path yet, so it is
+# Placed above the household block on purpose: asking reads no household, claims no berth and starts
+# nothing. measure-carry.mjs does both, for a feature that needs them, only when it runs one here. A feature with no row in carried-features.json has no such path yet, so it is
 # refused with the form that does exist, never sent to jessica by default.
 case "${1:-}" in
   ''|grant|worker|status|poll|fixture|-h|--help) ;;
