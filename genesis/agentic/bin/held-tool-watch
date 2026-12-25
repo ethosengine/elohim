@@ -2437,6 +2437,8 @@ def _carrier_exit_time():
 
 
 WITHHELD = "withheld before publication: "
+# The check of `epr flow carry verify-grant` that a revocation or a `grant-end` fails.
+GRANT_TAKEN_BACK = "no revokesClause names the grant clause"
 GRANT_ENDED = "the grant ended while the gate ran"
 STOOD_DOWN = "a stop came while the gate ran: "
 GAVE_HOUSEHOLD_BACK = "the household was given back: "
@@ -4154,8 +4156,9 @@ class CarryWatch:
 
     def grant_answer(self, timeout=60):
         """(bound, kind, read). `read` (C3 R2 (6)) is True only when the device read the grant:
-        verified, or refused (exit 1) with every failed check on the grant's content. A tool
-        failure, an unreadable answer or an `unreadable` check is not a reading of the grant."""
+        verified, or refused (exit 1) with every failed check on the grant's content, or because it
+        was taken back, whatever else could not be read. Any other `unreadable` check, a tool
+        failure or an unreadable answer is not a reading of the grant."""
         try:
             code, out, _ = self.epr(_verify_grant_argv(self.grant, self.store), timeout=timeout)
             data = json.loads(out)
@@ -4171,7 +4174,8 @@ class CarryWatch:
         checks = [check for check in data.get("checks") or []
                   if isinstance(check, dict) and not check.get("passed")]
         failed = [check.get("check") for check in checks]
-        read = code == 1 and bool(checks) and all(check.get("basis") == "content" for check in checks)
+        content = [check.get("check") for check in checks if check.get("basis") == "content"]
+        read = code == 1 and bool(checks) and (content == failed or GRANT_TAKEN_BACK in content)
         return None, "expired" if failed == ["grant has not expired"] else "grant", read
 
     def intents(self):

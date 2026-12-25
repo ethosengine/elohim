@@ -309,8 +309,22 @@ test("a grant that is taken back ends the wait, and one that runs out does not",
     ranHere(w);
     assert.ok(w.said(/was taken back/).length === 1 && w.slept < 30_000, `${after}: ${w.slept}`);
   }
+  // One of two declined, and then the other's grant is taken back: nobody is left to answer.
+  const two = world({ grants: [...grants, grantLine({ device: OTHER, grant: "grant-2" })], fresh: [SIBLING, OTHER], events: [
+    [3, (miss, at) => claimLine({ miss, at, until: at, device: OTHER, grant: "grant-2", carry: "carry-no", declined: "capacity" })],
+    [10, () => endLine(null)]] });
+  assert.equal(await two.measure(), 0);
+  ranHere(two);
+  assert.deepEqual(two.said(/^Declined/), [`Declined: ${OTHER} capacity`]);
+  assert.ok(two.slept < 30_000, `two: ${two.slept}`);
+  // At the end of the wait it is said why too.
+  const late = world({ grants, events: [[60, () => endLine(null)]] });
+  await late.measure();
+  assert.equal(late.said(/was taken back/).length, 1);
   // A verdict that is there already is used.
-  const done = world({ grants, events: [[5, (miss, at) => claimLine({ miss, at })], [10, () => endLine(null)], [10, (_m, at) => green(at)]] });
+  const done = world({ grants, admit: () => ({ ...ADMIT, answer: { grant: GRANT_CID } }),
+    events: [[5, (miss, at) => claimLine({ miss, at, grant: GRANT_CID })], [10, () => endLine(null)],
+      [10, (_m, at) => green(at, { underGrant: { grant: GRANT_CID, signer: "ed01aa", carry: "carry-1" } })]] });
   assert.equal(await done.measure(), 0);
   assert.deepEqual(done.runs, []);
   const out = world({ grants: [grantLine({ until: START + 5_000 })],

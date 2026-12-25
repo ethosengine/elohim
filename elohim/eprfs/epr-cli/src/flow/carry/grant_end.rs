@@ -66,7 +66,8 @@ pub(super) fn ended_at(records: &[(Cid, FlowRecord)], commitment: &Cid) -> Optio
             let from_here = via_device(end).is_none();
             stated_at(end).map_or(DateTime::<Utc>::MIN_UTC, |stated| {
                 if from_here {
-                    stated
+                    // This device's clock may have been set back since.
+                    stated.min(Utc::now())
                 } else {
                     stated.min(here_by(records, index))
                 }

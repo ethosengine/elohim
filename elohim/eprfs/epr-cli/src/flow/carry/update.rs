@@ -133,6 +133,7 @@ use super::admit::{
     Failures, VerdictSource, GATE_VERDICT_MEASURE, HEADS_PREFIX, SHARED_BRANCHES, WINDOW_CHECK,
 };
 use super::grant::{grant_is_voided, inspect_grant, one_slot, GrantCheckBasis};
+use super::grant_end::ended_at;
 use super::{halt, DeviceFold};
 use crate::artifact::gate_produce::is_measure;
 use crate::artifact::gate_use::drawable;
@@ -402,8 +403,8 @@ fn is_heard(event: &FlowEvent, request: &UpdateRequest<'_>, me: &str) -> bool {
             .any(|&device| device == me || (request.admits)(device))
 }
 
-/// No void, clause or `revoked_at` that this device has heard ends the grant by now, whoever recorded
-/// it. A `grant-end` is read by [`super::admit::folded_reading`].
+/// Nothing this device has heard ends the grant by now, whoever recorded it. Any `grant-end` refuses,
+/// whatever time it states: an update is an act now, and the clock that wrote the end can be ahead.
 fn grant_stands(
     records: &[(Cid, FlowRecord)],
     request: &UpdateRequest<'_>,
@@ -415,7 +416,8 @@ fn grant_stands(
             "no void names the grant",
         ));
     }
-    let mut revoked = request.clauses == ClauseReading::Revoked;
+    let mut revoked =
+        request.clauses == ClauseReading::Revoked || ended_at(records, request.grant).is_some();
     for raw in grant_cites(records, request.grant, |cite| is_heard(cite, request, me))
         .into_iter()
         .flat_map(|cite| env_values(cite, "revoked_at"))
@@ -1305,6 +1307,25 @@ mod tests {
                 UpdateReason::Admitted,
                 "{when}"
             );
+        }
+    }
+
+    /// The clock of the device that ended it is ahead, and nothing of this device's own follows.
+    #[test]
+    fn an_end_stated_ahead_of_now_refuses_every_update() {
+        for via in [SIGNER, SIBLING] {
+            let ahead = at("11").timestamp() + 600;
+            let end = event(
+                "dev-landing:grant-end",
+                &[
+                    "reason:grant-end",
+                    "measure:dev-landing@1",
+                    &format!("env:at={ahead}"),
+                ],
+                via,
+            );
+            let answer = answer(vec![cite(FROM, UNTIL), end], at("11"));
+            assert_eq!(answer.reason, UpdateReason::GrantRevoked, "{answer:?}");
         }
     }
 

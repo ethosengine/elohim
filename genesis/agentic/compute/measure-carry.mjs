@@ -184,7 +184,7 @@ export function judgeRow(row, claim, miss, admit) {
 }
 
 /**
- * One reading of the records: an outcome, or null to keep waiting. `present` is who could answer.
+ * One reading of the records: an outcome, or null to keep waiting. `present` is who can still answer.
  * All claims on the request are judged before any decides, so the order of the records does not
  * matter: a red from any of them comes first, then an admitted green. A claim with a final refusal
  * is over, and the wait goes on while another claim can still deliver.
@@ -373,9 +373,10 @@ async function ask({ project, seconds, household = false, waitS, io, say, own })
   const last = {};
   for (;;) {
     const events = read();
-    const outcome = readOutcome({ events, rows: io.verdicts(project, closure), miss, present, now: io.now(), admit: io.admit, last });
-    if (outcome) return { commit, outcome };
-    if (!carriers(events).length) {
+    const current = carriers(events);
+    const outcome = readOutcome({ events, rows: io.verdicts(project, closure), miss, present: current, now: io.now(), admit: io.admit, last });
+    if (outcome && (current.length || outcome.kind !== 'not-carried')) return { commit, outcome };
+    if (!current.length) {
       return { commit, outcome: { kind: 'not-carried', reason: `the grant that covered ${project} was taken back` } };
     }
     await io.sleep(Math.max(1, Math.min(POLL_MS, miss.waitUntil * 1000 - io.now())));
