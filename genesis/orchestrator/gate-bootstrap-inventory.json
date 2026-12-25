@@ -70,7 +70,7 @@
     },
     "genesis/agentic/bin/berth": {
       "mode": "100755",
-      "sha256": "966ed1a8ab3406480d632908d00bce1c1c1b42feb0f80f51189acd56ef523ca5",
+      "sha256": "053a19c75d1e1ad69ac4dc51503162bf9f7ce57b1462c7309df9e4763dcfc14b",
       "site": "ordinary local session and observation adapters; shift proxy out of scope"
     },
     "genesis/agentic/bin/held-tool-watch": {
