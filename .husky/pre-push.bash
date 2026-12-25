@@ -1680,13 +1680,15 @@ phase_l_handoff() {
   phase_l_await
   [ "$PHASE_L_FINAL" = "landing ${PHASE_L_LAND_SHA:-none}" ] ||
     phase_l_refuse "[pre-push] REFUSED: the landing agent did not take the push over (${PHASE_L_FINAL}). Your gates are recorded; push again."
-  # Its word can outlive its hold on the lane. An agent that is gone or has settled holds it no more, and
-  # then the push may go only when nothing is left to push.
-  local heard
+  # Its word can outlive its hold on the lane. An agent that is gone, has lost the lane or has settled
+  # holds it no more, and then the push may go only when nothing is left to push. Whether it lives is
+  # asked before its words are read: one that lands and leaves in between has said so by then.
+  local heard alive=1
+  kill -0 "$PHASE_L_AGENT" 2>/dev/null || alive=""
   heard=$'\n'$(phase_l_heard)$'\n'
   [[ "$heard" == *$'\nsettled landed\n'* ]] ||
-    { [[ "$heard" != *$'\nsettled '* ]] && kill -0 "$PHASE_L_AGENT" 2>/dev/null; } ||
-    phase_l_refuse "[pre-push] REFUSED: the landing agent took the push over and has ended, so nobody holds dev-integration for it (log: $PHASE_L_LOG). Your gates are recorded; push again."
+    [[ -n "$alive" && "$heard" != *$'\nsettled '* && "$heard" != *$'\nlost '* ]] ||
+    phase_l_refuse "[pre-push] REFUSED: the landing agent took the push over and has ended or lost dev-integration, so nobody holds it for this push (log: $PHASE_L_LOG). Your gates are recorded; push again."
   PHASE_L_DONE=handed
   echo "[pre-push] Phase L: dev-integration held $(($(date +%s) - PHASE_L_HELD_AT))s"
   echo "[pre-push] Phase L: landing ${PHASE_L_LAND_SHA:0:12} on ${PHASE_L_BASE:0:12} as a fast-forward; the landing agent releases dev-integration after the transfer (log: $PHASE_L_LOG)"
@@ -1839,14 +1841,16 @@ hook_pass() {
 phase_l_on_exit() {
   [ -n "$PHASE_L_STARTED" ] || return 0
   # A hook that is stopped after the hand-over ends the push, so its agent has nothing to wait for.
-  [ "$PHASE_L_DONE" != handed ] || [ -z "$PHASE_L_SIGNAL" ] || PHASE_L_DONE=""
-  if [ -n "$PHASE_L_AGENT" ] && [ "$PHASE_L_DONE" != handed ]; then
-    phase_l_release_now "${PHASE_L_DONE:-${PHASE_L_SIGNAL:-exit}}"
+  # PHASE_L_DONE stays `handed`: the landing intent is still the agent's to settle, not this shell's.
+  local how=$PHASE_L_DONE
+  [ "$how" != handed ] || [ -z "$PHASE_L_SIGNAL" ] || how=""
+  if [ -n "$PHASE_L_AGENT" ] && [ "$how" != handed ]; then
+    phase_l_release_now "${how:-${PHASE_L_SIGNAL:-exit}}"
   fi
-  if [ -z "$PHASE_L_DONE" ]; then
+  if [ -z "$how" ]; then
     echo "[pre-push] interrupted at the landing (${PHASE_L_SIGNAL:-exit}); nothing was pushed — resume: git push $PHASE_L_REMOTE HEAD:dev" >&2
   fi
-  if [ -n "$PHASE_L_DIR" ] && [ "$PHASE_L_DONE" != handed ]; then
+  if [ -n "$PHASE_L_DIR" ] && [ "$how" != handed ]; then
     rm -rf "$PHASE_L_DIR"
   fi
 }
