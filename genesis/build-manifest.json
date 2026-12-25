@@ -152,8 +152,7 @@
         "sources": [
           "genesis/a2o/features/dataplane/household-peers-connected.feature",
           "genesis/a2o/steps/dataplane/household-peers-connected.steps.ts",
-          "genesis/a2o/src/framework/fixtures/household-mesh.ts",
-          "genesis/agentic/compute/household-check.mjs"
+          "genesis/a2o/src/framework/fixtures/household-mesh.ts"
         ],
         "buildProcess": []
       },
