@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { classifyGate, inputFingerprint, report } from './gate-input-fingerprint.mjs';
@@ -153,6 +153,19 @@ test('scratch manifest is gone after success and after a forced brit failure; st
   assert.equal(vcs(root, 'status', '--porcelain'), '');
 });
 
+test('a file a killed run left is removed after an hour; a fresh one and any other file stay', () => {
+  const { root, c0 } = fixture();
+  const scratch = join(root, 'genesis', 'local-dev', 'gate-input-fingerprint');
+  const [old, fresh, other] = ['.fp-7-0123456789ab.json', '.fp-8-0123456789ab.json', 'notes.json'];
+  mkdirSync(scratch, { recursive: true });
+  for (const name of [old, fresh, other]) writeFileSync(join(scratch, name), '{}');
+  const twoHoursAgo = new Date(Date.now() - 2 * 60 * 60 * 1000);
+  for (const name of [old, other]) utimesSync(join(scratch, name), twoHoursAgo, twoHoursAgo);
+  const project = { name: 'gate-x', inputs: { sources: ['lib/**'], buildProcess: [] } };
+  assert.ok(inputFingerprint(project, c0, { britBin, root }).fingerprint);
+  assert.deepEqual(readdirSync(scratch).sort(), [fresh, other].sort());
+});
+
 test('real registry: every inputs-no-steps gate gets a fingerprint; nothing is left behind', () => {
   const rows = report({ root: REPO, commit: 'HEAD' });
   const gated = rows.filter(r => r.cause === 'inputs-no-steps');
@@ -162,5 +175,7 @@ test('real registry: every inputs-no-steps gate gets a fingerprint; nothing is l
   }
   assert.deepEqual(rows.map(r => r.name), rows.map(r => r.name).sort());
   const scratch = join(REPO, 'genesis', 'local-dev', 'gate-input-fingerprint');
-  assert.deepEqual(existsSync(scratch) ? readdirSync(scratch) : [], []);
+  // Only this process's own files: another gate may be at work, or have been killed (backlog row 329).
+  const own = name => name.startsWith(`.fp-${process.pid}-`);
+  assert.deepEqual(existsSync(scratch) ? readdirSync(scratch).filter(own) : [], []);
 });
