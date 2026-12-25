@@ -40,7 +40,7 @@
 // a refusal too. It says nothing about a stop, about gates only with --gates, and about the lane and the
 // forge only with --ref refs/heads/dev. Nothing calls this by default.
 //
-// With --gates the answer has the form that the admission reads, and no other key:
+// With --ref <full ref> --gates the answer has the form that the admission reads, and no other key:
 //   { answer: "landing-checks@1", predecessor, candidate, mayLand, why: [...],
 //     checks: [{ name, status, detail }], gates: [{ project, closure, method, input } | { project, unavailable }] }
 // `mayLand` is the first row alone: does the pair change only documents that may land. If not, `why`
@@ -48,8 +48,10 @@
 // for the changed paths of the pair and of each commit in it, whatever the checks say. Exit 0 means that
 // every check passes; it says nothing about a gate. An answer that may lack a gate is no answer: exit 2.
 // Nor is one with a closure that names no Rust version, because no pass from a device with Rust can match it.
-// With `--ref <full ref>` before --gates, the answer is for a landing on that ref. For refs/trial/ nothing
-// changes. For refs/heads/dev two more rows follow, asked last, when the pair may land:
+// The answer is for a landing on that ref, and --gates without --ref is no answer: exit 2, for every pair. An
+// `epr` from before --ref asks so. It would take an answer without the rows below for a whole one, and it
+// lets a permission for dev last 31 days. So it lands nothing by this program, on refs/trial/ neither.
+// For refs/heads/dev two more rows follow, asked last, when the pair may land:
 //   lane       the berth lease `dev-integration` is held by the session that asks, all devices agree, and it
 //              has LANE_LEFT_S seconds or more to go
 //   forge-tip  refs/heads/dev of the remote `origin`, read there and then, is the predecessor
@@ -249,7 +251,12 @@ function checkEnv(base, outer) {
   return env;
 }
 
-/** What the lane row runs and reads of this checkout before epr answers it; each is compared with the predecessor's. */
+/**
+ * What the lane row runs and reads of this checkout before epr answers it, but for one file; each is compared
+ * with the predecessor's. Berth also reads genesis/agentic/pool-policy.json. That is this device's own
+ * setting, so it is not compared. Where it cannot be read or does not put the lane under the steward, berth
+ * says so and the row is `cannot-run`.
+ */
 export const LANE_PROGRAMS = Object.freeze(['genesis/agentic/bin/berth', 'genesis/agentic/agent-runtimes.json',
   ...['__init__', 'deadline', 'epr_client', 'session'].map(name => `.claude/scripts/_lib/${name}.py`)]);
 const LANE = 'dev-integration';
@@ -456,7 +463,7 @@ async function gatesFor({ root, predecessor, candidate, paths, outer }) {
  * the gates. It throws where there is no answer.
  */
 export async function landingAnswer({ root, predecessor, candidate, ref, env = process.env, reviewedForTests }) {
-  if (ref !== undefined && !LANDABLE.test(ref)) throw new Error(`no landing goes to ${ref}: name ${REF} or one name under refs/trial/`);
+  if (!LANDABLE.test(ref ?? '')) throw new Error(`no landing goes to ${ref}: name ${REF} or one name under refs/trial/`);
   const { checked: { rows }, paths, refused } = await checkPair({ root, predecessor, candidate, env, reviewedForTests, more: READ_WHEN_LOADED });
   const mayLand = refused.length === 0;
   const gates = mayLand ? await gatesFor({ root, predecessor, candidate, paths, outer: env }) : [];
@@ -478,7 +485,7 @@ if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToP
     const root = resolve(args[0] === '--root' ? args.splice(0, 2)[1] ?? '' : join(HERE, '../..'));
     const ref = args[0] === '--ref' ? args.splice(0, 2)[1] ?? '' : undefined;
     const gates = args[0] === '--gates' && Boolean(args.shift());
-    if (args.length !== 2 || (ref !== undefined && !gates)) throw new Error('usage: landing-checks.mjs [--root <repo>] [[--ref <full ref>] --gates] <predecessor commit> <candidate commit> (full ids)');
+    if (args.length !== 2 || (ref !== undefined) !== gates) throw new Error('usage: landing-checks.mjs [--root <repo>] [--ref <full ref> --gates] <predecessor commit> <candidate commit> (full ids)');
     const asked = { root, predecessor: args[0], candidate: args[1], ref };
     const { ok, answer } = gates ? await landingAnswer(asked) : await runChecks(asked).then(answer => ({ ok: answer.ok, answer }));
     out = answer;

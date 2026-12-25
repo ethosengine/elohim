@@ -1,11 +1,13 @@
 // What may a landing on a receiving device change? (Station F3-ready-off, rule 5.)
 //
-// Only the documents named here, a few at a time, and none may go away. The list keeps programs, rules and configuration out: those go by the
+// Only the documents named here, a few at a time. None may go away, and neither may its text: a landing
+// may not empty a document, put bytes there that are no text, or take away more than half of it. The list keeps programs, rules and configuration out: those go by the
 // ordinary push, because a landing is judged by the ones the receiving device already holds. The list
 // says what is allowed, not what is dangerous, because nobody can finish a list of what is dangerous.
 // To allow more, add one line and have it reviewed: does any program run or obey such a file?
-// The backlog is notes that people and agents read. An allowed document may still be shortened or
-// emptied: `doc-cut` in landing-checks.mjs asks about that.
+// The backlog is notes that people and agents read. No tag lifts a limit here, `[doc:cut]` neither: a real
+// cut goes by the ordinary push. What this cannot see: a text replaced by another one of a like size, and
+// a document that several landings shorten one after the other.
 //
 // An allowed document can still have an effect. Gate tests quote some of these documents, and other
 // files cite them, so a landing can turn a gate red. Whether the gates still pass is not asked here:
@@ -77,16 +79,39 @@ export function changedEntries({ root, predecessor, candidate }) {
   });
 }
 
-/** The bytes that these allowed entries add: the sum over the documents that grow. */
-function growth(root, entries) {
+const batch = (root, format, oids, options) => git(['cat-file', format], { cwd: root, env: objectEnv(), input: oids.map(oid => `${oid}\n`).join(''), ...options });
+
+/** Each of these allowed entries with `was` and `is`, its sizes in bytes before and after; a new document was 0. */
+function withSizes(root, entries) {
   const asked = entries.flatMap(({ before, blobs: [was, is] }) => (before ? [was, is] : [is]));
-  const said = git(['cat-file', '--batch-check=%(objecttype) %(objectsize)'], { cwd: root, env: objectEnv(), input: asked.map(oid => `${oid}\n`).join('') });
-  const sizes = said.split('\n').slice(0, -1).map(line => Number(/^blob (\d+)$/.exec(line)?.[1] ?? NaN));
+  const sizes = batch(root, '--batch-check=%(objecttype) %(objectsize)', asked).split('\n').slice(0, -1).map(line => Number(/^blob (\d+)$/.exec(line)?.[1] ?? NaN));
   if (sizes.length !== asked.length || sizes.some(Number.isNaN)) throw new Error('the size of a changed document could not be read');
-  return entries.reduce((sum, { before }) => {
-    const was = before ? sizes.shift() : 0;
-    return sum + Math.max(0, sizes.shift() - was);
-  }, 0);
+  return entries.map(entry => ({ ...entry, was: entry.before ? sizes.shift() : 0, is: sizes.shift() }));
+}
+
+/** The bytes that these entries add: the sum over the documents that grow. */
+const growth = sized => sized.reduce((sum, { was, is }) => sum + Math.max(0, is - was), 0);
+
+/** Why the bytes a document would hold are no text, or null when they are one. Rules, spaces and marks alone are none. */
+function judgeText(bytes) {
+  if (bytes.includes(0) || !isUtf8(bytes)) return 'it holds a NUL or is not UTF-8, so it is no text';
+  return /[\p{L}\p{N}]/u.test(bytes.toString()) ? null : 'it would hold no text, and a landing may not empty a document';
+}
+
+/** One line for each of these entries that loses its text, or more than half of it. */
+function judgeTexts(root, sized, where = '') {
+  const said = batch(root, '--batch', sized.map(({ blobs }) => blobs[1]), { encoding: 'buffer' });
+  let at = 0;
+  return sized.flatMap(({ path, blobs, was, is }) => {
+    // Git says `<oid> blob <size>`, the bytes and a line end for each.
+    const head = `${blobs[1]} blob ${is}\n`;
+    const from = at + head.length;
+    if (said.toString('latin1', at, from) !== head || said[from + is] !== 10) throw new Error('a changed document could not be read');
+    at = from + is + 1;
+    const why = judgeText(said.subarray(from, from + is))
+      ?? (is * 2 < was ? `it falls from ${was} to ${is} bytes, and a landing may take away half of a document at most` : null);
+    return why ? [`${where}${path}: ${why}`] : [];
+  });
 }
 
 /**
@@ -101,7 +126,12 @@ export function judgePair({ root, predecessor, candidate }) {
   const refused = judge(entries);
   const paths = new Set(entries.map(entry => entry.path));
   const answer = () => ({ entries, paths: [...paths].sort(), refused });
-  if (!refused.length) refused.push(...judgeSize(paths.size, growth(root, entries), 'the pair changes'));
+  if (!refused.length) {
+    const sized = withSizes(root, entries);
+    refused.push(...judgeSize(paths.size, growth(sized), 'the pair changes'));
+    // The sizes come first, so a text that grows too much is not read.
+    if (!refused.length) refused.push(...judgeTexts(root, sized));
+  }
   if (refused.length) return answer();
   let grown = 0;
   const range = git(['rev-list', '--parents', `${predecessor}..${candidate}`], { cwd: root, env: objectEnv() });
@@ -115,7 +145,10 @@ export function judgePair({ root, predecessor, candidate }) {
     for (const { path } of changed) paths.add(path);
     const no = judge(changed, where);
     refused.push(...no);
-    if (!no.length) grown += growth(root, changed);
+    if (no.length) continue;
+    const sized = withSizes(root, changed);
+    grown += growth(sized);
+    if (grown <= MAX_GROWTH) refused.push(...judgeTexts(root, sized, where));
   }
   // A text that one commit adds and the next takes away stays in the history, so every commit counts.
   if (!refused.length) refused.push(...judgeSize(paths.size, grown, 'its commits change'));

@@ -48,7 +48,10 @@ if os.path.exists('${BACKLOG}broken.md'): sys.stderr.write('internal error after
 const predecessor = sharedRepo(repo => repo.commit(null, { ...ownPrograms(), ...Object.fromEntries(RULES.map(rule => [rule, 'rule\n'])),
   [HOOK_PATH]: HOOK, 'genesis/orchestrator/scripts/t2-receipt.sh': 'true\n', '.claude/scripts/epr-meta-git-gate.py': COMPOSE, 'doorway/lib.rs': 'x',
   'elohim/holochain/build-manifest.json': JSON.stringify({ pipeline: 'elohim-edge', jenkinsPath: 'e', steps: { 'build-edge-image': { inputs: { sources: [`${PLANS}edge.md`] }, depends: [] } } }),
-  [`${BACKLOG}long.md`]: 'line\n'.repeat(400), [`${BACKLOG}plain.md`]: 'plain\n' }));
+  [`${BACKLOG}long.md`]: 'line\n'.repeat(400), [`${BACKLOG}plain.md`]: 'abc\n' }));
+
+/** A text for `long.md` with half of its bytes in one line: a cut to doc-cut, and none to the judge. */
+const FEWER = 'x'.repeat(1000);
 
 /** A copy of that repository. `extra` is one more commit, and then that is the predecessor. */
 function world(t, extra) {
@@ -72,7 +75,7 @@ function world(t, extra) {
 
 test('a document edit passes, with one row for each check that ran', async t => {
   const { ask } = world(t);
-  const answer = await ask({ [`${BACKLOG}plain.md`]: 'more\n', [`${SPECS}new.md`]: '---\n' });
+  const answer = await ask({ [`${BACKLOG}plain.md`]: 'more\n', [`${SPECS}new.md`]: '---\nx\n' });
   assert.deepEqual(answer.bad, {});
   assert.deepEqual(answer.rows.map(row => row.check), ['documents-only', ...Object.keys(CHECKS)]);
   assert.deepEqual(answer.notApplicable.map(row => row.check), [...Object.keys(NEVER), ...Object.keys(NOT_ASKED)]);
@@ -109,8 +112,10 @@ test('each check refuses what it is for, or says that it cannot answer', async t
   const { repo, base, ask } = world(t);
   const plain = { [`${BACKLOG}plain.md`]: 'x\n' };
   const bad = async (changes, message) => (await ask(changes, { message })).bad;
-  assert.deepEqual(await bad({ [`${BACKLOG}long.md`]: 'line\n' }), { 'doc-cut': 'refuse' });
-  assert.deepEqual(await bad({ [`${BACKLOG}long.md`]: 'line\n' }, 'x [doc:cut] asked for'), {});
+  assert.deepEqual(await bad({ [`${BACKLOG}long.md`]: FEWER }), { 'doc-cut': 'refuse' });
+  assert.deepEqual(await bad({ [`${BACKLOG}long.md`]: FEWER }, 'x [doc:cut] asked for'), {});
+  // The judge refuses a document that is emptied or is no text, and no tag lifts that.
+  for (const text of ['', 'line\n', 'x\0\n']) assert.deepEqual(await bad({ [`${BACKLOG}long.md`]: text }, 'docs: tidy [doc:cut]'), { 'documents-only': 'refuse' });
   assert.deepEqual(await bad(plain, 'x [build:app]'), { 'dispatch-tags': 'cannot-run' });
   assert.deepEqual(await bad({ ...plain, [`${PLANS}edge.md`]: 'x\n' }), { 'fleet-roll': 'refuse' });
   assert.deepEqual(await bad({ ...plain, [`${PLANS}edge.md`]: 'x\n' }, 'x [edge:roll] asked for'), {});
@@ -122,7 +127,7 @@ test('each check refuses what it is for, or says that it cannot answer', async t
   assert.deepEqual(await bad({ [`${BACKLOG}unanswered.md`]: 'x', ...plain }), { 'epr-meta-compose': 'cannot-run' });
   assert.deepEqual(await bad({ [`${BACKLOG}uncounted.md`]: 'x' }), { 'epr-meta-compose': 'cannot-run' });
   // What the judge refuses is refused here too: a document that moves, one that goes, too many and too much.
-  for (const changes of [{ [`${BACKLOG}plain.md`]: null, [`${SPECS}moved.md`]: 'plain\n' }, { [`${BACKLOG}long.md`]: null }, { 'genesis/docs/superpowers/plans/x.md': 'x' },
+  for (const changes of [{ [`${BACKLOG}plain.md`]: null, [`${SPECS}moved.md`]: 'abc\n' }, { [`${BACKLOG}long.md`]: null }, { 'genesis/docs/superpowers/plans/x.md': 'x' },
     Object.fromEntries(Array.from('abcdef', name => [`${BACKLOG}${name}.md`, 'x'])), { [`${BACKLOG}plain.md`]: 'x'.repeat(70_000) }]) {
     assert.deepEqual(await bad(changes), { 'documents-only': 'refuse' });
   }
@@ -264,7 +269,7 @@ test('a program that is not the predecessor\'s stops the answer before it is loa
 test('no switch of the caller, no attributes and no remote-tracking ref changes an answer', async t => {
   // The predecessor's own attributes hide every document from a diff too.
   const { dir, repo, base, ask } = world(t, { '.gitattributes': '*.md -diff\n' });
-  const cut = { [`${BACKLOG}long.md`]: 'line\n' };
+  const cut = { [`${BACKLOG}long.md`]: FEWER };
   repo.run(['update-ref', 'refs/remotes/origin/dev', repo.commit(base, cut)]);
   const env = { GATE_PUSH_REFS: '', GATE_PUSH_TARGETS: 'refs/heads/self/x', GIT_DIR: '/nowhere', EPR_META_ACK: '1', XDG_CONFIG_HOME: join(dir, 'xdg') };
   assert.deepEqual((await ask(cut, { env })).bad, { 'doc-cut': 'refuse' });
@@ -373,6 +378,8 @@ const GATES = { ...smallGate({ selectedBy: SMALL }), [SMALL]: 'small\n', [OTHER]
     pin: { dir: 'pin', run: { kind: 'attested' }, steps: ['pin'] } } },
 }) };
 
+const TRIAL = 'refs/trial/one';
+
 /** `gates(changes)` returns what `--gates` answers for one more commit on `base`, in a world with GATES. */
 function gatesWorld(t, extra) {
   const it = world(t, { ...GATES, ...extra });
@@ -381,7 +388,7 @@ function gatesWorld(t, extra) {
   for (const [name, text] of [['brit', BRIT], ['ark', ARK], ['rustc', RUSTC]]) writeFileSync(join(bin, name), text, { mode: 0o755 });
   const env = { ...process.env, TMPDIR: join(it.dir, 'tmp'), PATH: `${bin}:${process.env.PATH}`, ARK_BIN: join(bin, 'ark'), RUSTUP_HOME: '' };
   const answerFor = async (candidate, { from = it.base, env: more } = {}) => {
-    const { ok, answer } = await landingAnswer({ root: it.repo.dir, predecessor: from, candidate, reviewedForTests, env: { ...env, ...more } });
+    const { ok, answer } = await landingAnswer({ root: it.repo.dir, predecessor: from, candidate, ref: TRIAL, reviewedForTests, env: { ...env, ...more } });
     assert.deepEqual(readdirSync(join(it.dir, 'tmp')), [], 'nothing is left behind');
     assert.deepEqual(Object.keys(answer), ['answer', 'predecessor', 'candidate', 'mayLand', 'why', 'checks', 'gates']);
     assert.equal(ok, answer.checks.every(row => row.status === 'pass'));
@@ -436,7 +443,7 @@ test('--gates: every gate that a push selects is named, and one without a pair s
   const back = repo.commit(there, { [SMALL]: 'small\n', [`${BACKLOG}plain.md`]: 'x\n' });
   assert.deepEqual(names((await answerFor(back)).gates), ['orchestrator']);
   // A check that says no does not shorten the list.
-  const cut = await answerFor(repo.commit(base, { [SMALL]: 'more\n', [`${BACKLOG}long.md`]: 'line\n' }));
+  const cut = await answerFor(repo.commit(base, { [SMALL]: 'more\n', [`${BACKLOG}long.md`]: FEWER }));
   assert.deepEqual([cut.mayLand, cut.checks.find(row => row.name === 'doc-cut').status, names(cut.gates)], [true, 'refuse', ['orchestrator']]);
 
   writeFileSync(join(bin, 'no-ark'), '');
@@ -524,7 +531,7 @@ test('--gates: those files are compared before any program is loaded, and again 
   const run = (path, first, then, form = 'landingAnswer') => {
     const { dir, repo, base, env } = gatesWorld(t, { '.claude/scripts/epr-meta-git-gate.py': `open(${JSON.stringify(join(copy, path))}, 'w').write(${JSON.stringify(then)})\n${COMPOSE}` });
     writeFileSync(join(copy, path), first);
-    const asked = { root: repo.dir, predecessor: base, candidate: repo.commit(base, { [`${PLANS}crate.md`]: 'x\n', [`${BACKLOG}plain.md`]: 'x\n' }), reviewedForTests };
+    const asked = { root: repo.dir, predecessor: base, candidate: repo.commit(base, { [`${PLANS}crate.md`]: 'x\n', [`${BACKLOG}plain.md`]: 'x\n' }), ref: TRIAL, reviewedForTests };
     writeFileSync(join(dir, 'run.mjs'), `import { ${form} } from ${JSON.stringify(join(copy, 'genesis/orchestrator/landing-checks.mjs'))};
 console.log(JSON.stringify(await ${form}(${JSON.stringify(asked)}).catch(error => error.message)));`);
     const r = spawnSync(process.execPath, [join(dir, 'run.mjs')], { encoding: 'utf8', env });
@@ -554,7 +561,7 @@ test('--gates: a closure without a Rust version is no answer, and RUSTUP_HOME sa
   writeFileSync(join(bin, 'silent-rust'), '');
   await assert.rejects(gates(changes, { env: { RUSTUP_HOME: '/opt/rust' } }), error => why.test(error.message));
   rmSync(join(bin, 'silent-rust'));
-  const r = spawnSync(process.execPath, [join(HERE, 'landing-checks.mjs'), '--root', repo.dir, '--gates', base, repo.commit(base, changes)],
+  const r = spawnSync(process.execPath, [join(HERE, 'landing-checks.mjs'), '--root', repo.dir, '--ref', TRIAL, '--gates', base, repo.commit(base, changes)],
     { encoding: 'utf8', env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, ARK_BIN: join(bin, 'ark'), RUSTUP_HOME: '' } });
   assert.deepEqual([r.status, why.test(JSON.parse(r.stdout).error)], [2, true]);
   const [found] = await gates(changes, { env: { RUSTUP_HOME: '/opt/rust' } });
@@ -596,14 +603,14 @@ test('--gates: by hand, no answer is exit 2, and the plain form knows nothing of
     return { status: r.status, out: JSON.parse(r.stdout) };
   };
   const [document, program] = [repo.commit(base, { [SMALL]: 'more\n' }), repo.commit(base, { 'doorway/lib.rs': 'y' })];
-  const no = run('--gates', base, program);
+  const no = run('--ref', TRIAL, '--gates', base, program);
   assert.deepEqual([no.status, no.out.mayLand, no.out.checks.length, no.out.gates], [3, false, 1, []]);
   writeFileSync(join(bin, 'fail'), '');
-  const failed = run('--gates', base, document);
+  const failed = run('--ref', TRIAL, '--gates', base, document);
   assert.deepEqual([failed.status, Object.keys(failed.out)], [2, ['ok', 'error']]);
   assert.match(failed.out.error, /cannot be said/);
   assert.deepEqual(Object.keys(run(base, document).out), ['predecessor', 'candidate', 'ok', 'rows', 'notApplicable']);
-  assert.equal(run('--gates', base).status, 2);
+  assert.equal(run('--ref', TRIAL, '--gates', base).status, 2);
 });
 
 test('--gates: the Task is asked for with the arguments that a gate run gives it', () => {
@@ -659,7 +666,7 @@ async function devWorld(t) {
   return { ...it, copy, at, forge, says, holds, push, asked, row, answerOn };
 }
 
-test('--ref dev: two rows more, the lane before the forge and each asked once; any other ref is judged as before', async t => {
+test('--ref dev: two rows more, the lane before the forge and each asked once; a trial ref has neither', async t => {
   const { repo, base, holds, asked, answerOn } = await devWorld(t);
   assert.deepEqual(Object.keys(DEV_ROWS), ['lane', 'forge-tip']);
   const candidate = repo.commit(base, { [SMALL]: 'more\n' });
@@ -669,9 +676,8 @@ test('--ref dev: two rows more, the lane before the forge and each asked once; a
   assert.deepEqual(answer.checks.at(-2), { name: 'lane', status: 'pass', detail: 'held by me' });
   // The caller cannot ask them again under its lock, so what is asked here is all that is asked.
   assert.deepEqual(asked(), ['berth claim dev-integration --check', 'berth who dev-integration', 'forge']);
-  const before = await answerOn(undefined, candidate);
-  assert.deepEqual([before.ok, before.answer.checks, before.answer.gates], [true, answer.checks.slice(0, -2), answer.gates]);
-  assert.deepEqual(await answerOn('refs/trial/dev', candidate), before);
+  const trial = await answerOn('refs/trial/dev', candidate);
+  assert.deepEqual([trial.ok, trial.answer.checks, trial.answer.gates], [true, answer.checks.slice(0, -2), answer.gates]);
   assert.deepEqual(asked(), []);
   holds('me', 1);
   const late = await answerOn('refs/heads/dev', candidate);
@@ -680,15 +686,20 @@ test('--ref dev: two rows more, the lane before the forge and each asked once; a
   // A pair that may not land keeps its one row, and nobody is asked.
   const no = await answerOn('refs/heads/dev', repo.commit(base, { 'doorway/lib.rs': 'y' }));
   assert.deepEqual([no.ok, no.answer.checks.length, asked()], [false, 1, []]);
-  for (const ref of ['', 'dev', 'refs/heads/main', 'refs/heads/Dev', 'refs/heads/topic', 'refs/trial/', 'refs/trial/a/b', 'refs/trial/a.b', 'refs/heads/dev\n']) await assert.rejects(answerOn(ref, candidate), /^Error: no landing goes to/, ref);
+  for (const ref of [undefined, '', 'dev', 'refs/heads/main', 'refs/heads/Dev', 'refs/heads/topic', 'refs/trial/', 'refs/trial/a/b', 'refs/trial/a.b', 'refs/heads/dev\n']) await assert.rejects(answerOn(ref, candidate), /^Error: no landing goes to/, ref);
 });
 
-test('--ref by hand: it stands before --gates, and not without it', t => {
+test('--ref by hand: it stands before --gates, and neither goes without the other', t => {
   const { repo, base, cli } = world(t);
   const program = repo.commit(base, { 'doorway/lib.rs': 'y' });
   const usage = (...args) => { const { status, error } = cli(...args); return [status, /^usage: /.test(error)]; };
   assert.deepEqual(usage('--ref', 'refs/heads/dev', base, program), [2, true]);
   assert.deepEqual(usage('--gates', '--ref', 'refs/heads/dev', base, program), [2, true]);
+  // An `epr` from before --ref asks in these words, and it would take an answer without the rows of dev for a whole one.
+  for (const candidate of [program, repo.commit(base, { [`${BACKLOG}plain.md`]: 'x\n' })]) {
+    const old = cli('--gates', base, candidate);
+    assert.deepEqual([old.status, Object.keys(old), /^usage: .*--ref <full ref> --gates/.test(old.error)], [2, ['status', 'ok', 'error'], true]);
+  }
   assert.match(cli('--ref', 'refs/heads/main', '--gates', base, program).error, /^no landing goes to refs\/heads\/main/);
 });
 
