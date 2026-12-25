@@ -2306,6 +2306,23 @@ if [ -n "$GATE_PUSH_REFS" ]; then
 fi
 # ── Doc cut end
 
+# Reviewed texts (seconds, warn only): does a push to dev or main change a text that landing-checks.mjs
+# was written from, this hook for one, and leave its digest in REVIEWED? .ci-ignore drops this hook,
+# so a push of it alone selects no gate project, and the later preflight never runs. The mark is as above.
+# A worktree older than this arm would run its whole preflight for it, so the program is looked at first.
+GATE_REVIEWED_TEXTS_MARK=$(mktemp 2>/dev/null) || GATE_REVIEWED_TEXTS_MARK=""
+gate_remove_reviewed_texts_mark() { [ -z "$GATE_REVIEWED_TEXTS_MARK" ] || rm -f -- "$GATE_REVIEWED_TEXTS_MARK"; }
+HOOK_ON_EXIT="$HOOK_ON_EXIT gate_remove_reviewed_texts_mark"
+export GATE_REVIEWED_TEXTS_MARK
+case $'\n'"$GATE_PUSH_REFS" in
+  *$'\n'"refs/heads/dev "* | *$'\n'"refs/heads/main "*)
+    if grep -qs -e "'--reviewed-texts'" genesis/orchestrator/gate-preflight.mjs; then
+      node genesis/orchestrator/gate-preflight.mjs --reviewed-texts || true
+    fi
+    ;;
+esac
+# ── Reviewed texts end
+
 # Station check (seconds): does a pushed dev or main range break one of the ten refusals of a
 # stations file's history (§5 of the 2026-12-10 station design)? A push that changes only a
 # stations file selects no gate project, so it runs here beside doc-cut, with its own mark, and

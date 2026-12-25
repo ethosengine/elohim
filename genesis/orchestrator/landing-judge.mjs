@@ -38,6 +38,9 @@ const DOCUMENT = /^(?:[A-Za-z0-9_-]+\/)?[A-Za-z0-9_-]+\.md$/;
 /** Names that an agent's runtime or a build obeys, wherever they lie. */
 const OBEYED = new Set(['claude.md', 'agents.md', 'gemini.md', 'skill.md', 'scripts', 'node_modules']);
 
+/** A name that is not judged yet, for a terminal: JSON.stringify leaves DEL, U+0080 to U+009F and signs that turn a line round as they are. */
+const shown = path => JSON.stringify(path).replace(/[^ -~]/g, unit => `\\u${unit.charCodeAt(0).toString(16).padStart(4, '0')}`);
+
 /** Why a landing may not change `path`, or null when it may. */
 export function judgePath(path) {
   const area = ALLOWED_AREAS.find(dir => path.startsWith(dir));
@@ -101,7 +104,8 @@ const letters = bytes => [...bytes.toString().replace(/[^\p{L}\p{N}]|\p{Default_
 /** Why a document may not hold the bytes `after` where it held `before`, or null when it may. Rules, spaces and marks alone are no text. */
 function judgeText(before, after) {
   if (after.includes(0) || !isUtf8(after)) return 'it holds a NUL or is not UTF-8, so it is no text';
-  if (after.some(byte => (byte < 32 && ![9, 10, 13].includes(byte)) || byte === 127)) return 'it holds a control character, which a terminal that shows the text could obey';
+  // Not by bytes: U+0080 to U+009F are control characters too, and their bytes are also part of other letters.
+  if (/[^\P{Cc}\t\n\r]/u.test(after.toString())) return 'it holds a control character, which a terminal that shows the text could obey';
   const is = letters(after);
   if (!is) return 'it would hold no text, and a landing may not empty a document';
   const falls = (was, now, what) => (now * 2 < was ? `it falls from ${was} to ${now} ${what}, and a landing may take away half of a document at most` : null);
@@ -134,7 +138,7 @@ function judgeTexts(root, sized, where = '') {
  */
 export function judgePair({ root, predecessor, candidate }) {
   const judge = (entries, where = '') => entries.map(entry => [entry.path, judgeEntry(entry)])
-    .filter(([, why]) => why).map(([path, why]) => `${where}${path}: ${why}`);
+    .filter(([, why]) => why).map(([path, why]) => `${where}${shown(path)}: ${why}`);
   const entries = changedEntries({ root, predecessor, candidate });
   const refused = judge(entries);
   const paths = new Set(entries.map(entry => entry.path));
