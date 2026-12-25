@@ -38,8 +38,7 @@ for (const name of Object.keys(SIGNALS)) {
   process.on(name, () => {
     stopping.abort(name);
     // With all that it has started: its shell would end at a signal and leave the gates running.
-    // Its entry in /proc could have been unreadable just then, so at last it is ended by its handle.
-    if (hook) ending = Promise.all([ending, endAll(treeOf(hook), name)]).then(() => { hook?.kill('SIGKILL'); });
+    if (hook) ending = Promise.all([ending, endAll(treeOf(hook), name, hook)]);
   });
 }
 // After landing-dev.mjs was killed nobody reads these.

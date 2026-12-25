@@ -2,7 +2,7 @@
 // `epr` and the hook are small stand-ins that write down when they were asked. brit is the device's own.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import fs, { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import fs, { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
 import { setTimeout as pause } from 'node:timers/promises';
@@ -23,15 +23,24 @@ const [verb, ...args] = process.argv.slice(2);
 const now = Date.now() / 1000;
 let lease = state.lease;
 const end = (code, text) => { if (text) (code ? process.stderr : process.stdout).write(text + '\\n'); process.exit(code); };
+if (verb === 'capabilities') end(0, 'holder_kinds: grant session\\nverbs: claim ' + (state.old ? '' : 'claim-expect ') + 'who');
 if (verb === 'session-show') { log('berth show'); if (state.slowShow) { save({ slowShow: 0 }); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, state.slowShow); } if (state.blind) end(1, 'berth: the store did not answer'); end(0, JSON.stringify({ mooring: { session: state.forge }, leases: lease?.holder === 'me' ? { 'dev-integration': lease } : {} })); }
 if (verb === 'release') {
   const mine = lease?.holder === 'me' && lease.claimed_at === Number(args[args.indexOf('--expected-claimed-at') + 1]);
   log('berth release'); if (mine) save({ lease: null }); end(0, 'dev-integration: ' + (mine ? 'released' : 'was not held') + ' by me');
 }
-if (args.includes('--check')) { log('berth check'); if (state.slowCheck && process.cwd().endsWith('/tree')) { const wait = state.slowCheck; save({ slowCheck: state.slowAgain ?? 0, slowAgain: 0 }); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, wait); } if (state.checks?.length) { const [one, ...more] = state.checks; save({ checks: more }); end(...one); } end(state.silent ? 1 : 0, 'dev-integration: WAITING'); }
+if (args.includes('--check')) { log('berth check'); if (state.slowCheck && process.cwd().endsWith('/tree')) { const wait = state.slowCheck; save({ slowCheck: state.slowAgain ?? 0, slowAgain: 0 }); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, wait); } if (state.checks?.length) { const [one, ...more] = state.checks; save({ checks: more }); end(...one); } if (state.jump === 'check') fs.writeFileSync(state.jumped, ''); end(state.silent ? 1 : 0, 'dev-integration: WAITING'); }
 log('berth claim');
 // Another process of the same session claims it by hand just before this claim, or just before a later one.
 if (state.slip) { if (state.slipAfter) save({ slipAfter: state.slipAfter - 1 }); else { lease = state.slip; save({ slip: null, lease }); } }
+if (args.includes('--expect')) {
+  const want = args[args.indexOf('--expect') + 1];
+  const live = lease?.holder === 'me' && (lease.ttl_s == null || lease.since + lease.ttl_s > now) ? lease.claimed_at : null;
+  if (want === 'none' ? live !== null : Number(want) !== live) end(3, 'dev-integration: REFUSED — not the expected claim: expected ' + want + ', this session holds ' + (live ?? 'none') + '; nothing was changed');
+}
+if (lease && state.back === lease.claimed_at) end(3, 'dev-integration: REFUSED — unconfirmed — override on the record; did:key:z is back, and only a new claim could withdraw it: the expected claim is kept as it is');
+// A silent device is back: berth gives the lease back and claims it anew by itself.
+if (state.anew) { lease = { ...lease, claimed_at: state.anew }; save({ anew: null, lease }); end(0, 'dev-integration: claimed by me claimed_at=' + lease.claimed_at); }
 if (state.fencedOnce) { save({ fencedOnce: 0, slowShow: 6000 }); end(3, 'dev-integration: REFUSED — self-demoted: no head from did:key:z within 570s'); }
 if (state.deaf) { fs.writeFileSync(state.deaf, String(process.pid)); process.on('SIGTERM', () => {}); setInterval(() => {}, 1000); return; }
 if (state.stall) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, state.stall);
@@ -43,7 +52,9 @@ const note = args.includes('--note') ? args[args.indexOf('--note') + 1] : lease?
 const mine = { holder: 'me', note, claimed_at: lease?.claimed_at ?? Math.round(now * 1000) / 1000, since: now, ttl_s: 600 };
 save({ lease: mine });
 if (state.silent) end(3, 'dev-integration: REFUSED — unconfirmed: did:key:z last seen 9m ago — override on the record\\n  override_at_ms= claimed_at=' + mine.claimed_at);
-end(0, 'dev-integration: ' + (lease ? 'renewed' : 'claimed') + ' by me (session from envelope) claimed_at=' + mine.claimed_at);
+if (state.jump === 'claim') fs.writeFileSync(state.jumped, '');
+// Berth takes this word from what it had seen before the lease was written.
+end(0, 'dev-integration: ' + (lease && !state.slipped ? 'renewed' : 'claimed') + ' by me (session from envelope) claimed_at=' + mine.claimed_at);
 `;
 /**
  * Moves dev as the real one does, or does what \`state.move\` says instead. It writes the file \`state.judging\`
@@ -680,20 +691,84 @@ test('only the checkout that epr judges may be named', async t => {
   assert.equal((await go()).state, 'landed');
 });
 
+test('a silent device that is back while the lane waits for it ends the wait', async t => {
+  const { C, go, set, read, tips } = world(t);
+  set({ silent: true });
+  let first;
+  const w = await go({ env: { BERTH_OVERRIDE_POLL_S: '0.05' }, during: async () => { await until(() => read().lease); first = read().lease.claimed_at; set({ back: first, silent: false }); } });
+  assert.deepEqual([w.code, w.state, w.lane, tips()], [0, 'landed', 'released', [C, C]], w.err);
+  assert.ok(w.log.indexOf('berth release') < w.log.indexOf('epr flow landing move'), 'the first claim was given back before anything moved');
+});
+
+test('a renewal that the other devices did not hear of ends no wait for them', async t => {
+  const { C, go, set, read, tips } = world(t);
+  set({ silent: true });
+  const w = await go({ env: { BERTH_OVERRIDE_POLL_S: '0.05', BERTH_PREPUSH_TTL_S: '3' }, during: async () => {
+    await until(() => read().lease);
+    set({ failing: 1, failingAs: [1, 'dev-integration: renewed here, but the other devices were not told'] });
+    await until(() => !read().failing);
+    await pause(3000);
+    set({ silent: false });
+  } });
+  assert.deepEqual([w.code, w.state, w.lane, tips()], [0, 'landed', 'released', [C, C]], w.err);
+});
+
+test('a berth that cannot name the claim it renews is not asked for the lane', async t => {
+  const { A, go, set, read, tips } = world(t);
+  set({ old: true });
+  const w = await go();
+  assert.deepEqual([w.code, w.state, w.lane, read().lease, tips()], [3, 'stopped', 'not asked for', undefined, [A, A]], w.err);
+  assert.match(w.why, /too old for a landing/);
+});
+
 test('a hand claim that comes just before a claim of ours is neither released nor marked as ours', async t => {
   const now = Date.now() / 1000;
   const hand = { holder: 'me', note: 'by hand', claimed_at: 7, since: now, ttl_s: 600 };
   // Before the first claim, on a free lane and on one that was held; and before the first renewal.
   for (const [first, slipAfter] of [[null, 0], [{ ...hand, claimed_at: 5 }, 0], [null, 1]]) {
     const { A, go, set, read, tips } = world(t);
-    set({ lease: first, slip: hand, slipAfter });
+    set({ lease: first, slip: hand, slipAfter, slipped: true });
     const w = await go();
     assert.deepEqual([w.code, w.state, tips(), read().lease?.claimed_at], [3, 'stopped', [A, A], 7], w.err);
-    assert.doesNotMatch(read().lease.note, /^landing-dev/);
-    if (first || slipAfter) assert.equal(read().lease.note, 'by hand');
+    assert.deepEqual(read().lease, hand, 'nothing of it was changed');
     // A later run leaves it, too.
     assert.deepEqual([(await go()).lane, read().lease.claimed_at], ['held before, and kept', 7]);
   }
+  // Berth itself makes another claim of the one that was held by hand.
+  const { A, go, set, read, tips } = world(t);
+  set({ lease: hand, anew: 9 });
+  const w = await go();
+  assert.deepEqual([w.code, w.state, tips(), read().lease], [3, 'stopped', [A, A], { ...hand, claimed_at: 9 }], w.err);
+});
+
+test('a yes of berth that comes after its time does not undo the loss', async t => {
+  // The clock of this program alone goes on, as after a sleep, just before the answer comes.
+  for (const [jump, ms, env] of [['check', 200_000, { LANDING_DEV_ASK_S: '0.5' }], ['claim', 100_000, { BERTH_PREPUSH_TTL_S: '4' }]]) {
+    const { dir, A, C, go, hook, set, tips } = world(t);
+    const [began, jumped, clock] = ['began', 'jumped', 'clock.mjs'].map(name => join(dir, name));
+    writeFileSync(clock, `import { existsSync } from 'node:fs';\nconst real = Date.now;\nDate.now = () => real() + (existsSync('${jumped}') ? ${ms} : 0);\n`);
+    hook(`: > '${began}'; until [ -e '${jumped}' ]; do sleep 0.02; done; sleep 3`);
+    const w = await go({ env: { NODE_OPTIONS: `--import=${clock}`, ...env }, during: async () => { await until(() => existsSync(began)); set({ jump, jumped }); } });
+    assert.deepEqual([w.code, w.state, tips()], [4, 'not-on-forge', [C, A]], `${jump}: ${w.err}`);
+    assert.match(w.why, jump === 'check' ? /has not said for 120 seconds/ : /heard of no renewal/);
+  }
+});
+
+test('the forge that the checks read is the one that gets the push', async t => {
+  const { A, C, dir, forge, go, repo, tips } = world(t);
+  // A setting of the caller's leads the same address elsewhere, and the checks do not see it.
+  const other = join(dir, 'other.git');
+  cpSync(forge, other, { recursive: true });
+  const config = join(dir, 'gitconfig');
+  writeFileSync(config, `[url "${other}"]\n\tinsteadOf = ${forge}\n`);
+  const w = await go({ env: { GIT_CONFIG_GLOBAL: config } });
+  assert.deepEqual([w.code, w.state, tips(), git(['rev-parse', DEV], { cwd: other }).trim()], [0, 'landed', [C, C], A], w.err);
+  // And one that is another place in each worktree is refused before anything moves.
+  const near = world(t);
+  near.repo.run(['remote', 'set-url', 'origin', '../forge.git']);
+  const x = await near.go();
+  assert.deepEqual([x.code, x.state, near.tips()], [3, 'stopped', [near.A, near.A]], x.err);
+  assert.match(x.why, /another place in another worktree/);
 });
 
 test('a lease that berth holds back at a renewal ends the push at once', async t => {
@@ -712,10 +787,26 @@ test('a program that /proc does not show is ended all the same', async () => {
   syncBuiltinESMExports();
   try {
     const began = Date.now();
+    const slow = start('bash', ['-c', 'trap "" TERM; while :; do sleep 0.1; done'], { env: process.env, timeout: 300 });
     const { status, signal } = await start('sleep', ['30'], { env: process.env, timeout: 300 });
-    assert.deepEqual([status, signal], [null, 'SIGKILL']);
-    assert.ok(Date.now() - began < 10_000);
+    assert.deepEqual([status, signal], [null, 'SIGTERM']);
+    assert.ok(Date.now() - began < 2000, 'it is told at once, and not only when the wait for the others is over');
+    assert.deepEqual([(await slow).status, (await slow).signal], [null, 'SIGKILL']);
   } finally { fs.readFileSync = real; syncBuiltinESMExports(); }
+});
+
+test('a program that cannot be started at all is an answer too', async () => {
+  const r = await start('true', ['x'.repeat(4_000_000)], { env: process.env });
+  assert.equal(r.status, null);
+  assert.match(r.err, /E2BIG/);
+});
+
+test('dev here that left the candidate is no success either when the forge has it', async t => {
+  const { A, C, root, forge, go, hook, tips } = world(t);
+  hook(`git -C '${root}' update-ref ${DEV} ${A}; git --git-dir '${forge}' update-ref ${DEV} ${C}`);
+  const w = await go();
+  assert.deepEqual([w.code, w.state, tips()], [4, 'unknown', [A, C]], w.err);
+  assert.match(w.why, /dev here does not any more/);
 });
 
 test('dev here that left the candidate while the hook ran is not called ahead', async t => {
