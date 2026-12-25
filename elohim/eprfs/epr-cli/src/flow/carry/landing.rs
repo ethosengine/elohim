@@ -3,16 +3,13 @@
 //! The questions are asked in this order, and the first that fails refuses: whether this workspace is
 //! a device at all, whether a stop on peer landing stands or could, whether the lander is admitted and
 //! its records folded whole, whether a permission another device recorded holds ([`super::landing_grant`]),
-//! whether issuer and lander stood already at the commit the landing builds on, whether the receiver's
+//! whether issuer and lander stood already at the commit the landing builds on, whether the lander itself
+//! recorded that it offers exactly this landing ([`super::landing_offer`]), whether the receiver's
 //! own copy of the checks answered yes, and whether every gate those checks name is passed with no red
 //! left ([`super::landing_gates`]).
 //!
 //! Standing is asked twice. The roster of the commit the landing builds on is asked so that a candidate
 //! cannot bring its own lander in, and the roster read now so that a device revoked since is refused.
-//!
-//! What this does not ask: whether the lander itself proposed this candidate. Its name is given with the
-//! question, and where a gate is selected some admitted device signed a pass; a change that selects no
-//! gate carries nobody's signature.
 //!
 //! An admission moves nothing.
 
@@ -23,6 +20,7 @@ use serde::{Deserialize, Serialize};
 
 use super::landing_gates::{every_gate_passes, Gate, Heard, NoPass, Proof};
 use super::landing_grant::{self, Asked, NoGrant};
+use super::landing_offer::{self, NoOffer, Offer};
 use super::update::{no_halt_stands, signer_is_in_view, UpdateReason};
 use super::{admit::stamp, halt};
 
@@ -52,6 +50,10 @@ pub(crate) enum LandingReason {
     StandingUnknown,
     /// Issuer or lander was not admitted there, or the issuer is not admitted now.
     NotStanding,
+    /// No offer of this landing is heard here yet. It may still arrive: ask again.
+    OfferNotSeen,
+    /// Another device than the lander recorded the offer.
+    OfferNotTheLanders,
     /// The checks gave no answer, or answered another question.
     ChecksUnavailable,
     /// A changed path is not on the list of what may land this way.
@@ -204,6 +206,8 @@ pub(crate) struct ReliedOn {
     pub halts: &'static str,
     /// The device whose permission this is.
     pub issuer: String,
+    /// The lander's own record that it offers this landing, by the CID it gave it.
+    pub offer: String,
     /// The names of the checks that passed.
     pub checks: Vec<String>,
     pub gates: Vec<Proof>,
@@ -316,6 +320,27 @@ fn decide(
         refusal(reason, check)
     })?;
     both_stand(&terms.issuer, request)?;
+    let offer = landing_offer::read(
+        records,
+        &Offer {
+            grant: request.grant,
+            git_ref: request.git_ref,
+            predecessor: request.predecessor,
+            candidate: request.candidate,
+        },
+        request.lander,
+        me,
+    )
+    .map_err(|why| match why {
+        NoOffer::NotSeen => refusal(
+            LandingReason::OfferNotSeen,
+            "the lander's offer of this landing is heard here; if it was made, ask again",
+        ),
+        NoOffer::NotTheLanders => refusal(
+            LandingReason::OfferNotTheLanders,
+            "the lander itself recorded the offer",
+        ),
+    })?;
     let (checks, gates) = checks_pass(request)?;
     let gates = every_gate_passes(
         records,
@@ -346,6 +371,7 @@ fn decide(
     Ok(ReliedOn {
         halts: "clear",
         issuer: terms.issuer,
+        offer: offer.to_string(),
         checks,
         gates,
     })
