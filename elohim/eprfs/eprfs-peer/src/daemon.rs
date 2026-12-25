@@ -25,7 +25,8 @@
 //! A device whose records may be incomplete here is marked ([`Channel::doubt`]). It is asked for its
 //! latest head on its own tier, also on a task, and the mark goes only when that head names the root
 //! recorded here ([`Run::ask`], [`Run::answered`]). This device answers the same question with the
-//! head it announced in this run, and with none while it cannot project its log.
+//! head it announced in this run, and with none while it cannot project its log or that log lacks
+//! records it announced.
 //!
 //! The head table is persisted after every change so `epr peer status` and the
 //! steward lease view read what the daemon knows. Nothing here logs a key: the log sink sees
@@ -827,6 +828,7 @@ impl PeerDaemon {
             roster_stamp,
             policy_stamp: None,
             flow_stamp: None,
+            log_lost: false,
             reproject: true,
             retry: ProjectionRetry::default(),
             list_warnings: ListWarnings::default(),
@@ -1303,6 +1305,10 @@ struct Run {
     /// the caller read the rules before this start, and the file may have been replaced or removed.
     policy_stamp: Option<Stamp>,
     flow_stamp: Stamp,
+    /// Whether the flow log lacks a record this device announced. Then this device does not say
+    /// which root is its latest, since a stop on peer landing may be among what it lost. Asked of
+    /// each projection, so it ends as soon as the log or `own_log` is put right.
+    log_lost: bool,
     /// A changed rule or nack set reprojects even when the flow log itself did not move.
     reproject: bool,
     /// The state of the log the last failed projection read, counted once and retried with a
@@ -2259,7 +2265,8 @@ impl Run {
         self.save()?;
         // While the log cannot be projected the root announced is an older one, and this device
         // must not say that it is its latest.
-        if self.channel.table().channel.last_projection_error.is_none() {
+        let projected = self.channel.table().channel.last_projection_error.is_none();
+        if projected && !self.log_lost {
             self.serve_head(Some(head.clone()));
         }
         self.broadcast(&head).await;
@@ -3079,6 +3086,17 @@ impl Run {
                 self.reproject = false;
                 self.retry.succeeded();
                 self.store.install(&tree);
+                let lost = !tree.holds(&self.channel.table().own_log);
+                if lost {
+                    self.serve_head(None);
+                }
+                if lost != std::mem::replace(&mut self.log_lost, lost) {
+                    self.log(if lost {
+                        "the flow log lacks records this device announced: it confirms no root to its siblings until that is put right; `epr flow halts` says how"
+                    } else {
+                        "the flow log holds what this device announced again"
+                    });
+                }
                 self.channel.changed(tree.root().clone(), Instant::now());
                 self.channel
                     .covers(tree.read(), tree.last().map(ToString::to_string));

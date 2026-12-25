@@ -72,7 +72,7 @@ Why this is enough:
 - **The answer is never from before A's present start.** Today it can be: the answered head is filled from heads.json before the log is
   read (P/daemon.rs:618). An older heads.json with a whole log would then confirm a root without the newest stop. So it starts empty,
   and only the first head announced in this run fills it. Until then A answers "no head". It is emptied again while A's last projection has
-  failed, so A does not confirm an old root when it knows that it could not build the new one.
+  failed, so A does not confirm an old root when it knows that it could not build the new one, and while its log lacks records it announced.
 
 ## 3. The rule
 ### State
@@ -238,11 +238,11 @@ Tests, smallest first (each must fail when its line is taken out):
 
 In test 8 the recorded root must stay the same between question and answer, or it passes for another reason. Test 9 starts marked.
 
-**Second landing, before the switch: a sender that knows it lost records does not confirm.** If A is served from another clone, or its log
-was replaced, its latest root truly lacks the old stop, and B says clear. A can see this: `own_log` does not match the log. The projection
-reads all events at the start and at each change, so it can compare there. While they differ, A answers "no head" and B stays marked. When a
-person has followed OWN_LOG_LOST (it removes `own_log`), the check passes again. Do not use the daemon's cached `own_lost`: it is only
-renewed when an index is rebuilt (P/daemon.rs:2911-2921), so A could stay silent after the repair. About 30 lines and 30 of tests.
+**A sender that knows it lost records does not confirm (second landing, before the switch).** If A is served from another clone, or its log
+was replaced, its latest root truly lacks the old stop, and B would say clear. A can see this: `own_log` does not match the log. The
+projection reads all events at the start and at each change, and compares there (`ChannelTree::holds`). While they differ, A answers
+"no head" and B stays marked. When a person has followed OWN_LOG_LOST (it removes `own_log`), the check passes again. The daemon's cached
+`own_lost` is not used: it is only renewed when an index is rebuilt, so A could stay silent after the repair.
 It lasts only while one of the last 1,024 announced roots names the old log, about 21 hours.
 
 ## 7. What stays open

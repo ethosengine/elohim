@@ -29,8 +29,9 @@
 //!
 //! - A device that is only silent blocks nothing. It is named in `notHeard`, and a halt it holds
 //!   takes effect here when it is next heard.
-//! - A device whose own log lost a stop says that its latest root is recorded here, and it is right:
-//!   that root lacks the stop too.
+//! - A device whose own log lost a stop confirms no root while it can see the loss. It cannot when
+//!   its head table was lost too, or since it announced 1,024 more roots; then it confirms a root
+//!   that lacks the stop.
 //! - A head table that was lost, or put back from an older copy, has lost its marks as well.
 //! - An unhalt asks for a terminal and a typed code. A program can drive a terminal, and any program
 //!   that can write the log can append either record, so neither proves that a person acted.
