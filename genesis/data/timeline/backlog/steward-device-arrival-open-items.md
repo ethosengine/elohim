@@ -5625,8 +5625,10 @@ By reading; no test was run for this delta.
 By reading; not run.
 
 - The peer daemon line compares release CIDs on both sides: the CID in the daemon's lease with the head's
-  (`elohim/eprfs/epr-cli/src/device/arrival.rs:1951`). The launcher writes the release CID into that lease
-  (`elohim/eprfs/device-runtime/src/bin_store/launch.rs:476`). So a device that fetched its epr can read `serving at current`.
+  (`elohim/eprfs/epr-cli/src/device/arrival.rs:1951`). The daemon writes that lease itself when it starts
+  (`elohim/eprfs/device-runtime/src/bin_store/launch.rs:324`), with the release CID when its executable is in a verified
+  release of the store (`elohim/eprfs/device-runtime/src/bin_store/mod.rs:547`). So a device that fetched its epr and runs it
+  from the store can read `serving at current`. A standalone `EPR_BIN` candidate still shows its raw byte CID.
 - Remaining: one reading of that line on a device that fetched its epr and restarted its daemon. The other three points were
   not examined.
 
@@ -5646,14 +5648,17 @@ By reading rakia at the pin; its tests were not run and the forge was not asked 
 Written on the ThinkPad, which does not compile. Only `rustfmt` ran; the tests have still to run on another device.
 
 - `EPR_UPDATES_EVERY_S=0` now means that the daemon starts no look (`elohim/eprfs/epr-cli/src/device/updates.rs:1069`).
-  `epr device updates run` still looks. The status line for a stale look names the setting (`updates/report.rs:190`); it cannot
-  see whether the running daemon was started with it. A value that cannot be read still gives the ordinary interval.
+  `epr device updates run` still looks. The cure for a stale look names the setting (`updates/report.rs:190`): `epr device
+  status` and `epr device updates status --json` show it, plain `epr device updates status` does not. It cannot see whether the
+  running daemon was started with it. A value that cannot be read still gives the ordinary interval.
 - A release whose fetch failed waits 15 minutes, then twice as long after each further failure, at most a day
   (`updates.rs:214`). A success of that release, or another newest release, ends the wait. While the newest one waits, the
   next newest is fetched (`updates.rs:787`). The waits are a new field in `updates.json`; its version stays 1, and an older epr
   that writes the file drops them.
-- This also covers the second point of the row of 2026-12-23: the others are not held up, and a refused output is not
-  fetched at each look.
-- A sibling that was only out of reach counts as a failure too, so its release can wait up to a day after it is back. A look
+- This also covers most of the second point of the row of 2026-12-23: another release is not held up, and a refused output is
+  not fetched at each look. Two devices that offer the same release still share one wait, and of the offers this host can run
+  the newer record is always tried first.
+- Every failed try counts, also when the release is not at fault: a sibling out of reach, a full disk or an unreadable store
+  here, or a run whose time ended during the transfer. So a release can wait up to a day after the cause is gone. A look
   started by hand waits as well.
 - Remaining: every other point of both lists.
