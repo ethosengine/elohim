@@ -61,14 +61,24 @@ const no = (why, cure) => end(1, `no: ${[why, cure].filter(Boolean).join('. Next
 function runHook(path, input, claimedAt) {
   return new Promise(done => {
     const said = []; // one for each stream
-    const child = hook = spawn(path, process.argv.slice(2), { env: { ...process.env, LANDING_LANE: claimedAt }, stdio: ['pipe', 'pipe', 'pipe'] });
+    const unstarted = error => no(`the worktree's hook did not start: ${error.message}`, 'Run pnpm install in the worktree, and then the same command again finishes the landing');
+    let child;
+    try {
+      child = spawn(path, process.argv.slice(2), { env: { ...process.env, LANDING_LANE: claimedAt }, stdio: ['pipe', 'pipe', 'pipe'] });
+      if (!child.stdin || !child.stdout || !child.stderr) throw new Error('it has no streams');
+    } catch (error) {
+      child?.on('error', () => {});
+      unstarted(error);
+      return;
+    }
+    hook = child;
     for (const [from, to] of [[child.stdout, process.stdout], [child.stderr, process.stderr]]) {
       const own = said.push('') - 1;
       from.on('data', bytes => { to.write(bytes); said[own] += bytes; });
     }
     child.stdin.on('error', () => {}); // It may end without reading.
     child.stdin.end(input);
-    child.on('error', error => no(`the worktree's hook did not start: ${error.message}`, 'Run pnpm install in the worktree, and then the same command again finishes the landing'));
+    child.on('error', unstarted);
     child.on('close', () => { hook = null; done({ code: child.exitCode ?? 128 + constants.signals[child.signalCode], said: said.join('\n') }); });
     // Something that the hook left running can hold the pipes open.
     child.on('exit', () => setTimeout(() => { child.stdout.destroy(); child.stderr.destroy(); }, 2000).unref());

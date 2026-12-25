@@ -2,7 +2,7 @@
 // `epr` and the hook are small stand-ins that write down when they were asked. brit is the device's own.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import fs, { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import fs, { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
 import { setTimeout as pause } from 'node:timers/promises';
@@ -23,9 +23,11 @@ const [verb, ...args] = process.argv.slice(2);
 const now = Date.now() / 1000;
 let lease = state.lease;
 const end = (code, text) => { if (text) (code ? process.stderr : process.stdout).write(text + '\\n'); process.exit(code); };
+if (verb === 'capabilities' && state.broken) { process.stdout.write('verbs: claim claim-expect who\\n'); end(1, 'berth: it broke'); }
 if (verb === 'capabilities') end(0, 'holder_kinds: grant session\\nverbs: claim ' + (state.old ? '' : 'claim-expect ') + 'who');
 if (verb === 'session-show') { log('berth show'); if (state.slowShow) { save({ slowShow: 0 }); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, state.slowShow); } if (state.blind) end(1, 'berth: the store did not answer'); end(0, JSON.stringify({ mooring: { session: state.forge }, leases: lease?.holder === 'me' ? { 'dev-integration': lease } : {} })); }
 if (verb === 'release') {
+  if (state.keeps) { log('berth release'); end(1, 'berth: the store did not answer'); }
   const mine = lease?.holder === 'me' && lease.claimed_at === Number(args[args.indexOf('--expected-claimed-at') + 1]);
   log('berth release'); if (mine) save({ lease: null }); end(0, 'dev-integration: ' + (mine ? 'released' : 'was not held') + ' by me');
 }
@@ -594,6 +596,39 @@ test('a push that ran without our own hook is on the forge and is not called lan
   assert.match(readFileSync(join(w.root, '.git/landing/settle.log'), 'utf8'), / unconfirmed dev=\w+ tool=brit reason=ungated held=\d+s released=ok\n$/);
 });
 
+test('a push that only notes the first signal, as brit does, sends nothing after a no', async t => {
+  const w = world(t);
+  const [began, sent] = [join(w.dir, 'began'), join(w.dir, 'sent')];
+  onPush(w, `trap 'noted=1' TERM; : > '${began}'; for i in {1..30}; do sleep 0.1; done; : > '${sent}'; /usr/bin/env git --git-dir='${w.forge}' update-ref ${DEV} ${w.C}; exit 0`);
+  const done = await w.go({ during: async child => { await until(() => existsSync(began)); child.kill('SIGINT'); } });
+  // One that was only told to end would have sent by now.
+  await pause(4000);
+  assert.deepEqual([done.code, done.state, w.tips(), existsSync(sent)], [4, 'not-on-forge', [w.C, w.A], false], done.err);
+  assert.match(done.why, /The push was ended by SIGINT/);
+});
+
+test('a worktree that reaches the forge by settings of its own does not push', async t => {
+  for (const [name, value] of [['core.sshCommand', 'ssh -F other'], ['http.proxy', 'http://other:1'], ['remote.origin.proxy', 'http://other:1']]) {
+    const w = world(t);
+    git(['config', 'extensions.worktreeConfig', 'true'], { cwd: w.tree });
+    git(['config', '--worktree', name, value], { cwd: w.tree });
+    const done = await w.go();
+    assert.deepEqual([done.code, done.state, w.tips(), asked(done, 'epr')], [3, 'stopped', [w.A, w.A], 0], `${name}: ${done.err}`);
+    assert.match(done.why, /does not reach the forge by the same settings/);
+  }
+});
+
+test('dev here that left the candidate is no success when the forge got it another way', async t => {
+  const w = world(t);
+  const real = process.env.PATH.split(':').map(dir => join(dir, 'brit')).find(existsSync);
+  const once = join(w.dir, 'once');
+  // Just as the forge is read after the move.
+  w.program(join(w.bin, 'brit'), `#!/bin/bash\ncase " $* " in *' refs ') if [ ! -e '${once}' ] && [ "$(git --git-dir='${w.root}/.git' rev-parse ${DEV})" = ${w.C} ]; then : > '${once}'; git --git-dir='${w.root}/.git' update-ref ${DEV} ${w.A}; git --git-dir='${w.forge}' update-ref ${DEV} ${w.C}; fi;; esac\nexec '${real}' "$@"\n`);
+  const done = await w.go();
+  assert.deepEqual([done.code, done.state, w.tips(), existsSync(once)], [4, 'unknown', [w.A, w.C], true], done.err);
+  assert.match(done.why, /dev here does not any more/);
+});
+
 test('our own hook must be there, or dev does not move', async t => {
   const { A, dir, go, tips } = world(t);
   const own = copyOf(dir);
@@ -711,6 +746,43 @@ test('a renewal that the other devices did not hear of ends no wait for them', a
     set({ silent: false });
   } });
   assert.deepEqual([w.code, w.state, w.lane, tips()], [0, 'landed', 'released', [C, C]], w.err);
+});
+
+test('a first renewal that the other devices did not hear of has to count before anything moves', async t => {
+  const said = [1, 'dev-integration: renewed here, but the other devices were not told'];
+  const lease = { holder: 'me', note: 'by hand', claimed_at: 5, since: Date.now() / 1000, ttl_s: 600 };
+  const env = { BERTH_OVERRIDE_POLL_S: '0.05' };
+  const { A, C, go, set, tips } = world(t);
+  set({ lease, failing: 1, failingAs: said, checks: [[3, 'dev-integration: REFUSED — held by did:key:z/you']] });
+  const no = await go({ env });
+  assert.deepEqual([no.code, no.state, tips()], [3, 'stopped', [A, A]], no.err);
+  set({ lease, failing: 1, failingAs: said, checks: [] });
+  const yes = await go({ env });
+  assert.deepEqual([yes.code, yes.state, tips()], [0, 'landed', [C, C]], yes.err);
+  assert.ok(yes.log.includes('berth check') && yes.log.indexOf('berth check') < yes.log.indexOf('epr flow landing move'), 'berth was asked first');
+});
+
+test('a hand claim that has run out is not taken for one that is held', async t => {
+  const { C, go, set, read, tips } = world(t);
+  set({ lease: { holder: 'me', note: 'by hand', claimed_at: 5, since: 5, ttl_s: 600 } });
+  const w = await go();
+  assert.deepEqual([w.code, w.state, w.lane, read().lease, tips()], [0, 'landed', 'released', null, [C, C]], w.err);
+});
+
+test('a lease that could not be given back is not claimed over', async t => {
+  const { A, C, go, set, read, tips } = world(t);
+  const lease = { holder: 'me', note: `landing-dev ${C}`, claimed_at: 5, since: Date.now() / 1000, ttl_s: 600 };
+  set({ lease, fenced: 5, keeps: true });
+  const w = await go();
+  assert.deepEqual([w.code, w.state, asked(w, 'berth claim'), read().lease, tips()], [3, 'stopped', 1, lease, [A, A]], w.err);
+  assert.match(w.why, /the store did not answer/);
+});
+
+test('a berth that breaks while it names what it can do is not asked for the lane', async t => {
+  const { A, go, set, tips } = world(t);
+  set({ broken: true });
+  const w = await go();
+  assert.deepEqual([w.code, w.state, w.lane, tips()], [3, 'stopped', 'not asked for', [A, A]], w.err);
 });
 
 test('a berth that cannot name the claim it renews is not asked for the lane', async t => {
@@ -952,6 +1024,20 @@ test('our own hook lets nothing out unless all is as it was judged', async t => 
     assert.match(done.why, why, name);
     if (existsSync(join(w.dir, 'other.git'))) assert.equal(git(['rev-parse', DEV], { cwd: join(w.dir, 'other.git') }).trim(), w.A, 'nor to the other one');
   }
+});
+
+test('a hook that cannot be started at all is a no with its cure', async t => {
+  const { A, C, root, tree, forge, bin } = world(t);
+  const file = join(tree, '.husky/_/pre-push');
+  rmSync(file);
+  symlinkSync(file, file); // Node throws for this one, and has an event for one that is missing.
+  const settings = { root, worktree: tree, lander: 'did:key:zL', grant: 'bafyG', predecessor: A, candidate: C, address: forge, claimedAt: '5', yes: 'y' };
+  const child = ours(['origin', forge], { cwd: tree, env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, LANDING_PUSH: JSON.stringify(settings) }, stdio: ['pipe', 'ignore', 'pipe'] });
+  let err = '';
+  child.stderr.on('data', text => { err += text; });
+  child.stdin.end(`${C} ${C} ${DEV} ${A}\n`);
+  assert.equal(await new Promise(done => { child.on('close', done); }), 1);
+  assert.match(err, /no: the worktree's hook did not start: .*ELOOP.*Next: Run pnpm install/);
 });
 
 test('our own hook takes the one line of the candidate and no other', async t => {
