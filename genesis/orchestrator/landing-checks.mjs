@@ -12,7 +12,9 @@
 // Git asks a fresh repository that borrows the objects of `root` and holds none of its refs,
 // configuration or attributes. The compose gate walks files, so the ones it reads are written out there.
 // (Some programs read files of this checkout when they are loaded, .ci-ignore for one: READ_WHEN_LOADED. Only
-// --gates uses what they say. It compares them before it loads any program, and again before the gates' own.)
+// --gates uses what they say. It compares them before it loads any program, and again before the gates' own.
+// What another process changes after a comparison and puts back before the next one is not seen: nothing
+// else may write to this checkout meanwhile.)
 //
 // Whose programs run. This file imports only Node's own modules. Before it loads any other program of
 // genesis/orchestrator it compares every one of them, and itself, with the predecessor's bytes, and
@@ -60,6 +62,7 @@ const REF = 'refs/heads/dev';
 const pass = (cause = '') => ({ status: 'pass', cause });
 const refuse = cause => ({ status: 'refuse', cause });
 const cannot = cause => ({ status: 'cannot-run', cause });
+const absolute = list => String(list ?? '').split(':').filter(isAbsolute); // A relative entry would name a directory of the tree being judged.
 const tail = text => String(text ?? '').trim().split('\n').slice(-3).join(' | ').slice(0, 600);
 
 /** A guard's rows: REFUSED refuses, WARN means the guard did not decide, and no row is a pass. */
@@ -190,6 +193,9 @@ function rustStyle({ hook, predecessor, candidate, repo, spawn }) {
   return cannot(`${tail(r.stdout) || 'the range could not be read'}; the style checker needs cargo and a toolchain, which no commit holds`);
 }
 
+/** What gate-evidence.mjs calls the version of a rustc that ended well and said nothing. */
+const SAID_NOTHING = createHash('sha256').digest('hex');
+
 /** Every program beside this file, and those in `scripts/`. */
 const ownPrograms = () => ['', 'scripts/'].flatMap(dir => readdirSync(join(HERE, dir))
   .filter(file => file.endsWith('.mjs') && !file.endsWith('.test.mjs')).sort().map(file => dir + file));
@@ -200,7 +206,7 @@ export const READ_WHEN_LOADED = Object.freeze(['.ci-ignore', '.gitmodules', `${D
 /** Throws unless each of those programs, and each of `more`, has the predecessor's bytes. It uses nothing but Node and Git. */
 function requireOwnCode({ root, predecessor, more = [] }) {
   if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(String(predecessor))) throw new Error(`not a full commit id: ${predecessor}`);
-  const env = { PATH: process.env.PATH, GIT_NO_REPLACE_OBJECTS: '1', GIT_NO_LAZY_FETCH: '1', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null',
+  const env = { PATH: absolute(process.env.PATH).join(':'), GIT_NO_REPLACE_OBJECTS: '1', GIT_NO_LAZY_FETCH: '1', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null',
     GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'safe.directory', GIT_CONFIG_VALUE_0: '*' };
   const listed = spawnSync('git', ['ls-tree', '-r', '-z', '--full-tree', predecessor, '--', `${DIR}/`, ...more], { cwd: root, env, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
   if (listed.status !== 0) throw new Error(`the predecessor's programs could not be read: ${tail(listed.stderr) || listed.error?.message}`);
@@ -215,8 +221,6 @@ function requireOwnCode({ root, predecessor, more = [] }) {
 
 /** What a check may see of this process: where programs and the device's stores are, and no switch. */
 function checkEnv(base, outer) {
-  // A relative entry would name a directory of the tree being judged.
-  const absolute = list => String(list ?? '').split(':').filter(isAbsolute);
   const env = { ...base, PATH: [...absolute(outer.PATH), ...base.PATH.split(':')].join(':'), PYTHONDONTWRITEBYTECODE: '1' };
   if (absolute(outer.PYTHONPATH).length) env.PYTHONPATH = absolute(outer.PYTHONPATH).join(':');
   if (isAbsolute(outer.RUSTUP_HOME ?? '')) env.RUSTUP_HOME = outer.RUSTUP_HOME;
@@ -357,7 +361,7 @@ async function gatesFor({ root, predecessor, candidate, paths, outer }) {
       const childEnv = gateChildEnv(project, env, repo);
       const evidence = gateKeyMaterial(project, { env: childEnv, root: repo, commit: candidate, cargoEnv: JSON.parse(childEnv.GATE_CARGO_ENV || '{}'), spawn });
       if (!evidence.key) return { unavailable: evidence.line };
-      if (!JSON.parse(evidence.material).rustc) noRust = project.name;
+      if ([null, undefined, '', SAID_NOTHING].includes(JSON.parse(evidence.material).rustc)) noRust = project.name;
       // As gate-runner.mjs asks for what this device's own Task would be keyed on. The same arguments
       // too: landing-checks.test.mjs compares the two lists.
       const cargo = project.run.cargo ?? {};

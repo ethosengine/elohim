@@ -71,17 +71,18 @@
 // `notHeard`. It asks nobody whether the candidate may land: its caller has done that, and holds the
 // exclusive lock of the flow log meanwhile. An epr or a check started here could wait for the lock that
 // the caller holds. So this starts Git and nothing else, and that Git runs no hook and fetches nothing.
-// Hooks in a directory are switched off. A reference-transaction hook that Git's configuration names cannot be,
+// It asks for the version first, before any question about a commit. Hooks in a directory are switched off. A reference-transaction hook that Git's configuration names cannot be,
 // so with one there this refuses; one that is configured after that look is not seen. A Git before 2.45 cannot
 // be told to fetch nothing, so it is refused too. The full form does run the hooks, and takes any Git.
-// A normal stop (SIGTERM) before the commit moves nothing. Afterwards it changes nothing. In both cases
+// A normal stop (SIGTERM) moves nothing when this process has taken it before its last look, right before
+// the commit is sent. One that comes in that last instant, or later, changes nothing. In every case
 // this ends only after its Git has ended, so whoever waited for it finds no lock file, and no move that
 // is still on its way. Do not kill it outright: what Git does then is seen by nobody.
 // A stop in the first moments, before Node runs this file, ends it with no answer and no exit code. No Git
 // was started then, but the caller cannot tell. So no answer always means `unknown`: look at the branch.
 import { spawn, spawnSync } from 'node:child_process';
 import { realpathSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { isAbsolute, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { setImmediate as turn, setTimeout as pause } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
@@ -103,8 +104,12 @@ const QUESTION = ['receiver', 'device', 'grant', 'project', 'closure'];
 const head = text => String(text ?? '').split('\n').filter(line => line.trim()).slice(0, 2).join(' | ').slice(0, 400);
 const parsed = text => { try { return JSON.parse(text); } catch { return null; } };
 
-/** This process's environment without Git's own variables, which a hook that calls this sets, and without a named epr. */
-const cleanEnv = () => ({ ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('GIT_') && name !== 'EPR_BIN')), GIT_NO_REPLACE_OBJECTS: '1' });
+/**
+ * This process's environment without Git's own variables, which a hook that calls this sets, and without a named epr.
+ * A relative entry of PATH is dropped, because it would name a directory of the repository.
+ */
+const cleanEnv = () => ({ ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('GIT_') && name !== 'EPR_BIN')),
+  PATH: String(process.env.PATH ?? '').split(':').filter(isAbsolute).join(':'), GIT_NO_REPLACE_OBJECTS: '1' });
 
 /** One `git update-ref` transaction. If its input ends before `commit`, Git gives it up. `settings` come before the command. */
 function openTransaction(root, env, settings = []) {
@@ -118,8 +123,12 @@ function openTransaction(root, env, settings = []) {
     /** Sends the commands and says whether Git answered exactly these lines. */
     async say(commands, answers) {
       git.stdin.write(`${commands.join('\n')}\n`);
-      for (const answer of answers) if ((await lines.next()).value !== answer) return false;
-      return true;
+      try {
+        for (const answer of answers) if ((await lines.next()).value !== answer) return false;
+        return true;
+      } catch {
+        return false; // The pipe broke. Git's word is lost, and what it did is not known.
+      }
     },
     /** Closes the input, waits for Git, and returns its last words. */
     async end() {
@@ -167,7 +176,7 @@ const runGit = (root, env, ...args) => spawnSync('git', args, { cwd: root, env, 
 /** Why this Git, as it is configured here, could run a hook or fetch in the ref part; or nothing. */
 function unfitGit(root, env) {
   const { stdout: version } = runGit(root, env, 'version');
-  const [, major, minor] = /^git version (\d+)\.(\d+)/.exec(version) ?? [];
+  const [, major, minor] = /^git version (\d+)\.(\d+)(?![^.\s])/.exec(version) ?? [];
   if (!(major > 2 || (major === '2' && minor >= 45))) return `Git 2.45 or later is needed, and this one says: ${head(version) || 'nothing'}`;
   const events = runGit(root, env, 'config', '-z', '--get-regexp', String.raw`^hook\..*\.event$`);
   if (events.status === 1) return; // Git's word for none.
@@ -193,7 +202,7 @@ function refMove({ root, env, result }) {
     const r = runGit(root, env, 'for-each-ref', '--format=%(refname)%00%(objectname)%00%(symref)%00%(worktreepath)', ref, 'refs/heads/*');
     const refs = r.stdout?.split('\n').map(line => line.split('\0')) ?? [];
     const [name, tip, target, worktree] = refs.find(([name]) => name === ref) ?? [];
-    const shared = refs.find(([name, , target]) => target === ref && NOT_YET.test(name))?.[0];
+    const shared = refs.find(([name, , target]) => target?.toLowerCase() === ref.toLowerCase() && NOT_YET.test(name))?.[0];
     result.tip = null;
     if (r.status !== 0 || !name) return `the branch could not be read, or is not there: ${head(r.stderr) || ref}`;
     result.tip = tip;
@@ -256,10 +265,13 @@ function refMove({ root, env, result }) {
 export async function moveRef({ root, ref, predecessor, candidate, stop }) {
   const env = { ...cleanEnv(), GIT_NO_LAZY_FETCH: '1' };
   const branch = refMove({ root, env, result: { state: 'refused', moved: false, ref, predecessor, candidate, tip: null } });
-  const early = branch.named() ?? branch.ready();
-  if (early) return early;
+  const misnamed = branch.named();
+  if (misnamed) return misnamed;
+  // Before the first question about a commit: an older Git would fetch one that is missing.
   const unfit = unfitGit(root, env);
   if (unfit) return branch.refuse(unfit);
+  const early = branch.ready();
+  if (early) return early;
   // A hook could wait for the lock that the caller holds, and nothing here could end that.
   const change = openTransaction(root, env, ['-c', 'core.hooksPath=/dev/null']);
   try {

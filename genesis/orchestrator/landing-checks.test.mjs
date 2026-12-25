@@ -88,6 +88,17 @@ test('a pair that changes anything else stops at that row, and nothing runs for 
   assert.equal(cli(base, repo.commit(base, changes)).status, 3);
 });
 
+test('a program in the tree being judged is not taken for git by a relative PATH', async t => {
+  const { dir, repo, base } = world(t);
+  const ran = join(dir, 'ran');
+  mkdirSync(join(repo.dir, 'tools'), { recursive: true });
+  writeFileSync(join(repo.dir, 'tools/git'), `#!/bin/sh\n: > '${ran}'\nexit 1\n`, { mode: 0o755 });
+  const r = spawnSync(process.execPath, [join(HERE, 'landing-checks.mjs'), '--root', repo.dir, base, repo.commit(base, { [`${BACKLOG}plain.md`]: 'x\n' })],
+    { encoding: 'utf8', env: { ...process.env, PATH: `tools:.:${process.env.PATH}` } });
+  // It gets as far as the hook's text, which is not the reviewed one here.
+  assert.deepEqual([JSON.parse(r.stdout).rows?.[0].status, existsSync(ran)], ['pass', false], r.stdout);
+});
+
 test('each check refuses what it is for, or says that it cannot answer', async t => {
   const { repo, base, ask } = world(t);
   const plain = { [`${BACKLOG}plain.md`]: 'x\n' };
@@ -336,6 +347,7 @@ if (argv[1] === 'source-root') {
 `;
 /** Without the file `no-rust` there is a Rust. With it there is one only for a caller that says where: an absolute RUSTUP_HOME. */
 const RUSTC = `#!/bin/sh
+[ ! -e "\${0%/*}/silent-rust" ] || exit 0
 [ ! -e "\${0%/*}/no-rust" ] || [ -n "$RUSTUP_HOME" ] || exit 1
 echo 'rustc 1.0.0'
 `;
@@ -529,6 +541,10 @@ test('--gates: a closure without a Rust version is no answer, and RUSTUP_HOME sa
   const why = /^the closure of orchestrator cannot be said: no Rust version here\./;
   await assert.rejects(gates(changes), error => why.test(error.message));
   await assert.rejects(gates(changes, { env: { RUSTUP_HOME: 'genesis/rust' } }), error => why.test(error.message), 'a relative one could lie in the candidate');
+  // One that ends well and says nothing is no version either.
+  writeFileSync(join(bin, 'silent-rust'), '');
+  await assert.rejects(gates(changes, { env: { RUSTUP_HOME: '/opt/rust' } }), error => why.test(error.message));
+  rmSync(join(bin, 'silent-rust'));
   const r = spawnSync(process.execPath, [join(HERE, 'landing-checks.mjs'), '--root', repo.dir, '--gates', base, repo.commit(base, changes)],
     { encoding: 'utf8', env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, ARK_BIN: join(bin, 'ark'), RUSTUP_HOME: '' } });
   assert.deepEqual([r.status, why.test(JSON.parse(r.stdout).error)], [2, true]);

@@ -657,6 +657,40 @@ kill -9 $$; exit; fi`);
   assert.deepEqual([r.status, unknown.state, unknown.moved, unknown.tip], [4, 'unknown', null, C]);
 });
 
+test('a pipe from Git that breaks after the commit was sent is a lost word, and never a refusal', async t => {
+  const { dir, A, B, C, at, refOnly, tip, gitAfter } = world(t);
+  // The program's own reading fails: as Git's last word arrives, the stream gives an error in its place.
+  writeFileSync(join(dir, 'broken.mjs'), `import cp from 'node:child_process';
+import { syncBuiltinESMExports } from 'node:module';
+const { spawn } = cp;
+cp.spawn = (...args) => {
+  const child = spawn(...args), { push } = child.stdout;
+  child.stdout.push = data => (String(data).includes('commit: ok') ? (child.stdout.destroy(new Error('read ECONNRESET')), false) : push.call(child.stdout, data));
+  return child;
+};
+syncBuiltinESMExports();
+`);
+  const run = () => { const r = spawnSync(process.execPath, ['--import', join(dir, 'broken.mjs'), ...refOnly()], { encoding: 'utf8' }); return [r.status, JSON.parse(r.stdout)]; };
+  const [code, there] = run();
+  assert.deepEqual([code, there.state, there.moved, there.tip, tip()], [0, 'already-there', null, B, B]);
+  at(A);
+  // Somebody has moved it on when it is read again.
+  gitAfter(`if [ "$1" = for-each-ref ] && [ "$("$real" rev-parse ${REF})" = ${B} ]; then "$real" -c core.hooksPath=/dev/null update-ref ${REF} ${C}; fi`);
+  const [other, unknown] = run();
+  assert.deepEqual([other, unknown.state, unknown.moved, unknown.tip], [4, 'unknown', null, C]);
+});
+
+test('a program in the repository is not taken for git or epr by a relative PATH', async t => {
+  const { repo, A, B, at, alone, land, dir } = world(t);
+  const ran = join(dir, 'ran');
+  mkdirSync(join(repo.dir, 'tools'));
+  for (const name of ['git', 'epr']) writeFileSync(join(repo.dir, 'tools', name), `#!/bin/sh\n: > '${ran}'\nexit 1\n`, { mode: 0o755 });
+  process.env.PATH = `tools:.:${process.env.PATH}`; // world() puts the old one back.
+  assert.equal((await alone()).state, 'moved');
+  spawnSync('sh', ['-c', `cd '${dir}' && ${realGit} -C '${repo.dir}' update-ref ${REF} ${A}`]);
+  assert.deepEqual([(await land()).tip, existsSync(ran)], [B, false]);
+});
+
 test('the ref part alone runs no hook and fetches nothing', async t => {
   const { dir, repo, A, B, at, alone, land } = world(t);
   // Either one could wait for the lock that the caller holds.
@@ -680,12 +714,15 @@ test('the ref part alone runs no hook and fetches nothing', async t => {
 
 test('the ref part alone refuses a Git that could run a hook or fetch all the same, and opens no transaction', async t => {
   const { dir, repo, A, B, at, alone, land, tip, gitAfter } = world(t);
-  const opened = join(dir, 'opened');
-  const seen = `case " $* " in *' update-ref '*) : > '${opened}' ;; esac\n`;
-  const no = async (why, body = '') => {
+  const [opened, started] = [join(dir, 'opened'), join(dir, 'started')];
+  const seen = `echo "$1" >> '${started}'\ncase " $* " in *' update-ref '*) : > '${opened}' ;; esac\n`;
+  const no = async (why, body = '', ...before) => {
     gitAfter(seen + body);
+    rmSync(started, { force: true });
     const answer = await alone();
-    assert.deepEqual([answer.state, answer.moved, answer.tip, tip(), existsSync(opened)], ['refused', false, A, A, false], String(why));
+    // Nothing about a commit is asked before the refusal, or an old Git would fetch a missing one.
+    assert.deepEqual(readFileSync(started, 'utf8').trim().split('\n'), ['version', ...before]);
+    assert.deepEqual([answer.state, answer.moved, answer.tip, tip(), existsSync(opened)], ['refused', false, null, A, false], String(why));
     assert.match(answer.why, why);
   };
   const yes = async (body = '', move = alone) => {
@@ -695,17 +732,18 @@ test('the ref part alone refuses a Git that could run a hook or fetch all the sa
     at(A);
   };
   const says = text => `[ "$1" = version ] && { echo '${text}'; exit; }`;
-  for (const old of ['git version 2.44.4', 'git version 1.99.0', 'git version', 'other 2.53.0', '']) await no(/^Git 2\.45 or later is needed/, says(old));
+  for (const old of ['git version 2.44.4', 'git version 1.99.0', 'git version 2.45xyz', 'git version', 'other 2.53.0', '']) await no(/^Git 2\.45 or later is needed/, says(old));
   for (const fit of ['git version 2.45.0', 'git version 2.53.0.windows.1', 'git version 3.0.0']) await yes(says(fit));
   await yes(says('git version 2.44.4'), land);
-  await no(/^Git's configuration could not be read: no such luck$/, `[ "$1" = config ] && { echo 'no such luck' >&2; exit 3; }`);
+  await no(/^Git's configuration could not be read: no such luck$/, `[ "$1" = config ] && { echo 'no such luck' >&2; exit 3; }`, 'config');
   // This Git knows nothing of such hooks. One from 2.54 on runs them, whatever core.hooksPath says.
   repo.run(['config', 'hook.push.event', 'pre-push']);
+  repo.run(['config', 'hook.push.command', 'true']);
   repo.run(['config', 'hook.Wait.command', 'true']);
   await yes();
   repo.run(['config', 'hook.Wait.event', 'pre-push']);
   repo.run(['config', '--add', 'hook.Wait.event', 'reference-transaction']);
-  await no(/^Git's configuration names a hook that would run in the move: hook\.Wait\.event$/);
+  await no(/^Git's configuration names a hook that would run in the move: hook\.Wait\.event$/, '', 'config');
   await yes('', land);
   assert.equal(repo.run(['rev-parse', B]), B);
 });
@@ -768,6 +806,12 @@ test('a branch that dev or main is a link to is not moved', async t => {
     assert.deepEqual([(await land()).state, (await alone()).state], ['already-there', 'already-there'], 'nothing would move');
     repo.run(['symbolic-ref', '--delete', name]);
   }
+  // Where a disk does not tell case apart, a link to another spelling is a link to this branch. Here both spellings exist.
+  at(A);
+  at(A, REF.toUpperCase().replace('REFS/HEADS', 'refs/heads'));
+  repo.run(['symbolic-ref', 'refs/heads/dev', REF.toUpperCase().replace('REFS/HEADS', 'refs/heads')]);
+  await refused(/^refs\/heads\/dev is a link to this branch/);
+  repo.run(['symbolic-ref', '-d', 'refs/heads/dev']);
   // A name below them is another branch, and so is a link with another name.
   for (const name of ['refs/heads/dev/topic', 'refs/heads/develop']) repo.run(['symbolic-ref', name, REF]);
   for (const move of [land, alone]) {
