@@ -1,3 +1,4 @@
+# A throwaway line for one measurement on Shem. This branch never lands.
 @devflow @local @act:host @concern:push-gate-pays-once @build-forecast
 Feature: See distributed verification opportunities before pushing
   Scenario: An idle developer hears about a long gate once
