@@ -15,16 +15,26 @@
 // predecessor this repository does not hold. Neither forces, deletes, or moves a branch of this
 // repository.
 //
-// While the forge is unreachable no candidate travels. Devices do not yet hand each other commits.
-// The branches stay on the forge until someone deletes them.
+// While the forge is unreachable, the same commit goes by file, and any way of handing over a file
+// will do, because the receiver asks for the exact commit id:
+//
+//   pack    on the offering device: write a Git bundle of what follows the predecessor. It keeps the
+//           candidate under the same refs/landing/candidate/ name, because a bundle carries refs.
+//   unpack  on a judging device: read the bundle, and keep the commit as `take` does.
+//
+// Whether the predecessor is still the tip of the receiver's branch is asked by the landing itself.
+// The branches stay on the forge, and the kept refs on the devices, until someone deletes them.
 //
 // By hand: node genesis/orchestrator/landing-candidate.mjs [--root <repo>] put|take <remote> <predecessor> <candidate>
-// prints one JSON object: { act, remote, ref, predecessor, candidate, state, held?, why? }. Exit 0:
-// `here`, `published` or `already-there`. 3: `stopped`. Nothing calls this by default.
-import { realpathSync } from 'node:fs';
+//          node genesis/orchestrator/landing-candidate.mjs [--root <repo>] pack|unpack <file> <predecessor> <candidate>
+// prints one JSON object: { act, remote or file, predecessor, candidate, state, ref?, held?, why? }.
+// Exit 0: `here`, `published`, `already-there` or `packed`. 3: `stopped`. Nothing calls this by default.
+import { spawnSync } from 'node:child_process';
+import { existsSync, realpathSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { britRunner } from './landing-mirror.mjs';
+import { gitEnv } from './suite-inventory.mjs';
 
 const OID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const line = text => String(text ?? '').trim().split('\n').filter(Boolean).slice(-2).join(' | ').slice(0, 400);
@@ -32,15 +42,17 @@ const line = text => String(text ?? '').trim().split('\n').filter(Boolean).slice
 export const forgeRef = candidate => `refs/heads/self/landing-${candidate}`;
 export const heldRef = candidate => `refs/landing/candidate/${candidate}`;
 
-export function carryCandidate({ act, root, remote, predecessor, candidate, run = britRunner(root) }) {
-  const base = { act, remote, predecessor, candidate };
+export function carryCandidate({ act, root, remote, predecessor, candidate, file, run = britRunner(root) }) {
+  const byFile = ['pack', 'unpack'].includes(act);
+  const base = { act, ...(byFile ? { file } : { remote }), predecessor, candidate };
   const stop = why => ({ ...base, state: 'stopped', why });
-  if (!['put', 'take'].includes(act)) return stop('say put or take');
-  if (!remote || remote.startsWith('-')) return stop('name one remote');
+  if (!byFile && !['put', 'take'].includes(act)) return stop('say put, take, pack or unpack');
+  if (byFile && !file) return stop('name one file');
+  if (!byFile && (!remote || remote.startsWith('-'))) return stop('name one remote');
   if (![predecessor, candidate].every(oid => OID.test(oid ?? ''))) return stop('name the predecessor and the candidate by their full commit ids');
   if (predecessor === candidate) return stop('the candidate is the predecessor, so there is nothing to land');
   const ref = forgeRef(candidate);
-  base.ref = ref;
+  if (!byFile) base.ref = ref;
 
   const commitAt = name => { const r = run(['rev-parse', '--verify', `${name}^{commit}`]); return r.status === 0 ? r.stdout.trim() : null; };
   /** Why the candidate, held here, is not a landing on the predecessor, or null. */
@@ -78,7 +90,28 @@ export function carryCandidate({ act, root, remote, predecessor, candidate, run 
   }
 
   const held = heldRef(candidate);
-  if (commitAt(held) !== candidate) {
+  // brit has no bundle verb.
+  const bundle = (...args) => spawnSync('git', args, { cwd: root, encoding: 'utf8', timeout: 600_000, env: gitEnv() });
+  const failure = r => r.error?.message ?? line(r.stderr);
+
+  if (act === 'pack') {
+    if (commitAt(candidate) !== candidate) return stop('this repository does not hold the candidate');
+    const why = unfit();
+    if (why) return stop(why);
+    if (existsSync(file)) return stop('the file is there already, and nothing is overwritten');
+    const kept = bundle('update-ref', held, candidate);
+    if (kept.status !== 0) return stop(`the candidate could not be kept: ${failure(kept)}`);
+    const made = bundle('bundle', 'create', '--quiet', resolve(file), `^${predecessor}`, held);
+    return made.status === 0 ? { ...base, held, state: 'packed' } : stop(`the bundle was not made: ${failure(made)}`);
+  }
+  if (act === 'unpack' && commitAt(held) !== candidate) {
+    const listed = bundle('bundle', 'list-heads', resolve(file));
+    if (listed.status !== 0) return stop(`the file is not a bundle that can be read: ${failure(listed)}`);
+    if (listed.stdout.trim() !== `${candidate} ${held}`) return stop('the bundle does not carry this candidate, and it alone');
+    const read = bundle('-c', 'fetch.fsckObjects=true', 'fetch', '--quiet', '--no-tags', '--no-write-fetch-head', resolve(file), `${held}:${held}`);
+    if (commitAt(held) !== candidate) return stop(`the candidate did not arrive: ${failure(read)}`);
+  }
+  if (act === 'take' && commitAt(held) !== candidate) {
     const there = readForge();
     if (there.why) return stop(there.why);
     if (!there.tip) return stop('the forge holds no such branch: the offering device has not published it');
@@ -95,10 +128,10 @@ export function carryCandidate({ act, root, remote, predecessor, candidate, run 
 if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
   const args = process.argv.slice(2);
   const root = resolve(args[0] === '--root' ? args.splice(0, 2)[1] ?? '' : resolve(import.meta.dirname, '../..'));
-  const [act, remote, predecessor, candidate] = args;
+  const [act, where, predecessor, candidate] = args;
   const answer = args.length === 4
-    ? carryCandidate({ act, root, remote, predecessor, candidate })
-    : { state: 'stopped', why: 'usage: landing-candidate.mjs [--root <repo>] put|take <remote> <predecessor> <candidate>' };
+    ? carryCandidate({ act, root, remote: where, file: where, predecessor, candidate })
+    : { state: 'stopped', why: 'usage: landing-candidate.mjs [--root <repo>] put|take <remote> or pack|unpack <file>, then <predecessor> <candidate>' };
   process.stdout.write(`${JSON.stringify(answer)}\n`);
   process.exitCode = answer.state === 'stopped' ? 3 : 0;
 }

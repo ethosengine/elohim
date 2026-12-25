@@ -1,7 +1,7 @@
 // Every repository here is a throwaway one: an offering device, a judging device and a bare forge.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { carryCandidate, forgeRef, heldRef } from './landing-candidate.mjs';
@@ -25,9 +25,9 @@ function world(t) {
   git(['clone', '-q', '--template=', forge, there], { cwd: dir });
   const refs = where => git(['for-each-ref', '--format=%(refname) %(objectname)'], { cwd: where }).trim().split('\n');
   const own = where => refs(where).filter(ref => !ref.startsWith('refs/remotes/'));
-  const go = (act, options = {}) => carryCandidate({ act, root: act === 'put' ? here : there, remote: 'origin', predecessor: A, candidate: C, ...options });
+  const go = (act, options = {}) => carryCandidate({ act, root: ['put', 'pack'].includes(act) ? here : there, remote: 'origin', predecessor: A, candidate: C, ...options });
   const setForge = (ref, oid) => git(['update-ref', ref, oid], { cwd: forge });
-  return { A, B, C, S, here, there, forge, refs, own, go, setForge };
+  return { A, B, C, S, dir, here, there, forge, refs, own, go, setForge };
 }
 
 test('a candidate is published once, taken and held, and no branch of either device moves', t => {
@@ -89,6 +89,34 @@ test('a candidate beside its predecessor is not published, and not called ready 
   go('put');
   go('take');
   assert.match(go('take', { predecessor: B, candidate: S }).why, /does not descend/);
+});
+
+test('a candidate goes by file while the forge is not asked at all', t => {
+  const { A, C, dir, here, there, own, go } = world(t);
+  const file = join(dir, 'candidate.bundle');
+  const before = own(there);
+  const offline = where => args => (['push', 'fetch', 'remote'].some(verb => args.includes(verb)) ? assert.fail(`asked the forge: ${args}`) : britRunner(where)(args));
+  assert.equal(go('pack', { file, run: offline(here) }).state, 'packed');
+  assert.match(go('pack', { file }).why, /nothing is overwritten/);
+  const w = go('unpack', { file, run: offline(there) });
+  assert.deepEqual([w.state, w.held], ['here', heldRef(C)]);
+  assert.deepEqual(own(there), [...before, `${heldRef(C)} ${C}`]);
+  assert.match(go('unpack', { file, predecessor: C, candidate: A }).why, /does not carry this candidate/);
+});
+
+test('a bundle of another commit, a damaged one and one whose predecessor is not held bring nothing', t => {
+  const { A, B, C, S, dir, there, own, go } = world(t);
+  const [other, damaged, ahead] = ['other', 'damaged', 'ahead'].map(name => join(dir, name));
+  const before = own(there);
+  assert.equal(go('pack', { file: other, candidate: S }).state, 'packed');
+  assert.match(go('unpack', { file: other }).why, /does not carry this candidate/);
+  writeFileSync(damaged, `# v2 git bundle\n-${A} \n${C} ${heldRef(C)}\n\nPACK is not here`);
+  assert.match(go('unpack', { file: damaged }).why, /did not arrive/);
+  assert.match(go('unpack', { file: join(dir, 'absent') }).why, /cannot be read|can be read/);
+  assert.equal(go('pack', { file: ahead, predecessor: B }).state, 'packed');
+  assert.match(go('unpack', { file: ahead, predecessor: B }).why, /did not arrive/);
+  assert.match(go('pack', { file: join(dir, 'beside'), predecessor: B, candidate: S }).why, /does not descend/);
+  assert.deepEqual(own(there), before);
 });
 
 test('a forge that cannot be read and a push that fails stop it', t => {
