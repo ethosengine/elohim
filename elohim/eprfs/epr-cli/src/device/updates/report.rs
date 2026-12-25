@@ -187,7 +187,8 @@ pub(super) fn say(
         return unknown(
             format!("could not look lately; last look: {last}"),
             detail,
-            "epr peer serve looks about every 15 minutes",
+            "epr peer serve looks about every 15 minutes, and never when it was started with \
+             EPR_UPDATES_EVERY_S=0",
         );
     }
     Said {

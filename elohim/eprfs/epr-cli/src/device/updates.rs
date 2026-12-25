@@ -8,7 +8,7 @@ use super::arrival_work;
 use crate::bin::sibling::{self, Judges, Offer};
 use crate::peer::SiblingArtifact;
 use ark_core::declaration::{Follow, FollowMode};
-use chrono::{SecondsFormat, Utc};
+use chrono::{DateTime, SecondsFormat, Utc};
 use elohim_device_runtime::bin_store::{
     CommandSpec, Registry, Release, Runner, Store, SystemRunner,
 };
@@ -33,9 +33,12 @@ const VERSION: u32 = 1;
 /// Held for a whole run, so two updaters never work at once. `worker.lock` is a session start's
 /// too, so a run only looks whether that one is free.
 const UPDATES_LOCK: &str = "updates.lock";
-/// Seconds between looks, for a test or a live check.
+/// Seconds between looks, read when the daemon starts. 0 turns the unattended look off; `epr
+/// device updates run` still looks. A value that is no number of seconds is not read.
 const EVERY_ENV: &str = "EPR_UPDATES_EVERY_S";
 const EVERY: Duration = Duration::from_secs(15 * 60);
+/// The longest wait before a release whose fetch keeps failing is fetched again.
+const LONGEST_WAIT: Duration = Duration::from_secs(24 * 60 * 60);
 /// The daemon kills a run that lasts longer than this.
 const RUN_LIMIT: Duration = Duration::from_secs(10 * 60);
 /// A run ends itself before that, so one whose daemon is gone does not hold the lock.
@@ -68,6 +71,9 @@ struct Record {
     fetching: Option<Process>,
     /// By tool, from the last look that finished.
     tools: Tools,
+    /// By tool. An epr that does not know this leaves it out, and then nothing waits.
+    #[serde(default)]
+    failing: Waits,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -145,6 +151,74 @@ struct Build {
     commit: String,
     /// The device that offered it.
     device: Option<String>,
+}
+
+/// The releases of one tool whose last fetch failed, while `newest` is the newest one offered.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Failing {
+    newest: Option<String>,
+    releases: BTreeMap<String, Failures>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Failures {
+    /// How many in a row.
+    count: u32,
+    last: String,
+    why: String,
+}
+
+impl Failing {
+    /// Why `release` is not fetched at `now`, when its wait has not passed.
+    fn waits(&self, newest: Option<&Build>, release: &str, now: DateTime<Utc>) -> Option<String> {
+        if self.newest.as_deref() != newest.map(|build| build.release.as_str()) {
+            return None;
+        }
+        let failures = self.releases.get(release)?;
+        let last = DateTime::parse_from_rfc3339(&failures.last)
+            .ok()?
+            .with_timezone(&Utc);
+        let next = last + wait_after(failures.count);
+        // A clock that was set back does not make the wait longer.
+        (last..next).contains(&now).then(|| {
+            format!(
+                "the fetch of {release} failed {} time(s) in a row, and it is not tried again \
+                 before {}: {}",
+                failures.count,
+                stamp(next),
+                failures.why
+            )
+        })
+    }
+
+    fn ended(&mut self, draw: &Draw, fetched: &Result<Build, String>, now: DateTime<Utc>) {
+        let Err(why) = fetched else {
+            self.releases.remove(&draw.release);
+            return;
+        };
+        let newest = draw.tool.newest.as_ref().map(|build| build.release.clone());
+        if self.newest != newest {
+            self.newest = newest;
+            self.releases.clear();
+        }
+        let failures = self.releases.entry(draw.release.clone()).or_default();
+        failures.count = failures.count.saturating_add(1);
+        failures.last = stamp(now);
+        failures.why.clone_from(why);
+    }
+}
+
+/// The ordinary interval after one failure, and twice as long after each further one.
+fn wait_after(failures: u32) -> Duration {
+    EVERY
+        .saturating_mul(2_u32.saturating_pow(failures.saturating_sub(1)))
+        .min(LONGEST_WAIT)
+}
+
+fn stamp(time: DateTime<Utc>) -> String {
+    time.to_rfc3339_opts(SecondsFormat::Secs, true)
 }
 
 impl Tool {
@@ -245,7 +319,7 @@ fn look_and_record(root: &Path, dir: &Path, until: Instant) -> Result<String, St
     let Some(_only) = locked(UPDATES_LOCK)? else {
         return Ok("skipped: another look is running".into());
     };
-    let now = || Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true);
+    let now = || stamp(Utc::now());
     // Whatever this run does not learn stays as the last finished look left it.
     let mut record = match read(dir) {
         Ok(record) => record.unwrap_or_default(),
@@ -257,15 +331,16 @@ fn look_and_record(root: &Path, dir: &Path, until: Instant) -> Result<String, St
     // Only whether a tool is being installed now. A session start that finds this lock held
     // follows nothing, so it is let go before anything is read.
     let installing = || locked(arrival_work::WORKER_LOCK).map(|free| free.is_none());
-    let said = match look(root, &installing) {
+    let said = match look(root, &installing, record.failing.clone()) {
         Ok(None) => Ok("skipped: this device is installing a tool; next time".into()),
         Ok(Some(look)) => {
             record.looked_at = Some(now());
             record.could_not_look = None;
             record.fetching = Process::this();
             // Before any byte moves, so a run that dies while fetching leaves what is newer.
-            look.fetch(until, &mut |tools| {
+            look.fetch(until, &mut |tools, failing| {
                 record.tools.clone_from(tools);
+                record.failing.clone_from(failing);
                 write(dir, &record)
             })?;
             record.fetching = None;
@@ -340,6 +415,8 @@ fn read(dir: &Path) -> Result<Option<Record>, Unread> {
 
 /// The followed tools by name.
 type Tools = BTreeMap<String, Tool>;
+/// The followed tools with a release that waits before it is fetched again, by name.
+type Waits = BTreeMap<String, Failing>;
 
 /// What was chosen for every followed tool, and what is still to be fetched.
 struct Look {
@@ -347,12 +424,14 @@ struct Look {
     registry: Registry,
     tools: Tools,
     draws: Vec<(String, Draw)>,
+    failing: Waits,
 }
 
 /// Look at every followed tool. `Ok(None)` when a tool is being installed.
 fn look(
     root: &Path,
     installing: &dyn Fn() -> Result<bool, String>,
+    failing: Waits,
 ) -> Result<Option<Look>, String> {
     let repo = crate::git::main_checkout(root)?;
     if !repo.join(".git").exists() {
@@ -375,6 +454,7 @@ fn look(
     let rosters = Rosters::read(&repo, &reference, &found.served_root)?;
     let mut tools = BTreeMap::new();
     let mut draws = Vec::new();
+    let none = Failing::default();
     for follow in &manifest.follows {
         let Some(name) = follow.channel.strip_prefix("bin:") else {
             continue;
@@ -392,6 +472,8 @@ fn look(
                     me: &found.device,
                     admits: &|device| rosters.published.admits_device(device),
                     not_run: &sibling::not_run_dir(name)?,
+                    failing: failing.get(name).unwrap_or(&none),
+                    now: Utc::now(),
                 };
                 sibling::on_this_device(&repo, name, |judges| choose(&offered, judges))?
             },
@@ -417,6 +499,7 @@ fn look(
         registry,
         tools,
         draws,
+        failing,
     }))
 }
 
@@ -426,13 +509,15 @@ impl Look {
     fn fetch(
         mut self,
         until: Instant,
-        save: &mut dyn FnMut(&Tools) -> Result<(), String>,
+        save: &mut dyn FnMut(&Tools, &Waits) -> Result<(), String>,
     ) -> Result<(), String> {
         for (name, draw) in self.draws {
             if let Some(tool) = self.tools.get_mut(&name) {
                 tool.draw = Some(Step::Started);
             }
-            save(&self.tools)?;
+            save(&self.tools, &self.failing)?;
+            // With no time left nothing is asked for, which says nothing about the release.
+            let tried = Instant::now() < until;
             let fetched = open(&self.registry, &name).and_then(|store| {
                 let incoming = incoming()?;
                 let bounded = |output: &str, dest: &Path| {
@@ -452,11 +537,15 @@ impl Look {
                     fetch(&store, &incoming, &not_run, &draw, &judges)
                 })?
             });
+            if tried {
+                let failing = self.failing.entry(name.clone()).or_default();
+                failing.ended(&draw, &fetched, Utc::now());
+            }
             if let Some(tool) = self.tools.get_mut(&name) {
                 draw.ended(tool, fetched);
             }
         }
-        save(&self.tools)?;
+        save(&self.tools, &self.failing)?;
         for (name, tool) in &self.tools {
             let removed = sibling::not_run_dir(name).and_then(|dir| keep_what_is_named(&dir, tool));
             if let Err(why) = removed {
@@ -539,6 +628,9 @@ struct Offered<'a> {
     admits: &'a dyn Fn(&str) -> bool,
     /// See [`sibling::not_run_dir`].
     not_run: &'a Path,
+    /// This tool's releases that wait before they are fetched again.
+    failing: &'a Failing,
+    now: DateTime<Utc>,
 }
 
 enum Choice {
@@ -550,6 +642,8 @@ enum Choice {
 struct Draw {
     tool: Tool,
     commit: String,
+    /// The one of `offers` that is fetched: the first this host can run.
+    release: String,
     offers: Vec<Offer>,
     /// The size its device recorded for each output.
     sizes: BTreeMap<String, u64>,
@@ -648,7 +742,7 @@ fn choose(offered: &Offered<'_>, judges: &Judges<'_>) -> Result<Choice, String> 
             .iter()
             .filter(|release| built_from(release, commit) && store.verified(&release.cid))
             .collect();
-        let offers = sibling::offers(&rows, offered.me, commit, offered.bins);
+        let mut offers = sibling::offers(&rows, offered.me, commit, offered.bins);
         // The installed bytes were also built from this commit, so nothing below it is newer. An
         // admitted device that lies about this can only delay an update.
         if here.iter().any(|release| release.cid == current)
@@ -689,19 +783,28 @@ fn choose(offered: &Offered<'_>, judges: &Judges<'_>) -> Result<Choice, String> 
         if tool.fetched.is_some() {
             break;
         }
-        let unmet: Vec<String> = offers
+        // One that waits holds up no other: the next newest is judged in its place.
+        offers.retain(|offer| {
+            let waits = offered
+                .failing
+                .waits(tool.newest.as_ref(), &offer.release, offered.now);
+            let is_due = waits.is_none();
+            gaps.extend(waits);
+            is_due
+        });
+        let judge = |offer: &Offer| sibling::admissible(offer, judges.payload_format, judges.admit);
+        let runs_here = offers
             .iter()
-            .filter_map(|offer| {
-                sibling::admissible(offer, judges.payload_format, judges.admit).err()
-            })
-            .collect();
-        if unmet.len() < offers.len() {
+            .find(|offer| judge(offer).is_ok())
+            .map(|offer| offer.release.clone());
+        if let Some(release) = runs_here {
             tool.outcome = Outcome::NotFetched;
             tool.why = joined(gaps);
             tool.fetched = newer.iter().find_map(kept);
             return Ok(Choice::Draw(Draw {
                 tool,
                 commit: commit.clone(),
+                release,
                 sizes: rows
                     .iter()
                     .filter(|row| row.commit == *commit)
@@ -710,7 +813,7 @@ fn choose(offered: &Offered<'_>, judges: &Judges<'_>) -> Result<Choice, String> 
                 offers,
             }));
         }
-        gaps.extend(unmet);
+        gaps.extend(offers.iter().filter_map(|offer| judge(offer).err()));
     }
     tool.outcome = match (&tool.fetched, &tool.newest) {
         (Some(_), _) => Outcome::Fetched,
@@ -962,11 +1065,22 @@ fn git_with(repo: &Path, args: &[&str], set: &[(&str, &str)]) -> Result<String, 
     }
 }
 
+/// How long to wait between looks, or `None` when the unattended look is off.
+fn interval(set: Option<Duration>) -> Option<Duration> {
+    let every = set.unwrap_or(EVERY);
+    (!every.is_zero()).then_some(every)
+}
+
 /// Start a look about every fifteen minutes, from a thread of the daemon that does nothing else.
-/// It waits for each look to end before it starts the next.
+/// It waits for each look to end before it starts the next. With [`EVERY_ENV`] 0 it starts none.
 pub(crate) fn start_timer(root: &Path) {
     let root = root.to_path_buf();
-    let every = seconds_from(EVERY_ENV).unwrap_or(EVERY);
+    let Some(every) = interval(seconds_from(EVERY_ENV)) else {
+        say_on_stderr(&format!(
+            "epr peer: device updates will not be looked for: {EVERY_ENV} is 0"
+        ));
+        return;
+    };
     let started = std::thread::Builder::new()
         .name("device-updates".into())
         .spawn(move || loop {
