@@ -1267,3 +1267,58 @@ What has to be built for the controls to do what they say, in order. None adds a
 
 Known and left open: a release sets its own discipline, so the approval is the protection; and for tools `canary` and
 `apply` do the same thing.
+
+## 12. Proposed closing stories (2026-12-25)
+
+**Status: a proposal.** The steward asked for it and has not ruled on it, and no device session has reviewed it. It
+declares no station and changes no state. The stories are in `genesis/a2o/features/devflow/forge-hosts-itself.feature`,
+all `@wip`: no step is wired and nothing has been run.
+
+The steward's test, in his words of 2026-12-25: "I think we should be able to dogfood our own infrastructure, because
+ending external dependencies and evolving honestly on a complete substrate that hosts.. and shares.. so itself can be
+relied on to provide those services to others, reliably, resilient, accountable.. thats the real test that we can show up
+with convenience without capture".
+
+**Why the design's closing test is not enough for that.** The
+[design's](epr:native-dev-plane-one-derivation-earned-reach-design) `graduation-trigger` proves that two devices still
+integrate without GitHub and Jenkins. It says nothing about four things his test needs: that what lands also reaches a
+running peer without them, that a new machine can start without a vendor, that a running program can be traced to who
+answers for it, and that another person can use the forge and leave it. Stories 11 to 15 add these.
+
+| # | Story, in short | Already carried by | What no station or row carries yet |
+|---|---|---|---|
+| 1 | A change lands with GitHub and Jenkins away; GitHub catches up | F3, F3-ready-off, the design's `graduation-trigger` | The run on the real repository. F3-recovery used throwaway ones |
+| 2 | The storage program is drawn both ways | K7-runtime, K7-conformance, K7-draw | Nothing |
+| 3 | A damaged or missing store never gives a wrong program | Design §10 item 13 (the I1 to I7 failure tests), `sibling-fetches-the-build.feature` | A live run between two devices |
+| 4 | Same source and tools, same key and bytes | K1, K6, rows 183 and 328 | Equal bytes on two devices as an acceptance |
+| 5 | A difference in tools is named | Row 299 (Node), K9 | The same answer for a tool other than Node |
+| 6 | 50 restarts, heard within 60 s each | Row 306, row 314 | An owner for row 306 |
+| 7 | A landing cut off by a power loss finishes itself | F3-recovery proved that both changes survive | Settling without a person. The current scenario has Matthew settle by hand |
+| 8 | A withdrawn permission stops counting on every device | Row 272, `carry-under-steward-grant.feature` | An owner for row 272 |
+| 9 | A record list past the limit still crosses | Row 313 | Nothing |
+| 10 | 20 landings in a row, no override, no hand repair | F3 asks for hold p90 under 120 s over ten landings; row 254 | The no-override and no-repair count |
+| 11 | A landed change runs on a household peer, which then helps land the next | F5, F5-ark and Previous-on-death for tools; `device-supervises-its-manifest`; F4-household | Storage, doorway and conductor released by peers and run under ark on one machine |
+| 12 | A blank machine starts from a sibling alone | `builds-take-nothing-ambient` (Offline-install to Whole-build-from-home), F3-submodules, `workspace-device-arrival` | Git objects, compiler, packages and tools in one arrival |
+| 13 | A running program says where it came from and who answers | F5 (a changelog as a projection), F6-signer-read, `acts-attributed-to-participants` | The read itself, offline, from a running program back to its approver |
+| 14 | A wrong release is taken back, with its reason | F5-ark goes back when a release fails to start | A withdrawal by a person of a release that starts well |
+| 15 | Another person uses a tool, counts as a second voice, and can leave | F6 with fixture people, 3D, `sibling-fetches-the-build.feature` (grants) | Leaving: the tool still builds and lands after the first person's devices are gone |
+
+**What moves into the epic, and why.**
+
+- **One whole peer under ark (11).** Without it the forge can check and land its own code but not run it. Delivery would
+  still need Jenkins, Harbor and the cluster. One household machine is enough; alpha's fleet is not part of the story.
+- **The blank machine (12).** Two devices that already hold every tool can work through an outage and still depend on the
+  vendors. This is the largest addition: most of `builds-take-nothing-ambient` is not built. If the epic is to close
+  sooner, this is the story to leave out, and then the epic may claim "it works through an outage" and not "it has no
+  outside dependency".
+- **Accountability (13, 14) and leaving (15).** Accountable and without capture are the steward's words, and no closing
+  criterion tested either.
+
+**What stays outside.** Story 15 uses a fixture person, as F6 was ruled to; the first real one is row 296. Alpha's fleet,
+guest isolation and `lvi` workspaces, and live shared editing come after. An internet connection, the operating system and
+the AI models are named in the story as dependencies that remain.
+
+**If accepted**, the last column becomes stations in the habits' own files, declared by the sessions that own them with
+`epr flow station add`, and the design's `graduation-trigger` is widened to name the feature. Each story leaves `@wip` on
+a live run on the steward's own devices. A fixture run is progress and does not close a story, except for the second
+person in story 15.
