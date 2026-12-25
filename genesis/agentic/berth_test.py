@@ -4684,6 +4684,14 @@ class StewardClaimTest(unittest.TestCase):
         self.assertIsNotNone(self.berth.who("dev-integration"))
         self.assertEqual(len(self.rows("release")), released)
 
+    def test_a_longer_claim_that_slipped_in_is_not_released_by_one_that_must_not_shorten(self):
+        self.views(view(), view(dev_integration=unconfirmed_a()))
+        with self.slip_in_after_the_first_look():
+            ok, _, reason, _ = self.claim(ttl_s=30, no_shorten=True)
+        self.assertIs(ok, False, reason)
+        self.assertEqual(self.berth.who("dev-integration")["ttl_s"], 60)
+        self.assertEqual(self.rows("release"), [])
+
     def test_a_returning_sibling_withdraws_the_override_and_claims_on_acknowledgement(self):
         override_at = NOW_MS + 120_000
         self.views(view(), view(dev_integration=unconfirmed_a()),
