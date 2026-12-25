@@ -1017,7 +1017,12 @@ fn a_capacity_decline_may_name_what_was_missing_in_a_closed_form() {
     assert_eq!(code, 0, "{stderr}");
     assert_eq!(again["appended"], false);
     assert_eq!(again["missing"], "household-peer-james");
-    for word in ["household-changed", "mesh-held", "mesh-wanted"] {
+    for word in [
+        "household-changed",
+        "household-unreadable",
+        "mesh-held",
+        "mesh-wanted",
+    ] {
         let (intent, miss) = f.post_miss(PROJECT, &format!("refs/heads/self/{word}"));
         let mut args = carry_args(
             &f,

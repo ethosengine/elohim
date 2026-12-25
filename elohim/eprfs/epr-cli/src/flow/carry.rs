@@ -183,12 +183,14 @@ pub(crate) fn is_peer_name(name: &str) -> bool {
 }
 
 /// The closed form of what a `capacity` decline may say was missing: the household's fixture file, one
-/// named peer of it, the same one to the end (`household-changed`), or the use of it, which
-/// another session held (`mesh-held`) or asked for (`mesh-wanted`).
+/// named peer of it, the same one to the end (`household-changed`), a sight of the processes that
+/// serve it (`household-unreadable`), or the use of it, which another session held (`mesh-held`) or
+/// asked for (`mesh-wanted`).
 fn is_missing_token(token: &str) -> bool {
-    const WORDS: [&str; 4] = [
+    const WORDS: [&str; 5] = [
         "household-fixture",
         "household-changed",
+        "household-unreadable",
         "mesh-held",
         "mesh-wanted",
     ];
@@ -739,7 +741,7 @@ pub fn write_decline(root: &Path, request: &DeclineRequest<'_>) -> FlowResult<Ca
     if let Some(missing) = request.missing {
         if request.reason != "capacity" || !is_missing_token(missing) {
             return Err(FlowError::InvalidArguments(format!(
-                "missing-token: --missing applies to `--declined capacity` and is household-fixture, household-changed, household-peer-<name>, mesh-held or mesh-wanted, got `{missing}` with `{}`",
+                "missing-token: --missing applies to `--declined capacity` and is household-fixture, household-changed, household-unreadable, household-peer-<name>, mesh-held or mesh-wanted, got `{missing}` with `{}`",
                 request.reason
             )));
         }
