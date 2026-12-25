@@ -16,10 +16,12 @@ native_build_path() {
 # 0 when cargo, rustc, cc and ld are all found on that PATH. Otherwise one line on stderr names what is
 # missing, and 1: the caller builds nothing. The session's PATH never stands in for it.
 native_build_tools() {
-  local path tool missing=""
+  local path tool found missing=""
   path="$(native_build_path)"
   for tool in cargo rustc cc ld; do
-    (PATH="$path"; type -P "$tool") >/dev/null || missing="${missing:+$missing, }$tool"
+    # `type -P` also answers with a file that cannot be run, when it finds no other.
+    found="$(PATH="$path"; type -P "$tool")"
+    [ -f "$found" ] && [ -x "$found" ] || missing="${missing:+$missing, }$tool"
   done
   [ -z "$missing" ] && return 0
   echo "build PATH: $missing not found on the fixed build PATH $path; nothing is built, and the session's PATH is not used instead. Cure: put it in one of these directories (cargo and rustc: set CARGO_HOME)" >&2

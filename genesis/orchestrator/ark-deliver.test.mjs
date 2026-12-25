@@ -51,7 +51,9 @@ function deliver(t, { workspaces = ['elohim/eprfs'], env = {}, landing, without 
   for (const script of ['ark-deliver.sh', 'native-build-path.sh']) {
     copyFileSync(join(HERE, script), join(repo, 'genesis/orchestrator', script));
   }
-  writeFileSync(join(repo, 'genesis/orchestrator/c-baseline.mjs'), '');
+  writeFileSync(join(repo, 'genesis/orchestrator/c-baseline.mjs'), `import { appendFileSync } from 'node:fs';
+appendFileSync(process.env.STUB_LOG + '.tools', 'c-baseline ' + process.env.PATH + '\\n');
+`);
   // Names the device's epr, and notes the read when the runner's observation reaches it.
   writeFileSync(join(repo, 'genesis/orchestrator/device-epr.mjs'), `import { writeFileSync } from 'node:fs';
 if (process.env.GATE_DEVICE_EPR_READS) writeFileSync(process.env.GATE_DEVICE_EPR_READS, 'read');
@@ -67,7 +69,7 @@ console.log(process.env.STUB_DEVICE_EPR);
   const cargoHome = join(dir, 'cargo-home');
   mkdirSync(join(cargoHome, 'bin'), { recursive: true });
   for (const [name, body] of [['cargo', STUB_CARGO], ['cc', '#!/bin/sh\n'], ['ld', '#!/bin/sh\n'],
-    ['rustc', `#!/bin/sh\necho 'host: ${TRIPLE}'\n`]]) {
+    ['rustc', `#!/bin/sh\necho "rustc $PATH" >> "$STUB_LOG.tools"\necho 'host: ${TRIPLE}'\n`]]) {
     if (name !== without) writeFileSync(join(cargoHome, 'bin', name), body, { mode: 0o755 });
     writeFileSync(join(stubs, name), body, { mode: 0o755 });
   }
@@ -86,7 +88,8 @@ console.log(process.env.STUB_DEVICE_EPR);
       CARGO_HOME: cargoHome, CARGO_TARGET_DIR: join(dir, 'slot'), STUB_LOG: log, ...env },
   });
   const calls = existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n').map(line => JSON.parse(line)) : [];
-  return { head, calls, cargoHome, session: `${stubs}:${process.env.PATH}`, status: run.status, lines: run.stdout.trim().split('\n') };
+  const tools = existsSync(`${log}.tools`) ? readFileSync(`${log}.tools`, 'utf8').trim().split('\n') : [];
+  return { head, calls, tools, cargoHome, session: `${stubs}:${process.env.PATH}`, status: run.status, lines: run.stdout.trim().split('\n') };
 }
 const flag = (call, name) => call.args[call.args.indexOf(name) + 1];
 
@@ -145,10 +148,11 @@ test('no cargo downloads a toolchain, and the variable that says so stays out of
 // Row 328: the method records PATH, so the build, the fetch, describe and key run under the one the gate
 // and the mesh build under; put keeps the session's, where brit-build-ref is.
 test('ark is built and described under the fixed build PATH', t => {
-  const { calls, cargoHome, session } = deliver(t, { workspaces: ['elohim/eprfs', 'elohim'] });
+  const { calls, tools, cargoHome, session } = deliver(t, { workspaces: ['elohim/eprfs', 'elohim'] });
   const under = name => calls.filter(call => call.args[0] === name || call.args[1] === name).map(call => call.path);
   const fixed = `${cargoHome}/bin:/usr/local/bin:/usr/bin:/bin`;
   assert.deepEqual(['build', 'fetch', 'describe', 'key'].flatMap(under), Array(4).fill(fixed));
+  assert.deepEqual(tools, [`rustc ${fixed}`, `c-baseline ${fixed}`]);
   assert.deepEqual(under('put'), [session]);
 });
 

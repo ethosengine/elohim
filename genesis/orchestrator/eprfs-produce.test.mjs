@@ -125,6 +125,7 @@ const FINDING = "CFLAGS_x86_64_unknown_linux_gnu is not set: cc builds ring's C 
 // STUB_CHECK_NOISE: the checker's stderr speaks first (a node warning), ahead of any finding.
 const NOISE = "(node:4242) ExperimentalWarning: stderr noise, never a finding";
 const STUB_CHECK = `import { appendFileSync } from 'node:fs';
+appendFileSync(process.env.STUB_LOG + '.path', JSON.stringify(['c-baseline', { PATH: process.env.PATH }]) + '\\n');
 appendFileSync(process.env.STUB_LOG, JSON.stringify(['c-baseline', ...process.argv.slice(2)]) + '\\n');
 if (process.env.STUB_CHECK_NOISE) console.error(${JSON.stringify(NOISE)});
 if (process.env.STUB_CHECK_FAIL) {
@@ -814,11 +815,11 @@ test("two_sessions_with_different_paths_build_and_describe_under_one", (t) => {
     const r = run(f, "build", { PATH: `/${session}:${f.stubs}:${process.env.PATH}` });
     assertOffered(f, r, FIXTURE_TARGET);
     const named = (...prefix) => [...new Set(pathsOf(f, ...prefix))].map((p) => p.replaceAll(f.dir, "<dir>"));
-    return { build: named("cargo", "build"), rustc: named("rustc"), describe: named("epr", "artifact", "describe"),
+    return { build: named("cargo", "build"), rustc: named("rustc"), check: named("c-baseline"), describe: named("epr", "artifact", "describe"),
       key: named("epr", "artifact", "key") };
   });
   const only = ["<dir>/cargo-home/bin:/usr/local/bin:/usr/bin:/bin"];
-  assert.deepEqual(seen[0], { build: only, rustc: only, describe: only, key: only });
+  assert.deepEqual(seen[0], { build: only, rustc: only, check: only, describe: only, key: only });
   assert.deepEqual(seen[1], seen[0]);
 });
 
