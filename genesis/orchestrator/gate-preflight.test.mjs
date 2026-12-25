@@ -4,7 +4,7 @@ import { resolveArk } from './gate-ark.mjs';
 import { spawnSync } from 'node:child_process';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -784,7 +784,8 @@ test('ark: required only by agentic-shift, satisfied by ARK_BIN, PATH or the dev
   assert.equal(refused.cure, 'just gate elohim-ark');
   assert.equal(checkArk({ projects: [shift], env: { ARK_BIN: '/x/ark' }, executable: p => p === '/x/ark' }).level, 'ok');
   assert.equal(checkArk({ projects: [shift], env: { PATH: '/a:/b' }, executable: p => p === '/b/ark' }).level, 'ok');
-  assert.equal(checkArk({ projects: [shift], env: {}, executable: p => p.endsWith('/dev/debug/ark') }).level, 'ok');
+  // A pool path that does not exist: the check marks the slot it finds, and this must not be the device's.
+  assert.equal(checkArk({ projects: [shift], env: { CARGO_TARGET_POOL_ROOT: '/no/pool' }, executable: p => p.endsWith('/dev/debug/ark') }).level, 'ok');
 });
 
 test('ark: family slot follows this checkout and executable overrides take precedence', t => {
@@ -850,6 +851,31 @@ test('measure-view: a carrier that cannot confine a measurement refuses, also wh
     .filter(r => r.check === 'measure-view' || r.check === 'checkMeasureView').map(r => r.level);
   assert.match(real(carried).join(), /^(ok|REFUSED)$/);
   assert.deepEqual(real({}), []);
+});
+
+test('ark: a push that finds its ark in the pool counts as a use, so the clean-up takes another slot first', t => {
+  const pool = mkdtempSync(join(tmpdir(), 'ark-used-'));
+  t.after(() => rmSync(pool, { recursive: true, force: true }));
+  const env = { CARGO_TARGET_POOL_ROOT: pool, CARGO_TARGET_POOL_FAMILY: 'dev', PATH: '/usr/bin:/bin' };
+  const ark = join(pool, 'family/dev/elohim/dev');
+  const other = join(pool, 'family/dev/other/dev');
+  const old = new Date(Date.now() - 40 * 86400_000), newer = new Date(Date.now() - 86400_000);
+  for (const [slot, when] of [[ark, old], [other, newer]]) {
+    mkdirSync(join(slot, 'debug'), { recursive: true });
+    for (const file of ['debug/.cargo-lock', '.last-build']) {
+      writeFileSync(join(slot, file), '');
+      utimesSync(join(slot, file), when, when);
+    }
+  }
+  writeFileSync(join(ark, 'debug/ark'), '', { mode: 0o755 });
+  // The pool library's own order, not a copy of it.
+  const age = slot => Number(spawnSync('/bin/bash', ['-c', 'source "$1" && slot_age_epoch "$2"', '_',
+    fileURLToPath(new URL('../agentic/bin/pool-lib.sh', import.meta.url)), slot], { env, encoding: 'utf8' }).stdout);
+  assert.ok(age(ark) > 0 && age(ark) < age(other), 'before the push the ark is the older slot');
+  assert.equal(checkArk({ projects: [{ name: 'orchestrator' }], env }), null);
+  assert.ok(age(ark) < age(other), 'a push that needs no ark marks nothing');
+  assert.equal(checkArk({ projects: [{ name: 'agentic-shift' }], env }).level, 'ok');
+  assert.ok(age(ark) > age(other), 'the ark was just used');
 });
 
 test('workspace dists: a gate whose package.json names @elohim/epr needs its dist', (t) => {

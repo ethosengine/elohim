@@ -5,7 +5,7 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { COMPILER_GATE_INPUTS, RECIPE_PROGRAMS, SIBLING_REUSE_GOVERNANCE_PATHS } from './gate-governance-paths.mjs';
-import { heldDerivation } from './gate-evidence.mjs';
+import { governanceChangeAt, heldDerivation } from './gate-evidence.mjs';
 import { grantAdmission } from './gate-grant.mjs';
 import { LEGACY_ALL } from './gate-inputs.mjs';
 import { decideReuse, pushRange, reuseSelector } from './gate-runner.mjs';
@@ -227,6 +227,23 @@ test('a names list the live selector would read otherwise is no answer', () => {
     assert.deepEqual([reading.answer, reading.step, reading.reason],
       ['would-refuse', 'read', 'a read did not finish: git diff (a range that has no full answer)'], minted.at(-1));
   }
+});
+
+test('a range the live check cannot read is not read here', () => {
+  const limits = [];
+  const spawn = diff => (_, args, options) => {
+    if (args[0] === 'diff') limits.push(options.maxBuffer);
+    const stdout = args[0] === 'diff' ? diff : args[0] === 'show' ? (args[1].endsWith(FENCE_SCOPE_TABLE) ? TABLE_TEXT : DECLARATION_TEXT)
+      : args[0] === 'cat-file' ? `${mint} commit 1\n` : tip;
+    return Buffer.byteLength(stdout) > (options.maxBuffer ?? 1024 * 1024) ? { status: null, stdout, error: Error('ENOBUFS') } : { status: 0, stdout };
+  };
+  const many = n => raw([SUITE_LIST, ...Array.from({ length: n }, (_, i) => `docs/${String(i).padStart(1000, '0')}`)]);
+  const live = text => governanceChangeAt({ root: '/r', base: mint, head, spawn: spawn(text), project: { run: {} } }).why;
+  assert.equal(live(many(16000)), 'governance diff unavailable');
+  const reading = push([], { spawn: spawn(many(16000)) });
+  assert.deepEqual([reading.answer, reading.reason], ['would-refuse', 'a read did not finish: git diff (ENOBUFS)']);
+  assert.equal(live(many(10)), `governance-class change: ${SUITE_LIST}`);
+  assert.equal(new Set(limits).size, 1, 'both ask with one limit');
 });
 
 test('suite-reads.json and the gate tests are per-gate because the orchestrator keys bind them', () => {

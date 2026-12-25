@@ -33,7 +33,8 @@ const FIXTURE = [
 const fwalk = changed => walkGraph(FIXTURE, changed, { ci: true });
 const onDev = (changed, tip = 'feat: x', over = {}) => evaluateRef({ target: 'dev', walked: fwalk(changed), tip, mode: 'refuse', ...over });
 const only = rows => { assert.equal(rows.length, 1, JSON.stringify(rows)); return rows[0]; };
-const BASELINE = /once the run ends green, the next run's diff starts past this push; a later change that selects the same pipeline still builds these bytes; a failed or aborted run keeps the old baseline/;
+const BASELINE = /once the run ends green, the next run's diff starts past this push; a later change that selects the same pipeline still builds these bytes; a failed or aborted run keeps the old baseline; this check reads only this push's own range, so it does not see what earlier runs still owe/;
+const SKIP_BASELINE = /only if every new commit carries a skip tag and no earlier run owes work, or if the tip also says \[owed:let-go\]; otherwise the next run compares it, even one started by a push of documents \(a branch's first run saves its own commit unless it ends red or is a MODE=status run\); .*this check reads only this push's own range, so it does not see what earlier runs still owe/;
 
 test('the default walker is unchanged: no propagation, picomatch dotfile rules', () => {
   const withDepends = FIXTURE.map(m => ({ ...m, content: { ...m.content, steps: Object.fromEntries(Object.entries(m.content.steps).map(([n, s]) => [n, { depends: [], ...s }])) } }));
@@ -192,13 +193,14 @@ test('off a deploying branch, or outside a push, a selection warns and never goe
 test('a skip tag over Edge build inputs warns twice with the true baseline words', () => {
   const rows = onDev(['sdk/x.json', 'app/y.ts', 'local/z', 'o/Jenkinsfile'], 'docs: notes [skip ci]');
   assert.deepEqual(rows.map(r => [r.check, r.level]), [['fleet-roll', 'WARN'], ['skip-ci', 'WARN']]);
-  for (const r of rows) assert.match(r.why, BASELINE);
+  for (const r of rows) assert.match(r.why, SKIP_BASELINE);
   assert.match(rows[1].why, /^the tip's \[skip ci\] dispatches none of elohim-edge, elohim, which this ref's paths select/);
   assert.deepEqual(onDev(['docs/a.md'], 'docs [skip ci]'), []);
 });
 
 test('[edge:validate-only] warns over Edge build inputs alone and over other pipelines; over validation alone it is ok', () => {
   assert.equal(only(onDev(['sdk/x.json'], 'measure [edge:validate-only]')).level, 'WARN');
+  assert.match(only(onDev(['sdk/x.json'], 'measure [edge:validate-only]')).why, BASELINE);
   assert.match(only(onDev(['app/x.ts'], 'measure [edge:validate-only]')).why, /it drops elohim from the run/);
   assert.equal(only(onDev(['steps/a.ts'], 'measure [edge:validate-only]')).level, 'ok');
 });

@@ -417,9 +417,10 @@ export function pushFenceReading({ root, env, spawn, head, project, key, inputs,
   // A name that is not UTF-8 reads as another name, and rawModes keeps one entry per name, so a range
   // with an undecodable or repeated path is not classed at all: it counts as a read that failed.
   const ranges = new Map();
+  // 16 MiB is the live check's own limit for this read: a range that it cannot read is not read here.
   const changes = (a, b) => {
     const { status, stdout: text } = read('git', ['diff', '--raw', '--no-abbrev', '--no-renames', '--ignore-submodules=none', '-z', a, b],
-      { cwd: root, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 });
+      { cwd: root, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
     if (status === 0 && text.includes('\uFFFD')) return { why: unread ??= 'git diff (changed path undecodable)' };
     const modes = status === 0 && text.split('\0').every((field, i, all) => i % 2 || i === all.length - 1 || RAW_RECORD.test(field)) ? rawModes(text) : null;
     if (!modes) return { why: unread ??= `range ${a}..${b} unavailable` };

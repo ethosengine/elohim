@@ -193,7 +193,10 @@ def calculateTriagePriority(int f, int u) { f > 0 && u > 0 ? 'CRITICAL' : f > 0 
  *     Execute Builds as recordPipelineResult advances them on success).
  *     Without this, every checkpoint wiped the per-pipeline tracking and
  *     forced re-dispatch of all pipelines on every push.
- *  2. Only a completed, non-red post advances __global__. A pod can die
+ *  2. Only a completed, non-red post advances __global__. MODE=status never
+ *     does, nor does [skip ci] over work an earlier run still owes, unless the
+ *     tip also says [owed:let-go]. A pipeline that got nothing delivered does
+ *     not hold it: __undelivered__ carries that name (carryUndelivered). A pod can die
  *     between checkpoints. Preserve its input global at plan/execute beside
  *     each newly recorded child result so the next run can finish the range.
  *
@@ -232,7 +235,27 @@ def archivePipelineBaselines(String checkpoint) {
         // by stage failures or explicit unstable()/error() calls. Stage successes
         // before post.always leave it null = treated as SUCCESS by Jenkins.
         def cbResult = currentBuild.result ?: 'SUCCESS'
-        if (cbResult in ['FAILURE', 'ABORTED', 'NOT_BUILT']) {
+        boolean red = cbResult in ['FAILURE', 'ABORTED', 'NOT_BUILT']
+        // None of these dispatches. [skip ci] lets its own commits go, but a loaded cut that is not
+        // the previous run's own commit covers work that run still owes. A first run has neither.
+        // A red rerun of a commit the cut already names owes nothing: no range is left to compare.
+        boolean owed = env.SKIP_CI == 'true' &&
+            (env.SKIP_CI_OVER_UNTAGGED == 'true' || baselines['__global__'] != previousRunCommit())
+        // Letting it go is a person's word on this tip about the whole range from the cut, so it also
+        // counts when Checkout could not count that range. It never settles a red or a status run.
+        // What the checkpoint carries by name goes too, also when no range is owed.
+        boolean release = env.SKIP_CI == 'true' && env.OWED_LET_GO == 'true' && params.MODE != 'status' && !red
+        boolean letGo = owed && release
+        boolean unbuilt = params.MODE == 'status' || (owed && !letGo)
+        if (letGo) {
+            echo "⚠️  [owed] [owed:let-go] LET GO on purpose: ${owedRange(baselines['__global__'], env.GIT_COMMIT_FULL)}. No later run compares these files again. This run did not work out which pipelines they need"
+        }
+        def carried = carriedIn(baselines)
+        if (carried && release) {
+            echo "⚠️  [owed] [owed:let-go] LET GO on purpose: ${carried.keySet().join(', ')}. No later run names them"
+            baselines.remove('__undelivered__')
+        }
+        if (unbuilt || red) {
             shouldAdvanceGlobal = false
             // Keep the baseline the run loaded so the failed diff is eligible
             // on the next push (orchestrator/dev #1875).
@@ -242,10 +265,12 @@ def archivePipelineBaselines(String checkpoint) {
                 baselines.remove('__global__') // a failed bootstrap has no previously verified cut
             }
             def prior = baselines['__global__']
-            echo "[baseline:${checkpoint}] currentBuild.result=${cbResult} — NOT advancing __global__ (preserving prior ${prior?.toString()?.take(8) ?: '(null)'})"
+            echo "[baseline:${checkpoint}] currentBuild.result=${cbResult}${unbuilt ? ', nothing dispatched' : ''} — NOT advancing __global__ (preserving prior ${prior?.toString()?.take(8) ?: '(null)'})"
+            noteHeldCut(baselines)
         }
     }
     if (shouldAdvanceGlobal && env.GIT_COMMIT_FULL) {
+        notePassedCut(baselines)
         baselines['__global__'] = env.GIT_COMMIT_FULL
     }
 
@@ -266,6 +291,154 @@ def archivePipelineBaselines(String checkpoint) {
     archiveArtifacts artifacts: 'pipeline-baselines.json', fingerprint: true
     def perPipelineCount = baselines.keySet().findAll { !it.toString().startsWith('__') }.size()
     echo "[baseline:${checkpoint}] archived — __global__=${baselines['__global__']?.toString()?.take(8) ?: '(null)'}, per-pipeline=${perPipelineCount}"
+    if (checkpoint == 'post') nameUndelivered(carriedIn(baselines))
+}
+
+/** The commit the previous completed run built, or null when it recorded none. */
+def previousRunCommit() {
+    return currentBuild.previousCompletedBuild?.buildVariables?.get('GIT_COMMIT_FULL')
+}
+
+def owedRange(from, to) {
+    return "${from?.toString()?.take(8) ?: '(no cut)'}..${to?.toString()?.take(8) ?: '(unknown)'}"
+}
+
+/**
+ * Owed work can hold an Edge build, and the pre-push fleet-roll check reads only the push's own
+ * range. So the log names it: here when a run loads it, in noteHeldCut when a run leaves it, and in
+ * notePassedCut when a run settles it without building it.
+ */
+def noteOwedCut(cut) {
+    def previous = previousRunCommit()
+    if (cut == previous) return
+    echo "⚠️  [owed] earlier runs left ${owedRange(cut, previous)} unsettled. The cut covers ${owedRange(cut, env.GIT_COMMIT_FULL)}, so work from before this push, an Edge build too, can go out with a run that compares it"
+}
+
+def noteHeldCut(Map baselines) {
+    def cut = baselines['__global__']
+    String held = !cut ? 'no cut to hold' : cut == env.GIT_COMMIT_FULL ? 'no range is held, the cut is this commit' :
+        "held for the next run: ${owedRange(cut, env.GIT_COMMIT_FULL)}"
+    def planned = (env.PIPELINES_TO_RUN ?: '').split(',').findAll { it }
+    def selected = (rangeNames() + planned).unique()
+    // Fixed and narrowed sets are dispatched without asking the range, so only the graph's own answer counts.
+    boolean asked = env.RANGE_PIPELINES
+    String unknown = asked ? '' : '. This run did not work out which pipelines the range needs'
+    String names = selected || asked ? ". Selected here and not delivered: ${undelivered(selected, baselines).join(', ') ?: 'none'}" : ''
+    echo "⚠️  [owed] ${held}${names}${unknown}"
+}
+
+/**
+ * [edge:validate-only], [deploy-only], [run:…] and a fixed mode move the cut past work they did not
+ * build (backlog row 321), and so does a run whose Genesis failed or was aborted, or whose App was
+ * refused for readiness (the deploy-pending pass sends that one again). This only says so. What the
+ * checkpoint carries is not lost, so it is not named here.
+ */
+def notePassedCut(Map baselines) {
+    def cut = baselines['__global__']
+    if (env.SKIP_CI == 'true' || !cut || cut == env.GIT_COMMIT_FULL) return
+    def lost = undelivered(rangeNames(), baselines) - carriedIn(baselines).keySet().toList()
+    if (env.RANGE_PIPELINES && !lost) return
+    String what = lost ? "Selected here and not delivered: ${lost.join(', ')}" : 'This run did not work out which pipelines the range needs'
+    echo "⚠️  [owed] the cut moves past ${owedRange(cut, env.GIT_COMMIT_FULL)}, and no later run compares it again. ${what}"
+}
+
+/**
+ * __undelivered__ in the checkpoint: pipeline name → the first commit at which a run sent it and got nothing
+ * delivered (backlog row 322): its deploy was refused, its job does not exist, or holdBarrierConsumers put its
+ * record back. The cut moves on. The map is a reminder (nameUndelivered) and changes nothing that a run selects or
+ * sends: a refused Edge must not roll the fleet on somebody's documents push.
+ * Returns a plain copy: readJSON hands back a JSONObject. Only a pipeline name with a full commit is kept, and at
+ * most 32 of them: the map travels in PIPELINE_BASELINES, and one env string over 128 KiB stops every later `sh`.
+ */
+def carriedIn(Map baselines) {
+    def out = [:]
+    def saved = baselines['__undelivered__']
+    if (!(saved instanceof Map)) return out
+    def names = saved.keySet().toList()
+    for (int i = 0; i < names.size() && out.size() < 32; i++) {
+        String name = names[i].toString()
+        String since = saved[names[i]].toString()
+        if (name ==~ /[a-z][a-z0-9-]{0,63}/ && since ==~ /[0-9a-f]{40}/) out[name] = since
+    }
+    return out
+}
+
+/**
+ * Every run that carries a name says so in its log and description. It never touches the result: a lasting UNSTABLE
+ * would hold back GIT_PREVIOUS_SUCCESSFUL_COMMIT, which the Rust style check compares with.
+ */
+def nameUndelivered(Map carried) {
+    if (!carried) return
+    // The reverse of buildTagAliases in Checkout, held equal by baseline-recovery-test.groovy.
+    def tags = ['elohim-edge': 'edge', 'elohim-holochain': 'dna', elohim: 'app', 'elohim-genesis': 'genesis', 'elohim-sophia': 'sophia',
+                'elohim-steward': 'steward', 'elohim-conductor': 'conductor', 'elohim-eprfs': 'eprfs', 'elohim-epr': 'epr']
+    def lines = carried.keySet().toList().collect { name ->
+        String how = tags[name] ? "send it with [build:${tags[name]}]${name == 'elohim-edge' ? ' [edge:roll]' : ''}" : 'no build tag; it goes out with a change to its own files. [skip ci] [owed:let-go] drops it with every other name and all owed work'
+        if (BARRIER_PAIRS[name]) how += "; a run waits for it only beside a pipeline that needs it, like ${BARRIER_PAIRS[name]}"
+        "undelivered: ${name} since ${carried[name].take(8)}, ${how}".toString()
+    }
+    lines.each { echo "⚠️  [owed] ${it}" }
+    currentBuild.description = ([currentBuild.description] + lines).findAll { it }.join(' | ')
+}
+
+/**
+ * Carried is what was sent as a build, whatever selected it, and build or deploy work that the range asked for.
+ * Not carried: a measurement, a redeploy of old images ([deploy-only]) when no change asked for a build, and the
+ * deploy-pending re-dispatch, which has its own rule.
+ */
+def carryUndelivered(String name, Map baselines, String since = env.GIT_COMMIT_FULL) {
+    if (name == env.PENDING_DEPLOY_DISPATCH) return
+    boolean asked = rangeNames().contains(name) && runClassFor(name, env.RANGE_PIPELINES) in ['build', 'deploy']
+    if (asked || sentClass(name) == 'build') putCarried(name, baselines, since)
+}
+
+/** No step may stand between the read and the write: parallel branches share this map. */
+def putCarried(String name, Map baselines, String since = env.GIT_COMMIT_FULL) {
+    def carried = carriedIn(baselines)
+    if (!carried.containsKey(name)) carried[name] = since
+    baselines['__undelivered__'] = carried
+}
+
+def dropCarried(String name, Map baselines) {
+    def carried = carriedIn(baselines)
+    if (!carried.containsKey(name)) return
+    carried.remove(name)
+    if (carried) { baselines['__undelivered__'] = carried } else { baselines.remove('__undelivered__') }
+}
+
+/**
+ * A run below build (validate-only, measure, a redeploy) records its commit but settles no name. DNA and the App need
+ * SUCCESS: Edge refuses to deploy on an UNSTABLE DNA, and an UNSTABLE App can be a readiness refusal whose evidence is
+ * missing. Nor does an accepted dispatch alone settle them.
+ */
+def settleCarried(String name, Map result, Map baselines) {
+    boolean strict = name == 'elohim' || BARRIER_PAIRS.containsKey(name)
+    if (sentClass(name) == 'build' && (!strict || result.result == 'SUCCESS')) dropCarried(name, baselines)
+}
+
+def rangeNames() {
+    return (env.RANGE_PIPELINES ?: '').split(',').findAll { it && it != 'none' }.collect { it.tokenize('=')[0] }
+}
+
+/** Not recorded at this commit, or sent below the class the range asked for: a green validate-only Edge built nothing. */
+def undelivered(names, Map baselines) {
+    def order = ['build', 'deploy', 'verify', 'measure', 'profile']
+    def inRange = rangeNames()
+    return names.findAll { name ->
+        if (baselines[name]?.toString() != env.GIT_COMMIT_FULL) return true
+        if (!inRange.contains(name)) return false
+        return order.indexOf(sentClass(name)) > order.indexOf(runClassFor(name, env.RANGE_PIPELINES))
+    }
+}
+
+/** The class a pipeline really ran at: the tags that narrow Edge are not in PIPELINE_RUN_CLASSES. */
+def sentClass(String name) {
+    String sent = runClassFor(name, env.PIPELINE_RUN_CLASSES)
+    if (name == 'elohim-edge' && !gateOnlyRun()) {
+        if (sent == 'build' && (params.DEPLOY_ONLY || env.DEPLOY_ONLY_FROM_TAG == 'true')) sent = 'deploy'
+        if (env.EDGE_VALIDATE_ONLY_FROM_TAG == 'true') sent = 'verify'
+    }
+    return sent
 }
 
 /**
@@ -325,6 +498,53 @@ def changeRequestBase() {
     String base = sh(script: "git merge-base HEAD refs/remotes/origin/${target} 2>/dev/null || true",
                      returnStdout: true).trim()
     return base ==~ /[0-9a-f]{40}/ ? base : null
+}
+
+/**
+ * [skip ci] speaks for its own commits. Checkout takes the branch tip, so the range since the
+ * previous run can also hold pushes that waited in the queue. Asked here because post has no history.
+ * [owed:let-go] on the same tip drops them, and whatever earlier runs still owe, on purpose. It speaks
+ * for the whole range from the cut, so an unknown count does not stop it; post prints that range.
+ */
+def noteSkippedRange(String commitMsg) {
+    boolean letGo = commitMsg.toLowerCase().contains('[owed:let-go]')
+    if (env.SKIP_CI != 'true') {
+        if (letGo) echo '[owed:let-go] ignored: it only counts beside [skip ci] on the same tip'
+        return
+    }
+    if (letGo) env.OWED_LET_GO = 'true'
+    if (currentBuild.number == 1) {
+        echo '[baseline] first run: it has no cut to keep. If it ends without a red result and is not a MODE=status run, it saves its own commit and no later run compares what came before'
+        return
+    }
+    def since = previousRunCommit()
+    if (!(since ==~ /[0-9a-f]{40}/)) return
+    if (!commitPresent(since)) sh "git fetch --no-tags --quiet --depth=1 origin ${since} || true"
+    boolean cutShort = rangeCutShort(since)
+    if (cutShort) {
+        sh 'git fetch --no-tags --quiet --unshallow origin || true'
+        cutShort = rangeCutShort(since)
+    }
+    if (cutShort) echo "[baseline] the history since ${since.take(8)} is still cut short, so this run cannot say what it holds"
+    String range = "-E -i --invert-grep --grep='\\[(skip ci|ci skip|no ci)\\]' ${since}..HEAD"
+    String untagged = cutShort ? '' : sh(script: "git rev-list --count ${range} || true", returnStdout: true).trim()
+    if (untagged != '0') {
+        env.SKIP_CI_OVER_UNTAGGED = 'true'
+        String which = sh(script: "git log -5 --format='%h %s' ${range} || true", returnStdout: true).trim()
+        echo "[baseline] ${untagged ?: 'unknown number of'} commits since ${since.take(8)} carry no skip tag; they stay owed unless this tip lets them go. Newest first, at most 5:\n${which ?: '(Git named none)'}"
+    }
+}
+
+/**
+ * A shallow clone ends at boundary commits, and Git reads those as having no parents. One inside
+ * since..HEAD hides the commits behind it, so a count of that range can be a false 0. Being able to
+ * reach `since` does not rule it out: after a merge the other side can still be cut. A boundary at
+ * `since` itself is outside the range. Anything but a plain 0 here counts as cut short. The walk ends before
+ * the comparison starts, and a failed one prints nothing. No pipe: its reader takes missing lines for a 0.
+ */
+boolean rangeCutShort(String since) {
+    sh(script: "set +x; f=\$(git rev-parse --git-path shallow) && if [ -s \"\$f\" ]; then r=\$(git rev-list ${since}..HEAD) && n=0 && while read -r b; do case \"\$r\" in *\"\$b\"*) n=1;; esac; done < \"\$f\" && echo \$n; else echo 0; fi || true",
+       returnStdout: true).trim() != '0'
 }
 
 /** Compare against the operator's explicit base or the recovered dispatch checkpoint. */
@@ -490,6 +710,7 @@ def loadPipelineBaselines(boolean analyzing = false) {
     def file = 'pipeline-baselines.json'
     def newer = [:]
     def metadata = [:]
+    boolean carriedRead = false
     def previous = currentBuild.previousCompletedBuild
     for (int tried = 0; previous && tried < 10; tried++) {
         int number = previous.number
@@ -511,8 +732,15 @@ def loadPipelineBaselines(boolean analyzing = false) {
                 // Backfill commit evidence only. An older deploy intent could
                 // have been serviced or cleared in an intervening run.
                 metadata = snapshot.findAll { name, value ->
-                    name.startsWith('__') && !(name in ['__global__', '__emptyPipelineBaseline__'])
+                    name.startsWith('__') && !(name in ['__global__', '__emptyPipelineBaseline__', '__undelivered__'])
                 }
+            }
+            // The newest checkpoint that can be read speaks for what is carried. Unlike an intent it is
+            // not dropped with a lost archive: the cut has moved past that work, so nothing else has it.
+            if (!carriedRead) {
+                carriedRead = true
+                def carried = carriedIn(snapshot)
+                if (carried) metadata['__undelivered__'] = carried
             }
             def named = snapshot.findAll { name, value -> !name.startsWith('__') }
             def valid = named.findAll { name, value -> value instanceof String && value ==~ /[0-9a-f]{40}/ }
@@ -528,6 +756,7 @@ def loadPipelineBaselines(boolean analyzing = false) {
             if (held && global instanceof String && global ==~ /[0-9a-f]{40}/ &&
                     ((!valid.isEmpty() && valid.size() == named.size()) || verifiedEmpty)) {
                 echo "[baseline] using #${number} global ${global.take(8)} and ${newer.size()} per-pipeline baselines"
+                noteOwedCut(global)
                 return metadata + newer + ['__global__': global]
             }
             echo "[baseline] #${number}: incomplete checkpoint (valid named commits ${valid.size()}/${named.size()}, global ${global ?: 'absent'}${held ? '' : ', red run did not verify this cut'}); looking earlier"
@@ -549,6 +778,7 @@ def loadPipelineBaselines(boolean analyzing = false) {
         String changeBase = analyzing ? changeRequestBase() : null
         if (changeBase) {
             echo "[baseline] #${currentBuild.number}: no usable checkpoint; comparing the whole change request from ${changeBase.take(8)}"
+            noteOwedCut(changeBase)
             return metadata + newer + ['__global__': changeBase]
         }
         env.BASELINE_RECOVERY_UNAVAILABLE = 'true'
@@ -573,6 +803,7 @@ def recordPipelineResult(String name, Map result, Map pipelineBaselines) {
     def pending = (result.success && result.unstable) ? readinessRefusal(name, result) : null
     if (result.success) {
         if (result.skipped) {
+            carryUndelivered(name, pipelineBaselines)
             echo "⏭️ ${name}: SKIPPED — Jenkins job not provisioned (${result.error})"
             unstable("${name}: registered in strategy.mjs but Jenkins multibranch job missing — create it to restore full delivery")
         } else if (result.dispatched) {
@@ -584,6 +815,11 @@ def recordPipelineResult(String name, Map result, Map pipelineBaselines) {
             def buildRef = result.buildNumber ? "#${result.buildNumber}" : "(queued)"
             echo "🚀 ${name}: DISPATCHED ${buildRef} — fire-and-forget; baseline advanced optimistically"
             pipelineBaselines[name] = env.GIT_COMMIT_FULL
+            boolean wasOwed = carriedIn(pipelineBaselines).containsKey(name)
+            settleCarried(name, result, pipelineBaselines)
+            if (wasOwed) {
+                echo "⚠️  [owed] ${name}: accepted into the queue; start and result unknown. ${carriedIn(pipelineBaselines).containsKey(name) ? 'It stays undelivered' : 'No later run names it'}"
+            }
         } else if (pending != null) {
             // A readiness refusal delivered NOTHING: hold the baseline and record
             // the intent in the level checkpoint for the deploy-pending pass.
@@ -591,10 +827,12 @@ def recordPipelineResult(String name, Map result, Map pipelineBaselines) {
             pipelineBaselines['__pendingDeploy__'] = pending
         } else if (result.deployRefused) {
             // Any pipeline publishing `DEPLOY-REFUSED:` (edge, App) delivered
-            // nothing: hold the baseline so the next push re-selects it.
+            // nothing: no record at this commit, and every run names it until it delivers.
+            carryUndelivered(name, pipelineBaselines)
             echo "⏸️ ${name}: UNSTABLE — DEPLOY-REFUSED, delivered nothing; baseline HELD"
-            // As a red re-dispatch: the held baseline re-selects it, so the intent
-            // is dropped rather than re-dispatched into the same refusal daily.
+            // As a red re-dispatch: the refusal is the verdict, so the intent is
+            // dropped rather than re-dispatched into the same refusal daily. Only the
+            // next push touching the App re-selects it; a name stored earlier stays.
             if (name == env.PENDING_DEPLOY_DISPATCH) pipelineBaselines.remove('__pendingDeploy__')
         } else {
             echo "${result.unstable ? '⚠️' : '✅'} ${name}: ${result.unstable ? 'UNSTABLE' : 'SUCCESS'} (${result.duration / 1000}s)"
@@ -603,6 +841,7 @@ def recordPipelineResult(String name, Map result, Map pipelineBaselines) {
                 pipelineBaselines.remove('__pendingDeploy__')
                 echo "📦 ${name}: delivered — pendingDeploy cleared"
             }
+            settleCarried(name, result, pipelineBaselines)
         }
     } else if (result.result == 'SKIPPED-BY-UPSTREAM-FAILURE') {
         // Never dispatched: a producer failed (backlog row 19). Not this pipeline's
@@ -624,6 +863,28 @@ def recordPipelineResult(String name, Map result, Map pipelineBaselines) {
             pipelineBaselines.remove('__pendingDeploy__')
             echo "   pendingDeploy dropped — the re-dispatch went ${result.result}"
         }
+    }
+    if (!result.success && result.deployRefused) carryUndelivered(name, pipelineBaselines) // refused, then red or aborted
+}
+
+/**
+ * Genesis runs outside the level loop and keeps its own words. When Jenkins has no such job, nothing
+ * was built, so that answer goes the way it does for every other pipeline: no record, and UNSTABLE.
+ */
+def recordGenesisResult(Map genesisResult, Map pipelineBaselines) {
+    if (genesisResult.skipped) {
+        recordPipelineResult('elohim-genesis', genesisResult, pipelineBaselines)
+    } else if (genesisResult.success) {
+        echo '✅ elohim-genesis: SUCCESS'
+        pipelineBaselines['elohim-genesis'] = env.GIT_COMMIT_FULL
+        settleCarried('elohim-genesis', genesisResult, pipelineBaselines)
+    } else if (genesisResult.wasted) {
+        // Aborted ≠ failed — see triggerPipeline's catch.
+        echo '⏹️ elohim-genesis: ABORTED — waste, not a verdict; baseline held so the next push re-dispatches'
+    } else {
+        echo "❌ elohim-genesis: ${genesisResult.result}"
+        if (genesisResult.result == 'ERROR') carryUndelivered('elohim-genesis', pipelineBaselines) // the dispatch threw: it never ran
+        unstable('Genesis failed - seeding or tests may have issues')
     }
 }
 
@@ -660,8 +921,9 @@ def doomDependents(List ran, List pipelines, Map results, Map pipelineBaselines)
 /**
  * A BARRIER_PAIRS consumer dispatched with its producer's run ID (result
  * barrierRun) that REFUSED its deploy ends UNSTABLE, which recordPipelineResult
- * reads as delivered. Put its baseline back to the pre-level value so the next
- * push re-selects it. Refused means either:
+ * reads as delivered. Put its baseline back to the pre-level value and carry it.
+ * A producer whose verdict is not SUCCESS is carried with it, whatever class
+ * selected it. Refused means either:
  *   · deployRefused — edge published `DEPLOY-REFUSED:` (DNA verdict not
  *     SUCCESS, or a SUCCESS verdict too late for its own budget); or
  *   · the producer's verdict is not SUCCESS (UNSTABLE included, which
@@ -678,6 +940,11 @@ def holdBarrierConsumers(List ran, Map results, Map pipelineBaselines) {
         if (!c.deployRefused && results[producer]?.result == 'SUCCESS') return
         def before = readJSON(text: env.PIPELINE_BASELINES ?: '{}')
         if (before.containsKey(consumer)) { pipelineBaselines[consumer] = before[consumer] } else { pipelineBaselines.remove(consumer) }
+        // recordPipelineResult read it as delivered and dropped the name; its first commit stays.
+        carryUndelivered(consumer, pipelineBaselines, carriedIn(before)[consumer] ?: env.GIT_COMMIT_FULL)
+        if (results[producer]?.result != 'SUCCESS' && carriedIn(pipelineBaselines).containsKey(consumer)) {
+            putCarried(producer, pipelineBaselines)
+        }
         echo "⏸️ ${consumer}: baseline held — it refused its deploy (${producer} ${results[producer]?.result}, deployRefused=${c.deployRefused == true})"
     }
 }
@@ -1299,6 +1566,11 @@ def triggerPipeline(String name, String branch, Object wait = null, List changed
     boolean gateOnlyDownstream = name == 'elohim-edge' && gateOnlyRun()
     if (gateOnlyDownstream) jobBranch = env.CHANGE_ID ? "PR-${env.CHANGE_ID}" : env.BRANCH_NAME
     echo "▶️ Triggering ${jobName}/${jobBranch} [${waitMode}] RUN_CLASS=${runClass}..."
+    def carried = carriedIn(readJSON(text: env.PIPELINE_BASELINES ?: '{}'))
+    String producer = barrierProducerOf(name)
+    if (carried.containsKey(producer) && sentClass(name) == 'build' && !gateOnlyRun() && !barrierRunId(barrierRuns?.get(producer))) {
+        echo "⚠️  [owed] ${name} goes out without ${producer}, undelivered since ${carried[producer].take(8)}: it can deploy without a verdict on it"
+    }
 
     try {
         // Only send FORCE_DEPLOY to pipelines that actually deploy (have a deploymentCheck)
@@ -1860,6 +2132,7 @@ def applyAlreadyBuiltFilter(graphPipelines) {
  * Extracted from Determine Build Plan to keep script {} body under 64KB.
  */
 def applyBuildGraphRouting(String mode, changedFiles, analysis, fallbackPipelines) {
+    def selfProject = (env.JOB_NAME ?: '').tokenize('/')[0]
     def graphPipelines
     def runClasses = [:]
     if (mode in ['auto', 'status']) {
@@ -1924,6 +2197,15 @@ def applyBuildGraphRouting(String mode, changedFiles, analysis, fallbackPipeline
         graphPipelines = applyAlreadyBuiltFilter(graphPipelines)
         forcedPipelines.each { runClasses[it] = 'build' }
 
+        // What the range asks for, before any tag narrows it; post names what of it stays owed. 'none'
+        // and not '', which reads back like never asked. FORCE_COMMIT compares another range. Left out is
+        // what this job never sends: itself, and off dev/main all but Edge. It would read as owed for ever.
+        if (!params.FORCE_COMMIT?.trim()) {
+            boolean edgeOnly = gateOnlyRun()
+            def sendable = graphPipelines.findAll { it != selfProject && (!edgeOnly || it == 'elohim-edge') }
+            env.RANGE_PIPELINES = sendable.collect { "${it}=${runClasses[it] ?: 'build'}" }.join(',') ?: 'none'
+        }
+
         // [run:verify|measure|profile] — generalizes [edge:validate-only]: the
         // dispatch set becomes every pipeline declaring a step at or below the
         // tagged class (plus [build:*] force-includes, which stay build).
@@ -1966,7 +2248,6 @@ def applyBuildGraphRouting(String mode, changedFiles, analysis, fallbackPipeline
     // self-exclusion can. (Diagnosed 2026-06-03: every Jenkinsfile-touching dev push
     // produced a NOT_BUILT+ABORTED orchestrator pair (#1135–#1140) and dispatched no
     // genesis build since #1076.) findAll (non-mutating) is immutable-list-safe.
-    def selfProject = (env.JOB_NAME ?: '').tokenize('/')[0]
     if (selfProject && graphPipelines.contains(selfProject)) {
         graphPipelines = graphPipelines.findAll { name -> name != selfProject }
         echo "🛡️  self-dispatch guard: removed ${selfProject} from the dispatch set (a build never triggers itself)"
@@ -2046,6 +2327,7 @@ def buildActualGraph(pipelines, results, levels) {
  * size limit. See CLAUDE.md note: "Never add inline logic to stages."
  */
 def buildCiSummary(results, preflight, postflight, verification, successCount, unstableCount, failCount, healthyCount, unhealthyCount) {
+    def owed = carriedIn(readJSON(text: env.PIPELINE_BASELINES ?: '{}'))
     return [
         schema_version: '1.0.0',
         timestamp: new Date().format("yyyy-MM-dd'T'HH:mm:ss'Z'", TimeZone.getTimeZone('UTC')),
@@ -2060,7 +2342,7 @@ def buildCiSummary(results, preflight, postflight, verification, successCount, u
         pipelines: results.collect { name, r ->
             [
                 name: name,
-                status: r?.unstable ? 'UNSTABLE' : (r?.success ? 'SUCCESS' : (r?.result ?: 'FAILURE')),
+                status: (r?.unstable || r?.skipped) ? 'UNSTABLE' : (r?.success ? 'SUCCESS' : (r?.result ?: 'FAILURE')),
                 url: r?.url,
                 duration_ms: r?.duration,
                 category: r?.success ? null : categorizeFailure(name),
@@ -2079,6 +2361,7 @@ def buildCiSummary(results, preflight, postflight, verification, successCount, u
         ],
         summary: [
             overall_status: failCount > 0 ? 'FAILURE' : (unstableCount > 0 || unhealthyCount > 0 ? 'UNSTABLE' : 'SUCCESS'),
+            undelivered: owed,
             builds_succeeded: successCount,
             builds_unstable: unstableCount,
             builds_failed: failCount,
@@ -2466,9 +2749,12 @@ def runBuildGraph(List changedFiles) {
     // advance lastSuccessfulCommit yet — that happens only after Execute
     // Builds succeeds. Advancing it here caused the graph to think all
     // changes were already built when the previous run NPE'd before builds ran.
-    def previousCommit = result.previousState?.lastSuccessfulCommit ?: null
-    buildGraph.saveBuildState(result.graph, result.staleMap, result.buildProcessHashes, previousCommit, result.previousState)
-    env.BUILD_STATE_JSON = readFile('build-state.json')
+    // MODE=status builds nothing, so it saves nothing: post carries the previous state forward.
+    if (params.MODE != 'status') {
+        def previousCommit = result.previousState?.lastSuccessfulCommit ?: null
+        buildGraph.saveBuildState(result.graph, result.staleMap, result.buildProcessHashes, previousCommit, result.previousState)
+        env.BUILD_STATE_JSON = readFile('build-state.json')
+    }
 
     // Stash registry as JSON env var so all later stages can read pipeline
     // metadata without re-parsing build-manifest.json files.
@@ -2820,6 +3106,7 @@ spec:
                             echo "⏭️  [skip ci] detected in commit message — skipping all pipelines"
                             env.SKIP_CI = 'true'
                         }
+                        noteSkippedRange(commitMsg)
 
                         // [build:*] tags — meaningful on every trigger type. The tag lives in
                         // git history; the orchestrator MUST honor it whenever it reads HEAD,
@@ -3241,16 +3528,7 @@ spec:
                             }
                             results['elohim-genesis'] = genesisResult
 
-                            if (genesisResult.success) {
-                                echo '✅ elohim-genesis: SUCCESS'
-                                pipelineBaselines['elohim-genesis'] = env.GIT_COMMIT_FULL
-                            } else if (genesisResult.wasted) {
-                                // Aborted ≠ failed — see triggerPipeline's catch.
-                                echo '⏹️ elohim-genesis: ABORTED — waste, not a verdict; baseline held so the next push re-dispatches'
-                            } else {
-                                echo "❌ elohim-genesis: ${genesisResult.result}"
-                                unstable('Genesis failed - seeding or tests may have issues')
-                            }
+                            recordGenesisResult(genesisResult, pipelineBaselines)
 
                             env.BUILD_RESULTS = writeJSON(returnText: true, json: results)
                             env.PIPELINE_BASELINES = writeJSON(returnText: true, json: pipelineBaselines)
@@ -3623,8 +3901,9 @@ spec:
                 def postflight = readJSON(text: env.POSTFLIGHT_HEALTH ?: '{}')
                 def verification = readJSON(text: env.VERIFICATION_RESULTS ?: '{}')
 
-                def successCount = results.count { k, v -> v?.success && !v?.unstable }
-                def unstableCount = results.count { k, v -> v?.unstable }
+                // `skipped`: Jenkins has no such job, so nothing was built.
+                def successCount = results.count { k, v -> v?.success && !v?.unstable && !v?.skipped }
+                def unstableCount = results.count { k, v -> v?.unstable || v?.skipped }
                 // ABORTED is waste, not failure (pipeline-results.mjs).
                 def wastedCount = results.count { k, v -> v?.wasted }
                 def failCount = results.count { k, v -> !v?.success && !v?.wasted }
@@ -3660,7 +3939,7 @@ ${healthyCount < postflight.size() ? '  ⚠️  ATTENTION: Some services unhealt
 
                 if (unstableCount > 0) {
                     echo 'Unstable pipelines:'
-                    results.findAll { k, v -> v?.unstable }.each { name, result ->
+                    results.findAll { k, v -> v?.unstable || v?.skipped }.each { name, result ->
                         echo "  ⚠️ ${name}: UNSTABLE"
                         if (result?.url) echo "     ${result.url}"
                     }

@@ -31,6 +31,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isBuiltin } from 'node:module';
+import { walkGraphCi } from './graph-walker.mjs';
 import {
   decideDispatch,
   defaultDeps,
@@ -1034,5 +1035,56 @@ describe('recorded verdict of a dispatch-only producer (row 36 i)', () => {
   test('a verdict recorded for another sha is no evidence for this baseline', () => {
     const deps = defaultDeps();
     assert.equal(deps.recordedVerdict('elohim-holochain', 'f'.repeat(40)), null);
+  });
+});
+
+// Backlog steward-device-arrival-open-items row 322. The checkpoints are the two lines that baseline-recovery-test.groovy
+// asserts the Jenkinsfile's result handlers save, so this side cannot drift from them. That test also asserts what
+// Jenkins hands the filter: no carried name in `pipelines` or `forced`. The walker is the Node port of
+// build-graph.groovy over the real manifests.
+describe('the run after a pipeline delivered nothing (row 322)', () => {
+  const saved = (name) => {
+    const text = readFileSync(join(HERE, 'baseline-recovery-test.groovy'), 'utf8');
+    return JSON.parse(text.match(new RegExp(`^String ${name} = '(.*)'$`, 'm'))[1]);
+  };
+  const manifests = ['elohim/holochain', 'elohim/holochain/dna', 'app/elohim-app'].map((dir) => {
+    const path = `${dir}/build-manifest.json`;
+    return { path, content: JSON.parse(readFileSync(join(ROOT, path), 'utf8')) };
+  });
+  const walk = (files) => walkGraphCi(manifests, files).pipelines.map(({ name }) => name);
+  const A = 'a'.repeat(40);
+  const EDGE_FILE = 'elohim/elohim-storage/src/lib.rs';
+
+  /** `files` = what differs between a commit and the new HEAD. The range is compared from the checkpoint's cut. */
+  const nextRun = async (checkpoint, files) => {
+    const B = checkpoint.__global__;
+    const state = {
+      trigger: 'WEBHOOK',
+      headSha: HEAD,
+      pipelines: walk(files[B] ?? files[A]),
+      baselines: checkpoint,
+      forced: [],
+    };
+    const deps = stubDeps({ commits: [A, B], ancestryOrder: [A, B, HEAD], files });
+    const plan = await planNarrowGroups(state, deps);
+    const walks = Object.fromEntries(Object.entries(plan.groups).map(([sha, g]) => [sha, walk(g.changedFiles)]));
+    return (await decideDispatch(state, plan, walks, deps)).dispatch;
+  };
+
+  test('Edge went out at B, the App job was missing, and C takes the Edge change back: Edge goes by its own files', async () => {
+    const checkpoint = saved('CHECKPOINT_APP_MISSING');
+    const files = { [checkpoint.__global__]: [EDGE_FILE], [A]: ['app/elohim-app/src/main.ts'] };
+    const sent = await nextRun(checkpoint, files);
+    assert.ok(sent.includes('elohim-edge') && !sent.includes('elohim'), String(sent));
+    // A cut held at A compares A..C, which has no Edge file: Edge would keep running B.
+    assert.ok(!(await nextRun({ ...checkpoint, __global__: A }, { [A]: files[A] })).includes('elohim-edge'));
+  });
+
+  test('the map is no pipeline', async () => {
+    const plan = await planNarrowGroups(
+      { headSha: HEAD, pipelines: ['__undelivered__'], baselines: saved('CHECKPOINT_EDGE_REFUSED'), forced: [] },
+      stubDeps(),
+    );
+    assert.deepEqual([plan.groups, plan.notes], [{}, {}]);
   });
 });

@@ -30,6 +30,16 @@ orchestrator Jenkinsfile" is `genesis/orchestrator/Jenkinsfile`.
 - **Alpha**: the development environment, `alpha.elohim.host`; the fleet is the
   alpha peer pods that `elohim-edge` rolls.
 - **Genesis**: `elohim-genesis`, which seeds content and runs acceptance checks.
+- **Cut**: the commit up to which the orchestrator treats a branch as settled. It is
+  the `__global__` key of the saved `pipeline-baselines.json`, also called the global
+  baseline. Each run compares its commit with the cut to select pipelines.
+- **Settled**: the cut has reached that commit, so no later run compares its changes
+  again. Settled does not always mean built.
+- **Owed work**: the changes between the cut and the last run's commit, when that run
+  did not move the cut. The next run that dispatches compares them again.
+- **Undelivered pipeline**: one that a run sent and that delivered nothing, because its
+  deploy was refused or its job does not exist, while the cut moved on. The orchestrator
+  remembers its name and reminds you. It does not send it again by itself.
 
 ## How it works
 
@@ -96,9 +106,11 @@ local gate knobs is in the root `CLAUDE.md`.
   most commits before the landed commit (ties: project, closure, this device's
   own verdict before a sibling device's). It skips if a cargo, rustc, gate or
   sample process is running. Otherwise it re-runs that gate's recipe on the
-  landed commit through `enrich-sample.mjs`, at `nice -n 19`, with every sample
+  landed commit through `enrich-sample.mjs`, the program that also runs the
+  `GATE_ENRICH_SAMPLE` re-execution, at `nice -n 19`, with every sample
   building in one shared Cargo target directory. It records the
-  comparison in this device's flow store with `epr flow enrich`. A red
+  comparison with `epr flow enrich` in this device's flow store, the log of work and
+  verdicts that `epr`, this repository's own command-line tool, keeps. A red
   re-execution of a reused green is a finding on that gate's key: the gate's
   next `GATE_GRADE` line for that key lists it under disagreements. The script
   writes its one line to `<git-common-dir>/landing/reexec.log`. It decides
@@ -154,12 +166,15 @@ A step names the files that make it stale (`inputs.sources` globs, and
 `inputs.buildProcess` files, where `File@function` hashes one Jenkinsfile
 function), what it produces (`outputs`), the steps it needs first (`depends`,
 written `pipeline:step` across manifests), and the Jenkins stage and helper
-that run it (`executor`, with `null` for an inline stage).
+that run it (`executor`, with `null` for an inline stage). An optional `class`
+says what kind of step it is: `build`, `deploy`, `verify`, `measure` or `profile`.
+A step without one counts as `build`.
 
 ### How to add a new pipeline
 
-1. Have the Jenkins job created. Creating the Jenkins job is a controller task;
-   ask the maintainer. It is a Multibranch Pipeline named exactly as the
+1. Have the Jenkins job created. Only someone with a Jenkins administrator login
+   can do it; ask the person who maintains this repository, and go on with steps 2
+   to 4 meanwhile. The job is a Multibranch Pipeline named exactly as the
    manifest's `pipeline` value, with this GitHub repository as its branch source
    and `jenkinsPath` as its script path. The orchestrator dispatches to
    `<pipeline>/<branch>`, so a job under any other name is never found (see
@@ -182,7 +197,8 @@ that run it (`executor`, with `null` for an inline stage).
    node genesis/orchestrator/preview.mjs origin/dev
    ```
 
-   The schema validator must accept every manifest, the freshness check must
+   `_gate-rakia-validate` is the schema validator (`rakia` is the manifest and
+   build-graph library). It must accept every manifest, the freshness check must
    pass against the regenerated list, the orchestrator gate must pass, and the preview
    must show the new pipeline only for its declared inputs (a manual-only
    pipeline does not appear in the preview at all).
@@ -243,15 +259,19 @@ Read from the full message of the tip commit on the push being analyzed. Which
 tags a run honors depends on how the run started; see
 [Which runs honor which tags](#which-runs-honor-which-tags).
 
-To force a pipeline into the selection regardless of changeset, name it explicitly.
-Use `[build:edge|dna|app|genesis|sophia|steward|conductor|eprfs|epr]`
+Force-dispatch a pipeline regardless of changeset:
+`[build:edge|dna|app|genesis|sophia|steward|conductor|eprfs|epr]`
 (comma-separated, e.g. `[build:edge,app]`). `dna` names `elohim-holochain`,
 `app` names `elohim`, and the other names add the `elohim-` prefix.
-`[build:steward]` ends `NOT_BUILT`, because that job runs only for a person.
-The orchestrator Jenkinsfile expands `all` in its Checkout stage, before the
-pipeline registry is loaded, so in Jenkins `[build:all]` adds nothing; name the
-pipelines instead. No name selects `elohim-storybook`, and an unknown name is
-ignored with a warning in the orchestrator log.
+
+Four limits of these names:
+
+- `[build:steward]` ends `NOT_BUILT`, because that job runs only for a person.
+- `[build:all]` does nothing in Jenkins. Name each pipeline instead, for example
+  `[build:edge,app,dna]`. (Jenkins expands the word before it has loaded the list of
+  pipelines.)
+- No name selects `elohim-storybook`.
+- An unknown name is ignored, with a warning in the orchestrator log.
 
 Three rules about commit tags are easy to get wrong:
 
@@ -271,16 +291,113 @@ Modes:
 
 | Tag | Effect |
 |---|---|
-| `[skip ci]` (or `[ci skip]`, `[no ci]`) | dispatch nothing at all |
-| `[deploy-only]` | dispatch only `elohim-edge` (plus Genesis unless `SKIP_GENESIS` is set), which skips its build stages and redeploys image tags already in Harbor, the container registry. Webhook runs only |
+| `[skip ci]` (or `[ci skip]`, `[no ci]`) | dispatch nothing. Commits that carry the tag are settled; an untagged commit in the same push, or work that an earlier run owes, stays owed. See "Owed work" below |
+| `[owed:let-go]` | beside `[skip ci]` on the same tip: settle everything owed without building it, and forget every undelivered pipeline. Alone it does nothing |
+| `[deploy-only]` | dispatch only `elohim-edge` (plus Genesis unless `SKIP_GENESIS` is set), which skips its build stages and redeploys image tags that are already in the project's container registry (Harbor). Webhook runs only |
 | `[reseed]` | Genesis wipes `content.db` and reseeds from scratch. Webhook runs only |
 | `[edge:validate-only]` | dispatch only `elohim-edge`, which skips build and deploy and runs its Dataplane Validation (the `@dataplane` acceptance scenarios) against alpha's live fleet, so measuring does not restart the pods |
+| `[run:verify]`, `[run:measure]` or `[run:profile]` | dispatch every pipeline that declares a step of that class or a later one in the order verify, measure, profile, and run only those steps. So `[run:verify]` covers all three and `[run:profile]` only its own. Nothing is built or deployed, except a pipeline that `[build:*]` names on the same tip |
 
 When tags combine, `[skip ci]` wins over everything, `[edge:validate-only]`
 wins over `[deploy-only]` and `[build:*]`, and `[deploy-only]` replaces the
 selected set with edge and Genesis. Before pushing `[edge:validate-only]`, run
 the preflight checks under "Measuring without deploying" in the root
 [CLAUDE.md](../../CLAUDE.md).
+
+**Owed work.** Owed work can hold an Edge build, so a later push of documents
+alone can roll the alpha fleet. The pre-push `fleet-roll` check cannot see it,
+because it reads only the push's own range. Read the `[owed]` lines in the last
+orchestrator log before you push.
+
+What each run does to the cut:
+
+| How the run ends | The cut | What is owed afterwards |
+|---|---|---|
+| green or `UNSTABLE`, with no `[skip ci]` on the tip | moves to this commit | nothing. An undelivered pipeline stays on the reminder list; see below for it and for work that is lost |
+| red or aborted | stays | everything since the cut |
+| `MODE=status`, any result | stays | everything since the cut |
+| `[skip ci]`, nothing owed before, every new commit tagged | moves to this commit | nothing |
+| `[skip ci]` over an untagged commit or over owed work | stays | everything since the cut |
+| `[skip ci]` with `[owed:let-go]`, not red and not `MODE=status` | moves to this commit | nothing; the range was not built |
+
+So there are two ways to clear owed work, whichever kind of run left it:
+
+- **Build it.** Push a commit without `[skip ci]`, or start a run by hand with
+  `MODE=auto`. When that run ends green, the work is settled.
+- **Let it go.** Push a new tip with both `[skip ci]` and `[owed:let-go]`. This also
+  releases work that an earlier red, aborted or `MODE=status` run left. An `[owed]`
+  line prints the released range as `LET GO on purpose`; read it, because the tag
+  speaks for the whole range from the cut.
+
+If you do nothing, the next push without `[skip ci]` compares the owed work together with its
+own changes and builds what both select.
+
+Details of the table:
+
+- On the first run of a branch or change request there is no cut yet. A `[skip ci]`
+  tip then sets the cut to its own commit, unless the run ends red or is a
+  `MODE=status` run.
+- A settled commit can run again and end red. The cut is already that commit, so
+  nothing is owed.
+- To find untagged commits, a `[skip ci]` run needs the whole range since the
+  previous run. If the shallow clone ends inside that range, the run fetches the
+  full history once. If the range is still cut short, or Git gives no answer, the
+  cut stays. `[owed:let-go]` settles the range in that case too.
+- Letting work go removes its files from the next comparison. It does not remove
+  changes of a build-process input, such as a Jenkinsfile, which the orchestrator
+  also tracks by hash. If the new hash was not recorded by a planned run, the next
+  run still selects the pipeline by it. This needs an earlier stored hash and a
+  recorded successful commit; when either is missing, only the changed files count.
+
+**Work that is lost without being let go.** `[edge:validate-only]`, `[deploy-only]`,
+`[run:…]` and the fixed manual modes build only part of what the range selects, but
+move the cut when they end green or `UNSTABLE`. No later run compares that range
+again (row 321 of the [backlog file](../data/timeline/backlog/steward-device-arrival-open-items.md)). The same holds for a
+Genesis that ran and failed. A long-running pipeline that fails after a dispatch
+without waiting is not built again either: see [Baseline state](#baseline-state).
+
+**Undelivered pipelines.** An `UNSTABLE` run moves the cut even when a pipeline it
+sent delivered nothing. The checkpoint then keeps that pipeline's name, with the first
+commit at which this happened, under the key `__undelivered__`. A name is stored when:
+
+- the pipeline refused its deploy (its Jenkins description starts with
+  `DEPLOY-REFUSED:`), also when it failed afterwards;
+- Jenkins has no job for it;
+- the call that starts Genesis failed, so Genesis never ran; or
+- Edge did not deploy because the DNA build beside it did not end `SUCCESS`. DNA is
+  then stored too.
+
+The list is only a reminder. It never changes what a run selects or sends, nor the
+run's result: a run can end green and still have a name on the list. Every run that has
+one says `undelivered: <name> since <commit>` in its log and its Jenkins description,
+with the tag that sends the pipeline.
+
+To clear a name, get the pipeline built. A change to its own files does that, and so
+does a build tag; for Edge use `[build:edge] [edge:roll]`, which restarts the alpha
+fleet. `elohim-storybook` has no build tag. Or let the name go with `[skip ci] [owed:let-go]`, which clears the whole list. A
+build clears the name of:
+
+- DNA and the app, when the orchestrator waited for the build and it ended `SUCCESS`.
+  It waits for DNA only when a pipeline that needs DNA, such as Edge, runs beside it,
+  so `[build:dna]` alone does not clear DNA;
+- Edge, Genesis and the others it waits for, when the build delivered, `SUCCESS` or
+  `UNSTABLE`;
+- Storybook and the steward app, as soon as Jenkins accepts them into its queue, because
+  the orchestrator never waits for them. Whether they start and pass is not known.
+
+If a run builds Edge while DNA is on the list and not built beside it, the log warns:
+Edge can then deploy without that DNA. The run goes on. Row 322 of the same backlog
+file lists the rarer cases in which a name is lost or stays too long.
+
+The orchestrator log has three `[owed]` lines for this:
+
+- one when a run loads a cut that is not the previous run's commit;
+- one when a run leaves the cut where it was. It names the pipelines that were
+  selected and not delivered, or says that the run did not work them out. A
+  pipeline that went green below the class the range asked for, such as an Edge
+  that only validated, counts as not delivered. When an untagged commit under a
+  `[skip ci]` tip is the reason, a `[baseline]` line names that commit;
+- `the cut moves past …`, when a run moves the cut over work it did not deliver.
 
 `[conductor:…]` parameterizes the custom-conductor image build, so a variant can
 be built from a commit message. The tag also dispatches `elohim-conductor`, so
@@ -316,8 +433,10 @@ tags edge deploys.
 The `[conductor:…]` grammar has one home, `commit-tag-parser.mjs`, which the
 orchestrator Jenkinsfile calls. The `[build:*]` names Jenkins acts on live in
 the `buildTagAliases` map in its Checkout stage, so a new pipeline has no name
-until someone adds one there. The parser's own copy, `BUILD_TAG_ALIASES`, lacks
-`eprfs` and `epr` and changes nothing in Jenkins.
+until someone adds one to that map in `genesis/orchestrator/Jenkinsfile`.
+That map is the one to change for a new pipeline. The parser has a copy of its own,
+`BUILD_TAG_ALIASES`, which Jenkins does not use for these names and which may lack
+some of them.
 
 ### Which runs honor which tags
 
@@ -334,9 +453,11 @@ The opening banner of every orchestrator run prints the run kind on its
 | Tag | Webhook run | Timer run | Manual run |
 |---|---|---|---|
 | `[skip ci]` | honored | honored | honored |
+| `[owed:let-go]`, beside `[skip ci]` | honored | honored | honored in every mode but `status` |
 | `[build:*]` | honored | honored | honored in `auto` mode |
 | `[conductor:…]` | honored | honored | honored in `auto` mode |
 | `[edge:validate-only]` | honored | honored | honored |
+| `[run:…]` | honored | honored | honored in `auto` mode |
 | `[deploy-only]` | honored | ignored | ignored |
 | `[reseed]` | honored | ignored | ignored |
 
@@ -377,29 +498,42 @@ terminal `SUCCESS` result. Advisory classifications do not establish readiness.
 
 A baseline is the last commit the orchestrator treats as built. Each run
 archives `pipeline-baselines.json` as a build artifact. It holds a global
-baseline (the `__global__` key) and one baseline per pipeline. The next run
+baseline (the `__global__` key, called the cut in this guide) and one baseline per pipeline. The next run
 checks up to ten completed builds of that branch, newest first. If a checkpoint
 is missing, incomplete or contains an unverified global from a failed run, it
 retains newer pipeline commits and looks for an earlier verified dispatch base.
-Build #1 can bootstrap. An established job with no usable checkpoint in that
-window stops. To recover, open the last build before the gap whose console
-shows the dispatch range and a completed `[baseline:post] archived` checkpoint.
-Read the full `__global__` SHA from that build's `pipeline-baselines.json` and
-match its prefix to the post log. For a red build, confirm the log says the
-input global was preserved. A checkpoint with zero pipeline entries can
-certify its range when `__emptyPipelineBaseline__` equals its `__global__`, or
-when it came from a successful first build. On the same branch, choose
-**Build with Parameters**, leave `MODE=auto` and enter that SHA as
-`FORCE_COMMIT`. Verify the recovery run's `Comparing HEAD against` line names
-the SHA and its final `[baseline:post] archived` line matches the new artifact.
-Resume automatic dispatch after the recovery run covers the range and
-publishes that checkpoint. If the retained history cannot establish a cut or
-the recovery run produces no usable checkpoint, keep dispatch stopped.
+Build #1 can bootstrap. When a later run finds no usable checkpoint in that
+window, it stops with an error and dispatches nothing.
+
+To recover from that:
+
+1. In Jenkins, open the job `elohim-orchestrator`, then its `dev` branch. There, open
+   the last build before the gap whose console shows the dispatch range and
+   a completed `[baseline:post] archived` checkpoint.
+2. On that build's page, under **Build Artifacts**, open
+   `pipeline-baselines.json` and read the full `__global__` SHA. Its first
+   characters must match the post line in the log.
+3. If that build was red, its log must also say that the input global was
+   preserved. If the checkpoint names no pipeline, its `__emptyPipelineBaseline__`
+   must equal its `__global__`, or the build must be a successful first build.
+4. On the same branch, choose **Build with Parameters**, leave `MODE=auto` and
+   enter that SHA as `FORCE_COMMIT`.
+5. Check the recovery run: its `Comparing HEAD against` line names the SHA, and
+   its last `[baseline:post] archived` line matches the new artifact.
+6. Then let automatic runs go on.
+
+If no build in the history passes steps 1 to 3, or the recovery run saves no
+usable checkpoint, keep dispatch stopped.
 
 Each run diffs the commit being built against the global baseline. Plan and
 execute checkpoints retain the input global. A completed post checkpoint for
 `SUCCESS` or `UNSTABLE` advances it to the commit the orchestrator built, so
-the next push does not re-select that range. When the run ends `FAILURE`,
+the next push does not re-select that range. A pipeline that such a run sent without
+delivering anything is remembered under `__undelivered__` (see "Undelivered pipelines"
+under [Commit-message tags](#commit-message-tags)). Two kinds of run end green and
+still keep the global they loaded: `MODE=status`, and a `[skip ci]` tip over
+owed work without `[owed:let-go]` (see "Owed work" under
+[Commit-message tags](#commit-message-tags)). When the run ends `FAILURE`,
 `ABORTED`, or `NOT_BUILT`, the global baseline goes back to the one the run
 loaded, so the next run diffs the same range again, plus any new commits, and
 re-selects what failed. A per-pipeline baseline moves to the commit only when
@@ -411,14 +545,26 @@ without waiting, so its baseline advances at dispatch. If it later fails, the
 failure shows only in that pipeline's own Jenkins view, and the next push does
 not re-dispatch it unless its files change again or a `[build:*]` tag names it.
 Per-pipeline baselines never add a pipeline to the selection; every run reads
-them, through the already-built filter below, to drop pipelines already built.
+them, through the already-built filter described below, to drop pipelines already built.
 
 For example, the orchestrator waits for a DNA build, which succeeds, then
 dispatches edge, which fails. The DNA baseline moves to this commit and edge's
 stays where it was. The run ends `FAILURE`, so the global baseline goes back,
 and the next push re-dispatches both DNA and edge.
 
-**Watch-out — a pipeline is dispatched only when its OWN baseline is stale, never the frozen global one.** Per-pipeline baselines (`pipeline-baselines.json`) can advance past a frozen `__global__` diff base independently of each other, so the global changeset alone over-dispatches; and any `longRunning` producer that a surviving pipeline still depends on is always kept, regardless of that producer's own dispatch status. The already-built filter (`applyAlreadyBuiltFilter`, on every trigger) enforces this with a pure git+manifest read that groups pipelines by their own baseline, then re-runs the same Groovy manifest walk the plan stage uses per group, skipping a pipeline only when that walk excludes it and no survivor still needs it. Full three-phase mechanism, the floating-tag argument against trusting controller build history, and the measured incidents that motivated it (#1888, #1886, #1844): `genesis/docs/superpowers/specs/2026-09-22-orchestrator-already-built-filter-design.md`.
+**The already-built filter.** The global baseline can stay behind while single
+pipelines move on, so the global comparison alone selects too much. On every
+trigger, `applyAlreadyBuiltFilter` therefore looks at the selected pipelines again:
+
+1. It groups them by their own baseline in `pipeline-baselines.json`.
+2. For each group it repeats the plan stage's manifest walk from that baseline.
+3. It drops a pipeline only when that walk does not select it and no pipeline
+   that stays still needs it. A `longRunning` producer that a remaining pipeline
+   depends on always stays.
+
+The filter reads only Git and the manifests, never Jenkins's build history. The
+[filter's design](../docs/superpowers/specs/2026-09-22-orchestrator-already-built-filter-design.md)
+gives the reason and the incidents behind it.
 
 ### Genesis
 
@@ -514,7 +660,8 @@ or trigger logic:
 - `commit-tag-parser.mjs` is the single home for commit-message tag grammar
   (`[build:…]`, `[conductor:…]`, skip/deploy-only/reseed/validate-only).
 - `reconcile-build-graph.mjs` compares `predicted-build-graph.json` against
-  `actual-build-graph.json` and marks the orchestrator UNSTABLE on drift.
+  `actual-build-graph.json`, archives the result as `build-graph-reconciliation.json`
+  and marks the orchestrator UNSTABLE on drift.
 
 Key invariants that naive edits break: `levelFailed` must stop later levels;
 waited baselines advance only after confirmed success; standalone long-running
@@ -581,8 +728,8 @@ commit to see whether the pipeline was selected and what it returned.
 The log names the cause: a dispatched pipeline returned `UNSTABLE`, a job is
 not provisioned, Genesis failed, reconciliation found a disconnect, the
 Post-flight Health Check found an endpoint unhealthy, or a later stage such as
-Verify Deployment or the iroh parity soak hit an error. Check the archived
-baseline and the `[baseline:post] archived` log line. An `UNSTABLE` run that
+Verify Deployment or the iroh parity soak (see [Triggers](#triggers)) hit an error.
+Check the archived baseline and the `[baseline:post] archived` log line. An `UNSTABLE` run that
 published its post checkpoint advances the global. If the agent died after
 plan or execute and post never archived, the next run resumes at the input global.
 To run a pipeline again at the same commit, push an empty commit with its
@@ -602,8 +749,11 @@ When a manifest declares a pipeline whose Jenkins job does not exist yet, the
 orchestrator logs it as not provisioned, marks itself `UNSTABLE`, and continues.
 That run moved the global baseline past the commit, so creating the job (step 1
 of [How to add a new pipeline](#how-to-add-a-new-pipeline)) does not build the
-pipeline: push an empty commit with its `[build:*]` tag, once `buildTagAliases`
-has a name for it, or have someone with a Jenkins login start its branch job.
+pipeline. Until the orchestrator builds it, every run names it as undelivered in its log
+and description.
+Push an empty commit with its `[build:*]` tag, once `buildTagAliases` has a name for
+it. A build that someone starts by hand in Jenkins builds it too, but the orchestrator
+does not see that build and keeps the name.
 
 ### The wrong environment was targeted
 
@@ -626,13 +776,17 @@ Jenkinsfile records production as paused.
 
 ## Forecast a distributed build
 
+Before a push, the forecast shows whether another of your devices is already running
+the same local gate, so that you do not both pay for it. For what Jenkins will
+dispatch, use the preview at the top of this guide instead.
+
 Run `just status sprint forecast` or add `--json`. The forecast combines the
 local origin/dev comparison, working changes and live local write declarations
 with gate history and native verification requests. A possible duplicate is
 a project overlap. Check the exact commit and closure before acting. Remote
 capacity stays unknown when the only signal is head exchange. For agentic-tools, agentic-shift and memory-ceremony, compare
 `items[].inputs.digest` for the same project across devices. A matching digest
-covers declared inputs at HEAD only. To compare two pending requests, match
+(a hash of the files that gate declares as its input) covers declared inputs at HEAD only. To compare two pending requests, match
 `project`, `commit` and `closure` in `items[].pending[]`. For example, two
 EPRFS requests for the same commit with different closure hashes need separate
 verification. The forecast cannot skip a gate.
@@ -649,7 +803,8 @@ forecast can still show local work with the station ledger unavailable.
 
 Run `GATE_CRATE_ATTEST=shadow just gate eprfs` on a clean commit to inspect
 per-crate evidence. The runner signs separate shadow steps only after full
-workspace success. Check each logged step using
+workspace success. `brit-build-ref` is a separate program installed with `brit`, this
+repository's Git-compatible tool. Check each logged step using
 `brit-build-ref --repo . build get --step gate:eprfs-crate-shadow-CRATE --commit SHA`
 with the full commit ID. Compare inputsHash with the reported key and verify
 the local signer by comparing agentId with the result of
