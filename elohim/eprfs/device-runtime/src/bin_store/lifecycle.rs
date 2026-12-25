@@ -407,7 +407,14 @@ impl Store {
                 ));
             }
         };
-        match self.build_release(repo, commit, gate, &mut attempts, options.build.env) {
+        match self.build_release_in(
+            &target,
+            repo,
+            commit,
+            gate,
+            &mut attempts,
+            options.build.env,
+        ) {
             Ok(record) => {
                 // brit's build may be a download, so only epr's is known to be compiled here.
                 if self.tool == "epr" {
@@ -534,6 +541,7 @@ impl Store {
         })?;
         Ok((value, attempt.built.into_inner()))
     }
+    #[cfg(test)]
     pub(super) fn build_release(
         &self,
         repo: &Path,
@@ -543,6 +551,18 @@ impl Store {
         env: &dyn Fn(&str) -> Option<String>,
     ) -> Result<Release> {
         let target = self.build_target_with(repo, env)?;
+        self.build_release_in(&target, repo, commit, gate, attempts, env)
+    }
+    /// Build `commit` in the cargo target directory `target`, and register the release.
+    fn build_release_in(
+        &self,
+        target: &Path,
+        repo: &Path,
+        commit: &str,
+        gate: &str,
+        attempts: &mut Vec<String>,
+        env: &dyn Fn(&str) -> Option<String>,
+    ) -> Result<Release> {
         if self.tool == "epr" {
             for offline in [true, false] {
                 // The gate's own package arguments (eprfs-ingest.sh): `offer_followed` hands this
@@ -569,7 +589,7 @@ impl Store {
                 }
                 spec.cwd = Some(repo.join("elohim/eprfs"));
                 spec.timeout = Duration::from_secs(1800);
-                spec.env = self.build_environment(repo, &target);
+                spec.env = self.build_environment(repo, target);
                 if !offline && env("CARGO_NET_OFFLINE").as_deref() == Some("true") {
                     attempts.push("network build disabled by CARGO_NET_OFFLINE=true (CARGO_NET_OFFLINE=false cargo build --locked --bin epr --features elohim-epr-cli/blob-store)".into());
                     continue;
@@ -615,7 +635,7 @@ impl Store {
             ));
         }
         if self.config.source["kind"] == "repository" {
-            return self.build_declared(repo, commit, gate, attempts, env, &target);
+            return self.build_declared(repo, commit, gate, attempts, env, target);
         }
         // Build an exact gitlink checkout, never modify the user's brit submodule checkout.
         fs::create_dir_all(&self.root)?;

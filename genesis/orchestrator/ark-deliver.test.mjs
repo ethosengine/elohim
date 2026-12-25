@@ -18,7 +18,8 @@ const OUTPUT = 'bafkrstubarkoutput';
 const LOG = `const { appendFileSync, writeFileSync, mkdirSync } = require('node:fs');
 const args = process.argv.slice(2);
 appendFileSync(process.env.STUB_LOG, JSON.stringify({ args, commit: process.env.ARK_SOURCE_COMMIT ?? null,
-  cflags: process.env.CFLAGS_x86_64_unknown_linux_gnu ?? null, install: process.env.RUSTUP_AUTO_INSTALL ?? null }) + '\\n');
+  leaked: Object.keys(process.env).filter(name => process.env[name].includes('fixture-credential')),
+  offline: process.env.CARGO_NET_OFFLINE ?? null, cflags: process.env.CFLAGS_x86_64_unknown_linux_gnu ?? null, install: process.env.RUSTUP_AUTO_INSTALL ?? null }) + '\\n');
 const value = flag => args[args.indexOf(flag) + 1];
 `;
 const STUB_EPR = `#!/usr/bin/env node
@@ -32,7 +33,7 @@ if (args[3] === 'source-state') {
   console.log(JSON.stringify({ cid: '${RELEASE}', bins: process.env.STUB_NAMES_NO_BIN ? undefined : { ark: '${OUTPUT}' } }));
 } else if (args[1] === 'describe') writeFileSync(value('--out'), '{}');
 else if (args[1] === 'key') console.log('bafkrstubinput');
-else if (args[1] === 'put') console.log(JSON.stringify({ crosses: true }));
+else if (args[1] === 'put') console.log(JSON.stringify({ output: process.env.STUB_PUT_OUTPUT ?? '${OUTPUT}', crosses: true }));
 `;
 const STUB_CARGO = `#!/usr/bin/env node
 ${LOG}
@@ -144,6 +145,16 @@ test('an ingest answer that names no bin pins no output, and the release is offe
   assert.equal(lines.at(-1), `[ark] release ${RELEASE} offered to this person's other devices`);
 });
 
+test('an offline device stays offline, and a put of other bytes is not reported as an offer', t => {
+  const offline = deliver(t, { workspaces: ['elohim/eprfs', 'elohim'], env: { CARGO_NET_OFFLINE: 'true' } });
+  const seen = name => offline.calls.filter(call => call.args[0] === name || call.args[1] === name).map(call => call.offline);
+  assert.deepEqual([...seen('build'), ...seen('fetch')], ['true', 'true']);
+  assert.deepEqual([...seen('key'), ...seen('put')], [null, null]);
+  assert.equal(offline.lines.at(-1), `[ark] release ${RELEASE} offered to this person's other devices`);
+  const other = deliver(t, { workspaces: ['elohim/eprfs', 'elohim'], env: { STUB_PUT_OUTPUT: 'bafkrother' } });
+  assert.match(other.lines.at(-1), /not offered .*put recorded bafkrother, not the ingested/);
+});
+
 test('both producers keep the same build variables', () => {
   const block = name => /\n# Only the CARGO_\* and RUST\*[^]*?\ndone\n/.exec(readFileSync(join(HERE, name), 'utf8'))?.[0];
   assert.ok(block('ark-deliver.sh'));
@@ -158,6 +169,7 @@ test('a registry credential reaches neither the method nor any command, and the 
       CARGO_REGISTRIES_X_KEY: 'fixture-credential', RUST_STYLE_TRIAL: '1', CARGO_PROFILE_DEV_DEBUG: '0' } });
   assert.equal(calls.some(call => call.args.some(arg =>
     /fixture-credential|CARGO_REGISTRY_|RUST_UPLOAD_TOKEN|CARGO_HTTP_PROXY/.test(arg))), false);
+  assert.deepEqual(calls.flatMap(call => call.leaked), [], 'no command inherits a credential');
   const describe = calls.find(call => call.args[1] === 'describe');
   assert.deepEqual(describe.args.filter(arg => /^(CARGO_|RUST)/.test(arg)), ['CARGO_PROFILE_DEV_DEBUG=0']);
   assert.ok(lines.some(line => /^\[ark\] build variables unset and not recorded: .*CARGO_REGISTRIES_X_KEY/.test(line)));

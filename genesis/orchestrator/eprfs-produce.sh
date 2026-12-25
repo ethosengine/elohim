@@ -41,6 +41,7 @@ dropped=()
 for name in $(compgen -e); do
   case "$name" in
     CARGO_HOME | RUSTUP_HOME | CARGO_TARGET_DIR | CARGO_BUILD_JOBS | RUST_TEST_THREADS | RUST_BACKTRACE | RUST_LOG | RUSTUP_AUTO_INSTALL) ;;
+    CARGO_NET_OFFLINE | CARGO_BUILD_BUILD_DIR) ;;
     RUSTFLAGS | RUSTC | RUSTC_WRAPPER | RUSTC_WORKSPACE_WRAPPER | RUSTC_BOOTSTRAP | RUSTUP_TOOLCHAIN) ;;
     CARGO_ENCODED_RUSTFLAGS | CARGO_INCREMENTAL | CARGO_PROFILE_*) ;;
     CARGO_BUILD_RUSTC | CARGO_BUILD_RUSTC_WRAPPER | CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER | CARGO_BUILD_RUSTFLAGS | CARGO_BUILD_TARGET | CARGO_BUILD_INCREMENTAL) ;;
@@ -179,6 +180,7 @@ while IFS= read -r name; do
   case "$name" in
     CARGO_HOME | RUSTUP_HOME | CARGO_TARGET_DIR | CARGO_BUILD_JOBS | RUST_TEST_THREADS | RUST_BACKTRACE | RUST_LOG | RUSTUP_AUTO_INSTALL) ;;
     RUSTFLAGS) ;;
+    CARGO_NET_OFFLINE | CARGO_BUILD_BUILD_DIR) ;;
     CARGO_* | RUST*) recorded+=(--env "$name=${!name}") ;;
     CFLAGS_x86_64_unknown_linux_gnu | CXXFLAGS_x86_64_unknown_linux_gnu) recorded+=(--env "$name=${!name}") ;;
   esac
@@ -207,7 +209,7 @@ if ((${#declared[@]})); then
 fi
 
 # describe resolves the whole locked workspace offline, and building the two bins alone fetched only
-# their crates. The network is asked only when one is missing.
+# their crates. The network is asked only when one is missing, and never under CARGO_NET_OFFLINE.
 fetch=(cargo fetch --locked --target "$host_triple")
 (cd "$repo/elohim/eprfs" && { "${fetch[@]}" --offline || "${fetch[@]}"; }) >"$out/fetch.err" 2>&1 \
   || skip "cargo fetch failed: $(tail -n 1 "$out/fetch.err" | cut -c1-240)"
@@ -219,10 +221,10 @@ if [[ -z "$head_before_keys" || "$head_before_keys" != "$tested_head" ]]; then
   annotate_release=false
 fi
 
-# RUSTUP_AUTO_INSTALL changes no byte, so the method does not record it and every sibling keeps the
-# same derivation key. `key` and `put` refuse an unrecorded RUST* variable, so they run without it;
+# These three change no byte, so the method does not record them and every sibling keeps the same
+# derivation key. `key` and `put` refuse an unrecorded CARGO_* or RUST* variable, so they run without;
 # the pin has just answered rustc and `describe` under the guard.
-unguarded=(env -u RUSTUP_AUTO_INSTALL)
+unguarded=(env -u RUSTUP_AUTO_INSTALL -u CARGO_NET_OFFLINE -u CARGO_BUILD_BUILD_DIR)
 
 declare -A input
 for bin in "${bins[@]}"; do
@@ -267,6 +269,10 @@ for bin in "${bins[@]}"; do
     || skip "put $bin refused: $(reason_of "$said
 $(cat "$out/put-$bin.err")")"
   printf '%s\n' "$said" >"$out/put-$bin.json"
+  # An epr from before --expect-output on put takes the option and ignores it.
+  output="$(json_field "$said" 'd.get("output")')"
+  [[ "$output" == "${ingested[$bin]}" ]] \
+    || skip "put $bin recorded ${output:-no output}, not the ingested ${ingested[$bin]}"
   [[ "$(json_field "$said" '"yes" if d.get("crosses") else ""')" == yes ]] \
     || skip "put $bin was recorded but does not cross"
 done

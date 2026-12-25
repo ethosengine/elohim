@@ -15,6 +15,7 @@ use super::{
 };
 use serde_json::{json, Value};
 use std::{
+    fs,
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -23,6 +24,9 @@ use std::{
 const PRODUCER: &str = "genesis/orchestrator/eprfs-produce.sh";
 /// The shared branch: a commit off it is one nobody else has.
 const ORIGIN_DEV: &str = "refs/remotes/origin/dev";
+/// What a producer names each put's bytes with. One that lacks it also writes every `CARGO_*` value
+/// it sees, credentials included, into the method record.
+const PRODUCER_PINS_BYTES: &str = "--expect-output";
 /// How each outcome line of [`PRODUCER`] begins.
 const PRODUCER_OUTCOME: &str = "[gate] epr producer put";
 /// The longest a follow waits for [`PRODUCER`]; the checks before it are not counted. The build is
@@ -113,6 +117,12 @@ impl Store {
         }
         let release = json!({"cid": cid, "bins": record.bins}).to_string();
         let script = repo.join(PRODUCER);
+        // A follow can land a commit whose producer is older than this binary.
+        if !fs::read_to_string(&script).is_ok_and(|text| text.contains(PRODUCER_PINS_BYTES)) {
+            return Err(format!(
+                "{PRODUCER} of this commit does not name the bytes it records"
+            ));
+        }
         let mut spec = CommandSpec::new(
             "bash",
             [
@@ -125,7 +135,6 @@ impl Store {
         spec.cwd = Some(repo.into());
         spec.timeout = PRODUCER_BOUND;
         spec.env = self.build_environment(repo, &built.target);
-        spec.env.extend(withheld_credentials());
         let epr = self.artifact(cid).map_err(reason)?.join("epr");
         spec.env.insert(
             "EPR_PRODUCER_BIN".into(),
@@ -159,39 +168,6 @@ impl Store {
             .replace("; gate remains green", "");
         Ok(sanitize_within(&line, OUTCOME_LIMIT))
     }
-}
-
-/// The registry credentials a build here can carry, named even when this process holds none.
-const REGISTRY_CREDENTIALS: [&str; 2] = ["CARGO_REGISTRIES_ELOHIM_TOKEN", "NPM_TOKEN"];
-
-/// Every credential of this process, removed for the producer: it writes each `CARGO_*` and `RUST*`
-/// value it sees into the method record, which this person's other devices may read.
-fn withheld_credentials() -> impl Iterator<Item = (String, Option<String>)> {
-    let inherited = std::env::vars_os().filter_map(|(name, value)| {
-        let name = name.into_string().ok()?;
-        is_credential(&name, &value.to_string_lossy()).then_some(name)
-    });
-    REGISTRY_CREDENTIALS
-        .into_iter()
-        .map(str::to_owned)
-        .chain(inherited)
-        .map(|name| (name, None))
-}
-
-/// Whether the variable hands cargo, rustup or npm a credential: by its name, or as user
-/// information in an address it holds. The producer of this commit keeps only the names it lists;
-/// an older one records every name, so the known forms are removed here too.
-pub(super) fn is_credential(name: &str, value: &str) -> bool {
-    let has_user = |rest: &str| {
-        let authority = rest.split(['/', '?', '#']).next();
-        authority.is_some_and(|authority| authority.contains('@'))
-    };
-    REGISTRY_CREDENTIALS.contains(&name)
-        || ((name.starts_with("CARGO_") || name.starts_with("RUST"))
-            && (["TOKEN", "CREDENTIAL", "SECRET", "PASSWORD"]
-                .into_iter()
-                .any(|word| name.contains(word))
-                || value.split("://").skip(1).any(has_user)))
 }
 
 /// A refusal as the reason inside one line.

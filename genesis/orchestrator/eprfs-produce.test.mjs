@@ -38,6 +38,8 @@ const STUB_EPR = `#!/usr/bin/env node
 const { appendFileSync, writeFileSync } = require('node:fs');
 const args = process.argv.slice(2);
 appendFileSync(process.env.STUB_LOG, JSON.stringify(['epr', ...args]) + '\\n');
+appendFileSync(process.env.STUB_LOG + '.seen', Object.entries(process.env).filter(([, v]) => v.includes('fixture-credential')).map(([k]) => args.slice(0, 2).join(' ') + ' ' + k + '\\n').join(''));
+appendFileSync(process.env.STUB_LOG + '.offline', args.slice(0, 2).join(' ') + '=' + (process.env.CARGO_NET_OFFLINE ?? 'unset') + '\\n');
 appendFileSync(process.env.STUB_LOG + '.guard', args.slice(0, 2).join(' ') + '=' + (process.env.RUSTUP_AUTO_INSTALL ?? 'unset') + '\\n');
 const value = flag => args[args.indexOf(flag) + 1];
 if (args[0] === 'bin' && args[3] === 'source-state') {
@@ -65,7 +67,7 @@ if (args[0] === 'bin' && args[3] === 'source-state') {
     console.log('unrecorded: missing attribution: this workspace has no device key');
     process.exit(3);
   }
-  console.log(JSON.stringify({ output: ${JSON.stringify(OUTPUTS)}[value('--release-bin')], crosses: true }));
+  console.log(JSON.stringify({ output: process.env.STUB_PUT_OUTPUT ?? ${JSON.stringify(OUTPUTS)}[value('--release-bin')], crosses: true }));
 }
 `;
 
@@ -85,6 +87,8 @@ const { appendFileSync, copyFileSync, chmodSync, mkdirSync, writeFileSync } = re
 const { spawnSync } = require('node:child_process');
 const args = process.argv.slice(2);
 appendFileSync(process.env.STUB_LOG, JSON.stringify(['cargo', ...args]) + '\\n');
+appendFileSync(process.env.STUB_LOG + '.seen', Object.entries(process.env).filter(([, v]) => v.includes('fixture-credential')).map(([k]) => args.slice(0, 2).join(' ') + ' ' + k + '\\n').join(''));
+appendFileSync(process.env.STUB_LOG + '.offline', args.slice(0, 2).join(' ') + '=' + (process.env.CARGO_NET_OFFLINE ?? 'unset') + '\\n');
 appendFileSync(process.env.STUB_LOG + '.guard', 'cargo ' + args[0] + '=' + (process.env.RUSTUP_AUTO_INSTALL ?? 'unset') + '\\n');
 if (process.env.STUB_CARGO_FAIL) process.exit(101);
 if (args[0] === 'fetch') {
@@ -333,6 +337,27 @@ test("the_locked_crates_are_present_before_describe_and_the_network_is_asked_onl
   assert.ok(!none.calls.some((c) => c[1] === "artifact"), "nothing is described, keyed or put");
 });
 
+test("an_offline_device_stays_offline_and_the_setting_is_no_part_of_the_method", (t) => {
+  const f = fixture(t);
+  const r = run(f, "build", { CARGO_NET_OFFLINE: "true", CARGO_BUILD_BUILD_DIR: join(f.dir, "build-dir") });
+  assertOffered(f, r);
+  const seen = readFileSync(f.log + ".offline", "utf8").trim().split("\n");
+  const of = (name) => [...new Set(seen.filter((l) => l.startsWith(name)).map((l) => l.split("=")[1]))];
+  assert.deepEqual(of("fetch"), ["true"]);
+  assert.deepEqual([of("artifact key"), of("artifact put")], [["unset"], ["unset"]], "both refuse an unrecorded variable");
+  assert.ok(!r.calls.flat().some((a) => /^CARGO_(NET_OFFLINE|BUILD_BUILD_DIR)=/.test(a)));
+  assert.ok(!r.stdout.includes("build variables unset"));
+});
+
+// An epr from before `put --expect-output` takes the option without checking it.
+test("a_put_that_recorded_other_bytes_is_not_reported_as_an_offer", (t) => {
+  const r = run(fixture(t), "build", { STUB_PUT_OUTPUT: "bafkrother" });
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(skipped(r.stdout), [
+    `[gate] epr producer put skipped (put epr recorded bafkrother, not the ingested ${OUTPUTS.epr}; gate remains green)`,
+  ]);
+});
+
 // A device whose registry still lists one bin ingests a release that a sibling refuses as a pair.
 test("a_bin_the_ingest_answer_does_not_name_skips_the_put_of_both", (t) => {
   for (const [named, missing] of [["epr", "bin-launch"], ["bin-launch", "epr"]]) {
@@ -361,6 +386,9 @@ test("a_registry_credential_reaches_neither_the_method_nor_any_command_and_the_r
   });
   assertOffered(f, r);
   assert.ok(!JSON.stringify(r.calls).includes("fixture-credential"), "a credential value reached a command");
+  // The build and the ingest come before the producer, in the gate's own environment.
+  const seen = readFileSync(f.log + ".seen", "utf8").split("\n").filter((l) => /^(artifact|fetch) /.test(l));
+  assert.deepEqual(seen, [], "a credential reached a producer command's environment");
   assert.ok(!r.calls.flat().some((a) => /^(CARGO_|RUST)\w*(TOKEN|SECRET|CREDENTIAL|PASSWORD|PROXY|DIST_SERVER)/.test(a)));
   const describe = r.calls[verb(r.calls, "epr", "artifact", "describe")];
   assert.deepEqual(describe.filter((a) => /^(CARGO_|RUST)/.test(a)), ["RUSTUP_TOOLCHAIN=1.100.0"]);

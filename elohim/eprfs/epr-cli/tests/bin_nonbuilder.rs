@@ -967,7 +967,8 @@ fn builder_with_producer(script: &str) -> Fixture {
     let base = fixture.base().to_path_buf();
     let producer = base.join("repo/genesis/orchestrator/eprfs-produce.sh");
     fs::create_dir_all(producer.parent().unwrap()).unwrap();
-    fs::write(&producer, script).unwrap();
+    // The follow runs only a producer that names the bytes it records.
+    fs::write(&producer, format!("# --expect-output\n{script}")).unwrap();
     // The offer needs a clean checkout, and the follow keeps its private ledgers here.
     fs::write(base.join("repo/.gitignore"), ".eprfs/\n").unwrap();
     git(&base, &["add", "."]);
@@ -1021,37 +1022,6 @@ fn a_follow_offers_its_own_build_and_a_failed_offer_does_not_fail_it() {
         let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
         assert_eq!(value["attempt"]["outcome"], "landed", "{}", text(&output));
     }
-}
-
-#[test]
-fn a_follow_hands_its_producer_no_credential() {
-    // The method records each CARGO_* and RUST* value the producer sees.
-    let fixture = builder_with_producer(
-        "env > \"$CARGO_TARGET_DIR/producer-env\"\necho \"[gate] epr producer put: seen\"\n",
-    );
-    let output = fixture
-        .prepared_follow()
-        .env("CARGO_REGISTRY_TOKEN", "fixture-credential")
-        .env("RUST_UPLOAD_PASSWORD", "fixture-credential")
-        .env("CARGO_HTTP_PROXY", "http://u:fixture-credential@p.invalid")
-        .env("CARGO_FIXTURE_KEPT", "kept")
-        .output()
-        .unwrap();
-    assert!(output.status.success(), "{}", text(&output));
-    let seen = fs::read_to_string(fixture.base().join("target/producer-env")).unwrap();
-    let names: Vec<&str> = seen
-        .lines()
-        .filter_map(|line| line.split_once('=').map(|(name, _)| name))
-        .collect();
-    assert!(names.contains(&"CARGO_FIXTURE_KEPT"), "{names:?}");
-    for withheld in [
-        "CARGO_REGISTRY_TOKEN",
-        "RUST_UPLOAD_PASSWORD",
-        "CARGO_HTTP_PROXY",
-    ] {
-        assert!(!names.contains(&withheld), "{withheld}");
-    }
-    assert!(!seen.contains("fixture-credential"));
 }
 
 #[test]
