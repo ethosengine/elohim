@@ -67,6 +67,9 @@ Feature: A device carries a sibling's gate miss unattended, under its steward's 
     it records a declined carry. It voids nothing itself. Nothing is carried under a grant after either. A BREACH OBSERVATION is a record,
     kept on the carrying device, that a grant in Matthew's name failed that check; it names the session that
     recorded the grant.
+  - The HOUSEHOLD of a device is the set of Matthew's running peers there that checks can be made against.
+    One user holds it at a time. A person's session on that device goes before a carried run, because the
+    device is there for the people who work on it.
 
   Background:
     Given two standing devices of Matthew, "laptop" and "workstation"
@@ -160,8 +163,7 @@ Feature: A device carries a sibling's gate miss unattended, under its steward's 
     Given the carrier on "workstation" is carrying a miss under a valid grant
     When a session on "laptop" asks "workstation" what its carrier is doing
     Then the answering session replies with the gate, the commit, the grant and its expiry, and Matthew as the steward who answers for it
-    # The reply is built from the carry's own records, not from what the session remembers.
-    And the reply is right even when the answering session started after the carry began
+    And the reply is built from the carry's own records, so it is right even when the answering session started after the carry began
 
   Scenario: a grant Matthew revokes carries nothing after he revokes it
     Given a valid grant for the carrier on "workstation" that covers orchestrator gates on hand-over branches
@@ -188,7 +190,7 @@ Feature: A device carries a sibling's gate miss unattended, under its steward's 
 
   Scenario: a lander does not reuse a verdict whose grant expired before the verdict was finished
     Given the carrier on "workstation" started a carry under a grant that expired before the gate finished
-    And the carrier did not stop the run at the expiry, and recorded its verdict after it
+    And the carrier let the run finish, because the answering session had agreed to it, and recorded its verdict after the expiry
     When "laptop" lands the branch and finds that carried verdict
     Then the lander does not reuse it
     And the reason it gives is that the grant was not valid when the verdict was recorded
@@ -198,7 +200,7 @@ Feature: A device carries a sibling's gate miss unattended, under its steward's 
     Given the workstation holds a valid grant for "eprfs-live-corpus" on "self/*"
     When the laptop hands over a matching miss and the workstation finds it in the ledger, with no note from any session
     And each of the driver's five test programs passes at least one test
-    Then the workstation publishes a signed Produce after its final grant and checkout checks
+    Then the workstation publishes a signed Produce after checking once more that the grant holds and that its checkout is still the commit it was asked about
     And the laptop checks the five counts, the driver, the key, the commit, the carry and the grant
     And the landing reports "independence: sibling", which says that another of Matthew's devices ran the gate
     And the laptop records a Use naming that Produce and its output
