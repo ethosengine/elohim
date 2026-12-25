@@ -34,6 +34,12 @@
 # override prints one `[gate] epr producer C baseline check overridden: ...` line. The reason is
 # the checker's stdout; its stderr goes to the gate log.
 set -uo pipefail
+# A follow (`epr bin follow`, offer.rs) runs this script only when it finds this exact line. The number
+# stands for four things: put names its bytes, the method holds only the variables listed below, an
+# offline device stays offline, and the build is described under the fixed PATH. Raise it in both
+# places when one of these changes.
+# shellcheck disable=SC2034
+PRODUCER_PROTOCOL=2
 # This script's own rustc, cargo and `describe` never download a toolchain.
 export RUSTUP_AUTO_INSTALL=0
 # Only the CARGO_* and RUST* variables that can change the bytes, or that say where and how fast a
@@ -58,6 +64,7 @@ done
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 # shellcheck source=genesis/orchestrator/native-build-path.sh
 . "$here/native-build-path.sh" || exit 1
+build_tools="$(native_build_tools 2>&1)" && build_tools=""
 build_path="$(native_build_path)"
 tested_head="${1:-}"
 tree_clean="${2:-}"
@@ -100,6 +107,8 @@ print(v if isinstance(v, str) else "")' "$1" "$2"
 
 [[ "${EPRFS_PRODUCER:-on}" == off ]] && skip "EPRFS_PRODUCER=off"
 [[ -n "$target" ]] || skip "CARGO_TARGET_DIR is not set"
+# The gate has checked this. A follow without these tools has built under its own PATH.
+[[ -z "$build_tools" ]] || skip "$build_tools"
 [[ "$tree_clean" == true ]] || skip "epr's source closure was not clean across the build"
 head="$(git -C "$repo" rev-parse HEAD 2>/dev/null)" || skip "HEAD does not resolve"
 [[ -n "$tested_head" && "$head" == "$tested_head" ]] \

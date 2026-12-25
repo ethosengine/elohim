@@ -159,10 +159,10 @@ test('ark is built and described under the fixed build PATH', t => {
   assert.deepEqual(under('put'), [session]);
 });
 
-test('an ingest answer that names no bin pins no output, and the release is offered', t => {
+test('an ingest answer that names no bin offers nothing', t => {
   const { calls, lines } = deliver(t, { workspaces: ['elohim/eprfs', 'elohim'], env: { STUB_NAMES_NO_BIN: '1' } });
-  assert.equal(calls.find(call => call.args[1] === 'put').args.includes('--expect-output'), false);
-  assert.equal(lines.at(-1), `[ark] release ${RELEASE} offered to this person's other devices`);
+  assert.equal(calls.some(call => call.args[0] === 'artifact'), false);
+  assert.match(lines.at(-1), /not offered .*ingest named no bytes for ark/);
 });
 
 test('an offline device stays offline, and a put of other bytes is not reported as an offer', t => {

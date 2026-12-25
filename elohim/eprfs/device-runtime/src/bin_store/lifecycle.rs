@@ -48,6 +48,29 @@ struct AdoptOptions<'a> {
     build: &'a BuildAttempt<'a>,
 }
 
+/// The PATH the gate builds epr under and its producer describes the build with
+/// (`genesis/orchestrator/native-build-path.sh`). None where a tool is missing there: the build then
+/// keeps this process's PATH, and the producer offers nothing.
+pub(super) fn fixed_build_path(env: &dyn Fn(&str) -> Option<String>) -> Option<String> {
+    use std::os::unix::fs::PermissionsExt;
+    let cargo_home = env("CARGO_HOME")
+        .filter(|home| !home.is_empty())
+        .or_else(|| env("HOME").map(|home| format!("{home}/.cargo")))?;
+    let dirs = [
+        format!("{cargo_home}/bin"),
+        "/usr/local/bin".to_owned(),
+        "/usr/bin".to_owned(),
+        "/bin".to_owned(),
+    ];
+    let runs = |file: &Path| {
+        fs::metadata(file).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+    };
+    ["cargo", "rustc", "cc", "ld"]
+        .iter()
+        .all(|tool| dirs.iter().any(|dir| runs(&Path::new(dir).join(tool))))
+        .then(|| dirs.join(":"))
+}
+
 /// The bound on one brit build attempt. One that runs out is reported as such, with how to
 /// continue: the attempts share `<target>/brit-follow/<commit12>`, which outlives the checkout.
 const BRIT_BUILD_BOUND: Duration = Duration::from_secs(1800);
@@ -590,6 +613,9 @@ impl Store {
                 spec.cwd = Some(repo.join("elohim/eprfs"));
                 spec.timeout = Duration::from_secs(1800);
                 spec.env = self.build_environment(repo, target);
+                if let Some(path) = fixed_build_path(env) {
+                    spec.env.insert("PATH".into(), Some(path));
+                }
                 if !offline && env("CARGO_NET_OFFLINE").as_deref() == Some("true") {
                     attempts.push("network build disabled by CARGO_NET_OFFLINE=true (CARGO_NET_OFFLINE=false cargo build --locked --bin epr --features elohim-epr-cli/blob-store)".into());
                     continue;

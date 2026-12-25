@@ -116,6 +116,8 @@ impl Fixture {
             .env("CARGO_TARGET_POOL_ROOT", base.join("cargo-pool"))
             .env("CARGO_TARGET_DIR", base.join("target"))
             .env("CARGO_NET_OFFLINE", "true")
+            // Not the tester's own: a follow builds with the cargo in CARGO_HOME, where there is one.
+            .env("CARGO_HOME", base.join("cargo-home"))
             .env(
                 "PATH",
                 format!("{}:/usr/bin:/bin", base.join("fake-bin").display()),
@@ -967,8 +969,8 @@ fn builder_with_producer(script: &str) -> Fixture {
     let base = fixture.base().to_path_buf();
     let producer = base.join("repo/genesis/orchestrator/eprfs-produce.sh");
     fs::create_dir_all(producer.parent().unwrap()).unwrap();
-    // The follow runs only a producer that names the bytes it records.
-    fs::write(&producer, format!("# --expect-output\n{script}")).unwrap();
+    // The follow runs only a producer of the protocol it knows.
+    fs::write(&producer, format!("PRODUCER_PROTOCOL=2\n{script}")).unwrap();
     // The offer needs a clean checkout, and the follow keeps its private ledgers here.
     fs::write(base.join("repo/.gitignore"), ".eprfs/\n").unwrap();
     git(&base, &["add", "."]);

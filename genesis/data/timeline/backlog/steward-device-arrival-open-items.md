@@ -4494,19 +4494,20 @@ The first staged run on did:key:…VMZB (18:31Z) was NOT recovered: c2cb3501a fo
 
 carry-watch was declared with a PATH that lacked `/projects/.claude-config/tools/bin-store/bin` (brit, brit-build-ref). It exited 1 with "grant unreadable at start", and the missing tool was not named. Cure: name the command that failed and its error.
 
-## Row 249 — a release built by `bin follow` is not `artifact put --cross`, so no sibling can draw it (BUILT, NOT COMPILED, for epr; OPEN for brit; owner: ThinkPad, epr bin / artifact store; 2026-12-11, updated 2026-12-25)
+## Row 249 — a release built by `bin follow` is not `artifact put --cross`, so no sibling can draw it (BUILT for epr, live proof OPEN; OPEN for brit; owner: ThinkPad, epr bin / artifact store; 2026-12-11, updated 2026-12-25)
 
 The pre-F1 epr release built on shem had 0 holders, so `epr artifact fetch` could not copy it to this device, and it was rebuilt here (4m08s). The steward expects copying a release between devices to be the artifact store's job. Cure: a follow or ingest that builds a release should publish it for siblings. shem's evidence (#7214): brit 0.3.23 built by follow on 2026-12-10 has 0 holders, while two gate-ingested epr releases (gateRun local-gate, pre-push) have 1 each, so it is specifically the releases that follow builds.
 
-**State on 2026-12-25: built for epr, not compiled and not tested.** The ThinkPad does not compile Rust, so a peer compiles it and runs the tests. The change:
+**State on 2026-12-25: built for epr.** The ThinkPad does not compile Rust. Ethosengine compiled the change as of d022bd1b88 and all tests of both crates passed there. What came after it (one time limit, the protocol line, the fixed PATH) is formatted and waits for the same. The change:
 
 - After `epr bin follow` has landed an epr release that this same follow compiled, it runs the gate's own producer (`genesis/orchestrator/eprfs-produce.sh`) on the slot it was compiled in. A release that the follow takes from the store without compiling it is not offered, whatever its record says of an earlier follow. The code is `elohim/eprfs/device-runtime/src/bin_store/offer.rs`.
 - The record is the one the gate already writes. It names this device and the toolchain. It grants no trust: a sibling still decides by its own rule.
 - It offers only a clean build of a commit on origin/dev. A release that passed its health check and was the head when the offer began may still be offered. It never offers bytes that the store shows a sibling has also supplied when the offer begins, a release from a follow that was given `--closure`, or one that landed in another store through `--store`.
 - `epr artifact put` now takes `--expect-output <CID>`. It refuses other bytes before it records anything, so a slot that changes during the offer publishes nothing under the wrong release. The producer names the stored CID of each binary. If the stored release lacks one of the two binaries, it offers neither.
-- It runs only a producer that names the bytes it records. An older commit's producer does not, and it writes every `CARGO_*` and `RUST*` value it sees into the method record (row 327). A follow of such a commit says so and offers nothing.
-- The result is one line on stderr. A failed offer does not change the follow's result, and a producer that exits with an error is never reported as an offer. The producer gets at most 300 s. The checks before it are not counted in that.
+- It runs only a producer that is as the landed commit has it and that holds the line `PRODUCER_PROTOCOL=2`. An older commit's producer does not hold it, and it writes every `CARGO_*` and `RUST*` value it sees into the method record (row 327). A follow of such a commit says so and offers nothing.
+- The result is one line on stderr. A failed offer does not change the follow's result, and a producer that exits with an error is never reported as an offer. The whole offer has 300 s, and the producer gets what the checks leave of it. A restart that waits for the follow to end gives up after 600 s.
 - The follow now builds epr with the gate's package arguments and the declared C flags. Where a C target is declared, the producer replays the build with those arguments. A sibling refuses a release without evidence of its C level; it does not check the package arguments. Where the C flags change, the next build compiles the C code again.
+- The follow builds epr under the fixed PATH of row 328, because the producer names that PATH in the record. On a device where that PATH lacks `cargo`, `rustc`, `cc` or `ld` the follow builds under its own PATH and offers nothing.
 - Before it describes the build, the producer makes the workspace's locked crates available, offline if it can and otherwise from the network. With `CARGO_NET_OFFLINE=true` it never asks the network. A device that never ran the gate lacks some of them.
 
 **Not covered.**
@@ -4520,7 +4521,7 @@ The pre-F1 epr release built on shem had 0 holders, so `epr artifact fetch` coul
 
 1. On a device that builds, follow an epr commit that is on origin/dev and that no gate built there. The line says `epr producer put: release ... (crosses)`, and `epr artifact holders --output <epr cid>` names that device.
 2. On a sibling, follow the same commit with `EPR_FOLLOW_SIBLING=1`. It takes the release and runs no cargo build.
-3. Record how long the offer took, on a slow device too. The 300 s limit on the producer is a guess. If the producer runs out of time, a put that already started may still finish. So the release may stay unpublished, or be offered with one or both of its binaries. Nothing tries again.
+3. Record how long the offer took, on a slow device too. The 300 s limit is a guess. If the producer runs out of time, a put that already started may still finish. So the release may stay unpublished, or be offered with one or both of its binaries. Nothing tries again.
 4. Confirm that the producer's replay of the build compiles nothing.
 
 ## Row 250 — `test_berth_note_inject.py::test_nothing_is_acknowledged_until_the_context_is_written` fails intermittently (OPEN; owner: unassigned, agentic-tools; 2026-12-11)

@@ -138,6 +138,9 @@ release="$(field "$ingested" cid)"
 echo "[ark] release $release registered, built from ${source_commit:0:12}; the next arrival lands it once ${landing:0:12} is on dev (by hand: \`epr bin follow --tool ark\`, or \`bootstrap\` for the first)"
 
 not_offered="release $release not offered to this person's other devices"
+# put refuses to record any bytes but these.
+ingested_bin="$(field "$ingested" bins ark)"
+[[ -n "$ingested_bin" ]] || skip "$not_offered" "ingest named no bytes for ark"
 [[ -n "$declared" ]] ||
   skip "$not_offered" "$policy declares no C baseline for the elohim workspace on ${triple:-this host}"
 finding="$(env PATH="$build_path" "$(command -v node)" "$here/c-baseline.mjs" --triple "$triple" 2>"$out/c-baseline.err")" ||
@@ -161,18 +164,14 @@ said="$(env PATH="$build_path" "$epr" artifact describe --project elohim-ark --b
 unguarded=(env -u RUSTUP_AUTO_INSTALL -u CARGO_NET_OFFLINE -u CARGO_BUILD_BUILD_DIR)
 input="$("${unguarded[@]}" PATH="$build_path" "$epr" artifact key --method "$out/method.json" --repo "$repo" --print input 2>"$out/key.err" | tail -n 1)"
 [[ -n "$input" ]] || skip "$not_offered" "key refused: $(reason_of "$(cat "$out/key.err")")"
-# Where ingest named the bin's bytes, put refuses to record any others.
-expect=()
-ingested_bin="$(field "$ingested" bins ark)"
-[[ -n "$ingested_bin" ]] && expect=(--expect-output "$ingested_bin")
 said="$(timeout 600 "${unguarded[@]}" "$epr" artifact put --method "$out/method.json" --input "$input" --bytes "$bytes" \
-  "${expect[@]}" --project elohim-ark --commit "$landing" --release "$release" --release-bin ark \
+  --expect-output "$ingested_bin" --project elohim-ark --commit "$landing" --release "$release" --release-bin ark \
   --build-messages "$out/build-messages.json" --cross --repo "$repo" --json 2>"$out/put.err")" ||
   skip "$not_offered" "put refused: $(reason_of "$said
 $(cat "$out/put.err")")"
 # An epr from before --expect-output on put takes the option and ignores it.
 output="$(field "$said" output)"
-[[ -z "$ingested_bin" || "$output" == "$ingested_bin" ]] ||
+[[ "$output" == "$ingested_bin" ]] ||
   skip "$not_offered" "put recorded ${output:-no output}, not the ingested $ingested_bin"
 [[ "$(field "$said" crosses)" == true ]] || skip "$not_offered" "put recorded it, but it does not cross"
 echo "[ark] release $release offered to this person's other devices"

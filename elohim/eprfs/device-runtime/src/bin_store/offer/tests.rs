@@ -23,7 +23,7 @@ fn producer_says(success: bool, stdout: &str, stderr: &str) -> Option<CommandOut
 /// An epr device one landed release behind its checkout, which builds and whose producer offers.
 fn builder() -> Fixture {
     let f = follow_fixture_without_release();
-    producer_script(&f, "epr artifact put --expect-output \"$cid\"\n");
+    producer_script(&f, "set -u\nPRODUCER_PROTOCOL=2\n");
     {
         let mut state = f.state.lock().unwrap();
         state.build_success = true;
@@ -154,7 +154,9 @@ fn a_follow_offers_the_release_it_built_once_it_is_the_healthy_head() {
     let named: Value = serde_json::from_str(&producer.args[3]).unwrap();
     assert_eq!(named, json!({"cid": release.cid, "bins": release.bins}));
     assert_eq!(producer.cwd.as_deref(), Some(f.tmp.path()));
-    assert_eq!(producer.timeout, Duration::from_secs(300));
+    let limit = Duration::from_secs(300);
+    assert!(producer.timeout < limit, "the checks before it are counted");
+    assert!(producer.timeout > limit / 2, "{:?}", producer.timeout);
     let target = f.path("target").display().to_string();
     assert_eq!(producer.env["CARGO_TARGET_DIR"], Some(target));
     let held = f.store.root.join(&release.cid).join("epr");
@@ -186,14 +188,85 @@ fn a_release_the_store_already_held_is_not_offered() {
 }
 
 #[test]
-fn a_producer_that_does_not_name_its_bytes_is_never_run() {
+fn a_producer_of_another_protocol_is_never_run() {
     let f = builder();
     let (followed, built, release) = follow_lands(&f);
-    let why = "does not name the bytes it records";
-    producer_script(&f, "epr artifact put --cross\n");
-    assert_not_offered(&f, &followed, built.as_ref(), &release, why);
+    let why = "does not say PRODUCER_PROTOCOL=2";
+    for text in [
+        "epr artifact put --cross\n",
+        // Names its bytes, and takes the offline setting away.
+        "epr artifact put --expect-output \"$cid\"\n",
+        "# PRODUCER_PROTOCOL=2\n",
+        "PRODUCER_PROTOCOL=1\n",
+        "PRODUCER_PROTOCOL=20\n",
+    ] {
+        producer_script(&f, text);
+        assert_not_offered(&f, &followed, built.as_ref(), &release, why);
+    }
     fs::remove_file(f.path("genesis/orchestrator/eprfs-produce.sh")).unwrap();
     assert_not_offered(&f, &followed, built.as_ref(), &release, why);
+}
+
+#[test]
+fn an_edited_producer_is_never_run() {
+    let f = builder();
+    let (followed, built, release) = follow_lands(&f);
+    f.state.lock().unwrap().producer_edited = true;
+    let why = "genesis/orchestrator is not as bbbb";
+    assert_not_offered(&f, &followed, built.as_ref(), &release, why);
+}
+
+#[test]
+fn an_offer_has_one_limit_for_its_checks_and_its_producer() {
+    let secs = Duration::from_secs;
+    assert_eq!(offer::time_left(secs(0)), Ok(secs(300)));
+    assert_eq!(offer::time_left(secs(299)), Ok(secs(1)));
+    for spent in [300, 310] {
+        let why = offer::time_left(secs(spent)).unwrap_err();
+        assert!(why.contains("of the 300s an offer has"), "{why}");
+    }
+}
+
+#[test]
+fn a_follow_builds_under_the_path_its_producer_names() {
+    let path_of = |f: &Fixture| {
+        let state = f.state.lock().unwrap();
+        let build = |c: &&CommandSpec| c.program == "cargo" && c.args[0] == "build";
+        state
+            .calls
+            .iter()
+            .find(build)
+            .unwrap()
+            .env
+            .get("PATH")
+            .cloned()
+    };
+    let f = builder();
+    follow_lands(&f);
+    assert_eq!(
+        path_of(&f),
+        None,
+        "without the four tools there, PATH stays"
+    );
+
+    let f = builder();
+    let home = f.path("cargo-home");
+    for tool in ["cargo", "rustc", "cc", "ld"] {
+        fs::create_dir_all(home.join("bin")).unwrap();
+        atomic_bytes(&home.join("bin").join(tool), b"#!/bin/sh\n", 0o755).unwrap();
+    }
+    let env = |name: &str| (name == "CARGO_HOME").then(|| home.display().to_string());
+    f.store
+        .follow_declared_with(
+            f.tmp.path(),
+            None,
+            &apply_follow(),
+            &FollowBuild::builder(),
+            &env,
+        )
+        .unwrap();
+    let fixed = format!("{}/bin:/usr/local/bin:/usr/bin:/bin", home.display());
+    assert_eq!(path_of(&f), Some(Some(fixed)));
 }
 
 #[test]

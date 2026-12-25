@@ -17,22 +17,27 @@ use serde_json::{json, Value};
 use std::{
     fs,
     path::{Path, PathBuf},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 /// The producer the gate offers its own build with, from the repository root.
 const PRODUCER: &str = "genesis/orchestrator/eprfs-produce.sh";
 /// The shared branch: a commit off it is one nobody else has.
 const ORIGIN_DEV: &str = "refs/remotes/origin/dev";
-/// What a producer names each put's bytes with. One that lacks it also writes every `CARGO_*` value
-/// it sees, credentials included, into the method record.
-const PRODUCER_PINS_BYTES: &str = "--expect-output";
+/// The scripts a producer is made of, from the repository root.
+const PRODUCER_DIR: &str = "genesis/orchestrator";
+/// The line by which [`PRODUCER`] says what it keeps: each put names its bytes, the method holds
+/// only the listed `CARGO_*` and `RUST*` variables, an offline device stays offline, and the build
+/// is described under the fixed PATH. An older producer writes every `CARGO_*` value it sees,
+/// credentials included, into the method record. Raise the number in both when one of these changes.
+const PRODUCER_PROTOCOL: &str = "PRODUCER_PROTOCOL=2";
 /// How each outcome line of [`PRODUCER`] begins.
 const PRODUCER_OUTCOME: &str = "[gate] epr producer put";
-/// The longest a follow waits for [`PRODUCER`]; the checks before it are not counted. The build is
-/// already done, so this covers a replay over fresh units and two puts; not yet measured on a slow
-/// device.
-const PRODUCER_BOUND: Duration = Duration::from_secs(300);
+/// The time an offer has, from its first check: [`PRODUCER`] gets what the checks leave of it. A
+/// restart that was put off until this process ends gives up after 600 s (`DEFERRED_WAIT`). The
+/// build is already done, so this covers a replay over fresh units and two puts; not yet measured
+/// on a slow device.
+const OFFER_BOUND: Duration = Duration::from_secs(300);
 /// The longest outcome line passed on: one that names three CIDs is longer than a refusal's detail.
 const OUTCOME_LIMIT: usize = 320;
 
@@ -77,6 +82,7 @@ impl Store {
         cid: &str,
         built: Option<&FollowBuilt>,
     ) -> std::result::Result<String, String> {
+        let started = Instant::now();
         if self.tool != "epr" {
             return Err("a follow offers only epr".into());
         }
@@ -117,10 +123,16 @@ impl Store {
         }
         let release = json!({"cid": cid, "bins": record.bins}).to_string();
         let script = repo.join(PRODUCER);
+        // epr's sources do not include the producer, so the check above does not see an edit of it.
+        if !self.git_ok(repo, &["diff", "--quiet", commit, "--", PRODUCER_DIR]) {
+            return Err(format!("{PRODUCER_DIR} is not as {commit} has it"));
+        }
         // A follow can land a commit whose producer is older than this binary.
-        if !fs::read_to_string(&script).is_ok_and(|text| text.contains(PRODUCER_PINS_BYTES)) {
+        if !fs::read_to_string(&script)
+            .is_ok_and(|text| text.lines().any(|line| line == PRODUCER_PROTOCOL))
+        {
             return Err(format!(
-                "{PRODUCER} of this commit does not name the bytes it records"
+                "{PRODUCER} of this commit does not say {PRODUCER_PROTOCOL}"
             ));
         }
         let mut spec = CommandSpec::new(
@@ -133,13 +145,13 @@ impl Store {
             ],
         );
         spec.cwd = Some(repo.into());
-        spec.timeout = PRODUCER_BOUND;
         spec.env = self.build_environment(repo, &built.target);
         let epr = self.artifact(cid).map_err(reason)?.join("epr");
         spec.env.insert(
             "EPR_PRODUCER_BIN".into(),
             Some(epr.to_string_lossy().into_owned()),
         );
+        spec.timeout = time_left(started.elapsed())?;
         let output = self.run(&spec).map_err(|refusal| {
             // The producer runs each put under `timeout`, in a process group of its own that the
             // runner's kill does not reach.
@@ -168,6 +180,20 @@ impl Store {
             .replace("; gate remains green", "");
         Ok(sanitize_within(&line, OUTCOME_LIMIT))
     }
+}
+
+/// What is left of [`OFFER_BOUND`] once the checks have taken `spent`.
+pub(super) fn time_left(spent: Duration) -> std::result::Result<Duration, String> {
+    OFFER_BOUND
+        .checked_sub(spent)
+        .filter(|left| !left.is_zero())
+        .ok_or_else(|| {
+            format!(
+                "its checks alone took {}s of the {}s an offer has",
+                spent.as_secs(),
+                OFFER_BOUND.as_secs()
+            )
+        })
 }
 
 /// A refusal as the reason inside one line.

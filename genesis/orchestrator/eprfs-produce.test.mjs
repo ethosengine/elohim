@@ -366,6 +366,22 @@ test("an_offline_device_stays_offline_and_the_setting_is_no_part_of_the_method",
 });
 
 // An epr from before `put --expect-output` takes the option without checking it.
+// offer.rs looks for this line; it knows no other protocol.
+test("the_producer_says_its_protocol_in_a_line_of_its_own", () => {
+  assert.match(readFileSync(join(ROOT, "genesis/orchestrator/eprfs-produce.sh"), "utf8"), /^PRODUCER_PROTOCOL=2$/m);
+});
+
+test("a_build_path_without_its_tools_offers_nothing", (t) => {
+  const f = fixture(t);
+  rmSync(join(f.cargoHome, "bin/rustc"));
+  const r = spawnSync("bash", ["genesis/orchestrator/eprfs-produce.sh", f.head, "true", "{}"], {
+    cwd: f.repo, encoding: "utf8", env: { PATH: process.env.PATH, HOME: f.dir, CARGO_HOME: f.cargoHome, CARGO_TARGET_DIR: f.target } });
+  assert.equal(r.status, 0, r.stderr);
+  if (!["/usr/local/bin/rustc", "/usr/bin/rustc", "/bin/rustc"].some((file) => existsSync(file))) {
+    assert.match(skipped(r.stdout).join("\n"), /skipped \(build PATH: rustc not found/);
+  }
+});
+
 test("a_put_that_recorded_other_bytes_is_not_reported_as_an_offer", (t) => {
   const r = run(fixture(t), "build", { STUB_PUT_OUTPUT: "bafkrother" });
   assert.equal(r.status, 0, r.stderr);

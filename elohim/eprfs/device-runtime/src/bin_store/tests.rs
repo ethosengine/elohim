@@ -99,6 +99,8 @@ struct State {
     build_success: bool,
     /// What the producer (`bash eprfs-produce.sh`) answers; None runs out of its bound.
     producer: Option<CommandOutput>,
+    /// Somebody has edited the producer's scripts in the checkout.
+    producer_edited: bool,
     /// Somebody edits the tool's sources while `cargo build` runs.
     edited_in_build: bool,
     identity_spawn_errno: Option<i32>,
@@ -162,6 +164,9 @@ impl Runner for Fake {
                     }
                 }
                 "rev-list" => out = s.distances.get(&a[2]).copied().unwrap_or(0).to_string(),
+                "diff" if a.last().is_some_and(|path| path == "genesis/orchestrator") => {
+                    success = !s.producer_edited;
+                }
                 "diff" => success = s.unchanged,
                 "cat-file" | "worktree" => {}
                 _ => success = false,
