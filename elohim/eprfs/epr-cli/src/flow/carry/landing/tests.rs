@@ -4,6 +4,9 @@ use serde_json::json;
 use super::landing_grant::Terms;
 use super::*;
 
+/// What is changed, in words, and the change.
+type SlotChange = (&'static str, fn(&mut Vec<String>));
+
 const ME: &str = "did:key:me";
 const LANDER: &str = "did:key:lander";
 const ISSUER: &str = "did:key:issuer";
@@ -75,6 +78,20 @@ fn issued() -> (Cid, FlowRecord) {
     event(grant(), slots)
 }
 
+/// The offer of the landing the tests ask about, as folded from `via`, after `edit`.
+fn offered(via: &str, edit: impl FnOnce(&mut Vec<String>)) -> (Cid, FlowRecord) {
+    let mut slots = vec![
+        "reason:landing-offer".to_string(),
+        "measure:dev-landing@1".into(),
+        format!("env:ref={DEV}"),
+        format!("env:predecessor={BEFORE}"),
+        format!("env:candidate={CANDIDATE}"),
+    ];
+    edit(&mut slots);
+    slots.push(format!("via:{via}"));
+    event(grant(), slots)
+}
+
 fn answer(checks: serde_json::Value, gates: serde_json::Value) -> serde_json::Value {
     json!({
         "answer": "landing-checks@1",
@@ -118,6 +135,19 @@ impl Default for Facts {
 
 /// The answer to a landing that `facts` admit, after `change`.
 fn judged_by(
+    facts: &Facts,
+    records: &[(Cid, FlowRecord)],
+    change: impl for<'a> FnOnce(&mut LandingRequest<'a>),
+) -> LandingDecision {
+    judged_on(
+        facts,
+        &[records, &[offered(LANDER, |_| {})]].concat(),
+        change,
+    )
+}
+
+/// [`judged_by`] on exactly `records`, with no offer beside them.
+fn judged_on(
     facts: &Facts,
     records: &[(Cid, FlowRecord)],
     change: impl for<'a> FnOnce(&mut LandingRequest<'a>),
@@ -171,11 +201,18 @@ fn reason_with(checks: &serde_json::Value) -> LandingReason {
 fn a_landing_with_everything_in_place_is_admitted_and_says_on_what() {
     let decision = judged(&[issued()], |_| {});
     assert_eq!(decision.reason, LandingReason::Admitted, "{decision:?}");
+    // The offer goes by the name it has on the lander, before the fold here added `via:`.
+    let FlowRecord::Event(mut offer) = offered(LANDER, |_| {}).1 else {
+        unreachable!("an offer is an event")
+    };
+    offer.classified_as.pop();
+    let offer = FlowRecord::Event(offer).cid().unwrap().to_string();
     assert_eq!(
         decision.relied_on,
         Some(ReliedOn {
             halts: "clear",
             issuer: ISSUER.into(),
+            offer,
             checks: vec!["doc-cut".into()],
             gates: Vec::new(),
         })
@@ -407,4 +444,54 @@ fn a_red_for_the_candidate_refuses_a_landing_that_needs_no_gate() {
     let shaped = FlowRecord::Event(shaped);
     let decision = judged(&[issued(), (shaped.cid().unwrap(), shaped)], |_| {});
     assert_eq!(decision.reason, LandingReason::RedUnanswered);
+}
+
+#[test]
+fn only_the_lander_itself_offers_exactly_this_landing() {
+    let reason =
+        |offer: (Cid, FlowRecord)| judged_on(&Facts::default(), &[issued(), offer], |_| {}).reason;
+    assert_eq!(reason(offered(LANDER, |_| {})), LandingReason::Admitted);
+    assert_eq!(
+        judged_on(&Facts::default(), &[issued()], |_| {}).reason,
+        LandingReason::OfferNotSeen
+    );
+    for other in [ISSUER, "did:key:stranger"] {
+        assert_eq!(
+            reason(offered(other, |_| {})),
+            LandingReason::OfferNotTheLanders
+        );
+    }
+    let changes: [SlotChange; 8] = [
+        ("another ref", |s| s[2] = "env:ref=refs/trial/dev".into()),
+        ("another base", |s| {
+            s[3] = format!("env:predecessor={CANDIDATE}");
+        }),
+        ("another change", |s| {
+            s[4] = format!("env:candidate={BEFORE}");
+        }),
+        ("no base", |s| {
+            s.remove(3);
+        }),
+        ("two changes", |s| {
+            s.push(format!("env:candidate={BEFORE}"));
+        }),
+        ("a second kind", |s| s.push("reason:unhalt".into())),
+        ("a second measure", |s| {
+            s.push("measure:gate-verdict@1".into());
+        }),
+        ("a grant", |s| s[0] = "reason:landing-grant".into()),
+    ];
+    for (what, change) in changes {
+        assert_eq!(
+            reason(offered(LANDER, change)),
+            LandingReason::OfferNotSeen,
+            "{what}"
+        );
+    }
+    // Folded over two devices it is nobody's own word.
+    let relayed = offered(LANDER, |s| s.push(format!("via:{ISSUER}")));
+    assert_eq!(reason(relayed), LandingReason::OfferNotTheLanders);
+    // An offer gives no leave of its own.
+    let alone = judged_on(&Facts::default(), &[offered(LANDER, |_| {})], |_| {});
+    assert_eq!(alone.reason, LandingReason::GrantAbsent);
 }

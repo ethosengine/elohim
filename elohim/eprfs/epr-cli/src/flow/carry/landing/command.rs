@@ -1,4 +1,4 @@
-//! `epr flow landing grant | admit | move`.
+//! `epr flow landing grant | offer | admit | move`.
 //!
 //! The checks run first and with no lock held, because they take minutes and their answer depends on
 //! the two commits and the programs alone. Then the rest is judged. For a move it is judged twice: once
@@ -30,7 +30,8 @@ use crate::actor::PARTICIPANTS_REL;
 use crate::device_key;
 use crate::flow::carry::admit::stamp;
 use crate::flow::carry::grant::pinned_steward;
-use crate::flow::carry::landing_grant::{landable_ref, terms_from_now, DEV_REF};
+use crate::flow::carry::landing_grant::{self, landable_ref, terms_from_now, Asked, DEV_REF};
+use crate::flow::carry::landing_offer::{Offer, LANDING_OFFER_KIND};
 use crate::flow::carry::update::{heads_moved, read_fold, unmoved};
 use crate::flow::carry::{halt, DeviceFold};
 use crate::flow::intend::{self, event_record, next_dseq, EventCommon};
@@ -45,10 +46,12 @@ use crate::process::build_command;
 
 pub(in crate::flow) const USAGE: &str =
     "epr flow landing grant --lander <did> --ref <ref> --for <hours>h|<days>d [--json] | \
+    offer --grant <cid> --ref <ref> --predecessor <hex> --candidate <hex> [--json] | \
     admit --lander <did> --grant <cid> --ref <ref> --predecessor <hex> --candidate <hex> [--json] | \
     move <the same as admit> [--json] \
-    (let another device of yours land on refs/heads/dev or a refs/trial/ ref without the forge, ask \
-    whether one landing may be accepted, or accept it. grant: exit 0 recorded. admit moves nothing: \
+    (let another device of yours land on refs/heads/dev or a refs/trial/ ref without the forge, offer \
+    one landing on the device that was let, ask on another one whether it may be accepted, or accept \
+    it. grant, offer: exit 0 recorded. admit moves nothing: \
     exit 0 admitted, 1 refused. move: exit 0 moved or already there, 1 refused, 4 unknown: look at \
     the ref. A move of refs/heads/dev also needs berth.landing.mode `on` in the policy `epr peer \
     serve` loaded)";
@@ -69,10 +72,11 @@ pub(in crate::flow) fn run(args: &[String]) -> FlowResult<ExitCode> {
         return Ok(ExitCode::SUCCESS);
     }
     let Some((verb, rest)) = rest.split_first() else {
-        return Err(usage("landing needs grant, admit or move"));
+        return Err(usage("landing needs grant, offer, admit or move"));
     };
     match verb.as_str() {
         "grant" => grant(&global.root, rest, global.json),
+        "offer" => offer(&global.root, rest, global.json),
         "admit" => {
             let asked = Landing::parse(rest)?;
             let facts = Facts::read(&global.root, &asked)?;
@@ -95,7 +99,7 @@ pub(in crate::flow) fn run(args: &[String]) -> FlowResult<ExitCode> {
                 Outcome::MoveUnknown => ExitCode::from(UNKNOWN),
             })
         }
-        _ => Err(usage("landing needs grant, admit or move")),
+        _ => Err(usage("landing needs grant, offer, admit or move")),
     }
 }
 
@@ -194,15 +198,7 @@ fn grant(root: &Path, args: &[String], json: bool) -> FlowResult<ExitCode> {
     let commitment = terms.commitment();
     let cid = commitment.cid()?;
     let event = landing_event(root, halt::LANDING_GRANT, cid, terms.env())?;
-    let crosses = fold
-        .heads
-        .as_ref()
-        .and_then(|heads| heads.rules.as_ref())
-        .and_then(|rules| Rules::from_policy_file(&rules.policy, &shape_registry()).ok())
-        .is_some_and(
-            |rules| matches!(&event, FlowRecord::Event(event) if rules.allow().admits(event)),
-        );
-    if !crosses {
+    if !crosses(&fold, &event) {
         return Err(nothing(
             "the policy `epr peer serve` loaded lets no landing-grant cross, so no other device \
              would read it"
@@ -224,6 +220,80 @@ fn grant(root: &Path, args: &[String], json: bool) -> FlowResult<ExitCode> {
              <line>` ends it",
             granted.grant, granted.lander, granted.git_ref, granted.valid_until, granted.grant
         )
+    })?;
+    Ok(ExitCode::SUCCESS)
+}
+
+/// Whether the policy the peer daemon runs on lets `record` cross to the other devices.
+fn crosses(fold: &DeviceFold, record: &FlowRecord) -> bool {
+    fold.heads
+        .as_ref()
+        .and_then(|heads| heads.rules.as_ref())
+        .and_then(|rules| Rules::from_policy_file(&rules.policy, &shape_registry()).ok())
+        .is_some_and(
+            |rules| matches!(record, FlowRecord::Event(event) if rules.allow().admits(event)),
+        )
+}
+
+#[derive(Debug, Serialize)]
+struct Offered {
+    offer: String,
+}
+
+/// Record here that this device offers one landing, when the permission holds for it now and the record
+/// would reach the others. Whether the change may land is the receiver's question.
+fn offer(root: &Path, args: &[String], json: bool) -> FlowResult<ExitCode> {
+    let names = ["--grant", "--ref", "--predecessor", "--candidate"];
+    let [grant, git_ref, predecessor, candidate] = options(args, names)?;
+    let nothing = |why: String| FlowError::Unavailable(format!("nothing was recorded: {why}"));
+    let fold = read_fold(root)?;
+    let root = fold.root.as_path();
+    intend::served_store_guard(root)?;
+    let me = fold
+        .me
+        .as_deref()
+        .ok_or_else(|| nothing("this workspace stands on no roster".into()))?;
+    let asked = Landing::of(me.into(), &grant, git_ref, predecessor, candidate)?;
+    let log = halt::read_log(root)?;
+    let records: Vec<_> = log
+        .records
+        .iter()
+        .map(|(_, cid, record)| (*cid, record.clone()))
+        .collect();
+    let steward = steward_of(root, me).map_err(nothing)?;
+    landing_grant::read(
+        &records,
+        &Asked {
+            grant: &asked.grant,
+            lander: me,
+            git_ref: &asked.git_ref,
+            me,
+            steward: &steward,
+            repository: &repository_scope(root)?,
+            now: Utc::now(),
+        },
+    )
+    .map_err(|(_, check)| nothing(format!("the permission does not hold here: {check}")))?;
+    let offer = Offer {
+        grant: &asked.grant,
+        git_ref: &asked.git_ref,
+        predecessor: &asked.predecessor,
+        candidate: &asked.candidate,
+    };
+    let event = landing_event(root, LANDING_OFFER_KIND, asked.grant, offer.env())?;
+    if !crosses(&fold, &event) {
+        return Err(nothing(
+            "the policy `epr peer serve` loaded lets no landing-offer cross, so no other device \
+             would read it"
+                .into(),
+        ));
+    }
+    let cid = LocalFlowStore::open(root)?.transaction()?.append(event)?;
+    let offered = Offered {
+        offer: cid.to_string(),
+    };
+    print(&offered, json, |offered| {
+        format!("landing offer {}", offered.offer)
     })?;
     Ok(ExitCode::SUCCESS)
 }
@@ -279,6 +349,16 @@ impl Landing {
                 "--candidate",
             ],
         )?;
+        Self::of(lander, &grant, git_ref, predecessor, candidate)
+    }
+
+    fn of(
+        lander: String,
+        grant: &str,
+        git_ref: String,
+        predecessor: String,
+        candidate: String,
+    ) -> FlowResult<Self> {
         intend::validate_oid(&predecessor, "--predecessor")?;
         intend::validate_oid(&candidate, "--candidate")?;
         if predecessor == candidate {
@@ -646,6 +726,7 @@ fn record(root: &Path, asked: &Landing, decision: &LandingDecision, seen: &str) 
     .into();
     if let Some(on) = &decision.relied_on {
         env.push(("issuer".into(), on.issuer.clone()));
+        env.push(("offer".into(), on.offer.clone()));
         env.extend(
             on.gates
                 .iter()
