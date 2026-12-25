@@ -4203,6 +4203,7 @@ mod status_contract {
                 fortnight: 8_456,
                 span_days: 14,
             },
+            parts: 0,
         }
     }
 
@@ -4239,6 +4240,13 @@ mod status_contract {
         assert!(!lines[0].contains("days left") && !lines[0].contains("may be larger"));
         assert!(
             lines[1].contains("Do not restart its peer daemon"),
+            "{lines:?}"
+        );
+
+        let split = eprfs_peer::EventList { parts: 2, ..list };
+        let lines = event_list_lines(device, Some(&split), false, 1_012_000);
+        assert!(
+            lines[0].contains("17,310 events (the fullest read of its main list and 2 parts); no"),
             "{lines:?}"
         );
 

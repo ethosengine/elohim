@@ -9,6 +9,8 @@
     reason = "each test binary uses a different part of the shared fixtures"
 )]
 
+pub mod parts;
+
 use std::collections::HashMap;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::{Arc, RwLock};

@@ -3389,11 +3389,12 @@ impl Run {
         }
         // Read even from a fold that failed or stopped short: the whole list was verified before any
         // event was fetched. A head whose list was not listed leaves the last size and its time.
-        if let Some(size) = verified_list_size(&head.root) {
+        if let Some((size, parts)) = verified_list_size(&head.root) {
             record_size(
                 &mut self.channel.counters_mut().event_lists,
                 &head.device,
                 size,
+                parts,
                 &self.tree,
                 unix_ms(),
             );
@@ -3409,6 +3410,14 @@ impl Run {
                 counters.oversized_events += report.oversized;
                 counters.over_budget_folds += u64::from(report.over_budget);
                 let folded_at = unix_ms();
+                if let Some((class, reason)) = &report.parts_unread {
+                    counters.record_fold_failure(&head.device, head.seq, folded_at, *class, reason);
+                    self.log(&format!(
+                        "folded {} seq {} without all parts of its event list, tried again on \
+                         its next head: {reason}",
+                        head.device, head.seq
+                    ));
+                }
                 let nack_changed = self.channel.nack(
                     rules_digest.as_str(),
                     &head.device,
@@ -3495,7 +3504,7 @@ impl Run {
                          on its next head",
                         head.device, head.seq, outcome.appended
                     ));
-                } else {
+                } else if report.parts_unread.is_none() {
                     self.log(&format!(
                         "folded {} seq {} in part ({} appended, event bound reached); the rest \
                          on its next head",
@@ -3597,17 +3606,7 @@ fn record_fold_failure(
     at: u64,
     error: &PeerError,
 ) {
-    let class = if matches!(
-        error,
-        PeerError::FoldIntegrity { .. }
-            | PeerError::TierLeafIntegrity { .. }
-            | PeerError::TierFrame { .. }
-            | PeerError::TierFrameTooLarge { .. }
-    ) {
-        FoldFailureClass::Invalid
-    } else {
-        FoldFailureClass::Ours
-    };
+    let class = FoldFailureClass::of(error);
     counters.record_fold_failure(device, seq, at, class, &error.to_string());
 }
 

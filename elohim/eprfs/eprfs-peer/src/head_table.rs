@@ -291,6 +291,21 @@ pub enum FoldFailureClass {
 }
 
 impl FoldFailureClass {
+    /// Whose fault `error` is, when it ended or shortened a fold.
+    pub(crate) fn of(error: &PeerError) -> FoldFailureClass {
+        if matches!(
+            error,
+            PeerError::FoldIntegrity { .. }
+                | PeerError::TierLeafIntegrity { .. }
+                | PeerError::TierFrame { .. }
+                | PeerError::TierFrameTooLarge { .. }
+        ) {
+            FoldFailureClass::Invalid
+        } else {
+            FoldFailureClass::Ours
+        }
+    }
+
     fn as_str(self) -> &'static str {
         match self {
             Self::Ours => "ours",

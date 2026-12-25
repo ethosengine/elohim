@@ -356,6 +356,7 @@ async fn flow_fold_folds_a_devices_channel_root_once_and_status_reads_it() {
             limit: 4_194_304,
             at: 1,
             pace: Default::default(),
+            parts: 2,
         },
     );
     // The store the daemon served from: status reads the artifact gate's counts from it.
@@ -453,7 +454,10 @@ async fn flow_fold_folds_a_devices_channel_root_once_and_status_reads_it() {
     assert!(text.contains("artifact gate since"), "{text}");
     assert!(text.contains("head seq 4"), "{text}");
     assert!(
-        text.contains("event list 56% full: 2,371,491 of 4,194,304 bytes, 17,310 events;"),
+        text.contains(
+            "event list 56% full: 2,371,491 of 4,194,304 bytes, 17,310 events (the fullest read \
+             of its main list and 2 parts);"
+        ),
         "{text}"
     );
     assert!(text.contains("Send fewer `berth say` notes"), "{text}");
