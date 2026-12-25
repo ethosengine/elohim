@@ -98,7 +98,7 @@ pub use bytes::Bytes;
 pub use channel::{
     channel_tier_id, project_channel, project_channel_with, project_channel_with_nacks,
     BindingSlot, ChannelStore, ChannelTree, CHANNEL_BINDING, CHANNEL_EVENTS, CHANNEL_NACKS,
-    CHANNEL_PARTS, MAX_BINDING_BYTES, MAX_CHANNEL_PARTS, RETAINED_ROOTS,
+    CHANNEL_PARTS, MAX_BINDING_BYTES, MAX_CHANNEL_PARTS, PART_EVENTS, RETAINED_ROOTS,
 };
 pub use connections::{ConnectionBook, NOT_ADMITTED, RECOVERY_RESET};
 pub use daemon::{
