@@ -991,6 +991,33 @@ for i in {1..100}; do grep -q '|unmoor' '${log}' && break; sleep 0.05; done; kil
   assert.equal(r.status, 1, r.out);
   assert.match(r.out, /REFUSED: the landing agent took the push over and has ended/);
 });
+test("a_push_does_not_go_when_its_agent_loses_the_lane_at_the_hand_over", async (t) => {
+  // The agent writes it right after the hook has asked whether it lives, and it still lives.
+  for (const word of ["lost renew refused", "settled no"]) {
+    const fx = fixture(t),
+      r = await runBlock(fx, {
+        env: nobodyPushes(fx, 90109, { REMOTE_SHA: BASE }),
+        after: `kill() { builtin kill "$@"; local rc=$?; [ -z "\${LATE:-}" ] || [ "$1" != -0 ] || { LATE=; echo '${word}' >>"$PHASE_L_DIR/status"; echo wrote; }; return $rc; }
+${atHandoff("phase_l_await_orig; LATE=1")}`,
+      });
+    assert.match(r.out, /^wrote$/m, word);
+    assert.equal(r.status, 1, r.out);
+    assert.match(r.out, /REFUSED: the landing agent took the push over and has ended or lost dev-integration/, word);
+  }
+});
+test("a_push_that_landed_while_the_hook_looked_is_not_refused", async (t) => {
+  // The agent lands, says so and is gone right after the hook has read its words.
+  const fx = fixture(t),
+    r = await runBlock(fx, {
+      env: nobodyPushes(fx, 90110, { REMOTE_SHA: BASE }),
+      after: `eval "$(declare -f phase_l_heard | sed '1s/.*/phase_l_heard_orig ()/')"
+phase_l_heard() { phase_l_heard_orig; [ -z "\${LATE:-}" ] || { echo 'settled landed' >>"$PHASE_L_DIR/status"; kill -9 "$PHASE_L_AGENT"; ${AGENT_GONE}; echo left >&2; }; }
+${atHandoff("phase_l_await_orig; LATE=1")}`,
+    });
+  assert.match(r.out, /^left$/m);
+  assert.equal(r.status, 0, r.out);
+  assert.doesNotMatch(r.out, /REFUSED/);
+});
 test("a_lease_that_ran_out_while_the_device_slept_is_not_handed_over", async (t) => {
   // The agent sleeps past its renewal, another device has the lane by then, and the request waits for it.
   const fx = fixture(t),
@@ -1009,8 +1036,11 @@ test("a_hook_that_is_stopped_after_the_hand_over_frees_the_lane", async (t) => {
       env: nobodyPushes(fx, 90106, { REMOTE_SHA: BASE }),
       after: `eval "$(declare -f phase_l_handoff | sed '1s/.*/phase_l_handoff_orig ()/')"
 phase_l_handoff() { phase_l_handoff_orig; kill -TERM $$; sleep 1; }
+later() { echo "done=$PHASE_L_DONE"; } # as withdraw_interrupted_landing, which leaves a handed push alone
+HOOK_ON_EXIT="$HOOK_ON_EXIT later"
 echo GATES-RAN; hook_pass`,
     });
+  assert.match(r.out, /^done=handed$/m);
   assert.match(r.out, /the landing agent releases dev-integration after the transfer/);
   assert.equal(r.status, 143, r.out);
   assert.match(settleLine(await pollSettle(fx, / settle /, 3000)), /unconfirmed dev=111111111111 tool=unknown wait=stopped reason=TERM held=\d+s released=ok/);
