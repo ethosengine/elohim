@@ -159,6 +159,7 @@ fn a_signed_pass_proves_its_gate_from_here_or_from_an_admitted_device() {
         assert_eq!(
             proofs,
             [Proof {
+                answered: Vec::new(),
                 project: "orchestrator".into(),
                 pass: format!("{device}/{written}"),
             }]
@@ -275,6 +276,42 @@ fn each_red_is_answered_for_itself() {
     assert_eq!(asked(&log(&[&names[..1]]), gates), unanswered(&names[1..]));
     assert!(asked(&log(&[&names]), gates).is_ok());
     assert!(asked(&log(&[&names[..1], &names[1..]]), gates).is_ok());
+}
+
+#[test]
+fn the_proof_names_each_answered_red_with_the_pass_that_answered_it() {
+    let gates = [gate("orchestrator"), gate("genesis")];
+    let names = [name(&gates[0], SIBLING), name(&gates[0], ME)];
+    let first = answering(&gates[0], None, &names[..1]);
+    let second = answering(&gates[0], Some(SIBLING), &names[1..]);
+    // The older pass of the same gate is the first one in the log, and it answered nothing.
+    let log = [
+        pass(&gates[0], None),
+        pass(&gates[1], None),
+        red(&gates[0], Some(SIBLING)),
+        red(&gates[0], None),
+        first.clone(),
+        second.clone(),
+    ];
+    let by = [
+        format!("{ME}/{}", first.0),
+        format!("{SIBLING}/{}", answering(&gates[0], None, &names[1..]).0),
+    ];
+    let proofs = asked(&log, &gates).unwrap();
+    let answered: Vec<_> = names
+        .iter()
+        .zip(&by)
+        .map(|(red, by)| Answered {
+            red: red.clone(),
+            by: by.clone(),
+        })
+        .collect();
+    assert_eq!(proofs[0].answered, answered);
+    assert!(by.contains(&proofs[0].pass), "{}", proofs[0].pass);
+    assert_eq!(proofs[1].answered, []);
+    let shown = serde_json::to_value(&proofs).unwrap();
+    assert_eq!(shown[0]["answered"][0]["red"], names[0]);
+    assert!(shown[1].get("answered").is_none(), "{shown}");
 }
 
 #[test]

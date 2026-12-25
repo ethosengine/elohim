@@ -45,8 +45,19 @@ pub(crate) struct Gate {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(crate) struct Proof {
     pub project: String,
-    /// `<device>/<CID>` of the pass, as its own device wrote it.
+    /// `<device>/<CID>` of the pass, as its own device wrote it. Where a red was answered, a pass that
+    /// answered one.
     pub pass: String,
+    /// Each red heard of this gate, with the pass that answered it.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub answered: Vec<Answered>,
+}
+
+/// One red and the pass that answered it, each by its name.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(crate) struct Answered {
+    pub red: String,
+    pub by: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -170,29 +181,45 @@ pub(crate) fn every_gate_passes(
                 .map(move |verdict| (gate, verdict))
         })
         .collect();
-    let unanswered: Vec<String> = verdicts
-        .iter()
-        .filter(|verdict| {
-            verdict.is_red() && !is_measurement(verdict.event, &closures, verdict.device)
-        })
-        .filter_map(|red| {
-            let name = red.name();
-            let answered = passes
-                .iter()
-                .any(|(gate, pass)| red.is_of(gate) && pass.answers(&name));
-            (!answered).then_some(name)
-        })
-        .collect();
+    let (mut answered, mut unanswered) = (Vec::new(), Vec::new());
+    for red in verdicts.iter().filter(|verdict| {
+        verdict.is_red() && !is_measurement(verdict.event, &closures, verdict.device)
+    }) {
+        let name = red.name();
+        match passes
+            .iter()
+            .find(|(gate, pass)| red.is_of(gate) && pass.answers(&name))
+        {
+            Some((gate, pass)) => answered.push((
+                *gate,
+                Answered {
+                    red: name,
+                    by: pass.name(),
+                },
+            )),
+            None => unanswered.push(name),
+        }
+    }
     if !unanswered.is_empty() {
         return Err(NoPass::RedUnanswered(unanswered));
     }
     let (mut proofs, mut unproven) = (Vec::new(), Vec::new());
     for gate in gates {
         match passes.iter().find(|(of, _)| *of == gate) {
-            Some((_, pass)) => proofs.push(Proof {
-                project: gate.project.clone(),
-                pass: pass.name(),
-            }),
+            Some((_, pass)) => {
+                let answered: Vec<Answered> = answered
+                    .iter()
+                    .filter(|(of, _)| *of == gate)
+                    .map(|(_, answered)| answered.clone())
+                    .collect();
+                proofs.push(Proof {
+                    project: gate.project.clone(),
+                    pass: answered
+                        .last()
+                        .map_or_else(|| pass.name(), |last| last.by.clone()),
+                    answered,
+                });
+            }
             None => unproven.push(gate.project.clone()),
         }
     }

@@ -886,6 +886,18 @@ fn record(root: &Path, asked: &Landing, decision: &LandingDecision, seen: &str) 
                 .iter()
                 .map(|proof| ("pass".to_string(), proof.pass.clone())),
         );
+        // A red and what answered it, so that a reader of the record need not work it out again.
+        env.extend(
+            on.gates
+                .iter()
+                .flat_map(|proof| &proof.answered)
+                .map(|one| {
+                    (
+                        "red-answered".to_string(),
+                        format!("{} by {}", one.red, one.by),
+                    )
+                }),
+        );
     }
     let mut store = LocalFlowStore::open(root)?.transaction()?;
     env.push(("dseq".into(), next_dseq(&store.records()?).to_string()));
