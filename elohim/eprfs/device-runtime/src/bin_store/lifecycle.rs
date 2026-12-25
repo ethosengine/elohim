@@ -488,13 +488,19 @@ impl Store {
         let target = self.build_target_with(repo, env)?;
         if self.tool == "epr" {
             for offline in [true, false] {
+                // The gate's own package arguments (eprfs-ingest.sh): `offer_followed` hands this
+                // slot to the gate's producer, which replays the build with them.
                 let mut spec = CommandSpec::new(
                     "cargo",
                     [
                         "build",
                         "--locked",
+                        "-p",
+                        "elohim-epr-cli",
                         "--bin",
                         "epr",
+                        "-p",
+                        "elohim-device-runtime",
                         "--bin",
                         "bin-launch",
                         "--features",

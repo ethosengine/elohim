@@ -944,6 +944,97 @@ fn declared_non_builder_with_a_usable_sibling_release_follows_without_cargo() {
     assert!(output.status.success(), "{}", text(&output));
     assert!(String::from_utf8_lossy(&output.stdout).contains(&candidate));
     assert!(!fixture.cargo_ran(), "a held sibling release is used first");
+    // It landed, and it is not this device's build to offer. Said once, on stderr only.
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let refused = "not offered to this person's other devices: drawn from a sibling";
+    assert_eq!(stderr.matches(refused).count(), 1, "{stderr}");
+    let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(value["attempt"]["outcome"], "landed", "{}", text(&output));
+}
+
+/// A device ready to follow a release it built, at a dev commit whose checkout carries `script`
+/// as the gate's producer.
+fn own_build_with_producer(script: &str) -> Fixture {
+    let mut fixture = Fixture::new(true);
+    let base = fixture.base().to_path_buf();
+    let producer = base.join("repo/genesis/orchestrator/eprfs-produce.sh");
+    fs::create_dir_all(producer.parent().unwrap()).unwrap();
+    fs::write(&producer, script).unwrap();
+    // The offer needs a clean checkout, and the follow keeps its private ledgers here.
+    fs::write(base.join("repo/.gitignore"), ".eprfs/\n").unwrap();
+    git(&base, &["add", "."]);
+    git(&base, &["commit", "-qm", "producer"]);
+    fixture.head = git_text(&base, &["rev-parse", "HEAD"]);
+    git(
+        &base,
+        &["update-ref", "refs/remotes/origin/dev", &fixture.head],
+    );
+    ingest(
+        &base,
+        &fixture.registry,
+        &fixture.head,
+        "own-build",
+        "follow",
+    );
+    fs::create_dir_all(base.join("target/debug")).unwrap();
+    fs::copy(env!("CARGO_BIN_EXE_epr"), base.join("target/debug/epr")).unwrap();
+    fixture.declare_follow();
+    fixture
+}
+
+#[test]
+fn a_follow_offers_its_own_build_and_a_failed_offer_does_not_fail_it() {
+    for (script, expected) in [
+        (
+            "echo \"[gate] epr producer put: release r at $1 (crosses)\"\n",
+            "follow: epr producer put: release r at ",
+        ),
+        ("exit 1\n", "eprfs-produce.sh named no outcome"),
+    ] {
+        let output = own_build_with_producer(script).follow();
+        assert!(output.status.success(), "{}", text(&output));
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(stderr.matches(expected).count(), 1, "{stderr}");
+        let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(value["attempt"]["outcome"], "landed", "{}", text(&output));
+    }
+}
+
+#[test]
+fn a_follow_into_another_store_or_from_a_closure_offers_nothing() {
+    for (option, why) in [
+        ("--store", "--store names another store than this device's"),
+        ("--closure", "the follow was given a closure"),
+    ] {
+        let fixture = own_build_with_producer("echo ran > \"$CARGO_TARGET_DIR/producer-ran\"\n");
+        let base = fixture.base();
+        let path = if option == "--store" {
+            // The same releases and head, in a store that is not this device's.
+            let other = base.join("other");
+            fs::rename(base.join("store/epr"), &other).unwrap();
+            other
+        } else {
+            base.join("target/debug")
+        };
+        let repo = base.join("repo");
+        let output = fixture.command(&[
+            "bin",
+            "follow",
+            "--tool",
+            "epr",
+            "--repo",
+            repo.to_str().unwrap(),
+            option,
+            path.to_str().unwrap(),
+        ]);
+        assert!(output.status.success(), "{}", text(&output));
+        let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(value["attempt"]["outcome"], "landed", "{}", text(&output));
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let line = format!("not offered to this person's other devices: {why}");
+        assert_eq!(stderr.matches(&line).count(), 1, "{stderr}");
+        assert!(!base.join("target/producer-ran").exists(), "{stderr}");
+    }
 }
 
 #[test]

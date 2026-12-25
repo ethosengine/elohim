@@ -4494,9 +4494,32 @@ The first staged run on did:key:…VMZB (18:31Z) was NOT recovered: c2cb3501a fo
 
 carry-watch was declared with a PATH that lacked `/projects/.claude-config/tools/bin-store/bin` (brit, brit-build-ref). It exited 1 with "grant unreadable at start", and the missing tool was not named. Cure: name the command that failed and its error.
 
-## Row 249 — a release built by `bin follow` is not `artifact put --cross`, so no sibling can draw it (OPEN; owner: unassigned, epr bin / artifact store; 2026-12-11)
+## Row 249 — a release built by `bin follow` is not `artifact put --cross`, so no sibling can draw it (BUILT, NOT COMPILED, for epr; OPEN for brit; owner: ThinkPad, epr bin / artifact store; 2026-12-11, updated 2026-12-25)
 
 The pre-F1 epr release built on shem had 0 holders, so `epr artifact fetch` could not copy it to this device, and it was rebuilt here (4m08s). The steward expects copying a release between devices to be the artifact store's job. Cure: a follow or ingest that builds a release should publish it for siblings. shem's evidence (#7214): brit 0.3.23 built by follow on 2026-12-10 has 0 holders, while two gate-ingested epr releases (gateRun local-gate, pre-push) have 1 each, so it is specifically the releases that follow builds.
+
+**State on 2026-12-25: built for epr, not compiled and not tested.** The ThinkPad does not compile Rust, so a peer compiles it and runs the tests. The change:
+
+- After `epr bin follow` has landed an epr release that it built itself, it runs the gate's own producer (`genesis/orchestrator/eprfs-produce.sh`) on the same build slot. The code is `elohim/eprfs/device-runtime/src/bin_store/offer.rs`.
+- The record is the one the gate already writes. It names this device and the toolchain. It grants no trust: a sibling still decides by its own rule.
+- It offers only a clean build of a commit on origin/dev, after the health check, while the release is this device's head. It never offers a release that a sibling supplied, one from a follow that was given `--closure`, or one that landed in another store through `--store`.
+- The producer runs without the registry tokens of the environment, because a producer from before row 327 writes every `CARGO_*` value it sees into the method record.
+- The result is one line on stderr. A failed offer does not change the follow's result. The follow waits at most 300 s for it.
+- The follow now builds epr with the gate's package arguments and the declared C flags. Without them a sibling refuses the release. Each device compiles its C code again once.
+
+**Not covered.**
+
+- brit, which is the strongest evidence above. A sibling has no path to draw brit through a follow, and brit's workspace is not in `declared_targets`. Both are needed before publishing it helps.
+- A plain `bin ingest` and `bin bootstrap`. Neither publishes what it registers.
+- A pinned follow that the arrival worker runs. It calls the store directly, so it offers nothing and prints no line about it.
+- A throwaway store named by `EPR_STORE` or `BIN_STORE` while `EPR_PAYLOAD_STORE` stays the real one. The offer takes that store for this device's own.
+
+**Still to be shown, on two devices.**
+
+1. On a device that builds, follow an epr commit that is on origin/dev and that no gate built there. The line says `epr producer put: release ... (crosses)`, and `epr artifact holders --output <epr cid>` names that device.
+2. On a sibling, follow the same commit with `EPR_FOLLOW_SIBLING=1`. It takes the release and runs no cargo build.
+3. Record how long the offer took, on a slow device too. The 300 s limit is a guess. If the offer runs out of time, a put that already started may still finish. So the release may stay unpublished, or be offered with one or both of its binaries. Nothing tries again.
+4. Confirm that the producer's replay of the build compiles nothing.
 
 ## Row 250 — `test_berth_note_inject.py::test_nothing_is_acknowledged_until_the_context_is_written` fails intermittently (OPEN; owner: unassigned, agentic-tools; 2026-12-11)
 
@@ -5918,3 +5941,23 @@ By the steward's ruling of 2026-12-25 a carry that a live grant covers runs with
   names the device. Should silence refuse such a carry?
 
 **Done when** the scenarios pass the blind reader and agree with the tracked policy, a record names its cause, and the question is answered.
+
+## Row 327 — the gate's producers write a cargo registry token into the method record (BUILT; owner: ThinkPad; 2026-12-25)
+
+`genesis/orchestrator/eprfs-produce.sh` and `ark-deliver.sh` hand every `CARGO_*` and `RUST*` variable outside a short list to
+`epr artifact describe` as `--env NAME=VALUE`. If the environment held `CARGO_REGISTRIES_ELOHIM_TOKEN` or `CARGO_REGISTRY_TOKEN`, its value
+went onto a command line, into the method file in the build slot and into the payload store. `pool-policy.json` lists `mesh-build` under
+`discloseMethod`, so this person's other devices could read that record.
+
+**Cure.** Both scripts now unset every `CARGO_*` variable whose name holds TOKEN, CREDENTIAL or SECRET before they do anything else. Leaving
+them out of the record alone would not do: `epr artifact put` refuses a `CARGO_*` variable that is set and not recorded. Neither build needs
+a credential, because both workspaces read crates.io only. A test for each script fails without the change. The offer after `epr bin follow`
+(row 249) removes the same variables itself, because it can run the script of an older commit.
+
+**Looked for on the ThinkPad.** On 2026-12-25 no record in its bin store, cargo pool, device state or `.eprfs/status` held such a value.
+That says little about other devices, because the ThinkPad does not build epr. A device that builds should look once in its method records, by
+variable name and without printing values.
+
+**Left.** The filter goes by name. A password inside another value, for example a proxy address in `CARGO_HTTP_PROXY`, is still recorded.
+
+**Done when** the change is on dev, and each device that builds has looked once.

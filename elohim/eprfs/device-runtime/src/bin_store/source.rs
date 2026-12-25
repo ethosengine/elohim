@@ -1158,11 +1158,43 @@ impl Store {
                 }
             }
         }
+        env.extend(self.declared_c_target(&policy));
         env.insert("RUSTFLAGS".into(), Some(String::new()));
         env.insert(
             "CARGO_TARGET_DIR".into(),
             Some(target.to_string_lossy().into()),
         );
+        env
+    }
+    /// The C level pool-policy.json `declared_targets` sets for this host and epr's workspace, in
+    /// the variables gate-runner.mjs exports. Without them a sibling refuses the release, because
+    /// no evidence says its C runs there. Only epr: `cargo_dir` answers epr's workspace for a tool
+    /// that declares no manifest (brit), so any other tool could match a record not its own.
+    fn declared_c_target(&self, policy: &Value) -> BTreeMap<String, Option<String>> {
+        let mut env = BTreeMap::new();
+        let targets = &policy["declared_targets"];
+        if self.tool != "epr" || !targets.is_object() {
+            return env;
+        }
+        let Some(triple) = self.host_triple() else {
+            return env;
+        };
+        let target = &targets[triple.as_str()];
+        let covers = target["workspaces"]
+            .as_array()
+            .is_some_and(|workspaces| workspaces.iter().any(|dir| dir == self.cargo_dir()));
+        let Some(cflags) = target["cflags"].as_str().filter(|_| covers) else {
+            return env;
+        };
+        for (name, value) in target["env"].as_object().into_iter().flatten() {
+            if let Some(value) = value.as_str() {
+                env.insert(name.clone(), Some(value.into()));
+            }
+        }
+        let suffix = triple.replace('-', "_");
+        for language in ["CFLAGS", "CXXFLAGS"] {
+            env.insert(format!("{language}_{suffix}"), Some(cflags.into()));
+        }
         env
     }
 }

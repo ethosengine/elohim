@@ -97,6 +97,8 @@ struct State {
     build_timeout: bool,
     /// `cargo build` writes the epr release fixture and succeeds.
     build_success: bool,
+    /// What the producer (`bash eprfs-produce.sh`) answers; None runs out of its bound.
+    producer: Option<CommandOutput>,
     /// Somebody edits the tool's sources while `cargo build` runs.
     edited_in_build: bool,
     identity_spawn_errno: Option<i32>,
@@ -225,6 +227,17 @@ impl Runner for Fake {
             } else {
                 success = false;
             }
+        } else if c.program == "bash" {
+            let Some(answer) = s.producer.clone() else {
+                return Err(Refusal::new(
+                    "command-timeout",
+                    format!(
+                        "bash exceeded {}ms including pipe drain",
+                        c.timeout.as_millis()
+                    ),
+                ));
+            };
+            return Ok(answer);
         } else if c.program == "node" {
             s.judge_calls += 1;
             out = s
@@ -1949,6 +1962,44 @@ fn test_bootstrap_environment_uses_gate_toolchain_and_resource_caps() {
     assert_eq!(e["RUSTUP_TOOLCHAIN"].as_deref(), Some("1.96.1"));
     assert_eq!(e["CARGO_BUILD_JOBS"].as_deref(), Some("1"));
     assert_eq!(e["RUSTFLAGS"].as_deref(), Some(""));
+}
+#[test]
+fn epr_builds_its_c_at_the_declared_target_as_the_gate_does() {
+    let policy = |workspaces: Value| {
+        json!({"declared_targets": {
+            "_comment": "fixture",
+            "x86_64-unknown-linux-gnu": {
+                "isa": "x86-64",
+                "cflags": "-march=x86-64",
+                "env": {"CC_ENABLE_DEBUG_OUTPUT": "1"},
+                "workspaces": workspaces
+            }
+        }})
+    };
+    let build_env = |tool: &str, policy: &Value| {
+        let f = Fixture::new(tool);
+        atomic_json(&f.path("genesis/agentic/pool-policy.json"), policy).unwrap();
+        f.store
+            .build_environment(f.tmp.path(), &f.path("target"))
+            .into_iter()
+            .filter_map(|(name, value)| Some((name, value?)))
+            .filter(|(name, _)| !matches!(name.as_str(), "RUSTFLAGS" | "CARGO_TARGET_DIR"))
+            .collect::<BTreeMap<String, String>>()
+    };
+    let listed = policy(json!(["elohim/eprfs", "elohim"]));
+    let declared: BTreeMap<String, String> = [
+        ("CC_ENABLE_DEBUG_OUTPUT", "1"),
+        ("CFLAGS_x86_64_unknown_linux_gnu", "-march=x86-64"),
+        ("CXXFLAGS_x86_64_unknown_linux_gnu", "-march=x86-64"),
+    ]
+    .into_iter()
+    .map(|(name, value)| (name.to_owned(), value.to_owned()))
+    .collect();
+    assert_eq!(build_env("epr", &listed), declared);
+    // Another tool, a workspace the record does not list, and no record: as before.
+    assert!(build_env("brit", &listed).is_empty());
+    assert!(build_env("epr", &policy(json!(["elohim"]))).is_empty());
+    assert!(build_env("epr", &json!({})).is_empty());
 }
 #[test]
 fn test_headless_bootstrap_resumes_an_existing_candidate() {
@@ -6446,4 +6497,271 @@ fn gc_keeps_the_release_a_live_process_executes() {
     fs::remove_file(&exe).unwrap();
     let removed = f.store.gc(&f.path("proc"), at).unwrap();
     assert_eq!(removed["removed"], json!([running.cid]));
+}
+
+const PRODUCED: &str = "epr producer put: release r at bbbbbbbbbbbb, epr e, bin-launch b (crosses)";
+
+fn producer_says(success: bool, stdout: &str, stderr: &str) -> Option<CommandOutput> {
+    Some(CommandOutput {
+        success,
+        stdout: stdout.into(),
+        stderr: stderr.into(),
+    })
+}
+
+/// An epr device one landed release behind its checkout, which holds a release built in its own
+/// slot and registered once for each of `gates`.
+fn own_build(gates: &[&str]) -> (Fixture, Release) {
+    let f = follow_fixture_without_release();
+    {
+        let mut state = f.state.lock().unwrap();
+        state.build_success = true;
+        state.producer = producer_says(true, &format!("a note\n[gate] {PRODUCED}\n"), "");
+    }
+    let mut built = None;
+    for gate in gates {
+        let release = f
+            .store
+            .build_release(f.tmp.path(), &f.commit(), gate, &mut Vec::new(), &|_| None)
+            .unwrap();
+        built = Some(release);
+    }
+    (f, built.unwrap())
+}
+
+fn follow_lands(f: &Fixture, release: &Release) -> Value {
+    let value = f
+        .store
+        .follow_declared(f.tmp.path(), None, &apply_follow())
+        .unwrap();
+    assert_eq!(
+        value["attempt"],
+        json!({"outcome": "landed", "head": release.cid})
+    );
+    value
+}
+
+fn offer(f: &Fixture, followed: &Value) -> Option<String> {
+    f.store
+        .offer_followed_with(f.tmp.path(), followed, &|_| None)
+}
+
+fn producer_calls(f: &Fixture) -> usize {
+    let state = f.state.lock().unwrap();
+    state.calls.iter().filter(|c| c.program == "bash").count()
+}
+
+/// Nothing was offered, and the one line names the release and `why`.
+fn assert_not_offered(f: &Fixture, followed: &Value, release: &Release, why: &str) {
+    let line = offer(f, followed).unwrap();
+    let opening = format!(
+        "{} release {} not offered to this person's other devices: ",
+        f.store.tool(),
+        release.cid
+    );
+    assert!(line.starts_with(&opening), "{line}");
+    assert!(line.contains(why), "{line}");
+    assert_eq!(line.lines().count(), 1, "{line}");
+    assert_eq!(producer_calls(f), 0, "the producer never ran");
+}
+
+#[test]
+fn a_follow_offers_the_release_it_built_once_it_is_the_healthy_head() {
+    for gate in ["follow", "local-locked-build"] {
+        let (f, release) = own_build(&[gate]);
+        let followed = follow_lands(&f, &release);
+        assert_eq!(offer(&f, &followed).as_deref(), Some(PRODUCED));
+
+        let calls = f.state.lock().unwrap().calls.clone();
+        let build = calls
+            .iter()
+            .find(|c| c.program == "cargo" && c.args[0] == "build")
+            .unwrap();
+        // The producer replays the gate's build, so the follow's must be the same one.
+        assert_eq!(
+            build.args,
+            [
+                "build",
+                "--locked",
+                "-p",
+                "elohim-epr-cli",
+                "--bin",
+                "epr",
+                "-p",
+                "elohim-device-runtime",
+                "--bin",
+                "bin-launch",
+                "--features",
+                "elohim-epr-cli/blob-store",
+                "--offline"
+            ]
+        );
+        let at = |what: &str, found: &dyn Fn(&CommandSpec) -> bool| {
+            calls
+                .iter()
+                .position(found)
+                .unwrap_or_else(|| panic!("no {what} call"))
+        };
+        let produced = at("producer", &|c| c.program == "bash");
+        assert!(produced > at("scope", &|c| c.args == ["flow", "report", "scope"]));
+        assert!(produced > at("peer check", &|c| c.args.iter().any(|a| a == "--check")));
+        let producer = &calls[produced];
+        assert_eq!(
+            producer.args[..3],
+            [
+                f.path("genesis/orchestrator/eprfs-produce.sh")
+                    .display()
+                    .to_string(),
+                f.commit(),
+                "true".to_owned()
+            ]
+        );
+        let named: Value = serde_json::from_str(&producer.args[3]).unwrap();
+        assert_eq!(named, json!({"cid": release.cid, "bins": release.bins}));
+        assert_eq!(producer.cwd.as_deref(), Some(f.tmp.path()));
+        let target = f.path("target").display().to_string();
+        assert_eq!(producer.env["CARGO_TARGET_DIR"], Some(target));
+        let held = f.store.root.join(&release.cid).join("epr");
+        assert_eq!(
+            producer.env["EPR_PRODUCER_BIN"],
+            Some(held.display().to_string())
+        );
+        // The producer records the CARGO_* values it sees, so it is handed no credential.
+        assert_eq!(producer.env["CARGO_REGISTRIES_ELOHIM_TOKEN"], None);
+        assert_eq!(producer.env["NPM_TOKEN"], None);
+        assert_eq!(producer_calls(&f), 1);
+    }
+}
+
+#[test]
+fn an_offer_withholds_credentials_and_keeps_the_build_variables() {
+    for name in [
+        "NPM_TOKEN",
+        "CARGO_REGISTRY_TOKEN",
+        "CARGO_REGISTRIES_ELOHIM_TOKEN",
+        "CARGO_REGISTRIES_OTHER_SECRET_KEY",
+        "CARGO_REGISTRIES_OTHER_CREDENTIAL_PROVIDER",
+    ] {
+        assert!(offer::is_credential(name), "{name}");
+    }
+    for name in [
+        "CARGO_TARGET_DIR",
+        "CARGO_REGISTRIES_ELOHIM_INDEX",
+        "RUSTUP_TOOLCHAIN",
+        "CFLAGS_x86_64_unknown_linux_gnu",
+    ] {
+        assert!(!offer::is_credential(name), "{name}");
+    }
+}
+
+#[test]
+fn a_failed_offer_is_one_line_and_leaves_the_follow_as_it_was() {
+    let skipped =
+        "[gate] epr producer put skipped (put epr refused: unrecorded; gate remains green)";
+    for (answer, expected) in [
+        (
+            producer_says(true, skipped, ""),
+            "epr producer put skipped (put epr refused: unrecorded)",
+        ),
+        (
+            producer_says(false, "", "\nboom\nmore"),
+            "named no outcome: boom",
+        ),
+        (producer_says(false, "", ""), "it printed nothing"),
+        (
+            None,
+            "including pipe drain; a put already started may still finish",
+        ),
+    ] {
+        let (f, release) = own_build(&["follow"]);
+        f.state.lock().unwrap().producer = answer;
+        let followed = follow_lands(&f, &release);
+        let line = offer(&f, &followed).unwrap();
+        assert!(line.contains(expected), "{line}");
+        assert_eq!(line.lines().count(), 1, "{line}");
+        assert_eq!(producer_calls(&f), 1);
+        assert_eq!(f.store.head("current"), Some(release.cid));
+    }
+}
+
+#[test]
+fn a_follow_that_lands_nothing_offers_nothing() {
+    let (f, release) = own_build(&["follow"]);
+    f.state.lock().unwrap().health_fail = true;
+    f.store
+        .follow_declared(f.tmp.path(), None, &apply_follow())
+        .unwrap_err();
+    assert_eq!(offer(&f, &Value::Null), None);
+    f.state.lock().unwrap().health_fail = false;
+    follow_lands(&f, &release);
+    let again = f
+        .store
+        .follow_declared(f.tmp.path(), None, &apply_follow())
+        .unwrap();
+    assert_eq!(again["attempt"]["outcome"], "unchanged");
+    assert_eq!(offer(&f, &again), None);
+    assert_eq!(producer_calls(&f), 0);
+}
+
+#[test]
+fn only_a_commit_on_origin_dev_is_offered() {
+    let (f, release) = own_build(&["follow"]);
+    // epr lands from a local dev branch too; that is no shared commit.
+    f.state.lock().unwrap().published_ref = Some("refs/heads/dev".into());
+    let followed = follow_lands(&f, &release);
+    assert_not_offered(&f, &followed, &release, "not on origin/dev");
+}
+
+#[test]
+fn a_release_drawn_from_a_sibling_is_never_offered_as_this_devices_build() {
+    let sibling = "sibling:did:key:z6MkBuilder";
+    // The slot holds the same bytes each time: only the recorded source refuses.
+    for gates in [&[sibling][..], &[sibling, "follow"], &["follow", sibling]] {
+        let (f, release) = own_build(gates);
+        let followed = follow_lands(&f, &release);
+        assert_not_offered(
+            &f,
+            &followed,
+            &release,
+            &format!("drawn from a sibling ({sibling})"),
+        );
+    }
+}
+
+#[test]
+fn only_a_release_a_follow_built_is_offered() {
+    let (f, release) = own_build(&["local-gate"]);
+    let followed = follow_lands(&f, &release);
+    assert_not_offered(&f, &followed, &release, "(gateRun local-gate)");
+
+    let ark = ark_fixture(&"b".repeat(40), &"c".repeat(40));
+    let built = ark
+        .store
+        .build_release(
+            ark.tmp.path(),
+            &"c".repeat(40),
+            "follow",
+            &mut Vec::new(),
+            &|_| None,
+        )
+        .unwrap();
+    let followed = json!({"attempt": {"outcome": "landed", "head": built.cid}});
+    assert_not_offered(&ark, &followed, &built, "a follow offers only epr");
+}
+
+#[test]
+fn what_changed_since_the_landing_is_not_offered() {
+    let (f, release) = own_build(&["follow"]);
+    let followed = follow_lands(&f, &release);
+    f.state.lock().unwrap().dirty = true;
+    assert_not_offered(&f, &followed, &release, "no longer a clean");
+    f.state.lock().unwrap().dirty = false;
+
+    let slot = f.path("target/debug/epr");
+    atomic_bytes(&slot, b"#!/bin/sh\n# another build\n", 0o755).unwrap();
+    assert_not_offered(&f, &followed, &release, "no longer holds these bytes");
+
+    let other = f.release("landed-meanwhile");
+    f.head(&other);
+    assert_not_offered(&f, &followed, &release, "no longer this device's head");
 }

@@ -10,6 +10,7 @@ mod landing;
 mod launch;
 mod lifecycle;
 mod migrate;
+mod offer;
 mod source;
 
 use eprfs_core::BlobCid;
