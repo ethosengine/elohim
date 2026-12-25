@@ -901,6 +901,22 @@ export function slotWaitResult(path) {
 export const CARRY_STAGE_ENV = 'GATE_CARRY_STAGE';
 
 /**
+ * Runs the preflight, prints each row, and says whether it makes this run red. In a carried run a
+ * refused confinement row does not: runProject asks the same check again just before the recipe, and a
+ * refusal there is a staged not-run. Without this a probe that failed only here would leave a green
+ * stage beside an exit 1, which the carrier reads as a veto.
+ */
+export function preflightRefuses({ carryStage, run, live, write = line => process.stdout.write(line) }) {
+  const decidedLater = row => Boolean(carryStage) && row.check === 'measure-view' && row.level === 'REFUSED';
+  const rows = run(row => {
+    write(`${formatRow(row)}\n`);
+    if (decidedLater(row)) write('[gate] this check is asked again just before the recipe, and that answer decides\n');
+    else live(row);
+  });
+  return rows.some(row => row.level === 'REFUSED' && !decidedLater(row));
+}
+
+/**
  * F3: why an exit 73 is a not-run, from the machinery's own facts only, or null. The tap's fd-3
  * `slotBusy` (the tap exits before it starts anything, and its fd 3 is never a child's), or a
  * `blocked` line run-local-gate.sh wrote before its `started` line (the recipe is never handed the
@@ -3661,11 +3677,9 @@ if (isMain) {
   let stopping = null;
   let refused = false;
   if (process.env.GATE_PREFLIGHT !== 'off' && process.env.GATE_PREFLIGHT_DONE !== '1') {
-    const rows = runPreflight({ root: ROOT, projects, registry, changed: changedFiles, onRow: row => {
-      process.stdout.write(`${formatRow(row)}\n`);
-      if (gateRecordingEnabled(process.env)) emitLive([row]);
-    } });
-    if (rows.some(row => row.level === 'REFUSED')) {
+    if (preflightRefuses({ carryStage,
+      run: onRow => runPreflight({ root: ROOT, projects, registry, changed: changedFiles, onRow }),
+      live: row => { if (gateRecordingEnabled(process.env)) emitLive([row]); } })) {
       failed = 1;
       if (policy.mode === 'stop') stopping = `preflight red under GATE_ON_RED=stop (${policy.from})`;
     }
