@@ -40,6 +40,12 @@ pub(crate) mod admit;
 pub(crate) mod grant;
 #[cfg(feature = "peer")]
 pub(crate) mod halt;
+#[cfg(feature = "peer")]
+pub(crate) mod landing;
+#[cfg(feature = "peer")]
+pub(crate) mod landing_gates;
+#[cfg(feature = "peer")]
+pub(crate) mod landing_grant;
 pub(super) mod proposal;
 #[cfg(feature = "peer")]
 pub(super) mod update;

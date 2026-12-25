@@ -26,6 +26,10 @@ struct Request {
     attestation_id: BlobCid,
     record: DerivationRecord,
     result_bytes: String,
+    /// The reds this run was started to answer, each `<device>/<CID>`. Naming one says that the run was
+    /// made afresh, knowing it.
+    #[serde(default)]
+    answers: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -289,12 +293,37 @@ impl CarriedReceipt {
             attestation_id: self.attestation_id,
             record,
             result_bytes: STANDARD.encode(bytes),
+            answers: Vec::new(),
         })
     }
 }
 
 fn invalid(message: impl ToString) -> FlowError {
     FlowError::InvalidArguments(message.to_string())
+}
+
+/// The slots of a run that answers `reds`: none for a run that was asked to answer nothing.
+fn answer_slots(reds: &[String]) -> FlowResult<Vec<String>> {
+    let mut slots = Vec::new();
+    for red in reds {
+        let named = red.split_once('/').is_some_and(|(device, cid)| {
+            device.starts_with("did:key:z")
+                && device[8..].bytes().all(|b| b.is_ascii_alphanumeric())
+                && cid
+                    .parse::<Cid>()
+                    .is_ok_and(|parsed| parsed.to_string() == cid)
+        });
+        if !named {
+            return Err(invalid(format!("`{red}` is no name of a red")));
+        }
+        slots.push(format!("env:answers={red}"));
+    }
+    slots.sort();
+    slots.dedup();
+    if !slots.is_empty() {
+        slots.insert(0, "env:run=fresh".into());
+    }
+    Ok(slots)
 }
 
 fn result_matches(bytes: &[u8], commit: &str, expected: &BlobCid) -> FlowResult<()> {
@@ -399,6 +428,7 @@ pub(crate) fn record(root: &Path, input: impl Read) -> FlowResult<Cid> {
             "expected a deterministic record of this gate's basis over projected input",
         ));
     }
+    let answers = answer_slots(&request.answers)?;
     let result = STANDARD.decode(&request.result_bytes).map_err(invalid)?;
     result_matches(&result, &request.commit, &record.output)?;
 
@@ -431,6 +461,7 @@ pub(crate) fn record(root: &Path, input: impl Read) -> FlowResult<Cid> {
     ] {
         slots.push(format!("env:{name}={value}"));
     }
+    slots.extend(answers);
     crate::peer::gate_class::append(&mut slots);
     if carried.is_some() {
         for field in ["carry", "grant"] {
@@ -573,6 +604,31 @@ mod tests {
     const COMMIT: &str = "fbac5e8a8a0f47e61abee09f35d0693c9621cc80";
     const RESULT: &str = r#"{"v":1,"commit":"fbac5e8a8a0f47e61abee09f35d0693c9621cc80","inventory":"7fcbbb7f4cdc094fcadfea871c91beeff8ed002a9124cc9fa49b87021ec79f9d","packages":"d091cb80604e294fefb8dc47c7fd0f5add71372d4df2d613568c580e05f810ea","node":"v24.18.1","bytes":"key","why":[],"full":true,"groups":[{"runner":"node","files":67,"status":0,"signal":null},{"runner":"node","files":24,"status":0,"signal":null}],"findings":[],"verdict":"pass"}
 "#;
+
+    #[test]
+    fn a_run_names_the_reds_it_answers_and_nothing_else() {
+        let cid = |of: &[u8]| BlobCid::compute(of).to_string();
+        let red = |of: &[u8]| format!("did:key:z6MkOne/{}", cid(of));
+        assert!(answer_slots(&[]).unwrap().is_empty());
+        let (one, two) = (red(b"one"), red(b"two"));
+        let mut want = vec![format!("env:answers={one}"), format!("env:answers={two}")];
+        want.sort();
+        want.insert(0, "env:run=fresh".into());
+        assert_eq!(answer_slots(&[two, one.clone(), one]).unwrap(), want);
+        for wrong in [
+            String::new(),
+            cid(b"one"),
+            "did:key:z6MkOne/".into(),
+            format!("did:key:z6Mk=One/{}", cid(b"one")),
+            format!("someone/{}", cid(b"one")),
+            format!("{} ", red(b"one")),
+        ] {
+            assert!(
+                answer_slots(&[red(b"two"), wrong.clone()]).is_err(),
+                "{wrong}"
+            );
+        }
+    }
 
     #[test]
     fn produce_refuses_a_verified_green_copied_to_another_commit() {

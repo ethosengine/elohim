@@ -199,6 +199,8 @@ const SUBCOMMANDS: &[&str] = &[
     "unhalt",
     #[cfg(feature = "peer")]
     "grant-end",
+    #[cfg(feature = "peer")]
+    "landing",
     "graduate",
     "stations",
     "presence",
@@ -391,6 +393,8 @@ pub fn run(args: &[String]) -> FlowResult<ExitCode> {
         "unhalt" => carry::halt::run_unhalt(&args[1..]),
         #[cfg(feature = "peer")]
         "grant-end" => carry::halt::run_grant_end(&args[1..]),
+        #[cfg(feature = "peer")]
+        "landing" => carry::landing::command::run(&args[1..]),
         "graduate" => {
             let (opts, rest) = parse_global(&args[1..])?;
             if wants_help(&rest) {
@@ -3912,6 +3916,10 @@ fn usage() -> String {
      unhalt and grant-end: exit 0 taken by epr peer serve to announce, 3 recorded here and not sent, 2 not \
      recorded; halts: 0 clear, 3 halted, 1 unknown. Ordinary pushes never ask. unhalt asks at a terminal, which does not prove that a \
      person acted)\n  \
+     | landing grant --lander <did> --ref <ref> --days N [--json] | landing admit|move --lander <did> \
+     --grant <cid> --ref <ref> --predecessor <hex> --candidate <hex> [--json] (let another device of \
+     yours land without the forge, ask whether one landing may be accepted, or accept it; `epr flow \
+     landing --help` gives the exits)\n  \
      | claim --on <intent-cid|gap-id|path> [--as agent:<role>@<model>] [--brief <path>] \
      [--serves <habit-id|gitlink-path#habit-id>] [--session <id>] [--supersede] [--json] [--root DIR] \
      (--serves checks the local declaration or the explicitly named committed gitlink's pinned \

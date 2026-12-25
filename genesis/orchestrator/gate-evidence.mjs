@@ -2151,11 +2151,20 @@ export function buildNoteSlot(note, { project, closure, commit, success, attesta
   return Buffer.from(JSON.stringify({ body, epoch, key, scheme, sig })).toString('base64url');
 }
 
+/**
+ * The reds `GATE_ANSWERS` asks this run to answer, each `<device>/<CID>` as `epr flow landing` names it, or
+ * null when one is no such name. A run that answers a red has to be made afresh, knowing it.
+ */
+export function answeredReds(asked) {
+  const names = [...new Set(String(asked ?? '').split(',').map(name => name.trim()).filter(Boolean))].sort();
+  return names.every(name => /^did:key:z[A-Za-z0-9]+\/baf[a-z2-7]{20,}$/.test(name)) ? names : null;
+}
+
 /** Append one completed gate verdict to this device's crossing flow. Best effort, never a gate. */
 export function emitGateVerdict(project, key, {
   success, seconds, commit, put, root, env = process.env, spawn = spawnSync,
   warn = line => process.stderr.write(line), capabilityCache = gateVerdictCapabilities, required = false,
-  carried = null, native = null,
+  carried = null, native = null, answers = [],
 }) {
   // A device act: the standing read and the crossing verdict run the device's head epr.
   const epr = deviceEpr({ env });
@@ -2208,6 +2217,7 @@ export function emitGateVerdict(project, key, {
       const receipt = {
         commit: sha, closure: key, attestationId: identity.attestationId,
         record: native.record, resultBytes: readFileSync(resultFile).toString('base64'),
+        ...(answers.length ? { answers } : {}),
       };
       const produced = spawn(epr, ['flow', 'gate-produce', '--root', device], {
         cwd: device, encoding: 'utf8', timeout: 30_000, input: JSON.stringify(receipt),
@@ -2225,6 +2235,9 @@ export function emitGateVerdict(project, key, {
     } catch (error) {
       return failed(error.message);
     }
+  }
+  if (success && answers.length) {
+    warn(`[gate] ${project.name}: this pass has no signed derivation, so it answers no red\n`);
   }
   const fields = {
     project: project.name,

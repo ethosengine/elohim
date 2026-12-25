@@ -19,7 +19,7 @@ import { filterChanged } from './ci-ignore.mjs';
 import { COST_FIELDS, classifyFailure, recordCycle, subjectFor } from './gate-cycle.mjs';
 import { CI_BRANCH_PATTERN, costOf, deferDecision, formatExpectation, readCycleUnion } from './gate-cost.mjs';
 import {
-  ageOf, attestedOutputParses, buildRefBinOf, changedDuringRun, computedBinding, ownDerivation, deviceRoot, dirtyPaths, emitGateUse, emitGateVerdict, findEvidence, gateEvidence, gateKeyMaterial, gateKeyMaterials, heldDerivation, isHabitAtom, isSiblingGovernancePath, patternDigest, recordEvidence, resolveBin, reusableHit,
+  ageOf, answeredReds, attestedOutputParses, buildRefBinOf, changedDuringRun, computedBinding, ownDerivation, deviceRoot, dirtyPaths, emitGateUse, emitGateVerdict, findEvidence, gateEvidence, gateKeyMaterial, gateKeyMaterials, heldDerivation, isHabitAtom, isSiblingGovernancePath, patternDigest, recordEvidence, resolveBin, reusableHit,
   governanceChangeAt, rewrittenHistory, selfAgentId, siblingAnswerRefusal, siblingGovernanceChange, siblingVerdicts, stepFingerprints,
   deviceEprRow,
 } from './gate-evidence.mjs';
@@ -1884,6 +1884,17 @@ export function runProject(project, printOnly, namesOnly, {
       ? `[gate] ${project.name} evidence: not staged (${why}); a carried run records nothing itself\n`
       : `[gate] ${project.name} evidence: staged for the carrier, published only after its end check\n`);
   };
+  // The names are set before the run and never handed on: what the run executes must not depend on them.
+  const answers = answeredReds(env.GATE_ANSWERS);
+  if (!answers) {
+    write(`[gate] ${project.name} refused: GATE_ANSWERS holds something that is no <device>/<CID> of a red; nothing was run\n`);
+    return 2;
+  }
+  if (env.GATE_ANSWERS !== undefined) {
+    env = { ...env };
+    delete env.GATE_ANSWERS;
+    if (answers.length) delete env.GATE_EVIDENCE;
+  }
   const recordCycleTime = recording && !carried;
   // A peer needs the verdict and its live log. Telemetry in the temporary carry
   // checkout disappears, and the cycle recorder would update the main checkout's findings.
@@ -3292,7 +3303,7 @@ export function runProject(project, printOnly, namesOnly, {
         ? { run: task.nativeRun, record } : null;
       emitGateVerdict(project, evidence.key, {
         native,
-        success: status === 0, seconds: executionSeconds, commit: gateCommit, put, root, env, spawn, warn,
+        success: status === 0, seconds: executionSeconds, commit: gateCommit, put, root, env, spawn, warn, answers,
       });
     }
   }
