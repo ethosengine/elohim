@@ -9,7 +9,7 @@ import { createHash } from 'crypto';
 import { resolve, dirname, basename, join, relative } from 'path';
 import { fileURLToPath } from 'url';
 import { loadManifests } from './manifest-utils.mjs';
-import { askHousehold, HOUSEHOLD_LOST, householdOf, householdProblem } from './household.mjs';
+import { askHousehold, HOUSEHOLD_LOST, householdOf, householdProblem, MISSING } from './household.mjs';
 import { loadGateRegistry, MEASURE_PROJECTS } from './pipeline-registry.mjs';
 import { ciGlobMatch, projectsFromStale, staleSteps, walkGraph } from './graph-walker.mjs';
 import {
@@ -829,11 +829,14 @@ function gateSpawn(project, command, argv, options, { spawn, env, tap, capture =
   if (capture) options = { ...options, stdio: ['inherit', ...outputs], maxBuffer: 64 * 1024 * 1024 };
   // A cargo-slot holder is owned by the tap even when live failure tapping is disabled. Bypassing
   // it would run the recipe without the lock. Injected-spawn fixtures (`tap: false`) remain direct.
-  if (!tap || (env.GATE_TAP === 'off' && !options.env?.GATE_SLOT_LOCK_PATH)) {
+  // The same for a run in this device's household: only the tap sees that its carrier died.
+  const carrier = env.GATE_HOUSEHOLD_CARRIER;
+  if (!tap || (env.GATE_TAP === 'off' && !options.env?.GATE_SLOT_LOCK_PATH && !carrier)) {
     return { result: spawn(command, argv, options), tapped: null };
   }
   const live = env.GATE_LIVE_RUN ? ['--run', env.GATE_LIVE_RUN] : [];
-  const result = spawn(process.execPath, [TAP, '--project', project.name, '--dir', project.dir, ...live, '--', command, ...argv],
+  const result = spawn(process.execPath, [TAP, '--project', project.name, '--dir', project.dir, ...live,
+    ...(carrier ? ['--carrier', carrier] : []), '--', command, ...argv],
     { ...options, stdio: ['inherit', ...outputs, 'pipe'] });
   let tapped = null;
   try { tapped = JSON.parse(String(result.output?.[3] || '').trim().split('\n').pop()); } catch { /* no summary */ }
@@ -2157,7 +2160,8 @@ export function runProject(project, printOnly, namesOnly, {
   // missing). Nothing ran and nothing falls back to the caller's environment. It ends as an environment
   // block does: exit 73, which pre-push reads as NOT RUN (refuses the push, records no evidence; its
   // holder line is ours), never the Task path's 75 (`ran direct`) nor a deferral (exit 0, skipped).
-  const envelopeRefusedGate = refused => {
+  // `missing` is the closed word of household.mjs for what the household lacked: the decline carries it on.
+  const envelopeRefusedGate = (refused, missing = null) => {
     readingComplete = true;
     reading.key = `none: ${refused}`;
     write(`[gate] ${project.name} NOT RUN: ${refused}; no evidence, verdict, or cycle recorded\n`);
@@ -2167,7 +2171,8 @@ export function runProject(project, printOnly, namesOnly, {
       const named = (env.GATE_COMMIT || '').trim() || 'HEAD';
       const resolved = spawn('git', ['rev-parse', '--verify', '--quiet', `${named}^{commit}`], { cwd: root, encoding: 'utf8' });
       const commit = (resolved?.status === 0 && String(resolved.stdout || '').trim()) || named;
-      stageCarried({ outcome: 'not-run', reason: `environment: ${refused}`, project: project.name, commit, closure: null });
+      stageCarried({ outcome: 'not-run', reason: `environment: ${refused}`, project: project.name, commit, closure: null,
+        ...(missing && MISSING.test(missing) ? { missing } : {}) });
     }
     liveEvent(env, {
       kind: 'not-run', project: project.name, reason: 'environment', resource: 'envelope',
@@ -3060,8 +3065,9 @@ export function runProject(project, printOnly, namesOnly, {
   if (unconfined?.level === 'REFUSED') return withoutVerdict(envelopeRefusedGate(unconfined.why));
   // So is the household a carried measurement needs: one that stopped since the carrier asked is no red.
   // One that stops or changes later is found by the launcher, which says so in HOUSEHOLD_LOST (`lost` below).
-  const absent = carried && RECEIPTS[project.name]?.household ? householdProblem(household(env.GATE_HOUSEHOLD_DIR)) : null;
-  if (absent) return withoutVerdict(envelopeRefusedGate(`the household is ${absent}`));
+  const asked = carried && RECEIPTS[project.name]?.household ? household(env.GATE_HOUSEHOLD_DIR) : null;
+  const absent = asked && householdProblem(asked);
+  if (absent) return withoutVerdict(envelopeRefusedGate(`the household is ${absent}`, asked.missing?.[0]));
   const corpusRun = Boolean(carried && RECEIPTS[project.name]);
   let corpus = null;
   let lost = null;
@@ -3086,7 +3092,7 @@ export function runProject(project, printOnly, namesOnly, {
         try { corpus = { driver: receiptDriver(root, project.name), ...corpusReceipt(dir, project.name) }; }
         catch (error) { write('corpus receipt unavailable: ' + error.message + '\n'); }
       } else if (RECEIPTS[project.name].household) {
-        try { lost = oneLine(receiptText(dir, HOUSEHOLD_LOST, 4096)); } catch { /* it ended for another reason */ }
+        try { lost = JSON.parse(receiptText(dir, HOUSEHOLD_LOST, 4096)); } catch { /* it ended for another reason */ }
       }
       return;
     }
@@ -3220,7 +3226,7 @@ export function runProject(project, printOnly, namesOnly, {
   });
   const { result, tapped } = ran;
   if (tapped?.stopped) return withoutVerdict(stoppedGate(tapped.stopped));
-  if (lost) return withoutVerdict(envelopeRefusedGate(lost));
+  if (lost) return withoutVerdict(envelopeRefusedGate(oneLine(lost.why ?? 'the household was lost'), lost.missing));
   if (result.status === GATE_SLOT_BUSY_EXIT && ENVELOPE_LISTS[project.name] && !carriedNotRunFact(tapped, slotWait)) {
     // A declared envelope refused after the early check passed (the tests stage's own check in
     // suite-run.mjs, when a tool went away between them): NOT RUN, never a verdict, and for a carrier

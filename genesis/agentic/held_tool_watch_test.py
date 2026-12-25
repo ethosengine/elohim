@@ -1994,6 +1994,44 @@ class CarryTest(CarryFixture):
         self.assertFalse(result[5])
         self.assertIn("stop unconfirmed after 3 attempts", result[2])
 
+    def test_a_bounded_stop_ends_inside_its_bound_however_its_attempts_fail(self):
+        run_log = self.root / "gate-bound.run.jsonl"
+        waits = []
+
+        class GateProcess:
+            def poll(_self):
+                return None
+
+            def wait(_self, timeout=None):
+                waits.append(timeout)
+                self.monotonic += timeout
+                raise subprocess.TimeoutExpired(["just"], timeout)
+
+        def runner(argv, timeout=60, cwd=None, env=None):
+            if "open" in argv:
+                run_log.write_text(json.dumps({"kind": "run-open"}) + "\n")
+                return 0, f"{run_log}\n", ""
+            self.assertLess(int(argv[argv.index("--wait") + 1]), timeout + 1)
+            self.monotonic += timeout  # no answer in all the time it was given
+            if confirmed:
+                with run_log.open("a") as f:
+                    f.write(json.dumps({"kind": "run-close"}) + "\n")
+            raise subprocess.TimeoutExpired(argv, timeout)
+
+        globals_ = W["run_carried_gate"].__globals__
+        clock = SimpleNamespace(time=lambda: self.now, monotonic=lambda: self.monotonic, sleep=lambda _s: None)
+        for confirmed in (False, True):
+            for stop_s, bound in ((75, 75), (None, 180)):
+                with self.subTest(confirmed=confirmed, stop_s=stop_s), \
+                        mock.patch.object(globals_["subprocess"], "Popen", return_value=GateProcess()), \
+                        mock.patch.dict(globals_, {"time": clock}):
+                    before = self.monotonic
+                    result = W["run_carried_gate"](W["REPO_ROOT"], self.repo, self.commit, "eprfs", {},
+                                                   before + 10, lambda: "carry switched off", runner=runner, stop_s=stop_s)
+                    self.assertFalse(result[5])
+                    self.assertLessEqual(self.monotonic - before, bound)
+        self.assertEqual(len(waits), 2)
+
     def test_stale_sweep_requires_a_closed_run_and_no_process_path(self):
         worktree = self.repo / ".worktrees" / "carry-aaaaaaaaaaaa-eprfs"
         worktree.mkdir(parents=True, exist_ok=True)
@@ -2404,7 +2442,8 @@ class CarryWatchFixture(CarryFixture):
         return self.repo / ".worktrees" / f"carry-{self.commit[:12]}-eprfs"
 
     def gate(self, trusted, worktree, commit, project, env, deadline, stop_reason, runner=None,
-             launch_check=None):
+             launch_check=None, stop_s=None):
+        self.stop_seconds = stop_s
         if self.gate_never_starts:
             raise W["GateNeverStarted"](self.gate_never_starts)
         if launch_check is not None:
@@ -2731,6 +2770,38 @@ class CarryUnderGrantTest(CarryWatchFixture):
         self.assertEqual(kinds[claim - 2:claim], ["halts", "grant"], lines)
         self.assertEqual(kinds[gate - 2:gate], ["halts", "grant"], lines)
         self.assertEqual(kinds[gate + 1:publish], ["halts", "grant"], lines)
+
+    def test_a_signal_after_the_last_poll_still_withholds_the_result(self):
+        for acknowledge in ("grant", "session"):
+            with self.subTest(acknowledge=acknowledge):
+                self.reset()
+                self.set_policy({"berth": {"carry": {"acknowledge": acknowledge}}})
+                self.moorings = [] if acknowledge == "grant" else [ANSWERER]
+                self.during_gate = lambda *_a: signal.raise_signal(signal.SIGTERM)
+                _code, lines = self.run_watch()
+                self.assertEqual((len(self.gates()), self.published(), self.declined()), (1, [], ["stopped"]), lines)
+                [record] = self.records()
+                self.assertEqual(record["argv"][record["argv"].index("--stopped") + 1], "switch-off")
+
+    def test_a_restarted_watcher_does_not_run_a_miss_again_whose_decline_was_not_written(self):
+        self.gate_code, self.gate_verdict = 1, False
+        real = self.runner
+
+        def refusing(argv, **kwargs):
+            return (1, "", "the log is locked") if "--declined" in argv else real(argv, **kwargs)
+        with mock.patch.object(self, "runner", refusing):
+            _code, lines = self.run_watch()
+            self.assertTrue(any("the declined claim was not written" in line for line in lines), lines)
+            self.live_claim = None
+            _code, lines = self.run_watch()  # a new CarryWatch, which knows only what is on disk
+        self.assertEqual(len(self.gates()), 1, lines)
+
+    def test_a_run_that_cannot_be_written_down_says_so(self):
+        os.makedirs(os.path.join(self.root, W["DECLINE_LEDGER"]))
+        _code, lines = self.run_watch()
+        self.assertTrue(any("the run could not be written down" in line for line in lines), lines)
+        self.assertEqual(len(self.published()), 1, lines)
+        os.rmdir(os.path.join(self.root, W["DECLINE_LEDGER"]))
 
     def test_each_session_gets_one_note_after_the_claim_and_a_failed_note_changes_nothing(self):
         self.moorings = [ANSWERER, OTHER]
@@ -3235,10 +3306,19 @@ class HouseholdCarryTest(CarryWatchFixture):
         self.assertIsNone(self.leases.who("mesh"))
 
     def test_a_lease_lost_before_the_launch_starts_no_gate(self):
-        self.on_install = {self.carry_worktree().name: lambda: self.leases.release_grant("mesh", GRANT, os.getpid())}
-        _code, lines = self.run_watch()
-        self.assertEqual(self.gates(), [], lines)
+        real, asked = self.runner, []
+
+        def lost(argv, **kwargs):
+            if argv[1:2] == ["say"] and "A carried check uses" in argv[-1]:  # while the sessions are told
+                asked.append(argv)
+                self.leases.release_grant("mesh", GRANT, os.getpid())
+            return real(argv, **kwargs)
+        self.moorings = [ANSWERER]
+        with mock.patch.object(self, "runner", lost):
+            _code, lines = self.run_watch()
+        self.assertEqual((self.gates(), len(asked)), ([], 1), lines)
         self.assertTrue(any("mesh lease is no longer held" in line for line in lines), lines)
+        self.assertEqual(self.declined_as(), ("capacity", "mesh-wanted"))
 
     def test_the_lease_goes_back_on_a_red_a_stop_a_signal_and_a_failed_setup(self):
         def red():
@@ -3250,10 +3330,7 @@ class HouseholdCarryTest(CarryWatchFixture):
         def signalled():
             self.gate_stop, self.holder = "signal", None
 
-        def setup():
-            self.gate_stop, self.fetch = None, 1
-
-        for arrange in (red, stop, signalled, setup):
+        for arrange in (red, stop, signalled):
             with self.subTest(end=arrange.__name__):
                 self.reset()
                 arrange()
@@ -3284,23 +3361,242 @@ class HouseholdCarryTest(CarryWatchFixture):
         self.assertIsNone(self.leases.who("mesh"))
 
     def test_a_release_that_fails_twice_fails_the_pass(self):
-        self.mesh_reply = {"release": [(1, "", "store busy")] * 2}
+        self.mesh_reply = {"release": [(1, "", "store busy")] * 4}  # after the gate, and at the cleanup
         code, lines = self.run_watch()
         self.assertNotEqual(code, 0, lines)
         self.assertTrue(any("mesh lease release failed twice" in line for line in lines), lines)
 
     def test_the_longest_pass_and_its_stop_fit_the_lease(self):
-        seen = []
-        real = self.gate
+        self.assertEqual((W["MESH_HOLD_MAX_S"], W["MESH_GIVE_WAY_S"]),
+                         (BERTH["GRANT_MESH_MAX_TTL_S"], BERTH["GRANT_MESH_GIVE_WAY_S"]))
+        room = 300 - W["MESH_GIVE_WAY_S"]
+        for seconds, stopped in ((room - 1, None), (room, "carry deadline reached")):
+            with self.subTest(seconds=seconds):
+                self.reset()
+                self.gate_stop, ttl, ended, real = "polled", [], [], self.gate
+
+                def busy(*_a):
+                    ttl.append(self.leases.who("mesh")["ttl_s"])
+                    self.sleep(seconds)
+                self.during_gate = busy
+                with mock.patch.object(self, "gate", lambda *a, **k: ended.append(real(*a, **k)) or ended[0]):
+                    _code, lines = self.run_watch(carry_deadline_s=5400)
+                self.assertEqual((ttl, ended[0][3], self.stop_seconds), ([300], stopped, 75), lines)
+
+    def test_what_a_waiting_person_is_told_covers_a_poll_whose_reads_are_all_slow_and_the_whole_stop(self):
+        limits, real = [], self.gate
+
+        def due(*_a):
+            self.sleep(61)  # the halts and the grant are read as well
+            limits.append(len(self.calls))
 
         def gate(*args, **kwargs):
-            seen.append((args[5], self.leases.who("mesh")["ttl_s"]))
-            return real(*args, **kwargs)
+            result = real(*args, **kwargs)
+            limits[:] = [call["timeout"] for call in self.calls[limits[0]:]]
+            return result
+        self.gate_stop, self.during_gate = "polled", due
         with mock.patch.object(self, "gate", gate):
-            _code, lines = self.run_watch(carry_deadline_s=5400)
-        [(deadline, ttl)] = seen
-        self.assertEqual(ttl, 3600, lines)
-        self.assertEqual(deadline - self.monotonic + W["CARRY_STOP_WAIT_S"] + W["CARRY_STOP_EXIT_S"], 3600)
+            _code, lines = self.run_watch()
+        self.assertEqual(len(limits), 5, lines)
+        # A wish that comes just after one look at the lease is seen by the next, a second or two after that poll.
+        self.assertLessEqual(self.stop_seconds + sum(limits) + 2, W["MESH_GIVE_WAY_S"])
+
+    def test_telling_the_sessions_does_not_keep_the_household_waiting(self):
+        self.moorings, real, told = [f"session-{n}" for n in range(9)], self.runner, []
+        self.dseq = {session: 7 for session in self.moorings}
+
+        def slow(argv, **kwargs):
+            if argv[1:2] == ["say"] and "A carried check uses" in argv[-1]:
+                told.append(kwargs["timeout"])
+                self.sleep(12)
+            return real(argv, **kwargs)
+        with mock.patch.object(self, "runner", slow):
+            _code, lines = self.run_watch()
+        self.assertEqual((told, len(self.gates())), ([30, 18, 6], 1), lines)
+        self.assertEqual(len([line for line in lines if "no time left" in line]), 6, lines)
+
+    def test_the_household_is_taken_last_and_given_back_before_the_result_is_published(self):
+        seen = {}
+        real = self.runner
+
+        def watch(argv, **kwargs):
+            word = next((word for word in ("fetch", "--publish-carried") if word in argv), None)
+            if not self.gates():  # the last of each before the gate: the launch's own slow reads
+                word = next((word for word in ("intents", "halts", "verify-grant") if word in argv), word)
+            seen[word] = self.leases.who("mesh")
+            return real(argv, **kwargs)
+        self.on_install = {self.carry_worktree().name: lambda: seen.update(installed=self.leases.who("mesh"))}
+        with mock.patch.object(self, "runner", watch):
+            code, lines = self.run_watch()
+        self.assertEqual((code, len(self.gates())), (0, 1), lines)
+        self.assertEqual([seen[word] for word in ("fetch", "installed", "intents", "halts", "verify-grant",
+                                                  "--publish-carried")], [None] * 6)
+
+    def test_each_session_here_is_told_when_the_household_is_used_and_how_to_take_it_back(self):
+        self.moorings = [ANSWERER]
+        self.during_gate = lambda *_a: self.assertEqual(
+            self.leases.who("mesh")["note"], f"{self.PROJECT}, asked by {self.misses[0]['announcer']}")
+        _code, lines = self.run_watch()
+        first, taken = [call["argv"][-1] for call in self.proposals()]
+        self.assertIn("uses this device's household for at most 5 minutes, and a claim of `mesh` takes", first)
+        until = W["rfc3339"](self.now + 300)
+        self.assertEqual(taken, f"A carried check uses this household until {until} at the latest: {self.PROJECT}, "
+                                f"asked by {self.misses[0]['announcer']}. It gives way: claim `mesh` as usual and the "
+                                f"run ends within 130 s. To stop only this run: berth release mesh --grant {GRANT} "
+                                f"--pid {os.getpid()}", lines)
+
+    def declined_as(self):
+        [argv] = self.declined_argv()
+        return argv[argv.index("--declined") + 1], argv[argv.index("--missing") + 1] if "--missing" in argv else None
+
+    def assert_no_result(self, lines, stopped):
+        self.assertFalse([c for c in self.calls if "--publish-carried" in c["argv"]], lines)
+        [record] = self.records()
+        self.assertEqual(record["argv"][record["argv"].index("--stopped") + 1], stopped)
+
+    def ask_for_the_household(self, how):
+        self.leases.moor("person")
+        with mock.patch.dict(BERTH["_main"].__globals__, {"Berth": lambda **_kw: self.leases,
+                             "envelope_guard": lambda *_a: contextlib.nullcontext()}), \
+                contextlib.redirect_stderr(io.StringIO()) as err:
+            code = BERTH["_main"](["berth", *how, "--session", "person"])
+        self.assertEqual(code, 3)
+        self.assertIn("It was told to give way", err.getvalue())
+
+    def test_a_session_that_wants_the_household_ends_the_run_with_no_result(self):
+        for how in (["claim", "mesh", "--class", "mesh"], ["owner-check", "mesh", "--action", "stop"]):
+            for polled in (True, False):  # seen by a poll, or only by the look after the gate ended
+                for code in (0, 1):
+                    with self.subTest(how=how[0], polled=polled, code=code):
+                        self.reset()
+                        self.leases._end_mesh_wish("mesh", "person")
+                        self.gate_code, self.gate_stop = code, "poll" if polled else None
+                        self.during_gate = lambda *_a: self.ask_for_the_household(how)
+                        ended, real = [], self.gate
+                        with mock.patch.object(self, "gate", lambda *a, **k: ended.append(real(*a, **k)) or ended[0]):
+                            _code, lines = self.run_watch()
+                        self.assertEqual(len(self.gates()), 1, lines)
+                        self.assertEqual("the household was given back: wanted by person" == ended[0][3], polled)
+                        self.assert_no_result(lines, "yield")
+                        self.assertEqual(self.declined_as(), ("capacity", "mesh-wanted"), lines)
+                        self.assertIsNone(self.leases.who("mesh"))
+
+    def test_a_lease_that_is_lost_or_unreadable_while_the_gate_runs_ends_it_with_no_result(self):
+        def released():
+            self.leases.release_grant("mesh", GRANT, os.getpid())
+
+        def replaced():  # by the same grant and process, so only its generation says so
+            released()
+            self.now += 1
+            self.assertTrue(self.leases.claim_grant("mesh", GRANT, os.getpid(), 300)[0])
+
+        def expired():
+            self.now += 301
+
+        def unreadable():
+            self.mesh_reply["who"] = [(4, "", "store unreadable")] * 2
+
+        for lose, stopped, declined in ((released, "yield", ("capacity", "mesh-wanted")),
+                                        (replaced, "yield", ("capacity", "mesh-wanted")),
+                                        (expired, "yield", ("capacity", "mesh-wanted")),
+                                        (unreadable, "supervision", ("stopped", None))):
+            with self.subTest(lose=lose.__name__):
+                self.reset()
+                self.during_gate = lambda *_a: lose()
+                _code, lines = self.run_watch()
+                self.assert_no_result(lines, stopped)
+                self.assertEqual(self.declined_as(), declined, lines)
+                self.assertIsNone(self.leases.who("mesh"))
+
+    def test_a_household_that_is_held_or_wanted_when_the_run_is_ready_is_named_as_that(self):
+        def held():
+            self.leases.moor("person")
+            self.assertTrue(self.leases.claim("mesh", "person", klass="mesh")[0])
+
+        def wanted():
+            self.leases.moor("person")
+            self.assertTrue(self.leases.claim_grant("mesh", CID_OLD, os.getpid(), 300)[0])
+            self.assertFalse(self.leases.claim("mesh", "person", klass="mesh")[0])
+            self.leases.release_grant("mesh", CID_OLD, os.getpid())
+
+        for arrive, missing in ((held, "mesh-held"), (wanted, "mesh-wanted")):
+            with self.subTest(missing=missing):
+                self.reset()
+                self.on_install = {self.carry_worktree().name: arrive}
+                _code, lines = self.run_watch()
+                self.assertEqual((self.gates(), self.declined_as()), ([], ("capacity", missing)), lines)
+                self.leases.release("mesh", "person")
+
+    def test_a_lease_that_berth_wrote_before_it_failed_is_given_back(self):
+        real = self.runner
+
+        def failed(argv, **kwargs):
+            answer = real(argv, **kwargs)
+            return (1, "", "OSError: No space left on device") if argv[1:3] == ["claim", "mesh"] else answer
+        with mock.patch.object(self, "runner", failed):
+            _code, lines = self.run_watch()
+        self.assertEqual(self.gates(), [], lines)
+        self.assertIsNone(self.leases.who("mesh"))
+
+    def test_the_gate_is_told_which_process_carries_it(self):
+        self.run_watch()
+        with open("/proc/self/stat") as f:
+            start = f.read().rsplit(")", 1)[1].split()[19]
+        self.assertEqual(self.gates()[0]["env"]["GATE_HOUSEHOLD_CARRIER"], f"{os.getpid()}:{start}")
+
+    def test_an_acknowledged_household_run_also_ends_with_its_grant_and_a_stop(self):
+        self.policy.write_text("{}")
+        self.trees[self.exec_root][W["POOL_POLICY"]] = self.blob(self.policy.read_bytes())
+        self.moorings = [ANSWERER]
+
+        def lapsed():
+            self.verify = [self.refused("grant has not expired")]
+
+        def halted():
+            self.halts = [CarryUnderGrantTest.HALTED]
+
+        for end, stopped in ((lapsed, "deadline"), (halted, "switch-off")):
+            with self.subTest(end=end.__name__):
+                self.reset()
+                self.verify = [self.verified(projects=[self.PROJECT, "eprfs"])]
+                self.during_gate = lambda *_a: end()
+                _code, lines = self.run_watch()
+                self.assertTrue(any("acknowledged by" in line for line in lines), lines)
+                self.assert_no_result(lines, stopped)
+
+    def test_a_late_decline_names_what_the_staged_not_run_lacked(self):
+        for word, missing in (("household-changed",) * 2, ("household-peer-james",) * 2, ("household-unreadable",) * 2,
+                              ("rm -rf", None), (None, None)):
+            with self.subTest(word=word):
+                self.reset()
+                self.gate_code = 73
+                real_gate = self.gate
+
+                def gate(trusted, worktree, commit, project, env, *args, **kwargs):
+                    stage = env[W["CARRY_STAGE_ENV"]]
+                    result = real_gate(trusted, worktree, commit, project, {**env, W["CARRY_STAGE_ENV"]: ""},
+                                       *args, **kwargs)
+                    stage_carried(stage, project, commit, None, False, outcome="not-run",
+                                  reason="environment: the household was lost", **({"missing": word} if word else {}))
+                    return result
+                with mock.patch.object(self, "gate", gate):
+                    _code, lines = self.run_watch()
+                self.assertEqual(self.declined_as(), ("capacity", missing), lines)
+
+    def test_an_epr_from_before_a_word_still_gets_the_decline(self):
+        self.leases.moor("household-session")
+        self.assertTrue(self.leases.claim("mesh", "household-session", klass="mesh")[0])
+        real = self.runner
+
+        def old(argv, **kwargs):
+            if "--missing" in argv:
+                return 2, "", ("missing-token: --missing applies to `--declined capacity` and is household-fixture or "
+                               "household-peer-<name>, got mesh-held\n")
+            return real(argv, **kwargs)
+        with mock.patch.object(self, "runner", old):
+            _code, lines = self.run_watch()
+        self.assertEqual(self.declined(), ["capacity"], lines)
+        self.assertFalse(any("was not written" in line for line in lines), lines)
 
     def test_another_gate_reads_no_household_and_takes_no_mesh_lease(self):
         self.misses = [self.miss()]

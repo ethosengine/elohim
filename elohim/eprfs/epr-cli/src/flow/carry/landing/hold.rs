@@ -2,7 +2,8 @@
 //!
 //! Until a move starts, a signal ends this process at once and nothing has moved. From then on the ref
 //! may be at the candidate already, so the process stays until the move has answered and the landing is
-//! recorded, and only then ends as one that was stopped. A `KILL` cannot be held.
+//! recorded, and only then ends as one that was stopped. A move that still runs is told to stop at once: it
+//! moves nothing when it has not committed yet, and finishes when it has. A `KILL` cannot be held.
 
 use std::future::poll_fn;
 use std::io::Write;
@@ -20,8 +21,8 @@ const HELD: [(&str, u8); 4] = [
     ("SIGTERM", 15),
 ];
 const NOTICE: &str =
-    "is held: the ref may be moving. This ends once the move has answered and a landing \
-    is recorded";
+    "is held: the ref may be moving. A move that still runs is told to stop. This ends once it has \
+    answered and a landing is recorded";
 
 /// From [`Held::start`] on, none of [`HELD`] ends this process any more: the handlers stay for as long as
 /// it lives, so whoever starts this ends soon after.

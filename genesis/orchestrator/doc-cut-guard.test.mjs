@@ -54,6 +54,9 @@ test('pure: a cut is under half AND at least 100 lines fewer', () => {
 test('pure: numstat -z parsing pairs renames, and what Git counts no lines of may be a cut of any size', () => {
   const text = '3\t200\ta.md\0-\t-\timg.png\0' + '0\t150\t\0old.md\0new.md\0';
   assert.deepEqual(parseNumstat(text), [{ removed: 200, path: 'a.md', oldPath: 'a.md' }, { removed: Infinity, path: 'img.png', oldPath: 'img.png' }, { removed: 150, path: 'new.md', oldPath: 'old.md' }]);
+  assert.deepEqual(parseNumstat('0\t200\ta\nb.md\0'), [{ removed: 200, path: 'a\nb.md', oldPath: 'a\nb.md' }]);
+  assert.deepEqual(parseNumstat(''), []);
+  for (const unknown of ['200 a.md\0', '0\t200\ta.md\0\0']) assert.throws(() => parseNumstat(unknown), /form this check does not know/);
 });
 
 test('pure: .gitattributes linguist-generated, last match wins, basename or anchored', () => {

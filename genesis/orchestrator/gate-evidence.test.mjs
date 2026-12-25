@@ -3937,7 +3937,7 @@ test('X1 each eprfs program edit changes its gate key and participates in the di
   const initial = inspect().result;
   assert.match(initial.key, /^[a-f0-9]{64}$/, initial.line);
   for (const path of ['genesis/orchestrator/eprfs-produce.sh', 'scripts/ci/publish_eprfs.py',
-    'genesis/orchestrator/gate-eprfs.sh', 'genesis/orchestrator/eprfs-ingest.sh']) {
+    'genesis/orchestrator/gate-eprfs.sh', 'genesis/orchestrator/eprfs-ingest.sh', 'genesis/orchestrator/native-build-path.sh']) {
     const { result, calls } = inspect({ oids: { [path]: 'new-program-oid' } });
     assert.match(result.key, /^[a-f0-9]{64}$/, result.line);
     assert.notEqual(result.key, initial.key, path);

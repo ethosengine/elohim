@@ -85,6 +85,16 @@ fn asked_at(
     me: &str,
     now: &str,
 ) -> Result<Terms, NoGrant> {
+    answered(records, grant, me, now).map_err(|(reason, _)| reason)
+}
+
+/// The same with the check that did not hold.
+fn answered(
+    records: &[(Cid, FlowRecord)],
+    grant: Cid,
+    me: &str,
+    now: &str,
+) -> Result<Terms, (NoGrant, String)> {
     read(
         records,
         &Asked {
@@ -97,7 +107,6 @@ fn asked_at(
             now: at(now),
         },
     )
-    .map_err(|(reason, _)| reason)
 }
 
 #[test]
@@ -148,15 +157,20 @@ fn an_event_that_changes_one_term_does_not_make_the_commitment_it_names() {
     let grant = of(&written);
     let changed: [TermsChange; 3] = [
         ("steward", |t| t.steward = "human:other".into()),
-        ("start", |t| t.valid_from = at("2025-12-31T00:00:00Z")),
+        // Later, because an earlier one would make a grant that lasts too long.
+        ("start", |t| t.valid_from = at("2026-01-01T01:00:00Z")),
         ("end", |t| t.valid_until = at("2026-01-01T23:00:00Z")),
     ];
     for (name, change) in changed {
         let mut terms = written.clone();
         change(&mut terms);
+        let stated = [stating(&terms, grant, Some(ISSUER))];
         assert_eq!(
-            asked(&[stating(&terms, grant, Some(ISSUER))], grant, ME),
-            Err(NoGrant::NotVerified),
+            answered(&stated, grant, ME, "2026-01-01T12:00:00Z"),
+            Err((
+                NoGrant::NotVerified,
+                "the stated terms make the Commitment the grant names".into()
+            )),
             "{name}"
         );
     }

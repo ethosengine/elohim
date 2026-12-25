@@ -4,11 +4,13 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createServer } from "node:http";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { askHousehold, householdLine, householdOf, householdProblem } from "../../orchestrator/household.mjs";
-import { checkHousehold } from "./household-check.mjs";
+import { silentPeer } from "../../orchestrator/gate-typescript.mjs";
+import { readStat } from "../../orchestrator/gate-stop.mjs";
+import { checkHousehold, servingProcesses } from "./household-check.mjs";
 
 const id = (letter) => "12D3KooW" + letter.repeat(44);
 
@@ -49,6 +51,42 @@ test("a running household is named by its peers and their ids, with no url, path
   const more = JSON.parse((await run("--household", dir, "--addresses")).out);
   assert.deepEqual([more.household, Object.keys(more.addresses)], [named, ["matthew", "jessica", "james"]]);
   assert.match(more.addresses.james, /^http:\/\/localhost:\d+$/);
+  // This test serves all three. The process is told only to the program that compares it.
+  const here = `${process.pid}:${readStat(process.pid).start}`;
+  assert.deepEqual(more.processes, { matthew: here, jessica: here, james: here });
+});
+
+test("a peer that restarted on its address is another process, and an address nobody serves is none", async (t) => {
+  const serve = async (port, address = "127.0.0.1") => {
+    const child = spawn(process.execPath, ["-e", `const s = require("node:http").createServer().listen(${port}, "${address}", () => console.log(s.address().port))`],
+      { stdio: ["ignore", "pipe", "inherit"] });
+    t.after(() => child.kill("SIGKILL"));
+    return { child, port: Number(await new Promise((done) => child.stdout.once("data", done))) };
+  };
+  const named = ({ child }) => `${child.pid}:${readStat(child.pid).start}`;
+  const end = async ({ child }) => { child.kill("SIGKILL"); await new Promise((done) => child.once("close", done)); };
+  const first = await serve(0);
+  const url = `http://localhost:${first.port}`;
+  assert.equal(servingProcesses(url), named(first));
+  await end(first);
+  assert.equal(servingProcesses(url), null);
+  // An older process on the same port of another address does not hide that the peer restarted.
+  const older = await serve(first.port, "127.0.0.2");
+  const second = await serve(first.port);
+  const before = servingProcesses(url);
+  assert.deepEqual(before.split(","), [named(older), named(second)].sort());
+  await end(second);
+  await serve(first.port);
+  assert.notEqual(servingProcesses(url), before);
+});
+
+test("a household whose processes cannot be read is not one to run in, and says so", async (t) => {
+  const dir = await house(t, three);
+  const served = [];
+  const serving = (url) => (served.push(url), served.length === 2 ? null : "1:2");
+  assert.deepEqual(await checkHousehold(dir, { serving }), { ok: false, missing: ["household-unreadable"] });
+  assert.equal(served.length, 3);
+  assert.equal((await checkHousehold(dir)).ok, true);
 });
 
 test("the fixture file alone proves nothing: each peer that does not answer is named", async (t) => {
@@ -81,18 +119,42 @@ test("a file that lists no household is missing, and a peer off this device is n
   assert.equal((await run("--household", "/x", "--other")).code, 2);
 });
 
+test("the step waits longer for a peer than the check that let the run begin", () => {
+  const root = join(import.meta.dirname, "../../..");
+  const number = (file, pattern) => Number(pattern.exec(readFileSync(join(root, file), "utf8"))[1].replaceAll("_", ""));
+  const step = "genesis/a2o/steps/dataplane/household-peers-connected.steps.ts";
+  const answer = number(step, /ANSWER_MS = ([\d_]+)/);
+  assert.ok(answer > number("genesis/agentic/compute/household-check.mjs", /timeoutMs = (\d+)/));
+  assert.ok(number(step, /ASKING = \{ timeout: ([\d_]+) \}/) > 2 * answer, "one step asks twice");
+});
+
+test("the launcher reads the words in which the step says that a peer did not answer", (t) => {
+  const step = readFileSync(join(import.meta.dirname, "../../a2o/steps/dataplane/household-peers-connected.steps.ts"), "utf8");
+  const words = /new Error\(`(\$\{device\.name\} [^`]*)`/.exec(step)[1]
+    .replace("${device.name}", "james").replace("${path}", "/p2p/status").replace("${String(error)}", "TypeError: fetch failed");
+  const dir = mkdtempSync(join(tmpdir(), "report-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const report = join(dir, "report.json");
+  assert.equal(silentPeer(report, { james: "" }), null, "no report");
+  writeFileSync(report, JSON.stringify([{ elements: [{ steps: [{}, { result: { status: "failed", error_message: `Error: ${words}\n  at x` } }] }] }]));
+  assert.deepEqual(silentPeer(report, { james: "" }), { why: words, name: "james" });
+});
+
 test("a caller takes only an answer of the agreed shape", () => {
   const household = { peers: { jessica: id("B"), james: id("A") } };
   const addresses = { jessica: "http://localhost:1", james: "http://localhost:2" };
   const ask = (answer) => askHousehold("/house", { spawn: () => ({ status: 0, stdout: "", stderr: "", ...answer }) });
-  const good = ask({ stdout: JSON.stringify({ ok: true, household, addresses }) });
-  assert.deepEqual(good, { household, addresses });
+  const processes = { jessica: "1:2", james: "3:4" };
+  const good = ask({ stdout: JSON.stringify({ ok: true, household, addresses, processes }) });
+  assert.deepEqual(good, { household, addresses, processes });
   assert.equal(householdProblem(good), null);
   assert.equal(JSON.stringify(good.household), JSON.stringify({ peers: { james: id("A"), jessica: id("B") } }), "peers are in one order");
   assert.equal(householdLine(good.household), "james …AAAAAAAA, jessica …BBBBBBBB");
   const down = ask({ status: 1, stdout: '{"ok":false,"missing":["household-peer-james"]}' });
   assert.equal(householdProblem(down), "not running here, missing household-peer-james");
-  for (const answer of [{}, { stdout: "{" }, { stdout: JSON.stringify({ ok: true, household }) }, { status: 1, stdout: '{"ok":false,"missing":["rm -rf"]}' },
+  const unreadable = ask({ status: 1, stdout: '{"ok":false,"missing":["household-unreadable"]}' });
+  assert.equal(householdProblem(unreadable), "not usable here, the processes that serve it cannot be read");
+  for (const answer of [{}, { stdout: "{" }, { stdout: JSON.stringify({ ok: true, household }) }, { stdout: JSON.stringify({ ok: true, household, addresses }) }, { status: 1, stdout: '{"ok":false,"missing":["rm -rf"]}' },
     { status: 1, stdout: '{"ok":false,"missing":[]}' }, { status: 1, stdout: JSON.stringify({ ok: true, household, addresses }) },
     { status: null, error: new Error("spawn ETIMEDOUT") }]) {
     assert.match(householdProblem(ask(answer)), /^unknown, its check gave no answer/, JSON.stringify(answer));

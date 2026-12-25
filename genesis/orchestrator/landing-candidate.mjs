@@ -13,7 +13,8 @@
 //
 // Both answer only for the exact commit, and only when it descends from the predecessor that the
 // offer names. Anything else stops and is named: an absent branch, one that is at another commit, a
-// predecessor this repository does not hold. Neither forces, deletes, or moves a branch of this
+// predecessor this repository does not hold, a remote that is pushed to another repository than it is
+// read from. Neither forces, deletes, or moves a branch of this
 // repository.
 //
 // While the forge is unreachable, the same commit goes by file, and any way of handing over a file
@@ -34,7 +35,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, realpathSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { britRunner } from './landing-mirror.mjs';
+import { britRunner, twoAddresses } from './landing-mirror.mjs';
 import { gitEnv } from './suite-inventory.mjs';
 
 const OID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
@@ -80,6 +81,8 @@ export function carryCandidate({ act, root, remote, predecessor, candidate, file
     if (commitAt(candidate) !== candidate) return stop('this repository does not hold the candidate');
     const why = unfit();
     if (why) return stop(why);
+    const split = twoAddresses(run, remote);
+    if (split) return stop(split);
     const before = readForge();
     if (before.why) return stop(before.why);
     if (before.tip) return before.tip === candidate ? { ...base, state: 'already-there' } : stop(elsewhere(before.tip));
@@ -93,6 +96,8 @@ export function carryCandidate({ act, root, remote, predecessor, candidate, file
   const held = heldRef(candidate);
   // brit has no bundle verb.
   const bundle = (...args) => spawnSync('git', args, { cwd: root, encoding: 'utf8', timeout: 600_000, env: gitEnv() });
+  // Writing to a link would move the branch it leads to.
+  if (bundle('symbolic-ref', '-q', held).status !== 1) return stop(`${held} here is a link to another ref, or could not be read`);
   const failure = r => r.error?.message ?? line(r.stderr);
 
   if (act === 'pack') {
@@ -100,7 +105,7 @@ export function carryCandidate({ act, root, remote, predecessor, candidate, file
     const why = unfit();
     if (why) return stop(why);
     if (existsSync(file)) return stop('the file is there already, and nothing is overwritten');
-    const kept = bundle('update-ref', held, candidate);
+    const kept = bundle('update-ref', '--no-deref', held, candidate);
     if (kept.status !== 0) return stop(`the candidate could not be kept: ${failure(kept)}`);
     const made = bundle('bundle', 'create', '--quiet', resolve(file), `^${predecessor}`, held);
     return made.status === 0 ? { ...base, held, state: 'packed' } : stop(`the bundle was not made: ${failure(made)}`);

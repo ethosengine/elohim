@@ -479,3 +479,36 @@ fn only_greens_of_the_gate_are_checked() {
     assert!(matches!(answer, Err(NoPass::RedUnanswered(_))));
     assert_eq!(*checked.borrow(), 1);
 }
+
+/// A landing accepted here names its passes, and they say again which gates it needed.
+#[test]
+fn the_named_passes_give_back_their_gates() {
+    let gates = [gate("genesis"), gate("orchestrator")];
+    let heard = Heard {
+        me: ME,
+        admits: &|device| device == SIBLING,
+        judge: &signed,
+    };
+    let records = [
+        pass(&gates[0], None),
+        pass(&gates[1], Some(SIBLING)),
+        pass(&gate("other"), None),
+        red(&gates[0], None),
+    ];
+    let named = |gate: &Gate, device: &str| format!("{device}/{}", pass(gate, None).0);
+    let (first, second) = (named(&gates[0], ME), named(&gates[1], SIBLING));
+    let again = |names: &[&str]| gates_proven_by(&records, names, &heard);
+    assert_eq!(again(&[]), Ok(Vec::new()));
+    let found = again(&[&first, &second]).unwrap();
+    assert_eq!(found.len(), 2);
+    assert!(gates.iter().all(|gate| found.contains(gate)));
+    // Every red of such a gate then counts, as when it was accepted.
+    assert_eq!(asked(&records, &found), unanswered(&[name(&gates[0], ME)]));
+    // A pass that is not that device's and a red prove nothing.
+    let stranger = named(&gates[0], STRANGER);
+    let red = name(&gates[0], ME);
+    assert_eq!(
+        again(&[&first, &stranger, &red]),
+        Err(vec![stranger.clone(), red.clone()])
+    );
+}

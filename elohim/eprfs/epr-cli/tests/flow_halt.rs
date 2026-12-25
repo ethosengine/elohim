@@ -111,11 +111,15 @@ impl Device {
 
     /// A policy that lists neither `halt` nor `unhalt`, and waits `wait_s` for an announcement.
     fn policy(&self, wait_s: u32) -> PathBuf {
+        self.policy_of(wait_s, &json!({"dev-berth-events@1": ["claim"]}))
+    }
+
+    fn policy_of(&self, wait_s: u32, crosses: &Value) -> PathBuf {
         let path = self.config.path().join("pool-policy.json");
         std::fs::write(
             &path,
             json!({"berth": {"channel": {
-                "crosses": {"dev-berth-events@1": ["claim"]},
+                "crosses": crosses,
                 "confirm_wait_s": wait_s,
                 "freshness_s": 90,
                 "max_skew_s": 5,
@@ -264,7 +268,10 @@ impl Device {
     }
 
     fn serve(&self, port: u16, other: &Device, remote: u16) -> Serving {
-        let policy = self.policy(30);
+        self.serve_by(&self.policy(30), port, other, remote)
+    }
+
+    fn serve_by(&self, policy: &Path, port: u16, other: &Device, remote: u16) -> Serving {
         let mut child = self
             .command(&["peer", "serve", "--root"])
             .arg(self.root())
@@ -669,6 +676,32 @@ fn the_landing_mode_is_read_where_a_move_asks_it() {
         git(a.root(), &["commit", "-q", "-m", "policy"]);
     };
 
+    // What a move and a later look at it answer about the same two policies.
+    let reasons = |a: &Device| {
+        let grant = "bafyreigkgejkb4jrbqg5igrbcdcvgqdhqp5r2ulz6dpspuwi7pexqzxpc4";
+        let tip = text(&mode(a).1["devCommit"], "at").to_string();
+        ["move", "stands"].map(|verb| {
+            let out = a.epr(&[
+                "flow",
+                "landing",
+                verb,
+                "--lander",
+                "did:key:zLander",
+                "--grant",
+                grant,
+                "--ref",
+                "refs/heads/dev",
+                "--predecessor",
+                &tip,
+                "--candidate",
+                &"b".repeat(40),
+                "--json",
+            ]);
+            assert_eq!(code(&out), 1, "{}", said(&out));
+            text(&answer(&out), "reason").to_string()
+        })
+    };
+
     // No dev here, then a dev without a policy.
     git(a.root(), &["branch", "-M", "work"]);
     let (exit, said) = mode(&a);
@@ -681,6 +714,7 @@ fn the_landing_mode_is_read_where_a_move_asks_it() {
     let (exit, said) = mode(&a);
     assert_eq!(exit, 1, "{said}");
     assert_eq!(said["on"], false);
+    assert_eq!(reasons(&a), ["switched-off", "switched-off"]);
     let (home, dev) = (&said["policyFile"], &said["devCommit"]);
     assert_eq!(home["at"], file.display().to_string());
     assert_eq!(home["mode"], Value::Null);
@@ -697,8 +731,19 @@ fn the_landing_mode_is_read_where_a_move_asks_it() {
     std::fs::write(&file, &on).unwrap();
     let (exit, said) = mode(&a);
     assert_eq!((exit, &said["on"]), (0, &Value::Bool(true)), "{said}");
+    // Both go on to the next question, which this device without a roster fails.
+    assert_eq!(reasons(&a), ["not-a-device", "not-a-device"]);
     // The daemon that wrote this table has not loaded the file as it is now.
     assert_ne!(said["policyFile"]["rulesDigest"], said["rulesDigest"]);
+
+    // The word beside rules that cannot be read is off for all three.
+    let broken = on.replace(r#"["landing-grant","landing-offer"]"#, "7");
+    assert_ne!(broken, on);
+    std::fs::write(&file, broken).unwrap();
+    let (exit, said) = mode(&a);
+    assert_eq!((exit, &said["on"]), (2, &Value::Bool(false)), "{said}");
+    assert_eq!(reasons(&a), ["switched-off", "switched-off"]);
+    std::fs::write(&file, &on).unwrap();
 
     commit(&old);
     assert_eq!(mode(&a).0, 1, "dev itself says nothing");
@@ -1320,4 +1365,146 @@ fn a_stop_lost_from_the_middle_of_a_log_leaves_both_devices_in_doubt() {
             assert!(unknown.any(named), "{halts:#}");
         }
     }
+}
+
+/// A landing that moved the ref on A may be published until B, which offered it, pulls a stop.
+#[test]
+fn an_accepted_landing_stands_until_the_other_device_pulls_a_stop() {
+    const REF: &str = "refs/trial/one";
+    let (_keys, a, b) = household();
+    let commit = |message: &str| {
+        git(a.root(), &["add", "-A", "-f", ".eprfs"]);
+        git(a.root(), &["commit", "-q", "--allow-empty", "-m", message]);
+        let head = std::process::Command::new("git")
+            .args(["rev-parse", "HEAD"])
+            .current_dir(a.root())
+            .output()
+            .unwrap();
+        String::from_utf8(head.stdout).unwrap().trim().to_string()
+    };
+    // The roster has to stand in the commit that the landing builds on.
+    let (before, candidate) = (commit("with the roster"), commit("the change"));
+    git(a.root(), &["update-ref", REF, &candidate]);
+
+    // This pins the root of the roster on each device.
+    for device in [&a, &b] {
+        let pinned = device.epr(&["actor", "current", "--device"]);
+        assert_eq!(code(&pinned), 0, "{}", said(&pinned));
+    }
+    let crosses = json!({"dev-landing@1": ["landing-grant", "landing-offer"]});
+    let [pa, pb] = two_ports();
+    let _a_serves = a.serve_by(&a.policy_of(30, &crosses), pa, &b, pb);
+    let _b_serves = b.serve_by(&b.policy_of(30, &crosses), pb, &a, pa);
+    until("A has folded B's head", || a.holds(&b, 0));
+
+    let lander = b.key.did_key();
+    let granted = a.epr(&[
+        "flow", "landing", "grant", "--lander", &lander, "--ref", REF, "--for", "6h", "--json",
+    ]);
+    assert_eq!(code(&granted), 0, "{}", said(&granted));
+    let grant = text(&answer(&granted), "grant").to_string();
+    let landing = |candidate: &str| {
+        [
+            "--grant",
+            &grant,
+            "--ref",
+            REF,
+            "--predecessor",
+            &before,
+            "--candidate",
+            candidate,
+            "--json",
+        ]
+        .map(str::to_string)
+    };
+    let offer = |candidate: &str| {
+        let landing = landing(candidate);
+        let asked = ["flow", "landing", "offer"]
+            .into_iter()
+            .chain(landing.iter().map(String::as_str));
+        let asked: Vec<_> = asked.collect();
+        until("B may offer it", || {
+            (code(&b.epr(&asked)) == 0).then_some(())
+        });
+    };
+    offer(&candidate);
+    let stands = |candidate: &str| {
+        let landing = landing(candidate);
+        let asked = ["flow", "landing", "stands", "--lander", &lander]
+            .into_iter()
+            .chain(landing.iter().map(String::as_str));
+        a.epr(&asked.collect::<Vec<_>>())
+    };
+    let refused_for = |candidate: &str, reason: &str| {
+        until(reason, || {
+            let out = stands(candidate);
+            let said = answer(&out);
+            (said["reason"] == reason).then(|| {
+                assert_eq!((code(&out), &said["stands"]), (1, &json!(false)), "{said}");
+                said["why"].to_string()
+            })
+        })
+    };
+    let refused = |reason: &str| refused_for(&candidate, reason);
+    refused("not-recorded");
+
+    // The record that a move writes, made from the offer.
+    let accept = |candidate: &str, seen: &str| {
+        let named = format!("env:candidate={candidate}");
+        let (_, mut record) = a
+            .events()
+            .into_iter()
+            .find(|(_, event)| {
+                event.classified_as.contains(&"reason:landing-offer".into())
+                    && event.classified_as.contains(&named)
+            })
+            .unwrap();
+        record
+            .classified_as
+            .retain(|slot| !slot.starts_with("via:"));
+        for slot in &mut record.classified_as {
+            if slot == "reason:landing-offer" {
+                *slot = "reason:accepted".into();
+            }
+        }
+        record.classified_as.extend([
+            format!("env:lander={lander}"),
+            format!("env:grant={grant}"),
+            format!("env:seen={seen}"),
+        ]);
+        SidecarFlowStore::open(a.root())
+            .unwrap()
+            .append(FlowRecord::Event(record))
+            .unwrap();
+    };
+    accept(&candidate, "moved");
+    let events = a.events().len();
+    until("it stands", || {
+        let out = stands(&candidate);
+        (code(&out) == 0).then(|| assert_eq!(answer(&out), json!({"stands": true})))
+    });
+    assert_eq!(a.events().len(), events, "it writes nothing");
+
+    // One whose move outlasted the lock on the log is no yes, whatever else holds.
+    let other = commit("another change");
+    offer(&other);
+    refused_for(&other, "not-recorded");
+    accept(&other, "moved-unlocked");
+    git(a.root(), &["update-ref", REF, &other]);
+    let why = refused_for(&other, "moved-unlocked");
+    assert!(why.contains("let go before the move had ended"), "{why}");
+
+    git(a.root(), &["update-ref", REF, &before]);
+    assert!(refused("ref-moved").contains("the predecessor"));
+    git(a.root(), &["update-ref", REF, &candidate]);
+
+    assert_eq!(b.halt("the candidate is wrong").0, 0);
+    let why = refused("landing-halted");
+    assert!(why.contains("a stop on peer landing stands: "), "{why}");
+    assert!(why.contains("the candidate is wrong"), "{why}");
+
+    // What cannot be read is no answer, and no yes.
+    std::fs::write(a.peer_dir().join("heads.json"), "{").unwrap();
+    let out = stands(&candidate);
+    assert_eq!((code(&out), out.stdout.is_empty()), (2, true));
 }

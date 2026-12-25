@@ -19,7 +19,8 @@ Feature: The devices of a household have found each other and are connected
   - Each device has an ID of its own on the household's network and states it when asked.
   - A device has FOUND another when it knows that the other exists and names it by its ID. It is CONNECTED
     when there is an open link between them. A device can find another without being connected to it. A
-    device names those it has found, but gives only the number of its connections.
+    device names those it has found, but gives only the number of its connections. So a yes does not prove
+    which devices the links go to: a link to a device outside the household counts too.
 
   Scenario: Every device of the household has found all the others and has enough connections
     Given the household record lists at least two devices

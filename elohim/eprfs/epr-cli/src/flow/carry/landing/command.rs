@@ -1,4 +1,4 @@
-//! `epr flow landing grant | offer | admit | move | mode`.
+//! `epr flow landing grant | offer | admit | move | stands | mode`.
 //!
 //! The checks run first and with no lock held, because they take minutes and their answer depends on
 //! the two commits and the programs alone. Then the rest is judged. For a move it is judged twice: once
@@ -10,6 +10,9 @@
 //!
 //! Everything read under the lock goes through the handle that holds it: this process would wait for
 //! itself for ever on a second one.
+//!
+//! `stands` asks the same of a landing that moved the ref here already, for whoever publishes it. It runs no
+//! check again, and takes the gates from the record of the landing.
 
 use std::fs::File;
 use std::io::{BufRead, IsTerminal, Write};
@@ -21,14 +24,14 @@ use chrono::{SecondsFormat, Utc};
 use cid::Cid;
 use elohim_device_runtime::flock::Flock;
 use elohim_epr_rea::store::FlowRecordPrefix;
-use elohim_epr_rea::{FlowRecord, FlowStore, ReaVerb, Roster};
+use elohim_epr_rea::{FlowEvent, FlowRecord, FlowStore, ReaVerb, Roster};
 use eprfs_peer::{Admission, Rules, LANDING_MEASURE};
 use serde::Serialize;
 
 use super::hold::Held;
-use super::mode::Modes;
+use super::mode::{loaded_policy, switched_on, Modes, PolicyBytes};
 use super::programs::{self, RefMove};
-use super::{judge_landing, ChecksAnswer, LandingDecision, LandingRequest};
+use super::{judge_landing, ChecksAnswer, Evidence, LandingDecision, LandingRequest};
 use crate::actor::PARTICIPANTS_REL;
 use crate::device_key;
 use crate::flow::carry::admit::{env_values, stamp};
@@ -53,21 +56,25 @@ pub(in crate::flow) const USAGE: &str =
     offer --grant <cid> --ref <ref> --predecessor <hex> --candidate <hex> [--json] | \
     admit --lander <did> --grant <cid> --ref <ref> --predecessor <hex> --candidate <hex> [--json] | \
     move <the same as admit> [--json] | \
+    stands <the same as admit> [--json] | \
     mode [--json] \
-    (let another device of yours land on refs/heads/dev or a refs/trial/ ref without the forge, offer \
-    one landing on the device that was let, ask on another one whether it may be accepted, or accept \
-    it. grant, offer: exit 0 recorded. A grant for refs/heads/dev lasts 24 hours at most and asks at a \
-    terminal for a typed code; one for a refs/trial/ ref lasts 31 days at most. \
-    admit moves nothing: \
-    exit 0 admitted, 1 refused. move: exit 0 moved or already there, 1 refused, 4 unknown: look at \
-    the ref. One that is stopped by SIGHUP, SIGINT, SIGQUIT or SIGTERM once the ref may have moved still waits for \
-    the answer, records the landing, prints, and exits 129, 130, 131 or 143. A move of refs/heads/dev also \
-    needs berth.landing.mode `on` in the policy file `epr peer serve` reads and in the commit the landing \
-    builds on. mode reads both for refs/heads/dev and writes nothing: exit 0 both on, 1 not, 2 unreadable)";
+    (let another device of yours land on refs/heads/dev or a refs/trial/ ref without the forge, \
+    offer one landing on the device that was let, ask on another one whether it may be accepted, \
+    accept it, or ask whether an accepted one still stands. grant, offer: exit 0 recorded. A grant \
+    for refs/heads/dev lasts 24 hours at most and asks at a terminal for a typed code; one for a \
+    refs/trial/ ref lasts 31 days at most. admit moves nothing: exit 0 admitted, 1 refused. move: \
+    exit 0 moved or already there, 1 refused, 4 unknown: look at the ref. One that is stopped by \
+    SIGHUP, SIGINT, SIGQUIT or SIGTERM once the ref may be moving tells the move to stop, waits for \
+    its answer, records a landing that was made, prints, and exits 129, 130, 131 or 143. stands \
+    asks, for a landing that moved the ref here already, whether it may be published now: the mode, \
+    the stops, the grant, the lander, the offer, the reds, the record of it here and the ref. It also says no when the flow log was let go \
+    before the move had ended. It \
+    writes nothing and runs no check again: exit 0 it stands, 1 it does not, 2 that cannot be read. \
+    A move of refs/heads/dev also needs berth.landing.mode `on`, as stands does, in the policy file \
+    `epr peer serve` reads and in the commit the landing builds on. mode reads both for \
+    refs/heads/dev and writes nothing: exit 0 both on, 1 not, 2 unreadable)";
 
-const VERBS: &str = "landing needs grant, offer, admit, move or mode";
-/// Where a policy says whether landing on `dev` is on.
-pub(super) const MODE: &str = "/berth/landing/mode";
+const VERBS: &str = "landing needs grant, offer, admit, move, stands or mode";
 /// How long a move waits for the flow log before it says the log is busy.
 const LOCK_PATIENCE: Duration = Duration::from_secs(5);
 const LOCK_POLL: Duration = Duration::from_millis(20);
@@ -115,6 +122,15 @@ pub(in crate::flow) fn run(args: &[String]) -> FlowResult<ExitCode> {
                 &done,
                 global.json,
             )))
+        }
+        "stands" => {
+            let stands = Stands::ask(&global.root, &Landing::parse(rest)?)?;
+            print(&stands, global.json, Stands::text)?;
+            Ok(if stands.stands {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::FAILURE
+            })
         }
         "mode" => {
             options(rest, [])?;
@@ -471,11 +487,24 @@ struct Facts {
     repository: Cid,
     /// The roster of the commit the landing builds on.
     before: Result<Admission, String>,
-    checks: Result<ChecksAnswer, String>,
+    /// What the checks answered; `None` when they are not asked, for a landing accepted here before.
+    checks: Option<Result<ChecksAnswer, String>>,
 }
 
 impl Facts {
+    /// Those of a landing that is to be accepted.
     fn read(root: &Path, asked: &Landing) -> FlowResult<Self> {
+        let mut facts = Self::without_checks(root, asked)?;
+        facts.checks = Some(programs::run_checks(
+            &facts.root,
+            &asked.git_ref,
+            &asked.predecessor,
+            &asked.candidate,
+        ));
+        Ok(facts)
+    }
+
+    fn without_checks(root: &Path, asked: &Landing) -> FlowResult<Self> {
         let fold = read_fold(root)?;
         let root = fold.root.clone();
         // Without standing the judge refuses before it looks at any of these.
@@ -491,12 +520,7 @@ impl Facts {
             .and_then(|now| admission_at(&root, &asked.predecessor, &steward, now.chain_root()));
         Ok(Self {
             repository: repository_scope(&root)?,
-            checks: programs::run_checks(
-                &root,
-                &asked.git_ref,
-                &asked.predecessor,
-                &asked.candidate,
-            ),
+            checks: None,
             root,
             steward,
             before,
@@ -524,6 +548,11 @@ impl Facts {
             .iter()
             .map(|(_, cid, record)| (*cid, record.clone()))
             .collect();
+        let passes = accepted(
+            log.records.iter().map(|(_, cid, record)| (cid, record)),
+            asked,
+        )
+        .map(|(_, event)| env_values(event, "pass"));
         let now = Utc::now();
         let (halts, halt_view) = halt::reading(&fold, log, &halt::indexed(log), now);
         let admits = |device: &str| fold.admits(device);
@@ -546,7 +575,10 @@ impl Facts {
             lander_folded_at: unmoved(&first, &fold, &asked.lander),
             halts: &halts,
             halt_view: &halt_view,
-            checks: self.checks.as_ref().map_err(String::as_str),
+            evidence: match &self.checks {
+                Some(answer) => Evidence::Checks(answer.as_ref().map_err(String::as_str)),
+                None => Evidence::Accepted(passes.as_deref()),
+            },
             now,
         };
         let decision = judge_landing(&records, &request);
@@ -610,7 +642,9 @@ fn admission_at(
 /// The bytes of the file at `path` in `commit`.
 pub(super) fn file_in(root: &Path, commit: &str, path: &str) -> Result<Vec<u8>, String> {
     let object = format!("{commit}:{path}");
-    let output = build_command("git", &["cat-file", "blob", &object], root, &[])
+    // A replace ref on this device would show another text than the commit holds.
+    let env = [("GIT_NO_REPLACE_OBJECTS", "1")];
+    let output = build_command("git", &["cat-file", "blob", &object], root, &env)
         .output()
         .map_err(|error| format!("git did not start: {error}"))?;
     if output.status.success() {
@@ -650,6 +684,9 @@ struct Done {
     /// The record of the landing, on this device.
     #[serde(skip_serializing_if = "Option::is_none")]
     recorded: Option<String>,
+    /// The flow log was let go while the move still ran, so a stop may have come too late unseen.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    unlocked: bool,
     /// How long nothing else could write to the flow log.
     #[serde(skip_serializing_if = "Option::is_none")]
     locked_ms: Option<u64>,
@@ -677,6 +714,7 @@ impl Done {
             reason: Some(reason.into()),
             why,
             recorded: None,
+            unlocked: false,
             locked_ms: None,
             stopped_by: None,
             decision: None,
@@ -695,14 +733,18 @@ impl Done {
         }
     }
 
-    /// What a landing this device has accepted already is, by where the ref is now.
-    fn repeated(asked: &Landing, tip: Option<String>) -> Self {
+    /// What a landing this device has accepted already, as `record` says, is by where the ref is now.
+    fn repeated(asked: &Landing, record: &FlowEvent, tip: Option<String>) -> Self {
         if tip.as_deref() == Some(asked.candidate.as_str()) {
+            let unlocked = was_unlocked(record);
+            let mut why = vec!["this device has recorded this landing already".to_string()];
+            why.extend(unlocked.then(|| programs::LET_GO_EARLY.to_string()));
             return Self {
                 outcome: Outcome::AlreadyThere,
                 reason: None,
-                why: vec!["this device has recorded this landing already".into()],
+                why,
                 recorded: None,
+                unlocked,
                 locked_ms: None,
                 stopped_by: None,
                 decision: None,
@@ -744,28 +786,125 @@ impl Done {
     }
 }
 
-fn move_landing(root: &Path, asked: &Landing) -> FlowResult<Done> {
-    let off = || {
-        Done::refused(
-            "switched-off",
-            vec![format!(
-                "berth.landing.mode is `on` in the policy file `epr peer serve` reads and in {}",
-                asked.predecessor
-            )],
+/// Why nothing lands on the ref of `asked` here, by the policy file as `fold` names it and the policy
+/// `landed` in the commit the landing builds on; `None` when it may.
+fn switched_off(
+    asked: &Landing,
+    fold: &DeviceFold,
+    landed: &PolicyBytes,
+) -> Option<(&'static str, Vec<String>)> {
+    if asked.git_ref != DEV_REF || switched_on(&loaded_policy(fold), landed) {
+        return None;
+    }
+    let why = format!(
+        "berth.landing.mode is not `on`, or the rules beside it cannot be read, in the policy file \
+         `epr peer serve` reads or in {}; `epr flow landing mode` reads both",
+        asked.predecessor
+    );
+    Some(("switched-off", vec![why]))
+}
+
+/// Whether a landing that moved the ref here may be published now.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+struct Stands {
+    stands: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reason: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    why: Vec<String>,
+}
+
+impl Stands {
+    fn ask(root: &Path, asked: &Landing) -> FlowResult<Self> {
+        let facts = Facts::without_checks(root, asked)?;
+        let landed = file_in(&facts.root, &asked.predecessor, POLICY_REL);
+        let mut log = halt::read_log(&facts.root)?;
+        let (decision, last) =
+            facts.judge(asked, &mut log, |log| halt::read_on(&facts.root, log))?;
+        let unlocked = accepted(
+            log.records.iter().map(|(_, cid, record)| (cid, record)),
+            asked,
         )
-    };
+        .is_some_and(|(_, record)| was_unlocked(record));
+        Ok(Self::of(
+            asked,
+            switched_off(asked, &last, &landed),
+            &decision,
+            unlocked,
+            tip_of(&facts.root, &asked.git_ref).as_deref(),
+        ))
+    }
+
+    /// The answer, when the mode is `off` for that reason or not, the move was `unlocked` or not, and the
+    /// ref is at `tip` here.
+    fn of(
+        asked: &Landing,
+        off: Option<(&'static str, Vec<String>)>,
+        decision: &LandingDecision,
+        unlocked: bool,
+        tip: Option<&str>,
+    ) -> Self {
+        let no = |reason: &str, why| Self {
+            stands: false,
+            reason: Some(reason.to_string()),
+            why,
+        };
+        if let Some((reason, why)) = off {
+            return no(reason, why);
+        }
+        if !decision.admit {
+            return no(&decision.reason.word(), decision.checks.clone());
+        }
+        if unlocked {
+            return no("moved-unlocked", vec![programs::LET_GO_EARLY.into()]);
+        }
+        if tip != Some(asked.candidate.as_str()) {
+            return no("ref-moved", vec![where_it_is(asked, tip)]);
+        }
+        Self {
+            stands: true,
+            reason: None,
+            why: Vec::new(),
+        }
+    }
+
+    fn text(&self) -> String {
+        match &self.reason {
+            Some(reason) => format!("does not stand: {reason} ({})", self.why.join("; ")),
+            None => "stands".into(),
+        }
+    }
+}
+
+/// Where the ref of `asked` is, in words.
+fn where_it_is(asked: &Landing, tip: Option<&str>) -> String {
+    let git_ref = &asked.git_ref;
+    match tip {
+        None => format!("{git_ref} could not be read here"),
+        Some(tip) if tip == asked.predecessor => {
+            format!("{git_ref} is at {tip} here now, the predecessor")
+        }
+        Some(tip) if tip == asked.candidate => {
+            format!("{git_ref} is at {tip} here now, the candidate")
+        }
+        Some(tip) => format!("{git_ref} is at {tip} here now, which is neither of the two commits"),
+    }
+}
+
+fn move_landing(root: &Path, asked: &Landing) -> FlowResult<Done> {
     let fold = read_fold(root)?;
-    let landed_policy = file_in(&fold.root, &asked.predecessor, POLICY_REL).ok();
-    let switched_off = |fold: &DeviceFold| {
-        asked.git_ref == DEV_REF && !switched_on(loaded_policy(fold), landed_policy.as_deref())
-    };
-    if switched_off(&fold) {
-        return Ok(off());
+    let landed = file_in(&fold.root, &asked.predecessor, POLICY_REL);
+    if let Some((reason, why)) = switched_off(asked, &fold, &landed) {
+        return Ok(Done::refused(reason, why));
     }
     // Asked before the checks, which take minutes.
     let mut log = halt::read_log(&fold.root)?;
-    if accepted_before(log.records.iter().map(|(_, _, record)| record), asked) {
-        return Ok(Done::repeated(asked, tip_of(&fold.root, &asked.git_ref)));
+    if let Some((_, record)) = accepted(
+        log.records.iter().map(|(_, cid, record)| (cid, record)),
+        asked,
+    ) {
+        let tip = tip_of(&fold.root, &asked.git_ref);
+        return Ok(Done::repeated(asked, record, tip));
     }
     let facts = Facts::read(root, asked)?;
     if facts.root != fold.root {
@@ -817,8 +956,8 @@ fn move_landing(root: &Path, asked: &Landing) -> FlowResult<Done> {
     if !decision.admit {
         return Ok(Done::not_admitted(decision));
     }
-    if switched_off(&last) {
-        return Ok(off());
+    if let Some((reason, why)) = switched_off(asked, &last, &landed) {
+        return Ok(Done::refused(reason, why));
     }
     if taken.elapsed() > programs::START_LIMIT {
         return Ok(Done::refused(
@@ -860,11 +999,14 @@ fn move_and_record(
     let mut locked_ms = None;
     let answer = programs::move_ref(
         root,
-        program,
-        &asked.git_ref,
-        &asked.predecessor,
-        &asked.candidate,
+        &programs::Move {
+            program,
+            git_ref: &asked.git_ref,
+            predecessor: &asked.predecessor,
+            candidate: &asked.candidate,
+        },
         taken,
+        || held.signal().is_some(),
         || {
             drop(lock);
             locked_ms = u64::try_from(taken.elapsed().as_millis()).ok();
@@ -884,13 +1026,19 @@ fn move_and_record(
             .into_iter()
             .collect(),
         recorded: None,
+        unlocked: answer.let_go_early,
         locked_ms,
         stopped_by: None,
         decision: None,
     };
+    if outcome == Outcome::MoveUnknown && answer.tip.is_none() {
+        let tip = tip_of(root, &asked.git_ref);
+        done.why.push(where_it_is(asked, tip.as_deref()));
+    }
     let seen = match outcome {
         // A stop may have been recorded while the move still ran.
         Outcome::Moved if answer.let_go_early => Some("moved-unlocked"),
+        Outcome::AlreadyThere if answer.let_go_early => Some("found-unlocked"),
         Outcome::Moved => Some("moved"),
         // The run that moved it did not record it, or it was no landing of this kind. Which one
         // cannot be known here, and the record says so.
@@ -927,9 +1075,12 @@ fn refusal(answer: &programs::MoveAnswer, predecessor: &str) -> &'static str {
     }
 }
 
-/// Whether this device has accepted exactly this landing already. Its permission and offer still stand
+/// This device's record that it accepted exactly this landing already. Its permission and offer still stand
 /// then, and after a rollback they would land it again with nobody having asked.
-fn accepted_before<'a>(records: impl IntoIterator<Item = &'a FlowRecord>, asked: &Landing) -> bool {
+fn accepted<'a>(
+    records: impl IntoIterator<Item = (&'a Cid, &'a FlowRecord)>,
+    asked: &Landing,
+) -> Option<(&'a Cid, &'a FlowEvent)> {
     let grant = asked.grant.to_string();
     let same = [
         ("lander", asked.lander.as_str()),
@@ -938,10 +1089,13 @@ fn accepted_before<'a>(records: impl IntoIterator<Item = &'a FlowRecord>, asked:
         ("predecessor", &asked.predecessor),
         ("candidate", &asked.candidate),
     ];
-    records.into_iter().any(|record| {
-        let FlowRecord::Event(event) = record else {
-            return false;
-        };
+    let mut events = records
+        .into_iter()
+        .filter_map(|(cid, record)| match record {
+            FlowRecord::Event(event) => Some((cid, event)),
+            _ => None,
+        });
+    events.find(|(_, event)| {
         let says = |prefix: &str, word: &str| {
             event
                 .classified_as
@@ -958,29 +1112,15 @@ fn accepted_before<'a>(records: impl IntoIterator<Item = &'a FlowRecord>, asked:
     })
 }
 
-/// The policy file `epr peer serve` reads, as it is now.
-fn loaded_policy(fold: &DeviceFold) -> Option<Vec<u8>> {
-    let rules = fold.heads.as_ref()?.rules.as_ref()?;
-    std::fs::read(&rules.policy).ok()
-}
-
-/// Whether this device may accept a landing on `dev`: both the policy file the daemon reads and the one
-/// in the commit the landing builds on say so. The file alone may hold an edit nobody has landed.
-/// Anything that cannot be read is off.
-fn switched_on(loaded: Option<Vec<u8>>, landed: Option<&[u8]>) -> bool {
-    [loaded.as_deref(), landed].into_iter().all(|policy| {
-        policy
-            .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(bytes).ok())
-            .is_some_and(|policy| mode_is_on(&policy))
-    })
-}
-
-pub(super) fn mode_is_on(policy: &serde_json::Value) -> bool {
-    policy.pointer(MODE).is_some_and(|mode| mode == "on")
+/// Whether `record` says that the flow log was let go while the move still ran.
+fn was_unlocked(record: &FlowEvent) -> bool {
+    env_values(record, "seen")
+        .iter()
+        .any(|seen| seen.ends_with("-unlocked"))
 }
 
 /// Record the landing on this device: whose it is, what it relied on, and whether the move was made
-/// or found made.
+/// or found made. One that is there already is that record: a try that failed may have written it.
 fn record(root: &Path, asked: &Landing, decision: &LandingDecision, seen: &str) -> FlowResult<Cid> {
     let mut env: Vec<(String, String)> = [
         ("lander", asked.lander.as_str()),
@@ -1014,7 +1154,11 @@ fn record(root: &Path, asked: &Landing, decision: &LandingDecision, seen: &str) 
         );
     }
     let mut store = LocalFlowStore::open(root)?.transaction()?;
-    env.push(("dseq".into(), next_dseq(&store.records()?).to_string()));
+    let records = store.records()?;
+    if let Some((cid, _)) = accepted(records.iter().map(|(cid, record)| (cid, record)), asked) {
+        return Ok(*cid);
+    }
+    env.push(("dseq".into(), next_dseq(&records).to_string()));
     Ok(store.append(landing_event(root, ACCEPTED, asked.grant, env)?)?)
 }
 
@@ -1096,21 +1240,6 @@ mod tests {
     }
 
     #[test]
-    fn only_the_word_on_switches_it_on() {
-        assert!(mode_is_on(&json!({"berth": {"landing": {"mode": "on"}}})));
-        for policy in [
-            json!({}),
-            json!({"berth": {}}),
-            json!({"berth": {"landing": {"mode": "off"}}}),
-            json!({"berth": {"landing": {"mode": "On"}}}),
-            json!({"berth": {"landing": {"mode": true}}}),
-            json!({"landing": {"mode": "on"}}),
-        ] {
-            assert!(!mode_is_on(&policy), "{policy}");
-        }
-    }
-
-    #[test]
     fn a_move_that_a_signal_ended_exits_as_one() {
         for (outcome, code) in [
             (Outcome::Moved, 0),
@@ -1168,14 +1297,157 @@ mod tests {
 
     const STAND_IN: &str = "EPR_TEST_MOVE_STAND_IN";
 
-    /// Not a test: the process that [`a_move_that_is_stopped_is_waited_for_and_recorded`] stops. A signal
-    /// is for a whole process, and here that would be every test.
+    /// Not a test: the process that [`stopped_move`] stops. A signal is for a whole process,
+    /// and here that would be every test.
     #[test]
     #[ignore = "another test starts it in a process of its own"]
     fn a_move_to_be_stopped() {
         let root = PathBuf::from(std::env::var(STAND_IN).expect("the directory of the stand-in"));
         let asked = landing("refs/trial/dev");
-        let decision = LandingDecision {
+        let decision = admitted(&asked);
+        let log = File::open(plane::flows_path(&root).unwrap()).unwrap();
+        let Ok(lock) = Flock::exclusive_within(log, LOCK_PATIENCE, LOCK_POLL).unwrap() else {
+            panic!("the log is free");
+        };
+        let program = root.join("move.sh").display().to_string();
+        let done = move_and_record(&root, &program, &asked, decision, lock, Instant::now());
+        std::fs::write(root.join("done.json"), serde_json::to_vec(&done).unwrap()).unwrap();
+        std::process::exit(done.exit().into());
+    }
+
+    /// Start [`a_move_to_be_stopped`] in `root` with `script` for the move, which writes `ready` when it may
+    /// be stopped. `signal` goes to the whole process group, as a key typed at a terminal sends it. The
+    /// answer, and the exit.
+    fn stopped_move(
+        root: &Path,
+        script: &str,
+        signal: rustix::process::Signal,
+    ) -> (serde_json::Value, Option<i32>) {
+        use rustix::process::{kill_process_group, Pid};
+        use std::os::unix::process::CommandExt;
+
+        let write = |name: &str, text: &str| {
+            let path = root.join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        };
+        write(
+            ".epr-meta/repository.yaml",
+            "version: 1\nagent: repo:fixture\n",
+        );
+        write(".eprfs/status/flows.jsonl", "");
+        write("move.sh", &format!("cd \"${{0%/*}}\"; {script}\n"));
+        // `node <program> …` is then a shell that runs the program.
+        std::fs::create_dir(root.join("bin")).unwrap();
+        std::os::unix::fs::symlink("/bin/sh", root.join("bin/node")).unwrap();
+        let paths = std::env::var_os("PATH").unwrap_or_default();
+        let paths = std::iter::once(root.join("bin")).chain(std::env::split_paths(&paths));
+
+        let module = module_path!().split_once("::").unwrap().1;
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--ignored", "--exact"])
+            .arg(format!("{module}::a_move_to_be_stopped"))
+            .env(STAND_IN, root)
+            .env("PATH", std::env::join_paths(paths).unwrap())
+            .stdout(std::process::Stdio::null())
+            .process_group(0)
+            .spawn()
+            .unwrap();
+        let started = Instant::now();
+        while !root.join("ready").exists() {
+            assert!(started.elapsed() < Duration::from_secs(60), "never ready");
+            assert_eq!(child.try_wait().unwrap(), None, "ended before the move");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let group = Pid::from_raw(child.id().try_into().unwrap()).unwrap();
+        kill_process_group(group, signal).unwrap();
+        let ended = child.wait().unwrap();
+        let done = std::fs::read(root.join("done.json")).unwrap();
+        (serde_json::from_slice(&done).unwrap(), ended.code())
+    }
+
+    fn recorded(root: &Path) -> bool {
+        let log = halt::read_log(root).unwrap();
+        let records = log.records.iter().map(|(_, cid, record)| (cid, record));
+        accepted(records, &landing("refs/trial/dev")).is_some()
+    }
+
+    /// The stand-in for the move has moved the ref by then, so it finishes and answers a second later.
+    #[test]
+    fn a_move_that_is_stopped_is_waited_for_and_recorded() {
+        use rustix::process::Signal;
+        for (signal, name, exit) in [
+            (Signal::HUP, "SIGHUP", 129),
+            (Signal::INT, "SIGINT", 130),
+            (Signal::QUIT, "SIGQUIT", 131),
+            (Signal::TERM, "SIGTERM", 143),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let committed = r#"trap '' TERM; : > ready; sleep 1; echo '{"state":"moved"}'"#;
+            let (done, code) = stopped_move(dir.path(), committed, signal);
+            assert_eq!(
+                code,
+                Some(exit),
+                "{name} is held until the move has answered"
+            );
+            assert_eq!(done["outcome"], "moved", "{done}");
+            assert_eq!(done["stoppedBy"], name);
+            assert!(recorded(dir.path()), "{done}");
+        }
+    }
+
+    /// One that has not committed yet is told at once, and moves nothing. Left alone, this one would move.
+    #[test]
+    fn a_stop_is_passed_on_to_a_move_that_has_not_committed() {
+        let dir = tempfile::tempdir().unwrap();
+        let waits = r#"said() { echo "{\"state\":\"$1\"}"; exit $2; }
+            trap 'said refused 3' TERM
+            : > ready
+            for _ in 1 2 3 4 5; do sleep 0.5; done
+            said moved 0"#;
+        let (done, code) = stopped_move(dir.path(), waits, rustix::process::Signal::INT);
+        assert_eq!(done["outcome"], "refused", "{done}");
+        assert_eq!((code, &done["stoppedBy"]), (Some(130), &json!("SIGINT")));
+        assert!(!recorded(dir.path()));
+    }
+
+    /// One that is stopped before it can answer leaves its outcome open, and the answer says where the ref
+    /// is.
+    #[test]
+    fn a_move_that_ends_without_an_answer_leaves_word_where_the_ref_is() {
+        let silent = r#": > ready; sleep 2; echo '{"state":"moved"}'"#;
+        let int = rustix::process::Signal::INT;
+        let says = |done: &serde_json::Value, what: &str| {
+            assert!(done["why"].to_string().contains(what), "{what}: {done}");
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let (done, code) = stopped_move(dir.path(), silent, int);
+        assert_eq!(done["outcome"], "move-unknown", "{done}");
+        assert_eq!(code, Some(130));
+        says(&done, "refs/trial/dev could not be read here");
+        assert!(!recorded(dir.path()));
+
+        let asked = landing("refs/trial/dev");
+        for (tip, what) in [
+            (&asked.predecessor, "here now, the predecessor"),
+            (&asked.candidate, "here now, the candidate"),
+            (&"c".repeat(40), "neither of the two"),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let made = build_command("git", &["init", "-q"], dir.path(), &[]).status();
+            assert!(made.unwrap().success());
+            let file = dir.path().join(".git/refs/trial/dev");
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, format!("{tip}\n")).unwrap();
+            let (done, _) = stopped_move(dir.path(), silent, int);
+            assert_eq!(done["outcome"], "move-unknown");
+            says(&done, &format!("refs/trial/dev is at {tip}"));
+            says(&done, what);
+        }
+    }
+
+    fn admitted(asked: &Landing) -> LandingDecision {
+        LandingDecision {
             admit: true,
             reason: super::super::LandingReason::Admitted,
             receiver: None,
@@ -1189,86 +1461,91 @@ mod tests {
             relied_on: None,
             not_heard: Vec::new(),
             not_admitted: Vec::new(),
-        };
-        let log = File::open(plane::flows_path(&root).unwrap()).unwrap();
-        let Ok(lock) = Flock::exclusive_within(log, LOCK_PATIENCE, LOCK_POLL).unwrap() else {
-            panic!("the log is free");
-        };
-        let program = root.join("move.sh").display().to_string();
-        let done = move_and_record(&root, &program, &asked, decision, lock, Instant::now());
-        std::fs::write(root.join("done.json"), serde_json::to_vec(&done).unwrap()).unwrap();
-        std::process::exit(done.exit().into());
+        }
     }
 
-    /// The signal goes to the whole process group, as a key typed at a terminal sends it. The stand-in
-    /// for the move has moved the ref by then, and answers a second later.
+    /// The first try may have written its record and failed after that.
     #[test]
-    fn a_move_that_is_stopped_is_waited_for_and_recorded() {
-        use rustix::process::{kill_process_group, Pid, Signal};
-        use std::os::unix::process::{CommandExt, ExitStatusExt};
+    fn a_landing_recorded_twice_is_one_record() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::create_dir_all(root.join(".epr-meta")).unwrap();
+        std::fs::write(
+            root.join(".epr-meta/repository.yaml"),
+            "version: 1\nagent: repo:fixture\n",
+        )
+        .unwrap();
+        let count = || halt::read_log(root).unwrap().records.len();
+        let note = |asked: &Landing| record(root, asked, &admitted(asked), "moved").unwrap();
+        let first = note(&landing("refs/trial/dev"));
+        assert_eq!(note(&landing("refs/trial/dev")), first);
+        assert_eq!(count(), 1);
+        // Another landing has a record of its own.
+        assert_ne!(note(&landing("refs/trial/other")), first);
+        assert_eq!(count(), 2);
+    }
 
-        for (signal, name, exit) in [
-            (Signal::HUP, "SIGHUP", 129),
-            (Signal::INT, "SIGINT", 130),
-            (Signal::QUIT, "SIGQUIT", 131),
-            (Signal::TERM, "SIGTERM", 143),
+    #[test]
+    fn a_landing_stands_with_the_mode_the_judgement_and_the_ref_in_place() {
+        let asked = landing(DEV_REF);
+        let candidate = Some(asked.candidate.as_str());
+        let stands = Stands::of(&asked, None, &admitted(&asked), false, candidate);
+        assert_eq!(
+            serde_json::to_value(&stands).unwrap(),
+            json!({"stands": true})
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("policy.json");
+        std::fs::write(&file, ON).unwrap();
+        let fold = fold_with(dir.path(), Some(file.clone()));
+        let on: PolicyBytes = Ok(ON.to_vec());
+        assert_eq!(switched_off(&asked, &fold, &on), None);
+        std::fs::write(&file, "{}").unwrap();
+        let off = switched_off(&asked, &fold, &on);
+        assert_eq!(switched_off(&landing("refs/trial/dev"), &fold, &on), None);
+
+        let mut refused = admitted(&asked);
+        refused.admit = false;
+        refused.reason = super::super::LandingReason::LandingHalted;
+        refused.checks = vec!["a stop".into()];
+        for (off, decision, unlocked, tip, reason, why) in [
+            (off, &refused, true, None, "switched-off", "mode is not"),
+            (None, &refused, true, None, "landing-halted", "a stop"),
+            (
+                None,
+                &admitted(&asked),
+                true,
+                candidate,
+                "moved-unlocked",
+                "let go before the move had ended",
+            ),
+            (
+                None,
+                &admitted(&asked),
+                false,
+                Some(asked.predecessor.as_str()),
+                "ref-moved",
+                "the predecessor",
+            ),
+            (
+                None,
+                &admitted(&asked),
+                false,
+                None,
+                "ref-moved",
+                "could not be read",
+            ),
         ] {
-            let dir = tempfile::tempdir().unwrap();
-            let root = dir.path();
-            let write = |name: &str, text: &str| {
-                let path = root.join(name);
-                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-                std::fs::write(path, text).unwrap();
-            };
-            write(
-                ".epr-meta/repository.yaml",
-                "version: 1\nagent: repo:fixture\n",
-            );
-            write(".eprfs/status/flows.jsonl", "");
-            write(
-                "move.sh",
-                "cd \"${0%/*}\"; : > moved; sleep 1; echo '{\"state\":\"moved\"}'\n",
-            );
-            // `node <program> …` is then a shell that runs the program.
-            std::fs::create_dir(root.join("bin")).unwrap();
-            std::os::unix::fs::symlink("/bin/sh", root.join("bin/node")).unwrap();
-            let paths = std::env::var_os("PATH").unwrap_or_default();
-            let paths = std::iter::once(root.join("bin")).chain(std::env::split_paths(&paths));
-
-            let module = module_path!().split_once("::").unwrap().1;
-            let mut child = std::process::Command::new(std::env::current_exe().unwrap())
-                .args(["--ignored", "--exact"])
-                .arg(format!("{module}::a_move_to_be_stopped"))
-                .env(STAND_IN, root)
-                .env("PATH", std::env::join_paths(paths).unwrap())
-                .stdout(std::process::Stdio::null())
-                .process_group(0)
-                .spawn()
-                .unwrap();
-            let started = Instant::now();
-            while !root.join("moved").exists() {
-                assert!(started.elapsed() < Duration::from_secs(60), "never moved");
-                assert_eq!(child.try_wait().unwrap(), None, "ended before the move");
-                std::thread::sleep(Duration::from_millis(10));
-            }
-            let group = Pid::from_raw(child.id().try_into().unwrap()).unwrap();
-            kill_process_group(group, signal).unwrap();
-            let ended = child.wait().unwrap();
+            let stands = Stands::of(&asked, off, decision, unlocked, tip);
+            let said = serde_json::to_value(&stands).unwrap();
             assert_eq!(
-                (ended.code(), ended.signal()),
-                (Some(exit), None),
-                "{name} is held until the move has answered"
+                (&said["stands"], &said["reason"]),
+                (&json!(false), &json!(reason))
             );
-            let done = std::fs::read(root.join("done.json")).unwrap();
-            let done: serde_json::Value = serde_json::from_slice(&done).unwrap();
-            assert_eq!(done["outcome"], "moved", "{done}");
-            assert_eq!(done["stoppedBy"], name);
-            let log = halt::read_log(root).unwrap();
-            let asked = landing("refs/trial/dev");
-            assert!(
-                accepted_before(log.records.iter().map(|(_, _, record)| record), &asked),
-                "{done}"
-            );
+            assert!(said["why"][0].as_str().unwrap().contains(why), "{said}");
+            assert!(stands
+                .text()
+                .starts_with(&format!("does not stand: {reason}")));
         }
     }
 
@@ -1283,22 +1560,6 @@ mod tests {
     }
 
     const ON: &[u8] = br#"{"berth":{"landing":{"mode":"on"}}}"#;
-
-    /// Both the file and the commit have to say it, and nothing unreadable does.
-    #[test]
-    fn dev_is_on_only_where_the_file_and_the_commit_say_so() {
-        assert!(switched_on(Some(ON.to_vec()), Some(ON)));
-        for other in [
-            None,
-            Some(&b"{}"[..]),
-            Some(br#"{"berth":{"landing":{"mode":"off"}}}"#),
-            Some(br#"{"berth":{"landing":{"mode":"on""#),
-            Some(b"\xff"),
-        ] {
-            assert!(!switched_on(other.map(<[u8]>::to_vec), Some(ON)));
-            assert!(!switched_on(Some(ON.to_vec()), other));
-        }
-    }
 
     /// A fold whose daemon reads the policy at `policy`.
     fn fold_with(root: &Path, policy: Option<PathBuf>) -> DeviceFold {
@@ -1342,14 +1603,22 @@ mod tests {
         git(&["commit", "-q", "-m", "on"]);
         assert_eq!(file_in(root, &head(), POLICY_REL).unwrap(), ON);
         assert!(file_in(root, &none, POLICY_REL).is_err());
+        // What the commit holds counts, and not what a replace ref shows in its place.
+        let on = head();
+        std::fs::write(&file, "{}").unwrap();
+        git(&["commit", "-q", "-a", "-m", "off"]);
+        let off = head();
+        git(&["replace", &off, &on]);
+        assert_eq!(file_in(root, &off, POLICY_REL).unwrap(), b"{}");
+        std::fs::write(&file, ON).unwrap();
         assert_eq!(tip_of(root, "refs/trial/none"), None);
         assert_eq!(
             loaded_policy(&fold_with(root, Some(file.clone()))).unwrap(),
             ON
         );
-        assert_eq!(loaded_policy(&fold_with(root, None)), None);
+        assert!(loaded_policy(&fold_with(root, None)).is_err());
         std::fs::remove_file(&file).unwrap();
-        assert_eq!(loaded_policy(&fold_with(root, Some(file))), None);
+        assert!(loaded_policy(&fold_with(root, Some(file))).is_err());
     }
 
     #[test]
@@ -1416,15 +1685,33 @@ mod tests {
     #[test]
     fn a_landing_accepted_here_once_is_not_made_again() {
         let asked = landing("refs/trial/dev");
-        let before = |record: &FlowRecord| accepted_before([record], &asked);
+        let before = |record: &FlowRecord| accepted([(&asked.grant, record)], &asked).is_some();
         assert!(before(&event(ACCEPTED, &asked, &[])));
         assert!(!before(&event(LANDING_OFFER_KIND, &asked, &[])));
         assert!(!before(&event(ACCEPTED, &asked, &["via:did:key:zOther"])));
         assert!(!before(&event(ACCEPTED, &landing("refs/trial/other"), &[])));
-        let there = Done::repeated(&asked, Some(asked.candidate.clone()));
-        assert_eq!(there.outcome, Outcome::AlreadyThere);
+        for (seen, unlocked) in [
+            ("moved", false),
+            ("found", false),
+            ("moved-unlocked", true),
+            ("found-unlocked", true),
+        ] {
+            let record = event(ACCEPTED, &asked, &[&format!("env:seen={seen}")]);
+            let (_, record) = accepted([(&asked.grant, &record)], &asked).unwrap();
+            let there = Done::repeated(&asked, record, Some(asked.candidate.clone()));
+            assert_eq!(there.outcome, Outcome::AlreadyThere);
+            let said = serde_json::to_value(&there).unwrap();
+            assert_eq!(said["unlocked"] == true, unlocked, "{said}");
+            assert_eq!(
+                said["why"].to_string().contains("let go before"),
+                unlocked,
+                "{said}"
+            );
+        }
+        let record = event(ACCEPTED, &asked, &[]);
+        let (_, record) = accepted([(&asked.grant, &record)], &asked).unwrap();
         for tip in [Some(asked.predecessor.clone()), None] {
-            let again = Done::repeated(&asked, tip);
+            let again = Done::repeated(&asked, record, tip);
             assert_eq!(again.outcome, Outcome::Refused);
             assert_eq!(again.reason.as_deref(), Some("landed-before"));
         }

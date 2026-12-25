@@ -5931,25 +5931,77 @@ By the steward's ruling of 2026-12-25 a carry that a live grant covers runs with
 **Done when** the scenarios pass the blind reader and agree with the tracked policy, a record names its cause, and the question is answered.
 
 **The household measurement lands dormant (2026-12-25).** `measure-household-peers` runs elsewhere only under a grant that
-names it, and no such grant is given before these are repaired. Found by the ThinkPad's reviewers in `345d90d7a7`:
+names it, and no such grant is given before a peer has reviewed these repairs. Found by the ThinkPad's reviewers in `345d90d7a7`:
 
-1. A peer that restarts during a run keeps its ID, so the run can end red or green although the household was gone. Compare
-   the process as well (pid and start time), on the device only.
-2. The run does not read its `mesh` lease again, neither while it runs nor before it publishes.
-3. The lease is taken before the fetch and the install, so a feature of ten seconds holds the household for 705 s.
-4. The stop can take 180 s; the lease keeps 75 s for it.
-5. The notice does not say that the household is in use, until when, and how to stop only this run.
-6. A claim that fails after it was written stays held until the watcher ends.
-7. The check waits 8 s for a peer and the step 5 s, so a slow household reads as red.
-8. A device with an older `epr` takes a household result for a gate verdict.
-9. A household result without a view is accepted.
-10. `just measure` runs the feature without a lease when `berth` cannot name the session (exit 4).
-11. To be judged: two commands of one session that both claim the lease, a signal just before the result is published,
-    and a watcher that is killed while its gate runs on.
+1. Repaired. A peer that restarts during a run keeps its ID. The processes that listen on each port are compared as well,
+   on the device only; when one changed, the run has no result. A household whose processes cannot be read is declined
+   before any claim, as `household-unreadable`.
+2. Repaired. The run reads its `mesh` lease about each second and once more after the gate has ended. A lease that is gone,
+   replaced or unreadable ends the run with no result.
+3. Repaired. The lease is taken as the last step before the gate starts, for 300 s at most.
+4. Repaired. All attempts to stop and the wait for the exit share one bound of 75 s, inside the lease.
+5. Repaired. Each moored session is told until when the household is used and how to stop only this run. A refused claim or
+   owner-check of `mesh` says the same, and is itself the request to give way. Each asker keeps its own request, and the
+   130 s it is told cover a poll whose reads are all slow and the whole stop.
+6. Repaired. A failed claim is always followed by a release.
+7. Repaired. The step waits 12 s for an answer, the check before it 8 s. A peer that then still leaves a question
+   unanswered is named, and the run has no result; only a wrong answer is a red.
+8. **Open, an order of release.** A device with an older `epr` takes a household result for a gate verdict, so all three
+   devices need the new `epr` before the first grant.
+9. Repaired. A household result without a view is refused by `epr` and by `just measure`.
+10. Repaired. Without a session `just measure` runs the feature only when `berth` names no holder.
+11. All three were real. Two commands of one session: `berth claim --no-shorten` decides under its lock, and
+    `berth release --unrenewed` leaves a lease that the other command renewed. **Open:** `just test mesh` gives its lease back
+    while a `just measure` of the same session, which found it long enough, still runs (both only read). A signal just before
+    the result is published now withholds it. A killed watcher: the gate's tap ends the run when the process that carries it
+    is gone. **Open:** when the tap is killed as well, the feature runs on to its own end (it only reads); a carried gate
+    that uses no household still runs on without its watcher.
 
 The three sessions agreed on this rule: an unattended run holds the household for 5 minutes at most with its stop, takes it
 only when the checkout is ready, and gives it back when a session on that device wants it. A run given up that way has no
 result, never a red. A longer hold needs a session's own yes.
 
-**The household part is done when** the eleven points are closed, a peer has reviewed them, and one carried run on a sibling has
+**The household part is done when** a peer has reviewed the repairs, the three devices run the new `epr`, and one carried run on a sibling has
 named that household and its peers.
+
+## Row 328 — the session's PATH gave an unchanged build a new key (REPAIRED by the change that carries this row, live proof OPEN; owner: Ethosengine; push-gate-pays-once, 2026-12-25)
+
+Found by ThinkPad and Ethosengine on 2026-12-25. `epr artifact describe` records the PATH it runs under
+(`elohim/eprfs/epr-cli/src/artifact/describe.rs`), because PATH decides which `cc` and `ld` the build finds. A session's PATH holds
+folders named after the session or after a tool's version. On Ethosengine 81 of 254 methods recorded PATH, with 25 different values;
+on ThinkPad 56 methods had 20 values. The mesh build already used a fixed PATH. The gate's builds of `epr`, `bin-launch` and `ark` did not.
+
+**Repair.** `genesis/orchestrator/native-build-path.sh` is the one home of the fixed PATH: `$CARGO_HOME/bin` (else `~/.cargo/bin`),
+`/usr/local/bin`, `/usr/bin`, `/bin`. The mesh reads it, and so do `gate-eprfs.sh` (steps `bins` and `ark`), `eprfs-ingest.sh`,
+`eprfs-produce.sh` and `ark-deliver.sh`. The build, `rustc`, the C check, `describe` and `key` run under it, so the record still holds
+PATH and names the one that was used. The tests and `artifact put` keep the session's PATH; `put` needs `brit-build-ref`, which is not
+on the fixed one. When `cargo`, `rustc`, `cc` or `ld` is missing there, the gate names it and refuses before its first step.
+`ark-deliver.sh` registers nothing and says why, as it does for each of its refusals.
+
+**Measured on Ethosengine**, one unchanged build of `8abdd1c386` described under two session PATHs with the old and the new script
+(last characters of the key):
+
+| | session a | session b |
+|---|---|---|
+| `epr`, before | `5ka2jc6vbhgy` | `pomufixtwpgq` |
+| `epr`, after | `kdh2huriylum` | `kdh2huriylum` |
+| `bin-launch`, before | `zkoymi3nm6bi` | `57bgnik6szuq` |
+| `bin-launch`, after | `vmnp5ecejrbi` | `vmnp5ecejrbi` |
+| `ark`, before | `z3ir36yt6kq4` | `rhsxx5qgvo6m` |
+| `ark`, after | `jfz42okuhkza` | `jfz42okuhkza` |
+
+For `epr` and `bin-launch` the producer script itself ran, with its two writing calls stubbed. For `ark` only `describe` and `key`
+ran, by hand, with that script's arguments; ark was not built.
+
+A build made under the session's PATH was still fresh for cargo under the fixed one (0.31 s), so the change costs no rebuild.
+
+**Limits.**
+- Equal keys come between runs on one device, or between devices with the same system files. Ten link inputs (glibc, libgcc) differ
+  between Shem and Ethosengine (row 22), and `CARGO_HOME` is part of the PATH. Drawing a release at a head (row 249) needs no equal keys.
+- A device that has no `cc` or `ld` in `/usr/local/bin`, `/usr/bin` or `/bin` can no longer run the eprfs gate. This was not checked
+  on Shem or ThinkPad.
+- The refusal is a red of the gate, not a "not run", because the recipe has started by then.
+- Other `CARGO_*`, `RUST*` and compiler variables of a session are still recorded as they are set.
+- `storage-produce.sh` still writes its PATH out, because it must equal a constant in `storage_floor.rs`.
+
+**Done when** the methods that the gate records on one device after this landing hold one PATH value.

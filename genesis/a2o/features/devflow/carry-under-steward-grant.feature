@@ -44,9 +44,11 @@ Feature: A device carries a sibling's gate miss unattended, under its steward's 
     asked. A session is MOORED on a device when it has registered there and receives the notes addressed
     to it.
   - The ACKNOWLEDGE SETTING is part of the rules that all of Matthew's devices share. It says what a carry
-    needs besides a grant. Set to "grant", as it is now, the carrier asks nobody, tells each moored session,
+    needs besides a grant. Set to "grant", the carrier asks nobody, tells each moored session,
     and stops the gate when the grant ends. Set to "session", the carrier waits 120 seconds for a live
-    session to acknowledge the carry, and with none it declines the carry as "unanswered".
+    session to acknowledge the carry, and with none it declines the carry as "unanswered". A run that a
+    session acknowledged may finish after the grant has ended, unless it uses the household, but no lander
+    reuses a verdict recorded after that end.
   - A session's MAIN CONVERSATION is the one Matthew types into; a HELPER AGENT is another agent that
     session starts to do part of its work, and it does not talk with him directly.
   - A FEEDBACK ITEM is a record addressed to a person, kept on the device, that the next session to open
@@ -61,10 +63,17 @@ Feature: A device carries a sibling's gate miss unattended, under its steward's 
   - A grant ends before its expiry in one of two ways. Matthew REVOKES it, which is his own act in his own
     words. Or a live session on the carrying device checks the grant, finds that it does not hold, and
     records that it is VOID: that record says what failed and which session found it, and is never written
-    as Matthew's act. The carrier makes the same check before each carry and declines when it fails, but it
-    voids nothing itself. Nothing is carried under a grant after either. A BREACH OBSERVATION is a record,
+    as Matthew's act. The carrier makes the same check before it looks for a miss, and again before each carry
+    and its gate. When the check fails before it looks, it carries nothing and says so in its log: it has
+    taken up no miss, so it records no declined carry. When a check fails later, for a miss it has taken up,
+    it records a declined carry. It voids nothing itself. Nothing is carried under a grant after either. A BREACH OBSERVATION is a record,
     kept on the carrying device, that a grant in Matthew's name failed that check; it names the session that
     recorded the grant.
+  - The HOUSEHOLD of a device is the set of Matthew's running peers there that checks can be made against.
+    Holding it is exclusive: a carried run borrows it, and gives it back when a person's session on that
+    device asks for it, because the device is there for the people who work on it.
+  - Each device has a setting for whose verdicts its landings reuse. Set to reuse only GRANTED RUNS, it asks
+    for every carried verdict whether a grant covered the run, and runs the gate itself when none did.
 
   Background:
     Given two standing devices of Matthew, "laptop" and "workstation"
@@ -112,9 +121,14 @@ Feature: A device carries a sibling's gate miss unattended, under its steward's 
     Examples:
       | differs                                                        | reason            |
       | was posted by a device that does not stand for Matthew         | signer            |
-      | names a gate project the grant does not cover                  | declined-by-grant |
       | names a commit not reachable from a branch the grant names     | ref               |
       | names a key that differs from the key the carrier recomputes   | key               |
+
+  Scenario: a miss for a gate the grant does not name is left alone
+    Given a valid grant for the carrier on "workstation" that covers orchestrator gates on hand-over branches
+    When "laptop" posts a miss for another gate
+    Then the carrier does not take it up, so it runs nothing and records no declined carry
+    And the miss stays open for a device whose grant does name that gate
 
   Scenario Outline: a grant recorded anywhere but the carrying device's main conversation is refused
     When <where> tries to record a grant for the carrier on "workstation"
@@ -139,8 +153,8 @@ Feature: A device carries a sibling's gate miss unattended, under its steward's 
   Scenario: with no grant, the carrier carries nothing
     Given no grant for the carrier on "workstation" has been recorded
     When "laptop" posts a miss for its orchestrator gate
-    Then the carrier records a declined carry with the reason "grant"
-    And it runs nothing
+    Then the carrier runs nothing and says in its log that it has no grant that holds
+    And it records no declined carry, because it took up no miss
 
   Scenario: a grant that does not match its own record is void, and traced to the session that wrote it
     Given a session on "workstation" recorded a grant whose permission covers more gates than its clause
@@ -158,25 +172,41 @@ Feature: A device carries a sibling's gate miss unattended, under its steward's 
     Given the carrier on "workstation" is carrying a miss under a valid grant
     When a session on "laptop" asks "workstation" what its carrier is doing
     Then the answering session replies with the gate, the commit, the grant and its expiry, and Matthew as the steward who answers for it
-    # The reply is built from the carry's own records, not from what the session remembers.
-    And the reply is right even when the answering session started after the carry began
+    And the reply is built from the carry's own records, so it is right even when the answering session started after the carry began
 
   Scenario: a grant Matthew revokes carries nothing after he revokes it
     Given a valid grant for the carrier on "workstation" that covers orchestrator gates on hand-over branches
     When Matthew revokes the grant in a session on "workstation", in his own words
     And "laptop" then posts a miss the grant would have covered
-    Then the carrier records a declined carry with the reason "grant"
-    And it runs nothing
+    Then the carrier runs nothing and says in its log that the grant did not hold
+    And it records no declined carry, because it took up no miss
 
   Scenario: an expired grant carries nothing
     Given a grant for the carrier on "workstation" that expired an hour ago
     When "laptop" posts a miss the grant would have covered
-    Then the carrier records a declined carry with the reason "expired"
-    And it runs nothing
+    Then the carrier runs nothing and says in its log that the grant has expired
+    And it records no declined carry, because it took up no miss
+
+  Scenario: a person who wants the household gets it back from a run that was carried for another device
+    Given a valid grant for the carrier on "workstation" that covers a check of the running household
+    And the carrier is running that check against the household on "workstation"
+    When a session on "workstation" asks for the household
+    Then the session is told until when the run could last, that it was told to give way, and when to ask again
+    And the carrier ends the run and gives the household back
+    And no verdict is recorded, so the check does not count as failed
+    And the carrier records a declined carry that says the household was wanted here
+    And no carrier takes the household again before that session has had it, has ended, or five minutes have passed
+
+  Scenario: a carried run in the household ends with its grant, even when a session acknowledged it
+    Given the acknowledge setting is "session", and the answering session acknowledged a carry on "workstation"
+    And that carry is running a check against the household on "workstation"
+    When its grant expires before the check has finished
+    Then the carrier ends the run and gives the household back, without anyone asking for it
+    And no verdict is recorded, so the check does not count as failed
 
   Scenario: a lander does not reuse a verdict whose grant expired before the verdict was finished
-    Given the carrier on "workstation" started a carry under a grant that expired before the gate finished
-    And the carrier did not stop the run at the expiry, and recorded its verdict after it
+    Given the acknowledge setting is "session", and the answering session acknowledged a carry on "workstation"
+    And its grant expired before the gate finished, so the verdict was recorded after the expiry
     When "laptop" lands the branch and finds that carried verdict
     Then the lander does not reuse it
     And the reason it gives is that the grant was not valid when the verdict was recorded
@@ -186,7 +216,7 @@ Feature: A device carries a sibling's gate miss unattended, under its steward's 
     Given the workstation holds a valid grant for "eprfs-live-corpus" on "self/*"
     When the laptop hands over a matching miss and the workstation finds it in the ledger, with no note from any session
     And each of the driver's five test programs passes at least one test
-    Then the workstation publishes a signed Produce after its final grant and checkout checks
+    Then the workstation publishes a signed Produce after checking once more that the grant holds and that its checkout is still the commit it was asked about
     And the laptop checks the five counts, the driver, the key, the commit, the carry and the grant
     And the landing reports "independence: sibling", which says that another of Matthew's devices ran the gate
     And the laptop records a Use naming that Produce and its output
