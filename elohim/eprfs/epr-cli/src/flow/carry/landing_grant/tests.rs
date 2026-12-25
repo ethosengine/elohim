@@ -26,7 +26,7 @@ fn terms() -> Terms {
         lander: LANDER.into(),
         git_ref: DEV.into(),
         valid_from: at("2026-01-01T00:00:00Z"),
-        valid_until: at("2026-01-31T00:00:00Z"),
+        valid_until: at("2026-01-02T00:00:00Z"),
     }
 }
 
@@ -76,7 +76,7 @@ fn of(terms: &Terms) -> Cid {
 
 /// What a device that is `me` reads of `grant` in `records` for the lander, on dev, in the window.
 fn asked(records: &[(Cid, FlowRecord)], grant: Cid, me: &str) -> Result<Terms, NoGrant> {
-    asked_at(records, grant, me, "2026-01-15T00:00:00Z")
+    asked_at(records, grant, me, "2026-01-01T12:00:00Z")
 }
 
 fn asked_at(
@@ -149,7 +149,7 @@ fn an_event_that_changes_one_term_does_not_make_the_commitment_it_names() {
     let changed: [TermsChange; 3] = [
         ("steward", |t| t.steward = "human:other".into()),
         ("start", |t| t.valid_from = at("2025-12-31T00:00:00Z")),
-        ("end", |t| t.valid_until = at("2026-02-01T00:00:00Z")),
+        ("end", |t| t.valid_until = at("2026-01-01T23:00:00Z")),
     ];
     for (name, change) in changed {
         let mut terms = written.clone();
@@ -170,8 +170,8 @@ fn a_true_grant_for_another_question_does_not_hold() {
         ("a pattern", |t| t.git_ref = "refs/heads/*".into()),
         ("another repository", |t| t.repository = cid("elsewhere")),
         ("another steward", |t| t.steward = "human:other".into()),
-        ("over 31 days", |t| {
-            t.valid_until = t.valid_from + Duration::days(31) + Duration::milliseconds(1);
+        ("over 24 hours", |t| {
+            t.valid_until = t.valid_from + Duration::hours(24) + Duration::milliseconds(1);
         }),
         ("no time at all", |t| t.valid_until = t.valid_from),
     ];
@@ -233,8 +233,8 @@ fn a_grant_holds_from_its_first_moment_until_just_before_its_last() {
     for (now, held) in [
         ("2025-12-31T23:59:59.999Z", false),
         ("2026-01-01T00:00:00Z", true),
-        ("2026-01-30T23:59:59.999Z", true),
-        ("2026-01-31T00:00:00Z", false),
+        ("2026-01-01T23:59:59.999Z", true),
+        ("2026-01-02T00:00:00Z", false),
     ] {
         let want = if held {
             Ok(terms.clone())
@@ -310,32 +310,69 @@ fn neither_kind_of_grant_is_read_as_the_other() {
     );
 }
 
+/// What `ISSUER` may record now for `lander` on `git_ref`.
+fn made(lander: &str, git_ref: &str, lasts: Duration) -> FlowResult<Terms> {
+    terms_from_now(
+        "human:fixture",
+        cid("repository"),
+        ISSUER,
+        lander,
+        git_ref,
+        lasts,
+        at("2026-01-01T00:00:00Z"),
+    )
+}
+
+/// The writer and the reader hold a grant to the same limit, and a branch has a shorter one than a
+/// trial ref.
 #[test]
-fn a_device_records_no_grant_for_itself_and_none_beyond_31_days() {
-    let now = at("2026-01-01T00:00:00Z");
-    let made = |lander: &str, lasts: Duration| {
-        terms_from_now(
-            "human:fixture",
-            cid("repository"),
-            ISSUER,
-            lander,
-            DEV,
-            lasts,
-            now,
-        )
-    };
-    assert!(made(ISSUER, Duration::days(30)).is_err());
-    for lasts in [
-        Duration::days(-1),
-        Duration::minutes(59),
-        Duration::days(31) + Duration::seconds(1),
+fn a_grant_lasts_a_day_on_dev_and_31_days_on_a_trial_ref() {
+    assert!(made(ISSUER, DEV, Duration::hours(6)).is_err());
+    let trial = "refs/trial/one";
+    for (git_ref, longest, said) in [
+        (DEV, Duration::hours(24), "24 hours"),
+        (trial, Duration::days(31), "31 days"),
     ] {
-        assert!(made(LANDER, lasts).is_err(), "{lasts}");
+        for lasts in [
+            Duration::days(-1),
+            Duration::minutes(59),
+            longest + Duration::milliseconds(1),
+        ] {
+            let why = made(LANDER, git_ref, lasts).unwrap_err().to_string();
+            assert!(why.contains(git_ref) && why.contains(said), "{why}");
+        }
+        let written = made(LANDER, git_ref, longest).unwrap();
+        let read_back = |terms: &Terms| {
+            let grant = of(terms);
+            read(
+                &[stating(terms, grant, Some(ISSUER))],
+                &Asked {
+                    grant: &grant,
+                    lander: LANDER,
+                    git_ref,
+                    me: ME,
+                    steward: "human:fixture",
+                    repository: &cid("repository"),
+                    now: at("2026-01-01T12:00:00Z"),
+                },
+            )
+        };
+        assert_eq!(read_back(&written).unwrap(), written, "{git_ref}");
+        // One from a writer that knew no such limit is refused whole, also inside its first hours.
+        let mut longer = written;
+        longer.valid_until += Duration::milliseconds(1);
+        let (reason, check) = read_back(&longer).unwrap_err();
+        assert_eq!(reason, NoGrant::NotVerified, "{git_ref}");
+        assert!(check.contains(said), "{check}");
     }
-    let longest = made(LANDER, Duration::days(31)).unwrap();
-    let grant = of(&longest);
-    let log = [stating(&longest, grant, Some(ISSUER))];
-    assert_eq!(asked(&log, grant, ME), Ok(longest));
+}
+
+/// No branch but `dev` may be granted today. One that may be some day starts with the short limit.
+#[test]
+fn every_branch_has_the_short_limit() {
+    for branch in [DEV, "refs/heads/main", "refs/heads/feature/x"] {
+        assert_eq!(longest(branch).0, Duration::hours(24), "{branch}");
+    }
 }
 
 #[test]
@@ -384,7 +421,7 @@ fn a_grant_for_any_other_ref_does_not_hold_for_that_ref() {
             me: ME,
             steward: "human:fixture",
             repository: &cid("repository"),
-            now: at("2026-01-15T00:00:00Z"),
+            now: at("2026-01-01T12:00:00Z"),
         },
     );
     assert_eq!(answer.unwrap_err().0, NoGrant::NotVerified);
