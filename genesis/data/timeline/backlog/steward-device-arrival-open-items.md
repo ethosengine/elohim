@@ -398,6 +398,12 @@ none, cannot draw; ethosengine built the consumer locally before its draw, and t
 runbook still starts with one local build. Owed: a first-epr path that needs no `epr` (a small
 fetcher, or `bin-launch` carrying the draw), decided against spec §5 before it is built.
 
+**Changed by the steward, 2026-12-25.** The first `epr` comes from one of the person's own devices,
+and the GitHub release is the second way. This changes the order in ruling R5, which named the
+release alone. R5's check stays for both ways: before either file runs, a verifier compares them
+with a pin the steward authenticated. Not designed yet: how a device that has no `epr` finds and
+reaches one of the person's own devices, and what carries the files. Neither way is built.
+
 ## What the native-throughput sprint changed (2026-11-17, `bea497110`)
 
 Journal: `genesis/docs/superpowers/sprints/2026-11-17-native-throughput/journal.md`.

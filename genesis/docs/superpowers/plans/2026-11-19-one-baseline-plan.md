@@ -152,11 +152,14 @@ global `-C` answered, and `ls-remote --help` and `for-each-ref --help` exit 0.
 
 The journal lists these as not in this sprint. They are stations so that they stay claimable.
 
-- [ ] **Row-15 — a device's first `epr` is a forge release asset, checked by a verifier against a pin the steward authenticated before either file runs (ruling R5)** (serves workspace-device-arrival)
+- [ ] **Row-15 — a device's first `epr` comes from one of the person's own devices, and from the GitHub release as the second way; a verifier checks it against a pin the steward authenticated before either file runs (ruling R5, order changed 2026-12-25)** (serves workspace-device-arrival)
 
 State: held. Three review rounds, each ending FIX FIRST. A fix round for the third is committed
 at b629535e0 on `claude/nt-r5-first-epr` (not pushed, not reviewed); whether it is kept is the
 steward's call, and the pin commit is his.
+
+2026-12-25: the steward put the person's own devices first and the GitHub release second. The
+held fix round is older than this change; read it against the new order before it is taken up.
 
 - [x] **Row-18 — a delegated worktree gets a pool family of its own at creation, or the gate refuses a slot another live gate owns** (serves push-gate-pays-once)
 
