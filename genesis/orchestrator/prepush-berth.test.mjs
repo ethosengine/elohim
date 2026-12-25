@@ -57,7 +57,7 @@ mode(){ node -e 'let j=JSON.parse(process.env.BERTH_MODES||"{}");process.stdout.
 case "$1" in
  capabilities) echo "\${CAPABILITIES-}"; exit "\${CAP_RC:-0}";;
  session-show) if [ "\${SESSION_HELD-}" = 1 ]; then echo '{"mooring":{"session":"claude-9"},"leases":{"dev-integration":{"claimed_at":1001.125}}}'; else echo '{"mooring":{"session":"claude-9"},"leases":{}}'; fi;;
- moor) exit "\${MOOR_RC:-0}";; unmoor) exit 0;;
+ moor) exit "\${MOOR_RC:-0}";; unmoor) sleep "\${UNMOOR_S:-0}"; exit 0;;
  owner-check) m=$(mode "owner:$2"); [ "$m" = 0 ] && exit 0; echo "$2: REFUSED — held by a watcher" >&2; exit "$m";;
  release) m=$(mode "release:$2"); [ "$m" = 0 ] || { echo "$2: release failed" >&2; exit 1; }; echo "$2: released"; exit 0;;
  claim)
@@ -976,7 +976,44 @@ test("a_push_does_not_go_when_the_agent_dies_after_its_word", async (t) => {
     });
   assert.match(r.out, new RegExp(`^word=landing ${HEAD}$`, "m"));
   assert.equal(r.status, 1, r.out);
-  assert.match(r.out, /REFUSED: the landing agent took the push over and is gone/);
+  assert.match(r.out, /REFUSED: the landing agent took the push over and has ended/);
+});
+test("a_push_does_not_go_while_its_agent_is_giving_the_lane_back", async (t) => {
+  // The agent still lives, in its unmoor, when the hook acts on its word.
+  const fx = fixture(t),
+    log = join(fx.bin, "calls.log"),
+    r = await runBlock(fx, {
+      env: nobodyPushes(fx, 90104, { REMOTE_SHA: BASE, UNMOOR_S: "3" }),
+      after: atHandoff(`phase_l_await_orig; echo "word=$PHASE_L_FINAL"; kill -TERM "$PHASE_L_AGENT"
+for i in {1..100}; do grep -q '|unmoor' '${log}' && break; sleep 0.05; done; kill -0 "$PHASE_L_AGENT" && echo still-alive`),
+    });
+  assert.match(r.out, new RegExp(`^word=landing ${HEAD}\nstill-alive$`, "m"));
+  assert.equal(r.status, 1, r.out);
+  assert.match(r.out, /REFUSED: the landing agent took the push over and has ended/);
+});
+test("a_lease_that_ran_out_while_the_device_slept_is_not_handed_over", async (t) => {
+  // The agent sleeps past its renewal, another device has the lane by then, and the request waits for it.
+  const fx = fixture(t),
+    r = await runBlock(fx, {
+      env: nobodyPushes(fx, 90105, { REMOTE_SHA: BASE, BERTH_PREPUSH_TTL_S: "3" }),
+      after: `eval "$(declare -f phase_l_pusher | sed '1s/.*/phase_l_pusher_orig ()/')"
+phase_l_pusher() { kill -STOP "$PHASE_L_AGENT"; sleep 2.2; touch '${join(fx.bin, "refuse")}'; { sleep 0.5; kill -CONT "$PHASE_L_AGENT"; } & phase_l_pusher_orig; }
+echo GATES-RAN; hook_pass`,
+    });
+  assert.equal(r.status, 1, r.out);
+  assert.match(r.out, /REFUSED: the landing agent did not take the push over \(lost renew refused\)/);
+});
+test("a_hook_that_is_stopped_after_the_hand_over_frees_the_lane", async (t) => {
+  const fx = fixture(t),
+    r = await runBlock(fx, {
+      env: nobodyPushes(fx, 90106, { REMOTE_SHA: BASE }),
+      after: `eval "$(declare -f phase_l_handoff | sed '1s/.*/phase_l_handoff_orig ()/')"
+phase_l_handoff() { phase_l_handoff_orig; kill -TERM $$; sleep 1; }
+echo GATES-RAN; hook_pass`,
+    });
+  assert.match(r.out, /the landing agent releases dev-integration after the transfer/);
+  assert.equal(r.status, 143, r.out);
+  assert.match(settleLine(await pollSettle(fx, / settle /, 3000)), /unconfirmed dev=111111111111 tool=unknown wait=stopped reason=TERM held=\d+s released=ok/);
 });
 test("a_push_that_the_hook_takes_back_after_the_hand_over_frees_the_lane", async (t) => {
   const fx = fixture(t),

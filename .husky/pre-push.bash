@@ -782,8 +782,11 @@ phase_l_agent_watchdog() { # agent pid, deadline (unix s), its start time (a reu
 phase_l_agent_watch() { # deadline: (re)start the watchdog on this agent
   [ -z "$PHASE_L_WATCHDOG" ] || kill "$PHASE_L_WATCHDOG" 2>/dev/null
   PHASE_L_DEADLINE=$1
-  local agent=$BASHPID # read here: the background child would expand $BASHPID to its own pid
-  phase_l_agent_watchdog "$agent" "$1" "$(phase_l_proc_start "$agent")" &
+  # Both are read here: the background child would expand $BASHPID to its own pid, and could look only
+  # after this agent has gone.
+  local agent=$BASHPID start
+  start=$(phase_l_proc_start "$agent")
+  phase_l_agent_watchdog "$agent" "$1" "$start" &
   PHASE_L_WATCHDOG=$!
 }
 
@@ -1061,6 +1064,9 @@ phase_l_agent_end() { # what happened, optional confirmed landing; runs once
   local out released=ok held_s released_at
   [ -z "$PHASE_L_ENDED" ] || return 0
   PHASE_L_ENDED=1
+  # Said before the lane is given back: a hook that has the agent's word but not acted on it yet reads
+  # this too, and it holds the status file open, so also when the directory is gone.
+  [ -z "$PHASE_L_SHA" ] || printf 'settled %s\n' "${2:-no}" >>"$PHASE_L_STATUS"
   if [ -n "$PHASE_L_NOT_HELD" ]; then
     released=not-held
   elif [ -n "$PHASE_L_CA" ]; then
@@ -1075,8 +1081,7 @@ phase_l_agent_end() { # what happened, optional confirmed landing; runs once
     "$held_s" "$released"
   phase_l_reexec_after "${2:-}"
   # Before a hand-over the hook still reads the verdict from this directory and removes it itself.
-  # After one it holds the status file open, so this line is read there even when the file is gone.
-  [ -z "$PHASE_L_SHA" ] || { printf 'settled %s\n' "${2:-no}" >>"$PHASE_L_STATUS"; rm -rf "$PHASE_L_AGENT_DIR"; }
+  [ -z "$PHASE_L_SHA" ] || rm -rf "$PHASE_L_AGENT_DIR"
   [ -z "$PHASE_L_WATCHDOG" ] || kill "$PHASE_L_WATCHDOG" 2>/dev/null
 }
 
@@ -1168,6 +1173,12 @@ phase_l_agent() { # dir, session, for whom
   if [ -z "$PHASE_L_SHA" ]; then
     phase_l_agent_end "release ${PHASE_L_WHY}"
     return
+  fi
+  # A device that slept can ask after the lease has run out. The word below says that the lane is held,
+  # so an overdue renewal comes first; when berth refuses it, the hook reads `lost` in place of the word.
+  if [ "$(date +%s)" -ge "$next" ]; then
+    phase_l_agent_renew || { phase_l_agent_end "release renew refused"; return; }
+    next=$(($(date +%s) + PHASE_L_INTERVAL))
   fi
   PHASE_L_TOOL=${PHASE_L_TOOL:-unknown}
   [[ "$PHASE_L_PUSH" =~ ^[0-9]+$ ]] || PHASE_L_TOOL=unknown
@@ -1669,9 +1680,13 @@ phase_l_handoff() {
   phase_l_await
   [ "$PHASE_L_FINAL" = "landing ${PHASE_L_LAND_SHA:-none}" ] ||
     phase_l_refuse "[pre-push] REFUSED: the landing agent did not take the push over (${PHASE_L_FINAL}). Your gates are recorded; push again."
-  # Its word can outlive it. Then the lane is free, and the push may go only when nothing is left to push.
-  kill -0 "$PHASE_L_AGENT" 2>/dev/null || phase_l_heard | grep -qx 'settled landed' ||
-    phase_l_refuse "[pre-push] REFUSED: the landing agent took the push over and is gone, so nobody holds dev-integration for it (log: $PHASE_L_LOG). Your gates are recorded; push again."
+  # Its word can outlive its hold on the lane. An agent that is gone or has settled holds it no more, and
+  # then the push may go only when nothing is left to push.
+  local heard
+  heard=$'\n'$(phase_l_heard)$'\n'
+  [[ "$heard" == *$'\nsettled landed\n'* ]] ||
+    { [[ "$heard" != *$'\nsettled '* ]] && kill -0 "$PHASE_L_AGENT" 2>/dev/null; } ||
+    phase_l_refuse "[pre-push] REFUSED: the landing agent took the push over and has ended, so nobody holds dev-integration for it (log: $PHASE_L_LOG). Your gates are recorded; push again."
   PHASE_L_DONE=handed
   echo "[pre-push] Phase L: dev-integration held $(($(date +%s) - PHASE_L_HELD_AT))s"
   echo "[pre-push] Phase L: landing ${PHASE_L_LAND_SHA:0:12} on ${PHASE_L_BASE:0:12} as a fast-forward; the landing agent releases dev-integration after the transfer (log: $PHASE_L_LOG)"
@@ -1823,6 +1838,8 @@ hook_pass() {
 
 phase_l_on_exit() {
   [ -n "$PHASE_L_STARTED" ] || return 0
+  # A hook that is stopped after the hand-over ends the push, so its agent has nothing to wait for.
+  [ "$PHASE_L_DONE" != handed ] || [ -z "$PHASE_L_SIGNAL" ] || PHASE_L_DONE=""
   if [ -n "$PHASE_L_AGENT" ] && [ "$PHASE_L_DONE" != handed ]; then
     phase_l_release_now "${PHASE_L_DONE:-${PHASE_L_SIGNAL:-exit}}"
   fi
