@@ -42,6 +42,12 @@ Commands:
                                                                    session already has is left alone when it
                                                                    lasts longer, else renewed for no less than
                                                                    its own length, under its own note
+                [--expect none|CLAIMED_AT]                          only as the renewal of that one claim of this
+                                                                   session, or (`none`) only while it has none:
+                                                                   otherwise exit 3, `not the expected claim` on
+                                                                   stderr, and no lease, note or ttl changes.
+                                                                   An older berth ignores the flag: ask
+                                                                   `berth capabilities` for `claim-expect` first
   berth claim   cargo --grant CID --pid N --ttl SECONDS [--note TEXT]
                                                                    take one cargo unit for a live grant holder.
                                                                    Any process may name any well-formed cid and
@@ -424,10 +430,14 @@ GRANT_MESH_GIVE_WAY_S = 130
 # How long a session's wish keeps other carriers off the household when that session does not come back.
 MESH_WISH_S = 300
 CAPABILITY_VERBS = sorted({
-    "acked", "capabilities", "claim", "claim-grant", "holds", "impact", "inbox", "ledger",
+    "acked", "capabilities", "claim", "claim-expect", "claim-grant", "holds", "impact", "inbox", "ledger",
     "moor", "observed", "overrun-check", "owner-check", "reap", "release", "release-grant",
     "room", "said", "say", "session-show", "status", "touch", "unmoor", "verify-released", "who",
 })
+# `claim --expect`: the word for "this session holds no live claim", and how its refusal begins.
+EXPECT_NONE = "none"
+UNEXPECTED_CLAIM = "not the expected claim"
+HELD_FOR_LONGER = "already held for longer"
 DEFAULT_CONFIRM_WAIT_S = 10
 DEFAULT_FRESHNESS_S = 90
 DEFAULT_FENCE_MARGIN_S = 30
@@ -2421,7 +2431,7 @@ class Berth:
         return None
 
     def claim(self, resource, session, note=None, ttl_s=None, klass=None, seat=None, override=False,
-              session_source=None, offline_ok=False, closure=None, no_shorten=False):
+              session_source=None, offline_ok=False, closure=None, no_shorten=False, expect=None):
         """Returns (ok, lease, reason). A live holder that is not us ⇒ refused (exit 3): the honest
         answer is 'held by X since T', never a silent queue. Capacity > 1 is modelled as slots.
 
@@ -2430,6 +2440,8 @@ class Berth:
         writes a `kind: override` row and emits dev-berth-held-by-measure@1 = ttl immediately.
         A steward-scoped resource is then settled across this person's devices (`_settle_steward`);
         `offline_ok` records a delayed override of an `unconfirmed` one.
+        `expect` (EXPECT_NONE or a `claimed_at`) refuses with nothing changed unless this session's live
+        claim is that one; it is judged again under the lock that writes the lease.
         A steward record that cannot reach the device's channel store refuses a claim, and leaves a
         renew held but returns ok=None: kept here, not confirmed to the other devices.
         Raises BerthUsage for a mis-stated claim (unknown class, override without --ttl)."""
@@ -2439,10 +2451,10 @@ class Berth:
             return False, None, reason
         with self._envelope_guard(session):
             return self._claim_live(resource, session, note, ttl_s, klass, seat, override,
-                                    session_source, offline_ok, closure, no_shorten)
+                                    session_source, offline_ok, closure, no_shorten, expect)
 
     def _claim_live(self, resource, session, note, ttl_s, klass, seat, override,
-                    session_source, offline_ok, closure=None, no_shorten=False):
+                    session_source, offline_ok, closure=None, no_shorten=False, expect=None):
         klass = klass or DEFAULT_CLASS
         explicit_ttl = ttl_s is not None
         if explicit_ttl:
@@ -2457,6 +2469,10 @@ class Berth:
         seen = None
         renewing = False
         revision = None
+        # Before the peer view is read: that read may release this session's own lease.
+        unexpected = self._unexpected_claim(resource, session, expect)
+        if unexpected:
+            return False, None, unexpected
         if steward:
             steward, seen, renewing, refused, revision = self._steward_precheck(resource, session, klass)
             if refused:
@@ -2480,7 +2496,7 @@ class Berth:
             ok, lease, reason = self._claim_locked(resource, session, note, ttl_s if explicit_ttl else None,
                                                    ttl_s, klass, seat, overriding, session_source,
                                                    seen=seen, closure=closure, lane_revision=revision,
-                                                   no_shorten=no_shorten)
+                                                   no_shorten=no_shorten, expect=expect)
         failed = self.take_fold_failures(resource) if ok else []
         if failed:
             if renewing or reason.startswith("renewed"):
@@ -2492,7 +2508,10 @@ class Berth:
             self.take_fold_failures(resource)
             return False, None, failed[0]
         if ok and steward:
-            return self._settle_steward(resource, session, lease, offline_ok, renewal=bool(renewing))
+            # What the locked write did, not what the look before it saw: a claim made in between is
+            # renewed here, and must be neither called new nor released as new.
+            renewal = reason.startswith("renewed") or reason == HELD_FOR_LONGER
+            return self._settle_steward(resource, session, lease, offline_ok, renewal=renewal, expect=expect)
         if ok and overriding:
             self.record("override", resource=resource, session=session, holder=session, ttl_s=ttl_s,
                         claimed_at=lease.get("claimed_at"), reason=note, seat=seat,
@@ -2510,14 +2529,31 @@ class Berth:
                        + ("emitted" if landed else "NOT emitted (no `epr` emitter); the override row is the record"))
         return ok, lease, reason
 
+    def _unexpected_claim(self, resource, session, expect, mine=None):
+        """Why this session's live claim is not the one `expect` names, or None. Reads only."""
+        if expect is None:
+            return None
+        if mine is None:
+            mine = [lease for lease in self.live_leases(self.leases(), resource)
+                    if self._same_holder(lease, session)]
+        found = [self._lease_generation(lease) for lease in mine]
+        if found == ([] if expect == EXPECT_NONE else [expect]):
+            return None
+        return (f"{UNEXPECTED_CLAIM}: expected {expect}, this session holds "
+                f"{', '.join(map(str, found)) or EXPECT_NONE}; nothing was changed")
+
     def _claim_locked(self, resource, session, note, explicit_ttl, ttl_s, klass, seat, overriding, session_source=None,
-                      seen=None, closure=None, grant=None, lane_revision=None, no_shorten=False):
+                      seen=None, closure=None, grant=None, lane_revision=None, no_shorten=False,
+                      expect=None):
         if resource not in self.capacities:
             self.capacities[resource] = 1
         leases = self.leases()
         cap = self.capacities[resource]
         live = self.live_leases(leases, resource)
         mine = [lease for lease in live if self._same_holder(lease, session, grant)]
+        unexpected = self._unexpected_claim(resource, session, expect, mine)
+        if unexpected:
+            return False, None, unexpected
         if mine:
             covered = None
             for lease in mine:
@@ -2544,7 +2580,7 @@ class Berth:
                                           f"then claim {klass}")
                 if no_shorten and explicit_ttl is not None and lease.get("ttl_s") is not None:
                     if lease["since"] + lease["ttl_s"] >= self.now() + explicit_ttl:
-                        return True, lease, "already held for longer"
+                        return True, lease, HELD_FOR_LONGER
                     explicit_ttl, note = max(explicit_ttl, lease["ttl_s"]), None
                 refused = self._renew(lease, explicit_ttl, note, seat, klass=None if held_class else klass,
                                       session_source=session_source, closure=closure)
@@ -3232,7 +3268,7 @@ class Berth:
     def _has_offline_override(self, resource, session, claimed_at):
         return self._override_row(resource, session, claimed_at) is not None
 
-    def _settle_steward(self, resource, session, lease, offline_ok, renewal=False):
+    def _settle_steward(self, resource, session, lease, offline_ok, renewal=False, expect=None):
         """The lease is written (it crosses on this device's next head); read the view until it leaves
         pending, within confirm_wait_s (plus one second's grace; each read is given the time left, never less than
         the floor `_settle_read` computes, so the last read is not starved below the view's own cost).
@@ -3240,7 +3276,9 @@ class Berth:
         offline_ok keeps it unconfirmed and writes the delayed override naming the silent device. A
         refusal releases the lease, so a claim that did not hold never blocks anyone — except that a
         renew is released only when another device's lease holds it, never on a view it could not read
-        or confirm."""
+        or confirm. A caller that named the claim it renews (`expect`) is never given another one: where
+        a returning device would have an override withdrawn and the lane claimed anew, it is refused
+        and that claim is kept."""
         deadline = self.now() + self.confirm_wait_s + 1
         while True:
             view, err = self._settle_read(deadline)
@@ -3350,6 +3388,11 @@ class Berth:
                         and (not isinstance(overridden_seen, (int, float))
                              or current_seen > overridden_seen)):
                     device = verdict.get("device") or override_row.get("overrode")
+                    if expect is not None:
+                        self.override_wait = {"override_at_ms": verdict.get("override_at"),
+                                              "claimed_at": lease.get("claimed_at")}
+                        return False, None, (f"{reason} — override on the record; {device} is back, and only a "
+                                             f"new claim could withdraw it: the expected claim is kept as it is")
                     self._release(resource, session,
                                   reason=f"steward: {device} is back: override withdrawn",
                                   expected_claimed_at=lease.get("claimed_at"))
@@ -5295,7 +5338,7 @@ def _main(argv):
         # Parsed and class-checked BEFORE the session is resolved: a class this berth does not run
         # is refused (exit 3) whether or not the caller can name itself.
         usage = ("usage: berth claim RESOURCE --session S [--class verify|measure|mesh] [--ttl SECONDS] [--note TEXT] "
-                 "[--closure KEY] [--offline-ok] [--no-shorten] [--check]")
+                 "[--closure KEY] [--offline-ok] [--no-shorten] [--expect none|CLAIMED_AT] [--check]")
         ttl = _opt(argv, "--ttl")
         note = _opt(argv, "--note")
         klass = _opt(argv, "--class") or DEFAULT_CLASS
@@ -5303,6 +5346,18 @@ def _main(argv):
         if "--closure" in argv or (closure is not None and (not closure or closure.startswith("--"))):
             print(usage, file=sys.stderr)
             return 2
+        expect_named = "--expect" in argv
+        expect = _opt(argv, "--expect")
+        if expect_named:
+            try:
+                expect = expect if expect == EXPECT_NONE else float(expect)
+                valid = expect == EXPECT_NONE or 0 < expect < float("inf")
+            except (TypeError, ValueError):
+                valid = False
+            if not valid or claim_check or "--expect" in argv:
+                print("berth: --expect takes `none` or the claimed_at that a claim printed, once, "
+                      f"and not with --check\n{usage}", file=sys.stderr)
+                return 2
         offline_ok = "--offline-ok" in argv
         no_shorten = "--no-shorten" in argv
         argv = [a for a in argv if a not in ("--offline-ok", "--no-shorten", "--check")]
@@ -5324,7 +5379,7 @@ def _main(argv):
         if reason:
             print(f"{res}: REFUSED — {reason}", file=sys.stderr)
             return 3
-        claim_args = (res, note, ttl_s, klass, override, offline_ok, closure, claim_check, no_shorten)
+        claim_args = (res, note, ttl_s, klass, override, offline_ok, closure, claim_check, no_shorten, expect)
 
     if cmd == "owner-check":
         if not argv:
@@ -5557,7 +5612,7 @@ def _main(argv):
             print(f"{res}: released here, but {why} — the other devices still see it held", file=sys.stderr)
         return 1 if failed else 0
     if cmd == "claim":
-        res, note, ttl_s, klass, override, offline_ok, closure, check, no_shorten = claim_args
+        res, note, ttl_s, klass, override, offline_ok, closure, check, no_shorten, expect = claim_args
         if check:
             state, reason = b.claim_check(res, session)
             if state is True:
@@ -5577,7 +5632,7 @@ def _main(argv):
             ok, lease, reason = b.claim(res, session, note=note, ttl_s=ttl_s, klass=klass,
                                         seat=os.environ.get("BERTH_SEAT") or None,
                                         override=override, session_source=source, offline_ok=offline_ok,
-                                        closure=closure, no_shorten=no_shorten)
+                                        closure=closure, no_shorten=no_shorten, expect=expect)
         except BerthUsage as e:
             print(f"berth: {e}", file=sys.stderr)
             return 2
