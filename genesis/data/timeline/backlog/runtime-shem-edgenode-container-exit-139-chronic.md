@@ -55,5 +55,25 @@ The cluster operator read exit code 139 from the cluster for `elohim-node`: jess
 - The test: the shared template now sets `ELOHIM_PPROF_ENABLED` to `false` and turns its scrape off, for six peers. adam, on
   its own manifest, keeps the profiler; no crash of adam's is recorded here, so adam is no control for the others. The
   comparison is each peer against its own past.
-- **Read after a week.** No exit 139 on the six: the sampler is the cause to fix or replace, and CPU profiles stay off until
-  then. Any exit 139 with the profiler off: the lead is wrong; switch it back on.
+- Read after a week. The rule first written here, to switch the profiler back on at any exit 139, is withdrawn: see below.
+
+## 2026-12-24, evening: the cause is found, it is the CPU profiler
+
+The cluster operator read the node journals. This report was not measured again from the repository.
+
+- 33 kernel segfault records, 27 on shem and 6 on ethosengine, all fault at one place: offset `0x158ee` of `libgcc_s.so.1`, at
+  address `0x1` or `0x5`. The code there is the stack unwinder's fallback, which reads the return address of a frame that has
+  no unwind information. When that address is junk, the read faults.
+- pprof 0.15 runs that unwinder inside its SIGPROF handler, on whichever thread is busy. So each sample can kill
+  `elohim-storage`.
+- That adam and james had fewer crashes, or none, while they sampled too is chance and workload. It does not clear the
+  profiler. james had its first exit 139 in 24 hours at 23:48Z, matthew one at about 23:06Z, both before the new setting
+  was live.
+- Switching the profiler off is therefore the repair and not only a test. Release `84ea91c6f2` does it for six peers. adam's
+  own manifest still says `true`, so adam stays exposed until its next roll.
+- **If a peer with the profiler off ends with exit 139 again,** read the fault address in the node's journal before anything
+  else. The same offset means that the process does not read the setting. Another offset is another fault. Neither is a
+  reason to switch the profiler back on.
+- To have CPU profiles again: pprof's `frame-pointer` feature with `-C force-frame-pointers=yes`, or a later pprof that does
+  not unwind this way in a signal handler. Prove it on the household mesh under seed load before it reaches alpha.
+- The conductor's memory kills and the Holochain panic are separate faults. This change does not touch them.
