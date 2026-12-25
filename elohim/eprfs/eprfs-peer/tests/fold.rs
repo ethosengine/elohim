@@ -2615,6 +2615,52 @@ async fn the_bounds_of_a_fold_hold_for_all_parts_together() {
     router.shutdown().await.expect("shutdown");
 }
 
+/// What a bad list cost counts, so that bad parts are not all fetched again at every head. A part that
+/// is not served costs nothing and does not hold back the ones after it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_bad_part_counts_against_the_bound_and_a_missing_one_does_not() {
+    let h = household();
+    let store = Arc::new(SplitStore::default());
+    let log: Vec<FlowEvent> = (0..4)
+        .map(|n| berth_event("claim", "part-bad", "sb", &format!("{n}.0")))
+        .collect();
+    // A whole channel is a directory whose entry is no event.
+    let bad = store.serve(&Split::of(&log[3..], &[]));
+    let missing = store.list(&log[2..3]).expect("a part");
+    store.lose(&missing);
+    let good = store.list(&log[1..2]).expect("a part");
+    let root = |first| {
+        let parts = [("0".to_string(), first), ("1".to_string(), good.clone())];
+        store.serve_nodes(&log[..1], &parts)
+    };
+    let cases = [
+        (root(bad), 1, true, "is not a CID"),
+        (root(missing), 2, false, "channel/parts/0"),
+    ];
+    let (router, addr) = serve_tier(&h, store.clone()).await;
+    let a = bind(&h.key_a, None, vec![]).await.expect("bind A");
+    let connection = a.connect(addr, TIER_ALPN).await.expect("connects");
+    let limits = FoldLimits {
+        max_part_list_bytes: 1,
+        ..FoldLimits::default()
+    };
+    for (root, events, over_budget, reason) in cases {
+        let tree = TreeLimits::default();
+        let fetched = fetch_channel(&connection, None, &root, &HashSet::new(), &tree, &limits)
+            .await
+            .expect("fetches");
+        assert!(!fetched.complete);
+        assert_eq!(
+            (fetched.events.len(), fetched.over_budget),
+            (events, over_budget)
+        );
+        let (_, unread) = fetched.parts_unread.expect("a part was not read");
+        assert!(unread.contains(reason), "{unread}");
+    }
+    a.close().await;
+    router.shutdown().await.expect("shutdown");
+}
+
 /// While the sender moves a record, it may stand in `channel/events` and in a part.
 #[tokio::test(flavor = "multi_thread")]
 async fn an_event_that_stands_in_two_lists_is_read_once() {
@@ -2677,6 +2723,8 @@ async fn a_part_that_does_not_come_in_time_leaves_the_events_found_before_it() {
     .await
     .expect("folds");
     assert!(!report.complete && report.deadline_reached);
+    let (_, unread) = report.parts_unread.expect("it is said that a part is late");
+    assert!(unread.contains("in time"), "{unread}");
     assert_eq!(report.coverage_offset, None);
     assert_eq!((report.outcome.appended, checkout.events().len()), (4, 4));
 

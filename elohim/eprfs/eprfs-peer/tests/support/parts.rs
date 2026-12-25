@@ -73,13 +73,21 @@ impl SplitStore {
 
     /// Serve `split`, and give its root.
     pub fn serve(&self, split: &Split) -> BlobCid {
-        let events = self.list(&split.events).expect("the event list fits");
+        let part = |(name, events): &(String, Vec<FlowEvent>)| {
+            (name.clone(), self.list(events).expect("the part fits"))
+        };
+        let parts = split.parts.iter().map(part).collect::<Vec<_>>();
+        self.serve_nodes(&split.events, &parts)
+    }
+
+    /// Serve `events` beside `parts`, each a name and the node that stands there, whatever it is.
+    pub fn serve_nodes(&self, events: &[FlowEvent], parts: &[(String, BlobCid)]) -> BlobCid {
+        let events = self.list(events).expect("the event list fits");
         let mut channel = vec![directory("events", events)];
-        if !split.parts.is_empty() {
-            let parts = split
-                .parts
+        if !parts.is_empty() {
+            let parts = parts
                 .iter()
-                .map(|(name, events)| directory(name, self.list(events).expect("the part fits")))
+                .map(|(name, node)| directory(name, node.clone()))
                 .collect();
             channel.push(directory("parts", self.node(parts).expect("parts")));
         }

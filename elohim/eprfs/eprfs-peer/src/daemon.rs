@@ -524,7 +524,8 @@ pub struct PeerDaemon {
 /// peer landing could be missing with nothing to show it.
 ///
 /// The recorded coverage stays as it is until a whole fold completes, so a daemon that stops before
-/// then finds the same siblings again. A log that is unreadable, or no longer holds this device's
+/// then finds the same siblings again. So does the list of siblings whose parts may not have been
+/// read. A log that is unreadable, or no longer holds this device's
 /// own announced records, vouches for none of them. `own_lost` keeps that finding: only a person
 /// ends it, so while it lasts each sibling is judged by its own records again.
 fn siblings_not_covered(
@@ -543,10 +544,11 @@ fn siblings_not_covered(
         .devices
         .iter()
         .filter(|(device, head)| {
-            !matches!(
-                store.fold_coverage(device, head),
-                FoldCoverageState::Complete | FoldCoverageState::Incomplete
-            )
+            table.has_parts_unread(device)
+                || !matches!(
+                    store.fold_coverage(device, head),
+                    FoldCoverageState::Complete | FoldCoverageState::Incomplete
+                )
         })
         .map(|(device, _)| device.clone())
         .collect()
@@ -649,6 +651,7 @@ impl PeerDaemon {
         if !forgotten.is_empty() {
             (config.log)(&forgot(&forgotten));
         }
+        table.begin_parts_unread();
         let flow = crate::open_transport_store(&config.flow_root).map_err(PeerError::FlowStore)?;
         // Rules that differ from the ones the table recorded last relist every sibling once: a
         // leaf refused under the old rules is otherwise never offered again (design §9).
@@ -1883,7 +1886,9 @@ impl Run {
             // cannot project its log, or does not admit this device.
             None | Some(None) => {}
             Some(Some((head, bytes))) => {
-                if against {
+                // While the device is still to be listed whole, a confirmed root does not say that
+                // its records are here. Then the answer counts as a head, and its fold asks again.
+                if against || self.relist.contains(&device) {
                     let newer = self
                         .channel
                         .last_folded(&device)

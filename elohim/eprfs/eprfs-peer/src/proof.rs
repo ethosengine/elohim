@@ -298,6 +298,17 @@ pub(crate) fn remember_part(part: Arc<VerifiedPart>) {
     }
 }
 
+/// Drop the lists of the parts under `root`, which is folded whole. Their sizes and CIDs stay beside
+/// its events node, so the next root still skips them.
+pub(crate) fn forget_part_lists(root: &BlobCid) {
+    let Some(parts) = cached_parts(root) else {
+        return;
+    };
+    if let Ok(mut cache) = verified_parts_cache().lock() {
+        cache.retain(|part| parts.read.iter().all(|size| size.cid != part.size.cid));
+    }
+}
+
 fn verified_parts_cache() -> &'static Mutex<VecDeque<Arc<VerifiedPart>>> {
     static CACHE: OnceLock<Mutex<VecDeque<Arc<VerifiedPart>>>> = OnceLock::new();
     CACHE.get_or_init(|| Mutex::new(VecDeque::new()))
@@ -334,5 +345,42 @@ fn unanswered(what: String, answer: &TierAnswer) -> PeerError {
     };
     PeerError::FoldUnanswered {
         what: format!("{what}{why}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_root_folded_whole_keeps_which_parts_it_covers_and_not_their_lists() {
+        let cid = |name: &str| BlobCid::compute(format!("forgotten parts: {name}").as_bytes());
+        let size = |name: &str| PartSize {
+            cid: cid(name),
+            events: 0,
+            bytes: 1,
+        };
+        for name in ["covered", "of another root"] {
+            remember_part(Arc::new(VerifiedPart {
+                size: size(name),
+                events: Vec::new(),
+            }));
+        }
+        let parts = VerifiedParts {
+            cid: cid("parts"),
+            named: 1,
+            read: vec![size("covered")],
+        };
+        remember_events_node(VerifiedEventsNode {
+            root: cid("root"),
+            cid: cid("events"),
+            entries: Vec::new(),
+            bytes: 1,
+            parts: Some(parts.clone()),
+        });
+        forget_part_lists(&cid("root"));
+        assert!(cached_part(&cid("covered")).is_none());
+        assert!(cached_part(&cid("of another root")).is_some());
+        assert_eq!(cached_parts(&cid("root")), Some(parts));
     }
 }

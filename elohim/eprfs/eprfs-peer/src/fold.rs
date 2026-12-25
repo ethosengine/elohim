@@ -42,9 +42,9 @@ use crate::gate::SharedAdmission;
 use crate::head_table::{FoldFailureClass, NackLeaf, MAX_NACK_CIDS};
 use crate::lease_view::{LeaseEvent, LeaseKind};
 use crate::proof::{
-    cached_events_node, cached_part, cached_parts, recompute_events_node, remember_events_node,
-    remember_part, remember_parts, verified_listing, verify_spine, verify_spine_listed, PartSize,
-    VerifiedEventsNode, VerifiedPart, VerifiedParts,
+    cached_events_node, cached_part, cached_parts, forget_part_lists, recompute_events_node,
+    remember_events_node, remember_part, remember_parts, verified_listing, verify_spine,
+    verify_spine_listed, PartSize, VerifiedEventsNode, VerifiedPart, VerifiedParts,
 };
 use crate::tier::{tier_request, tier_request_capped, TierAnswer, TierRequest, TIER_ALPN};
 
@@ -80,7 +80,8 @@ pub const MAX_EVENT_BYTES: usize = 64 * 1024;
 pub const MAX_FOLD_BYTES: usize = 8 * 1024 * 1024;
 
 /// The most bytes of parts one fold lists before it stops (and reports itself incomplete). The part
-/// that crosses it is the last. A part listed once is retained, so the next fold goes on from there.
+/// that crosses it is the last. A part listed once is retained until a fold is complete, so the next
+/// fold goes on from there. A part whose list came and was bad counts as a full node.
 pub const MAX_PART_LIST_BYTES: usize = 16 * 1024 * 1024;
 
 /// What one read answer may carry beyond the event's own bytes: its path, CIDs and framing.
@@ -405,7 +406,13 @@ async fn fetch_channel_for(
         deadline_reached: parts.late,
         parts_unread: parts
             .unread
-            .map(|error| (FoldFailureClass::of(&error), error.to_string())),
+            .map(|error| (FoldFailureClass::of(&error), error.to_string()))
+            .or_else(|| {
+                let late = "the parts of the event list did not all come in time";
+                parts
+                    .late
+                    .then(|| (FoldFailureClass::Ours, late.to_string()))
+            }),
         ..Fetched::default()
     };
     fresh.truncate(limits.max_events);
@@ -740,6 +747,10 @@ impl PartsReader<'_> {
                         break;
                     }
                     Err(error) => {
+                        // An answer without a list cost nothing. What anything else cost is unknown.
+                        if !matches!(error, PeerError::FoldUnanswered { .. }) {
+                            listed = listed.saturating_add(self.tree.max_node_bytes);
+                        }
                         read.unread.get_or_insert(error);
                         continue;
                     }
@@ -1332,6 +1343,9 @@ pub async fn fold_root_planned(
     let quarantine_blocks =
         !fetched.quarantined.is_empty() && !author_reads_nacks(store, target.device)?;
     let complete = fetched.complete && !quarantine_blocks;
+    if complete {
+        forget_part_lists(target.root);
+    }
     // A daemon serializes folds from one sender and excludes one-shot folds with its serve lock.
     // Other writers may append own or other-sender records before this shared-lock snapshot; that
     // is harmless because coverage membership also joins on `via:<sender>`.

@@ -25,7 +25,7 @@
 //!     "<rules-digest>": { "count", "first_seen", "last_seen", "devices": { "<author-did>": { "count", "first_seen", "last_seen" } } }
 //!   },
 //!   "evicted_totals": { "<author-did>": { "count", "last_seen" } },
-//!   "channel": { "advertised": {"<did>": seq}, "unsettled": ["<did>"],
+//!   "channel": { "advertised": {"<did>": seq}, "unsettled": ["<did>"], "parts_unread": ["<did>"],
 //!                "projection_failures", "last_projection_error", "fold_failures",
 //!                "fold_failures_ours", "fold_failures_invalid", "last_fold_failure",
 //!                "oversized_events", "over_budget_folds",
@@ -59,6 +59,10 @@
 //! says nothing about any device. An older epr ignores the field and drops it when it saves.
 //! `dropped` counts heads refused: from a device not admitted, failing their signature, with a
 //! lower `seq` than the last folded (rollback), the same `seq` again (replay), or not decoding.
+//! `channel.parts_unread` names the devices whose recorded root an epr that reads no `channel/parts`
+//! may have folded, so that parts of it may be missing here. Each is listed whole at its next head,
+//! and goes when that fold is whole. A table without the field was last saved by such an epr, which
+//! drops it: also one that was put back for a while.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, OpenOptions};
@@ -246,6 +250,11 @@ pub struct ChannelCounters {
     /// that does not know this rule. It is then not written, as in the shared sample.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unsettled: Option<BTreeSet<String>>,
+    /// The devices that this device has not folded whole since it reads the parts of an event list
+    /// ([`crate::CHANNEL_PARTS`]). `None` in a table that an epr which reads none saved last. It is
+    /// then not written, as in the shared sample.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parts_unread: Option<BTreeSet<String>>,
     /// Projections of the channel tree that failed. While failing, the last good root is still
     /// announced and nothing new crosses.
     pub projection_failures: u64,
@@ -588,6 +597,24 @@ impl HeadTable {
             let known = self.devices.keys().chain(self.channel.advertised.keys());
             self.channel.unsettled = Some(known.cloned().collect());
         }
+    }
+
+    /// Begin the list of devices whose parts may not have been read, in a table that has none, with
+    /// every recorded device, and mark each. Only then: a mark that a person took away stays away.
+    pub(crate) fn begin_parts_unread(&mut self) {
+        if self.channel.parts_unread.is_none() {
+            let recorded: BTreeSet<String> = self.devices.keys().cloned().collect();
+            for device in &recorded {
+                self.doubt(device);
+            }
+            self.channel.parts_unread = Some(recorded);
+        }
+    }
+
+    /// Whether parts of `device`'s recorded root may not have been read.
+    pub(crate) fn has_parts_unread(&self, device: &str) -> bool {
+        let unread = self.channel.parts_unread.as_ref();
+        unread.is_some_and(|devices| devices.contains(device))
     }
 
     /// Forget the last head of every device `admitted` does not admit and mark it, returning their
@@ -1017,6 +1044,28 @@ mod tests {
         table.begin_unsettled();
         let marked = ["never folded", "same", "unsaid"].map(str::to_string);
         assert_eq!(table.channel.unsettled, Some(BTreeSet::from(marked)));
+    }
+
+    /// An older epr drops the list when it saves, so a second upgrade begins it again.
+    #[test]
+    fn each_upgrade_marks_every_recorded_device_once() {
+        let mut table = numbers(&[("one", 7), ("two", 7)], &[("only heard", 3)]);
+        table.channel.unsettled = Some(BTreeSet::new());
+        let recorded = Some(BTreeSet::from(["one", "two"].map(str::to_string)));
+        for upgrade in 1..=2 {
+            table.begin_parts_unread();
+            assert_eq!(table.channel.unsettled, recorded, "upgrade {upgrade}");
+            assert_eq!(table.channel.parts_unread, recorded, "upgrade {upgrade}");
+            // A restart keeps the list and marks nobody again.
+            table.channel.unsettled = Some(BTreeSet::new());
+            let dir = tempfile::tempdir().expect("dir");
+            table.save(dir.path()).expect("saves");
+            table = HeadTable::load(dir.path()).expect("loads");
+            table.begin_parts_unread();
+            assert_eq!(table.channel.unsettled, Some(BTreeSet::new()));
+            assert_eq!(table.channel.parts_unread, recorded);
+            table.channel.parts_unread = None;
+        }
     }
 
     /// One mark in a table without the list does not hide that nobody else has confirmed.

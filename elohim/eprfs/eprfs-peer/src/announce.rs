@@ -347,6 +347,9 @@ impl Channel {
     ) {
         if coverage.is_some() {
             self.doubt(&head.device);
+            if let Some(unread) = &mut self.table.channel.parts_unread {
+                unread.remove(&head.device);
+            }
         }
         let previous = self.table.devices.get(&head.device);
         let moved = previous.is_none_or(|previous| previous.root != head.root);

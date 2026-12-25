@@ -3844,6 +3844,8 @@ fn folded_before(a: &Side, sibling: &ByHand, mut held: elohim_epr_rea::FlowEvent
             }),
         },
     );
+    // Folded by a daemon that reads parts.
+    table.channel.parts_unread.get_or_insert_default();
     table.save(a.state.path()).unwrap();
 }
 
@@ -5071,6 +5073,7 @@ async fn a_new_device_takes_in_a_whole_split_list_over_several_folds_and_then_a_
         .await;
         a_moment().await;
         assert_eq!(covered(&a, &b), None, "after head {seq}");
+        assert!(is_marked(&a, &b), "after head {seq}");
         assert_eq!(held(&a, &b).len(), holds, "one fold reads no more");
     }
     b.says(3, &root).await;
@@ -5101,6 +5104,8 @@ fn folded_without_parts(a: &Side, [b, c]: &[ByHand; 2], split: &Split) {
     let did = &b.device.did;
     table.devices.get_mut(did).expect("recorded").root = root.clone();
     table.channel.advertised.insert(did.clone(), 1);
+    // Such an epr drops this list when it saves.
+    table.channel.parts_unread = None;
     table.save(a.state.path()).expect("saves");
     b.answers(1, &root);
 }
@@ -5125,6 +5130,66 @@ async fn after_an_upgrade_an_unchanged_root_is_in_doubt_until_its_parts_are_read
     assert_eq!(covered(&a, &b), Some(3));
     settled(&a, &b).await;
     assert!(is_marked(&a, &c), "it was not folded since the upgrade");
+    let unread = a.table().channel.parts_unread;
+    assert_eq!(unread, Some([c.device.did.clone()].into()));
+    daemon.shutdown().await;
+}
+
+/// The daemon was started again before it had folded B whole, and a person had accepted the doubt.
+/// That stays accepted, and B's parts are read all the same.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_restart_after_an_upgrade_still_reads_the_parts_of_an_unchanged_root() {
+    let log = records("upgrade-again", 3);
+    let split = Split::of(&log[..1], &[&log[1..]]);
+    let (a, daemon, [b, _c]) = with_siblings_by_hand(|a, siblings| {
+        folded_without_parts(a, siblings, &split);
+        let mut table = a.table();
+        table.channel.parts_unread = Some([siblings[0].device.did.clone()].into());
+        table.save(a.state.path()).expect("saves");
+    })
+    .await;
+    assert!(!is_marked(&a, &b));
+    b.says(2, &b.split.serve(&split)).await;
+    heard_whole(&a, &b, 2).await;
+    assert_eq!(held(&a, &b), cids(&log));
+    assert_eq!(covered(&a, &b), Some(3));
+    settled(&a, &b).await;
+    assert_eq!(a.table().channel.parts_unread, Some(Default::default()));
+    daemon.shutdown().await;
+}
+
+/// A part that is only late is counted, and B stays in doubt until a later head brings it. The parts
+/// have half of a fold's 30 s, so this takes more than 15 s.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_late_part_is_counted_and_leaves_the_device_in_doubt() {
+    let (a, daemon, [b, _c]) = with_siblings_by_hand(|_, _| {}).await;
+    let log = records("late", 3);
+    let root = b
+        .split
+        .serve(&Split::of(&log[..1], &[&log[1..2], &log[2..]]));
+    b.answers(1, &root);
+    let late = b.split.list(&log[2..]).expect("a part");
+    *b.split.stalled.lock().expect("stalled") = Some(late);
+    b.says(1, &root).await;
+    tokio::time::timeout(Duration::from_secs(60), async {
+        while a.table().channel.fold_failures == 0 {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .expect("the late part is counted");
+    let failure = a.table().channel.last_fold_failure.expect("a failure");
+    assert!(failure.reason.contains("in time"), "{failure:?}");
+    assert_eq!(held(&a, &b), cids(&log[..2]));
+    assert!(is_marked(&a, &b));
+    assert_eq!(covered(&a, &b), None);
+
+    *b.split.stalled.lock().expect("stalled") = None;
+    b.answers(2, &root);
+    b.says(2, &root).await;
+    heard_whole(&a, &b, 2).await;
+    assert_eq!(held(&a, &b), cids(&log));
+    settled(&a, &b).await;
     daemon.shutdown().await;
 }
 
