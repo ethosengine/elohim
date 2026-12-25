@@ -36,8 +36,8 @@ use crate::rules::Rules;
 pub const CHANNEL_EVENTS: &str = "channel/events";
 
 /// Where a list too long for one node is split: `channel/parts/<n>` for n = 0, 1, 2 …, each a node
-/// of the same form as [`CHANNEL_EVENTS`]. Every device reads parts. This one writes them only when
-/// its policy says so ([`crate::Rules::event_parts`]).
+/// of the same form as [`CHANNEL_EVENTS`]. This version reads parts, and writes them only when its
+/// policy says so ([`crate::Rules::event_parts`]).
 pub const CHANNEL_PARTS: &str = "channel/parts";
 
 /// The most parts one channel may name. A part of 8,192 events makes that over a million events.

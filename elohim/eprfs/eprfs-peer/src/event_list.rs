@@ -179,9 +179,11 @@ impl EventList {
             Some(
                 "nothing new of that device crosses once its list is full, a stop on peer landing \
                  included. Do not restart its peer daemon: until its list fits again it would \
-                 announce nothing. Tell the steward. The only way to make room today has a price: \
-                 take `note` out of `dev-berth-events@1` under berth.channel.crosses in the policy \
-                 file that `epr peer status` on that device names on its `rules:` line. It then \
+                 announce nothing. Tell the steward. If the running daemon of every admitted device \
+                 reads parts, set `\"event_parts\": \"on\"` under berth.channel in the policy file \
+                 that `epr peer status` on that device names on its `rules:` line: it splits the \
+                 list and needs no restart. The other way has a price: take `note` out of `dev-berth-events@1` under berth.channel.crosses in the same \
+                 file. It then \
                  also refuses the notes of other devices, so it cannot tell whether peer landing \
                  is stopped and admits no landing until `note` is back"
                     .to_string(),
@@ -195,9 +197,9 @@ impl EventList {
             };
             Some(format!(
                 "when the list is full, nothing new of that device crosses.{edge} Send fewer \
-                 `berth say` notes from it, and tell the steward. Once every device runs an epr that \
-                 reads parts, `\"event_parts\": \"on\"` under berth.channel in that device's policy \
-                 file splits its list from 16,384 events on"
+                 `berth say` notes from it, and tell the steward. Once the running daemon of every \
+                 admitted device reads parts, `\"event_parts\": \"on\"` under berth.channel in that \
+                 device's policy file splits its list from 16,384 events on"
             ))
         } else {
             None
@@ -425,6 +427,12 @@ mod tests {
             // kind out makes the device deaf to it. That is never advised while there is room.
             let costly = list(events, 0, 0, 0).is_full();
             assert_eq!(advice.contains("take `note` out"), costly, "{advice}");
+            // The way without that price is named, and first.
+            let parts = advice.find("event_parts").expect("the switch");
+            assert!(
+                !costly || Some(parts) < advice.find("take `note` out"),
+                "{advice}"
+            );
             assert_eq!(
                 advice.contains("cannot tell whether peer landing is stopped"),
                 costly,

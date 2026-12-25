@@ -1809,6 +1809,10 @@ struct RulesStatus {
     state: String,
     policy: PathBuf,
     reason: Option<String>,
+    /// Whether the policy file on disk splits this device's event list; `None` when it does not
+    /// read. The status schema does not hold it.
+    #[serde(skip)]
+    event_parts: Option<bool>,
 }
 
 fn rules_status(loaded: Option<&RulesState>) -> Option<RulesStatus> {
@@ -1819,16 +1823,19 @@ fn rules_status(loaded: Option<&RulesState>) -> Option<RulesStatus> {
         state: "loaded".into(),
         policy: loaded.policy.clone(),
         reason: None,
+        event_parts: None,
     };
+    let on_disk = Rules::from_policy_file(
+        &loaded.policy,
+        &crate::flow::station_crossing::shape_registry(),
+    );
+    status.event_parts = on_disk.as_ref().ok().map(Rules::event_parts);
     if let Some(reason) = &loaded.pending {
         status.state = "reloading".into();
         status.reason = Some(reason.clone());
         return Some(status);
     }
-    match Rules::from_policy_file(
-        &loaded.policy,
-        &crate::flow::station_crossing::shape_registry(),
-    ) {
+    match on_disk {
         Ok(on_disk) if on_disk.digest().as_str() == loaded.digest.as_str() => {}
         Ok(on_disk) => {
             status.state = "reloading".into();
@@ -2073,6 +2080,12 @@ fn render(outcome: &StatusOutcome) {
         None => println!("rules: unknown — no daemon has recorded the rules it loaded"),
     }
     if let Some(rules) = &outcome.rules {
+        if let Some(parts) = rules.event_parts {
+            println!(
+                "event list parts: {} in that policy file",
+                if parts { "on" } else { "off" }
+            );
+        }
         for line in withheld_lines(&outcome.withheld_crossings, &rules.policy) {
             println!("{line}");
         }
@@ -4712,11 +4725,12 @@ mod status_contract {
         let loaded_status = rules_status(Some(&state)).expect("rules status");
         assert_eq!(loaded_status.digest, loaded.as_str());
         assert_eq!(loaded_status.state, "loaded");
+        assert_eq!(loaded_status.event_parts, Some(false));
 
         let changed = serde_json::json!({
             "berth": {"channel": {"crosses": {
                 "dev-berth-events@1": ["claim", "release"]
-            }}}
+            }, "event_parts": "on"}}
         });
         std::fs::write(
             policy.path(),
@@ -4725,6 +4739,10 @@ mod status_contract {
         .expect("change policy");
         let reloading = rules_status(Some(&state)).expect("rules status");
         assert_eq!(reloading.state, "reloading");
+        assert_eq!(reloading.event_parts, Some(true));
+        std::fs::write(policy.path(), "{").expect("spoil policy");
+        let spoilt = rules_status(Some(&state)).expect("rules status");
+        assert_eq!(spoilt.event_parts, None);
     }
 
     fn crossing_record(

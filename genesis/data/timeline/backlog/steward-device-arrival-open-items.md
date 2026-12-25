@@ -5593,14 +5593,20 @@ peer landing included. After a restart it announces nothing. Measured on 2026-12
   stay in `channel/events`, and with them every stop on peer landing (`halt`, `unhalt`, `grant-end`), whatever its age. The daemon takes
   the switch over without a restart. It is not part of the rules digest. A split list is warned about from 75 % on, because just before
   a cut the main list is 53 % full. Shown between two real daemons on one machine: a device with 32,700 events, of which nothing crossed;
-  with the switch on the whole list crossed, and then a new stop. **Not shown:** two real devices, and a slow relay.
+  with the switch on the whole list was folded, of which the other device lacked 82, and then a new stop. **Not shown:** two real
+  devices, a slow relay, a new device that takes in more than 30,616 events, and a writer started again with the switch on.
+- **The switch once it is on** (review by ThinkPad). It is one device's own line, so it is set in that device's file and not committed: a
+  commit would switch every device on. An update of the checkout can drop such an edit. Above about 30,600 events the whole list then
+  does not fit and nothing of that device crosses, a stop included, so after an update look at `event list parts:` in `epr peer status`.
+  Only `"on"` and `"off"` are read. Anything else makes the whole policy unreadable: a running daemon keeps its rules but
+  serves no artifact, and one that starts then refuses. The parts end at 1,064,959 events, and nothing warns before that.
 - **What an epr that reads no parts does with a split list** (`9b2eb30162`, the last such version, run against the test writer): one that
   was up to date before the cut loses nothing and takes in what follows. One that was not takes the main list for the whole and says
   so: it held 151 of 450 records and recorded complete coverage. The old stop was among the 151. It is put right after an upgrade,
   because an epr that reads parts doubts such a root until it is folded whole again.
 - **The condition for switching any device on: the running daemon of every admitted device is proven to read parts**, by the release
   record that it runs (`epr peer status`), not by the `epr` on its disk. Nothing tells a writer that, so it is checked by hand.
-  No device goes back to an earlier release afterwards. On 2026-12-25 each of the three devices named the source `7a1588cbbb` for
+  Look again when a device is enrolled or joins again. No device goes back to an earlier release afterwards. On 2026-12-25 each of the three devices named the source `7a1588cbbb` for
   its running daemon: Shem read its own, and Ethosengine and ThinkPad told theirs.
 - **If time runs out**: stop offering old berth records. Dropping those over 7 days old takes Shem's list to about 8,800 events.
 
