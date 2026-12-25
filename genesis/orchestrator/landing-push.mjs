@@ -1,7 +1,7 @@
 // The pre-push hook that landing-dev.mjs puts around the worktree's own one. (Station F3-ready-off.)
 //
 // brit sends nothing unless this ends with 0. It runs <worktree>/.husky/_/pre-push with the same arguments,
-// input and environment, but for LANDING_PUSH, and passes on its output, a signal and its exit. Only when that
+// input and environment, but for LANDING_PUSH and LANDING_LANE, and passes on its output, a signal and its exit. Only when that
 // hook has ended with 0 it asks, in this order, and the first no ends the push:
 //   a. did that hook say anything? With HUSKY=0, or without its script, it is silent and has run no gate
 //   b. does brit push the candidate to dev and nothing else, and is the forge at the predecessor? brit looks at
@@ -12,17 +12,19 @@
 //   e. does this session hold the lane by the very claim that the landing began with?
 //   f. `epr flow landing stands`, as landing-dev.mjs asks it
 //   g. does berth say that this claim counts on all devices? And e once more
-// f and g count together, and only when all of it took less than FRESH_MS. Otherwise both are asked again, for
-// a minute after the first time.
+// f and g count together, and only when it all, up to the written yes, took less than FRESH_MS. Otherwise both
+// are asked again. No yes that comes more than a minute after the first try counts. A lease that berth holds back
+// because another device is silent is a no at once.
 // No answer is a no. Whatever it decides, it says one line, and the last yes with a word that only landing-dev.mjs
 // knows, which is how that program learns that this ran. When that line cannot be written, because landing-dev.mjs
-// was killed, nothing goes out. A signal ends it only when all that the hook had started has ended.
+// was killed, nothing goes out. The same holds when nobody reads for half a minute. A signal ends it only when
+// what the hook had started has ended, or could not be ended.
 import { spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { constants } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as pause } from 'node:timers/promises';
-import { barred, checkLane, endAll, lostLease, readLease, SAID, SIGNALS, start, tail, treeOf } from './landing-dev.mjs';
+import { barred, checkLane, endAll, fenced, lostLease, readLease, SAID, SIGNALS, start, tail, treeOf } from './landing-dev.mjs';
 
 const REF = 'refs/heads/dev';
 /** How old the first of the last answers may be when the push goes out. */
@@ -44,13 +46,13 @@ for (const stream of [process.stdout, process.stderr]) stream.on('error', () => 
 
 /** What was written before is written out, or a slow reader would miss the last line. A reader that is gone is not waited for. */
 const written = () => new Promise(done => { process.stdout.write('', () => process.stderr.write('', () => done())); });
-/** Ends this program, and never returns. */
-function end(code, text = `the push ends here, with ${code}`) {
+/** Ends this program, and never returns. After the time `until`, what it says is a yes no more. */
+function end(code, text = `the push ends here, with ${code}`, until = Infinity) {
   const leave = code => ending.then(() => process.exit(stopping.signal.aborted ? SIGNALS[stopping.signal.reason] : code));
   // Nobody has heard a yes that could not be written.
   setTimeout(() => leave(code || 1), 30_000);
   // The hook's last line can be without its end.
-  written().then(() => process.stderr.write(`\n${SAID}${text}\n`, error => leave(error ? code || 1 : code)));
+  written().then(() => process.stderr.write(`\n${SAID}${text}\n`, error => leave(error || Date.now() > until ? code || 1 : code)));
   return new Promise(() => {});
 }
 const no = (why, cure) => end(1, `no: ${[why, cure].filter(Boolean).join('. Next: ').replace(/\s+/g, ' ')}`);
@@ -106,7 +108,7 @@ const needLane = async () => {
 await needLane();
 
 // Before the last questions: a slow reader would make their answers old.
-await Promise.race([written(), pause(30_000)]);
+if (!await Promise.race([written().then(() => true), pause(30_000, false)])) await no('what the hook said could not be written out, so nobody is known to listen');
 for (let last; ;) {
   const began = Date.now();
   const bar = await barred(settings, 'the hook refused the push', stop);
@@ -116,10 +118,10 @@ for (let last; ;) {
   if (check.status === 0) await needLane();
   if (stop.aborted) await end(1);
   const took = Date.now() - began;
-  if (check.status === 0 && took < FRESH_MS) break;
+  const late = Date.now() > last;
+  if (check.status === 0 && took < FRESH_MS && !late) await end(0, `yes ${yes}`, began + FRESH_MS);
   // A renewal that other devices have not confirmed yet does not count for some seconds.
   last ??= Date.now() + 60_000;
-  if (check.status === 3 || Date.now() > last) await no(check.status === 0 ? `the last answers took ${Math.round(took / 1000)} seconds, and may be old` : `berth does not say that this session holds the lane: ${tail(check.err || check.out) || 'no answer'}`);
+  if (check.status === 3 || fenced(check) || late) await no(check.status === 0 ? `the last answers took ${Math.round(took / 1000)} seconds, and came too late` : `berth does not say that this session holds the lane: ${tail(check.err || check.out) || 'no answer'}`);
   await pause(2000, null, { signal: stop }).catch(() => {});
 }
-await end(0, `yes ${yes}`);

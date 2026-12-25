@@ -170,7 +170,7 @@ export const NOT_ASKED = Object.freeze({
  * Not seen here: a program the hook already calls that starts to refuse for a new reason.
  */
 export const REVIEWED = Object.freeze({
-  '.husky/pre-push.bash': 'bb36b206a2c14e4b4b625fecdb536d4b70cab9dd8d513915a5b21bd034cfeb75',
+  '.husky/pre-push.bash': '6571d969b2510e037b3e811d2c447b978e27c988c5128d496afadc6723e62b2b',
   [`${DIR}/gate-preflight.mjs`]: 'f33b2b4eda85658b6171993310f398745ea30899c4ee6b01fdc2511b3c9bc2e0',
   [`${DIR}/scripts/t2-receipt.sh`]: 'fb4941254e4451b82f2acb7eb7a9f26af4157dcdf3d139e3dd7948b16b4c2ec6',
 });
@@ -229,7 +229,7 @@ const ownPrograms = () => ['', 'scripts/'].flatMap(dir => readdirSync(join(HERE,
 export const READ_WHEN_LOADED = Object.freeze(['.ci-ignore', '.gitmodules', `${DIR}/gate-bootstrap-inventory.json`, `${DIR}/scripts/build-note-epochs.json`, `${DIR}/attested-submodules.txt`]);
 
 /** Throws unless each of those programs, and each of `more`, has the predecessor's bytes. It uses nothing but Node and Git. */
-function requireOwnCode({ root, predecessor, more = [] }) {
+export function requireOwnCode({ root, predecessor, more = [] }) {
   if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(String(predecessor))) throw new Error(`not a full commit id: ${predecessor}`);
   // An empty PATH would name the directory it runs in.
   const env = { PATH: absolute(process.env.PATH).join(':') || '/dev/null', GIT_NO_REPLACE_OBJECTS: '1', GIT_NO_LAZY_FETCH: '1', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null',

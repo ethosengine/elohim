@@ -1341,6 +1341,10 @@ phase_l_claim() {
     rc=$?
     [ -n "$out" ] && printf '%s\n' "$out" >&2
     if [ "$rc" -eq 0 ] || { [ "$rc" -eq 1 ] && grep -q '^dev-integration: renewed here, but ' <<<"$out"; }; then
+      # Berth claims a lease anew that has gone since the look above. A renewal that it could not announce names no time.
+      if [ -n "${LANDING_LANE:-}" ] && ! awk -v begun="$LANDING_LANE" 'match($0, /claimed_at=[0-9.]+/) && substr($0, RSTART + 11, RLENGTH - 11) + 0 != begun + 0 { exit 1 }' <<<"$out"; then
+        phase_l_refuse "[pre-push] REFUSED: dev-integration was lost and claimed anew just now, so another landing may have come between. Your gates are recorded; run the same landing again."
+      fi
       PHASE_L_KEPT=1
       echo "[pre-push] Phase L: dev-integration claimed by this session already (renewed); it stays held after the push — release it when done: berth release dev-integration"
       return 0

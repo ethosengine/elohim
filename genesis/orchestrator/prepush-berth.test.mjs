@@ -92,6 +92,7 @@ case "$1" in
     Y) at=$(( $(date +%s) + 90 )); echo "$2: WAITING — unconfirmed: did:key:z6MkOtherB — override effective at $(date -u -d "@$at" +%Y-%m-%dT%H:%M:%SZ)" >&2; exit 1;;
    esac
   fi
+  [ "$m" != O ] || token=1009.500
   [ "$m" != N ] || [ "$n" -lt 2 ] || token=1009.500
   case "$m" in
    3) echo "$2: REFUSED — held by did:key:z6MkDeviceA/claude-1" >&2; exit 3;;
@@ -455,6 +456,13 @@ test("a_landing_goes_out_under_the_claim_it_began_with_or_not_at_all", async (t)
   assert.deepEqual([good.status, good.verbs], [0, ["claim"]], good.out);
   const fenced = await push({ SESSION_HELD: "1", BERTH_MODES: '{"dev-integration":"F"}' });
   assert.deepEqual([fenced.status, fenced.verbs], [1, ["claim"]], fenced.out);
+  // This answer names no claim.
+  const unannounced = await push({ SESSION_HELD: "1", BERTH_MODES: '{"dev-integration":"U"}' });
+  assert.deepEqual([unannounced.status, unannounced.verbs], [0, ["claim"]], unannounced.out);
+  // Berth claims it anew when it went between the look and the renewal.
+  const anew = await push({ SESSION_HELD: "1", BERTH_MODES: '{"dev-integration":"O"}' });
+  assert.deepEqual([anew.status, anew.verbs], [1, ["claim"]], anew.out);
+  assert.match(anew.out, /was lost and claimed anew just now/);
   for (const env of [{}, { SESSION_HELD: "1", LANDING_LANE: "5" }]) {
     const other = await push(env);
     assert.deepEqual([other.status, other.verbs], [1, []], other.out);
