@@ -5920,25 +5920,30 @@ By the steward's ruling of 2026-12-25 a carry that a live grant covers runs with
 **Done when** the scenarios pass the blind reader and agree with the tracked policy, a record names its cause, and the question is answered.
 
 **The household measurement lands dormant (2026-12-25).** `measure-household-peers` runs elsewhere only under a grant that
-names it, and no such grant is given before these are repaired. Found by the ThinkPad's reviewers in `345d90d7a7`:
+names it, and no such grant is given before a peer has reviewed these repairs. Found by the ThinkPad's reviewers in `345d90d7a7`:
 
-1. A peer that restarts during a run keeps its ID, so the run can end red or green although the household was gone. Compare
-   the process as well (pid and start time), on the device only.
-2. The run does not read its `mesh` lease again, neither while it runs nor before it publishes.
-3. The lease is taken before the fetch and the install, so a feature of ten seconds holds the household for 705 s.
-4. The stop can take 180 s; the lease keeps 75 s for it.
-5. The notice does not say that the household is in use, until when, and how to stop only this run.
-6. A claim that fails after it was written stays held until the watcher ends.
-7. The check waits 8 s for a peer and the step 5 s, so a slow household reads as red.
-8. A device with an older `epr` takes a household result for a gate verdict.
-9. A household result without a view is accepted.
-10. `just measure` runs the feature without a lease when `berth` cannot name the session (exit 4).
-11. To be judged: two commands of one session that both claim the lease, a signal just before the result is published,
-    and a watcher that is killed while its gate runs on.
+1. Repaired. A peer that restarts during a run keeps its ID. The process behind each address is compared as well, on the
+   device only; when it changed, the run has no result.
+2. Repaired. The run reads its `mesh` lease about each second and once more after the gate has ended. A lease that is gone,
+   replaced or unreadable ends the run with no result.
+3. Repaired. The lease is taken last, for 300 s at most.
+4. Repaired. All attempts to stop and the wait for the exit share one bound of 75 s, inside the lease.
+5. Repaired. Each moored session is told until when the household is used and how to stop only this run. A refused claim or
+   owner-check of `mesh` says the same, and is itself the request to give way.
+6. Repaired. A failed claim is always followed by a release.
+7. Repaired. The step waits 12 s for an answer, the check before it 8 s.
+8. **Open, an order of release.** A device with an older `epr` takes a household result for a gate verdict, so all three
+   devices need the new `epr` before the first grant.
+9. Repaired. A household result without a view is refused by `epr` and by `just measure`.
+10. Repaired. Without a session `just measure` runs the feature only when `berth` names no holder.
+11. All three were real. Two commands of one session: `berth claim --no-shorten` decides under its lock. A signal just before
+    the result is published now withholds it. A killed watcher: the gate's tap ends the run when the process that carries it
+    is gone. **Open:** when the tap is killed as well, the feature runs on to its own end (it only reads); a carried gate
+    that uses no household still runs on without its watcher.
 
 The three sessions agreed on this rule: an unattended run holds the household for 5 minutes at most with its stop, takes it
 only when the checkout is ready, and gives it back when a session on that device wants it. A run given up that way has no
 result, never a red. A longer hold needs a session's own yes.
 
-**The household part is done when** the eleven points are closed, a peer has reviewed them, and one carried run on a sibling has
+**The household part is done when** a peer has reviewed the repairs, the three devices run the new `epr`, and one carried run on a sibling has
 named that household and its peers.

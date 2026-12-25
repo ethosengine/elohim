@@ -432,15 +432,26 @@ waiting take no berth lease and read no household. Two features are listed.
 `features/devflow/build-forecast.feature` needs no household.
 `features/dataplane/household-peers-connected.feature` needs the household of the device that runs it:
 
-- a carried result names that household, by its peers and their transport IDs, and is refused without it;
+- a carried result names that household, by its peers and their transport IDs, and the view it was held to, and
+  is refused without either;
 - a carrier with no running household declines, and the `Declined` line says what is missing;
 - a run on this device first asks its own household, then holds the `mesh` lease for the run. With no
-  household it ends with exit 1, and with a busy one with exit 3 and the holder's name.
+  household it ends with exit 1, and with a busy one with exit 3 and the holder's name. A lease this session
+  already has is kept when it lasts longer than the run. Without a session it runs with no lease, but only
+  while `berth` names no holder;
+- a carried run takes the household last, when everything is prepared, for 5 minutes at most with its stop, and
+  tells each session moored on that device until when. It gives way: `just mesh start`, `stop`, `build`, a restart
+  or `berth claim mesh` is refused once, says so, and the run ends within 100 s. The asker comes first for the
+  next 5 minutes. `berth release mesh --grant <cid> --pid <n>`, from the note, ends that run alone;
+- a run that gave way, or whose household stopped, changed or restarted, has no result and is never a red. The
+  asker reads `Declined: <device> capacity, missing mesh-wanted` (or `mesh-held`, `household-changed`,
+  `household-peer-<name>`, `household-fixture`);
+- when the carrier itself is killed, the gate's tap ends the run within a second;
 - `just mesh start` leaves the `mesh` lease with the session that started the household. A carrier is refused
   under any other holder, so give it back once the household runs: `berth release mesh --session <own>`;
-- no grant names `measure-household-peers` yet. A peer that restarts during a run keeps its ID, the run does not
-  read its lease again, and its stop can outlast the lease. Row 326 of
-  `genesis/data/timeline/backlog/steward-device-arrival-open-items.md` holds what has to be repaired first;
+- no grant names `measure-household-peers` yet. The repairs are in and wait for a peer's review, and every device
+  must run an `epr` that knows this project first: an older one counts a household red against its commit. Row 326
+  of `genesis/data/timeline/backlog/steward-device-arrival-open-items.md` holds the list;
 - the check compares libp2p IDs. A household on `dual` or `libp2p` answers; one on `iroh` alone reads as not
   connected.
 
