@@ -115,8 +115,9 @@ export function parseNumstat(text) {
   const parts = String(text).split('\0');
   const out = [];
   for (let i = 0; i < parts.length; i++) {
-    const m = /^(\d+|-)\t(\d+|-)\t(.*)$/.exec(parts[i]);
-    if (!m) continue;
+    if (parts[i] === '' && i === parts.length - 1) break;
+    const m = /^(\d+|-)\t(\d+|-)\t(.*)$/s.exec(parts[i]);
+    if (!m) throw new Error(`git named a change in a form this check does not know: ${JSON.stringify(parts[i])}`);
     let path = m[3];
     let oldPath = m[3];
     if (path === '') { oldPath = parts[i + 1]; path = parts[i + 2]; i += 2; }

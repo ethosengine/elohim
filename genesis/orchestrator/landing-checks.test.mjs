@@ -39,6 +39,8 @@ if missing: sys.exit('missing ' + ' '.join(missing))
 if os.path.exists('doorway'): sys.exit('more than it needs was written out')
 changed = [line.split('\\t') for line in subprocess.run(['git', 'diff', '--name-status', '--diff-filter=ACMR', sys.argv[-1]], capture_output=True, text=True, check=True).stdout.splitlines()]
 bare = [entry[-1] for entry in changed if entry[0] == 'A' and entry[-1].startswith('${SPECS}') and not open(entry[-1]).read().startswith('---')]
+said = subprocess.run(['git', 'check-attr', 'elsewhere', '--', '${BACKLOG}long.md'], capture_output=True, text=True, check=True).stdout
+if not said.endswith(': elsewhere: unspecified\\n'): sys.exit('attributes of somebody else reach the checks: ' + said)
 if bare: sys.exit('a new spec without its header: ' + ' '.join(bare))
 if '--count-native' in sys.argv and not os.path.exists('${BACKLOG}uncounted.md'):
     print(f"native evaluator answered for {len(changed) - os.path.exists('${BACKLOG}unanswered.md')} of {len(changed)} changed files")
@@ -277,9 +279,18 @@ test('no switch of the caller, no attributes and no remote-tracking ref changes 
   for (const [where, file] of [['checkout', '.gitattributes'], ['repository', '.git/info/attributes'], ['person', join(dir, 'xdg/git/attributes')]]) {
     const path = isAbsolute(file) ? file : join(repo.dir, file);
     mkdirSync(dirname(path), { recursive: true });
-    writeFileSync(path, '*.md -diff\n');
+    writeFileSync(path, '*.md -diff elsewhere\n');
     assert.deepEqual((await ask(cut, { env })).bad, { 'doc-cut': 'refuse' }, where);
     rmSync(path);
+  }
+});
+
+test('a comment or an empty line that cuts a command in two changes the digest', () => {
+  for (const [path, mark] of [[HOOK_PATH, '#'], ['x.mjs', '//']]) {
+    const digest = (...lines) => reviewedDigest(path, lines.join('\n'));
+    const whole = digest('echo one \\', '  two');
+    for (const cut of ['', `${mark} two is gone`]) assert.notEqual(digest('echo one \\', cut, '  two'), whole, cut);
+    assert.equal(digest(`${mark} said`, 'echo one \\', '  two', '', `  ${mark} said`), whole);
   }
 });
 

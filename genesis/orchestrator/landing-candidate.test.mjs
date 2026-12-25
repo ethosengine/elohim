@@ -140,6 +140,30 @@ test('the push hook runs, sees the candidate and not the checked-out commit, ask
   assert.deepEqual([misses, sent, to], ['off', C, forgeRef(C)]);
 });
 
+test('a remote that is pushed to another repository than it is read from gets nothing', t => {
+  const { dir, here, forge, refs, go } = world(t);
+  const other = join(dir, 'other.git');
+  git(['init', '-q', '--bare', '--template=', other], { cwd: dir });
+  git(['remote', 'set-url', '--push', 'origin', other], { cwd: here });
+  const before = refs(forge);
+  assert.match(go('put').why, /must be one address of the same repository/);
+  assert.deepEqual([refs(forge), refs(other)], [before, ['']]);
+});
+
+test('a link in the place where the candidate is held moves no other branch', t => {
+  const { A, C, dir, here, there, go } = world(t);
+  go('put');
+  const file = join(dir, 'candidate.bundle');
+  assert.equal(go('pack', { file }).state, 'packed');
+  const at = where => git(['rev-parse', 'refs/heads/other'], { cwd: where }).trim();
+  for (const [act, where] of [['take', there], ['unpack', there], ['pack', here]]) {
+    git(['update-ref', 'refs/heads/other', A], { cwd: where });
+    git(['symbolic-ref', heldRef(C), 'refs/heads/other'], { cwd: where });
+    assert.match(go(act, { file: act === 'pack' ? join(dir, 'again') : file }).why, /is a link to another ref/, act);
+    assert.equal(at(where), A, act);
+  }
+});
+
 test('short ids, an option in place of a remote, and a candidate equal to its predecessor are refused unread', t => {
   const { A, go } = world(t);
   const run = () => assert.fail('nothing may run');

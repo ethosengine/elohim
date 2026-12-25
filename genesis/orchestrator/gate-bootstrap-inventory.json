@@ -130,7 +130,7 @@
     },
     "genesis/orchestrator/doc-cut-guard.mjs": {
       "mode": "100644",
-      "sha256": "da56d9b7d485266c9c5d35905259c28dd5f3d46e03073b7e8ff1fb845574e1f6",
+      "sha256": "334b68178d13cc831de88c65d11e834b7044cb6636a500e1ab6884cce6a5d7a4",
       "site": "relative runtime import from the shared gate bootstrap"
     },
     "genesis/orchestrator/enrich-sample.mjs": {

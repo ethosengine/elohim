@@ -1,7 +1,7 @@
 // What may a landing on a receiving device change? (Station F3-ready-off, rule 5.)
 //
 // Only the documents named here, a few at a time. None may go away, and neither may its text: a landing
-// may not empty a document, put bytes there that are no text, or take away more than half of it. Half is
+// may not empty a document, put bytes there that are no text or that steer a terminal, or take away more than half of it. Half is
 // counted twice: in bytes, and in letters and digits, where the same one several times in a row counts
 // once. So line ends, invisible characters and one repeated letter do not stand in for a text.
 // The list keeps programs, rules and configuration out: those go by the ordinary push, because a landing
@@ -101,6 +101,7 @@ const letters = bytes => [...bytes.toString().replace(/[^\p{L}\p{N}]|\p{Default_
 /** Why a document may not hold the bytes `after` where it held `before`, or null when it may. Rules, spaces and marks alone are no text. */
 function judgeText(before, after) {
   if (after.includes(0) || !isUtf8(after)) return 'it holds a NUL or is not UTF-8, so it is no text';
+  if (after.some(byte => (byte < 32 && ![9, 10, 13].includes(byte)) || byte === 127)) return 'it holds a control character, which a terminal that shows the text could obey';
   const is = letters(after);
   if (!is) return 'it would hold no text, and a landing may not empty a document';
   const falls = (was, now, what) => (now * 2 < was ? `it falls from ${was} to ${now} ${what}, and a landing may take away half of a document at most` : null);

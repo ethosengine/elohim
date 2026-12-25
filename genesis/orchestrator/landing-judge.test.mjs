@@ -92,6 +92,15 @@ test('a document keeps a text: not emptied, not bytes that are no text, and at l
   }
 });
 
+test('a document holds no character that steers a terminal', t => {
+  const { ask } = world(t);
+  const says = text => ask({ [`${AREA}new.md`]: text });
+  for (const code of [1, 7, 8, 11, 12, 14, 27, 31, 127]) {
+    assert.deepEqual(says(`a text ${String.fromCharCode(code)}[2J`), [`${AREA}new.md: it holds a control character, which a terminal that shows the text could obey`], String(code));
+  }
+  assert.deepEqual(says('a\ttext\r\n\u00e9 \u2713\n'), []);
+});
+
 test('padding does not stand in for a text: half of the letters and digits stay too', t => {
   const { repo, base, judge } = world(t);
   const LONG = `${AREA}long.md`;

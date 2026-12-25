@@ -164,7 +164,8 @@ export const NOT_ASKED = Object.freeze({
 });
 
 /**
- * The texts the tables were written from, each without blank lines and lines that are only a comment.
+ * The texts the tables were written from, each without blank lines and lines that are only a comment. One that
+ * follows a line ending in `\\` stays: there it ends the command, so it is no mere comment.
  * Not seen here: a program the hook already calls that starts to refuse for a new reason.
  */
 export const REVIEWED = Object.freeze({
@@ -175,7 +176,7 @@ export const REVIEWED = Object.freeze({
 
 /** The digest REVIEWED holds of the text at `path`. */
 export const reviewedDigest = (path, text) => createHash('sha256').update(text.split('\n')
-  .filter(line => line.trim() && !line.trim().startsWith(path.endsWith('.mjs') ? '//' : '#')).join('\n')).digest('hex');
+  .filter((line, i, all) => all[i - 1]?.endsWith('\\') || (line.trim() && !line.trim().startsWith(path.endsWith('.mjs') ? '//' : '#'))).join('\n')).digest('hex');
 
 // Beside the one setting that objectEnv gives Git in the same way.
 const NO_RENAMES = { GIT_CONFIG_COUNT: '2', GIT_CONFIG_KEY_1: 'diff.renames', GIT_CONFIG_VALUE_1: 'false' };
