@@ -195,7 +195,9 @@ def calculateTriagePriority(int f, int u) { f > 0 && u > 0 ? 'CRITICAL' : f > 0 
  *     forced re-dispatch of all pipelines on every push.
  *  2. Only a completed, non-red post advances __global__. MODE=status never
  *     does, nor does [skip ci] over work an earlier run still owes, unless the
- *     tip also says [owed:let-go]. A pod can die
+ *     tip also says [owed:let-go]. A run that sent a pipeline the range had
+ *     selected and got nothing delivered (refusedInRange) does not either, if
+ *     it loaded a cut that it can keep. A pod can die
  *     between checkpoints. Preserve its input global at plan/execute beside
  *     each newly recorded child result so the next run can finish the range.
  *
@@ -247,7 +249,13 @@ def archivePipelineBaselines(String checkpoint) {
         if (letGo) {
             echo "⚠️  [owed] [owed:let-go] LET GO on purpose: ${owedRange(baselines['__global__'], env.GIT_COMMIT_FULL)}. No later run compares these files again. This run did not work out which pipelines they need"
         }
-        if (unbuilt || red) {
+        def refused = unbuilt || red ? [] : refusedInRange(baselines)
+        if (refused && !env.LOADED_GLOBAL_BASELINE) {
+            // A checkpoint without a cut would stop every later run, so a first run saves its own commit.
+            echo "⚠️  [owed] ${refused.join(', ')} delivered nothing, and this run loaded no cut that it could hold. No later run compares its files again: name the pipeline with a build tag on the next push"
+            refused = []
+        }
+        if (unbuilt || red || refused) {
             shouldAdvanceGlobal = false
             // Keep the baseline the run loaded so the failed diff is eligible
             // on the next push (orchestrator/dev #1875).
@@ -257,7 +265,7 @@ def archivePipelineBaselines(String checkpoint) {
                 baselines.remove('__global__') // a failed bootstrap has no previously verified cut
             }
             def prior = baselines['__global__']
-            echo "[baseline:${checkpoint}] currentBuild.result=${cbResult}${unbuilt ? ', nothing dispatched' : ''} — NOT advancing __global__ (preserving prior ${prior?.toString()?.take(8) ?: '(null)'})"
+            echo "[baseline:${checkpoint}] currentBuild.result=${cbResult}${unbuilt ? ', nothing dispatched' : ''}${refused ? ", nothing delivered for ${refused.join(', ')}" : ''} — NOT advancing __global__ (preserving prior ${prior?.toString()?.take(8) ?: '(null)'})"
             noteHeldCut(baselines)
         }
     }
@@ -319,8 +327,9 @@ def noteHeldCut(Map baselines) {
 }
 
 /**
- * [edge:validate-only], [deploy-only], [run:…], a fixed mode and an UNSTABLE run move the cut past
- * work they did not build (backlog rows 321 and 322). They still do; this only says so.
+ * [edge:validate-only], [deploy-only], [run:…] and a fixed mode move the cut past work they did not
+ * build (backlog row 321), and so does a run whose Genesis failed or was aborted, or whose App was
+ * refused for readiness (the deploy-pending pass sends that one again). This only says so.
  */
 def notePassedCut(Map baselines) {
     def cut = baselines['__global__']
@@ -329,6 +338,24 @@ def notePassedCut(Map baselines) {
     if (env.RANGE_PIPELINES && !lost) return
     String what = lost ? "Selected here and not delivered: ${lost.join(', ')}" : 'This run did not work out which pipelines the range needs'
     echo "⚠️  [owed] the cut moves past ${owedRange(cut, env.GIT_COMMIT_FULL)}, and no later run compares it again. ${what}"
+}
+
+/**
+ * What the range selected, this run sent, and Jenkins delivered nothing for (backlog row 322): the
+ * deploy was refused, the job does not exist, or holdBarrierConsumers put the record back. The next
+ * run finds a pipeline again only by comparing the same range, so post keeps the cut for these. The
+ * already-built filter then drops what has its own record at a newer commit. Not here: an ordinary
+ * UNSTABLE, which delivered, and the App's readiness refusal, which never says DEPLOY-REFUSED and has
+ * its own pendingDeploy pass. What a fixed mode, FORCE_COMMIT, that pass or the Genesis auto-include
+ * sent is not in the range, so it holds nothing. A [build:*] tag puts its pipeline into the range of
+ * its own run only: the cut then stays for one more run, and that run lets it go.
+ */
+def refusedInRange(Map baselines) {
+    def results = readJSON(text: env.BUILD_RESULTS ?: '{}')
+    return undelivered(rangeNames(), baselines).findAll { name ->
+        def answer = results[name]
+        answer?.skipped || answer?.deployRefused || answer?.barrierHeld
+    }
 }
 
 def rangeNames() {
@@ -724,10 +751,12 @@ def recordPipelineResult(String name, Map result, Map pipelineBaselines) {
             pipelineBaselines['__pendingDeploy__'] = pending
         } else if (result.deployRefused) {
             // Any pipeline publishing `DEPLOY-REFUSED:` (edge, App) delivered
-            // nothing: hold the baseline so the next push re-selects it.
+            // nothing: no record at this commit. If the range had selected it,
+            // post keeps the cut too (refusedInRange), and the next run re-selects it.
             echo "⏸️ ${name}: UNSTABLE — DEPLOY-REFUSED, delivered nothing; baseline HELD"
-            // As a red re-dispatch: the held baseline re-selects it, so the intent
-            // is dropped rather than re-dispatched into the same refusal daily.
+            // As a red re-dispatch: the refusal is the verdict, so the intent is
+            // dropped rather than re-dispatched into the same refusal daily. The pass
+            // is no range, so only the next push touching the App re-selects it.
             if (name == env.PENDING_DEPLOY_DISPATCH) pipelineBaselines.remove('__pendingDeploy__')
         } else {
             echo "${result.unstable ? '⚠️' : '✅'} ${name}: ${result.unstable ? 'UNSTABLE' : 'SUCCESS'} (${result.duration / 1000}s)"
@@ -812,8 +841,9 @@ def doomDependents(List ran, List pipelines, Map results, Map pipelineBaselines)
 /**
  * A BARRIER_PAIRS consumer dispatched with its producer's run ID (result
  * barrierRun) that REFUSED its deploy ends UNSTABLE, which recordPipelineResult
- * reads as delivered. Put its baseline back to the pre-level value so the next
- * push re-selects it. Refused means either:
+ * reads as delivered. Put its baseline back to the pre-level value and mark the
+ * result barrierHeld: post then keeps the cut (refusedInRange), so the next run
+ * re-selects it. Refused means either:
  *   · deployRefused — edge published `DEPLOY-REFUSED:` (DNA verdict not
  *     SUCCESS, or a SUCCESS verdict too late for its own budget); or
  *   · the producer's verdict is not SUCCESS (UNSTABLE included, which
@@ -830,6 +860,7 @@ def holdBarrierConsumers(List ran, Map results, Map pipelineBaselines) {
         if (!c.deployRefused && results[producer]?.result == 'SUCCESS') return
         def before = readJSON(text: env.PIPELINE_BASELINES ?: '{}')
         if (before.containsKey(consumer)) { pipelineBaselines[consumer] = before[consumer] } else { pipelineBaselines.remove(consumer) }
+        c.barrierHeld = true
         echo "⏸️ ${consumer}: baseline held — it refused its deploy (${producer} ${results[producer]?.result}, deployRefused=${c.deployRefused == true})"
     }
 }

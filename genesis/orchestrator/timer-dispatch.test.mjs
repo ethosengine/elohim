@@ -1036,3 +1036,47 @@ describe('recorded verdict of a dispatch-only producer (row 36 i)', () => {
     assert.equal(deps.recordedVerdict('elohim-holochain', 'f'.repeat(40)), null);
   });
 });
+
+// Backlog steward-device-arrival-open-items row 322. `baselines` is the shape of the checkpoint that
+// baseline-recovery-test.groovy shows the UNSTABLE run saving: the cut held, Edge without a record
+// at that run's commit (its deploy was refused), the App and DNA recorded there. BUILT is that commit.
+describe('the run after a refused Edge deploy (row 322)', () => {
+  const run = async ({ baselines = {}, verdict = 'SUCCESS' } = {}) => {
+    const state = {
+      trigger: 'WEBHOOK',
+      headSha: HEAD,
+      pipelines: ['elohim-holochain', 'elohim-edge', 'elohim'],
+      baselines: { __global__: GLOBAL, 'elohim-holochain': BUILT, 'elohim-edge': OTHER, elohim: BUILT, ...baselines },
+      forced: [],
+    };
+    const deps = {
+      ...stubDeps({
+        ancestryOrder: [OTHER, GLOBAL, BUILT, HEAD],
+        files: { [BUILT]: ['doc.md'] },
+        provenance: { 'elohim-holochain': 'dispatch-only' },
+        dependsOn: { 'elohim-edge': ['elohim-holochain'], elohim: ['elohim-edge'] },
+      }),
+      recordedVerdict: () => verdict,
+    };
+    const plan = await planNarrowGroups(state, deps);
+    return decideDispatch(state, plan, { [BUILT]: [] }, deps); // the new push changed a document only
+  };
+
+  test('Edge is sent again, and what went green is not', async () => {
+    // The file the groovy fixture has in the held range is one that Edge watches.
+    const edge = JSON.parse(readFileSync(join(ROOT, 'elohim/holochain/build-manifest.json'), 'utf8'));
+    assert.equal(edge.pipeline, 'elohim-edge');
+    assert.ok(Object.values(edge.steps).some((s) => s.inputs?.sources?.includes('elohim/elohim-storage/src/**')));
+    const out = await run();
+    assert.deepEqual(out.dispatch, ['elohim-edge']);
+    assert.deepEqual(out.skipped, ['elohim-holochain', 'elohim']);
+  });
+
+  test('when an UNSTABLE DNA caused the refusal, DNA goes with it', async () => {
+    assert.deepEqual((await run({ verdict: 'UNSTABLE' })).dispatch, ['elohim-holochain', 'elohim-edge']);
+  });
+
+  test('a record at the refusing run would drop Edge, so the result handler must not write one', async () => {
+    assert.deepEqual((await run({ baselines: { 'elohim-edge': BUILT } })).dispatch, []);
+  });
+});

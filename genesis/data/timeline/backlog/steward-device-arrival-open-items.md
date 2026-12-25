@@ -5650,7 +5650,7 @@ methods show all three in fixtures. This row does not claim that any was seen on
 - The log names what is owed, in `[owed]` lines: when a run loads a comparison commit that is not the previous run's own, and
   when a run holds one. The second line names the pipelines this run had selected and not delivered, or says that the run did
   not work them out. A pipeline sent below the class the range asked for, such as an Edge that only validated, is named too. A
-  third line says when a run settles a range without building all of it (rows 321 and 322).
+  third line says when a run settles a range without building all of it (row 321, and the limits of row 322).
 - The lines leave out what this job never sends: the orchestrator itself, and off `dev` and `main` every pipeline but Edge.
 
 **Limits.**
@@ -5748,7 +5748,7 @@ The comparison commit is held after such a run, but `runBuildGraph` has already 
 planned. With a stored hash the file list is not consulted (`build-graph.groovy`, the loop that compares `previousHash`), so the
 next run finds the hash equal and does not select the pipeline. The real `build-graph.groovy` functions showed this for a change
 to an Edge Jenkinsfile alone. The repair in row 317 does not cover it, and an `[owed]` line can name a pipeline that the next run
-then does not select.
+then does not select. The same holds for an UNSTABLE run that keeps the comparison commit (row 322).
 
 Of the 33 build-process references in the CI steps, 30 are not covered by the same step's source patterns, so this is the usual
 case. Another changed source in the range can still select the pipeline.
@@ -5776,13 +5776,38 @@ the already-built filter of the next run can read that record as a build and dro
 
 **Done when** the peers have decided which of these may move it, and `baseline-recovery-test.groovy` has a case for each.
 
-## Row 322 — an UNSTABLE run that delivered nothing for a pipeline does not select it again (OPEN; owner: unassigned; 2026-12-24)
+## Row 322 — an UNSTABLE run that delivered nothing for a pipeline does not select it again (REPAIRED IN CODE, not yet seen live; owner: unassigned; 2026-12-24)
 
-When a job is missing in Jenkins, or a deploy is refused, `recordPipelineResult` holds only that pipeline's own record. A missing
-Genesis job goes the same way since the change that carries this row; before, it was recorded as delivered, in a green run. The plan
-reads only the shared comparison commit, and an UNSTABLE run moves that. The pipeline's own record is used to drop work, not to
-add it, so the comment "hold the baseline so the next push re-selects it" is not true there. The App's readiness refusal is
-covered by its own `pendingDeploy` pass. Read from the code and shown for the UNSTABLE case in a fixture, not seen live. The
-`[owed] the cut moves past …` line now names such a pipeline when the range had selected it. It is still not built again.
+**What was wrong.** When a job is missing in Jenkins, or a deploy is refused, `recordPipelineResult` holds only that pipeline's own
+record. The plan reads only the shared comparison commit, and an UNSTABLE run moved that. The pipeline's own record is used to
+drop work, not to add it, so nothing selected the pipeline again.
 
-**Done when** a fixture has a refused Edge deploy in an UNSTABLE run, and the next run selects Edge again.
+**What is in force now** (`refusedInRange`, called by `archivePipelineBaselines`). The run keeps the comparison commit it loaded,
+as a red run does, when a pipeline that the range selected got one of these answers:
+
+- its deploy was refused (`DEPLOY-REFUSED:`, Edge or App);
+- Jenkins has no such job, Genesis included;
+- `holdBarrierConsumers` put its record back, because the DNA run beside it was not SUCCESS.
+
+The next run compares the whole range again, and the already-built filter drops what has its own newer record. The `[owed] held`
+line names the pipeline. An ordinary UNSTABLE still moves the comparison commit, and so does the App's readiness refusal, which
+has its own `pendingDeploy` pass. A tip with both `[skip ci]` and `[owed:let-go]` is the way out when a job stays missing.
+
+**Limits.**
+
+- Until the refusal ends, every run tries that pipeline again, the daily timer run too. A later push of documents can therefore
+  roll the fleet, as after a red run.
+- The first run of a branch has no comparison commit to keep. It saves its own commit, because without one no later run could
+  start. The refused pipeline is then not selected again, and an `[owed]` line says so and names the cure, a build tag.
+- A pipeline that only a build tag, a fixed mode, `FORCE_COMMIT`, the `pendingDeploy` pass or the automatic Genesis step sent is not
+  selected again, because the range does not ask for it. After a build tag the comparison commit stays for one more run.
+- A selected pipeline whose only change is a build-process input is still not selected again (row 320).
+- A Genesis that failed or was aborted still moves the comparison commit. The third `[owed]` line names it when the range had
+  selected it.
+
+**Evidence.** `baseline-recovery-test.groovy` has the refused Edge deploy in an UNSTABLE run and the next run, which compares the
+range again and asks the filter with the held record. `timer-dispatch.test.mjs` ("the run after a refused Edge deploy") gives a
+record of that shape to the real filter functions, and they send Edge and drop the App.
+
+**Done when** a live run after an UNSTABLE one with a refused deploy or a missing job selects that pipeline again. The fixture that
+this row asked for first is there.

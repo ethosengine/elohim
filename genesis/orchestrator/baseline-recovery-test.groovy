@@ -7,7 +7,7 @@ import org.codehaus.groovy.runtime.InvokerHelper
 def source = new File('Jenkinsfile').text
 def methods = ['checkoutCandidate', 'loadPipelineBaselines', 'analyzeChangeset', 'changeRequestBase', 'commitPresent', 'archivePipelineBaselines',
                'autoModeAnalyze', 'applyAlreadyBuiltFilter', 'runBuildGraph', 'maintainBuildStateContinuity', 'noteSkippedRange',
-               'previousRunCommit', 'owedRange', 'noteOwedCut', 'noteHeldCut', 'notePassedCut', 'rangeNames', 'undelivered',
+               'previousRunCommit', 'owedRange', 'noteOwedCut', 'noteHeldCut', 'notePassedCut', 'rangeNames', 'undelivered', 'refusedInRange', 'holdBarrierConsumers',
                'runClassFor', 'gateOnlyRun', 'rangeCutShort', 'recordPipelineResult', 'recordGenesisResult', 'buildCiSummary',
                'triggerPipeline', 'runClassBelowDeploy']
 // A one-line method also brings the method after it; that one is not called here.
@@ -541,8 +541,8 @@ def done = [elohim: head, 'elohim-edge': head]
         assert !holds.state.messages.any { it.contains('the cut moves past') }
     }
 }
-// A green run still moves the cut when a tag or a fixed mode left selected work out, and an UNSTABLE one
-// when a pipeline delivered nothing. That work is lost, so the log names it. An ordinary green run,
+// A green run still moves the cut when a tag or a fixed mode left selected work out, and so does an UNSTABLE one
+// without a refusal or a missing job. That work is lost, so the log names it. An ordinary green run,
 // a rerun of the same commit and a skip tip over tagged commits have nothing to say.
 [[[RANGE_PIPELINES: 'elohim-edge=build,elohim=build', PIPELINES_TO_RUN: 'elohim-edge', EDGE_VALIDATE_ONLY_FROM_TAG: 'true'], ['elohim-edge': head], null, base, 'delivered: elohim-edge, elohim'],
  [[RANGE_PIPELINES: 'elohim=build', PIPELINES_TO_RUN: 'elohim-edge', EDGE_VALIDATE_ONLY_FROM_TAG: 'true'], ['elohim-edge': head], null, base, 'delivered: elohim'],
@@ -564,8 +564,107 @@ def done = [elohim: head, 'elohim-edge': head]
     assert lines.size() == (says ? 1 : 0): "${flags} ${lines}"
     assert !says || (lines[0].contains('the cut moves past 60b3e157..1351b119, and no later run compares it again') && lines[0].endsWith(says)): lines
 }
+// Row 322. A selected pipeline whose deploy was refused, whose job is missing or whose record the barrier put back
+// delivered nothing, so an UNSTABLE run keeps the cut it loaded. The answers go through the production handlers.
+def oldEdge = 'a' * 40
+def ordinary = [success: true, unstable: true, result: 'UNSTABLE', duration: 1000]
+def refusal = ordinary + [deployRefused: true]
+def missingJob = [success: true, skipped: true, result: 'NOT_PROVISIONED', error: 'No item named elohim-edge found']
+def greenRun = [success: true, unstable: false, result: 'SUCCESS', duration: 1000]
+// The App's archived intent makes the same UNSTABLE a readiness refusal; its own pass sends it again.
+def readiness = ordinary + [readiness: true]
+// Sends the answers through the handlers as one level does, then runs post. `cut` is what the run loaded.
+def settleRun = { Map flags, Map answers, String cut = base ->
+    def run = fixture(43, [(42): full])
+    run.build.previousCompletedBuild.buildVariables = [GIT_COMMIT_FULL: base]
+    def before = full + ['elohim-edge': oldEdge, elohim: oldEdge]
+    if (cut) { before.__global__ = cut } else { before.remove('__global__') }
+    run.env.putAll([GIT_COMMIT_FULL: head, LOADED_GLOBAL_BASELINE: cut ?: '', PIPELINE_BASELINES: JsonOutput.toJson(before)] + flags)
+    def vars = run.script.binding
+    vars.setVariable('BARRIER_PAIRS', ['elohim-holochain': 'elohim-edge'])
+    vars.setVariable('unstable', { message -> run.build.result = 'UNSTABLE' })
+    vars.setVariable('readinessRefusal', { name, result -> result.readiness ? [intentCid: 'x', commit: head] : null })
+    def records = [:] + before
+    def results = answers.collectEntries { name, answer -> [(name): [:] + answer] }
+    results.each { name, answer -> run.script.recordPipelineResult(name, answer, records) }
+    run.script.holdBarrierConsumers(results.keySet().toList(), results, records)
+    run.env.BUILD_RESULTS = JsonOutput.toJson(results)
+    run.env.PIPELINE_BASELINES = JsonOutput.toJson(records)
+    if (results.values().any { it.unstable || it.skipped }) run.build.result = 'UNSTABLE'
+    run.script.archivePipelineBaselines('post')
+    run
+}
+def both = [RANGE_PIPELINES: 'elohim-edge=build,elohim=build,elohim-holochain=build', PIPELINES_TO_RUN: 'elohim-holochain,elohim-edge,elohim']
+[['refused deploy', both, ['elohim-edge': refusal, elohim: greenRun], 'elohim-edge'],
+ ['missing job', both, ['elohim-edge': missingJob, elohim: greenRun], 'elohim-edge'],
+ ['two at once', both, ['elohim-edge': refusal, elohim: missingJob], 'elohim-edge, elohim'],
+ ['App publish refused', both, ['elohim-edge': greenRun, elohim: refusal], 'elohim'],
+ // Edge ended UNSTABLE before its deploy stage could say so; only the producer's verdict tells.
+ ['barrier', both, ['elohim-holochain': ordinary, 'elohim-edge': ordinary + [barrierRun: 'dna#1'], elohim: greenRun], 'elohim-edge'],
+ ['deploy-only refused', both + [DEPLOY_ONLY_FROM_TAG: 'true'], ['elohim-edge': refusal], 'elohim-edge'],
+ // Delivered, or somebody else's to send again: the cut moves.
+ ['tests unstable', both, ['elohim-edge': ordinary, elohim: ordinary], null],
+ ['green barrier', both, ['elohim-holochain': greenRun, 'elohim-edge': ordinary + [barrierRun: 'dna#1'], elohim: greenRun], null],
+ ['App not ready', both, ['elohim-edge': greenRun, elohim: readiness], null],
+ // Not the range's own work: the same range would not select it.
+ ['fixed mode', [PIPELINES_TO_RUN: 'elohim-edge'], ['elohim-edge': refusal], null],
+ ['pending pass', [RANGE_PIPELINES: 'none', PIPELINES_TO_RUN: 'elohim', PENDING_DEPLOY_DISPATCH: 'elohim'], [elohim: refusal], null],
+ ['green validate-only', both + [EDGE_VALIDATE_ONLY_FROM_TAG: 'true'], ['elohim-edge': greenRun], null]].each { at, flags, answers, waits ->
+    def run = settleRun(flags, answers)
+    def saved = run.state.published.last()
+    assert saved.__global__ == (waits ? base : head): at
+    assert run.state.messages.any { it.contains('[owed] held for the next run: 60b3e157..1351b119') } == !!waits: at
+    assert run.state.messages.any { it.contains("nothing delivered for ${waits} ") } == !!waits: at
+    assert !waits || !run.state.messages.any { it.contains('the cut moves past') }: at
+    if (at == 'App not ready') assert saved.__pendingDeploy__ && saved.elohim == oldEdge
+}
+// The Done-when: Edge was refused, everything else went green. The next run accepts the checkpoint of the UNSTABLE
+// run, compares the whole range again, and hands the filter a record that only lets it drop the finished App. What
+// the filter answers to exactly this record is in timer-dispatch.test.mjs ('row 322').
+def refusedRun = settleRun(both, ['elohim-edge': refusal, elohim: greenRun])
+def nextAfter = { int number, String cut ->
+    def next = fixture(number, [(43): refusedRun.state.published.last()], '', [(cut): 'elohim/elohim-storage/src/lib.rs\ndoc.md'])
+    next.build.previousCompletedBuild.result = 'UNSTABLE'
+    next.build.previousCompletedBuild.buildVariables = [LOADED_GLOBAL_BASELINE: base, GIT_COMMIT_FULL: head]
+    next.env.GIT_COMMIT_FULL = 'c' * 40
+    next
+}
+def secondTry = nextAfter(44, base)
+assert secondTry.script.autoModeAnalyze().changedFiles == ['elohim/elohim-storage/src/lib.rs', 'doc.md']
+assert secondTry.state.copies == [43] && secondTry.env.LOADED_GLOBAL_BASELINE == base
+assert secondTry.state.messages.any { it.contains('[owed] earlier runs left 60b3e157..1351b119 unsettled') }
+def question = [:]
+secondTry.script.binding.setVariable('writeJSON', { Map opts -> question = opts.json })
+secondTry.script.binding.setVariable('sh', { options -> 1 }) // the filter is Node; this side checks what it is asked
+assert secondTry.script.applyAlreadyBuiltFilter(['elohim-edge', 'elohim']) == ['elohim-edge', 'elohim']
+assert question.headSha == 'c' * 40
+assert ['__global__', 'elohim-edge', 'elohim'].collect { question.baselines[it] } == [base, oldEdge, head]
+// A person's way out when the job stays missing: the skip tip alone keeps the range, the word lets it go.
+[['docs [skip ci]', base], ['docs [skip ci] [owed:let-go]', 'c' * 40]].each { message, expected ->
+    def out = nextAfter(44, base)
+    out.env.SKIP_CI = 'true'
+    out.state.untagged = '0'
+    out.script.noteSkippedRange(message)
+    out.script.archivePipelineBaselines('post')
+    assert out.state.published.last().__global__ == expected: message
+}
+// A first run loaded no cut. Without one in its checkpoint no later run could start, so it saves its own commit and
+// says what that costs.
+def firstRefused = settleRun(both, ['elohim-edge': refusal, elohim: greenRun], null)
+assert firstRefused.state.published.last().__global__ == head
+assert firstRefused.state.messages.any { it.contains('[owed] elohim-edge delivered nothing, and this run loaded no cut that it could hold') }
+assert fixture(44, [(43): firstRefused.state.published.last()]).script.loadPipelineBaselines().__global__ == head
+// With no per-pipeline record at all, the held checkpoint still carries the marker that the next run asks for.
+def bare = fixture(3, [(2): [__global__: base, __emptyPipelineBaseline__: base]])
+bare.env.putAll([GIT_COMMIT_FULL: head, LOADED_GLOBAL_BASELINE: base, RANGE_PIPELINES: 'elohim-edge=build', PIPELINES_TO_RUN: 'elohim-edge',
+                 PIPELINE_BASELINES: JsonOutput.toJson([__global__: base]), BUILD_RESULTS: JsonOutput.toJson(['elohim-edge': missingJob])])
+bare.build.result = 'UNSTABLE'
+bare.script.archivePipelineBaselines('post')
+def afterBare = fixture(4, [(3): bare.state.published.last()])
+afterBare.build.previousCompletedBuild.result = 'UNSTABLE'
+assert afterBare.script.loadPipelineBaselines().__global__ == base
 // Genesis has its own result handler. A job that Jenkins does not have delivered nothing: it gets no record at
-// this commit, the run turns UNSTABLE, and the line that says the cut moves on names it.
+// this commit, the run turns UNSTABLE, and the cut stays, so the next run selects it again (row 322).
 assert source.count('v?.unstable || v?.skipped }') == 2: 'the console list leaves out what the count holds'
 String counts = source.readLines().findAll { it =~ /^ +def (successCount|unstableCount) = results\.count / }.join('\n')
 [['missing', base, 'UNSTABLE'], ['SUCCESS', head, null], ['UNSTABLE', head, null], ['ABORTED', base, null], ['FAILURE', base, 'UNSTABLE']]
@@ -606,9 +705,12 @@ String counts = source.readLines().findAll { it =~ /^ +def (successCount|unstabl
     assert seeds.state.messages.any { it.contains('elohim-genesis: SUCCESS') } == (record == head): answer
     assert seeds.state.messages.any { it.contains('elohim-genesis') && it.contains('Jenkins multibranch job missing') } == (answer == 'missing')
     seeds.env.PIPELINE_BASELINES = JsonOutput.toJson(recorded)
+    seeds.env.BUILD_RESULTS = JsonOutput.toJson(results)
     seeds.script.archivePipelineBaselines('post')
-    assert seeds.state.published.last().__global__ == head
-    assert seeds.state.messages.any { it.contains('the cut moves past') && it.endsWith('not delivered: elohim-genesis') } == (record != head): answer
+    // A missing job is waited for: the cut stays. A Genesis that ran and failed, or was aborted, still lets it go.
+    assert seeds.state.published.last().__global__ == (answer == 'missing' ? base : head): answer
+    assert seeds.state.messages.any { it.contains('the cut moves past') && it.endsWith('not delivered: elohim-genesis') } == (answer in ['ABORTED', 'FAILURE']): answer
+    assert seeds.state.messages.any { it.contains('[owed] held for the next run') && it.endsWith('not delivered: elohim-genesis') } == (answer == 'missing'): answer
 }
 assert source.contains("results['elohim-genesis'] = genesisResult\n\n                            recordGenesisResult(genesisResult, pipelineBaselines)\n")
 def settled = fixture(43, [(42): full])
