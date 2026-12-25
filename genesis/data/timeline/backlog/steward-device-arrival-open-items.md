@@ -5966,6 +5966,11 @@ on the fixed one. When `cargo`, `rustc`, `cc` or `ld` is missing there, the gate
 | `epr`, after | `kdh2huriylum` | `kdh2huriylum` |
 | `bin-launch`, before | `zkoymi3nm6bi` | `57bgnik6szuq` |
 | `bin-launch`, after | `vmnp5ecejrbi` | `vmnp5ecejrbi` |
+| `ark`, before | `z3ir36yt6kq4` | `rhsxx5qgvo6m` |
+| `ark`, after | `jfz42okuhkza` | `jfz42okuhkza` |
+
+For `epr` and `bin-launch` the producer script itself ran, with its two writing calls stubbed. For `ark` only `describe` and `key`
+ran, by hand, with that script's arguments; ark was not built.
 
 A build made under the session's PATH was still fresh for cargo under the fixed one (0.31 s), so the change costs no rebuild.
 
