@@ -195,7 +195,7 @@
     },
     "genesis/orchestrator/gate-fence-scope.mjs": {
       "mode": "100644",
-      "sha256": "1c5d3257b7d7e8167c404100a453bc03bc92a03511cdfbfa598e41d033071d55",
+      "sha256": "94b7999adf56622aa83f0b7ddd14c07369a1d4be170eb6889a751370b0aa9e75",
       "site": "relative runtime import from the shared gate bootstrap"
     },
     "genesis/orchestrator/gate-governance-paths.mjs": {
