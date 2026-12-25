@@ -46,7 +46,9 @@ Feature: A device carries a sibling's gate miss unattended, under its steward's 
   - The ACKNOWLEDGE SETTING is part of the rules that all of Matthew's devices share. It says what a carry
     needs besides a grant. Set to "grant", as it is now, the carrier asks nobody, tells each moored session,
     and stops the gate when the grant ends. Set to "session", the carrier waits 120 seconds for a live
-    session to acknowledge the carry, and with none it declines the carry as "unanswered".
+    session to acknowledge the carry, and with none it declines the carry as "unanswered". A run that a
+    session acknowledged may finish after the grant has ended, unless it uses the household, but no lander
+    reuses a verdict recorded after that end.
   - A session's MAIN CONVERSATION is the one Matthew types into; a HELPER AGENT is another agent that
     session starts to do part of its work, and it does not talk with him directly.
   - A FEEDBACK ITEM is a record addressed to a person, kept on the device, that the next session to open
@@ -68,8 +70,10 @@ Feature: A device carries a sibling's gate miss unattended, under its steward's 
     kept on the carrying device, that a grant in Matthew's name failed that check; it names the session that
     recorded the grant.
   - The HOUSEHOLD of a device is the set of Matthew's running peers there that checks can be made against.
-    One user holds it at a time. A person's session on that device goes before a carried run, because the
-    device is there for the people who work on it.
+    Holding it is exclusive: a carried run borrows it, and gives it back when a person's session on that
+    device asks for it, because the device is there for the people who work on it.
+  - Each device has a setting for whose verdicts its landings reuse. Set to reuse only GRANTED RUNS, it asks
+    for every carried verdict whether a grant covered the run, and runs the gate itself when none did.
 
   Background:
     Given two standing devices of Matthew, "laptop" and "workstation"
@@ -189,8 +193,8 @@ Feature: A device carries a sibling's gate miss unattended, under its steward's 
     And no carrier takes the household again before that session has had it, has ended, or five minutes have passed
 
   Scenario: a lander does not reuse a verdict whose grant expired before the verdict was finished
-    Given the carrier on "workstation" started a carry under a grant that expired before the gate finished
-    And the carrier let the run finish, because the answering session had agreed to it, and recorded its verdict after the expiry
+    Given the acknowledge setting is "session", and the answering session acknowledged a carry on "workstation"
+    And its grant expired before the gate finished, so the verdict was recorded after the expiry
     When "laptop" lands the branch and finds that carried verdict
     Then the lander does not reuse it
     And the reason it gives is that the grant was not valid when the verdict was recorded
