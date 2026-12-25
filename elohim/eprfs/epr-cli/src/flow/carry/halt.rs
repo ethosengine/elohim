@@ -1304,7 +1304,8 @@ struct Standing {
     devices: Vec<Reception>,
 }
 
-/// One doubt that a person accepted, and that the device itself has not answered since.
+/// One doubt that a person accepted and that nothing the device said has ended since. An unmarked device
+/// is not asked, so it can stay here while the device is on.
 #[derive(Debug, Serialize)]
 struct OnAPersonsWord {
     device: String,
@@ -1422,8 +1423,8 @@ pub(in crate::flow) fn run_halts(args: &[String]) -> FlowResult<ExitCode> {
     print_not_admitted(&answer.not_admitted);
     for accepted in &answer.accepted {
         println!(
-            "a person at this device accepted the doubt about {} at {}: {} ({}). That device has not \
-             answered since",
+            "a person at this device accepted the doubt about {} at {}: {} ({}). This rests on that \
+             person's word and not on that device's",
             accepted.device,
             accepted.at.as_deref().unwrap_or("an unstated time"),
             accepted.why.as_deref().unwrap_or("its record is gone from the log"),

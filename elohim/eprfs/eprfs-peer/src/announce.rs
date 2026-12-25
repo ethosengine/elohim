@@ -326,15 +326,23 @@ impl Channel {
     pub(crate) fn accept_doubt(&mut self, shown: &ShownDoubt, event: String) {
         let ShownDoubt { device, doubt, .. } = shown;
         self.unmark(device);
-        let records = doubt.has_records();
-        let accepted = &mut self.table.channel.accepted;
-        accepted.insert(device.clone(), AcceptedDoubt { event, records });
+        let channel = &mut self.table.channel;
+        let accepted = &mut channel.accepted;
+        accepted.insert(device.clone(), AcceptedDoubt { event });
+        if doubt.has_records() {
+            channel.to_list_whole.insert(device.clone());
+        }
         if let Some(nacks) = self.table.nacks.get_mut(device) {
             nacks.refused.retain(|cid| !doubt.refused.contains(cid));
             nacks
                 .quarantined
                 .retain(|cid| !doubt.quarantined.contains(cid));
         }
+    }
+
+    /// A fold that listed all that `device` offers ended well.
+    pub(crate) fn listed_whole(&mut self, device: &str) {
+        self.table.channel.to_list_whole.remove(device);
     }
 
     /// Take away `device`'s mark, and the root that is missing here with it.

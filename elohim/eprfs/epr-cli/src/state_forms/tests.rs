@@ -675,6 +675,7 @@ fn head_table() -> Vec<u8> {
                 doubts: BTreeMap::new(),
                 another_root: BTreeMap::new(),
                 accepted: BTreeMap::new(),
+                to_list_whole: BTreeSet::new(),
             },
         };
         let dir = private_dir();
@@ -721,10 +722,8 @@ fn a_head_table_with_the_list_of_unsettled_devices_is_still_read() {
         ("unsettled", json!(["did:key:other"])),
         ("run", json!("a run")),
         ("doubts", json!({"did:key:other": 2})),
-        (
-            "accepted",
-            json!({"did:key:other": {"event": "a record", "records": true}}),
-        ),
+        ("accepted", json!({"did:key:other": {"event": "a record"}})),
+        ("to_list_whole", json!(["did:key:other"])),
         ("a field from a later epr", json!(["did:key:other"])),
     ] {
         assert_eq!(sample["channel"].get(field), None);

@@ -799,8 +799,7 @@ impl PeerDaemon {
         };
         // Records that a person accepted are looked for again, also when the daemon stopped before the
         // device was next heard.
-        let accepted = table.channel.accepted.iter();
-        relist.extend(accepted.filter(|(_, a)| a.records).map(|(d, _)| d.clone()));
+        relist.extend(table.channel.to_list_whole.iter().cloned());
         let mut own_lost = false;
         relist.extend(siblings_not_covered(&flow, &table, &mut own_lost));
         let stats = Arc::new(RunStats::default());
@@ -3552,6 +3551,7 @@ impl Run {
                 if report.complete {
                     if relisted && rules_digest == self.config.rules.digest() {
                         self.relist.remove(&head.device);
+                        self.channel.listed_whole(&head.device);
                     }
                     if let (Some(sink), Some(bytes)) =
                         (&self.config.binding.sink, report.binding.as_deref())

@@ -29,7 +29,9 @@
 //!                "projection_failures", "last_projection_error", "fold_failures",
 //!                "fold_failures_ours", "fold_failures_invalid", "last_fold_failure",
 //!                "oversized_events", "over_budget_folds",
-//!                "event_lists": { "<did>": { "events", "bytes", "limit", "at", "pace" } } }
+//!                "event_lists": { "<did>": { "events", "bytes", "limit", "at", "pace" } },
+//!                "run", "doubts": {"<did>": count}, "another_root": {"<did>": root},
+//!                "accepted": { "<did>": { "event" } }, "to_list_whole": ["<did>"] }
 //! }
 //! ```
 //!
@@ -57,10 +59,12 @@
 //! The daemon takes a device out only when it answers a direct question that the recorded root is
 //! its latest, or when a person accepts the doubt (`epr flow accept-doubt`). A table without the
 //! field was written by a daemon that does not know this rule, and says nothing about any device. An
-//! older epr ignores the field and drops it when it saves. The same holds for four more fields: `run`
+//! older epr ignores the field and drops it when it saves. The same holds for five more fields: `run`
 //! and `doubts` say which doubt a person was shown, `another_root` which root is missing here, and
-//! `accepted` where a person's word stands in for a device's. Without `run` no doubt can be accepted,
-//! and none of the four takes a mark away.
+//! `accepted` where a person's word stands in for a device's. `to_list_whole` names the devices of
+//! which a person accepted records: each is listed whole once more, also after a restart. Without `run`
+//! no doubt can be accepted, and none of the five takes a mark away. An older epr that saves the table
+//! drops `parts_unread` too, so the next newer daemon marks every recorded device and lists it whole.
 //! `dropped` counts heads refused: from a device not admitted, failing their signature, with a
 //! lower `seq` than the last folded (rollback), the same `seq` again (replay), or not decoding.
 //! `channel.parts_unread` names the devices whose recorded root an epr that reads no `channel/parts`
@@ -336,6 +340,11 @@ pub struct ChannelCounters {
     /// folded whole, or says itself that its recorded root is its latest.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub accepted: BTreeMap<String, AcceptedDoubt>,
+    /// The devices of which a person accepted refused or quarantined records. What each offers is
+    /// listed whole at its next head, so that a record that is still refused comes back. Only a whole
+    /// fold that did so takes the device out: no answer, no new doubt and no fold that failed does.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub to_list_whole: BTreeSet<String>,
     /// Projections of the channel tree that failed. While failing, the last good root is still
     /// announced and nothing new crosses.
     pub projection_failures: u64,
@@ -375,9 +384,6 @@ pub struct ChannelCounters {
 pub struct AcceptedDoubt {
     /// The CID of the record of it in this device's flow log ([`crate::DOUBT_ACCEPTED`]).
     pub event: String,
-    /// Whether refused or quarantined records were accepted. What the device offers is then listed
-    /// whole at its next head.
-    pub records: bool,
 }
 
 /// Which side of the fold boundary caused a failure.

@@ -3703,10 +3703,47 @@ impl ByHand {
     }
 }
 
+/// Gives the config of A's daemon beside its siblings: the same at each start.
+type Config = Box<dyn Fn(&Side, &[ByHand; 2]) -> PeerConfig>;
+
 /// A's daemon with siblings B and C moved by hand. `prepare` gives A the state it starts with.
 async fn with_siblings_by_hand(
     prepare: impl FnOnce(&Side, &[ByHand; 2]),
 ) -> (Side, PeerDaemon, [ByHand; 2]) {
+    let (side, mut siblings, config) = siblings_by_hand().await;
+    prepare(&side, &siblings);
+    let daemon = started(config(&side, &siblings), &mut siblings).await;
+    (side, daemon, siblings)
+}
+
+/// A daemon of `cfg`, and `siblings` on its topic.
+async fn started(cfg: PeerConfig, siblings: &mut [ByHand; 2]) -> PeerDaemon {
+    let (id, topic) = (cfg.key.node_id(), eprfs_peer::topic_for(&cfg.chain_root));
+    let daemon = PeerDaemon::start(cfg).await.expect("A starts");
+    for sibling in siblings {
+        let (sender, mut receiver) = sibling
+            .gossip
+            .subscribe(topic, vec![id])
+            .await
+            .expect("joins")
+            .split();
+        tokio::time::timeout(WITHIN, async {
+            while !receiver.neighbors().any(|node| node == id) {
+                receiver
+                    .next()
+                    .await
+                    .expect("the topic stays open")
+                    .expect("an event");
+            }
+        })
+        .await
+        .expect("A is a neighbour");
+        sibling.topic = Some((sender, receiver));
+    }
+    daemon
+}
+
+async fn siblings_by_hand() -> (Side, [ByHand; 2], Config) {
     let a = device("DeviceA", 1);
     let key_dir = tempfile::tempdir().expect("A key dir");
     let key_a = load_key(key_dir.path());
@@ -3786,35 +3823,16 @@ async fn with_siblings_by_hand(
             _key: dir,
         });
     }
-    let Ok(mut by_hand): Result<[ByHand; 2], _> = by_hand.try_into() else {
+    let Ok(by_hand): Result<[ByHand; 2], _> = by_hand.try_into() else {
         panic!("two siblings");
     };
     let side = Side::new(&rows);
-    prepare(&side, &by_hand);
-    let devices = [&a, &by_hand[0].device, &by_hand[1].device];
-    let cfg = config(&a, &a.did, key_a, &side, &devices, addrs, local(port));
-    let daemon = PeerDaemon::start(cfg).await.expect("A starts");
-    for sibling in &mut by_hand {
-        let (sender, mut receiver) = sibling
-            .gossip
-            .subscribe(eprfs_peer::topic_for(&a.did), vec![id_a])
-            .await
-            .expect("joins")
-            .split();
-        tokio::time::timeout(WITHIN, async {
-            while !receiver.neighbors().any(|node| node == id_a) {
-                receiver
-                    .next()
-                    .await
-                    .expect("the topic stays open")
-                    .expect("an event");
-            }
-        })
-        .await
-        .expect("A is a neighbour");
-        sibling.topic = Some((sender, receiver));
-    }
-    (side, daemon, by_hand)
+    let config = move |side: &Side, siblings: &[ByHand; 2]| {
+        let devices = [&a, &siblings[0].device, &siblings[1].device];
+        let key = load_key(key_dir.path());
+        config(&a, &a.did, key, side, &devices, addrs.clone(), local(port))
+    };
+    (side, by_hand, Box::new(config))
 }
 
 async fn heard_whole(a: &Side, sibling: &ByHand, seq: u64) {
@@ -4166,34 +4184,93 @@ async fn an_accepted_record_is_back_when_the_device_repeats_its_root() {
     daemon.shutdown().await;
 }
 
-/// The daemon stopped after a record was accepted and before the device was next heard.
-#[tokio::test(flavor = "multi_thread")]
-async fn an_accepted_record_is_back_after_a_restart_too() {
+/// A person accepted a record of B's that A refused, and then B said `said` or, when that is a head
+/// that cannot be folded, `announced` it. A stops before it has listed B whole. The record is back all
+/// the same when B next repeats its root.
+async fn an_accepted_record_is_back_after_a_restart(
+    said: impl FnOnce(&eprfs_core::BlobCid) -> (u64, eprfs_core::BlobCid),
+    announced: bool,
+) {
+    let (a, mut siblings, config) = siblings_by_hand().await;
+    let daemon = started(config(&a, &siblings), &mut siblings).await;
+    let b = &siblings[0];
+    let did = b.device.did.clone();
     let verdict = event_with("gate-verdict@1", "verdict", Vec::new());
-    let (a, daemon, [b, c]) = with_siblings_by_hand(|a, siblings| {
-        for (sibling, records) in siblings.iter().zip([true, false]) {
-            sibling.checkout.append(verdict.clone());
-            recorded(a, sibling, false);
-            sibling.desk.answer(Reply::Refuse);
-            let mut table = a.table();
-            let event = "its record".into();
-            let accepted = eprfs_peer::AcceptedDoubt { event, records };
-            let did = sibling.device.did.clone();
-            table.channel.accepted.insert(did, accepted);
-            table.save(a.state.path()).unwrap();
-        }
-    })
-    .await;
-    for (sibling, back) in [(&b, true), (&c, false)] {
-        sibling.says(2, &sibling.root()).await;
-        heard_whole(&a, sibling, 2).await;
-        assert_eq!(is_marked(&a, sibling), back);
+    let verdict = b.checkout.append(verdict).to_string();
+    let root = b.root();
+    let refused = || {
         let table = a.table();
-        let did = &sibling.device.did;
-        assert_eq!(table.nacks.contains_key(did), back);
-        assert_eq!(table.channel.accepted.contains_key(did), !back);
+        let nacks = table.nacks.get(&did);
+        nacks.is_some_and(|nacks| nacks.refused.contains(&verdict))
+    };
+    b.desk.answer(Reply::Refuse);
+    b.says(5, &root).await;
+    heard_whole(&a, b, 5).await;
+    let (seq, named) = said(&root);
+    if !announced {
+        // B is asked again after the fold, and the question is out while the person accepts.
+        let asked = b.desk.asked();
+        b.desk.release(0);
+        b.answers(seq, &named);
+        eventually("the question is out", || b.desk.asked() > asked).await;
     }
+    assert!(refused());
+    assert_eq!(accept(&a, &did).await, None);
+    assert!(a.table().channel.accepted.contains_key(&did));
+    let failures = a.table().channel.fold_failures;
+    b.desk.release(usize::MAX);
+    if announced {
+        b.says(seq, &named).await;
+        eventually("the fold fails", || {
+            a.table().channel.fold_failures > failures
+        })
+        .await;
+    }
+    if named == root {
+        // B's word settles nothing while B is still to be listed whole.
+        a_moment().await;
+        assert!(a.table().channel.accepted.contains_key(&did));
+    } else {
+        eventually("that ends the acceptance", || {
+            a.table().channel.accepted.is_empty()
+        })
+        .await;
+    }
+    assert_eq!(is_marked(&a, b), named != root);
+    assert!(!refused());
+    b.desk.answer(Reply::Refuse);
+    if named != root && !announced {
+        // Now only the mark is accepted.
+        assert_eq!(accept(&a, &did).await, None);
+    }
+    let to_list_whole = || a.table().channel.to_list_whole;
+    assert_eq!(to_list_whole(), [did.clone()].into());
+
     daemon.shutdown().await;
+    let daemon = started(config(&a, &siblings), &mut siblings).await;
+    let b = &siblings[0];
+    assert!(!refused());
+    b.says(9, &root).await;
+    heard_whole(&a, b, 9).await;
+    assert!(refused() && is_marked(&a, b));
+    assert_eq!(to_list_whole(), Default::default());
+    daemon.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_accepted_record_is_back_though_the_device_confirmed_its_root_before_a_restart() {
+    an_accepted_record_is_back_after_a_restart(|root| (5, root.clone()), false).await;
+}
+
+/// The answer names another root with a lower number, so it marks B and is not folded.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_accepted_record_is_back_though_there_was_a_new_doubt_before_a_restart() {
+    an_accepted_record_is_back_after_a_restart(|_| (3, unserved("another")), false).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_accepted_record_is_back_though_a_fold_failed_before_a_restart() {
+    an_accepted_record_is_back_after_a_restart(|_| (6, unserved("another")), true).await;
 }
 
 /// A question to B was out when a person accepted the doubt. B's answer then stands in for that word.

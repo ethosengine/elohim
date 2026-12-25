@@ -1314,8 +1314,10 @@ fn a_stop_lost_from_the_middle_of_a_log_leaves_both_devices_in_doubt() {
         ] {
             let (exit, halts) = device.halts();
             assert_eq!(exit, 1, "replaced: {replaced}: {halts:#}");
-            assert_eq!(halts["unknown"][0]["device"], about, "{halts:#}");
-            assert!(text(&halts["unknown"][0], "cause").contains(cause));
+            // A may be in doubt about B as well while B has more to say.
+            let mut unknown = halts["unknown"].as_array().unwrap().iter();
+            let named = |one: &Value| one["device"] == about && text(one, "cause").contains(cause);
+            assert!(unknown.any(named), "{halts:#}");
         }
     }
 }
