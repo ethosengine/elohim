@@ -134,6 +134,11 @@ const OID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const NAMES = ['worktree', 'remote', 'lander', 'grant', 'predecessor', 'candidate'];
 /** How a line of our own hook begins. */
 export const SAID = '[landing-push] ';
+/** Whether what was heard ends inside the last word of our own hook, and that word can have been its yes. */
+const cutShort = heard => {
+  const last = heard.slice(heard.lastIndexOf('\n') + 1);
+  return last !== '' && (SAID.startsWith(last) || (last.startsWith(SAID) && !last.startsWith(`${SAID}no: `)));
+};
 export const tail = text => String(text ?? '').trim().split('\n').filter(Boolean).slice(-3).join(' | ').slice(0, 600);
 
 /** The signals that end a run, and the exit of a program that one of them ended. */
@@ -743,7 +748,7 @@ export async function land({ root, worktree, remote, lander, grant, predecessor,
     if (has) {
       leave = false;
       const ours = push.err.includes(`${SAID}yes ${yes}\n`);
-      const heard = push.err.includes(`\n${SAID}`);
+      const heard = push.err.includes(`\n${SAID}`) && !cutShort(push.err);
       const refusedHere = push.status !== 0 && heard && !ours;
       // A no that came after the last yes, and before a timed question. brit may have waited for others in between.
       if (!late && !refusedHere) late = await barred(asked, 'a person has to know that it did', AbortSignal.timeout(60_000));
@@ -758,7 +763,8 @@ export async function land({ root, worktree, remote, lander, grant, predecessor,
       return ours ? end('landed', missed, further()) : end('ungated', 'the push went through, and our own hook did not say yes: no gate and no last question is known to have run', missed, further());
     }
     const [, noWhy, noCure] = push.err.split('\n').findLast(text => text.startsWith(`${SAID}no: `))?.match(/no: (.*?)(?:\. Next: (.*))?$/) ?? [];
-    const sent = push.err.includes(`${SAID}yes ${yes}\n`);
+    const half = cutShort(push.err);
+    const sent = push.err.includes(`${SAID}yes ${yes}\n`) || half;
     const why = [
       late ? late[0] : stop.aborted ? `The push was ended by ${stop.reason}` : push.status === 0 ? `The push reported success${has === false ? ', but the forge does not have it' : ''}` : noWhy ? `Nothing was pushed: ${noWhy}` : `${sent ? 'brit did not confirm the push' : 'The push did not go through'}: ${tail(push.err || push.out)}`,
       rebased,
@@ -766,7 +772,7 @@ export async function land({ root, worktree, remote, lander, grant, predecessor,
     ].filter(Boolean).join('; ');
     const here = tipHere();
     if (sent && (!answer.forge || answer.forge === predecessor)) {
-      return end('unknown', why, `our own hook had said yes, so the commit can have been sent, and the forge can still take it. dev here is at ${here ?? 'a commit that could not be read'}, and on the forge it is ${answer.forge ? `at ${answer.forge}` : 'not known'}. Wait some minutes and read both again. If the forge is at the predecessor then, and dev here at the candidate: ${late?.[1] || SAME}. Nobody should move dev back here by hand`);
+      return end('unknown', why, `our own hook ${half ? 'was cut off in its last word, which can have been a yes' : 'had said yes'}, so the commit can have been sent, and the forge can still take it. dev here is at ${here ?? 'a commit that could not be read'}, and on the forge it is ${answer.forge ? `at ${answer.forge}` : 'not known'}. Wait some minutes and read both again. If the forge is at the predecessor then, and dev here at the candidate: ${late?.[1] || SAME}. Nobody should move dev back here by hand`);
     }
     if (here !== candidate && !goneOn(here)) return end('unknown', why, `dev here is not at the candidate any more: it is at ${here ?? 'a commit that could not be read'}. Look at it before anything else`);
     return ahead(why, late ? late[1] : stop.aborted ? undefined : noCure);

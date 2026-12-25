@@ -617,6 +617,20 @@ function onPush({ bin, program }, lines) {
   program(join(bin, 'brit'), `#!/bin/bash\ncase " $* " in *' push '*) ${lines};; esac\nexec '${real}' "$@"\n`);
 }
 
+test('a last word of our own hook that is cut off is not taken for a no', async t => {
+  for (const said of ['[landing-push] yes 12', '[landing-push] ', '[landing-pu']) {
+    for (const arrives of [false, true]) {
+      const w = world(t);
+      onPush(w, `${arrives ? `/usr/bin/env git --git-dir='${w.forge}' update-ref ${DEV} ${w.C}; ` : ''}printf '\\n${said}' >&2; exit 1`);
+      const done = await w.go();
+      assert.deepEqual([done.code, done.state, w.tips()], [4, 'unknown', [w.C, arrives ? w.C : w.A]], `${said} ${arrives}: ${done.err}`);
+    }
+  }
+  const w = world(t);
+  onPush(w, `printf '\\n[landing-push] no: the lane is go' >&2; exit 1`);
+  assert.equal((await w.go()).state, 'not-on-forge');
+});
+
 test('a push that ran without our own hook is on the forge and is not called landed', async t => {
   const w = world(t);
   onPush(w, 'set -- "$@" --no-verify');

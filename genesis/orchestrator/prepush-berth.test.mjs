@@ -943,6 +943,28 @@ echo "heard=$PHASE_L_SHA|$PHASE_L_PUSH|$PHASE_L_TARGET|$PHASE_L_TOOL|$PHASE_L_PU
     assert.deepEqual(got, heard, `cut after '${first}'`);
   }
 });
+test("a_push_does_not_go_while_no_agent_has_taken_it_over", async (t) => {
+  const fx = fixture(t),
+    r = await runBlock(fx, {
+      after: `eval "$(declare -f phase_l_handoff | sed '1s/.*/phase_l_handoff_orig ()/')"
+phase_l_handoff() { kill -9 "$PHASE_L_AGENT"; sleep 0.5; phase_l_handoff_orig; }
+echo GATES-RAN; hook_pass`,
+    });
+  assert.equal(r.status, 1, r.out);
+  assert.match(r.out, /REFUSED: the landing agent did not take the push over \(refused agent-exited\)/);
+  assert.doesNotMatch(r.out, /the landing agent releases dev-integration after the transfer/);
+});
+test("a_status_line_counts_once_it_is_whole", async (t) => {
+  const fx = fixture(t),
+    r = await runBounded("bash", ["-c", `${phaseLBlock()}
+PHASE_L_DIR=$PWD PHASE_L_CONSUMED=0 PHASE_L_CW=1 BERTH_TTL_S=5
+sleep 5 & PHASE_L_AGENT=$!
+printf 'say one\\nheld 10' > "$PWD/status"
+{ sleep 1; printf '09.500 3\\n' >> "$PWD/status"; } &
+phase_l_await
+echo "final=$PHASE_L_FINAL|"`], { cwd: fx.dir, timeout: 12000, env: envFor(fx) });
+  assert.match(r.stdout, /^one\nfinal=held 1009\.500 3\|$/m, r.stdout + r.stderr);
+});
 test("a_marker_naming_a_brit_that_is_not_pushing_is_ignored", async (t) => {
   const fx = fixture(t),
     r = await runBlock(fx, {

@@ -1167,6 +1167,7 @@ phase_l_agent() { # dir, session, for whom
   local limit
   limit=$(($(date +%s) + ${PHASE_L_LIMIT_S:-3600}))
   phase_l_agent_watch $((limit + ${PHASE_L_SETTLE_S:-120}))
+  printf 'landing %s\n' "$PHASE_L_SHA" >>"$PHASE_L_STATUS" # the hook lets the push go only after this
   if [ "$PHASE_L_TOOL" = unknown ]; then
     phase_l_agent_observe "$limit"
     return
@@ -1293,8 +1294,10 @@ phase_l_await() { # print the agent's lines until its verdict; PHASE_L_FINAL = t
   while :; do
     alive=1
     kill -0 "$PHASE_L_AGENT" 2>/dev/null || alive=""
-    mapfile -t lines <"$PHASE_L_DIR/status" 2>/dev/null || lines=()
+    mapfile lines <"$PHASE_L_DIR/status" 2>/dev/null || lines=()
     for ((i = PHASE_L_CONSUMED; i < ${#lines[@]}; i++)); do
+      [[ "${lines[i]}" == *$'\n' ]] || break # the agent is still writing it
+      lines[i]=${lines[i]%$'\n'}
       PHASE_L_CONSUMED=$((i + 1))
       case "${lines[i]}" in
         say\ *) printf '%s\n' "${lines[i]#say }" ;;
@@ -1639,6 +1642,11 @@ phase_l_handoff() {
   phase_l_pusher
   printf 'land %s %s %s %s %s\n' "${PHASE_L_LAND_SHA:-none}" "${PHASE_L_PUSH_PID:--}" "$PHASE_L_LAND_TARGET" \
     "$PHASE_L_PUSH_TOOL" "${PHASE_L_PUSH_START:--}" >&"$PHASE_L_FD"
+  # This process holds the FIFO open itself, so a write says nothing of a reader. Without the agent's
+  # own word nobody may be there to keep the lane while the push transfers.
+  phase_l_await
+  [ "$PHASE_L_FINAL" = "landing ${PHASE_L_LAND_SHA:-none}" ] ||
+    phase_l_refuse "[pre-push] REFUSED: the landing agent did not take the push over (${PHASE_L_FINAL}). Your gates are recorded; push again."
   PHASE_L_DONE=handed
   echo "[pre-push] Phase L: dev-integration held $(($(date +%s) - PHASE_L_HELD_AT))s"
   echo "[pre-push] Phase L: landing ${PHASE_L_LAND_SHA:0:12} on ${PHASE_L_BASE:0:12} as a fast-forward; the landing agent releases dev-integration after the transfer (log: $PHASE_L_LOG)"
