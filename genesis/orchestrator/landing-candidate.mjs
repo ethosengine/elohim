@@ -4,7 +4,8 @@
 //
 // A landing offer names its commit and does not carry it. This does, over the forge, on a branch of
 // its own: refs/heads/self/landing-<commit id>. The pre-push hook knows refs/heads/self/ as a
-// hand-over: it runs its seconds checks and no project gate. The branch is no landing and no judgement.
+// hand-over: it runs its seconds checks and no project gate. The branch is no landing and no judgement,
+// so it also asks no other device to run the gates that the hand-over left out (HANDOVER_MISSES=off).
 //
 //   put   on the offering device: publish the commit, and read the branch back.
 //   take  on a judging device: fetch it and keep it under refs/landing/candidate/<commit id>, so that
@@ -42,7 +43,7 @@ const line = text => String(text ?? '').trim().split('\n').filter(Boolean).slice
 export const forgeRef = candidate => `refs/heads/self/landing-${candidate}`;
 export const heldRef = candidate => `refs/landing/candidate/${candidate}`;
 
-export function carryCandidate({ act, root, remote, predecessor, candidate, file, run = britRunner(root) }) {
+export function carryCandidate({ act, root, remote, predecessor, candidate, file, run = britRunner(root, { HANDOVER_MISSES: 'off' }) }) {
   const byFile = ['pack', 'unpack'].includes(act);
   const base = { act, ...(byFile ? { file } : { remote }), predecessor, candidate };
   const stop = why => ({ ...base, state: 'stopped', why });

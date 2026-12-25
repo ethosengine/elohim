@@ -39,8 +39,8 @@ const OID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const line = text => String(text ?? '').trim().split('\n').filter(Boolean).slice(-2).join(' | ').slice(0, 400);
 
 /** `run(args)` answers like spawnSync, and ends brit after one hour. A test passes its own to move the forge between two steps. */
-export function britRunner(root) {
-  const env = { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_NO_REPLACE_OBJECTS: '1' };
+export function britRunner(root, more = {}) {
+  const env = { ...process.env, ...more, GIT_TERMINAL_PROMPT: '0', GIT_NO_REPLACE_OBJECTS: '1' };
   // Set by a hook that calls this, each would aim it at another repository than `root`.
   for (const name of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_INDEX_FILE', 'GIT_OBJECT_DIRECTORY', 'GIT_NAMESPACE']) delete env[name];
   delete env.HUSKY; // With `HUSKY=0` the push hook lets everything through.

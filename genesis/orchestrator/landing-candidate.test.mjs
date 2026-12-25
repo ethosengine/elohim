@@ -1,7 +1,7 @@
 // Every repository here is a throwaway one: an offering device, a judging device and a bare forge.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { carryCandidate, forgeRef, heldRef } from './landing-candidate.mjs';
@@ -27,7 +27,7 @@ function world(t) {
   const own = where => refs(where).filter(ref => !ref.startsWith('refs/remotes/'));
   const go = (act, options = {}) => carryCandidate({ act, root: ['put', 'pack'].includes(act) ? here : there, remote: 'origin', predecessor: A, candidate: C, ...options });
   const setForge = (ref, oid) => git(['update-ref', ref, oid], { cwd: forge });
-  return { A, B, C, S, dir, here, there, forge, refs, own, go, setForge };
+  return { A, B, C, S, dir, here, there, forge, repo, refs, own, go, setForge };
 }
 
 test('a candidate is published once, taken and held, and no branch of either device moves', t => {
@@ -124,6 +124,20 @@ test('a forge that cannot be read and a push that fails stop it', t => {
   const failing = verb => args => args.includes(verb) ? { status: 1, stdout: '', stderr: 'no route' } : britRunner(here)(args);
   assert.match(go('put', { run: failing('refs') }).why, /could not be read: no route/);
   assert.match(go('put', { run: failing('push') }).why, /did not go through: no route; the forge holds no such branch/);
+});
+
+test('the push hook runs, sees the candidate and not the checked-out commit, asks no device for gates, and can refuse', t => {
+  const { B, C, dir, here, go, repo } = world(t);
+  repo.run(['update-ref', 'HEAD', B]);
+  const hooks = join(here, '.git/hooks');
+  const seen = join(dir, 'seen');
+  const hook = end => { mkdirSync(hooks, { recursive: true }); writeFileSync(join(hooks, 'pre-push'), `#!/bin/sh\nread line\necho "$HANDOVER_MISSES $line" > '${seen}'\n${end}\n`); chmodSync(join(hooks, 'pre-push'), 0o755); };
+  hook('echo held by the hook >&2; exit 1');
+  assert.match(go('put').why, /did not go through/);
+  hook('exit 0');
+  assert.equal(go('put').state, 'published');
+  const [misses, , sent, to] = readFileSync(seen, 'utf8').trim().split(' ');
+  assert.deepEqual([misses, sent, to], ['off', C, forgeRef(C)]);
 });
 
 test('short ids, an option in place of a remote, and a candidate equal to its predecessor are refused unread', t => {
