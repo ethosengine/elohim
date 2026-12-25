@@ -1339,9 +1339,9 @@ pub(in crate::flow) fn run_grant_end(args: &[String]) -> FlowResult<ExitCode> {
         None => {
             eprintln!(
                 "warning: no grant known here has the CID `{target}`. The end is recorded, and takes \
-                 effect on each device that knows the grant by it. For a landing grant that is the CID of \
-                 its commitment, or of its record on the device that gave it; the CID of a copy on another \
-                 device ends nothing, nor does a mistyped one"
+                 effect on each device that knows the grant by it. Every device knows it by the CID of its \
+                 commitment, or of its record on the device that gave it. The CID of a copy on another \
+                 device is not known everywhere, and a mistyped one ends nothing"
             );
             named
         }

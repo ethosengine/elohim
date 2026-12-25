@@ -113,4 +113,7 @@ fn an_end_stated_ahead_of_this_clock_counts_from_when_it_was_here() {
 fn an_end_written_here_counts_from_its_own_time() {
     let log = [own("100"), end(&["200"], None), own("150")];
     assert_eq!(ended_at(&log, &grant()), Some(at(200)));
+    // The clock was set back after it was written.
+    let ahead = (Utc::now().timestamp() + 86_400).to_string();
+    assert!(ended_at(&[end(&[&ahead], None)], &grant()).unwrap() <= Utc::now());
 }

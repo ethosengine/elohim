@@ -3633,8 +3633,11 @@ class CarryWatchTest(CarryWatchFixture):
                     "checks": [{"check": check, "passed": False, "basis": "content"}]}
         unreadable = {"status": "failed", "verifiedBound": None,
                       "checks": [{"check": "grant signature verifies", "passed": False, "basis": "unreadable"}]}
+        mixed = lambda check: {**unreadable, "checks": content(check)["checks"] + unreadable["checks"]}
         cases = {
-            "taken back": (61, content("no revocation names the clause"), True),
+            "taken back": (61, content("no revokesClause names the grant clause"), True),
+            "taken back, and a check unread": (61, mixed("no revokesClause names the grant clause"), True),
+            "ran out, and a check unread": (61, mixed("grant has not expired"), False),
             "ran out": (61, content("grant has not expired"), False),
             "one bad read": (61, unreadable, False),
             "still stands": (61, self.verified(), False),

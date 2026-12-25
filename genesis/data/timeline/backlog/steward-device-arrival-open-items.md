@@ -4902,15 +4902,18 @@ path still needs a declaration. This row's title, no key from an observed run, i
 - **What it does.** `admit-verdict` refuses `grant-revoked` for a run that exited at or after the end; one that exited before it still
   counts. `admit-update` refuses every update once this device knows the end, because an update is an act now. A gate that runs under
   the grant is asked about once a minute, stops at the first reading that shows the end, and is recorded as stopped, never as red. A
-  grant that only ran out does not stop an acknowledged run. `just measure` stops waiting when the last grant that covers it is ended.
-- **When an end counts from.** From the time it states, but never later than this device had it: a sibling whose clock is ahead would
-  otherwise leave the grant open. That bound is the first record that this device wrote after the end, or now. An end that states no one
+  grant that only ran out does not stop an acknowledged run, except one that holds the household. `just measure` stops waiting when the last grant that covers it is ended.
+- **When an end counts from.** From the time it states, but never later than the first record that this device wrote after it, or now
+  while there is none: a sibling whose clock is ahead would otherwise leave the grant open. Until that record is there, the end of such a
+  sibling moves with the clock, and a run that exits meanwhile can still count. An end that states no one
   readable time counts from the start.
 - **Known limits.** A device that is off learns of an end at its next exchange. The times are two devices' clocks, so a run that ends within
   their difference can fall on either side. An epr from before this ignores an end of a carry
   grant and honours the grant until it runs out, 24 hours at most, so update every device first. A crash between the revoked clause and
   its end leaves the other devices untold, and nothing notices; `epr flow grant-end` repairs it. An epr built without `peer` writes no
-  end and gives no warning.
+  end and gives no warning. A grant whose Commitment is repaired at the moment its clause is revoked can be left without an end; the same
+  command repairs it. A gate that ignores its stop keeps its claim, as before.
+- **Not part of it.** `admit-update` under one grant can use a green made under another grant that was ended. It could before.
 
 Closes when a grant that is taken back on one device makes `admit-verdict` on another admitted device refuse `grant-revoked` for a run
 that exited after it, before the grant's own expiry, between two running peer daemons.
