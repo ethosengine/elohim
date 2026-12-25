@@ -258,6 +258,7 @@ curl() {
   n="$(grep -c "^$peer false" "$CALLS" || true)"
   if [ "$peer" = one ] && [ "$apply" = false ] && [ "$n" -gt 1 ]; then
     if [ "$n" -le "$((1 + AWAY))" ]; then
+      [ -z "${HANGS:-}" ] || command sleep "$HANGS"
       echo 'curl: (56) Recv failure: Connection reset by peer' >&2
       return 56
     fi
@@ -289,6 +290,17 @@ set -e
 [ "$(grep -c '^sleep 30$' "$CALLS")" -eq 10 ] || fail "the wait for a peer that stays away is not bounded at ten"
 ! grep -q '^two' "$CALLS" || fail "a peer that stayed away did not stop the rollout"
 jq -e '.[0].verdict == "failed-verify"' "$ROOT/gone.json" >/dev/null || fail "a peer that stayed away was not reported"
+
+# One that takes each connection and hangs is given up by the clock, before its tries run out.
+: > "$CALLS"
+set +e
+AWAY=99 HANGS=1 RETURN_WAIT_LIMIT_SECS=2 bash "$DRIVER" --happ "$HAPP" --peers one=http://one,two=http://two --apply --json > "$ROOT/hangs.json" 2>/dev/null
+rc=$?
+set -e
+[ "$rc" -eq 1 ] || fail "a peer that hangs returned $rc, expected 1"
+waits="$(grep -c '^sleep 30$' "$CALLS")"
+[ "$waits" -ge 1 ] && [ "$waits" -le 2 ] || fail "a peer that hangs was asked again $waits times past the clock limit"
+! grep -q '^two' "$CALLS" || fail "a peer that hangs did not stop the rollout"
 
 echo 'fleet-coordswap: a returning peer, a second look after the next pass, large report, role-error refusal, first-peer stop, clean apply, all-apps, and stranded hosted apps passed'
 

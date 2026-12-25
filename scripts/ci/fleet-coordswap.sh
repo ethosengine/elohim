@@ -527,6 +527,9 @@ SETTLE_SECS=330
 # two (james, elohim-holochain dev build 1579).
 RETURN_WAITS=10
 RETURN_WAIT_SECS=30
+# A peer that takes the connection and then hangs uses the whole request timeout
+# at every try, so the wait also ends by the clock: no new try after this long.
+RETURN_WAIT_LIMIT_SECS="${RETURN_WAIT_LIMIT_SECS:-300}"
 SETTLE_WAITS=3
 
 run_rolling_apply() {
@@ -627,10 +630,11 @@ run_rolling_apply() {
     # peer that does not answer now (no connection, or no conductor attached yet)
     # is restarting and not refusing: wait for it rather than leave every peer
     # behind it on the old bundle. Asking again changes nothing on the peer.
+    local return_waits=0 return_started="${SECONDS}"
     call_sync "${url}" "false"
-    local return_waits=0
     while { [ "${LAST_HTTP_CODE}" = "000" ] || [ "${LAST_HTTP_CODE}" = "503" ]; } \
-      && [ "${return_waits}" -lt "${RETURN_WAITS}" ]; do
+      && [ "${return_waits}" -lt "${RETURN_WAITS}" ] \
+      && [ "$((SECONDS - return_started))" -lt "${RETURN_WAIT_LIMIT_SECS}" ]; do
       return_waits=$((return_waits + 1))
       echo "${SCRIPT_NAME}: ${name}: no answer to the verification after the apply ($(err_message "${LAST_BODY}")); asking again in ${RETURN_WAIT_SECS}s (${return_waits}/${RETURN_WAITS})" >&2
       sleep "${RETURN_WAIT_SECS}"
