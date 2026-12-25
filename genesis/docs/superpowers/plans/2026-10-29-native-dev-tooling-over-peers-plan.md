@@ -1270,8 +1270,8 @@ Known and left open: a release sets its own discipline, so the approval is the p
 
 ## 12. Proposed closing stories (2026-12-25)
 
-**Status: a proposal.** The steward asked for it and has not ruled on it, and no device session has reviewed it. It
-declares no station and changes no state. The stories are in `genesis/a2o/features/devflow/forge-hosts-itself.feature`,
+**Status: a proposal, with one part ruled.** On 2026-12-25 the steward ruled that the blank machine (story 12) belongs in
+this epic. The rest is not ruled, and no device session has reviewed it. It declares no station and changes no state. The stories are in `genesis/a2o/features/devflow/forge-hosts-itself.feature`,
 all `@wip`: no step is wired and nothing has been run.
 
 The steward's test, in his words of 2026-12-25: "I think we should be able to dogfood our own infrastructure, because
@@ -1285,6 +1285,12 @@ integrate without GitHub and Jenkins. It says nothing about four things his test
 running peer without them, that a new machine can start without a vendor, that a running program can be traced to who
 answers for it, and that another person can use the forge and leave it. Stories 11 to 15 add these.
 
+**Speed and intended friction.** The steward added the same day why the forge came first: "the priorities have been
+aligned to developing the core pieces of the substrate that enable the most efficient development cycles with
+consideration of the intentional frictions so all the other substrate components and or dependencies can be delivered
+with pragmatic efficiency". The first draft tested independence and reliability and not speed, and its run of clean
+landings treated every override alike. Stories 16 to 18 were added and story 10 was corrected.
+
 | # | Story, in short | Already carried by | What no station or row carries yet |
 |---|---|---|---|
 | 1 | A change lands with GitHub and Jenkins away; GitHub catches up | F3, F3-ready-off, the design's `graduation-trigger` | The run on the real repository. F3-recovery used throwaway ones |
@@ -1296,29 +1302,42 @@ answers for it, and that another person can use the forge and leave it. Stories 
 | 7 | A landing cut off by a power loss finishes itself | F3-recovery proved that both changes survive | Settling without a person. The current scenario has Matthew settle by hand |
 | 8 | A withdrawn permission stops counting on every device | Row 272, `carry-under-steward-grant.feature` | An owner for row 272 |
 | 9 | A record list past the limit still crosses | Row 313 | Nothing |
-| 10 | 20 landings in a row, no override, no hand repair | F3 asks for hold p90 under 120 s over ten landings; row 254 | The no-override and no-repair count |
+| 10 | 20 landings in a row with no accidental delay that needs a rescue | F3 asks for hold p90 under 120 s over ten landings; row 254 | The count, and a record that tells an override for a switched-off device from one for a running device that answered late |
 | 11 | A landed change runs on a household peer, which then helps land the next | F5, F5-ark and Previous-on-death for tools; `device-supervises-its-manifest`; F4-household | Storage, doorway and conductor released by peers and run under ark on one machine |
 | 12 | A blank machine starts from a sibling alone | `builds-take-nothing-ambient` (Offline-install to Whole-build-from-home), F3-submodules, `workspace-device-arrival` | Git objects, compiler, packages and tools in one arrival |
 | 13 | A running program says where it came from and who answers | F5 (a changelog as a projection), F6-signer-read, `acts-attributed-to-participants` | The read itself, offline, from a running program back to its approver |
 | 14 | A wrong release is taken back, with its reason | F5-ark goes back when a release fails to start | A withdrawal by a person of a release that starts well |
 | 15 | Another person uses a tool, counts as a second voice, and can leave | F6 with fixture people, 3D, `sibling-fetches-the-build.feature` (grants) | Leaving: the tool still builds and lands after the first person's devices are gone |
+| 16 | A small change pays once, only for what it touches, and hears of a cheap mistake first | `push-gate-pays-once`, `careless-reds-cost-seconds`, F1r-producer, CD-reading | One landing read across all three devices |
+| 17 | Ten changes outside the forge reach a running program sooner than through Jenkins | `push-delivers-within-budget` (its bound is p90 within 240 minutes), CD-reading | A native delivery series from request to running program, with its time divided into work, deliberate stops and accidental delays |
+| 18 | A release meets more care the more people rely on the device | §11, "Settings for how a release spreads", and its decisions 5, 6 and 9 | The wait that survives a restart (§11 item 3), and the recorded reason for a wait |
 
 **What moves into the epic, and why.**
 
 - **One whole peer under ark (11).** Without it the forge can check and land its own code but not run it. Delivery would
   still need Jenkins, Harbor and the cluster. One household machine is enough; alpha's fleet is not part of the story.
 - **The blank machine (12).** Two devices that already hold every tool can work through an outage and still depend on the
-  vendors. This is the largest addition: most of `builds-take-nothing-ambient` is not built. If the epic is to close
-  sooner, this is the story to leave out, and then the epic may claim "it works through an outage" and not "it has no
-  outside dependency".
+  vendors. This is the largest addition: most of `builds-take-nothing-ambient` is not built. **Ruled in by the steward,
+  2026-12-25.** Every later component also needs a compiler and packages from somewhere.
 - **Accountability (13, 14) and leaving (15).** Accountable and without capture are the steward's words, and no closing
   criterion tested either.
 
-**What stays outside.** Story 15 uses a fixture person, as F6 was ruled to; the first real one is row 296. Alpha's fleet,
+**Which friction is meant.** §11 records the steward's bound: development is one end of a gradient where intended
+friction grows with stability and resiliency. So a stop that a person or a rule asked for is never counted against the
+forge, and bypassing one is a failure. Everything else that costs time is a defect to remove. One consequence for numbers
+already measured: an override for a device that is switched off is design §8 working as ruled, and an override for a device
+that is exchanging and answered late is row 254. A count that does not tell them apart says little about either.
+
+**What story 17 compares with.** The last reading of the Jenkins series is of 2026-12-17: 9 of 10 runs delivered, p50 51.8
+minutes, p90 210.6 minutes, called provisional by the habit that records it. Those runs deploy to alpha; story 17 ends on
+one household machine. The comparison is fair only for the same kind of change, so both ten-change sets are named before the
+run. No native reading of the whole path was found, so whether it is faster today is **unmeasured**.
+
+**What stays outside.** Stories 15 and 18 use a fixture person, as F6 was ruled to; the first real one is row 296. Alpha's fleet,
 guest isolation and `lvi` workspaces, and live shared editing come after. An internet connection, the operating system and
 the AI models are named in the story as dependencies that remain.
 
 **If accepted**, the last column becomes stations in the habits' own files, declared by the sessions that own them with
 `epr flow station add`, and the design's `graduation-trigger` is widened to name the feature. Each story leaves `@wip` on
 a live run on the steward's own devices. A fixture run is progress and does not close a story, except for the second
-person in story 15.
+person in stories 15 and 18.

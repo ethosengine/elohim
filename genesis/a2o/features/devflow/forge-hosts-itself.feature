@@ -6,7 +6,8 @@ Feature: The project is built, landed, released and run on its own devices, and 
   too. Matthew does not want to ask others to depend on something the project does not depend on itself.
   These stories describe the day he can stop worrying about it: his own devices carry a change from an edit
   to a running program, they recover without him, they can say who answers for every program, and another
-  person can use the same service and still leave whenever they like.
+  person can use the same service and still leave whenever they like. They also do it quickly, because every
+  other part of the project is delivered this way. The work slows down only where someone chose that it should.
 
   Words used below:
   - The FORGE is everything that takes a change from being written to running: the shared code, the checks,
@@ -19,13 +20,19 @@ Feature: The project is built, landed, released and run on its own devices, and 
   - A CHECK is a set of tests a change must pass. A device signs the result of each check it runs.
   - A RECORD is a signed note of something that happened, such as a check that passed, a build, a landing or a
     permission. The devices send each other their records, and each device keeps its own copy.
-  - MAIN is the shared line of code. A change LANDS when main moves to include it. Each device holds a copy
+  - MAIN is the shared history of the project's code. A change LANDS when main moves to include it. Each device holds a copy
     of main. While one device lands a change it holds the LANDING LOCK, so that no other lands at that moment.
-  - An OVERRIDE is a recorded decision to land without waiting for a device that has not answered.
+  - An OVERRIDE is a recorded decision to land without waiting for a device that has not answered. That is
+    normal for a device that is switched off. For a device that is running, it means the device answered too late.
+  - A DELIBERATE STOP is a wait or a refusal that a person asked for or a written rule requires: an approval,
+    a failed check, a permission taken back, or Matthew's order that all landings stop.
+  - An ACCIDENTAL DELAY is any other lost time: a running device that answers late, a missing tool, a repair by
+    hand, or a check run again although its result still holds. Lost time nobody can explain counts here too.
   - The FINGERPRINT of a file is computed from its bytes, so a changed file has another fingerprint.
   - A BUILD KEY is computed from everything a build reads: the source, the tools and the settings. Devices
     with the same key can use one another's build.
   - The STORAGE PROGRAM is the project's largest program, about 534 MB, and it is slow to build.
+  - A TOOL is a program people use to work on the project. A SERVICE is a program that keeps running.
   - A RELEASE offers a built program to devices that follow it. APPROVING it is a person's signed act.
 
   Background:
@@ -129,7 +136,8 @@ Feature: The project is built, landed, released and run on its own devices, and 
     Scenario: Twenty ordinary landings in a row need no rescue
       Given each of Matthew's three devices has ordinary changes to land
       And the count of landings starts at zero
-      And an override, a repair by hand, or a failure that is not the change's own fault sets the count back to zero
+      And each of these sets the count back to zero: overriding a device that is running, a repair by hand, a deliberate stop that was bypassed, or any other accidental delay that keeps a change from landing
+      And a deliberate stop that was respected, or an override for a device that is switched off, leaves the count as it is
       When the devices take turns landing their changes until the count reaches twenty
       Then the record lists every attempt to land, with the reason for each time the count went back to zero
       And at least 18 of the 20 held the landing lock for less than 120 seconds
@@ -197,3 +205,39 @@ Feature: The project is built, landed, released and run on its own devices, and 
       When Matthew's devices go away for good
       Then Caleb can still run the tool, build it, change it, and land his change on his own copy
       And Caleb can share his version with others without an account or a permission from Matthew
+
+  Rule: Work moves fast, and slows down only where someone chose that it should
+
+    @concern:push-gate-pays-once
+    Scenario: A small change pays once, and only for what it touches
+      Given Matthew's change touches one program, and the project has checks for that program and for many others
+      And the change contains a formatting mistake that a check of a few seconds can find
+      When Matthew asks "study" to land the change
+      Then "study" reports the mistake before it starts any check that takes longer than two minutes
+      When Matthew corrects the mistake and asks again
+      Then each check that the change can affect runs once, on one of Matthew's devices
+      And no check that the change cannot affect runs on any of them
+      And the change lands
+
+    @concern:push-delivers-within-budget
+    Scenario: Changes to the rest of the project reach a running program sooner than they did on rented services
+      Given ten changes to parts of the project other than the forge itself, such as the learning app and the storage program
+      And the times that Jenkins took to deliver its last ten changes, from the request to land to the running program
+      When Matthew's devices land, build and release the ten changes and "attic" runs each of them
+      Then the record divides the time of each change into work, deliberate stops and accidental delays
+      And leaving out the deliberate stops, both the median time and the second-longest time of the ten are shorter than those of Jenkins
+      And every accidental delay is listed with its cause, the longest first
+
+    @concern:runtime-upgrade-propagation
+    Scenario Outline: The same release meets more care the more people rely on the device it reaches
+      Given Matthew has released a new version of one of the project's tools
+      And <device> follows that tool, and is <use>
+      When <device> hears of the release
+      Then <device> <what happens>
+      And any wait is recorded as a deliberate stop, with the person or the rule that asked for it
+
+      Examples:
+        | device     | use                                            | what happens                                                                          |
+        | "travel"   | where Matthew tries out new work               | installs it at once, and goes back to the old version if the new one does not stay up |
+        | "attic"    | the machine Matthew's household relies on      | waits until Matthew approves the release                                              |
+        | "workshop" | the device of Caleb, who is another person     | waits until Matthew and Caleb have both approved it, and for the time Caleb has set   |
