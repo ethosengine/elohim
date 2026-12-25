@@ -18,9 +18,11 @@
 //! devices that have not said so in `channel.unsettled` of the head table. Only a device whose doubt
 //! a person accepted may never have said it.
 //!
-//! `accept-doubt` is that act. It asks the running `epr peer serve` to take away the mark of one
-//! device, and its refused and quarantined records, exactly as they were shown. It ends no stop. Its
-//! record names no measure, so it crosses under no policy and no reader takes it for a stop.
+//! `accept-doubt` is that act. It records who asked for what, and asks the running `epr peer serve`
+//! to take away the mark of one device, and its refused and quarantined records, exactly as they were
+//! shown. That daemon does it only for such a record, and records that it did. It ends no stop.
+//! Neither record names a measure, so they cross under no policy and no reader takes one for a stop.
+//! `halts` lists the acceptances that still stand in for a device's own answer.
 //!
 //! Two pure readings decide, over records already read, so a caller can run them under a lock just
 //! before a ref moves: [`standing`] and [`view`]. Read the head table before the log: a log read
@@ -39,13 +41,14 @@
 //! - A head table that was lost, or put back from an older copy, has lost its marks as well.
 //! - An unhalt and an accepted doubt ask for a terminal and a typed code. A program can drive a
 //!   terminal, and any program that can write the log or the head table can do without, so neither
-//!   proves that a person acted.
+//!   proves that a person acted. A program of the same user can also forge both the record of who
+//!   asked and the request to `epr peer serve`. It then leaves that record, which names it or lies.
 //! - Ordinary pushes, gates, hooks and the mirror push never ask.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
 use std::io::{BufRead, IsTerminal, Read as _, Seek as _, SeekFrom};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
@@ -53,11 +56,12 @@ use chrono::{DateTime, SecondsFormat, Utc};
 use cid::Cid;
 use elohim_epr_rea::store::FlowRecordPrefix;
 use elohim_epr_rea::{FlowEvent, FlowRecord, FlowStore, ReaVerb};
+use eprfs_core::BlobCid;
 use eprfs_peer::{
-    accept_queue_dir, ensure_queue_dir, fetch_done_path, fetch_request_path, read_queue_file,
-    slots, via_device, write_queue_file, AcceptAnswer, AcceptRequest, CrossingAllowList,
-    FetchRequest, FoldCoverageState, HeadTable, InDoubt, LeaseStore, Rules, ShapeRegistry,
-    LANDING_MEASURE, VIA_SLOT,
+    accept_queue_dir, ensure_queue_dir, fetch_done_path, fetch_request_path, quarantine_file,
+    quarantine_reasons, read_queue_file, slots, via_device, write_queue_file, AcceptAnswer,
+    AcceptRequest, CrossingAllowList, FetchRequest, FoldCoverageState, HeadTable, LeaseStore,
+    Rules, ShapeRegistry, ShownDoubt, DOUBT_ASKED, LANDING_MEASURE, VIA_SLOT,
 };
 use serde::Serialize;
 
@@ -98,9 +102,6 @@ pub(in crate::flow) const GRANT_END_USAGE: &str =
 
 /// The kind of the event that gives one device leave to land.
 pub(super) const LANDING_GRANT: &str = "landing-grant";
-
-/// The kind of the event that says who accepted a doubt, and when.
-const DOUBT_ACCEPTED: &str = "doubt-accepted";
 
 const HALTED: u8 = 3;
 const NOT_SENT: u8 = 3;
@@ -318,20 +319,21 @@ fn halt(cid: &Cid, event: &FlowEvent) -> Halt {
     Halt {
         cid: cid.to_string(),
         device: via_device(event).map(str::to_string),
-        // Another device's text, printed at a terminal.
         why: env
             .get("why")
-            .map_or("no reason given", |why| *why)
-            .chars()
-            .filter(|c| !c.is_control())
-            .take(WHY_MAX)
-            .collect(),
+            .map_or_else(|| "no reason given".into(), |why| printable(why)),
         at: env
             .get("at")
             .and_then(|raw| intend::unix_slot_ms(raw))
             .and_then(rfc3339_ms),
         lift_not_counted: None,
     }
+}
+
+/// Another device's text, as it may be printed at a terminal.
+fn printable(text: &str) -> String {
+    let kept = text.chars().filter(|c| !c.is_control());
+    kept.take(WHY_MAX).collect()
 }
 
 fn rfc3339_ms(ms: u64) -> Option<String> {
@@ -733,13 +735,13 @@ fn append(fold: &DeviceFold, kind: &'static str, on: Option<Cid>, why: &str) -> 
     append_with(fold, kind, on, why, Vec::new())
 }
 
-/// [`append`], with `more` said in the record. A [`DOUBT_ACCEPTED`] stays on this device.
+/// [`append`], with the slots `more` in the record. A [`DOUBT_ASKED`] stays on this device.
 fn append_with(
     fold: &DeviceFold,
     kind: &'static str,
     on: Option<Cid>,
     why: &str,
-    more: Vec<(String, String)>,
+    more: Vec<String>,
 ) -> FlowResult<Cid> {
     let root = fold.root.as_path();
     let receiver = repository_agent(root)?;
@@ -767,13 +769,12 @@ fn append_with(
         ("dseq".to_string(), dseq.to_string()),
         ("why".to_string(), why.to_string()),
     ];
-    let event = event_record(
+    let mut event = event_record(
         kind,
         ReaVerb::Cite,
         on.unwrap_or(scope),
         Vec::new(),
         env.into_iter()
-            .chain(more)
             .chain(device.map(|device| ("device".to_string(), device.clone()))),
         &EventCommon {
             provider: &provider,
@@ -784,7 +785,10 @@ fn append_with(
             attribution: &attribution,
         },
     );
-    if kind == DOUBT_ACCEPTED {
+    if let FlowRecord::Event(event) = &mut event {
+        event.classified_as.extend(more);
+    }
+    if kind == DOUBT_ASKED {
         Ok(store.append(without_measure(event))?)
     } else {
         append_crossing(&mut store, event)
@@ -1003,23 +1007,42 @@ pub(in crate::flow) fn run_unhalt(args: &[String]) -> FlowResult<ExitCode> {
     recorded(&fold.root, "unhalt", &cid).answer(global.json)
 }
 
-/// What a person reads before they accept `doubt` about `device`.
-fn doubt_text(device: &str, doubt: &InDoubt) -> String {
+/// What a person reads before they accept `shown`. `reasons` says why records were quarantined, by
+/// CID, and `file` is where that stands.
+fn doubt_text(shown: &ShownDoubt, reasons: &BTreeMap<String, String>, file: &Path) -> String {
+    let ShownDoubt { device, doubt, .. } = shown;
     let mut lines = vec![format!("in doubt: {device}")];
     if doubt.unsettled {
         lines.push(format!(
-            "  it has not said that the last root folded here is its latest; that root is {}",
-            root_text(doubt)
+            "  it has not said that the last root folded here is its latest, so records of its may be \
+             missing here; that root is {}",
+            doubt
+                .root
+                .as_ref()
+                .map_or_else(|| "none".into(), ToString::to_string)
         ));
     }
+    if let Some(root) = &doubt.another_root {
+        lines.push(format!(
+            "  it announced a state that this device does not have, so what is new there is missing \
+             here; the root of that state is {root}"
+        ));
+    }
+    // Here a table with `channel.parts_unread` adds: parts of that root could not be read by an older
+    // epr, so records of its may be missing here. That list then belongs in `InDoubt` too.
     for (how, cids) in [
         ("refused", &doubt.refused),
         ("quarantined", &doubt.quarantined),
     ] {
-        lines.extend(
-            cids.iter()
-                .map(|cid| format!("  a record of its was {how} here: {cid}")),
-        );
+        for cid in cids {
+            lines.push(format!("  a record of its was {how} here: {cid}"));
+            if how == "quarantined" {
+                lines.push(reasons.get(cid).map_or_else(
+                    || format!("    its reason is not on record in {}", file.display()),
+                    |reason| format!("    because {}", printable(reason)),
+                ));
+            }
+        }
     }
     lines.push(
         "Ask at that device whether it pulled a stop. If it did, or if nobody knows, do not go on: \
@@ -1030,16 +1053,21 @@ fn doubt_text(device: &str, doubt: &InDoubt) -> String {
     lines.join("\n")
 }
 
-fn root_text(doubt: &InDoubt) -> String {
-    doubt
-        .root
-        .as_ref()
-        .map_or_else(|| "none".into(), ToString::to_string)
+/// The id whose last characters a person types to accept `shown`. It is another one for each doubt
+/// and for each new reason, so no line prepared for one answers the next.
+fn doubt_id(shown: &ShownDoubt) -> FlowResult<String> {
+    Ok(BlobCid::compute_bytes(&serde_json::to_vec(shown)?).to_string())
+}
+
+fn peer_dir() -> FlowResult<PathBuf> {
+    crate::peer::peer_dir()
+        .map_err(|error| FlowError::Unavailable(format!("this device's peer directory: {error}")))
 }
 
 /// What the running `epr peer serve` made of a request.
 enum Took {
-    Accepted,
+    /// With the CID of the record of it.
+    Accepted(String),
     /// Nothing was changed, and why.
     Refused(String),
     /// It took the request and gave no answer.
@@ -1048,11 +1076,8 @@ enum Took {
 
 /// Leave `request` for `epr peer serve` and wait for its answer. What it has not taken by then is
 /// taken back, so that nothing is applied later unseen.
-fn ask_serve(request: &AcceptRequest) -> FlowResult<Took> {
-    let dir = crate::peer::peer_dir().map_err(|error| {
-        FlowError::Unavailable(format!("this device's peer directory: {error}"))
-    })?;
-    let queue = accept_queue_dir(&dir);
+fn ask_serve(peer_dir: &Path, request: &AcceptRequest) -> FlowResult<Took> {
+    let queue = accept_queue_dir(peer_dir);
     ensure_queue_dir(&queue)?;
     let name = FetchRequest::fresh_nonce();
     let (asked, done) = (
@@ -1069,7 +1094,10 @@ fn ask_serve(request: &AcceptRequest) -> FlowResult<Took> {
         if let Some(answer) = answer {
             // Pruned by `epr peer serve` if it stays.
             let _ = std::fs::remove_file(&done);
-            return Ok(answer.refused.map_or(Took::Accepted, Took::Refused));
+            return Ok(match (answer.accepted, answer.refused) {
+                (Some(event), None) => Took::Accepted(event),
+                (_, why) => Took::Refused(why.unwrap_or_else(|| "no reason was given".into())),
+            });
         }
         if Instant::now() >= deadline {
             if taken {
@@ -1092,11 +1120,12 @@ fn ask_serve(request: &AcceptRequest) -> FlowResult<Took> {
 
 /// What `accept-doubt` answers when the doubt is accepted.
 #[derive(Debug, Serialize)]
-struct AcceptedDoubt<'a> {
-    device: &'a str,
-    doubt: &'a InDoubt,
-    /// The record of it in this device's own log.
+struct Accepted<'a> {
+    #[serde(flatten)]
+    shown: &'a ShownDoubt,
+    /// The record of it in this device's own log, and the one that asked for it.
     cid: String,
+    asked: &'a str,
 }
 
 /// `epr flow accept-doubt`.
@@ -1121,8 +1150,6 @@ pub(in crate::flow) fn run_accept_doubt(args: &[String]) -> FlowResult<ExitCode>
     let why = checked_why(why)?;
     let not_accepted =
         |cause: &str| FlowError::Unavailable(format!("nothing was accepted: {cause}"));
-    // Before the table is read: what is heard from now on is not what is shown.
-    let shown = unix_ms();
     let fold = read_fold(&global.root)?;
     let heads = fold.heads.clone().unwrap_or_default();
     if fold.me.is_none() {
@@ -1137,63 +1164,52 @@ pub(in crate::flow) fn run_accept_doubt(args: &[String]) -> FlowResult<ExitCode>
              each device in doubt",
         ));
     }
-    if heads.channel.unsettled.is_none() {
+    // One reading of the table: what is heard from now on is not what is shown.
+    let shown = heads.shown_doubt(device);
+    let Some(shown) = shown.filter(|_| heads.channel.unsettled.is_some()) else {
         return Err(not_accepted(OLD_SERVE));
-    }
+    };
     let log = indexed(&read_log(&fold.root)?);
     if let Some(cause) = not_whole(&log, &heads, device) {
         return Err(not_accepted(cause));
     }
-    let doubt = heads.in_doubt(device);
-    if !doubt.unsettled && !doubt.has_records() {
+    if !shown.doubt.unsettled && !shown.doubt.has_records() {
         return Err(not_accepted("nothing is in doubt about that device"));
     }
     let store = served(&global.root)?;
+    let peer_dir = peer_dir()?;
     ask_a_person(
-        &doubt_text(device, &doubt),
-        "its did",
-        device,
+        &doubt_text(
+            &shown,
+            &quarantine_reasons(&peer_dir, device),
+            &quarantine_file(&peer_dir, device),
+        ),
+        "the digest of what is shown here",
+        &doubt_id(&shown)?,
         ["accept this", "accepted"],
     )?;
-    // Before the request: no doubt is taken away without a record of who did it.
-    let joined = |cids: &BTreeSet<String>| cids.iter().cloned().collect::<Vec<_>>().join(",");
-    let more = [
-        ("doubted", device.clone()),
-        ("root", root_text(&doubt)),
-        ("unsettled", doubt.unsettled.to_string()),
-        ("refused", joined(&doubt.refused)),
-        ("quarantined", joined(&doubt.quarantined)),
-    ];
-    let more = more.map(|(key, value)| (key.to_string(), value)).to_vec();
-    let cid = append_with(&store, DOUBT_ACCEPTED, None, why, more)?.to_string();
-    let request = AcceptRequest {
-        device: device.clone(),
-        doubt,
-        shown,
-        asked: unix_ms(),
-    };
-    match ask_serve(&request)? {
-        Took::Accepted => {}
+    // Before the request, which `epr peer serve` applies only when it finds this record.
+    let event = append_with(&store, DOUBT_ASKED, None, why, shown.slots())?.to_string();
+    let request = AcceptRequest { shown, event };
+    let (shown, asked) = (&request.shown, request.event.as_str());
+    let cid = match ask_serve(&peer_dir, &request)? {
+        Took::Accepted(cid) => cid,
         Took::Refused(why) => {
             return Err(not_accepted(&format!(
-                "{why}. That you asked is recorded here as {cid}, and `epr flow halts` says what is in \
-                 doubt now"
+                "{why}. That you asked is recorded here as {asked}, and `epr flow halts` says what is \
+                 in doubt now"
             )));
         }
         Took::Unanswered => {
             eprintln!(
                 "`epr peer serve` took the request and did not answer; `epr flow halts` says whether \
-                 the doubt is gone. Recorded here as {cid}"
+                 the doubt is gone. That you asked is recorded here as {asked}"
             );
             return Ok(ExitCode::from(UNKNOWN));
         }
-    }
+    };
     if global.json {
-        let accepted = AcceptedDoubt {
-            device,
-            doubt: &request.doubt,
-            cid,
-        };
+        let accepted = Accepted { shown, cid, asked };
         println!("{}", serde_json::to_string_pretty(&accepted)?);
     } else {
         println!(
@@ -1282,6 +1298,44 @@ struct Standing {
     devices: Vec<Reception>,
 }
 
+/// One doubt that a person accepted, and that the device itself has not answered since.
+#[derive(Debug, Serialize)]
+struct OnAPersonsWord {
+    device: String,
+    /// The record of it in this device's own log.
+    cid: String,
+    /// `None` when the log no longer holds that record.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    at: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    why: Option<String>,
+}
+
+/// The acceptances that `heads` lists, as `log` tells them.
+fn accepted_in_force(heads: &HeadTable, log: &FlowRecordPrefix) -> Vec<OnAPersonsWord> {
+    let accepted = heads.channel.accepted.iter();
+    accepted
+        .map(|(device, accepted)| {
+            let said = log
+                .records
+                .iter()
+                .find_map(|(_, cid, record)| match record {
+                    FlowRecord::Event(event) if cid.to_string() == accepted.event => {
+                        Some(halt(cid, event))
+                    }
+                    _ => None,
+                });
+            let (at, why) = said.map_or((None, None), |said| (said.at, Some(said.why)));
+            OnAPersonsWord {
+                device: device.clone(),
+                cid: accepted.event.clone(),
+                at,
+                why,
+            }
+        })
+        .collect()
+}
+
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct HaltsAnswer {
@@ -1291,6 +1345,8 @@ struct HaltsAnswer {
     unknown: Vec<Unknown>,
     not_heard: Vec<NotHeard>,
     not_admitted: Vec<String>,
+    /// Where the answer rests on a person's word at this device and not on that device's own.
+    accepted: Vec<OnAPersonsWord>,
 }
 
 /// `epr flow halts`. Writes nothing.
@@ -1336,6 +1392,7 @@ pub(in crate::flow) fn run_halts(args: &[String]) -> FlowResult<ExitCode> {
         unknown: view.unknown,
         not_heard: view.not_heard,
         not_admitted: view.not_admitted,
+        accepted: accepted_in_force(&heads, &log),
     };
     if global.json {
         println!("{}", serde_json::to_string_pretty(&answer)?);
@@ -1357,6 +1414,16 @@ pub(in crate::flow) fn run_halts(args: &[String]) -> FlowResult<ExitCode> {
     }
     print_not_heard(&answer.not_heard);
     print_not_admitted(&answer.not_admitted);
+    for accepted in &answer.accepted {
+        println!(
+            "a person at this device accepted the doubt about {} at {}: {} ({}). That device has not \
+             answered since",
+            accepted.device,
+            accepted.at.as_deref().unwrap_or("an unstated time"),
+            accepted.why.as_deref().unwrap_or("its record is gone from the log"),
+            accepted.cid
+        );
+    }
     Ok(code)
 }
 

@@ -53,7 +53,9 @@ use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
 use url::Url;
 
-use crate::accept_doubt::{accept_queue_dir, AcceptAnswer, AcceptRequest, ACCEPT_WITHIN_MS};
+use crate::accept_doubt::{
+    accept_queue_dir, accepted_record, asked_record, AcceptAnswer, AcceptRequest,
+};
 use crate::admission::{roster_rows_from_file, Admission};
 use crate::announce::{topic_for, Channel, HeadVerdict, REANNOUNCE_EVERY};
 use crate::blob_mount::{
@@ -673,6 +675,7 @@ impl PeerDaemon {
                 pending: None,
             });
         }
+        table.begin_run();
         table.save(&config.state_dir)?;
         // The fetch queue is this device's own: created 0700 before anything can be queued.
         ensure_queue_dir(&fetch_queue_dir(&config.state_dir))
@@ -794,6 +797,10 @@ impl PeerDaemon {
         } else {
             HashSet::new()
         };
+        // Records that a person accepted are looked for again, also when the daemon stopped before the
+        // device was next heard.
+        let accepted = table.channel.accepted.iter();
+        relist.extend(accepted.filter(|(_, a)| a.records).map(|(d, _)| d.clone()));
         let mut own_lost = false;
         relist.extend(siblings_not_covered(&flow, &table, &mut own_lost));
         let stats = Arc::new(RunStats::default());
@@ -1789,14 +1796,14 @@ impl Run {
         }
     }
 
-    /// `device` itself said that its latest root is another than the recorded one, or did not
-    /// confirm it.
-    fn contradicted(&mut self, device: &str) -> Result<(), PeerError> {
+    /// `device` itself said that its latest root is another than the recorded one, the one that `head`
+    /// names, or did not confirm it. Saved also when it was marked before: a person who is being asked
+    /// about it accepts nothing that is newer.
+    fn contradicted(&mut self, device: &str, head: Option<&ChannelHead>) -> Result<(), PeerError> {
         self.unclean(device);
-        let marked = self.channel.is_unsettled(device);
-        self.channel.doubt(device);
-        if marked {
-            return Ok(());
+        match head {
+            Some(head) => self.channel.doubt_for(head),
+            None => self.channel.doubt(device),
         }
         self.save()
     }
@@ -1860,7 +1867,8 @@ impl Run {
             Some(Some((head, _))) => self.channel.names_another_root(head),
         };
         if against && (admitted || self.channel.last_folded(&device).is_some()) {
-            self.contradicted(&device)?;
+            let head = answer.iter().flatten().next().map(|(head, _)| head);
+            self.contradicted(&device, head)?;
         }
         if !admitted {
             return Ok(());
@@ -2040,7 +2048,7 @@ impl Run {
                     matches!(self.heard(&head, now)?, Some(HeadVerdict::Fold))
                 } else {
                     // It is there and does not confirm, as in [`Run::answered`].
-                    self.contradicted(&device)?;
+                    self.contradicted(&device, None)?;
                     false
                 };
                 if folded_new {
@@ -2992,48 +3000,69 @@ impl Run {
         let request = read.and_then(|bytes| {
             serde_json::from_slice::<AcceptRequest>(&bytes).map_err(|e| e.to_string())
         });
-        let (device, applied) = match &request {
-            Ok(request) => (request.device.as_str(), self.accept(request)),
-            Err(e) => ("a device", Err(format!("the request cannot be read: {e}"))),
+        let (about, applied) = match &request {
+            Ok(request) => (
+                format!("{} asked for in {}", request.shown.device, request.event),
+                self.accept(request),
+            ),
+            Err(e) => (
+                "a device".into(),
+                Err(format!("the request cannot be read: {e}")),
+            ),
         };
-        let refused = applied.err();
-        match &refused {
-            None => {
+        let answer = match applied {
+            Ok(event) => {
                 self.save()?;
-                self.log(&format!("doubt about {device} accepted at this device"));
+                self.log(&format!(
+                    "doubt about {about} accepted at this device: {event}"
+                ));
+                AcceptAnswer {
+                    refused: None,
+                    accepted: Some(event),
+                }
             }
-            Some(why) => self.log(&format!("doubt about {device} not accepted: {why}")),
-        }
+            Err(why) => {
+                self.log(&format!("doubt about {about} not accepted: {why}"));
+                AcceptAnswer {
+                    refused: Some(why),
+                    accepted: None,
+                }
+            }
+        };
         let done = fetch_done_path(&queue, &stem);
-        if let Err(e) = write_queue_file(&done, &AcceptAnswer { refused }) {
+        if let Err(e) = write_queue_file(&done, &answer) {
             self.log(&format!("answer {} not written: {e}", done.display()));
         }
         Ok(())
     }
 
-    /// Take away exactly the doubt that `request` names, or say why nothing was changed.
-    fn accept(&mut self, request: &AcceptRequest) -> Result<(), String> {
-        let device = &request.device;
-        let age = unix_ms().checked_sub(request.asked);
-        if age.is_none_or(|age| age > ACCEPT_WITHIN_MS) {
-            return Err("the request was not written within the last 60 s".into());
-        }
+    /// Take away exactly the doubt that `request` names and give the CID of the record that says so,
+    /// or say why nothing was changed.
+    fn accept(&mut self, request: &AcceptRequest) -> Result<String, String> {
+        let device = &request.shown.device;
         if !self.admitted(device) {
             return Err("the roster does not admit that device".into());
         }
-        // Its end would replace the index that is dropped below.
+        // What it finds may be another reason for doubt.
         if self.in_flight.contains_key(device) {
             return Err("records of that device are being folded now".into());
         }
-        self.channel
-            .accept_doubt(device, &request.doubt, request.shown)?;
-        if request.doubt.has_records() {
-            // Projected as this device's nacks. And as after a restart, the next fold lists all that
-            // the device offers, so a record that is still refused comes back.
-            self.reproject = true;
-            self.held.remove(device);
+        self.channel.still_shows(&request.shown)?;
+        let unread = |e| format!("this device's flow log cannot be read or written: {e}");
+        let events = self.flow.events().map_err(unread)?;
+        let asked = asked_record(request, &events, unix_ms())?;
+        // Recorded before it is done: no doubt goes away without a record.
+        let done = accepted_record(asked, rfc3339_utc(SystemTime::now()));
+        let event = self.flow.append(FlowRecord::Event(done)).map_err(unread)?;
+        let event = event.to_string();
+        self.channel.accept_doubt(&request.shown, event.clone());
+        if request.shown.doubt.has_records() {
+            // The next head of the device, also one with the recorded root, lists all that it offers,
+            // so a record that is still refused comes back. The list of nacks is projected again
+            // because the log has grown.
+            self.relist.insert(device.clone());
         }
-        Ok(())
+        Ok(event)
     }
 
     /// Remove answers and withdrawals older than [`QUEUE_RETAIN`] (nobody waits that long), at

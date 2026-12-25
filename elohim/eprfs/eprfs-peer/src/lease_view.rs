@@ -261,7 +261,7 @@ fn atom_cid_without_via(event: &FlowEvent) -> Option<Cid> {
 }
 
 /// Unix seconds as berth writes them (`1792769518.961`) in milliseconds.
-fn unix_ms(seconds: &str) -> Option<u64> {
+pub(crate) fn unix_ms(seconds: &str) -> Option<u64> {
     let seconds: f64 = seconds.parse().ok()?;
     if !seconds.is_finite() || seconds < 0.0 {
         return None;

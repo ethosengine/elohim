@@ -55,14 +55,18 @@
 //! `channel.unsettled` names the devices of which this one may lack a record: each that named a root
 //! other than its recorded one, was folded whole since, or was forgotten when the roster dropped it.
 //! The daemon takes a device out only when it answers a direct question that the recorded root is
-//! its latest, or when a person accepts the doubt (`epr flow accept-doubt`). A table without the field was written by a daemon that does not know this rule, and
-//! says nothing about any device. An older epr ignores the field and drops it when it saves.
+//! its latest, or when a person accepts the doubt (`epr flow accept-doubt`). A table without the
+//! field was written by a daemon that does not know this rule, and says nothing about any device. An
+//! older epr ignores the field and drops it when it saves. The same holds for four more fields: `run`
+//! and `doubts` say which doubt a person was shown, `another_root` which root is missing here, and
+//! `accepted` where a person's word stands in for a device's. Without `run` no doubt can be accepted,
+//! and none of the four takes a mark away.
 //! `dropped` counts heads refused: from a device not admitted, failing their signature, with a
 //! lower `seq` than the last folded (rollback), the same `seq` again (replay), or not decoding.
 //! `channel.parts_unread` names the devices whose recorded root an epr that reads no `channel/parts`
 //! may have folded, so that parts of it may be missing here. Each is listed whole at its next head,
-//! and goes when that fold is whole. A table without the field was last saved by such an epr, which
-//! drops it: also one that was put back for a while.
+//! and goes when that fold is whole, never because a person accepted the doubt. A table without the
+//! field was last saved by such an epr, which drops it: also one that was put back for a while.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, OpenOptions};
@@ -181,6 +185,46 @@ pub struct InDoubt {
     /// Without the records known to be unrelated: none of those can be a stop.
     pub refused: BTreeSet<String>,
     pub quarantined: BTreeSet<String>,
+    /// While it is unsettled, the last root the device named that this one has not folded whole
+    /// ([`ChannelCounters::another_root`]).
+    pub another_root: Option<BlobCid>,
+    /// Whether parts of its event list may not have been read here ([`ChannelCounters::parts_unread`]).
+    /// That is no doubt by itself: it is said beside one, and stays so when the doubt is accepted.
+    pub parts_unread: bool,
+}
+
+/// One doubt as a person was shown it. The same device can give a new reason for doubt that leaves
+/// the rest as it was, so this names the reason too, by its number in one run of the daemon. No clock
+/// is compared.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ShownDoubt {
+    pub device: String,
+    pub doubt: InDoubt,
+    /// [`ChannelCounters::run`].
+    pub run: String,
+    /// How many reasons for doubt the device had given by then ([`ChannelCounters::doubts`]).
+    pub doubts: u64,
+}
+
+impl ShownDoubt {
+    /// The slots that say this in the record of who asked to accept it.
+    pub fn slots(&self) -> Vec<String> {
+        let root = |root: &Option<BlobCid>| root.as_ref().map_or("none".into(), BlobCid::to_string);
+        let joined = |cids: &BTreeSet<String>| cids.iter().cloned().collect::<Vec<_>>().join(",");
+        [
+            ("doubted", self.device.clone()),
+            ("root", root(&self.doubt.root)),
+            ("unsettled", self.doubt.unsettled.to_string()),
+            ("another_root", root(&self.doubt.another_root)),
+            ("parts_unread", self.doubt.parts_unread.to_string()),
+            ("refused", joined(&self.doubt.refused)),
+            ("quarantined", joined(&self.doubt.quarantined)),
+            ("run", self.run.clone()),
+            ("doubts", self.doubts.to_string()),
+        ]
+        .map(|(key, value)| format!("env:{key}={value}"))
+        .to_vec()
+    }
 }
 
 impl InDoubt {
@@ -276,6 +320,22 @@ pub struct ChannelCounters {
     /// then not written, as in the shared sample.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parts_unread: Option<BTreeSet<String>>,
+    /// An id of the daemon run that wrote this table, new at each start. `None` in a table that an
+    /// older epr wrote.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run: Option<String>,
+    /// How many reasons each device gave in that run to doubt it, also while it was marked already.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub doubts: BTreeMap<String, u64>,
+    /// The last root that each device named beside the recorded one, until that root is folded whole
+    /// or the mark is taken away. An older epr drops it, and then only the mark says that records may
+    /// be missing.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub another_root: BTreeMap<String, BlobCid>,
+    /// The last accepted doubt about each device, until the device gives a new reason for doubt, is
+    /// folded whole, or says itself that its recorded root is its latest.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub accepted: BTreeMap<String, AcceptedDoubt>,
     /// Projections of the channel tree that failed. While failing, the last good root is still
     /// announced and nothing new crosses.
     pub projection_failures: u64,
@@ -308,6 +368,16 @@ pub struct ChannelCounters {
     /// ignores this field.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub event_lists: BTreeMap<String, EventList>,
+}
+
+/// A doubt that a person accepted.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AcceptedDoubt {
+    /// The CID of the record of it in this device's flow log ([`crate::DOUBT_ACCEPTED`]).
+    pub event: String,
+    /// Whether refused or quarantined records were accepted. What the device offers is then listed
+    /// whole at its next head.
+    pub records: bool,
 }
 
 /// Which side of the fold boundary caused a failure.
@@ -642,7 +712,28 @@ impl HeadTable {
             unsettled: unsettled.is_some_and(|list| list.contains(device)),
             refused: &nacks.refused - &nacks.unrelated,
             quarantined: nacks.quarantined,
+            another_root: unsettled
+                .filter(|list| list.contains(device))
+                .and_then(|_| self.channel.another_root.get(device).cloned()),
+            parts_unread: self.has_parts_unread(device),
         }
+    }
+
+    /// What a person is shown of the doubt about `device`. `None` when no daemon that knows the rule
+    /// wrote this table last: then nothing tells an old reason for doubt from a new one.
+    pub fn shown_doubt(&self, device: &str) -> Option<ShownDoubt> {
+        Some(ShownDoubt {
+            device: device.to_string(),
+            doubt: self.in_doubt(device),
+            run: self.channel.run.clone()?,
+            doubts: self.channel.doubts.get(device).copied().unwrap_or(0),
+        })
+    }
+
+    /// Begin a run of the daemon: what a person was shown in an earlier one is not accepted.
+    pub(crate) fn begin_run(&mut self) {
+        self.channel.run = Some(crate::FetchRequest::fresh_nonce());
+        self.channel.doubts.clear();
     }
 
     /// Forget the last head of every device `admitted` does not admit and mark it, returning their
@@ -668,12 +759,15 @@ impl HeadTable {
         forgotten
     }
 
-    /// Mark `device`: this device may lack a record of its until it is asked.
+    /// Mark `device`: this device may lack a record of its until it is asked. Each call is one more
+    /// reason for doubt, and ends what a person accepted before.
     pub(crate) fn doubt(&mut self, device: &str) {
         self.begin_unsettled();
         if let Some(unsettled) = &mut self.channel.unsettled {
             unsettled.insert(device.to_string());
         }
+        *self.channel.doubts.entry(device.to_string()).or_default() += 1;
+        self.channel.accepted.remove(device);
     }
 
     /// Begin the list of devices whose parts may not have been read, in a table that has none, with

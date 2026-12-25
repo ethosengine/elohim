@@ -188,18 +188,31 @@ open: a settled device should be able to replace its statement.
    `epr flow halt` here. If it did not, run `epr flow accept-doubt <device> --why <one line>` here, while `epr peer serve` runs. This
    accepts only what was heard so far: the next new root, and the next whole fold, mark it again.
 
-`accept-doubt` shows what is in doubt and asks for a typed code at a terminal, as `unhalt` does. That does not prove that a person
-answered. Then it writes down in this device's own log who accepted what, and leaves one request for the daemon. Only the daemon writes
-heads.json. It takes away the mark and the refused and quarantined records that were shown, and nothing else. It changes nothing when:
-- the recorded root, the mark or those records are no longer as they were shown;
+`accept-doubt` shows what is in doubt, with the reason for each quarantined record. When the device announced a root that this one does
+not have, it says that too. Then it asks for a typed code at a terminal, as `unhalt` does. The code comes from a digest of what is shown,
+so it is another one for each doubt and for each new reason. It does not prove that a person answered.
+
+Then the command writes down in this device's own log who asked for what (`doubt-accept-asked`), and leaves one request for the daemon.
+Only the daemon writes heads.json. It takes away the mark and the refused and quarantined records that were shown, and nothing else. It
+changes nothing when:
+- its own log does not hold that record, uncrossed, for just this doubt and not older than 60 s, or says that it was carried out before;
+- the recorded root, the root that is missing here, the mark or those records are no longer as they were shown;
 - that device gave any new reason for doubt since, or its records are being folded;
-- the daemon was started after the doubt was shown, or the request is older than 60 s.
+- the daemon was started after the doubt was shown.
 
-If no daemon takes the request within 20 s, the command takes it back. The record of it names no measure, so it crosses under no policy.
-It stays in the log also when the request was refused, because it is written first.
+No clock says what is new. The daemon counts the reasons each device gives (`channel.doubts`) in one run (`channel.run`), and the request
+names both numbers. An older epr drops both when it saves the table. Then nothing can be accepted until a newer daemon has started, and no
+mark goes away.
 
-After a record was accepted, the next head of that device is listed whole, as after a restart. So a record that is still offered and
-still refused is back at once, and that whole fold also marks the device again.
+When the daemon does it, it first records that (`doubt-accepted`), with the CID of the record that asked. So a record that asked and that
+no other names was not carried out. If no daemon takes the request within 20 s, the command takes it back. Neither record names a measure,
+so they cross under no policy.
+
+`epr flow halts` lists each acceptance under `accepted` until the device gives a new reason for doubt, is folded whole, or says itself that
+its recorded root is its latest. A `clear` with such a line rests on a person's word.
+
+After a record was accepted, the next head of that device is listed whole, also when it names the same root and after a restart. So a
+record that is still offered and still refused is back at once, and that whole fold also marks the device again.
 
 Accepting a refused record also takes it off the list that this device sends to its sibling. So a stop that was refused here and then
 accepted reads `folded` on the device that pulled it. That was so with the edit by hand too, and it is why the person must ask there first.
@@ -262,6 +275,10 @@ projection reads all events at the start and at each change, and compares there 
 It lasts only while one of the last 1,024 announced roots names the old log, about 21 hours.
 
 ## 7. What stays open
+- **A program of the same user can accept a doubt.** It can write the log and the request, as it can write an `unhalt`. It cannot do it
+  without a record in the log: the daemon looks for one and adds its own.
+- **An older epr that saves the table in between** drops `another_root` and `accepted`. Then the text says only that records may be missing,
+  `halts` does not list the acceptance, and an accepted record that the device still offers is back only at its next new root.
 - **A late old head that arrives just before its device goes off** leaves that device unknown until it is back, or until a person uses
   section 5. The numbers so far say this is rare: 2 ignored heads on the ThinkPad with its siblings at about 185,000 and 182,000.
 - **A receiver whose own table was put back or lost.** An older heads.json restored on B has no mark and still agrees with the log. If A

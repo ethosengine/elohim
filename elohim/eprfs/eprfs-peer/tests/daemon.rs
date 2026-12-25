@@ -4030,14 +4030,26 @@ fn unix_ms() -> u64 {
     u64::try_from(now.unwrap().as_millis()).unwrap()
 }
 
-/// A request to accept the doubt about `device` as A's table says it now, `shown` at that time.
-fn request(a: &Side, device: &str, shown: u64) -> eprfs_peer::AcceptRequest {
-    eprfs_peer::AcceptRequest {
-        device: device.to_string(),
-        doubt: a.table().in_doubt(device),
-        shown,
-        asked: unix_ms(),
-    }
+/// The doubt about `device` as A's table says it now.
+fn shown(a: &Side, device: &str) -> eprfs_peer::ShownDoubt {
+    a.table().shown_doubt(device).expect("the daemon knows it")
+}
+
+/// The record of who asks to accept `shown`, at `at`, unix milliseconds.
+fn asked(shown: &eprfs_peer::ShownDoubt, at: u64) -> elohim_epr_rea::FlowEvent {
+    let mut slots = vec![format!("env:at={}.{:03}", at / 1000, at % 1000)];
+    slots.extend(shown.slots());
+    let mut event = event_with("dev-landing@1", eprfs_peer::DOUBT_ASKED, slots);
+    event
+        .classified_as
+        .retain(|slot| !slot.starts_with("measure:"));
+    event
+}
+
+/// A request to accept what was `shown`, with its record in A's log.
+fn request(a: &Side, shown: eprfs_peer::ShownDoubt) -> eprfs_peer::AcceptRequest {
+    let event = a.checkout.append(asked(&shown, unix_ms())).to_string();
+    eprfs_peer::AcceptRequest { shown, event }
 }
 
 /// Leave `request` as `epr flow accept-doubt` does, and give why the daemon changed nothing.
@@ -4055,8 +4067,9 @@ async fn refusal(a: &Side, request: &impl serde::Serialize) -> Option<String> {
     answer.refused
 }
 
-async fn accept(a: &Side, device: &str, shown: u64) -> Option<String> {
-    refusal(a, &request(a, device, shown)).await
+/// Accept what A's table says of `device` now.
+async fn accept(a: &Side, device: &str) -> Option<String> {
+    refusal(a, &request(a, shown(a, device))).await
 }
 
 /// B and C are both marked, neither can say more, and a record of each was refused here.
@@ -4080,7 +4093,8 @@ async fn an_accepted_doubt_takes_away_what_was_shown_and_nothing_else() {
     let (a, daemon, [b, c]) = with_siblings_by_hand(both_in_doubt).await;
     let did = &b.device.did;
     let mut expected = a.table();
-    assert_eq!(accept(&a, did, unix_ms()).await, None);
+    let request = request(&a, shown(&a, did));
+    assert_eq!(refusal(&a, &request).await, None);
     expected.channel.unsettled.as_mut().unwrap().remove(did);
     let nacks = expected.nacks.get_mut(did).unwrap();
     nacks.refused.remove("a record");
@@ -4092,10 +4106,141 @@ async fn an_accepted_doubt_takes_away_what_was_shown_and_nothing_else() {
     assert_eq!(table.nacks, expected.nacks);
     assert!(is_marked(&a, &c));
 
+    // The daemon's own record says that it was done, for whom, and which record asked for it.
+    let accepted = &table.channel.accepted[did];
+    let events = a.checkout.events();
+    let find = |named: &str| {
+        let mut events = events.iter();
+        &events.find(|(cid, _)| cid.to_string() == named).unwrap().1
+    };
+    let (asked, done) = (find(&request.event), find(&accepted.event));
+    assert_eq!(done.resource.to_string(), request.event);
+    assert_eq!(done.provider, asked.provider);
+    let kind = format!("reason:{}", eprfs_peer::DOUBT_ACCEPTED);
+    assert!(done.classified_as.contains(&kind));
+    assert!(request
+        .shown
+        .slots()
+        .iter()
+        .all(|slot| done.classified_as.contains(slot)));
+    let measured = |event: &elohim_epr_rea::FlowEvent| {
+        let mut slots = event.classified_as.iter();
+        slots.any(|slot| slot.starts_with("measure:"))
+    };
+    assert!(!measured(done));
+
     // Records were accepted, so what B offers is listed whole again, and a whole fold marks it.
     b.says(8, &b.root()).await;
     heard_whole(&a, &b, 8).await;
     assert!(is_marked(&a, &b));
+    assert!(a.table().channel.accepted.is_empty());
+    daemon.shutdown().await;
+}
+
+/// B offers one record that A refuses, and nothing else that is refused. It is idle, so it repeats its
+/// root after A accepted the doubt.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_accepted_record_is_back_when_the_device_repeats_its_root() {
+    let (a, daemon, [b, _c]) = with_siblings_by_hand(|_, [b, _]| {
+        b.desk.answer(Reply::Refuse);
+    })
+    .await;
+    let did = &b.device.did;
+    let verdict = event_with("gate-verdict@1", "verdict", Vec::new());
+    let verdict = b.checkout.append(verdict).to_string();
+    let root = b.root();
+    let refused = || {
+        let table = a.table();
+        let nacks = table.nacks.get(did);
+        is_marked(&a, &b) && nacks.is_some_and(|nacks| nacks.refused.contains(&verdict))
+    };
+    b.says(1, &root).await;
+    heard_whole(&a, &b, 1).await;
+    assert!(refused());
+    assert_eq!(accept(&a, did).await, None);
+    assert_eq!(a.table().in_doubt(did).refused, Default::default());
+    assert!(!is_marked(&a, &b));
+    b.says(2, &root).await;
+    heard_whole(&a, &b, 2).await;
+    assert!(refused());
+    daemon.shutdown().await;
+}
+
+/// The daemon stopped after a record was accepted and before the device was next heard.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_accepted_record_is_back_after_a_restart_too() {
+    let verdict = event_with("gate-verdict@1", "verdict", Vec::new());
+    let (a, daemon, [b, c]) = with_siblings_by_hand(|a, siblings| {
+        for (sibling, records) in siblings.iter().zip([true, false]) {
+            sibling.checkout.append(verdict.clone());
+            recorded(a, sibling, false);
+            sibling.desk.answer(Reply::Refuse);
+            let mut table = a.table();
+            let event = "its record".into();
+            let accepted = eprfs_peer::AcceptedDoubt { event, records };
+            let did = sibling.device.did.clone();
+            table.channel.accepted.insert(did, accepted);
+            table.save(a.state.path()).unwrap();
+        }
+    })
+    .await;
+    for (sibling, back) in [(&b, true), (&c, false)] {
+        sibling.says(2, &sibling.root()).await;
+        heard_whole(&a, sibling, 2).await;
+        assert_eq!(is_marked(&a, sibling), back);
+        let table = a.table();
+        let did = &sibling.device.did;
+        assert_eq!(table.nacks.contains_key(did), back);
+        assert_eq!(table.channel.accepted.contains_key(did), !back);
+    }
+    daemon.shutdown().await;
+}
+
+/// A question to B was out when a person accepted the doubt. B's answer then stands in for that word.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_acceptance_ends_when_the_device_answers_for_itself() {
+    let (a, daemon, [b, _c]) = with_siblings_by_hand(|a, [b, _]| {
+        recorded(a, b, true);
+        b.desk.release(0);
+        b.answers(1, &b.root());
+    })
+    .await;
+    let did = &b.device.did;
+    eventually("the question is out", || b.desk.asked() == 1).await;
+    assert_eq!(accept(&a, did).await, None);
+    assert!(a.table().channel.accepted.contains_key(did));
+    b.desk.release(1);
+    eventually("B's word counts", || a.table().channel.accepted.is_empty()).await;
+    assert!(!is_marked(&a, &b));
+    daemon.shutdown().await;
+}
+
+/// What A tells a person beside the mark: B named a root that A does not have.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_root_that_is_missing_here_is_named_until_it_is_folded_whole_or_the_mark_goes() {
+    let (a, daemon, [b, _c]) = with_siblings_by_hand(|_, [b, _]| {
+        b.desk.answer(Reply::Refuse);
+    })
+    .await;
+    let did = &b.device.did;
+    let missing = || a.table().in_doubt(did).another_root;
+    b.says(1, &unserved("one")).await;
+    eventually("the root is named", || missing() == Some(unserved("one"))).await;
+    b.checkout.append(berth_event("claim", "cargo", "s", "1.0"));
+    let root = b.root();
+    b.says(5, &root).await;
+    heard_whole(&a, &b, 5).await;
+    assert_eq!(missing(), None);
+    // An answer with a lower number is not taken for a head.
+    b.answers(3, &unserved("two"));
+    eventually("the answer names one", || {
+        missing() == Some(unserved("two"))
+    })
+    .await;
+    assert_eq!(a.table().devices[did].root, root);
+    b.answers(5, &root);
+    settled(&a, &b).await;
+    assert!(a.table().channel.another_root.is_empty());
     daemon.shutdown().await;
 }
 
@@ -4110,53 +4255,60 @@ async fn an_accepted_mark_stays_away_until_the_next_root() {
     b.says(7, &b.root()).await;
     heard_whole(&a, &b, 7).await;
     a_moment().await;
-    assert_eq!(accept(&a, &b.device.did, unix_ms()).await, None);
+    assert_eq!(accept(&a, &b.device.did).await, None);
     assert!(!is_marked(&a, &b));
     b.says(8, &b.root()).await;
     heard_whole(&a, &b, 8).await;
     assert!(!is_marked(&a, &b));
+    let accepted = || a.table().channel.accepted.contains_key(&b.device.did);
+    assert!(accepted());
     b.checkout
         .append(berth_event("release", "cargo", "s", "2.0"));
     b.says(9, &b.root()).await;
     heard_whole(&a, &b, 9).await;
     assert!(is_marked(&a, &b));
+    assert!(!accepted());
     daemon.shutdown().await;
 }
 
-/// Each request differs in one thing from one that the daemon would apply.
+/// Each request differs in one thing from one that the daemon would apply. The record in the log says
+/// what the request says.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_request_that_is_not_what_the_table_says_now_changes_nothing() {
-    type Spoil = fn(&mut eprfs_peer::AcceptRequest);
+    type Spoil = fn(&mut eprfs_peer::ShownDoubt);
     let stranger = "did:key:stranger";
-    let before = unix_ms();
     let (a, daemon, [b, _c]) = with_siblings_by_hand(|a, siblings| {
         both_in_doubt(a, siblings);
         let mut table = a.table();
         let unsettled = table.channel.unsettled.as_mut().unwrap();
         unsettled.insert(stranger.into());
+        table.channel.run = Some("an earlier run".into());
+        table.channel.doubts = [(siblings[0].device.did.clone(), 7)].into();
         table.save(a.state.path()).unwrap();
     })
     .await;
     let did = b.device.did.clone();
     let table = a.table();
-    let cases: [(&str, Spoil); 7] = [
-        ("has changed", |r| r.doubt.root = Some(unserved("another"))),
-        ("has changed", |r| r.doubt.root = None),
-        ("has changed", |r| r.doubt.refused.clear()),
-        ("has changed", |r| r.doubt.quarantined.clear()),
-        ("has changed", |r| r.doubt.unsettled = false),
-        ("the last 60 s", |r| r.asked -= 61_000),
-        ("the last 60 s", |r| r.asked += 60_000),
+    let cases: [(&str, Spoil); 9] = [
+        ("has changed", |s| s.doubt.root = Some(unserved("another"))),
+        ("has changed", |s| s.doubt.root = None),
+        ("has changed", |s| s.doubt.refused.clear()),
+        ("has changed", |s| s.doubt.quarantined.clear()),
+        ("has changed", |s| s.doubt.unsettled = false),
+        ("has changed", |s| {
+            s.doubt.another_root = Some(unserved("another"));
+        }),
+        ("a new reason for doubt", |s| s.doubts += 1),
+        ("a new reason for doubt", |s| s.doubts = 7),
+        ("was started after", |s| s.run = "an earlier run".into()),
     ];
     for (n, (why, spoil)) in cases.into_iter().enumerate() {
-        let mut spoiled = request(&a, &did, unix_ms());
+        let mut spoiled = shown(&a, &did);
         spoil(&mut spoiled);
-        let refused = refusal(&a, &spoiled).await.unwrap_or_default();
+        let refused = refusal(&a, &request(&a, spoiled)).await.unwrap_or_default();
         assert!(refused.contains(why), "{n}: {refused}");
     }
-    let refused = accept(&a, &did, before).await.unwrap_or_default();
-    assert!(refused.contains("was started after"), "{refused}");
-    let refused = accept(&a, stranger, unix_ms()).await.unwrap_or_default();
+    let refused = accept(&a, stranger).await.unwrap_or_default();
     assert!(refused.contains("does not admit"), "{refused}");
     let refused = refusal(&a, &"no request").await.unwrap_or_default();
     assert!(refused.contains("cannot be read"), "{refused}");
@@ -4166,13 +4318,84 @@ async fn a_request_that_is_not_what_the_table_says_now_changes_nothing() {
     let open = std::os::unix::fs::PermissionsExt::from_mode(0o755);
     std::fs::set_permissions(&queue, open).unwrap();
     let asked = eprfs_peer::fetch_request_path(&queue, "open");
-    eprfs_peer::write_queue_file(&asked, &request(&a, &did, unix_ms())).unwrap();
+    eprfs_peer::write_queue_file(&asked, &request(&a, shown(&a, &did))).unwrap();
     a_moment().await;
     assert!(asked.exists());
 
     let now = a.table();
     assert_eq!(now.channel.unsettled, table.channel.unsettled);
     assert_eq!(now.nacks, table.nacks);
+    daemon.shutdown().await;
+}
+
+/// The daemon does nothing for a request alone. Its own log must hold the record of who asked for just
+/// that, a moment ago.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_request_without_its_own_fresh_record_changes_nothing() {
+    let (a, daemon, [b, c]) = with_siblings_by_hand(both_in_doubt).await;
+    let did = b.device.did.clone();
+    let now = shown(&a, &did);
+    let before = a.table();
+    let good = asked(&now, unix_ms());
+    let mut crossed = good.clone();
+    crossed.classified_as.push(format!("via:{}", c.device.did));
+    let mut of_another_kind = good.clone();
+    for slot in &mut of_another_kind.classified_as {
+        *slot = slot.replace(eprfs_peer::DOUBT_ASKED, "unhalt");
+    }
+    let mut cases = vec![
+        ("no record of this device", crossed),
+        ("no record of this device", of_another_kind),
+        ("the last 60 s", asked(&now, unix_ms() - 61_000)),
+        ("the last 60 s", asked(&now, unix_ms() + 600_000)),
+        ("the last 60 s", {
+            let mut undated = good.clone();
+            undated
+                .classified_as
+                .retain(|slot| !slot.starts_with("env:at="));
+            undated
+        }),
+    ];
+    for slot in now.slots() {
+        let mut other = good.clone();
+        let slots = &mut other.classified_as;
+        let said = slots.iter_mut().find(|said| **said == slot).unwrap();
+        said.push_str(" and more");
+        cases.push(("says something else", other));
+    }
+    let ask = |event: String| {
+        let shown = now.clone();
+        eprfs_peer::AcceptRequest { shown, event }
+    };
+    for (n, (why, event)) in cases.into_iter().enumerate() {
+        let request = ask(a.checkout.append(event).to_string());
+        let refused = refusal(&a, &request).await.unwrap_or_default();
+        assert!(refused.contains(why), "{n}: {refused}");
+    }
+    let absent = ask(unserved("no record").to_string());
+    let refused = refusal(&a, &absent).await.unwrap_or_default();
+    assert!(refused.contains("no record of this device"), "{refused}");
+
+    // One that was carried out gives no leave again, though the table says the same.
+    let mut done = good.clone();
+    let good = a.checkout.append(good);
+    done.resource = good;
+    for slot in &mut done.classified_as {
+        *slot = slot.replace(eprfs_peer::DOUBT_ASKED, eprfs_peer::DOUBT_ACCEPTED);
+    }
+    a.checkout.append(done);
+    let refused = refusal(&a, &ask(good.to_string())).await;
+    let refused = refused.unwrap_or_default();
+    assert!(refused.contains("carried out before"), "{refused}");
+
+    let (mut now, mut before) = (a.table(), before);
+    for table in [&mut now, &mut before] {
+        // The size of A's own list, measured at any time.
+        table.channel.event_lists.clear();
+    }
+    assert_eq!(now.channel, before.channel);
+    assert_eq!(now.nacks, before.nacks);
+    assert_eq!(accept(&a, &did).await, None);
     daemon.shutdown().await;
 }
 
@@ -4190,18 +4413,19 @@ async fn what_is_heard_after_the_doubt_was_shown_is_not_accepted() {
         assert!(refused.contains("a new reason for doubt"), "{refused}");
     };
     eventually("the question is out", || b.desk.asked() == 1).await;
-    let shown = unix_ms();
+    let before = shown(&a, did);
     b.desk.release(1);
     a_moment().await;
-    // It said that it has no head to name.
-    newer(accept(&a, did, shown).await);
+    // It said that it has no head to name. A person who looks now is shown that number.
+    assert_eq!(shown(&a, did).doubts, before.doubts + 1);
+    newer(refusal(&a, &request(&a, before)).await);
 
     b.says(5, &b.root()).await;
     heard_whole(&a, &b, 5).await;
-    let shown = unix_ms();
+    let before = shown(&a, did);
     b.says(3, &unserved("another root")).await;
     eventually("the head is ignored", || a.table().dropped.rollback == 1).await;
-    newer(accept(&a, did, shown).await);
+    newer(refusal(&a, &request(&a, before)).await);
     assert!(is_marked(&a, &b));
 
     // Its records are being folded: whether that ends whole is not known yet.
@@ -4212,7 +4436,7 @@ async fn what_is_heard_after_the_doubt_was_shown_is_not_accepted() {
         .append(berth_event("release", "cargo", "s", "2.0"));
     b.says(6, &b.root()).await;
     eventually("the fold runs", || daemon.fold_stats().tasks == 1).await;
-    let refused = accept(&a, did, unix_ms()).await.unwrap_or_default();
+    let refused = accept(&a, did).await.unwrap_or_default();
     assert!(refused.contains("being folded"), "{refused}");
     assert!(is_marked(&a, &b));
     b.desk
@@ -5064,10 +5288,15 @@ async fn an_accepted_refused_record_comes_back_while_it_is_offered() {
         }
         // B is on, so what is shown may have changed by the time it is accepted.
         tokio::time::timeout(WITHIN, async {
-            while accept(&s.side_a, &b_did, unix_ms()).await.is_some() {}
+            while accept(&s.side_a, &b_did).await.is_some() {}
         })
         .await
         .expect("A accepts it");
+        if offered {
+            // B records nothing new.
+            eventually("both are back", both).await;
+            continue;
+        }
         assert_eq!(nacks(), Default::default());
         eventually("B hears that nothing of its is refused", || {
             let table = s.side_b.table();
@@ -5077,20 +5306,19 @@ async fn an_accepted_refused_record_comes_back_while_it_is_offered() {
         .await;
         let next = appended("cargo");
         eventually("A folds B's next record", || folded(next)).await;
-        if offered {
-            eventually("both are back", both).await;
-        } else {
-            eventually("A's fold is whole", || {
-                let table = s.side_a.table();
-                table.channel.advertised.get(&b_did) == Some(&table.devices[&b_did].seq)
-            })
-            .await;
-            assert_eq!(nacks(), Default::default());
-        }
+        eventually("A's fold is whole", || {
+            let table = s.side_a.table();
+            table.channel.advertised.get(&b_did) == Some(&table.devices[&b_did].seq)
+        })
+        .await;
+        assert_eq!(nacks(), Default::default());
     }
     let said = lines.lock().unwrap().clone();
-    let accepted = format!("doubt about {b_did} accepted at this device");
-    assert_eq!(said.iter().filter(|line| **line == accepted).count(), 2);
+    let accepted = said.iter().filter(|line| {
+        let named = format!("doubt about {b_did} asked for in ");
+        line.starts_with(&named) && line.contains(" accepted at this device: ")
+    });
+    assert_eq!(accepted.count(), 2);
     daemon_a.shutdown().await;
     daemon_b.shutdown().await;
 }
