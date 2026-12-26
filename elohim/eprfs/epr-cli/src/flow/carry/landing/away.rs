@@ -7,14 +7,16 @@
 //!
 //! The last tip of each ref is one document, `<git common dir>/landing/forge-tips/<ref>.json`. Only
 //! [`read_forge`] writes it, with the lock beside it held from before the forge is asked until the answer is
-//! on disk, so that an older answer never comes after a newer one. Its state is `known`, `reading` or
-//! `conflict`, and only `known` lets a landing go on.
+//! on disk, so that an older answer never comes after a newer one. A move holds the same lock until the ref
+//! has moved. The state is `known`, `reading` or `conflict`, and only `known` lets a landing go on. What the
+//! forge said is written down before anything is asked about it. A reader that dies between hearing it and
+//! that leaves `reading`, and what it heard is lost.
 
 use std::collections::BTreeSet;
 use std::fs::File;
 use std::io::{Error, ErrorKind, Read, Seek, Write};
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
+use std::process::{Command, ExitStatus};
 use std::time::{Duration, Instant};
 
 use elohim_device_runtime::flock::Flock;
@@ -22,14 +24,18 @@ use serde::{Deserialize, Serialize};
 
 use crate::process::build_command;
 
-/// How long the forge has for its answer.
-const FORGE_S: &str = "15";
-/// Longer than one read of the forge takes with the questions about its answer.
-pub(super) const TIP_PATIENCE: Duration = Duration::from_secs(25);
+/// How long the forge has for its answer, in seconds.
+const FORGE_S: u64 = 15;
+/// How long one read of the forge takes at most, with the questions about its answer.
+const READ_LIMIT: Duration = Duration::from_secs(23);
+/// Longer than [`READ_LIMIT`].
+const TIP_PATIENCE: Duration = Duration::from_secs(25);
+/// How long all questions together may take when nobody waits for them.
+const CALM_LIMIT: Duration = Duration::from_secs(60);
 const POLL: Duration = Duration::from_millis(20);
-/// How long Git has for one question about commits that are here.
-const GIT_LIMIT: Duration = Duration::from_secs(20);
-/// What such a question is asked with: the commits as they are, and none fetched to answer it.
+/// How many tips that are not here yet are kept.
+const MOST_UNCONFIRMED: usize = 1000;
+/// What Git is asked with: the commits as they are, and none fetched to answer.
 const AS_THEY_ARE: [(&str, &str); 5] = [
     ("GIT_NO_REPLACE_OBJECTS", "1"),
     ("GIT_GRAFT_FILE", "/dev/null"),
@@ -60,6 +66,8 @@ pub(super) struct LastTip {
     pub tip: Option<String>,
     /// Tips that were read since and are not confirmed. The next confirmed one contains them all.
     pub unconfirmed: BTreeSet<String>,
+    /// Why it is in conflict.
+    pub why: Option<String>,
     pub read_at: String,
 }
 
@@ -83,129 +91,115 @@ fn lock_file(path: &Path) -> std::io::Result<File> {
         .open(path)
 }
 
-/// The one place there is for a landing on `git_ref` while the forge is away; `None` when another run has
-/// it. It says nothing about the programs that a run has started: the word of the move does that, by staying.
-pub(super) fn one_at_a_time(common: &Path, git_ref: &str) -> std::io::Result<Option<Flock>> {
-    let file = lock_file(&file_of(common, "away", git_ref, ".lock"))?;
-    Ok(Flock::try_exclusive(file)?.ok())
-}
-
-/// Whether the forge was at `predecessor` when it was last read, and why a landing may not rely on it. It
-/// waits for a reader of the forge for `patience`.
-pub(super) fn last_known(
-    root: &Path,
-    common: &Path,
-    git_ref: &str,
-    predecessor: &str,
-    patience: Duration,
-) -> Result<(), String> {
-    let _lock = tip_lock(common, git_ref, patience)?;
-    let path = file_of(common, "forge-tips", git_ref, ".json");
-    let (last, _) = read_last(&path)?;
-    let last = last.ok_or("this device has not read the forge's tip of this ref before")?;
-    let address = address_of(root)?;
-    if last.address != address {
-        return Err(format!(
-            "the forge was last read at {}, and it is now at {address}",
-            last.address
-        ));
-    }
-    match (last.state, last.tip.as_deref()) {
-        (State::Known, Some(tip)) if tip == predecessor => Ok(()),
-        (State::Known, Some(tip)) => Err(format!(
-            "the forge was at {tip} at {}, and this landing builds on {predecessor}. While the forge \
-             is away one landing can be made; the next one waits until the forge has it",
-            last.read_at
-        )),
-        (State::Conflict, _) => Err(in_conflict(&path)),
-        _ => Err(format!(
-            "the last read of the forge, at {}, is not confirmed: read it again when it is back",
-            last.read_at
-        )),
-    }
-}
-
-fn in_conflict(path: &Path) -> String {
+fn in_conflict(path: &Path, why: &str) -> String {
     format!(
-        "the forge was read at a tip that does not contain an earlier one, or it is another forge. A \
-         person looks at both and then removes {}",
+        "the forge is not where it was: {why}. A person looks at both and then removes {}",
         path.display()
     )
 }
 
-/// Ask the forge for its tip of `git_ref`, and write down what that says. A read that fails leaves the
-/// document as it was.
+/// What the forge said when it was asked for a ref.
+enum Said {
+    /// It is at this commit, or there is no such ref.
+    Tip(Option<String>),
+    /// Not one word, and why.
+    Nothing(String),
+    /// Something, and then the read failed. It may have been a tip, which counts as one that was seen.
+    Cut(Option<String>, String),
+}
+
+/// Ask the forge of the repository at `root` for its tip of `git_ref`, and write down what that says. A read
+/// in which it says nothing leaves the document as it was.
 pub(super) fn read_forge(
     root: &Path,
-    common: &Path,
     git_ref: &str,
     now: &str,
 ) -> Result<(Option<String>, State), String> {
-    let _lock = tip_lock(common, git_ref, TIP_PATIENCE)?;
-    let path = file_of(common, "forge-tips", git_ref, ".json");
+    read_with(root, git_ref, now, |repo| repo.ask_forge(git_ref))
+}
+
+/// [`read_forge`] with `ask` for the question.
+fn read_with(
+    root: &Path,
+    git_ref: &str,
+    now: &str,
+    ask: impl FnOnce(&Repo<'_>) -> Said,
+) -> Result<(Option<String>, State), String> {
+    let mut repo = Repo::calm(root)?;
+    let _lock = repo.tip_lock(git_ref)?;
+    repo.until = Instant::now() + READ_LIMIT;
+    let path = file_of(&repo.common, "forge-tips", git_ref, ".json");
     let (last, bytes) = read_last(&path)?;
-    let address = address_of(root)?;
+    let address = repo.address()?;
     let mut next = last.clone().unwrap_or_else(|| LastTip {
         address: address.clone(),
         state: State::Reading,
         tip: None,
         unconfirmed: BTreeSet::new(),
+        why: None,
         read_at: now.into(),
     });
     if last.as_ref().is_none_or(|last| last.state == State::Known) {
         next.state = State::Reading;
         write(&path, &next)?;
     }
-    let tip = match ask_forge(root, git_ref) {
-        Ok(tip) => tip,
-        Err(why) => {
-            restore(&path, bytes.as_deref())?;
-            return Err(why);
-        }
-    };
-    let Some(tip) = tip else {
-        if last.is_none() {
+    let (tip, cut) = match ask(&repo) {
+        Said::Tip(None) if last.is_none() => {
             restore(&path, None)?;
             return Ok((None, State::Reading));
         }
-        next.state = State::Conflict;
-        next.read_at = now.into();
-        write(&path, &next)?;
-        return Ok((None, State::Conflict));
+        Said::Nothing(why) => {
+            restore(&path, bytes.as_deref())?;
+            return Err(why);
+        }
+        Said::Tip(tip) => (tip, None),
+        Said::Cut(tip, why) => (tip, Some(why)),
     };
-    if next.state != State::Conflict {
-        next.state = if next.address == address {
-            let earlier: BTreeSet<String> =
-                next.unconfirmed.iter().chain(&next.tip).cloned().collect();
-            match (is_here(root, &tip)?, outside(root, &tip, &earlier)) {
-                (false, _) => State::Reading,
-                (true, outside) => match outside? {
-                    None => State::Known,
-                    Some(_) => State::Conflict,
-                },
-            }
-        } else {
-            State::Conflict
-        };
+    if tip != next.tip {
+        next.unconfirmed.extend(tip.clone());
     }
-    if next.state == State::Known {
-        next.unconfirmed.clear();
-        next.tip = Some(tip.clone());
-    } else if next.tip.as_ref() != Some(&tip) {
-        next.unconfirmed.insert(tip.clone());
+    if next.state != State::Conflict {
+        next.why = if next.address != address {
+            Some(format!("it is now at {address}"))
+        } else if tip.is_none() && cut.is_none() {
+            Some(format!("it has no {git_ref} any more"))
+        } else if next.unconfirmed.len() > MOST_UNCONFIRMED {
+            Some("too many of its tips were never fetched here".into())
+        } else {
+            None
+        };
+        if next.why.is_some() {
+            next.state = State::Conflict;
+        }
     }
     next.read_at = now.into();
     write(&path, &next)?;
+    if let Some(why) = cut {
+        return Err(why);
+    }
+    let Some(tip) = tip else {
+        return Ok((None, next.state));
+    };
+    if next.state == State::Conflict {
+        return Ok((Some(tip), next.state));
+    }
+    if repo.address()? != address {
+        return Err("the address of the forge was changed while it was read".into());
+    }
+    if !repo.is_here(&tip)? {
+        return Ok((Some(tip), next.state));
+    }
+    let earlier = next.unconfirmed.iter().chain(&next.tip).cloned().collect();
+    next.why = repo.outside(&tip, &earlier)?;
+    if next.why.is_none() {
+        next.state = State::Known;
+        next.unconfirmed.clear();
+        next.tip = Some(tip.clone());
+    } else {
+        next.state = State::Conflict;
+    }
+    write(&path, &next)?;
     Ok((Some(tip), next.state))
-}
-
-fn tip_lock(common: &Path, git_ref: &str, patience: Duration) -> Result<Flock, String> {
-    let path = file_of(common, "forge-tips", git_ref, ".lock");
-    let said = |error: Error| format!("{} cannot be locked: {error}", path.display());
-    let file = lock_file(&path).map_err(said)?;
-    Flock::exclusive_within(file, patience, POLL)
-        .map_err(said)?
-        .map_err(|_| "another run is reading the forge's tip; ask again".to_string())
 }
 
 /// The document at `path`, and its bytes.
@@ -253,56 +247,34 @@ fn sync_dir(path: &Path) -> std::io::Result<()> {
         .map_or(Ok(()), |dir| File::open(dir)?.sync_all())
 }
 
-/// Where `origin` is. Without such a remote Git would take the name for a directory.
-fn address_of(root: &Path) -> Result<String, String> {
-    let said = |args: &[&str]| {
-        let output = build_command("git", args, root, &[]).output().ok()?;
-        let text = String::from_utf8(output.stdout).ok()?;
-        (output.status.success() && !text.trim().is_empty()).then(|| text.trim().to_string())
-    };
-    said(&["config", "--get", "remote.origin.url"])
-        .and_then(|_| said(&["ls-remote", "--get-url", "origin"]))
-        .ok_or_else(|| "this repository has no remote named origin".into())
-}
-
-/// The tip of `git_ref` on the forge, read now; `None` when it has no such ref.
-fn ask_forge(root: &Path, git_ref: &str) -> Result<Option<String>, String> {
-    // `timeout` ends the helpers that Git starts too, and takes the terminal away from them.
-    let args = ["-k", "2", FORGE_S, "git", "ls-remote", "origin", git_ref];
-    let mut command = build_command("timeout", &args, root, &[]);
-    for (name, _) in std::env::vars_os() {
-        if name.to_string_lossy().starts_with("GIT_") {
-            command.env_remove(name);
-        }
-    }
-    let output = command
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|error| format!("the forge could not be asked: {error}"))?;
-    if !output.status.success() {
-        let said = String::from_utf8_lossy(&output.stderr);
-        let said = said.lines().find(|line| !line.trim().is_empty());
-        return Err(format!(
-            "the forge could not be read: {}: {}",
-            output.status,
-            said.unwrap_or("it said nothing")
-        ));
-    }
-    let text = String::from_utf8_lossy(&output.stdout);
+/// What the forge said of `git_ref`, by how `git ls-remote` ended and what it printed.
+fn heard(git_ref: &str, status: ExitStatus, text: &str, errors: &str) -> Said {
     let mut tip = None;
+    let mut odd = false;
     for line in text.lines() {
         match line.split_once('\t') {
+            // Git gives every ref whose name ends in this one.
             Some((id, name)) if is_id(id) => {
-                // Git gives every ref whose name ends in this one.
                 if name == git_ref {
                     tip = Some(id.to_string());
                 }
             }
-            _ => return Err("the forge could not be read: Git printed no list of refs".into()),
+            _ => odd = true,
         }
     }
-    Ok(tip)
+    if status.success() && !odd {
+        return Said::Tip(tip);
+    }
+    let why = errors.lines().find(|line| !line.trim().is_empty());
+    let why = format!(
+        "the forge could not be read: {status}: {}",
+        why.unwrap_or("it gave no reason")
+    );
+    if text.is_empty() {
+        Said::Nothing(why)
+    } else {
+        Said::Cut(tip, why)
+    }
 }
 
 fn is_id(text: &str) -> bool {
@@ -312,107 +284,259 @@ fn is_id(text: &str) -> bool {
             .all(|sign| matches!(sign, b'0'..=b'9' | b'a'..=b'f'))
 }
 
-fn is_here(root: &Path, commit: &str) -> Result<bool, String> {
-    Ok(kinds(root, &BTreeSet::from([commit.to_string()]))? == ["commit"])
+/// A repository that is asked until a moment which all questions share.
+pub(super) struct Repo<'a> {
+    root: &'a Path,
+    /// The directory that all worktrees share.
+    pub common: PathBuf,
+    until: Instant,
+    /// How long it waits for a reader of the forge.
+    patience: Duration,
 }
 
-/// The first of `commits` that `inside` does not contain, with why; `None` when it contains them all.
-///
-/// An error says that this could not be told, as in a repository that does not hold its whole history.
-pub(super) fn outside(
-    root: &Path,
-    inside: &str,
-    commits: &BTreeSet<String>,
-) -> Result<Option<String>, String> {
-    let shallow = git(root, &["rev-parse", "--is-shallow-repository"], "")?;
-    if shallow.trim() != "false" {
-        return Err("this repository does not hold its whole history".into());
+impl<'a> Repo<'a> {
+    /// The one at `root`, for questions that keep nobody waiting.
+    pub(super) fn calm(root: &'a Path) -> Result<Self, String> {
+        Self::open(root, Instant::now() + CALM_LIMIT, TIP_PATIENCE)
     }
-    let length = match git(root, &["rev-parse", "--show-object-format"], "")?.trim() {
-        "sha1" => 40,
-        "sha256" => 64,
-        other => return Err(format!("this repository names commits by {other}")),
-    };
-    if let Some(odd) = commits
-        .iter()
-        .map(String::as_str)
-        .chain([inside])
-        .find(|id| id.len() != length || !is_id(id))
-    {
-        return Err(format!("{odd:?} is no full name of a commit"));
-    }
-    if !is_here(root, inside)? {
-        return Err(format!("{inside} is no commit that is here"));
-    }
-    for (commit, kind) in commits.iter().zip(kinds(root, commits)?) {
-        if kind != "commit" {
-            return Ok(Some(format!("{commit} is no commit that is here")));
-        }
-    }
-    if commits.is_empty() {
-        return Ok(None);
-    }
-    let asked: String = commits.iter().map(|commit| format!("{commit}\n")).collect();
-    let args = ["rev-list", "--max-count=1", "--stdin"];
-    let left = git(root, &args, &format!("{asked}^{inside}\n"))?;
-    Ok((!left.is_empty()).then(|| format!("{} is not in {inside}", left.trim())))
-}
 
-/// What each of `ids` is here, in their order.
-fn kinds(root: &Path, ids: &BTreeSet<String>) -> Result<Vec<String>, String> {
-    if ids.is_empty() {
-        return Ok(Vec::new());
+    /// The one at `root`, for questions that have to be answered `until` then.
+    pub(super) fn brief(root: &'a Path, until: Instant) -> Result<Self, String> {
+        Self::open(root, until, POLL)
     }
-    let asked: String = ids.iter().map(|id| format!("{id}\n")).collect();
-    let said = git(root, &["cat-file", "--batch-check=%(objecttype)"], &asked)?;
-    let kinds: Vec<String> = said.lines().map(str::to_string).collect();
-    if kinds.len() == ids.len() {
-        Ok(kinds)
-    } else {
-        Err("Git answered for another number of commits than it was asked about".into())
-    }
-}
 
-/// What Git answers to `args` with `input`, about the commits as they are.
-fn git(root: &Path, args: &[&str], input: &str) -> Result<String, String> {
-    let failed = |error: Error| format!("git {} did not run: {error}", args[0]);
-    // Files and no pipes: Git answers while it still reads, and either side could then wait for the other.
-    let mut asked = tempfile::tempfile().map_err(failed)?;
-    asked.write_all(input.as_bytes()).map_err(failed)?;
-    asked.rewind().map_err(failed)?;
-    let mut said = tempfile::tempfile().map_err(failed)?;
-    // The commit graph can still name a commit that is gone.
-    let all: Vec<&str> = ["-c", "core.commitGraph=false"]
-        .iter()
-        .chain(args)
-        .copied()
-        .collect();
-    let mut child = build_command("git", &all, root, &AS_THEY_ARE)
-        .stdin(asked)
-        .stdout(said.try_clone().map_err(failed)?)
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(failed)?;
-    let started = Instant::now();
-    let status = loop {
-        if let Some(status) = child.try_wait().map_err(failed)? {
-            break status;
-        }
-        if started.elapsed() > GIT_LIMIT {
-            // It only reads, so nothing is left half done.
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err(format!("git {} took too long", args[0]));
-        }
-        std::thread::sleep(Duration::from_millis(2));
-    };
-    if !status.success() {
-        return Err(format!("git {} ended with {status}", args[0]));
+    fn open(root: &'a Path, until: Instant, patience: Duration) -> Result<Self, String> {
+        let mut repo = Self {
+            root,
+            common: PathBuf::new(),
+            until,
+            patience,
+        };
+        let common = repo.git(&["rev-parse", "--git-common-dir"], "")?;
+        repo.common = root.join(common.trim_end());
+        Ok(repo)
     }
-    let mut text = String::new();
-    said.rewind().map_err(failed)?;
-    said.read_to_string(&mut text).map_err(failed)?;
-    Ok(text)
+
+    /// The one place there is for a landing on `git_ref` while the forge is away; `None` when another run
+    /// has it. It says nothing about the programs that a run has started: the word of the move does that, by
+    /// staying.
+    pub(super) fn one_at_a_time(&self, git_ref: &str) -> std::io::Result<Option<Flock>> {
+        let file = lock_file(&file_of(&self.common, "away", git_ref, ".lock"))?;
+        Ok(Flock::try_exclusive(file)?.ok())
+    }
+
+    fn tip_lock(&self, git_ref: &str) -> Result<Flock, String> {
+        let path = file_of(&self.common, "forge-tips", git_ref, ".lock");
+        let said = |error: Error| format!("{} cannot be locked: {error}", path.display());
+        let file = lock_file(&path).map_err(said)?;
+        Flock::exclusive_within(file, self.patience, POLL)
+            .map_err(said)?
+            .map_err(|_| "another run is reading the forge's tip; ask again".to_string())
+    }
+
+    /// Whether the forge was at `predecessor` when it was last read, and why a landing may not rely on it.
+    /// It is so for as long as the lock is kept: nobody reads the forge meanwhile.
+    pub(super) fn last_known(&self, git_ref: &str, predecessor: &str) -> Result<Flock, String> {
+        let lock = self.tip_lock(git_ref)?;
+        let path = file_of(&self.common, "forge-tips", git_ref, ".json");
+        let (last, _) = read_last(&path)?;
+        let last = last.ok_or("this device has not read the forge's tip of this ref before")?;
+        let address = self.address()?;
+        if last.address != address {
+            return Err(format!(
+                "the forge was last read at {}, and it is now at {address}",
+                last.address
+            ));
+        }
+        match (last.state, last.tip.as_deref()) {
+            (State::Known, Some(tip)) if tip == predecessor => Ok(lock),
+            (State::Known, Some(tip)) => Err(format!(
+                "the forge was at {tip} at {}, and this landing builds on {predecessor}. While the forge \
+                 is away one landing can be made; the next one waits until the forge has it",
+                last.read_at
+            )),
+            (State::Conflict, _) => Err(in_conflict(&path, last.why.as_deref().unwrap_or("nobody noted why"))),
+            _ => Err(format!(
+                "the last read of the forge, at {}, is not confirmed: read it again when it is back",
+                last.read_at
+            )),
+        }
+    }
+
+    /// The commit that `git_ref` is at here, or `None` when that cannot be read.
+    pub(super) fn tip_of(&self, git_ref: &str) -> Option<String> {
+        let tip = self.git(&["rev-parse", "--verify", "-q", git_ref], "");
+        tip.ok().map(|tip| tip.trim_end().to_string())
+    }
+
+    /// Where `origin` is. Without such a remote Git would take the name for a directory.
+    fn address(&self) -> Result<String, String> {
+        self.git(&["config", "--get", "remote.origin.url"], "")
+            .map_err(|_| "this repository has no remote named origin")?;
+        let address = self.git(&["ls-remote", "--get-url", "origin"], "")?;
+        Ok(address.trim_end().to_string())
+    }
+
+    fn ask_forge(&self, git_ref: &str) -> Said {
+        let left = self.until.saturating_duration_since(Instant::now());
+        // `timeout` ends the helpers that Git starts too, and takes the terminal away from them. It needs
+        // up to two seconds more than it is given.
+        let seconds = FORGE_S.min(left.as_secs().saturating_sub(4));
+        if seconds == 0 {
+            return Said::Nothing("no time was left to ask the forge".into());
+        }
+        let seconds = seconds.to_string();
+        let args = ["-k", "2", &seconds, "git", "ls-remote", "origin", git_ref];
+        let mut command = self.bare("timeout", &args);
+        command.env("GIT_TERMINAL_PROMPT", "0");
+        let (status, text, errors) = match self.run(command, "") {
+            Ok(ended) => ended,
+            Err(why) => return Said::Cut(None, format!("the forge could not be read: {why}")),
+        };
+        heard(git_ref, status, &text, &errors)
+    }
+
+    fn is_here(&self, commit: &str) -> Result<bool, String> {
+        Ok(self.kinds(&BTreeSet::from([commit.to_string()]))? == ["commit"])
+    }
+
+    /// How long the name of a commit is, in a repository that holds its whole history. In another one a
+    /// commit can seem to be outside, or inside, because of what is missing.
+    fn id_length(&self) -> Result<usize, String> {
+        let shallow = self.git(&["rev-parse", "--is-shallow-repository"], "")?;
+        let partial = r"^(remote\..*\.(promisor|partialclonefilter)|extensions\.partialclone)$";
+        let partial = self.bare("git", &["config", "--get-regexp", partial]);
+        // Git ends with 1 when there is no such setting.
+        let (partial, ..) = self.run(partial, "")?;
+        if shallow.trim() != "false" || partial.code() != Some(1) {
+            return Err("this repository may not hold its whole history".into());
+        }
+        match self.git(&["rev-parse", "--show-object-format"], "")?.trim() {
+            "sha1" => Ok(40),
+            "sha256" => Ok(64),
+            other => Err(format!("this repository names commits by {other}")),
+        }
+    }
+
+    /// The first of `commits` that `inside` does not contain, with why; `None` when it contains them all.
+    /// An error says that this could not be told, which is so for none of them too.
+    pub(super) fn outside(
+        &self,
+        inside: &str,
+        commits: &BTreeSet<String>,
+    ) -> Result<Option<String>, String> {
+        let length = self.id_length()?;
+        if let Some(odd) = commits
+            .iter()
+            .map(String::as_str)
+            .chain([inside])
+            .find(|id| id.len() != length || !is_id(id))
+        {
+            return Err(format!("{odd:?} is no full name of a commit"));
+        }
+        if !self.is_here(inside)? {
+            return Err(format!("{inside} is no commit that is here"));
+        }
+        if commits.is_empty() {
+            return Ok(None);
+        }
+        for (commit, kind) in commits.iter().zip(self.kinds(commits)?) {
+            if kind != "commit" {
+                return Ok(Some(format!("{commit} is no commit that is here")));
+            }
+        }
+        let asked: String = commits.iter().map(|commit| format!("{commit}\n")).collect();
+        let args = ["rev-list", "--max-count=1", "--stdin"];
+        let left = self.git(&args, &format!("{asked}^{inside}\n"))?;
+        Ok((!left.is_empty()).then(|| format!("{} is not in {inside}", left.trim())))
+    }
+
+    /// What each of `ids` is here, in their order.
+    fn kinds(&self, ids: &BTreeSet<String>) -> Result<Vec<String>, String> {
+        let asked: String = ids.iter().map(|id| format!("{id}\n")).collect();
+        let said = self.git(&["cat-file", "--batch-check=%(objecttype)"], &asked)?;
+        let kinds: Vec<String> = said.lines().map(str::to_string).collect();
+        if kinds.len() == ids.len() {
+            Ok(kinds)
+        } else {
+            Err("Git answered for another number of commits than it was asked about".into())
+        }
+    }
+
+    /// `program` with no variable that tells Git something, so that each question means the same forge.
+    fn bare(&self, program: &str, args: &[&str]) -> Command {
+        let mut command = build_command(program, args, self.root, &[]);
+        for (name, _) in std::env::vars_os() {
+            if name.to_string_lossy().starts_with("GIT_") {
+                command.env_remove(name);
+            }
+        }
+        command
+    }
+
+    /// What Git answers to `args` with `input`, about the commits as they are.
+    fn git(&self, args: &[&str], input: &str) -> Result<String, String> {
+        // The commit graph can still name a commit that is gone.
+        let all: Vec<&str> = ["-c", "core.commitGraph=false"]
+            .iter()
+            .chain(args)
+            .copied()
+            .collect();
+        let mut command = self.bare("git", &all);
+        command.envs(AS_THEY_ARE);
+        let (status, text, _) = self
+            .run(command, input)
+            .map_err(|why| format!("git {}: {why}", args[0]))?;
+        if status.success() {
+            Ok(text)
+        } else {
+            Err(format!("git {} ended with {status}", args[0]))
+        }
+    }
+
+    /// How `command` ended with `input`, and what it printed on each of the two.
+    fn run(
+        &self,
+        mut command: Command,
+        input: &str,
+    ) -> Result<(ExitStatus, String, String), String> {
+        let failed = |error: Error| format!("it did not run: {error}");
+        // Files and no pipes: Git answers while it still reads, and either side could then wait for the other.
+        let mut asked = tempfile::tempfile().map_err(failed)?;
+        asked.write_all(input.as_bytes()).map_err(failed)?;
+        asked.rewind().map_err(failed)?;
+        let said = tempfile::tempfile().map_err(failed)?;
+        let errors = tempfile::tempfile().map_err(failed)?;
+        let mut child = command
+            .stdin(asked)
+            .stdout(said.try_clone().map_err(failed)?)
+            .stderr(errors.try_clone().map_err(failed)?)
+            .spawn()
+            .map_err(failed)?;
+        let status = loop {
+            if let Some(status) = child.try_wait().map_err(failed)? {
+                break status;
+            }
+            if Instant::now() >= self.until {
+                // It only reads, so nothing is left half done.
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err("it took too long".into());
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        };
+        let read = |mut file: File| {
+            let mut bytes = Vec::new();
+            file.rewind()?;
+            file.read_to_end(&mut bytes)?;
+            Ok(String::from_utf8_lossy(&bytes).into_owned())
+        };
+        Ok((
+            status,
+            read(said).map_err(failed)?,
+            read(errors).map_err(failed)?,
+        ))
+    }
 }
 
 #[cfg(test)]
@@ -481,11 +605,24 @@ mod tests {
         }
 
         fn read(&self) -> Result<(Option<String>, State), String> {
-            read_forge(&self.root(), &self.common(), DEV, "now")
+            read_forge(&self.root(), DEV, "now")
+        }
+
+        /// What the forge does when it is read, with `$real` for what it does by itself.
+        fn forge_does(&self, script: &str) {
+            let program = self.dir.path().join("upload");
+            let script = format!("#!/bin/sh\nreal() {{ git-upload-pack \"$@\"; }}\n{script}\n");
+            std::fs::write(&program, script).unwrap();
+            let mode = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+            std::fs::set_permissions(&program, mode).unwrap();
+            let program = program.display().to_string();
+            self.run(&["config", "remote.origin.uploadpack", &program]);
         }
 
         fn relies_on(&self, predecessor: &str) -> Result<(), String> {
-            last_known(&self.root(), &self.common(), DEV, predecessor, POLL)
+            let root = self.root();
+            let repo = Repo::calm(&root)?;
+            repo.last_known(DEV, predecessor).map(drop)
         }
 
         fn file(&self) -> PathBuf {
@@ -560,7 +697,11 @@ mod tests {
         // Back again is no way out, and neither is a forge without the ref.
         world.push(&two);
         assert_eq!(world.read(), Ok((Some(two.clone()), State::Conflict)));
-        assert!(world.relies_on(&two).unwrap_err().contains("A person"));
+        let why = world.relies_on(&two).unwrap_err();
+        assert!(
+            why.contains("A person") && why.contains(&format!("{two} is not in")),
+            "{why}"
+        );
         std::fs::remove_file(world.file()).unwrap();
         world.read().unwrap();
         world.relies_on(&two).unwrap();
@@ -616,29 +757,164 @@ mod tests {
         let one = world.commit(&[], "one");
         let two = world.commit(&[&one], "two");
         world.push(&one);
-        let slow = world.dir.path().join("slow");
-        let mark = world.dir.path().join("asked");
-        std::fs::write(
-            &slow,
-            format!(
-                "#!/bin/sh\nif mkdir '{}' 2>/dev/null; then git-upload-pack \"$@\"; sleep 1; else exec git-upload-pack \"$@\"; fi\n",
-                mark.display()
-            ),
-        )
-        .unwrap();
-        let mode = std::os::unix::fs::PermissionsExt::from_mode(0o755);
-        std::fs::set_permissions(&slow, mode).unwrap();
-        world.run(&["config", "remote.origin.uploadpack", slow.to_str().unwrap()]);
+        let (first, answered) = (
+            world.dir.path().join("first"),
+            world.dir.path().join("answered"),
+        );
+        world.forge_does(&format!(
+            "if mkdir '{}' 2>/dev/null; then real \"$@\"; : > '{}'; sleep 1; else real \"$@\"; fi",
+            first.display(),
+            answered.display()
+        ));
         std::thread::scope(|scope| {
-            let first = scope.spawn(|| world.read());
-            while !mark.exists() {
+            let slow = scope.spawn(|| world.read());
+            let started = Instant::now();
+            while !answered.exists() {
+                assert!(started.elapsed() < READ_LIMIT);
                 std::thread::sleep(Duration::from_millis(5));
             }
             world.push(&two);
             assert_eq!(world.read(), Ok((Some(two.clone()), State::Known)));
-            first.join().unwrap().unwrap();
+            assert_eq!(slow.join().unwrap(), Ok((Some(one), State::Known)));
         });
         assert_eq!(world.last().tip, Some(two));
+    }
+
+    fn ended(raw: i32) -> ExitStatus {
+        std::os::unix::process::ExitStatusExt::from_raw(raw)
+    }
+
+    #[test]
+    fn only_a_read_without_one_word_is_silence() {
+        let id = "a".repeat(40);
+        let line = format!("{id}\t{DEV}\n");
+        let other = format!("{id}\trefs/heads/x/{DEV}\n");
+        let said = |raw, text: &str| match heard(DEV, ended(raw), text, "") {
+            Said::Tip(tip) => ("tip", tip),
+            Said::Nothing(_) => ("nothing", None),
+            Said::Cut(tip, _) => ("cut", tip),
+        };
+        let seen = Some(id.clone());
+        assert_eq!(said(0, ""), ("tip", None));
+        assert_eq!(said(0, &other), ("tip", None));
+        assert_eq!(said(0, &format!("{other}{line}")), ("tip", seen.clone()));
+        for raw in [124 << 8, 128 << 8, 9] {
+            assert_eq!(said(raw, ""), ("nothing", None));
+            assert_eq!(said(raw, &line), ("cut", seen.clone()));
+            assert_eq!(said(raw, &line[..20]), ("cut", None));
+        }
+        assert_eq!(said(0, "hello\n"), ("cut", None));
+        assert_eq!(said(0, &format!("{line}hello\n")), ("cut", seen));
+    }
+
+    /// Then the forge is not away, and what it said counts as seen.
+    #[test]
+    fn an_answer_that_is_cut_off_is_no_silence() {
+        let world = World::new();
+        let one = world.commit(&[], "one");
+        let aside = world.commit(&[], "aside");
+        world.push(&one);
+        world.read().unwrap();
+        world.push(&aside);
+        let said = heard(DEV, ended(124 << 8), &format!("{aside}\t{DEV}\n"), "");
+        read_with(&world.root(), DEV, "now", |_| said).unwrap_err();
+        assert_eq!(world.last().state, State::Reading);
+        assert_eq!(world.last().unconfirmed, set(&[&aside]));
+        world.relies_on(&one).unwrap_err();
+        // Silence after that puts nothing back, and the old tip again is no way out.
+        world.forge_does("exit 1");
+        world.read().unwrap_err();
+        assert_eq!(world.last().unconfirmed, set(&[&aside]));
+        world.push(&one);
+        world.forge_does("real \"$@\"");
+        assert_eq!(world.read(), Ok((Some(one), State::Conflict)));
+    }
+
+    #[test]
+    fn what_the_forge_said_is_kept_when_it_cannot_be_judged_here() {
+        let world = World::new();
+        let one = world.commit(&[], "one");
+        let aside = world.commit(&[], "aside");
+        world.push(&one);
+        world.read().unwrap();
+        world.push(&aside);
+        let shallow = world.common().join("shallow");
+        std::fs::write(&shallow, format!("{one}\n")).unwrap();
+        world.read().unwrap_err();
+        std::fs::remove_file(shallow).unwrap();
+        assert_eq!(world.last().unconfirmed, set(&[&aside]));
+        world.push(&one);
+        assert_eq!(world.read(), Ok((Some(one), State::Conflict)));
+    }
+
+    #[test]
+    fn another_forge_or_too_many_tips_wait_for_a_person() {
+        let world = World::new();
+        let one = world.commit(&[], "one");
+        world.push(&one);
+        world.read().unwrap();
+        let known = world.last();
+        let path = file_of(&world.common(), "forge-tips", DEV, ".json");
+        let here = known.address.clone();
+        let moves_to = |address: &str| world.run(&["config", "remote.origin.url", address]);
+
+        // It changes while the forge is read, so whose answer this is cannot be told.
+        read_with(&world.root(), DEV, "now", |_| {
+            moves_to("elsewhere");
+            Said::Tip(Some(one.clone()))
+        })
+        .unwrap_err();
+        assert_eq!(world.last().state, State::Reading);
+        moves_to(&here);
+        assert_eq!(world.read(), Ok((Some(one.clone()), State::Known)));
+
+        moves_to("elsewhere");
+        read_with(&world.root(), DEV, "now", |_| Said::Tip(Some(one.clone()))).unwrap();
+        assert_eq!(world.last().state, State::Conflict);
+        assert_eq!(world.last().why.unwrap(), "it is now at elsewhere");
+        moves_to(&here);
+
+        let many = |count: usize| (0..count).map(|id| format!("{id:040x}")).collect();
+        let unfetched = "f".repeat(40);
+        for (count, state) in [
+            (MOST_UNCONFIRMED - 1, State::Reading),
+            (MOST_UNCONFIRMED, State::Conflict),
+        ] {
+            let full = LastTip {
+                unconfirmed: many(count),
+                ..known.clone()
+            };
+            write(&path, &full).unwrap();
+            let said = Said::Tip(Some(unfetched.clone()));
+            read_with(&world.root(), DEV, "now", |_| said).unwrap();
+            assert_eq!(world.last().state, state);
+        }
+    }
+
+    #[test]
+    fn nobody_reads_the_forge_while_a_landing_relies_on_it() {
+        let world = World::new();
+        let one = world.commit(&[], "one");
+        world.push(&one);
+        world.read().unwrap();
+        let root = world.root();
+        let repo = Repo::brief(&root, Instant::now() + READ_LIMIT).unwrap();
+        let relied = repo.last_known(DEV, &one).unwrap();
+        assert!(repo.tip_lock(DEV).unwrap_err().contains("ask again"));
+        drop(relied);
+        repo.tip_lock(DEV).unwrap();
+    }
+
+    #[test]
+    fn a_question_ends_when_the_time_is_up() {
+        let world = World::new();
+        let root = world.root();
+        let mut repo = Repo::calm(&root).unwrap();
+        repo.until = Instant::now() + Duration::from_millis(100);
+        let started = Instant::now();
+        repo.run(repo.bare("sleep", &["20"]), "").unwrap_err();
+        assert!(started.elapsed() < Duration::from_secs(10));
+        assert!(Repo::brief(&root, Instant::now()).is_err());
     }
 
     #[test]
@@ -663,7 +939,8 @@ mod tests {
         let two = world.commit(&[&one], "two");
         let aside = world.commit(&[&one], "aside");
         let both = world.commit(&[&two, &aside], "both");
-        let said = |inside: &str, commits: &[&str]| outside(&root, inside, &set(commits));
+        let repo = Repo::calm(&root).unwrap();
+        let said = |inside: &str, commits: &[&str]| repo.outside(inside, &set(commits));
         assert_eq!(said(&two, &[]), Ok(None));
         assert_eq!(said(&two, &[&one, &two]), Ok(None));
         assert_eq!(said(&both, &[&one, &two, &aside]), Ok(None));
@@ -704,6 +981,18 @@ mod tests {
         std::fs::remove_file(info.join("grafts")).unwrap();
         std::fs::write(root.join(".git/shallow"), format!("{one}\n")).unwrap();
         assert!(said(&two, &[&one]).unwrap_err().contains("whole history"));
+        said(&two, &[]).unwrap_err();
+        std::fs::remove_file(root.join(".git/shallow")).unwrap();
+        said(&two, &[]).unwrap();
+        for (name, value) in [
+            ("remote.origin.promisor", "true"),
+            ("remote.origin.partialCloneFilter", "blob:none"),
+            ("extensions.partialClone", "origin"),
+        ] {
+            world.run(&["config", name, value]);
+            said(&two, &[]).unwrap_err();
+            world.run(&["config", "--unset", name]);
+        }
     }
 
     #[test]
@@ -721,18 +1010,24 @@ mod tests {
             .join(&two[2..]);
         std::fs::remove_file(object).unwrap();
         // Whether Git ends with an error or finds `one` outside is its own affair. It is never inside.
-        assert_ne!(outside(&world.root(), &three, &set(&[&one])), Ok(None));
+        assert_ne!(
+            Repo::calm(&world.root())
+                .unwrap()
+                .outside(&three, &set(&[&one])),
+            Ok(None)
+        );
     }
 
     #[test]
     fn there_is_one_place_for_each_ref() {
         let world = World::new();
-        let common = world.common();
-        let held = one_at_a_time(&common, DEV).unwrap();
+        let root = world.root();
+        let repo = Repo::calm(&root).unwrap();
+        let held = repo.one_at_a_time(DEV).unwrap();
         assert!(held.is_some());
-        assert!(one_at_a_time(&common, DEV).unwrap().is_none());
-        assert!(one_at_a_time(&common, "refs/trial/dev").unwrap().is_some());
+        assert!(repo.one_at_a_time(DEV).unwrap().is_none());
+        assert!(repo.one_at_a_time("refs/trial/dev").unwrap().is_some());
         drop(held);
-        assert!(one_at_a_time(&common, DEV).unwrap().is_some());
+        assert!(repo.one_at_a_time(DEV).unwrap().is_some());
     }
 }
