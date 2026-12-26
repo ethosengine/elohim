@@ -25,7 +25,7 @@ cites:
   - "trust-compute-gradient-brainstorm | the compute/trust gradient under which custodians hold shards under delegates-compute grants; high-trust edges fast, commons browsing witnessed-safe | sha256:89c493c73ff6b06b | path: genesis/docs/superpowers/specs/2026-04-30-trust-compute-gradient-brainstorm.md"
   - "elohim-seam-map-concern-routing | the atlas that routes each concern: providers are bridges, the lens is at the client/SDK seam, the recipe at the SDK seam, custodians on T1/T2, the doorway a T4 projection | sha256:7ea7563016174974 | path: genesis/docs/content/elohim-protocol/architecture/2026-06-21-elohim-seam-map-concern-routing.md"
   - "private-thought-governed-fruit | journeys, receipts and AttentionTending never enter a fold that can leave the device; only attested outcomes and tier digests cross into a pool | sha256:2945eb608257be1e | path: genesis/docs/architecture/private-thought-governed-fruit.md"
-  - "search-epic | the vision this spec makes practical: found not crawled, the index as a pool, amplification earned, standing as a shape, the fruits held in trust | sha256:7ca54d18d954aae4 | path: genesis/docs/content/elohim-protocol/search/epic.md"
+  - "search-epic | the vision this spec makes practical: found not crawled, the index as a pool, amplification earned, standing as a shape, the fruits held in trust | sha256:46660beaece960bf | path: genesis/docs/content/elohim-protocol/search/epic.md"
   - genesis/docs/content/elohim-protocol/living_memory/epic.md
   - genesis/research/local-first-to-council-memory-search-seams-2026-09-12.md
   - genesis/research/commons-data-pools-hot-path-and-external-tooling-2026-09-11.md

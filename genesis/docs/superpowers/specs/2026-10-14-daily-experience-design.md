@@ -9,7 +9,7 @@ serves: release-retention
 date: 2026-10-14
 graduation-trigger: Each epic promise has a named owning contract and passing real-device acceptance evidence, with remaining gaps retained at their owners
 cites:
-  - "daily-life-epic | The human day whose promises this contract maps to owners and acceptance evidence | sha256:32e92aec21833229 | path: genesis/docs/content/elohim-protocol/epic-daily-life.md"
+  - "daily-life-epic | The human day whose promises this contract maps to owners and acceptance evidence | sha256:c6d17876b2d35663 | path: genesis/docs/content/elohim-protocol/epic-daily-life.md"
   - "portable-app-lifecycle-design | Owns shared app execution and residency contracts composed by the pin and unpin experience | sha256:2ca34a5e34b985fc | path: genesis/docs/superpowers/specs/2026-10-14-portable-app-lifecycle-design.md"
   - "portable-app-migration-plan | Keeps the existing runtime delivery order authoritative rather than creating another implementation plan | sha256:b32627755f2e10ec | path: genesis/docs/superpowers/plans/2026-10-14-portable-app-migration-plan.md"
   - "device-footprint-residency-carrying-capacity-design | Owns pins, archive, holds and carrying capacity behind truthful device space choices | sha256:99ab8f8330cc3f24 | path: genesis/docs/superpowers/specs/2026-10-06-device-footprint-residency-carrying-capacity-design.md"

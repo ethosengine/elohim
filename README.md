@@ -453,6 +453,7 @@ The [orchestrator](./genesis/orchestrator/README.md) selects jobs for a change a
 - [The Elohim Public Observer: When AI Becomes Your Town's Memory](./genesis/docs/content/elohim-protocol/public_observer/epic.md): a school board meeting a parent can finally follow.
 - [Living Memory](./genesis/docs/content/elohim-protocol/living_memory/epic.md): what human-scale data means, and why "right to be forgotten" means something different here.
 - [Found, Not Crawled](./genesis/docs/content/elohim-protocol/search/epic.md): what search means in the protocol, and why the question stays home.
+- [Dust — The Keepers of the Dust](./genesis/docs/content/elohim-protocol/dust/epic.md) follows a missing orchard harvest through ledgers, photographs and the geometry of language. What does each kind of database help us remember?
 - [The Elohim Global Orchestra: When the World Learns to See Itself](./genesis/docs/content/elohim-protocol/global-orchestra.md): planetary coordination without a world government, built from aggregated value flows.
 
 ### Go deeper

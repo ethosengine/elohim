@@ -73,7 +73,7 @@ The explanation is short: this releases the app's local installation; her record
 
 If something is still using the installation, the app tells her the space cannot be released yet. Shared files needed by another app stay. The space reading reports what was actually freed.
 
-The next week, a question about the harvest comes up. She opens the app through the hub and reads the records available there. A note that exists only on her disconnected laptop is identified as unavailable on this device, not conjured into existence. If she wants the app ready offline again, she can keep it locally again.
+The next week, [a question about the harvest](dust/epic.md#seven-trees) comes up. She opens the app through the hub and reads the records available there. A note that exists only on her disconnected laptop is identified as unavailable on this device, not conjured into existence. If she wants the app ready offline again, she can keep it locally again.
 
 She has made room without having to dismantle part of her life.
 

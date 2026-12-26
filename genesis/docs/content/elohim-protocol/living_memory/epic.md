@@ -40,7 +40,9 @@ Mira's share set three things in motion.
 
 At first Mira saw only her reach quieting. The restitution went on beneath her notice. When she went looking for the original post, she had trouble finding it. From her side, it felt like silencing.
 
-This is the moment the protocol asks her to face something hard.
+Mira has a question of her own. “Can I see what you decided about me, and [tell you where you got it wrong](../dust/epic.md#what-shall-we-keep), without having to talk about why I shared it?”
+
+She’s already losing reach. She’s entitled to [ask how the agent decided and appeal to people who can reverse it](../values-forward.md#stance-ii2--a-human-sortition-floor-stays-sovereign-over-the-machine). She can decline a conversation about her motives and still [challenge the decision](../governance/epic.md#part-iii-the-appeal-cascade-when-agents-and-humans-disagree). Her first prompt owes her a way to do that. The one she saw on Tuesday fell short.
 
 ---
 
