@@ -1,7 +1,7 @@
 ---
 epr-stations-version: 1
 habit: root-held-by-network
-version: 3
+version: 5
 ---
 
 - **Issuer-is-author** — the network refuses a record whose named issuer is not its author
@@ -17,3 +17,17 @@ version: 3
   After: Issuer-is-author, Identity-checked
 
   Verify: both refusals are shown on the household mesh first; after the crossing every peer reports the new DNA hash.
+
+- **Recovery-share** — a recovery share is stored on a device only after the network itself holds that a record's named issuer is its author
+
+  Was: build-earns-reach-by-attestation/F6-recovery-after
+
+  After: Rules-on-the-network
+
+  Verify: an integrity test refuses a record whose named issuer is not its author, and a storage test refuses to store a share on a network without that rule.
+
+- **Recovered-by-the-community** — a person who lost every device is enrolled on a new one by more than one peer, and keeps their contributions, standing and claims
+
+  After: Rules-on-the-network, Recovery-share
+
+  Verify: the stories root-secured-at-first-contact and identity-key-lineage-recovery pass on the household mesh, with every step wired.
