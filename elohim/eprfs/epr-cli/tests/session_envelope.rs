@@ -1423,3 +1423,42 @@ fn opening_a_claimed_session_reads_the_ledger_outside_the_lifecycle_guard() {
         assert_eq!(worker.join().unwrap()["generation"], 1);
     });
 }
+
+#[test]
+fn concurrent_openers_complete_one_interrupted_recall_without_losing_the_first_attempt() {
+    let cli = Cli::new();
+    let open = || cli.ok(4101, &["session", "open", "--json"], &[]);
+    open();
+    let path = cli
+        .base
+        .path()
+        .join("repo/.eprfs/status/recall")
+        .join(CLAUDE_ID)
+        .join("continuation.json");
+    let read =
+        || serde_json::from_slice::<serde_json::Value>(&std::fs::read(&path).unwrap()).unwrap();
+    let mut partial = read();
+    partial.as_object_mut().unwrap().remove("ceremony");
+    partial["totals"] = serde_json::json!({});
+    partial["unmetered_attempts"] = serde_json::json!(1);
+    std::fs::write(&path, serde_json::to_vec(&partial).unwrap()).unwrap();
+    std::thread::scope(|scope| {
+        let other = scope.spawn(open);
+        open();
+        assert!(read()["ceremony"].is_object());
+        other.join().unwrap();
+    });
+    let complete = read();
+    assert_eq!(complete["attempts"], 2);
+    assert_eq!(complete["unmetered_attempts"], 1);
+    open();
+    assert_eq!(read(), complete);
+    let mut invalid = complete;
+    invalid["ceremony"] = serde_json::json!({});
+    std::fs::write(&path, serde_json::to_vec(&invalid).unwrap()).unwrap();
+    assert!(!cli.epr(4101, &["session", "open"], &[]).status.success());
+    assert_eq!(read(), invalid);
+    std::fs::write(&path, b"{").unwrap();
+    assert!(!cli.epr(4101, &["session", "open"], &[]).status.success());
+    assert_eq!(std::fs::read(&path).unwrap(), b"{");
+}

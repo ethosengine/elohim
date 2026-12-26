@@ -166,6 +166,7 @@ export const NOT_ASKED = Object.freeze({
   'lane-and-flow-store': 'whether berth and the flow store are there to take the lane: with --ref refs/heads/dev the row `lane` asks berth itself and refuses when it cannot answer; no other ref has a lane',
   'lane-readiness': 'whether a claim on the lane would be confirmed now: with --ref refs/heads/dev the row `lane` asks for one that is confirmed already; no other ref has a lane',
   'gate-stop': 'a stop asked for against the live gate run of a push: a receiver runs no gate, and a stop on landings is judged by the admission',
+  // After release the push helper closes its own session. Failure leaves cleanup to gc and cannot refuse a push.
   'integration-lease': 'the lease on the lane: with --ref refs/heads/dev the row `lane` asks for it; nothing here takes it or gives it back, and no other ref has a lane',
 });
 
@@ -175,7 +176,7 @@ export const NOT_ASKED = Object.freeze({
  * Not seen here: a program the hook already calls that starts to refuse for a new reason.
  */
 export const REVIEWED = Object.freeze({
-  '.husky/pre-push.bash': '65d8d0f777a5efc5db1e487feea9fde72de2ea03fee56b1fdac2fc8499fa2aee',
+  '.husky/pre-push.bash': '70487f431051d3f66738f75bae72edc0ed75dae7344aa54dbcdb822b9debf2f9',
   [`${DIR}/gate-preflight.mjs`]: 'f33b2b4eda85658b6171993310f398745ea30899c4ee6b01fdc2511b3c9bc2e0',
   [`${DIR}/scripts/t2-receipt.sh`]: 'fb4941254e4451b82f2acb7eb7a9f26af4157dcdf3d139e3dd7948b16b4c2ec6',
 });
