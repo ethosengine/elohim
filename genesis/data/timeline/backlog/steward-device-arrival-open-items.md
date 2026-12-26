@@ -6094,7 +6094,8 @@ person's session on the other device to learn what the word stood for:
 The watcher has the full sentence: `decline()` in `genesis/agentic/bin/held-tool-watch` prints a detail beside the reason in its
 own log. The detail is kept out of the claim on purpose, because it may hold anything about that device. One thing already crosses
 in a closed form: `missing`, the name of one household item.
-It works: the ask of 07:08Z got `capacity, missing mesh-held`, and that alone said that the household was in use.
+It works: the ask of 07:08Z got `capacity, missing mesh-held`, and that alone said that the household was in use. The ask of
+07:16Z got `missing mesh-wanted`: a session there asked for the household just before the measurement began, and it gave way.
 
 **Done when** a decline can also name, from a short fixed list, which limit was reached or that the commit changes the gate
 programs, in the way `missing` does; the asker prints it; and an epr that does not know the field still declines.
