@@ -15,7 +15,8 @@ Feature: A participant can read one feature in context
   Scenario: Recover the handoffs before any product work is claimed
     Given I start with the doorway naming plan
     When I inspect the naming dependencies with an empty ledger
-    Then design leads to independent authority and deployment work
+    Then design comes first and authority and deployment can then proceed in parallel
+    And authority must precede publication, resolution and the lesson continuity check
     And one deployment supports both the relay week and the fresh hub check
-    And independence requires continuity and both deployment checks
-    And the roadmap points back without inheriting the naming stations
+    And the final cutover requires continuity and both deployment checks
+    And the broader continuity plan links back to naming without inheriting its stations

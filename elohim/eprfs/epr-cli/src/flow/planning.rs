@@ -114,8 +114,9 @@ pub(super) fn render(
             links.extend(d.satisfies.iter().cloned());
         }
     }
-    view.rows
-        .sort_by_key(|r| (r["action"] == "accepted", string(&r["address"])));
+    // Keep the sprint's declaration order within each group. Alphabetical
+    // ordering can put a dependent station on an earlier page than its input.
+    view.rows.sort_by_key(|r| r["action"] == "accepted");
     let mut seen = BTreeSet::new();
     links.retain(|link| seen.insert(link.clone()));
     let report = json!({"version":"planning-flow@1","scope":path,"cid":super::body_cid(&text).to_string(),

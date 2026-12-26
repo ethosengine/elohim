@@ -127,6 +127,7 @@ When(
           row.waitingOn.map(name).sort(),
         ])
       );
+      this.page = inspect('planning', '--on', this.plan, '--limit', '2');
       this.roadmap = inspect('planning', '--on', roadmap);
     } finally {
       rmSync(root, { recursive: true, force: true });
@@ -134,15 +135,26 @@ When(
   }
 );
 
-Then('design leads to independent authority and deployment work', function (this: Handoffs) {
-  const p = this.predecessors;
-  assert.deepEqual(p.design, []);
-  assert.deepEqual(p.authority, ['design']);
-  assert.deepEqual(p.deployment, ['design']);
-  assert.deepEqual(p.publication, ['authority']);
-  assert.deepEqual(p.resolution, ['publication']);
-  assert.deepEqual(p.continuity, ['resolution']);
-});
+Then(
+  'design comes first and authority and deployment can then proceed in parallel',
+  function (this: Handoffs) {
+    assert.equal(this.page.stations.items[0].address, 'doorway-failover/Naming-design');
+    const p = this.predecessors;
+    assert.deepEqual(p.design, []);
+    assert.deepEqual(p.authority, ['design']);
+    assert.deepEqual(p.deployment, ['design']);
+  }
+);
+
+Then(
+  'authority must precede publication, resolution and the lesson continuity check',
+  function (this: Handoffs) {
+    const p = this.predecessors;
+    assert.deepEqual(p.publication, ['authority']);
+    assert.deepEqual(p.resolution, ['publication']);
+    assert.deepEqual(p.continuity, ['resolution']);
+  }
+);
 
 Then(
   'one deployment supports both the relay week and the fresh hub check',
@@ -152,11 +164,14 @@ Then(
   }
 );
 
-Then('independence requires continuity and both deployment checks', function (this: Handoffs) {
+Then('the final cutover requires continuity and both deployment checks', function (this: Handoffs) {
   assert.deepEqual(this.predecessors.independent, ['continuity', 'relay', 'resolvers']);
 });
 
-Then('the roadmap points back without inheriting the naming stations', function (this: Handoffs) {
-  assert.ok(this.roadmap.links.items.includes(this.plan));
-  assert.equal(this.roadmap.stations.total, 0);
-});
+Then(
+  'the broader continuity plan links back to naming without inheriting its stations',
+  function (this: Handoffs) {
+    assert.ok(this.roadmap.links.items.includes(this.plan));
+    assert.equal(this.roadmap.stations.total, 0);
+  }
+);
