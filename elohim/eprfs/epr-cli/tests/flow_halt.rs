@@ -1586,7 +1586,7 @@ const CHECKS: &str = r#"root=$2; away=; shift 2
 while [ "$1" != --gates ]; do
     case $1 in
         --ref) ref=$2; shift ;;
-        --forge-away) away=",\"forgeAway\":\"$ref\"" ;;
+        --without-forge) away=",\"withoutForge\":\"$ref\"" ;;
     esac
     shift
 done
@@ -1753,11 +1753,10 @@ fn without_the_forge_nothing_follows_a_landing_that_is_not_settled_here() {
             .unwrap();
     };
     let words = || {
-        std::fs::read_dir(own("landing/moving")).map_or(0, |entries| {
-            entries
-                .filter(|entry| entry.as_ref().unwrap().path().extension() == Some("json".as_ref()))
-                .count()
-        })
+        std::fs::read_dir(own("landing/moving"))
+            .unwrap()
+            .filter(|entry| entry.as_ref().unwrap().path().extension() == Some("json".as_ref()))
+            .count()
     };
     let go_on = |hook: &str| {
         std::fs::write(own("go"), "").unwrap();
@@ -1777,6 +1776,7 @@ fn without_the_forge_nothing_follows_a_landing_that_is_not_settled_here() {
         (0, &json!("moved")),
         "{done}"
     );
+    assert!(done["why"].to_string().contains("gave no answer"), "{done}");
     assert_eq!(std::fs::read_to_string(own("held")).unwrap(), "1\n");
     assert_eq!((at(ONE), words()), (candidate.clone(), 0));
     // A repeat goes by the record, and starts no second move.
@@ -1806,7 +1806,16 @@ fn without_the_forge_nothing_follows_a_landing_that_is_not_settled_here() {
     let admit = ask("admit", ONE, &before, &candidate, true)
         .output()
         .unwrap();
-    assert_eq!(code(&admit), 1, "{}", said(&admit));
+    let no = answer(&admit);
+    assert_eq!(
+        (code(&admit), &no["reason"]),
+        (1, &json!("baseline")),
+        "{no}"
+    );
+    assert!(
+        no["checks"].to_string().contains("accepted it once"),
+        "{no}"
+    );
     let out = moves(ONE, true).output().unwrap();
     assert_eq!(answer(&out)["reason"], "landed-before", "{}", said(&out));
     git(root, &["update-ref", ONE, &candidate]);
@@ -1835,8 +1844,10 @@ fn without_the_forge_nothing_follows_a_landing_that_is_not_settled_here() {
         "{done}"
     );
     assert_eq!(words(), 0);
-    let found = "env:seen=found-unlocked".to_string();
-    let found = |event: &FlowEvent| event.classified_as.contains(&found);
+    let found = |event: &FlowEvent| {
+        let has = |slot: &str| event.classified_as.iter().any(|one| one == slot);
+        has("env:seen=found-unlocked") && has(&format!("env:ref={TWO}"))
+    };
     assert_eq!(
         a.events().iter().filter(|(_, event)| found(event)).count(),
         1

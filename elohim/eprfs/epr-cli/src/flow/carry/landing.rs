@@ -97,7 +97,7 @@ pub(crate) struct ChecksAnswer {
     pub gates: Vec<GateRow>,
     /// The ref whose tip on the forge was not asked for, as was wanted.
     #[serde(default)]
-    pub forge_away: Option<String>,
+    pub without_forge: Option<String>,
 }
 
 impl ChecksAnswer {

@@ -718,13 +718,13 @@ test('--ref by hand: it stands before --gates, and neither goes without the othe
   // An `epr` from before --ref asks in these words, and it would take an answer without the rows of dev for a whole one.
   for (const candidate of [program, repo.commit(base, { [`${BACKLOG}plain.md`]: 'x\n' })]) {
     const old = cli('--gates', base, candidate);
-    assert.deepEqual([old.status, Object.keys(old), /^usage: .*--ref <full ref> \[--forge-away\] --gates/.test(old.error)], [2, ['status', 'ok', 'error'], true]);
+    assert.deepEqual([old.status, Object.keys(old), /^usage: .*--ref <full ref> \[--without-forge\] --gates/.test(old.error)], [2, ['status', 'ok', 'error'], true]);
   }
   // Away goes with a ref, right after it, once.
-  for (const words of [['--forge-away', '--gates'], ['--forge-away'], ['--forge-away', '--ref', 'refs/trial/x', '--gates'], ['--ref', 'refs/trial/x', '--forge-away'],
-    ['--ref', 'refs/trial/x', '--gates', '--forge-away'], ['--ref', 'refs/trial/x', '--forge-away', '--forge-away', '--gates']]) assert.deepEqual(usage(...words, base, program), [2, true], words.join(' '));
+  for (const words of [['--without-forge', '--gates'], ['--without-forge'], ['--without-forge', '--ref', 'refs/trial/x', '--gates'], ['--ref', 'refs/trial/x', '--without-forge'],
+    ['--ref', 'refs/trial/x', '--gates', '--without-forge'], ['--ref', 'refs/trial/x', '--without-forge', '--without-forge', '--gates']]) assert.deepEqual(usage(...words, base, program), [2, true], words.join(' '));
   // In its place it is no usage error. (This small repository lacks the files that --gates compares first.)
-  assert.deepEqual([usage('--ref', 'refs/trial/x', '--gates', base, program), usage('--ref', 'refs/trial/x', '--forge-away', '--gates', base, program)], [[2, false], [2, false]]);
+  assert.deepEqual([usage('--ref', 'refs/trial/x', '--gates', base, program), usage('--ref', 'refs/trial/x', '--without-forge', '--gates', base, program)], [[2, false], [2, false]]);
   assert.match(cli('--ref', 'refs/heads/main', '--gates', base, program).error, /^no landing goes to refs\/heads\/main/);
 });
 
@@ -809,10 +809,10 @@ test('the forge: only its own dev at the predecessor, read there and then, is a 
   no('cannot-run', /^this repository has no remote named origin$/);
 });
 
-test('--forge-away: the forge is not asked, the answer says so, and the lane is needed all the same', async t => {
+test('--without-forge: the forge is not asked, the answer says so, and the lane is needed all the same', async t => {
   const { repo, base, holds, asked, answerOn } = await devWorld(t);
   const candidate = repo.commit(base, { [SMALL]: 'more\n' });
-  const last = async (ref, away) => { const { ok, answer } = await answerOn(ref, candidate, away); return [ok, answer.checks.slice(1 + Object.keys(CHECKS).length).map(row => [row.name, row.status]), answer.forgeAway, 'forgeAway' in answer]; };
+  const last = async (ref, away) => { const { ok, answer } = await answerOn(ref, candidate, away); return [ok, answer.checks.slice(1 + Object.keys(CHECKS).length).map(row => [row.name, row.status]), answer.withoutForge, 'withoutForge' in answer]; };
   assert.deepEqual(await last('refs/heads/dev', true), [true, [['lane', 'pass']], 'refs/heads/dev', true]);
   assert.deepEqual(asked(), ['berth claim dev-integration --check', 'berth who dev-integration']);
   assert.deepEqual(await last('refs/trial/dev', true), [true, [], 'refs/trial/dev', true]);
