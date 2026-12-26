@@ -1466,7 +1466,7 @@ mod tests {
     /// word.
     #[test]
     fn a_landing_that_a_dead_run_made_is_not_recorded_as_a_clean_one() {
-        let found = r#"trap '' INT; : > ready; sleep 1; echo '{"state":"already-there"}'"#;
+        let found = r#"trap '' TERM; : > ready; sleep 1; echo '{"state":"already-there"}'"#;
         let died =
             format!("for own in words/*.json; do cp \"$own\" words/dead.json; done; {found}");
         for (script, unlocked) in [(found, false), (died.as_str(), true)] {
