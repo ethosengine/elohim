@@ -1322,9 +1322,9 @@ struct Run {
     log_lost: bool,
     /// A changed rule or nack set reprojects even when the flow log itself did not move.
     reproject: bool,
-    /// The state of the log the last failed projection read, counted once and retried with a
-    /// growing wait rather than re-parsed every tick.
-    retry: ProjectionRetry<Stamp>,
+    /// The state of the log the last failed projection read and the rules it read it under, counted
+    /// once and retried with a growing wait rather than re-parsed every tick.
+    retry: ProjectionRetry<(Stamp, RulesDigest, bool)>,
     /// When each device's event list was last logged as filling.
     list_warnings: ListWarnings,
     tree: TreeLimits,
@@ -3175,7 +3175,9 @@ impl Run {
         if !self.reproject && now.is_some() && now == self.flow_stamp {
             return Ok(());
         }
-        if !self.retry.due(&now, Instant::now()) {
+        let rules = &self.config.rules;
+        let state = (now, rules.digest(), rules.event_parts());
+        if !self.retry.due(&state, Instant::now()) {
             return Ok(());
         }
         let nacks = self
@@ -3196,8 +3198,8 @@ impl Run {
         ) {
             Ok(tree) => {
                 // Only a projection that succeeded settles this state of the log; a failed one
-                // is retried after a growing wait, or at once when the log changes.
-                self.flow_stamp = now;
+                // is retried after a growing wait, or at once when the log or the rules change.
+                self.flow_stamp = state.0;
                 self.reproject = false;
                 self.retry.succeeded();
                 self.store.install(&tree);
@@ -3232,8 +3234,8 @@ impl Run {
                 self.serve_head(None);
                 // The log that was projected last can come back with its length and time unchanged.
                 self.flow_stamp = None;
-                // Counted and saved once per state of the log, though retried.
-                if self.retry.failed(now, Instant::now()) {
+                // Counted and saved once per state, though retried.
+                if self.retry.failed(state, Instant::now()) {
                     self.log(&format!("channel not projected: {e}"));
                     let counters = self.channel.counters_mut();
                     counters.projection_failures += 1;

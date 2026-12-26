@@ -199,7 +199,8 @@ impl EventList {
                 "when the list is full, nothing new of that device crosses.{edge} Send fewer \
                  `berth say` notes from it, and tell the steward. Once the running daemon of every \
                  admitted device reads parts, `\"event_parts\": \"on\"` under berth.channel in that \
-                 device's policy file splits its list from 16,384 events on"
+                 device's policy file splits its list from 16,384 events on. `epr peer status` there says \
+                 whether it is on"
             ))
         } else {
             None

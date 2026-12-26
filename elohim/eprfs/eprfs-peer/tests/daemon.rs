@@ -5634,6 +5634,15 @@ async fn a_device_whose_list_is_full_splits_it_when_its_policy_says_so() {
     assert_eq!((list.events, list.parts, list.is_full()), (32_700, 0, true));
     assert_eq!(folded_via(&s.side_a, &s.b.did).len(), before);
 
+    // Other rules are tried at once, and not when the wait after the last failure is over.
+    let failures = own().projection_failures;
+    let mut other = broad_policy();
+    other["berth"]["channel"]["crosses"]["another-measure@1"] = serde_json::json!(["kind"]);
+    write_atomically(&policy_b, &serde_json::to_vec(&other).expect("policy"));
+    long("B tries its list under the changed rules", &|| {
+        own().projection_failures == failures + 1
+    });
+
     let mut splitting = broad_policy();
     splitting["berth"]["channel"]["event_parts"] = "on".into();
     write_atomically(&policy_b, &serde_json::to_vec(&splitting).expect("policy"));
