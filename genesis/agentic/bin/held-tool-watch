@@ -3661,7 +3661,10 @@ def _refusal_code(out, err):
 JUST_CLOSED_VERSIONS = ("1.58.0",)
 ACK_WINDOW_S = 120
 ACK_POLL_S = 5
-HALTS_ASKS = 3  # how often one check of the stops asks `epr flow halts` while it answers `unknown`
+# One check of the stops asks `epr flow halts` at most this often while it answers `unknown`, with a pause
+# between two asks: a sibling that has just written something says so with its next exchange, not at once.
+HALTS_ASKS = 6
+HALTS_PAUSE_S = 5
 # A gate nobody acknowledged has the halts and its grant read again this often while it runs, each read
 # cut short so it cannot hold up the grant's end.
 STANDING_POLL_S = 60
@@ -4084,11 +4087,14 @@ class CarryWatch:
     def stop_standing(self):
         """Why a carry nobody acknowledged may not go on, or None: a device switch, a standing halt
         (`epr flow halts`), or halts this device cannot read. Not being able to tell is a stop, once
-        an `unknown` has been asked again: a peer's head arriving during the read gives one. One thing
+        an `unknown` has been asked again: a peer's head arriving during the read gives one, and so does
+        a sibling that has not yet confirmed its latest record. One thing
         is not a stop: a device that is only silent. `clear` then covers what this device has folded,
         and a halt the silent device holds cannot be seen (flow/carry/halt.rs); `not_heard` names it."""
         why = None
-        for _ in range(HALTS_ASKS):
+        for ask in range(HALTS_ASKS):
+            if ask:
+                time.sleep(HALTS_PAUSE_S)
             answer, why = ("off", "carry switched off") if self.off() else self.read_halts()
             if answer != "unknown":
                 break
