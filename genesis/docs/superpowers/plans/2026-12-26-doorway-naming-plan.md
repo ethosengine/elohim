@@ -3,7 +3,12 @@ id: doorway-naming-plan
 title: Find a trusted doorway when conventional DNS fails
 status: Active
 serves: [doorway-failover]
-relatedNodeIds: ["backlog:doorway-utility-plane-and-borrowed-infra-exit-doctrine"]
+relatedNodeIds:
+  - backlog:doorway-utility-plane-and-borrowed-infra-exit-doctrine
+  - genesis/docs/superpowers/plans/2026-08-23-doorway-federated-continuity-roadmap.md
+  - genesis/docs/content/elohim-protocol/architecture/2026-05-08-iroh-libp2p-complementarity.md
+  - genesis/orchestrator/manifests/ci-infra/RUNBOOK-pkarr-resolver-2026-05-10.md
+  - backlog:wan-nat-federation-dataplane-discovery-gap-2026-06-23
 cites:
   - "doorway-federated-continuity-roadmap | A5 defines the naming work and T0′ identifies a separate bootstrap consumer. | sha256:c0d18aeb90cacccc | path: genesis/docs/superpowers/plans/2026-08-23-doorway-federated-continuity-roadmap.md"
   - "iroh-pkarr-resolver | Gate #10 defines the week of relay evidence required before cutover. | sha256:589150a22f167bad | path: genesis/docs/superpowers/plans/2026-05-10-iroh-pkarr-resolver.md"
@@ -46,6 +51,8 @@ These tests cover configured and registered addresses. The Pkarr journey still n
 - [ ] **Naming-authority** — A client can establish which signer may name members of a doorway set (serves doorway-failover)
 
 - [ ] **Naming-relay** — A deployed doorway can serve signed Pkarr packets whenever the doorway itself is available (serves doorway-failover)
+
+- [ ] **Naming-resolvers** — A new hub can discover a peer using only the operator’s doorway resolver (serves doorway-failover)
 
 - [ ] **Naming-publication** — The published address set follows the authorized membership as doorways join and leave (serves doorway-failover)
 

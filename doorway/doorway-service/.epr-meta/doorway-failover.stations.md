@@ -1,7 +1,7 @@
 ---
 epr-stations-version: 1
 habit: doorway-failover
-version: 3
+version: 4
 ---
 
 - **Naming-design** — A doorway operator and a client agree on how a signed membership record reaches the address list
@@ -19,6 +19,12 @@ version: 3
   After: Naming-design
 
   Verify: Enable DOORWAY_PKARR_RESOLVER_ENABLED in the reconciled orchestrator manifest. Prove signed write and read on doorway.elohim.host. For gate #10 compare one week of external relay probes with doorway uptime. Distinguish an enabled cache miss from a disabled route throughout the week. Both return 404, so require the expected response body and a disabled negative control. Any additional outage fails the gate. Report missing samples as gaps in the evidence.
+
+- **Naming-resolvers** — A new hub can discover a peer using only the operator’s doorway resolver
+
+  After: Naming-design
+
+  Verify: Use the reconciled relay deployment from the start of the soak. Configure a fresh hub with only doorway.elohim.host/pkarr in discovery_resolvers. Resolve a peer and verify from observed queries that n0 was never contacted. Remove the chosen resolver and check that no undeclared fallback masks failure. Preserve the operator’s ability to opt into n0.
 
 - **Naming-publication** — The published address set follows the authorized membership as doorways join and leave
 
@@ -40,6 +46,6 @@ version: 3
 
 - **Naming-independent** — The deployed client can discover the doorway set independently of the public naming provider
 
-  After: Naming-continuity, Naming-relay
+  After: Naming-continuity, Naming-relay, Naming-resolvers
 
-  Verify: Correlate the deployment revision with the gate #10 record and repeat the continuity check against that revision. Account for resolver discovery, certificate validation and any remaining dependence on the provider.
+  Verify: Correlate the deployment revision with the gate #10 record and repeat the continuity check against that revision under both DNS outage and a hostile registrar response. Reject redirected credentials and verify the expected lesson head. Account for resolver discovery, certificate validation and any remaining dependence on the provider.
