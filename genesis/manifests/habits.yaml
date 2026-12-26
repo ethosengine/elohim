@@ -113,10 +113,14 @@ habits:
       - "a2o @concern:household-follows-head (genesis/a2o/features/devflow/epr-follows-its-head.feature — Act I host, the binary class of this invariant: a device that missed a landing heals at its next session, a session keeps its pinned CID, a failed health check or a dirty build never becomes the head, and moving back is a revert. Spec genesis/docs/superpowers/specs/2026-10-23-household-follows-latest-design.md, slices 1–2 = epr plus brit following its attested gitlink pin on one workspace)"
       - "a2o @device-declared-target (genesis/a2o/features/devflow/device-declared-target.feature, @concern:dataplane-convergence) — offline private declaration, projection replay, pinned-session notice and committed-base recovery; slice M"
     evidence: >
-      DELTA 2026-12-18 (RED preserved; sprint net-bump-payoff, a9af0f18). The 0.57/iroh-1.7 bump is now visible on `/metrics`. It exports libp2p-metrics, gossipsub SlowPeer events, connection-limit denials (`elohim_p2p_connections_denied_total`), each iroh peer's selected path and RTT (`elohim_iroh_peer_path_selected`), and AutoNAT v2 reachability (`elohim_p2p_nat_status`). v1 AutoNAT was removed from storage and steward/node. Gates `elohim-storage`, `steward-node` and `rust-style` passed. On a household run in dual mode, `epr-app-deliverability.feature` passed 7/7 scenarios. Every peer read `nat_status=public` with one confirmed external address, and every iroh path was direct (RTT 8 to 117 ms, none relayed). The quiesce gate passed in 130 s, against 96 s that morning; the gate reads one probe peer and the conditions were not held fixed. Not done: iroh mDNS, and before/after RSS figures.
-    evidence-fingerprint: sha256:5989d9658d59a9ad
-    evidence-bytes: 286402
-    evidence-entries: 189
+      DELTA 2026-12-26 (Act I, status unchanged). With the fixture ledger blocked,
+      `session_envelope` let a second writer take the lifecycle lock during both
+      collection and claimed open. An interrupted close reused its witness. The
+      landing fixture closed only its helper after release. See the session tests
+      in `epr-cli` and `genesis/orchestrator/prepush-landing.test.mjs`.
+    evidence-fingerprint: sha256:03851d4bf6d48395
+    evidence-bytes: 286770
+    evidence-entries: 190
     guard: >
       Regression risk = the fleet-safety invariants in sync/projector.rs
       (empty-never-projects, reconcile-offers/events-assert, broadcast-tier reach

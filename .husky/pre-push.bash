@@ -1120,6 +1120,13 @@ phase_l_agent_end() { # what happened, optional confirmed landing; runs once
   # Before a hand-over the hook starts it itself.
   [ -z "$PHASE_L_SHA" ] || late_news_start
   phase_l_keep_tip "${2:-}"
+  # Last act of the landing agent, after release and the last possible lazy open.
+  # Older epr versions refuse the assertion. A stopped close is retried by session gc.
+  if [[ -n "${BERTH_EPR:-}" && "${ELOHIM_SESSION_OWNER_PID:-}" == "$BASHPID" &&
+        "${ELOHIM_SESSION_ID:-}" == pre-push-* && "$released" != failed:* ]]; then
+    "$PHASE_L_TIMEOUT" -k "$PHASE_L_KILL_S" 30 "$BERTH_EPR" session close \
+      --expect-session "$ELOHIM_SESSION_ID" </dev/null >/dev/null 2>&1 || :
+  fi
 }
 
 phase_l_agent() { # dir, session, for whom
