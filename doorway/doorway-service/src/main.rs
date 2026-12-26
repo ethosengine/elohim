@@ -1471,20 +1471,11 @@ async fn async_main(worker_threads: usize) -> anyhow::Result<()> {
                     storage_url: peer_urls.get(i).cloned(),
                     projection_store: state.projection.as_ref().map(Arc::clone),
                     warmup_state: state.warmup_state.clone(),
-                    on_reconnect: Some({
-                        // Make reconnect churn visible to operators (/status):
-                        // each subscriber reconnect attempt marks the peer
-                        // Degraded and bumps reconnect_attempts.
-                        let peer_health = Arc::clone(&peer_health);
-                        let conductor_id = conductor_id.clone();
-                        Arc::new(move || peer_health.record_reconnect(&conductor_id))
-                    }),
                     ..SubscriberConfig::default()
-                };
+                }
+                .with_peer_health(Arc::clone(&peer_health), conductor_id.clone());
 
                 let (subscriber, _sub_handle) = spawn_subscriber(subscriber_config);
-
-                peer_health.register(&conductor_id, conductor_app_url);
 
                 // Forward this subscriber's signals to the shared engine channel
                 let mut sub_rx = subscriber.subscribe();
@@ -1492,11 +1483,6 @@ async fn async_main(worker_threads: usize) -> anyhow::Result<()> {
                 let peer_health_clone = Arc::clone(&peer_health);
                 let conductor_id_clone = conductor_id.clone();
                 tokio::spawn(async move {
-                    peer_health_clone.update_health(
-                        &conductor_id_clone,
-                        elohim_compute::ServiceHealth::Healthy,
-                        "connected",
-                    );
                     loop {
                         match sub_rx.recv().await {
                             Ok(signal) => {
