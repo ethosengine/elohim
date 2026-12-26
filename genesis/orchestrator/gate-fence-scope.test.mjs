@@ -14,7 +14,7 @@ import { SUITE_LIST, viewMatcher } from './suite-inventory.mjs';
 import {
   BOOTSTRAP_DECLARATION, FENCE_ROW_BYTES, FENCE_SCOPE_TABLE, certifiedPaths, fenceClass, fenceScopeLine, fenceScopeStep, keyedPath,
   literalImportClosure, parseFenceScopeTable, pushDestination, pushFenceReading, readDestinationFenceScope,
-  cutAsBudget, resetFenceScopeCache, signedBuildBinding, signedBuildRefusal, unobservedFence, withoutPaths,
+  NO_NATIVE_ANSWER, cutAsBudget, pushedBranch, resetFenceScopeCache, signedBuildBinding, signedBuildRefusal, tableClass, unobservedFence, withoutPaths,
 } from './gate-fence-scope.mjs';
 
 const HERE = fileURLToPath(new URL('.', import.meta.url));
@@ -42,6 +42,16 @@ const inventory = (programs = [], digest = 'same') => ({
   bootstrap: { paths: [...programs, `${O}suite-reads.json`, `${O}gate-doorway.sh`], digest: 'certified', unresolved: [], unavailable: false },
 });
 
+/** What the native check says of these changed paths: it knows the table's sections and nothing else. */
+function honest(changed) {
+  const of = kind => changed.filter(path => tableClass(path, destination) === kind);
+  const lists = { judge: of('DEC'), verifier: of('VERIFIER'), grant: of('GRANT'), substrate: of('SUB'), checkout: [] };
+  for (const [list, step, why] of [['judge', 'shared-judge', 'shared judge'], ['verifier', 'verifier', 'verifier code'], ['grant', 'grant', 'grant policy']]) {
+    if (lists[list].length) return { base, answer: 'whole-push', step, why: `${why} ${lists[list][0]}`, ...lists };
+  }
+  return { base, answer: 'judge-unchanged', step: 'none', why: '', ...lists };
+}
+
 /** One push through the rule, every object read answered from the arguments. */
 function push(changed, { minted = [], text = TABLE_TEXT, ...extra } = {}) {
   resetFenceScopeCache();
@@ -50,6 +60,7 @@ function push(changed, { minted = [], text = TABLE_TEXT, ...extra } = {}) {
     head, project, key, inputs, candidates: [{ ...green, commit: mint }], reader: { cid: 'release', commit: tip },
     root: '/binding', env: { GATE_PUSH_REFS: refs }, inventory: () => inventory(), eligible: () => true,
     ordinary: () => ({ changed: false }), admit: () => ({ admit: true }), binding: () => false, noted: () => false, held: row => heldDerivation(row) != null, rewritten: () => false, versionLost: () => false,
+    native: () => ({ answer: honest(changed) }),
     spawn: (_, args, options) => {
       asked.push({ args, env: options.env });
       const ok = stdout => ({ status: 0, stdout });
@@ -122,22 +133,29 @@ test('a push that edits the table, the fence, any judge module or the hook gets 
   for (const path of judges) {
     const reading = push(['fixture/a.rs', path, FETCH], whole);
     assert.equal(said(reading), `would refuse: shared judge ${path}`);
-    assert.equal(reading.step, 'shared-judge');
+    assert.deepEqual([reading.step, reading.native], ['native-shared-judge', 'whole-push']);
   }
   assert.equal(said(push(['elohim/eprfs/epr-cli/src/flow/carry/admit.rs'], whole)),
     'would refuse: grant policy elohim/eprfs/epr-cli/src/flow/carry/admit.rs');
   assert.equal(said(push(['elohim/eprfs/epr-cli/src/peer/signed_build.rs'], whole)),
     'would refuse: verifier code elohim/eprfs/epr-cli/src/peer/signed_build.rs');
   // A module pin and a link are certified by mode.
-  const pin = push([], { spawn: (_, args) => ({ status: 0, stdout: args[0] === 'diff' ? `:160000 160000 ${OIDS} M\0elohim/brit\0`
-    : args[0] === 'show' ? (args[1].endsWith(FENCE_SCOPE_TABLE) ? TABLE_TEXT : DECLARATION_TEXT) : tip }) });
-  assert.equal(said(pin), 'would refuse: shared judge elohim/brit');
+  const pin = native => push([], { native: () => ({ answer: { ...honest([]), ...native } }), spawn: (_, args) => ({ status: 0, stdout: args[0] === 'diff' ? `:160000 160000 ${OIDS} M\0elohim/brit\0`
+    : args[0] === 'show' ? (args[1].endsWith(FENCE_SCOPE_TABLE) ? TABLE_TEXT : DECLARATION_TEXT) : args[0] === 'ls-tree' ? '' : args[2] === tip ? tip : base }) });
+  assert.equal(said(pin({ answer: 'whole-push', step: 'shared-judge', why: 'shared judge elohim/brit', judge: ['elohim/brit'] })), 'would refuse: shared judge elohim/brit');
+  assert.equal(said(pin({})), 'unobserved: native and script readings disagree: elohim/brit');
+  // Governed or certified and in no section: the native check does not name it, and it is the judge all the same.
+  const governed = push(['elohim/ark/cli/src/main.rs'], whole);
+  assert.deepEqual([said(governed), governed.step, governed.native], ['would refuse: shared judge elohim/ark/cli/src/main.rs', 'shared-judge', 'judge-unchanged']);
 });
 
 test('the candidate table is never read, and an unreadable one at the destination holds the fence', () => {
-  assert.equal(said(push([`${O}suite-reads.json`], { text: null })), 'would refuse: fence table absent at the destination');
-  assert.equal(said(push([`${O}suite-reads.json`], { text: '{"version":1}' })),
-    'would refuse: fence table at the destination: fence-scope table version is not 2');
+  for (const text of [null, '{"version":1}']) {
+    const refused = push([SUITE_LIST], { text, native: () => ({ answer: { ...honest([]), answer: 'whole-push', step: 'table', why: 'table unusable' } }) });
+    assert.deepEqual([refused.answer, refused.step, refused.reason, refused.paths], ['would-refuse', 'native-table', 'table unusable', [FENCE_SCOPE_TABLE]]);
+    // A native check that could use a table this side cannot is not believed either.
+    assert.equal(said(push([SUITE_LIST], { text })), `unobserved: native and script readings disagree: ${FENCE_SCOPE_TABLE}`);
+  }
   resetFenceScopeCache();
   const asked = [];
   const read = readDestinationFenceScope({ root: '/fixture-destination', spawn: (_command, args) => {
@@ -204,7 +222,7 @@ test('coverage must be complete at the base, the tip, the head and the minting c
 test('an undecodable or twice-listed path is refused before any class is read', () => {
   const diff = (ranged, minted = '') => (_, args) => ({ status: 0, stdout: args[0] === 'diff' ? (args.at(-2) === mint ? minted : ranged)
     : args[0] === 'show' ? (args[1].endsWith(FENCE_SCOPE_TABLE) ? TABLE_TEXT : DECLARATION_TEXT)
-      : args[0] === 'cat-file' ? `${mint} commit 1\n` : tip });
+      : args[0] === 'cat-file' ? `${mint} commit 1\n` : args[0] === 'ls-tree' ? '' : args[1] === args[2] ? tip : base });
   // What the process returns for a name that is not UTF-8, decoded as every reader here decodes it.
   const undecodable = Buffer.concat([Buffer.from(`:100644 100644 ${OIDS} M\0docs/`), Buffer.from([0xff, 0xfe]), Buffer.from('.md\0')]).toString('utf8');
   const link = `:120000 120000 ${OIDS} M\0docs/a.md\0${raw(['docs/a.md'])}`;
@@ -234,7 +252,7 @@ test('a range the live check cannot read is not read here', () => {
   const spawn = diff => (_, args, options) => {
     if (args[0] === 'diff') limits.push(options.maxBuffer);
     const stdout = args[0] === 'diff' ? diff : args[0] === 'show' ? (args[1].endsWith(FENCE_SCOPE_TABLE) ? TABLE_TEXT : DECLARATION_TEXT)
-      : args[0] === 'cat-file' ? `${mint} commit 1\n` : tip;
+      : args[0] === 'cat-file' ? `${mint} commit 1\n` : args[0] === 'ls-tree' ? '' : args[1] === args[2] ? tip : base;
     return Buffer.byteLength(stdout) > (options.maxBuffer ?? 1024 * 1024) ? { status: null, stdout, error: Error('ENOBUFS') } : { status: 0, stdout };
   };
   const many = n => raw([SUITE_LIST, ...Array.from({ length: n }, (_, i) => `docs/${String(i).padStart(1000, '0')}`)]);
@@ -297,7 +315,7 @@ test('only a refusal decided from finished reads tries the next row', () => {
     const asked = answer(args, options);
     if (asked) return asked;
     const stdout = args[0] === 'show' ? (args[1].endsWith(FENCE_SCOPE_TABLE) ? TABLE_TEXT : DECLARATION_TEXT)
-      : args[0] === 'cat-file' ? `${options.input.trim()} commit 1\n` : args[0] === 'diff' ? raw(args.at(-2) === base ? [SUITE_LIST] : []) : tip;
+      : args[0] === 'cat-file' ? `${options.input.trim()} commit 1\n` : args[0] === 'diff' ? raw(args.at(-2) === base ? [SUITE_LIST] : []) : args[0] === 'ls-tree' ? '' : tip;
     return { status: 0, stdout: args[0] === 'merge-base' && args[2] === head ? base : stdout };
   } });
   const presence = answer => git((args, options) => args[0] === 'cat-file' && options.input.trim() === local && answer);
@@ -508,7 +526,7 @@ test('the ledger step carries every field the ruling names, in the one free-text
   const [name, kind, answer, paths, pairs, ...rest] = fenceScopeStep(project, reading).split(':');
   assert.deepEqual([name, kind, answer, decodeURIComponent(paths), rest], [project, 'fence-scope', 'proposed-admit', `U:${SUITE_LIST}`, []]);
   assert.deepEqual(Object.fromEntries(pairs.split(';').map(pair => pair.split('=').map(decodeURIComponent))),
-    { step: 'per-gate', T: tip, b: base, c: head, mint, reader: 'release', source: tip });
+    { step: 'per-gate', T: tip, b: base, c: head, mint, reader: 'release', source: tip, native: 'judge-unchanged' });
   assert.equal(fenceScopeLine(project, reading), '[gate] fixture fence-scope (shadow): proposed admit (not run or keyed by this gate)\n');
   // Kept by the bytes of the whole row, whatever the count or the encoding: forty of these paths are
   // 73 KB, over the native reader's 64 KiB row limit, and a row over it is lost whole.
@@ -535,7 +553,7 @@ test('a changed-path diff that fails is unavailable, not empty', () => {
     : { status: 128, stdout: '', stderr: 'fatal: bad object' });
   assert.deepEqual(pushRange({ root: '/fixture-failed-diff', gateCommit: 'head', spawn: failedDiff }),
     { base: 'base', files: [], unavailable: true });
-  const reading = push([], { spawn: (_, args) => (args[0] === 'merge-base' ? { status: 0, stdout: base } : { status: 128, stdout: '' }) });
+  const reading = push([], { spawn: (_, args) => (args[0] === 'merge-base' ? { status: 0, stdout: base } : { status: args[0] === 'ls-tree' ? 0 : 128, stdout: '' }) });
   assert.deepEqual([reading.answer, reading.step], ['would-refuse', 'read']);
 });
 
@@ -584,6 +602,116 @@ test('a recipe closure made in the shadow\'s recipe state is no live closure, no
   });
   assert.equal(version(tip, 'just live'), 'just live', 'the private closure is not found outside');
   clearRecipeKeyCache();
+});
+
+test('without the native word no per-gate reading is made, and the trigger still comes first', () => {
+  const nothing = { inventory: () => assert.fail('no inventory is read'), eligible: () => assert.fail('no row is judged') };
+  for (const [native, reason] of [[undefined, NO_NATIVE_ANSWER], [() => ({ why: NO_NATIVE_ANSWER }), NO_NATIVE_ANSWER],
+    [() => ({ why: 'candidate differs' }), 'native answer: candidate differs']]) {
+    const reading = push([SUITE_LIST], { ...nothing, native });
+    assert.deepEqual([reading.answer, reading.step, reading.reason, reading.paths, reading.native], ['unobserved', 'unobserved', reason, [], undefined]);
+    assert.equal(said(reading), `unobserved: ${reason}`);
+    assert.equal(push(['docs/a.md'], { ...nothing, native }).answer, 'not-applicable');
+    // Where the trigger cannot be read, the native word is still owed.
+    assert.equal(push([SUITE_LIST], { native, env: {} }).answer, 'unobserved');
+    assert.equal(push([SUITE_LIST], { native, text: null }).answer, 'unobserved');
+    assert.equal(push([], { native, spawn: (_, args) => ({ status: 0, stdout: args[0] === 'diff' ? 'garbage' : args[0] === 'ls-tree' ? '' : tip }) }).answer, 'unobserved');
+  }
+  // The hook has said once that there is no answer: the ledger holds the cause and no gate repeats it.
+  const told = push([SUITE_LIST], { native: () => ({ why: 'no verb', told: true }) });
+  assert.equal(fenceScopeLine(project, told), '');
+  assert.match(fenceScopeStep(project, told), /^fixture:fence-scope:unobserved:none:.*;why=native%20answer%3A%20no%20verb$/);
+});
+
+test('the native check is asked about the pushed branch, its tip and the table there', () => {
+  const blob = '9'.repeat(40);
+  const facts = [];
+  const answers = (_, args) => ({ status: 0, stdout: args[0] === 'ls-tree' ? `100644 blob ${blob}\t${FENCE_SCOPE_TABLE}\0`
+    : args[0] === 'diff' ? raw([SUITE_LIST]) : args[0] === 'show' ? (args[1].endsWith(FENCE_SCOPE_TABLE) ? TABLE_TEXT : DECLARATION_TEXT) : base });
+  push([], { spawn: answers, native: asked => { facts.push(asked); return { why: 'x' }; } });
+  assert.deepEqual(facts, [{ ref: 'refs/heads/dev', tip, tableBlob: blob }]);
+  assert.throws(() => push([], { spawn: (_, args) => (args[0] === 'ls-tree' ? { status: 0, stdout: `160000 commit ${blob}\t${FENCE_SCOPE_TABLE}\0` } : answers(_, args)) }),
+    /table entry unreadable/);
+  assert.deepEqual(pushedBranch(refs), { ref: 'refs/heads/dev', head, tip });
+});
+
+test('a native whole-push answer is a refusal under its own step, with its cause and paths', () => {
+  const files = { judge: ['j'], verifier: ['v'], grant: ['g'], checkout: ['x'] };
+  for (const [step, paths] of [['destination', []], ['table', [FENCE_SCOPE_TABLE]], ['shared-judge', ['j']], ['verifier', ['v']],
+    ['grant', ['g']], ['checkout', ['x']], ['reader', []]]) {
+    // This side alone would admit the push: the native word is not weighed against it.
+    const reading = push([SUITE_LIST], { native: () => ({ answer: { ...honest([]), ...files, answer: 'whole-push', step, why: `because ${step}` } }) });
+    assert.deepEqual([reading.answer, reading.step, reading.reason, reading.paths, reading.native],
+      ['would-refuse', `native-${step}`, `because ${step}`, paths, 'whole-push']);
+    assert.match(fenceScopeStep(project, reading), new RegExp(`:step=native-${step};.*;native=whole-push;why=because%20${step}$`));
+  }
+});
+
+test('two readings of the judge that differ are unobserved', () => {
+  const unchanged = patch => () => ({ answer: { ...honest([]), ...patch } });
+  const cases = {
+    'a judge path': [[FENCE_SCOPE_TABLE], {}, FENCE_SCOPE_TABLE],
+    'verifier code': [['elohim/eprfs/epr-cli/src/peer/signed_build.rs'], {}, 'elohim/eprfs/epr-cli/src/peer/signed_build.rs'],
+    'a crossing path it did not name': [[PEER], {}, PEER],
+    'a crossing path this side does not see': [[SUITE_LIST], { substrate: [FETCH] }, FETCH],
+    'another merge base': [[SUITE_LIST], { base: local }, `base ${local}`],
+  };
+  for (const [name, [changed, patch, what]] of Object.entries(cases)) {
+    const reading = push(changed, { binding: () => true, native: unchanged(patch) });
+    assert.deepEqual([reading.answer, reading.reason, reading.native], ['unobserved', `native and script readings disagree: ${what}`, 'judge-unchanged'], name);
+  }
+  // An import floor is one the native check answers whole-push for.
+  const floor = JSON.stringify({ ...TABLE, judge: { ...TABLE.judge, importRoots: [`${O}gate-runner.mjs`] } });
+  assert.equal(push([SUITE_LIST], { text: floor, spawn: (_, args) => ({ status: 0, stdout: args[0] === 'show'
+    ? (args[1].endsWith(FENCE_SCOPE_TABLE) ? floor : args[1].endsWith(BOOTSTRAP_DECLARATION) ? DECLARATION_TEXT : '') : args[0] === 'diff' ? raw([SUITE_LIST])
+      : args[0] === 'ls-tree' ? '' : base }) }).reason, `native and script readings disagree: ${FENCE_SCOPE_TABLE}`);
+});
+
+// Text of a module without its comments, so that prose about a function is no use of it.
+const code = text => text.replace(/^\s*\/?\*.*$/gm, '').replace(/(^|\s)\/\/ .*$/gm, '$1');
+/** Where a module names reusableHit: the top-level function each use is in. */
+function doors(text) {
+  let at = 'module';
+  return code(text).split('\n').flatMap(line => {
+    at = /^(?:export )?(?:async )?function (\w+)/.exec(line)?.[1] ?? (/^(?:const|let|import|export)\b/.test(line) ? 'module' : at);
+    return [...line.matchAll(/\breusableHit\b/g)].map(() => at);
+  });
+}
+
+test('a sibling\'s green stands in through decideReuse and by no other door', () => {
+  const runner = own('gate-runner.mjs'), evidence = own('gate-evidence.mjs');
+  // The import, the one decision, and the fence shadow's question, whose answer is a boolean of a reading.
+  assert.deepEqual(doors(runner), ['module', 'decideReuse', 'runProject']);
+  assert.deepEqual(doors(evidence), ['reusableHit'], 'the definition, and no caller beside it');
+  assert.match(code(runner), /const hit = reusableHit\(aboutSibling, \{[^]*?\}\);\s*return !refused && hit\.row === row;/);
+  assert.match(code(runner), /const decision = decideReuse\(project, evidence, reuseContext,/);
+  // Only reusableHit says that a sibling's row stands in.
+  assert.equal(code(runner).match(/independence: 'sibling'/g), null);
+  assert.equal(code(evidence).match(/reuse: true, row: \w+, independence: 'sibling'/g).length, 2);
+  // The check sees a new caller, under another name too.
+  const added = 'function shortcut(evidence, row) {\n  return reusableHit(evidence, { candidates: [row], admitCandidate: () => true });\n}\n';
+  assert.deepEqual(doors(runner + added).slice(3), ['shortcut']);
+  assert.deepEqual(doors(`${runner}const other = reusableHit;\n`).slice(3), ['module']);
+});
+
+test('decideReuse refuses a sibling\'s green when governance changed, whatever the native answer says', () => {
+  const evidence = { key, project, rows: [], unverifiable: [], dirty: false };
+  const context = { mode: 'reuse', enabled: true, selfId: 'self', selectorCheck: () => ({ ok: true }) };
+  // The governance answer is kept per checkout, so each kind of push has a checkout of its own.
+  const decide = (changed, env) => {
+    const spawn = (command, args) => ({ status: 0, stderr: '', stdout: command !== 'git' ? JSON.stringify([{ device: 'did:key:z', project, closure: key, commit: head, success: true, seconds: 1, at: 'x' }])
+      : args[0] === 'merge-base' ? `${base}\n` : args[0] === 'diff' && args.includes('--raw') ? raw(changed)
+        : args[0] === 'diff' ? changed.map(path => `${path}\n`).join('') : args[0] === 'rev-parse' ? `${head}\n` : '' });
+    return decideReuse({ name: project, dir: 'fixture', run: { kind: 'just', recipe: 'gate' } }, evidence, context, { root: `/decide/${changed}`, env: { PATH: '', EPR_BIN: 'epr', GATE_CARRY_ADMIT: 'off', GATE_PUSH_REFS: refs, ...env }, spawn });
+  };
+  const handed = [{}, { GATE_FENCE_ANSWER: '/no/such/file', GATE_FENCE_ANSWER_SHA256: 'x' }, { GATE_FENCE_ANSWER: '/dev/null' }];
+  const stands = JSON.stringify(decide(['docs/a.md'], {}));
+  assert.match(stands, /"reuse":true.*"independence":"sibling"/, 'the same green stands in where governance did not change');
+  for (const env of handed) {
+    assert.equal(JSON.stringify(decide(['docs/a.md'], env)), stands);
+    const refused = decide([SUITE_LIST], env);
+    assert.deepEqual([refused.reuse, refused.why], [false, `governance-class change: ${SUITE_LIST}`]);
+  }
 });
 
 test('the shadow leaves decideReuse decision objects unchanged', () => {

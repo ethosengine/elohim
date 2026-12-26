@@ -1,0 +1,213 @@
+#!/usr/bin/env node
+// What this device's fence shadow has recorded, push by push, against the counting rule of
+// ci-fence-scope.md ("What counts"). It reads the gate-reading ledger, the landing log and the
+// repository, writes nothing, and decides nothing: a person counts with it.
+//
+//   node gate-fence-count.mjs [--root <checkout>]
+//
+// The ledger is trimmed by its writer, so an old push may be gone from it. A landing older than the
+// oldest row left is said to be out of the ledger's reach, and never to have left no row.
+
+import { spawnSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { deviceRoot } from './gate-evidence.mjs';
+import { fenceClass, readDestinationFenceScope } from './gate-fence-scope.mjs';
+import { isSiblingGovernancePath } from './gate-governance-paths.mjs';
+import { rawModes } from './gate-grade.mjs';
+
+/** Where `epr flow gate-reading` keeps its rows, under the device root. */
+export const GATE_READING_LEDGER = '.eprfs/status/readings/gate-step.jsonl';
+
+// The answers that say what the rule read. Any other word leaves the gate unread.
+const READ_ANSWERS = ['would-refuse', 'proposed-admit', 'not-applicable'];
+
+/**
+ * A fence row's free-text step (fenceScopeStep writes it), or null when the step is something else.
+ * A fence step that is damaged still names its gate, with the answer `unreadable`: dropped, it would
+ * leave its push looking fully read.
+ */
+export function parseFenceStep(text) {
+  const [gate, kind, answer, paths, pairs, ...more] = String(text).split(':');
+  if (kind !== 'fence-scope') return null;
+  const damaged = { gate, answer: 'unreadable', paths: [], fields: { why: 'its row is damaged' } };
+  if (pairs === undefined || more.length) return damaged;
+  try {
+    const fields = Object.fromEntries(pairs.split(';').filter(Boolean).map(pair => {
+      const at = pair.indexOf('=');
+      return [pair.slice(0, at), decodeURIComponent(pair.slice(at + 1))];
+    }));
+    // Every reading names its step; without it a cut reading would pass as a refusal.
+    return fields.step ? { gate, answer, paths: paths === 'none' ? [] : paths.split(',').map(decodeURIComponent), fields } : damaged;
+  } catch { return damaged; }
+}
+
+/** The ledger's rows; a line that is not one row is counted, because a lost row can hide an answer. */
+export function ledgerRows(text) {
+  const rows = [];
+  let unreadable = 0;
+  for (const line of text.split('\n').filter(Boolean)) {
+    try {
+      const row = JSON.parse(line);
+      if (typeof row.run_id !== 'string' || typeof row.step !== 'string') throw new Error('no row');
+      rows.push(row);
+    } catch { unreadable += 1; }
+  }
+  return { rows, unreadable };
+}
+
+/**
+ * The fence rows by push: `[{ run, at, commit, tip, changed, gates, counts, why }]`, oldest first.
+ * `governed(tip, commit)` says whether that range asks the fence question: true, false, or null when
+ * it cannot be read. `landed` is what landings() read, and `unreadable` the lines ledgerRows() lost.
+ *
+ * The station asks for landings, so only the push that landed a commit counts, and a commit counts
+ * once. A lost line may be any gate's answer of any push, so with one lost none counts.
+ */
+export function fencePushes(rows, governed, { landed = [], unreadable = 0 } = {}) {
+  const runs = new Map();
+  for (const row of rows) {
+    const read = parseFenceStep(row.step);
+    // A gate run by hand is no push.
+    if (!read || !row.run_id.startsWith('pre-push-')) continue;
+    if (!runs.has(row.run_id)) runs.set(row.run_id, []);
+    runs.get(row.run_id).push({ ...read, at: row.at, outcome: row.outcome, status: row.status });
+  }
+  const pushes = [...runs].map(([run, gates]) => {
+    const { c: commit = null, T: tip = null } = gates.find(gate => gate.fields.T)?.fields ?? gates[0].fields;
+    const ranges = new Set(gates.filter(gate => gate.fields.T).map(gate => `${gate.fields.T} ${gate.fields.c}`));
+    const changed = gates.some(gate => ['would-refuse', 'proposed-admit'].includes(gate.answer)) ? true
+      : tip && commit ? governed(tip, commit) : null;
+    return { run, at: gates[0].at, commit, tip, changed, gates, ...pushCounts(gates, changed, ranges.size) };
+  }).sort((a, b) => String(a.at).localeCompare(String(b.at)));
+  // A landing is the work of the last push of its commit before it was settled.
+  const landing = new Set(landed.map(({ commit, at }) =>
+    pushes.findLast(push => push.commit === commit && Date.parse(push.at) <= Date.parse(at))));
+  const counted = new Set();
+  return pushes.map(push => {
+    if (push.counts !== 'once ruled') return push;
+    const why = unreadable ? `ledger lines that could not be read (${unreadable}) may hold an answer of this push`
+      : !landing.has(push) ? 'no landing by this push is recorded'
+        : counted.has(push.commit) ? 'its commit is already counted' : null;
+    if (why) return { ...push, counts: 'no', why };
+    counted.add(push.commit);
+    return push;
+  });
+}
+
+/**
+ * Whether one push counts, and why not. `counts` is 'different' when an admission's own paid run
+ * came out red: that is the result the station fails on, and it must not read as a push left out.
+ */
+function pushCounts(gates, changed, ranges) {
+  const no = why => ({ counts: 'no', why });
+  const admitted = gates.filter(gate => gate.answer === 'proposed-admit');
+  const red = admitted.find(gate => gate.outcome === 'ran' && gate.status === 'red');
+  if (red) return { counts: 'different', why: `${red.gate} would have been admitted and its own run was red` };
+  if (ranges > 1) return no('its rows name more than one range');
+  const blind = gates.find(gate => !READ_ANSWERS.includes(gate.answer) || gate.fields.step === 'read');
+  if (blind) return no(`${blind.gate} was not read (${blind.fields.why ?? 'no cause'})`);
+  if (changed !== true) return no(changed === false ? 'no governance change' : 'its governance change is unknown');
+  if (!admitted.length) return no('no gate reads proposed-admit');
+  // Without the landed epr's word the push may have changed the script that admitted it.
+  const alone = admitted.find(gate => gate.fields.native !== 'judge-unchanged');
+  if (alone) return no(`${alone.gate} was admitted without the native answer judge-unchanged`);
+  if (!admitted.some(gate => gate.outcome === 'ran' && gate.status === 'green')) return no('no admission was compared with a paid run');
+  return { counts: 'once ruled', why: 'counts only once the machinery definition is ruled' };
+}
+
+/** The landings of this device: `[{ at, commit, branch }]` from .git/landing/settle.log. */
+export function landings(text) {
+  return [...text.matchAll(/^(\S+) settle ([0-9a-f]{40}|[0-9a-f]{64}) landed (dev|main)=/gm)]
+    .map(([, at, commit, branch]) => ({ at, commit, branch }));
+}
+
+/** What the branch held before `commit`, by its own reference log, or null when that log does not say. */
+export function tipBefore(reflog, commit) {
+  const line = reflog.split('\n').findLast(entry => entry.split(' ')[1] === commit);
+  const before = line?.split(' ')[0];
+  return before && !/^0+$/.test(before) ? before : null;
+}
+
+/**
+ * The landings with no fence row: `{ missing, unknown, beyond }`. `missing` changed governance; for
+ * `unknown` that could not be read; `beyond` counts those older than the oldest row the ledger holds.
+ */
+export function landingsWithoutRow({ landed, pushes, oldest, before, governed }) {
+  const seen = new Set(pushes.map(push => push.commit));
+  const found = { missing: [], unknown: [], beyond: 0 };
+  for (const landing of landed) {
+    if (seen.has(landing.commit)) continue;
+    if (!oldest || Date.parse(landing.at) < Date.parse(oldest)) { found.beyond += 1; continue; }
+    const tip = before(landing);
+    const changed = tip ? governed(tip, landing.commit) : null;
+    if (changed === true) found.missing.push(landing);
+    else if (changed === null) found.unknown.push(landing);
+  }
+  return found;
+}
+
+/** Whether a range asks the fence question, by the table at its tip: true, false, or null. */
+export function governedRange({ root, spawn = spawnSync }) {
+  return (tip, commit) => {
+    const read = (...args) => {
+      const said = spawn('git', args, { cwd: root, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 });
+      return said.status === 0 ? said.stdout : null;
+    };
+    const base = read('merge-base', tip, commit)?.trim();
+    const diff = base && read('diff', '--raw', '--no-abbrev', '--no-renames', '--ignore-submodules=none', '-z', base, commit);
+    const modes = typeof diff === 'string' ? rawModes(diff) : null;
+    if (!modes) return null;
+    const paths = Object.keys(modes);
+    if (paths.some(isSiblingGovernancePath) || Object.values(modes).some(pair => pair.includes('160000'))) return true;
+    let destination;
+    try { destination = readDestinationFenceScope({ root, ref: tip, spawn }); } catch { return null; }
+    return destination.table ? paths.some(path => fenceClass(path, destination)) : null;
+  };
+}
+
+/** The report, one push after another, then the landings the ledger holds nothing for. */
+export function countLines({ pushes, without, unreadable = 0 }) {
+  const short = id => (id ? id.slice(0, 12) : 'unknown');
+  const word = { true: 'yes', false: 'no', null: 'unknown' };
+  const lines = pushes.flatMap(push => [
+    `${push.at} ${short(push.commit)} onto ${short(push.tip)}: governance changed: ${word[push.changed]}; counts: ${push.counts} (${push.why})`,
+    ...push.gates.map(({ gate, answer, outcome, status, fields }) =>
+      `  ${gate}: ${answer} [${fields.step ?? '-'}] native=${fields.native ?? 'none'} ${outcome}/${status}${fields.why ? ` (${fields.why})` : ''}`),
+  ]);
+  const of = kind => pushes.filter(push => push.counts === kind).length;
+  lines.push(`pushes with a fence row: ${pushes.length}; landings that would count once the definition is ruled: ${of('once ruled')}; pushes that came out different: ${of('different')}`);
+  for (const { at, commit, branch } of without.missing) lines.push(`landing without a fence row: ${at} ${short(commit)} on ${branch} changed governance (no gate asked the fence, or its row was lost)`);
+  for (const { at, commit, branch } of without.unknown) lines.push(`landing without a fence row: ${at} ${short(commit)} on ${branch}, governance change unknown`);
+  if (without.beyond) lines.push(`landings older than the oldest ledger row: ${without.beyond}, not judged`);
+  if (unreadable) lines.push(`ledger lines that could not be read: ${unreadable}`);
+  // Text from a ledger row is data: nothing in it may act on a terminal.
+  return lines.map(line => line.replace(/[\p{C}\p{Zl}\p{Zp}]/gu, char => `\\u{${char.codePointAt(0).toString(16)}}`));
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const at = process.argv.indexOf('--root');
+  const root = resolve(at > 0 ? process.argv[at + 1] : '.');
+  const device = deviceRoot(root);
+  // An absent file is an empty record. Any other failure ends the program, so it cannot read as none.
+  const text = path => {
+    try { return readFileSync(join(device, path), 'utf8'); } catch (error) { if (error.code === 'ENOENT') return ''; throw error; }
+  };
+  const asked = new Map();
+  const range = governedRange({ root });
+  const governed = (tip, commit) => {
+    const key = `${tip} ${commit}`;
+    if (!asked.has(key)) asked.set(key, range(tip, commit));
+    return asked.get(key);
+  };
+  const { rows, unreadable } = ledgerRows(text(GATE_READING_LEDGER));
+  const landed = landings(text('.git/landing/settle.log'));
+  const pushes = fencePushes(rows, governed, { landed, unreadable });
+  const without = landingsWithoutRow({
+    landed, pushes, governed,
+    oldest: rows.map(row => row.at).filter(Boolean).sort()[0],
+    before: ({ branch, commit }) => tipBefore(text(`.git/logs/refs/remotes/origin/${branch}`), commit),
+  });
+  process.stdout.write(`${countLines({ pushes, without, unreadable }).join('\n')}\n`);
+}

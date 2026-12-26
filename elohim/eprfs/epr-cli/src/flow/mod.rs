@@ -24,6 +24,7 @@ pub mod enrich;
 pub mod env_scope;
 pub mod fulfill;
 pub mod gaps;
+mod gate_fence;
 pub mod governor;
 pub mod graduate;
 mod habit_census;
@@ -180,6 +181,7 @@ const SUBCOMMANDS: &[&str] = &[
     "gate-produce",
     #[cfg(feature = "peer")]
     "gate-use",
+    "gate-fence",
     "enrich",
     "report",
     "stocks",
@@ -442,6 +444,7 @@ pub fn run(args: &[String]) -> FlowResult<ExitCode> {
             }
             Ok(ExitCode::SUCCESS)
         }
+        "gate-fence" => run_gate_fence(&args[1..]),
         "enrich" => run_enrich(&args[1..]),
         "report" => run_report(&args[1..]),
         "reading" => run_reading(&args[1..]),
@@ -465,6 +468,23 @@ pub fn run(args: &[String]) -> FlowResult<ExitCode> {
             usage()
         ))),
     }
+}
+
+/// `epr flow gate-fence`: one JSON object on stdout and exit 0 when it answered, whatever the
+/// answer. No answer is an error, which exits 2 with nothing on stdout.
+fn run_gate_fence(args: &[String]) -> FlowResult<ExitCode> {
+    use std::io::Write as _;
+
+    let (opts, rest) = parse_global(args)?;
+    if wants_help(&rest) {
+        println!("usage: {}", gate_fence::USAGE);
+        return Ok(ExitCode::SUCCESS);
+    }
+    let ask = gate_fence::Ask::parse(&rest).map_err(FlowError::InvalidArguments)?;
+    let finding = ask.answer(&opts.root).map_err(FlowError::Unavailable)?;
+    // Not `println!`: a reader that went away is an error with exit 2, and no panic.
+    writeln!(std::io::stdout(), "{}", serde_json::to_string(&finding)?)?;
+    Ok(ExitCode::SUCCESS)
 }
 
 /// `epr flow concerns --corrections [--since YYYY-MM-DD] [--json]`.
@@ -3990,6 +4010,10 @@ fn usage() -> String {
      repository-wide bound. `epr flow note --help` prints the full per-flag contract)\n  \
      | gate-produce [--root DIR] (record a verified native gate receipt from stdin)\n  \
      | gate-use [--root DIR] (record one draw on a verified sibling gate Produce, from stdin)\n  \
+     | gate-fence --candidate <commit> --destination <commit> --ref <refs/heads/...> \
+     --reader-commit <commit> --reader-cid <cid> [--root DIR] --json \
+     (whether a push or this checkout changed the code that judges its gates, read from Git \
+     objects; writes nothing; exit 0 when it answered, 2 when it could not)\n  \
      | enrich (--verdict <cid> | --project <p> --closure <key> [--from-device <did>]) \
      [--resolve-only | --kind re-executed --outcome green|red|not-comparable --method <text> \
      [--reason <text>] [--run <cid>] [--seconds <n>]] [--json] [--root DIR] \
