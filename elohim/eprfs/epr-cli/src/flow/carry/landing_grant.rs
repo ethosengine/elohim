@@ -192,7 +192,9 @@ pub(crate) fn read(
     // An end is looked for first and by every name the grant has here, so nothing else that is wrong
     // with the grant can hide that it was ended.
     let mut names = vec![*asked.grant];
-    names.extend(stated.iter().map(|(cid, event)| original_cid(cid, event)));
+    for (cid, event) in &stated {
+        names.extend([**cid, original_cid(cid, event)]);
+    }
     if events().any(|(_, event)| ends_a_grant(event) && names.contains(&event.resource)) {
         return Err((NoGrant::Ended, "a grant-end names the grant".into()));
     }

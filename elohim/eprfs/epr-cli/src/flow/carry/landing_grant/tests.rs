@@ -260,7 +260,7 @@ fn a_grant_holds_from_its_first_moment_until_just_before_its_last() {
     }
 }
 
-/// An end counts from any device, by either name of the grant, in any order, and however malformed.
+/// An end counts from any device, by each name the grant has here, in any order, and however malformed.
 #[test]
 fn an_end_ends_the_grant_for_good() {
     let terms = terms();
@@ -269,7 +269,11 @@ fn an_end_ends_the_grant_for_good() {
     // The name the event has on its issuer, before the fold here added `via:`.
     let issuance = stating(&terms, grant, None).0;
     assert_ne!(folded.0, issuance);
-    for (name, on) in [("the Commitment", grant), ("the issuance", issuance)] {
+    for (name, on) in [
+        ("the Commitment", grant),
+        ("the issuance", issuance),
+        ("the copy here", folded.0),
+    ] {
         for via in [None, Some(LANDER), Some("did:key:stranger")] {
             let mut slots = kind(GRANT_END_KIND);
             slots.extend(via.map(|via| format!("via:{via}")));
