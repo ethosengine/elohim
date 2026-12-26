@@ -18,4 +18,4 @@ version: 3
 
   Was: sprint-lands-each-closure-once/Commons-mirror
 
-  Verify: Restore from a disposable mirror with the origin offline. Independently fold the same scoped evidence by agreement, commitment, process, steward, primitive, unit and interval. Reconcile adjacent windows, duplicates, corrections and gaps. Reuse adds no execution. Divergent refs retain their authority.
+  Verify: Restore from a disposable mirror with the origin offline. On separate devices the provider and receiver fold the same evidence in opposite orders. Require zero differing lines by agreement, commitment, process, steward, primitive, unit and interval. Withhold one receipt on one side and require a named discrepancy. Reconcile adjacent windows, duplicates, corrections and gaps. Reuse adds no execution. Divergent refs retain their authority.
