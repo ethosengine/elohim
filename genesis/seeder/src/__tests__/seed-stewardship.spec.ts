@@ -182,6 +182,24 @@ describe('elohim-host-landing allocation (the Track B target)', () => {
   });
 });
 
+describe('Dust and its companion readings', () => {
+  const index = buildContentIndex();
+
+  it.each(['dust-epic', 'daily-life-epic', 'living-memory-epic', 'search-epic'])(
+    '%s names Matthew as steward through the existing contributor presence',
+    id => {
+      const item = index.get(id);
+      expect(item?.stewardedBy).toEqual([
+        { humanId: 'human-matthew-manager', affinity: 1, role: 'steward' },
+      ]);
+      expect(resolveStewardship(item?.category, item?.stewardedBy, presenceIdByHumanId)).toEqual({
+        provenance: 'authored',
+        stewards: [{ presenceId: 'matthew-dowell', ratio: 1, contributionType: 'maintainer' }],
+      });
+    }
+  );
+});
+
 describe('blast radius of the authored path', () => {
   // Anti-drift flag. The authored path is deliberately scoped to displace only
   // the bootstrap default; this test pins how many content items that moves, so

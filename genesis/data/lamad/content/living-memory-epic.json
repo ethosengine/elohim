@@ -22,5 +22,12 @@
   "metadata": {
     "category": "living-memory",
     "sourceCid": "bafkr4ihw5qvo2rwqemkrlva3ak6yzbk6afgrex5vdo5yycwjnav7ryqniu"
-  }
+  },
+  "stewardedBy": [
+    {
+      "humanId": "human-matthew-manager",
+      "affinity": 1,
+      "role": "steward"
+    }
+  ]
 }

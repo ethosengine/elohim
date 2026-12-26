@@ -22,5 +22,12 @@
   "metadata": {
     "category": "search",
     "sourceCid": "bafkr4iad77dsdka5fadptuxtsuzb7qjdu76vta5xwdokliyem4jgo6pqym"
-  }
+  },
+  "stewardedBy": [
+    {
+      "humanId": "human-matthew-manager",
+      "affinity": 1,
+      "role": "steward"
+    }
+  ]
 }

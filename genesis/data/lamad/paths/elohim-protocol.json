@@ -2,16 +2,14 @@
   "id": "elohim-protocol",
   "version": "3.2.0",
   "title": "Elohim Protocol: Living Documentation",
-  "description": "A comprehensive journey through the Elohim Protocol - from foundational vision to mastery of each domain",
+  "description": "Explore the vision of the Elohim Protocol and its five domains. Matthew Dowell is currently the only living steward of the Elohim Protocol. The other peers in this learning environment are simulations. They help us practice welcoming another steward, and their responses carry no human vote.",
   "purpose": "Understand the Elohim Protocol and develop deep competency across all five epic domains",
   "createdBy": "system",
   "contributors": [
-    "steward-governance",
-    "steward-economics",
-    "steward-curriculum"
+    "matthew-dowell"
   ],
   "createdAt": "2025-11-28T21:09:48.296129",
-  "updatedAt": "2026-12-26T18:20:00.000Z",
+  "updatedAt": "2026-12-26T18:39:57.500Z",
   "reach": "commons",
   "thumbnailUrl": "/images/elohim_protocol_logo_light.png",
   "thumbnailAlt": "Elohim Protocol logo",
@@ -575,7 +573,7 @@
       {
         "id": "matthew-dowell",
         "name": "Matthew Dowell",
-        "role": "Human Steward",
+        "role": "Steward of record",
         "contribution": "Creator and steward of the Elohim Protocol vision. Responsible for the manifesto, constitutional architecture, and integration of care economy principles with decentralized governance.",
         "status": "claimed",
         "stewardshipScope": [

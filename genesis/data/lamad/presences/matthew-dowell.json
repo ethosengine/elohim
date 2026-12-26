@@ -19,10 +19,14 @@
     "autonomous-entity-epic",
     "public-observer-epic",
     "social-medium-epic",
-    "value-scanner-epic"
+    "value-scanner-epic",
+    "dust-epic",
+    "daily-life-epic",
+    "living-memory-epic",
+    "search-epic"
   ],
   "claimedAgentId": "agent-matthew-dowell",
-  "note": "Bootstrap steward for Elohim Protocol genesis content. As the protocol creator, Matthew stewards all initial content until community stewards emerge through contribution and Elohim governance.",
+  "note": "Matthew Dowell is currently the only living steward of the Elohim Protocol. The other peers in this learning environment are simulations. They help us practice welcoming another steward, and their responses carry no human vote.",
   "metadata": {
     "bootstrapSteward": true,
     "bootstrapDate": "2026-01-10",

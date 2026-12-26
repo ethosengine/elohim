@@ -22,5 +22,12 @@
   "metadata": {
     "category": "daily-life",
     "sourceCid": "bafkr4igsp3qbqimhutx36eqbponqp2ipi3y723xoar5pedkrnotpd5ude4"
-  }
+  },
+  "stewardedBy": [
+    {
+      "humanId": "human-matthew-manager",
+      "affinity": 1,
+      "role": "steward"
+    }
+  ]
 }

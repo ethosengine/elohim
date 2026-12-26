@@ -26,5 +26,12 @@
   "metadata": {
     "category": "dust",
     "sourceCid": "bafkr4ieklciwfsyyf63jzfbrvbulpwpoh4ywsypevyzcyezaygzduatgta"
-  }
+  },
+  "stewardedBy": [
+    {
+      "humanId": "human-matthew-manager",
+      "affinity": 1,
+      "role": "steward"
+    }
+  ]
 }

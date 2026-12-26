@@ -95,3 +95,5 @@ DELTA 2026-12-15 (status unchanged) — All 21 envelope tests passed. ThinkPad r
 DELTA 2026-12-17 (status unchanged). The agent documents now distinguish the invoking Codex thread from the native Berth session and its separate sprint-wait reader. All 2,502 package checks passed. A queued callback establishes neither resumption nor acceptance.
 
 DELTA 2026-12-26 (status unchanged). The Dust review records the author’s adoption separately from the advisory AI readings. The four Lamad readings retain the source CIDs of the approved texts.
+
+DELTA 2026-12-26 (status unchanged). Matthew Dowell confirmed he is the sole living steward today. The four Lamad readings resolve to his contributor presence in 33 passing stewardship tests. Simulated peers supply no independent human acceptance.

@@ -1,0 +1,70 @@
+{
+  "id": "human-matthew-dowell",
+  "did": "did:web:elohim.host:human:matthew-dowell",
+  "contentType": "human",
+  "activityPubType": "Person",
+  "title": "Matthew Dowell",
+  "description": "Matthew Dowell founded the Elohim Protocol and is the steward of record for its learning path.",
+  "content": "# Matthew Dowell\n\nMatthew Dowell is currently the only living steward of the Elohim Protocol. The other peers in this learning environment are simulations. They help us practice welcoming another steward, and their responses carry no human vote.\n\nIn [The Keepers of the Dust](epr:dust-epic), a family asks who gets to tell the story of a harvest. That question goes to the heart of Matthew’s work on how communities keep and interpret records together.",
+  "contentFormat": "markdown",
+  "sourcePath": "genesis/data/lamad/presences/matthew-dowell.json",
+  "tags": [
+    "human",
+    "human-graph",
+    "elohim-protocol",
+    "stewardship"
+  ],
+  "relatedNodeIds": [
+    "dust-epic",
+    "manifesto"
+  ],
+  "metadata": {
+    "nodeLayer": "human-graph",
+    "humanId": "human-matthew-manager",
+    "presenceId": "matthew-dowell",
+    "roles": [
+      "protocol-founder",
+      "steward"
+    ]
+  },
+  "openGraphMetadata": {
+    "ogTitle": "Matthew Dowell",
+    "ogDescription": "Matthew Dowell founded the Elohim Protocol and is the steward of record for its learning path.",
+    "ogType": "profile",
+    "ogUrl": "https://elohim-protocol.org/humans/human-matthew-dowell",
+    "ogSiteName": "Elohim Protocol - Lamad Learning Platform",
+    "ogImage": "https://elohim-protocol.org/assets/images/avatars/human-matthew-dowell.jpg",
+    "ogImageAlt": "Matthew Dowell's profile"
+  },
+  "linkedData": {
+    "@context": "https://schema.org/",
+    "@type": "Person",
+    "@id": "https://elohim-protocol.org/humans/human-matthew-dowell",
+    "identifier": "did:web:elohim.host:human:matthew-dowell",
+    "name": "Matthew Dowell",
+    "description": "Matthew Dowell founded the Elohim Protocol and is the steward of record for its learning path.",
+    "publisher": {
+      "@type": "Organization",
+      "@id": "https://elohim-protocol.org",
+      "name": "Elohim Protocol"
+    },
+    "affiliation": [
+      {
+        "@type": "Organization",
+        "name": "EthosEngine",
+        "@id": "org-ethosengine"
+      }
+    ],
+    "jobTitle": "Founder, Elohim Protocol"
+  },
+  "createdAt": "2026-01-11T00:00:00.000Z",
+  "updatedAt": "2026-12-26T18:39:15.547Z",
+  "reach": "commons",
+  "stewardedBy": [
+    {
+      "humanId": "human-matthew-manager",
+      "affinity": 1,
+      "role": "steward"
+    }
+  ]
+}
