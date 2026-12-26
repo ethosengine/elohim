@@ -6309,8 +6309,6 @@ class CarryWatch:
         if until is None or not any(round(listed) == until for listed in untils):
             return (f"this device's live claim on the miss is not the one this watcher made "
                     f"(its claim returned valid_until {until if until is not None else 'none'})")
-        if until - self.now() < miss["p90S"]:
-            return "the claim has less than the gate's p90 left"
         if self.under_grant:
             sibling = self.claim_before(claims, commitment)
             if sibling:
@@ -6321,6 +6319,9 @@ class CarryWatch:
             if stop:
                 self.launch_stopped = True
                 return stop
+        # After the pauses of the stop reading, which can take 25 s.
+        if until - self.now() < miss["p90S"]:
+            return "the claim has less than the gate's p90 left"
         bound, kind = self.verify_grant()
         if bound is None:
             self.launch_expired = kind == "expired"

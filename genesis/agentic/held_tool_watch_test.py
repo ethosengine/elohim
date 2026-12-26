@@ -2921,6 +2921,20 @@ class CarryUnderGrantTest(CarryWatchFixture):
                 self.assertEqual((self.granted_claims(), self.gates()), ([], []), lines)
                 self.assertEqual(len(self.epr_calls("flow", "halts")), asked, lines)
 
+    def test_the_time_left_on_the_claim_is_read_after_the_pauses_of_the_stop_reading(self):
+        unknown = self.UNREADABLE["unknown"]
+        for name, seconds, gates in (("enough left", 0, 1), ("used up by the pauses", 10**6, 0)):
+            with self.subTest(case=name):
+                self.reset()
+                self.halts = [self.CLEAR, unknown, self.CLEAR]
+
+                def pause(_seconds, took=seconds):
+                    self.now += took
+                with mock.patch.object(W["cmd_carry"].__globals__["time"], "sleep", pause):
+                    _code, lines = self.run_watch()
+                self.assertEqual(len(self.gates()), gates, lines)
+                self.assertEqual(any("less than the gate's p90 left" in line for line in lines), not gates, lines)
+
     def test_what_ends_between_the_claim_and_the_launch_starts_no_gate(self):
         cases = {name: ("verify", refusal) for name, refusal in self.grant_failures().items()}
         cases.update({name: ("halts", reply) for name, reply in {"halted": self.HALTED, **self.UNREADABLE}.items()})
