@@ -18,7 +18,9 @@ If it cannot establish trust, the client explains why and keeps credentials priv
 
 This plan bounds the naming work in **A5** of the doorway continuity roadmap.
 Start with `epr flow planning --on genesis/docs/superpowers/plans/2026-12-26-doorway-naming-plan.md`.
-The first question is who may speak for the set. Relay availability can be tested independently.
+Start with Naming-design. The roadmap orders conductor retries (A3) before the A5 design gate.
+Check that handoff or obtain a sequencing ruling before enabling the relay. Authority work and
+relay testing can proceed in parallel once the design is settled.
 
 ## Evidence to recheck
 
@@ -38,6 +40,8 @@ The register tests explicitly distinguish a provenance label from verified autho
 These tests cover configured and registered addresses. The Pkarr journey still needs its own proof.
 
 ## Work in this flow
+
+- [ ] **Naming-design** — A doorway operator and a client agree on how a signed membership record reaches the address list (serves doorway-failover)
 
 - [ ] **Naming-authority** — A client can establish which signer may name members of a doorway set (serves doorway-failover)
 

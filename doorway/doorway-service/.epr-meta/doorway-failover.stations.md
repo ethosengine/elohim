@@ -1,16 +1,24 @@
 ---
 epr-stations-version: 1
 habit: doorway-failover
-version: 2
+version: 3
 ---
 
+- **Naming-design** — A doorway operator and a client agree on how a signed membership record reaches the address list
+
+  Verify: Before enabling the relay, resolve the roadmap A3 prerequisite with evidence of ordered conductor retries or a recorded sequencing ruling. Run the P2P design gate. Trace the signed DoorwayRegistration endpoint link, beacon, resolver and client together. Record who can publish, how the client bootstraps without the registrar and how it rejects an unauthorized replacement.
+
 - **Naming-authority** — A client can establish which signer may name members of a doorway set
+
+  After: Naming-design
 
   Verify: Trace a registration from its trusted root to the signed endpoint list. Exercise valid rotation, expiry, an older serial and an unrelated beacon key. Only current authorized membership may direct a credentialed request.
 
 - **Naming-relay** — A deployed doorway can serve signed Pkarr packets whenever the doorway itself is available
 
-  Verify: Show the reconciled configuration and a signed write and read through the deployed route. For gate #10 compare one week of relay probes with doorway uptime. Any additional outage fails the gate. Report missing samples as gaps in the evidence.
+  After: Naming-design
+
+  Verify: Enable DOORWAY_PKARR_RESOLVER_ENABLED in the reconciled orchestrator manifest. Prove signed write and read on doorway.elohim.host. For gate #10 compare one week of external relay probes with doorway uptime. Distinguish an enabled cache miss from a disabled route throughout the week. Both return 404, so require the expected response body and a disabled negative control. Any additional outage fails the gate. Report missing samples as gaps in the evidence.
 
 - **Naming-publication** — The published address set follows the authorized membership as doorways join and leave
 
