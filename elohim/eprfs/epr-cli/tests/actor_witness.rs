@@ -107,6 +107,70 @@ fn epr(root: &Path, key_file: &Path, args: &[&str]) -> Output {
 
 // ── witness ──────────────────────────────────────────────────────────────────────────────────
 
+/// The checkout the re-run child of the test below records in.
+const HELD_STORE_ROOT: &str = "EPR_TEST_HELD_STORE_ROOT";
+
+/// A library caller brings its own key and session, so the envelope store of the device it runs on
+/// is not its concern: with that store held for a closure, `witness` and `contest` still record.
+/// The verb runs on the device itself, so it does wait, and refuses while the store stays held.
+/// The library half runs in a child of this same test, which alone gets the held store's key path.
+#[test]
+fn only_the_verb_asks_this_device_s_envelope_store() {
+    const NAME: &str = "only_the_verb_asks_this_device_s_envelope_store";
+    if let Some(root) = std::env::var_os(HELD_STORE_ROOT) {
+        let root = PathBuf::from(root);
+        let keys = TempDir::new().unwrap();
+        let (_, key) = device(&keys, "own");
+        witness(&root, SUBJECT, WITNESS, SESSION, BASIS, false, &key).expect("witnesses");
+        contest(&root, SUBJECT, "human:matthew", SESSION, "not me", &key).expect("contests");
+        return;
+    }
+
+    let dir = fixture();
+    let keys = TempDir::new().unwrap();
+    let (home, _) = device(&keys, "home");
+    let held = elohim_device_runtime::envelope::Store::lock(&home).unwrap();
+
+    let child = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", NAME, "--nocapture"])
+        .env(HELD_STORE_ROOT, dir.path())
+        .env(device_key::DEVICE_KEY_ENV, &home)
+        .output()
+        .expect("the test binary runs");
+    assert!(
+        child.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&child.stdout),
+        String::from_utf8_lossy(&child.stderr)
+    );
+    assert_eq!(records(dir.path()).len(), 2, "the child recorded nothing");
+
+    let verb = fixture();
+    let args = [
+        "actor",
+        "witness",
+        "--subject",
+        SUBJECT,
+        "--as",
+        WITNESS,
+        "--session",
+        SESSION,
+        "--basis",
+        BASIS,
+    ];
+    let refused = epr(verb.path(), &home, &args);
+    assert!(!refused.status.success(), "the verb ignored a held store");
+    assert!(records(verb.path()).is_empty());
+    drop(held);
+    let recorded = epr(verb.path(), &home, &args);
+    assert!(
+        recorded.status.success(),
+        "{}",
+        String::from_utf8_lossy(&recorded.stderr)
+    );
+    assert_eq!(records(verb.path()).len(), 2);
+}
+
 #[test]
 fn witness_appends_witness_signed_and_genesis() {
     let dir = fixture();
