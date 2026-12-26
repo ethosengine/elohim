@@ -266,6 +266,19 @@ export async function barred(asked, then, stop) {
   return [`The landing may not go out now, so ${then}: ${reason}${said.why?.length ? `; ${NAMED}${[].concat(said.why).join('; ')}` : ''}`, cureOf(reason)];
 }
 
+/**
+ * Why no landing can begin by the mode, or null. The move asks again and decides: this only keeps a device whose
+ * landings are off from claiming the lane, which holds up everyone's pushes, for a move that will be refused.
+ */
+async function switchedOff(root, stop) {
+  const r = await start(deviceEpr(), ['flow', 'landing', 'mode', '--root', root, '--json'], { cwd: root, timeout: 60_000, stop });
+  let said = {};
+  try { said = JSON.parse(r.out) ?? {}; } catch { /* no answer */ }
+  if (r.status === 0 && said.on === true) return null;
+  if (r.status === 1 && said.on === false) return 'switched-off';
+  return `whether landings are switched on could not be read: ${words(r)}`;
+}
+
 /** Berth holds back a lease whose holder has not heard from another device. A renewal cannot end that. */
 export const fenced = r => [1, 3].includes(r.status) && `${r.err}${r.out}`.includes('self-demoted: no head from');
 const words = r => tail(r.err || r.out) || 'no answer';
@@ -632,6 +645,14 @@ export async function land({ root, worktree, remote, lander, grant, predecessor,
   const steps = async () => {
     const early = otherCheckout(root) || devOpen(root);
     if (early) return stopped(early);
+    const shut = await switchedOff(root, stop);
+    if (stop.aborted) return stopped(`ended by ${stop.reason} before anything was done`);
+    // An earlier run can have moved dev here and sent it. That one is still settled below, and its lane given back.
+    const settled = () => { const here = tipHere(); if (here === candidate || goneOn(here)) readForge(); return has; };
+    if (shut && !settled()) {
+      if (shut === 'switched-off') cure = cureOf(shut);
+      return stopped(shut);
+    }
     say(`claiming ${LANE}`);
     const refused = await lane.take();
     if (refused) return stopped(refused);

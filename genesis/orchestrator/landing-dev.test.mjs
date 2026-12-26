@@ -73,6 +73,7 @@ const value = name => process.argv[process.argv.indexOf('--' + name) + 1];
 const git = (...args) => execFileSync('git', args, { cwd: value('root'), encoding: 'utf8' }).trim();
 log(process.argv.slice(2, 5).join(' ').replace(/^/, 'epr '));
 const end = (code, answer) => { process.stdout.write(JSON.stringify(answer)); process.exit(code); };
+if (process.argv[4] === 'mode') { const [code, text] = state.mode ?? [0, '{"on":true}']; process.stdout.write(text); process.exit(code); }
 if (process.argv[4] === 'stands') {
   if (state.stands) { process.stdout.write(state.stands[1]); process.stderr.write(state.stands[2] ?? ''); process.exit(state.stands[0]); }
   const no = (reason, why) => end(1, { stands: false, reason, why: [why] });
@@ -179,10 +180,10 @@ test('the lane is taken first and given back last, and the hook sees exactly the
   const { C, go, tips, read } = world(t);
   const w = await go();
   assert.deepEqual([w.code, w.state, w.lane, w.local, w.forge], [0, 'landed', 'released', C, C], w.err);
-  assert.deepEqual(w.log, ['berth show', 'berth claim', 'berth show', 'berth claim', 'epr flow landing move', 'berth show', 'berth claim', 'epr flow landing stands', `hook ${C} ${DEV}`, 'berth show', 'epr flow landing stands', 'berth check', 'berth show', 'epr flow landing stands', 'berth release']);
+  assert.deepEqual(w.log, ['epr flow landing mode', 'berth show', 'berth claim', 'berth show', 'berth claim', 'epr flow landing move', 'berth show', 'berth claim', 'epr flow landing stands', `hook ${C} ${DEV}`, 'berth show', 'epr flow landing stands', 'berth check', 'berth show', 'epr flow landing stands', 'berth release']);
   assert.deepEqual([tips(), read().lease], [[C, C], null]);
   const again = await go();
-  assert.deepEqual([again.code, again.state, again.lane, asked(again, 'epr'), asked(again, 'hook')], [0, 'already-there', 'released', 0, 0]);
+  assert.deepEqual([again.code, again.state, again.lane, asked(again, 'epr'), asked(again, 'hook')], [0, 'already-there', 'released', 1, 0]);
 });
 
 test('a lane that another holds stops it, and that lease stays', async t => {
@@ -192,7 +193,7 @@ test('a lane that another holds stops it, and that lease stays', async t => {
   const w = await go();
   assert.deepEqual([w.code, w.state, w.lane], [3, 'stopped', 'not held']);
   assert.match(w.why, /held by you/);
-  assert.deepEqual([tips(), read().lease, asked(w, 'epr')], [[A, A], lease, 0]);
+  assert.deepEqual([tips(), read().lease, asked(w, 'epr')], [[A, A], lease, 1]);
 });
 
 test('a lane that the session held before stays with it', async t => {
@@ -247,7 +248,7 @@ test('a forge that moved before anything began stops it', async t => {
   const { A, S, go, setForge, tips, read } = world(t);
   setForge(S);
   const w = await go();
-  assert.deepEqual([w.code, w.state, w.forge, w.lane, asked(w, 'epr')], [3, 'stopped', S, 'released', 0]);
+  assert.deepEqual([w.code, w.state, w.forge, w.lane, asked(w, 'epr')], [3, 'stopped', S, 'released', 1]);
   assert.match(w.why, /not at the predecessor/);
   assert.deepEqual([tips(), read().lease], [[A, S], null]);
 });
@@ -267,7 +268,7 @@ test('a worktree that could not push the candidate through the hook stops it bef
   const { A, tree, dir, root, go, tips, read } = world(t);
   const stops = async (why, args) => {
     const w = await go({ args });
-    assert.deepEqual([w.code, w.state, w.lane, asked(w, 'epr')], [3, 'stopped', 'released', 0]);
+    assert.deepEqual([w.code, w.state, w.lane, asked(w, 'epr')], [3, 'stopped', 'released', 1]);
     assert.match(w.why, why);
   };
   writeFileSync(join(tree, 'new'), '');
@@ -290,6 +291,36 @@ test('a worktree that has dev checked out is named before the lane is asked for'
   const w = await go();
   assert.deepEqual([w.code, w.state, w.lane, asked(w, 'berth claim'), asked(w, 'epr'), tips()], [3, 'stopped', 'not asked for', 0, 0, [A, A]]);
   assert.match(w.why, /dev checked out: .*\/open here$/);
+});
+
+test('the mode is asked before the lane, and only a clear yes goes on', async t => {
+  const { A, C, repo, go, set, setForge, tips, read } = world(t);
+  for (const [mode, why] of [
+    [[1, '{"on":false}'], /^switched-off/],
+    [[2, ''], /whether landings are switched on could not be read: no answer/],
+    [[0, '{"on":"true"}'], /could not be read/],
+    [[1, '{"on":true}'], /could not be read/],
+    [[0, '{"on":false}'], /could not be read/],
+    [[0, 'null'], /could not be read/],
+  ]) {
+    set({ mode });
+    const w = await go();
+    assert.deepEqual([w.code, w.state, w.lane, asked(w, 'berth claim'), asked(w, 'epr flow landing move'), asked(w, 'hook'), tips(), read().lease ?? null], [3, 'stopped', 'not asked for', 0, 0, 0, [A, A], null], mode[1]);
+    assert.match(w.why, why);
+  }
+  // An earlier run moved dev here, and landings were switched off before the push.
+  repo.run(['update-ref', DEV, C]);
+  set({ mode: [1, '{"on":false}'] });
+  const w = await go();
+  assert.deepEqual([w.code, w.state, asked(w, 'berth claim'), asked(w, 'hook'), tips()], [4, 'not-on-forge', 0, 0, [C, A]]);
+  assert.match(w.why, /switched-off.*this device is at .*Landings are switched off. Ask the steward/);
+  // And here after it: the landing is done, whatever the mode is now.
+  setForge(C);
+  for (const mode of [[1, '{"on":false}'], [2, '']]) {
+    set({ mode });
+    const done = await go();
+    assert.deepEqual([done.code, done.state, done.lane, asked(done, 'epr'), asked(done, 'hook'), tips(), read().lease], [0, 'already-there', 'released', 1, 0, [C, C], null], done.err);
+  }
 });
 
 test('a move that was refused, or that broke before it began, gives the lane back', async t => {
@@ -694,7 +725,7 @@ test('a worktree that reaches the forge by settings of its own does not push', a
     git(['config', 'extensions.worktreeConfig', 'true'], { cwd: w.tree });
     git(['config', '--worktree', name, value], { cwd: w.tree });
     const done = await w.go();
-    assert.deepEqual([done.code, done.state, w.tips(), asked(done, 'epr')], [3, 'stopped', [w.A, w.A], 0], `${name}: ${done.err}`);
+    assert.deepEqual([done.code, done.state, w.tips(), asked(done, 'epr')], [3, 'stopped', [w.A, w.A], 1], `${name}: ${done.err}`);
     assert.match(done.why, /does not reach the forge by the same settings/);
   }
 });
@@ -733,7 +764,7 @@ test('our own hook must be there, or dev does not move', async t => {
   const own = copyOf(dir);
   rmSync(join(own, 'landing-push.mjs'));
   const w = await go({ program: join(own, 'landing-dev.mjs') });
-  assert.deepEqual([w.code, w.state, w.lane, asked(w, 'epr'), tips()], [3, 'stopped', 'released', 0, [A, A]], w.err);
+  assert.deepEqual([w.code, w.state, w.lane, asked(w, 'epr'), tips()], [3, 'stopped', 'released', 1, [A, A]], w.err);
   assert.match(w.why, /our own hook.*could not be made/);
 });
 
@@ -751,7 +782,7 @@ test('programs that are not the predecessor\'s land nothing, also when dev has m
   writeFileSync(join(own, 'landing-push.mjs'), `${readFileSync(join(own, 'landing-push.mjs'), 'utf8')}// changed\n`);
   const program = join(own, 'landing-dev.mjs');
   const w = await go({ program });
-  assert.deepEqual([w.code, w.state, w.lane, asked(w, 'epr'), tips()], [3, 'stopped', 'released', 0, [A, A]], w.err);
+  assert.deepEqual([w.code, w.state, w.lane, asked(w, 'epr'), tips()], [3, 'stopped', 'released', 1, [A, A]], w.err);
   assert.match(w.why, /landing-push\.mjs here is not the predecessor's/);
   hook('exit 1');
   await go();

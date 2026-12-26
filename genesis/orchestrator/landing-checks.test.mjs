@@ -119,8 +119,15 @@ test('each check refuses what it is for, or says that it cannot answer', async t
   // The judge refuses a document that is emptied or is no text, and no tag lifts that.
   for (const text of ['', 'line\n', 'x\0\n']) assert.deepEqual(await bad({ [`${BACKLOG}long.md`]: text }, 'docs: tidy [doc:cut]'), { 'documents-only': 'refuse' });
   assert.deepEqual(await bad(plain, 'x [build:app]'), { 'dispatch-tags': 'cannot-run' });
+  // Words that CI acts on today, one that it may know tomorrow, and one that is broken over two lines.
+  for (const word of ['build:app', 'BUILD:edge', 'conductor:iroh', 'run:verify', 'edge:validate-only', 'edge:roll', 'deploy-only', 'reseed', 'skip ci', 'owed:let-go',
+    'conductor-roll', 'storage-roll', 'app:channel-create', 'compute-worker:build', 'dna:migrate', 'adam-authority:probe', 'not known yet', 'conductor:\niroh', '\u017fkip ci', 'a\u001b[31m\u202e']) {
+    assert.equal((await bad(plain, `x\n\n[doc:cut] [${word}]`))['dispatch-tags'], 'cannot-run', word); // Some fail the fleet's own check too.
+  }
+  assert.deepEqual(await bad(plain, 'docs: row [1], a list[], and [doc:cut] or [DOC:CUT]'), {});
   assert.deepEqual(await bad({ ...plain, [`${PLANS}edge.md`]: 'x\n' }), { 'fleet-roll': 'refuse' });
-  assert.deepEqual(await bad({ ...plain, [`${PLANS}edge.md`]: 'x\n' }, 'x [edge:roll] asked for'), {});
+  // The word that lets a push roll the fleet does not let a landing do so.
+  assert.deepEqual(await bad({ ...plain, [`${PLANS}edge.md`]: 'x\n' }, 'x [edge:roll] asked for'), { 'dispatch-tags': 'cannot-run' });
   assert.deepEqual(await bad({ ...plain, [`${PLANS}style.md`]: 'x\n' }), { 'rust-style': 'cannot-run' });
   assert.deepEqual(await bad({ [`${BACKLOG}compose.md`]: '1 refused' }), { 'epr-meta-compose': 'refuse' });
   // On its own error the gate lets a push through, even after it counted.
