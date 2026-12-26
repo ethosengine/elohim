@@ -70,6 +70,8 @@ pub(crate) enum LandingReason {
     /// No signed pass heard here proves a gate.
     GateUnproven,
     RedUnanswered,
+    /// The forge is away, and this device cannot go on from the predecessor without it.
+    Baseline,
 }
 
 impl LandingReason {
@@ -510,6 +512,7 @@ fn checks_pass(
     }
 }
 
+mod away;
 pub(in crate::flow) mod command;
 mod hold;
 mod mode;
