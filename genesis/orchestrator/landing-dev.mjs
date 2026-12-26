@@ -676,7 +676,7 @@ export async function land({ root, worktree, remote, lander, grant, predecessor,
   const further = () => answer.forge !== candidate && `its dev is at ${answer.forge}, which comes after the candidate`;
   const goneOn = (tip = tipHere()) => Boolean(tip && tip !== candidate && tip !== predecessor && after(tip));
   const ahead = (why, then = `T${SAME.slice(1)}`) => {
-    if (away) then = then.replace(`T${SAME.slice(1)}`, `W${LATER.slice(1)}`).replace(SAME, LATER);
+    if (away) then = then.replace(/(t)he same command again/gi, (_, t) => `${t === 'T' ? 'W' : 'w'}hen the forge answers, the same command without --forge away`);
     const next = !answer.forge && away ? then
       : !answer.forge ? `Read the forge first. While its dev is at the predecessor, ${SAME}`
       : answer.forge !== predecessor ? 'Someone else has moved the forge: push nothing, and ask the steward which of the two stands'
@@ -701,8 +701,8 @@ export async function land({ root, worktree, remote, lander, grant, predecessor,
       const now = await askTip(root, stop);
       if (stop.aborted) return stopped(`ended by ${stop.reason} before anything was done`);
       if (now.heard) {
+        // Whether it landed is for the ordinary command to say, which looks at both addresses of the forge.
         place(now.tip);
-        if (has) return end('already-there', 'the forge answers and has it already, and nothing was done here', further());
         cure = CURES.baseline;
         return stopped(`the forge answers, and its dev is ${now.tip ? `at ${now.tip}` : 'not there'}: leave out --forge away`);
       }
@@ -903,7 +903,8 @@ export async function land({ root, worktree, remote, lander, grant, predecessor,
   if (hook?.dir) try { rmSync(hook.dir, { recursive: true, force: true }); } catch (error) { say(`${hook.dir} is still there: ${error.message}`); }
   // The answer is the same without this line.
   if (push) try { settle({ root, push, predecessor, candidate, state: answer.state, forge: answer.forge, lane: answer.lane, held: lane.age() }); } catch (error) { say(`no line was written to settle.log: ${error.message}`); }
-  if (moved && has) await keepTip();
+  // Also when nothing was done: what the forge has moved on to is not to be forgotten.
+  if (!away && answer.forge && answer.forge !== predecessor) await keepTip();
   return answer;
 }
 
