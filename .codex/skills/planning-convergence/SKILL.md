@@ -47,6 +47,20 @@ Open or resume `memory-ceremony` for this question. Measure the same scoped coho
 
 One investigator can cover uncontested facts. Dispatch independent judgments on contested claims with the same bounded evidence. Preserve disagreement. Keep each memory batch to one or two surfaces by default. Read wider when an unresolved question warrants it. A shared document does not authorize a blanket rewrite or reseal.
 
+## Compare the original concern with its governed home
+
+Before reading the proposed result, have a reader reconstruct A from the original sources at the base revision. Include prose, decisions, negative constraints, order, failure cases, checks and adjacent consumers. Bound the search by the capability. Identify unreadable or omitted sources. A missing source leaves coverage unknown.
+
+Use the existing brief and report for the comparison. For each material assertion record its source passage, intended outcome, disposition, surviving address or decision, evidence and remaining uncertainty. Keep enduring handoffs in the relevant plan. Do not create another register.
+
+- Preserve distinct actionable work as a station and its tasks. Catalogue an unscheduled ask at its backlog address. Keep an unresolved concern visible with the decision needed, who can make it and the consequence of waiting.
+- Combine duplicates only when their outcomes and checks agree. For subsumption show where the survivor covers every condition. Carry any remainder separately. Keep both source routes.
+- For replacement or retirement give the reason, evidence, authorized decision and successor if any. Preserve history. A proposed retirement stays unresolved until authorized. Recheck purported delivery on current evidence.
+
+For each handoff name what the producer supplies, what the consumer requires and the check that would fail without it. Order only necessary predecessors. Keep independent branches parallel and join them at the first shared proof. Across habits link to the producer and put the prerequisite in the consumer's verification. Distinguish advisory order from a mechanically enforced gate.
+
+Have a second reader compare A to B for omissions and B to A for invented requirements, stronger dependencies and weakened proof. Label new proposals. Test a missing prerequisite and a misleading positive signal. Report unexplained losses, unsupported additions and unresolved decisions separately. A pass with a silent loss or an unsupported addition needs revision. A documented open question can remain open. A missing decision blocks only dependent work.
+
 ## Apply only supported changes
 
 - Preserve backlog addresses and row numbers. Keep unscheduled asks as intents. Resolve duplicates, ownership and substantive changes with the appropriate author or steward. Identify the reason and surviving source for historical material. Never infer acceptance from a checked box, a status label or the presence of code.

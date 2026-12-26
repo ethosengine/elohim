@@ -21,4 +21,6 @@ Start from the assigned checkout and plan EPR. Read its native context and verif
 
 Ask the four memory lenses to test the same assertions. Delegate contested facts independently. Give the implementer the bounded planning work. Keep the technical reviewer, fresh reader and appointed acceptor independent as their roles require. Where dispatch is unavailable, report the missing judgment. Never supply your own independent approval.
 
+Have the memory readers reconstruct the original obligations before showing them the proposed stations. Require the two-way comparison in planning-convergence. Trace each merge, retirement and residual ask to evidence and a surviving address or authorized decision. Challenge the sequence by removing each prerequisite in turn. Preserve parallel work and link external producers without importing their flows. Report any unaccounted loss or unsupported addition before recommending closure.
+
 Separate three questions in the handoff. What can another participant now find from the plan? What product work is still unverified or unclaimed? What must an author or steward decide? Give the native addresses, current local and household evidence with its limits, checks run, changes, and next authorized action. Return the existing shift and valueflow references for recovery. Never convert a planning verdict into a product verdict.
