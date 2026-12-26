@@ -730,20 +730,60 @@ fn metered_service_requires_consistent_scoped_receipts() {
     other_provider.provider = agent("someone-else");
     let mut other_grant = e.clone();
     other_grant.fulfills = vec![resource("another-grant")];
-    for foreign in [&outside, &other_provider, &other_grant] {
+    let mut other_receiver = e.clone();
+    other_receiver.receiver = agent("other-reader");
+    let mut other_resource = e.clone();
+    other_resource.resource = scope;
+    let original = ServiceReceipt::delivery(op, &e);
+    for foreign in [
+        &outside,
+        &other_provider,
+        &other_grant,
+        &other_receiver,
+        &other_resource,
+    ] {
         assert_eq!(fold(foreign).unwrap().event_count, 0);
-        for pair in [[foreign, &e], [&e, foreign]] {
-            assert_eq!(
-                metered_service(
-                    &grant,
-                    &job,
-                    pair.map(|item| ServiceReceipt::delivery(op, item))
-                )
-                .unwrap(),
-                single
-            );
+        let unrelated = ServiceReceipt::delivery(resource("separate"), foreign);
+        let reused = ServiceReceipt::delivery(op, foreign);
+        for pair in [[unrelated, original], [original, unrelated]] {
+            assert_eq!(metered_service(&grant, &job, pair).unwrap(), single);
+        }
+        for pair in [[reused, original], [original, reused]] {
+            let result = metered_service(&grant, &job, pair);
+            if foreign.provider != grant.provider {
+                assert_eq!(result.unwrap(), single);
+            } else {
+                assert_eq!(
+                    result,
+                    Err(MeterError::Receipt {
+                        operation: op,
+                        cause: MeterFault::Conflict
+                    })
+                );
+            }
         }
     }
+    assert_eq!(
+        metered_service(
+            &grant,
+            &job,
+            [ServiceReceipt {
+                started_at: Some("2026-07-18T11:59:59Z"),
+                ..original
+            }]
+        ),
+        Err(MeterError::Receipt {
+            operation: op,
+            cause: MeterFault::Interval
+        })
+    );
+    let simultaneous = ServiceReceipt::delivery(resource("distinct"), &e);
+    assert_eq!(
+        metered_service(&grant, &job, [original, simultaneous])
+            .unwrap()
+            .event_count,
+        2
+    );
     grant.state = CommitmentState::Revoked;
     assert!(metered_service(&grant, &job, []).is_err());
 }

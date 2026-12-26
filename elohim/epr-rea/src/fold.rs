@@ -88,15 +88,17 @@ pub enum MeterFault {
     Timestamp,
     #[error("check outside the grant")]
     OutsideGrant,
-    #[error("missing or empty custody interval")]
+    #[error("unexpected, missing or empty custody interval")]
     Interval,
     #[error("overlapping custody intervals")]
     Overlap,
 }
 
-/// Select evidence about this promise before checking consistency. A foreign grant,
-/// party, scope or resource cannot invalidate the selected operations. Within that
-/// set a conflicting replay invalidates the reading in either order.
+/// An operation belongs to its verified provider. Another provider cannot
+/// invalidate it by copying its ID. For any operation touching this promise,
+/// compare all of that provider's supplied receipts, even across grants.
+/// The caller must check grant history for receipts outside this input and
+/// verify the amount (payload size times duration for byte-seconds).
 pub fn metered_service<'a>(
     promise: &Commitment,
     resource: &Cid,
@@ -129,32 +131,35 @@ pub fn metered_service<'a>(
         return Err(InvalidCommitment);
     }
     let eligible = |at| start.is_none_or(|a| at >= a) && end.is_none_or(|b| at < b);
-    let mut unique = BTreeMap::new();
+    let mut operations: BTreeMap<Cid, (ServiceReceipt<'_>, bool, bool)> = BTreeMap::new();
     for receipt in receipts {
         let e = receipt.event;
-        if !e.fulfills.contains(&cid)
-            || e.provider != promise.provider
-            || e.receiver != promise.receiver
-            || e.in_scope_of != promise.in_scope_of
-            || e.resource != *resource
-        {
+        if e.provider != promise.provider {
             continue;
         }
-        if unique
-            .insert(receipt.operation, receipt)
-            .is_some_and(|prior| prior != receipt)
-        {
-            return Err(MeterError::Receipt {
-                operation: receipt.operation,
-                cause: MeterFault::Conflict,
-            });
-        }
+        let matches = e.fulfills.contains(&cid)
+            && e.receiver == promise.receiver
+            && e.in_scope_of == promise.in_scope_of
+            && e.resource == *resource;
+        operations
+            .entry(receipt.operation)
+            .and_modify(|(first, selected, conflict)| {
+                *selected |= matches;
+                *conflict |= *first != receipt;
+            })
+            .or_insert((receipt, matches, false));
     }
     let mut intervals = Vec::new();
-    let mut events = Vec::with_capacity(unique.len());
+    let mut events = Vec::new();
     let mut sum = 0.;
-    for (operation, receipt) in unique {
+    for (operation, (receipt, selected, conflict)) in operations {
+        if !selected {
+            continue;
+        }
         let reject = |cause| MeterError::Receipt { operation, cause };
+        if conflict {
+            return Err(reject(MeterFault::Conflict));
+        }
         let e = receipt.event;
         if e.fulfills != [cid] || e.action != promise.action {
             return Err(reject(MeterFault::InvalidService));
@@ -176,6 +181,9 @@ pub fn metered_service<'a>(
             return Err(reject(MeterFault::OutsideGrant));
         }
         if let Some(raw) = receipt.started_at {
+            if unit != "byte-seconds" {
+                return Err(reject(MeterFault::Interval));
+            }
             let from = instant(raw).map_err(|_| reject(MeterFault::Timestamp))?;
             if !eligible(from) {
                 return Err(reject(MeterFault::OutsideGrant));
