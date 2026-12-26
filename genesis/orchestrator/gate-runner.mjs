@@ -5,7 +5,7 @@
 import { appendFileSync, closeSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync, writeSync, constants as fsConstants } from 'fs';
 import { tmpdir } from 'os';
 import { spawn as spawnProcess, spawnSync } from 'child_process';
-import { createHash } from 'crypto';
+import { createHash, randomBytes } from 'crypto';
 import { resolve, dirname, basename, join, relative } from 'path';
 import { fileURLToPath } from 'url';
 import { loadManifests } from './manifest-utils.mjs';
@@ -1076,6 +1076,9 @@ export function publishCarried({ stage, root, candidate = root, project, commit,
   if (!read.entry) return refuse(read.why);
   const entry = read.entry;
   if (entry.outcome !== 'verdict') return refuse(`the stage holds ${entry.outcome}, not a verdict`);
+  if (entry.runId !== undefined && (typeof entry.runId !== 'string' || !/^[a-f0-9]{32}$/.test(entry.runId))) {
+    return refuse('invalid gate run id');
+  }
   if (entry.project !== project.name || entry.commit !== commit || entry.closure !== closure) {
     return refuse('the stage names another project, commit or closure than the carrier computed');
   }
@@ -1102,7 +1105,7 @@ export function publishCarried({ stage, root, candidate = root, project, commit,
     // A carried red is never netted out: it still crosses as a red gate-verdict@1, which the
     // lander's reuse decision and `epr peer verdicts` read, and a red that cannot cross is no success.
     const crossed = emitGateVerdict(project, closure, {
-      success: false, seconds: entry.seconds, commit, put, root, env, spawn, warn, required: true, carried,
+      runId: entry.runId, success: false, seconds: entry.seconds, commit, put, root, env, spawn, warn, required: true, carried,
     });
     write(`${line}: the store kept an earlier green for closure ${closure.slice(0, 12)} at this commit; `
       + `${crossed ? 'this carried red crossed as a red verdict' : 'the carried red did not cross; it is unpublished'}\n`);
@@ -1118,7 +1121,7 @@ export function publishCarried({ stage, root, candidate = root, project, commit,
     withholdBuildNote(project, put, entry.changed === undefined ? 'the stage holds no check after the run' : entry.changed, write);
   }
   if (put.status === 0) {
-    const crossed = emitGateVerdict(project, closure, { success: entry.success, seconds: entry.seconds, commit, put, root, env, spawn, warn, carried,
+    const crossed = emitGateVerdict(project, closure, { runId: entry.runId, success: entry.success, seconds: entry.seconds, commit, put, root, env, spawn, warn, carried,
       // `notice` is stdout, which the carrier prints; it drops the stderr of a publication that succeeded.
       required: Boolean(grant), native: corpus ? put.verdict : null, notice: write });
     if (grant && !crossed) return 1;
@@ -1938,6 +1941,10 @@ export function eprObservationRed(project, observed, { material, root, commit, s
   return `read this device's head epr (${readers.slice(0, 3).join(', ')}${readers.length > 3 ? ', …' : ''}) `
     + `without declaring it: add "${DEVICE_EPR_MARKER}" to the reading test file or to the recipe, so the gate keys the head`;
 }
+
+// A reading label may span many executions. Mint once where the execution ends,
+// before a carrier takes the result. Publishing that stage again keeps the same id.
+const verdictRunId = () => randomBytes(16).toString('hex');
 
 export function runProject(project, printOnly, namesOnly, {
   root = ROOT, env = process.env, spawn = spawnSync,
@@ -3332,7 +3339,7 @@ export function runProject(project, printOnly, namesOnly, {
   if (recording && carried && evidence.key && evidence.buildRefBin && !answer?.unanswered && suiteCheck.record) {
     // F3: what an uncarried run records below, staged for the carrier instead.
     stageCarried({
-      outcome: 'verdict', project: project.name, commit: gateCommit, closure: evidence.key,
+      outcome: 'verdict', runId: verdictRunId(), project: project.name, commit: gateCommit, closure: evidence.key,
       ...(corpus ? { corpus } : {}),
       success: status === 0, seconds: executionSeconds, cost: cost ?? null,
       jobs: cargoEnvOf(childEnv).CARGO_BUILD_JOBS ?? null, dirty: evidence.dirty,
@@ -3343,6 +3350,7 @@ export function runProject(project, printOnly, namesOnly, {
   } else if (recording && !carried && project.measure) {
     write(`[gate] ${project.name} is a measurement: a run here records no gate verdict\n`);
   } else if (recording && !carried && evidence.key && evidence.buildRefBin && !answer?.unanswered && suiteCheck.record) {
+    const runId = verdictRunId();
     const put = recordEvidence(project, evidence.key, {
       success: status === 0,
       seconds: executionSeconds,
@@ -3373,7 +3381,7 @@ export function runProject(project, printOnly, namesOnly, {
       // The store keeps the earlier green. Were this red not said, that green would go on standing in for
       // this commit on every device, with nobody knowing of the red after it.
       const crossed = emitGateVerdict(project, evidence.key, {
-        success: false, seconds: executionSeconds, commit: gateCommit, put, root, env, spawn, warn, required: true,
+        runId, success: false, seconds: executionSeconds, commit: gateCommit, put, root, env, spawn, warn, required: true,
       });
       write(`[gate] ${project.name}: this red ${answers.length ? 'answer ' : ''}${crossed ? 'crossed as a red of its own' : 'did NOT cross; nobody else knows of it'}\n`);
     }
@@ -3405,7 +3413,7 @@ export function runProject(project, printOnly, namesOnly, {
         && record?.key?.input?.cid === task.derivation.input
         ? { run: task.nativeRun, record } : null;
       emitGateVerdict(project, evidence.key, {
-        native,
+        native, runId,
         success: status === 0, seconds: executionSeconds, commit: gateCommit, put, root, env, spawn, warn, answers,
       });
     }

@@ -818,6 +818,25 @@ f3EprTest('F3 review (1): a native gate carried in C, with E elsewhere, publishe
   }
 });
 
+test('a carried verdict keeps its execution id on publication and replay', t => {
+  const f = f3Fixture(t);
+  const closure = f3Closure(f);
+  const runs = [];
+  for (const code of [1, 0, 1]) {
+    if (runs.length) f3Rm(f.stage);
+    assert.equal(f3Gate(f, { recipeExit: code }).status, code);
+    const { runId } = JSON.parse(f3Read(f.stage, 'utf8'));
+    assert.match(runId, /^[a-f0-9]{32}$/);
+    runs.push(runId);
+    const settled = f3Settle(f, { closure, code });
+    assert.equal(settled.kind, 'published', settled.detail);
+    assert.equal(f3Slots(f.notes().at(-1)).runId, runId);
+  }
+  assert.equal(new Set(runs).size, 3);
+  assert.equal(f3Settle(f, { closure, code: 1 }).kind, 'published');
+  assert.deepEqual(f.notes().map(note => f3Slots(note).runId), [...runs, runs[2]]);
+});
+
 test('F3 review (2): a carried red over this device\'s earlier green still crosses as a red, and no lander reuses either', t => {
   const f = f3Fixture(t);
   assert.equal(f3Gate(f).status, 0);

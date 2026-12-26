@@ -2609,10 +2609,10 @@ habits:
     active: false
     checks: []
     evidence: >
-      DELTA 2026-12-25 (status unchanged; station F6-signer-read accepted after review by another seat, acceptance bafyreib27budn3svpem3xczrcye2hzkscx7h4pp4t26r6hfye5ykc6ci24). The key that signed a build record is read from this device's roster as one device's, as claimed by more than one, or as nobody's; only the first counts as that device's. The station F6 itself stays open: nothing has graduated yet.
-    evidence-fingerprint: sha256:9bd9b88f00ab5ec4
-    evidence-bytes: 17438
-    evidence-entries: 37
+      DELTA 2026-12-26 (status unchanged). Two executions can give the same verdict. In a disposable EPR log, publishing the first observation twice and the second once left two records. The carrier test also kept the execution ID on replay.
+    evidence-fingerprint: sha256:6ed5accc0fc4ebcc
+    evidence-bytes: 17675
+    evidence-entries: 38
     first_move: >-
       Two things are observable before a second principal exists. First, the standing read: redraft
       the standing record and council roster (station F6-standing) so a signer resolves to a principal;
