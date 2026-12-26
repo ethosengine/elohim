@@ -1,4 +1,4 @@
-//! `epr flow landing grant | offer | admit | move | stands | mode`.
+//! `epr flow landing grant | offer | admit | move | stands | forge-tip | mode`.
 //!
 //! The checks run first and with no lock held, because they take minutes and their answer depends on
 //! the two commits and the programs alone. Then the rest is judged. For a move it is judged twice: once
@@ -13,7 +13,11 @@
 //!
 //! `stands` asks the same of a landing that moved the ref here already, for whoever publishes it. It runs no
 //! check again, and takes the gates from the record of the landing.
+//!
+//! With `--forge-away`, `admit` and `move` go on without the forge. Then the checks must say that it gave no
+//! answer, and [`baseline`] is asked as well: before the checks, and for a move again under the lock.
 
+use std::collections::BTreeSet;
 use std::fs::File;
 use std::io::{BufRead, IsTerminal, Write};
 use std::path::{Path, PathBuf};
@@ -33,7 +37,9 @@ use super::hold::Held;
 use super::mode::{loaded_policy, switched_on, Modes, PolicyBytes};
 use super::moving::{self, Word};
 use super::programs::{self, RefMove};
-use super::{judge_landing, ChecksAnswer, Evidence, LandingDecision, LandingRequest};
+use super::{
+    away, judge_landing, ChecksAnswer, Evidence, LandingDecision, LandingReason, LandingRequest,
+};
 use crate::actor::PARTICIPANTS_REL;
 use crate::device_key;
 use crate::flow::carry::admit::{env_values, stamp};
@@ -58,9 +64,11 @@ use crate::process::build_command;
 pub(in crate::flow) const USAGE: &str =
     "epr flow landing grant --lander <did> --ref <ref> --for <hours>h|<days>d [--json] | \
     offer --grant <cid> --ref <ref> --predecessor <hex> --candidate <hex> [--json] | \
-    admit --lander <did> --grant <cid> --ref <ref> --predecessor <hex> --candidate <hex> [--json] | \
+    admit --lander <did> --grant <cid> --ref <ref> --predecessor <hex> --candidate <hex> \
+    [--forge-away] [--json] | \
     move <the same as admit> [--json] | \
-    stands <the same as admit> [--json] | \
+    stands <the same as admit, without --forge-away> [--json] | \
+    forge-tip --ref <ref> [--json] | \
     mode [--json] \
     (let another device of yours land on refs/heads/dev or a refs/trial/ ref without the forge, \
     offer one landing on the device that was let, ask on another one whether it may be accepted, \
@@ -74,11 +82,15 @@ pub(in crate::flow) const USAGE: &str =
     the stops, the grant, the lander, the offer, the reds, the record of it here and the ref. It also says no when the flow log was let go \
     before the move had ended. It \
     writes nothing and runs no check again: exit 0 it stands, 1 it does not, 2 that cannot be read. \
+    --forge-away accepts a landing while the forge gives no answer, when this device last read it at \
+    the predecessor and knows of no other landing since; it is refused when the forge answers. \
+    forge-tip reads the ref on the forge now and keeps what it said for that: exit 0 confirmed, 1 it \
+    answered and that is not confirmed, 2 it could not be read. \
     A move of refs/heads/dev also needs berth.landing.mode `on`, as stands does, in the policy file \
     `epr peer serve` reads and in the commit the landing builds on. mode reads both for \
     refs/heads/dev and writes nothing: exit 0 both on, 1 not, 2 unreadable)";
 
-const VERBS: &str = "landing needs grant, offer, admit, move, stands or mode";
+const VERBS: &str = "landing needs grant, offer, admit, move, stands, forge-tip or mode";
 /// How long a move waits for the flow log before it says the log is busy.
 const LOCK_PATIENCE: Duration = Duration::from_secs(5);
 const LOCK_POLL: Duration = Duration::from_millis(20);
@@ -105,11 +117,20 @@ pub(in crate::flow) fn run(args: &[String]) -> FlowResult<ExitCode> {
         "grant" => grant(&global.root, rest, global.json),
         "offer" => offer(&global.root, rest, global.json),
         "admit" => {
-            let asked = Landing::parse(rest)?;
+            let asked = Landing::parse_away(rest)?;
             let facts = Facts::read(&global.root, &asked)?;
             let mut log = halt::read_log(&facts.root)?;
-            let (decision, _) =
+            let (mut decision, _) =
                 facts.judge(&asked, &mut log, |log| halt::read_on(&facts.root, log))?;
+            if asked.away && decision.admit {
+                let patience = away::TIP_PATIENCE;
+                if let Err(why) = baseline(&facts.root, &asked, &log.records, None, patience) {
+                    decision.admit = false;
+                    decision.reason = LandingReason::Baseline;
+                    decision.checks = vec![why];
+                    decision.relied_on = None;
+                }
+            }
             print(&decision, global.json, LandingDecision::text)?;
             Ok(if decision.admit {
                 ExitCode::SUCCESS
@@ -118,7 +139,7 @@ pub(in crate::flow) fn run(args: &[String]) -> FlowResult<ExitCode> {
             })
         }
         "move" => {
-            let done = move_landing(&global.root, &Landing::parse(rest)?)?;
+            let done = move_landing(&global.root, &Landing::parse_away(rest)?)?;
             let (mut out, mut err) = (std::io::stdout(), std::io::stderr());
             Ok(ExitCode::from(answer_move(
                 &mut out,
@@ -131,6 +152,16 @@ pub(in crate::flow) fn run(args: &[String]) -> FlowResult<ExitCode> {
             let stands = Stands::ask(&global.root, &Landing::parse(rest)?)?;
             print(&stands, global.json, Stands::text)?;
             Ok(if stands.stands {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::FAILURE
+            })
+        }
+        "forge-tip" => {
+            let [git_ref] = options(rest, ["--ref"])?;
+            let tip = ForgeTip::read(&global.root, checked_ref(git_ref)?)?;
+            print(&tip, global.json, ForgeTip::text)?;
+            Ok(if tip.state == away::State::Known {
                 ExitCode::SUCCESS
             } else {
                 ExitCode::FAILURE
@@ -433,6 +464,39 @@ fn landing_event(
     ))
 }
 
+/// What the forge said of a ref, as it is kept for a landing without it.
+#[derive(Debug, Serialize)]
+struct ForgeTip {
+    #[serde(rename = "ref")]
+    git_ref: String,
+    tip: Option<String>,
+    state: away::State,
+}
+
+impl ForgeTip {
+    fn read(root: &Path, git_ref: String) -> FlowResult<Self> {
+        let root = read_fold(root)?.root;
+        let common = moving::common_dir(&root)?;
+        let (tip, state) = away::read_forge(&root, &common, &git_ref, &stamp(Utc::now()))
+            .map_err(FlowError::Unavailable)?;
+        Ok(Self {
+            git_ref,
+            tip,
+            state,
+        })
+    }
+
+    fn text(&self) -> String {
+        let tip = self.tip.as_deref().unwrap_or("nothing: it has no such ref");
+        let word = match self.state {
+            away::State::Known => "confirmed",
+            away::State::Reading => "not confirmed",
+            away::State::Conflict => "in conflict with what was read before",
+        };
+        format!("the forge's {} is at {tip}, {word}", self.git_ref)
+    }
+}
+
 /// The landing asked about.
 struct Landing {
     lander: String,
@@ -440,9 +504,24 @@ struct Landing {
     git_ref: String,
     predecessor: String,
     candidate: String,
+    /// It is to be accepted without the forge, which gives no answer.
+    away: bool,
 }
 
 impl Landing {
+    /// [`Self::parse`] for what may also be asked with `--forge-away`.
+    fn parse_away(args: &[String]) -> FlowResult<Self> {
+        let at = args.iter().position(|word| word == "--forge-away");
+        let mut args = args.to_vec();
+        if let Some(at) = at {
+            args.remove(at);
+        }
+        Ok(Self {
+            away: at.is_some(),
+            ..Self::parse(&args)?
+        })
+    }
+
     fn parse(args: &[String]) -> FlowResult<Self> {
         let [lander, grant, git_ref, predecessor, candidate] = options(
             args,
@@ -479,6 +558,7 @@ impl Landing {
             git_ref: checked_ref(git_ref)?,
             predecessor,
             candidate,
+            away: false,
         })
     }
 
@@ -513,6 +593,7 @@ impl Facts {
         facts.checks = Some(programs::run_checks(
             &facts.root,
             &asked.git_ref,
+            asked.away,
             &asked.predecessor,
             &asked.candidate,
         ));
@@ -906,15 +987,121 @@ fn where_it_is(asked: &Landing, tip: Option<&str>) -> String {
     }
 }
 
+/// Whether this device can go on from the predecessor of `asked` while the forge is away, and why not.
+///
+/// It was the forge's tip when that was last read, the ref here is at one of the two commits, no other run
+/// has left word that it may have moved the ref, and `records` name no landing on it that the predecessor
+/// lacks. A word of the same landing stops too: how that run moved the ref, only that run knew.
+fn baseline(
+    root: &Path,
+    asked: &Landing,
+    records: &[(u64, Cid, FlowRecord)],
+    own: Option<&Word>,
+    patience: Duration,
+) -> Result<(), String> {
+    let git_ref = asked.git_ref.as_str();
+    let unread =
+        |error: std::io::Error| format!("the words of earlier moves cannot be read: {error}");
+    let common = moving::common_dir(root).map_err(unread)?;
+    away::last_known(root, &common, git_ref, &asked.predecessor, patience)?;
+    let tip = tip_of(root, git_ref);
+    if ![&asked.predecessor, &asked.candidate]
+        .map(Some)
+        .contains(&tip.as_ref())
+    {
+        return Err(where_it_is(asked, tip.as_deref()));
+    }
+    let place = moving::place(root).map_err(unread)?;
+    if let Some(word) = moving::left_for(&place, git_ref, own)
+        .map_err(unread)?
+        .first()
+    {
+        return Err(format!(
+            "a run may have moved {git_ref} and left no record of it: {word}. When the forge is back, the \
+             ordinary command for that landing settles this word. Until then a person sees that nothing of \
+             that run is alive and finds out whether the forge or another device has its candidate, and only \
+             then removes the file. That the ref is at the predecessor again is not enough"
+        ));
+    }
+    let commits = landed_commits(records, asked)?;
+    if commits.is_empty() {
+        return Ok(());
+    }
+    match away::outside(root, &asked.predecessor, &commits)? {
+        None => Ok(()),
+        Some(why) => Err(format!(
+            "another landing on {git_ref} is on record, and this one does not build on it: {why}"
+        )),
+    }
+}
+
+/// The commits that `records` say were landed on the ref of `asked`, here or on another device, but for its
+/// own candidate. Nobody follows a move of that one that a stop may have come too late for.
+fn landed_commits(
+    records: &[(u64, Cid, FlowRecord)],
+    asked: &Landing,
+) -> Result<BTreeSet<String>, String> {
+    let mut commits = BTreeSet::new();
+    for (_, cid, record) in records {
+        let FlowRecord::Event(event) = record else {
+            continue;
+        };
+        let is = |kind: &str| {
+            let tag = format!("dev-landing:{kind}");
+            event.classified_as.contains(&tag)
+        };
+        let named = if is(ACCEPTED) && env_values(event, "ref").contains(&asked.git_ref.as_str()) {
+            env_values(event, "candidate")
+        } else if asked.git_ref == DEV_REF && is("landed") {
+            env_values(event, "commit")
+        } else {
+            continue;
+        };
+        if named.is_empty() {
+            return Err(format!("the record {cid} of a landing names no commit"));
+        }
+        if named.contains(&asked.candidate.as_str()) && was_unlocked(event) {
+            return Err(format!(
+                "{cid} records this candidate as moved when a stop may have come too late"
+            ));
+        }
+        let others = named
+            .into_iter()
+            .filter(|commit| *commit != asked.candidate);
+        commits.extend(others.map(str::to_string));
+    }
+    Ok(commits)
+}
+
 fn move_landing(root: &Path, asked: &Landing) -> FlowResult<Done> {
     let fold = read_fold(root)?;
     let landed = file_in(&fold.root, &asked.predecessor, POLICY_REL);
     if let Some((reason, why)) = switched_off(asked, &fold, &landed) {
         return Ok(Done::refused(reason, why));
     }
+    // One landing at a time without the forge. Held until this returns, and taken before anything is written.
+    let _alone = if asked.away {
+        let common = moving::common_dir(&fold.root)?;
+        let Some(alone) = away::one_at_a_time(&common, &asked.git_ref)? else {
+            return Ok(Done::refused(
+                "busy",
+                vec!["another landing without the forge runs on this device; ask again".into()],
+            ));
+        };
+        Some(alone)
+    } else {
+        None
+    };
     // Asked before the checks, which take minutes.
     let mut log = halt::read_log(&fold.root)?;
-    if let Some(done) = made_before(&fold.root, asked, &log) {
+    let asked_about = log.records.len();
+    if asked.away {
+        // A landing that is recorded here passes all of this too, before it is said to be there.
+        let patience = away::TIP_PATIENCE;
+        if let Err(why) = baseline(&fold.root, asked, &log.records, None, patience) {
+            return Ok(Done::refused("baseline", vec![why]));
+        }
+    } else if let Some(done) = made_before(&fold.root, asked, &log) {
         return Ok(without_words(&fold.root, asked, done));
     }
     let facts = Facts::read(root, asked)?;
@@ -968,6 +1155,16 @@ fn move_landing(root: &Path, asked: &Landing) -> FlowResult<Done> {
     let (decision, last) = facts.judge(asked, &mut log, |log| {
         halt::read_on_held(&facts.root, lock.file(), log)
     })?;
+    if asked.away {
+        if !decision.admit {
+            return Ok(Done::not_admitted(decision));
+        }
+        // Of the records only those that were not asked about before.
+        let since = &log.records[asked_about..];
+        if let Err(why) = baseline(&facts.root, asked, since, Some(&word), LOCK_POLL) {
+            return Ok(Done::refused("baseline", vec![why]));
+        }
+    }
     // Another run may have made this landing while the checks ran here, and the ref may have been taken
     // back since: only the log, with its lock held, tells that from a first landing.
     if let Some(done) = made_before(&facts.root, asked, &log) {
@@ -1666,7 +1863,120 @@ mod tests {
             git_ref: git_ref.into(),
             predecessor: "a".repeat(40),
             candidate: "b".repeat(40),
+            away: false,
         }
+    }
+
+    /// A served checkout with a forge beside it, one commit on it, and that commit's child.
+    fn away_world() -> (tempfile::TempDir, PathBuf, Landing) {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("here");
+        std::fs::create_dir_all(root.join(".epr-meta")).unwrap();
+        std::fs::write(
+            root.join(".epr-meta/repository.yaml"),
+            "version: 1\nagent: repo:fixture\n",
+        )
+        .unwrap();
+        run_git(&root, &["init", "-q", "--bare", "../forge.git"]);
+        run_git(&root, &["init", "-q"]);
+        let forge = dir.path().join("forge.git").display().to_string();
+        run_git(&root, &["remote", "add", "origin", &forge]);
+        let predecessor = child_of(&root, &[], "one");
+        let candidate = child_of(&root, &[&predecessor], "two");
+        let asked = Landing {
+            predecessor,
+            candidate,
+            away: true,
+            ..landing("refs/trial/dev")
+        };
+        run_git(&root, &["update-ref", &asked.git_ref, &asked.predecessor]);
+        run_git(&root, &["push", "-q", "origin", &asked.git_ref]);
+        ForgeTip::read(&root, asked.git_ref.clone()).unwrap();
+        (dir, root, asked)
+    }
+
+    fn run_git(root: &Path, args: &[&str]) -> String {
+        let who = ["-c", "user.name=a", "-c", "user.email=a@example.org"];
+        let args: Vec<&str> = who.iter().chain(args).copied().collect();
+        let output = build_command("git", &args, root, &[]).output().unwrap();
+        assert!(output.status.success(), "{args:?}: {output:?}");
+        String::from_utf8(output.stdout).unwrap().trim().into()
+    }
+
+    fn child_of(root: &Path, parents: &[&str], text: &str) -> String {
+        let tree = run_git(root, &["write-tree"]);
+        let mut args = vec!["commit-tree", &tree, "-m", text];
+        args.extend(parents.iter().flat_map(|parent| ["-p", parent]));
+        run_git(root, &args)
+    }
+
+    #[test]
+    fn without_the_forge_nothing_may_be_unsettled_here() {
+        let (_dir, root, asked) = away_world();
+        let ask = |asked: &Landing, own: Option<&Word>| {
+            let log = halt::read_log(&root).unwrap();
+            baseline(&root, asked, &log.records, own, LOCK_POLL)
+        };
+        let no = |asked: &Landing, what: &str| {
+            let why = ask(asked, None).unwrap_err();
+            assert!(why.contains(what), "{what}: {why}");
+        };
+        ask(&asked, None).unwrap();
+        // A word of its own is no matter, and one of another run is, of the same landing too.
+        let place = moving::place(&root).unwrap();
+        let own = Word::write(&place, asked.word()).unwrap();
+        ask(&asked, Some(&own)).unwrap();
+        no(&asked, "left no record");
+        drop(own);
+        // The ref at the candidate, as after a run that was recorded. Anywhere else is a no.
+        run_git(&root, &["update-ref", &asked.git_ref, &asked.candidate]);
+        ask(&asked, None).unwrap();
+        let aside = child_of(&root, &[&asked.predecessor], "aside");
+        run_git(&root, &["update-ref", &asked.git_ref, &aside]);
+        no(&asked, "neither of the two");
+        run_git(&root, &["update-ref", &asked.git_ref, &asked.candidate]);
+        // Its own record does not stand in its way. The next landing waits for the forge.
+        record(&root, &asked, &admitted(&asked), "moved").unwrap();
+        ask(&asked, None).unwrap();
+        let next = Landing {
+            predecessor: asked.candidate.clone(),
+            candidate: child_of(&root, &[&asked.candidate], "three"),
+            away: true,
+            ..landing(&asked.git_ref)
+        };
+        no(&next, "waits until the forge has it");
+        // A landing of another line, under whatever permission it was made.
+        let other = Landing {
+            candidate: aside,
+            predecessor: asked.predecessor.clone(),
+            ..landing(&asked.git_ref)
+        };
+        record(&root, &other, &admitted(&other), "moved").unwrap();
+        no(&asked, "does not build on it");
+    }
+
+    /// What it says of the candidate counts under another permission too.
+    #[test]
+    fn nobody_follows_a_move_that_a_stop_may_have_come_too_late_for() {
+        let (_dir, root, asked) = away_world();
+        let theirs = Landing {
+            grant: elohim_epr_rea::atom_cid(&"another".to_string()).unwrap(),
+            predecessor: asked.predecessor.clone(),
+            candidate: asked.candidate.clone(),
+            ..landing(&asked.git_ref)
+        };
+        record(&root, &theirs, &admitted(&theirs), "moved-unlocked").unwrap();
+        let log = halt::read_log(&root).unwrap();
+        let why = baseline(&root, &asked, &log.records, None, LOCK_POLL).unwrap_err();
+        assert!(why.contains("too late"), "{why}");
+        // What was asked about before the lock is not asked again.
+        baseline(&root, &asked, &log.records[1..], None, LOCK_POLL).unwrap();
+        // A trial says nothing about dev.
+        let dev = Landing {
+            away: true,
+            ..landing(DEV_REF)
+        };
+        assert_eq!(landed_commits(&log.records, &dev), Ok(BTreeSet::new()));
     }
 
     const ON: &[u8] = br#"{"berth":{"landing":{"mode":"on"}}}"#;
@@ -1864,6 +2174,15 @@ mod tests {
             &before,
         ]);
         let parsed = Landing::parse(&whole).unwrap();
+        assert!(!parsed.away && !Landing::parse_away(&whole).unwrap().away);
+        for at in (0..=whole.len()).step_by(2) {
+            let mut away = whole.clone();
+            away.insert(at, "--forge-away".into());
+            assert!(Landing::parse_away(&away).unwrap().away);
+            assert!(Landing::parse(&away).is_err(), "stands does not take it");
+            away.insert(at, "--forge-away".into());
+            assert!(Landing::parse_away(&away).is_err(), "twice");
+        }
         assert_eq!(parsed.predecessor, before);
         assert_eq!(parsed.candidate, candidate);
         assert_eq!(parsed.git_ref, "refs/trial/one");

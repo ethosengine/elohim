@@ -20,13 +20,48 @@ use crate::process::build_command;
 
 /// Where the words of this repository are, for all of its worktrees.
 pub(super) fn place(root: &Path) -> std::io::Result<PathBuf> {
+    Ok(common_dir(root)?.join("landing/moving"))
+}
+
+/// The directory that all worktrees of the repository at `root` share.
+pub(super) fn common_dir(root: &Path) -> std::io::Result<PathBuf> {
     let output = build_command("git", &["rev-parse", "--git-common-dir"], root, &[]).output()?;
     let common = String::from_utf8_lossy(&output.stdout);
     let common = common.trim_end();
     if !output.status.success() || common.is_empty() {
         return Err(Error::other("git names no directory of its own"));
     }
-    Ok(root.join(common).join("landing/moving"))
+    Ok(root.join(common))
+}
+
+/// What each word in `place` says that is about a move of `git_ref`, but for `own`. One that cannot be read
+/// as a word may be about any ref, so it is among them.
+pub(super) fn left_for(
+    place: &Path,
+    git_ref: &str,
+    own: Option<&Word>,
+) -> std::io::Result<Vec<String>> {
+    let entries = match std::fs::read_dir(place) {
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
+        entries => entries?,
+    };
+    let mut left = Vec::new();
+    for entry in entries {
+        let path = entry?.path();
+        let mine = own.is_some_and(|own| own.path == path);
+        if mine || path.extension().is_none_or(|kind| kind != "json") {
+            continue;
+        }
+        let said = match std::fs::read(&path) {
+            Err(error) if error.kind() == ErrorKind::NotFound => continue,
+            said => serde_json::from_slice::<Value>(&said?).unwrap_or_default(),
+        };
+        let landing = &said["landing"];
+        if landing["ref"].as_str().is_none_or(|about| about == git_ref) {
+            left.push(format!("{}: {landing} by {}", path.display(), said["by"]));
+        }
+    }
+    Ok(left)
 }
 
 /// The word of this run. It goes when this is dropped, unless the ref may have moved.
@@ -189,6 +224,24 @@ mod tests {
             said["landing"].take()
         };
         std::fs::read_dir(place).unwrap().map(read).collect()
+    }
+
+    #[test]
+    fn a_word_that_was_left_is_found_by_its_ref() {
+        let dir = tempfile::tempdir().unwrap();
+        let place = dir.path().join("landing/moving");
+        let of = |git_ref: &str| left_for(&place, git_ref, None).unwrap().len();
+        assert_eq!(of("one"), 0);
+        let word = Word::write(&place, json!({"ref": "one", "candidate": "b"})).unwrap();
+        assert_eq!((of("one"), of("two")), (1, 0));
+        assert!(left_for(&place, "one", Some(&word)).unwrap().is_empty());
+        let other = Word::write(&place, json!({"ref": "one", "candidate": "c"})).unwrap();
+        let left = left_for(&place, "one", Some(&word)).unwrap();
+        assert!(left.len() == 1 && left[0].contains("\"c\"") && left[0].contains("\"pid\""));
+        drop((word, other));
+        std::fs::write(place.join("odd.json"), "").unwrap();
+        std::fs::write(place.join("half.part"), "").unwrap();
+        assert_eq!((of("one"), of("two")), (1, 1), "it may be about either");
     }
 
     #[test]
