@@ -41,6 +41,7 @@ pub mod parity;
 pub mod participate;
 pub mod placement;
 pub mod plane;
+mod planning;
 pub mod presence;
 pub mod project;
 pub mod published_head;
@@ -165,6 +166,7 @@ fn flag_hint(word: &str, own: &[&str]) -> String {
 const SUBCOMMANDS: &[&str] = &[
     "project",
     "backlog",
+    "planning",
     "walk",
     "status",
     "seal",
@@ -446,6 +448,7 @@ pub fn run(args: &[String]) -> FlowResult<ExitCode> {
         "report" => run_report(&args[1..]),
         "reading" => run_reading(&args[1..]),
         "stocks" => run_stocks(&args[1..]),
+        "planning" => planning::run(&args[1..]),
         "backlog" => run_backlog(&args[1..]),
         "concerns" => run_concerns(&args[1..]),
         "memory" => memory::run(&args[1..]),
@@ -2825,6 +2828,7 @@ fn run_station(args: &[String]) -> FlowResult<ExitCode> {
         "usage: epr flow station check <base>..<tip> [--json] [--root DIR]\n       \
          epr flow station add <habit>/<name> --title <text> [--requires <cap>]... \
          [--checks <id,…>] [--after <name,…>] [--verify <text>] [--json] [--root DIR]\n       \
+         epr flow station satisfy <habit>/<name> backlog:<slug>[/row-<N>]... [--json] [--root DIR]\n       \
          epr flow station adopt <plan> [--json]\n       \
          epr flow station adopt <plan> --seal --session <id> [--json] [--root <ledger checkout>]\n       \
          epr flow station rename <habit>/<name> <new-name | other-habit/new-name> [--json] [--root DIR]\n       \
@@ -2848,6 +2852,29 @@ fn run_station(args: &[String]) -> FlowResult<ExitCode> {
     match rest.first().map(String::as_str) {
         Some("cross") => return run_station_cross(&opts, &rest[1..]),
         Some("add") => return run_station_add(&opts, &rest[1..], USAGE),
+        Some("satisfy") => {
+            let [_, address, targets @ ..] = rest.as_slice() else {
+                return Err(FlowError::InvalidArguments(USAGE.into()));
+            };
+            let result = station_verbs::satisfy(&opts.root, address, targets)?;
+            if opts.json {
+                println!("{}", serde_json::to_string_pretty(&result)?);
+            } else {
+                println!(
+                    "{} satisfies {} ({}, version {}, {})",
+                    result.address,
+                    result.satisfies.join(", "),
+                    result.file,
+                    result.version,
+                    if result.written {
+                        "written"
+                    } else {
+                        "unchanged"
+                    }
+                );
+            }
+            return Ok(ExitCode::SUCCESS);
+        }
         Some("adopt") => return run_station_adopt(&opts, &rest[1..], USAGE),
         Some(verb @ ("rename" | "split" | "merge" | "retire")) => {
             return run_station_lineage(&opts, verb, &rest[1..], USAGE)
@@ -3691,10 +3718,15 @@ fn resolve_session_origin(
 fn run_backlog(args: &[String]) -> FlowResult<ExitCode> {
     let (opts, rest) = parse_global(args)?;
     let mut all = false;
+    let mut unplaced = false;
     let mut item: Option<String> = None;
     let mut i = 0;
     while i < rest.len() {
         match rest[i].as_str() {
+            "--unplaced" => {
+                unplaced = true;
+                i += 1;
+            }
             "--all" => {
                 all = true;
                 i += 1;
@@ -3715,10 +3747,15 @@ fn run_backlog(args: &[String]) -> FlowResult<ExitCode> {
             other => {
                 return Err(FlowError::InvalidArguments(format!(
                     "unknown backlog argument `{other}`{}",
-                    flag_hint(other, &["--all", "--item"])
+                    flag_hint(other, &["--all", "--item", "--unplaced"])
                 )))
             }
         }
+    }
+    if unplaced && item.is_some() {
+        return Err(FlowError::InvalidArguments(
+            "choose --item or --unplaced".into(),
+        ));
     }
     let mut report = backlog::report(&opts.root)?;
     if let Some(address) = &item {
@@ -3730,10 +3767,31 @@ fn run_backlog(args: &[String]) -> FlowResult<ExitCode> {
         })?;
         all = true;
     }
+    if all || unplaced || opts.json {
+        report.place(&opts.root, unplaced)?;
+    }
     if opts.json {
         println!("{}", serde_json::to_string_pretty(&report)?);
     } else {
-        report.render(all);
+        if unplaced && !all {
+            println!("{} unplaced · ledger {}", report.items.len(), report.ledger);
+            for item in report.items.iter().take(5) {
+                println!("  {} · {}", item.address, item.state);
+            }
+            if report.items.len() > 5 {
+                println!(
+                    "  {} omitted · use --unplaced --all to list them",
+                    report.items.len() - 5
+                );
+            }
+            println!(
+                "{} duplicate row numbers · {} missing addresses",
+                report.duplicated_rows.len(),
+                report.unaddressed.len()
+            );
+        } else {
+            report.render(all);
+        }
     }
     Ok(ExitCode::SUCCESS)
 }
@@ -4059,7 +4117,8 @@ fn usage() -> String {
      BLOCKED-BY-ENV against the same manifest)\n  \
      | memory collective|pin|contribute|project|feedback|graduate [--input PATH] [--session ID] [--json] [--root DIR] \
      (collective explains local declaration and strict input contracts; no network publication)\n  \
-     | backlog [--all] [--item backlog:<slug>[/row-<N>]] [--json] [--root DIR] \
+     | planning (--on <plan-or-habit-path> | --inventory) [--limit 1..20] [--offset N] [--json] [--root DIR]\n  \
+     | backlog [--unplaced] [--all] [--item backlog:<slug>[/row-<N>]] [--json] [--root DIR] \
      (every backlog file and ledger row with its folded state; declared status shown, never folded)\n  \
      | stocks --window START..END --per <second|minute|hour|day|week> \
      [--stock commitments|active-habits|red-mass] [--check] [--json] [--root DIR] \

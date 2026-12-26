@@ -567,6 +567,8 @@ struct Expect {
     declared: BTreeMap<(String, String), Vec<String>>,
     /// `(habit, name)` → the exact wording span it must have.
     span: BTreeMap<(String, String), String>,
+    /// Rename and move carry bindings. New descendants start unbound.
+    satisfies: BTreeMap<(String, String), Vec<String>>,
     /// Sources gone from their file's live list.
     gone: BTreeSet<(String, String)>,
     /// `(habit, name)` → its retired reason.
@@ -606,6 +608,13 @@ fn verify(
         if &station.was != was {
             return Err(wrong(format!("`{name}` has Was: {:?}", station.was)));
         }
+        let targets = expect
+            .satisfies
+            .get(&key(name))
+            .map_or(&[][..], Vec::as_slice);
+        if station.satisfies != targets {
+            return Err(wrong(format!("`{name}` has unexpected backlog bindings")));
+        }
         if let Some(span) = expect.span.get(&key(name)) {
             if &station.span != span {
                 return Err(wrong(format!("`{name}`'s words are not the source's")));
@@ -641,7 +650,11 @@ fn verify(
                 *entry = to.clone();
             }
         }
-        if new.span != old.span || new.was != old.was || new.after != want_after {
+        if new.span != old.span
+            || new.was != old.was
+            || new.after != want_after
+            || new.satisfies != old.satisfies
+        {
             return Err(wrong(format!("`{}` changed", old.name)));
         }
     }
@@ -708,7 +721,7 @@ pub fn rename(root: &Path, source: &str, target: &str) -> FlowResult<LineageOutc
     let mut expect = Expect::default();
     let mut rewritten: Vec<String> = Vec::new();
     let entry = was_entry(&to_habit, &habit, &name);
-    let (block, span) = {
+    let (block, span, satisfies) = {
         let edit = &run.edits[&habit];
         let layout = edit.layout.station(&name).expect("a live station");
         let old = edit.file.station(&name).expect("a live station");
@@ -720,7 +733,11 @@ pub fn rename(root: &Path, source: &str, target: &str) -> FlowResult<LineageOutc
             )));
         }
         let span = format!("**{to_name}**{}", &old.span[format!("**{name}**").len()..]);
-        (renamed_block(edit, layout, &to_name, &entry), span)
+        (
+            renamed_block(edit, layout, &to_name, &entry),
+            span,
+            old.satisfies.clone(),
+        )
     };
     if moving {
         run.refuse_dependents(&habit, &name, &[])?;
@@ -730,6 +747,12 @@ pub fn rename(root: &Path, source: &str, target: &str) -> FlowResult<LineageOutc
             .expect("loaded")
             .ops
             .push((first, end, Vec::new()));
+        if !satisfies.is_empty() {
+            let destination = run.edits.get_mut(&to_habit).expect("loaded");
+            if destination.file.format_version == stations_file::FORMAT_VERSION {
+                station_verbs::upgrade_for_links(&mut destination.lines)?;
+            }
+        }
         let mut moved = block;
         while moved.last().is_some_and(|l| l.trim().is_empty()) {
             moved.pop();
@@ -772,6 +795,7 @@ pub fn rename(root: &Path, source: &str, target: &str) -> FlowResult<LineageOutc
         key.clone(),
         vec![if moving { entry.clone() } else { name.clone() }],
     );
+    expect.satisfies.insert(key.clone(), satisfies);
     expect.span.insert(key, span);
     expect.gone.insert((habit.clone(), name.clone()));
     let files = run.write(&expect)?;

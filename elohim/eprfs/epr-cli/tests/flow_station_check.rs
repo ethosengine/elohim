@@ -1402,3 +1402,26 @@ fn the_verb_exits_0_when_nothing_is_refused() {
     assert_eq!(out.status.code(), Some(0), "{stdout}");
     assert!(stdout.contains("nothing refused"), "{stdout}");
 }
+
+#[test]
+fn a_v2_upgrade_needs_a_higher_process_version_but_another_binding_does_not() {
+    let repo = Repo::new();
+    repo.write(ALPHA, &stations("alpha", 1, &st("P")));
+    let base = repo.commit("v1");
+    let linked = |version, targets: &str| {
+        stations(
+            "alpha",
+            version,
+            &format!("{}  Satisfies: {targets}\n", st("P")),
+        )
+        .replace("stations-version: 1", "stations-version: 2")
+    };
+    repo.write(ALPHA, &linked(1, "backlog:work"));
+    let bad = repo.commit("v2 without version bump");
+    assert_eq!(numbers(&repo.check(&base, &bad)), vec![3]);
+    repo.write(ALPHA, &linked(2, "backlog:work"));
+    let bumped = repo.commit("raise process version");
+    repo.write(ALPHA, &linked(2, "backlog:work, backlog:work/row-1"));
+    let tip = repo.commit("another link, same process");
+    passes(&repo.check(&bumped, &tip));
+}

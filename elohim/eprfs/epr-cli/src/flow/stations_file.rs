@@ -14,8 +14,8 @@
 //! `tests/flow_stations_file.rs` pins: a change that moves those bytes is a new
 //! `epr-stations-version`.
 //!
-//! The check of §5 (`flow/station_check.rs`) reads it through [`load_from`]; nothing else reads
-//! it yet (landing 2 of §15).
+//! The check of §5 (`flow/station_check.rs`) reads it through [`load_from`]. Format 2 adds
+//! `Satisfies:` outside the process and wording. A v1 reader still treats it as prose.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
@@ -30,8 +30,10 @@ use super::gaps::{is_heading, wording_digest};
 use super::registry::{Recipe, RecipeEdge, RecipeStage};
 use super::{parse_frontmatter, FlowResult};
 
-/// The one format version this reader knows (§3, `epr-stations-version`).
+/// Default format for newly created files without backlog links.
 pub const FORMAT_VERSION: u32 = 1;
+/// First format where `Satisfies:` is a typed paragraph.
+pub const BACKLOG_FORMAT: u32 = 2;
 /// The file name suffix after the habit id.
 pub const FILE_SUFFIX: &str = ".stations.md";
 /// The reserved stage every habit's process starts from (§4).
@@ -64,7 +66,7 @@ pub enum Rule {
     FrontmatterUnclosed,
     /// No `epr-stations-version`.
     FormatVersionMissing,
-    /// An `epr-stations-version` other than 1.
+    /// An `epr-stations-version` other than 1 or 2.
     FormatVersionUnknown,
     /// No `habit`.
     HabitMissing,
@@ -106,7 +108,7 @@ pub enum Rule {
     RetiredTypedParagraph,
     /// A kind of typed paragraph repeated for one station.
     TypedRepeated,
-    /// An empty entry in `After:`, `Checks:` or `Was:`.
+    /// An empty entry in a typed list.
     EntryEmpty,
     /// An entry listed twice in one typed paragraph.
     EntryDuplicate,
@@ -122,6 +124,10 @@ pub enum Rule {
     ChecksMalformed,
     /// A `Checks:` entry spelt `habit:…`, which only the derivation writes.
     ChecksReserved,
+    /// A noncanonical or malformed backlog address in `Satisfies:`.
+    SatisfiesMalformed,
+    /// A commitment to repair planning cannot discharge a product intent.
+    RemediationBinding,
 }
 
 impl Rule {
@@ -163,6 +169,8 @@ impl Rule {
             Rule::WasMalformed => "was-malformed",
             Rule::ChecksMalformed => "checks-malformed",
             Rule::ChecksReserved => "checks-reserved",
+            Rule::SatisfiesMalformed => "satisfies-malformed",
+            Rule::RemediationBinding => "remediation-binding",
         }
     }
 }
@@ -195,11 +203,18 @@ pub enum Typed {
     After,
     Checks,
     Was,
+    Satisfies,
     Verify,
 }
 
 impl Typed {
-    const ALL: [Typed; 4] = [Typed::After, Typed::Checks, Typed::Was, Typed::Verify];
+    const ALL: [Typed; 5] = [
+        Typed::After,
+        Typed::Checks,
+        Typed::Was,
+        Typed::Satisfies,
+        Typed::Verify,
+    ];
 
     /// The keyword as written, without its colon.
     pub fn keyword(self) -> &'static str {
@@ -207,6 +222,7 @@ impl Typed {
             Typed::After => "After",
             Typed::Checks => "Checks",
             Typed::Was => "Was",
+            Typed::Satisfies => "Satisfies",
             Typed::Verify => "Verify",
         }
     }
@@ -228,6 +244,9 @@ pub struct DeclaredStation {
     pub checks: Vec<String>,
     /// `Was:` entries, normalized: `<own-habit>/<Name>` reads as `<Name>`.
     pub was: Vec<String>,
+    /// Backlog addresses, outside the process spec and wording digest.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub satisfies: Vec<String>,
     /// The `Verify:` paragraph as written, when there is one.
     pub verify: Option<String>,
     /// The wording span (addendum, "Wording span"): the declaring paragraph without its leading
@@ -469,6 +488,7 @@ pub fn parse_layout(
     let mut p = Parser::new(habit_from_name, text);
     p.carriage_returns(text);
     let (header, body_start) = p.frontmatter(text);
+    p.backlog_links = header.format_version == Some(BACKLOG_FORMAT);
     p.body(body_start);
     p.finish();
     let mut errors = p.errors;
@@ -594,6 +614,7 @@ struct Parser<'a> {
     retired_at: Option<usize>,
     block: Block,
     paragraph: Paragraph,
+    backlog_links: bool,
     /// Per live station: the line of its `After:` paragraph, for cycle errors.
     after_line: HashMap<usize, usize>,
 }
@@ -613,6 +634,7 @@ impl<'a> Parser<'a> {
             retired_at: None,
             block: Block::None,
             paragraph: Paragraph::Between,
+            backlog_links: false,
             after_line: HashMap::new(),
         }
     }
@@ -686,12 +708,12 @@ impl<'a> Parser<'a> {
                 "the frontmatter has no `epr-stations-version`",
             ),
             Some((line, value)) => match whole_number(value) {
-                Some(FORMAT_VERSION) => header.format_version = Some(FORMAT_VERSION),
+                Some(version @ (FORMAT_VERSION | BACKLOG_FORMAT)) => header.format_version = Some(version),
                 _ => self.error(
                     line,
                     Rule::FormatVersionUnknown,
                     format!(
-                        "`epr-stations-version: {value}` is not a format this reader knows; it knows {FORMAT_VERSION}"
+                        "`epr-stations-version: {value}` is not a format this reader knows; it knows {FORMAT_VERSION} and {BACKLOG_FORMAT}"
                     ),
                 ),
             },
@@ -831,7 +853,7 @@ impl<'a> Parser<'a> {
         }
         if matches!(self.paragraph, Paragraph::Between) {
             if !matches!(self.block, Block::None) {
-                if let Some(kind) = opens_typed(raw) {
+                if let Some(kind) = opens_typed(raw, self.backlog_links) {
                     self.paragraph = Paragraph::Typed(kind, line_no, vec![raw.to_string()]);
                     return;
                 }
@@ -843,7 +865,8 @@ impl<'a> Parser<'a> {
         // `Was:` line here would be read as nothing, so it is refused; `Verify:` stays part of the
         // paragraph it continues.
         if matches!(self.block, Block::Live(_) | Block::Retired(_)) {
-            if let Some(kind) = opens_typed(raw).filter(|k| *k != Typed::Verify) {
+            if let Some(kind) = opens_typed(raw, self.backlog_links).filter(|k| *k != Typed::Verify)
+            {
                 self.error(
                     line_no,
                     Rule::TypedInsideParagraph,
@@ -928,6 +951,7 @@ impl<'a> Parser<'a> {
                         after: Vec::new(),
                         checks: Vec::new(),
                         was: Vec::new(),
+                        satisfies: Vec::new(),
                         verify: None,
                         span: String::new(),
                     },
@@ -965,6 +989,11 @@ impl<'a> Parser<'a> {
             }
             Block::None | Block::Broken => return,
         };
+        if kind == Typed::Satisfies && self.habit == "planning-converges" {
+            self.error(line_no, Rule::RemediationBinding,
+                "planning-converges repairs planning records. Put Satisfies: on the station delivering the backlog item.");
+            return;
+        }
         if let Some((first, _)) = self.live[index].typed.get(&kind) {
             let first = *first;
             let name = self.live[index].station.name.clone();
@@ -988,13 +1017,14 @@ impl<'a> Parser<'a> {
                 }
                 Typed::Checks => station.checks = entries,
                 Typed::Was => station.was = entries,
+                Typed::Satisfies => station.satisfies = entries,
                 Typed::Verify => {}
             }
         }
         self.live[index].typed.insert(kind, (line_no, lines));
     }
 
-    /// The checked entries of an `After:`, `Checks:` or `Was:` paragraph. An entry that breaks a
+    /// The checked entries of a list paragraph. An entry that breaks a
     /// rule is reported and left out.
     fn entries(
         &mut self,
@@ -1056,7 +1086,12 @@ impl<'a> Parser<'a> {
                         continue;
                     }
                 },
-                Typed::After | Typed::Verify => entry.to_string(),
+                Typed::Satisfies if backlog_target(entry).is_none() => {
+                    self.error(line_no, Rule::SatisfiesMalformed,
+                        format!("station `{own}` needs backlog:<slug> or backlog:<slug>/row-<N> in `Satisfies:`, got `{entry}`"));
+                    continue;
+                }
+                Typed::After | Typed::Verify | Typed::Satisfies => entry.to_string(),
             };
             if out.contains(&entry) {
                 self.error(
@@ -1218,10 +1253,13 @@ fn checkbox_item(raw: &str) -> bool {
 
 /// The typed kind a paragraph's first line opens, if any: after `trim_start` and an optional
 /// leading `**`, `<Keyword>:` or `<Keyword>**:`. Case-sensitive.
-pub(crate) fn opens_typed(line: &str) -> Option<Typed> {
+fn opens_typed(line: &str, backlog_links: bool) -> Option<Typed> {
     let lead = line.trim_start();
     let lead = lead.strip_prefix("**").unwrap_or(lead);
     Typed::ALL.into_iter().find(|kind| {
+        if *kind == Typed::Satisfies && !backlog_links {
+            return false;
+        }
         let k = kind.keyword();
         lead.strip_prefix(k)
             .is_some_and(|rest| rest.starts_with(':') || rest.starts_with("**:"))
@@ -1246,6 +1284,19 @@ pub(crate) fn typed_rest(line: &str, kind: Typed) -> &str {
     } else {
         rest
     }
+}
+
+/// Require a single canonical spelling for each binding, including the row number.
+pub(crate) fn backlog_target(entry: &str) -> Option<(String, Option<u32>)> {
+    let (slug, row) = super::backlog::parse_address(entry)?;
+    if slug.contains(['/', '\\', ',', ':'])
+        || slug.chars().any(|c| c.is_whitespace() || c.is_control())
+        || matches!(slug.as_str(), "." | "..")
+        || format!("backlog:{}", super::backlog::address(&slug, row)) != entry
+    {
+        return None;
+    }
+    Some((slug, row))
 }
 
 /// A `Checks:` entry: `concern:<x>` or `gate:<x>`; `habit:<…>` is the derivation's own.

@@ -384,6 +384,11 @@ pub struct Reading {
     pub path: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub line: Option<usize>,
+    /// Only explicit station links and file-level habit declarations establish placement.
+    pub habits: Vec<String>,
+    pub stations: Vec<String>,
+    /// All matching commitments, including history. The card fold alone decides state.
+    pub commitments: Vec<String>,
 }
 
 /// Every backlog item under the root with its folded state.
@@ -442,6 +447,14 @@ fn ledger_records(root: &Path) -> (Option<Vec<(Cid, elohim_epr_rea::FlowRecord)>
 /// Read every backlog item and fold its state from this checkout's ledger.
 pub fn report(root: &Path) -> FlowResult<Report> {
     let (records, ledger) = ledger_records(root);
+    let mut commitments: BTreeMap<Cid, Vec<String>> = BTreeMap::new();
+    for (id, record) in records.iter().flatten() {
+        if let elohim_epr_rea::FlowRecord::Commitment(c) = record {
+            for intent in &c.satisfies {
+                commitments.entry(*intent).or_default().push(id.to_string());
+            }
+        }
+    }
     let mut items = Vec::new();
     let mut duplicated_rows = Vec::new();
     for file in files(root)? {
@@ -461,11 +474,19 @@ pub fn report(root: &Path) -> FlowResult<Report> {
         for (row, line, declared) in entries {
             let (cid, _) = intent_for(&file.slug, row)?;
             let state = match &records {
+                // The index above has already identified every matching commitment.
+                // Avoid scanning the entire ledger again for each unscheduled ask.
+                Some(records) if !commitments.contains_key(&cid) => {
+                    super::reconciliation::station_state_of(root, &[], records)
+                }
                 Some(records) => super::reconciliation::station_state(root, records, &cid),
                 None => "unread",
             };
             items.push(Reading {
                 address: format!("backlog:{}", address(&file.slug, row)),
+                commitments: commitments.remove(&cid).unwrap_or_default(),
+                habits: Vec::new(),
+                stations: Vec::new(),
                 intent: cid.to_string(),
                 state: state.to_string(),
                 declared,
@@ -509,6 +530,53 @@ pub fn report(root: &Path) -> FlowResult<Report> {
 }
 
 impl Report {
+    /// Read one level of placement. A file's owner does not answer every row in a ledger.
+    pub(super) fn place(&mut self, root: &Path, unplaced: bool) -> FlowResult<()> {
+        let declarations = super::stations::declared(root);
+        super::stations::require_complete(&declarations)?;
+        if let Some(issue) = declarations
+            .files
+            .iter()
+            .find_map(|f| f.unreadable.as_ref())
+        {
+            return Err(FlowError::InvalidArguments(format!(
+                "incomplete backlog placement: {issue}"
+            )));
+        }
+        let mut links: BTreeMap<&str, Vec<&super::stations::Station>> = BTreeMap::new();
+        for s in &declarations.stations {
+            if let Some(d) = &s.declaration {
+                for link in &d.satisfies {
+                    links.entry(link).or_default().push(s);
+                }
+            }
+        }
+        let habits = super::habit_census::read(root)?.unwrap_or_default();
+        for item in &mut self.items {
+            if item.line.is_none() {
+                let fm = super::parse_frontmatter(&std::fs::read_to_string(root.join(&item.path))?);
+                for key in ["serves", "habits", "habit"] {
+                    for name in fm.list(key).iter().map(String::as_str).chain(fm.get(key)) {
+                        if habits.iter().any(|h| h.id == name) {
+                            item.habits.push(name.to_owned());
+                        }
+                    }
+                }
+            }
+            for s in links.get(item.address.as_str()).into_iter().flatten() {
+                item.stations.push(s.address.clone());
+                item.habits.push(s.habit.clone());
+            }
+            item.habits.sort();
+            item.habits.dedup();
+        }
+        if unplaced {
+            self.items.retain(|item| item.habits.is_empty());
+            (self.by_state, self.declared_files) = tally(&self.items);
+        }
+        Ok(())
+    }
+
     /// The report narrowed to one address, every count taken over what remains (an item, or a
     /// ledger intent the tree no longer declares). `None` when neither carries the address.
     pub fn only(mut self, address: &str) -> Option<Report> {
@@ -580,6 +648,13 @@ impl Report {
         for i in shown {
             let at = i.line.map_or(String::new(), |l| format!(":{l}"));
             println!("  {:26} {}  ({}{at})", i.state, i.address, i.path);
+            if !i.habits.is_empty() {
+                println!(
+                    "    habits {} · stations {}",
+                    i.habits.join(", "),
+                    i.stations.join(", ")
+                );
+            }
             if let Some(declared) = &i.declared {
                 println!("    declared: {}", clip(declared, 96));
             }

@@ -323,13 +323,16 @@ impl CoverageReport {
 
 /// Derive the decompose-coverage reading over `root`.
 pub fn coverage(root: &Path) -> FlowResult<CoverageReport> {
-    let active = super::placement::active_docs(root);
+    Ok(coverage_for(root, &super::placement::active_docs(root)))
+}
+
+pub(super) fn coverage_for(root: &Path, active: &[super::placement::SurfaceDoc]) -> CoverageReport {
     let store = gap_store(root);
     let mut captured = 0;
     let mut needs_agent = 0;
     let mut undecomposed = 0;
     let mut queue = Vec::new();
-    for doc in &active {
+    for doc in active {
         if doc.stations > 0 {
             captured += 1;
             continue;
@@ -356,7 +359,7 @@ pub fn coverage(root: &Path) -> FlowResult<CoverageReport> {
             }
         }
     }
-    Ok(CoverageReport {
+    CoverageReport {
         active: active.len(),
         captured,
         needs_agent,
@@ -368,7 +371,7 @@ pub fn coverage(root: &Path) -> FlowResult<CoverageReport> {
              {} is consulted only to tell needs-agent from undecomposed",
             GAP_STORE[0]
         ),
-    })
+    }
 }
 
 /// `slug -> has items`, from whichever adopted store exists.

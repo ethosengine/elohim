@@ -1117,11 +1117,51 @@ pub fn run(
         return Ok(());
     }
     if options.coverage {
-        let report = super::stasis::coverage(root)?;
+        let docs = active_docs(root);
+        let report = super::stasis::coverage_for(root, &docs);
+        if !options.ledger {
+            if json {
+                println!("{}", serde_json::to_string_pretty(&report)?);
+            } else {
+                report.render();
+            }
+            return Ok(());
+        }
+        // Opt into the heavier evidence read explicitly. Preserve the existing
+        // capture denominator and never treat a non-empty checklist as proof.
+        let declared = super::stations::declared(root);
+        super::stations::require_complete(&declared)?;
+        let ledger = super::sprint::ledger_root(root)?;
+        let records = ledger_records(&ledger).map_err(super::FlowError::Unavailable)?;
+        let states = super::sprint::local_coverage(&ledger, &declared, &records);
+        let linked = docs
+            .iter()
+            .filter(|d| {
+                declared
+                    .shown_at(&d.path)
+                    .iter()
+                    .any(|s| s.declaration.is_some())
+            })
+            .count();
+        let unreadable = declared
+            .files
+            .iter()
+            .filter(|f| f.unreadable.is_some())
+            .count();
         if json {
-            println!("{}", serde_json::to_string_pretty(&report)?);
+            let mut summary = serde_json::to_value(report)?;
+            summary["planning"] = serde_json::json!({
+                "activeDocsWithDeclaredStations":linked,
+                "unreadableStationFiles":unreadable,
+                "localStatesAcrossAllStations":states,
+                "unplacedLines":declared.unplaced.len(),
+                "collisions":declared.collisions.len()
+            });
+            println!("{}", serde_json::to_string_pretty(&summary)?);
         } else {
             report.render();
+            println!("  active documents referencing declared stations {linked} · {unreadable} unreadable station files");
+            println!("  local evidence across all stations {states:?} · {} unplaced lines · {} collisions",declared.unplaced.len(), declared.collisions.len());
         }
         return Ok(());
     }
