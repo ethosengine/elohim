@@ -2182,7 +2182,7 @@ function signedResult(device, cid, tail = 8 * 1024 * 1024) {
 export function emitGateVerdict(project, key, {
   success, seconds, commit, put, root, env = process.env, spawn = spawnSync,
   warn = line => process.stderr.write(line), capabilityCache = gateVerdictCapabilities, required = false,
-  carried = null, native = null, answers = [], notice = warn,
+  carried = null, native = null, answers = [], notice = warn, runId = null,
 }) {
   // A device act: the standing read and the crossing verdict run the device's head epr.
   const epr = deviceEpr({ env });
@@ -2276,6 +2276,8 @@ export function emitGateVerdict(project, key, {
     commit: sha,
     success: success ? 'true' : 'false',
     seconds: String(Math.round(seconds)),
+    // This slot participates in the event CID only. It never changes a closure or its order.
+    ...(runId ? { runId } : {}),
     ...identity,
     // A carried verdict names its carry claim and grant (F3 note a): the admission's pairing then
     // holds it to that claim's carrier record, not to any record whose builtAt shares its second.

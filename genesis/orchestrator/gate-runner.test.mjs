@@ -3003,9 +3003,17 @@ test('a red run keeps its non-zero status when its same-device green note is kep
   const project = { name: 'fixture', dir: 'fixture', steps: ['build'],
     manifestPath: 'build-manifest.json', run: { kind: 'just', recipe: 'gate' } };
   const agentId = 'ab'.repeat(32);
+  const notes = [];
+  let crossing = false;
   let key, puts = 0, output = '';
   const spawn = (command, args) => {
     const ok = stdout => ({ status: 0, stdout, stderr: '' });
+    if (crossing && args[0] === 'peer' && args[1] === 'leases') return ok('{"standing":"device"}');
+    if (crossing && args[0] === 'flow' && args[1] === 'note') {
+      if (args.includes('--help')) return ok('--dated-by');
+      if (args.includes('gate-verdict@1')) notes.push(args);
+      return ok('');
+    }
     if (args[0] === 'rev-parse') return ok('a'.repeat(40));
     if (args[0] === 'show') return ok(JSON.stringify({ steps: { build: { inputs: { sources: ['fixture/**'] } } } }));
     if (args[0] === 'status' || args[0] === 'ls-tree') return ok('');
@@ -3035,6 +3043,16 @@ test('a red run keeps its non-zero status when its same-device green note is kep
   assert.match(output, /kept green for closure .*this run was red/);
   assert.match(output, /fixture: this red answer did NOT cross; nobody else knows of it/);
   assert.equal(puts, 0);
+  // The same reading label may span several executions. Each result has its own identity.
+  crossing = true;
+  for (let i = 0; i < 2; i++) assert.equal(run({ GATE_READING_RUN_ID: 'same' }), 7);
+  assert.equal(notes.length, 2);
+  const ids = notes.map(args => args.filter(arg => arg.startsWith('runId=')));
+  for (const id of ids) {
+    assert.equal(id.length, 1);
+    assert.match(id[0], /^runId=[a-f0-9]{32}$/);
+  }
+  assert.notEqual(ids[0][0], ids[1][0]);
 });
 
 test('recorded evidence duration excludes a simulated cargo slot wait', t => {
@@ -4757,6 +4775,9 @@ test('a carried measurement is published only when its receipt names the view of
     assert.equal(asked.puts, puts, asked.output);
     if (!puts) assert.match(asked.output, /the receipt names no household/);
   }
+  const invalid = go({ view }, undefined, { runId: 'not a run id' });
+  assert.deepEqual([invalid.status, invalid.puts], [2, 0]);
+  assert.match(invalid.output, /invalid gate run id/);
   // A red has no receipt, and it is still published.
   const red = go({}, undefined, { success: false, corpus: undefined });
   assert.deepEqual([red.puts, red.asked], [1, []], red.output);
