@@ -605,7 +605,7 @@ it names in its §7. Draft status; one adversarial review was run the same day a
 are recorded in the design's last section. The contextual-authority design failed review twice
 (its §12); the commons-pool design deferred standing to it.
 
-- [ ] **F6 — a second principal: the signer to `agent_cid` binding, the graduation verb, the `derivation` attestation kind and D5's three integrity fixes, in the batched DNA move** (serves build-earns-reach-by-attestation)
+- [ ] **F6** — a second principal: the signer to `agent_cid` binding, the graduation verb and the `derivation` attestation kind, shown with fixture people (serves build-earns-reach-by-attestation)
 
 State: waits on F6-standing, C and D.
 
@@ -614,11 +614,15 @@ State, 2026-12-23: split over the three devices. The written contract for the ve
 re-derives the count, is still proposed. F6 closes with fixture people. The first real graduation is backlog
 `steward-device-arrival-open-items` row 296.
 
-Two stations stand beside it since 2026-12-22. The first needs no DNA change and comes before F6; the
-second waits for F6.
+State, 2026-12-26: split by the steward. F6 keeps the binding, the verb and the kind. What the network itself has to
+check went to the habit `root-held-by-network` (`elohim/holochain/.epr-meta/`), whose stations are told in
+`genesis/docs/superpowers/plans/2026-07-17-identity-head-key-lineage-plan.md`: Issuer-is-author, Identity-checked and
+Rules-on-the-network, and Recovery-share, which was F6-recovery-after here. F6 needs the first two built, on a throwaway
+network. It does not wait for the crossing that brings them to the real one.
+
+One station stands beside it since 2026-12-22. It needs no DNA change and comes before F6.
 
 - [x] **F6-signer-read** — the key that signed a build record is read as one device's, as claimed by more than one, or as nobody's (serves build-earns-reach-by-attestation)
-- [ ] **F6-recovery-after** — a recovery share is stored on a device only after the network itself holds that a record's named issuer is its author (serves build-earns-reach-by-attestation)
 
 F6-standing and F6 were held from 2026-11-19 to 2026-11-22 because nothing in the register
 stated reach across principals. The habit `build-earns-reach-by-attestation`

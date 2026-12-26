@@ -76,6 +76,12 @@ No DNA-hash move; storage + projection only; testable on household-nodes now.
 Mishpat coordinator-zome changes → **DNA-hash-neutral** (payload-in-`payload_json`, coordinator hot-swap;
 the `author-lens`/`binds-policy` precedent). Sweettest, local — no cluster env.
 
+> **Ruled since (steward, 2026-12-23).** The identity root is right "as long as that identity root is a proprety that's
+> agreed upon by the holochain DHT, it's got to be a protected value held by the network not "a device" alone". So the
+> rules for `binds-identity` belong in mishpat's integrity zome as well, and that moves the DNA hash. Wave B's
+> coordinator-only form was the first step and stays as built. The rules come with the next crossing, together with the
+> other changes that move the hash. See "What the network itself has to hold" below. B0's choice of homes is unchanged.
+
 > **B0 — architecture decision (lineage home; resolved 2026-07-17, compose-don't-build).** The identity
 > lineage DAG is realized on the **already-wired imagodei `KeyRotation` edges** (`recovery_v2.rs` —
 > old→new + `RecoveryAuthority`), NOT a new `version_parent` on `mishpat_integrity::Commitment`. Each DNA
@@ -127,6 +133,23 @@ Builds on Wave B; upgrades the already-built did:elohim assembly in place.
   resolve unbroken through the chain-root. `@requires:household-nodes` (multi-controller leg; household is
   a live multi-peer mesh — the stable floor). This scenario IS the acceptance criterion for the whole arc.
 
+## What the network itself has to hold
+
+Added 2026-12-26. Reach by attestation counts people, and a count of people is only as good as the records that say who
+acts for whom. That work came back to this plan from station F6 of the native development epic. The habit is
+`root-held-by-network`. Its finish line is this plan's own D1 and the story of a person who starts alone on one laptop.
+
+- [ ] **Issuer-is-author** — the network refuses a record whose named issuer is not its author (serves root-held-by-network)
+- [ ] **Identity-checked** — the network itself checks who controls an identity, each device that joins it and each withdrawal (serves root-held-by-network)
+- [ ] **Rules-on-the-network** — both rules and the derivation kind are part of the network that every peer runs (serves root-held-by-network)
+- [ ] **Recovery-share** — a recovery share is stored on a device only after the network itself holds that a record's named issuer is its author (serves root-held-by-network)
+- [ ] **Recovered-by-the-community** — a person who lost every device is enrolled on a new one by more than one peer, and keeps their contributions, standing and claims (serves root-held-by-network)
+
+Issuer-is-author and Identity-checked are written on a branch and do not need the crossing to be tested. The crossing is
+re-genesis 2 (`genesis/docs/superpowers/sprints/2026-11-12-regenesis-2/plan.md`), and it is the steward's to start.
+Still to design, as the story says: how a person with no enrolled device shows the peers of their quorum that the request
+is theirs.
+
 ## Definition of done
 - [ ] Waves A–D green; the grandma-recovery a2o scenario passes ×2 fresh runs.
 - [ ] DNA-hash neutrality confirmed for Wave B (no re-key on deploy).
@@ -134,7 +157,8 @@ Builds on Wave B; upgrades the already-built did:elohim assembly in place.
 - [ ] #9 (DNA-reinstall migration) remains a captured hard follow-on — NOT closed here.
 
 ## Watch-outs
-- **DNA-hash neutrality is load-bearing** — `binds-identity`/`rotate_identity_key` MUST stay
+- **DNA-hash neutrality is load-bearing for Wave B as shipped** (the ruling of 2026-12-23 above moves the hash once, in a
+  planned crossing) — until then `binds-identity`/`rotate_identity_key` stay
   coordinator-only (integrity zomes + modifiers untouched), or a hash move forces re-key on prod. Verify
   with `hc dna hash` before/after, per the DNA-upgrade-governance doc.
 - **Chain-root stability is the contract** — the root cid must NEVER change across rotation/recovery, or

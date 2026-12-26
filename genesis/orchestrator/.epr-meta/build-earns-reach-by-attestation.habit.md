@@ -110,3 +110,7 @@ DELTA 2026-12-20 (status unchanged; stations F6-standing-port, F6-standing-conte
 DELTA 2026-12-25 (status unchanged; station F6-signer-read accepted after review by another seat, acceptance bafyreib27budn3svpem3xczrcye2hzkscx7h4pp4t26r6hfye5ykc6ci24). The key that signed a build record is read from this device's roster as one device's, as claimed by more than one, or as nobody's; only the first counts as that device's. The station F6 itself stays open: nothing has graduated yet.
 
 DELTA 2026-12-26 (status unchanged). Two executions can give the same verdict. In a disposable EPR log, publishing the first observation twice and the second once left two records. The carrier test also kept the execution ID on replay.
+
+DELTA 2026-12-26 (status unchanged). The steward split station F6. It keeps the signer binding, the graduation verb and
+the `derivation` kind, shown with fixture people. The rules the network checks itself, and the recovery share, are now
+stations of `root-held-by-network`.
