@@ -108,6 +108,9 @@ Tracks, each prepared on its own branch, merged into one crossing branch:
    authorisation checks; new `dna-hashes.baseline`; `[dna:migrate]`. Candidate integrity additions
    that only a hash move admits (§5): AgentPeerBinding cryptographic-authorship validation
    (`imagodei_integrity/src/agent_peer_binding.rs`; `arch-dataplane-borrows-backlog` row 25).
+   Ruled in on 2026-12-23: a record's issuer is its author, mishpat checks `binds-identity` itself, and the kind
+   `attestation:derivation`. These are the stations Issuer-is-author, Identity-checked and Rules-on-the-network of the
+   habit `root-held-by-network`.
 4. **T — toolchain.** Rust 1.100.0 at every pin home together; build-dir-layout fallout in pool and
    mesh tooling; never-type and lint fallout. Both devices switch compilers in the same window.
    Brit moves to 1.100.0 in its own repository (the Brit session, steward request 2026-11-12) and
