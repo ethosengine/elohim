@@ -614,7 +614,7 @@ fn halts_says_unknown_when_this_device_cannot_tell_and_writes_nothing() {
 }
 
 #[test]
-fn a_note_may_not_write_a_stop() {
+fn a_note_may_not_write_a_stop_or_a_landing_record() {
     let (_keys, a, _b) = household();
     let declared = a.root().join(".claude/epr-meta");
     std::fs::create_dir_all(&declared).unwrap();
@@ -623,7 +623,16 @@ fn a_note_may_not_write_a_stop() {
         declared.join("measures.yaml"),
     )
     .unwrap();
-    for kind in ["halt", "unhalt", "grant-end", " halt "] {
+    for (kind, written_by) in [
+        ("halt", "epr flow halt"),
+        ("unhalt", "epr flow unhalt"),
+        ("grant-end", "epr flow grant-end"),
+        (" halt ", "epr flow halt"),
+        ("landing-grant", "epr flow landing grant"),
+        ("landing-offer", "epr flow landing offer"),
+        ("accepted", "epr flow landing move"),
+        (" accepted ", "epr flow landing move"),
+    ] {
         let out = a.epr(&[
             "flow",
             "note",
@@ -640,9 +649,7 @@ fn a_note_may_not_write_a_stop() {
         ]);
         assert_eq!(code(&out), 2, "{kind}: {}", said(&out));
         let told = said(&out);
-        let ends_one_grant = kind == "grant-end";
-        assert_eq!(told.contains("epr flow halt"), !ends_one_grant, "{told}");
-        assert_eq!(told.contains("epr flow grant-end"), ends_one_grant);
+        assert!(told.contains(&format!("`{written_by}`")), "{kind}: {told}");
     }
     assert_eq!(a.events().len(), 0);
 }

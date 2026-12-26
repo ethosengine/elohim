@@ -141,9 +141,21 @@ pub(crate) const MEASURE_SLOT_PREFIX: &str = "measure:";
 /// [`canonical_number`]) so `8` and `8.0` are one measurement with one address rather than two.
 pub(crate) const VALUE_SLOT_PREFIX: &str = "value:";
 
-/// The landing kinds a note may not write: the stop on peer landing, its lift, and the end of one
-/// grant. Spelled here because a build without the `peer` feature shares the same log.
-pub(in crate::flow) const STOP_KINDS: [&str; 3] = ["halt", "unhalt", "grant-end"];
+/// The command that writes the landing kind `kind`, for a kind a note may not write: a stop on peer
+/// landing, its lift, the end of a grant, a permission to land, an offer to land, and the record that a
+/// landing was accepted. Each command asks what a note does not. Spelled here because a build without
+/// the `peer` feature shares the same log.
+pub(in crate::flow) fn landing_writer(kind: &str) -> Option<&'static str> {
+    Some(match kind {
+        "halt" => "epr flow halt",
+        "unhalt" => "epr flow unhalt",
+        "grant-end" => "epr flow grant-end",
+        "landing-grant" => "epr flow landing grant",
+        "landing-offer" => "epr flow landing offer",
+        "accepted" => "epr flow landing move",
+        _ => return None,
+    })
+}
 
 /// Prefix on the optional slot naming the unit the value is counted in.
 pub(crate) const UNIT_SLOT_PREFIX: &str = "unit:";
@@ -935,19 +947,13 @@ fn observe_dated_inner(
             super::intend::validate_oid(commit, "--commit")?;
         }
     }
-    if let Some(kind) = reason
-        .map(str::trim)
-        .filter(|kind| STOP_KINDS.contains(kind))
-        .filter(|_| measure.to_string() == super::misses::LANDING_MEASURE)
-    {
-        return Err(FlowError::InvalidArguments(format!(
-            "a note may not write `{kind}`: {}",
-            if kind == "grant-end" {
-                "the end of a grant is written by `epr flow grant-end`"
-            } else {
-                "a stop on peer landing is written by `epr flow halt` and lifted by `epr flow unhalt`"
-            }
-        )));
+    if measure.to_string() == super::misses::LANDING_MEASURE {
+        let kind = reason.map_or("", str::trim);
+        if let Some(command) = landing_writer(kind) {
+            return Err(FlowError::InvalidArguments(format!(
+                "a note may not write `{kind}`: `{command}` writes it"
+            )));
+        }
     }
 
     // A caller-supplied unit wins; otherwise the registry's declared unit is adopted so a fold
