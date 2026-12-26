@@ -1590,7 +1590,7 @@ while [ "$1" != --gates ]; do
     esac
     shift
 done
-row='{"name":"forge-tip","status":"pass"}'
+row='{"name":"documents-only","status":"pass"}'
 echo "{\"answer\":\"landing-checks@1\",\"predecessor\":\"$2\",\"candidate\":\"$3\",\"mayLand\":true,\"why\":[],\"gates\":[],\"checks\":[$row]$away}"
 "#;
 
@@ -1607,12 +1607,13 @@ fi
 const WAITS: &str =
     ": > .git/ready; for _ in $(seq 600); do [ -e .git/go ] && break; sleep 0.1; done";
 
-/// Each of the three refs starts at the commit where the forge was last read.
+/// Each of the refs starts at the commit where the forge was last read.
 #[test]
 fn without_the_forge_nothing_follows_a_landing_that_is_not_settled_here() {
     const ONE: &str = "refs/trial/one";
     const TWO: &str = "refs/trial/two";
     const THREE: &str = "refs/trial/three";
+    const FOUR: &str = "refs/trial/four";
     let (_keys, a, b) = household();
     let root = a.root();
     let own = |name: &str| root.join(".git").join(name);
@@ -1654,7 +1655,7 @@ fn without_the_forge_nothing_follows_a_landing_that_is_not_settled_here() {
     until("A has folded B's head", || a.holds(&b, 0));
 
     let lander = b.key.did_key();
-    let grants = [ONE, TWO, THREE].map(|git_ref| {
+    let grants = [ONE, TWO, THREE, FOUR].map(|git_ref| {
         git(root, &["update-ref", git_ref, &before]);
         git(root, &["push", "-q", "origin", git_ref]);
         let read = a.epr(&["flow", "landing", "forge-tip", "--ref", git_ref, "--json"]);
@@ -1667,7 +1668,8 @@ fn without_the_forge_nothing_follows_a_landing_that_is_not_settled_here() {
         (git_ref, text(&answer(&granted), "grant").to_string())
     });
     // From here on the forge is away.
-    std::fs::rename(&forge, format!("{forge}.away")).unwrap();
+    let gone = format!("{forge}.away");
+    std::fs::rename(&forge, &gone).unwrap();
 
     let of = |verb: &str, git_ref: &str, from: &str, to: &str| {
         let (_, grant) = grants.iter().find(|(about, _)| *about == git_ref).unwrap();
@@ -1696,7 +1698,7 @@ fn without_the_forge_nothing_follows_a_landing_that_is_not_settled_here() {
             .env("PATH", &paths);
         command
     };
-    for git_ref in [ONE, TWO, THREE] {
+    for git_ref in [ONE, TWO, THREE, FOUR] {
         let offer = of("offer", git_ref, &before, &candidate);
         let offer: Vec<_> = offer.iter().map(String::as_str).collect();
         until("B may offer it", || {
@@ -1776,18 +1778,38 @@ fn without_the_forge_nothing_follows_a_landing_that_is_not_settled_here() {
         "{done}"
     );
     assert_eq!(std::fs::read_to_string(own("held")).unwrap(), "1\n");
-    std::fs::remove_file(own("move")).unwrap();
     assert_eq!((at(ONE), words()), (candidate.clone(), 0));
+    // A repeat goes by the record, and starts no second move.
+    std::fs::write(own("move"), ": > .git/again; exit 9").unwrap();
     let out = moves(ONE, true).output().unwrap();
     assert_eq!(answer(&out)["outcome"], "already-there", "{}", said(&out));
+    assert!(!own("again").exists());
+    std::fs::remove_file(own("move")).unwrap();
     // The next one builds on what the forge does not have.
     let out = ask("move", ONE, &candidate, &next, true).output().unwrap();
     refused(&out, "the next one waits");
-    // Neither a repeat nor a first landing goes by the checks, which see that the forge is back.
-    std::fs::write(own("checks"), "exit 5").unwrap();
+    // The forge is back for a moment, with another commit on one ref. Neither a repeat nor a first landing
+    // goes past its answer, and what it said is known when it is away again.
+    git(root, &["push", "-q", &gone, &format!("{aside}:{FOUR}")]);
+    std::fs::rename(&gone, &forge).unwrap();
+    for git_ref in [ONE, FOUR] {
+        refused(&moves(git_ref, true).output().unwrap(), "the forge answers");
+    }
+    std::fs::rename(&forge, &gone).unwrap();
+    let heard = format!("the forge was at {aside}");
+    refused(&moves(FOUR, true).output().unwrap(), &heard);
+    assert_eq!((at(FOUR), words()), (before.clone(), 0));
     let out = moves(ONE, true).output().unwrap();
-    assert_eq!(answer(&out)["outcome"], "refused", "{}", said(&out));
-    std::fs::remove_file(own("checks")).unwrap();
+    assert_eq!(answer(&out)["outcome"], "already-there", "{}", said(&out));
+    // It was made here, and the ref is taken back: neither command says that it may be made again.
+    git(root, &["update-ref", ONE, &before]);
+    let admit = ask("admit", ONE, &before, &candidate, true)
+        .output()
+        .unwrap();
+    assert_eq!(code(&admit), 1, "{}", said(&admit));
+    let out = moves(ONE, true).output().unwrap();
+    assert_eq!(answer(&out)["reason"], "landed-before", "{}", said(&out));
+    git(root, &["update-ref", ONE, &candidate]);
     accept(ONE, &aside);
     refused(&moves(ONE, true).output().unwrap(), "another landing");
 
@@ -1813,6 +1835,12 @@ fn without_the_forge_nothing_follows_a_landing_that_is_not_settled_here() {
         "{done}"
     );
     assert_eq!(words(), 0);
+    let found = "env:seen=found-unlocked".to_string();
+    let found = |event: &FlowEvent| event.classified_as.contains(&found);
+    assert_eq!(
+        a.events().iter().filter(|(_, event)| found(event)).count(),
+        1
+    );
     let mut stands = ask("stands", TWO, &before, &candidate, false);
     let stands = stands.output().unwrap();
     assert_eq!(answer(&stands)["reason"], "moved-unlocked");

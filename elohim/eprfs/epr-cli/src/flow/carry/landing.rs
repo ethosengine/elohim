@@ -95,7 +95,7 @@ pub(crate) struct ChecksAnswer {
     pub why: Vec<String>,
     pub checks: Vec<CheckRow>,
     pub gates: Vec<GateRow>,
-    /// The ref of which its row `forge-tip` says that the forge gives no tip.
+    /// The ref whose tip on the forge was not asked for, as was wanted.
     #[serde(default)]
     pub forge_away: Option<String>,
 }
