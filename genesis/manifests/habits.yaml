@@ -2818,10 +2818,10 @@ habits:
       - "node --test genesis/orchestrator/suite-list.test.mjs (the orchestrator suite list holds every test file once; the named half's view holds what its key hashes and its environment is constructed)"
       - "a2o genesis/a2o/features/devflow/native-gate-evidence.feature reuse rule (this workspace's own green stands in; a red or an unadmitted signer never does)"
     evidence: >
-      DELTA 2026-12-25 (row 328, one build PATH; status unchanged, nothing flipped). The gate's builds of `epr`, `bin-launch` and `ark` run under the fixed PATH the mesh build uses, from one file, `native-build-path.sh`; the record keeps PATH and names the one used, tests keep the session's, and a missing `cargo`, `rustc`, `cc` or `ld` refuses the build. An unchanged source described under two session PATHs had two keys before and has one after, for `epr`, `bin-launch` and `ark` alike. This moves the eprfs gate's key once. Every `GATE_*` default is unchanged. Not shown: a real gate or landing with it, an `ark` built and delivered under it, and any device but Ethosengine.
-    evidence-fingerprint: sha256:fa363529847c9138
-    evidence-bytes: 96139
-    evidence-entries: 126
+      DELTA 2026-12-25 (CD-jenkins-shadow, accepted with concerns; status unchanged, nothing flipped). On the landing of cf43e037 the shadow line named an exact Jenkins green for the doorway gate for the first time (elohim-edge PR-224 build 2, gate-only) and counted it as zero, because it is unsigned. The gate's decision was the same with the shadow on and off. Not shown on a real landing: a Jenkins red, a gate that had to run with a Jenkins green beside it, and any project but doorway.
+    evidence-fingerprint: sha256:ec98be2fdf5b7896
+    evidence-bytes: 96626
+    evidence-entries: 127
     guard: >
       Regression risks: (1) reusing on a key that omits something the recipe reads — the recipe
       body, the project tree, a submodule pin, a repo file a test include_str!s; the input audit

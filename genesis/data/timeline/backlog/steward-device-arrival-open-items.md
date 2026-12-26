@@ -6059,3 +6059,18 @@ Likely cause, by reading and not shown: its liveness probe starts a whole `mongo
 explain memory peaks from 300 to 500 of 512 MB. The kubelet's probe events would settle it; the operator can read them.
 File: `genesis/orchestrator/manifests/infra/alpha-mongodb.yaml`, lines 87-104.
 **Done when** the cause is confirmed and the probe no longer starts a shell for liveness, for example with `tcpSocket`.
+
+## Row 332 — small follow-ups to the landing lease repair (OPEN; owner: ThinkPad; F3-ready-off, 2026-12-26)
+
+Found by the outside reading of 8970fcd00 and judged too small to hold that landing. None of them moves dev or lets a check pass.
+
+1. When the commit is on the forge already, the lease agent needs more than 15 s to release, and a signal arrives before
+   the hand-over is written down, the hook withdraws the landing intent although the landing stands. The record is wrong;
+   the landing is not.
+2. After a lease renewal that timed out, the refusal says that nobody holds the lane. It should say that the lease could
+   not be confirmed.
+3. A signal in a late exit handler of the hook can leave a lease agent renewing until its own limit, an hour at most. The
+   lane then looks held for that long.
+4. `an_effective_claim_ends_the_override_wait_on_the_short_poll` allows 7.5 s and took 8.03 s once on a busy device.
+
+**Done when** 1 to 3 each have a test that is red without the repair, and the limit in 4 no longer depends on the load.
