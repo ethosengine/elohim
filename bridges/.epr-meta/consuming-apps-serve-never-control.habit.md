@@ -13,7 +13,11 @@ checks:
   - "cd bridges/jenkins && just gate: the translator's output admits only Process/FlowEvent; observe refuses without mutation on malformed input and on a Proposed or withdrawn offer; re-observing is idempotent (the `jenkins-bridge` gate project)"
   - "cd elohim/eprfs && just gate eprfs: `service:` is provenance-only; it cannot claim, author, attest or approve, and a Steward can't approve an offer they authored"
   - "jenkins-bridge drift over the latest observed edge build prints no `undisclosed capability` against the ACTIVE offer (the declared-vs-observed gap; checked only once the offer is active)"
+  - "cd genesis/a2o && pnpm exec cucumber-js -p custody-rehearsal checks @concern:artifact-store-stewarded, @concern:service-contribution-accounted and @concern:infrastructure-reciprocity against an archived graph without admitting a Jenkins claim"
 refs:
+  - genesis/a2o/features/storage/artifact-store-stewarded.feature
+  - genesis/a2o/features/compute/service-contribution-accounted.feature
+  - genesis/a2o/features/storage/infrastructure-reciprocity.feature
   - "canon: bridges/CLAUDE.md §Consuming apps: served, never in control (five rules)"
   - "atlas: genesis/docs/content/elohim-protocol/architecture/2026-06-21-elohim-seam-map-concern-routing.md §3.6 (consuming apps)"
   - "offer: bridges/.epr-meta/offers/jenkins-edge-pipeline.offer.md"
@@ -104,3 +108,5 @@ session is function-listed: no identity cell, so no `create_human` and no device
 It reads only its own task outputs, and it verifies completions itself; the sponsor writes no
 fulfilment on its behalf. Story: genesis/a2o/features/compute/ci-runner-stewarded.feature
 (@wip). Status unchanged (red on check 3, the offer re-approval).
+
+DELTA 2026-12-26 (Pantry-rehearsal, status unchanged). On dev e61d193b6a plus the isolated changes, 5 scenarios and 22 steps passed in the custody-rehearsal profile. Four native tests covered verified draw, refusal, pressure and receipt replay. The 1,179-byte archived graph survived simulated provider loss. Recovery cleared the availability breach and left the disk repair open. The Jenkins claim discharged zero commitments. The separate eprfs-peer fetch and serve_blob suites passed 30 and 43 tests respectively. Live service keys, separate hardware and offer approval remain unproved by this rehearsal.
