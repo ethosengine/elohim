@@ -169,6 +169,8 @@ pub struct SubscriberConfig {
     pub storage_url: Option<String>,
     /// Projection store for cache stream warm-up on reconnect
     pub projection_store: Option<Arc<super::store::ProjectionStore>>,
+    /// Called after authentication and signal handler installation, including on recovery.
+    pub on_connected: Option<Arc<dyn Fn() + Send + Sync>>,
     /// Called on every reconnect attempt — feeds peer-health observability
     /// so reconnect storms are visible to operators (/status).
     pub on_reconnect: Option<Arc<dyn Fn() + Send + Sync>>,
@@ -195,6 +197,7 @@ impl std::fmt::Debug for SubscriberConfig {
                     .as_ref()
                     .map(|_| "ProjectionStore(...)"),
             )
+            .field("on_connected", &self.on_connected.as_ref().map(|_| "Fn"))
             .field("on_reconnect", &self.on_reconnect.as_ref().map(|_| "Fn"))
             .field(
                 "warmup_state",
@@ -216,6 +219,7 @@ impl Default for SubscriberConfig {
             ping_interval: Duration::from_secs(5), // Must be < conductor idle timeout (~10s)
             storage_url: None,
             projection_store: None,
+            on_connected: None,
             on_reconnect: None,
             warmup_state: None,
         }
@@ -223,6 +227,24 @@ impl Default for SubscriberConfig {
 }
 
 impl SubscriberConfig {
+    /// Register before spawning so even a fast first connection has a health entry.
+    pub fn with_peer_health(
+        mut self,
+        registry: Arc<elohim_compute::PeerHealthRegistry>,
+        id: String,
+    ) -> Self {
+        registry.register(&id, &self.app_url);
+        self.on_reconnect = Some({
+            let registry = Arc::clone(&registry);
+            let id = id.clone();
+            Arc::new(move || registry.record_reconnect(&id))
+        });
+        self.on_connected = Some(Arc::new(move || {
+            registry.update_health(&id, elohim_compute::ServiceHealth::Healthy, "connected");
+        }));
+        self
+    }
+
     /// Create config from environment
     pub fn from_env() -> Self {
         Self {
@@ -249,6 +271,7 @@ impl SubscriberConfig {
             ping_interval: Duration::from_secs(30),
             storage_url: None,
             projection_store: None,
+            on_connected: None,
             on_reconnect: None,
             warmup_state: None,
         }
@@ -402,7 +425,7 @@ impl SignalSubscriber {
                 })
                 .await;
 
-            info!("Signal subscription active");
+            self.subscription_active();
 
             // Trigger cache stream warm-up on (re)connect
             if let (Some(ref storage_url), Some(ref store)) =
@@ -467,6 +490,13 @@ impl SignalSubscriber {
         }
 
         info!("Signal subscriber stopped");
+    }
+
+    fn subscription_active(&self) {
+        info!("Signal subscription active");
+        if let Some(on_connected) = &self.config.on_connected {
+            on_connected();
+        }
     }
 
     /// Wait for the (exponentially escalated) reconnect delay or shutdown.
@@ -678,6 +708,37 @@ pub fn spawn_subscriber(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn subscription_recovers_health_before_the_next_signal() {
+        use elohim_compute::{PeerHealthRegistry, ServiceHealth};
+
+        let peers = Arc::new(PeerHealthRegistry::new());
+        let config = SubscriberConfig {
+            reconnect_delay: Duration::ZERO,
+            ..SubscriberConfig::default()
+        }
+        .with_peer_health(Arc::clone(&peers), "conductor-0".into());
+        let subscriber = SignalSubscriber::new(config);
+        let mut shutdown = subscriber.shutdown_receiver();
+        assert_eq!(peers.snapshot()[0].health, ServiceHealth::Offline);
+        subscriber.subscription_active();
+        assert_eq!(peers.active_count(), 1);
+
+        assert!(!subscriber.wait_reconnect(&mut shutdown, 1).await);
+        let reconnecting = &peers.snapshot()[0];
+        assert_eq!(reconnecting.health, ServiceHealth::Degraded);
+        assert_eq!(reconnecting.reconnect_attempts, 1);
+        assert_eq!(peers.active_count(), 0);
+
+        subscriber.subscription_active();
+        let recovered = &peers.snapshot()[0];
+        assert_eq!(recovered.health, ServiceHealth::Healthy);
+        assert_eq!(recovered.reason, "connected");
+        assert_eq!(recovered.reconnect_attempts, 0);
+        assert_eq!(recovered.signals_received, 0);
+        assert_eq!(peers.active_count(), 1);
+    }
 
     #[test]
     fn test_config_default() {
