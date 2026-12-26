@@ -61,10 +61,16 @@ can still arrive. Wait until no push of it runs any more, then read the forge ag
 | the candidate | any | It landed. The same command again says so and releases the lane |
 | the predecessor | temporary (network, busy store, lost lane), and `stands` says yes | The same command again. The move answers `already-there` and the push goes out |
 | the predecessor | a check in the hook is red | Run that check afresh on the same commit, in the worktree, with the red it answers named: `GATE_ANSWERS=<device>/<CID> just gate <project>`. `stands` and `admit` print the value. Green, and `stands` says yes: the same command again. Red: step 4 |
-| the predecessor | a stop, an ended permission, landings switched off, or `moved-unlocked` | Nothing goes out. Step 4 |
+| the predecessor | a stop, an ended permission, landings switched off, `moved-unlocked` or `found-unlocked` | Nothing goes out. Step 4 |
 | anything else | someone pushed without the lane | The two have parted. Nothing is pushed or merged by itself. Step 4 |
 
 A green run that does not name the red is not enough: the landing is then refused with `red-unanswered`.
+
+`moved-unlocked` and `found-unlocked` mean that a stop may have come too late. The second one also follows a crash: a run
+moved `dev` and ended before it recorded the landing. The same command again then records it, and `stands` still says
+no, because nobody can tell whether the stops could still be heard when `dev` moved. That is expected. Running the command
+once more does not change it. If the steward wants the candidate out as it is, it goes by an ordinary hooked push of it to
+`dev`, with all checks and the lane, after the stops and the permission were read once more.
 
 ## 4. The steward decides
 
