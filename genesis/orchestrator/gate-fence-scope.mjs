@@ -1,7 +1,11 @@
 // Fence-scope is a reading beside the existing sibling-governance fence. It never supplies a
 // candidate or changes a decision. Push readings pin the table and the bootstrap declaration to
-// the remote tip. Enforcement would also require an independently installed
-// classifier and a reconciled ledger of skipped and interrupted observations.
+// the remote tip. Enforcement would also require a reconciled ledger of skipped and interrupted
+// observations.
+//
+// Every module here runs from the pushed checkout, so a push could change its own judge. The reading
+// therefore rests on the native check (gate-fence-answer.mjs), which runs from the device's landed epr:
+// without its word that the judge is unchanged, no per-gate reading is made.
 //
 // Two questions about one path are kept apart here:
 //   (a) is it in the bootstrap inventory that certifies a carried execution? Carry asks that of the
@@ -18,6 +22,8 @@ import { globCovers, readCovers } from './gate-input-audit.mjs';
 export const FENCE_SCOPE_TABLE = 'genesis/orchestrator/gate-fence-scope.json';
 export const BOOTSTRAP_DECLARATION = 'genesis/orchestrator/gate-bootstrap-inventory.json';
 export const FENCE_SCOPE_DESTINATION = 'origin/dev';
+/** The cause when no native answer was handed over at all, as for a gate run by hand. */
+export const NO_NATIVE_ANSWER = 'no native answer';
 
 /** `GATE_FENCE_SCOPE=shadow|off`, default shadow. There is deliberately no `on`. */
 export function fenceScopeMode(env = process.env) {
@@ -88,19 +94,44 @@ export function certifiedPaths(text) {
     || (path.startsWith(`${ark.root}/`) && ark.suffixes.some(suffix => path.endsWith(suffix)));
 }
 
-/**
- * The class of one path, or null when no fence question arises for it:
- * DEC, VERIFIER, GRANT, SUB, or GATE (per gate: its own key and machinery decide).
- */
-export function fenceClass(path, { table, imports, certified }) {
+/** The class the table's own sections give a path, which is all the native check knows of one. */
+export function tableClass(path, { table, imports }) {
   if (imports.has(path)) return 'DEC';
   if (matchesAny(table.verifier.globs, path)) return 'VERIFIER';
   if (matchesAny(table.grant.globs, path)) return 'GRANT';
   if (matchesAny(table.substrate.globs, path)) return 'SUB';
-  const perGate = matchesAny(table.perGate.globs, path);
-  if (!perGate && matchesAny(table.judge.globs, path) && !matchesAny(table.judge.except, path)) return 'DEC';
-  if (!isSiblingGovernancePath(path) && !certified(path)) return null;
-  return perGate ? 'GATE' : 'DEC';
+  return !matchesAny(table.perGate.globs, path) && matchesAny(table.judge.globs, path)
+    && !matchesAny(table.judge.except, path) ? 'DEC' : null;
+}
+
+/**
+ * The class of one path, or null when no fence question arises for it:
+ * DEC, VERIFIER, GRANT, SUB, or GATE (per gate: its own key and machinery decide).
+ */
+export function fenceClass(path, destination) {
+  const ruled = tableClass(path, destination);
+  if (ruled) return ruled;
+  if (!isSiblingGovernancePath(path) && !destination.certified(path)) return null;
+  return matchesAny(destination.table.perGate.globs, path) ? 'GATE' : 'DEC';
+}
+
+const plainFile = pair => pair.every(mode => ['100644', '100755', '000000'].includes(mode));
+
+/**
+ * What the native answer `judge-unchanged` and this reading of the same table disagree on, or null.
+ * Paths the sections do not name are no disagreement: the native check leaves those to the governance
+ * list and the bootstrap declaration, which only this side reads.
+ */
+function disagreement(native, base, modes, destination) {
+  if (native.base !== base) return `base ${native.base}`;
+  // The native check cannot follow an import floor, and says whole-push for one.
+  if (destination.table.judge.importRoots.length) return FENCE_SCOPE_TABLE;
+  const crossing = new Set(native.substrate);
+  for (const [path, pair] of Object.entries(modes)) {
+    const kind = plainFile(pair) ? tableClass(path, destination) : 'DEC';
+    if (kind === 'SUB' ? !crossing.delete(path) : kind) return path;
+  }
+  return crossing.size ? [...crossing][0] : null;
 }
 
 function relativeImports(source) {
@@ -186,8 +217,9 @@ const PREFIX = { DEC: 'shared judge', VERIFIER: 'verifier code', GRANT: 'grant p
  * compares is in the ledger row (fenceScopeStep). A path here is text from the push, so no control,
  * format or line-breaking character of it is printed as itself.
  */
-export function fenceScopeLine(project, { answer, reason, why }) {
-  if (answer === 'not-applicable') return '';
+export function fenceScopeLine(project, { answer, reason, why, told }) {
+  // `told`: the hook has printed why there is no native answer, once for the push.
+  if (answer === 'not-applicable' || told) return '';
   const said = answer === 'proposed-admit' ? `proposed admit (${why})`
     : answer === 'would-refuse' ? `would refuse: ${reason}` : `unobserved: ${reason}`;
   const shown = (said.length > 240 ? `${said.slice(0, 240)}...` : said)
@@ -256,15 +288,15 @@ const encoded = value => encodeURIComponent(String(value).toWellFormed());
  * The native gate-reading ledger refuses fields it does not know (epr-cli flow/reading.rs), so the
  * whole answer is in the row's free-text `step`: answer, deciding paths, then `name=value` pairs
  * for the deciding step, T, b, c, the row's own commit, the reader release and its source commit,
- * and the marker of an experimental note. Every value is percent-encoded. `row(step)` is the
+ * the native answer, and the marker of an experimental note. Every value is percent-encoded. `row(step)` is the
  * serialized row the step goes into: the pairs are always kept, then as many paths as fit that row in
  * FENCE_ROW_BYTES, then `+<count>` for the rest.
  */
 export function fenceScopeStep(project, reading, row = step => step) {
   const answer = reading.answer;
   const fields = { step: reading.step, T: reading.tip, b: reading.base, c: reading.head, mint: reading.mint,
-    reader: reading.reader, source: reading.source,
-    why: ['unobserved', 'read'].includes(reading.step) ? reading.reason : null, note: reading.note };
+    reader: reading.reader, source: reading.source, native: reading.native,
+    why: /^(?:unobserved$|read$|native-)/.test(reading.step) ? reading.reason : null, note: reading.note };
   const pairs = Object.entries(fields).filter(([, value]) => value)
     .map(([name, value]) => `${name}=${encoded(value)}`).join(';');
   const step = listed => `${project}:fence-scope:${answer}:${listed.join(',') || 'none'}:${pairs}`;
@@ -288,15 +320,21 @@ export function unobservedFence({ env, head, why }) {
 const objectId = value => typeof value === 'string' && /^[a-f0-9]{40}(?:[a-f0-9]{24})?$/.test(value) && !/^0+$/.test(value);
 
 /**
- * The tip the pushed branch has now, or null. One branch only: with a second one at another commit
- * the strictest answer would have to hold for both, so the whole-push fence stands.
+ * The one branch a push moves, `{ ref, head, tip }`, or null. With a second one at another commit the
+ * strictest answer would have to hold for both, so the whole-push fence stands. A new branch has no tip.
  */
-export function pushDestination(refs, head) {
+export function pushedBranch(refs) {
   const branches = String(refs ?? '').split('\n').map(line => line.split(' '))
     .filter(([ref]) => ref.startsWith('refs/heads/'));
-  if (!objectId(head) || branches.length !== 1 || branches[0].length !== 3 || branches[0][1] !== head
-      || !objectId(branches[0][2])) return null;
-  return branches[0][2];
+  if (branches.length !== 1 || branches[0].length !== 3) return null;
+  const [ref, head, tip] = branches[0];
+  return objectId(head) && objectId(tip) ? { ref, head, tip } : null;
+}
+
+/** The tip the pushed branch has now, or null when `head` is not what that branch is moved to. */
+export function pushDestination(refs, head) {
+  const branch = pushedBranch(refs);
+  return branch?.head === head ? branch.tip : null;
 }
 
 /**
@@ -368,18 +406,38 @@ export function withoutPaths(text, drop) {
  * reading admits nothing and every refusal of it is of step `read`. After the destination is read, any
  * non-zero exit is such a failure, whatever the helper that asked makes of it. A healthy reading has
  * none (0 in 3373 reads over 65 gates, 2026-12-23) but the admission reader's 1, which is its no.
+ *
+ * `native(facts)` is readFenceAnswer (gate-fence-answer.mjs) for this gate: `{ answer }`, or `{ why }`. It
+ * is asked before any per-gate question. The rule's trigger comes first where it can be read; where it
+ * cannot, the native word is still owed, and a reading without it is `unobserved`.
+ *
  * Not covered: a rakia selection that exits 0 without a reason it should name, and a `just --version` that
  * exits 0 with empty or damaged text. The live decision trusts the same programs in the same way.
  */
 export function pushFenceReading({ root, env, spawn, head, project, key, inputs, candidates, recipe = null,
-  reader, inventory, ordinary, eligible, admit, binding, noted, held, rewritten, versionLost }) {
+  reader, inventory, ordinary, eligible, admit, binding, noted, held, rewritten, versionLost,
+  native = () => ({ why: NO_NATIVE_ANSWER }) }) {
   const at = { head, tip: pushDestination(env.GATE_PUSH_REFS, head), reader: reader?.cid, source: reader?.commit };
   let unread = null;
   let strict = false;
   const lost = () => (unread ??= versionLost() ? 'just --version' : null);
   const refuse = (step, reason, paths = [], extra = {}) => ({ answer: 'would-refuse',
     ...(lost() ? { step: 'read', reason: `a read did not finish: ${unread}`.slice(0, 300) } : { step, reason }), paths, ...at, ...extra });
-  if (!at.tip) return refuse('destination', 'destination unavailable');
+  const unobserved = (reason, extra = {}) => ({ answer: 'unobserved', step: 'unobserved', reason: reason.slice(0, 300), paths: [], ...at, ...extra });
+  // The native word when it ends the reading, else null. It is bound to this push, or it is a cause.
+  let heard;
+  const nativeEnd = tableBlob => {
+    heard = native({ ref: pushedBranch(env.GATE_PUSH_REFS)?.ref ?? null, tip: at.tip, tableBlob });
+    if (!heard.answer) {
+      return unobserved(heard.why === NO_NATIVE_ANSWER ? heard.why : `native answer: ${heard.why}`, heard.told ? { told: true } : {});
+    }
+    const { answer, step, why, judge, verifier, grant, checkout } = heard.answer;
+    at.native = answer;
+    if (answer === 'judge-unchanged') return null;
+    const paths = { table: [FENCE_SCOPE_TABLE], 'shared-judge': judge, verifier, grant, checkout }[step];
+    return refuse(`native-${step}`, why.slice(0, 300), paths);
+  };
+  if (!at.tip) return nativeEnd(null) ?? refuse('destination', 'destination unavailable');
   // One question has one answer in a reading, whoever asks it again: a second answer that differs could let one
   // step check what another step did not see. The two commits of a merge base are one question in either order.
   const answers = new Map();
@@ -412,8 +470,14 @@ export function pushFenceReading({ root, env, spawn, head, project, key, inputs,
     if (r.status !== 0) throw Error('unreadable ' + args[0]);
     return r.stdout;
   }
+  const tableAtTip = () => {
+    const listed = objects('ls-tree', '-z', at.tip, '--', FENCE_SCOPE_TABLE);
+    const blob = /^\d+ blob ([0-9a-f]+)\t[^\0]+\0$/.exec(listed)?.[1];
+    if (listed && !blob) throw new Error('fence table entry unreadable at the destination');
+    return blob ?? null;
+  };
   at.base = objects('merge-base', at.tip, head).trim();
-  if (!objectId(at.base)) return refuse('destination', 'merge base unavailable');
+  if (!objectId(at.base)) return nativeEnd(tableAtTip()) ?? refuse('destination', 'merge base unavailable');
   // A name that is not UTF-8 reads as another name, and rawModes keeps one entry per name, so a range
   // with an undecodable or repeated path is not classed at all: it counts as a read that failed.
   const ranges = new Map();
@@ -446,19 +510,23 @@ export function pushFenceReading({ root, env, spawn, head, project, key, inputs,
     return { status: 1, stdout: '', stderr: '' };
   };
   const { modes, why: unclassable } = changes(at.base, head);
-  if (unclassable) return refuse('destination', unclassable);
+  if (unclassable) return nativeEnd(tableAtTip()) ?? refuse('destination', unclassable);
   const destination = readDestinationFenceScope({ root, ref: at.tip, spawn: read });
-  if (!destination.table) {
-    return refuse('shared-judge', destination.state === 'absent' ? 'fence table absent at the destination'
-      : `fence table at the destination: ${destination.why}`, [FENCE_SCOPE_TABLE]);
-  }
+  const apart = what => unobserved(`native and script readings disagree: ${what}`);
+  // A table this side cannot use is one the native check refuses the whole push for.
+  if (!destination.table) return nativeEnd(tableAtTip()) ?? apart(FENCE_SCOPE_TABLE);
   // A module pin or a link is certified by its mode, not its name.
   const classes = diff => Object.entries(diff).map(([path, pair]) => [
-    pair.every(mode => ['100644', '100755', '000000'].includes(mode)) ? fenceClass(path, destination) : 'DEC', path]);
+    plainFile(pair) ? fenceClass(path, destination) : 'DEC', path]);
   const ruled = classes(modes).filter(([kind]) => kind);
   // The rule covers a push that touches the governance list, DEC or SUB. Every other keeps today's
   // answer, whose per-gate check compares the changed names with the joined inventory itself.
   if (!ruled.length) return { answer: 'not-applicable', step: 'trigger', reason: 'no governance path changed', paths: [], ...at };
+  const ended = nativeEnd(tableAtTip());
+  if (ended) return ended;
+  // Two independent readings of one judge. Where they differ one of them is wrong, and neither is believed.
+  const split = disagreement(heard.answer, at.base, modes, destination);
+  if (split) return apart(split);
   strict = true;
   const snapshots = new Map();
   const machinery = id => {

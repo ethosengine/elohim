@@ -30,7 +30,7 @@ import {
   UNREADABLE, carryAdmitMode, enforcesOwn, enforcesSibling, grantAdmission, refusalReason, shadowAdmission,
   shadowsOwn, shadowsSibling,
 } from './gate-grant.mjs';
-import { deviceEpr, deviceHead } from './device-epr.mjs';
+import { deviceEpr } from './device-epr.mjs';
 import { recipeKeyShadow, gateMachineryInventoryAt, withPrivateRecipeState } from './gate-recipe-key.mjs';
 import { recipeSelectMode, recipeSelectProjects, withPrivateSelectBudget } from './gate-recipe-select.mjs';
 import { enrichmentsIn, gradeLine, gradeMode, gradeOf, gradeStep, rawModes } from './gate-grade.mjs';
@@ -38,6 +38,7 @@ import { narrowLine, narrowMode, narrowProject, narrowReading } from './gate-rea
 import {
   fenceScopeLine, fenceScopeMode, pushFenceReading, fenceScopeStep, signedBuildBinding, signedBuildRefusal, unobservedFence, cutAsBudget, withoutPaths,
 } from './gate-fence-scope.mjs';
+import { installedRelease, readFenceAnswer } from './gate-fence-answer.mjs';
 import { sponsoredReceipt, jenkinsLine, jenkinsShadowMode } from './gate-jenkins-shadow.mjs';
 import { readCommitNote } from './scripts/brit-attest.mjs';
 import { CLAIMED_EXIT_CODE, runAttested } from './gate-attest.mjs';
@@ -721,6 +722,10 @@ export function gateChildEnv(project, baseEnv, root = ROOT, { warn = defaultTarg
   delete childEnv.GATE_ADMIT;
   // Only the outer runner reports to the sampler. Recipes can run nested gates.
   delete childEnv.GATE_SAMPLE_RESULT;
+  // The hook's one fence answer is for the outer runner, which reads it from its own environment. A
+  // recipe that could reach the file could spoil it for every gate after it.
+  delete childEnv.GATE_FENCE_ANSWER;
+  delete childEnv.GATE_FENCE_ANSWER_SHA256;
   // No gate child acquires a toolchain, whatever the caller or an envelope set.
   Object.assign(childEnv, RUSTUP_GUARD);
   if (declared && Object.keys(declared).length > 0) {
@@ -2774,13 +2779,8 @@ export function runProject(project, printOnly, namesOnly, {
       const quiet = ({ [DEVICE_EPR_READS_ENV]: _record, ...rest }) => rest;
       let reader = null;
       try {
-        const installed = deviceHead({ env: quiet(env) });
-        if (installed.path === peerReader) {
-          const release = JSON.parse(readFileSync(join(dirname(peerReader), 'record.json'), 'utf8'));
-          if (release.cid === installed.cid && release.treeClean === true && release.tool === 'epr') {
-            reader = { cid: installed.cid, commit: release.sourceCommit };
-          }
-        }
+        const release = installedRelease(quiet(env));
+        if (release?.path === peerReader) reader = { cid: release.cid, commit: release.commit };
       } catch { /* missing release evidence refuses the shadow */ }
       // A reading prepares no Task: that writes into the live runs' folder, prunes it and starts programs
       // nobody here watches. The pair is the one the live decision found, or the corpus driver's, which is
@@ -2802,6 +2802,8 @@ export function runProject(project, printOnly, namesOnly, {
       // cut or filtered answer in here is then never one a later gate's live decision finds.
       const result = withPrivateRecipeState(versionLost => withPrivateSelectBudget(() => pushFenceReading({
         project: project.name, key: evidence.key, reader,
+        // The hook's one ask of the landed epr, for this commit, destination and reader or not at all.
+        native: facts => readFenceAnswer({ env, head: gateCommit, reader, ...facts }),
         // The key's own text says which gate programs it was made without: those it does not bind.
         inputs: evidence.fenceInputs && { ...evidence.fenceInputs,
           unnamed: (JSON.parse(evidence.material).compilerTools ?? []).filter(row => !row.oid).map(row => row.path) },
