@@ -6077,3 +6077,21 @@ Found by the outside reading of 8970fcd00 and judged too small to hold that land
 4. `an_effective_claim_ends_the_override_wait_on_the_short_poll` allows 7.5 s and took 8.03 s once on a busy device.
 
 **Done when** 1 to 3 each have a test that is red without the repair, and the limit in 4 no longer depends on the load.
+
+## Row 333 — a declined ask tells the asker one word (OPEN; owner: unassigned; measure-runs-on-a-peer/F4-household, 2026-12-26)
+
+`just measure` asked Shem three times for the household check and was declined each time. The asker saw
+`Declined: <device> capacity` twice and `Declined: <device> exec-root` once. Each time it took a note to a
+person's session on the other device to learn what the word stood for:
+
+1. 02:16Z and 06:07Z, `capacity`: the disk was at 88 %, and the rule for a job that builds nothing was wrong (repaired in f5fc23cd). At the
+   second ask the watcher still ran the program from before the repair.
+2. 06:18Z, `exec-root`: the asked commit changed four files under `genesis/orchestrator`, and a carrier runs no candidate whose
+   gate programs differ from its own dev. The decline was right. A commit without such files is all the asker needed to know about.
+
+The watcher has the full sentence: `decline()` in `genesis/agentic/bin/held-tool-watch` prints a detail beside the reason in its
+own log. The detail is kept out of the claim on purpose, because it may hold anything about that device. One thing already crosses
+in a closed form: `missing`, the name of one household item.
+
+**Done when** a decline can also name, from a short fixed list, which limit was reached or that the commit changes the gate
+programs, in the way `missing` does; the asker prints it; and an epr that does not know the field still declines.
