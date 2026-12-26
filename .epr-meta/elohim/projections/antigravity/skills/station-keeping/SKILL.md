@@ -119,9 +119,11 @@ earlier one's result.
 
 - A backlog row is an intent with a stable head. Never renumber a row, reuse a number, or delete a row
   to close it: write its outcome in the row.
-- A station that answers backlog rows names them in its report and brief today. A typed `Satisfies:`
-  paragraph is designed (backlog design §3) and not built: until it is, a join is a proposal in a
-  report, never invented grammar in a stations file.
+- For an established link, run `epr flow station satisfy <habit>/<name> backlog:<slug>/row-<N>`.
+  Give a file-level ask as `backlog:<slug>`. The verb adds links to the version 2 `Satisfies:`
+  paragraph. Commit the declaration and check the backlog and station readings. A new link does
+  not rewrite past claims. Keep proposed joins in the brief and report until authorized. If the
+  installed reader lacks this verb, leave the proposal visible and report the missing support.
 - A finding that is work, not a problem report, is a station, not a backlog row.
 
 ## What an agent does not decide
@@ -131,8 +133,11 @@ earlier one's result.
   `shown, not followed` until a clause covers them. Draft the mapping; do not sign it.
 - **Another author's plan**: a judgment about its stations (merge, retire, a different habit) goes to its
   author as a proposal.
-- **Where state is**: station records are this device's ledger; they do not cross devices yet. Claim,
-  fulfil and accept on the device where the work will be accepted.
+- **Where state is**. Claim and fulfil on the commitment's home device. Another admitted device
+  of the same steward can review, appoint or accept by exact commitment CID under a registered
+  session. The home device checks crossed records and judges acceptance. Compare the local and
+  household readings with `epr flow stations --sprint --on <plan-path> --json`. Preserve their
+  differences and any stale or incomplete evidence. See `valueflow-authoring` for actor binding.
 
 ## Land
 
