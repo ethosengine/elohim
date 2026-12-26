@@ -1,7 +1,7 @@
 ---
 epr-stations-version: 1
 habit: planning-converges
-version: 3
+version: 5
 ---
 
 - **Inventory** — The planner can find legacy surfaces and report omissions
@@ -51,3 +51,11 @@ version: 3
   After: Generalization
 
   Verify: Compare the same population at two revisions, including newly introduced and removed items. A second unchanged pass writes nothing. Report unresolved rulings and missing evidence separately.
+
+- **Resiliency** — Reconcile card evidence with the existing saga and its outstanding checks
+
+  Verify: Trace all twelve commitments and all three residuals both ways. Challenge stale counts, replay unchanged and require an independent reader and appointed acceptance.
+
+- **Lenses** — Reconcile the lens service claims with their verification boundaries
+
+  Verify: Trace storage, conductor and screen assertions in both directions. Preserve governance decisions, replay unchanged and require an independent reader and appointed acceptance.
