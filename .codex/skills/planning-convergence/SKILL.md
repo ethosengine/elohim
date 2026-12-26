@@ -23,6 +23,12 @@ Use the planning-steward agent to coordinate the pass. Where a runtime lacks tha
 3. Read `epr flow planning --on <plan-path> --json` and `epr flow context <plan-path>`. Read at most five entries per section by default. Continue a section with its nextOffset as `--offset N` and the same `--limit` (1 to 20). The observer and its available evidence can change without changing the source CID. Treat absent claims as unseen here. Keep private recall local and never expand a peer’s disclosure. Follow direct links through `relatedNodeIds`, sealed citations and traces. Verify each against its source. Check the owning habit atoms and `epr flow stations --sprint --on <plan-path> --json`. Record local and household readings separately, including skipped items, missing or stale peers, unresolved identity and unavailable evidence. A failed read leaves the scope unknown.
 4. Name one observable capability and its boundary in the brief. Where a plan is missing, establish its governed home with the author before starting a plan-bound shift. Follow the plans and habits in both directions until the set stops growing. Reserve that whole set for station adoption. Keep unrelated content outside the edit. If the set expands beyond authority, return the overlap for coordination. Only disjoint sets can proceed in parallel.
 
+## Read the same work from another peer
+
+Separate the shared artifacts and recorded decisions, the evidence this peer can see, and what this participant wants to focus on. A body CID identifies the body alone. Pin the relevant declarations and evidence separately when comparing views. Equal body CIDs do not establish identical links, ledger heads or disclosure.
+
+Try two roles over the same permitted snapshot. Each can prioritize a different station while its identity, prerequisites and verdict stay fixed. A blocked item can be the most important thing to investigate. Keep personal rank out of shared records. A collective priority change needs its own authorized decision. Filter to permitted scope before ranking and paging. State when ranking applies only to one page.
+
 ## Bind the planning work
 
 Use `station-keeping` to find or declare the **remediation** station and commit its declaration before claim. Give it a check for the next participant's ability to find the evidence and next action. Keep the two-active-habit fence. The planning commitment covers reconciliation only. A product station answers a product ask.
@@ -60,6 +66,15 @@ Use the existing brief and report for the comparison. For each material assertio
 For each handoff name what the producer supplies, what the consumer requires and the check that would fail without it. Order only necessary predecessors. Keep independent branches parallel and join them at the first shared proof. Across habits link to the producer and put the prerequisite in the consumer's verification. Distinguish advisory order from a mechanically enforced gate.
 
 Have a second reader compare A to B for omissions and B to A for invented requirements, stronger dependencies and weakened proof. Label new proposals. Test a missing prerequisite and a misleading positive signal. Report unexplained losses, unsupported additions and unresolved decisions separately. A pass with a silent loss or an unsupported addition needs revision. A documented open question can remain open. A missing decision blocks only dependent work.
+
+## Reuse the work behind a link
+
+Before adding a station, inspect the producer's actual assertion and the evidence it can supply. Match the source feature, scoped commitment and current verdict. A chapter title or a shared concern tag alone cannot establish the match. Reuse an equivalent check. Give only the uncovered outcome a new station. Preserve separate claims when the audience, version or required proof differs.
+
+- For a prerequisite in the same habit, write `After:` on the dependent station. Read the reverse direction as “precedes”. A useful enabler may be optional. Describe that option in the plan without blocking the consumer.
+- Name applicable validators with `Checks: concern:<tag>` or `gate:<project>`. In `Verify:` identify the producer, the exact result used, its scope and the remaining test. Keep the direct source link. Where a tag resolves to several sources, require the particular source and commitment before attributing a verdict. A check reference alone establishes neither execution nor acceptance.
+- Keep plain navigation in `relatedNodeIds`. Reserve `Satisfies:` for a verified backlog need. For a transformation, name the process, its inputs and its outputs. Distinguish using evidence from consuming a resource. Report actual production, use or consumption only from the corresponding REA records.
+- Test both directions from the consumer and the producer. Reproject in isolation, replay unchanged and compare the original commitment CIDs, ledger and declarations. Regress a synthetic input there and identify every affected consumer. Report local work state and supporting evidence separately. If a reader needs a manual join, disclose that gap. Never infer a board move, approval or global state from a link.
 
 ## Apply only supported changes
 
