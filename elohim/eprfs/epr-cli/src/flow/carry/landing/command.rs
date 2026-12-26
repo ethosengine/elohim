@@ -14,8 +14,9 @@
 //! `stands` asks the same of a landing that moved the ref here already, for whoever publishes it. It runs no
 //! check again, and takes the gates from the record of the landing.
 //!
-//! With `--forge-away`, `admit` and `move` go on without the forge. Then the checks must say that it gave no
-//! answer, and [`baseline`] is asked as well: before the checks, and for a move again under the lock.
+//! With `--forge-away`, `admit` and `move` go on without the forge. Then the checks leave it out, it is asked
+//! once after them and must give no answer, and [`baseline`] is asked as well: before the checks, and for a
+//! move again under the lock.
 
 use std::collections::BTreeSet;
 use std::fs::File;
@@ -90,6 +91,7 @@ pub(in crate::flow) const USAGE: &str =
     `epr peer serve` reads and in the commit the landing builds on. mode reads both for \
     refs/heads/dev and writes nothing: exit 0 both on, 1 not, 2 unreadable)";
 
+const ANOTHER_RUNS: &str = "another landing without the forge runs on this device; ask again";
 const VERBS: &str = "landing needs grant, offer, admit, move, stands, forge-tip or mode";
 /// How long a move waits for the flow log before it says the log is busy.
 const LOCK_PATIENCE: Duration = Duration::from_secs(5);
@@ -985,16 +987,13 @@ fn baseline(
     asked: &Landing,
     records: &[(u64, Cid, FlowRecord)],
     own: Option<&Word>,
-) -> Result<Flock, String> {
+) -> Result<(Flock, String), String> {
     let git_ref = asked.git_ref.as_str();
     let lock = repo.last_known(git_ref, &asked.predecessor)?;
-    let tip = repo.tip_of(git_ref);
-    if ![&asked.predecessor, &asked.candidate]
-        .map(Some)
-        .contains(&tip.as_ref())
-    {
-        return Err(where_it_is(asked, tip.as_deref()));
-    }
+    let tip = match repo.tip_of(git_ref) {
+        Some(tip) if [&asked.predecessor, &asked.candidate].contains(&&tip) => tip,
+        tip => return Err(where_it_is(asked, tip.as_deref())),
+    };
     let left = moving::left_for(&moving::place_in(&repo.common), git_ref, own)
         .map_err(|error| format!("the words of earlier moves cannot be read: {error}"))?;
     if let Some(word) = left.first() {
@@ -1006,7 +1005,7 @@ fn baseline(
         ));
     }
     match repo.outside(&asked.predecessor, &landed_commits(records, asked)?)? {
-        None => Ok(lock),
+        None => Ok((lock, tip)),
         Some(why) => Err(format!(
             "another landing on {git_ref} is on record, and this one does not build on it: {why}"
         )),
@@ -1051,29 +1050,60 @@ fn landed_commits(
     Ok(commits)
 }
 
-/// Judge the landing `asked` about, and move nothing. Without the forge the baseline is asked before the
-/// checks, which are then not run for nothing, and once more after them.
+/// Judge the landing `asked` about, and move nothing.
 fn admit(root: &Path, asked: &Landing) -> FlowResult<LandingDecision> {
-    if !asked.away {
-        let facts = Facts::read(root, asked)?;
-        let mut log = halt::read_log(&facts.root)?;
-        let (decision, _) = facts.judge(asked, &mut log, |log| halt::read_on(&facts.root, log))?;
-        return Ok(decision);
+    if asked.away {
+        return admit_away(root, asked);
     }
-    let mut facts = Facts::without_checks(root, asked)?;
+    let facts = Facts::read(root, asked)?;
     let mut log = halt::read_log(&facts.root)?;
-    let ask = |root: &Path, log: &FlowRecordPrefix| {
-        let repo = away::Repo::calm(root)?;
-        baseline(&repo, asked, &log.records, None).map(drop)
+    let (decision, _) = facts.judge(asked, &mut log, |log| halt::read_on(&facts.root, log))?;
+    Ok(decision)
+}
+
+/// [`admit`] without the forge. What a move asks beside the judgement is asked here too, before the checks,
+/// which are then not run for nothing, and once more after them. It says what is so now: a record that comes
+/// later is seen by the move, which has the log locked.
+fn admit_away(root: &Path, asked: &Landing) -> FlowResult<LandingDecision> {
+    let mut facts = Facts::without_checks(root, asked)?;
+    let served = facts.root.clone();
+    let landed = file_in(&served, &asked.predecessor, POLICY_REL);
+    let mut log = halt::read_log(&served)?;
+    let ask = |fold: &DeviceFold, log: &FlowRecordPrefix| {
+        if let Some((_, why)) = switched_off(asked, fold, &landed) {
+            return Err(why.concat());
+        }
+        let repo = away::Repo::calm(&served)?;
+        let (_lock, tip) = baseline(&repo, asked, &log.records, None)?;
+        match made_before(asked, log, || Some(tip)) {
+            Some(done) if done.outcome == Outcome::Refused => Err(done.why.concat()),
+            _ => Ok(()),
+        }
     };
-    let mut stands = ask(&facts.root, &log);
-    match &stands {
-        Ok(()) => facts = Facts::read(root, asked)?,
-        Err(why) => facts.checks = Some(Err(why.clone())),
+    let alone = away::Repo::calm(&served).and_then(|repo| {
+        let alone = repo.one_at_a_time(&asked.git_ref);
+        alone
+            .map_err(|error| error.to_string())?
+            .ok_or_else(|| ANOTHER_RUNS.to_string())
+    });
+    let mut stands = match &alone {
+        Ok(_) => ask(&facts.fold()?, &log),
+        Err(why) => Err(why.clone()),
+    };
+    if stands.is_ok() {
+        facts = Facts::read(&served, asked)?;
+        if facts.root != served {
+            return Err(store_changed());
+        }
+        stands = away::gives_no_answer(&served, &asked.git_ref, &stamp(Utc::now()));
     }
-    let (mut decision, _) = facts.judge(asked, &mut log, |log| halt::read_on(&facts.root, log))?;
+    if let Err(why) = &stands {
+        facts.checks = Some(Err(why.clone()));
+    }
+    let (mut decision, last) =
+        facts.judge(asked, &mut log, |log| halt::read_on(&facts.root, log))?;
     if decision.admit {
-        stands = ask(&facts.root, &log);
+        stands = ask(&last, &log);
     }
     if let Err(why) = stands {
         decision.admit = false;
@@ -1095,10 +1125,7 @@ fn move_landing(root: &Path, asked: &Landing) -> FlowResult<Done> {
     let calm = calm.transpose().map_err(FlowError::Unavailable)?;
     let _alone = if let Some(repo) = &calm {
         let Some(alone) = repo.one_at_a_time(&asked.git_ref)? else {
-            return Ok(Done::refused(
-                "busy",
-                vec!["another landing without the forge runs on this device; ask again".into()],
-            ));
+            return Ok(Done::refused("busy", vec![ANOTHER_RUNS.into()]));
         };
         Some(alone)
     } else {
@@ -1112,7 +1139,7 @@ fn move_landing(root: &Path, asked: &Landing) -> FlowResult<Done> {
         if let Err(why) = baseline(repo, asked, &log.records, None) {
             return Ok(Done::refused("baseline", vec![why]));
         }
-    } else if let Some(done) = made_before(&fold.root, asked, &log) {
+    } else if let Some(done) = made_before(asked, &log, || tip_of(&fold.root, &asked.git_ref)) {
         return Ok(without_words(&fold.root, asked, done));
     }
     let facts = Facts::read(root, asked)?;
@@ -1122,6 +1149,12 @@ fn move_landing(root: &Path, asked: &Landing) -> FlowResult<Done> {
     let (decision, _) = facts.judge(asked, &mut log, |log| halt::read_on(&facts.root, log))?;
     if !decision.admit {
         return Ok(Done::not_admitted(decision));
+    }
+    if asked.away {
+        let silent = away::gives_no_answer(&facts.root, &asked.git_ref, &stamp(Utc::now()));
+        if let Err(why) = silent {
+            return Ok(Done::refused("baseline", vec![why]));
+        }
     }
 
     let program = match programs::move_program(&facts.root, &asked.predecessor) {
@@ -1175,7 +1208,7 @@ fn move_landing(root: &Path, asked: &Landing) -> FlowResult<Done> {
         })
     };
     // Held until this returns, so that no other tip of the forge is heard of before the ref has moved.
-    let _relied = if asked.away {
+    let relied = if asked.away {
         if !decision.admit {
             return Ok(Done::not_admitted(decision));
         }
@@ -1199,7 +1232,11 @@ fn move_landing(root: &Path, asked: &Landing) -> FlowResult<Done> {
     };
     // Another run may have made this landing while the checks ran here, and the ref may have been taken
     // back since: only the log, with its lock held, tells that from a first landing.
-    if let Some(done) = made_before(&facts.root, asked, &log) {
+    let tip = || match &relied {
+        Some((_, tip)) => Some(tip.clone()),
+        None => tip_of(&facts.root, &asked.git_ref),
+    };
+    if let Some(done) = made_before(asked, &log, tip) {
         drop(lock);
         // Without the forge no word was left a moment ago, and one that is there since is not settled here.
         return Ok(if asked.away {
@@ -1241,11 +1278,16 @@ fn word_stays(error: &std::io::Error) -> String {
     format!("the word that the ref is about to move is still on disk: {error}")
 }
 
-/// The answer to a landing that `log` says this device accepted already; `None` when it does not.
-fn made_before(root: &Path, asked: &Landing, log: &FlowRecordPrefix) -> Option<Done> {
+/// The answer to a landing that `log` says this device accepted already, with `tip` for where the ref is;
+/// `None` when it does not.
+fn made_before(
+    asked: &Landing,
+    log: &FlowRecordPrefix,
+    tip: impl FnOnce() -> Option<String>,
+) -> Option<Done> {
     let records = log.records.iter().map(|(_, cid, record)| (cid, record));
     let (_, record) = accepted(records, asked)?;
-    Some(Done::repeated(asked, record, tip_of(root, &asked.git_ref)))
+    Some(Done::repeated(asked, record, tip()))
 }
 
 /// The part that a signal does not cut short: move the ref with the flow log locked by `lock` since
@@ -1796,11 +1838,12 @@ mod tests {
         .unwrap();
         let asked = landing("refs/trial/dev");
         let mut log = halt::read_log(root).unwrap();
-        assert!(made_before(root, &asked, &log).is_none());
+        let tip = || tip_of(root, &asked.git_ref);
+        assert!(made_before(&asked, &log, tip).is_none());
         record(root, &asked, &admitted(&asked), "moved").unwrap();
         halt::read_on(root, &mut log).unwrap();
         // The ref is not at the candidate here, as after a move that was taken back.
-        let done = made_before(root, &asked, &log).unwrap();
+        let done = made_before(&asked, &log, tip).unwrap();
         assert_eq!(done.outcome, Outcome::Refused);
         assert_eq!(done.reason.as_deref(), Some("landed-before"));
     }

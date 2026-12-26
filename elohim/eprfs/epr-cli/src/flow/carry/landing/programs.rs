@@ -36,8 +36,6 @@ const HEARD_OUT: Duration = Duration::from_secs(60);
 pub(super) const LET_GO_EARLY: &str =
     "the flow log was let go before the move had ended, so a stop recorded \
     since then may have come too late";
-/// The row of the checks about the forge.
-const FORGE_TIP: &str = "forge-tip";
 pub(super) const LEFT_BY_ANOTHER: &str =
     "the ref was at the candidate already, and another run of this landing has left its word here: whether \
     the flow log was still held when that one moved the ref is not known";
@@ -129,7 +127,7 @@ pub(super) fn run_checks(
 /// The program is the one the landing builds on, so it may be from before `--ref`. That one ends with its
 /// usage and has judged nothing. It leaves out what only a branch needs, so for a branch there is then no
 /// answer. A trial ref needs nothing more than it asks, so there it is asked again in its own words.
-/// With the forge `away` each ref needs the row that says so, and an answer without it is none.
+/// With the forge `away` the answer must say that it leaves the forge out.
 fn checks_for(
     git_ref: &str,
     away: bool,
@@ -138,9 +136,7 @@ fn checks_for(
     let (code, stdout) = ask(Some(git_ref))?;
     if !takes_no_ref(code, &stdout) {
         let answer = read_checks(code, &stdout)?;
-        let rows = answer.checks.iter().filter(|row| row.name == FORGE_TIP);
-        let said = answer.forge_away.as_deref();
-        if said != away.then_some(git_ref) || (away && answer.may_land && rows.count() != 1) {
+        if answer.forge_away.as_deref() != away.then_some(git_ref) {
             return Err(format!(
                 "the {CHECKS} this landing builds on answers another question about the forge than was asked"
             ));
@@ -452,7 +448,7 @@ mod tests {
     }
 
     #[test]
-    fn with_the_forge_away_the_checks_say_so_once_and_of_this_ref() {
+    fn with_the_forge_away_the_checks_say_that_they_leave_it_out() {
         const DEV: &str = "refs/heads/dev";
         const ONE: &str = "refs/trial/one";
         let answer = |names: &[&str], may_land: bool, of: Option<&str>| {
@@ -473,18 +469,13 @@ mod tests {
                 checks_for(git_ref, away, |_| Ok(answer(names, may_land, of))).is_ok()
             };
             let of = Some(git_ref);
-            assert!(asked(true, &["documents-only", "forge-tip"], true, of));
-            assert!(!asked(true, &["documents-only"], true, of));
-            assert!(!asked(true, &["forge-tip", "forge-tip"], true, of));
-            assert!(!asked(true, &["forge-tip"], true, Some(other)));
-            assert!(
-                !asked(true, &["forge-tip"], true, None),
-                "of the ordinary row"
-            );
-            assert!(asked(false, &["forge-tip"], true, None));
-            assert!(!asked(false, &["forge-tip"], true, of));
-            // Nothing more is asked of a change that may not land, and the reason is worth more.
-            assert!(asked(true, &["documents-only"], false, of));
+            for may_land in [true, false] {
+                assert!(asked(true, &["documents-only"], may_land, of));
+                assert!(!asked(true, &["documents-only"], may_land, Some(other)));
+                assert!(!asked(true, &["documents-only"], may_land, None));
+                assert!(asked(false, &["forge-tip"], may_land, None));
+                assert!(!asked(false, &["forge-tip"], may_land, of));
+            }
             // An older program is not asked again in words that leave the forge out.
             let times = Cell::new(0);
             let old = checks_for(git_ref, true, |_| {

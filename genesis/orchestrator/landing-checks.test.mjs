@@ -7,7 +7,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, normalize } from 'node:path';
 import { test } from 'node:test';
-import { CHECKS, DEV_ROWS, LANE_PROGRAMS, NEVER, NOT_ASKED, READ_WHEN_LOADED, REVIEWED, awayRow, fromGuard, landingAnswer, reviewedDigest, runChecks } from './landing-checks.mjs';
+import { CHECKS, DEV_ROWS, LANE_PROGRAMS, NEVER, NOT_ASKED, READ_WHEN_LOADED, REVIEWED, fromGuard, landingAnswer, reviewedDigest, runChecks } from './landing-checks.mjs';
 import { ownPrograms, scratchDir, scratchRepo, sharedRepo, smallGate } from './landing-fixture.mjs';
 import { ALLOWED_AREAS, judgePath } from './landing-judge.mjs';
 
@@ -809,53 +809,19 @@ test('the forge: only its own dev at the predecessor, read there and then, is a 
   no('cannot-run', /^this repository has no remote named origin$/);
 });
 
-test('the forge away: only a read that was made and gave no tip is a pass', async t => {
-  const { dir, repo, base, bin, outer, forge, push } = await devWorld(t);
-  const said = (status, why, env = {}, ref = 'refs/heads/dev') => { const answer = awayRow({ root: repo.dir, outer: { ...outer, ...env }, ref }); assert.equal(answer.status, status, answer.cause); assert.match(answer.cause, why); };
-  // Whatever it answers, it is not away: at the predecessor, elsewhere, or without the ref.
-  said('refuse', new RegExp(`^the forge answers: its refs/heads/dev is at ${base.slice(0, 12)}\\. Use the ordinary command`));
-  push(repo.commit(base, { [SMALL]: 'more\n' }));
-  said('refuse', /its refs\/heads\/dev is at/);
-  said('refuse', /it has no refs\/trial\/dev\./, {}, 'refs/trial/dev');
-  push(base, 'refs/trial/dev');
-  said('refuse', /its refs\/trial\/dev is at/, {}, 'refs/trial/dev');
-  // No answer after a real try.
-  writeFileSync(join(dir, 'upload'), '#!/bin/sh\necho no luck today >&2\nexit 1\n', { mode: 0o755 });
-  said('pass', /^the forge could not be read: .*no luck today/);
-  const timeout = body => writeFileSync(join(bin, 'timeout'), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
-  for (const [body, why] of [['exit 124', /within 15 seconds$/], ['exit 137', /exit 137$/]]) { timeout(body); said('pass', why); }
-  // No try, or an answer that was cut off: the forge is not away.
-  const line = `printf '%s\\trefs/heads/dev\\n' ${base}`;
-  for (const body of ['exit 125', 'exit 126', 'exit 127', 'kill -9 $$', 'echo hello; exit 1', `${line}; exit 124`, `${line}; exit 128`]) { timeout(body); said('cannot-run', /^the forge could not be read/); }
-  timeout('echo hello');
-  said('refuse', /it has no refs\/heads\/dev\./);
-  timeout(line);
-  said('refuse', /its refs\/heads\/dev is at/);
-  rmSync(join(bin, 'timeout'));
-  repo.run(['config', 'remote.origin.url', join(dir, 'nowhere.git')]);
-  said('pass', /^the forge could not be read: /);
-  repo.run(['config', '--remove-section', 'remote.origin']);
-  said('cannot-run', /^this repository has no remote named origin$/);
-  assert.ok(forge);
-});
-
-test('--forge-away: exactly one row says so, for dev beside the lane and for a trial ref alone', async t => {
-  const { dir, repo, base, holds, answerOn } = await devWorld(t);
+test('--forge-away: the forge is not asked, the answer says so, and the lane is needed all the same', async t => {
+  const { repo, base, holds, asked, answerOn } = await devWorld(t);
   const candidate = repo.commit(base, { [SMALL]: 'more\n' });
-  const last = async (ref, away) => { const { ok, answer } = await answerOn(ref, candidate, away); return [ok, answer.checks.slice(1 + Object.keys(CHECKS).length).map(row => [row.name, row.status])]; };
-  assert.deepEqual(await last('refs/heads/dev', true), [false, [['lane', 'pass'], ['forge-tip', 'refuse']]]);
-  assert.deepEqual(await last('refs/trial/dev', true), [false, [['forge-tip', 'refuse']]]);
-  writeFileSync(join(dir, 'upload'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
-  assert.deepEqual(await last('refs/heads/dev', true), [true, [['lane', 'pass'], ['forge-tip', 'pass']]]);
-  assert.deepEqual(await last('refs/trial/dev', true), [true, [['forge-tip', 'pass']]]);
-  // The answer names the ref it asked about, and only when it was asked for this.
-  for (const ref of ['refs/heads/dev', 'refs/trial/dev']) assert.deepEqual([(await answerOn(ref, candidate, true)).answer.forgeAway, 'forgeAway' in (await answerOn(ref, candidate)).answer], [ref, false]);
-  // Without the word nothing is different: dev needs the forge, and a trial ref does not ask it.
-  assert.deepEqual(await last('refs/heads/dev'), [false, [['lane', 'pass'], ['forge-tip', 'cannot-run']]]);
-  assert.deepEqual(await last('refs/trial/dev'), [true, []]);
-  // The lane is needed all the same.
+  const last = async (ref, away) => { const { ok, answer } = await answerOn(ref, candidate, away); return [ok, answer.checks.slice(1 + Object.keys(CHECKS).length).map(row => [row.name, row.status]), answer.forgeAway, 'forgeAway' in answer]; };
+  assert.deepEqual(await last('refs/heads/dev', true), [true, [['lane', 'pass']], 'refs/heads/dev', true]);
+  assert.deepEqual(asked(), ['berth claim dev-integration --check', 'berth who dev-integration']);
+  assert.deepEqual(await last('refs/trial/dev', true), [true, [], 'refs/trial/dev', true]);
+  assert.deepEqual(asked(), []);
+  // Without the word nothing is different.
+  assert.deepEqual(await last('refs/heads/dev'), [true, [['lane', 'pass'], ['forge-tip', 'pass']], undefined, false]);
+  assert.deepEqual(await last('refs/trial/dev'), [true, [], undefined, false]);
   holds('me', 1);
-  assert.deepEqual(await last('refs/heads/dev', true), [false, [['lane', 'refuse'], ['forge-tip', 'pass']]]);
+  assert.deepEqual(await last('refs/heads/dev', true), [false, [['lane', 'refuse']], 'refs/heads/dev', true]);
 });
 
 test('the checks that a landing on dev asks after all are named as such', () => {
