@@ -349,13 +349,7 @@ pub fn open(model: Option<&str>) -> Result<Envelope> {
         let store = Store::shared(&key_path).map_err(err)?;
         if let Some(record) = store.existing(&proposed, &proc_root).map_err(err)? {
             let declares_model = declared.is_some() && declared != record.model;
-            if root
-                .join(recall::RECALL_DIR_REL)
-                .join(record.id())
-                .join("continuation.json")
-                .is_file()
-                && !declares_model
-            {
+            if recall::initialized(&root, record.id()).map_err(err)? && !declares_model {
                 if record.holder_held() {
                     return Ok(record);
                 }
@@ -376,12 +370,7 @@ pub fn open(model: Option<&str>) -> Result<Envelope> {
             envelope::arm_holder(store, record, exe.as_deref()?)
         })
         .map_err(err)?;
-    if root
-        .join(recall::RECALL_DIR_REL)
-        .join(record.id())
-        .join("continuation.json")
-        .is_file()
-    {
+    if recall::initialized(&root, record.id()).map_err(err)? {
         return Ok(record);
     }
     // Resolution can hash an unpinned executable and fold a large ledger. Neither
@@ -399,12 +388,7 @@ pub fn open(model: Option<&str>) -> Result<Envelope> {
     if current.generation != record.generation || current.repository != record.repository {
         return Err("session changed while preparing recall".into());
     }
-    if !root
-        .join(recall::RECALL_DIR_REL)
-        .join(current.id())
-        .join("continuation.json")
-        .is_file()
-    {
+    if !recall::initialized(&root, current.id()).map_err(err)? {
         recall::initialize(prepared, &current.covenant_session(), &executor).map_err(err)?;
     }
     Ok(current)

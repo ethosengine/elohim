@@ -1337,6 +1337,44 @@ fn take_flag(argv: &[String], flag: &str) -> Option<String> {
         .cloned()
 }
 
+/// Hydration persists an attempt before executing the ceremony. An empty file
+/// or a valid first attempt without a ceremony still needs initialization.
+/// Never overwrite malformed history or wait for another packet under the
+/// device guard. The continuation lock also protects against a torn read.
+pub(crate) fn initialized(root: &Path, session: &str) -> FlowResult<bool> {
+    let path = root
+        .join(RECALL_DIR_REL)
+        .join(session)
+        .join("continuation.json");
+    let file = match OpenOptions::new()
+        .read(true)
+        .custom_flags(libc_nofollow() | libc::O_NONBLOCK)
+        .open(&path)
+    {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(source) => return Err(FlowError::Read { path, source }),
+    };
+    let lock = Flock::try_shared(file)?
+        .map_err(|_| refused("session is executing another packet; retry after it finishes"))?;
+    let metadata = lock.file().metadata()?;
+    if !metadata.is_file() {
+        return Err(refused("session state must be a regular file"));
+    }
+    if metadata.len() == 0 {
+        return Ok(false);
+    }
+    let state: Value = serde_json::from_reader(BufReader::new(lock.file()))?;
+    if !state.is_object() {
+        return Err(refused("invalid session continuation"));
+    }
+    match &state["ceremony"] {
+        Value::Null => Ok(false),
+        Value::Object(fields) if fields.contains_key("intent") => Ok(true),
+        _ => Err(refused("invalid recall ceremony")),
+    }
+}
+
 /// Read-only preparation. Only the generation owner may publish this continuation.
 pub(crate) struct PreparedOpen {
     args: Args,
