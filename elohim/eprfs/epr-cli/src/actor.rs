@@ -209,6 +209,7 @@ pub fn run(args: &[String]) -> ActorResult<ExitCode> {
             let again = rest.iter().any(|a| a == "--again");
             let answers = take_opt(&rest, "--answers")?;
             let key = DeviceKey::open()?;
+            let (session, _scope) = recording_session(&session)?;
             let outcome = witness_answering(
                 &opts.root,
                 &WitnessRequest {
@@ -234,6 +235,7 @@ pub fn run(args: &[String]) -> ActorResult<ExitCode> {
                 "contest needs --basis \"<one line you stand behind>\"",
             )?;
             let key = DeviceKey::open()?;
+            let (session, _scope) = recording_session(&session)?;
             let outcome = contest(&opts.root, &subject, &contest_as, &session, &basis, &key)?;
             print_outcome(opts.json, &outcome, ContestOutcome::render)
         }
@@ -545,6 +547,16 @@ pub fn claim_under(
     under: &str,
 ) -> ActorResult<ClaimOutcome> {
     claim_bound(root, claimed, session, None, Some(under), None)
+}
+
+/// The session name a signed record carries for `session`, resolved against this device's envelope
+/// store. The caller keeps the returned guard until its write is done, so a closure of the session
+/// waits for it.
+fn recording_session(
+    session: &str,
+) -> ActorResult<(String, Option<elohim_device_runtime::envelope::Store>)> {
+    let session = non_empty(session, "--session")?;
+    crate::session_envelope::covenant_scope(session).map_err(ActorError::InvalidArguments)
 }
 
 fn claim_bound(
@@ -1709,6 +1721,11 @@ pub fn witness(
 /// therefore leaves no signed witness behind; a sidecar append that fails after a genesis names
 /// the orphaned genesis row in its error.
 ///
+/// The session is recorded as given: the verb resolves it against this device's envelope store
+/// first and holds that store's guard while this runs (`recording_session`). A caller that brings
+/// its own key brings its own session too, so this never opens the store of the device it happens
+/// to run on.
+///
 /// Deliberate, once per device, by the agent who knows who is present; nothing calls this on its
 /// own.
 pub fn witness_answering(
@@ -1727,9 +1744,6 @@ pub fn witness_answering(
 
     // ── Phase 1: resolve. Shape before date, so a malformed witness never runs git. ──
     let session = non_empty(session, "--session")?;
-    let (facet_session, _scope) =
-        crate::session_envelope::covenant_scope(session).map_err(ActorError::InvalidArguments)?;
-    let session = facet_session.as_str();
     let shape = ActorWitness::new(subject, witness_as, session, basis, "shape-check")?;
     if let Some(contest) = answers {
         shape.answering(contest)?;
@@ -2030,7 +2044,8 @@ impl ContestOutcome {
 /// conferring standing; a re-witness (a new record) stands again.
 ///
 /// `--as` and `--session` name who contested and in which run; the roster row carries only the
-/// device's did:key, because the roster is tracked and holds public material only.
+/// device's did:key, because the roster is tracked and holds public material only. The session is
+/// taken as given, as [`witness_answering`] takes it.
 pub fn contest(
     root: &Path,
     subject: &str,
@@ -2047,9 +2062,6 @@ pub fn contest(
     };
     parse_acting_participant(contest_as)?;
     let session = non_empty(session, "--session")?;
-    let (facet_session, _scope) =
-        crate::session_envelope::covenant_scope(session).map_err(ActorError::InvalidArguments)?;
-    let session = facet_session.as_str();
     let basis = basis.trim();
     if basis.is_empty() {
         return Err(ActorError::InvalidArguments(
