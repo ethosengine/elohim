@@ -881,9 +881,7 @@ pub(super) fn execute(
             .ok_or_else(|| refused("open --purpose resume needs --habit <id>"))?;
         resume_view(args, contract, habit_id, &mut view)?;
         view["orientation"] = orientation(&recipe, &state);
-        let reader =
-            lens::reader_from_session(&args.root, &args.session, args.held_scope.as_deref());
-        let resolved_lens = lens::resolve(&reader, contract, args.lens, &args.root);
+        let resolved_lens = reader_lens(args, contract);
         if let Some(message) = &resolved_lens.malformed {
             push_unresolved(&mut view, message.clone());
         }
@@ -1728,8 +1726,7 @@ pub(super) fn execute(
     view["orientation"] = orientation(&recipe, &state);
     // The reader lens: WHO is reading, resolved once per operation and printed on every view —
     // never refused, never silently skipped. See `lens.rs`.
-    let reader = lens::reader_from_session(&args.root, &args.session, args.held_scope.as_deref());
-    let resolved_lens = lens::resolve(&reader, contract, args.lens, &args.root);
+    let resolved_lens = reader_lens(args, contract);
     if let Some(message) = &resolved_lens.malformed {
         push_unresolved(&mut view, message.clone());
     }
@@ -1767,4 +1764,12 @@ pub(super) fn execute(
         json!({"latest": last_one(&questions), "total": questions.len(), "expand": "history"});
     execution.state["ceremony"] = state;
     Ok((view, resolved_lens))
+}
+
+fn reader_lens(args: &Args, contract: &Contract) -> lens::LensView {
+    if let Some(prepared) = args.prepared_lens.as_deref() {
+        return prepared.clone();
+    }
+    let reader = lens::reader_from_session(&args.root, &args.session, None);
+    lens::resolve(&reader, contract, args.lens, &args.root)
 }

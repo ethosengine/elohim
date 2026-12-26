@@ -909,10 +909,8 @@ pub struct Args {
     /// module tree — `Args` never crosses that boundary today. A `pub` field of a `pub(super)`
     /// type is `private_interfaces`-denied under `-D warnings`.
     lens: Option<LensLevel>,
-    /// The session's generation key, set only by [`initialize`]: `session open` already holds
-    /// the exclusive lifecycle guard and resolved it, so the reader lens reads the claim under
-    /// that guard. No flag sets it; every other operation resolves the key itself.
-    held_scope: Option<String>,
+    /// Only the session opener supplies a verified, precomputed reader lens.
+    prepared_lens: Option<Box<lens::LensView>>,
     /// Exact metadata tags a discovery must carry, repeatable. Every named tag must be present.
     pub tags: Vec<String>,
     /// Whether `--root`/`--contract` were named, so linked next actions repeat only real overrides.
@@ -972,7 +970,7 @@ impl Args {
             phase: "baseline".into(),
             footprint_lens: None,
             lens: None,
-            held_scope: None,
+            prepared_lens: None,
             tags: Vec::new(),
             root_explicit: false,
             contract_explicit: false,
@@ -1339,11 +1337,16 @@ fn take_flag(argv: &[String], flag: &str) -> Option<String> {
         .cloned()
 }
 
-/// `epr flow memory recall …`.
-/// Complete recall's own open operation for a hookless session, including its usage.
-/// The caller holds the exclusive lifecycle guard and passes the generation key it resolved
-/// (`covenant_scope`), so nothing here asks that guard for a second, shared lock.
-pub fn initialize(root: &Path, session: &str, scope: &str, executor: &str) -> FlowResult<()> {
+/// Read-only preparation. Only the generation owner may publish this continuation.
+pub(crate) struct PreparedOpen {
+    args: Args,
+    contract: Contract,
+    reader: lens::ReaderRef,
+    lens_time: std::time::Duration,
+}
+
+/// Resolve the advisory ledger evidence before taking the device guard.
+pub(crate) fn prepare_open(root: &Path, session: &str, scope: &str) -> FlowResult<PreparedOpen> {
     let argv = [
         "open",
         "--root",
@@ -1355,8 +1358,34 @@ pub fn initialize(root: &Path, session: &str, scope: &str, executor: &str) -> Fl
     ]
     .map(str::to_owned);
     let (mut args, _, _, _) = parse_args(&argv)?;
-    args.held_scope = Some(scope.to_owned());
     let contract = Contract::load(&args.contract_path)?;
+    let began = Instant::now();
+    let reader = lens::reader_from_session(root, session, Some(scope));
+    args.prepared_lens = Some(Box::new(lens::resolve(&reader, &contract, args.lens, root)));
+    Ok(PreparedOpen {
+        args,
+        contract,
+        reader,
+        lens_time: began.elapsed(),
+    })
+}
+
+/// The caller has revalidated the generation under its exclusive lifecycle guard.
+/// A changed claim must retry rather than committing another reader's lens.
+pub(crate) fn initialize(prepared: PreparedOpen, scope: &str, executor: &str) -> FlowResult<()> {
+    let PreparedOpen {
+        args,
+        contract,
+        reader,
+        lens_time,
+    } = prepared;
+    let root = &args.root;
+    let session = &args.session;
+    if lens::reader_from_session(root, session, Some(scope)) != reader {
+        return Err(refused(
+            "reader changed while opening recall; retry session open",
+        ));
+    }
     let method = contract.method_cid();
     let limit = contract
         .value
@@ -1368,7 +1397,7 @@ pub fn initialize(root: &Path, session: &str, scope: &str, executor: &str) -> Fl
     let (mut view, _) = execute(&args, &contract, &mut execution, &method)?;
     add_usage(
         &mut view["usage"],
-        &json!({"elapsed_seconds": (began.elapsed().as_secs_f64() * 1e6).round() / 1e6}),
+        &json!({"elapsed_seconds": ((lens_time + began.elapsed()).as_secs_f64() * 1e6).round() / 1e6}),
     );
     execution.charge(&view["usage"])?;
     Ok(())

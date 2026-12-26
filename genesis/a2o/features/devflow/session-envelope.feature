@@ -41,3 +41,21 @@ Feature: Each coding session keeps its leases, work claims and pinned runtime un
     Given Matthew's test device has a session pinned to one stored epr build
     When the session-start hook opens recall, and epr is rebuilt from source before the next prompt hook runs
     Then both hooks find recall under the session's envelope id and run the same pinned epr build, with the same CID
+
+  @regression @wip
+  Scenario: A slow ledger leaves the device available to another session
+    Given two agents on a throwaway device have stopped without closing their sessions
+    And both sessions used the same repository
+    When the collector waits for the repository's flow ledger after verifying release
+    Then a third session can acquire the device lifecycle lock within its five second deadline
+    When the ledger becomes available and the collector stops after writing the witnesses but before marking the sessions closed
+    And the collector runs again
+    Then both stopped sessions are closed with exactly one witness each
+    And the third session remains open
+
+  @regression @wip
+  Scenario: A landing ends its own session without closing the agent that started it
+    Given an agent on a throwaway device starts a landing with a separate hook session
+    When the landing helper releases the lane and finishes recording the result
+    Then the hook session closes and the agent's session stays open
+    And a close request naming a different session is refused
