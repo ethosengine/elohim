@@ -46,19 +46,66 @@ pub fn resource_state(resource: &Cid, events: &[FlowEvent]) -> ResourceState {
     state
 }
 
-/// Fold a single metered service from already verified receipts. The caller resolves
-/// standing at execution and supplies the stable operation CID (e.g. the draw request
-/// or a custody interval), not the transport attempt. An inconsistent replay makes
-/// the total unavailable in either order. External observations cannot discharge it.
-/// This narrower reader leaves ordinary multi-resource fulfillment unchanged.
+/// Borrowed input to the fold. The caller must verify provenance and standing.
+/// The operation identifies a request or interval across transport retries.
+/// For custody, the two checks bracket [started_at, event.occurred_at).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ServiceReceipt<'a> {
+    pub operation: Cid,
+    pub event: &'a FlowEvent,
+    pub started_at: Option<&'a str>,
+}
+
+impl<'a> ServiceReceipt<'a> {
+    pub fn delivery(operation: Cid, event: &'a FlowEvent) -> Self {
+        Self {
+            operation,
+            event,
+            started_at: None,
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, thiserror::Error)]
+pub enum MeterError {
+    #[error("invalid service commitment")]
+    InvalidCommitment,
+    #[error("service operation {operation}: {cause}")]
+    Receipt { operation: Cid, cause: MeterFault },
+}
+
+#[derive(Debug, PartialEq, thiserror::Error)]
+pub enum MeterFault {
+    #[error("conflicting replay")]
+    Conflict,
+    #[error("invalid fulfillment edge or action")]
+    InvalidService,
+    #[error("external or malformed observation")]
+    External,
+    #[error("wrong unit or invalid amount")]
+    Quantity,
+    #[error("invalid timestamp")]
+    Timestamp,
+    #[error("check outside the grant")]
+    OutsideGrant,
+    #[error("missing or empty custody interval")]
+    Interval,
+    #[error("overlapping custody intervals")]
+    Overlap,
+}
+
+/// Select evidence about this promise before checking consistency. A foreign grant,
+/// party, scope or resource cannot invalidate the selected operations. Within that
+/// set a conflicting replay invalidates the reading in either order.
 pub fn metered_service<'a>(
     promise: &Commitment,
     resource: &Cid,
-    receipts: impl IntoIterator<Item = (Cid, &'a FlowEvent)>,
-) -> Option<FulfillmentStatus> {
-    let cid = crate::atom_cid(promise).ok()?;
-    let Magnitude::Count { unit, value } = promise.resource_spec.quantity.as_ref()? else {
-        return None;
+    receipts: impl IntoIterator<Item = ServiceReceipt<'a>>,
+) -> Result<FulfillmentStatus, MeterError> {
+    use MeterError::InvalidCommitment;
+    let cid = crate::atom_cid(promise).map_err(|_| InvalidCommitment)?;
+    let Some(Magnitude::Count { unit, value }) = &promise.resource_spec.quantity else {
+        return Err(InvalidCommitment);
     };
     if promise.state != crate::CommitmentState::Active
         || promise.action != ReaVerb::DeliverService
@@ -67,51 +114,91 @@ pub fn metered_service<'a>(
         || !value.is_finite()
         || *value < 0.0
     {
-        return None;
+        return Err(InvalidCommitment);
     }
     let instant = chrono::DateTime::parse_from_rfc3339;
-    let start = promise
-        .valid_from
-        .as_deref()
-        .map(instant)
-        .transpose()
-        .ok()?;
-    let end = promise
-        .valid_until
-        .as_deref()
-        .map(instant)
-        .transpose()
-        .ok()?;
+    let parse = |date: &Option<String>| {
+        date.as_deref()
+            .map(instant)
+            .transpose()
+            .map_err(|_| InvalidCommitment)
+    };
+    let start = parse(&promise.valid_from)?;
+    let end = parse(&promise.valid_until)?;
     if start.zip(end).is_some_and(|(a, b)| a >= b) {
-        return None;
+        return Err(InvalidCommitment);
     }
+    let eligible = |at| start.is_none_or(|a| at >= a) && end.is_none_or(|b| at < b);
     let mut unique = BTreeMap::new();
-    for (operation, event) in receipts {
-        let amount = count_in_unit(&event.quantity, unit)?;
-        let at = instant(&event.occurred_at).ok()?;
-        if event.fulfills != [cid]
-            || start.is_some_and(|a| at < a)
-            || end.is_some_and(|b| at >= b)
-            || crate::external::ExternalClaim::read(&event.classified_as)
-                .ok()?
-                .is_some()
-            || event.provider != promise.provider
-            || event.receiver != promise.receiver
-            || event.in_scope_of != promise.in_scope_of
-            || event.action != promise.action
-            || event.resource != *resource
-            || !amount.is_finite()
-            || amount < 0.0
-            || unique
-                .insert(operation, event)
-                .is_some_and(|prior| prior != event)
+    for receipt in receipts {
+        let e = receipt.event;
+        if !e.fulfills.contains(&cid)
+            || e.provider != promise.provider
+            || e.receiver != promise.receiver
+            || e.in_scope_of != promise.in_scope_of
+            || e.resource != *resource
         {
-            return None;
+            continue;
+        }
+        if unique
+            .insert(receipt.operation, receipt)
+            .is_some_and(|prior| prior != receipt)
+        {
+            return Err(MeterError::Receipt {
+                operation: receipt.operation,
+                cause: MeterFault::Conflict,
+            });
         }
     }
-    let events: Vec<_> = unique.into_values().cloned().collect();
-    let total = fulfillment(&cid, promise, &events);
-    total.fulfilled_quantity.is_finite().then_some(total)
+    let mut intervals = Vec::new();
+    let mut events = Vec::with_capacity(unique.len());
+    let mut sum = 0.;
+    for (operation, receipt) in unique {
+        let reject = |cause| MeterError::Receipt { operation, cause };
+        let e = receipt.event;
+        if e.fulfills != [cid] || e.action != promise.action {
+            return Err(reject(MeterFault::InvalidService));
+        }
+        if !matches!(
+            crate::external::ExternalClaim::read(&e.classified_as),
+            Ok(None)
+        ) {
+            return Err(reject(MeterFault::External));
+        }
+        let amount =
+            count_in_unit(&e.quantity, unit).ok_or_else(|| reject(MeterFault::Quantity))?;
+        sum += amount;
+        if amount < 0. || !sum.is_finite() {
+            return Err(reject(MeterFault::Quantity));
+        }
+        let until = instant(&e.occurred_at).map_err(|_| reject(MeterFault::Timestamp))?;
+        if !eligible(until) {
+            return Err(reject(MeterFault::OutsideGrant));
+        }
+        if let Some(raw) = receipt.started_at {
+            let from = instant(raw).map_err(|_| reject(MeterFault::Timestamp))?;
+            if !eligible(from) {
+                return Err(reject(MeterFault::OutsideGrant));
+            }
+            if from >= until {
+                return Err(reject(MeterFault::Interval));
+            }
+            intervals.push((from, until, operation));
+        } else if unit == "byte-seconds" {
+            return Err(reject(MeterFault::Interval));
+        }
+        events.push(e.clone());
+    }
+    intervals.sort_unstable();
+    for pair in intervals.windows(2) {
+        if pair[1].0 < pair[0].1 {
+            return Err(MeterError::Receipt {
+                operation: pair[1].2,
+                cause: MeterFault::Overlap,
+            });
+        }
+    }
+    Ok(fulfillment(&cid, promise, &events))
 }
 
 /// Plan-vs-actual for one commitment: which events discharge it, how far along — and whether

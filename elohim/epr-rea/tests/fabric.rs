@@ -5,6 +5,7 @@
 mod concurrent_sidecars;
 
 use cid::Cid;
+use elohim_epr_rea::fold::{metered_service, MeterError, MeterFault, ServiceReceipt};
 use elohim_epr_rea::{
     atom_cid, fulfillment, resource_state, AgentRef, AlgedonicEvidence, Bound, Commitment,
     CommitmentState, FlowEvent, FlowRecord, FlowStore, FlowWalk, Intent, Magnitude,
@@ -678,7 +679,7 @@ fn sidecar_detects_tampered_lines() {
 
 #[test]
 fn metered_service_requires_consistent_scoped_receipts() {
-    use elohim_epr_rea::{fold::metered_service, ExternalClaim, SignatureStatus};
+    use elohim_epr_rea::{ExternalClaim, SignatureStatus};
     let scope = resource("capacity");
     let job = resource("compute");
     let mut grant = budget_commitment(&scope, None);
@@ -695,23 +696,24 @@ fn metered_service_requires_consistent_scoped_receipts() {
         None,
         vec![atom_cid(&grant).unwrap()],
     );
-    let fold = |item: &FlowEvent| metered_service(&grant, &job, [(op, item)]);
+    let fold =
+        |item: &FlowEvent| metered_service(&grant, &job, [ServiceReceipt::delivery(op, item)]);
     let single = fold(&e).unwrap();
     assert_eq!(single.ratio(), Some(0.5));
     assert_eq!(
-        metered_service(&grant, &job, [(op, &e), (op, &e)]),
-        Some(single)
+        metered_service(&grant, &job, [ServiceReceipt::delivery(op, &e); 2]),
+        Ok(single.clone())
     );
     let mut wrong = e.clone();
     wrong.quantity = count(5., "ci-stage-ms");
-    assert!(fold(&wrong).is_none());
+    assert!(fold(&wrong).is_err());
     for invalid in [-1., f64::INFINITY, f64::NAN] {
         wrong.quantity = count(invalid, "cpu-seconds");
-        assert!(fold(&wrong).is_none());
+        assert!(fold(&wrong).is_err());
     }
     let mut expired = e.clone();
     expired.occurred_at = "2026-07-18T12:00:01Z".into();
-    assert!(fold(&expired).is_none());
+    assert!(fold(&expired).is_err());
     let mut observation = e.clone();
     observation.classified_as = ExternalClaim::new(
         "service:jenkins",
@@ -721,10 +723,125 @@ fn metered_service_requires_consistent_scoped_receipts() {
     )
     .unwrap()
     .classify("result:success", "edge", std::iter::empty());
-    assert!(fold(&observation).is_none());
+    assert!(fold(&observation).is_err());
     let mut outside = e.clone();
     outside.in_scope_of = job;
-    assert!(fold(&outside).is_none());
+    let mut other_provider = e.clone();
+    other_provider.provider = agent("someone-else");
+    let mut other_grant = e.clone();
+    other_grant.fulfills = vec![resource("another-grant")];
+    for foreign in [&outside, &other_provider, &other_grant] {
+        assert_eq!(fold(foreign).unwrap().event_count, 0);
+        for pair in [[foreign, &e], [&e, foreign]] {
+            assert_eq!(
+                metered_service(
+                    &grant,
+                    &job,
+                    pair.map(|item| ServiceReceipt::delivery(op, item))
+                )
+                .unwrap(),
+                single
+            );
+        }
+    }
     grant.state = CommitmentState::Revoked;
-    assert!(metered_service(&grant, &job, []).is_none());
+    assert!(metered_service(&grant, &job, []).is_err());
+}
+
+#[test]
+fn custody_accepts_splits_and_refuses_overlaps_in_either_order() {
+    let job = resource("disk");
+    let mut grant = budget_commitment(&job, None);
+    grant.action = ReaVerb::DeliverService;
+    grant.receiver = agent("repo");
+    grant.valid_from = Some("2026-07-18T12:00:00Z".into());
+    grant.valid_until = Some("2026-07-18T12:01:00Z".into());
+    grant.resource_spec.quantity = Some(count(15., "byte-seconds"));
+    let make = |seconds, end: &str| {
+        let mut e = event(
+            grant.action,
+            &job,
+            count(seconds, "byte-seconds"),
+            &job,
+            None,
+            vec![atom_cid(&grant).unwrap()],
+        );
+        e.occurred_at = end.into();
+        e
+    };
+    let ten = make(10., "2026-07-18T12:00:10Z");
+    let five = make(5., "2026-07-18T12:00:15Z");
+    let whole = make(15., "2026-07-18T12:00:15Z");
+    let shifted = make(10., "2026-07-18T12:00:15Z");
+    let first = ServiceReceipt {
+        operation: resource("first"),
+        event: &ten,
+        started_at: grant.valid_from.as_deref(),
+    };
+    let next = ServiceReceipt {
+        operation: resource("next"),
+        event: &five,
+        started_at: Some("2026-07-18T14:00:10+02:00"),
+    };
+    let extension = ServiceReceipt {
+        operation: resource("whole"),
+        event: &whole,
+        ..first
+    };
+    let partial = ServiceReceipt {
+        operation: resource("partial"),
+        event: &shifted,
+        started_at: Some("2026-07-18T12:00:05Z"),
+    };
+    let total = metered_service(&grant, &job, [extension])
+        .unwrap()
+        .fulfilled_quantity;
+    assert_eq!(total, 15.);
+    for pair in [[first, next], [next, first]] {
+        assert_eq!(
+            metered_service(&grant, &job, pair)
+                .unwrap()
+                .fulfilled_quantity,
+            total
+        );
+    }
+    for overlap in [
+        partial,
+        extension,
+        ServiceReceipt {
+            operation: resource("duplicate"),
+            ..first
+        },
+    ] {
+        for pair in [[first, overlap], [overlap, first]] {
+            assert!(matches!(
+                metered_service(&grant, &job, pair),
+                Err(MeterError::Receipt {
+                    cause: MeterFault::Overlap,
+                    ..
+                })
+            ));
+        }
+    }
+    for (started_at, cause) in [
+        (Some("2026-07-18T11:59:59Z"), MeterFault::OutsideGrant),
+        (Some("2026-07-18T12:00:10Z"), MeterFault::Interval),
+        (None, MeterFault::Interval),
+        (Some("bad"), MeterFault::Timestamp),
+    ] {
+        assert_eq!(
+            metered_service(
+                &grant,
+                &job,
+                [ServiceReceipt {
+                    started_at,
+                    ..first
+                }]
+            ),
+            Err(MeterError::Receipt {
+                operation: first.operation,
+                cause
+            })
+        );
+    }
 }
