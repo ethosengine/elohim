@@ -704,6 +704,57 @@ The wider acceptance cases in `genesis/a2o/features/storage/artifact-custody.fea
 `@wip`. They extend the observation in resiliency chapter 7 and the policy check in chapter 12.
 The existing household result for `blob-durability` cannot close these new stations.
 
+- [ ] **Commons-mirror** — A third party can reconstruct the REA valueflow for a bounded service on the commons (serves sprint-lands-each-closure-once)
+
+**What did the network deliver during the agreement?** Give an authorized counterparty
+enough evidence to answer independently. Rehearse with a GitHub maintainer who needs a
+second way to recover a release. Use a disposable origin and a bounded grant covering only
+redistributable material. The same reading should work for any compute primitive whose
+unit, measurement method and completion rule the parties can identify. Leave pricing,
+invoicing and settlement to the external agreement. No balance or payment changes here.
+
+1. Name the authoritative refs. Import the reachable Git objects, pinned submodules,
+   large-file payloads, declared inputs and outputs. Report gaps separately for a binary
+   download, a source restore and a reproducible build. Use repository operations for
+   history, the native store for bytes and Rakia for the plan of a requested build.
+2. Stop the origin. A cold reader verifies the revision, dependencies and release CID.
+   Report the actual backing under `blob-durability/Independent-restore`. On reconnection
+   preserve both tips of a divergent ref and pause its replication for reconciliation.
+   The maintainer keeps authority here. For Elohim's own repository test the reverse
+   direction separately under F3, with the native head and a fast-forward GitHub mirror.
+3. Replay the evidence below from each side. Compare totals and explain each difference
+   by its supporting event or missing observation. No access to private fixture rosters,
+   unrelated reader histories or a billing system should be needed.
+
+**Fold at the network edge.** Use the existing Shefa EconomicEvent vocabulary. Resolve
+the agreement and version through realizationOf and the promised work through fulfills.
+Group inputs and outputs by process. Preserve the event identity, action, resource or
+specification, provider and receiver, accountable operator at the time, scope, grant,
+timestamp and duration, quantity and unit, method version, result and supporting evidence.
+Keep effort separate from delivered quantity. Record the evidence cutoff for each reading.
+Treat missing links as unresolved. The native draw alone cannot supply all these facts.
+
+| Primitive | Evidence to reconcile | What stays separate |
+| --- | --- | --- |
+| Retention | Integrate verified covered bytes over time in byte-seconds by agreed redundancy class. Union overlapping observations of the same copy. | Promised coverage, gaps, browser caches and incidental copies. |
+| Transfer | Match served bytes to verified receipt of the requested content under one delivery identity. | A partial attempt consumes capacity. A local hit adds zero remote bytes. |
+| Execution | Link measured effort such as CPU-seconds to the requested method, inputs, actual run and output. | A Rakia plan or reused output adds zero executions. Failed effort can still be measured. |
+
+Use UTC windows including the start and excluding the end. Intersect duration evidence with
+the window and grant. Split variable usage only where measurements support it. Assign a
+completion once at its observed time. Keep out-of-scope work visible to the operator.
+Match both observations of one act once, including retries of the same receipt. A second
+delivery of the same CID has its own identity. Apply linked corrections as of the cutoff
+and preserve the earlier reading. Keep disputed, incomplete and unmeasured quantities apart
+from accepted fulfillment. At a fixed cutoff adjacent windows must reconcile to their union.
+
+Return quantities per primitive and unit, remaining commitments and exceptions with their
+evidence references. Carry the operator and commons attribution under the applicable rule
+once, leaving an unknown split pending. A modeled share stays in its exercise. Actual
+resource use still counts against the operator's limits. This is a private derived reading
+over existing evidence with zero additional public heads. It demonstrates what an external
+party could reconcile. It cannot by itself establish liquidity.
+
 One station stands beside it since 2026-12-22. It needs no DNA change and comes before F6.
 
 - [x] **F6-signer-read** — the key that signed a build record is read as one device's, as claimed by more than one, or as nobody's (serves build-earns-reach-by-attestation)

@@ -112,16 +112,27 @@ Feature: Shared artifacts keep their reach, safety, and consent promises
     Then a reader with empty stores can discover and verify the whole release from either household alone
     And the head stays fixed while a missing replica is repaired
 
-  Scenario: A GitHub project buys a mirror service without buying a new build
-    Given a maintainer has authorized mirroring a pinned public revision and its release on Elohim
-    And both parties have agreed on storage, transfer and build rates, a limit and a commons share
-    When a clean client restores the pinned revision and release from Elohim with GitHub offline
-    Then the client can verify the revision and output against the maintainer's published references
-    And the receipt shows the agreed retention interval and measured delivery units
-    And no build is charged for reusing an existing output
-    And the operator and commons allocations sum to the one accepted charge
+  Scenario: A maintainer reconciles a mirror restore against one service commitment
+    Given a GitHub maintainer authorizes a pinned public revision and release on Elohim
+    And the agreement identifies the provider, receiver, commitment, process and measurement rules
+    When a cold client restores the revision and release with GitHub offline
+    Then the client verifies both against the maintainer's published references
+    And the maintainer can trace the accepted bytes to one delivery and its accountable steward
+    And the serving observation, receiving observation and replayed receipt count once together
+    And reusing the output records no new build execution
     When a second read is served entirely by the client's local cache
-    Then there is no additional remote transfer or build charge
+    Then the remote delivery total stays unchanged
+
+  Scenario: Both parties can reproduce adjacent service windows from the same evidence
+    Given one verified copy of 100 bytes is covered from 09:55 to 10:05 UTC on the same day
+    And a verified delivery of 100 bytes completes at 10:00 UTC
+    When both parties fold the evidence at the same cutoff for the two hours starting at 09:00 UTC
+    Then each hour contains 30000 byte-seconds of retention
+    And the first hour contains zero delivered bytes and the second contains 100
+    And the combined window contains 60000 byte-seconds and 100 delivered bytes
+    When a later correction disputes the receipt
+    Then the new reading lists the 100 bytes as disputed and excludes them from accepted delivery
+    And replay at the original cutoff still reproduces the original totals
 
   Scenario: Trusted reach admits an election only under its versioned custody policy
     Given Matthew proposes "Trusted build" as a release at reach "Trusted"
