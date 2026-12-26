@@ -1,12 +1,12 @@
 ---
 epr-stations-version: 1
 habit: doorway-failover
-version: 4
+version: 5
 ---
 
 - **Naming-design** — A doorway operator and a client agree on how a signed membership record reaches the address list
 
-  Verify: Before enabling the relay, resolve the roadmap A3 prerequisite with evidence of ordered conductor retries or a recorded sequencing ruling. Run the P2P design gate. Trace the signed DoorwayRegistration endpoint link, beacon, resolver and client together. Record who can publish, how the client bootstraps without the registrar and how it rejects an unauthorized replacement.
+  Verify: Before starting design, resolve the roadmap A3 prerequisite with evidence of ordered conductor retries or a recorded sequencing ruling. Run the P2P design gate. Trace the signed DoorwayRegistration endpoint link, beacon, resolver and client together. Record who can publish, how the client bootstraps without the registrar and how it rejects an unauthorized replacement.
 
 - **Naming-authority** — A client can establish which signer may name members of a doorway set
 
@@ -14,15 +14,21 @@ version: 4
 
   Verify: Trace a registration from its trusted root to the signed endpoint list. Exercise valid rotation, expiry, an older serial and an unrelated beacon key. Only current authorized membership may direct a credentialed request.
 
-- **Naming-relay** — A deployed doorway can serve signed Pkarr packets whenever the doorway itself is available
+- **Naming-deployment** — An operator can show which deployment serves the signed relay route
 
   After: Naming-design
 
-  Verify: Enable DOORWAY_PKARR_RESOLVER_ENABLED in the reconciled orchestrator manifest. Prove signed write and read on doorway.elohim.host. For gate #10 compare one week of external relay probes with doorway uptime. Distinguish an enabled cache miss from a disabled route throughout the week. Both return 404, so require the expected response body and a disabled negative control. Any additional outage fails the gate. Report missing samples as gaps in the evidence.
+  Verify: Enable DOORWAY_PKARR_RESOLVER_ENABLED in the reconciled orchestrator manifest. Prove signed write and read on doorway.elohim.host. Record revision and start time for both the external availability window and the fresh hub test. A patch outside the deployment path is insufficient.
+
+- **Naming-relay** — A deployed doorway can serve signed Pkarr packets whenever the doorway itself is available
+
+  After: Naming-deployment
+
+  Verify: For gate #10 compare one week of external relay probes with doorway uptime. Distinguish an enabled cache miss from a disabled route throughout the week. Both return 404, so require the expected response body and a disabled negative control. Any additional outage fails the gate. Report missing samples as gaps in the evidence.
 
 - **Naming-resolvers** — A new hub can discover a peer using only the operator’s doorway resolver
 
-  After: Naming-design
+  After: Naming-deployment
 
   Verify: Use the reconciled relay deployment from the start of the soak. Configure a fresh hub with only doorway.elohim.host/pkarr in discovery_resolvers. Resolve a peer and verify from observed queries that n0 was never contacted. Remove the chosen resolver and check that no undeclared fallback masks failure. Preserve the operator’s ability to opt into n0.
 
@@ -48,4 +54,4 @@ version: 4
 
   After: Naming-continuity, Naming-relay, Naming-resolvers
 
-  Verify: Correlate the deployment revision with the gate #10 record and repeat the continuity check against that revision under both DNS outage and a hostile registrar response. Reject redirected credentials and verify the expected lesson head. Account for resolver discovery, certificate validation and any remaining dependence on the provider.
+  Verify: Correlate the deployment revision with the gate #10 record and repeat the continuity check against that revision under both DNS outage and a hostile registrar response. Withhold credentials from unauthorized destinations and verify the expected lesson head. Account for resolver discovery, certificate validation and any remaining dependence on the provider.
