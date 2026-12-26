@@ -116,10 +116,7 @@ fn take_away(entries: ReadDir, landing: &Value) -> std::io::Result<()> {
             said => said?,
         };
         if serde_json::from_slice::<Value>(&said).is_ok_and(|said| said["landing"] == *landing) {
-            match std::fs::remove_file(&path) {
-                Err(error) if error.kind() != ErrorKind::NotFound => return Err(error),
-                _ => {}
-            }
+            unlink(&path)?;
         }
     }
     Ok(())
@@ -136,9 +133,17 @@ fn make(place: &Path) -> std::io::Result<()> {
 }
 
 fn remove(path: &Path) -> std::io::Result<()> {
-    std::fs::remove_file(path)?;
+    unlink(path)?;
     path.parent()
         .map_or(Ok(()), |place| File::open(place)?.sync_all())
+}
+
+/// One that another run of the same landing took away is gone too.
+fn unlink(path: &Path) -> std::io::Result<()> {
+    match std::fs::remove_file(path) {
+        Err(error) if error.kind() != ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
+    }
 }
 
 /// This process, so that nobody takes a later one with its number for it. What cannot be read is `null`.
@@ -201,12 +206,14 @@ mod tests {
         word.stay();
         let log = dir.path().join("flows.jsonl");
         // This one can be opened and read, and not be synced.
-        word.close(Path::new("/proc/version")).unwrap_err();
+        let unsynced = Path::new("/proc/version");
+        close(unsynced, &place, &one).unwrap_err();
         assert_eq!(left(&place).len(), 4, "no record is on disk yet");
 
         std::fs::write(&log, "").unwrap();
         close(&log, &place, &one).unwrap();
         assert_eq!(left(&place), [other]);
+        word.withdraw().unwrap();
     }
 
     #[test]
