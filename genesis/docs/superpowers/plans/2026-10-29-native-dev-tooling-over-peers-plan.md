@@ -967,6 +967,8 @@ State, 2026-12-22: designed and ruled on 2026-12-18 except its question 7, which
 
 State, 2026-12-23: the larger part is deferred out of this epic at the steward's word: "If it's a good idea, yes not forget to get to it, let's make sure we capture what work's in flight on that so it's easy to pick back up and finish when' all it's prereqs are complete", then "but yes we can defer it for now". The shadow and the tightening of today's fence still finish. The station stays declared and waits for F1r-long-gates; everything needed to resume is in `2026-12-23-fence-scope-build-plan.md`.
 
+State, 2026-12-26: back in this epic and open. The native check, the hook's ask, the shadow that needs its answer and the count are written; the live rule is not, and no value `on` exists. Told that the saving is small, the steward answered: "keep the finished work on it's branch, not worth it now, but do what you need to do and come back to it, anytime yo uget stuck waiting.. eventually the cost of finishing it is going to be cheaper than not, and that's what we want to do deliver completion of this epic." That is a word to finish, not a ruling on the live rule: the six questions in `2026-12-23-fence-scope-build-plan.md` are still the steward's.
+
 Eight stations from the change-detection reading of 2026-11-23. The steward asked that day for
 "the right designs" on change detection to be taken "to our plans and specs so we pickup those
 atomic wins to harvest more re-use over our artifacts". The design, its evidence and each
