@@ -6,7 +6,7 @@ version: 5
 
 - **Naming-design** — A doorway operator and a client agree on how a signed membership record reaches the address list
 
-  Verify: Before starting design, resolve the roadmap A3 prerequisite with evidence of ordered conductor retries or a recorded sequencing ruling. Run the P2P design gate. Trace the signed DoorwayRegistration endpoint link, beacon, resolver and client together. Record who can publish, how the client bootstraps without the registrar and how it rejects an unauthorized replacement.
+  Verify: Before starting design, resolve the roadmap A3 prerequisite with evidence of ordered conductor retries or a recorded sequencing ruling. Run the P2P design gate. Trace the signed DoorwayRegistration endpoint link, beacon publisher, relay, iroh discovery hook and client together. Record who can publish, how the client bootstraps without the registrar and how it rejects an unauthorized replacement.
 
 - **Naming-authority** — A client can establish which signer may name members of a doorway set
 

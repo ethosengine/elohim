@@ -2604,10 +2604,10 @@ habits:
       - "epr flow planning --on genesis/docs/superpowers/plans/2026-12-26-doorway-naming-plan.md --limit 2 --json"
       - "just gate eprfs (flow_station_lineage, flow_backlog and planning projection tests)"
     evidence: >
-      DELTA 2026-12-26c: EPR recorded Doorway-naming as fulfilled with concerns. One of two peer heads disclosed fresh complete evidence on this read. All six product stations remain open. The scoped scenario, 191 CLI integration tests and two planning unit tests passed.
-    evidence-fingerprint: sha256:8d7951418b99dcc7
-    evidence-bytes: 852
-    evidence-entries: 3
+      DELTA 2026-12-26d: the two-way doorway review recovered A3, a shared deployment and operator-only discovery. Two A2O scenarios passed (12 steps). Two empty-ledger reads returned nine stations and ten edges. Removing the resolver prerequisite changed only the cutover dependencies. Authoring replay and independent acceptance remain open.
+    evidence-fingerprint: sha256:d7b618d23fd01e33
+    evidence-bytes: 1190
+    evidence-entries: 4
     guard: >
       Keep evidence and authority separate. A declaration, a historical tick and a peer report
       each tell a reader something different. Publishing a planning repair grants no product acceptance.

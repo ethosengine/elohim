@@ -1,7 +1,7 @@
 ---
 epr-stations-version: 1
 habit: planning-converges
-version: 2
+version: 3
 ---
 
 - **Inventory** — The planner can find legacy surfaces and report omissions
@@ -34,9 +34,15 @@ version: 2
 
   Verify: A fresh reader finds the source of authority, both independent starting points, the cutover proof and the missing client journey. The broader utility-plane request remains open.
 
-- **Generalization** — An unrelated feature and a contested historical claim can each be reconciled independently
+- **Fidelity** — A reader can account for each original concern and explain the order of the surviving work
 
   After: Doorway-naming
+
+  Verify: Compare the original sources with the governed result in both directions. Trace duplicates, partial subsumption, residual asks and any authorized retirement. Remove a prerequisite and try a misleading positive signal. Check the handoffs, parallel branches and joint proof without importing adjacent work. Report missing evidence or authority and repeat unchanged before generalizing.
+
+- **Generalization** — An unrelated feature and a contested historical claim can each be reconciled independently
+
+  After: Fidelity
 
   Verify: Select the highest priority feature outside doorway and then a disputed historical outcome. Recheck current evidence. Leave any disputed mapping with its decision maker and show that the next feature can proceed.
 

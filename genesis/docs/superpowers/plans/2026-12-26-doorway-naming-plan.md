@@ -68,8 +68,9 @@ These tests cover configured and registered addresses. The Pkarr journey still n
 ## How the original work fits together
 
 The first pass at 4958dba055 treated authority and relay availability as independent starts.
-The August roadmap and May resolver plan share a deployment prerequisite. A5 needs one
-deployment record for both tests. It also needs the A3 handoff before design. A3 remains
+The May task 7 test uses an in-process relay. For A5 we choose one deployed revision and one
+deployment record for both checks. This adds a field test to the original local test.
+The roadmap also requires the A3 handoff before design. A3 remains
 external. Until the conductor team supplies evidence or the steward changes the order,
 Naming-design has an unresolved prerequisite even if EPR shows it as available.
 

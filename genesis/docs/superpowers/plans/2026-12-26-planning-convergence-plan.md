@@ -14,7 +14,7 @@ cites: []
 
 An **epic** is a story about the purpose of the protocol. A **flow** is a bounded view of related work from the EPR a participant has opened. Two peers can read the same plan and have different evidence. The plan identifies the work. Each device can speak for the records it holds.
 
-Start with the planning-convergence skill and the planning-steward agent. The first vertical is doorway naming. Its six product stations belong to doorway-failover. This campaign owns the work of reconciling their plan. A reader should be able to find a requirement without taking on every feature that shares a dependency.
+Start with the planning-convergence skill and the planning-steward agent. The first vertical is doorway naming. Its nine product stations belong to doorway-failover. This campaign owns the work of reconciling their plan. A reader should be able to find a requirement without taking on every feature that shares a dependency.
 
 ## Read one flow
 
@@ -38,9 +38,29 @@ Use `epr flow stations --sprint --on <plan>` for evidence and `epr flow context 
 
 - [x] **Doorway-naming** — A new participant can distinguish the implemented relay from the outstanding discovery journey (serves planning-converges)
 
+- [ ] **Fidelity** — A reader can account for each original concern and explain the order of the surviving work (serves planning-converges)
+
 - [ ] **Generalization** — An unrelated feature and a contested historical claim can each be reconciled independently (serves planning-converges)
 
 - [ ] **Maintenance** — New planning drift is visible after the initial population has been reviewed (serves planning-converges)
+
+## Compare meaning and order before repeating
+
+Use the original sources at the base revision as A. Have a reader reconstruct their promises
+before seeing B, the governed result. Compare both ways in the existing report. Each concern
+needs a surviving address or a reasoned decision. A duplicate can share a station. A broader
+station can absorb only the conditions it actually verifies. Keep the remainder as a distinct
+task, backlog intent or open decision. Retire work only on evidence and authority.
+
+Test the order by asking what fails if a predecessor is missing. The doorway pilot at
+4958dba055 passed its reader check but omitted the A3 prerequisite and resolver choice.
+The revised plan shares one deployment between two independent checks. Its final station
+needs both results and the client journey. The external A3 decision remains visible in
+the design check. EPR only computes ordering within the habit.
+
+Before generalizing, challenge one misleading positive result, inspect a missing edge,
+and repeat the pass without changing its inputs. A repeated read alone cannot prove
+that a second authoring pass would make no changes.
 
 ## Decide when to stop
 
