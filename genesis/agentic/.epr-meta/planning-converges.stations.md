@@ -1,0 +1,47 @@
+---
+epr-stations-version: 1
+habit: planning-converges
+version: 2
+---
+
+- **Inventory** — The planner can find legacy surfaces and report omissions
+
+  Verify: Compare the paged inventory with the placement denominator. Account separately for backlog rows, held work, memory, timelines and handoffs outside that denominator.
+
+- **Satisfaction** — Only product work explicitly linked to an ask can discharge it
+
+  Verify: Read a version-one declaration unchanged. Link a product station to a row and claim it. Check that a planning repair cannot answer that row.
+
+- **Placement** — The reader can distinguish unplaced needs from work with a governing habit
+
+  After: Satisfaction
+
+  Verify: Compare file and row addresses in the backlog read. A parent file's habit cannot silently answer every row. Keep ambiguities for a steward.
+
+- **Coverage** — The reader can distinguish capture, declared work and evidence on one flow
+
+  After: Inventory, Placement
+
+  Verify: Read consecutive pages. Adding a sibling feature changes no membership. Check that a missing peer cannot establish local acceptance.
+
+- **Ceremony** — A successor can resume the authorized feature without repeating completed effects
+
+  Verify: Stop a bounded shift after a recorded act. Reopen its brief, revalidate the source and native commitment, and resume without a second claim.
+
+- **Doorway-naming** — A new participant can distinguish the implemented relay from the outstanding discovery journey
+
+  After: Coverage, Ceremony
+
+  Verify: A fresh reader finds the source of authority, both independent starting points, the cutover proof and the missing client journey. The broader utility-plane request remains open.
+
+- **Generalization** — An unrelated feature and a contested historical claim can each be reconciled independently
+
+  After: Doorway-naming
+
+  Verify: Select the highest priority feature outside doorway and then a disputed historical outcome. Recheck current evidence. Leave any disputed mapping with its decision maker and show that the next feature can proceed.
+
+- **Maintenance** — New planning drift is visible after the initial population has been reviewed
+
+  After: Generalization
+
+  Verify: Compare the same population at two revisions, including newly introduced and removed items. A second unchanged pass writes nothing. Report unresolved rulings and missing evidence separately.

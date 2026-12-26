@@ -1,0 +1,25 @@
+---
+epr-habit-version: 1
+id: planning-converges
+invariant: >
+  A participant can follow a feature from its purpose and outstanding needs to the
+  stations that serve it. The first read is bounded. It distinguishes local evidence
+  from household reports and leaves related flows available to follow separately.
+  Reconciling the plan never establishes delivery of the feature.
+status: red
+active: false
+checks:
+  - "a2o @concern:planning-converges (genesis/a2o/features/devflow/planning-convergence.feature)"
+  - "epr flow planning --on genesis/docs/superpowers/plans/2026-12-26-doorway-naming-plan.md --limit 2 --json"
+  - "just gate eprfs (flow_station_lineage, flow_backlog and planning projection tests)"
+guard: >
+  Keep evidence and authority separate. A declaration, a historical tick and a peer report
+  each tell a reader something different. Publishing a planning repair grants no product acceptance.
+refs:
+  - "genesis/docs/superpowers/plans/2026-12-26-planning-convergence-plan.md"
+retire-when: >
+  The normal planning and arrival checks enforce the same bounded reads, historical
+  reconciliation and prevention of false delivery without a separate campaign.
+---
+DELTA 2026-12-26: the doorway naming pilot resolves six stations with five dependencies and no scope issues in the scoped sprint read. Independent acceptance and broader convergence remain open.
+DELTA 2026-12-26b: the local CLI read 547 documents, 543 captured and 37 with declared stations. The doorway page passed all six A2O steps. Blind reading took two rounds (correctness, interpretability, preference counts 0/1/0 then 0/0/0). The page now promises exactly two stations in the example. The shift suite passed 82 tests. A full historical pass and appointed acceptance remain open.
