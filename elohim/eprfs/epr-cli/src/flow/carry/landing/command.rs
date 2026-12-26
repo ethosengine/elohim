@@ -473,9 +473,7 @@ impl ForgeTip {
         let root = read_fold(root)?.root;
         let (tip, state) = away::read_forge(&root, &git_ref, &stamp(Utc::now()))
             .map_err(FlowError::Unavailable)?;
-        let (here, forge_has_it) = tip
-            .as_deref()
-            .map_or((None, None), |tip| away::beside(&root, &git_ref, tip));
+        let (here, forge_has_it) = away::beside(&root, &git_ref, tip.as_deref());
         Ok(Self {
             git_ref,
             tip,

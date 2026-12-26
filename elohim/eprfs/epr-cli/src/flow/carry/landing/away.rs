@@ -142,16 +142,23 @@ pub(super) fn read_forge(
 }
 
 /// The commit that `git_ref` is at here, and whether `tip`, which the forge just said it is at, contains it.
-/// What cannot be told is `None`, as it is for a tip that was not fetched here.
-pub(super) fn beside(root: &Path, git_ref: &str, tip: &str) -> (Option<String>, Option<bool>) {
+/// What cannot be told is `None`, as it is for a tip that was not fetched here or a commit that is lost here.
+pub(super) fn beside(
+    root: &Path,
+    git_ref: &str,
+    tip: Option<&str>,
+) -> (Option<String>, Option<bool>) {
     let Ok(repo) = Repo::calm(root) else {
         return (None, None);
     };
     let Some(here) = repo.tip_of(git_ref) else {
         return (None, None);
     };
-    let outside = repo.outside(tip, &BTreeSet::from([here.clone()]));
-    (Some(here), outside.ok().map(|why| why.is_none()))
+    let has_it = tip
+        .filter(|_| repo.is_here(&here) == Ok(true))
+        .and_then(|tip| repo.outside(tip, &BTreeSet::from([here.clone()])).ok())
+        .map(|why| why.is_none());
+    (Some(here), has_it)
 }
 
 /// [`read_forge`] for a landing that goes on without the forge: why it gave not one word now, and an error when
@@ -780,7 +787,7 @@ mod tests {
         let one = world.commit(&[], "one");
         let two = world.commit(&[&one], "two");
         let aside = world.commit(&[&one], "aside");
-        let ask = |tip: &str| beside(&world.root(), DEV, tip);
+        let ask = |tip: &str| beside(&world.root(), DEV, Some(tip));
         assert_eq!(ask(&one), (None, None), "there is no such ref here");
         for (here, tip, has) in [
             (&one, &one, Some(true)),
@@ -792,6 +799,11 @@ mod tests {
             world.run(&["update-ref", DEV, here]);
             assert_eq!(ask(tip), (Some(here.clone()), has), "{here} {tip}");
         }
+        let no_ref_there = beside(&world.root(), DEV, None);
+        assert_eq!(no_ref_there, (Some(one.clone()), None));
+        let lost = "1".repeat(40);
+        std::fs::write(world.common().join(DEV), format!("{lost}\n")).unwrap();
+        assert_eq!(ask(&one), (Some(lost), None));
     }
 
     #[test]
