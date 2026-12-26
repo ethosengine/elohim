@@ -2708,6 +2708,8 @@ class CarryUnderGrantTest(CarryWatchFixture):
     def setUp(self):
         super().setUp()
         self.halts = [self.CLEAR]
+        self.pauses = []  # what the watcher slept, on the fixture clock
+        W["cmd_carry"].__globals__["time"].sleep = self.pauses.append
         self.moorings = []
         self.set_policy({"berth": {"carry": {"acknowledge": "grant"}}})
 
@@ -2898,20 +2900,24 @@ class CarryUnderGrantTest(CarryWatchFixture):
                 _code, lines = self.run_watch()
                 self.assertEqual(len(self.published()), 1, lines)
 
-    def test_an_unknown_answer_is_asked_again_twice_and_a_halt_never(self):
+    def test_an_unknown_answer_is_asked_again_after_a_pause_and_a_halt_never(self):
         # Live, 2026-12-25: 2 of 15 reads answered `unknown` because a peer's head arrived during the
-        # read ("ask again"). One such answer must not throw a finished gate's result away.
+        # read ("ask again"). One such answer must not throw a finished gate's result away. Live,
+        # 2026-12-26: three asks without a pause gave up while a sibling had yet to confirm its latest record.
         moved = (1, json.dumps({"answer": "unknown", "halts": [], "unknown": [
             {"device": None, "cause": "a head was heard or folded while this was read; ask again"}]}), "")
         self.halts = [self.CLEAR, self.CLEAR, moved, moved, self.CLEAR]
         _code, lines = self.run_watch()
         self.assertEqual((len(self.published()), len(self.epr_calls("flow", "halts"))), (1, 5), lines)
-        for name, replies, asked in (("unknown throughout", [moved], 3), ("halted", [self.HALTED], 1),
+        self.assertEqual(self.pauses, [5, 5])
+        for name, replies, asked in (("unknown throughout", [moved], 6), ("halted", [self.HALTED], 1),
                                      ("halted when asked again", [moved, self.HALTED], 2)):
             with self.subTest(case=name):
                 self.reset()
+                self.pauses.clear()
                 self.halts = list(replies)
                 _code, lines = self.run_watch()
+                self.assertEqual(self.pauses, [5] * (asked - 1), lines)
                 self.assertEqual((self.granted_claims(), self.gates()), ([], []), lines)
                 self.assertEqual(len(self.epr_calls("flow", "halts")), asked, lines)
 
