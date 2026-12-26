@@ -123,8 +123,34 @@ Feature: Shared artifacts keep their reach, safety, and consent promises
     When a second read is served entirely by the client's local cache
     Then the remote delivery total stays unchanged
 
+  Scenario Outline: Either party can issue the same unpriced bill of sale
+    Given a contract for object delivery to <receiver> with a named commitment and process
+    And the fetching device has verified authority to act for that receiver
+    And both parties have the same authorized evidence, contract window, cutoff and fold version
+    When the operator and receiver independently compute the bill of sale in opposite event orders
+    Then the ordered lines agree on the object CID, responsible steward, receiver and commitment
+    And the process, accepted bytes, exceptions, evidence references and totals match
+    And the bill contains no fiat amount, token amount or implied zero price
+    And a missing receiver acknowledgment leaves mutual acceptance pending
+    When both parties acknowledge the same report
+    Then each can verify both acknowledgments without recording payment
+
+    Examples:
+      | receiver                            |
+      | the network using its own compute   |
+      | another steward on the peer network |
+      | a GitHub project using a mirror     |
+
+  Scenario: A local serving observation alone leaves a contract line pending
+    Given a serving device recorded a completed draw with a requester, object CID and byte count
+    But the observation has no verified link to a contract commitment or receiver receipt
+    When the operator prepares the bill of sale
+    Then the bytes remain visible as operator usage with the missing links identified
+    And the draw adds no accepted delivery to the contract
+
   Scenario: Both parties can reproduce adjacent service windows from the same evidence
     Given one verified copy of 100 bytes is covered from 09:55 to 10:05 UTC on the same day
+    And possession checks at 09:55, 10:00 and 10:05 fall inside the active grant
     And a verified delivery of 100 bytes completes at 10:00 UTC
     When both parties fold the evidence at the same cutoff for the two hours starting at 09:00 UTC
     Then each hour contains 30000 byte-seconds of retention

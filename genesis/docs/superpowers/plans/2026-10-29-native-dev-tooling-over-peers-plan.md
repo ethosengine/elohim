@@ -706,12 +706,58 @@ The existing household result for `blob-durability` cannot close these new stati
 
 - [ ] **Commons-mirror** — A third party can reconstruct the REA valueflow for a bounded service on the commons (serves sprint-lands-each-closure-once)
 
-**What did the network deliver during the agreement?** Give an authorized counterparty
-enough evidence to answer independently. Rehearse with a GitHub maintainer who needs a
-second way to recover a release. Use a disposable origin and a bounded grant covering only
-redistributable material. The same reading should work for any compute primitive whose
-unit, measurement method and completion rule the parties can identify. Leave pricing,
-invoicing and settlement to the external agreement. No balance or payment changes here.
+**Start with our own compute.** A bill of sale is one aggregate view of the network's
+REA events. For a single build, ask what the network executed, retained and served for
+itself. Resolve each obligation against its own commitment. A second use of the result
+can add a delivery without adding an execution. Run the same reading between peers,
+then for a GitHub project using the commons as an artifact mirror. A gateway must show
+its delegation. Identify the contracting receiver separately from the fetching device.
+Keep one calculation across transports. The terms can express a price in resources.
+Leave fiat amounts and token amounts outside this view.
+
+**Reciprocal service.** Read the bill of sale or settlement (BOS) in both directions.
+If A promises B ten CPU-seconds and B promises A 60,000 byte-seconds of retention,
+five CPU-seconds and all the retention leave A owing five CPU-seconds and B owing
+no retention. Show both commitments and their evidence. Only the parties' agreement
+can specify exchange terms. No global conversion or net scalar follows from this fold.
+
+Keep available stock, reserved capacity, measured use and accepted service distinct.
+A 100-byte allocation held for 600 seconds uses 60,000 byte-seconds. Releasing it
+restores capacity and preserves the historical use. Report bandwidth as a rate and
+transfer as bytes. Keep elapsed time, CPU time and accelerator time distinct. A generic
+compute total must not duplicate its component measurements. Show failed work in
+operator usage even when a promise remains open. Leave unmeasured quantities unknown.
+
+Use the same questions inside an exercise. Scope reciprocal fixture promises to that
+exercise and show their modeled status. Only authorized real commitments can bind the
+responsible stewards. At an external boundary the parties can reference the agreed BOS
+in a separate fiat contract without changing the underlying observations.
+
+**Reuse the pantry fold.** The stewarded pantry rehearsal at `947d7b545175` provides
+`elohim/epr-rea/src/fold.rs::metered_service`. Supply verified service receipts and
+the commitment version active at service time. Verify provenance, standing, process,
+quantity, unit and grant history upstream. Check the provider's operations across grants
+before slicing by window. A conflicting retry refuses the total. Report incomplete
+history as a gap. Never promote a local Use or an external claim to DeliverService.
+Derive report lines from the fold by commitment and resource. Do not write the totals
+back as events. For example, five observed CPU-seconds against a promise of ten leave
+five outstanding. Wall time alone cannot establish CPU use.
+
+**Fixture reading, 26 December 2026.** The same fold ran separately for network use,
+a peer and a mirror with supplied evidence. These are alternative runs, never additive.
+Each run used an active grant spanning both hours, a custody check at 10:00 and a
+transfer completing exactly then. Reversing and replaying receipts preserved totals.
+Conflicting copies of one operation were refused. An unrelated local Use of 100 bytes
+contributed zero accepted delivery. No live meter, signature or external service was used.
+
+| Commitment | 09:00–10:00 UTC | 10:00–11:00 UTC | Whole window | Outstanding |
+| --- | ---: | ---: | ---: | ---: |
+| Execution, 10 CPU-seconds | 5 | 0 | 5 | 5 |
+| Retention, 60,000 byte-seconds | 30,000 | 30,000 | 60,000 | 0 |
+| Delivery, 100 bytes | 0 | 100 | 100 | 0 |
+
+**Apply the same lens to a mirror.** Use a disposable origin and a bounded grant covering
+only redistributable material.
 
 1. Name the authoritative refs. Import the reachable Git objects, pinned submodules,
    large-file payloads, declared inputs and outputs. Report gaps separately for a binary
@@ -726,7 +772,7 @@ invoicing and settlement to the external agreement. No balance or payment change
    by its supporting event or missing observation. No access to private fixture rosters,
    unrelated reader histories or a billing system should be needed.
 
-**Fold at the network edge.** Use the existing Shefa EconomicEvent vocabulary. Resolve
+**Fold at the network edge.** When reading a Shefa EconomicEvent, resolve
 the agreement and version through realizationOf and the promised work through fulfills.
 Group inputs and outputs by process. Preserve the event identity, action, resource or
 specification, provider and receiver, accountable operator at the time, scope, grant,
@@ -736,24 +782,39 @@ Treat missing links as unresolved. The native draw alone cannot supply all these
 
 | Primitive | Evidence to reconcile | What stays separate |
 | --- | --- | --- |
-| Retention | Integrate verified covered bytes over time in byte-seconds by agreed redundancy class. Union overlapping observations of the same copy. | Promised coverage, gaps, browser caches and incidental copies. |
+| Retention | Integrate verified covered bytes over time in byte-seconds by agreed redundancy class. Deduplicate identical operations and refuse conflicting or overlapping intervals. | Promised coverage, gaps, browser caches and incidental copies. |
 | Transfer | Match served bytes to verified receipt of the requested content under one delivery identity. | A partial attempt consumes capacity. A local hit adds zero remote bytes. |
 | Execution | Link measured effort such as CPU-seconds to the requested method, inputs, actual run and output. | A Rakia plan or reused output adds zero executions. Failed effort can still be measured. |
 
 Use UTC windows including the start and excluding the end. Intersect duration evidence with
-the window and grant. Split variable usage only where measurements support it. Assign a
+the window and grant. Require valid possession checks bracketing each custody segment,
+including a boundary check for adjacent hours. An expiry-time check is too late. Leave
+unsupported segments unresolved. Assign a
 completion once at its observed time. Keep out-of-scope work visible to the operator.
 Match both observations of one act once, including retries of the same receipt. A second
 delivery of the same CID has its own identity. Apply linked corrections as of the cutoff
 and preserve the earlier reading. Keep disputed, incomplete and unmeasured quantities apart
 from accepted fulfillment. At a fixed cutoff adjacent windows must reconcile to their union.
 
-Return quantities per primitive and unit, remaining commitments and exceptions with their
-evidence references. Carry the operator and commons attribution under the applicable rule
-once, leaving an unknown split pending. A modeled share stays in its exercise. Actual
-resource use still counts against the operator's limits. This is a private derived reading
-over existing evidence with zero additional public heads. It demonstrates what an external
-party could reconcile. It cannot by itself establish liquidity.
+**What the parties keep.** Identify the agreement version, UTC window, evidence cutoff,
+fold version and authorized evidence set. For each commitment show the provider, accountable
+steward, receiver, process, object CID, primitive, accepted quantity, unit and supporting
+references. State the remainder, disputed quantities and gaps separately. Reproduce the
+same ordered lines and totals from either end. Each party can attest to that same report
+independently. Show whose acknowledgment is present or missing. A computed report alone
+does not establish mutual acceptance, payment, ownership transfer or a change of release head.
+
+Apply the operator and commons attribution once under the applicable rule. Leave a missing
+split pending. Modeled shares stay in their exercise. Actual use still counts against the
+operator's limits. Keep the reading private between authorized parties with zero added
+public heads. No raw reader log crosses the boundary.
+
+**Current limit.** In `eprfs-peer/src/blob_mount.rs`, `ServedDraw::use_event` sets the
+requesting device as receiver. In `src/local_blob.rs`, `custody_use_event` records quantity
+in bytes with no process and an empty fulfills list. Those facts support a local observation.
+The contract, principal bindings, matching receipt and acceptance still need independent
+evidence. Show a pending line when those links are missing. Never manufacture them from
+a CID, a device address or the transport.
 
 One station stands beside it since 2026-12-22. It needs no DNA change and comes before F6.
 
