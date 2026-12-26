@@ -1,7 +1,7 @@
 ---
 epr-stations-version: 1
 habit: build-earns-reach-by-attestation
-version: 8
+version: 9
 ---
 
 - **F6-standing** — the standing record and council roster are redrafted as a Claude-ruled integrity design
@@ -51,6 +51,3 @@ version: 8
 
   Verify: a roster test for each of the three answers, with a half-signed or doubly claimed key never counted; epr peer verdicts prints the answer in a field of its own and leaves signerBinding as it is; every admitted device runs a reader that accepts the new row kind before any such row is written.
 
-- **F6-recovery-after** — a recovery share is stored on a device only after the network itself holds that a record's named issuer is its author
-
-  Verify: an integrity test refuses a record whose named issuer is not its author, and a storage test refuses to store a share on a network without that rule.
