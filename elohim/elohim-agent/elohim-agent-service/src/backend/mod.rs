@@ -6,6 +6,7 @@
 //! - Mock backend for testing
 
 pub mod anthropic;
+pub mod claude_family;
 pub mod mock;
 pub mod openai;
 pub mod traits;
@@ -17,6 +18,7 @@ pub mod traits;
 // pre-push gate on 2026-09-02. Add the module back together with its file.
 
 pub use anthropic::AnthropicBackend;
+pub use claude_family::ClaudeFamily;
 pub use mock::MockBackend;
 pub use openai::OpenAiBackend;
 pub use traits::{CompletionRequest, CompletionResponse, LlmBackend, LlmError, ModelCapabilities};
