@@ -7,7 +7,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, normalize } from 'node:path';
 import { test } from 'node:test';
-import { CHECKS, DEV_ROWS, LANE_PROGRAMS, NEVER, NOT_ASKED, READ_WHEN_LOADED, REVIEWED, fromGuard, landingAnswer, reviewedDigest, runChecks } from './landing-checks.mjs';
+import { CHECKS, DEV_ROWS, LANE_PROGRAMS, NEVER, NOT_ASKED, READ_WHEN_LOADED, REVIEWED, awayRow, fromGuard, landingAnswer, reviewedDigest, runChecks } from './landing-checks.mjs';
 import { ownPrograms, scratchDir, scratchRepo, sharedRepo, smallGate } from './landing-fixture.mjs';
 import { ALLOWED_AREAS, judgePath } from './landing-judge.mjs';
 
@@ -680,8 +680,8 @@ async function devWorld(t) {
   const asked = () => { const list = existsSync(join(at, 'asked')) ? readFileSync(join(at, 'asked'), 'utf8').trim().split('\n') : []; rmSync(join(at, 'asked'), { force: true }); return list; };
   const outer = { ...it.env, ONE_SESSION_ID: 'me' };
   const row = (name, env = {}, predecessor = base) => module.DEV_ROWS[name]({ root: repo.dir, predecessor, outer: { ...outer, ...env } });
-  const answerOn = (ref, candidate) => module.landingAnswer({ root: repo.dir, predecessor: base, candidate, ref, reviewedForTests, env: outer });
-  return { ...it, copy, at, forge, says, holds, push, asked, row, answerOn };
+  const answerOn = (ref, candidate, away) => module.landingAnswer({ root: repo.dir, predecessor: base, candidate, ref, away, reviewedForTests, env: outer });
+  return { ...it, outer, copy, at, forge, says, holds, push, asked, row, answerOn };
 }
 
 test('--ref dev: two rows more, the lane before the forge and each asked once; a trial ref has neither', async t => {
@@ -701,9 +701,11 @@ test('--ref dev: two rows more, the lane before the forge and each asked once; a
   const late = await answerOn('refs/heads/dev', candidate);
   assert.deepEqual([late.ok, late.answer.mayLand, late.answer.checks.filter(row => row.status !== 'pass').map(row => row.name)], [false, true, ['lane']]);
   asked();
-  // A pair that may not land keeps its one row, and nobody is asked.
-  const no = await answerOn('refs/heads/dev', repo.commit(base, { 'doorway/lib.rs': 'y' }));
-  assert.deepEqual([no.ok, no.answer.checks.length, asked()], [false, 1, []]);
+  // A pair that may not land keeps its one row, and nobody is asked, away or not.
+  for (const away of [false, true]) {
+    const no = await answerOn('refs/heads/dev', repo.commit(base, { 'doorway/lib.rs': 'y' }), away);
+    assert.deepEqual([no.ok, no.answer.checks.length, asked()], [false, 1, []]);
+  }
   for (const ref of [undefined, '', 'dev', 'refs/heads/main', 'refs/heads/Dev', 'refs/heads/topic', 'refs/trial/', 'refs/trial/a/b', 'refs/trial/a.b', 'refs/heads/dev\n']) await assert.rejects(answerOn(ref, candidate), /^Error: no landing goes to/, ref);
 });
 
@@ -716,8 +718,13 @@ test('--ref by hand: it stands before --gates, and neither goes without the othe
   // An `epr` from before --ref asks in these words, and it would take an answer without the rows of dev for a whole one.
   for (const candidate of [program, repo.commit(base, { [`${BACKLOG}plain.md`]: 'x\n' })]) {
     const old = cli('--gates', base, candidate);
-    assert.deepEqual([old.status, Object.keys(old), /^usage: .*--ref <full ref> --gates/.test(old.error)], [2, ['status', 'ok', 'error'], true]);
+    assert.deepEqual([old.status, Object.keys(old), /^usage: .*--ref <full ref> \[--forge-away\] --gates/.test(old.error)], [2, ['status', 'ok', 'error'], true]);
   }
+  // Away goes with a ref, right after it, once.
+  for (const words of [['--forge-away', '--gates'], ['--forge-away'], ['--forge-away', '--ref', 'refs/trial/x', '--gates'], ['--ref', 'refs/trial/x', '--forge-away'],
+    ['--ref', 'refs/trial/x', '--gates', '--forge-away'], ['--ref', 'refs/trial/x', '--forge-away', '--forge-away', '--gates']]) assert.deepEqual(usage(...words, base, program), [2, true], words.join(' '));
+  // In its place it is no usage error. (This small repository lacks the files that --gates compares first.)
+  assert.deepEqual([usage('--ref', 'refs/trial/x', '--gates', base, program), usage('--ref', 'refs/trial/x', '--forge-away', '--gates', base, program)], [[2, false], [2, false]]);
   assert.match(cli('--ref', 'refs/heads/main', '--gates', base, program).error, /^no landing goes to refs\/heads\/main/);
 });
 
@@ -800,6 +807,48 @@ test('the forge: only its own dev at the predecessor, read there and then, is a 
   repo.run(['config', '--remove-section', 'remote.origin']);
   repo.run(['clone', '-q', '--bare', forge, join(repo.dir, 'origin')]);
   no('cannot-run', /^this repository has no remote named origin$/);
+});
+
+test('the forge away: only a read that was made and gave no tip is a pass', async t => {
+  const { dir, repo, base, bin, outer, forge, push } = await devWorld(t);
+  const said = (status, why, env = {}, ref = 'refs/heads/dev') => { const answer = awayRow({ root: repo.dir, outer: { ...outer, ...env }, ref }); assert.equal(answer.status, status, answer.cause); assert.match(answer.cause, why); };
+  // Whatever it answers, it is not away: at the predecessor, elsewhere, or without the ref.
+  said('refuse', new RegExp(`^the forge answers: its refs/heads/dev is at ${base.slice(0, 12)}\\. Use the ordinary command`));
+  push(repo.commit(base, { [SMALL]: 'more\n' }));
+  said('refuse', /its refs\/heads\/dev is at/);
+  said('refuse', /it has no refs\/trial\/dev\./, {}, 'refs/trial/dev');
+  push(base, 'refs/trial/dev');
+  said('refuse', /its refs\/trial\/dev is at/, {}, 'refs/trial/dev');
+  // No answer after a real try.
+  writeFileSync(join(dir, 'upload'), '#!/bin/sh\necho no luck today >&2\nexit 1\n', { mode: 0o755 });
+  said('pass', /^the forge could not be read: .*no luck today/);
+  const timeout = body => writeFileSync(join(bin, 'timeout'), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+  for (const [body, why] of [['exit 124', /within 15 seconds$/], ['exit 137', /exit 137$/]]) { timeout(body); said('pass', why); }
+  // No try, or no answer that can be read: nothing is known about the forge.
+  for (const body of ['exit 125', 'exit 126', 'exit 127', 'kill -9 $$', 'echo hello', `printf '%s\\trefs/heads/dev and more\\n' ${base}`]) { timeout(body); said('cannot-run', /^the forge could not be read: /); }
+  rmSync(join(bin, 'timeout'));
+  repo.run(['config', 'remote.origin.url', join(dir, 'nowhere.git')]);
+  said('pass', /^the forge could not be read: /);
+  repo.run(['config', '--remove-section', 'remote.origin']);
+  said('cannot-run', /^this repository has no remote named origin$/);
+  assert.ok(forge);
+});
+
+test('--forge-away: exactly one row says so, for dev beside the lane and for a trial ref alone', async t => {
+  const { dir, repo, base, holds, answerOn } = await devWorld(t);
+  const candidate = repo.commit(base, { [SMALL]: 'more\n' });
+  const last = async (ref, away) => { const { ok, answer } = await answerOn(ref, candidate, away); return [ok, answer.checks.slice(1 + Object.keys(CHECKS).length).map(row => [row.name, row.status])]; };
+  assert.deepEqual(await last('refs/heads/dev', true), [false, [['lane', 'pass'], ['forge-tip', 'refuse']]]);
+  assert.deepEqual(await last('refs/trial/dev', true), [false, [['forge-tip', 'refuse']]]);
+  writeFileSync(join(dir, 'upload'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+  assert.deepEqual(await last('refs/heads/dev', true), [true, [['lane', 'pass'], ['forge-tip', 'pass']]]);
+  assert.deepEqual(await last('refs/trial/dev', true), [true, [['forge-tip', 'pass']]]);
+  // Without the word nothing is different: dev needs the forge, and a trial ref does not ask it.
+  assert.deepEqual(await last('refs/heads/dev'), [false, [['lane', 'pass'], ['forge-tip', 'cannot-run']]]);
+  assert.deepEqual(await last('refs/trial/dev'), [true, []]);
+  // The lane is needed all the same.
+  holds('me', 1);
+  assert.deepEqual(await last('refs/heads/dev', true), [false, [['lane', 'refuse'], ['forge-tip', 'pass']]]);
 });
 
 test('the checks that a landing on dev asks after all are named as such', () => {

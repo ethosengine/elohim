@@ -55,6 +55,10 @@
 //   lane       the berth lease `dev-integration` is held by the session that asks, all devices agree, and it
 //              has LANE_LEFT_S seconds or more to go
 //   forge-tip  refs/heads/dev of the remote `origin`, read there and then, is the predecessor
+// With --forge-away after the ref, `forge-tip` asks the opposite, on refs/trial/ too: it is a pass only when that read
+// was made and gave no tip, and it names the cause. Any answer of the forge refuses, because then the ordinary command is
+// the one to use. A read that could not be made says nothing about the forge and is `cannot-run`. That the forge gives no
+// tip does not say why: a refused password looks the same as a forge that is gone.
 // In this order, because a tip that is read while the lane is held stays the tip as long as every push keeps
 // to the lane. Both are asked once. The caller then locks its flow log, and neither can be asked again under
 // that lock: berth asks epr, which reads that log, and the forge can take many seconds. So the caller relies on
@@ -294,20 +298,41 @@ function laneRow({ root, predecessor, outer }) {
 
 const FORGE_S = 15;
 
-/** Whether the forge's dev is the predecessor. The remote-tracking ref is not asked, because it says what was once read. */
-function forgeRow({ root, predecessor, outer }) {
+/**
+ * What the forge says of `ref`, read there and then: `{ tip }`, null when it has no such ref; `{ silent: <why> }` when it was asked
+ * and gave no answer; `{ unasked: <why> }` when it could not be asked. The remote-tracking ref is not asked, because it says what
+ * was once read.
+ */
+function askForge({ root, outer, ref }) {
   // The device's own ways to reach the forge are needed: its Git configuration, credentials, proxy and agent.
   const env = { ...Object.fromEntries(Object.entries(outer).filter(([name]) => !name.startsWith('GIT_'))), PATH: checkEnv({ PATH: '/usr/bin:/bin' }, outer).PATH, GIT_TERMINAL_PROMPT: '0' };
   const options = { cwd: root, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] };
   // Without such a remote Git would take the name for a directory.
-  if (spawnSync('git', ['config', '--get', 'remote.origin.url'], options).status !== 0) return cannot('this repository has no remote named origin');
+  if (spawnSync('git', ['config', '--get', 'remote.origin.url'], options).status !== 0) return { unasked: 'this repository has no remote named origin' };
   // `timeout` ends the helpers that Git starts too, and takes the terminal away from them, so none waits for a password.
-  const r = spawnSync('timeout', ['-k', '2', String(FORGE_S), 'git', 'ls-remote', 'origin', REF], { ...options, timeout: (FORGE_S + 5) * 1000, killSignal: 'SIGKILL' });
-  if (r.status !== 0) return cannot(`the forge could not be read${r.status === 124 ? ` within ${FORGE_S} seconds` : `: ${String(r.stderr ?? '').split('\n').filter(line => line.trim()).slice(0, 2).join(' | ').slice(0, 400) || r.error?.message || `exit ${r.status}`}`}`);
+  const r = spawnSync('timeout', ['-k', '2', String(FORGE_S), 'git', 'ls-remote', 'origin', ref], { ...options, timeout: (FORGE_S + 5) * 1000, killSignal: 'SIGKILL' });
+  // `timeout` ends with 124 when the time was up, and with 125 to 127 when it or Git did not start. 137: Git had to be killed.
+  if (r.status !== 0) return { [r.error || r.status === null || (r.status >= 125 && r.status <= 127) ? 'unasked' : 'silent']: `the forge could not be read${r.status === 124 ? ` within ${FORGE_S} seconds` : `: ${String(r.stderr ?? '').split('\n').filter(line => line.trim()).slice(0, 2).join(' | ').slice(0, 400) || r.error?.message || `exit ${r.status}`}`}` };
+  const lines = r.stdout.split('\n').slice(0, -1).map(line => /^([0-9a-f]{40}|[0-9a-f]{64})\t(\S+)$/.exec(line));
+  if (lines.includes(null)) return { unasked: 'the forge could not be read: what Git printed is no list of refs' };
   // Git gives every ref whose name ends in this one.
-  const tip = r.stdout.split('\n').map(line => line.split('\t')).find(([, name]) => name === REF)?.[0];
+  return { tip: lines.find(([, , name]) => name === ref)?.[1] ?? null };
+}
+
+/** Whether the forge's dev is the predecessor. */
+function forgeRow({ root, predecessor, outer }) {
+  const { tip, silent, unasked } = askForge({ root, outer, ref: REF });
+  if (tip === undefined) return cannot(silent ?? unasked);
   if (!tip) return cannot(`the forge has no ${REF}`);
   return tip === predecessor ? pass() : refuse(`the forge's ${REF} is at ${tip.slice(0, 12)}, and this landing builds on ${predecessor.slice(0, 12)}`);
+}
+
+/** Whether the forge gives no tip of `ref` now. Only then may a landing go on without it. */
+export function awayRow({ root, outer, ref }) {
+  const { tip, silent, unasked } = askForge({ root, outer, ref });
+  if (unasked) return cannot(unasked);
+  if (silent) return pass(silent);
+  return refuse(`the forge answers: ${tip ? `its ${ref} is at ${tip.slice(0, 12)}` : `it has no ${ref}`}. Use the ordinary command, without --forge-away`);
 }
 
 /** The rows that only a landing on dev has, in the order they are asked. */
@@ -468,17 +493,17 @@ async function gatesFor({ root, predecessor, candidate, paths, outer }) {
 
 /**
  * The answer in the admission's form: the rows of `runChecks`, those of DEV_ROWS when `ref` is dev, and
- * the gates. It throws where there is no answer.
+ * the gates. When it is asked for the time the forge is `away`, awayRow is the row `forge-tip`, for each ref. It throws where there is no answer.
  */
-export async function landingAnswer({ root, predecessor, candidate, ref, env = process.env, reviewedForTests }) {
+export async function landingAnswer({ root, predecessor, candidate, ref, away = false, env = process.env, reviewedForTests }) {
   if (!LANDABLE.test(ref ?? '')) throw new Error(`no landing goes to ${ref}: name ${REF} or one name under refs/trial/`);
   const { checked: { rows }, paths, refused } = await checkPair({ root, predecessor, candidate, env, reviewedForTests, more: READ_WHEN_LOADED });
   const mayLand = refused.length === 0;
   const gates = mayLand ? await gatesFor({ root, predecessor, candidate, paths, outer: env }) : [];
   // Last, because naming the gates can take minutes.
-  if (mayLand && ref === REF) {
-    for (const [check, ask] of Object.entries(DEV_ROWS)) {
-      try { rows.push({ check, ...ask({ root, predecessor, outer: env }) }); } catch (error) { rows.push({ check, ...cannot(String(error?.message || error).split('\n')[0]) }); }
+  if (mayLand) {
+    for (const [check, ask] of Object.entries({ ...(ref === REF && DEV_ROWS), ...(away && { 'forge-tip': awayRow }) })) {
+      try { rows.push({ check, ...ask({ root, predecessor, outer: env, ref }) }); } catch (error) { rows.push({ check, ...cannot(String(error?.message || error).split('\n')[0]) }); }
     }
   }
   return { ok: rows.every(row => row.status === 'pass'), answer: { answer: 'landing-checks@1', predecessor, candidate, mayLand, why: refused,
@@ -492,9 +517,10 @@ if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToP
     const args = process.argv.slice(2);
     const root = resolve(args[0] === '--root' ? args.splice(0, 2)[1] ?? '' : join(HERE, '../..'));
     const ref = args[0] === '--ref' ? args.splice(0, 2)[1] ?? '' : undefined;
+    const away = ref !== undefined && args[0] === '--forge-away' && Boolean(args.shift());
     const gates = args[0] === '--gates' && Boolean(args.shift());
-    if (args.length !== 2 || (ref !== undefined) !== gates) throw new Error('usage: landing-checks.mjs [--root <repo>] [--ref <full ref> --gates] <predecessor commit> <candidate commit> (full ids)');
-    const asked = { root, predecessor: args[0], candidate: args[1], ref };
+    if (args.length !== 2 || (ref !== undefined) !== gates) throw new Error('usage: landing-checks.mjs [--root <repo>] [--ref <full ref> [--forge-away] --gates] <predecessor commit> <candidate commit> (full ids)');
+    const asked = { root, predecessor: args[0], candidate: args[1], ref, away };
     const { ok, answer } = gates ? await landingAnswer(asked) : await runChecks(asked).then(answer => ({ ok: answer.ok, answer }));
     out = answer;
     process.exitCode = ok ? 0 : 3;

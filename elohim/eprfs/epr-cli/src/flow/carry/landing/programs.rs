@@ -36,6 +36,8 @@ const HEARD_OUT: Duration = Duration::from_secs(60);
 pub(super) const LET_GO_EARLY: &str =
     "the flow log was let go before the move had ended, so a stop recorded \
     since then may have come too late";
+/// The row of the checks about the forge.
+const FORGE_TIP: &str = "forge-tip";
 pub(super) const LEFT_BY_ANOTHER: &str =
     "the ref was at the candidate already, and another run of this landing has left its word here: whether \
     the flow log was still held when that one moved the ref is not known";
@@ -99,18 +101,20 @@ fn node(root: &Path, args: &[&str]) -> std::process::Command {
     command
 }
 
-/// Ask the checks about one landing on `git_ref`.
+/// Ask the checks about one landing on `git_ref`, and whether the forge is `away` when that is said.
 pub(super) fn run_checks(
     root: &Path,
     git_ref: &str,
+    away: bool,
     predecessor: &str,
     candidate: &str,
 ) -> Result<ChecksAnswer, String> {
     let program = own_program(root, predecessor, CHECKS)?;
     let at = root.display().to_string();
-    checks_for(git_ref, |named| {
+    checks_for(git_ref, away, |named| {
         let mut args = vec![program.as_str(), "--root", &at];
         args.extend(named.iter().flat_map(|name| ["--ref", name]));
+        args.extend(away.then_some("--forge-away"));
         args.extend(["--gates", predecessor, candidate]);
         node(root, &args)
             .stderr(Stdio::inherit())
@@ -125,15 +129,24 @@ pub(super) fn run_checks(
 /// The program is the one the landing builds on, so it may be from before `--ref`. That one ends with its
 /// usage and has judged nothing. It leaves out what only a branch needs, so for a branch there is then no
 /// answer. A trial ref needs nothing more than it asks, so there it is asked again in its own words.
+/// With the forge `away` each ref needs the row that says so, and an answer without it is none.
 fn checks_for(
     git_ref: &str,
+    away: bool,
     ask: impl Fn(Option<&str>) -> Result<(Option<i32>, Vec<u8>), String>,
 ) -> Result<ChecksAnswer, String> {
     let (code, stdout) = ask(Some(git_ref))?;
     if !takes_no_ref(code, &stdout) {
-        return read_checks(code, &stdout);
+        let answer = read_checks(code, &stdout)?;
+        let said = answer.checks.iter().filter(|row| row.name == FORGE_TIP);
+        if away && answer.may_land && said.count() != 1 {
+            return Err(format!(
+                "the {CHECKS} this landing builds on does not say once whether the forge is away"
+            ));
+        }
+        return Ok(answer);
     }
-    if !git_ref.starts_with(TRIAL_REFS) {
+    if away || !git_ref.starts_with(TRIAL_REFS) {
         return Err(format!(
             "the {CHECKS} this landing builds on is from before --ref and leaves out what a landing on \
              {git_ref} needs; bring a newer one there by an ordinary push first"
@@ -396,7 +409,7 @@ mod tests {
     fn an_older_checks_program_is_no_answer_for_a_branch() {
         let asked = |git_ref: &str, old: bool| {
             let words = std::cell::RefCell::new(Vec::new());
-            let answer = checks_for(git_ref, |named| {
+            let answer = checks_for(git_ref, false, |named| {
                 words.borrow_mut().push(named.map(str::to_string));
                 Ok(if old && named.is_some() {
                     (Some(2), OLD_USAGE.to_vec())
@@ -428,12 +441,44 @@ mod tests {
             (None, OLD_USAGE),
         ] {
             let times = Cell::new(0);
-            let answer = checks_for("refs/trial/one", |_| {
+            let answer = checks_for("refs/trial/one", false, |_| {
                 times.set(times.get() + 1);
                 Ok((code, stdout.to_vec()))
             });
             assert!(answer.is_err(), "{code:?}");
             assert_eq!(times.get(), 1, "{code:?}");
+        }
+    }
+
+    #[test]
+    fn with_the_forge_away_the_checks_say_so_once_or_there_is_no_answer() {
+        let answer = |names: &[&str], may_land: bool| {
+            let row = |name: &&str| serde_json::json!({"name": name, "status": "pass"});
+            let rows: Vec<_> = names.iter().map(row).collect();
+            let said = serde_json::json!({"answer": "landing-checks@1", "predecessor": "a", "candidate": "b",
+                "mayLand": may_land, "why": [], "checks": rows, "gates": []});
+            (
+                Some(if may_land { 0 } else { 3 }),
+                said.to_string().into_bytes(),
+            )
+        };
+        for git_ref in ["refs/heads/dev", "refs/trial/one"] {
+            let asked = |away, names: &[&str], may_land| {
+                checks_for(git_ref, away, |_| Ok(answer(names, may_land))).is_ok()
+            };
+            assert!(asked(true, &["documents-only", "forge-tip"], true));
+            assert!(!asked(true, &["documents-only"], true));
+            assert!(!asked(true, &["forge-tip", "forge-tip"], true));
+            assert!(asked(false, &["documents-only"], true));
+            // Nothing more is asked of a change that may not land, and the reason is worth more.
+            assert!(asked(true, &["documents-only"], false));
+            // An older program is not asked again in words that leave the forge out.
+            let times = Cell::new(0);
+            let old = checks_for(git_ref, true, |_| {
+                times.set(times.get() + 1);
+                Ok((Some(2), OLD_USAGE.to_vec()))
+            });
+            assert!(old.is_err() && times.get() == 1);
         }
     }
 
