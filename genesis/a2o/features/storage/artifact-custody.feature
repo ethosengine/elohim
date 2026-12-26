@@ -84,14 +84,44 @@ Feature: Shared artifacts keep their reach, safety, and consent promises
   @concern:blob-durability
   Scenario: Two operators let their simulated communities play together
     Given two separately resolved operators each volunteer capacity for a shared exercise
+    And the policy requires a whole copy in each of two independent households
+    And the receiving operator already holds the only qualifying copy in one declared household
+    And the serving operator has a different declared household with verified provenance
+    And both operators have the whole release but only the receiving operator has committed to serve it
     And each also runs a private exercise with some of the same character names
-    When a character in the shared exercise serves a permitted release to the other community
+    And the serving operator grants the shared exercise permission to serve that release and to take custody of its second copy
+    And the grant covers neither private exercise and any custody under it ends on withdrawal
+    When a character in the shared exercise serves that release to a character in the receiving community
     Then the serving operator bears the work once under that operator's own limit
     And the shared exercise can model both characters without revealing either private roster
-    And neither operator acquires custody or a graduation vote by joining the exercise
+    And joining alone creates no custody commitment and gives no authority to admit a real channel head
+    When the serving operator separately commits to serve a required second real copy under the shared grant
+    And the receiving operator verifies a fresh draw from that second copy
+    Then the two-household policy is satisfied
     When the serving operator withdraws the shared grant
     Then new work under that grant stops and completed service remains attributable
-    And a simulated replacement cannot restore lost real coverage
+    And the observed release is one independent household short
+    When the exercise replaces the lost custodian with a simulated character
+    Then modeled coverage recovers while the observed shortfall remains
+
+  @concern:blob-durability
+  Scenario: The release survives losing the publisher and the forge together
+    Given the admitted head names the source, build inputs, method and output by content address
+    And two consenting external stewards in independent households each hold the whole release
+    When the publisher and GitHub are both offline
+    Then a reader with empty stores can discover and verify the whole release from either household alone
+    And the head stays fixed while a missing replica is repaired
+
+  Scenario: A GitHub project buys a mirror service without buying a new build
+    Given a maintainer has authorized mirroring a pinned public revision and its release on Elohim
+    And both parties have agreed on storage, transfer and build rates, a limit and a commons share
+    When a clean client restores the pinned revision and release from Elohim with GitHub offline
+    Then the client can verify the revision and output against the maintainer's published references
+    And the receipt shows the agreed retention interval and measured delivery units
+    And no build is charged for reusing an existing output
+    And the operator and commons allocations sum to the one accepted charge
+    When a second read is served entirely by the client's local cache
+    Then there is no additional remote transfer or build charge
 
   Scenario: Trusted reach admits an election only under its versioned custody policy
     Given Matthew proposes "Trusted build" as a release at reach "Trusted"
@@ -132,8 +162,8 @@ Feature: Shared artifacts keep their reach, safety, and consent promises
     And Daniel's copy and evidence remain counted
     And peer "james" holds an authorized custody commitment for "Trusted build", consents to serve it, and is not one of publisher Matthew's devices
     When the repair window opens
-    Then repair requests a copy only from an eligible peer, one that holds an authorized custody commitment, consents, and is not one of the publisher's devices
-    And within the measured 900 second objective that peer verifies the full release and records fresh serving evidence
+    Then only James is asked to replace the lost copy and he obtains it from Daniel
+    And within the measured 900 second objective James verifies the full release and records fresh evidence that he served it
     And the repair record reports elapsed seconds and returns the release to its required custody level, counting the Dowell household and the Tulsa household
 
   Scenario: A repair that misses its objective reports its cause

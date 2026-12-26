@@ -178,8 +178,8 @@ above disagrees with this section, this section governs.
   moves selection to `brit build affected`.
 - **Row 4.** Closure-keyed artifacts become `DerivationRecord`s keyed (method CID, projected root).
 - **Row 5.** The record is `DerivationRecord`. Cache bytes are a local `custody-blob` pledge (B, born
-  `self`). Release holder sets use the elohim DNA's `CustodianCommitment`/`BlobToReplicas`/`ShardManifest`
-  links. `node_registry::CustodianAssignment` is struck. Slice 1 starts with a **local** tier put
+  `self`). For release custody inspect the Lamad DNA's `CustodianCommitment`, `BlobToManifest`,
+  `ShardManifest` and `ManifestToShardLocations`. `node_registry::CustodianAssignment` is struck. Slice 1 starts with a **local** tier put
   (track E). The spec's §10 adds eight requirements to I1–I7 (D6).
 - **Row 6.** One `DerivationRecord` per device, signed by the brit signer. brit notes carry records.
   The Jenkins attest arm is deleted, not adapted (D1, track C).
@@ -318,7 +318,7 @@ for the hardening lane, on `blob-durability`. No new habit is minted; `materiali
   reference the payload, never copy it (R1.4). No new table, entry type or route: the bytes are Ephemeral (C), rebuildable
   by re-running the method; the `DerivationRecord` is Attested-Private (B2) in brit notes and the tier
   manifest; the custody pledge is a local `custody-blob` commitment (B, born `self`) that graduates to
-  the existing elohim-DNA `CustodianCommitment` / `BlobToReplicas` links only at release reach (D6).
+  the existing Lamad commitment, manifest and shard location paths only at release reach (D6).
 - **F2 — the sibling fetch**: `just mesh build` outputs captured into the tier as declared method
   outputs; the sibling resolves the `DerivationRecord` by key, fetches the chunk closure over the tier
   (multi-source where a second holder exists), verifies each chunk and the whole against
@@ -676,6 +676,33 @@ and a replay describe one delivery, that a second actual delivery remains distin
 local cache hit adds no remote work. The local `Use` has no crossing measure. Do not export it
 as a public activity log. A peer-readable aggregate still needs a governed basis. This work adds
 no wire format, public head, DNA entry, identity rule or payment rate.
+
+- [ ] **Independent-restore** — An admitted reader restores the release after a steward and the forge go offline (serves blob-durability)
+
+**Follow one release.** Give the reader the admitted head and policy epoch, then remove the
+origin and its whole failure domain. Start with an empty store and browser cache. Compare the
+result with the expected output CID and method, and restore the pinned source tree and build
+inputs too. Record a miss for anything that still needs a hosted origin. Keep the election fixed
+during repair. Re-establish custody before claiming the release can survive the next loss.
+
+| Boundary | What can be checked today | What the check leaves open |
+| --- | --- | --- |
+| Browser | `app/elohim-app/src/apps-sw.ts` verifies the archive before extraction. A peer's single extracted file can be served without being cached. | An evictable cache and a file response establish neither a durable replica nor consent to serve. A private request for public bytes stays private. |
+| Native store | `eprfs-peer/tests/support/custody.rs` draws the method and chunks, installs, records custody separately, shuts down the original holder before the second serves, and checks a cold restore. | Three devices in one fixture roster cannot show survival of the loss of their steward. The test supplies the holder address. Discovery from an admitted head remains to be shown. |
+| Network | Lamad's `content_store_integrity` declares the commitment, manifest and shard location. `content_store` registers a manifest or location and returns an action hash alongside the entry. The client verifies bytes by byte CID. | A location or a device in `epr artifact holders` is a claim. Require an active commitment, a fresh verified draw from that holder and an independent read of who bears the loss. |
+| Observer | `custody_facing.rs` classifies evidence. The operational weave counts fresh observations, unknowns and losses. | Counting shard rows cannot establish whole-release recoverability. Exercise the loss named in the policy, including correlated losses. |
+
+For two whole copies tolerating one household loss, require two consenting, independently
+backed households and verify recovery from either. Two stewards under one roof still share that
+risk. For coded data, remove each tolerated failure set and check that enough distinct shards
+of **each** object remain for its manifest's decoding threshold. Report principal diversity,
+failure domains and reconstructability separately. Expired or missing evidence cannot establish
+coverage. A fresh refusal to serve and an unreachable peer have different meanings.
+
+Run the native regression with `just gate eprfs`. Its fixture has no added notarization cost.
+The wider acceptance cases in `genesis/a2o/features/storage/artifact-custody.feature` remain
+`@wip`. They extend the observation in resiliency chapter 7 and the policy check in chapter 12.
+The existing household result for `blob-durability` cannot close these new stations.
 
 One station stands beside it since 2026-12-22. It needs no DNA change and comes before F6.
 
