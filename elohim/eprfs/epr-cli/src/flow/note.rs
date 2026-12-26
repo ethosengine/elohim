@@ -146,8 +146,8 @@ pub(crate) const VALUE_SLOT_PREFIX: &str = "value:";
 /// landing was accepted. Each command asks what a note does not. Spelled here because a build without
 /// the `peer` feature shares the same log.
 ///
-/// These are the landing commands' own kinds and no others. A note still writes `landed`, which the push
-/// hook records so, and a gate verdict; `landed` settles the misses it covers.
+/// These are the landing commands' own kinds and no others. A note still writes a gate verdict, as the gate
+/// does, and `landed`, whose own writer is `epr flow intend --land`; `landed` settles the misses it covers.
 pub(in crate::flow) fn landing_writer(kind: &str) -> Option<&'static str> {
     Some(match kind {
         "halt" => "epr flow halt",

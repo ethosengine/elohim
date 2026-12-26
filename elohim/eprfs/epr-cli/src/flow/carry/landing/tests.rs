@@ -494,7 +494,7 @@ fn only_the_lander_itself_offers_exactly_this_landing() {
         );
     }
     // A subject is text about something, and no statement.
-    for (at, what) in [(0, "the kind"), (1, "the measure")] {
+    for (at, what) in [(0, "the kind"), (1, "the measure"), (4, "the change")] {
         let (_, mut record) = offered(LANDER, |_| {});
         if let FlowRecord::Event(event) = &mut record {
             event.classified_as[1] = event.classified_as.remove(2 + at);

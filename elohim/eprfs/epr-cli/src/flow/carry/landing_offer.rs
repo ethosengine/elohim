@@ -10,10 +10,9 @@ use cid::Cid;
 use elohim_epr_rea::{FlowEvent, FlowRecord, ReaVerb};
 use eprfs_peer::{slots, LANDING_MEASURE};
 
-use super::admit::env_values;
 use super::grant_end::original_cid;
 use super::update::folding_devices;
-use crate::flow::note::{MEASURE_SLOT_PREFIX, REASON_SLOT_PREFIX};
+use crate::flow::note::{ENV_SLOT_PREFIX, MEASURE_SLOT_PREFIX, REASON_SLOT_PREFIX};
 use crate::flow::station_crossing::is_crossing_envelope;
 
 /// The `dev-landing@1` kind that offers one landing.
@@ -51,10 +50,9 @@ impl Offer<'_> {
             && event.resource == *self.grant
             && values(event, MEASURE_SLOT_PREFIX) == [LANDING_MEASURE]
             && values(event, REASON_SLOT_PREFIX) == [LANDING_OFFER_KIND]
-            && self
-                .fields()
-                .iter()
-                .all(|(name, value)| env_values(event, name) == [*value])
+            && self.fields().iter().all(|(name, value)| {
+                values(event, &format!("{ENV_SLOT_PREFIX}{name}=")) == [*value]
+            })
     }
 }
 
