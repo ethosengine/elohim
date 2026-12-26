@@ -485,7 +485,9 @@ pub struct GetCommitmentOutput {
 /// `dht_anchor_hash`. Used by `ConductorCommitmentFetcher::fetch` (Slice 2b T1).
 ///
 /// Returns the oldest valid record for the content address, whatever delete is
-/// aimed at it: this DNA never deletes a Commitment. Immutability does not imply one authoring act: different authors may create
+/// aimed at it: this DNA never deletes a Commitment. "Oldest" is among the records this
+/// cell has: another cell, or this one later, can name another record of the same content.
+/// Immutability does not imply one authoring act: different authors may create
 /// identical bytes. Use `get_commitment_record` for exact provenance.
 /// `None` when the entry is not yet on this conductor's DHT view.
 #[hdk_extern]

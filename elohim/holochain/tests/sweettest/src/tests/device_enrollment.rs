@@ -368,6 +368,7 @@ impl Attacks {
         cell: &SweetCell,
         anchor: EntryHash,
         target: ActionHash,
+        tag: &str,
     ) {
         self.write(
             c,
@@ -377,7 +378,7 @@ impl Attacks {
                 target_address: target.into(),
                 zome_index: ZomeIndex(0),
                 link_type: LinkType(23),
-                tag: LinkTag::new("active|1"),
+                tag: LinkTag::new(tag),
             }),
             None,
         )
@@ -1925,6 +1926,7 @@ async fn device_enrollment_proof() -> Result<()> {
                 &cells[1].1,
                 anchor,
                 ActionHash::from_raw_32(vec![91; 32]),
+                "active|1",
             )
             .await;
     }
@@ -2140,10 +2142,45 @@ async fn device_enrollment_proof() -> Result<()> {
         )
         .await;
     assert!(old.is_some(), "prior Human remains available as history");
+    // Both public readers of these links answer the same after somebody deletes them all.
+    // The revoked device writes the successor link: only a controller's link has authority.
+    let successor = format!("sunset|{}", second_binding.entry_hash);
+    attacks
+        .link(
+            &c,
+            &cells[1].1,
+            che_binding.entry_hash.clone(),
+            second_binding.action_hash.clone(),
+            &successor,
+        )
+        .await;
+    let mut before = vec![];
+    for reader in ["get_commitment_state_links", "get_lineage_successors"] {
+        let links: Vec<serde_json::Value> = c
+            .call(
+                &cells[1].1.zome("mishpat"),
+                reader,
+                che_binding.entry_hash.to_string(),
+            )
+            .await;
+        assert!(!links.is_empty(), "{reader}");
+        before.push((reader, links));
+    }
     let deleted = attacks
         .delete(&c, &cells[1].1, &cells[0].1, che_binding.entry_hash.clone())
         .await;
     assert!(deleted > 0);
+    for (reader, links) in before {
+        let after: Vec<serde_json::Value> = c
+            .call(
+                &cells[1].1.zome("mishpat"),
+                reader,
+                che_binding.entry_hash.to_string(),
+            )
+            .await;
+        assert_eq!(after.len(), links.len(), "{reader}");
+        assert!(links.iter().all(|link| after.contains(link)), "{reader}");
+    }
     assert!(c
         .call_fallible::<_, VerifiedDevice>(
             &cells[1].1.zome("mishpat"),
@@ -2251,6 +2288,7 @@ async fn device_enrollment_proof() -> Result<()> {
             &cells[0].1,
             authority.entry_hash.clone(),
             successor.clone(),
+            "active|1",
         )
         .await;
     assert!(c

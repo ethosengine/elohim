@@ -530,7 +530,7 @@ pub fn get_human_by_agent_key(agent_key: AgentPubKey) -> ExternResult<Option<Hum
                 continue;
             }
             // A verified link whose Human cannot be read is an error, never "no Human".
-            match human_output(action_hash)? {
+            match human_output(action_hash, &UnitEntryTypes::Human.try_into()?)? {
                 Some(human) => return Ok(Some(human)),
                 None => invalid_binding = true,
             }
@@ -764,10 +764,12 @@ pub fn get_human_root_evidence(action_hash: ActionHash) -> ExternResult<HumanRoo
 }
 
 /// The Human a root names, or `None` when no valid record of one can be read.
-fn human_output(action_hash: ActionHash) -> ExternResult<Option<HumanOutput>> {
+fn human_output(
+    action_hash: ActionHash,
+    expected: &ScopedEntryDefIndex,
+) -> ExternResult<Option<HumanOutput>> {
     let details = details_own_store_first(action_hash.clone())?;
-    let expected: ScopedEntryDefIndex = UnitEntryTypes::Human.try_into()?;
-    let human = human_root_record(details, &expected)
+    let human = human_root_record(details, expected)
         .ok()
         .and_then(|record| record.entry().to_app_option::<Human>().ok().flatten());
     Ok(human.map(|human| HumanOutput {
@@ -785,27 +787,55 @@ fn human_output(action_hash: ActionHash) -> ExternResult<Option<HumanOutput>> {
     }))
 }
 
-/// Get Human by ID
+const MAX_HUMAN_CANDIDATES: usize = 64;
+
+/// The first target that `read` resolves to a Human with this id. Anyone may write such
+/// a link, so a target that leads to no such Human is passed over, each target is read
+/// once, and past the bound the answer is an error, never "no Human".
+fn first_human_with_id(
+    id: &str,
+    targets: impl Iterator<Item = ActionHash>,
+    mut read: impl FnMut(ActionHash) -> ExternResult<Option<HumanOutput>>,
+) -> ExternResult<Option<HumanOutput>> {
+    let mut seen = Vec::new();
+    for target in targets {
+        if seen.contains(&target) {
+            continue;
+        }
+        if seen.len() == MAX_HUMAN_CANDIDATES {
+            return Err(wasm_error!(WasmErrorInner::Guest(
+                "Human id lookup bound exceeded".into()
+            )));
+        }
+        seen.push(target.clone());
+        if let Some(found) = read(target)?.filter(|found| found.human.id == id) {
+            return Ok(Some(found));
+        }
+    }
+    Ok(None)
+}
+
+/// Get a Human by its id.
+///
+/// This is a lookup and never proof of who somebody is: anyone can choose an id. While
+/// the first Human with this id is not here yet, a later one can be the answer. `None`
+/// means that none can be read now.
 #[hdk_extern]
 pub fn get_human_by_id(id: String) -> ExternResult<Option<HumanOutput>> {
     let id_anchor = StringAnchor::new("human_id", &id);
     let id_anchor_hash = hash_entry(&EntryTypes::StringAnchor(id_anchor))?;
 
     let query = LinkQuery::try_new(id_anchor_hash, LinkTypes::IdToHuman)?;
-    // Anyone may write a link here, so one that leads to no such Human is passed over.
+    let expected: ScopedEntryDefIndex = UnitEntryTypes::Human.try_into()?;
     // Deletes are ignored: this DNA never deletes one of these links.
-    for (create, _) in get_links_details(query, GetStrategy::default())?.into_inner() {
-        let ActionData::CreateLink(link) = &create.action().data else {
-            continue;
-        };
-        if let Some(action_hash) = link.target_address.clone().into_action_hash() {
-            if let Some(found) = human_output(action_hash)?.filter(|found| found.human.id == id) {
-                return Ok(Some(found));
-            }
-        }
-    }
-
-    Ok(None)
+    let links = get_links_details(query, GetStrategy::default())?.into_inner();
+    let targets = links
+        .into_iter()
+        .filter_map(|(create, _)| match &create.action().data {
+            ActionData::CreateLink(link) => link.target_address.clone().into_action_hash(),
+            _ => None,
+        });
+    first_human_with_id(&id, targets, |target| human_output(target, &expected))
 }
 
 /// Update my Human profile.
@@ -2980,6 +3010,55 @@ mod human_root_read_tests {
             human_root_record(None, &of_type(0)),
             Err("Human root unavailable")
         );
+    }
+
+    fn human(seed: u8, id: &str) -> HumanOutput {
+        HumanOutput {
+            action_hash: target(seed),
+            human: imagodei_types::Human {
+                id: id.into(),
+                display_name: format!("Human {seed}"),
+                bio: None,
+                affinities: vec![],
+                profile_reach: "public".into(),
+                location: None,
+                created_at: String::new(),
+                updated_at: String::new(),
+            },
+        }
+    }
+
+    fn target(seed: u8) -> ActionHash {
+        ActionHash::from_raw_32(vec![seed; 32])
+    }
+
+    #[test]
+    fn a_lookup_passes_over_what_is_missing_or_has_another_id() {
+        let found = first_human_with_id("ruth", [1, 1, 2, 3].map(target).into_iter(), |hash| {
+            Ok(if hash == target(1) {
+                None
+            } else if hash == target(2) {
+                Some(human(2, "naomi"))
+            } else {
+                Some(human(3, "ruth"))
+            })
+        });
+        assert_eq!(found.unwrap().unwrap().action_hash, target(3));
+    }
+
+    #[test]
+    fn a_lookup_reads_each_target_once_and_past_the_bound_it_is_an_error() {
+        let ask = |last: u8| {
+            let mut reads = 0;
+            let answer =
+                first_human_with_id("ruth", (1..=last).chain(1..=last).map(target), |_| {
+                    reads += 1;
+                    Ok(None)
+                });
+            (answer.map(|found| found.is_some()).ok(), reads)
+        };
+        assert_eq!(ask(64), (Some(false), 64));
+        assert_eq!(ask(65), (None, 64));
     }
 }
 

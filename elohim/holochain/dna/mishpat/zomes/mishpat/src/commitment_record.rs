@@ -7,8 +7,7 @@ use mishpat_integrity::UnitEntryTypes;
 /// `None` means not found yet, never "refused". The record must be reported
 /// Valid. A delete aimed at it is ignored: this DNA never deletes a record it
 /// reads here, so a delete says nothing about the record. This cell's own
-/// store is asked first and the network only when it holds nothing, as `get`
-/// does.
+/// store is asked first and the network only when it holds nothing.
 pub(crate) fn read_valid_record(action_hash: &ActionHash) -> ExternResult<Option<Record>> {
     let local = get_details(action_hash.clone(), GetOptions::local())?;
     let details = match local {
