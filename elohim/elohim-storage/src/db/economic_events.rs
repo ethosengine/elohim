@@ -659,6 +659,36 @@ pub fn record_compute_fulfilled_event(
     commitment_cid: &str,
     has_point_in_time: &str,
 ) -> Result<EconomicEvent, StorageError> {
+    record_timed_compute_fulfillment(
+        conn,
+        ctx,
+        id,
+        provider,
+        receiver,
+        commitment_cid,
+        ComputeTiming {
+            completed_at: has_point_in_time,
+            duration: None,
+        },
+    )
+}
+
+/// Elapsed wall time from a verified receipt. Older observations have only a
+/// completion timestamp. Neither field establishes CPU time or energy use.
+pub(crate) struct ComputeTiming<'a> {
+    pub completed_at: &'a str,
+    pub duration: Option<&'a str>,
+}
+
+pub(crate) fn record_timed_compute_fulfillment(
+    conn: &mut SqliteConnection,
+    ctx: &AppContext,
+    id: &str,
+    provider: &str,
+    receiver: &str,
+    commitment_cid: &str,
+    timing: ComputeTiming<'_>,
+) -> Result<EconomicEvent, StorageError> {
     let new_event = NewEconomicEvent {
         id,
         h_app_id: &ctx.h_app_id,
@@ -672,8 +702,8 @@ pub fn record_compute_fulfilled_event(
         resource_quantity_unit: None,
         effort_quantity_value: None,
         effort_quantity_unit: None,
-        has_point_in_time,
-        has_duration: None,
+        has_point_in_time: timing.completed_at,
+        has_duration: timing.duration,
         input_of: None,
         output_of: None,
         lamad_event_type: None,

@@ -46,6 +46,74 @@ pub fn resource_state(resource: &Cid, events: &[FlowEvent]) -> ResourceState {
     state
 }
 
+/// Fold a single metered service from already verified receipts. The caller resolves
+/// standing at execution and supplies the stable operation CID (e.g. the draw request
+/// or a custody interval), not the transport attempt. An inconsistent replay makes
+/// the total unavailable in either order. External observations cannot discharge it.
+/// This narrower reader leaves ordinary multi-resource fulfillment unchanged.
+pub fn metered_service<'a>(
+    promise: &Commitment,
+    resource: &Cid,
+    receipts: impl IntoIterator<Item = (Cid, &'a FlowEvent)>,
+) -> Option<FulfillmentStatus> {
+    let cid = crate::atom_cid(promise).ok()?;
+    let Magnitude::Count { unit, value } = promise.resource_spec.quantity.as_ref()? else {
+        return None;
+    };
+    if promise.state != crate::CommitmentState::Active
+        || promise.action != ReaVerb::DeliverService
+        || promise.provider.0.starts_with("service:")
+        || unit.is_empty()
+        || !value.is_finite()
+        || *value < 0.0
+    {
+        return None;
+    }
+    let instant = chrono::DateTime::parse_from_rfc3339;
+    let start = promise
+        .valid_from
+        .as_deref()
+        .map(instant)
+        .transpose()
+        .ok()?;
+    let end = promise
+        .valid_until
+        .as_deref()
+        .map(instant)
+        .transpose()
+        .ok()?;
+    if start.zip(end).is_some_and(|(a, b)| a >= b) {
+        return None;
+    }
+    let mut unique = BTreeMap::new();
+    for (operation, event) in receipts {
+        let amount = count_in_unit(&event.quantity, unit)?;
+        let at = instant(&event.occurred_at).ok()?;
+        if event.fulfills != [cid]
+            || start.is_some_and(|a| at < a)
+            || end.is_some_and(|b| at >= b)
+            || crate::external::ExternalClaim::read(&event.classified_as)
+                .ok()?
+                .is_some()
+            || event.provider != promise.provider
+            || event.receiver != promise.receiver
+            || event.in_scope_of != promise.in_scope_of
+            || event.action != promise.action
+            || event.resource != *resource
+            || !amount.is_finite()
+            || amount < 0.0
+            || unique
+                .insert(operation, event)
+                .is_some_and(|prior| prior != event)
+        {
+            return None;
+        }
+    }
+    let events: Vec<_> = unique.into_values().cloned().collect();
+    let total = fulfillment(&cid, promise, &events);
+    total.fulfilled_quantity.is_finite().then_some(total)
+}
+
 /// Plan-vs-actual for one commitment: which events discharge it, how far along — and whether
 /// the stock flowing against it has crossed a bound the promise declared.
 #[derive(Debug, Clone, PartialEq)]
