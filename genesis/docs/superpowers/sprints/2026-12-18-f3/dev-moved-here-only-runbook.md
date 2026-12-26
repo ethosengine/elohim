@@ -146,13 +146,17 @@ time it is back, the two have parted: step 4 above, way C.
 
 ## What stays in the records
 
+`epr flow landing mode` says `catch-up owed: <commit>` while `dev` here is at a landing that the forge did not have when it
+was last read.
+
 The record "accepted here" stays after A and after B. It closes nothing, and it blocks no landing while the forge answers.
 After B it does block later landings with `--forge away`: they are refused with `baseline`, because their predecessor lacks
 the candidate that was given up. Until that is repaired, such a device lands only while the forge answers.
 
 A run that died, or that could not write its record, leaves a file in `.git/landing/moving`. The finished landing takes
 it away. When the forge got the candidate from another device meanwhile, the same command says `already-there` and the
-file stays. It then blocks only landings with `--forge away`, and `why` names it.
+file stays. It blocks nothing then: a landing with `--forge away` goes past it once the forge's tip contains its candidate.
+Until then such a landing is refused, and `why` names the file.
 
 Asked about the old candidate, `stands` then says no. That is expected and needs no repair. It names the first reason it
 meets: after way A that can still be `red-unanswered`, although `dev` has moved on.

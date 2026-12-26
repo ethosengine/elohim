@@ -770,6 +770,8 @@ fn the_landing_mode_is_read_where_a_move_asks_it() {
         assert_eq!(policy["offerCrosses"], yes, "{said}");
     }
     assert_eq!(home["rulesDigest"], said["rulesDigest"]);
+    assert_eq!(said.get("catchUpOwed"), Some(&Value::Null), "{said}");
+    assert_eq!(said.get("catchUpUnknown"), None, "{said}");
     assert_ne!(dev["rulesDigest"], said["rulesDigest"]);
 
     std::fs::write(&file, &on).unwrap();

@@ -34,13 +34,21 @@ pub(super) fn place_in(common: &Path) -> PathBuf {
     common.join("landing/moving")
 }
 
-/// What each word in `place` says that is about a move of `git_ref`, but for `own`. One that cannot be read
-/// as a word may be about any ref, so it is among them.
+/// A word that another run left.
+pub(super) struct Left {
+    /// The commit that the ref was to move to, when the word names one.
+    pub candidate: Option<String>,
+    /// The whole of it, for a person.
+    pub said: String,
+}
+
+/// Each word in `place` that is about a move of `git_ref`, but for `own`. One that cannot be read as a word
+/// may be about any ref, so it is among them.
 pub(super) fn left_for(
     place: &Path,
     git_ref: &str,
     own: Option<&Word>,
-) -> std::io::Result<Vec<String>> {
+) -> std::io::Result<Vec<Left>> {
     let entries = match std::fs::read_dir(place) {
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
         entries => entries?,
@@ -58,7 +66,10 @@ pub(super) fn left_for(
         };
         let landing = &said["landing"];
         if landing["ref"].as_str().is_none_or(|about| about == git_ref) {
-            left.push(format!("{}: {landing} by {}", path.display(), said["by"]));
+            left.push(Left {
+                candidate: landing["candidate"].as_str().map(str::to_string),
+                said: format!("{}: {landing} by {}", path.display(), said["by"]),
+            });
         }
     }
     Ok(left)
@@ -237,7 +248,8 @@ mod tests {
         assert!(left_for(&place, "one", Some(&word)).unwrap().is_empty());
         let other = Word::write(&place, json!({"ref": "one", "candidate": "c"})).unwrap();
         let left = left_for(&place, "one", Some(&word)).unwrap();
-        assert!(left.len() == 1 && left[0].contains("\"c\"") && left[0].contains("\"pid\""));
+        assert!(left.len() == 1 && left[0].candidate.as_deref() == Some("c"));
+        assert!(left[0].said.contains("\"c\"") && left[0].said.contains("\"pid\""));
         drop((word, other));
         std::fs::write(place.join("odd.json"), "").unwrap();
         std::fs::write(place.join("half.part"), "").unwrap();
