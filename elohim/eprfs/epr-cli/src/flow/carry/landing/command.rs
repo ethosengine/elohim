@@ -27,9 +27,11 @@ use elohim_epr_rea::store::FlowRecordPrefix;
 use elohim_epr_rea::{FlowEvent, FlowRecord, FlowStore, ReaVerb, Roster};
 use eprfs_peer::{slots, Admission, Rules, LANDING_MEASURE};
 use serde::Serialize;
+use serde_json::json;
 
 use super::hold::Held;
 use super::mode::{loaded_policy, switched_on, Modes, PolicyBytes};
+use super::moving::{self, Word};
 use super::programs::{self, RefMove};
 use super::{judge_landing, ChecksAnswer, Evidence, LandingDecision, LandingRequest};
 use crate::actor::PARTICIPANTS_REL;
@@ -80,7 +82,7 @@ const VERBS: &str = "landing needs grant, offer, admit, move, stands or mode";
 /// How long a move waits for the flow log before it says the log is busy.
 const LOCK_PATIENCE: Duration = Duration::from_secs(5);
 const LOCK_POLL: Duration = Duration::from_millis(20);
-/// The longest that one small durable write may take before a move is worth starting. A free disk
+/// The longest that writing the word of a move may take before the move is worth starting. A free disk
 /// answers in a few milliseconds.
 const DISK_PATIENCE: Duration = Duration::from_millis(500);
 /// The exit of a move whose outcome is not known.
@@ -477,6 +479,17 @@ impl Landing {
             git_ref: checked_ref(git_ref)?,
             predecessor,
             candidate,
+        })
+    }
+
+    /// What the word of its move says ([`moving`]).
+    fn word(&self) -> serde_json::Value {
+        json!({
+            "lander": self.lander,
+            "grant": self.grant.to_string(),
+            "ref": self.git_ref,
+            "predecessor": self.predecessor,
+            "candidate": self.candidate,
         })
     }
 }
@@ -902,7 +915,7 @@ fn move_landing(root: &Path, asked: &Landing) -> FlowResult<Done> {
     // Asked before the checks, which take minutes.
     let mut log = halt::read_log(&fold.root)?;
     if let Some(done) = made_before(&fold.root, asked, &log) {
-        return Ok(done);
+        return Ok(without_words(&fold.root, asked, done));
     }
     let facts = Facts::read(root, asked)?;
     if facts.root != fold.root {
@@ -917,15 +930,19 @@ fn move_landing(root: &Path, asked: &Landing) -> FlowResult<Done> {
         Ok(program) => program,
         Err(why) => return Ok(Done::refused("move-unavailable", vec![why])),
     };
-    // Asked before the lock, so that a flooded disk keeps nobody waiting for the log. It is no promise
-    // for the move itself, which has its own time limit.
-    match programs::durable_write_time(&facts.root) {
-        Ok(took) if took <= DISK_PATIENCE => {}
-        Ok(took) => {
+    // Written before the lock, so that a flooded disk keeps nobody waiting for the log. How long it takes
+    // tells whether the disk is free. It is no promise for the move itself, which has its own time limit.
+    let place = moving::place(&facts.root);
+    let started = Instant::now();
+    let written = place.and_then(|place| Word::write(&place, asked.word()));
+    let took = started.elapsed();
+    let word = match written {
+        Ok(word) if took <= DISK_PATIENCE => word,
+        Ok(_) => {
             return Ok(Done::refused(
                 "disk-busy",
                 vec![format!(
-                    "one small durable write ends within {} ms, not {} ms; ask again",
+                    "the word that the ref is about to move is on disk within {} ms, not {} ms; ask again",
                     DISK_PATIENCE.as_millis(),
                     took.as_millis()
                 )],
@@ -937,7 +954,7 @@ fn move_landing(root: &Path, asked: &Landing) -> FlowResult<Done> {
                 vec![format!("the disk under the refs can be written: {error}")],
             ))
         }
-    }
+    };
 
     let path = plane::flows_path(&facts.root)?;
     let file = File::open(&path).map_err(|source| FlowError::Read { path, source })?;
@@ -954,7 +971,8 @@ fn move_landing(root: &Path, asked: &Landing) -> FlowResult<Done> {
     // Another run may have made this landing while the checks ran here, and the ref may have been taken
     // back since: only the log, with its lock held, tells that from a first landing.
     if let Some(done) = made_before(&facts.root, asked, &log) {
-        return Ok(done);
+        drop(lock);
+        return Ok(without_words(&facts.root, asked, done));
     }
     if !decision.admit {
         return Ok(Done::not_admitted(decision));
@@ -973,9 +991,23 @@ fn move_landing(root: &Path, asked: &Landing) -> FlowResult<Done> {
         &program,
         asked,
         decision,
-        lock,
-        taken,
+        word,
+        (lock, taken),
     ))
+}
+
+/// `done`, for a landing that is recorded here, once the words of the runs that died over it are gone.
+fn without_words(root: &Path, asked: &Landing, mut done: Done) -> Done {
+    let gone = plane::flows_path(root)
+        .and_then(|log| moving::close(&log, &moving::place(root)?, &asked.word()));
+    if let Err(error) = gone {
+        done.why.push(word_stays(&error));
+    }
+    done
+}
+
+fn word_stays(error: &std::io::Error) -> String {
+    format!("the word that the ref is about to move is still on disk: {error}")
 }
 
 /// The answer to a landing that `log` says this device accepted already; `None` when it does not.
@@ -986,14 +1018,15 @@ fn made_before(root: &Path, asked: &Landing, log: &FlowRecordPrefix) -> Option<D
 }
 
 /// The part that a signal does not cut short: move the ref with the flow log locked by `lock` since
-/// `taken`, and record the landing that `decision` admitted.
+/// `taken`, and record the landing that `decision` admitted. `word` stays on disk until it is recorded, or
+/// known not to have been made.
 fn move_and_record(
     root: &Path,
     program: &str,
     asked: &Landing,
     decision: LandingDecision,
-    lock: Flock,
-    taken: Instant,
+    mut word: Word,
+    (lock, taken): (Flock, Instant),
 ) -> Done {
     let held = match Held::start() {
         Ok(held) => held,
@@ -1007,6 +1040,7 @@ fn move_and_record(
         }
     };
     let mut locked_ms = None;
+    word.stay();
     let answer = programs::move_ref(
         root,
         &programs::Move {
@@ -1065,10 +1099,19 @@ fn move_and_record(
             first => first,
         };
         match recorded {
-            Ok(cid) => done.recorded = Some(cid.to_string()),
+            Ok(cid) => {
+                done.recorded = Some(cid.to_string());
+                if let Err(error) = plane::flows_path(root).and_then(|log| word.close(&log)) {
+                    done.why.push(word_stays(&error));
+                }
+            }
             Err(error) => done
                 .why
                 .push(format!("the landing is NOT RECORDED here: {error}")),
+        }
+    } else if outcome == Outcome::Refused {
+        if let Err(error) = word.withdraw() {
+            done.why.push(word_stays(&error));
         }
     }
     done.decision = Some(decision);
@@ -1320,7 +1363,9 @@ mod tests {
             panic!("the log is free");
         };
         let program = root.join("move.sh").display().to_string();
-        let done = move_and_record(&root, &program, &asked, decision, lock, Instant::now());
+        let word = Word::write(&root.join("words"), asked.word()).unwrap();
+        let held = (lock, Instant::now());
+        let done = move_and_record(&root, &program, &asked, decision, word, held);
         std::fs::write(root.join("done.json"), serde_json::to_vec(&done).unwrap()).unwrap();
         std::process::exit(done.exit().into());
     }
@@ -1382,6 +1427,11 @@ mod tests {
         accepted(records, &landing("refs/trial/dev")).is_some()
     }
 
+    /// How many words of a move are left in `root`.
+    fn words(root: &Path) -> usize {
+        std::fs::read_dir(root.join("words")).unwrap().count()
+    }
+
     /// The stand-in for the move has moved the ref by then, so it finishes and answers a second later.
     #[test]
     fn a_move_that_is_stopped_is_waited_for_and_recorded() {
@@ -1403,6 +1453,7 @@ mod tests {
             assert_eq!(done["outcome"], "moved", "{done}");
             assert_eq!(done["stoppedBy"], name);
             assert!(recorded(dir.path()), "{done}");
+            assert_eq!(words(dir.path()), 0, "a recorded landing leaves no word");
         }
     }
 
@@ -1419,6 +1470,7 @@ mod tests {
         assert_eq!(done["outcome"], "refused", "{done}");
         assert_eq!((code, &done["stoppedBy"]), (Some(130), &json!("SIGINT")));
         assert!(!recorded(dir.path()));
+        assert_eq!(words(dir.path()), 0, "nothing moved, so there is no word");
     }
 
     /// One that is stopped before it can answer leaves its outcome open, and the answer says where the ref
@@ -1436,6 +1488,7 @@ mod tests {
         assert_eq!(code, Some(130));
         says(&done, "refs/trial/dev could not be read here");
         assert!(!recorded(dir.path()));
+        assert_eq!(words(dir.path()), 1, "the ref may have moved");
 
         let asked = landing("refs/trial/dev");
         for (tip, what) in [

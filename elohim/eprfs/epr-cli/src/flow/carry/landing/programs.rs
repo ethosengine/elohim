@@ -5,7 +5,7 @@
 //! directory with the commit the landing builds on, and it cannot vouch for itself, so its own bytes
 //! are compared here before it starts. That is done for the move as well.
 
-use std::io::{Read, Write};
+use std::io::Read;
 use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Child, Stdio};
@@ -172,32 +172,6 @@ fn read_checks(code: Option<i32>, stdout: &[u8]) -> Result<ChecksAnswer, String>
         return Err("the checks' answer and their exit code disagree".into());
     }
     Ok(answer)
-}
-
-/// How long one small durable write takes where this repository keeps its refs. A move waits for the
-/// same disk, and while others flood it one move has taken over half a minute.
-pub(super) fn durable_write_time(root: &Path) -> std::io::Result<Duration> {
-    let output = build_command("git", &["rev-parse", "--git-common-dir"], root, &[]).output()?;
-    let common = String::from_utf8_lossy(&output.stdout);
-    let common = common.trim_end();
-    if !output.status.success() || common.is_empty() {
-        return Err(std::io::Error::other("git names no directory of its own"));
-    }
-    durable_write_in(&root.join(common))
-}
-
-fn durable_write_in(dir: &Path) -> std::io::Result<Duration> {
-    let path = dir.join(format!("landing-disk-probe.{}", std::process::id()));
-    let started = Instant::now();
-    let written = std::fs::File::create_new(&path).and_then(|mut file| {
-        file.write_all(b"probe\n")?;
-        file.sync_all()
-    });
-    let took = started.elapsed();
-    if written.is_ok() {
-        std::fs::remove_file(&path)?;
-    }
-    written.map(|()| took)
 }
 
 /// The program [`move_ref`] runs. It is asked for before the flow log is locked, since Git answers it.
@@ -388,14 +362,6 @@ mod tests {
             "gates": [],
         }))
         .unwrap()
-    }
-
-    #[test]
-    fn the_disk_probe_leaves_nothing_behind_and_a_missing_directory_is_no_time() {
-        let dir = tempfile::tempdir().unwrap();
-        durable_write_in(dir.path()).unwrap();
-        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
-        assert!(durable_write_in(&dir.path().join("absent")).is_err());
     }
 
     #[test]

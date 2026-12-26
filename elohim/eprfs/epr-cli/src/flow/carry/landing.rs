@@ -513,6 +513,7 @@ fn checks_pass(
 pub(in crate::flow) mod command;
 mod hold;
 mod mode;
+mod moving;
 mod programs;
 #[cfg(test)]
 mod tests;
