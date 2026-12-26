@@ -44,7 +44,7 @@ case "$1" in
  config) echo fixture@example.test;; cat-file) exit 0;; log) cat "$here/message";;
  fetch) [ -z "\${FETCH_SLEEP-}" ] || sleep "$FETCH_SLEEP"; exit 0;;
  merge-base) exit "\${MOVED:-0}";;
- ls-remote) echo x >> "$here/ls-remote.log"; [ -z "\${LS_REMOTE_HANG-}" ] || { trap '' TERM; sleep 30; }; [ -z "\${LS_REMOTE_RC-}" ] || exit "$LS_REMOTE_RC"; if [ -f "$here/remote-sha" ]; then printf '%s\\trefs/heads/dev\\n' "$(cat "$here/remote-sha")"; else [ -z "\${REMOTE_SHA+x}" ] || printf '%s\\trefs/heads/dev\\n' "$REMOTE_SHA"; fi;;
+ ls-remote) echo x >> "$here/ls-remote.log"; [ -z "\${LS_REMOTE_HANG-}" ] || { trap '' TERM; sleep 30; }; [ -z "\${LS_REMOTE_RC-}" ] || exit "$LS_REMOTE_RC"; if [ -f "$here/remote-sha" ]; then printf '%s\\t%s\\n' "$(cat "$here/remote-sha")" "$3"; else [ -z "\${REMOTE_SHA-}" ] || printf '%s\\t%s%s\\n' "$REMOTE_SHA" "\${REMOTE_UNDER-}" "$3"; fi;;
  rev-parse) case "$*" in *--git-common-dir*) echo "$HOOK_WORK_TREE/common";; *FETCH_HEAD*) echo "\${FETCH_HEAD_SHA:-${BASE}}";; *) echo "\${HEAD_SHA:-${HEAD}}";; esac;;
  diff|rebase) exit 0;; *) echo "unexpected git: $*" >&2; exit 99;;
 esac
@@ -813,9 +813,11 @@ test("after_a_landing_on_dev_epr_keeps_the_tip_of_the_forge_and_only_then", asyn
     await run({ env: { REMOTE_SHA: "1".repeat(40) } }, / did-not-land dev=/),
     await run({ ref: "refs/heads/main" }, / landed main=/),
     await run({ local: ZERO, env: { REMOTE_SHA: "" } }, / none landed dev=/),
+    // Another branch whose name ends like it has the commit, and dev does not.
+    await run({ env: { REMOTE_UNDER: "refs/heads/self/" } }, / did-not-land dev=/),
   ];
   await new Promise((x) => setTimeout(x, 1000));
-  assert.deepEqual(others.map(tips), [[], [], []]);
+  assert.deepEqual(others.map(tips), [[], [], [], []]);
 });
 
 // ── Which process the landing agent waits on (git push or brit push) ──
