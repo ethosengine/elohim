@@ -6080,14 +6080,16 @@ Found by the outside reading of 8970fcd00 and judged too small to hold that land
 
 ## Row 333 — a declined ask tells the asker one word (OPEN; owner: unassigned; measure-runs-on-a-peer/F4-household, 2026-12-26)
 
-`just measure` asked Shem three times for the household check and was declined each time. The asker saw
-`Declined: <device> capacity` twice and `Declined: <device> exec-root` once. Each time it took a note to a
+`just measure` asked Shem four times for the household check and was declined each time; the fifth answered ask was carried. The asker saw
+`Declined: <device> capacity` twice and `Declined: <device> exec-root` twice. Each time it took a note to a
 person's session on the other device to learn what the word stood for:
 
 1. 02:16Z and 06:07Z, `capacity`: the disk was at 88 %, and the rule for a job that builds nothing was wrong (repaired in f5fc23cd). At the
    second ask the watcher still ran the program from before the repair.
 2. 06:18Z, `exec-root`: the asked commit changed four files under `genesis/orchestrator`, and a carrier runs no candidate whose
    gate programs differ from its own dev. The decline was right. A commit without such files is all the asker needed to know about.
+3. 06:28Z, `exec-root` again, for another cause: a checkout left over from the ask before still held the registration of a
+   submodule on Shem's device. Nothing the asker could change, and the same word as in 2.
 
 The watcher has the full sentence: `decline()` in `genesis/agentic/bin/held-tool-watch` prints a detail beside the reason in its
 own log. The detail is kept out of the claim on purpose, because it may hold anything about that device. One thing already crosses
