@@ -2541,10 +2541,10 @@ habits:
       - "a2o @concern:measure-runs-on-a-peer (genesis/a2o/features/compute/measure-on-a-peer.feature; default profile: cd genesis/a2o && npx cucumber-js --tags '@concern:measure-runs-on-a-peer')"
       - "python3 -m unittest genesis.agentic.berth_test (the --class measure refusal case: a measure-class claim on the dev berth is refused exit 3, naming just measure as the alternative — landing in parallel under lane D1)"
     evidence: >
-      DELTA 2026-12-25, later (status stays RED; stations F4-unattended and F4-projected-view fulfilled, review by Shem asked): Shem asked for `measure-build-forecast` and Ethosengine carried it under a live grant with no session asked (`carried:` in the asker's log; record bafyreih3irbvftq…, `acknowledged=none`). The same ask with only an ended grant gave `NotCarried`, and Shem ran it itself. The signed result names the view the job read; a step that reads a repository file outside the view got EACCES when carried, and the same commit is red outside the view because the file is readable there; Shem's own checkout gave the same closure and the same view for the first commit. Still open: F4-household, which waits for a grant. The confinement covers opening files, not `stat`, sockets or the network.
-    evidence-fingerprint: sha256:f972b71a862b03d9
-    evidence-bytes: 20326
-    evidence-entries: 26
+      DELTA 2026-12-26 (status stays RED; station F4-household accepted): ThinkPad asked for `measure-household-peers` and Shem carried it on its own running household under the steward's grant of that day. The run was green, its signed record names the three peers of that household, and ThinkPad used the result (`carried:` in its log) while its berth ledger shows no claim of `mesh`. With a session holding the household, and with the household stopped, the carrier declined before launch and named what was missing. ThinkPad reviewed and accepted (record bafyreibdsi4ju45…). Not shown: giving way while the measurement itself runs, which only tests cover; and a feature that writes. The status stays red because the invariant asks for the provider that holds the stores.
+    evidence-fingerprint: sha256:da7f8b438cb1fcc8
+    evidence-bytes: 21098
+    evidence-entries: 27
     guard: >
       Regression risks: (1) a RUN_CLASSES vocabulary that drifts from `pipeline-registry.mjs:45`
       (`build|deploy|verify|measure|profile`) — the berth `--class` flag and this habit's checks

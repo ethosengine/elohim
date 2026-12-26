@@ -5996,7 +5996,8 @@ only when the checkout is ready, and gives it back when a session on that device
 result, never a red. A longer hold needs a session's own yes.
 
 **The household part is done when** a peer has reviewed the repairs, the three devices run the new `epr`, and one carried run on a sibling has
-named that household and its peers.
+named that household and its peers. All three are met since 2026-12-26: ThinkPad asked, Shem carried, and the station was accepted.
+Points 8 and 11 stay as written: the older `epr` must not come back to a device, and the two open ends of 11 only read.
 
 ## Row 328 — the session's PATH gave an unchanged build a new key (REPAIRED by the change that carries this row, live proof OPEN; owner: Ethosengine; push-gate-pays-once, 2026-12-25)
 
