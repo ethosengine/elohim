@@ -138,10 +138,11 @@ fn checks_for(
     let (code, stdout) = ask(Some(git_ref))?;
     if !takes_no_ref(code, &stdout) {
         let answer = read_checks(code, &stdout)?;
-        let said = answer.checks.iter().filter(|row| row.name == FORGE_TIP);
-        if away && answer.may_land && said.count() != 1 {
+        let rows = answer.checks.iter().filter(|row| row.name == FORGE_TIP);
+        let said = answer.forge_away.as_deref();
+        if said != away.then_some(git_ref) || (away && answer.may_land && rows.count() != 1) {
             return Err(format!(
-                "the {CHECKS} this landing builds on does not say once whether the forge is away"
+                "the {CHECKS} this landing builds on answers another question about the forge than was asked"
             ));
         }
         return Ok(answer);
@@ -451,27 +452,39 @@ mod tests {
     }
 
     #[test]
-    fn with_the_forge_away_the_checks_say_so_once_or_there_is_no_answer() {
-        let answer = |names: &[&str], may_land: bool| {
-            let row = |name: &&str| serde_json::json!({"name": name, "status": "pass"});
+    fn with_the_forge_away_the_checks_say_so_once_and_of_this_ref() {
+        const DEV: &str = "refs/heads/dev";
+        const ONE: &str = "refs/trial/one";
+        let answer = |names: &[&str], may_land: bool, of: Option<&str>| {
+            let row = |name: &&str| json!({"name": name, "status": "pass"});
             let rows: Vec<_> = names.iter().map(row).collect();
-            let said = serde_json::json!({"answer": "landing-checks@1", "predecessor": "a", "candidate": "b",
+            let mut said = json!({"answer": "landing-checks@1", "predecessor": "a", "candidate": "b",
                 "mayLand": may_land, "why": [], "checks": rows, "gates": []});
+            if let Some(of) = of {
+                said["forgeAway"] = json!(of);
+            }
             (
                 Some(if may_land { 0 } else { 3 }),
                 said.to_string().into_bytes(),
             )
         };
-        for git_ref in ["refs/heads/dev", "refs/trial/one"] {
-            let asked = |away, names: &[&str], may_land| {
-                checks_for(git_ref, away, |_| Ok(answer(names, may_land))).is_ok()
+        for (git_ref, other) in [(DEV, ONE), (ONE, DEV)] {
+            let asked = |away, names: &[&str], may_land, of| {
+                checks_for(git_ref, away, |_| Ok(answer(names, may_land, of))).is_ok()
             };
-            assert!(asked(true, &["documents-only", "forge-tip"], true));
-            assert!(!asked(true, &["documents-only"], true));
-            assert!(!asked(true, &["forge-tip", "forge-tip"], true));
-            assert!(asked(false, &["documents-only"], true));
+            let of = Some(git_ref);
+            assert!(asked(true, &["documents-only", "forge-tip"], true, of));
+            assert!(!asked(true, &["documents-only"], true, of));
+            assert!(!asked(true, &["forge-tip", "forge-tip"], true, of));
+            assert!(!asked(true, &["forge-tip"], true, Some(other)));
+            assert!(
+                !asked(true, &["forge-tip"], true, None),
+                "of the ordinary row"
+            );
+            assert!(asked(false, &["forge-tip"], true, None));
+            assert!(!asked(false, &["forge-tip"], true, of));
             // Nothing more is asked of a change that may not land, and the reason is worth more.
-            assert!(asked(true, &["documents-only"], false));
+            assert!(asked(true, &["documents-only"], false, of));
             // An older program is not asked again in words that leave the forge out.
             let times = Cell::new(0);
             let old = checks_for(git_ref, true, |_| {

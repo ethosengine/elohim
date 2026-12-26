@@ -824,8 +824,13 @@ test('the forge away: only a read that was made and gave no tip is a pass', asyn
   said('pass', /^the forge could not be read: .*no luck today/);
   const timeout = body => writeFileSync(join(bin, 'timeout'), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
   for (const [body, why] of [['exit 124', /within 15 seconds$/], ['exit 137', /exit 137$/]]) { timeout(body); said('pass', why); }
-  // No try, or no answer that can be read: nothing is known about the forge.
-  for (const body of ['exit 125', 'exit 126', 'exit 127', 'kill -9 $$', 'echo hello', `printf '%s\\trefs/heads/dev and more\\n' ${base}`]) { timeout(body); said('cannot-run', /^the forge could not be read: /); }
+  // No try, or an answer that was cut off: the forge is not away.
+  const line = `printf '%s\\trefs/heads/dev\\n' ${base}`;
+  for (const body of ['exit 125', 'exit 126', 'exit 127', 'kill -9 $$', 'echo hello; exit 1', `${line}; exit 124`, `${line}; exit 128`]) { timeout(body); said('cannot-run', /^the forge could not be read/); }
+  timeout('echo hello');
+  said('refuse', /it has no refs\/heads\/dev\./);
+  timeout(line);
+  said('refuse', /its refs\/heads\/dev is at/);
   rmSync(join(bin, 'timeout'));
   repo.run(['config', 'remote.origin.url', join(dir, 'nowhere.git')]);
   said('pass', /^the forge could not be read: /);
@@ -843,6 +848,8 @@ test('--forge-away: exactly one row says so, for dev beside the lane and for a t
   writeFileSync(join(dir, 'upload'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
   assert.deepEqual(await last('refs/heads/dev', true), [true, [['lane', 'pass'], ['forge-tip', 'pass']]]);
   assert.deepEqual(await last('refs/trial/dev', true), [true, [['forge-tip', 'pass']]]);
+  // The answer names the ref it asked about, and only when it was asked for this.
+  for (const ref of ['refs/heads/dev', 'refs/trial/dev']) assert.deepEqual([(await answerOn(ref, candidate, true)).answer.forgeAway, 'forgeAway' in (await answerOn(ref, candidate)).answer], [ref, false]);
   // Without the word nothing is different: dev needs the forge, and a trial ref does not ask it.
   assert.deepEqual(await last('refs/heads/dev'), [false, [['lane', 'pass'], ['forge-tip', 'cannot-run']]]);
   assert.deepEqual(await last('refs/trial/dev'), [true, []]);

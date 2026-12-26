@@ -300,7 +300,7 @@ const FORGE_S = 15;
 
 /**
  * What the forge says of `ref`, read there and then: `{ tip }`, null when it has no such ref; `{ silent: <why> }` when it was asked
- * and gave no answer; `{ unasked: <why> }` when it could not be asked. The remote-tracking ref is not asked, because it says what
+ * and gave not one word; `{ unasked: <why> }` when it could not be asked, or its answer was cut off or is none. The remote-tracking ref is not asked, because it says what
  * was once read.
  */
 function askForge({ root, outer, ref }) {
@@ -312,11 +312,9 @@ function askForge({ root, outer, ref }) {
   // `timeout` ends the helpers that Git starts too, and takes the terminal away from them, so none waits for a password.
   const r = spawnSync('timeout', ['-k', '2', String(FORGE_S), 'git', 'ls-remote', 'origin', ref], { ...options, timeout: (FORGE_S + 5) * 1000, killSignal: 'SIGKILL' });
   // `timeout` ends with 124 when the time was up, and with 125 to 127 when it or Git did not start. 137: Git had to be killed.
-  if (r.status !== 0) return { [r.error || r.status === null || (r.status >= 125 && r.status <= 127) ? 'unasked' : 'silent']: `the forge could not be read${r.status === 124 ? ` within ${FORGE_S} seconds` : `: ${String(r.stderr ?? '').split('\n').filter(line => line.trim()).slice(0, 2).join(' | ').slice(0, 400) || r.error?.message || `exit ${r.status}`}`}` };
-  const lines = r.stdout.split('\n').slice(0, -1).map(line => /^([0-9a-f]{40}|[0-9a-f]{64})\t(\S+)$/.exec(line));
-  if (lines.includes(null)) return { unasked: 'the forge could not be read: what Git printed is no list of refs' };
+  if (r.status !== 0) return { [r.error || r.stdout || r.status === null || (r.status >= 125 && r.status <= 127) ? 'unasked' : 'silent']: `the forge could not be read${r.status === 124 ? ` within ${FORGE_S} seconds` : `: ${String(r.stderr ?? '').split('\n').filter(line => line.trim()).slice(0, 2).join(' | ').slice(0, 400) || r.error?.message || `exit ${r.status}`}`}` };
   // Git gives every ref whose name ends in this one.
-  return { tip: lines.find(([, , name]) => name === ref)?.[1] ?? null };
+  return { tip: r.stdout.split('\n').map(line => line.split('\t')).find(([, name]) => name === ref)?.[0] ?? null };
 }
 
 /** Whether the forge's dev is the predecessor. */
@@ -506,7 +504,7 @@ export async function landingAnswer({ root, predecessor, candidate, ref, away = 
       try { rows.push({ check, ...ask({ root, predecessor, outer: env, ref }) }); } catch (error) { rows.push({ check, ...cannot(String(error?.message || error).split('\n')[0]) }); }
     }
   }
-  return { ok: rows.every(row => row.status === 'pass'), answer: { answer: 'landing-checks@1', predecessor, candidate, mayLand, why: refused,
+  return { ok: rows.every(row => row.status === 'pass'), answer: { answer: 'landing-checks@1', predecessor, candidate, mayLand, why: refused, ...(away && { forgeAway: ref }),
     checks: rows.map(({ check, status, cause }) => ({ name: check, status, detail: cause })), gates } };
 }
 
