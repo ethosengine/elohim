@@ -1153,9 +1153,7 @@ fn move_landing(root: &Path, asked: &Landing) -> FlowResult<Done> {
     if asked.away {
         match away::gives_no_answer(&facts.root, &asked.git_ref, &stamp(Utc::now())) {
             Ok(why) => {
-                silence = Some(format!(
-                    "landed without the forge, which gave no answer: {why}"
-                ))
+                silence = Some(format!("the forge was asked and gave no answer: {why}"));
             }
             Err(why) => return Ok(Done::refused("baseline", vec![why])),
         }
@@ -1240,11 +1238,17 @@ fn move_landing(root: &Path, asked: &Landing) -> FlowResult<Done> {
         Some((_, tip)) => Some(tip.clone()),
         None => tip_of(&facts.root, &asked.git_ref),
     };
+    let told = |mut done: Done| {
+        if matches!(done.outcome, Outcome::Moved | Outcome::AlreadyThere) {
+            done.why.extend(silence);
+        }
+        done
+    };
     if let Some(done) = made_before(asked, &log, tip) {
         drop(lock);
         // Without the forge no word was left a moment ago, and one that is there since is not settled here.
         return Ok(if asked.away {
-            done
+            told(done)
         } else {
             without_words(&facts.root, asked, done)
         });
@@ -1258,11 +1262,8 @@ fn move_landing(root: &Path, asked: &Landing) -> FlowResult<Done> {
     if let Some(done) = late() {
         return Ok(done);
     }
-    let mut done = move_and_record(&facts.root, &program, asked, decision, word, (lock, taken));
-    if matches!(done.outcome, Outcome::Moved | Outcome::AlreadyThere) {
-        done.why.extend(silence);
-    }
-    Ok(done)
+    let done = move_and_record(&facts.root, &program, asked, decision, word, (lock, taken));
+    Ok(told(done))
 }
 
 /// `done`, for a landing that is recorded here, once the words of the runs that died over it are gone.
