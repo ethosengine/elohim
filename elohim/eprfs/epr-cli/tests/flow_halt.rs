@@ -1532,6 +1532,7 @@ fn an_accepted_landing_stands_until_the_other_device_pulls_a_stop() {
                 *slot = "reason:accepted".into();
             }
         }
+        record.classified_as[0] = "dev-landing:accepted".into();
         record.classified_as.extend([
             format!("env:lander={lander}"),
             format!("env:grant={grant}"),

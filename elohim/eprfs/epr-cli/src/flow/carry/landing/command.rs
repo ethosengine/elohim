@@ -25,7 +25,7 @@ use cid::Cid;
 use elohim_device_runtime::flock::Flock;
 use elohim_epr_rea::store::FlowRecordPrefix;
 use elohim_epr_rea::{FlowEvent, FlowRecord, FlowStore, ReaVerb, Roster};
-use eprfs_peer::{Admission, Rules, LANDING_MEASURE};
+use eprfs_peer::{slots, Admission, Rules, LANDING_MEASURE};
 use serde::Serialize;
 
 use super::hold::Held;
@@ -42,7 +42,9 @@ use crate::flow::carry::update::{folding_devices, heads_moved, read_fold, unmove
 use crate::flow::carry::{halt, DeviceFold};
 use crate::flow::intend::{self, event_record, next_dseq, EventCommon};
 use crate::flow::ledger_view::LocalFlowStore;
-use crate::flow::note::{resolve_attribution, MEASURE_SLOT_PREFIX, REASON_SLOT_PREFIX};
+use crate::flow::note::{
+    resolve_attribution, ENV_SLOT_PREFIX, MEASURE_SLOT_PREFIX, REASON_SLOT_PREFIX,
+};
 use crate::flow::station_crossing::{is_crossing_envelope, shape_registry};
 use crate::flow::{
     head_commit_provenance, parse_global, plane, repository_agent, repository_scope,
@@ -899,12 +901,8 @@ fn move_landing(root: &Path, asked: &Landing) -> FlowResult<Done> {
     }
     // Asked before the checks, which take minutes.
     let mut log = halt::read_log(&fold.root)?;
-    if let Some((_, record)) = accepted(
-        log.records.iter().map(|(_, cid, record)| (cid, record)),
-        asked,
-    ) {
-        let tip = tip_of(&fold.root, &asked.git_ref);
-        return Ok(Done::repeated(asked, record, tip));
+    if let Some(done) = made_before(&fold.root, asked, &log) {
+        return Ok(done);
     }
     let facts = Facts::read(root, asked)?;
     if facts.root != fold.root {
@@ -953,6 +951,11 @@ fn move_landing(root: &Path, asked: &Landing) -> FlowResult<Done> {
     let (decision, last) = facts.judge(asked, &mut log, |log| {
         halt::read_on_held(&facts.root, lock.file(), log)
     })?;
+    // Another run may have made this landing while the checks ran here, and the ref may have been taken
+    // back since: only the log, with its lock held, tells that from a first landing.
+    if let Some(done) = made_before(&facts.root, asked, &log) {
+        return Ok(done);
+    }
     if !decision.admit {
         return Ok(Done::not_admitted(decision));
     }
@@ -973,6 +976,13 @@ fn move_landing(root: &Path, asked: &Landing) -> FlowResult<Done> {
         lock,
         taken,
     ))
+}
+
+/// The answer to a landing that `log` says this device accepted already; `None` when it does not.
+fn made_before(root: &Path, asked: &Landing, log: &FlowRecordPrefix) -> Option<Done> {
+    let records = log.records.iter().map(|(_, cid, record)| (cid, record));
+    let (_, record) = accepted(records, asked)?;
+    Some(Done::repeated(asked, record, tip_of(root, &asked.git_ref)))
 }
 
 /// The part that a signal does not cut short: move the ref with the flow log locked by `lock` since
@@ -1077,17 +1087,23 @@ fn refusal(answer: &programs::MoveAnswer, predecessor: &str) -> &'static str {
 
 /// This device's record that it accepted exactly this landing already. Its permission and offer still stand
 /// then, and after a rollback they would land it again with nobody having asked.
+///
+/// It is read as [`record`] writes it: the tag of that command first, and each word once. A record that says
+/// two things about one landing is none.
 fn accepted<'a>(
     records: impl IntoIterator<Item = (&'a Cid, &'a FlowRecord)>,
     asked: &Landing,
 ) -> Option<(&'a Cid, &'a FlowEvent)> {
     let grant = asked.grant.to_string();
+    let tag = format!("dev-landing:{ACCEPTED}");
     let same = [
-        ("lander", asked.lander.as_str()),
-        ("grant", &grant),
-        ("ref", &asked.git_ref),
-        ("predecessor", &asked.predecessor),
-        ("candidate", &asked.candidate),
+        (MEASURE_SLOT_PREFIX.to_string(), LANDING_MEASURE),
+        (REASON_SLOT_PREFIX.to_string(), ACCEPTED),
+        (format!("{ENV_SLOT_PREFIX}lander="), &asked.lander),
+        (format!("{ENV_SLOT_PREFIX}grant="), &grant),
+        (format!("{ENV_SLOT_PREFIX}ref="), &asked.git_ref),
+        (format!("{ENV_SLOT_PREFIX}predecessor="), &asked.predecessor),
+        (format!("{ENV_SLOT_PREFIX}candidate="), &asked.candidate),
     ];
     let mut events = records
         .into_iter()
@@ -1096,19 +1112,13 @@ fn accepted<'a>(
             _ => None,
         });
     events.find(|(_, event)| {
-        let says = |prefix: &str, word: &str| {
-            event
-                .classified_as
-                .iter()
-                .any(|slot| slot.strip_prefix(prefix) == Some(word))
-        };
         !is_crossing_envelope(event)
             && folding_devices(event).is_empty()
-            && says(MEASURE_SLOT_PREFIX, LANDING_MEASURE)
-            && says(REASON_SLOT_PREFIX, ACCEPTED)
-            && same
-                .iter()
-                .all(|(name, value)| env_values(event, name) == [*value])
+            && event.classified_as.first() == Some(&tag)
+            && same.iter().all(|(prefix, value)| {
+                let said = slots(event).filter_map(|slot| slot.strip_prefix(prefix.as_str()));
+                said.eq([*value])
+            })
     })
 }
 
@@ -1464,6 +1474,28 @@ mod tests {
         }
     }
 
+    /// A move asks this again once it holds the log, of what was written since it first asked.
+    #[test]
+    fn a_landing_that_another_run_made_meanwhile_is_seen_in_the_log() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::create_dir_all(root.join(".epr-meta")).unwrap();
+        std::fs::write(
+            root.join(".epr-meta/repository.yaml"),
+            "version: 1\nagent: repo:fixture\n",
+        )
+        .unwrap();
+        let asked = landing("refs/trial/dev");
+        let mut log = halt::read_log(root).unwrap();
+        assert!(made_before(root, &asked, &log).is_none());
+        record(root, &asked, &admitted(&asked), "moved").unwrap();
+        halt::read_on(root, &mut log).unwrap();
+        // The ref is not at the candidate here, as after a move that was taken back.
+        let done = made_before(root, &asked, &log).unwrap();
+        assert_eq!(done.outcome, Outcome::Refused);
+        assert_eq!(done.reason.as_deref(), Some("landed-before"));
+    }
+
     /// The first try may have written its record and failed after that.
     #[test]
     fn a_landing_recorded_twice_is_one_record() {
@@ -1690,6 +1722,23 @@ mod tests {
         assert!(!before(&event(LANDING_OFFER_KIND, &asked, &[])));
         assert!(!before(&event(ACCEPTED, &asked, &["via:did:key:zOther"])));
         assert!(!before(&event(ACCEPTED, &landing("refs/trial/other"), &[])));
+        // A record that another command wrote, and ones that say two things.
+        let mut noted = event(ACCEPTED, &asked, &[]);
+        let FlowRecord::Event(tagged) = &mut noted else {
+            unreachable!("landing_event makes an event");
+        };
+        tagged.classified_as[0] = "run:observation".into();
+        assert!(!before(&noted));
+        for more in ["reason:landed", "measure:other@1", "env:candidate=other"] {
+            assert!(!before(&event(ACCEPTED, &asked, &[more])), "{more}");
+        }
+        // What stands in the place of the subject is no slot.
+        let mut early = event(ACCEPTED, &asked, &[]);
+        let FlowRecord::Event(moved) = &mut early else {
+            unreachable!("landing_event makes an event");
+        };
+        moved.classified_as.remove(1);
+        assert!(!before(&early));
         for (seen, unlocked) in [
             ("moved", false),
             ("found", false),
