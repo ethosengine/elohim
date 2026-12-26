@@ -23,3 +23,4 @@ retire-when: >
 ---
 DELTA 2026-12-26: the doorway naming pilot resolves six stations with five dependencies and no scope issues in the scoped sprint read. Independent acceptance and broader convergence remain open.
 DELTA 2026-12-26b: the local CLI read 547 documents, 543 captured and 37 with declared stations. The doorway page passed all six A2O steps. Blind reading took two rounds (correctness, interpretability, preference counts 0/1/0 then 0/0/0). The page now promises exactly two stations in the example. The shift suite passed 82 tests. A full historical pass and appointed acceptance remain open.
+DELTA 2026-12-26c: EPR recorded Doorway-naming as fulfilled with concerns. One of two peer heads disclosed fresh complete evidence on this read. All six product stations remain open. The scoped scenario, 191 CLI integration tests and two planning unit tests passed.

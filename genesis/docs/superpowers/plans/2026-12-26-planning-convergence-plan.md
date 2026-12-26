@@ -36,7 +36,7 @@ Use `epr flow stations --sprint --on <plan>` for evidence and `epr flow context 
 
 ## Run a bounded shift
 
-- [ ] **Doorway-naming** — A new participant can distinguish the implemented relay from the outstanding discovery journey (serves planning-converges)
+- [x] **Doorway-naming** — A new participant can distinguish the implemented relay from the outstanding discovery journey (serves planning-converges)
 
 - [ ] **Generalization** — An unrelated feature and a contested historical claim can each be reconciled independently (serves planning-converges)
 
