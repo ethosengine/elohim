@@ -1,12 +1,12 @@
 ---
 epr-stations-version: 1
 habit: root-held-by-network
-version: 5
+version: 6
 ---
 
-- **Issuer-is-author** — the network refuses a record whose named issuer is not its author
+- **Issuer-is-author** — the network refuses a record or a vote whose named issuer or voter is not its author
 
-  Verify: an integrity test refuses such a record, and a second peer refuses one that was written past the coordinator.
+  Verify: an integrity test refuses each of the two, and a second peer refuses one that was written past the coordinator.
 
 - **Identity-checked** — the network itself checks who controls an identity, each device that joins it and each withdrawal
 
