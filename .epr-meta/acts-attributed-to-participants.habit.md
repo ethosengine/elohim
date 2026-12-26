@@ -93,3 +93,5 @@ DELTA 2026-12-11 (STAYS RED; checks unchanged; station identity landing 3 at `68
 DELTA 2026-12-15 (status unchanged) — All 21 envelope tests passed. ThinkPad reclaimed four exited owners including an unreaped process and measured commit attribution on the successor. Unreadable process state still prevents reclamation.
 
 DELTA 2026-12-17 (status unchanged). The agent documents now distinguish the invoking Codex thread from the native Berth session and its separate sprint-wait reader. All 2,502 package checks passed. A queued callback establishes neither resumption nor acceptance.
+
+DELTA 2026-12-26 (status unchanged). The Dust review records the author’s adoption separately from the advisory AI readings. The four Lamad readings retain the source CIDs of the approved texts.

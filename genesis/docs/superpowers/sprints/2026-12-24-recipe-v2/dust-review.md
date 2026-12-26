@@ -1,6 +1,6 @@
 ---
 id: dust-peer-reading-2026-12-26
-status: review
+status: adopted
 ---
 
 # Can a neighbor tell the first story?
@@ -9,7 +9,7 @@ On 26 December 2026 we compared the proposed public text with dev at
 `e61d193b6abf01f97b1c22af85bda006a48cced2` in a separate local checkout.
 [The orchard](../../../content/elohim-protocol/dust/epic.md#who-gets-to-name-the-harvest)
 has no published incumbent here. Its comparator was the complete working draft
-before the new passage on interpretation. The author still decides whether to adopt it.
+before the new passage on interpretation. The author adopted the five reviewed texts on 26 December 2026.
 
 ## What changed for readers
 
@@ -42,4 +42,4 @@ The technical reader followed the resolver and checked the REA vocabulary,
 standing calculation and referral type against the code. Household word search
 and semantic recall have different callers. The learner standing scenarios are
 still held. The reading guide links to the pinned Rakia source. This was a
-repository review. It supplies no runtime, deployment or human acceptance evidence.
+repository review. The author made the adoption decision separately. Deployment and runtime behavior remain unverified.

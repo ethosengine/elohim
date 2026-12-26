@@ -1,6 +1,6 @@
 {
   "id": "elohim-protocol",
-  "version": "3.1.0",
+  "version": "3.2.0",
   "title": "Elohim Protocol: Living Documentation",
   "description": "A comprehensive journey through the Elohim Protocol - from foundational vision to mastery of each domain",
   "purpose": "Understand the Elohim Protocol and develop deep competency across all five epic domains",
@@ -11,7 +11,7 @@
     "steward-curriculum"
   ],
   "createdAt": "2025-11-28T21:09:48.296129",
-  "updatedAt": "2025-12-24T03:05:26.550Z",
+  "updatedAt": "2026-12-26T18:20:00.000Z",
   "reach": "commons",
   "thumbnailUrl": "/images/elohim_protocol_logo_light.png",
   "thumbnailAlt": "Elohim Protocol logo",
@@ -55,12 +55,22 @@
                   "description": "Identify your primary domain of interest based on your values"
                 }
               ]
+            },
+            {
+              "id": "sec-keepers-of-the-dust",
+              "title": "The Keepers of the Dust",
+              "description": "Walk the orchard with Jessica. What can the records tell you about the harvest, and which questions belong to the growers?",
+              "order": 2,
+              "estimatedMinutes": 33,
+              "conceptIds": [
+                "dust-epic"
+              ]
             }
           ]
         }
       ],
       "attestationGranted": "protocol-explorer",
-      "estimatedDuration": "55 minutes"
+      "estimatedDuration": "88 minutes"
     },
     {
       "id": "chapter-2-governance",
@@ -548,7 +558,7 @@
     "onboarding"
   ],
   "difficulty": "intermediate",
-  "estimatedDuration": "6-8 hours",
+  "estimatedDuration": "7-9 hours",
   "visibility": "public",
   "pathType": "journey",
   "attestationsGranted": [
