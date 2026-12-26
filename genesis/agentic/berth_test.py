@@ -1397,7 +1397,7 @@ class FakeObservation:
     def available(self):
         return self._available
 
-    def emit(self, measure, subject, value, *, reason, env=None, root=None, retry_if=None):
+    def emit(self, measure, subject, value, *, reason, env=None, root=None, retry_if=None, timeout=None):
         row = {"measure": measure, "subject": subject, "value": value, "reason": reason, "env": env,
                "root": root}
         (self.events if measure == "dev-berth-events@1" else self.emits).append(row)
@@ -2581,7 +2581,7 @@ class _FileObservation:
     def available(self):
         return True
 
-    def emit(self, measure, subject, value, *, reason, env=None, root=None, retry_if=None):
+    def emit(self, measure, subject, value, *, reason, env=None, root=None, retry_if=None, timeout=None):
         if measure == "dev-berth-events@1":  # the per-record fold is not the once-per-lease pain emit
             return True
         time.sleep(0.2)
@@ -3921,6 +3921,9 @@ class WorktreeIntentTest(unittest.TestCase):
             elapsed += seconds
         def run(argv, **kw):
             calls.append(argv[1:3])
+            if len(calls) == 1:
+                spend(1)
+                return subprocess.CompletedProcess(argv, 1, "", "store is busy")
             if len(calls) == 2:
                 spend(2)
                 return subprocess.CompletedProcess(argv, 0, json.dumps(out), "")
@@ -3938,6 +3941,40 @@ class WorktreeIntentTest(unittest.TestCase):
         self.assertIn(["flow", "note"], calls)
         self.assertLess(elapsed, 20)
         self.assertEqual(len(self.berth.ledger(10)), 1)
+
+    def test_busy_say_gives_each_stage_the_time_left_and_never_restarts_slow_work(self):
+        main = _NS["main"]
+        self.berth._obs = None
+        obs = self.berth.observation()
+        out = view()
+        out["store"] = str(self.main)
+        # Model a large channel store. A second scan is just as slow as the first.
+        for read, write, expected in [(6, 6, 0), (11, 6, 0), (30, 1, 1), (6, 30, 1)]:
+            with self.subTest(read=read, write=write):
+                b = self.make()
+                b._obs = obs
+                elapsed = 0
+                calls = []
+                def spend(seconds):
+                    nonlocal elapsed
+                    elapsed += seconds
+                def run(argv, **kw):
+                    calls.append(argv[1:3])
+                    delay = read if argv[1] == "peer" else write
+                    spend(min(delay, kw["timeout"]))
+                    if delay > kw["timeout"]:
+                        raise subprocess.TimeoutExpired(argv, kw["timeout"])
+                    return subprocess.CompletedProcess(argv, 0, json.dumps(out), "")
+                self.peer_run.side_effect = run
+                b.sleep = spend
+                with mock.patch.dict(main.__globals__, {"Berth": lambda *a, **k: b}), \
+                     mock.patch.object(obs, "available", return_value=True), \
+                     mock.patch.object(obs, "resolve_bin", return_value=str(self.epr)), \
+                     mock.patch.object(time, "monotonic", side_effect=lambda: elapsed), \
+                     mock.patch.object(time, "sleep", side_effect=spend), contextlib.redirect_stderr(io.StringIO()):
+                    self.assertEqual(main(["berth", "say", "--session", "s", "once"]), expected)
+                self.assertLessEqual(elapsed, _NS["NOTE_RETRY_BUDGET_S"])
+                self.assertEqual(calls, [["peer", "leases"]] + ([] if read == 30 else [["flow", "note"]]))
 
     def test_note_retries_busy_channel_discovery_before_writing(self):
         out = view()

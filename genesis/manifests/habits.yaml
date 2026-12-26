@@ -2472,10 +2472,10 @@ habits:
       - "a2o @concern:devices-share-one-berth (genesis/a2o/features/devflow/devices-share-one-berth.feature, two devices in one container: a held claim refused naming the holder; a push stopped at its landing while the other device holds dev-integration, alpha-fleet or jenkins-dispatch; a silent device read as unconfirmed; an override in effect at once after a long silence that binds the returning device; concurrent claims settled once; a retired device's lease dropped without restart; @act:host; cd genesis/a2o && EPR_BIN=<the pinned epr, not the launcher> pnpm exec cucumber-js --profile devices-share-one-berth --tags '@concern:devices-share-one-berth and not @requires:shem and not @wip'. it selects all ten in-container scenarios)"
       - "a2o @concern:devices-share-one-berth and @requires:shem (the same feature's cross-workspace scenario: the held-claim refusal between the ethosengine and shem workspaces over their own link, no coordination record carried by git, a shared server or the operator; holder/contender halves selected by A2O_T8_ROLE, held when unset; green requires the joined real-workspace receipt)"
     evidence: >
-      DELTA 2026-12-25 (Shem, backlog `steward-device-arrival-open-items` row 313, writer, tests only, status unchanged). A device can split its event list into parts once `berth.channel.event_parts` is `"on"` in its policy; it is off everywhere. Between two real daemons on one machine a list of 32,700 events, too long for one node, was folded whole after the switch (the other device lacked 82 of them), and a later stop with it. An epr that reads no parts and is behind takes such a list for whole while it lacks the older events, so every device must read parts first. Not shown between two real devices.
-    evidence-fingerprint: sha256:a44447ecee116539
-    evidence-bytes: 44662
-    evidence-entries: 57
+      DELTA 2026-12-26 (busy sender, status unchanged). A simulated peer read a 150 MiB log and delayed discovery and append six seconds each. One note reached the served store in 12.19 s under the existing 18 s deadline. The Berth suite passed 446 tests.
+    evidence-fingerprint: sha256:3725d2db7e5ab4c4
+    evidence-bytes: 44913
+    evidence-entries: 58
     refs:
       - "spec: genesis/docs/superpowers/specs/2026-10-23-workspaces-cooperate-as-devices-design.md §3.4 (steward-scoped resources, effectiveness, tie-break, refusal wording), §3.5 (pre-push claims dev-integration), §6 (this habit)"
       - "plan: genesis/docs/superpowers/plans/2026-10-23-workspaces-cooperate-as-devices-plan.md (T0 story and habit; T6 lease view; T7 pre-push and status; T8 the cross-workspace receipt that flips this green)"
@@ -2818,10 +2818,10 @@ habits:
       - "node --test genesis/orchestrator/suite-list.test.mjs (the orchestrator suite list holds every test file once; the named half's view holds what its key hashes and its environment is constructed)"
       - "a2o genesis/a2o/features/devflow/native-gate-evidence.feature reuse rule (this workspace's own green stands in; a red or an unadmitted signer never does)"
     evidence: >
-      DELTA 2026-12-25 (CD-jenkins-shadow, accepted with concerns; status unchanged, nothing flipped). On the landing of cf43e037 the shadow line named an exact Jenkins green for the doorway gate for the first time (elohim-edge PR-224 build 2, gate-only) and counted it as zero, because it is unsigned. The gate's decision was the same with the shadow on and off. Not shown on a real landing: a Jenkins red, a gate that had to run with a Jenkins green beside it, and any project but doorway.
-    evidence-fingerprint: sha256:ec98be2fdf5b7896
-    evidence-bytes: 96626
-    evidence-entries: 127
+      DELTA 2026-12-26 (busy gate, status unchanged). The bootstrap inventory covers a simulated three-second Git batch for a gate and withholds the digest without retry for a 1.5 s caller. All 18 inventory tests passed.
+    evidence-fingerprint: sha256:af6be751aa8ce1ed
+    evidence-bytes: 96842
+    evidence-entries: 128
     guard: >
       Regression risks: (1) reusing on a key that omits something the recipe reads — the recipe
       body, the project tree, a submodule pin, a repo file a test include_str!s; the input audit

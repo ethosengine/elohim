@@ -109,6 +109,34 @@ test('the real orchestrator gate has a complete committed bootstrap and finite p
   t.diagnostic(`${covered.inputs.length} committed inputs, ${reads.length} local Git calls`);
 });
 
+test('a three-second batch read fits a gate but a short caller budget withholds coverage', t => {
+  const { root, commit } = fixture(t);
+  let batches = 0;
+  const slowGit = (bin, args, options) => {
+    if (args.includes('--batch')) {
+      batches++;
+      assert.equal(options.killSignal, 'SIGKILL');
+      assert.ok(options.timeout > 0 && options.timeout <= 60_000);
+      if (options.timeout < 3000) return { status: null, error: new Error('ETIMEDOUT') };
+    }
+    return spawnSync(bin, args, options);
+  };
+  const options = { project: PROJECT, spawn: slowGit };
+  const gate = bootstrapInventoryAt(root, commit, options);
+  assert.deepEqual(gate.unresolved, []);
+  assert.ok(gate.digest);
+  assert.ok(batches > 0);
+  batches = 0;
+  const short = bootstrapInventoryAt(root, commit, {
+    ...options,
+    run: (bin, args, opts) => slowGit(bin, args, { ...opts, timeout: Math.min(1500, opts.timeout) }),
+  });
+  assert.ok(short.unavailable);
+  assert.ok(!short.digest);
+  assert.match(short.unresolved.join(' '), /ETIMEDOUT/);
+  assert.equal(batches, 1, 'the timed out read is not retried');
+});
+
 test('unrelated committed bytes are ignored, but a newly computed runner dispatch is unaudited', t => {
   const { root, commit } = fixture(t);
   const initial = bootstrapInventoryAt(root, commit, { project: PROJECT });

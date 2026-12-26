@@ -15,7 +15,7 @@
     },
     ".claude/hooks/_observation.py": {
       "mode": "100644",
-      "sha256": "437c83cd0ee805cd5b888ed0364965615208c091b8aa52806cf1c984086e8636",
+      "sha256": "ad02cb6189ad9b83ecb1cc36cdd4925ea39eac128f4064250d01f43e7d57c766",
       "site": "berth observation adapter and session reader"
     },
     ".claude/hooks/held-tool-ensure.py": {
@@ -70,7 +70,7 @@
     },
     "genesis/agentic/bin/berth": {
       "mode": "100755",
-      "sha256": "053a19c75d1e1ad69ac4dc51503162bf9f7ce57b1462c7309df9e4763dcfc14b",
+      "sha256": "6f5443abf3847f3085e1c6b0bbc8729203742237f25bb0dc1c46a4b2fc360a00",
       "site": "ordinary local session and observation adapters; shift proxy out of scope"
     },
     "genesis/agentic/bin/held-tool-watch": {

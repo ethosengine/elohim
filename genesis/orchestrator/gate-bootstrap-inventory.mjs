@@ -21,7 +21,9 @@ const declaration = JSON.parse(declarationText);
 const FULL_OID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const REGULAR = new Set(['100644', '100755']);
 const BUFFER_LIMIT = 32 * 1024 * 1024;
-const READ_TIMEOUT = 1500;
+// A gate waits for its committed inputs. Callers doing optional work cap each
+// read to their remaining budget through `run`. This ceiling only bounds a hung Git.
+const READ_TIMEOUT = 60_000;
 const STYLE_POLICY = '.epr-meta/rust-style-policy.json';
 const POOL_POLICY = 'genesis/agentic/pool-policy.json';
 const byteOrder = (a, b) => a < b ? -1 : a > b ? 1 : 0;

@@ -170,7 +170,7 @@ _BULK_CLEAR_ON_ZERO = {
 
 
 def emit(measure: str, subject: str, value, *, reason: str,
-         env: dict | None = None, root: str | None = None, retry_if=None) -> bool:
+         env: dict | None = None, root: str | None = None, retry_if=None, timeout: float = _EMIT_TIMEOUT) -> bool:
     """Append one structured observation. Returns True only when it landed.
 
     Timeouts and explicit transient stderr diagnostics selected by the caller share two retries. A missing binary,
@@ -182,7 +182,7 @@ def emit(measure: str, subject: str, value, *, reason: str,
         return False
     for attempt in range(len(_EMIT_TIMEOUT_BACKOFFS) + 1):
         try:
-            r = subprocess.run(argv, capture_output=True, text=True, timeout=deadline.cap(_EMIT_TIMEOUT, "observation append"))
+            r = subprocess.run(argv, capture_output=True, text=True, timeout=deadline.cap(timeout, "observation append"))
             if r.returncode == 0:
                 return True
             if retry_if is None or not retry_if(r.stderr or ""):

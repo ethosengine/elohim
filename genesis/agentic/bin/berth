@@ -1211,6 +1211,10 @@ class Berth:
                             )
                 # Retry the same observation and dseq; retrying say() would mint a second note.
                 retry = {"retry_if": _store_busy} if kind == "note" else {}
+                # A CLI note can use the rest of its shared deadline for one slow append.
+                # Other observations retain the emitter's short per-attempt bound.
+                if kind == "note" and lib_deadline.active():
+                    retry["timeout"] = NOTE_RETRY_BUDGET_S
                 landed = bool(obs.emit(EVENTS_MEASURE, ".", 1, reason=reason, env=env, root=root, **retry))
         except Exception:
             landed = False
@@ -1269,12 +1273,22 @@ class Berth:
                 and bool(self.steward_names or self.steward_prefixes))
         if not (note or isinstance(resource, str) and self.steward_scoped(resource)):
             return REPO_ROOT, None
+        # Only the live view identifies the served store and current standing. Reserve
+        # an append window. Re-running a timed-out scan with less time only burns it.
+        def discover():
+            left = lib_deadline.remaining() if note else None
+            if left is None:
+                self.peer_leases()
+            elif left > NOTE_APPEND_RESERVE_S:
+                self.peer_leases(timeout=left - NOTE_APPEND_RESERVE_S)
+            else:
+                self.channel_error = "no time left to discover the channel store before writing"
+
         if not self._channel_read:
-            self.peer_leases()
-        if note and self.channel_error and (
-                _store_busy(self.channel_error) or "timed out" in self.channel_error.lower()):
+            discover()
+        if note and self.channel_error and _store_busy(self.channel_error):
             self.sleep(0.15)
-            self.peer_leases(timeout=min(5, PEER_TIMEOUT_S))
+            discover()
         if self.channel_root:
             return self.channel_root, None
         if self.channel_standing == "not_a_device":
@@ -5103,6 +5117,7 @@ def _store_unavailable(exc, store):
                for n in names)
 
 
+NOTE_APPEND_RESERVE_S = 5  # one normal observation append
 NOTE_RETRY_BUDGET_S = 18  # leave time for process teardown before the 20-second caller timeout
 
 
