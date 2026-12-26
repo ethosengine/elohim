@@ -565,12 +565,11 @@ fn read_commitment_state_links(
         )))
     })?;
 
-    let query = LinkQuery::try_new(base, LinkTypes::CommitmentByState)?;
-    let links = get_links(query, GetStrategy::default())?;
+    let links = commitment_state_links(base)?;
 
     let mut out = Vec::with_capacity(links.len());
-    for link in links {
-        let raw = String::from_utf8(link.tag.0.clone()).unwrap_or_default();
+    for (author, link) in links {
+        let raw = String::from_utf8(link.tag.0).unwrap_or_default();
         let (state, signed_at) = split_state_tag(&raw);
         // **Epic Task 27.** A SUCCESSOR tag (`sunset|<cid>` / `revoked|<cid>`)
         // hangs off the same anchor and the same link type, and its second
@@ -582,17 +581,34 @@ fn read_commitment_state_links(
             continue;
         }
         // Target is the graduating event's ActionHash; render as base64.
-        let event_hash = ActionHash::try_from(link.target.clone())
+        let event_hash = ActionHash::try_from(link.target_address)
             .map(|h| h.to_string())
             .unwrap_or_default();
         out.push(CommitmentStateLink {
-            author: link.author.to_string(),
+            author: author.to_string(),
             state,
             signed_at,
             event_hash,
         });
     }
     Ok(out)
+}
+
+/// Every state link of a commitment, with its author. Deletes are ignored: this DNA
+/// never deletes one, and a withdrawal or a successor is not taken back by a delete.
+fn commitment_state_links(base: EntryHash) -> ExternResult<Vec<(AgentPubKey, CreateLinkData)>> {
+    let query = LinkQuery::try_new(base, LinkTypes::CommitmentByState)?;
+    Ok(get_links_details(query, GetStrategy::default())?
+        .into_inner()
+        .into_iter()
+        .filter_map(|(create, _)| {
+            let author = create.action().author().clone();
+            match create.action().data.clone() {
+                ActionData::CreateLink(link) => Some((author, link)),
+                _ => None,
+            }
+        })
+        .collect())
 }
 
 /// Split a `CommitmentByState` tag into its two segments. `splitn(2, ..)` — the
@@ -661,17 +677,16 @@ pub fn get_lineage_successors(migration_cid: String) -> ExternResult<Vec<Lineage
         )))
     })?;
 
-    let query = LinkQuery::try_new(base, LinkTypes::CommitmentByState)?;
-    let links = get_links(query, GetStrategy::default())?;
+    let links = commitment_state_links(base)?;
 
     let mut out = Vec::new();
-    for link in links {
-        let raw = String::from_utf8(link.tag.0.clone()).unwrap_or_default();
+    for (_, link) in links {
+        let raw = String::from_utf8(link.tag.0).unwrap_or_default();
         let (kind, commitment_cid) = split_state_tag(&raw);
         if !is_successor_tag(&commitment_cid) {
             continue;
         }
-        let action_hash = ActionHash::try_from(link.target.clone())
+        let action_hash = ActionHash::try_from(link.target_address)
             .map(|h| h.to_string())
             .unwrap_or_default();
         out.push(LineageSuccessor {

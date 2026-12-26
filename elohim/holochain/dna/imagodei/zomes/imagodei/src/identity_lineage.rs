@@ -89,7 +89,17 @@ pub fn chain_root_of(start: &AgentPubKey, edges: &[VersionEdge]) -> AgentPubKey 
 /// judgment (not raw-byte order) on a genuine fork/merge is the kinship-lineage
 /// merge-reconcile follow-on (dormant until real rotation produces multi-tip
 /// DAGs): genesis/data/timeline/backlog/identity-chain-merge-reconcile-kinship-lineage.md
-pub fn chain_head_of(root: &AgentPubKey, edges: &[VersionEdge]) -> AgentPubKey {
+///
+/// `missing` holds the authors of links whose rotation is not here yet. The head is
+/// refused as incomplete when such a link can be a step of this chain: its author is
+/// the head found, or a valid rotation starts from a key this walk does not reach. A
+/// link by anyone else changes nothing, so nobody can stop a chain with a link to
+/// nothing. A chain without a tip has no head.
+pub fn chain_head_of(
+    root: &AgentPubKey,
+    edges: &[VersionEdge],
+    missing: &[AgentPubKey],
+) -> Result<AgentPubKey, &'static str> {
     // An edge that does not connect to the root says nothing about this chain.
     let mut reached = vec![root.clone()];
     let mut next = 0;
@@ -101,6 +111,7 @@ pub fn chain_head_of(root: &AgentPubKey, edges: &[VersionEdge]) -> AgentPubKey {
         }
         next += 1;
     }
+    let gap = edges.iter().any(|e| !reached.contains(&e.superseded_key));
     // Tips = reached keys never appearing as a superseded_key.
     let mut tips: Vec<AgentPubKey> = reached
         .into_iter()
@@ -108,39 +119,54 @@ pub fn chain_head_of(root: &AgentPubKey, edges: &[VersionEdge]) -> AgentPubKey {
         .collect();
     tips.sort_by(|a, b| a.get_raw_39().cmp(b.get_raw_39()));
     tips.dedup();
-    tips.into_iter().next().unwrap_or_else(|| root.clone())
+    if missing.iter().any(|author| gap || tips.contains(author)) {
+        return Err("identity head incomplete: a key rotation is not here yet");
+    }
+    tips.into_iter()
+        .next()
+        .ok_or("identity head undecided: the key rotations form a cycle")
 }
 
 // =============================================================================
 // HDK wrappers (resolve DHT links → delegate to the walk). Read-only.
 // =============================================================================
 
-/// The valid rotations that links of `link_type` on `anchor` name. Deletes of the
-/// links are ignored like deletes of the rotations: this DNA makes neither.
-fn linked_rotations(anchor: StringAnchor, link_type: LinkTypes) -> ExternResult<Vec<KeyRotation>> {
+/// What links to rotations lead to.
+struct LinkedRotations {
+    valid: Vec<KeyRotation>,
+    /// The authors of links whose rotation is not here yet.
+    missing: Vec<AgentPubKey>,
+}
+
+/// The rotations that links of `link_type` on `anchor` name. Deletes of the links
+/// are ignored like deletes of the rotations: this DNA makes neither.
+fn linked_rotations(anchor: StringAnchor, link_type: LinkTypes) -> ExternResult<LinkedRotations> {
     let anchor_hash = hash_entry(&EntryTypes::StringAnchor(anchor))?;
     let query = LinkQuery::try_new(anchor_hash, link_type)?;
     let expected: ScopedEntryDefIndex = UnitEntryTypes::KeyRotation.try_into()?;
-    let mut rotations = Vec::new();
+    let mut found = LinkedRotations {
+        valid: Vec::new(),
+        missing: Vec::new(),
+    };
     for (create, _) in get_links_details(query, GetStrategy::default())?.into_inner() {
         let ActionData::CreateLink(link) = &create.action().data else {
             continue;
         };
         if let Some(action_hash) = link.target_address.clone().into_action_hash() {
-            rotations.extend(valid_rotation(
-                details_own_store_first(action_hash)?,
-                &expected,
-            ));
+            match details_own_store_first(action_hash)? {
+                Some(details) => found.valid.extend(valid_rotation(details, &expected)),
+                None => found.missing.push(create.action().author().clone()),
+            }
         }
     }
-    Ok(rotations)
+    Ok(found)
 }
 
 /// The rotation a link names. It counts only when its record is reported Valid;
 /// a delete aimed at it is ignored, because this DNA never deletes a rotation.
-/// A record not found yet, or of another type, is skipped.
-fn valid_rotation(details: Option<Details>, expected: &ScopedEntryDefIndex) -> Option<KeyRotation> {
-    match details? {
+/// A record of another type is skipped.
+fn valid_rotation(details: Details, expected: &ScopedEntryDefIndex) -> Option<KeyRotation> {
+    match details {
         Details::Record(RecordDetails {
             record,
             validation_status: ValidationStatus::Valid,
@@ -161,11 +187,20 @@ fn valid_rotation(details: Option<Details>, expected: &ScopedEntryDefIndex) -> O
 /// `new_agent_pubkey` of a rotation — its `superseded_agent_pubkey` is the parent.
 fn resolve_version_parents(key: &AgentPubKey) -> ExternResult<Vec<AgentPubKey>> {
     let anchor = StringAnchor::new("agent_rotation", &key.to_string());
-    Ok(linked_rotations(anchor, LinkTypes::AgentToKeyRotation)?
+    let found = linked_rotations(anchor, LinkTypes::AgentToKeyRotation)?;
+    let parents: Vec<AgentPubKey> = found
+        .valid
         .into_iter()
         .filter(|rotation| &rotation.new_agent_pubkey == key)
         .map(|rotation| rotation.superseded_agent_pubkey)
-        .collect())
+        .collect();
+    // The key itself says it replaced another: it is not a genesis key.
+    if parents.is_empty() && found.missing.contains(key) {
+        return Err(wasm_error!(WasmErrorInner::Guest(
+            "identity lineage incomplete: a key rotation is not here yet".into()
+        )));
+    }
+    Ok(parents)
 }
 
 /// The immediate version-parents (superseded keys) of `agent`. Empty ⇒ genesis.
@@ -204,7 +239,9 @@ pub fn identity_chain_root(agent: AgentPubKey) -> ExternResult<AgentPubKey> {
 #[hdk_extern]
 pub fn identity_head(human_agent_pubkey: AgentPubKey) -> ExternResult<AgentPubKey> {
     let anchor = StringAnchor::new("current_agent", &human_agent_pubkey.to_string());
-    let edges: Vec<VersionEdge> = linked_rotations(anchor, LinkTypes::HumanToCurrentAgent)?
+    let found = linked_rotations(anchor, LinkTypes::HumanToCurrentAgent)?;
+    let edges: Vec<VersionEdge> = found
+        .valid
         .into_iter()
         .filter(|rotation| rotation.human_agent_pubkey == human_agent_pubkey)
         .map(|rotation| VersionEdge {
@@ -212,7 +249,8 @@ pub fn identity_head(human_agent_pubkey: AgentPubKey) -> ExternResult<AgentPubKe
             superseded_key: rotation.superseded_agent_pubkey,
         })
         .collect();
-    Ok(chain_head_of(&human_agent_pubkey, &edges))
+    chain_head_of(&human_agent_pubkey, &edges, &found.missing)
+        .map_err(|e| wasm_error!(WasmErrorInner::Guest(e.into())))
 }
 
 // =============================================================================
@@ -463,12 +501,12 @@ mod tests {
         };
         let read_as = |validation_status, deletes, expected| {
             valid_rotation(
-                Some(Details::Record(RecordDetails {
+                Details::Record(RecordDetails {
                     record: record.clone(),
                     validation_status,
                     deletes,
                     updates: vec![],
-                })),
+                }),
                 &expected,
             )
             .map(|r| r.new_agent_pubkey)
@@ -480,7 +518,30 @@ mod tests {
         assert_eq!(read(ValidationStatus::Abandoned, vec![]), None);
         // An entry of another type that also decodes is not a rotation.
         assert_eq!(read_as(ValidationStatus::Valid, vec![], of_type(1)), None);
-        assert!(valid_rotation(None, &of_type(0)).is_none());
+    }
+
+    #[test]
+    fn a_rotation_not_here_yet_leaves_the_head_undecided_only_when_it_can_be_a_step() {
+        let head = |edges: &[VersionEdge], missing: &[u8]| {
+            let missing: Vec<_> = missing.iter().map(|author| key(*author)).collect();
+            chain_head_of(&key(1), edges, &missing).ok()
+        };
+        // 1 -> 2 -> 3 with the first step missing: 2 -> 3 shows the gap.
+        assert_eq!(head(&[edge(3, 2)], &[1]), None);
+        assert_eq!(head(&[edge(3, 2)], &[7]), None);
+        // The head says that it replaced itself.
+        assert_eq!(head(&[], &[1]), None);
+        assert_eq!(head(&[edge(2, 1)], &[2]), None);
+        // A stranger's link to nothing, or a former key's, stops nobody.
+        assert_eq!(head(&[], &[7]), Some(key(1)));
+        assert_eq!(head(&[edge(2, 1)], &[7, 1]), Some(key(2)));
+    }
+
+    #[test]
+    fn a_chain_without_a_tip_has_no_head_and_a_fork_has_one() {
+        assert!(chain_head_of(&key(1), &[edge(2, 1), edge(1, 2)], &[]).is_err());
+        let fork = [edge(3, 1), edge(2, 1)];
+        assert_eq!(chain_head_of(&key(1), &fork, &[]), Ok(key(2)));
     }
 
     #[test]
@@ -489,7 +550,7 @@ mod tests {
         // key IS its own root and head.
         let g = key(1);
         assert_eq!(chain_root_of(&g, &[]), g);
-        assert_eq!(chain_head_of(&g, &[]), g);
+        assert_eq!(chain_head_of(&g, &[], &[]), Ok(g.clone()));
         assert!(version_parents_of(&g, &[]).is_empty());
     }
 
@@ -506,14 +567,17 @@ mod tests {
     fn head_is_the_tip_of_the_chain() {
         let edges = vec![edge(2, 1), edge(3, 2)];
         // From the stable anchor (genesis), head is the tip K2(3).
-        assert_eq!(chain_head_of(&key(1), &edges), key(3));
+        assert_eq!(chain_head_of(&key(1), &edges, &[]), Ok(key(3)));
     }
 
     #[test]
     fn an_edge_that_does_not_connect_to_the_root_moves_no_head() {
-        assert_eq!(chain_head_of(&key(9), &[edge(2, 1)]), key(9));
+        assert_eq!(chain_head_of(&key(9), &[edge(2, 1)], &[]), Ok(key(9)));
         // Byte order would choose 2; it is no part of the chain 8 → 9.
-        assert_eq!(chain_head_of(&key(8), &[edge(9, 8), edge(2, 1)]), key(9));
+        assert_eq!(
+            chain_head_of(&key(8), &[edge(9, 8), edge(2, 1)], &[]),
+            Ok(key(9))
+        );
     }
 
     #[test]
@@ -530,8 +594,12 @@ mod tests {
         );
         assert_eq!(chain_root_of(&key(3), &after), key(1));
         // And the head advances while the root holds.
-        assert_eq!(chain_head_of(&key(1), &before), key(2));
-        assert_eq!(chain_head_of(&key(1), &after), key(3), "head advances");
+        assert_eq!(chain_head_of(&key(1), &before, &[]), Ok(key(2)));
+        assert_eq!(
+            chain_head_of(&key(1), &after, &[]),
+            Ok(key(3)),
+            "head advances"
+        );
     }
 
     #[test]

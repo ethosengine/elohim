@@ -2303,7 +2303,7 @@ async fn device_enrollment_proof() -> Result<()> {
         .await
         .is_err());
 
-    // Another agent's delete hides neither a Human nor a Commitment.
+    // A Human and a Commitment stay readable after another agent's delete.
     attacks
         .delete_record(
             &c,

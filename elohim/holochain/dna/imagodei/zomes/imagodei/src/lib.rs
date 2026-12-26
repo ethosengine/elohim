@@ -529,8 +529,7 @@ pub fn get_human_by_agent_key(agent_key: AgentPubKey) -> ExternResult<Option<Hum
                 invalid_binding = true;
                 continue;
             }
-            // A verified link whose Human cannot be read is an error, never "no
-            // Human": the caller would create a second one.
+            // A verified link whose Human cannot be read is an error, never "no Human".
             match human_output(action_hash)? {
                 Some(human) => return Ok(Some(human)),
                 None => invalid_binding = true,
@@ -719,14 +718,26 @@ pub(crate) fn details_own_store_first(action_hash: ActionHash) -> ExternResult<O
 /// The record a Human root names. It must be reported Valid. A delete aimed at
 /// it is ignored: a root is an immutable fact other records are bound to, and
 /// this DNA never deletes a Human.
-fn human_root_record(details: Option<Details>) -> Result<Record, &'static str> {
+fn human_root_record(
+    details: Option<Details>,
+    expected: &ScopedEntryDefIndex,
+) -> Result<Record, &'static str> {
     match details {
         None => Err("Human root unavailable"),
         Some(Details::Record(RecordDetails {
             record,
             validation_status: ValidationStatus::Valid,
             ..
-        })) => Ok(record),
+        })) if matches!(&record.action().data, ActionData::Create(CreateData {
+            entry_type: EntryType::App(def), ..
+        }) if def.zome_index == expected.zome_index && def.entry_index == expected.zome_type) =>
+        {
+            Ok(record)
+        }
+        Some(Details::Record(RecordDetails {
+            validation_status: ValidationStatus::Valid,
+            ..
+        })) => Err("expected Human Create root"),
         Some(Details::Record(_)) => Err("Human root is not a valid record"),
         Some(Details::Entry(_)) => Err("expected one exact Human record"),
     }
@@ -735,17 +746,9 @@ fn human_root_record(details: Option<Details>) -> Result<Record, &'static str> {
 #[hdk_extern]
 pub fn get_human_root_evidence(action_hash: ActionHash) -> ExternResult<HumanRootEvidence> {
     let details = details_own_store_first(action_hash.clone())?;
-    let record =
-        human_root_record(details).map_err(|e| wasm_error!(WasmErrorInner::Guest(e.into())))?;
     let expected: ScopedEntryDefIndex = UnitEntryTypes::Human.try_into()?;
-    if !matches!(&record.action().data, ActionData::Create(CreateData {
-        entry_type: EntryType::App(def), ..
-    }) if def.zome_index == expected.zome_index && def.entry_index == expected.zome_type)
-    {
-        return Err(wasm_error!(WasmErrorInner::Guest(
-            "expected Human Create root".into()
-        )));
-    }
+    let record = human_root_record(details, &expected)
+        .map_err(|e| wasm_error!(WasmErrorInner::Guest(e.into())))?;
     let human = record
         .entry()
         .to_app_option::<Human>()
@@ -763,7 +766,8 @@ pub fn get_human_root_evidence(action_hash: ActionHash) -> ExternResult<HumanRoo
 /// The Human a root names, or `None` when no valid record of one can be read.
 fn human_output(action_hash: ActionHash) -> ExternResult<Option<HumanOutput>> {
     let details = details_own_store_first(action_hash.clone())?;
-    let human = human_root_record(details)
+    let expected: ScopedEntryDefIndex = UnitEntryTypes::Human.try_into()?;
+    let human = human_root_record(details, &expected)
         .ok()
         .and_then(|record| record.entry().to_app_option::<Human>().ok().flatten());
     Ok(human.map(|human| HumanOutput {
@@ -788,11 +792,16 @@ pub fn get_human_by_id(id: String) -> ExternResult<Option<HumanOutput>> {
     let id_anchor_hash = hash_entry(&EntryTypes::StringAnchor(id_anchor))?;
 
     let query = LinkQuery::try_new(id_anchor_hash, LinkTypes::IdToHuman)?;
-    let links = get_links(query, GetStrategy::default())?;
-
-    if let Some(link) = links.first() {
-        if let Some(action_hash) = link.target.clone().into_action_hash() {
-            return human_output(action_hash);
+    // Anyone may write a link here, so one that leads to no such Human is passed over.
+    // Deletes are ignored: this DNA never deletes one of these links.
+    for (create, _) in get_links_details(query, GetStrategy::default())?.into_inner() {
+        let ActionData::CreateLink(link) = &create.action().data else {
+            continue;
+        };
+        if let Some(action_hash) = link.target_address.clone().into_action_hash() {
+            if let Some(found) = human_output(action_hash)?.filter(|found| found.human.id == id) {
+                return Ok(Some(found));
+            }
         }
     }
 
@@ -2946,20 +2955,31 @@ mod human_root_read_tests {
             deletes_address: ActionHash::from_raw_32(vec![3; 32]),
             deletes_entry_address: EntryHash::from_raw_32(vec![4; 32]),
         }));
-        let read = |validation_status, deletes| {
-            human_root_record(Some(Details::Record(RecordDetails {
+        let of_type = |index| ScopedEntryDefIndex {
+            zome_index: ZomeIndex(0),
+            zome_type: EntryDefIndex(index),
+        };
+        let read_as = |validation_status, deletes, expected| {
+            let details = Details::Record(RecordDetails {
                 record: human.clone(),
                 validation_status,
                 deletes,
                 updates: vec![],
-            })))
+            });
+            human_root_record(Some(details), &expected)
         };
+        let read = |status, deletes| read_as(status, deletes, of_type(0));
         let deleted = vec![delete.signed_action().clone()];
         assert_eq!(read(ValidationStatus::Valid, vec![]), Ok(human.clone()));
         assert_eq!(read(ValidationStatus::Valid, deleted), Ok(human.clone()));
         assert!(read(ValidationStatus::Rejected, vec![]).is_err());
         assert!(read(ValidationStatus::Abandoned, vec![]).is_err());
-        assert_eq!(human_root_record(None), Err("Human root unavailable"));
+        // A record of another type is no Human.
+        assert!(read_as(ValidationStatus::Valid, vec![], of_type(1)).is_err());
+        assert_eq!(
+            human_root_record(None, &of_type(0)),
+            Err("Human root unavailable")
+        );
     }
 }
 

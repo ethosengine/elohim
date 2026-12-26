@@ -32,7 +32,8 @@ fn valid_record(details: Option<Details>) -> Result<Option<Record>, &'static str
 }
 
 /// The oldest valid Commitment record with this content. A delete aimed at one is
-/// ignored, as in [`read_valid_record`].
+/// ignored, as in [`read_valid_record`]. "Oldest" is among the records this cell has:
+/// another cell, or this one later, can name another record of the same content.
 pub(crate) fn read_commitment_entry(entry_hash: &EntryHash) -> ExternResult<Option<Record>> {
     let expected: ScopedEntryDefIndex = UnitEntryTypes::Commitment.try_into()?;
     for options in [GetOptions::local(), GetOptions::network()] {
