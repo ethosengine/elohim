@@ -2685,7 +2685,10 @@ def _pool_pressure_argv(checkout):
     return ["bash", "-c", _POOL_PRESSURE_PROGRAM, POOL_PRESSURE_LABEL, checkout]
 
 
-def _capacity_refusal(repo, pool, runner):
+def _capacity_refusal(repo, pool, runner, builds=True):
+    """Why this device has no room for the job, or None. The pool warns from 80 % of the volume so that
+    a build has space to grow into. A job that builds nothing (a household's) needs none of it and is
+    refused only when the volume is critical or cannot be read."""
     ram = os.path.join(repo, "genesis", "agentic", "bin", "ram-guard")
     code, out, err = runner([ram, "status", "--brief"], timeout=30, cwd=repo)
     if code != 0 or not re.search(r"\bRAM-GUARD\s+OK\b", out):
@@ -2700,7 +2703,7 @@ def _capacity_refusal(repo, pool, runner):
     env = dict(os.environ)
     env["CARGO_TARGET_POOL_ROOT"] = pool
     code, out, err = runner(_pool_pressure_argv(repo), timeout=30, cwd=repo, env=env)
-    if code != 0 or not re.search(r"\bstatus=ok\b", out):
+    if code != 0 or not re.search(r"\bstatus=ok\b" if builds else r"\bstatus=(?:ok|warn)\b", out):
         return f"cargo pool pressure refused: {_one_line(err or out) or f'exit {code}'}"
     return None
 
@@ -5545,7 +5548,7 @@ class CarryWatch:
         if self.pool is None:
             return self.decline(miss, "capacity", "no cargo pool")
         # The capacity probes are trusted code too (R6): E's checkout, never the main checkout's.
-        capacity = _capacity_refusal(self.trusted, self.pool, runner)
+        capacity = _capacity_refusal(self.trusted, self.pool, runner, builds=not household)
         if capacity:
             return self.decline(miss, "capacity", capacity)
         # W7: the seat's release is owed from before the call (a release of a seat never taken

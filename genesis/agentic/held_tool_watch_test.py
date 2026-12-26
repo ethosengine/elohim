@@ -681,7 +681,9 @@ class CarryFixture(Fixture, NoStateDir):
         if argv[0].endswith("ram-guard"):
             return (0, "RAM-GUARD  OK\n", "") if self.capacity["ram"] == "ok" else (3, "RAM-GUARD  HARD\n", "")
         if argv[:2] == ["bash", "-c"] and argv[3] == W["POOL_PRESSURE_LABEL"]:
-            return (0, "Volume: fixture (status=ok)\n", "") if self.capacity["pool"] == "ok" else (3, "Volume: fixture (status=hard)\n", "")
+            if self.capacity["pool"] in ("ok", "warn", "critical", "unknown"):  # the words the real probe prints, with exit 0
+                return 0, f"status={self.capacity['pool']}\n", ""
+            return 3, "Volume: fixture (status=hard)\n", ""
         if "ls-tree" in argv:
             # The legacy carry's two reads of .cargo/config.toml: the code root's HEAD and the
             # candidate commit; by default neither holds one.
@@ -3216,6 +3218,14 @@ class HouseholdCarryTest(CarryWatchFixture):
                                              "--household", str(self.repo / "genesis/local-dev/household-dowell")])
         self.assertEqual(len(self.checks()), 2, "before the claim and at the launch")
 
+    def test_a_fairly_full_disk_refuses_a_build_and_not_a_household_run_which_builds_nothing(self):
+        for pool, runs in (("warn", 1), ("critical", 0), ("unknown", 0), ("hard", 0)):
+            with self.subTest(pool=pool):
+                self.reset()
+                self.capacity["pool"] = pool
+                _code, lines = self.run_watch()
+                self.assertEqual((len(self.gates()), self.declined()), (runs, [] if runs else ["capacity"]), lines)
+
     def test_no_running_household_declines_before_any_claim_and_names_what_is_missing(self):
         cases = {
             "peer": (self.down("household-peer-jessica", "household-peer-james"), "household-peer-jessica"),
@@ -4601,11 +4611,12 @@ class CarryWatchTest(CarryWatchFixture):
         self.assertEqual((self.declined(), self.seats(), self.gates()), ([], [], []))
 
     def test_p10_capacity_or_a_refused_seat_declines_capacity(self):
-        for name in ("ram", "seat"):
+        for name in ("ram", "seat", "warn", "critical"):
             with self.subTest(refusal=name):
                 self.calls.clear()
                 self.declined_reset()
-                self.capacity = {"ram": "hard" if name == "ram" else "ok", "room": "admit", "pool": "ok"}
+                self.capacity = {"ram": "hard" if name == "ram" else "ok", "room": "admit",
+                                 "pool": name if name in ("warn", "critical") else "ok"}
                 self.room = {"verdict": "refuse" if name == "seat" else "admit"}
                 _code, lines = self.run_watch()
                 self.assert_declined("capacity", lines)

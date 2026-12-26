@@ -5987,6 +5987,9 @@ names it, and no such grant is given before a peer has reviewed these repairs. F
     the result is published now withholds it. A killed watcher: the gate's tap ends the run when the process that carries it
     is gone. **Open:** when the tap is killed as well, the feature runs on to its own end (it only reads); a carried gate
     that uses no household still runs on without its watcher.
+12. Repaired. The first carried ask of a household (Shem, 2026-12-26) was declined as `capacity`, because the disk was
+    87 % full. The watcher asked for the room that a build needs, and this measurement builds nothing. It is now refused
+    only when the disk is critical (90 %) or cannot be read; a build is refused from 80 %, as before.
 
 The three sessions agreed on this rule: an unattended run holds the household for 5 minutes at most with its stop, takes it
 only when the checkout is ready, and gives it back when a session on that device wants it. A run given up that way has no
