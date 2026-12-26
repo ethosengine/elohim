@@ -277,13 +277,20 @@ fn a_why_is_one_line_of_1_to_500_characters() {
 /// A note refuses the kinds the channel cannot withhold, and what a landing is decided by.
 #[test]
 fn a_note_refuses_every_kind_that_always_crosses() {
-    use crate::flow::{carry::landing_offer::LANDING_OFFER_KIND, note::landing_writer};
+    use crate::flow::{
+        carry::landing_offer::LANDING_OFFER_KIND,
+        note::{doubt_writer, landing_writer},
+    };
     for kind in eprfs_peer::LANDING_STOP_KINDS {
         assert!(landing_writer(kind).is_some(), "{kind}");
     }
     assert!(landing_writer(super::LANDING_GRANT).is_some());
     assert!(landing_writer(LANDING_OFFER_KIND).is_some());
-    assert!(landing_writer("intent").is_none());
+    assert!(landing_writer("accepted").is_some());
+    assert!(landing_writer("landed").is_none());
+    for kind in [eprfs_peer::DOUBT_ASKED, eprfs_peer::DOUBT_ACCEPTED] {
+        assert!(doubt_writer(kind).is_some(), "{kind}");
+    }
     let nothing = CrossingAllowList::new(
         Vec::<(String, Vec<String>)>::new(),
         &ShapeRegistry::default(),

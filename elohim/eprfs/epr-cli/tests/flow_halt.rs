@@ -623,15 +623,29 @@ fn a_note_may_not_write_a_stop_or_a_landing_record() {
         declared.join("measures.yaml"),
     )
     .unwrap();
-    for (kind, written_by) in [
-        ("halt", "epr flow halt"),
-        ("unhalt", "epr flow unhalt"),
-        ("grant-end", "epr flow grant-end"),
-        (" halt ", "epr flow halt"),
-        ("landing-grant", "epr flow landing grant"),
-        ("landing-offer", "epr flow landing offer"),
-        ("accepted", "epr flow landing move"),
-        (" accepted ", "epr flow landing move"),
+    let landing = "dev-landing@1";
+    for (kind, written_by, measure) in [
+        ("halt", "epr flow halt", landing),
+        ("unhalt", "epr flow unhalt", landing),
+        ("grant-end", "epr flow grant-end", landing),
+        (" halt ", "epr flow halt", landing),
+        ("landing-grant", "epr flow landing grant", landing),
+        ("landing-offer", "epr flow landing offer", landing),
+        ("accepted", "epr flow landing move", landing),
+        (" accepted ", "epr flow landing move", landing),
+        // Their own records name no measure, so they are held back under every one.
+        ("doubt-accept-asked", "epr flow accept-doubt", landing),
+        (
+            "doubt-accept-asked",
+            "epr flow accept-doubt",
+            "feedback-retained-bytes@1",
+        ),
+        ("doubt-accepted", "epr flow accept-doubt", landing),
+        (
+            "doubt-accepted",
+            "epr flow accept-doubt",
+            "feedback-retained-bytes@1",
+        ),
     ] {
         let out = a.epr(&[
             "flow",
@@ -641,17 +655,35 @@ fn a_note_may_not_write_a_stop_or_a_landing_record() {
             "--kind",
             "observation",
             "--measure",
-            "dev-landing@1",
+            measure,
             "--value",
             "1",
             "--reason",
             kind,
         ]);
-        assert_eq!(code(&out), 2, "{kind}: {}", said(&out));
+        assert_eq!(code(&out), 2, "{kind} {measure}: {}", said(&out));
         let told = said(&out);
         assert!(told.contains(&format!("`{written_by}`")), "{kind}: {told}");
     }
     assert_eq!(a.events().len(), 0);
+
+    // Any other observation of a landing still goes in.
+    let out = a.epr(&[
+        "flow",
+        "note",
+        "--subject",
+        ".",
+        "--kind",
+        "observation",
+        "--measure",
+        landing,
+        "--value",
+        "1",
+        "--reason",
+        "landed",
+    ]);
+    assert_eq!(code(&out), 0, "{}", said(&out));
+    assert_eq!(a.events().len(), 1);
 }
 
 /// The mode of landing on `dev` is read from the daemon's file and from `dev` itself, and nothing is

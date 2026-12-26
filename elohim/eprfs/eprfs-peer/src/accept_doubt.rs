@@ -17,7 +17,7 @@ use cid::Cid;
 use elohim_epr_rea::FlowEvent;
 use serde::{Deserialize, Serialize};
 
-use crate::allow::{slots, via_device, KIND_SLOT};
+use crate::allow::{single_slot, slots, via_device, KIND_SLOT};
 use crate::head_table::ShownDoubt;
 
 /// How long after its record was written a request is still applied, in milliseconds.
@@ -28,6 +28,9 @@ pub const DOUBT_ASKED: &str = "doubt-accept-asked";
 
 /// The kind of the record that the daemon did so. It repeats the one it names as its resource.
 pub const DOUBT_ACCEPTED: &str = "doubt-accepted";
+
+/// What the tag of a record by a landing command begins with; its kind follows.
+const OWN_TAG: &str = "dev-landing:";
 
 /// One request: accept what was `shown`, and nothing that was heard since.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -52,9 +55,13 @@ pub fn accept_queue_dir(state_dir: &Path) -> PathBuf {
     state_dir.join("accept-doubt")
 }
 
+/// Whether this device recorded `event`, and as a record of `kind` by its own writer: the tag names
+/// the kind too. A note can carry the kind, and its tag is a note's.
 fn is_own(event: &FlowEvent, kind: &str) -> bool {
+    let tag = event.classified_as.first();
     via_device(event).is_none()
-        && slots(event).any(|slot| slot.strip_prefix(KIND_SLOT) == Some(kind))
+        && tag.and_then(|tag| tag.strip_prefix(OWN_TAG)) == Some(kind)
+        && single_slot(event, KIND_SLOT) == Some(kind)
 }
 
 /// The record in `events` that `request` names, with its CID.
@@ -101,11 +108,88 @@ pub(crate) fn accepted_record((cid, asked): &(Cid, FlowEvent), occurred_at: Stri
     done.resource = *cid;
     done.occurred_at = occurred_at;
     for slot in &mut done.classified_as {
-        for before in ["dev-landing:", KIND_SLOT] {
+        for before in [OWN_TAG, KIND_SLOT] {
             if slot.strip_prefix(before) == Some(DOUBT_ASKED) {
                 *slot = format!("{before}{DOUBT_ACCEPTED}");
             }
         }
     }
     done
+}
+
+#[cfg(test)]
+mod tests {
+    use elohim_epr_rea::{AgentRef, Magnitude, ReaVerb};
+    use eprfs_core::BlobCid;
+
+    use super::*;
+    use crate::head_table::InDoubt;
+
+    /// A note states a kind under a measure, and its tag is a note's. The command's own record has a
+    /// tag that names the kind.
+    #[test]
+    fn only_the_command_s_own_record_gives_leave() {
+        let shown = ShownDoubt {
+            device: "did:key:other".into(),
+            doubt: InDoubt::default(),
+            run: "a run".into(),
+            doubts: 1,
+        };
+        let at: Cid = BlobCid::compute_bytes(b"at").to_string().parse().unwrap();
+        let record = |tag: &str, kind: &str, more: &[&str]| {
+            let mut slots = vec![tag.to_string(), ".".into(), format!("{KIND_SLOT}{kind}")];
+            slots.extend(shown.slots());
+            slots.push("env:at=1000.000".into());
+            slots.extend(more.iter().map(ToString::to_string));
+            let event = FlowEvent {
+                action: ReaVerb::Cite,
+                provider: AgentRef("own".into()),
+                receiver: AgentRef("own".into()),
+                resource: at,
+                quantity: Magnitude::Count {
+                    value: 1.0,
+                    unit: "note".into(),
+                },
+                process: None,
+                in_scope_of: at,
+                fulfills: Vec::new(),
+                satisfies: Vec::new(),
+                occurred_at: "2026-12-26T00:00:00Z".into(),
+                classified_as: slots,
+            };
+            (at, event)
+        };
+        let request = AcceptRequest {
+            shown: shown.clone(),
+            event: at.to_string(),
+        };
+        let leave = |events: &[(Cid, FlowEvent)]| {
+            asked_record(&request, events, 1_001_000)
+                .map(|_| ())
+                .map_err(str::to_string)
+        };
+        let own = |kind: &str| format!("dev-landing:{kind}");
+        let asked = record(&own(DOUBT_ASKED), DOUBT_ASKED, &[]);
+        assert_eq!(leave(std::slice::from_ref(&asked)), Ok(()));
+        let nobody = Err("no record of this device says that anyone asked for it".to_string());
+        for (tag, more) in [
+            ("run:observation", &["measure:dev-landing@1"][..]),
+            ("run:observation", &["measure:another@1"][..]),
+            ("run:observation", &[][..]),
+            (&own(DOUBT_ACCEPTED), &[][..]),
+            (&own(DOUBT_ASKED), &["reason:something else"][..]),
+            (&own(DOUBT_ASKED), &["via:did:key:other"][..]),
+        ] {
+            assert_eq!(
+                leave(&[record(tag, DOUBT_ASKED, more)]),
+                nobody,
+                "{tag} {more:?}"
+            );
+        }
+
+        // It gives leave once.
+        let done = accepted_record(&asked, "2026-12-26T00:00:01Z".into());
+        let before = Err("it was carried out before".to_string());
+        assert_eq!(leave(&[asked, (at, done)]), before);
+    }
 }

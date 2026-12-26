@@ -493,6 +493,15 @@ fn only_the_lander_itself_offers_exactly_this_landing() {
             "{what}"
         );
     }
+    // A subject is text about something, and no statement.
+    for (at, what) in [(0, "the kind"), (1, "the measure")] {
+        let (_, mut record) = offered(LANDER, |_| {});
+        if let FlowRecord::Event(event) = &mut record {
+            event.classified_as[1] = event.classified_as.remove(2 + at);
+        }
+        let offer = (record.cid().unwrap(), record);
+        assert_eq!(reason(offer), LandingReason::OfferNotSeen, "{what}");
+    }
     // Folded over two devices it is nobody's own word.
     let relayed = offered(LANDER, |s| s.push(format!("via:{ISSUER}")));
     assert_eq!(reason(relayed), LandingReason::OfferNotTheLanders);

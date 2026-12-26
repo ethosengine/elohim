@@ -8,7 +8,7 @@
 
 use cid::Cid;
 use elohim_epr_rea::{FlowEvent, FlowRecord, ReaVerb};
-use eprfs_peer::LANDING_MEASURE;
+use eprfs_peer::{slots, LANDING_MEASURE};
 
 use super::admit::env_values;
 use super::grant_end::original_cid;
@@ -99,9 +99,7 @@ pub(crate) fn read(
 }
 
 fn values<'a>(event: &'a FlowEvent, prefix: &str) -> Vec<&'a str> {
-    event
-        .classified_as
-        .iter()
+    slots(event)
         .filter_map(|slot| slot.strip_prefix(prefix))
         .collect()
 }

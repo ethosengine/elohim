@@ -4061,6 +4061,7 @@ fn asked(shown: &eprfs_peer::ShownDoubt, at: u64) -> elohim_epr_rea::FlowEvent {
     event
         .classified_as
         .retain(|slot| !slot.starts_with("measure:"));
+    event.classified_as[0] = format!("dev-landing:{}", eprfs_peer::DOUBT_ASKED);
     event
 }
 
@@ -4421,8 +4422,11 @@ async fn a_request_without_its_own_fresh_record_changes_nothing() {
     for slot in &mut of_another_kind.classified_as {
         *slot = slot.replace(eprfs_peer::DOUBT_ASKED, "unhalt");
     }
+    let mut a_note = good.clone();
+    a_note.classified_as[0] = "run:observation".into();
     let mut cases = vec![
         ("no record of this device", crossed),
+        ("no record of this device", a_note),
         ("no record of this device", of_another_kind),
         ("the last 60 s", asked(&now, unix_ms() - 61_000)),
         ("the last 60 s", asked(&now, unix_ms() + 600_000)),

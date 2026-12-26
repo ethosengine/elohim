@@ -145,6 +145,9 @@ pub(crate) const VALUE_SLOT_PREFIX: &str = "value:";
 /// landing, its lift, the end of a grant, a permission to land, an offer to land, and the record that a
 /// landing was accepted. Each command asks what a note does not. Spelled here because a build without
 /// the `peer` feature shares the same log.
+///
+/// These are the landing commands' own kinds and no others. A note still writes `landed`, which the push
+/// hook records so, and a gate verdict; `landed` settles the misses it covers.
 pub(in crate::flow) fn landing_writer(kind: &str) -> Option<&'static str> {
     Some(match kind {
         "halt" => "epr flow halt",
@@ -155,6 +158,14 @@ pub(in crate::flow) fn landing_writer(kind: &str) -> Option<&'static str> {
         "accepted" => "epr flow landing move",
         _ => return None,
     })
+}
+
+/// [`landing_writer`] for the two records of an accepted doubt. The first names no measure, so a note
+/// writes neither of them under any.
+pub(in crate::flow) fn doubt_writer(kind: &str) -> Option<&'static str> {
+    ["doubt-accept-asked", "doubt-accepted"]
+        .contains(&kind)
+        .then_some("epr flow accept-doubt")
 }
 
 /// Prefix on the optional slot naming the unit the value is counted in.
@@ -947,13 +958,16 @@ fn observe_dated_inner(
             super::intend::validate_oid(commit, "--commit")?;
         }
     }
-    if measure.to_string() == super::misses::LANDING_MEASURE {
-        let kind = reason.map_or("", str::trim);
-        if let Some(command) = landing_writer(kind) {
-            return Err(FlowError::InvalidArguments(format!(
-                "a note may not write `{kind}`: `{command}` writes it"
-            )));
-        }
+    let kind = reason.map_or("", str::trim);
+    let writer = if measure.to_string() == super::misses::LANDING_MEASURE {
+        landing_writer(kind)
+    } else {
+        None
+    };
+    if let Some(command) = writer.or_else(|| doubt_writer(kind)) {
+        return Err(FlowError::InvalidArguments(format!(
+            "a note may not write `{kind}`: `{command}` writes it"
+        )));
     }
 
     // A caller-supplied unit wins; otherwise the registry's declared unit is adopted so a fold
