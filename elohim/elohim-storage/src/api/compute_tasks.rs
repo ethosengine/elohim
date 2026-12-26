@@ -485,7 +485,9 @@ fn record_requester_observation(
     withdrawn_at: Option<String>,
     event_id: &str,
     completed_at: &str,
+    elapsed_seconds: u64,
 ) -> Result<(), StorageError> {
+    let duration = format!("PT{elapsed_seconds}S");
     use crate::db::{economic_events, mishpat_commitments};
     let db = |e: diesel::result::Error| StorageError::Database(e.to_string());
     let cid = grant_row.cid.clone();
@@ -508,6 +510,9 @@ fn record_requester_observation(
                 || existing.bounded_by.as_deref() != Some(cid.as_str())
                 || existing.provider != provider
                 || existing.receiver != receiver
+                || existing.has_point_in_time != completed_at
+                // Legacy rows are immutable and keep their unknown duration.
+                || existing.has_duration.as_deref().is_some_and(|d| d != duration)
             {
                 return Err(StorageError::InvalidInput(
                     "existing fulfilment record disagrees with the verified grant".into(),
@@ -515,14 +520,17 @@ fn record_requester_observation(
             }
         }
         None => {
-            economic_events::record_compute_fulfilled_event(
+            economic_events::record_timed_compute_fulfillment(
                 conn,
                 &ctx,
                 event_id,
                 &provider,
                 &receiver,
                 &cid,
-                completed_at,
+                economic_events::ComputeTiming {
+                    completed_at,
+                    duration: Some(&duration),
+                },
             )?;
         }
     }
@@ -621,6 +629,7 @@ async fn observe(hc: &Arc<HcClient>, pool: &DbPool, task: &Value) -> Result<Valu
             withdrawn_at,
             &event_id,
             &completed.to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+            completed.timestamp().abs_diff(started.timestamp()),
         )
         .map_err(|e| e.to_string())?;
     }
@@ -1195,6 +1204,7 @@ mod tests {
                     None,
                     id,
                     "2026-09-25T10:05:00Z",
+                    300,
                 )
                 .expect("observation records");
             }
@@ -1204,6 +1214,17 @@ mod tests {
             assert_eq!(events.len(), 1, "a re-read records nothing new");
             let event = &events[0];
             assert_eq!(event.id, id);
+            assert_eq!(event.has_duration.as_deref(), Some("PT300S"));
+            assert_eq!(event.effort_quantity_value, None);
+            assert!(record_requester_observation(
+                &mut conn,
+                foreign_grant(),
+                None,
+                id,
+                "2026-09-25T10:05:00Z",
+                301,
+            )
+            .is_err());
             assert_eq!(event.provider, "uhCAk-jessica");
             assert_eq!(event.receiver, "uhCAk-matthew");
             assert_eq!(event.has_point_in_time, "2026-09-25T10:05:00Z");
@@ -1254,6 +1275,7 @@ mod tests {
                 None,
                 id,
                 "2026-09-25T10:05:00Z",
+                300,
             )
             .expect("identical re-observation");
             let untouched = mishpat_commitments::get_by_cid(&mut conn, ENTRY_HASH)
@@ -1278,6 +1300,7 @@ mod tests {
                 Some("2026-09-25T11:00:00Z".into()),
                 id,
                 "2026-09-25T10:05:00Z",
+                300,
             )
             .expect("re-observe after withdrawal");
             record_requester_observation(
@@ -1286,6 +1309,7 @@ mod tests {
                 None,
                 id,
                 "2026-09-25T10:05:00Z",
+                300,
             )
             .expect("re-observe without the link");
             let row = mishpat_commitments::get_by_cid(&mut conn, ENTRY_HASH)
@@ -1312,7 +1336,8 @@ mod tests {
                 other,
                 None,
                 id,
-                "2026-09-25T10:05:00Z"
+                "2026-09-25T10:05:00Z",
+                300,
             )
             .is_err());
         }

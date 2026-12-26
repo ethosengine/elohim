@@ -49,6 +49,17 @@ const base = {
 
 export default function () {
   return {
+    'custody-rehearsal': {
+      requireModule: ['tsx'],
+      require: ['steps/compute/artifact-store-stewarded.steps.ts'],
+      paths: [
+        'features/storage/artifact-store-stewarded.feature',
+        'features/compute/service-contribution-accounted.feature',
+        'features/storage/infrastructure-reciprocity.feature',
+      ],
+      tags: '@custody-rehearsal',
+      format: ['progress'],
+    },
     // Cuts links and kills processes, so it runs only through scripts/f3/confined.sh.
     'partition-recovery': {
       requireModule: ['tsx'],

@@ -675,3 +675,56 @@ fn sidecar_detects_tampered_lines() {
         "tampered line must fail integrity"
     );
 }
+
+#[test]
+fn metered_service_requires_consistent_scoped_receipts() {
+    use elohim_epr_rea::{fold::metered_service, ExternalClaim, SignatureStatus};
+    let scope = resource("capacity");
+    let job = resource("compute");
+    let mut grant = budget_commitment(&scope, None);
+    grant.action = ReaVerb::DeliverService;
+    grant.receiver = agent("repo");
+    grant.valid_until = Some("2026-07-18T15:00:01+03:00".into());
+    grant.resource_spec.quantity = Some(count(10., "cpu-seconds"));
+    let op = resource("attempt");
+    let e = event(
+        grant.action,
+        &job,
+        count(5., "cpu-seconds"),
+        &scope,
+        None,
+        vec![atom_cid(&grant).unwrap()],
+    );
+    let fold = |item: &FlowEvent| metered_service(&grant, &job, [(op, item)]);
+    let single = fold(&e).unwrap();
+    assert_eq!(single.ratio(), Some(0.5));
+    assert_eq!(
+        metered_service(&grant, &job, [(op, &e), (op, &e)]),
+        Some(single)
+    );
+    let mut wrong = e.clone();
+    wrong.quantity = count(5., "ci-stage-ms");
+    assert!(fold(&wrong).is_none());
+    for invalid in [-1., f64::INFINITY, f64::NAN] {
+        wrong.quantity = count(invalid, "cpu-seconds");
+        assert!(fold(&wrong).is_none());
+    }
+    let mut expired = e.clone();
+    expired.occurred_at = "2026-07-18T12:00:01Z".into();
+    assert!(fold(&expired).is_none());
+    let mut observation = e.clone();
+    observation.classified_as = ExternalClaim::new(
+        "service:jenkins",
+        "edge#1483",
+        SignatureStatus::Unattested,
+        scope,
+    )
+    .unwrap()
+    .classify("result:success", "edge", std::iter::empty());
+    assert!(fold(&observation).is_none());
+    let mut outside = e.clone();
+    outside.in_scope_of = job;
+    assert!(fold(&outside).is_none());
+    grant.state = CommitmentState::Revoked;
+    assert!(metered_service(&grant, &job, []).is_none());
+}
