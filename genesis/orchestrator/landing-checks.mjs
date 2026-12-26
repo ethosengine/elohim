@@ -55,7 +55,7 @@
 //   lane       the berth lease `dev-integration` is held by the session that asks, all devices agree, and it
 //              has LANE_LEFT_S seconds or more to go
 //   forge-tip  refs/heads/dev of the remote `origin`, read there and then, is the predecessor
-// With --forge-away after the ref, `forge-tip` is left out and the answer says so in `forgeAway`: the caller lands
+// With --without-forge after the ref, `forge-tip` is left out and the answer says so in `withoutForge`: the caller lands
 // without the forge, asks it itself, and keeps what it hears.
 // In this order, because a tip that is read while the lane is held stays the tip as long as every push keeps
 // to the lane. Both are asked once. The caller then locks its flow log, and neither can be asked again under
@@ -484,7 +484,7 @@ export async function landingAnswer({ root, predecessor, candidate, ref, away = 
       try { rows.push({ check, ...ask({ root, predecessor, outer: env }) }); } catch (error) { rows.push({ check, ...cannot(String(error?.message || error).split('\n')[0]) }); }
     }
   }
-  return { ok: rows.every(row => row.status === 'pass'), answer: { answer: 'landing-checks@1', predecessor, candidate, mayLand, why: refused, ...(away && { forgeAway: ref }),
+  return { ok: rows.every(row => row.status === 'pass'), answer: { answer: 'landing-checks@1', predecessor, candidate, mayLand, why: refused, ...(away && { withoutForge: ref }),
     checks: rows.map(({ check, status, cause }) => ({ name: check, status, detail: cause })), gates } };
 }
 
@@ -495,9 +495,9 @@ if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToP
     const args = process.argv.slice(2);
     const root = resolve(args[0] === '--root' ? args.splice(0, 2)[1] ?? '' : join(HERE, '../..'));
     const ref = args[0] === '--ref' ? args.splice(0, 2)[1] ?? '' : undefined;
-    const away = ref !== undefined && args[0] === '--forge-away' && Boolean(args.shift());
+    const away = ref !== undefined && args[0] === '--without-forge' && Boolean(args.shift());
     const gates = args[0] === '--gates' && Boolean(args.shift());
-    if (args.length !== 2 || (ref !== undefined) !== gates) throw new Error('usage: landing-checks.mjs [--root <repo>] [--ref <full ref> [--forge-away] --gates] <predecessor commit> <candidate commit> (full ids)');
+    if (args.length !== 2 || (ref !== undefined) !== gates) throw new Error('usage: landing-checks.mjs [--root <repo>] [--ref <full ref> [--without-forge] --gates] <predecessor commit> <candidate commit> (full ids)');
     const asked = { root, predecessor: args[0], candidate: args[1], ref, away };
     const { ok, answer } = gates ? await landingAnswer(asked) : await runChecks(asked).then(answer => ({ ok: answer.ok, answer }));
     out = answer;

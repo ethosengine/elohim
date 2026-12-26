@@ -1090,20 +1090,19 @@ fn admit_away(root: &Path, asked: &Landing) -> FlowResult<LandingDecision> {
         Ok(_) => ask(&facts.fold()?, &log),
         Err(why) => Err(why.clone()),
     };
-    if stands.is_ok() {
+    if let Err(why) = &stands {
+        facts.checks = Some(Err(why.clone()));
+    } else {
         facts = Facts::read(&served, asked)?;
         if facts.root != served {
             return Err(store_changed());
         }
-        stands = away::gives_no_answer(&served, &asked.git_ref, &stamp(Utc::now()));
-    }
-    if let Err(why) = &stands {
-        facts.checks = Some(Err(why.clone()));
     }
     let (mut decision, last) =
         facts.judge(asked, &mut log, |log| halt::read_on(&facts.root, log))?;
     if decision.admit {
-        stands = ask(&last, &log);
+        stands = away::gives_no_answer(&served, &asked.git_ref, &stamp(Utc::now()))
+            .and_then(|_| ask(&last, &log));
     }
     if let Err(why) = stands {
         decision.admit = false;
@@ -1150,10 +1149,15 @@ fn move_landing(root: &Path, asked: &Landing) -> FlowResult<Done> {
     if !decision.admit {
         return Ok(Done::not_admitted(decision));
     }
+    let mut silence = None;
     if asked.away {
-        let silent = away::gives_no_answer(&facts.root, &asked.git_ref, &stamp(Utc::now()));
-        if let Err(why) = silent {
-            return Ok(Done::refused("baseline", vec![why]));
+        match away::gives_no_answer(&facts.root, &asked.git_ref, &stamp(Utc::now())) {
+            Ok(why) => {
+                silence = Some(format!(
+                    "landed without the forge, which gave no answer: {why}"
+                ))
+            }
+            Err(why) => return Ok(Done::refused("baseline", vec![why])),
         }
     }
 
@@ -1254,14 +1258,11 @@ fn move_landing(root: &Path, asked: &Landing) -> FlowResult<Done> {
     if let Some(done) = late() {
         return Ok(done);
     }
-    Ok(move_and_record(
-        &facts.root,
-        &program,
-        asked,
-        decision,
-        word,
-        (lock, taken),
-    ))
+    let mut done = move_and_record(&facts.root, &program, asked, decision, word, (lock, taken));
+    if matches!(done.outcome, Outcome::Moved | Outcome::AlreadyThere) {
+        done.why.extend(silence);
+    }
+    Ok(done)
 }
 
 /// `done`, for a landing that is recorded here, once the words of the runs that died over it are gone.

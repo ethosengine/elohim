@@ -112,7 +112,7 @@ pub(super) fn run_checks(
     checks_for(git_ref, away, |named| {
         let mut args = vec![program.as_str(), "--root", &at];
         args.extend(named.iter().flat_map(|name| ["--ref", name]));
-        args.extend(away.then_some("--forge-away"));
+        args.extend(away.then_some("--without-forge"));
         args.extend(["--gates", predecessor, candidate]);
         node(root, &args)
             .stderr(Stdio::inherit())
@@ -136,7 +136,7 @@ fn checks_for(
     let (code, stdout) = ask(Some(git_ref))?;
     if !takes_no_ref(code, &stdout) {
         let answer = read_checks(code, &stdout)?;
-        if answer.forge_away.as_deref() != away.then_some(git_ref) {
+        if answer.without_forge.as_deref() != away.then_some(git_ref) {
             return Err(format!(
                 "the {CHECKS} this landing builds on answers another question about the forge than was asked"
             ));
@@ -457,7 +457,7 @@ mod tests {
             let mut said = json!({"answer": "landing-checks@1", "predecessor": "a", "candidate": "b",
                 "mayLand": may_land, "why": [], "checks": rows, "gates": []});
             if let Some(of) = of {
-                said["forgeAway"] = json!(of);
+                said["withoutForge"] = json!(of);
             }
             (
                 Some(if may_land { 0 } else { 3 }),
