@@ -1060,6 +1060,15 @@ phase_l_reexec_after() { # settle result
   return 0
 }
 
+# After a landing on dev: this device's epr reads the forge and keeps its tip, for a landing on a day when the forge
+# gives no answer (`epr flow landing move --forge-away`). epr alone writes it down, and ends by itself within 48 s.
+# It runs last, with the lane given back, and nothing depends on it.
+phase_l_keep_tip() { # settle result
+  [ "$1" = landed ] && [ "$PHASE_L_TARGET" = dev ] && [ "$PHASE_L_SHA" != none ] && [ -n "${BERTH_EPR:-}" ] || return 0
+  "$PHASE_L_TIMEOUT" -k "$PHASE_L_KILL_S" 60 "$BERTH_EPR" flow landing forge-tip --root "$HOOK_WORK_TREE" --ref refs/heads/dev >/dev/null 2>&1 </dev/null
+  return 0
+}
+
 phase_l_agent_end() { # what happened, optional confirmed landing; runs once
   local out released=ok held_s released_at
   [ -z "$PHASE_L_ENDED" ] || return 0
@@ -1083,6 +1092,7 @@ phase_l_agent_end() { # what happened, optional confirmed landing; runs once
   # Before a hand-over the hook still reads the verdict from this directory and removes it itself.
   [ -z "$PHASE_L_SHA" ] || rm -rf "$PHASE_L_AGENT_DIR"
   [ -z "$PHASE_L_WATCHDOG" ] || kill "$PHASE_L_WATCHDOG" 2>/dev/null
+  phase_l_keep_tip "${2:-}"
 }
 
 phase_l_agent() { # dir, session, for whom
@@ -1650,6 +1660,7 @@ phase_l_observe_kept_intent() {
     if phase_l_agent_read_remote "$tries" && phase_l_agent_landed "$PHASE_L_REMOTE_SHA"; then
       phase_l_record_landed_intent
       phase_l_reexec_after landed
+      phase_l_keep_tip landed
       return
     fi
     [ -z "$PHASE_L_PUSH_PID" ] || break

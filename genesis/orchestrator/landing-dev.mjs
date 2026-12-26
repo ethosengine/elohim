@@ -75,8 +75,21 @@
 //     dev has moved, and it has, this is a stop before the push. Without an answer it is `unknown`
 //   - whether the worktree's hook ran every gate. It looks for that hook's own lines and nothing more
 //
+// With `--forge away` the landing is made on this device alone, while the forge gives no answer. Ask another device
+// first: if one still reaches the forge, that one lands. The steps are the same up to the move, with these changes:
+//   - this program reads no forge. epr does, once before the lane is claimed and once before the move, and it refuses
+//     when it hears anything. It also asks whether this device can go on from the predecessor: that was the
+//     forge's tip when epr last read it, and no landing is on record since that the predecessor lacks
+//   - the candidate has to be held here already: `landing-candidate.mjs unpack` reads it from a file
+//   - after the move question 7 is asked, nothing is pushed, and the lane is released, so that another device can
+//     follow with the same option under a permission of its own
+// The answer is `landed-here`. When the forge is back, the same command without the option sends the commit, with the
+// hook and every question of a push. Until then no other landing is made without the forge: epr refuses it.
+// For that day an ordinary run has epr read the forge and keep the tip, before the move and after the push. When
+// that fails, it is said and changes nothing.
+//
 // By hand: node genesis/orchestrator/landing-dev.mjs [--root <repo>] --worktree <dir> --remote origin
-//   --lander <did> --grant <cid> --predecessor <commit> --candidate <commit>
+//   --lander <did> --grant <cid> --predecessor <commit> --candidate <commit> [--forge away]
 // prints one JSON object: { state, ref, remote, predecessor, candidate, local, forge, lane, why? }, with
 // local and forge as they were last read. Progress goes to stderr.
 // The remote is always origin: the checks of the move have read that one.
@@ -88,7 +101,8 @@
 // the forge has the candidate after a push that did not end well and that our hook had not refused, or when our hook
 // had said yes and the forge is not seen to have it: the commit can still arrive then), or `ungated`
 // (the push went through without the last yes, so brit ran no hook of ours: neither a gate nor the last question
-// is known to have run). Nothing calls this by default.
+// is known to have run). 5: `landed-here`, with `--forge away` alone: dev moved here, the landing is recorded and stands,
+// and it still has to go to the forge. Nothing calls this by default.
 import { spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { accessSync, appendFileSync, constants, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
@@ -100,7 +114,7 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { deviceEpr } from './device-epr.mjs';
 import { readStat, snapshot } from './gate-stop.mjs';
-import { carryCandidate } from './landing-candidate.mjs';
+import { carryCandidate, heldRef } from './landing-candidate.mjs';
 import { requireOwnCode } from './landing-checks.mjs';
 import { britEnv, britRunner, forgeTip, twoAddresses } from './landing-mirror.mjs';
 import { git } from './suite-inventory.mjs';
@@ -115,6 +129,7 @@ const LEFT = /^landing-dev (?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const NAMED = 'epr names: ';
 const OURS = join(import.meta.dirname, 'landing-push.mjs');
 const SAME = 'the same command again finishes the landing';
+const LATER = 'when the forge answers, the same command without --forge away finishes the landing';
 const UNLOCKED_CURE = 'Nothing goes out in this run. Ask the steward whether it may go out by an ordinary push';
 /** What a person does after epr refused for a reason. For any other, the steward is asked. */
 const CURES = {
@@ -122,8 +137,9 @@ const CURES = {
   'switched-off': `Landings are switched off. Ask the steward: once they are switched on again, ${SAME}`,
   'not-recorded': 'The same command again records the landing, and then finishes it',
   'moved-unlocked': UNLOCKED_CURE,
+  baseline: `W${LATER.slice(1)}`,
   ...Object.fromEntries(['grant-ended', 'grant-outside-window', 'grant-absent'].map(reason => [reason, 'The permission does not hold any more, so the same command cannot finish the landing. Ask the steward what becomes of it'])),
-  ...Object.fromEntries(['halt-view-unknown', 'lander-view-incomplete', 'clock-behind-fold', 'offer-not-seen', 'standing-unknown', 'checks-unavailable', 'gate-unavailable', 'disk-busy'].map(reason => [reason, `Once this device can tell, ${SAME}`])),
+  ...Object.fromEntries(['halt-view-unknown', 'lander-view-incomplete', 'clock-behind-fold', 'offer-not-seen', 'standing-unknown', 'checks-unavailable', 'gate-unavailable', 'disk-busy', 'busy'].map(reason => [reason, `Once this device can tell, ${SAME}`])),
 };
 const cureOf = reason => (Object.hasOwn(CURES, reason) ? CURES[reason] : 'The same command would be refused again. Ask the steward what becomes of the landing');
 /** How long a push goes on while berth does not say that the lane counts. One question can take a minute. */
@@ -277,6 +293,17 @@ async function switchedOff(root, stop) {
   if (r.status === 0 && said.on === true) return null;
   if (r.status === 1 && said.on === false) return 'switched-off';
   return `whether landings are switched on could not be read: ${words(r)}`;
+}
+
+/**
+ * Has epr read the forge's dev and keep what it said, for a landing without the forge: `{ heard, tip, state }`, or
+ * `{ why }` when it heard nothing whole. epr is the only one that writes it down.
+ */
+async function askTip(root, stop) {
+  const r = await start(deviceEpr(), ['flow', 'landing', 'forge-tip', '--root', root, '--ref', REF, '--json'], { cwd: root, timeout: 60_000, stop });
+  let said;
+  try { said = JSON.parse(r.out); } catch { /* no answer */ }
+  return [0, 1].includes(r.status) && typeof said?.state === 'string' ? { heard: true, tip: said.tip ?? null, state: said.state } : { why: words(r) };
 }
 
 /** Berth holds back a lease whose holder has not heard from another device. A renewal cannot end that. */
@@ -604,11 +631,13 @@ function otherCode(root, predecessor) {
 }
 
 /** `stop` is an AbortSignal whose reason names what ended the run. */
-export async function land({ root, worktree, remote, lander, grant, predecessor, candidate, stop = new AbortController().signal, say = () => {} }) {
+export async function land({ root, worktree, remote, lander, grant, predecessor, candidate, forge, stop = new AbortController().signal, say = () => {} }) {
   const answer = { state: 'stopped', ref: REF, remote, predecessor, candidate, local: null, forge: null, lane: 'not asked for' };
   if (![predecessor, candidate].every(id => OID.test(id ?? '')) || predecessor === candidate) return { ...answer, why: 'name two different commits by their full ids' };
   if (![worktree, remote, lander, grant].every(value => value && !value.startsWith('-'))) return { ...answer, why: 'name the worktree, the remote, the lander and the grant' };
   if (remote !== REMOTE) return { ...answer, why: `the remote must be ${REMOTE}: the checks read that forge and no other` };
+  if (forge !== undefined && forge !== 'away') return { ...answer, why: 'say --forge away, or leave it out' };
+  const away = forge === 'away';
   const run = britRunner(root);
   const lane = openLane({ root, candidate, stop, say });
   let leave = false; // whether dev may be ahead of the forge here
@@ -619,22 +648,31 @@ export async function land({ root, worktree, remote, lander, grant, predecessor,
   const stopped = why => end('stopped', why);
   let moved = false; // whether this run saw dev here at the candidate
   let has = null; // whether the forge has the candidate, or null when that is not known
-  const readForge = () => {
-    const { tip = null, why } = forgeTip(run, remote, REF);
+  const place = tip => {
     answer.forge = tip;
     has = !tip ? null : tip === candidate || (tip !== predecessor && after(tip));
+  };
+  const readForge = () => {
+    if (away) return 'with --forge away only epr reads the forge';
+    const { tip = null, why } = forgeTip(run, remote, REF);
+    place(tip);
     return why;
+  };
+  const keepTip = async () => {
+    const { state, why } = await askTip(root, stop);
+    if (state !== 'known') say(`this device could not land without the forge from here: ${state ? `the tip that epr read is not confirmed (${state})` : why}`);
   };
   const tipHere = () => { const r = run(['rev-parse', '--verify', `${REF}^{commit}`]); return r.status === 0 ? r.stdout.trim() : null; };
   /** Whether the candidate is an ancestor of `tip`, which is another commit; null when it cannot be told. One that is not here is fetched. */
   const after = tip => {
     const ask = () => ({ 0: true, 1: false })[run(['merge-base', '--is-ancestor', candidate, tip]).status] ?? null;
-    return ask() ?? (run(['fetch', remote, tip]).status === 0 ? ask() : null);
+    return ask() ?? (!away && run(['fetch', remote, tip]).status === 0 ? ask() : null);
   };
   const further = () => answer.forge !== candidate && `its dev is at ${answer.forge}, which comes after the candidate`;
   const goneOn = (tip = tipHere()) => Boolean(tip && tip !== candidate && tip !== predecessor && after(tip));
-  const ahead = (why, then = `T${SAME.slice(1)}`) => {
-    const next = !answer.forge ? `Read the forge first. While its dev is at the predecessor, ${SAME}`
+  const ahead = (why, then = away ? `W${LATER.slice(1)}` : `T${SAME.slice(1)}`) => {
+    const next = !answer.forge && away ? then
+      : !answer.forge ? `Read the forge first. While its dev is at the predecessor, ${SAME}`
       : answer.forge !== predecessor ? 'Someone else has moved the forge: push nothing, and ask the steward which of the two stands'
         : goneOn() ? 'Other work stands on the candidate here already, and this command pushes the candidate alone: ask the steward what goes out'
           : then;
@@ -653,24 +691,40 @@ export async function land({ root, worktree, remote, lander, grant, predecessor,
       if (shut === 'switched-off') cure = cureOf(shut);
       return stopped(shut);
     }
+    if (away) {
+      const now = await askTip(root, stop);
+      if (stop.aborted) return stopped(`ended by ${stop.reason} before anything was done`);
+      if (now.heard) {
+        place(now.tip);
+        if (has) return end('already-there', 'the forge answers and has it already, and nothing was done here', further());
+        cure = CURES.baseline;
+        return stopped(`the forge answers, and its dev is ${now.tip ? `at ${now.tip}` : 'not there'}: leave out --forge away`);
+      }
+      say(`the forge gives no answer: ${now.why}`);
+      const held = run(['rev-parse', '--verify', `${heldRef(candidate)}^{commit}`]);
+      if (held.status !== 0 || held.stdout.trim() !== candidate) return stopped('the candidate is not held here, and without the forge it cannot be taken: landing-candidate.mjs unpack reads it from a file');
+    }
     say(`claiming ${LANE}`);
     const refused = await lane.take();
     if (refused) return stopped(refused);
 
     const carried = carryCandidate({ act: 'take', root, remote, predecessor, candidate });
     if (carried.state !== 'here') return stopped(`the candidate is not here: ${carried.why}`);
-    const unread = twoAddresses(run, remote) || readForge();
+    const unread = twoAddresses(run, remote) || (!away && readForge());
     if (unread) return stopped(unread);
-    if (has) return end('already-there', 'the forge has it already, and nothing was done here', further());
-    if (has === null) return stopped(`whether the forge has the candidate could not be told: its dev is at ${answer.forge}`);
-    if (answer.forge !== predecessor) return stopped('the forge is not at the predecessor');
+    if (!away) {
+      if (has) return end('already-there', 'the forge has it already, and nothing was done here', further());
+      if (has === null) return stopped(`whether the forge has the candidate could not be told: its dev is at ${answer.forge}`);
+      if (answer.forge !== predecessor) return stopped('the forge is not at the predecessor');
+      await keepTip();
+    }
     // As brit prints it, which is as it gives it to a hook.
     const address = run(['remote', '--name', remote, 'url', '--all', '--push']).stdout.trim();
     if (!isAbsolute(address) && !/^(?:[a-z][a-z\d+.-]*:\/\/|(?:[^/:@[\]\s]+@)?(?:\[[^\]\s/]+\]|[^/:[\]\s]+):)./i.test(address)) return stopped(`the address of the forge is ${address || 'empty'}, which is another place in another worktree: give origin its whole path`);
     const unfit = otherCheckout(root) || otherCode(root, predecessor) || devOpen(root) || unfitWorktree({ root, worktree, candidate, remote, address });
     if (unfit) return stopped(unfit);
-    hook = makeHook();
-    if (hook.why) return stopped(hook.why);
+    if (!away) hook = makeHook();
+    if (hook?.why) return stopped(hook.why);
     // The steps above ran without a renewal or a signal being heard, and a fetch can outlast a lease.
     const lost = await lane.confirm();
     if (lost) return stopped(lost);
@@ -682,7 +736,7 @@ export async function land({ root, worktree, remote, lander, grant, predecessor,
     let move;
     let done = {};
     for (let tries = 0; ; tries += 1) {
-      move = await start(deviceEpr(), landing('move', asked), { cwd: root, tell: AbortSignal.any([stop, lane.lost]) });
+      move = await start(deviceEpr(), [...landing('move', asked), ...(away ? ['--forge-away'] : [])], { cwd: root, tell: AbortSignal.any([stop, lane.lost]) });
       done = {};
       try { done = JSON.parse(move.out); } catch { /* it broke, or was ended */ }
       if (done.outcome !== 'refused' || !PASSING.includes(done.reason) || tries === 4 || stop.aborted || lane.lost.aborted) break;
@@ -714,16 +768,30 @@ export async function land({ root, worktree, remote, lander, grant, predecessor,
     moved = true;
     say(['dev here', done.outcome, ...[].concat(done.why ?? [])].join(': '));
 
+    if (away) {
+      const told = [].concat(done.why ?? []).join('; ');
+      if (done.unlocked) return ahead(`dev moved here, and it may not go out: ${told}`, UNLOCKED_CURE);
+      if (ended || cut) return ahead(ended ? `${ended}, and dev had moved here` : cut);
+      if (done.outcome === 'moved' && !done.recorded) return ahead(`The move is not recorded here: ${told || 'epr named no record'}`, 'When the forge answers, the same command without --forge away records the landing. Whether it goes out is for the steward to say');
+      const bar = await barred(asked, 'it is not called landed', stop);
+      if (stop.aborted) return ahead(`Ended by ${stop.reason}, and dev had moved here`);
+      const strayed = gone();
+      if (strayed) return strayed;
+      if (bar) return ahead(...bar);
+      leave = false;
+      return end('landed-here', told, `nothing was pushed: ${LATER}`);
+    }
+
     const blind = readForge();
     if (has) { leave = false; return end('already-there', 'the forge got it another way after the move here', further()); }
     if (blind || answer.forge !== predecessor) return ahead(blind ?? 'The forge moved before the push');
     if (done.unlocked) return ahead(`Nothing was pushed: ${[].concat(done.why ?? []).join('; ')}`, UNLOCKED_CURE);
     if (ended || cut) return ahead(ended ? `${ended} before the push` : cut);
     if (done.outcome === 'moved' && !done.recorded) return ahead(`The move is not recorded here, so nothing was pushed: ${[].concat(done.why ?? []).join('; ') || 'epr named no record'}`, 'The same command again records the landing, and then finishes it');
-    const away = await lane.confirm();
-    const bar = !away && await barred(asked, 'nothing was pushed', stop);
+    const unheld = await lane.confirm();
+    const bar = !unheld && await barred(asked, 'nothing was pushed', stop);
     if (stop.aborted) return ahead(`Ended by ${stop.reason} before the push`);
-    if (away) return ahead(`Nothing was pushed: ${away}`);
+    if (unheld) return ahead(`Nothing was pushed: ${unheld}`);
     const strayed = gone();
     if (strayed) return strayed;
     if (bar) return ahead(...bar);
@@ -817,6 +885,7 @@ export async function land({ root, worktree, remote, lander, grant, predecessor,
     }
   }
   answer.lane = await lane.close(leave);
+  if (moved && has) await keepTip();
   if (hook?.dir) try { rmSync(hook.dir, { recursive: true, force: true }); } catch (error) { say(`${hook.dir} is still there: ${error.message}`); }
   // The answer is the same without this line.
   if (push) try { settle({ root, push, predecessor, candidate, state: answer.state, forge: answer.forge, lane: answer.lane, held: lane.age() }); } catch (error) { say(`no line was written to settle.log: ${error.message}`); }
@@ -833,12 +902,12 @@ if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToP
   const say = (text, raw) => process.stderr.write(raw ? text : `[landing-dev] ${text}\n`);
   let answer;
   try {
-    const { values } = parseArgs({ options: Object.fromEntries(['root', ...NAMES].map(name => [name, { type: 'string' }])) });
+    const { values } = parseArgs({ options: Object.fromEntries(['root', 'forge', ...NAMES].map(name => [name, { type: 'string' }])) });
     const root = resolve(values.root ?? join(import.meta.dirname, '../..'));
     answer = await land({ ...values, root, worktree: values.worktree && resolve(values.worktree), stop: stopping.signal, say });
   } catch (error) {
-    answer = { state: 'stopped', why: `${error.message}. Usage: landing-dev.mjs [--root <repo>] ${NAMES.map(name => `--${name} <value>`).join(' ')}` };
+    answer = { state: 'stopped', why: `${error.message}. Usage: landing-dev.mjs [--root <repo>] ${NAMES.map(name => `--${name} <value>`).join(' ')} [--forge away]` };
   }
   process.stdout.write(`${JSON.stringify(answer)}\n`);
-  process.exitCode = { landed: 0, 'already-there': 0, stopped: 3 }[answer.state] ?? 4;
+  process.exitCode = { landed: 0, 'already-there': 0, stopped: 3, 'landed-here': 5 }[answer.state] ?? 4;
 }

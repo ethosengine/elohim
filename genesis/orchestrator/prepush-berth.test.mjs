@@ -793,6 +793,31 @@ test("a_deletion_push_to_dev_claims_and_settles", async (t) => {
   await pollSettle(fx, /settle none landed dev=/);
 });
 
+test("after_a_landing_on_dev_epr_keeps_the_tip_of_the_forge_and_only_then", async (t) => {
+  const tips = (fx) => (existsSync(join(fx.dir, "epr.log")) ? readFileSync(join(fx.dir, "epr.log"), "utf8") : "").split("\n").filter((l) => l.includes("forge-tip"));
+  const run = async (o, settled) => {
+    const fx = fixture(t),
+      epr = join(fx.dir, "epr");
+    // It writes down whether the lane had been given back by then.
+    writeFileSync(epr, `#!/bin/bash\necho "$* released=$(grep -c '|release dev-integration ' '${fx.bin}/calls.log')" >> '${fx.dir}/epr.log'\n`, { mode: 0o755 });
+    // The push has ended already here, so a hook that hears in time that it did not land refuses.
+    await runBlock(fx, { ...o, env: { ...o.env, EPR_BIN: epr } });
+    await pollSettle(fx, settled);
+    return fx;
+  };
+  const landed = await run({}, / landed dev=/),
+    end = Date.now() + 5000;
+  while (!tips(landed).length && Date.now() < end) await new Promise((x) => setTimeout(x, 25));
+  assert.deepEqual(tips(landed), [`flow landing forge-tip --root ${landed.dir} --ref refs/heads/dev released=1`]);
+  const others = [
+    await run({ env: { REMOTE_SHA: "1".repeat(40) } }, / did-not-land dev=/),
+    await run({ ref: "refs/heads/main" }, / landed main=/),
+    await run({ local: ZERO, env: { REMOTE_SHA: "" } }, / none landed dev=/),
+  ];
+  await new Promise((x) => setTimeout(x, 1000));
+  assert.deepEqual(others.map(tips), [[], [], []]);
+});
+
 // ── Which process the landing agent waits on (git push or brit push) ──
 // A fake /proc (PHASE_L_PROC) stands in for the hook's ancestry. Its root entry is this test
 // runner's own pid, because the hook's $PPID is the node process that spawned `bash -c`. The shapes

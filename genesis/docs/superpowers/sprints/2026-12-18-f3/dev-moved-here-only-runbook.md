@@ -116,6 +116,32 @@ back if this session still holds it. When the session held the
 lane before the push, the hook writes only its intent to `settle.log`, so do not wait for an end line there. The proof is
 the end of the push (exit 0) and both tips read afresh.
 
+## When the forge gives no answer: landing here first
+
+A landing can be made on this device alone while the forge is away, and go out when it is back. Use it only when the
+work cannot wait, and never for a check that is red: nothing about the checks, the stops or the permission is relaxed.
+
+1. Ask the other devices first (`berth say --session <own id> '<text>'`). If one of them reaches the forge, that one
+   lands, in the ordinary way.
+2. The candidate has to be held here. If it was made on another device, take it from a file:
+   `node genesis/orchestrator/landing-candidate.mjs unpack`.
+3. The same command with `--forge away` at its end.
+
+| It ends with | Exit | Meaning | Do |
+|---|---|---|---|
+| `landed-here` | 5 | `dev` moved here, the landing is recorded and stands. Nothing was pushed, and the lane was given back | Tell every session. When the forge answers: the same command without `--forge away` |
+| `already-there` | 0 | the forge answers and has the candidate | Nothing |
+| `stopped` | 3 | nothing moved; `why` gives the reason | If the forge answers: leave out `--forge away` |
+| `unknown` | 4 | `dev` moved here, or may have, and something after it could not be told or says no. The lane is not given back | When the forge answers, the same command without `--forge away`. It says what is left, and this page goes on from there |
+
+What it goes on from is the forge's tip as this device last read it. An ordinary landing reads it before and after,
+and so does the push hook after each landing on `dev`. By hand, while the forge answers:
+`epr flow landing forge-tip --ref refs/heads/dev`.
+
+One landing at a time can wait like this: until it has gone out, the next one without the forge is refused. Another
+device may follow it with the same option, under a permission of its own. If the forge's `dev` has moved elsewhere by the
+time it is back, the two have parted: step 4 above, way C.
+
 ## What stays in the records
 
 The record "accepted here" stays after A and after B. It closes nothing and blocks nothing else.
