@@ -5,7 +5,7 @@ status: active
 class: architecture
 date: 2026-12-26
 steward: human:matthew
-serves: [blob-durability, sprint-lands-each-closure-once]
+serves: [blob-durability]
 cites: []
 tags: [artifact-store, resiliency, stewardship, compute, reciprocity]
 ---
@@ -104,7 +104,7 @@ The wider acceptance cases in `genesis/a2o/features/storage/artifact-custody.fea
 `@wip`. They extend the observation in resiliency chapter 7 and the policy check in chapter 12.
 The existing household result for `blob-durability` cannot close these new stations.
 
-- [ ] **Commons-mirror** — A third party can reconstruct the REA valueflow for a bounded service on the commons (serves sprint-lands-each-closure-once)
+- [ ] **Commons-mirror** — A third party can reconstruct the REA valueflow for a bounded service on the commons (serves blob-durability)
 
 **Start with our own compute.** A bill of sale is one aggregate view of the network's
 REA events. For a single build, ask what the network executed, retained and served for
@@ -195,6 +195,14 @@ Match both observations of one act once, including retries of the same receipt. 
 delivery of the same CID has its own identity. Apply linked corrections as of the cutoff
 and preserve the earlier reading. Keep disputed, incomplete and unmeasured quantities apart
 from accepted fulfillment. At a fixed cutoff adjacent windows must reconcile to their union.
+
+**Independent calculation.** On the provider's device, fold the authorized evidence
+in time order. On the receiver's device, start with an empty projection and fold the
+same evidence in reverse order. Neither device receives the other's totals as input.
+Compare the ordered lines, outstanding commitments and exceptions at the agreed cutoff.
+Require zero differing lines. Repeat with a receipt withheld on one side and require
+the discrepancy to name the missing evidence. Distinct calculations alone establish
+no additional steward or failure domain.
 
 **What the parties keep.** Identify the agreement version, UTC window, evidence cutoff,
 fold version and authorized evidence set. For each commitment show the provider, accountable

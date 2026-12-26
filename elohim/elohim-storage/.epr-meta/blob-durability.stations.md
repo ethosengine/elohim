@@ -1,7 +1,7 @@
 ---
 epr-stations-version: 1
 habit: blob-durability
-version: 2
+version: 3
 ---
 
 - **Steward-account** — A peer can distinguish the steward behind a delivery from the people modeled by a simulation
@@ -13,3 +13,9 @@ version: 2
   After: Steward-account
 
   Verify: Start cold without GitHub or the original steward. Check the elected head, method, manifest and output bytes under current consent, then measure repair. Withhold independent coverage for shared or unknown failure domains, stale evidence, withdrawn offers and a simulated replacement. Repeat with independent consenting stewards.
+
+- **Commons-mirror** — A third party can reconstruct the REA valueflow for a bounded service on the commons
+
+  Was: sprint-lands-each-closure-once/Commons-mirror
+
+  Verify: Restore from a disposable mirror with the origin offline. Independently fold the same scoped evidence by agreement, commitment, process, steward, primitive, unit and interval. Reconcile adjacent windows, duplicates, corrections and gaps. Reuse adds no execution. Divergent refs retain their authority.

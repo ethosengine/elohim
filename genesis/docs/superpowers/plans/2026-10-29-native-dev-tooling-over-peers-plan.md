@@ -620,9 +620,6 @@ check went to the habit `root-held-by-network` (`elohim/holochain/.epr-meta/`), 
 Rules-on-the-network, and Recovery-share, which was F6-recovery-after here. F6 needs the first two built, on a throwaway
 network. It does not wait for the crossing that brings them to the real one.
 
-[Artifact custody and reciprocal compute](2026-12-26-artifact-custody-and-reciprocal-compute-plan.md)
-uses the F6 principal resolution in separate resiliency work. F6 can close independently.
-
 One station stands beside it since 2026-12-22. It needs no DNA change and comes before F6.
 
 - [x] **F6-signer-read** — the key that signed a build record is read as one device's, as claimed by more than one, or as nobody's (serves build-earns-reach-by-attestation)
@@ -631,6 +628,9 @@ F6-standing and F6 were held from 2026-11-19 to 2026-11-22 because nothing in th
 stated reach across principals. The habit `build-earns-reach-by-attestation`
 (`genesis/orchestrator/.epr-meta/`, unwired) states it since 2026-11-22 (§10), so both are
 claimable. F6 still waits on F6-standing, C and D.
+
+[Artifact custody and reciprocal compute](2026-12-26-artifact-custody-and-reciprocal-compute-plan.md)
+uses F6 principal resolution in a separate resiliency plan that leaves the F6 finish line unchanged.
 
 Two stations found while writing this section (2026-11-19):
 
