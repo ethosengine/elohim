@@ -86,7 +86,8 @@ pub(in crate::flow) const USAGE: &str =
     --forge-away accepts a landing while the forge gives no answer, when this device last read it at \
     the predecessor and knows of no other landing since; it is refused when the forge answers. \
     forge-tip reads the ref on the forge now and keeps what it said for that: exit 0 confirmed, 1 it \
-    answered and that is not confirmed, 2 it could not be read. \
+    answered and that is not confirmed, 2 it could not be read. It also says when the ref is at a \
+    commit here that the forge does not have. \
     A move of refs/heads/dev also needs berth.landing.mode `on`, as stands does, in the policy file \
     `epr peer serve` reads and in the commit the landing builds on. mode reads both for \
     refs/heads/dev and writes nothing: exit 0 both on, 1 not, 2 unreadable)";
@@ -453,13 +454,18 @@ fn landing_event(
     ))
 }
 
-/// What the forge said of a ref, as it is kept for a landing without it.
+/// What the forge said of a ref, as it is kept for a landing without it, and where the ref is here.
 #[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
 struct ForgeTip {
     #[serde(rename = "ref")]
     git_ref: String,
     tip: Option<String>,
     state: away::State,
+    /// The commit that the ref is at on this device.
+    here: Option<String>,
+    /// Whether the forge's tip contains that one; not there when it cannot be told.
+    forge_has_it: Option<bool>,
 }
 
 impl ForgeTip {
@@ -467,10 +473,15 @@ impl ForgeTip {
         let root = read_fold(root)?.root;
         let (tip, state) = away::read_forge(&root, &git_ref, &stamp(Utc::now()))
             .map_err(FlowError::Unavailable)?;
+        let (here, forge_has_it) = tip
+            .as_deref()
+            .map_or((None, None), |tip| away::beside(&root, &git_ref, tip));
         Ok(Self {
             git_ref,
             tip,
             state,
+            here,
+            forge_has_it,
         })
     }
 
@@ -481,7 +492,16 @@ impl ForgeTip {
             away::State::Reading => "not confirmed",
             away::State::Conflict => "in conflict with what was read before",
         };
-        format!("the forge's {} is at {tip}, {word}", self.git_ref)
+        let here = match (&self.here, self.forge_has_it) {
+            (Some(here), Some(false)) => {
+                format!(". Here it is at {here}, which the forge does not have")
+            }
+            (Some(here), None) => {
+                format!(". Here it is at {here}; whether the forge has that cannot be told")
+            }
+            _ => String::new(),
+        };
+        format!("the forge's {} is at {tip}, {word}{here}", self.git_ref)
     }
 }
 
@@ -1002,21 +1022,16 @@ fn baseline(
     };
     let left = moving::left_for(&moving::place_in(&repo.common), git_ref, own)
         .map_err(|error| format!("the words of earlier moves cannot be read: {error}"))?;
-    for word in left {
-        // One that names no commit, or one that cannot be asked about, stops as well.
-        let is_over = word.candidate.is_some_and(|candidate| {
-            let outside = repo.outside(&asked.predecessor, &BTreeSet::from([candidate]));
-            outside == Ok(None)
-        });
-        if !is_over {
-            return Err(format!(
-                "a run may have moved {git_ref} and left no record of it: {}. When the forge is back, the \
-                 ordinary command for that landing settles this. Until then a person sees that nothing of \
-                 that run is alive and finds out whether the forge or another device has its candidate, and \
-                 only then removes the file. That the ref is at the predecessor again is not enough",
-                word.said
-            ));
-        }
+    if let Some(why) = unsettled(repo, &asked.predecessor, &left) {
+        let said: Vec<_> = left.iter().map(|word| word.said.as_str()).collect();
+        return Err(format!(
+            "a run may have moved {git_ref} and left no record of it: {why}. The words that were left: {}. \
+             When the forge is back, the ordinary command for that landing settles this. Until then a \
+             person sees that nothing of that run is alive and finds out whether the forge or another \
+             device has its candidate, and only then removes the file. That the ref is at the predecessor \
+             again is not enough",
+            said.join("; ")
+        ));
     }
     match repo.outside(&asked.predecessor, &landed_commits(records, asked)?)? {
         None => Ok((lock, tip)),
@@ -1026,31 +1041,17 @@ fn baseline(
     }
 }
 
-/// The commit that `git_ref` is at here, when a landing moved it there and the forge did not have it when it
-/// was last read. An error says that this cannot be told. A commit that a person put there is no landing.
-pub(super) fn catch_up(root: &Path, git_ref: &str) -> Result<Option<String>, String> {
-    let repo = away::Repo::calm(root)?;
-    let Some(tip) = repo.tip_of(git_ref) else {
-        return Ok(None);
+/// Why not each of the words in `left` is over, or nothing. All are asked about at once, because this is asked
+/// under the lock of the flow log too, and words that are over stay.
+fn unsettled(repo: &away::Repo<'_>, predecessor: &str, left: &[moving::Left]) -> Option<String> {
+    if left.is_empty() {
+        return None;
+    }
+    let candidates: Option<BTreeSet<_>> = left.iter().map(|word| word.candidate.clone()).collect();
+    let Some(candidates) = candidates else {
+        return Some("one word names no commit".into());
     };
-    let had = repo.forge_had(git_ref, &tip);
-    if had == Ok(true) {
-        return Ok(None);
-    }
-    let log = halt::read_log(root).map_err(|error| error.to_string())?;
-    let tag = format!("dev-landing:{ACCEPTED}");
-    let is_on_record = log.records.iter().any(|(_, _, record)| {
-        matches!(record, FlowRecord::Event(event) if event.classified_as.contains(&tag)
-            && env_values(event, "ref").contains(&git_ref)
-            && env_values(event, "candidate").contains(&tip.as_str()))
-    });
-    let words = moving::left_for(&moving::place_in(&repo.common), git_ref, None)
-        .map_err(|error| format!("the words of earlier moves cannot be read: {error}"))?;
-    let is_in_a_word = |word: &moving::Left| word.candidate.as_ref() == Some(&tip);
-    if !is_on_record && !words.iter().any(is_in_a_word) {
-        return Ok(None);
-    }
-    had.map(|_| Some(tip))
+    repo.outside(predecessor, &candidates).unwrap_or_else(Some)
 }
 
 /// The commits that `records` say were landed on the ref of `asked`, here or on another device, but for its
@@ -2113,31 +2114,6 @@ mod tests {
         }
         ask().unwrap();
         drop(over);
-    }
-
-    #[test]
-    fn a_landing_that_the_forge_lacks_is_owed_to_it() {
-        let (_dir, root, asked) = away_world();
-        let owed = || catch_up(&root, &asked.git_ref);
-        let to = |commit: &str| run_git(&root, &["update-ref", &asked.git_ref, commit]);
-        assert_eq!(owed(), Ok(None), "the forge has it");
-        to(&asked.candidate);
-        assert_eq!(owed(), Ok(None), "no landing put it there");
-        let word = Word::write(&moving::place(&root).unwrap(), asked.word()).unwrap();
-        assert_eq!(owed(), Ok(Some(asked.candidate.clone())), "left no record");
-        drop(word);
-        record(&root, &asked, &admitted(&asked), "moved").unwrap();
-        assert_eq!(owed(), Ok(Some(asked.candidate.clone())));
-        assert_eq!(catch_up(&root, "refs/trial/other"), Ok(None));
-        to(&asked.predecessor);
-        assert_eq!(owed(), Ok(None), "it was taken back");
-        to(&asked.candidate);
-        run_git(&root, &["push", "-q", "origin", &asked.git_ref]);
-        assert_eq!(owed(), Ok(Some(asked.candidate.clone())), "not read yet");
-        away::read_forge(&root, &asked.git_ref, "later").unwrap();
-        assert_eq!(owed(), Ok(None));
-        std::fs::remove_dir_all(root.join(".git/landing/forge-tips")).unwrap();
-        assert!(owed().unwrap_err().contains("not read the forge's tip"));
     }
 
     /// What it says of the candidate counts under another permission too.

@@ -141,6 +141,19 @@ pub(super) fn read_forge(
     }
 }
 
+/// The commit that `git_ref` is at here, and whether `tip`, which the forge just said it is at, contains it.
+/// What cannot be told is `None`, as it is for a tip that was not fetched here.
+pub(super) fn beside(root: &Path, git_ref: &str, tip: &str) -> (Option<String>, Option<bool>) {
+    let Ok(repo) = Repo::calm(root) else {
+        return (None, None);
+    };
+    let Some(here) = repo.tip_of(git_ref) else {
+        return (None, None);
+    };
+    let outside = repo.outside(tip, &BTreeSet::from([here.clone()]));
+    (Some(here), outside.ok().map(|why| why.is_none()))
+}
+
 /// [`read_forge`] for a landing that goes on without the forge: why it gave not one word now, and an error when
 /// it did.
 pub(super) fn gives_no_answer(root: &Path, git_ref: &str, now: &str) -> Result<String, String> {
@@ -428,16 +441,6 @@ impl<'a> Repo<'a> {
                 last.read_at
             )),
         }
-    }
-
-    /// Whether the forge's tip contained `commit` when it was last confirmed, which may be long ago.
-    pub(super) fn forge_had(&self, git_ref: &str, commit: &str) -> Result<bool, String> {
-        let (last, _) = read_last(&file_of(&self.common, "forge-tips", git_ref, ".json"))?;
-        let tip = last
-            .and_then(|last| last.tip)
-            .ok_or("this device has not read the forge's tip of this ref before")?;
-        let commit = BTreeSet::from([commit.to_string()]);
-        Ok(self.outside(&tip, &commit)?.is_none())
     }
 
     /// The commit that `git_ref` is at here, or `None` when that cannot be read.
@@ -769,6 +772,26 @@ mod tests {
         world.relies_on(&two).unwrap();
         world.run(&["remote", "set-url", "origin", "/elsewhere"]);
         assert!(world.relies_on(&two).unwrap_err().contains("/elsewhere"));
+    }
+
+    #[test]
+    fn a_commit_that_is_only_here_is_said_to_be() {
+        let world = World::new();
+        let one = world.commit(&[], "one");
+        let two = world.commit(&[&one], "two");
+        let aside = world.commit(&[&one], "aside");
+        let ask = |tip: &str| beside(&world.root(), DEV, tip);
+        assert_eq!(ask(&one), (None, None), "there is no such ref here");
+        for (here, tip, has) in [
+            (&one, &one, Some(true)),
+            (&one, &two, Some(true)),
+            (&two, &one, Some(false)),
+            (&aside, &two, Some(false)),
+            (&one, &"0".repeat(40), None),
+        ] {
+            world.run(&["update-ref", DEV, here]);
+            assert_eq!(ask(tip), (Some(here.clone()), has), "{here} {tip}");
+        }
     }
 
     #[test]
