@@ -131,14 +131,13 @@ work cannot wait, and never for a check that is red: nothing about the checks, t
 | It ends with | Exit | Meaning | Do |
 |---|---|---|---|
 | `landed-here` | 5 | `dev` moved here, the landing is recorded and stands. Nothing was pushed | Read `lane` in the JSON line: `released`, or why it was not. Tell every session. When the forge answers: the same command without `--forge away` |
-| `already-there` | 0 | the forge answers and has the candidate | Nothing |
-| `stopped` | 3 | nothing moved; `why` gives the reason | If the forge answers: leave out `--forge away` |
+| `stopped` | 3 | nothing moved; `why` gives the reason | If the forge answers: leave out `--forge away`. The ordinary command also says whether the forge has the candidate already |
 | `not-on-forge` | 4 | an earlier run moved `dev` here, and now the forge answers without having the candidate | What `why` says: usually the same command without `--forge away` |
 | `unknown` | 4 | `dev` moved here, or may have, and something after it could not be told or says no. The lane is not given back | What `why` says. When the forge answers, the same command without `--forge away` says what is left, and this page goes on from there |
 
 What it goes on from is the forge's tip as this device last read it. An ordinary landing reads it before and after.
-The push hook reads it after a push that landed on `dev`, but not when the session held the lane before the push. By
-hand, while the forge answers:
+The push hook reads it after a push that landed on `dev`, except when the session held the lane before the push and the
+push named no landing of its own. By hand, while the forge answers:
 `epr flow landing forge-tip --ref refs/heads/dev`.
 
 One landing at a time can wait like this: until it has gone out, the next one without the forge is refused. Another

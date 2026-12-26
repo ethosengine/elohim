@@ -264,6 +264,7 @@ test('a forge that moved before anything began stops it', async t => {
   assert.deepEqual([w.code, w.state, w.forge, w.lane, asked(w, 'epr')], [3, 'stopped', S, 'released', 1]);
   assert.match(w.why, /not at the predecessor/);
   assert.deepEqual([tips(), read().lease], [[A, S], null]);
+  assert.equal(w.log.at(-1), 'tip', 'epr hears of it too');
 });
 
 test('a forge that moves between the move and the push is not pushed to, and both tips are named', async t => {
@@ -1635,7 +1636,8 @@ test('a forge that answers ends a landing without it before the lane is asked fo
   assert.match((await leave()).why, /Someone else has moved the forge/);
   setForge(C);
   const done = await leave();
-  assert.deepEqual([done.code, done.state, asked(done, 'berth')], [0, 'already-there', 0]);
+  assert.deepEqual([done.code, done.state, asked(done, 'berth')], [3, 'stopped', 0]);
+  assert.match(done.why, /the forge answers, and its dev is at .*leave out --forge away/);
 });
 
 test('an unconfirmed answer of the forge is an answer', async t => {
@@ -1691,6 +1693,7 @@ test('without the forge only a landing that is recorded, whole and stands is cal
   for (const [state, why, lane = /^kept until /] of [
     [{ unlocked: true }, /may not go out: the flow log was let go early.*Ask the steward whether/],
     [{ unrecorded: true }, /not recorded here: .*NOT RECORDED.*for the steward to say/],
+    [{ stands: [1, '{"stands":false,"reason":"not-recorded"}'] }, /not-recorded.*When the forge answers, the same command without --forge away records the landing/],
     [{ halted: true }, /it is not called landed: landing-halted.*A person lifts the stop/],
     [{ stoppedBy: 'SIGTERM', exit: 143 }, /epr was ended by SIGTERM.*When the forge answers, the same command without --forge away/],
     [{ takenBack: true }, /dev here is not at the candidate/],
