@@ -139,7 +139,7 @@ Added 2026-12-26. Reach by attestation counts people, and a count of people is o
 acts for whom. That work came back to this plan from station F6 of the native development epic. The habit is
 `root-held-by-network`. Its finish line is this plan's own D1 and the story of a person who starts alone on one laptop.
 
-- [ ] **Issuer-is-author** — the network refuses a record whose named issuer is not its author (serves root-held-by-network)
+- [ ] **Issuer-is-author** — the network refuses a record or a vote whose named issuer or voter is not its author (serves root-held-by-network)
 - [ ] **Identity-checked** — the network itself checks who controls an identity, each device that joins it and each withdrawal (serves root-held-by-network)
 - [ ] **Rules-on-the-network** — both rules and the derivation kind are part of the network that every peer runs (serves root-held-by-network)
 - [ ] **Recovery-share** — a recovery share is stored on a device only after the network itself holds that a record's named issuer is its author (serves root-held-by-network)
