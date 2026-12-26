@@ -1061,11 +1061,12 @@ phase_l_reexec_after() { # settle result
 }
 
 # After a landing on dev: this device's epr reads the forge and keeps its tip, for a landing on a day when the forge
-# gives no answer (`epr flow landing move --forge-away`). epr alone writes it down, and ends by itself within 48 s.
-# It runs last, with the lane given back, and nothing depends on it.
+# gives no answer (`epr flow landing move --forge-away`). epr alone writes it down. It gives each of its steps a time
+# and ends what it started, so the time here is longer: it is for an epr that hangs, whose git could outlive it.
+# This runs last, with the lane given back, and nothing depends on it.
 phase_l_keep_tip() { # settle result
   [ "$1" = landed ] && [ "$PHASE_L_TARGET" = dev ] && [ "$PHASE_L_SHA" != none ] && [ -n "${BERTH_EPR:-}" ] || return 0
-  "$PHASE_L_TIMEOUT" -k "$PHASE_L_KILL_S" 60 "$BERTH_EPR" flow landing forge-tip --root "$HOOK_WORK_TREE" --ref refs/heads/dev >/dev/null 2>&1 </dev/null
+  "$PHASE_L_TIMEOUT" -k "$PHASE_L_KILL_S" 120 "$BERTH_EPR" flow landing forge-tip --root "$HOOK_WORK_TREE" --ref refs/heads/dev >/dev/null 2>&1 </dev/null
   return 0
 }
 
@@ -1237,7 +1238,7 @@ phase_l_agent() { # dir, session, for whom
 # PHASE_L_READ_S (30 s) and by the deadline, killed PHASE_L_KILL_S after TERM. A failed read is no
 # answer: its empty output never stands for "no such ref".
 phase_l_agent_read_remote() { # tries
-  local try out rc
+  local try out rc sha name
   PHASE_L_REMOTE_SHA=""
   local b
   for ((try = 1; try <= $1; try++)); do
@@ -1246,7 +1247,10 @@ phase_l_agent_read_remote() { # tries
       git ls-remote "$PHASE_L_REMOTE" "refs/heads/$PHASE_L_TARGET" 2>/dev/null)
     rc=$?
     if [ "$rc" -eq 0 ]; then
-      PHASE_L_REMOTE_SHA=${out%%$'\t'*}
+      # Git also names each ref that ends like this one.
+      while IFS=$'\t' read -r sha name; do
+        [ "$name" != "refs/heads/$PHASE_L_TARGET" ] || PHASE_L_REMOTE_SHA=$sha
+      done <<<"$out"
       return 0
     fi
     [ "$try" -lt "$1" ] || break

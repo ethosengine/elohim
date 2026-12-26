@@ -23,6 +23,7 @@
 //   pack    on the offering device: write a Git bundle of what follows the predecessor. It keeps the
 //           candidate under the same refs/landing/candidate/ name, because a bundle carries refs.
 //   unpack  on a judging device: read the bundle, and keep the commit as `take` does.
+//   held    ask whether it was kept here already. No forge is read.
 //
 // Whether the predecessor is still the tip of the receiver's branch is asked by the landing itself.
 // The branches stay on the forge, and the kept refs on the devices, until someone deletes them.
@@ -48,7 +49,7 @@ export function carryCandidate({ act, root, remote, predecessor, candidate, file
   const byFile = ['pack', 'unpack'].includes(act);
   const base = { act, ...(byFile ? { file } : { remote }), predecessor, candidate };
   const stop = why => ({ ...base, state: 'stopped', why });
-  if (!byFile && !['put', 'take'].includes(act)) return stop('say put, take, pack or unpack');
+  if (!byFile && !['put', 'take', 'held'].includes(act)) return stop('say put, take, held, pack or unpack');
   if (byFile && !file) return stop('name one file');
   if (!byFile && (!remote || remote.startsWith('-'))) return stop('name one remote');
   if (![predecessor, candidate].every(oid => OID.test(oid ?? ''))) return stop('name the predecessor and the candidate by their full commit ids');
@@ -117,6 +118,7 @@ export function carryCandidate({ act, root, remote, predecessor, candidate, file
     const read = bundle('-c', 'fetch.fsckObjects=true', 'fetch', '--quiet', '--no-tags', '--no-write-fetch-head', resolve(file), `${held}:${held}`);
     if (commitAt(held) !== candidate) return stop(`the candidate did not arrive: ${failure(read)}`);
   }
+  if (act === 'held' && commitAt(held) !== candidate) return stop('it is not held here: unpack reads it from a file');
   if (act === 'take' && commitAt(held) !== candidate) {
     const there = readForge();
     if (there.why) return stop(there.why);
@@ -137,7 +139,7 @@ if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToP
   const [act, where, predecessor, candidate] = args;
   const answer = args.length === 4
     ? carryCandidate({ act, root, remote: where, file: where, predecessor, candidate })
-    : { state: 'stopped', why: 'usage: landing-candidate.mjs [--root <repo>] put|take <remote> or pack|unpack <file>, then <predecessor> <candidate>' };
+    : { state: 'stopped', why: 'usage: landing-candidate.mjs [--root <repo>] put|take|held <remote> or pack|unpack <file>, then <predecessor> <candidate>' };
   process.stdout.write(`${JSON.stringify(answer)}\n`);
   process.exitCode = answer.state === 'stopped' ? 3 : 0;
 }

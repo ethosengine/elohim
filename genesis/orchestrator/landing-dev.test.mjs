@@ -30,10 +30,12 @@ if (verb === 'release') {
   if (state.vanished) { log('berth release'); end(0, 'dev-integration: was not held by me'); }
   if (state.keeps) { log('berth release'); end(1, 'berth: the store did not answer'); }
   const mine = lease?.holder === 'me' && lease.claimed_at === Number(args[args.indexOf('--expected-claimed-at') + 1]);
+  if (state.releaseRemoves) fs.rmSync(state.releaseRemoves, { recursive: true });
   log('berth release'); if (mine) save({ lease: null }); end(0, 'dev-integration: ' + (mine ? 'released' : 'was not held') + ' by me');
 }
 if (args.includes('--check')) { log('berth check'); if (state.slowCheck && process.cwd().endsWith('/tree')) { const wait = state.slowCheck; save({ slowCheck: state.slowAgain ?? 0, slowAgain: 0 }); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, wait); } if (state.checks?.length) { const [one, ...more] = state.checks; save({ checks: more }); end(...one); } if (state.jump === 'check') fs.writeFileSync(state.jumped, ''); end(state.silent ? 1 : 0, 'dev-integration: WAITING'); }
 log('berth claim');
+if (state.stood) require('node:child_process').execFileSync('git', ['update-ref', 'refs/heads/dev', state.stood]);
 // Another process of the same session claims it by hand just before this claim, or just before a later one.
 if (state.slip) { if (state.slipAfter) save({ slipAfter: state.slipAfter - 1 }); else { lease = state.slip; save({ slip: null, lease }); } }
 if (args.includes('--expect')) {
@@ -86,6 +88,8 @@ if (process.argv[4] === 'stands') {
   const no = (reason, why) => end(1, { stands: false, reason, why: [why] });
   if (state.slowStands) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, state.slowStands);
   if (state.leaseAfter !== undefined && state.halfway) save({ lease: state.leaseAfter });
+  if (state.takenBackLast) save({ stood: value('predecessor') });
+  if (state.laneTakenLater) save({ lease: { holder: 'you', claimed_at: 5 } });
   if (state.takenBackLater) git('update-ref', value('ref'), value('predecessor'));
   if (state.standsOnce) { if (state.standsOnce === 'not now') no('landing-halted', 'a stop'); save({ standsOnce: 'not now' }); }
   if (state.unsure) { save({ unsure: state.unsure - 1 }); no(state.unsureOf, 'a head is being read'); }
@@ -189,7 +193,7 @@ test('the lane is taken first and given back last, and the hook sees exactly the
   const { C, go, tips, read } = world(t);
   const w = await go();
   assert.deepEqual([w.code, w.state, w.lane, w.local, w.forge], [0, 'landed', 'released', C, C], w.err);
-  assert.deepEqual(w.log, ['epr flow landing mode', 'berth show', 'berth claim', 'tip', 'berth show', 'berth claim', 'epr flow landing move', 'berth show', 'berth claim', 'epr flow landing stands', `hook ${C} ${DEV}`, 'berth show', 'epr flow landing stands', 'berth check', 'berth show', 'epr flow landing stands', 'berth release', 'tip']);
+  assert.deepEqual(w.log, ['epr flow landing mode', 'tip', 'berth show', 'berth claim', 'berth show', 'berth claim', 'epr flow landing move', 'berth show', 'berth claim', 'epr flow landing stands', `hook ${C} ${DEV}`, 'berth show', 'epr flow landing stands', 'berth check', 'berth show', 'epr flow landing stands', 'berth release', 'tip']);
   assert.deepEqual([tips(), read().lease], [[C, C], null]);
   const again = await go();
   assert.deepEqual([again.code, again.state, again.lane, asked(again, 'epr'), asked(again, 'hook')], [0, 'already-there', 'released', 1, 0]);
@@ -1605,7 +1609,7 @@ test('without the forge a landing is made here and pushed later by the ordinary 
     const w = await leave();
     assert.deepEqual([w.code, w.state, w.lane, w.local, w.forge, here(), read().lease], [5, 'landed-here', 'released', C, null, C, null], w.err);
     assert.match(w.why, /gave no answer: no route; nothing was pushed: when the forge answers, the same command without --forge away/);
-    assert.deepEqual(w.log, ['epr flow landing mode', 'tip', 'berth show', 'berth claim', 'berth show', 'berth claim', 'epr flow landing move --forge-away', 'epr flow landing stands', 'berth release']);
+    assert.deepEqual(w.log, ['epr flow landing mode', 'tip', 'berth show', 'berth claim', 'berth show', 'berth claim', 'epr flow landing move --forge-away', 'epr flow landing stands', 'berth show', 'berth claim', 'berth release']);
   }
   assert.deepEqual(asks(), []);
   back();
@@ -1646,11 +1650,26 @@ test('an unconfirmed answer of the forge is an answer', async t => {
   assert.deepEqual([(await leave()).code, asks()], [3, []]);
 });
 
+test('only silence is taken for silence, and what epr heard counts however it ended', async t => {
+  const { A, set, leave, here } = outage(t);
+  for (const [tip, why] of [
+    [[137, JSON.stringify({ tip: A, state: 'known' })], /the forge answers, and its dev is at/],
+    [[137, ''], /whether the forge answers could not be told/],
+    [[0, ''], /whether the forge answers could not be told/],
+    [[2, '{"tip":'], /whether the forge answers could not be told/],
+  ]) {
+    set({ tip });
+    const w = await leave();
+    assert.deepEqual([w.code, w.state, w.lane, here()], [3, 'stopped', 'not asked for', A], w.why);
+    assert.match(w.why, why);
+  }
+});
+
 test('a candidate that is not held stops a landing without the forge, and nothing asks for it', async t => {
   const { A, C, repo, leave, here, asks } = outage(t);
   repo.run(['update-ref', '-d', heldRef(C)]);
   const w = await leave();
-  assert.deepEqual([w.code, w.state, w.lane, here(), asks()], [3, 'stopped', 'not asked for', A, []]);
+  assert.deepEqual([w.code, w.state, w.lane, here(), asks()], [3, 'stopped', 'released', A, []]);
   assert.match(w.why, /not held here.*unpack/);
 });
 
@@ -1669,20 +1688,23 @@ test('without the forge a refusal of epr moves nothing, and the lane is given ba
 });
 
 test('without the forge only a landing that is recorded, whole and stands is called landed here', async t => {
-  for (const [state, why] of [
+  for (const [state, why, lane = /^kept until /] of [
     [{ unlocked: true }, /may not go out: the flow log was let go early.*Ask the steward whether/],
     [{ unrecorded: true }, /not recorded here: .*NOT RECORDED.*for the steward to say/],
     [{ halted: true }, /it is not called landed: landing-halted.*A person lifts the stop/],
     [{ stoppedBy: 'SIGTERM', exit: 143 }, /epr was ended by SIGTERM.*When the forge answers, the same command without --forge away/],
     [{ takenBack: true }, /dev here is not at the candidate/],
     [{ takenBackLater: true }, /dev here is not at the candidate/],
+    [{ takenBackLast: true }, /dev here is not at the candidate any more/],
+    [{ laneTakenLater: true }, /not called landed: the lane is not held any more/, /^not held any more/],
   ]) {
     const { set, leave, asks } = outage(t);
     set(state);
     const w = await leave();
     assert.deepEqual([w.code, w.state, asks()], [4, 'unknown', []], `${JSON.stringify(state)} ${w.why}`);
     assert.match(w.why, why);
-    assert.match(w.lane, /^kept until /);
+    assert.doesNotMatch(w.why, /the same command again/i);
+    assert.match(w.lane, lane);
   }
 });
 
@@ -1690,6 +1712,23 @@ test('only the word away is taken for the forge', async t => {
   const { A, go, tips } = world(t);
   const w = await go({ args: { forge: 'gone' } });
   assert.deepEqual([w.code, w.state, w.lane, w.log, tips()], [3, 'stopped', 'not asked for', [], [A, A]]);
+});
+
+test('the tip is read without the lane, and a read that breaks changes no ordinary landing', async t => {
+  const { go } = world(t);
+  const w = await go();
+  const at = w.log.flatMap((entry, i) => (entry === 'tip' ? [i] : []));
+  assert.deepEqual([at.length, at[0] < w.log.indexOf('berth claim'), at[1] > w.log.indexOf('berth release')], [2, true, true], w.log.join());
+  // This file is written before each program of the device is chosen, and here it cannot be any more.
+  const { C, dir, root, hook, set, tips, read, go: goOn } = world(t);
+  const reads = join(dir, 'reads');
+  mkdirSync(reads);
+  set({ releaseRemoves: reads });
+  hook(HELD);
+  const broke = await goOn({ env: { GATE_DEVICE_EPR_READS: join(reads, 'log') } });
+  assert.deepEqual([broke.code, broke.state, broke.lane, tips(), read().lease], [0, 'landed', 'released', [C, C], null], broke.err);
+  assert.match(broke.err, /could not land without the forge from here: ENOENT/);
+  assert.match(readFileSync(join(root, '.git/landing/settle.log'), 'utf8'), / landed /);
 });
 
 test('a tip that epr could not keep is said, and changes no ordinary landing', async t => {
