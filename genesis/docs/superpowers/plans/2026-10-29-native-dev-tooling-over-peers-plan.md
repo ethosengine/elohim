@@ -620,6 +620,63 @@ check went to the habit `root-held-by-network` (`elohim/holochain/.epr-meta/`), 
 Rules-on-the-network, and Recovery-share, which was F6-recovery-after here. F6 needs the first two built, on a throwaway
 network. It does not wait for the crossing that brings them to the real one.
 
+**F6 and the resiliency saga, 26 December 2026.** F6 answers who can witness a build. The
+following work asks who actually carried the bytes, who paid for the service and what survives a
+loss. Neither result implies the other. Keep the identity and recovery rules in
+`root-held-by-network`. Use the same principal resolution here.
+
+- [ ] **Steward-account** — A peer can distinguish the steward behind a delivery from the people modeled by a simulation (serves blob-durability)
+
+**One delivery, two readings.** On the present commons surface Matthew operates the hardware.
+A simulated grower on one of his machines can serve a real release to someone else. The receiving
+peer can verify the bytes and the service without believing that the grower is a second human.
+Apply A5 of the steward-space design and the following checks to the same output and time window.
+
+| Question | What a peer may rely on | What stays inside the exercise |
+| --- | --- | --- |
+| Who supplied the service? | Resolve the serving device at the time of the act to its accountable steward under the space's standing and delegation rules. Count that principal once across devices. | The grower and the relationships that motivated the work, scoped to this exercise. |
+| What was spent? | All real work consumes the operator's applicable compute, storage and transfer limits, including rehearsals, failed work and retries. | Hypothetical budgets, transfers and settlements. A simulated grant cannot spend a real allowance. |
+| Who receives credit? | For one qualifying service, allocate once between Matthew and the protocol commons under the applicable agreement. Preserve the original builder separately. | The same event can illustrate a different allocation among the characters. It cannot settle a second time. |
+| What survives? | Report observed holders, accountable stewards and independently evidenced failure domains separately, with freshness and unresolved coverage. | Report the scenario, assumptions and modeled outcome separately, even if its byte transfer was real. |
+
+The operator is a responsibility, not a hard-coded name. Resolve the device through its authorized
+steward space. A persona, display name, content maintainer, bare device key or permission to act
+for another person cannot establish an independent principal. Use F6's whole standing read for
+independence. If the link is unresolved, preserve the measured work and its uncertainty, withhold
+individual settlement and independence credit, and keep the resource bounds in force. A missing
+allocation rule leaves the split pending. A pool capacity limit supplies no payout percentage.
+The commons can receive a share without becoming a second custodian or witness.
+
+A peer should be able to read **observed** and **modeled** side by side, with the scope, time,
+basis and limits of each reading. Missing provenance stays **unresolved**. Never sum the columns.
+A real reader may see one steward and no independent external steward while a fixture models two.
+A simulated identity does not become a real payee when someone later enrolls with the same name.
+Leave the historical exercise intact. Subsequent acts require that person's own standing and consent.
+
+**Shared spaces of play.** Two real stewards may each opt a bounded part of their available capacity
+into a shared exercise. Their communities can exchange permitted work there. Each steward keeps a
+separate outer budget across all their scenarios and devices. Membership in the game confers no
+right to serve another space's bytes. If a steward leaves, stop new draws on that grant, retain the
+record of completed service and re-evaluate actual coverage. The simulated story can continue on
+remaining volunteered capacity. A hypothetical replacement never closes a real shortfall.
+
+**Read the cost at the boundary.** For a draw within one steward's devices (`trustful-self`) or
+between consenting stewards (`trustful-declared`), reuse a verified method and stable authorization
+evidence only while its scope, head, epoch and validity still match. Recheck withdrawal and current
+standing at the act. The public transport classification alone proves neither relationship.
+Verify the received chunks and final output on every new draw. Transfer, disk and contention cost
+real resources per byte or job. Use spare capacity for background repair without displacing a
+person's foreground work or the operator's recovery reserve. Keep the exercise's references and
+activity in its own space even when the bytes are commons. Aggregation costs a local join, but
+a peer can learn the permitted totals without a cross-space roster or a list of readers.
+
+**Integration gap.** Between a completed `ServedDraw` and a steward's accountable service is a
+scoped reconciliation of the serving and receiving evidence. Demonstrate that the two observations
+and a replay describe one delivery, that a second actual delivery remains distinct, and that a
+local cache hit adds no remote work. The local `Use` has no crossing measure. Do not export it
+as a public activity log. A peer-readable aggregate still needs a governed basis. This work adds
+no wire format, public head, DNA entry, identity rule or payment rate.
+
 One station stands beside it since 2026-12-22. It needs no DNA change and comes before F6.
 
 - [x] **F6-signer-read** — the key that signed a build record is read as one device's, as claimed by more than one, or as nobody's (serves build-earns-reach-by-attestation)

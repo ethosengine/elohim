@@ -39,6 +39,60 @@ Feature: Shared artifacts keep their reach, safety, and consent promises
       | "SelfScope" |
       | "Intimate"  |
 
+  @concern:blob-durability
+  Scenario: A second device can restore the release without adding a steward
+    Given Matthew's build device has the release and its method
+    And a second device of Matthew has fetched and verified that output
+    When the second device installs the output
+    Then the install records a use and makes no promise to serve it
+    When the second device explicitly takes custody under its serving policy
+    And the build device is offline and GitHub is unavailable
+    Then a fresh admitted device can restore the exact output from the second device
+    And the restored derivation still names the original builder
+    And Matthew has supplied no independent witness to his own build
+
+  @concern:blob-durability
+  Scenario: A peer sees the exercise separately from the observed network
+    Given two devices serving the same release resolve to Matthew as their sole accountable steward
+    And a Simulacra exercise for that release models Jessica and Daniel in two households
+    And both modeled custodians satisfy the exercise policy
+    When a peer reads the release's resilience
+    Then the observed result names two verified devices, one steward and zero external stewards
+    And a separate result names the exercise, its policy and two modeled stewards in two modeled households
+    And the exercise cannot admit the release or change its observed shortfall
+    And clearing the browser cache changes neither steward count
+
+  @concern:blob-durability
+  Scenario: An observer cannot establish who backs a copy
+    Given a verified copy whose holder has no resolved principal or evidence origin
+    When a peer reads the release's resilience
+    Then the unresolved evidence is visible without contributing to either steward count
+    And the peer cannot claim independent recovery from that copy
+
+  @concern:blob-durability
+  Scenario: Useful work in a simulation draws on the operator's real limits
+    Given Matthew makes capacity available to two simulated communities under one limit
+    And an admitted reader receives and verifies one release served by a character in each community
+    When the reader and the serving devices report both deliveries twice
+    Then Matthew's account shows two completed deliveries under the same limit
+    And each delivery is allocated once to Matthew and the protocol commons under the applicable agreement
+    And each community can model its own allocation without changing the real allocation
+    When another character spends compute rehearsing a delivery that nobody receives
+    Then the actual compute consumes the same limit without adding a completed delivery
+    And adding more characters cannot increase the capacity available to Matthew
+
+  @concern:blob-durability
+  Scenario: Two operators let their simulated communities play together
+    Given two separately resolved operators each volunteer capacity for a shared exercise
+    And each also runs a private exercise with some of the same character names
+    When a character in the shared exercise serves a permitted release to the other community
+    Then the serving operator bears the work once under that operator's own limit
+    And the shared exercise can model both characters without revealing either private roster
+    And neither operator acquires custody or a graduation vote by joining the exercise
+    When the serving operator withdraws the shared grant
+    Then new work under that grant stops and completed service remains attributable
+    And a simulated replacement cannot restore lost real coverage
+
   Scenario: Trusted reach admits an election only under its versioned custody policy
     Given Matthew proposes "Trusted build" as a release at reach "Trusted"
     And its adoptionDiscipline names custody admission policy epoch 7
