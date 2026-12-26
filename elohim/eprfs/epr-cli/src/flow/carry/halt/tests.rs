@@ -849,3 +849,26 @@ fn a_sent_record_names_the_device_it_has_not_reached() {
         "{text}"
     );
 }
+
+/// What a person accepted goes with the view, so that whoever decides on it can name it.
+#[test]
+fn the_view_names_the_devices_whose_doubt_was_accepted() {
+    let mut table = heads(Some(head()));
+    let word = serde_json::from_value(serde_json::json!({ "event": "the record of it" })).unwrap();
+    table.channel.accepted.insert(A.into(), word);
+    let fold = DeviceFold {
+        root: "/served".into(),
+        me: Some("did:key:me".into()),
+        admission: None,
+        heads: Some(table),
+        freshness_s: FRESH,
+        max_skew_s: None,
+    };
+    let log = FlowRecordPrefix {
+        end_offset: 0,
+        records: Vec::new(),
+    };
+    let now = DateTime::<Utc>::from_timestamp_millis(i64::try_from(NOW).unwrap()).unwrap();
+    let (_, view) = reading(&fold, &log, &indexed(&log), now);
+    assert_eq!(view.accepted, [A]);
+}

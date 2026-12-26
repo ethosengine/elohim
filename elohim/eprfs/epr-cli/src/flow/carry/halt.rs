@@ -217,6 +217,9 @@ pub(crate) struct View {
     pub not_heard: Vec<NotHeard>,
     /// The devices in the head table that the roster does not admit. They block nothing.
     pub not_admitted: Vec<String>,
+    /// The devices whose doubt a person accepted here. They block nothing, and what they said while in
+    /// doubt may be missing.
+    pub accepted: Vec<String>,
 }
 
 impl View {
@@ -434,6 +437,7 @@ pub(super) fn reading(
     // A clock before 1970 hears nobody.
     let now_ms = u64::try_from(now.timestamp_millis()).unwrap_or(0);
     let mut view = view(indexed, heads, &others, now_ms, fold.freshness_s);
+    view.accepted = heads.channel.accepted.keys().cloned().collect();
     if log_is_gone(heads) {
         view.unknown.push(Unknown {
             device: None,
@@ -1039,9 +1043,11 @@ fn doubt_text(shown: &ShownDoubt, reasons: &BTreeMap<String, String>, file: &Pat
         }
     }
     lines.push(
-        "Ask at that device whether it pulled a stop. If it did, or if nobody knows, do not go on: \
-         run `epr flow halt` here instead.\n\
-         Accepting this takes away what is listed here and nothing heard later. It lifts no stop."
+        "What is missing may be a stop, a red gate or the end of a permission. Ask at that device \
+         whether it pulled a stop, whether a gate was red there and whether it took a permission back. \
+         If one of these is so, or if nobody knows, do not go on: run `epr flow halt` here instead.\n\
+         Accepting this takes away what is listed here and nothing heard later. It lifts no stop. A \
+         landing after it does not know of a red gate or an ended permission that is missing here."
             .into(),
     );
     lines.join("\n")

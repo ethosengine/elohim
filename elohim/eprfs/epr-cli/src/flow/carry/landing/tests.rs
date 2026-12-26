@@ -216,6 +216,7 @@ fn a_landing_with_everything_in_place_is_admitted_and_says_on_what() {
         decision.relied_on,
         Some(ReliedOn {
             halts: "clear",
+            accepted_doubts: Vec::new(),
             issuer: ISSUER.into(),
             offer,
             checks: vec!["doc-cut".into()],
@@ -262,6 +263,27 @@ fn a_stop_or_a_doubt_about_one_refuses_whatever_else_holds() {
         ask(&[], &silent(LANDER)),
         LandingReason::LanderViewIncomplete
     );
+}
+
+/// A person's word that a doubt may be passed over does not stop a landing, and the answer names whose
+/// records may be missing under it.
+#[test]
+fn an_admission_names_the_devices_whose_doubt_was_accepted_here() {
+    let facts = Facts {
+        view: halt::View {
+            accepted: vec![ISSUER.into()],
+            ..halt::View::default()
+        },
+        ..Facts::default()
+    };
+    let decision = judged_by(&facts, &[issued()], |_| {});
+    let printed = serde_json::to_value(&decision).unwrap();
+    assert_eq!(
+        printed["reliedOn"]["acceptedDoubts"],
+        serde_json::json!([ISSUER])
+    );
+    assert!(decision.text().contains(ISSUER), "{}", decision.text());
+    assert!(!judged(&[issued()], |_| {}).text().contains(ISSUER));
 }
 
 #[test]

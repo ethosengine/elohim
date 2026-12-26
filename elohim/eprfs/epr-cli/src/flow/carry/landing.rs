@@ -218,6 +218,8 @@ pub(crate) struct LandingDecision {
 pub(crate) struct ReliedOn {
     /// Always `clear`: no standing or unknown stop allows an admission.
     pub halts: &'static str,
+    /// The devices about which that rests on a person's word at this device and not on their own.
+    pub accepted_doubts: Vec<String>,
     /// The device whose permission this is.
     pub issuer: String,
     /// The lander's own record that it offers this landing, by the CID it gave it.
@@ -230,7 +232,11 @@ pub(crate) struct ReliedOn {
 impl LandingDecision {
     fn text(&self) -> String {
         if self.admit {
-            format!("admitted: {} to {}", self.candidate, self.git_ref)
+            let doubts = self.relied_on.iter().flat_map(|on| &on.accepted_doubts);
+            let word: String = doubts
+                .map(|device| format!("; the doubt about {device} was accepted by a person here"))
+                .collect();
+            format!("admitted: {} to {}{word}", self.candidate, self.git_ref)
         } else {
             format!(
                 "refused: {} ({})",
@@ -397,6 +403,7 @@ fn decide(
         })?;
     Ok(ReliedOn {
         halts: "clear",
+        accepted_doubts: request.halt_view.accepted.clone(),
         issuer: terms.issuer,
         offer: offer.to_string(),
         checks,

@@ -1111,6 +1111,8 @@ fn an_accepted_doubt_is_recorded_here_only_and_lifts_no_stop() {
         &did,
         "that root is none",
         "whether it pulled a stop",
+        "whether a gate was red there",
+        "whether it took a permission back",
         "run `epr flow halt` here instead",
         "does not prove",
     ] {
