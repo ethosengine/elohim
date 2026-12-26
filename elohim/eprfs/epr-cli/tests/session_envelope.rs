@@ -1453,6 +1453,12 @@ fn concurrent_openers_complete_one_interrupted_recall_without_losing_the_first_a
     assert_eq!(complete["unmetered_attempts"], 1);
     open();
     assert_eq!(read(), complete);
+    let mut pending = complete.clone();
+    pending["unmetered_attempts"] = serde_json::json!(2);
+    std::fs::write(&path, serde_json::to_vec(&pending).unwrap()).unwrap();
+    open();
+    assert_eq!(read()["attempts"], 3);
+    assert_eq!(read()["unmetered_attempts"], 2);
     let mut invalid = complete;
     invalid["ceremony"] = serde_json::json!({});
     std::fs::write(&path, serde_json::to_vec(&invalid).unwrap()).unwrap();

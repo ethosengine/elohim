@@ -533,6 +533,12 @@ impl Execution {
         executor: Option<&str>,
         state_limit: usize,
     ) -> FlowResult<Self> {
+        let mut execution = Self::locked(root, session, need, state_limit)?;
+        execution.hydrate(session, need, method, executor)?;
+        Ok(execution)
+    }
+
+    fn locked(root: &Path, session: &str, need: &str, state_limit: usize) -> FlowResult<Self> {
         if !valid_session(session) {
             return Err(refused(
                 "session must be a simple local label (1–96 characters)",
@@ -573,15 +579,13 @@ impl Execution {
                 "session is executing another packet; retry after it finishes",
             ));
         };
-        let mut execution = Execution {
+        Ok(Execution {
             dir,
             path,
             lock,
             state: Value::Null,
             state_limit,
-        };
-        execution.hydrate(session, need, method, executor)?;
-        Ok(execution)
+        })
     }
 
     /// Read, PIN and charge the session — in that order, and nothing is written before the pins hold.
@@ -1357,20 +1361,38 @@ pub(crate) fn initialized(root: &Path, session: &str) -> FlowResult<bool> {
     };
     let lock = Flock::try_shared(file)?
         .map_err(|_| refused("session is executing another packet; retry after it finishes"))?;
-    let metadata = lock.file().metadata()?;
+    let contract = Contract::load(&root.join(CONTRACT_REL))?;
+    charged_ceremony(lock.file(), contract.limit_usize("session_bytes"))
+}
+
+fn charged_ceremony(file: &File, limit: usize) -> FlowResult<bool> {
+    let metadata = file.metadata()?;
     if !metadata.is_file() {
         return Err(refused("session state must be a regular file"));
     }
     if metadata.len() == 0 {
         return Ok(false);
     }
-    let state: Value = serde_json::from_reader(BufReader::new(lock.file()))?;
+    if metadata.len() > limit as u64 {
+        return Err(refused(
+            "continuation exceeds state budget; prior receipt preserved",
+        ));
+    }
+    let state: Value = serde_json::from_reader(BufReader::new(file.take(limit as u64)))?;
     if !state.is_object() {
         return Err(refused("invalid session continuation"));
     }
     match &state["ceremony"] {
         Value::Null => Ok(false),
-        Value::Object(fields) if fields.contains_key("intent") => Ok(true),
+        Value::Object(fields) if fields.contains_key("intent") => {
+            match (
+                state["attempts"].as_u64(),
+                state["unmetered_attempts"].as_u64(),
+            ) {
+                (Some(all), Some(pending)) if all >= pending => Ok(all > pending),
+                _ => Err(refused("invalid recall attempt counts")),
+            }
+        }
         _ => Err(refused("invalid recall ceremony")),
     }
 }
@@ -1430,7 +1452,13 @@ pub(crate) fn initialize(prepared: PreparedOpen, scope: &str, executor: &str) ->
         .pointer("/limits/session_bytes")
         .and_then(Value::as_u64)
         .unwrap_or(1_048_576) as usize;
-    let mut execution = Execution::open(root, session, &args.need, &method, Some(executor), limit)?;
+    // A direct recall command does not take the envelope guard. Recheck with
+    // its own lock held, before hydrate records another attempt.
+    let mut execution = Execution::locked(root, session, &args.need, limit)?;
+    if charged_ceremony(execution.lock.file(), limit)? {
+        return Ok(());
+    }
+    execution.hydrate(session, &args.need, &method, Some(executor))?;
     let began = Instant::now();
     let (mut view, _) = execute(&args, &contract, &mut execution, &method)?;
     add_usage(
@@ -1667,6 +1695,29 @@ fn truncate(text: &str, limit: usize) -> String {
 #[cfg(test)]
 mod execution_lock {
     use super::*;
+
+    #[test]
+    fn only_a_charged_ceremony_finishes_initialization() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let mut direct = Execution::open(root, "s", "why", "method", None, 4096).unwrap();
+        direct.state["ceremony"] = json!({"intent": "test"});
+        direct.save().unwrap();
+        drop(direct);
+        let pending = Execution::locked(root, "s", "why", 4096).unwrap();
+        assert!(!charged_ceremony(pending.lock.file(), 4096).unwrap());
+        drop(pending);
+        let mut retry = Execution::open(root, "s", "why", "method", None, 4096).unwrap();
+        retry.charge(&json!({"elapsed_seconds": 1})).unwrap();
+        drop(retry);
+        let done = Execution::locked(root, "s", "why", 4096).unwrap();
+        assert!(charged_ceremony(done.lock.file(), 4096).unwrap());
+        assert_eq!(
+            serde_json::from_slice::<Value>(&std::fs::read(done.path()).unwrap()).unwrap()
+                ["attempts"],
+            2
+        );
+    }
 
     /// A flock belongs to the open file description, which a child forked by another thread
     /// shares until its `exec`. A finished execution unlocks, so the session's next packet opens
