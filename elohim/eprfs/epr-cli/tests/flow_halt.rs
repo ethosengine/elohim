@@ -29,6 +29,10 @@ const HANDLE: &str = "matthew";
 const LOG: &str = ".eprfs/status/flows.jsonl";
 
 fn git(root: &Path, args: &[&str]) {
+    git_says(root, args);
+}
+
+fn git_says(root: &Path, args: &[&str]) -> String {
     let out = elohim_epr_cli::process::build_command("git", args, root, &[])
         .env("GIT_AUTHOR_NAME", "Fixture Author")
         .env("GIT_AUTHOR_EMAIL", "author@example.test")
@@ -37,6 +41,7 @@ fn git(root: &Path, args: &[&str]) {
         .output()
         .expect("git runs");
     assert!(out.status.success(), "git {args:?} failed");
+    String::from_utf8(out.stdout).unwrap().trim().to_string()
 }
 
 struct Device {
@@ -1573,4 +1578,261 @@ fn an_accepted_landing_stands_until_the_other_device_pulls_a_stop() {
     std::fs::write(a.peer_dir().join("heads.json"), "{").unwrap();
     let out = stands(&candidate);
     assert_eq!((code(&out), out.stdout.is_empty()), (2, true));
+}
+
+/// Stands in for the checks, for a `node` that is a shell. `.git/checks` runs first, if it is there.
+const CHECKS: &str = r#"root=$2; away=; shift 2
+[ ! -e "$root/.git/checks" ] || . "$root/.git/checks"
+while [ "$1" != --gates ]; do
+    case $1 in
+        --ref) ref=$2; shift ;;
+        --forge-away) away=",\"forgeAway\":\"$ref\"" ;;
+    esac
+    shift
+done
+row='{"name":"forge-tip","status":"pass"}'
+echo "{\"answer\":\"landing-checks@1\",\"predecessor\":\"$2\",\"candidate\":\"$3\",\"mayLand\":true,\"why\":[],\"gates\":[],\"checks\":[$row]$away}"
+"#;
+
+/// Stands in for the move, as [`CHECKS`] does for the checks.
+const MOVE: &str = r#"[ ! -e .git/move ] || . .git/move
+if [ "$(git rev-parse "$3")" = "$7" ]; then
+    echo '{"state":"already-there"}'
+else
+    git update-ref "$3" "$7" "$5" && echo '{"state":"moved"}'
+fi
+"#;
+
+/// Says that it is there, and waits until it may go on.
+const WAITS: &str =
+    ": > .git/ready; for _ in $(seq 600); do [ -e .git/go ] && break; sleep 0.1; done";
+
+/// Each of the three refs starts at the commit where the forge was last read.
+#[test]
+fn without_the_forge_nothing_follows_a_landing_that_is_not_settled_here() {
+    const ONE: &str = "refs/trial/one";
+    const TWO: &str = "refs/trial/two";
+    const THREE: &str = "refs/trial/three";
+    let (_keys, a, b) = household();
+    let root = a.root();
+    let own = |name: &str| root.join(".git").join(name);
+    let at = |git_ref: &str| git_says(root, &["rev-parse", git_ref]);
+
+    let programs = root.join("genesis/orchestrator");
+    std::fs::create_dir_all(&programs).unwrap();
+    std::fs::write(programs.join("landing-checks.mjs"), CHECKS).unwrap();
+    std::fs::write(programs.join("landing-move.mjs"), MOVE).unwrap();
+    git(root, &["add", "-A", "-f", ".eprfs", "genesis"]);
+    git(root, &["commit", "-q", "-m", "with the roster"]);
+    let before = at("HEAD");
+    let child = |of: &str, message: &str| {
+        let tree = format!("{before}^{{tree}}");
+        git_says(root, &["commit-tree", &tree, "-p", of, "-m", message])
+    };
+    let candidate = child(&before, "the change");
+    let aside = child(&before, "another change");
+    let next = child(&candidate, "the next change");
+
+    let forge = a.config.path().join("forge.git").display().to_string();
+    git(root, &["init", "-q", "--bare", &forge]);
+    git(root, &["remote", "add", "origin", &forge]);
+    let bin = a.config.path().join("bin");
+    std::fs::create_dir(&bin).unwrap();
+    std::os::unix::fs::symlink("/bin/sh", bin.join("node")).unwrap();
+    let paths = std::env::var_os("PATH").unwrap_or_default();
+    let paths = std::iter::once(bin).chain(std::env::split_paths(&paths));
+    let paths = std::env::join_paths(paths).unwrap();
+
+    for device in [&a, &b] {
+        let pinned = device.epr(&["actor", "current", "--device"]);
+        assert_eq!(code(&pinned), 0, "{}", said(&pinned));
+    }
+    let crosses = json!({"dev-landing@1": ["landing-grant", "landing-offer"]});
+    let [pa, pb] = two_ports();
+    let _a_serves = a.serve_by(&a.policy_of(30, &crosses), pa, &b, pb);
+    let _b_serves = b.serve_by(&b.policy_of(30, &crosses), pb, &a, pa);
+    until("A has folded B's head", || a.holds(&b, 0));
+
+    let lander = b.key.did_key();
+    let grants = [ONE, TWO, THREE].map(|git_ref| {
+        git(root, &["update-ref", git_ref, &before]);
+        git(root, &["push", "-q", "origin", git_ref]);
+        let read = a.epr(&["flow", "landing", "forge-tip", "--ref", git_ref, "--json"]);
+        assert_eq!(code(&read), 0, "{}", said(&read));
+        let granted = a.epr(&[
+            "flow", "landing", "grant", "--lander", &lander, "--ref", git_ref, "--for", "6h",
+            "--json",
+        ]);
+        assert_eq!(code(&granted), 0, "{}", said(&granted));
+        (git_ref, text(&answer(&granted), "grant").to_string())
+    });
+    // From here on the forge is away.
+    std::fs::rename(&forge, format!("{forge}.away")).unwrap();
+
+    let of = |verb: &str, git_ref: &str, from: &str, to: &str| {
+        let (_, grant) = grants.iter().find(|(about, _)| *about == git_ref).unwrap();
+        [
+            "flow",
+            "landing",
+            verb,
+            "--json",
+            "--grant",
+            grant,
+            "--ref",
+            git_ref,
+            "--predecessor",
+            from,
+            "--candidate",
+            to,
+        ]
+        .map(str::to_string)
+    };
+    let ask = |verb: &str, git_ref: &str, from: &str, to: &str, away: bool| {
+        let mut command = a.command(&[]);
+        command
+            .args(of(verb, git_ref, from, to))
+            .args(["--lander", &lander])
+            .args(away.then_some("--forge-away"))
+            .env("PATH", &paths);
+        command
+    };
+    for git_ref in [ONE, TWO, THREE] {
+        let offer = of("offer", git_ref, &before, &candidate);
+        let offer: Vec<_> = offer.iter().map(String::as_str).collect();
+        until("B may offer it", || {
+            (code(&b.epr(&offer)) == 0).then_some(())
+        });
+        until("A may make it", || {
+            let mut admit = ask("admit", git_ref, &before, &candidate, true);
+            (code(&admit.output().unwrap()) == 0).then_some(())
+        });
+    }
+    let moves = |git_ref: &str, away: bool| ask("move", git_ref, &before, &candidate, away);
+    let refused = |out: &Output, what: &str| {
+        let done = answer(out);
+        assert_eq!(
+            (code(out), &done["reason"]),
+            (1, &json!("baseline")),
+            "{done}"
+        );
+        assert!(done["why"].to_string().contains(what), "{what}: {done}");
+    };
+    // The record of a landing of `to`, made from the offer on this ref.
+    let accept = |git_ref: &str, to: &str| {
+        let about = format!("env:ref={git_ref}");
+        let (_, mut record) = a
+            .events()
+            .into_iter()
+            .find(|(_, event)| {
+                event.classified_as.contains(&"reason:landing-offer".into())
+                    && event.classified_as.contains(&about)
+            })
+            .unwrap();
+        record
+            .classified_as
+            .retain(|slot| !slot.starts_with("via:"));
+        for slot in &mut record.classified_as {
+            if slot == "reason:landing-offer" {
+                *slot = "reason:accepted".into();
+            } else if slot.starts_with("env:candidate=") {
+                *slot = format!("env:candidate={to}");
+            }
+        }
+        record.classified_as[0] = "dev-landing:accepted".into();
+        let (_, grant) = grants.iter().find(|(about, _)| *about == git_ref).unwrap();
+        record.classified_as.extend([
+            format!("env:lander={lander}"),
+            format!("env:grant={grant}"),
+            "env:seen=moved".into(),
+        ]);
+        SidecarFlowStore::open(root)
+            .unwrap()
+            .append(FlowRecord::Event(record))
+            .unwrap();
+    };
+    let words = || {
+        std::fs::read_dir(own("landing/moving")).map_or(0, |entries| {
+            entries
+                .filter(|entry| entry.as_ref().unwrap().path().extension() == Some("json".as_ref()))
+                .count()
+        })
+    };
+    let go_on = |hook: &str| {
+        std::fs::write(own("go"), "").unwrap();
+        std::fs::remove_file(own(hook)).unwrap();
+    };
+
+    // One is made, and while its ref moves nobody can hear of another tip of the forge.
+    std::fs::write(
+        own("move"),
+        "flock -n .git/landing/forge-tips/refs.trial.one.lock true; echo $? > .git/held",
+    )
+    .unwrap();
+    let out = moves(ONE, true).output().unwrap();
+    let done = answer(&out);
+    assert_eq!(
+        (code(&out), &done["outcome"]),
+        (0, &json!("moved")),
+        "{done}"
+    );
+    assert_eq!(std::fs::read_to_string(own("held")).unwrap(), "1\n");
+    std::fs::remove_file(own("move")).unwrap();
+    assert_eq!((at(ONE), words()), (candidate.clone(), 0));
+    let out = moves(ONE, true).output().unwrap();
+    assert_eq!(answer(&out)["outcome"], "already-there", "{}", said(&out));
+    // The next one builds on what the forge does not have.
+    let out = ask("move", ONE, &candidate, &next, true).output().unwrap();
+    refused(&out, "the next one waits");
+    // Neither a repeat nor a first landing goes by the checks, which see that the forge is back.
+    std::fs::write(own("checks"), "exit 5").unwrap();
+    let out = moves(ONE, true).output().unwrap();
+    assert_eq!(answer(&out)["outcome"], "refused", "{}", said(&out));
+    std::fs::remove_file(own("checks")).unwrap();
+    accept(ONE, &aside);
+    refused(&moves(ONE, true).output().unwrap(), "another landing");
+
+    // A run is killed, and the move that it had started goes on without it.
+    std::fs::write(own("move"), WAITS).unwrap();
+    let mut run = moves(TWO, true).stdout(Stdio::null()).spawn().unwrap();
+    until("the move has started", || {
+        own("ready").exists().then_some(())
+    });
+    run.kill().unwrap();
+    run.wait().unwrap();
+    assert_eq!(at(TWO), before);
+    refused(&moves(TWO, true).output().unwrap(), "left no record");
+    go_on("move");
+    until("the ref has moved", || (at(TWO) == candidate).then_some(()));
+    refused(&moves(TWO, true).output().unwrap(), "left no record");
+    // The ordinary command settles it, and says that a stop may have come too late.
+    let out = moves(TWO, false).output().unwrap();
+    let done = answer(&out);
+    assert_eq!(
+        (code(&out), &done["outcome"], &done["unlocked"]),
+        (0, &json!("already-there"), &json!(true)),
+        "{done}"
+    );
+    assert_eq!(words(), 0);
+    let mut stands = ask("stands", TWO, &before, &candidate, false);
+    let stands = stands.output().unwrap();
+    assert_eq!(answer(&stands)["reason"], "moved-unlocked");
+    refused(&moves(TWO, true).output().unwrap(), "too late");
+
+    // Another landing comes on record here while the checks run.
+    for name in ["ready", "go"] {
+        std::fs::remove_file(own(name)).unwrap();
+    }
+    std::fs::write(own("checks"), WAITS).unwrap();
+    let run = moves(THREE, true)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    until("the checks have started", || {
+        own("ready").exists().then_some(())
+    });
+    accept(THREE, &aside);
+    go_on("checks");
+    refused(&run.wait_with_output().unwrap(), "another landing");
+    assert_eq!((at(THREE), words()), (before.clone(), 0));
 }

@@ -20,18 +20,18 @@ use crate::process::build_command;
 
 /// Where the words of this repository are, for all of its worktrees.
 pub(super) fn place(root: &Path) -> std::io::Result<PathBuf> {
-    Ok(common_dir(root)?.join("landing/moving"))
-}
-
-/// The directory that all worktrees of the repository at `root` share.
-pub(super) fn common_dir(root: &Path) -> std::io::Result<PathBuf> {
     let output = build_command("git", &["rev-parse", "--git-common-dir"], root, &[]).output()?;
     let common = String::from_utf8_lossy(&output.stdout);
     let common = common.trim_end();
     if !output.status.success() || common.is_empty() {
         return Err(Error::other("git names no directory of its own"));
     }
-    Ok(root.join(common))
+    Ok(place_in(&root.join(common)))
+}
+
+/// Where they are in `common`, the directory that all worktrees share.
+pub(super) fn place_in(common: &Path) -> PathBuf {
+    common.join("landing/moving")
 }
 
 /// What each word in `place` says that is about a move of `git_ref`, but for `own`. One that cannot be read
