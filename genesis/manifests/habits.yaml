@@ -190,9 +190,9 @@ habits:
       holder shut down. An install alone indexed no custody. A separate custody act preserved the
       derivation and the second device recorded the bytes it served. One fixture roster, loopback
       transport and in-memory flow records exercise the byte path. The test measures no independent
-      human, household or public settlement. See Steward-account in the native developer CI/CD plan.
-    evidence-fingerprint: sha256:7353ef7dbc207489
-    evidence-bytes: 36796
+      human, household or public settlement. See Steward-account in the artifact custody and reciprocal compute plan.
+    evidence-fingerprint: sha256:10e6bc363a855747
+    evidence-bytes: 36813
     evidence-entries: 26
     refs:
       - "genesis/data/timeline/backlog/dataplane-peer-fallback-and-blob-replication.md"

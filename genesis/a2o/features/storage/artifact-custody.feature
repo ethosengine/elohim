@@ -198,6 +198,7 @@ Feature: Shared artifacts keep their reach, safety, and consent promises
     Given "Trusted build" is reported "under-custodied" because Jessica's availability evidence expired
     And Daniel's copy and evidence remain counted
     And peer "james" holds an authorized custody commitment for "Trusted build", consents to serve it, and is not one of publisher Matthew's devices
+    And James is in the Dowell household and is the only eligible replacement for this repair window
     When the repair window opens
     Then only James is asked to replace the lost copy and he obtains it from Daniel
     And within the measured 900 second objective James verifies the full release and records fresh evidence that he served it
