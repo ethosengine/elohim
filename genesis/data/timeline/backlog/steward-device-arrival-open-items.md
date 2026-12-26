@@ -6095,3 +6095,29 @@ in a closed form: `missing`, the name of one household item.
 
 **Done when** a decline can also name, from a short fixed list, which limit was reached or that the commit changes the gate
 programs, in the way `missing` does; the asker prints it; and an epr that does not know the field still declines.
+
+## Row 334 — a carry watcher keeps the program it started with (OPEN; owner: unassigned; F4-household, 2026-12-26)
+
+`epr flow carry watch` started on Shem at 02:11Z. At 05:55Z dev moved to f5fc23cd, which changed `held-tool-watch`. From about
+06:02Z the watcher printed `pass E=f5fc23cd… served watcher=36d68f70…` and compared the file on disk with E, but the process
+still ran the program it had loaded at 02:11Z. At 06:12Z it declined a household ask (`capacity: … status=warn`) that the new
+program admits. The line names the file on disk, not the program that runs.
+
+A smaller fault beside it: a watcher started while the one before still removes `exec-root-carry-watch` ends with a bare
+`FileNotFoundError`. It should wait for that removal, or name it.
+
+**Done when** the watcher, once E changes its own files, starts itself again from them between two carries, or refuses and names
+the cure. The test moves E under a running watcher and sees the next decision made by the new program.
+
+## Row 335 — one kept carry checkout blocks every later carry (OPEN; owner: unassigned; F4-household, 2026-12-26)
+
+At 06:23Z Shem declined a carry of 9af80766 while a `du` that named the carry checkout was running. The watcher took that for a
+user of the checkout and kept it, with its three submodule registrations. At 06:34Z the next carry, 8b429704, was declined:
+`elohim/brit: registration …/worktrees/brit already exists in the module store`. A restart keeps a retained checkout too, so
+a session removed the three registrations by hand.
+
+There are two causes. Any process whose command line names the path counts as a user, also one that only reads. And a registration
+is named after the submodule alone, so every carry wants the same name.
+
+**Done when** a kept checkout is tried again on a later pass, each carry's registrations have a name of their own, and a test keeps
+one checkout and then completes a second carry.
