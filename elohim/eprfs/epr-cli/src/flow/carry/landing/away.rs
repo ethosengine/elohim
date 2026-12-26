@@ -21,6 +21,7 @@
 //! When a run is killed its locks end with it, and a move that it started may go on. The word of that move
 //! stays, and no landing without the forge goes past it.
 
+use rustix::process::{WaitId, WaitIdOptions};
 use std::collections::BTreeSet;
 use std::fs::File;
 use std::io::{Error, ErrorKind, Read, Seek, Write};
@@ -327,11 +328,15 @@ fn heard(git_ref: &str, status: Option<ExitStatus>, text: &str, errors: &str) ->
         return Said::Tip(seen.pop_first());
     }
     let ended = status.map_or("it took too long".into(), |status| status.to_string());
-    let why = errors.lines().find(|line| !line.trim().is_empty());
-    let why = format!(
-        "the forge could not be read: {ended}: {}",
-        why.unwrap_or("it gave no reason")
-    );
+    // A warning may come before the reason.
+    let why = errors.lines().filter(|line| !line.trim().is_empty());
+    let why = why.take(4).collect::<Vec<_>>().join("; ");
+    let why = if why.is_empty() {
+        "it gave no reason"
+    } else {
+        &why
+    };
+    let why = format!("the forge could not be read: {ended}: {why}");
     if text.is_empty() {
         Said::Nothing(why)
     } else {
@@ -436,7 +441,12 @@ impl<'a> Repo<'a> {
         self.git(&["config", "--get", "remote.origin.url"], "")
             .map_err(|_| "this repository has no remote named origin")?;
         let address = self.git(&["ls-remote", "--get-url", "origin"], "")?;
-        Ok(address.trim_end().to_string())
+        // A blank at its end is part of it, and what cannot be read cannot be compared.
+        let address = address.strip_suffix('\n').unwrap_or(&address);
+        if address.contains(char::REPLACEMENT_CHARACTER) {
+            return Err(format!("the address of origin is no plain text: {address}"));
+        }
+        Ok(address.to_string())
     }
 
     fn ask_forge(&self, git_ref: &str) -> Said {
@@ -579,20 +589,24 @@ fn run(mut command: Command, input: &str, until: Instant) -> Result<Ended, Strin
         .spawn()
         .map_err(failed)?;
     let group = rustix::process::Pid::from_child(&child);
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break Some(status),
-            Ok(None) if Instant::now() < until => {
-                std::thread::sleep(Duration::from_millis(2));
-            }
-            _ => break None,
+    // Seen without being taken away: until `wait` its number is no one else's, nor that of its group.
+    let look = WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
+    let ended = loop {
+        let ended = rustix::process::waitid(WaitId::Pid(group), look);
+        match ended {
+            // Too late is too late, also for one that went well in the end.
+            _ if Instant::now() >= until => break None,
+            Ok(Some(ended)) => break Some(ended),
+            Ok(None) => std::thread::sleep(Duration::from_millis(2)),
+            Err(_) => break None,
         }
     };
-    if !status.is_some_and(|status| status.success()) {
+    if ended.as_ref().and_then(|ended| ended.exit_status()) != Some(0) {
         // It only reads, so nothing is left half done.
         let _ = rustix::process::kill_process_group(group, rustix::process::Signal::KILL);
-        let _ = child.wait();
     }
+    let status = child.wait().map_err(failed)?;
+    let status = ended.map(|_| status);
     let read = |mut file: File| -> std::io::Result<String> {
         let mut bytes = Vec::new();
         file.rewind()?;
@@ -917,7 +931,7 @@ mod tests {
         world.read().unwrap();
         let before = std::fs::read(world.file()).unwrap();
         assert!(world.silent().unwrap_err().contains("the forge answers"));
-        world.forge_does("echo no luck today >&2; exit 1");
+        world.forge_does("echo a word first >&2; echo no luck today >&2; exit 1");
         assert!(world.silent().unwrap().contains("no luck today"));
         world.run(&["config", "protocol.file.allow", "never"]);
         assert!(world.silent().unwrap().contains("not allowed"));
@@ -930,6 +944,8 @@ mod tests {
         let moves_to = |address: &str| world.run(&["config", "remote.origin.url", address]);
         moves_to("elsewhere");
         assert!(world.silent().unwrap_err().contains("elsewhere"));
+        moves_to(&format!("{here} "));
+        world.silent().unwrap_err();
         moves_to(&here);
         read_with(&world.root(), DEV, "now", |_| {
             moves_to("elsewhere");

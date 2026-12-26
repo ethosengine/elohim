@@ -1781,8 +1781,9 @@ fn without_the_forge_nothing_follows_a_landing_that_is_not_settled_here() {
     assert_eq!((at(ONE), words()), (candidate.clone(), 0));
     // A repeat goes by the record, and starts no second move.
     std::fs::write(own("move"), ": > .git/again; exit 9").unwrap();
-    let out = moves(ONE, true).output().unwrap();
-    assert_eq!(answer(&out)["outcome"], "already-there", "{}", said(&out));
+    let done = answer(&moves(ONE, true).output().unwrap());
+    assert_eq!(done["outcome"], "already-there", "{done}");
+    assert!(done["why"].to_string().contains("gave no answer"), "{done}");
     assert!(!own("again").exists());
     std::fs::remove_file(own("move")).unwrap();
     // The next one builds on what the forge does not have.
