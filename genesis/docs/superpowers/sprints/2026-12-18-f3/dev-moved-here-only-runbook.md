@@ -124,18 +124,21 @@ work cannot wait, and never for a check that is red: nothing about the checks, t
 1. Ask the other devices first (`berth say --session <own id> '<text>'`). If one of them reaches the forge, that one
    lands, in the ordinary way.
 2. The candidate has to be held here. If it was made on another device, take it from a file:
-   `node genesis/orchestrator/landing-candidate.mjs unpack`.
+   `node genesis/orchestrator/landing-candidate.mjs unpack <file> <predecessor> <candidate>`. That device made the file
+   with `pack` and the same three.
 3. The same command with `--forge away` at its end.
 
 | It ends with | Exit | Meaning | Do |
 |---|---|---|---|
-| `landed-here` | 5 | `dev` moved here, the landing is recorded and stands. Nothing was pushed, and the lane was given back | Tell every session. When the forge answers: the same command without `--forge away` |
+| `landed-here` | 5 | `dev` moved here, the landing is recorded and stands. Nothing was pushed | Read `lane` in the JSON line: `released`, or why it was not. Tell every session. When the forge answers: the same command without `--forge away` |
 | `already-there` | 0 | the forge answers and has the candidate | Nothing |
 | `stopped` | 3 | nothing moved; `why` gives the reason | If the forge answers: leave out `--forge away` |
-| `unknown` | 4 | `dev` moved here, or may have, and something after it could not be told or says no. The lane is not given back | When the forge answers, the same command without `--forge away`. It says what is left, and this page goes on from there |
+| `not-on-forge` | 4 | an earlier run moved `dev` here, and now the forge answers without having the candidate | What `why` says: usually the same command without `--forge away` |
+| `unknown` | 4 | `dev` moved here, or may have, and something after it could not be told or says no. The lane is not given back | What `why` says. When the forge answers, the same command without `--forge away` says what is left, and this page goes on from there |
 
-What it goes on from is the forge's tip as this device last read it. An ordinary landing reads it before and after,
-and so does the push hook after each landing on `dev`. By hand, while the forge answers:
+What it goes on from is the forge's tip as this device last read it. An ordinary landing reads it before and after.
+The push hook reads it after a push that landed on `dev`, but not when the session held the lane before the push. By
+hand, while the forge answers:
 `epr flow landing forge-tip --ref refs/heads/dev`.
 
 One landing at a time can wait like this: until it has gone out, the next one without the forge is refused. Another
@@ -144,7 +147,13 @@ time it is back, the two have parted: step 4 above, way C.
 
 ## What stays in the records
 
-The record "accepted here" stays after A and after B. It closes nothing and blocks nothing else.
+The record "accepted here" stays after A and after B. It closes nothing, and it blocks no landing while the forge answers.
+After B it does block later landings with `--forge away`: they are refused with `baseline`, because their predecessor lacks
+the candidate that was given up. Until that is repaired, such a device lands only while the forge answers.
+
+A run that died, or that could not write its record, leaves a file in `.git/landing/moving`. The finished landing takes
+it away. When the forge got the candidate from another device meanwhile, the same command says `already-there` and the
+file stays. It then blocks only landings with `--forge away`, and `why` names it.
 
 Asked about the old candidate, `stands` then says no. That is expected and needs no repair. It names the first reason it
 meets: after way A that can still be `red-unanswered`, although `dev` has moved on.

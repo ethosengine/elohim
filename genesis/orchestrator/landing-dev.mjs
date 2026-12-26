@@ -85,8 +85,8 @@
 //     follow with the same option under a permission of its own
 // The answer is `landed-here`. When the forge is back, the same command without the option sends the commit, with the
 // hook and every question of a push. Until then no other landing is made without the forge: epr refuses it.
-// For that day an ordinary run has epr read the forge and keep the tip, before the move and after the push. When
-// that fails, it is said and changes nothing.
+// For that day an ordinary run has epr read the forge and keep the tip, before the lane is claimed and after it was
+// given back. When that fails, it is said and changes nothing.
 //
 // By hand: node genesis/orchestrator/landing-dev.mjs [--root <repo>] --worktree <dir> --remote origin
 //   --lander <did> --grant <cid> --predecessor <commit> --candidate <commit> [--forge away]
@@ -114,7 +114,7 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { deviceEpr } from './device-epr.mjs';
 import { readStat, snapshot } from './gate-stop.mjs';
-import { carryCandidate, heldRef } from './landing-candidate.mjs';
+import { carryCandidate } from './landing-candidate.mjs';
 import { requireOwnCode } from './landing-checks.mjs';
 import { britEnv, britRunner, forgeTip, twoAddresses } from './landing-mirror.mjs';
 import { git } from './suite-inventory.mjs';
@@ -296,14 +296,19 @@ async function switchedOff(root, stop) {
 }
 
 /**
- * Has epr read the forge's dev and keep what it said, for a landing without the forge: `{ heard, tip, state }`, or
- * `{ why }` when it heard nothing whole. epr is the only one that writes it down.
+ * Has epr read the forge's dev and keep what it said, for a landing without the forge: `{ heard, tip, state }`,
+ * `{ silent, why }` when epr ended by itself and named no tip, or `{ why }` when it did not get that far. epr is the
+ * only one that writes it down. It ends by itself well within this time, and then leaves no program of its own behind.
  */
 async function askTip(root, stop) {
-  const r = await start(deviceEpr(), ['flow', 'landing', 'forge-tip', '--root', root, '--ref', REF, '--json'], { cwd: root, timeout: 60_000, stop });
-  let said;
-  try { said = JSON.parse(r.out); } catch { /* no answer */ }
-  return [0, 1].includes(r.status) && typeof said?.state === 'string' ? { heard: true, tip: said.tip ?? null, state: said.state } : { why: words(r) };
+  try {
+    const r = await start(deviceEpr(), ['flow', 'landing', 'forge-tip', '--root', root, '--ref', REF, '--json'], { cwd: root, timeout: 120_000, stop });
+    let said;
+    try { said = JSON.parse(r.out); } catch { /* no answer */ }
+    // What was heard counts, however epr ended after it.
+    if (typeof said?.state === 'string') return { heard: true, tip: said.tip ?? null, state: said.state };
+    return { silent: r.status === 2 && !r.out.trim(), why: words(r) };
+  } catch (error) { return { why: error.message }; }
 }
 
 /** Berth holds back a lease whose holder has not heard from another device. A renewal cannot end that. */
@@ -670,7 +675,8 @@ export async function land({ root, worktree, remote, lander, grant, predecessor,
   };
   const further = () => answer.forge !== candidate && `its dev is at ${answer.forge}, which comes after the candidate`;
   const goneOn = (tip = tipHere()) => Boolean(tip && tip !== candidate && tip !== predecessor && after(tip));
-  const ahead = (why, then = away ? `W${LATER.slice(1)}` : `T${SAME.slice(1)}`) => {
+  const ahead = (why, then = `T${SAME.slice(1)}`) => {
+    if (away) then = then.replace(`T${SAME.slice(1)}`, `W${LATER.slice(1)}`).replace(SAME, LATER);
     const next = !answer.forge && away ? then
       : !answer.forge ? `Read the forge first. While its dev is at the predecessor, ${SAME}`
       : answer.forge !== predecessor ? 'Someone else has moved the forge: push nothing, and ask the steward which of the two stands'
@@ -700,15 +706,19 @@ export async function land({ root, worktree, remote, lander, grant, predecessor,
         cure = CURES.baseline;
         return stopped(`the forge answers, and its dev is ${now.tip ? `at ${now.tip}` : 'not there'}: leave out --forge away`);
       }
+      // The move asks the forge again and decides. Here a doubt only spares the lane.
+      if (!now.silent) return stopped(`whether the forge answers could not be told: ${now.why}`);
       say(`the forge gives no answer: ${now.why}`);
-      const held = run(['rev-parse', '--verify', `${heldRef(candidate)}^{commit}`]);
-      if (held.status !== 0 || held.stdout.trim() !== candidate) return stopped('the candidate is not held here, and without the forge it cannot be taken: landing-candidate.mjs unpack reads it from a file');
+    } else {
+      // Now, because the forge can be gone after the move. Without the lane, because it can take long.
+      await keepTip();
+      if (stop.aborted) return stopped(`ended by ${stop.reason} before anything was done`);
     }
     say(`claiming ${LANE}`);
     const refused = await lane.take();
     if (refused) return stopped(refused);
 
-    const carried = carryCandidate({ act: 'take', root, remote, predecessor, candidate });
+    const carried = carryCandidate({ act: away ? 'held' : 'take', root, remote, predecessor, candidate });
     if (carried.state !== 'here') return stopped(`the candidate is not here: ${carried.why}`);
     const unread = twoAddresses(run, remote) || (!away && readForge());
     if (unread) return stopped(unread);
@@ -716,7 +726,6 @@ export async function land({ root, worktree, remote, lander, grant, predecessor,
       if (has) return end('already-there', 'the forge has it already, and nothing was done here', further());
       if (has === null) return stopped(`whether the forge has the candidate could not be told: its dev is at ${answer.forge}`);
       if (answer.forge !== predecessor) return stopped('the forge is not at the predecessor');
-      await keepTip();
     }
     // As brit prints it, which is as it gives it to a hook.
     const address = run(['remote', '--name', remote, 'url', '--all', '--push']).stdout.trim();
@@ -774,9 +783,11 @@ export async function land({ root, worktree, remote, lander, grant, predecessor,
       if (ended || cut) return ahead(ended ? `${ended}, and dev had moved here` : cut);
       if (done.outcome === 'moved' && !done.recorded) return ahead(`The move is not recorded here: ${told || 'epr named no record'}`, 'When the forge answers, the same command without --forge away records the landing. Whether it goes out is for the steward to say');
       const bar = await barred(asked, 'it is not called landed', stop);
-      if (stop.aborted) return ahead(`Ended by ${stop.reason}, and dev had moved here`);
       const strayed = gone();
       if (strayed) return strayed;
+      const unheld = await lane.confirm();
+      if (stop.aborted) return ahead(`Ended by ${stop.reason}, and dev had moved here`);
+      if (unheld) return ahead(`It is not called landed: ${unheld}`);
       if (bar) return ahead(...bar);
       leave = false;
       return end('landed-here', told, `nothing was pushed: ${LATER}`);
@@ -873,6 +884,10 @@ export async function land({ root, worktree, remote, lander, grant, predecessor,
     Object.assign(answer, leave || push ? end('unknown', `it broke after the move was begun: ${error.message}`) : stopped(`it broke: ${error.message}`));
   }
   answer.local = tipHere();
+  if (answer.state === 'landed-here' && answer.local !== candidate) {
+    leave = true;
+    Object.assign(answer, end('unknown', `dev moved here, but dev here is not at the candidate any more: it is at ${answer.local ?? 'a commit that could not be read'}. Nothing was pushed. Look at it before anything else`));
+  }
   if (moved && ['landed', 'already-there', 'ungated'].includes(answer.state) && answer.local !== candidate && !goneOn(answer.local)) {
     Object.assign(answer, end('unknown', answer.why, `the forge has the candidate, but dev here does not any more: it is at ${answer.local ?? 'a commit that could not be read'}. Look at both before the next landing`));
   }
@@ -885,10 +900,10 @@ export async function land({ root, worktree, remote, lander, grant, predecessor,
     }
   }
   answer.lane = await lane.close(leave);
-  if (moved && has) await keepTip();
   if (hook?.dir) try { rmSync(hook.dir, { recursive: true, force: true }); } catch (error) { say(`${hook.dir} is still there: ${error.message}`); }
   // The answer is the same without this line.
   if (push) try { settle({ root, push, predecessor, candidate, state: answer.state, forge: answer.forge, lane: answer.lane, held: lane.age() }); } catch (error) { say(`no line was written to settle.log: ${error.message}`); }
+  if (moved && has) await keepTip();
   return answer;
 }
 
