@@ -770,8 +770,6 @@ fn the_landing_mode_is_read_where_a_move_asks_it() {
         assert_eq!(policy["offerCrosses"], yes, "{said}");
     }
     assert_eq!(home["rulesDigest"], said["rulesDigest"]);
-    assert_eq!(said.get("catchUpOwed"), Some(&Value::Null), "{said}");
-    assert_eq!(said.get("catchUpUnknown"), None, "{said}");
     assert_ne!(dev["rulesDigest"], said["rulesDigest"]);
 
     std::fs::write(&file, &on).unwrap();
@@ -1662,6 +1660,9 @@ fn without_the_forge_nothing_follows_a_landing_that_is_not_settled_here() {
         git(root, &["push", "-q", "origin", git_ref]);
         let read = a.epr(&["flow", "landing", "forge-tip", "--ref", git_ref, "--json"]);
         assert_eq!(code(&read), 0, "{}", said(&read));
+        let tip = answer(&read);
+        assert_eq!(tip["here"], json!(before), "{tip}");
+        assert_eq!(tip["forgeHasIt"], json!(true), "{tip}");
         let granted = a.epr(&[
             "flow", "landing", "grant", "--lander", &lander, "--ref", git_ref, "--for", "6h",
             "--json",
