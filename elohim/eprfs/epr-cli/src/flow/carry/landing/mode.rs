@@ -12,7 +12,7 @@ use eprfs_peer::{Rules, LANDING_MEASURE};
 use serde::Serialize;
 use serde_json::Value;
 
-use super::command::{file_in, tip_of};
+use super::command::{catch_up, file_in, tip_of};
 use crate::flow::carry::halt::LANDING_GRANT;
 use crate::flow::carry::landing_grant::DEV_REF;
 use crate::flow::carry::landing_offer::LANDING_OFFER_KIND;
@@ -74,6 +74,11 @@ pub(super) struct Modes {
     /// Why that daemon could not take the file as it is now.
     #[serde(skip_serializing_if = "Option::is_none")]
     rules_pending: Option<String>,
+    /// The commit that a landing moved `dev` to here and that the forge has yet to get, as it was last read.
+    catch_up_owed: Option<String>,
+    /// Why that cannot be told. Neither changes the answer or the exit.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    catch_up_unknown: Option<String>,
 }
 
 /// What one policy says.
@@ -183,6 +188,10 @@ impl Modes {
         let file = rules
             .as_ref()
             .map(|rules| rules.policy.display().to_string());
+        let (catch_up_owed, catch_up_unknown) = match catch_up(&fold.root, DEV_REF) {
+            Ok(owed) => (owed, None),
+            Err(why) => (None, Some(why)),
+        };
         Ok(Self {
             git_ref: DEV_REF,
             on: switched_on(&loaded, &landed),
@@ -190,6 +199,8 @@ impl Modes {
             dev_commit: Policy::of(tip, &landed, &probe),
             rules_digest: rules.as_ref().map(|rules| rules.digest.to_string()),
             rules_pending: rules.and_then(|rules| rules.pending),
+            catch_up_owed,
+            catch_up_unknown,
         })
     }
 
@@ -216,6 +227,14 @@ impl Modes {
         ];
         if let Some(why) = &self.rules_pending {
             lines.push(format!("  the file as it is now is not loaded: {why}"));
+        }
+        if let Some(commit) = &self.catch_up_owed {
+            lines.push(format!("  catch-up owed: {commit}"));
+        }
+        if let Some(why) = &self.catch_up_unknown {
+            lines.push(format!(
+                "  whether a catch-up is owed cannot be told: {why}"
+            ));
         }
         lines.join("\n")
     }

@@ -978,8 +978,14 @@ fn where_it_is(asked: &Landing, tip: Option<&str>) -> String {
 /// Whether this device can go on from the predecessor of `asked` while the forge is away, and why not.
 ///
 /// It was the forge's tip when that was last read, the ref here is at one of the two commits, no other run
-/// has left word that it may have moved the ref, and `records` name no landing on it that the predecessor
-/// lacks. A word of the same landing stops too: how that run moved the ref, only that run knew.
+/// has left word that it may have moved the ref to a commit that the predecessor lacks, and `records` name no
+/// landing on it that the predecessor lacks. A word of the same landing stops too: how that run moved the ref,
+/// only that run knew.
+///
+/// A word whose candidate lies in the predecessor is over, even when its move still runs. The forge has that
+/// candidate, so nothing is unsettled about it. And that move takes effect only while the ref is at the word's
+/// own predecessor, which is older than its candidate. So it is older than both commits of `asked` too, and
+/// the ref is at one of these.
 ///
 /// The lock that comes with a yes keeps the first of these so.
 fn baseline(
@@ -996,13 +1002,21 @@ fn baseline(
     };
     let left = moving::left_for(&moving::place_in(&repo.common), git_ref, own)
         .map_err(|error| format!("the words of earlier moves cannot be read: {error}"))?;
-    if let Some(word) = left.first() {
-        return Err(format!(
-            "a run may have moved {git_ref} and left no record of it: {word}. When the forge is back, the \
-             ordinary command for that landing settles this word. Until then a person sees that nothing of \
-             that run is alive and finds out whether the forge or another device has its candidate, and only \
-             then removes the file. That the ref is at the predecessor again is not enough"
-        ));
+    for word in left {
+        // One that names no commit, or one that cannot be asked about, stops as well.
+        let is_over = word.candidate.is_some_and(|candidate| {
+            let outside = repo.outside(&asked.predecessor, &BTreeSet::from([candidate]));
+            outside == Ok(None)
+        });
+        if !is_over {
+            return Err(format!(
+                "a run may have moved {git_ref} and left no record of it: {}. When the forge is back, the \
+                 ordinary command for that landing settles this. Until then a person sees that nothing of \
+                 that run is alive and finds out whether the forge or another device has its candidate, and \
+                 only then removes the file. That the ref is at the predecessor again is not enough",
+                word.said
+            ));
+        }
     }
     match repo.outside(&asked.predecessor, &landed_commits(records, asked)?)? {
         None => Ok((lock, tip)),
@@ -1010,6 +1024,33 @@ fn baseline(
             "another landing on {git_ref} is on record, and this one does not build on it: {why}"
         )),
     }
+}
+
+/// The commit that `git_ref` is at here, when a landing moved it there and the forge did not have it when it
+/// was last read. An error says that this cannot be told. A commit that a person put there is no landing.
+pub(super) fn catch_up(root: &Path, git_ref: &str) -> Result<Option<String>, String> {
+    let repo = away::Repo::calm(root)?;
+    let Some(tip) = repo.tip_of(git_ref) else {
+        return Ok(None);
+    };
+    let had = repo.forge_had(git_ref, &tip);
+    if had == Ok(true) {
+        return Ok(None);
+    }
+    let log = halt::read_log(root).map_err(|error| error.to_string())?;
+    let tag = format!("dev-landing:{ACCEPTED}");
+    let is_on_record = log.records.iter().any(|(_, _, record)| {
+        matches!(record, FlowRecord::Event(event) if event.classified_as.contains(&tag)
+            && env_values(event, "ref").contains(&git_ref)
+            && env_values(event, "candidate").contains(&tip.as_str()))
+    });
+    let words = moving::left_for(&moving::place_in(&repo.common), git_ref, None)
+        .map_err(|error| format!("the words of earlier moves cannot be read: {error}"))?;
+    let is_in_a_word = |word: &moving::Left| word.candidate.as_ref() == Some(&tip);
+    if !is_on_record && !words.iter().any(is_in_a_word) {
+        return Ok(None);
+    }
+    had.map(|_| Some(tip))
 }
 
 /// The commits that `records` say were landed on the ref of `asked`, here or on another device, but for its
@@ -2033,6 +2074,70 @@ mod tests {
         };
         record(&root, &other, &admitted(&other), "moved").unwrap();
         no(&asked, "does not build on it");
+    }
+
+    /// Once the forge has what the word was to land. Anything else that a word names still stops.
+    #[test]
+    fn a_word_is_over_when_the_predecessor_has_its_candidate() {
+        let (_dir, root, asked) = away_world();
+        let next = Landing {
+            predecessor: asked.candidate.clone(),
+            candidate: child_of(&root, &[&asked.candidate], "three"),
+            away: true,
+            ..landing(&asked.git_ref)
+        };
+        run_git(&root, &["update-ref", &asked.git_ref, &asked.candidate]);
+        run_git(&root, &["push", "-q", "origin", &asked.git_ref]);
+        away::read_forge(&root, &asked.git_ref, "later").unwrap();
+        let ask = || {
+            let repo = away::Repo::calm(&root).unwrap();
+            baseline(&repo, &next, &[], None).map(drop)
+        };
+        let place = moving::place(&root).unwrap();
+        let over = Word::write(&place, asked.word()).unwrap();
+        ask().unwrap();
+        let aside = child_of(&root, &[&asked.predecessor], "aside");
+        for candidate in [
+            json!(aside),
+            json!(next.candidate),
+            json!("0".repeat(40)),
+            json!(asked.candidate[..12]),
+            json!(null),
+        ] {
+            let mut word = asked.word();
+            word["candidate"] = candidate.clone();
+            let word = Word::write(&place, word).unwrap();
+            let why = ask().expect_err(&candidate.to_string());
+            assert!(why.contains("left no record"), "{candidate}: {why}");
+            drop(word);
+        }
+        ask().unwrap();
+        drop(over);
+    }
+
+    #[test]
+    fn a_landing_that_the_forge_lacks_is_owed_to_it() {
+        let (_dir, root, asked) = away_world();
+        let owed = || catch_up(&root, &asked.git_ref);
+        let to = |commit: &str| run_git(&root, &["update-ref", &asked.git_ref, commit]);
+        assert_eq!(owed(), Ok(None), "the forge has it");
+        to(&asked.candidate);
+        assert_eq!(owed(), Ok(None), "no landing put it there");
+        let word = Word::write(&moving::place(&root).unwrap(), asked.word()).unwrap();
+        assert_eq!(owed(), Ok(Some(asked.candidate.clone())), "left no record");
+        drop(word);
+        record(&root, &asked, &admitted(&asked), "moved").unwrap();
+        assert_eq!(owed(), Ok(Some(asked.candidate.clone())));
+        assert_eq!(catch_up(&root, "refs/trial/other"), Ok(None));
+        to(&asked.predecessor);
+        assert_eq!(owed(), Ok(None), "it was taken back");
+        to(&asked.candidate);
+        run_git(&root, &["push", "-q", "origin", &asked.git_ref]);
+        assert_eq!(owed(), Ok(Some(asked.candidate.clone())), "not read yet");
+        away::read_forge(&root, &asked.git_ref, "later").unwrap();
+        assert_eq!(owed(), Ok(None));
+        std::fs::remove_dir_all(root.join(".git/landing/forge-tips")).unwrap();
+        assert!(owed().unwrap_err().contains("not read the forge's tip"));
     }
 
     /// What it says of the candidate counts under another permission too.

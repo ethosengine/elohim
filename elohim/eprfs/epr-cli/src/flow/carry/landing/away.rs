@@ -19,7 +19,7 @@
 //! and changes back while the forge is read is not noticed.
 //!
 //! When a run is killed its locks end with it, and a move that it started may go on. The word of that move
-//! stays, and no landing without the forge goes past it.
+//! stays, and no landing without the forge goes past it until the forge has what it was to land.
 
 use rustix::process::{WaitId, WaitIdOptions};
 use std::collections::BTreeSet;
@@ -428,6 +428,16 @@ impl<'a> Repo<'a> {
                 last.read_at
             )),
         }
+    }
+
+    /// Whether the forge's tip contained `commit` when it was last confirmed, which may be long ago.
+    pub(super) fn forge_had(&self, git_ref: &str, commit: &str) -> Result<bool, String> {
+        let (last, _) = read_last(&file_of(&self.common, "forge-tips", git_ref, ".json"))?;
+        let tip = last
+            .and_then(|last| last.tip)
+            .ok_or("this device has not read the forge's tip of this ref before")?;
+        let commit = BTreeSet::from([commit.to_string()]);
+        Ok(self.outside(&tip, &commit)?.is_none())
     }
 
     /// The commit that `git_ref` is at here, or `None` when that cannot be read.
