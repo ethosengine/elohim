@@ -53,8 +53,11 @@
 //! `--as`: substituting the author for an identity the caller explicitly named would mint a
 //! record asserting that someone else spoke.
 
+mod witness;
 use crate::flow::ledger_view::LocalFlowStore;
 use std::path::{Path, PathBuf};
+pub(crate) use witness::CloseWitnesses;
+use witness::WriteMode;
 
 use cid::Cid;
 use elohim_epr_rea::{
@@ -769,7 +772,7 @@ pub fn check_note_dated(
         dated_by,
         None,
         None,
-        true,
+        WriteMode::Check,
         |_| Ok(()),
     )
 }
@@ -1075,7 +1078,7 @@ fn note_with_options_guard_with_runner(
         dated_by,
         None,
         runner,
-        false,
+        WriteMode::Append,
         guard,
     )
 }
@@ -1117,7 +1120,7 @@ fn note_with_claim_guard(
         dated_by,
         as_of,
         None,
-        false,
+        WriteMode::Append,
         guard,
     )
 }
@@ -1140,7 +1143,7 @@ fn note_with_claim_guard_with_runner(
     dated_by: Option<&str>,
     as_of: Option<(Cid, String)>,
     runner: Option<&str>,
-    check_only: bool,
+    mode: WriteMode<'_>,
     guard: impl FnOnce(&Attribution) -> FlowResult<()>,
 ) -> FlowResult<NoteOutcome> {
     // ── Phase 1: resolve. Nothing below this line touches the sidecar until Phase 2. ──
@@ -1229,7 +1232,7 @@ fn note_with_claim_guard_with_runner(
     }
     let dated_occurred_at = dated_commit.map(|(_, occurred_at)| occurred_at);
 
-    // Closure locks sessions before appending its flow witness. Keep that order here,
+    // Resolve any session before taking the ledger transaction. Keep that order here,
     // and retain the generation through attribution and append.
     // Historical labels already identify the writing generation; never resolve them against
     // today's envelope (or reject their /generations/n suffix as a live session id).
@@ -1237,7 +1240,7 @@ fn note_with_claim_guard_with_runner(
     // open one); it checks the session's form, which the lock's own read refuses first.
     let _scope = if as_of.is_some() {
         None
-    } else if check_only {
+    } else if matches!(mode, WriteMode::Check) {
         if let Some(session) = actor.session.as_deref() {
             if !elohim_device_runtime::envelope::is_envelope_id(session) {
                 return Err(FlowError::InvalidArguments(format!(
@@ -1254,14 +1257,19 @@ fn note_with_claim_guard_with_runner(
             .transpose()
             .map_err(FlowError::InvalidArguments)?
     };
-    let mut store = if check_only {
-        None
-    } else {
-        Some(LocalFlowStore::open(root)?.transaction()?)
-    };
-    let records = match &store {
-        Some(store) => store.records()?,
-        None => super::ledger_view::read_records(root)?,
+    let mut owned;
+    let snapshot;
+    let (store, records) = match mode {
+        WriteMode::Check => {
+            snapshot = super::ledger_view::read_records(root)?;
+            (None, snapshot.as_slice())
+        }
+        WriteMode::Append => {
+            owned = LocalFlowStore::open(root)?.transaction()?;
+            snapshot = owned.records()?;
+            (Some(&mut owned), snapshot.as_slice())
+        }
+        WriteMode::Close(transaction, records) => (Some(transaction), records),
     };
     // The repository-root subject is admitted on the STRUCTURED arm only. Scoping it to
     // `observation.is_some()` is what keeps every prose note's address exactly where it is: a
@@ -1278,7 +1286,7 @@ fn note_with_claim_guard_with_runner(
         let needs_commitment = kind == NoteKind::Verdict
             || options.appoint.is_some()
             || options.purpose.as_deref() == Some("acceptance");
-        resolve_target(root, on, &records, needs_commitment)?
+        resolve_target(root, on, records, needs_commitment)?
     };
 
     // A review, an appointment or an acceptance of another device's commitment, or an appointment
@@ -1414,7 +1422,7 @@ fn note_with_claim_guard_with_runner(
         classified_as.extend(observation.slots());
     }
     if options.wording.is_some() {
-        rewording_seat(root, &records, &resource, actor.session.as_deref())?;
+        rewording_seat(root, records, &resource, actor.session.as_deref())?;
     }
     match &foreign {
         Some(target) => {
@@ -1427,14 +1435,14 @@ fn note_with_claim_guard_with_runner(
             })?;
             classified_as.extend(options.foreign_slots(
                 root,
-                &records,
+                records,
                 target,
                 &household,
                 &seat,
                 kind.tag(),
             )?);
         }
-        None => classified_as.extend(options.slots(root, &records, &resource, kind.tag())?),
+        None => classified_as.extend(options.slots(root, records, &resource, kind.tag())?),
     }
     if attributed {
         if let Some(session) = actor.session.as_deref() {
@@ -1483,7 +1491,7 @@ fn note_with_claim_guard_with_runner(
         && (options.appoint.is_some() || options.purpose.is_some() || options.bind_actor.is_some())
     {
         let resources = super::acceptance::WithHousehold::new(root, &household);
-        super::acceptance::validate_record(&resources, &records, &event)?;
+        super::acceptance::validate_record(&resources, records, &event)?;
     }
     let record = FlowRecord::Event(event);
     let record_cid = record.cid()?;
@@ -1510,7 +1518,7 @@ fn note_with_claim_guard_with_runner(
     };
 
     // ── Phase 2: append. One record, or none; a check appends nothing. ──
-    if let (true, Some(store)) = (appended, store.as_mut()) {
+    if let (true, Some(store)) = (appended, store) {
         store.append(record)?;
     }
     Ok(outcome)

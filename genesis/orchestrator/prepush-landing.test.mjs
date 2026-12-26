@@ -114,7 +114,7 @@ function fixture(t) {
   mkdirSync(hooks);
   writeFileSync(
     join(hooks, "pre-push"),
-    `#!/usr/bin/env bash\nset -o pipefail\nGATE_READING_RUN_ID=pre-push-fixture\nexport HOOK_WORK_TREE=$(git rev-parse --show-toplevel)\nZERO_SHA=${"0".repeat(40)}\nPUSH_LINES=(); while read -r l; do PUSH_LINES+=("$l"); done\n${BERTH}${PHASE}echo GATES-RAN\nexport GATE_EVIDENCE=\${GATE_EVIDENCE:-reuse}\nhook_pass\n`,
+    `#!/usr/bin/env bash\nset -o pipefail\nGATE_READING_RUN_ID=pre-push-fixture\nexport HOOK_WORK_TREE=$(git rev-parse --show-toplevel)\nZERO_SHA=${"0".repeat(40)}\nPUSH_LINES=(); while read -r l; do PUSH_LINES+=("$l"); done\ndevice_epr() { echo "$EPR_BIN"; }\n${BERTH}${PHASE}echo GATES-RAN\nexport GATE_EVIDENCE=\${GATE_EVIDENCE:-reuse}\nhook_pass\n`,
   );
   chmodSync(join(hooks, "pre-push"), 0o755);
   git(repo, "config", "core.hooksPath", hooks);
@@ -177,6 +177,24 @@ test("phase_l_ff_lands_with_zero_gate_calls_inside_the_window", async (t) => {
     "",
   );
   await poll(() => calls(fx).find((l) => av(l).startsWith("release ")));
+});
+test("landing closes only its own mounted session after release", async (t) => {
+  const fx = fixture(t);
+  const result = push(fx, undefined, {
+    EPR_BIN: join(fx.repo, "genesis/agentic/bin/berth"),
+    ELOHIM_SESSION_ID: "caller",
+    ELOHIM_SESSION_OWNER_PID: String(process.pid),
+  });
+  assert.equal(result.status, 0, result.out);
+  const closed = await poll(() =>
+    calls(fx).find((line) => av(line).startsWith("session close ")),
+  );
+  const released = calls(fx).find((line) => av(line).startsWith("release "));
+  assert.ok(released && ts(released) <= ts(closed));
+  const session = released.split("|")[2].slice(4);
+  assert.match(session, /^pre-push-/);
+  assert.equal(av(closed), `session close --expect-session ${session}`);
+  assert.equal(closed.split("|")[2], `sid=${session}`);
 });
 test("settle_arm_releases_after_the_real_git_push_exits", async (t) => {
   const fx = fixture(t),

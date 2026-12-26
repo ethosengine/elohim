@@ -1289,3 +1289,137 @@ fn t7b_an_unclosed_generation_whose_owner_died_reads_as_a_predecessors() {
     );
     assert!(!shown.contains("yours:"), "{shown}");
 }
+
+/// Block only the fixture ledger. No device-wide lifecycle lock may follow it
+/// into the wait. Replay the exact checkpoint a killed collector would leave.
+#[test]
+fn gc_waits_for_the_ledger_without_holding_sessions_and_reuses_an_interrupted_witness() {
+    use std::time::{Duration, Instant};
+    let cli = Cli::new();
+    cli.ok(4101, &["session", "open", "--json"], &[]);
+    std::fs::remove_dir_all(cli.proc(4101)).unwrap();
+    let flow =
+        elohim_epr_cli::flow::ledger_view::LocalFlowStore::open(&cli.base.path().join("repo"))
+            .unwrap();
+    let checkpoint = std::thread::scope(|scope| {
+        let gc = || cli.ok(4102, &["session", "gc", "--json"], &[]);
+        // Dropped before the thread is joined even if a fixture assertion fails.
+        let block = flow.transaction().unwrap();
+        let worker = scope.spawn(gc);
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let checkpoint = loop {
+            let record = cli.record();
+            if record["releaseReceipt"].is_string() {
+                assert!(record["closedAt"].is_null());
+                break record;
+            }
+            assert!(
+                !worker.is_finished() && Instant::now() < deadline,
+                "release checkpoint missing"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        let lock = std::fs::File::open(cli.sessions().join(".lock")).unwrap();
+        let until = Instant::now() + Duration::from_secs(2);
+        loop {
+            match lock.try_lock() {
+                Ok(()) => break,
+                Err(std::fs::TryLockError::WouldBlock) if Instant::now() < until => {
+                    std::thread::sleep(Duration::from_millis(10))
+                }
+                Err(error) => panic!("ledger wait retained session lock: {error}"),
+            }
+        }
+        drop(lock);
+        assert!(!worker.is_finished());
+        drop(block);
+        assert_eq!(
+            worker.join().unwrap()["closed"].as_array().unwrap().len(),
+            1
+        );
+        checkpoint
+    });
+    let witness = cli.record()["witness"].clone();
+    assert!(witness.is_string());
+    let before = flows(&cli);
+    std::fs::write(
+        cli.sessions().join(format!("{CLAUDE_ID}.json")),
+        serde_json::to_vec(&checkpoint).unwrap(),
+    )
+    .unwrap();
+    cli.ok(4102, &["session", "gc", "--json"], &[]);
+    assert_eq!(cli.record()["witness"], witness);
+    assert_eq!(flows(&cli), before);
+}
+
+#[test]
+fn expected_session_asserts_the_mounted_owner_and_cannot_select_another_session() {
+    let cli = Cli::new();
+    cli.ok(4101, &["session", "open", "--json"], &[]);
+    cli.refused(
+        4101,
+        &["session", "close", "--expect-session", "pre-push-42-1-2"],
+        "expected session differs",
+    );
+    assert!(cli.record()["covenantSeal"].is_null());
+    let closed = cli.ok(
+        4101,
+        &["session", "close", "--expect-session", CLAUDE_ID, "--json"],
+        &[],
+    );
+    assert!(closed["witness"].is_string());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn opening_a_claimed_session_reads_the_ledger_outside_the_lifecycle_guard() {
+    use std::os::unix::fs::MetadataExt;
+    let cli = Cli::new();
+    cli.ok(4101, &["session", "open", "--json"], &[]);
+    cli.ok(
+        4101,
+        &[
+            "actor",
+            "claim",
+            "--as",
+            "agent:implementer@fixture",
+            "--session",
+            CLAUDE_ID,
+            "--json",
+        ],
+        &[],
+    );
+    let status = cli.base.path().join("repo/.eprfs/status");
+    // A claimed session whose first recall did not complete must resolve its reader again.
+    std::fs::remove_file(
+        status
+            .join("recall")
+            .join(CLAUDE_ID)
+            .join("continuation.json"),
+    )
+    .unwrap();
+    std::thread::scope(|scope| {
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(status.join("flows.jsonl"))
+            .unwrap();
+        let inode = format!(":{} ", file.metadata().unwrap().ino());
+        file.lock().unwrap();
+        let worker = scope.spawn(|| cli.ok(4101, &["session", "open", "--json"], &[]));
+        // Synchronize on the blocked fixture read, not a timing guess about the opener.
+        wait_for("fixture flow reader", || {
+            std::fs::read_to_string("/proc/locks")
+                .unwrap()
+                .lines()
+                .any(|line| line.contains("->") && line.contains(&inode))
+        });
+        let guard = std::fs::File::open(cli.sessions().join(".lock")).unwrap();
+        guard
+            .try_lock()
+            .expect("ledger reader retained lifecycle guard");
+        drop(guard);
+        drop(file);
+        assert_eq!(worker.join().unwrap()["generation"], 1);
+    });
+}

@@ -159,6 +159,7 @@ impl Scaffold {
 
 /// WHO is reading. Resolved from the actor sidecar's registered claim for the session — never
 /// guessed from output shape, a header, or a flag naming a persona.
+#[derive(PartialEq)]
 pub(super) enum ReaderRef {
     /// A claimed agent identity, `agent:<role>@<model>` — the ordinary case this station wires.
     Agent(AgentRef),

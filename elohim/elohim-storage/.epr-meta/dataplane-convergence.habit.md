@@ -77,6 +77,12 @@ retire-when: >
   converging is not a degraded version of this system, it is a different one — so this is
   watched permanently rather than until a milestone.
 ---
+
+DELTA 2026-12-26 (Act I, status unchanged). With the fixture ledger blocked,
+`session_envelope` let a second writer take the lifecycle lock during both
+collection and claimed open. An interrupted close reused its witness. The
+landing fixture closed only its helper after release. See the session tests
+in `epr-cli` and `genesis/orchestrator/prepush-landing.test.mjs`.
 DELTA 2026-10-24c (RED preserved; the epr head had never landed on shem (`bin-store status`: `head: null`), now it can): `bin-store` judged cleanliness over the whole tree on every ingest, because `source_paths` ran `cargo metadata --offline` unfiltered, which needs every platform's crates (`android_system_properties`) that no host build downloads. Cargo exited 101, the whole-tree fallback took over, and the hooks' own `.claude/data` ledgers made each pre-push candidate a `dirty-build` (e8b8ec499: "bin-store refused epr candidate health or provenance"). The resolve is now filtered to the rustc host, which keeps the 20 in-repo path packages and nothing outside the repo; `source-state` on e8b8ec499 reads `clean: true`. Proof: `bin_store_test.py` 61 passed (new: the host-platform filter). The head itself lands at the next eprfs-gated push. NO status change.
 
 DELTA 2026-10-24-F1 (RED preserved; device-runtime slice A review fixes, correctness core): land requires publishedRef on initial/forward/revert; session native IDs are checked against the nearest runtime's inherited environ; direct peer serve admits verified current or an explicitly declared candidate; gate receipts/evidence use the native Cargo source closure CID and refuse dirty closures; pre-native bootstrap honors exact device checkout trust. Red-first regressions reproduced all five items. Proof: device-runtime 82 tests, epr-cli 1133 tests, Python 3, TS 19, epr-follows-head 9/9 scenarios and 66/66 steps; fmt, clippy -D warnings and rust-style pass (strict device-runtime debt 0). Gate Node suites: 38 passed, 1 skipped, the 10 pre-existing submodule-manifest failures remain. Host /proc/3289484/environ readable with CLAUDE_CODE_SESSION_ID absent. Isolated stores only; no commit, push, live-store mutation or status change. Logs: genesis/local-dev/device-runtime-f1/.

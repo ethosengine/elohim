@@ -384,15 +384,30 @@ pub fn open(model: Option<&str>) -> Result<Envelope> {
     {
         return Ok(record);
     }
-    // Still under the exclusive guard: recall reads the session's claim through it.
-    recall::initialize(
-        &root,
-        record.id(),
-        &record.covenant_session(),
-        &executor_cid()?,
-    )
-    .map_err(err)?;
-    Ok(record)
+    // Resolution can hash an unpinned executable and fold a large ledger. Neither
+    // read needs the device lock. Revalidate before publishing anything derived.
+    drop(store);
+    let executor = executor_cid()?;
+    let prepared =
+        recall::prepare_open(&root, record.id(), &record.covenant_session()).map_err(err)?;
+    let store = Store::lock(&key_path).map_err(err)?;
+    let current = store
+        .binding(record.id(), &session::resolve(), &proc_root)
+        .map_err(err)?
+        .ok_or("session disappeared while preparing recall")?;
+    Store::require_live(&current).map_err(err)?;
+    if current.generation != record.generation || current.repository != record.repository {
+        return Err("session changed while preparing recall".into());
+    }
+    if !root
+        .join(recall::RECALL_DIR_REL)
+        .join(current.id())
+        .join("continuation.json")
+        .is_file()
+    {
+        recall::initialize(prepared, &current.covenant_session(), &executor).map_err(err)?;
+    }
+    Ok(current)
 }
 
 /// A normalized facet destination and the lifecycle lock that protects its writes.
@@ -887,67 +902,7 @@ fn verify_release(store: &Store, record: &mut Envelope) -> Result<()> {
     store.save(record).map_err(err)?;
     Ok(())
 }
-fn close(store: &Store, mut record: Envelope) -> Result<Envelope> {
-    if record.closed_at.is_some() && record.release_receipt.is_some() {
-        return Ok(record);
-    }
-    if record.closed_at.is_none() {
-        berth_path(&record)?;
-        // Checkpoint the seal before release. Retry reuses it and never invents a grant/revocation.
-        if record.covenant_seal.is_none() {
-            let clauses =
-                covenant::show(&record.repository, record.id(), &record.covenant_session())?;
-            record.covenant_seal = Some(store.seal_covenant(&clauses).map_err(err)?);
-            store.save(&record).map_err(err)?;
-        }
-        berth(&record, "unmoor")?;
-    }
-    // A legacy closed record has no receipt: only verification repeats, never unmooring.
-    verify_release(store, &mut record)?;
-    if record.closed_at.is_some() {
-        return Ok(record);
-    }
-    if record.witness.is_none() {
-        let reason = format!(
-            "session {} closed; opened {}; covenant {}",
-            record.covenant_session(),
-            record.opened_at,
-            record.covenant_seal.as_deref().unwrap_or_default()
-        );
-        // A crash can happen after the flow append and before the envelope checkpoint. Re-read
-        // the existing authority by this stable reason, even if git HEAD moved during the retry.
-        let store = LocalFlowStore::open(&record.repository).map_err(err)?;
-        record.witness = store
-            .records()
-            .map_err(err)?
-            .into_iter()
-            .find_map(|(cid, r)| match r {
-                FlowRecord::Event(e) if e.classified_as.contains(&format!("reason:{reason}")) => {
-                    Some(cid.to_string())
-                }
-                _ => None,
-            });
-        if record.witness.is_none() {
-            let witness = note::note(
-                &record.repository,
-                ".epr-meta/manifest.md",
-                "observation",
-                &reason,
-                None,
-                None,
-                &note::NoteActor {
-                    as_ref: Some("agent:harness@device-runtime".into()),
-                    session: None,
-                },
-            )
-            .map_err(err)?;
-            record.witness = Some(witness.record_cid);
-        }
-    }
-    record.closed_at = Some(envelope::now());
-    store.save(&record).map_err(err)?;
-    Ok(record)
-}
+mod cleanup;
 /// Predecessor history for a restart successor's offer: the sealed view's held clauses,
 /// labelled as history. Absent for a first generation or a predecessor that never sealed.
 pub(crate) fn predecessor_history(id: &str) -> Result<Option<Value>> {
@@ -1137,7 +1092,7 @@ fn retire(args: &[String]) -> Result<ExitCode> {
         );
         store.save(&record).map_err(err)?;
     }
-    let closed = close(&store, record)?;
+    let closed = cleanup::close(store, record)?;
     println!("{}", serde_json::to_string_pretty(&closed).map_err(err)?);
     Ok(ExitCode::SUCCESS)
 }
@@ -1150,7 +1105,7 @@ pub fn run(args: &[String]) -> Result<ExitCode> {
     let verb = args.first().map(String::as_str).unwrap_or("help");
     if args.iter().any(|s| s == "--help") || verb == "help" {
         println!(
-            "epr session id|open [--model MODEL]|show|commit-trailers|close|retire|gc [--json]|stasis fold|decide|status"
+            "epr session id|open [--model MODEL]|show|commit-trailers|close [--expect-session ID]|retire|gc [--json]|stasis fold|decide|status"
         );
         return Ok(ExitCode::SUCCESS);
     }
@@ -1170,6 +1125,11 @@ pub fn run(args: &[String]) -> Result<ExitCode> {
             "--session" if matches!(verb, "validate" | "prepare-berth") => {
                 i += 1;
                 explicit_session = Some(args.get(i).ok_or("--session needs a value")?.clone());
+            }
+            "--expect-session" if verb == "close" => {
+                i += 1;
+                explicit_session =
+                    Some(args.get(i).ok_or("--expect-session needs a value")?.clone());
             }
             "--store" if verb == "prepare-berth" => {
                 i += 1;
@@ -1216,43 +1176,48 @@ pub fn run(args: &[String]) -> Result<ExitCode> {
         println!("{}", json!({"status": "measured", "trailers": trailers}));
         return Ok(ExitCode::SUCCESS);
     }
-    let value = if verb == "open" {
-        serde_json::to_value(open(model)?).map_err(err)?
-    } else {
-        let store = Store::lock(&home()?).map_err(err)?;
-        if verb == "gc" {
-            let proc_root = proc_root();
-            let mut closed = Vec::new();
-            let mut failed = Vec::new();
-            for record in store.records().map_err(err)? {
-                if record.closed_at.is_none() && record.owner_dead(&proc_root) {
-                    let session = record.id().to_owned();
-                    // One unclosable record must not keep every other dead owner's envelope open.
-                    match close(&store, record) {
-                        Ok(record) => closed.push(record),
-                        Err(error) => failed.push(json!({"session": session, "error": error})),
-                    }
-                }
+    let value = match verb {
+        "open" => serde_json::to_value(open(model)?).map_err(err)?,
+        "gc" => return cleanup::collect(&home()?, &proc_root()),
+        "close" | "show" => {
+            let id = current_id()?;
+            if explicit_session
+                .as_ref()
+                .is_some_and(|expected| expected != &id)
+            {
+                return Err("session close: expected session differs from mounted owner".into());
             }
-            let succeeded = failed.is_empty();
-            let value = json!({"closed": closed, "failed": failed});
-            println!("{}", serde_json::to_string_pretty(&value).map_err(err)?);
-            return Ok(if succeeded {
-                ExitCode::SUCCESS
+            let key = home()?;
+            let store = if verb == "show" {
+                Store::shared(&key)
             } else {
-                ExitCode::FAILURE
-            });
-        } else {
+                Store::lock(&key)
+            }
+            .map_err(err)?;
             let record = store
-                .binding(&current_id()?, &session::resolve(), &proc_root())
+                .binding(&id, &session::resolve(), &proc_root())
                 .map_err(err)?
                 .ok_or("session is not open; run epr session open")?;
-            match verb {
-                "show" => view(&record)?,
-                "close" => serde_json::to_value(close(&store, record)?).map_err(err)?,
-                _ => return Err(format!("unknown session command {verb}")),
+            if verb == "close" {
+                serde_json::to_value(cleanup::close(store, record)?).map_err(err)?
+            } else {
+                // Joining the ledger and berth can take longer than a lifecycle timeout.
+                // Withhold a mixed view if the envelope changed during those reads.
+                let before = store.record_cid(&id).map_err(err)?;
+                drop(store);
+                let value = view(&record)?;
+                if Store::shared(&key)
+                    .map_err(err)?
+                    .record_cid(&id)
+                    .map_err(err)?
+                    != before
+                {
+                    return Err("session changed during show; retry session show".into());
+                }
+                value
             }
         }
+        _ => return Err(format!("unknown session command {verb}")),
     };
     println!("{}", serde_json::to_string_pretty(&value).map_err(err)?);
     Ok(ExitCode::SUCCESS)
