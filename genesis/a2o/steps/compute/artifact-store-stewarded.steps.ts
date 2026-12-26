@@ -57,10 +57,17 @@ for (const [description, proof] of [
 }
 
 Then('the worker refuses all three operations', function () {
-  assert.equal(results.get(this)?.proof, 'checks_each_operation');
+  assert.deepEqual(outputOf(this, 'checks_each_operation'), {
+    missing: 'missing',
+    withdrawn: 'denied',
+    stranger: 'denied',
+  });
 });
 Then('storage pressure stops new deposits while the existing graph remains readable', function () {
-  assert.equal(results.get(this)?.proof, 'pressure_protects_existing_draws');
+  assert.deepEqual(outputOf(this, 'pressure_protects_existing_draws'), {
+    refusal: 'pressure',
+    readable: true,
+  });
 });
 
 interface Reading {
@@ -73,20 +80,34 @@ interface Reading {
   energyWh: number | null;
   deliveredBytes: number;
   custodyByteSeconds: Record<string, number>;
+  replay: { deliveredBytes: number; custodyByteSeconds: Record<string, number> };
+  damageRefusal: string;
+  repairId: string;
+  pendingRepairId: string;
+  replacementProvider: string;
   jenkinsFulfillments: number;
   replacementGrant: string;
   shortfall: { target: string; signal_kind: string };
   availability: { target: string; signal_kind: string };
-  repairForReview: { action: string; raisedBy: string; resourceSpec: { classifiedAs: string[] } };
+  repairForReview: {
+    inScopeOf: string;
+    action: string;
+    raisedBy: string;
+    resourceSpec: { classifiedAs: string[] };
+  };
   verdict?: unknown;
 }
 
-function report(world: object): Reading {
+function outputOf(world: object, proof: Proof): unknown {
   const result = results.get(world);
-  assert.equal(result?.proof, 'offline_draw_and_repair');
+  assert.equal(result?.proof, proof);
   const line = result.output.split('\n').find(row => row.startsWith('{'));
   assert.ok(line);
-  const reading = JSON.parse(line) as Reading;
+  return JSON.parse(line);
+}
+
+function report(world: object): Reading {
+  const reading = outputOf(world, 'offline_draw_and_repair') as Reading;
   assert.equal(reading.rehearsal, true);
   return reading;
 }
@@ -116,13 +137,21 @@ Then('the storage providers receive separate byte-time totals for verified custo
   });
 });
 Then('replaying the evidence leaves the same totals without settling a Jenkins claim', function () {
-  assert.equal(report(this).observed, 'elohim-edge#1483');
-  assert.equal(report(this).jenkinsFulfillments, 0);
+  const r = report(this);
+  assert.deepEqual(r.replay, {
+    deliveredBytes: r.deliveredBytes,
+    custodyByteSeconds: r.custodyByteSeconds,
+  });
+  assert.equal(r.observed, 'elohim-edge#1483');
+  assert.equal(r.jenkinsFulfillments, 0);
 });
 Then(
   'damaged bytes are refused and Matthew sees a disk repair request for the affected promise',
   function () {
     const r = report(this);
+    assert.equal(r.damageRefusal, 'unavailable');
+    assert.match(r.shortfall.target, /^b[a-z2-7]+$/);
+    assert.equal(r.repairForReview.inScopeOf, r.shortfall.target);
     assert.equal(r.repairForReview.raisedBy, 'human:matthew');
     assert.deepEqual(r.repairForReview.resourceSpec.classifiedAs, ['repair:disk', r.artifact]);
   }
@@ -132,7 +161,9 @@ Then("the developer's temporary copy alone cannot clear the shortfall", function
 });
 Then('Jessica restores the graph from that copy under her own grant', function () {
   const r = report(this);
+  assert.match(r.replacementGrant, /^b[a-z2-7]+$/);
   assert.notEqual(r.replacementGrant, r.shortfall.target);
+  assert.equal(r.replacementProvider, 'human:jessica');
   assert.ok(r.custodyByteSeconds['human:jessica'] > 0);
 });
 Then(
@@ -142,5 +173,7 @@ Then(
     assert.equal(r.availability.signal_kind, 'algedonic-recovered');
     assert.equal(r.availability.target, r.shortfall.target);
     assert.equal(r.repairForReview.action, 'work');
+    assert.match(r.repairId, /^b[a-z2-7]+$/);
+    assert.equal(r.pendingRepairId, r.repairId);
   }
 );

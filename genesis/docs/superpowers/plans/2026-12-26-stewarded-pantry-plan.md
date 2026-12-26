@@ -40,20 +40,38 @@ points at successful edge run 1483. Other branches of that graph include
 failures. The stage observations come from that run's archived wfapi report.
 The sum of stage milliseconds can include parallel work. CPU time, memory-time
 and energy remain unknown. The Jenkins offer provides provenance only.
-A native requester independently records elapsed wall time on a new
-`compute-fulfilled` observation from a verified compute receipt. That path
-does not treat a Jenkins report as a native receipt.
+A native requester records the difference between the provider's two whole
+Unix timestamps on new `compute-fulfilled` observations. A short job may
+record zero or one second depending on whether it crossed a second boundary.
+A replay with another completion time or a conflicting known duration is
+refused. Rows without a duration keep it unknown. Run `just gate elohim-storage`
+to exercise that separate path.
 
 Four temporary directories use the common payload store. The graph is small
 enough for an in-memory transfer. Payload and chunk paths can independently
 supply verified bytes, so the fault affects both on the first provider.
-The test clock advances in seconds. Each stewardship interval is bracketed by
-verified possession. A draw has a stable request identity and counts once
-after complete verification. Conflicting evidence makes the total unavailable.
+The test clock advances in seconds. A verified deposit opens an interval and
+a second possession check closes it. Both checks require active grants. The
+fixture knows nothing about possession between the checks. For one grant and
+resource, adjacent intervals count separately and overlap refuses the total.
+The single delivery grant identifies one draw here. Replaying its receipt
+counts once. Contradictory evidence for one operation names the operation
+and failure. The fixture tracks a pending disk repair by the affected grant
+and checks its identity again after recovery.
 All grants and people in the rehearsal are fixtures. No human signs, no new
 DHT head is published and no money or standing changes hands.
 
 ## What must travel to the next rung
+
+The fold assumes its caller has verified the receipts. Before any live caller,
+require a receipt type that only native verification can construct. A caller
+could otherwise relabel a Jenkins quantity and omit its external provenance.
+Bind each distinct draw to its own request CID and retrieve the original
+receipt on retry. Keep the active commitment version and its CID alongside
+withdrawal evidence in the grant history. State changes alter the CID. Resolve
+the version and standing at service time so later withdrawal stops new work
+without erasing previously earned service. Establish the maximum gap between
+possession checks before making any claim of continuous availability.
 
 The [runner story](../../../a2o/features/compute/ci-runner-stewarded.feature)
 separates sponsorship from provider capacity. Apply both checks to each

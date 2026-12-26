@@ -673,7 +673,9 @@ pub fn record_compute_fulfilled_event(
     )
 }
 
-/// Elapsed wall time from a verified receipt. Older observations have only a
+/// Difference of the provider's whole Unix timestamps on a verified receipt.
+/// Subsecond precision is lost: 0.8 s within one second records PT0S, while
+/// 0.2 s across a second boundary records PT1S. Older rows keep only their
 /// completion timestamp. Neither field establishes CPU time or energy use.
 pub(crate) struct ComputeTiming<'a> {
     pub completed_at: &'a str,

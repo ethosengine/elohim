@@ -9,15 +9,17 @@ use elohim_epr::{
     measure::Period,
 };
 use elohim_epr_rea::{
-    atom_cid, fold::metered_service, stock_over_window, AgentRef, Bound, Commitment,
-    CommitmentState, FlowEvent, Intent, Magnitude, ReaVerb, ResourceSpec, Window,
+    atom_cid,
+    fold::{metered_service, MeterError, MeterFault, ServiceReceipt},
+    stock_over_window, AgentRef, Bound, Commitment, CommitmentState, FlowEvent, Intent, Magnitude,
+    ReaVerb, ResourceSpec, Window,
 };
 use jenkins_bridge::{
     offer::{offer_cid, parse_offer},
     translate::{parse_graph, parse_wfapi, translate, DEFAULT_JENKINS, STAGE_UNIT},
     Observation,
 };
-use std::path::Path;
+use std::{collections::BTreeMap, path::Path};
 
 const GRAPH: &[u8] = include_bytes!("fixtures/orchestrator-1903.actual-build-graph.json");
 const STAGES: &str = include_str!("fixtures/edge-1483.wfapi.json");
@@ -67,6 +69,13 @@ fn active(grant: &Commitment, now: i64) -> bool {
     grant.state == CommitmentState::Active
         && instant(&grant.valid_from).is_some_and(|start| start <= at(now))
         && instant(&grant.valid_until).is_some_and(|end| at(now) < end)
+}
+
+#[derive(Debug, PartialEq)]
+struct Deposit {
+    id: ByteCid,
+    grant: cid::Cid,
+    at: i64,
 }
 
 struct Pantry {
@@ -129,7 +138,7 @@ impl Pantry {
         Ok(grant)
     }
 
-    async fn stock(&self, bytes: &[u8], now: i64) -> Result<ByteCid, &'static str> {
+    async fn stock(&self, bytes: &[u8], now: i64) -> Result<Deposit, &'static str> {
         let id = compute_bytes_cid(bytes);
         let grant = self.authorize(&id, READER, now)?;
         let limit = grant.bound.as_ref().ok_or("unbounded")?;
@@ -150,7 +159,11 @@ impl Pantry {
         if stored.cid != id || !self.store.holds_verified(&id) {
             return Err("unverified");
         }
-        Ok(id)
+        Ok(Deposit {
+            id,
+            grant: atom_cid(grant).unwrap(),
+            at: now,
+        })
     }
 
     async fn draw(&self, id: &ByteCid, reader: &str, now: i64) -> Result<Vec<u8>, &'static str> {
@@ -167,8 +180,9 @@ impl Pantry {
 async fn checks_each_operation() {
     let root = tempfile::tempdir().unwrap();
     let mut worker = Pantry::new(root.path(), FIRST, 10).await;
-    let id = worker.stock(GRAPH, 0).await.unwrap();
-    assert_eq!(worker.draw(&id, "human:stranger", 1).await, Err("denied"));
+    let id = worker.stock(GRAPH, 0).await.unwrap().id;
+    let stranger = worker.draw(&id, "human:stranger", 1).await.unwrap_err();
+    assert_eq!(stranger, "denied");
     assert_eq!(worker.draw(&id, READER, 120).await, Err("denied"));
     worker.grant.as_mut().unwrap().resource_spec.classified_as[0] = "custody:drawn".into();
     assert_eq!(worker.draw(&id, READER, 1).await, Err("denied"));
@@ -181,10 +195,16 @@ async fn checks_each_operation() {
     assert_eq!(worker.draw(&id, READER, 1).await, Err("denied"));
     worker.worker = worker.hosting.receiver.clone();
     let mut grant = worker.grant.take().unwrap();
-    assert_eq!(worker.draw(&id, READER, 1).await, Err("missing"));
+    let missing = worker.draw(&id, READER, 1).await.unwrap_err();
+    assert_eq!(missing, "missing");
     grant.state = CommitmentState::Revoked;
     worker.grant = Some(grant);
-    assert_eq!(worker.draw(&id, READER, 1).await, Err("denied"));
+    let withdrawn = worker.draw(&id, READER, 1).await.unwrap_err();
+    assert_eq!(withdrawn, "denied");
+    println!(
+        "{}",
+        serde_json::json!({"missing":missing,"withdrawn":withdrawn,"stranger":stranger})
+    );
     assert_eq!(worker.stock(GRAPH, 1).await, Err("denied"));
 }
 
@@ -192,16 +212,22 @@ async fn checks_each_operation() {
 async fn pressure_protects_existing_draws() {
     let root = tempfile::tempdir().unwrap();
     let mut worker = Pantry::new(root.path(), FIRST, 10).await;
-    let id = worker.stock(GRAPH, 0).await.unwrap();
+    let id = worker.stock(GRAPH, 0).await.unwrap().id;
     // A second eligible deposit competes for the same disk budget.
     let other = b"another build";
     let original = worker.grant.clone();
     worker.grant.as_mut().unwrap().in_scope_of = *compute_bytes_cid(other).as_cid();
     worker.hosting.in_scope_of = *compute_bytes_cid(other).as_cid();
-    assert_eq!(worker.stock(other, 1).await, Err("pressure"));
+    let refusal = worker.stock(other, 1).await.unwrap_err();
+    assert_eq!(refusal, "pressure");
     worker.hosting.in_scope_of = *id.as_cid();
     worker.grant = original;
-    assert_eq!(worker.draw(&id, READER, 2).await.unwrap(), GRAPH);
+    let existing = worker.draw(&id, READER, 2).await.unwrap();
+    assert_eq!(existing, GRAPH);
+    println!(
+        "{}",
+        serde_json::json!({"refusal":refusal,"readable":existing == GRAPH})
+    );
 }
 
 fn event(grant: &Commitment, action: ReaVerb, quantity: Magnitude, now: i64) -> FlowEvent {
@@ -279,7 +305,7 @@ async fn receive(
     now: i64,
 ) -> Option<FlowEvent> {
     let expected = compute_bytes_cid(data);
-    if *expected.as_cid() != grant.in_scope_of || grant.state != CommitmentState::Active {
+    if *expected.as_cid() != grant.in_scope_of || !active(grant, now) {
         return None;
     }
     let result = target.store(data).await.ok()?;
@@ -294,17 +320,49 @@ async fn receive(
     ))
 }
 
-fn interval(worker: &Pantry, id: &ByteCid, from: i64, until: i64) -> FlowEvent {
-    let grant = worker.authorize(id, READER, until).unwrap();
-    assert!(worker.store.holds_verified(id));
-    let seconds = (at(until) - at(from)).num_seconds();
-    assert!(seconds > 0);
-    event(
+// The opening check comes from the successful deposit. Only the closing
+// check is performed here. Neither endpoint witnesses continuous availability.
+fn interval(worker: &Pantry, deposit: &Deposit, until: i64) -> Result<FlowEvent, &'static str> {
+    let grant = worker.authorize(&deposit.id, READER, until)?;
+    if deposit.grant != atom_cid(grant).unwrap()
+        || until <= deposit.at
+        || !worker.store.holds_verified(&deposit.id)
+    {
+        return Err("unverified interval");
+    }
+    Ok(event(
         grant,
         ReaVerb::DeliverService,
-        count(GRAPH.len() as u64 * seconds as u64, "byte-seconds"),
+        count(
+            GRAPH.len() as u64 * (until - deposit.at) as u64,
+            "byte-seconds",
+        ),
         until,
-    )
+    ))
+}
+
+#[tokio::test]
+async fn both_checks_and_delivery_must_be_in_term() {
+    let root = tempfile::tempdir().unwrap();
+    let worker = Pantry::new(root.path(), FIRST, 10).await;
+    let id = compute_bytes_cid(GRAPH);
+    let delivery = promise(FIRST, "bytes", GRAPH.len() as u64);
+    for now in [-1, 120] {
+        assert!(receive(&worker.store, &delivery, GRAPH, now)
+            .await
+            .is_none());
+        assert!(!worker.store.holds_verified(&id));
+        assert_eq!(worker.stock(GRAPH, now).await, Err("denied"));
+    }
+    let deposit = worker.stock(GRAPH, 5).await.unwrap();
+    assert!(interval(&worker, &deposit, 4).is_err());
+    assert_eq!(
+        interval(&worker, &deposit, 10).unwrap().quantity,
+        count(GRAPH.len() as u64 * 5, "byte-seconds")
+    );
+    assert!(interval(&worker, &deposit, 120).is_err());
+    worker.store.delete(&id).await.unwrap();
+    assert!(interval(&worker, &deposit, 20).is_err());
 }
 
 #[tokio::test]
@@ -315,13 +373,11 @@ async fn offline_draw_and_repair() {
         .await
         .unwrap();
     let id = source.store(GRAPH).await.unwrap().cid;
-    assert_eq!(
-        first
-            .stock(&source.get(&id).await.unwrap(), 0)
-            .await
-            .unwrap(),
-        id
-    );
+    let initial = first
+        .stock(&source.get(&id).await.unwrap(), 0)
+        .await
+        .unwrap();
+    assert_eq!(initial.id, id);
     source.delete(&id).await.unwrap();
     assert!(source.get(&id).await.is_err());
     drop(source);
@@ -348,11 +404,16 @@ async fn offline_draw_and_repair() {
     assert!(!working.holds_verified(&id));
     let receipt = receive(&working, &delivery, &data, 2).await.unwrap();
     assert_eq!(working.get(&id).await.unwrap().as_ref(), GRAPH);
-    let once = metered_service(&delivery, id.as_cid(), [(request, &receipt)]).unwrap();
+    let once = metered_service(
+        &delivery,
+        id.as_cid(),
+        [ServiceReceipt::delivery(request, &receipt)],
+    )
+    .unwrap();
     let replay = metered_service(
         &delivery,
         id.as_cid(),
-        [(request, &receipt), (request, &receipt)],
+        [ServiceReceipt::delivery(request, &receipt); 2],
     )
     .unwrap();
     assert_eq!(once, replay);
@@ -360,7 +421,7 @@ async fn offline_draw_and_repair() {
     assert_eq!(once.fulfilled_quantity, GRAPH.len() as f64);
     assert_eq!(availability(&id, &history, 2), 1.);
 
-    let held = interval(&first, &id, 0, 10);
+    let held = interval(&first, &initial, 10).unwrap();
     let target = atom_cid(grant).unwrap().to_string();
     // The byte quota governs deposits. Loss is a separate bound on the
     // number of missing pledged copies, even while a working copy exists.
@@ -388,7 +449,8 @@ async fn offline_draw_and_repair() {
     if chunk.is_file() {
         std::fs::write(chunk, b"damaged disk").unwrap();
     }
-    assert_eq!(first.draw(&id, READER, 11).await, Err("unavailable"));
+    let damage = first.draw(&id, READER, 11).await.unwrap_err();
+    assert_eq!(damage, "unavailable");
     assert!(!first.store.holds_verified(&id));
     history.push(event(
         grant,
@@ -413,6 +475,9 @@ async fn offline_draw_and_repair() {
             quantity: None,
         },
     };
+    let mut pending_repairs = BTreeMap::new();
+    let repair_id = atom_cid(&repair).unwrap();
+    pending_repairs.insert(repair.in_scope_of, repair);
     assert!(working.holds_verified(&id));
     assert!(latch
         .observe(missing, at(14), Reading::Active)
@@ -422,13 +487,11 @@ async fn offline_draw_and_repair() {
     let second = Pantry::new(&root.path().join("second"), SECOND, 20).await;
     let other = second.grant.as_ref().unwrap();
     assert_ne!(atom_cid(other).unwrap(), atom_cid(grant).unwrap());
-    assert_eq!(
-        second
-            .stock(&working.get(&id).await.unwrap(), 15)
-            .await
-            .unwrap(),
-        id
-    );
+    let replacement = second
+        .stock(&working.get(&id).await.unwrap(), 15)
+        .await
+        .unwrap();
+    assert_eq!(replacement.id, id);
     assert_eq!(second.draw(&id, READER, 15).await.unwrap(), GRAPH);
     let restoration = event(other, ReaVerb::Produce, count(1, "verified-holders"), 15);
     let cause = atom_cid(&restoration).unwrap().to_string();
@@ -448,18 +511,27 @@ async fn offline_draw_and_repair() {
     recovered.validate().unwrap();
     assert_eq!(recovered.target, target);
     assert_eq!(recovered.evidence.cause_ref, cause);
-    let restored = interval(&second, &id, 15, 35);
-    let mut totals = std::collections::BTreeMap::new();
-    for (pledge, service) in [(grant, held), (other, restored)] {
-        let operation = atom_cid(&(atom_cid(pledge).unwrap(), &service.occurred_at)).unwrap();
-        let folded = metered_service(
-            pledge,
-            id.as_cid(),
-            [(operation, &service), (operation, &service)],
-        )
-        .unwrap();
+    let pending = pending_repairs.get(&initial.grant).unwrap();
+    let pending_id = atom_cid(pending).unwrap();
+    assert_eq!(pending_id, repair_id);
+    assert_eq!(pending.in_scope_of.to_string(), signal.target);
+    let restored = interval(&second, &replacement, 35).unwrap();
+    let mut totals = BTreeMap::new();
+    let mut replayed = BTreeMap::new();
+    for (pledge, deposit, service) in [(grant, initial, held), (other, replacement, restored)] {
+        let from = at(deposit.at).to_rfc3339();
+        let operation = atom_cid(&(deposit.grant, &from, &service.occurred_at)).unwrap();
+        let evidence = ServiceReceipt {
+            operation,
+            event: &service,
+            started_at: Some(&from),
+        };
+        let single = metered_service(pledge, id.as_cid(), [evidence]).unwrap();
+        let folded = metered_service(pledge, id.as_cid(), [evidence; 2]).unwrap();
+        assert_eq!(single, folded);
         assert_eq!(folded.ratio(), Some(1.));
-        totals.insert(pledge.provider.0.clone(), folded.fulfilled_quantity);
+        totals.insert(pledge.provider.0.clone(), single.fulfilled_quantity);
+        replayed.insert(pledge.provider.0.clone(), folded.fulfilled_quantity);
     }
     assert_eq!(totals.len(), 2);
     assert!(!totals.contains_key(READER));
@@ -476,7 +548,12 @@ async fn offline_draw_and_repair() {
             "archive":"orchestrator#1903","observed":"elohim-edge#1483",
             "stageMs":stage_ms,"jenkinsFulfillments":jenkins_fulfillments,"cpuSeconds":null,"energyWh":null,"memoryByteSeconds":null,
             "deliveredBytes":once.fulfilled_quantity,"custodyByteSeconds":totals,
-            "shortfall":signal,"replacementGrant":atom_cid(other).unwrap().to_string(),"availability":recovered,"repairForReview":repair
+            "replay":{"deliveredBytes":replay.fulfilled_quantity,"custodyByteSeconds":replayed},
+            "damageRefusal":damage,"shortfall":signal,"replacementGrant":atom_cid(other).unwrap().to_string(),
+            "replacementProvider":other.provider.0,"availability":recovered,
+            "repairId":repair_id.to_string(),"pendingRepairId":pending_id.to_string(),
+            "repairForReview":{"action":pending.action,"raisedBy":pending.raised_by,
+                "inScopeOf":pending.in_scope_of.to_string(),"resourceSpec":pending.resource_spec}
         })
     );
 }
@@ -489,8 +566,16 @@ fn contradictory_receipts_are_not_additive() {
     let mut bad = valid.clone();
     bad.quantity = count(9, "bytes");
     for pair in [[&valid, &bad], [&bad, &valid]] {
-        assert!(metered_service(&grant, &grant.in_scope_of, pair.map(|e| (request, e))).is_none());
+        assert_eq!(
+            metered_service(
+                &grant,
+                &grant.in_scope_of,
+                pair.map(|e| ServiceReceipt::delivery(request, e))
+            ),
+            Err(MeterError::Receipt {
+                operation: request,
+                cause: MeterFault::Conflict
+            })
+        );
     }
-    bad.provider = AgentRef(SECOND.into());
-    assert!(metered_service(&grant, &grant.in_scope_of, [(request, &bad)]).is_none());
 }
