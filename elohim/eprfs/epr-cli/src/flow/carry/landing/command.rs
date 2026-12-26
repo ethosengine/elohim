@@ -1079,10 +1079,15 @@ fn move_and_record(
         let tip = tip_of(root, &asked.git_ref);
         done.why.push(where_it_is(asked, tip.as_deref()));
     }
+    // How another run moved it, only that run knew, and it may have died before it said so.
+    if outcome == Outcome::AlreadyThere && !done.unlocked && !word.alone().unwrap_or(false) {
+        done.unlocked = true;
+        done.why.push(programs::LEFT_BY_ANOTHER.into());
+    }
     let seen = match outcome {
         // A stop may have been recorded while the move still ran.
-        Outcome::Moved if answer.let_go_early => Some("moved-unlocked"),
-        Outcome::AlreadyThere if answer.let_go_early => Some("found-unlocked"),
+        Outcome::Moved if done.unlocked => Some("moved-unlocked"),
+        Outcome::AlreadyThere if done.unlocked => Some("found-unlocked"),
         Outcome::Moved => Some("moved"),
         // The run that moved it did not record it, or it was no landing of this kind. Which one
         // cannot be known here, and the record says so.
@@ -1454,6 +1459,26 @@ mod tests {
             assert_eq!(done["stoppedBy"], name);
             assert!(recorded(dir.path()), "{done}");
             assert_eq!(words(dir.path()), 0, "a recorded landing leaves no word");
+        }
+    }
+
+    /// Only the run that moved the ref knew whether the log was still held, and here it left no more than its
+    /// word.
+    #[test]
+    fn a_landing_that_a_dead_run_made_is_not_recorded_as_a_clean_one() {
+        let found = r#"trap '' INT; : > ready; sleep 1; echo '{"state":"already-there"}'"#;
+        let died =
+            format!("for own in words/*.json; do cp \"$own\" words/dead.json; done; {found}");
+        for (script, unlocked) in [(found, false), (died.as_str(), true)] {
+            let dir = tempfile::tempdir().unwrap();
+            let (done, _) = stopped_move(dir.path(), script, rustix::process::Signal::INT);
+            assert_eq!(done["outcome"], "already-there", "{done}");
+            assert_eq!(done["unlocked"] == true, unlocked, "{done}");
+            let log = halt::read_log(dir.path()).unwrap();
+            let records = log.records.iter().map(|(_, cid, record)| (cid, record));
+            let (_, record) = accepted(records, &landing("refs/trial/dev")).unwrap();
+            assert_eq!(was_unlocked(record), unlocked);
+            assert_eq!(words(dir.path()), 0, "the record says it now");
         }
     }
 

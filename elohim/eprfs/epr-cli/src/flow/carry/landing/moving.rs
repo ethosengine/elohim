@@ -64,6 +64,16 @@ impl Word {
         self.stays = true;
     }
 
+    /// Whether no other run of this landing has left a word. One that did may have moved the ref, and how it
+    /// did is known to nobody else.
+    pub(super) fn alone(&self) -> std::io::Result<bool> {
+        let Some(place) = self.path.parent() else {
+            return Ok(true);
+        };
+        let words = about(std::fs::read_dir(place)?, &self.landing)?;
+        Ok(words.iter().all(|path| *path == self.path))
+    }
+
     /// The move was refused, so nothing has moved: take this word away.
     pub(super) fn withdraw(self) -> std::io::Result<()> {
         remove(&self.path)
@@ -105,6 +115,14 @@ pub(super) fn close(log: &Path, place: &Path, landing: &Value) -> std::io::Resul
 }
 
 fn take_away(entries: ReadDir, landing: &Value) -> std::io::Result<()> {
+    about(entries, landing)?
+        .iter()
+        .try_for_each(|path| unlink(path))
+}
+
+/// Those of `entries` that are words about `landing`.
+fn about(entries: ReadDir, landing: &Value) -> std::io::Result<Vec<PathBuf>> {
+    let mut words = Vec::new();
     for entry in entries {
         let path = entry?.path();
         if path.extension().is_none_or(|kind| kind != "json") {
@@ -116,10 +134,10 @@ fn take_away(entries: ReadDir, landing: &Value) -> std::io::Result<()> {
             said => said?,
         };
         if serde_json::from_slice::<Value>(&said).is_ok_and(|said| said["landing"] == *landing) {
-            unlink(&path)?;
+            words.push(path);
         }
     }
-    Ok(())
+    Ok(words)
 }
 
 /// Make `place` and have the names of it and of its parent on disk. That is asked every time: whoever made
@@ -203,6 +221,7 @@ mod tests {
         // A word that `stay` was called on and that was then dropped is one of a run that died.
         assert_eq!(left(&place).len(), 3);
         let mut word = Word::write(&place, one.clone()).unwrap();
+        assert!(!word.alone().unwrap(), "two runs of it have died");
         word.stay();
         let log = dir.path().join("flows.jsonl");
         // This one can be opened and read, and not be synced.
@@ -214,6 +233,11 @@ mod tests {
         close(&log, &place, &one).unwrap();
         assert_eq!(left(&place), [other]);
         word.withdraw().unwrap();
+        let word = Word::write(&place, one).unwrap();
+        assert!(
+            word.alone().unwrap(),
+            "that of another landing is no matter"
+        );
     }
 
     #[test]

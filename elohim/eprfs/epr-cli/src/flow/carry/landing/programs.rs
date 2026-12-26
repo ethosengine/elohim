@@ -36,6 +36,9 @@ const HEARD_OUT: Duration = Duration::from_secs(60);
 pub(super) const LET_GO_EARLY: &str =
     "the flow log was let go before the move had ended, so a stop recorded \
     since then may have come too late";
+pub(super) const LEFT_BY_ANOTHER: &str =
+    "the ref was at the candidate already, and another run of this landing has left its word here: whether \
+    the flow log was still held when that one moved the ref is not known";
 
 /// What became of the ref.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
