@@ -102,12 +102,15 @@ export const CHECKS = Object.freeze({
     if (status === 1) return refuse('the candidate does not descend from the predecessor');
     return status === 0 ? pass() : cannot('the ancestry could not be read');
   },
-  // Before such a tag goes out, a push asks berth whether another session holds the fleet or CI.
+  // CI acts on words in square brackets: it builds, runs, deploys, seeds or skips by them, and some lift a guard. A push
+  // asks berth first whether another session holds the fleet or CI. The words live in many pipelines and grow, so
+  // this names the one that may pass, and not the ones that may not.
   'dispatch-tags': ({ inGit, predecessor, candidate }) => {
     const r = inGit('log', '--no-show-signature', '--format=%B', `${predecessor}..${candidate}`);
     if (r.status !== 0) return cannot('the commit messages could not be read');
-    return /\[build:[a-z,-]+\]/i.test(r.stdout)
-      ? cannot('a commit carries a [build:] tag, and who holds the fleet and CI is a lease, not part of the pair') : pass();
+    const words = (r.stdout.match(/\[\s*\p{L}[^\]]*\]/gu) ?? []).filter(word => word.toLowerCase() !== '[doc:cut]');
+    return words.length
+      ? cannot(`a commit message says ${words.slice(0, 3).join(' ').replace(/\s+/g, ' ').replace(/[^ -~]/g, '?').slice(0, 120)}, and CI can act on a word in square brackets: only [doc:cut] may land this way. Reword it, or land it with a push`) : pass();
   },
   // Its `edge-image-key` rows only ever warn, and they read a checkout.
   'fleet-roll': ({ checkFleetRoll, guardEnv, entries, repo, spawn }) => fromGuard([].concat(
