@@ -52,7 +52,9 @@ enough for an in-memory transfer. Payload and chunk paths can independently
 supply verified bytes, so the fault affects both on the first provider.
 The test clock advances in seconds. A verified deposit opens an interval and
 a second possession check closes it. Both checks require active grants. The
-fixture knows nothing about possession between the checks. For one grant and
+fixture knows nothing about possession between the checks. A check exactly
+at expiry is too late. Schedule the final check before expiry and leave the
+remaining time uncredited. For one grant and
 resource, adjacent intervals count separately and overlap refuses the total.
 The single delivery grant identifies one draw here. Replaying its receipt
 counts once. Contradictory evidence for one operation names the operation
@@ -67,7 +69,11 @@ The fold assumes its caller has verified the receipts. Before any live caller,
 require a receipt type that only native verification can construct. A caller
 could otherwise relabel a Jenkins quantity and omit its external provenance.
 Bind each distinct draw to its own request CID and retrieve the original
-receipt on retry. Keep the active commitment version and its CID alongside
+receipt on retry. Before live use, enforce one promise per operation for
+each verified provider across its grant history. The fold rejects conflicting
+uses it sees together, even across promises. It cannot see a receipt withheld
+from its input. A different provider cannot cancel honest service by copying
+an operation ID. Keep the active commitment version and its CID alongside
 withdrawal evidence in the grant history. State changes alter the CID. Resolve
 the version and standing at service time so later withdrawal stops new work
 without erasing previously earned service. Establish the maximum gap between
