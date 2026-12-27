@@ -129,6 +129,10 @@ export function resolveBin(name, envKeys, env = process.env) {
   return null;
 }
 
+// The largest step (gate-genesis, 5,060 inputs) takes 16 s alone and ran past 60 s twice while the tree
+// suite read six gates at once (2026-12-27). A cut reading is no key, so a gate would lose its reuse.
+const FINGERPRINT_TIMEOUT_MS = 180_000;
+
 /**
  * `brit build fingerprint <manifest> --step <s> --commit <c>` per declared step of the gate
  * project, followed by the input class's `britArgs` (gate-inputs.mjs; LEGACY_ALL passes none, so
@@ -146,7 +150,7 @@ export function stepFingerprints(project, commit, { britBin, root, spawn = spawn
     const r = spawn(britBin, ['build', 'fingerprint', manifest, '--step', step, '--commit', commit, ...inputs.britArgs], {
       cwd: root,
       encoding: 'utf8',
-      timeout: 60_000,
+      timeout: FINGERPRINT_TIMEOUT_MS,
     });
     if (r.status !== 0) {
       return {
