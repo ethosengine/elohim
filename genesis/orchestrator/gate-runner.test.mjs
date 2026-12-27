@@ -2107,6 +2107,10 @@ describe('manifest-driven local gate registry', () => {
       assert.equal(Object.hasOwn(scrubbed, k), false, k);
     }
     assert.equal(scrubbed.GIT_CONFIG_GLOBAL, '/g', 'a global config file location is not push-scoped');
+    // The hook's fence answer is the outer runner's: a recipe that knew the file could spoil it for later gates.
+    const handed = { PATH: '/bin', GATE_FENCE_ANSWER: '/f', GATE_FENCE_ANSWER_SHA256: 'x' };
+    assert.deepEqual(Object.keys(gateChildEnv(none, handed)).filter(k => k.startsWith('GATE_FENCE_ANSWER')), []);
+    assert.equal(handed.GATE_FENCE_ANSWER, '/f', 'the runner keeps its own');
 
     const probe = (env) => spawnSync(
       'bash',
@@ -3305,6 +3309,17 @@ function gradeFixture(t, { sources = ['fixture/**'], cargo = null, name = 'fixtu
   const base = 'b'.repeat(40);
   const sibling = 'did:key:z6MkpZRhMwSiblingDeviceKeyOfTheSteward0001';
   const outputCid = [0x12, 0x20, ...Array(32).fill(7)];
+  const tableBlob = '7'.repeat(40);
+  // The hook's hand-over: the native word that this push left the judge alone, bound to the fixture's push.
+  let hands = 0;
+  const handed = (reader, patch = {}, file = {}) => {
+    const path = resolve(root, `fence-answer-${hands += 1}.json`);
+    const text = JSON.stringify({ schema: 'gate-fence-file@1', answer: { schema: 'gate-fence@1', candidate: current, destination: base, ref: 'refs/heads/dev', base,
+      table: { path: FENCE_SCOPE_TABLE, blob: tableBlob, version: 2 }, reader: { cid: reader, commit: base, onDestination: true },
+      answer: 'judge-unchanged', step: 'none', why: '', judge: [], verifier: [], grant: [], substrate: [], checkout: [], ...patch }, ...file });
+    writeFileSync(path, text);
+    return { GATE_FENCE_ANSWER: path, GATE_FENCE_ANSWER_SHA256: createHash('sha256').update(text).digest('hex') };
+  };
   const run = ({
     grade = 'shadow', fence = 'off', evidence = 'off', budget = null, changed = ['fixture/test.rs'],
     local = [], siblings = [], ci = null, flowLog = '', flowError = null, gateExit = 0, modes = {},
@@ -3389,7 +3404,7 @@ function gradeFixture(t, { sources = ['fixture/**'], cargo = null, name = 'fixtu
           clockNs += 2_000_000_000n;
           return ok(JSON.stringify({
             version: 2,
-            judge: { importRoots: ['genesis/orchestrator/fixture-judge.mjs'], globs: ['genesis/orchestrator/**'], except: [] },
+            judge: { globs: ['genesis/orchestrator/**'], except: [] },
             verifier: { globs: [] }, grant: { globs: [] },
             substrate: { globs: ['elohim/eprfs/eprfs-peer/**'] },
             perGate: { globs: ['genesis/orchestrator/suite-reads.json', 'genesis/orchestrator/cargo-lint.mjs'] },
@@ -3398,12 +3413,9 @@ function gradeFixture(t, { sources = ['fixture/**'], cargo = null, name = 'fixtu
         if (args[1] === `${base}:${BOOTSTRAP_DECLARATION}`) {
           return ok(readFileSync(resolve(ROOT, BOOTSTRAP_DECLARATION), 'utf8'));
         }
-        if (args[1] === `${base}:genesis/orchestrator/fixture-judge.mjs`) {
-          clockNs += 2_000_000_000n;
-          return ok('export const fixtureJudge = true;\n');
-        }
         return ok(JSON.stringify({ steps: { build: { inputs: { sources } } } }));
       }
+      if (command === 'git' && args[0] === 'ls-tree' && args.at(-1) === FENCE_SCOPE_TABLE) return ok(`100644 blob ${tableBlob}\t${FENCE_SCOPE_TABLE}\0`);
       if (command === 'git' && args[0] === 'ls-tree') return ok('');
       if (command === 'git' && args[0] === 'status') return ok('');
       if (unnamed && command === 'git' && args[0] === 'rev-parse' && args.at(-1).endsWith(`:${unnamed}`)) return { status: 128, stdout: '', stderr: '' };
@@ -3464,7 +3476,7 @@ function gradeFixture(t, { sources = ['fixture/**'], cargo = null, name = 'fixtu
       gradeLines: output.split('\n').filter(line => / grade \(shadow/.test(line)),
     };
   };
-  return { run, self, sibling, root, current, base };
+  return { run, self, sibling, root, current, base, handed };
 }
 
 test('a carried gate keeps the live verdict, stages its attestation for its carrier instead of recording it, and leaves measurements alone', t => {
@@ -3588,13 +3600,13 @@ test('fence-scope shadow and off preserve runProject exit, reuse and recorded se
   assert.equal(shadow.reused, false, 'the governance change makes the candidate run, not reuse');
   assert.equal(shadow.gateRuns, 1);
   assert.deepEqual(shadow.fenceRows.map(row => [row.outcome, row.status]), [['ran', 'green']]);
-  assert.match(shadow.fenceLines[0], /would refuse: .*destination unavailable/);
+  assert.match(shadow.fenceLines[0], /unobserved: no native answer$/, 'a gate run by hand was handed none');
   assert.deepEqual(off.fenceRows, []);
   assert.deepEqual(off.fenceLines, []);
 });
 
 test('fence-scope follows the destination, installed reader, machinery and sibling admission', t => {
-  const { run, root, current, base } = gradeFixture(t);
+  const { run, root, current, base, handed } = gradeFixture(t);
   const cid = 'bfixture';
   const release = resolve(root, cid);
   mkdirSync(release);
@@ -3605,7 +3617,7 @@ test('fence-scope follows the destination, installed reader, machinery and sibli
   const inspected = [];
   const scene = {
     grade: 'off', evidence: 'reuse', siblings: [{ success: true }], changed: ['genesis/orchestrator/suite-reads.json', 'docs/readme.md'],
-    env: { EPR_STORE: root, EPR_BIN: reader, GATE_PUSH_REFS: `refs/heads/dev ${current} ${base}` },
+    env: { EPR_STORE: root, EPR_BIN: reader, GATE_PUSH_REFS: `refs/heads/dev ${current} ${base}`, ...handed('bfixture') },
     fenceInventoryAt: (_root, id, recipe, options) => {
       inspected.push([id, recipe, options.fresh]);
       return { programs: { paths: [], digest: 'same', lookupInventory: true, unresolved: [], unavailable: false },
@@ -3613,7 +3625,7 @@ test('fence-scope follows the destination, installed reader, machinery and sibli
     },
   };
   const shadow = () => run({ ...scene, fence: 'shadow' });
-  assert.match(shadow().fenceLines[0], /reader provenance unavailable/);
+  assert.match(shadow().fenceLines[0], /unobserved: native answer: reader\.cid differs$/, 'no release record, no reader to bind to');
   writeFileSync(record, JSON.stringify({ cid, tool: 'epr', sourceCommit: base, treeClean: true }));
   inspected.length = 0;
   const result = shadow();
@@ -3622,10 +3634,21 @@ test('fence-scope follows the destination, installed reader, machinery and sibli
   assert.deepEqual(inspected, [[base, 'gate', true], [current, 'gate', true]]);
   assert.ok(result.calls.some(({ command, args }) => command === reader && args[2] === 'admit-verdict'));
   assert.equal(result.reused, run({ ...scene, fence: 'off' }).reused);
+  // The device head moves after the siblings were read. The answer names the release that is the head by
+  // then, but another one read the row, so nothing vouches for that reader here.
+  mkdirSync(resolve(root, 'bmoved'));
+  writeFileSync(resolve(root, 'bmoved/epr'), '', { mode: 0o755 });
+  writeFileSync(resolve(root, 'bmoved/record.json'), JSON.stringify({ cid: 'bmoved', tool: 'epr', sourceCommit: base, treeClean: true }));
+  const moved = run({ ...scene, fence: 'shadow', env: { ...scene.env, ...handed('bmoved') }, onSpawn: (_command, args) => {
+    if (args[1] === 'verdicts') writeFileSync(resolve(root, 'current.json'), JSON.stringify({ cid: 'bmoved' }));
+  } });
+  writeFileSync(resolve(root, 'current.json'), JSON.stringify({ cid }));
+  assert.match(moved.fenceLines[0], /unobserved: native answer: reader\.cid differs$/);
   // Under crossing code a signed build note is a marker beside the ruled refusal, so no comparison
   // is made for it and a tally of matches toward CD-fence-scope never meets one.
   const device = 'did:key:z6MkSibling';
-  const signedBy = signerRead => run({ ...scene, fence: 'shadow', changed: ['elohim/eprfs/eprfs-peer/src/lib.rs'],
+  const crossing = { ...scene.env, ...handed(cid, { substrate: ['elohim/eprfs/eprfs-peer/src/lib.rs'] }) };
+  const signedBy = signerRead => run({ ...scene, fence: 'shadow', changed: ['elohim/eprfs/eprfs-peer/src/lib.rs'], env: crossing,
     siblings: [{ success: true, device, signedBuild: {
       note: 'bafyreinote', signer: `ed01${'cd'.repeat(32)}`, signerBinding: 'self-named', signerRead, builtAt: 'x', durationMs: 1,
     } }] });
@@ -3704,7 +3727,7 @@ test('fence-scope follows the destination, installed reader, machinery and sibli
   assert.equal(result.reused, false);
   assert.match(result.output, /governance-class change: genesis\/orchestrator\/suite-reads\.json/);
   const fields = String(result.fenceRows[0].step).split(':').at(-1);
-  assert.equal(fields, `step=per-gate;T=${base};b=${base};c=${current};mint=${current};reader=bfixture;source=${base}`);
+  assert.equal(fields, `step=per-gate;T=${base};b=${base};c=${current};mint=${current};reader=bfixture;source=${base};native=judge-unchanged`);
   // A push with no governance path asks nothing of the rule; a cut reading is recorded as unobserved.
   const plain = run({ ...scene, fence: 'shadow', changed: ['docs/readme.md'] });
   assert.deepEqual(plain.fenceLines, []);
@@ -3721,9 +3744,44 @@ test('fence-scope follows the destination, installed reader, machinery and sibli
   assert.equal(cut.reused, result.reused);
 });
 
+test('live reuse is the same with the native answer present, absent, told absent and broken', t => {
+  const suite = 'genesis/orchestrator/suite-reads.json';
+  const inventory = () => ({ paths: [], programs: { paths: [], digest: 'same', lookupInventory: true, unresolved: [], unavailable: false },
+    bootstrap: { paths: [], digest: 'certified', unresolved: [], unavailable: false } });
+  // What the gate did: its lines, what it ran, and everything it recorded but the shadow's own row.
+  const live = result => JSON.stringify([result.status, result.reused, result.gateRuns, result.evidenceArgs, result.cycleArgs, result.gateSeconds,
+    result.output.split('\n').filter(line => !/ fence-scope \(shadow\)| fence comparison:/.test(line)),
+    result.rows.filter(row => !row.step.includes(':fence-scope:')).map(({ at: _at, started_at: _from, ended_at: _to, ...row }) => row)]);
+  for (const [changed, reused, success] of [[suite, false, true], ['docs/readme.md', true, true], [suite, false, false]]) {
+    const { run, root, current, base, handed } = gradeFixture(t);
+    mkdirSync(resolve(root, 'bfixture'));
+    const reader = resolve(root, 'bfixture/epr');
+    writeFileSync(resolve(root, 'current.json'), JSON.stringify({ cid: 'bfixture' }));
+    writeFileSync(reader, '', { mode: 0o755 });
+    writeFileSync(resolve(root, 'bfixture/record.json'), JSON.stringify({ cid: 'bfixture', tool: 'epr', sourceCommit: base, treeClean: true }));
+    const scene = env => ({ grade: 'off', evidence: 'reuse', siblings: [{ success }], changed: [changed], fenceInventoryAt: inventory,
+      env: { EPR_STORE: root, EPR_BIN: reader, GATE_PUSH_REFS: `refs/heads/dev ${current} ${base}`, ...env } });
+    const off = run({ ...scene({}), fence: 'off' });
+    assert.equal(off.reused, reused, `${changed} ${success}: ${off.output}`);
+    for (const [name, env, answer] of [
+      ['present', handed('bfixture'), 'proposed-admit'],
+      ['absent', {}, 'unobserved'],
+      ['told absent', handed('bfixture', {}, { answer: undefined, why: 'the device\'s epr has no `flow gate-fence`' }), 'unobserved'],
+      ['broken', { ...handed('bfixture'), GATE_FENCE_ANSWER_SHA256: '0'.repeat(64) }, 'unobserved'],
+      ['about another commit', handed('bfixture', { candidate: base }), 'unobserved'],
+      ['the whole push', handed('bfixture', { answer: 'whole-push', step: 'checkout', why: 'x', checkout: ['x'] }), 'would-refuse'],
+    ]) {
+      const shadow = run({ ...scene(env), fence: 'shadow' });
+      assert.equal(live(shadow), live(off), `${name}: ${changed}`);
+      if (success && changed === suite) assert.match(shadow.fenceRows[0].step, new RegExp(`:fence-scope:${answer}:`), name);
+      if (name === 'told absent') assert.deepEqual(shadow.fenceLines, [], 'the hook has said it once');
+    }
+  }
+});
+
 test('a fence shadow leaves the recorded grade as it is without it, and does not read an inventory twice', t => {
   const name = 'eprfs-live-corpus';
-  const { run, root, current, base } = gradeFixture(t, { name });
+  const { run, root, current, base, handed } = gradeFixture(t, { name });
   const driver = 'corpus driver\n';
   writeFileSync(resolve(root, 'genesis/orchestrator/gate-eprfs-live-corpus.sh'), driver);
   mkdirSync(resolve(root, 'bfixture'));
@@ -3740,7 +3798,7 @@ test('a fence shadow leaves the recorded grade as it is without it, and does not
   let reached = [];
   const scene = {
     evidence: 'reuse', siblings: [{ success: true }, signed], changed: ['genesis/orchestrator/suite-reads.json', 'docs/readme.md'],
-    env: { EPR_STORE: root, EPR_BIN: reader, GATE_PUSH_REFS: `refs/heads/dev ${current} ${base}` },
+    env: { EPR_STORE: root, EPR_BIN: reader, GATE_PUSH_REFS: `refs/heads/dev ${current} ${base}`, ...handed('bfixture') },
     fenceInventoryAt: () => {
       inventories += 1;
       return { paths: reached, programs: { paths: [], digest: 'same', lookupInventory: true, unresolved: [], unavailable: false },
@@ -3760,7 +3818,7 @@ test('a fence shadow leaves the recorded grade as it is without it, and does not
 });
 
 test('a fence shadow prepares no Task for a typed row, and says it did not observe the binding', t => {
-  const { run, root, current, base } = gradeFixture(t);
+  const { run, root, current, base, handed } = gradeFixture(t);
   mkdirSync(resolve(root, 'bfixture'));
   const reader = resolve(root, 'bfixture/epr'), ark = resolve(root, 'ark');
   writeFileSync(resolve(root, 'current.json'), JSON.stringify({ cid: 'bfixture' }));
@@ -3773,7 +3831,7 @@ test('a fence shadow prepares no Task for a typed row, and says it did not obser
   const typed = { success: true, derivation: { basis: 'computed', deterministic: true, signerBinding: 'device-key', method: 'm', input: 'i' } };
   const scene = {
     evidence: 'reuse', local: [{ success: true }], siblings: [typed], changed: ['genesis/orchestrator/suite-reads.json'],
-    env: { EPR_STORE: root, EPR_BIN: reader, ARK_BIN: ark, GATE_TASK: 'on', GATE_SOURCE_VIEW: 'on', GATE_PUSH_REFS: `refs/heads/dev ${current} ${base}` },
+    env: { EPR_STORE: root, EPR_BIN: reader, ARK_BIN: ark, GATE_TASK: 'on', GATE_SOURCE_VIEW: 'on', GATE_PUSH_REFS: `refs/heads/dev ${current} ${base}`, ...handed('bfixture') },
     fenceInventoryAt: () => ({ paths: [], programs: { paths: [], digest: 'same', lookupInventory: true, unresolved: [], unavailable: false },
       bootstrap: { paths: [], digest: 'certified', unresolved: [], unavailable: false } }),
   };
@@ -3785,7 +3843,7 @@ test('a fence shadow prepares no Task for a typed row, and says it did not obser
 });
 
 test('a fence shadow adds nothing to an enclosing runner\'s record of device-reader reads', t => {
-  const { run, root, current, base } = gradeFixture(t);
+  const { run, root, current, base, handed } = gradeFixture(t);
   mkdirSync(resolve(root, 'bfixture'));
   const reader = resolve(root, 'bfixture/epr'), reads = resolve(root, 'reads.jsonl');
   writeFileSync(resolve(root, 'current.json'), JSON.stringify({ cid: 'bfixture' }));
@@ -3794,7 +3852,7 @@ test('a fence shadow adds nothing to an enclosing runner\'s record of device-rea
   const recorded = fence => {
     writeFileSync(reads, '');
     const result = run({ evidence: 'reuse', siblings: [{ success: true }], changed: ['genesis/orchestrator/suite-reads.json'], fence,
-      env: { EPR_STORE: root, EPR_BIN: reader, GATE_DEVICE_EPR_READS: reads, GATE_PUSH_REFS: `refs/heads/dev ${current} ${base}` },
+      env: { EPR_STORE: root, EPR_BIN: reader, GATE_DEVICE_EPR_READS: reads, GATE_PUSH_REFS: `refs/heads/dev ${current} ${base}`, ...handed('bfixture') },
       fenceInventoryAt: (_root, _id, _recipe, options) => {
         assert.ok(!('GATE_DEVICE_EPR_READS' in options.env) && options.inventorySpawn === options.spawn);
         return { programs: { paths: [], digest: 'same', lookupInventory: true, unresolved: [], unavailable: false },
@@ -3809,7 +3867,7 @@ test('a fence shadow adds nothing to an enclosing runner\'s record of device-rea
 });
 
 test('what a fence shadow reads, cuts or spends is not there for the live reads after it', t => {
-  const { run, root, current, base } = gradeFixture(t);
+  const { run, root, current, base, handed } = gradeFixture(t);
   const cid = 'bfixture';
   mkdirSync(resolve(root, cid));
   const reader = resolve(root, cid, 'epr');
@@ -3826,7 +3884,7 @@ test('what a fence shadow reads, cuts or spends is not there for the live reads 
     let inside = 0;
     const result = run({
       grade: 'off', evidence: 'reuse', siblings: [{ success: true }], changed: ['genesis/orchestrator/suite-reads.json'], fence: 'shadow',
-      env: { EPR_STORE: root, EPR_BIN: reader, GATE_PUSH_REFS: `refs/heads/dev ${current} ${base}` },
+      env: { EPR_STORE: root, EPR_BIN: reader, GATE_PUSH_REFS: `refs/heads/dev ${current} ${base}`, ...handed('bfixture') },
       fenceInventoryAt: () => {
         inside += 1;
         assert.equal(closure('gate:\n', 'just shadow').justVersion, 'just shadow');
@@ -3873,15 +3931,20 @@ test('a fence reading already made is recorded when the gate ends with no verdic
 });
 
 test('the longest fence row a push can make stays under the native row limit, whole', t => {
-  const { run } = gradeFixture(t);
+  const { run, root, base, handed } = gradeFixture(t);
+  mkdirSync(resolve(root, 'bfixture'));
+  writeFileSync(resolve(root, 'current.json'), JSON.stringify({ cid: 'bfixture' }));
+  writeFileSync(resolve(root, 'bfixture/epr'), '', { mode: 0o755 });
+  writeFileSync(resolve(root, 'bfixture/record.json'), JSON.stringify({ cid: 'bfixture', tool: 'epr', sourceCommit: base, treeClean: true }));
   // A shared-judge push names every path that hit, and each is percent-encoded.
   const changed = Array.from({ length: 200 }, (_, i) => `genesis/orchestrator/${'\u00e9'.repeat(300)}${i}.mjs`);
   const { fenceRows, fenceLines } = run({ grade: 'off', evidence: 'reuse', fence: 'shadow', siblings: [{ success: true }], changed,
-    env: { GATE_PUSH_REFS: `refs/heads/dev ${'a'.repeat(40)} ${'b'.repeat(40)}` } });
+    env: { EPR_STORE: root, EPR_BIN: resolve(root, 'bfixture/epr'), GATE_PUSH_REFS: `refs/heads/dev ${'a'.repeat(40)} ${'b'.repeat(40)}`,
+      ...handed('bfixture', { answer: 'whole-push', step: 'shared-judge', why: `shared judge ${changed[0]}`, judge: changed }) } });
   assert.match(fenceLines[0], /would refuse: shared judge/);
   assert.equal(fenceRows.length, 1);
   assert.ok(Buffer.byteLength(JSON.stringify(fenceRows[0])) <= FENCE_ROW_BYTES);
-  assert.match(fenceRows[0].step, /,\+1\d\d:step=shared-judge;T=b{40};/);
+  assert.match(fenceRows[0].step, /,\+1\d\d:step=native-shared-judge;T=b{40};/);
 });
 
 test('the tree view\'s inventory is read with the watched process a reading hands over', t => {
@@ -3949,14 +4012,16 @@ test('every path the real inventory certifies is the shared judge, crossing code
       inputs, recipe, candidates: [{ source: 'sibling', project: 'doorway', closure: 'k', success: true, commit: head }],
       reader: { cid: 'r', commit: tip }, inventory: () => settled, ordinary: () => ({ changed: false }), eligible: () => true,
       admit: () => ({ admit: true }), binding: () => false, held: () => false, rewritten: () => false, versionLost: () => false,
-      spawn: (_command, args) => ({ status: 0, stdout: args[0] === 'diff' ? `:100644 100644 ${head} ${tip} M\0${path}\0`
+      native: () => ({ answer: { answer: 'judge-unchanged', base: tip, substrate: [] } }),
+      spawn: (_command, args) => ({ status: 0, stdout: args[0] === 'ls-tree' ? '' : args[0] === 'diff' ? `:100644 100644 ${head} ${tip} M\0${path}\0`
         : args[0] === 'show' ? readFileSync(resolve(ROOT, args[1].slice(args[1].indexOf(':') + 1)), 'utf8')
           : args[0] === 'cat-file' ? `${head} commit 1\n` : tip }) });
   };
   assert.equal(reading('genesis/orchestrator/suite-reads.json').answer, 'proposed-admit');
   assert.equal(reading('genesis/orchestrator/gate-eprfs.sh').answer, 'proposed-admit');
   assert.equal(reading('genesis/orchestrator/gate-doorway.sh', null).reason, 'machinery outside the key genesis/orchestrator/gate-doorway.sh');
-  assert.equal(reading('genesis/orchestrator/gate-evidence.mjs').step, 'shared-judge');
+  assert.equal(reading('genesis/orchestrator/gate-evidence.mjs').reason, 'native and script readings disagree: genesis/orchestrator/gate-evidence.mjs');
+  assert.equal(reading('elohim/ark/cli/src/main.rs').step, 'shared-judge');
   assert.equal(keyedPath('genesis/orchestrator/gate-doorway.sh', inputs, '_gate-doorway'), true);
 });
 

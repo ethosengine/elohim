@@ -2959,6 +2959,27 @@ if [ -n "$PROJECTS" ]; then
 fi
 export GATE_PREFLIGHT_DONE=1
 
+# ── Fence: the one native ask ────────────────────────────────────
+# GATE_FENCE_SCOPE=shadow|off. The fence shadow reads a sibling's green only when this device's landed
+# epr says that the push left the judge alone; the gates' own code cannot say it, because it is the
+# pushed one. Asked once here (gate-fence-ask.mjs: at most 10 s, one line when there is no answer, never
+# a refusal) and handed to every gate as a file and its digest, bound to this push. No gate, no ask.
+unset -v GATE_FENCE_ANSWER GATE_FENCE_ANSWER_SHA256
+if [ "${GATE_FENCE_SCOPE:-shadow}" != off ] && [ -n "$PROJECTS" ] && [ -f genesis/orchestrator/gate-fence-ask.mjs ]; then
+  if GATE_FENCE_ANSWER=$(mktemp 2>/dev/null); then
+    gate_remove_fence_answer() { rm -f -- "$GATE_FENCE_ANSWER"; }
+    HOOK_ON_EXIT="$HOOK_ON_EXIT gate_remove_fence_answer"
+    GATE_FENCE_ANSWER_SHA256=$(node genesis/orchestrator/gate-fence-ask.mjs "$GATE_FENCE_ANSWER" --root "$HOOK_WORK_TREE") || {
+      GATE_FENCE_ANSWER_SHA256=""
+      echo "[gate] fence-scope (shadow): no native answer: the ask itself could not run" >&2
+    }
+    [ -z "$GATE_FENCE_ANSWER_SHA256" ] || export GATE_FENCE_ANSWER GATE_FENCE_ANSWER_SHA256
+  else
+    echo "[gate] fence-scope (shadow): no native answer: no scratch file could be made" >&2
+  fi
+fi
+# ── Fence: end ───────────────────────────────────────────────────
+
 # ── Humans/Presences Schema Validation + Freshness ───────────────
 #
 # When genesis/data/humans/ or genesis/data/presences/ markdown changes,

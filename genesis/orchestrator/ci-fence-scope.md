@@ -16,6 +16,23 @@ The shadow reads the ruled classes from `gate-fence-scope.json` at the destinati
 candidate. A table it cannot read, or one of another version, refuses for the whole push. So the push that
 lands version 2 meets version 1 at its destination and reads as a refusal.
 
+**The judge is read from outside the push.** Every script here runs from the pushed checkout, so a push could change
+the script that judges it. The hook therefore asks the device's landed epr once per push, before any gate
+(`gate-fence-ask.mjs` runs `epr flow gate-fence`), and hands each gate one file with its digest. A gate believes the file
+only when it names the gate's own commit, the pushed branch and its tip, the reader release the sibling read used and the
+table's blob at the tip (`gate-fence-answer.mjs`). Then:
+
+- no usable answer reads `unobserved`, with the cause, and no per-gate question is asked. A gate run by hand has none;
+- `whole-push` reads `would-refuse` under the step `native-<step>`, with the native cause and paths;
+- `judge-unchanged` goes on to the per-gate reading below, and every check of the script stays. Where the two readings
+  differ on the merge base, a DEC, verifier or grant path of the table's sections, or the SUB paths, the reading is
+  `unobserved` and names the path.
+
+A path that no section of the table names is not in the native answer. The script still classes it by the governance list and
+the bootstrap declaration, and refuses the whole push for it. The ask costs a push at most 10 seconds, prints one
+line when it has no answer, and never refuses a push. It is made for exactly one pushed branch that exists at the
+destination. Live reuse reads none of this.
+
 **What starts it.** A push that changes a path on the governance list, in DEC or in SUB. Every other push reads
 `not applicable` and keeps today's answer: the live per-gate check already compares its changed names with the
 gate's joined inventory. So `not applicable` is no evidence for or against the rule.
@@ -65,7 +82,10 @@ Not covered, because the live decision rests on the same ground:
 
 - a program that exits 0 with well-formed but wrong text, such as a rakia selection that leaves a reason out, a damaged
   `just --version`, or two different questions to Git whose answers contradict each other;
-- a checkout whose files change while the gate decides;
+- a checkout whose files change while the gate decides. The native answer has the same limit for the whole push: it
+  compares the judge files on disk once, when the hook asks. A judge file edited after that, with HEAD unmoved, still
+  reads `judge-unchanged` at every later gate. Before any `on`, the landed epr must be asked again after the last gate,
+  and a push whose answer changed must not count;
 - the rows and the key, which are the live decision's own.
 
 So a count of admissions holds only as far as they do.
@@ -88,10 +108,17 @@ that is a refusal, as it is in the live decision.
 A reading adds nothing to the record in which an enclosing runner keeps the reads of the device's epr. Two effects on
 disk remain, both of the installed programs it starts: brit's launcher refreshes its `.used` file, and epr may create its session lock.
 
-**What counts.** A push counts toward CD-fence-scope only if no gate of it reads `unobserved` or step `read`. The
+**What counts.** A push counts toward CD-fence-scope only if no gate of it reads `unobserved` or step `read`, and only
+if every `proposed-admit` of it carries `native=judge-unchanged`. A row without that word is from a push whose own scripts
+judged it. A fence row that is damaged, or whose answer is an unknown word, is a gate that was not read. The station
+asks for landings: only the push that landed its commit counts, and each commit counts once. The
 shadow keeps no gate's answer for the next gate, so whoever counts applies this over the ledger rows of the push. (What it
 keeps is the destination's fence table, or that there is none it can use.) A
 `proposed-admit` is evidence for the proposed definition, and counts toward the station only once that is ruled.
+`node genesis/orchestrator/gate-fence-count.mjs` applies this over the rows this device still holds. It shows each push with
+its answers per gate, says why a push does not count, and names a landing that changed governance and left no fence row.
+While the ledger holds a line that cannot be read, no push
+counts, because the line may be any gate's answer. It reads only. The ledger is trimmed by its writer, so run it before old rows go.
 
 **A checkout that replaces or grafts commits refuses**, by the live fence's own check.
 
@@ -118,14 +145,15 @@ own recipe programs, its directory, its recipe file, an audited read, or the nam
 source globs do not count, which can refuse a gate that a closer reading would admit.
 
 **What is recorded.** The ledger row refuses unknown fields, so everything is inside its free-text `step`:
-`<gate>:fence-scope:<answer>:<paths>:step=…;T=…;b=…;c=…;mint=…;reader=…;source=…`, each value
+`<gate>:fence-scope:<answer>:<paths>:step=…;T=…;b=…;c=…;mint=…;reader=…;source=…;native=…`, each value
 percent-encoded. The fields after the paths are always kept. Paths are listed while the whole serialized row
 stays under 16 KiB, and `+<count>` stands for the rest; the native reader drops a row over 64 KiB whole. A
 reading cut by its budget or by an error is recorded as `unobserved` with its cause. When the gate ends with
 no verdict (stopped, interrupted, no slot, envelope refused) the reading is recorded with outcome `skipped`. When the row
 cannot be written, one line says so. When the sibling read failed and gave no row, the ledger holds `unobserved`.
 
-**What is printed.** One short line with the answer, and none for `not applicable` or for a failed sibling read.
+**What is printed.** One short line with the answer, and none for `not applicable`, for a failed sibling read, or for a
+missing native answer whose cause the hook has printed.
 A refusal names a commit or the reader release where that is its reason. The full set of commits, the reader and the note
 marker are in the ledger only.
 
