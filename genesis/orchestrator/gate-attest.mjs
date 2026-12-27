@@ -54,6 +54,16 @@ export function scrubbedGitEnv(env = process.env) {
   return out;
 }
 
+const FENCE_HANDOVER = ['GATE_FENCE_ANSWER', 'GATE_FENCE_ANSWER_SHA256', 'GATE_FENCE_REFS', 'GATE_FENCE_SCOPE_LEDGER'];
+
+/**
+ * An environment without what the hook hands the outer runner for its fence shadow. No child of a gate gets
+ * it: one that knew these files could spoil them for every gate after it.
+ */
+export function withoutFenceHandover(env) {
+  return Object.fromEntries(Object.entries(env).filter(([name]) => !FENCE_HANDOVER.includes(name)));
+}
+
 export class ManifestError extends Error {}
 
 /** The pin: `ls-tree HEAD -- <dir>` must answer with a gitlink (mode 160000). */
@@ -76,7 +86,7 @@ export function worktreeDirty(root, dir, { spawn = spawnSync, env = process.env 
   return result?.status === 0 && (result.stdout || '').trim().length > 0;
 }
 
-export function readCheck(attestation, sha, { ghBin, spawn = spawnSync, now = Date.now } = {}) {
+export function readCheck(attestation, sha, { ghBin, spawn = spawnSync, now = Date.now, env = process.env } = {}) {
   if (!ghBin) return { read: 'failed', reason: 'gh not found' };
   // Filter by name on the server: a busy commit carries more check runs than one page holds (brit's
   // main tip had 132 on 2026-10-24), and a named run past the first page would read as absent.
@@ -84,6 +94,7 @@ export function readCheck(attestation, sha, { ghBin, spawn = spawnSync, now = Da
   const query = `check_name=${encodeURIComponent(attestation.check)}&per_page=100`;
   const result = spawn(ghBin, ['api', `repos/${attestation.repo}/commits/${sha}/check-runs?${query}`], {
     encoding: 'utf8',
+    env,
     timeout: GH_TIMEOUT_MS,
   });
   if (!result || result.status !== 0) {
@@ -107,7 +118,7 @@ export function readCheck(attestation, sha, { ghBin, spawn = spawnSync, now = Da
   // One budget for both reads: the second gets what is left of 60 s, at most 15 s. It bounds the two reads, not the process:
   // start-up, child termination and the observation runAttested records afterwards are outside it, and the bin store's caller allows 75 s.
   const timeout = Math.min(SECOND_READ_MAX_MS, GH_TIMEOUT_MS - (now() - began));
-  return { ...read, ...newerRun(attestation, sha, named[0].check_suite?.id, { ghBin, spawn, timeout }) };
+  return { ...read, ...newerRun(attestation, sha, named[0].check_suite?.id, { ghBin, spawn, timeout, env }) };
 }
 
 /** The second read's share of the first read's budget: the bin store kills this process at 75 s, so both reads fit one 60 s. */
@@ -136,10 +147,11 @@ const startOf = r => {
  * exists, `unchecked` (a reason) when this read cannot say, nothing otherwise. Anything uncertain
  * fails open: an unreachable or malformed read never refuses; it is named on the line instead.
  */
-function newerRun(attestation, sha, suiteId, { ghBin, spawn, timeout }) {
+function newerRun(attestation, sha, suiteId, { ghBin, spawn, timeout, env }) {
   if (timeout <= 0) return { unchecked: 'the time budget was spent' };
   const result = spawn(ghBin, ['api', `repos/${attestation.repo}/actions/runs?head_sha=${sha}&per_page=100`], {
     encoding: 'utf8',
+    env,
     timeout,
   });
   if (!result || result.status !== 0) {
@@ -242,7 +254,8 @@ export function observationArgs(subject, attestation, verdict) {
 }
 
 /** Run one attested gate project. Returns 0 witnessed pass, 1 refusal, 2 manifest error, 3 claimed. */
-export function runAttested(project, { root, env = process.env, spawn = spawnSync, log, runEpr }) {
+export function runAttested(project, { root, env: runnerEnv = process.env, spawn = spawnSync, log, runEpr }) {
+  const env = withoutFenceHandover(runnerEnv);
   const say = log || (line => process.stdout.write(`${line}\n`));
   const attestation = project.run?.attestation;
   if (!attestation?.provider || !attestation?.repo || !attestation?.check) {
@@ -259,10 +272,10 @@ export function runAttested(project, { root, env = process.env, spawn = spawnSyn
   if (worktreeDirty(root, project.dir, { spawn, env })) {
     say('attested: worktree dirty — the committed pin is what is read; the component’s own gate governs the worktree');
   }
-  const verdict = judge(readCheck(attestation, sha, { ghBin: resolveGhBin(env), spawn }), attestation, sha);
+  const verdict = judge(readCheck(attestation, sha, { ghBin: resolveGhBin(env), spawn, env }), attestation, sha);
   say(verdict.line);
   try {
-    const record = runEpr || (args => spawn(env.EPR_BIN || 'epr', args, { cwd: root, stdio: 'ignore', timeout: 30000 })?.status);
+    const record = runEpr || (args => spawn(env.EPR_BIN || 'epr', args, { cwd: root, env, stdio: 'ignore', timeout: 30000 })?.status);
     record(observationArgs(project.dir, attestation, verdict));
   } catch { /* best-effort; the verdict never depends on the observation */ }
   if (verdict.tier === 'claimed') return CLAIMED_EXIT_CODE;

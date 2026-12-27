@@ -423,8 +423,10 @@ export function withoutPaths(text, drop) {
  *
  * `ranges(told)` is governanceRanges (gate-evidence.mjs) over the answers that today's fence was given when it decided,
  * each passed through `told(command, args, answer)`, which marks a failed one. They are not asked again: `origin/dev`
- * may have moved since, and then a range that the decision read would be missing here. The rule reads one range, so it speaks only for a push of `dev` alone whose every such range is that one: on another
- * branch an earlier push could have changed the judge, and this one would look clean.
+ * may have moved since, and then a range that the decision read would be missing here. The merge base with the
+ * destination is asked here a second time, on its own: both ends are ids, so no fetch moves it. The rule reads
+ * one range, so it speaks only for a push of `dev` alone whose every such range is that one: on another branch an
+ * earlier push could have changed the judge, and this one would look clean.
  *
  * Not covered: a rakia selection that exits 0 without a reason it should name, and a `just --version` that
  * exits 0 with empty or damaged text. The live decision trusts the same programs in the same way.

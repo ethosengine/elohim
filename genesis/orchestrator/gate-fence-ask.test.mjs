@@ -49,6 +49,13 @@ const pushLines = refs => `PUSH_LINES=(${refs.split('\n').filter(Boolean).map(li
 /** Shell text that puts another program in front of the one named, for the hook finds it on PATH. */
 const stub = (name, body) => `mkdir -p "$HOME/stub"; printf '%s\\n' '#!/bin/bash' ${JSON.stringify(body)} >"$HOME/stub/${name}"; chmod +x "$HOME/stub/${name}"; PATH="$HOME/stub:$PATH"`;
 
+/** The same for a body that holds a `$`, written before the shell starts. */
+function placed(at, name, body) {
+  mkdirSync(join(at.root, 'stub'));
+  writeFileSync(join(at.root, 'stub', name), `#!/bin/bash\n${body}\n`, { mode: 0o755 });
+  return 'PATH="$HOME/stub:$PATH"';
+}
+
 /** The hook's block as a push runs it, then what a gate would find, then the hook's exit handlers. */
 function hook({ root, env }, extra = {}, prelude = '') {
   const script = `set -o pipefail\nHOOK_ON_EXIT="first"\nHOOK_WORK_TREE=${JSON.stringify(ROOT)}\nfirst() { :; }\nPROJECTS="eprfs"\n${pushLines({ ...env, ...extra }.GATE_FENCE_REFS)}\n${prelude}\n${BLOCK}
@@ -108,8 +115,9 @@ test('with nothing to ask about, no epr is started, nothing is printed and nothi
   assert.ok(hook(two, { GATE_FENCE_REFS: `refs/tags/x ${head} ${tip}\n${REFS}` }).file, 'a tag beside the one branch changes nothing');
 });
 
-test('a push of any number of refs leaves the hook able to start its next program', t => {
-  // Linux takes no environment string over 128 KiB, and then no program of the hook starts at all.
+test('the list of branches for the shadow stays short, whatever number of refs a push names', t => {
+  // Linux takes no environment string over 128 KiB, and then no program of the hook starts at all. The live fence's
+  // list, GATE_PUSH_REFS, is made by another block and is not looked at here.
   const lines = (count, pushed, ref) => `for i in $(seq ${count}); do MANY+=("x ${pushed} ${ref}/some-branch-with-a-name-$i ${tip}"); done`;
   const cases = {
     'dev, then deletions': [lines(1500, '0'.repeat(40), 'refs/heads/self'), 'PUSH_LINES+=("${MANY[@]}")', 0],
@@ -128,21 +136,23 @@ test('a push of any number of refs leaves the hook able to start its next progra
 test('the hook prints the line of an ask itself, because a terminal may stop a background group that writes to it', t => {
   const at = device(t, prints(answer()));
   const err = join(at.root, 'stderr');
-  // The stand-in says which kind its stderr is. The hook's own is a file here, so a pipe is one the hook made.
-  const kind = stub('node', '[ -p /dev/stderr ] && echo to a pipe >&2 || echo to the stderr of the hook >&2; echo digest; exit 7');
+  // The stand-in says where its stderr and stdout go: to files of the hook's scratch, and never to a pipe or to the hook's own.
+  const kind = placed(at, 'node', 'for fd in 2 1; do [[ "$(readlink /proc/$$/fd/$fd)" == "$TMPDIR"/*/* ]] && echo "$fd to scratch" >&2 || echo "$fd elsewhere" >&2; done; echo digest; exit 7');
   const script = `HOOK_ON_EXIT=""\nHOOK_WORK_TREE=${JSON.stringify(ROOT)}\nPROJECTS=x\n${pushLines(REFS)}\n${kind}\n${BLOCK}\nGATE_FENCE_ANSWER_SHA256=x\n${AFTER}\nfence_ask x 2>/dev/null; echo "status $?"`;
   const file = openSync(err, 'w');
   const said = spawnSync('bash', ['-c', script], { cwd: ROOT, env: at.env, encoding: 'utf8', stdio: ['ignore', 'pipe', file] });
   closeSync(file);
-  // Its status and its stdout pass through as before.
-  assert.equal(said.stdout, 'digest\ndigest\nstatus 7\n');
-  assert.match(readFileSync(err, 'utf8'), /^to a pipe\n.*no native answer: the ask itself did not finish\nto a pipe\n.*second native ask: unobserved: the ask itself did not finish\n$/);
+  assert.equal(said.stdout, 'status 7\n', 'its status passes through');
+  assert.match(readFileSync(err, 'utf8'), /^2 to scratch\n1 to scratch\n.*no native answer: the ask itself did not finish\n2 to scratch\n1 to scratch\n.*second native ask: unobserved: the ask itself did not finish\n$/);
 });
 
 test('a hook that cannot start the program or make its file goes on without an answer', t => {
   const broken = hook(device(t, prints(answer())), {}, stub('node', 'exit 1'));
   assert.deepEqual([broken.status, broken.exported, broken.left], [0, 0, []]);
   assert.match(broken.stderr, /^\[gate\] fence-scope \(shadow\): no native answer: the ask itself did not finish\n$/);
+  // Whoever still writes to the file of an ask cannot keep the hook reading it.
+  const long = hook(device(t, prints(answer())), {}, stub('node', 'printf %09000d 0 >&2'));
+  assert.equal(long.stderr, '0'.repeat(4096));
   const full = hook(device(t, prints(answer())), {}, 'mktemp() { return 1; }');
   assert.deepEqual([full.status, full.exported], [0, 0]);
   assert.match(full.stderr, /^\[gate\] fence-scope \(shadow\): no native answer: no scratch file could be made\n$/);
@@ -151,7 +161,7 @@ test('a hook that cannot start the program or make its file goes on without an a
 test('the ask is made after the push refs are exported and before the first gate', () => {
   const at = HOOK.indexOf(START);
   assert.ok(at > HOOK.indexOf('export GATE_PUSH_REFS') && at > HOOK.indexOf('export GATE_PREFLIGHT_DONE=1'));
-  assert.equal(HOOK.split('$(fence_ask "$GATE_FENCE_ANSWER")').length, 2, 'once');
+  assert.equal(HOOK.split('fence_ask "$GATE_FENCE_ANSWER"').length, 2, 'once');
   assert.equal(HOOK.split('node genesis/orchestrator/gate-fence-ask.mjs').length, 2, 'both asks go through the one limit');
   assert.ok(at < HOOK.indexOf('gate-runner.mjs --target "$PROJECT"'));
 });
@@ -310,6 +320,28 @@ test('no file can hold a push: a pipe in the place of the answer or the record i
   assert.match(second.stdout, /^status 0/);
   assert.match(second.stderr, /second native ask: unobserved: the ask itself did not finish/);
   assert.ok(performance.now() - started < 20_000);
+});
+
+test('a helper that outlives an ask does not hold the hook, and the text of one ask is not shown with the next', t => {
+  // The program takes the polite stop. Its helper ignores it, keeps every output open and writes again later.
+  for (const options of ['', 'set -eu', 'set -o posix', 'set -euo posix']) {
+    const at = device(t, prints(answer()));
+    const err = join(at.root, 'stderr');
+    const helper = placed(at, 'node', `(trap '' TERM; echo "$BASHPID" >>"$HOME/helpers"; sleep 1.5; echo late >&2; echo late; exec sleep 8) & sleep 0.2; echo line >&2; exec sleep 20`);
+    const text = `HOOK_ON_EXIT=""\nHOOK_WORK_TREE=${JSON.stringify(ROOT)}\nPROJECTS=x\n${pushLines(REFS)}\n${helper}\n${BLOCK}\nGATE_FENCE_ANSWER_SHA256=x\n${AFTER}
+for handler in $HOOK_ON_EXIT; do "$handler"; done\necho end`.replace('-k 1 11 ', '-k 1 1 ');
+    const file = openSync(err, 'w');
+    const started = performance.now();
+    // spawnSync itself waits for whoever holds the pipe, so a helper that got the hook's stdout is seen here as well.
+    const said = spawnSync('bash', ['-c', `${options}\n${text}`], { cwd: ROOT, env: at.env, encoding: 'utf8', stdio: ['ignore', 'pipe', file] });
+    const took = performance.now() - started;
+    closeSync(file);
+    // Each helper is one process that sleeps on, and it is still there when the hook has ended.
+    for (const pid of readFileSync(join(at.root, 'helpers'), 'utf8').trim().split('\n')) process.kill(Number(pid), 'SIGKILL');
+    assert.ok(took < 2900, `${options}: ${took} ms for two asks of 1 s`);
+    assert.deepEqual([said.status, said.stdout, readdirSync(join(at.root, 'tmp'))], [0, 'end\n', []], options);
+    assert.match(readFileSync(err, 'utf8'), /^line\n.*no native answer: the ask itself did not finish\nline\n.*second native ask: unobserved: the ask itself did not finish\n$/, options);
+  }
 });
 
 test('no setting of the caller\'s shell decides on the second ask', t => {

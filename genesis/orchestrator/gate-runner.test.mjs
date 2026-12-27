@@ -2108,8 +2108,8 @@ describe('manifest-driven local gate registry', () => {
     }
     assert.equal(scrubbed.GIT_CONFIG_GLOBAL, '/g', 'a global config file location is not push-scoped');
     // The hook's fence answer is the outer runner's: a recipe that knew the file could spoil it for later gates.
-    const handed = { PATH: '/bin', GATE_FENCE_ANSWER: '/f', GATE_FENCE_ANSWER_SHA256: 'x', GATE_FENCE_REFS: 'x' };
-    assert.deepEqual(Object.keys(gateChildEnv(none, handed)).filter(k => k.startsWith('GATE_FENCE_')), []);
+    const handed = { PATH: '/bin', GATE_FENCE_ANSWER: '/f', GATE_FENCE_ANSWER_SHA256: 'x', GATE_FENCE_REFS: 'x', GATE_FENCE_SCOPE_LEDGER: '/l', GATE_FENCE_SCOPE: 'off' };
+    assert.deepEqual(Object.keys(gateChildEnv(none, handed)).filter(k => k.startsWith('GATE_FENCE_')), ['GATE_FENCE_SCOPE'], 'the setting stays, so that a nested gate keeps it');
     assert.equal(handed.GATE_FENCE_ANSWER, '/f', 'the runner keeps its own');
 
     const probe = (env) => spawnSync(
@@ -3650,9 +3650,13 @@ test('fence-scope follows the destination, installed reader, machinery and sibli
   // second read would find one range where the decision compared two.
   const older = 'd'.repeat(40);
   const fetched = first => {
-    let asks = 0;
-    const seen = run({ ...scene, fence: 'shadow', mergeBase: args => (args.at(-1) === 'origin/dev' && (asks += 1) === 1 ? first : null) });
+    let asks = 0, destination = 0;
+    const seen = run({ ...scene, fence: 'shadow', mergeBase: args => {
+      if (args.at(-1) !== 'origin/dev') { destination += args.includes(base) && args.includes(current); return null; }
+      return (asks += 1) === 1 ? first : null;
+    } });
     assert.equal(asks, 1, 'origin/dev is asked by the live decision alone');
+    assert.equal(destination, 2, 'the merge base with the destination is asked by the live decision, and by the shadow for itself');
     return seen;
   };
   const narrowed = fetched({ status: 0, stdout: `${older}\n`, stderr: '' });
