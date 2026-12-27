@@ -7,7 +7,8 @@
 // The first writes one gate-fence-file@1 to <file> and prints that file's SHA-256 on stdout; the hook hands both
 // to the gates (gate-fence-answer.mjs reads them). With nothing to ask about (the shadow is off, no
 // single branch, or a branch that is new) it writes and prints nothing. It always exits 0: a check that
-// could not be made leaves the gates an `unobserved` shadow and costs the push one line on stderr.
+// could not be made leaves the gates an `unobserved` shadow and costs the push one line on stderr. The limit
+// here is on the programs it starts; the hook holds the whole of it under a limit of its own.
 //
 // The verb runs from this device's landed epr and not from the pushed checkout, because every module
 // here is a file the push may have changed.
@@ -26,22 +27,31 @@ import { fileURLToPath } from 'node:url';
 import { FENCE_FILE_SCHEMA, installedRelease, malformedAnswer, readFenceFile, unboundAnswer } from './gate-fence-answer.mjs';
 import { fenceScopeMode, NO_NATIVE_ANSWER, pushedBranch } from './gate-fence-scope.mjs';
 
-/** What each ask may cost a push, this program's own start included. */
+/** What the programs of each ask may cost a push, this program's own start included. */
 export const FENCE_ASK_LIMIT_MS = 10_000;
 
 // Text from a program or a push: one line, with nothing in it that could act on a terminal.
 const oneLine = text => String(text ?? '').trim().split(/\r?\n/)[0]
   .replace(/[\p{C}\p{Zl}\p{Zp}]/gu, char => `\\u{${char.codePointAt(0).toString(16)}}`).slice(0, 200);
 
-/** The object the gates are handed, or null when this push asks no question. */
-export function askFence({ env, root, spawn = spawnSync, limitMs = FENCE_ASK_LIMIT_MS }) {
+/** The release that is this device's head now: `{ release }`, or `{ why }`. */
+function headRelease(env) {
+  let release;
+  try { release = installedRelease(env); } catch (error) { return { why: `the device's epr release is unreadable (${oneLine(error?.message ?? error)})` }; }
+  return typeof release?.commit === 'string' ? { release } : { why: 'the device\'s epr has no clean release record' };
+}
+
+/**
+ * The object the gates are handed, or null when this push asks no question. `from` is what headRelease()
+ * said, for a caller that must know which release is run.
+ */
+export function askFence({ env, root, spawn = spawnSync, limitMs = FENCE_ASK_LIMIT_MS, from = null }) {
   if (fenceScopeMode(env) === 'off') return null;
-  const branch = pushedBranch(env.GATE_PUSH_REFS);
+  const branch = pushedBranch(env.GATE_FENCE_REFS);
   if (!branch) return null;
   const no = why => ({ schema: FENCE_FILE_SCHEMA, why: oneLine(why) || 'no cause given' });
-  let release;
-  try { release = installedRelease(env); } catch (error) { return no(`the device's epr release is unreadable (${oneLine(error?.message ?? error)})`); }
-  if (typeof release?.commit !== 'string') return no('the device\'s epr has no clean release record');
+  const { release, why } = from ?? headRelease(env);
+  if (!release) return no(why);
   const { head, ref, tip } = branch;
   const said = spawn(release.path, ['flow', 'gate-fence', '--candidate', head, '--destination', tip, '--ref', ref,
     '--reader-commit', release.commit, '--reader-cid', release.cid, '--root', root, '--json'], {
@@ -88,7 +98,7 @@ export function confirmFence({ env, root, spawn = spawnSync, limitMs = FENCE_ASK
   const left = () => Math.max(1, limitMs - (performance.now() - started));
   const first = readFenceFile(env);
   if (first.told || first.why === NO_NATIVE_ANSWER || (first.answer && first.answer.answer !== 'judge-unchanged')) return null;
-  const branch = pushedBranch(env.GATE_PUSH_REFS);
+  const branch = pushedBranch(env.GATE_FENCE_REFS);
   if (!first.answer) {
     return { outcome: 'unobserved', candidate: branch?.head, destination: branch?.tip, ref: branch?.ref, why: `the first answer: ${first.why}` };
   }
@@ -98,16 +108,20 @@ export function confirmFence({ env, root, spawn = spawnSync, limitMs = FENCE_ASK
   const changed = (field, paths = []) => ({ outcome: 'changed', ...about, field, paths: paths.slice(0, SHOWN_PATHS).map(oneLine) });
   if (branch?.head !== candidate || branch.tip !== destination || branch.ref !== ref) return unobserved('the pushed refs are not those of the first ask');
   // Another release may judge by other rules, so it is a difference before it is asked anything.
-  let release;
-  try { release = installedRelease(env); } catch { /* the ask below names the cause */ }
-  if (release && release.cid !== reader.cid) return changed('reader.cid');
-  const second = askFence({ env, root, spawn, limitMs: left() });
+  const from = headRelease(env);
+  if (!from.release) return unobserved(from.why);
+  if (from.release.cid !== reader.cid) return changed('reader.cid');
+  const second = askFence({ env, root, spawn, limitMs: left(), from });
   if (!second?.answer) return unobserved(second?.why ?? 'nothing was asked');
   // A rebase or a commit moves HEAD, and the candidate's answer then says nothing about this checkout. The
   // verb does not look at HEAD, so it is read after the verb: a move during the ask is seen too.
   const head = spawn('git', ['rev-parse', '--verify', 'HEAD'], { cwd: root, env, encoding: 'utf8', timeout: Math.round(left()), killSignal: 'SIGKILL' });
   if (head.status !== 0) return unobserved('HEAD could not be read');
   if (head.stdout.trim() !== candidate) return unobserved('HEAD is not the pushed commit');
+  // The device head can move during the ask as well. The old release answers as before and is the head no more.
+  const now = headRelease(env);
+  if (!now.release) return unobserved(now.why);
+  if (now.release.cid !== reader.cid) return changed('reader.cid');
   const field = firstDifference(first.answer, second.answer);
   if (!field) return { outcome: 'same', ...about };
   const { judge, verifier, grant, checkout } = second.answer;
@@ -129,14 +143,15 @@ export function fenceConfirmStep({ outcome, candidate, destination, ref, field, 
  * One row in the file the hook hands to `epr flow reading append` when it exits, beside the gates' rows
  * (gateReadingRow in gate-runner.mjs has the same fields). The runner is not imported for it: that reads
  * the registry and the submodules, and may refuse. `skipped` and `none` are the ledger's words for a row
- * that is no gate's verdict. A row that cannot be written leaves the push uncounted, and that is said once.
+ * that is no gate's verdict. `parent` keeps its seconds out of the push's own, as it does for a gate's fence
+ * row: the native timing report takes a row with one for a part of another step. A row that cannot be written leaves the push uncounted, and that is said once.
  */
 function recordConfirm(said, env, startedAt) {
   if (env.GATE_RECORD === 'off' || env.GATE_READING === 'off' || !env.GATE_READING_ROWS || !env.GATE_READING_RUN_ID) return;
   const endedAt = new Date();
   const row = {
     measure: 'gate-step-reading@1', value: (endedAt - startedAt) / 1000, unit: 'seconds', run_id: env.GATE_READING_RUN_ID,
-    step: fenceConfirmStep(said), key: 'none: the second native fence ask, no gate', key_changed: 'unknown', status: 'none',
+    step: fenceConfirmStep(said), parent: 'fence-scope', key: 'none: the second native fence ask, no gate', key_changed: 'unknown', status: 'none',
     outcome: 'skipped', waited_seconds: 0, lease_waited_seconds: 0, synthesized: false,
     started_at: startedAt.toISOString(), ended_at: endedAt.toISOString(), at: endedAt.toISOString(),
   };

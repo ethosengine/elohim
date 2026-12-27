@@ -730,6 +730,7 @@ export function gateChildEnv(project, baseEnv, root = ROOT, { warn = defaultTarg
   // recipe that could reach the file could spoil it for every gate after it.
   delete childEnv.GATE_FENCE_ANSWER;
   delete childEnv.GATE_FENCE_ANSWER_SHA256;
+  delete childEnv.GATE_FENCE_REFS;
   // No gate child acquires a toolchain, whatever the caller or an envelope set.
   Object.assign(childEnv, RUSTUP_GUARD);
   if (declared && Object.keys(declared).length > 0) {
@@ -2705,9 +2706,14 @@ export function runProject(project, printOnly, namesOnly, {
   let peerReader;
   let siblingRows = [];
   let freshRows = null;
+  // What the live fence was told of each merge base, for the shadow. The first answer is the one: the fence
+  // names its ranges before anything else in decideReuse asks Git.
+  const liveBases = new Map();
   const observeReader = (command, args, options) => {
     if (args[0] === 'peer' && args[1] === 'verdicts') peerReader = command;
-    return spawn(command, args, options);
+    const answer = spawn(command, args, options);
+    if (command === 'git' && args[0] === 'merge-base' && !liveBases.has(args.join(' '))) liveBases.set(args.join(' '), answer);
+    return answer;
   };
   const decision = decideReuse(project, evidence, reuseContext, {
     root, env, spawn: fenceScopeOn ? observeReader : spawn, carryAdmit, admitSibling, admitOwn, expectDerivation,
@@ -2831,7 +2837,10 @@ export function runProject(project, printOnly, namesOnly, {
               ? { ...answer, stdout: withoutPaths(answer.stdout, governed) } : answer;
           },
         }),
-        ranges: run => governanceRanges(root, gateCommit, env.GATE_PUSH_REFS, run),
+        // The ranges the live decision really compared: its own answers again, never a second read of a ref
+        // that may have moved. A question it did not ask, as for another HEAD, has no answer here.
+        ranges: told => governanceRanges(root, gateCommit, env.GATE_PUSH_REFS, (command, args) =>
+          told(command, args, liveBases.get(args.join(' ')) ?? { error: new Error('today\'s fence did not ask it') })),
         rewritten: run => rewrittenHistory(root, run), versionLost,
         // Only a typed row can be bound. The note on an untyped one is said beside the refusal.
         binding: row => bind(row).ok,

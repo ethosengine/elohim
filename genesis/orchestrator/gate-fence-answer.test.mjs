@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import { strict as assert } from 'node:assert';
+import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -51,6 +52,22 @@ test('a hand-over that is absent, half, unread or altered is a cause', () => {
   assert.deepEqual(read(JSON.stringify({ schema: FENCE_FILE_SCHEMA, why: 'no verb' })), { why: 'no verb', told: true });
   assert.deepEqual(read(JSON.stringify({ schema: FENCE_FILE_SCHEMA, why: 'no verb', answer: unchanged() })), { why: 'file holds neither an answer nor a cause' });
   assert.deepEqual(file({ ...unchanged(), step: 'reader' }), { why: 'malformed step' });
+});
+
+test('only a regular file is read, and a pipe with no writer is no wait', t => {
+  const root = mkdtempSync(join(tmpdir(), 'fence-file-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const text = JSON.stringify({ schema: FENCE_FILE_SCHEMA, answer: unchanged() });
+  writeFileSync(join(root, 'f'), text);
+  assert.equal(spawnSync('mkfifo', [join(root, 'p')]).status, 0);
+  // In a program of its own, so that a reader that waits is ended and does not hold this test.
+  const module = new URL('./gate-fence-answer.mjs', import.meta.url).href;
+  writeFileSync(join(root, 'say.mjs'), `import { readFenceFile } from ${JSON.stringify(module)};\nconst { why, answer } = readFenceFile(process.env);\nprocess.stdout.write(why ?? answer.answer);\n`);
+  const say = name => {
+    const env = { ...process.env, GATE_FENCE_ANSWER: join(root, name), GATE_FENCE_ANSWER_SHA256: createHash('sha256').update(text).digest('hex') };
+    return spawnSync(process.execPath, [join(root, 'say.mjs')], { env, encoding: 'utf8', timeout: 5000 }).stdout;
+  };
+  assert.deepEqual(['f', 'p', '.', 'none'].map(say), ['judge-unchanged', 'file unreadable', 'file unreadable', 'file unreadable']);
 });
 
 test('every field of the answer is checked for form', () => {
