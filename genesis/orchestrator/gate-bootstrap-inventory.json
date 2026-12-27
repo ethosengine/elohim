@@ -135,7 +135,7 @@
     },
     "genesis/orchestrator/enrich-sample.mjs": {
       "mode": "100644",
-      "sha256": "a8e02415e7fcb465614c539bb049fb80f53551709601f42ea02505bd90d4434b",
+      "sha256": "81fdb3721a67c5d901f35e4664450600d70e8cb751c10953091b9c34d792daf8",
       "site": "relative runtime import from the shared gate bootstrap"
     },
     "genesis/orchestrator/submodule-source.mjs": {
@@ -160,7 +160,7 @@
     },
     "genesis/orchestrator/gate-attest.mjs": {
       "mode": "100644",
-      "sha256": "9287f39013a0d5e30edfdd998ca880a26b2adb123f9d3b0e14d46c27f660f514",
+      "sha256": "9b4fdb7700ab9063c752937a5712f01e97052fa8ae4c97127b84d2f53b43bf58",
       "site": "relative runtime import from the shared gate bootstrap"
     },
     "genesis/orchestrator/gate-attribution.mjs": {
@@ -171,6 +171,11 @@
     "genesis/orchestrator/gate-carry-claim.mjs": {
       "mode": "100644",
       "sha256": "57e6744695f8545f8421706c2fc997a066fb4cefb044e8dd025b358bea67a39a",
+      "site": "relative runtime import from the shared gate bootstrap"
+    },
+    "genesis/orchestrator/gate-conflicts.mjs": {
+      "mode": "100644",
+      "sha256": "ab0a4f19a1dc508c64643498a5dab7a912524de356588630f18cb66a4b914b57",
       "site": "relative runtime import from the shared gate bootstrap"
     },
     "genesis/orchestrator/gate-cost.mjs": {
@@ -190,7 +195,7 @@
     },
     "genesis/orchestrator/gate-evidence.mjs": {
       "mode": "100644",
-      "sha256": "c93e0913348914488bf5724244630d99bc17e92492cdf0ca52ee41a502892b8f",
+      "sha256": "9cd70e22aa52a046c23bc49828391aabd2bb48a6ba824716b012193d87e19a1e",
       "site": "local Git objects, native attestations and existing device binaries"
     },
     "genesis/orchestrator/gate-failure-lines.mjs": {
@@ -200,12 +205,12 @@
     },
     "genesis/orchestrator/gate-fence-answer.mjs": {
       "mode": "100644",
-      "sha256": "719c13d7dd11d8d1665e16af9120b2fe10c5ecd5b896418840b8f6fe7141e2bc",
+      "sha256": "c3588248b86e6735d3f4f46886fcd9199c17a38c10d19d7ddbc108aeccdc9f86",
       "site": "relative runtime import from the shared gate bootstrap"
     },
     "genesis/orchestrator/gate-fence-scope.mjs": {
       "mode": "100644",
-      "sha256": "8a86007158e110d0e33bf8d806d4fc43d74f5566ff53d34c6413d3bebba411ce",
+      "sha256": "c2f261d18dd5c4371f8270f1e707d4675c241de3b7c7c98846379a384cae18a5",
       "site": "relative runtime import from the shared gate bootstrap"
     },
     "genesis/orchestrator/gate-governance-paths.mjs": {
@@ -238,6 +243,11 @@
       "sha256": "57cd7153327d6c374858708642b14f3556cefee0c9525a03652b26871bee4277",
       "site": "literal live-stop and cost imports, and the default berth path at 860"
     },
+    "genesis/orchestrator/gate-late-news.mjs": {
+      "mode": "100644",
+      "sha256": "7379b1fee0348f748745b599cab4932a57e7e11066939e723a33df080d6ac5cd",
+      "site": "relative runtime import from the shared gate bootstrap"
+    },
     "genesis/orchestrator/gate-live.mjs": {
       "mode": "100644",
       "sha256": "9d339cc8dd81a75252ca98069eded09f4eb6149b63716dca3cb3b0f3e1a8e9b0",
@@ -252,6 +262,11 @@
       "mode": "100644",
       "sha256": "a344093c7fd3d7b0f92da3b4134156cd9aa70a5cee4ed374fb8823310cf6f600",
       "site": "literal fleet, document, station-tick and station-check imports; registry, attested list and policy data; the confinement probe of a carried measurement"
+    },
+    "genesis/orchestrator/gate-push-record.mjs": {
+      "mode": "100644",
+      "sha256": "0295dc8e3918e7d1bb58eca3cc4ab49b488c3527f83944bb49255cdf97d9c840",
+      "site": "relative runtime import from the shared gate bootstrap"
     },
     "genesis/orchestrator/gate-python-reads.mjs": {
       "mode": "100644",
@@ -285,7 +300,7 @@
     },
     "genesis/orchestrator/gate-recipe-key.mjs": {
       "mode": "100644",
-      "sha256": "21bd3c6f40282be8c6c982d3859c590ffc185918e2ea35197f2ce9406b14a0f5",
+      "sha256": "4d9ff98403a80e2707a3fc313decbf2f3567ec70d39f9f271412e21065aeef60",
       "site": "typed recipe handoff; per-recipe programs are independently inventoried"
     },
     "genesis/orchestrator/gate-recipe-select.mjs": {
@@ -295,7 +310,7 @@
     },
     "genesis/orchestrator/gate-runner.mjs": {
       "mode": "100755",
-      "sha256": "7f3c85b73cb27c0cb4172009c9d3989aedf958dbbec28629892ca25ffdf16ae3",
+      "sha256": "5b85e394cb3c77645bfb11751a4855b34ff9f58512fca85adfa07518c304000f",
       "site": "typed gate dispatch, tap, pool source at 756, style runner and measures"
     },
     "genesis/orchestrator/gate-rust-style-once.mjs": {
