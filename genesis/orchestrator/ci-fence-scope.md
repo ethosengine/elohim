@@ -73,8 +73,8 @@ both halves of each inventory resolved, each with its digest. A certified path t
 in the push's own range, and in the range since the row was made.
 
 **An admission is named `proposed-admit`.** The shadow compares the recipe half of the machinery. Ruling 2 of 26 December
-makes that the definition: a gate's own machinery is only the programs its recipe runs. The name stays, because no green
-is reused for it: turning the rule on is not ruled.
+makes that the definition: a gate's own machinery is only the programs its recipe runs. The name stays, because the
+shadow lets nothing in: turning the rule on is not ruled.
 
 **Only a finished refusal tries the next row.** The next row is tried when a row is refused by its mint (an absent
 commit, the range, the class, the machinery digest) or as an untyped row under crossing code. Every other refusal
@@ -248,7 +248,7 @@ back after it. What it reads, cuts or spends is not there for a later gate's dec
 
 ## The live rule: what the hook does
 
-Off by default, and no gate can take a green by it yet: this is the hook's half, which must stand first.
+Off by default, and the steward decides whether it is switched on.
 
 **It takes two keys.** The pusher sets `GATE_FENCE_SCOPE=on`, and the pool policy at the destination tip has
 `fence_scope.mode` as `prove` or `on`. A push cannot turn the second key itself, because the candidate's policy is not
@@ -285,8 +285,31 @@ The stop for a judge file was ruled on 27 December: a full run would itself be m
 **A proving push** has `prove` at the destination. Each reuse of it is run in full afterwards, and the hook prints
 `fence proof: match` or `fence proof: different` for each. One `different` is a red.
 
-An armed push writes no confirmation row, so it does not count toward CD-fence-scope. A judge file that is changed and
+An armed push writes no confirmation row, and a gate that the live rule read says `mode=live` in its row. Either keeps
+the push from counting toward CD-fence-scope. A judge file that is changed and
 changed back between the two asks is still not seen.
+
+## The live rule: what a gate does
+
+In an armed push, a gate that today's fence alone keeps from a sibling's green makes one reading, the same one as the
+shadow's. A `proposed admit` lets in that one row, and every other check of today is made again with it. So dirt, a red of
+any device, an open conflict or the selector still runs the gate.
+
+- The runner checks for itself what it can: `GATE_FENCE_SCOPE=on`, `GATE_CONFLICTS=on`, the first line of the push record
+  for this commit and tip, and the policy at the destination tip.
+- The gate writes `admitted` with its basis into the push record first. If it cannot, it runs.
+- It asks only where the sibling's own run took 60 s or more, and never beside a typed row.
+- A reading has 30 s of its own. One that lets nothing in writes `asked` with its time. Once these pass 60 s in a push, no
+  more readings are made, and what was let in stands.
+- A reading that runs out of time makes its own gate run and no other one, as ruled on 27 December. So does a device head
+  that moved after the rows were read.
+- A read that failed, or answers that contradict each other, writes `unread`. Then no later gate is let in, and the hook
+  runs the earlier ones in full. A failed read of the siblings' rows and a fence that names no path count as well. If the
+  word cannot be written, the gate removes the record, and the hook then runs every gate in full.
+- In a proving push each reuse, of an own green too, writes `prove` in place of `reused` or `admitted`, or the gate runs.
+
+What the gate says and records has `fence-scope (live)` and `mode=live` where the shadow has `fence-scope (shadow)`. Where
+the live rule made no reading, the shadow reads as before.
 
 ## Late news about a reused green
 
@@ -332,7 +355,7 @@ The steward authorized shadow observation through the existing native admission
 call. The runner uses the hook destination, the installed peer reader and its
 release record, and the candidate and mint inventories. It asks the same reader
 for admission after the paid decision. A separate push budget limits these
-observations. Set `GATE_FENCE_SCOPE=off` to omit them. No mode enforces them.
+observations. Set `GATE_FENCE_SCOPE=off` to omit them. The shadow enforces nothing.
 
 Keep Fence-scope as the plan target. Before retiring CD-fence-scope, preserve
 its ten-landing comparison requirement. Neither the candidate-hosted classifier

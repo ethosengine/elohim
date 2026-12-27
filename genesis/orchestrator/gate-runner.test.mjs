@@ -1,4 +1,4 @@
-import { gateEvidence, gateKeyMaterial, gateKeyMaterials, recordEvidence, rustcHash } from './gate-evidence.mjs';
+import { clearSiblingGovernanceCache, gateEvidence, gateKeyMaterial, gateKeyMaterials, recordEvidence, rustcHash } from './gate-evidence.mjs';
 import { storeOf } from './device-epr.mjs';
 import { openRun, readRun } from './gate-live.mjs';
 import { after, describe, test } from 'node:test';
@@ -3372,7 +3372,7 @@ function gradeFixture(t, { sources = ['fixture/**'], cargo = null, name = 'fixtu
     grade = 'shadow', fence = 'off', evidence = 'off', budget = null, changed = ['fixture/test.rs'],
     local = [], siblings = [], ci = null, flowLog = '', flowError = null, gateExit = 0, modes = {},
     env = {}, acceptEvidence = false, detachedSpawn, verifyJenkinsExecution, fenceInventoryAt,
-    onSpawn = () => {}, answer = () => null, afterRun = null, stopped = null, replaced = false, mergeBase = null, selected = null, unanswered = false, unnamed = null, arriving = [], ask = null,
+    onSpawn = () => {}, answer = () => null, afterRun = null, stopped = null, replaced = false, mergeBase = null, selected = null, unanswered = false, unnamed = null, arriving = [], ask = null, tableSeconds = 2,
   } = {}) => {
     const calls = [];
     const rows = [];
@@ -3453,7 +3453,7 @@ function gradeFixture(t, { sources = ['fixture/**'], cargo = null, name = 'fixtu
       if (command === 'git' && args[0] === 'cat-file') return ok(args[1] === '--batch-check' ? `${options.input.trim()} commit 1\n` : 'commit');
       if (command === 'git' && args[0] === 'show') {
         if (args[1] === `${base}:${FENCE_SCOPE_TABLE}`) {
-          clockNs += 2_000_000_000n;
+          clockNs += BigInt(tableSeconds) * 1_000_000_000n;
           return ok(JSON.stringify({
             version: 2,
             judge: { globs: ['genesis/orchestrator/**'], except: [] },
@@ -5296,6 +5296,205 @@ test('a gate that reuses a sibling green writes down what it knew before it says
   // Off is as before: no line, and the same words and programs.
   const off = push({ GATE_CONFLICTS: 'off' });
   assert.deepEqual([off.lines, off.output, off.calls], [[], plain.output, run({ ...scene, env: { HOME: root } }).calls]);
+});
+
+/** A push of dev that changed gate code, with the live rule armed and one sibling's green of 100 s. */
+function liveFixture(t) {
+  const fx = gradeFixture(t), { root, current, base } = fx;
+  for (const dir of ['.eprfs/status', '.git/landing', 'bfixture']) mkdirSync(resolve(root, dir), { recursive: true });
+  writeFileSync(resolve(root, '.eprfs/status/flows.jsonl'), '');
+  const reader = resolve(root, 'bfixture/epr'), record = resolve(root, 'push-record');
+  writeFileSync(resolve(root, 'current.json'), JSON.stringify({ cid: 'bfixture' }));
+  writeFileSync(reader, '', { mode: 0o755 });
+  writeFileSync(resolve(root, 'bfixture/record.json'), JSON.stringify({ cid: 'bfixture', tool: 'epr', sourceCommit: base, treeClean: true }));
+  const refs = `refs/heads/dev ${current} ${base}`, hand = fx.handed('bfixture');
+  const first = { v: 1, commit: current, ref: 'refs/heads/dev', tip: base, fence: true };
+  const line = (word, project, value) => `${word} ${project} ${JSON.stringify(value)}\n`;
+  const push = ({ mode = 'on', head = {}, before = '', env = {}, answer = () => null, siblings = [{ success: true, seconds: 100 }], lock = false, ...scene } = {}) => {
+    rmSync(record, { force: true });
+    writeFileSync(record, line('push', '-', { ...first, ...head }) + before, { mode: 0o600 });
+    if (lock) chmodSync(record, 0o400);
+    // Each push is a process of its own.
+    clearSiblingGovernanceCache();
+    clearRecipeKeyCache();
+    resetFenceScopeCache();
+    const policies = [];
+    const result = fx.run({
+      grade: 'off', evidence: 'reuse', fence: 'on', changed: ['genesis/orchestrator/suite-reads.json'], siblings,
+      fenceInventoryAt: () => ({ paths: [], programs: { paths: [], digest: 'same', lookupInventory: true, unresolved: [], unavailable: false },
+        bootstrap: { paths: [], digest: 'certified', unresolved: [], unavailable: false } }),
+      ...scene,
+      env: { HOME: root, EPR_STORE: root, EPR_BIN: reader, GATE_CONFLICTS: 'on', GATE_PUSH_RECORD: record, GATE_PUSH_REFS: refs, GATE_FENCE_REFS: refs, ...hand, ...env },
+      answer: (command, args) => {
+        if (command === 'git' && args[0] === 'show' && args[1].endsWith(':genesis/agentic/pool-policy.json')) {
+          policies.push(args[1].split(':')[0]);
+          return mode === null ? { status: 128, stdout: '', stderr: '' } : { status: 0, stdout: JSON.stringify({ fence_scope: { mode } }), stderr: '' };
+        }
+        return answer(command, args);
+      },
+    });
+    const lines = (existsSync(record) ? readFileSync(record, 'utf8') : 'gone').split('\n').slice(1).filter(Boolean).map(text => parsePushRecord(text).lines[0]).slice(before.split('\n').length - 1);
+    return { ...result, policies, lines, words: lines.map(({ word }) => word), kept: existsSync(record), live: result.output.split('\n').filter(text => / fence-scope \(live\)/.test(text)) };
+  };
+  return { ...fx, push, line, hand };
+}
+const DOCS = ['docs/readme.md'];
+
+test('with both keys and the hook\'s word, a gate takes a sibling\'s green over a change of gate code', t => {
+  const { push, base, current, hand, sibling, handed } = liveFixture(t);
+  const admitted = push();
+  assert.deepEqual([admitted.reused, admitted.gateRuns, admitted.words, admitted.policies], [true, 0, ['admitted'], [base]], admitted.output);
+  const { value } = admitted.lines[0];
+  assert.deepEqual([value.rule, value.project, value.commit, value.row.device, value.row.seconds, value.fence],
+    ['fence', 'fixture', current, sibling, 100, { nativeSha256: hand.GATE_FENCE_ANSWER_SHA256, reader: 'bfixture' }]);
+  assert.match(admitted.output, /fence-scope \(live\): proposed admit \(K: [^\n]*\n[^]*reused: green [^\n]*, let in by the live fence rule\n/);
+  // One reading for the gate, recorded as the live rule's, and one question for the row's admission.
+  assert.equal(admitted.fenceRows.length, 1);
+  assert.match(admitted.fenceRows[0].step, /^fixture:fence-scope:proposed-admit:.*;mode=live$/);
+  assert.deepEqual([admitted.fenceLines, admitted.calls.filter(({ args }) => args[2] === 'admit-verdict').length], [[], 1]);
+  assert.equal(push({ env: { GATE_CARRY_ADMIT: 'on' } }).calls.filter(({ args }) => args[2] === 'admit-verdict').length, 1);
+  // Under crossing code the basis names the signed note, its signer and the roster row.
+  const peer = 'elohim/eprfs/eprfs-peer/src/lib.rs', signer = `ed01${'cd'.repeat(32)}`;
+  const crossed = push({ changed: [peer], env: handed('bfixture', { substrate: [peer] }), siblings: [{ success: true, seconds: 100, signedBuild: {
+    note: 'bafyreinote', signer, signerBinding: 'self-named', signerRead: { answer: 'one-device', device: sibling, rowCid: 'bafyreirow' }, builtAt: 'x', durationMs: 1 } }] });
+  assert.deepEqual([crossed.words, crossed.lines[0].value.fence.note, crossed.lines[0].value.fence.signer, crossed.lines[0].value.fence.rosterRow],
+    [['admitted'], 'bafyreinote', signer, 'bafyreirow'], crossed.output);
+  // A push without a governance path has an ordinary reuse, as before.
+  const plain = push({ changed: DOCS });
+  assert.deepEqual([plain.reused, plain.words, plain.lines[0].value.rule, plain.live], [true, ['reused'], 'ordinary', []]);
+  // The second of two greens is the one the reading takes: the first was made with other programs.
+  const two = push({ siblings: [{ success: true, seconds: 100, commit: base }, { success: true, seconds: 200 }],
+    fenceInventoryAt: (_root, id) => ({ paths: [], programs: { paths: [], digest: id === base ? 'other' : 'same', lookupInventory: true, unresolved: [], unavailable: false },
+      bootstrap: { paths: [], digest: 'certified', unresolved: [], unavailable: false } }) });
+  assert.deepEqual([two.words, two.lines[0]?.value.row.seconds], [['admitted'], 200], two.output);
+});
+
+test('the live rule is not armed without each of its keys, and the gate does what the shadow does', t => {
+  const { push, current, base, root } = liveFixture(t);
+  // The candidate's own policy is not asked.
+  writeFileSync(resolve(root, 'genesis/agentic/pool-policy.json'), JSON.stringify({ gate_reuse: { projects: ['fixture'] }, fence_scope: { mode: 'on' } }));
+  const seen = result => [result.status, result.output, result.calls.map(({ command, args }) => [command, ...args]), result.rows.map(row => [row.step, row.outcome, row.status]), result.lines];
+  const shadow = push({ fence: 'shadow', head: { fence: false } });
+  assert.deepEqual([shadow.reused, shadow.gateRuns, shadow.words, shadow.policies], [false, 1, [], []]);
+  assert.match(shadow.fenceLines[0], /proposed admit/);
+  for (const [name, scene] of Object.entries({
+    'the hook did not arm': { head: { fence: false } }, 'another commit': { head: { commit: base } }, 'another tip': { head: { tip: current } },
+    'the word is no boolean': { head: { fence: 'true' } }, 'the variable is shadow': { fence: 'shadow' }, 'the variable is ON': { fence: 'ON' },
+  })) assert.deepEqual(seen(push(scene)), seen(shadow), name);
+  for (const [name, env] of Object.entries({
+    'conflicts only in shadow': { GATE_CONFLICTS: 'shadow' }, 'conflicts off': { GATE_CONFLICTS: 'off' }, 'no record': { GATE_PUSH_RECORD: '' }, 'the record is gone': { GATE_PUSH_RECORD: resolve(root, 'none') },
+    'not of dev': { GATE_FENCE_REFS: `refs/heads/feat ${current} ${base}` }, 'two branches': { GATE_FENCE_REFS: `refs/heads/dev ${current} ${base}\nrefs/heads/x ${current} ${base}` },
+  })) {
+    const result = push({ env });
+    assert.deepEqual([result.reused, result.gateRuns, result.words, result.live, result.policies], [false, 1, [], [], []], name);
+  }
+  // The hook says that it armed the rule, and the destination's policy does not say so: that read has failed.
+  for (const mode of [null, 'off', 'shadow', '']) {
+    const result = push({ mode });
+    assert.deepEqual([result.reused, result.gateRuns, result.words], [false, 1, ['unread']], String(mode));
+  }
+});
+
+test('a failed read ends the live rule for the push, and time ends it for one gate', t => {
+  const { push, line, root } = liveFixture(t);
+  const failing = said => ({ answer: (command, args) => (command === 'git' && args[0] === 'cat-file' && args[1] === '--batch-check' ? said : null) });
+  const timeout = Object.assign(new Error('spawnSync git ETIMEDOUT'), { code: 'ETIMEDOUT' });
+  const failed = {
+    'a program that fails': failing({ status: 128, stdout: '', stderr: '' }),
+    'a program that is killed': failing({ status: null, signal: 'SIGKILL', stdout: '', stderr: '' }),
+    'no word of the sibling\'s rows': { siblings: null },
+    'a fence that names no path': { mergeBase: () => ({ status: 128, stdout: '', stderr: '' }) },
+    'a native answer that is damaged': { env: { GATE_FENCE_ANSWER_SHA256: '0'.repeat(64) } },
+    'two readings that contradict': { changed: ['genesis/orchestrator/suite-reads.json', 'genesis/orchestrator/gate-evidence.mjs'] },
+    'a throw': { fenceInventoryAt: () => { throw new Error('broken'); } },
+  };
+  for (const [name, scene] of Object.entries(failed)) {
+    const result = push(scene);
+    assert.deepEqual([result.reused, result.gateRuns, result.words, typeof result.lines[0]?.value.why], [false, 1, ['unread'], 'string'], `${name}: ${result.output}`);
+    assert.match(result.output, /fence-scope \(live\): a read failed \([^\n]*\); no gate of this push stands in by the live rule\n/, name);
+  }
+  // Where that word cannot be written, the record goes: the hook then runs every gate.
+  const mute = push({ lock: true, siblings: null });
+  assert.deepEqual([mute.reused, mute.kept, push({ lock: true }).kept], [false, false, true]);
+  // A gate after it is not asked about, though it would be let in.
+  const after = push({ before: line('admitted', 'one', {}) + line('unread', 'two', { why: 'x' }) });
+  assert.deepEqual([after.reused, after.words, after.live], [false, [], []]);
+  assert.deepEqual(push({ before: 'admitted one {"cu\n' }).words, [], 'a damaged record is no word that all was read');
+
+  // Time: this gate runs, and the rule stands for the next one.
+  const slow = push({ tableSeconds: 31 });
+  assert.deepEqual([slow.reused, slow.gateRuns, slow.words, slow.lines[0].value.ms >= 31_000], [false, 1, ['asked'], true], slow.output);
+  assert.match(slow.live[0], /unobserved: budget \(/);
+  const cut = push(failing({ status: null, signal: 'SIGKILL', stdout: '', stderr: '', error: timeout }));
+  assert.deepEqual([cut.reused, cut.gateRuns, cut.words], [false, 1, ['asked']], cut.output);
+  assert.deepEqual(push({ before: line('asked', 'one', { ms: 31_000 }) }).words, ['admitted']);
+  // Its bound is its own: the shadow's 15 s for all gates are no part of it.
+  assert.deepEqual(push({ tableSeconds: 29 }).words, ['admitted']);
+  // A read that failed is one, also where the time ran out after it.
+  const both = push({ answer: (_command, args) => (args[0] === 'broken' ? { status: 128, stdout: '', stderr: '' } : null),
+    fenceInventoryAt: (_root, _id, _recipe, options) => { options.spawn('git', ['broken']); throw Object.assign(new Error('late'), { code: 'EBUDGET' }); } });
+  assert.deepEqual(both.words, ['unread'], both.output);
+
+  // The device head moved: a finished no, for this gate alone.
+  mkdirSync(resolve(root, 'bmoved'));
+  writeFileSync(resolve(root, 'bmoved/epr'), '', { mode: 0o755 });
+  writeFileSync(resolve(root, 'bmoved/record.json'), JSON.stringify({ cid: 'bmoved', tool: 'epr', sourceCommit: 'b'.repeat(40), treeClean: true }));
+  const moved = push({ onSpawn: (_command, args) => { if (args[1] === 'verdicts') writeFileSync(resolve(root, 'current.json'), JSON.stringify({ cid: 'bmoved' })); } });
+  assert.deepEqual([moved.reused, moved.words], [false, ['asked']], moved.output);
+  assert.match(moved.fenceRows[0].step, /:would-refuse:none:step=reader;/);
+  // A release record that cannot be read says nothing of a move.
+  writeFileSync(resolve(root, 'current.json'), JSON.stringify({ cid: 'bfixture' }));
+  rmSync(resolve(root, 'bfixture/record.json'));
+  assert.deepEqual(push().words, ['unread']);
+});
+
+test('the live rule asks only where a yes saves more than it costs', t => {
+  const { push, line, base } = liveFixture(t);
+  const untouched = (scene, name) => {
+    const result = push(scene);
+    assert.deepEqual([result.reused, result.gateRuns, result.words, result.live], [false, 1, [], []], `${name}: ${result.output}`);
+  };
+  untouched({ siblings: [{ success: true, seconds: 59.9 }] }, 'a short run');
+  untouched({ before: line('asked', 'one', { ms: 40_000 }) + line('asked', 'two', { ms: 20_000 }) }, 'a minute was spent for nothing');
+  assert.deepEqual(push({ before: line('asked', 'one', { ms: 59_999 }) }).words, ['admitted']);
+  // The long run is refused for its programs, and the short one that the reading takes is not worth it.
+  const short = push({ siblings: [{ success: true, seconds: 100, commit: base }, { success: true, seconds: 5 }],
+    fenceInventoryAt: (_root, id) => ({ paths: [], programs: { paths: [], digest: id === base ? 'other' : 'same', lookupInventory: true, unresolved: [], unavailable: false },
+      bootstrap: { paths: [], digest: 'certified', unresolved: [], unavailable: false } }) });
+  assert.deepEqual([short.reused, short.words], [false, ['asked']], short.output);
+  // A reading that ends in a no writes its time down.
+  const no = push({ replaced: true });
+  assert.deepEqual([no.reused, no.words, no.lines[0]?.value.ms >= 2000], [false, ['asked'], true], no.output);
+  assert.equal(no.gateSeconds, push({ fence: 'off' }).gateSeconds, 'the reading is no part of the gate\'s own time');
+  // A typed row needs a prepared Task, and an unsigned green beside it is not taken in its place.
+  for (const typed of [{ derivation: { basis: 'computed' } }, { derivationRefused: 'held: note epoch 4' }, { derivationRefused: 'signature-invalid' }]) {
+    untouched({ siblings: [{ success: true, seconds: 100, ...typed }, { success: true, seconds: 100 }] }, JSON.stringify(typed));
+  }
+  // Dirt, a red, or a green of this workspace that was refused: no reading is made.
+  untouched({ answer: (command, args) => (command === 'git' && args[0] === 'status' ? { status: 0, stdout: ' M fixture/justfile\n', stderr: '' } : null) }, 'dirty inputs');
+  untouched({ local: [{ success: false }] }, 'a red of this workspace');
+  untouched({ siblings: [{ success: true, seconds: 100 }, { success: false }] }, 'a sibling\'s red');
+  assert.deepEqual([push({ local: [{ success: true }] }).reused, push({ local: [{ success: true }] }).words], [true, []], 'an own green stands as before');
+});
+
+test('a green the live rule lets in, and each green of a proving push, is written down or the gate runs', t => {
+  const { push } = liveFixture(t);
+  const lost = push({ lock: true });
+  assert.deepEqual([lost.reused, lost.gateRuns, lost.words], [false, 1, []], lost.output);
+  assert.match(lost.output, /not reused: its basis is not in the push record \(EACCES/);
+  // An ordinary reuse stands without its line, as before.
+  assert.equal(push({ lock: true, changed: DOCS }).reused, true);
+
+  const own = { siblings: [], local: [{ success: true, buildDurationMs: 7000 }] };
+  for (const [name, scene, rule, device] of [['let in', {}, 'fence', true], ['ordinary', { changed: DOCS }, 'ordinary', true], ['own', own, 'ordinary', false]]) {
+    const proved = push({ mode: 'prove', ...scene });
+    assert.deepEqual([proved.reused, proved.words], [true, ['prove']], `${name}: ${proved.output}`);
+    const { value } = proved.lines[0];
+    assert.deepEqual([value.rule, value.row.device !== null, value.row.success], [rule, device, true], name);
+    if (!device) assert.equal(value.row.seconds, 7);
+    assert.equal(push({ mode: 'prove', lock: true, ...scene }).gateRuns, 1, `${name}: unwritten`);
+  }
+  assert.deepEqual(push(own).words, [], 'outside a proving push an own green writes nothing');
 });
 
 test('a gate says what is open against a reuse of its own project, and only when that is switched on', t => {

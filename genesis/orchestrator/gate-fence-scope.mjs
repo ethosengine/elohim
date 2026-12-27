@@ -1,7 +1,6 @@
-// Fence-scope is a reading beside the existing sibling-governance fence. It never supplies a
-// candidate or changes a decision. Push readings pin the table and the bootstrap declaration to
-// the remote tip. Enforcement would also require a reconciled ledger of skipped and interrupted
-// observations.
+// Fence-scope is a reading beside the existing sibling-governance fence. It decides nothing itself: the
+// shadow records it, and the live rule (GATE_FENCE_SCOPE=on, armed by the hook) lets gate-runner.mjs
+// take a green by it. Push readings pin the table and the bootstrap declaration to the remote tip.
 //
 // Every module here runs from the pushed checkout, so a push could change its own judge. The reading
 // therefore rests on the native check (gate-fence-answer.mjs), which runs from the device's landed epr:
@@ -25,7 +24,7 @@ export const FENCE_SCOPE_DESTINATION = 'origin/dev';
 /** The cause when no native answer was handed over at all, as for a gate run by hand. */
 export const NO_NATIVE_ANSWER = 'no native answer';
 
-/** `GATE_FENCE_SCOPE=shadow|off`, default shadow. There is deliberately no `on`. */
+/** `GATE_FENCE_SCOPE=shadow|off`, default shadow. `on` reads as shadow here; the live rule is fenceLive (gate-runner.mjs). */
 export function fenceScopeMode(env = process.env) {
   return env?.GATE_FENCE_SCOPE === 'off' ? 'off' : 'shadow';
 }
@@ -217,14 +216,14 @@ const PREFIX = { DEC: 'shared judge', VERIFIER: 'verifier code', GRANT: 'grant p
  * compares is in the ledger row (fenceScopeStep). A path here is text from the push, so no control,
  * format or line-breaking character of it is printed as itself.
  */
-export function fenceScopeLine(project, { answer, reason, why, told }) {
+export function fenceScopeLine(project, { answer, reason, why, told, mode = 'shadow' }) {
   // `told`: the hook has printed why there is no native answer, once for the push.
   if (answer === 'not-applicable' || told) return '';
   const said = answer === 'proposed-admit' ? `proposed admit (${why})`
     : answer === 'would-refuse' ? `would refuse: ${reason}` : `unobserved: ${reason}`;
   const shown = (said.length > 240 ? `${said.slice(0, 240)}...` : said)
     .replace(/[\p{C}\p{Zl}\p{Zp}]/gu, char => `\\u{${char.codePointAt(0).toString(16)}}`);
-  return `[gate] ${project} fence-scope (shadow): ${shown}\n`;
+  return `[gate] ${project} fence-scope (${mode}): ${shown}\n`;
 }
 
 /**
@@ -281,7 +280,7 @@ const encoded = value => encodeURIComponent(String(value).toWellFormed());
  * The native gate-reading ledger refuses fields it does not know (epr-cli flow/reading.rs), so the
  * whole answer is in the row's free-text `step`: answer, deciding paths, then `name=value` pairs
  * for the deciding step, T, b, c, the row's own commit, the reader release and its source commit,
- * the native answer, and the signed build note an admission rests on. Every value is percent-encoded. `row(step)` is the
+ * the native answer, the signed build note an admission rests on, and `mode=live` for a reading of the live rule. Every value is percent-encoded. `row(step)` is the
  * serialized row the step goes into: the pairs are always kept, then as many paths as fit that row in
  * FENCE_ROW_BYTES, then `+<count>` for the rest.
  */
@@ -289,7 +288,7 @@ export function fenceScopeStep(project, reading, row = step => step) {
   const answer = reading.answer;
   const fields = { step: reading.step, T: reading.tip, b: reading.base, c: reading.head, mint: reading.mint,
     reader: reading.reader, source: reading.source, native: reading.native,
-    why: /^(?:unobserved$|read$|range$|native-)/.test(reading.step) ? reading.reason : null, note: reading.note };
+    why: /^(?:unobserved$|read$|range$|native-)/.test(reading.step) ? reading.reason : null, note: reading.note, mode: reading.mode };
   const pairs = Object.entries(fields).filter(([, value]) => value)
     .map(([name, value]) => `${name}=${encoded(value)}`).join(';');
   const step = listed => `${project}:fence-scope:${answer}:${listed.join(',') || 'none'}:${pairs}`;
@@ -406,7 +405,8 @@ export function withoutPaths(text, drop) {
  * machinery (ruling 2 of 2026-12-26). An admission is `proposed-admit` because nothing reuses a green for it.
  *
  * A read that failed is no refusal of one row (design 2.2 step 6): once `unread` holds its cause, this
- * reading admits nothing and every refusal of it is of step `read`. After the destination is read, any
+ * reading admits nothing and every refusal of it is of step `read`. `failed(cut)` is told of each such read, and
+ * `cut` says that only time ended it. After the destination is read, any
  * non-zero exit is such a failure, whatever the helper that asked makes of it. A healthy reading has
  * none (0 in 3373 reads over 65 gates, 2026-12-23) but the admission reader's 1, which is its no.
  *
@@ -428,11 +428,16 @@ export function withoutPaths(text, drop) {
  */
 export function pushFenceReading({ root, env, spawn, head, project, key, inputs, candidates, recipe = null,
   reader, inventory, ordinary, ranges: fenced, eligible, admit, binding, noted, held, rewritten, versionLost,
-  native = () => ({ why: NO_NATIVE_ANSWER }), live = false }) {
-  const at = { head, tip: pushDestination(env.GATE_FENCE_REFS, head), reader: reader?.cid, source: reader?.commit };
+  native = () => ({ why: NO_NATIVE_ANSWER }), live = false, failed = () => {} }) {
+  const at = { head, tip: pushDestination(env.GATE_FENCE_REFS, head), reader: reader?.cid, source: reader?.commit, ...(live ? { mode: 'live' } : {}) };
   let unread = null;
+  // What follows from a read that failed before is told no second time.
+  const lose = why => {
+    if (!unread) failed(false);
+    return (unread ??= why);
+  };
   let strict = false;
-  const lost = () => (unread ??= versionLost() ? 'just --version' : null);
+  const lost = () => unread ?? (versionLost() ? lose('just --version') : null);
   const refuse = (step, reason, paths = [], extra = {}) => ({ answer: 'would-refuse',
     ...(lost() ? { step: 'read', reason: `a read did not finish: ${unread}`.slice(0, 300) } : { step, reason }), paths, ...at, ...extra });
   const unobserved = (reason, extra = {}) => ({ answer: 'unobserved', step: 'unobserved', reason: reason.slice(0, 300), paths: [], ...at, ...extra });
@@ -462,7 +467,7 @@ export function pushFenceReading({ root, env, spawn, head, project, key, inputs,
     if (!answers.has(question)) {
       const answer = spawn(command, args, options);
       if (command === 'git' && args[0] === 'ls-tree' && answer?.status === 0 && !wholeListing(args, answer.stdout)) {
-        unread ??= 'git ls-tree (listing cut, malformed or naming a path twice)';
+        lose('git ls-tree (listing cut, malformed or naming a path twice)');
       }
       answers.set(question, answer);
     }
@@ -471,6 +476,7 @@ export function pushFenceReading({ root, env, spawn, head, project, key, inputs,
   const told = (command, args, answer) => {
     const no = args[0] === 'flow' && args[1] === 'carry' && args[2] === 'admit-verdict' && answer?.status === 1;
     if (!answer || answer.error || answer.signal || (strict && answer.status !== 0 && !no)) {
+      failed(answer?.error?.code === 'EBUDGET');
       unread ??= `${posix.basename(command)} ${args[0]} (${answer?.error?.message ?? answer?.signal ?? `exit ${answer?.status}`})`;
     }
     return answer;
@@ -500,10 +506,10 @@ export function pushFenceReading({ root, env, spawn, head, project, key, inputs,
   const changes = (a, b) => {
     const { status, stdout: text } = read('git', ['diff', '--raw', '--no-abbrev', '--no-renames', '--ignore-submodules=none', '-z', a, b],
       { cwd: root, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
-    if (status === 0 && text.includes('\uFFFD')) return { why: unread ??= 'git diff (changed path undecodable)' };
+    if (status === 0 && text.includes('\uFFFD')) return { why: lose('git diff (changed path undecodable)') };
     const modes = status === 0 && text.split('\0').every((field, i, all) => i % 2 || i === all.length - 1 || RAW_RECORD.test(field)) ? rawModes(text) : null;
-    if (!modes) return { why: unread ??= `range ${a}..${b} unavailable` };
-    if (Object.keys(modes).length !== text.split('\0').length >> 1) return { why: unread ??= 'git diff (changed path listed twice)' };
+    if (!modes) return { why: lose(`range ${a}..${b} unavailable`) };
+    if (Object.keys(modes).length !== text.split('\0').length >> 1) return { why: lose('git diff (changed path listed twice)') };
     ranges.set(`${a} ${b}`, { names: Object.keys(modes), text });
     return { modes };
   };
@@ -522,7 +528,7 @@ export function pushFenceReading({ root, env, spawn, head, project, key, inputs,
       const stdout = known.names.map(name => `${name}\n`).join('');
       if (stdout.length <= (1024 - 64) * 1024 && !known.names.some(name => /[^ -~]|["\\]/.test(name))) return { status: 0, stdout, stderr: '' };
     }
-    unread ??= 'git diff (a range that has no full answer)';
+    lose('git diff (a range that has no full answer)');
     return { status: 1, stdout: '', stderr: '' };
   };
   const { modes, why: unclassable } = changes(at.base, head);
@@ -625,7 +631,7 @@ export function pushFenceReading({ root, env, spawn, head, project, key, inputs,
     // Git answers `missing`, silently and with exit 0, only for an object it does not have.
     const kept = read('git', ['cat-file', '--batch-check'], { cwd: root, encoding: 'utf8', input: `${mint}\n` });
     if (kept.status !== 0 || kept.stderr || !(kept.stdout === `${mint} missing\n` || /^[0-9a-f]+ (?:blob|commit|tag|tree) [0-9]+\n$/.test(kept.stdout ?? ''))
-        || !kept.stdout.startsWith(`${mint} `)) unread ??= `cat-file ${mint}`;
+        || !kept.stdout.startsWith(`${mint} `)) lose(`cat-file ${mint}`);
     if (!kept.stdout?.startsWith(`${mint} commit `)) return no('mint', `minting commit unavailable ${mint}`);
     const diff = changes(mint, head);
     if (diff.why) return no('mint', `row minted across an unreadable range at ${mint}: ${diff.why}`);

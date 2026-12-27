@@ -794,7 +794,10 @@ test('a sibling\'s green stands in through decideReuse and by no other door', ()
   assert.deepEqual(doors(runner), ['module', 'decideReuse', 'readFence']);
   assert.deepEqual(doors(evidence), ['reusableHit'], 'the definition, and no caller beside it');
   assert.match(code(runner), /const hit = reusableHit\(aboutSibling, \{[^]*?\}\);\s*return !refused && hit\.row === row;/);
-  assert.match(code(runner), /const decision = decideReuse\(project, evidence, reuseContext,/);
+  assert.match(code(runner), /let decision = decideReuse\(project, evidence, reuseContext,/);
+  // The live rule: one place names a green that a reading let in, and today's checks have judged that row again.
+  assert.equal(code(runner).match(/via: 'fence'/g).length, 1);
+  assert.match(code(runner), /const hit = row && judged\(candidates, row\);\s*if \(hit\?\.reuse && hit\.row === row\) return \{ \.\.\.hit, via: 'fence' \};/);
   // Only reusableHit says that a sibling's row stands in.
   assert.equal(code(runner).match(/independence: 'sibling'/g), null);
   assert.equal(code(evidence).match(/reuse: true, row: \w+, independence: 'sibling'/g).length, 2);
@@ -822,6 +825,75 @@ test('decideReuse refuses a sibling\'s green when governance changed, whatever t
     const refused = decide([SUITE_LIST], env);
     assert.deepEqual([refused.reuse, refused.why], [false, `governance-class change: ${SUITE_LIST}`]);
   }
+});
+
+test('a row that the live rule lets in still meets each of today\'s checks, alone', () => {
+  const context = { mode: 'reuse', enabled: true, selfId: 'self', selectorCheck: () => ({ ok: true }) };
+  const sibling = { device: 'did:key:z', project, closure: key, commit: head, success: true, seconds: 100, at: 'x' };
+  let checkout = 0;
+  const decide = ({ rows = [sibling], changed = [SUITE_LIST], selector = context.selectorCheck, conflicts = null, pick = found => found[0], verdicts = null, own = {}, gone = false } = {}) => {
+    const asked = [], lost = [];
+    const spawn = (command, args) => (command !== 'git' ? verdicts ?? { status: 0, stderr: '', stdout: JSON.stringify(rows) }
+      : { status: gone && args[0] === 'merge-base' ? 128 : 0, stderr: '', stdout: args[0] === 'merge-base' ? `${base}\n` : args[0] === 'diff' && args.includes('--raw') ? raw(changed)
+        : args[0] === 'diff' ? changed.map(path => `${path}\n`).join('') : args[0] === 'rev-parse' ? `${head}\n` : '' });
+    const said = decideReuse({ name: project, dir: 'fixture', run: { kind: 'just', recipe: 'gate' } }, { key, project, rows: [], unverifiable: [], dirty: false, ...own },
+      { ...context, selectorCheck: selector }, { root: `/live/${checkout += 1}`, env: { PATH: '', EPR_BIN: 'epr', GATE_CARRY_ADMIT: 'off', GATE_PUSH_REFS: refs }, spawn, conflicts,
+        fence: { failed: why => lost.push(why), row: found => { asked.push(found.length); return pick(found); } } });
+    return { said, asked: asked.length, lost };
+  };
+  const letIn = decide();
+  assert.deepEqual([letIn.said.reuse, letIn.said.via, letIn.said.independence, letIn.asked, letIn.lost], [true, 'fence', 'sibling', 1, []]);
+  // Two greens: the row that the reading named stands in, and never the other one.
+  const two = [{ ...sibling, commit: local }, sibling];
+  assert.equal(decide({ rows: two, pick: found => found[1] }).said.row.commit, head);
+  // The reading says yes and today's check says no.
+  const no = { ok: false, message: 'a selecting change' };
+  const cases = {
+    'the selector refuses the row': [{ selector: () => no }, 1, /a selecting change|governance-class/],
+    'the reading names a row that is not of this read': [{ pick: () => ({ ...sibling }) }, 1, /governance-class/],
+    'the reading names none': [{ pick: () => null }, 1, /governance-class/],
+    'a red beside it': [{ rows: [sibling, { ...sibling, success: false }] }, 0, /sibling verdict is red/],
+    'a conflict nobody answered': [{ conflicts: { mode: 'on', against: () => 'an open conflict', say: () => {} } }, 0, /^an open conflict$/],
+    'dirty inputs': [{ own: { dirty: true } }, 0, /governance-class/],
+    'an unknown tree': [{ own: { dirty: null } }, 0, /governance-class/],
+    'a red of this workspace': [{ own: { rows: [{ commit: head, attestation: { success: false, agentId: 'self', builtAt: '2026-01-01T00:00:00Z' } }] } }, 0, /governance-class/],
+    'an own green that is refused': [{ own: { rows: [{ commit: head, attestation: { success: true, agentId: 'self', builtAt: '2026-01-01T00:00:00Z' } }] } }, 0, /no signed commit/],
+  };
+  for (const [name, [scene, asked, why]] of Object.entries(cases)) {
+    const { said, asked: times, lost } = decide(scene);
+    assert.deepEqual([said.reuse, said.via, times, lost], [false, undefined, asked, []], name);
+    assert.match(said.why, why, name);
+  }
+  // Nothing to let in where today's fence lets the green stand.
+  assert.deepEqual([decide({ changed: ['docs/a.md'] }).asked, decide({ changed: ['docs/a.md'] }).said.via], [0, undefined]);
+  // A failed read is told, and no reading is made.
+  const blind = decide({ gone: true });
+  assert.deepEqual([blind.said.reuse, blind.asked, blind.lost.length], [false, 0, 1]);
+  assert.match(blind.lost[0], /unavailable/);
+  const deaf = decide({ verdicts: { status: 2, stdout: '', stderr: 'x' } });
+  assert.deepEqual([deaf.said.reuse, deaf.asked], [false, 0]);
+  assert.match(deaf.lost[0], /^sibling read \(/);
+});
+
+test('a reading tells its caller of each failed read, and whether only time ended it', () => {
+  const read = answer => {
+    const failed = [];
+    let reading;
+    try {
+      reading = push([SUITE_LIST], { live: true, failed: cut => failed.push(cut), candidates: [{ ...green, commit: mint }],
+        spawn: (_, args) => (args[0] === 'cat-file' ? answer : { status: 0, stdout: args[0] === 'show' ? (args[1].endsWith(FENCE_SCOPE_TABLE) ? TABLE_TEXT : DECLARATION_TEXT)
+          : args[0] === 'diff' ? raw([SUITE_LIST]) : args[0] === 'ls-tree' ? '' : args[1] === tip && args[2] === tip ? tip : base }) });
+    } catch (error) { reading = { step: error.message }; }
+    return [reading.step, failed];
+  };
+  const cut = Object.assign(new Error('cut'), { code: 'EBUDGET' });
+  assert.deepEqual(read({ status: null, stdout: '', error: cut }), ['read', [true]], 'what follows from the cut is no second failure');
+  assert.deepEqual(read({ status: 128, stdout: '' }), ['read', [false]]);
+  assert.deepEqual(read({ status: 0, stdout: 'x' }), ['read', [false]]);
+  assert.equal(push([SUITE_LIST], { live: true }).mode, 'live');
+  assert.ok(!('mode' in push([SUITE_LIST])));
+  assert.match(fenceScopeStep(project, push([SUITE_LIST], { live: true })), /;mode=live$/);
+  assert.match(fenceScopeLine(project, push([SUITE_LIST], { live: true })), /fence-scope \(live\): proposed admit/);
 });
 
 test('the shadow leaves decideReuse decision objects unchanged', () => {

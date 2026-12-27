@@ -1576,7 +1576,9 @@ export function reusableHit(evidence, {
 
   if (siblings.length === 0) {
     if (ownWhy != null) return { reuse: false, why: ownWhy };
-    if (governanceWhy) return { reuse: false, why: governanceWhy };
+    // `closedBy`: today's fence alone keeps the sibling's green out. Dirt or a red of this workspace would too.
+    const alone = evidence.dirty === false && !(evidence.rows || []).some(local => local.attestation?.success === false);
+    if (governanceWhy) return { reuse: false, why: governanceWhy, ...(alone ? { closedBy: 'governance' } : {}) };
     if (!row) return { reuse: false, why: 'no attestation for this closure yet' };
     if (row.attestation?.success !== true) return { reuse: false, why: 'newest attestation is red' };
     return { reuse: false, why: `signer ${String(row.attestation.agentId || 'unsigned').slice(0, 12)} is not this workspace` };

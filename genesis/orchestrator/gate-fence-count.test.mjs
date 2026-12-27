@@ -70,6 +70,7 @@ test('a push counts only when every gate was read and an admission was paid for'
     ...[{ mint: undefined }, { mint: 'x' }, { reader: undefined }, { source: undefined }].map(part =>
       ['no', /the admission of g does not name its row's commit and its reader/, [row('g', { ...admit, ...part }), again()]]),
     ['no', /h was not read/, [row('g', admit), row('h', admit, { status: 'grün' }), again()]],
+    ['no', /h was read by the live rule/, [row('g', admit), row('h', reading('proposed-admit', { mode: 'live' }), { outcome: 'reused' }), again()]],
     // A red under an admission is the failure the station looks for, also in a push that does not count.
     ['different', /g would have been admitted and its own run was red/, [row('g', admit, { status: 'red' }), row('h', reading('unobserved'))]],
   ];
