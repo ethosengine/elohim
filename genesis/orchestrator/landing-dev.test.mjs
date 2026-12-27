@@ -17,6 +17,27 @@ import { endAll, start, treeOf } from './landing-dev.mjs';
 const DEV = 'refs/heads/dev';
 const HELD = 'echo "[pre-push] Phase L: dev-integration claimed by this session already (renewed); it stays held after the push"';
 
+/**
+ * Changes the state file by what `how` answers for the state as it is then, or not at all for no answer. The test and
+ * its stand-ins write it from several processes: reading and writing are one step, or one would undo the other's change.
+ */
+function change(file, how) {
+  const [own, lock] = [`${file}.${process.pid}`, `${file}.lock`];
+  fs.writeFileSync(own, String(process.pid));
+  for (const end = Date.now() + 60_000; ;) {
+    try { fs.linkSync(own, lock); break; } catch (error) { if (error.code !== 'EEXIST') throw error; }
+    if (Date.now() > end) throw new Error('the state file stays locked');
+    // A stand-in can be ended while it holds the lock.
+    try { process.kill(Number(fs.readFileSync(lock, 'utf8')), 0); } catch (error) { if (error.code === 'ESRCH') fs.rmSync(lock, { force: true }); }
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
+  }
+  try {
+    const state = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : {};
+    const changes = how(state);
+    // By a new name, because the programs read it at any time.
+    if (changes) { fs.writeFileSync(`${own}.new`, JSON.stringify({ ...state, ...changes })); fs.renameSync(`${own}.new`, file); }
+  } finally { fs.rmSync(lock, { force: true }); fs.rmSync(own, { force: true }); }
+}
 /** One lease in a file, with berth's own words. `plan.berth` lists answers that come before the ordinary ones. */
 const BERTH = `
 const [verb, ...args] = process.argv.slice(2);
@@ -29,9 +50,11 @@ if (verb === 'session-show') { log('berth show'); if (state.slowShow) { save({ s
 if (verb === 'release') {
   if (state.vanished) { log('berth release'); end(0, 'dev-integration: was not held by me'); }
   if (state.keeps) { log('berth release'); end(1, 'berth: the store did not answer'); }
-  const mine = lease?.holder === 'me' && lease.claimed_at === Number(args[args.indexOf('--expected-claimed-at') + 1]);
   if (state.releaseRemoves) fs.rmSync(state.releaseRemoves, { recursive: true });
-  log('berth release'); if (mine) save({ lease: null }); end(0, 'dev-integration: ' + (mine ? 'released' : 'was not held') + ' by me');
+  log('berth release');
+  let mine;
+  change(file, ({ lease }) => { mine = lease?.holder === 'me' && lease.claimed_at === Number(args[args.indexOf('--expected-claimed-at') + 1]); return mine && { lease: null }; });
+  end(0, 'dev-integration: ' + (mine ? 'released' : 'was not held') + ' by me');
 }
 if (args.includes('--check')) { log('berth check'); if (state.slowCheck && process.cwd().endsWith('/tree')) { const wait = state.slowCheck; save({ slowCheck: state.slowAgain ?? 0, slowAgain: 0 }); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, wait); } if (state.checks?.length) { const [one, ...more] = state.checks; save({ checks: more }); end(...one); } if (state.jump === 'check') fs.writeFileSync(state.jumped, ''); end(state.silent ? 1 : 0, 'dev-integration: WAITING'); }
 log('berth claim');
@@ -44,11 +67,13 @@ if (state.slip && (!phase || fs.existsSync(phase))) {
   if (state.slipAfter) save({ slipAfter: state.slipAfter - 1 });
   else { lease = state.slip; save({ slip: null, lease }); }
 }
-if (args.includes('--expect')) {
+const unexpected = lease => {
+  if (!args.includes('--expect')) return null;
   const want = args[args.indexOf('--expect') + 1];
   const live = lease?.holder === 'me' && (lease.ttl_s == null || lease.since + lease.ttl_s > now) ? lease.claimed_at : null;
-  if (want === 'none' ? live !== null : Number(want) !== live) end(3, 'dev-integration: REFUSED — not the expected claim: expected ' + want + ', this session holds ' + (live ?? 'none') + '; nothing was changed');
-}
+  return (want === 'none' ? live !== null : Number(want) !== live) ? 'dev-integration: REFUSED — not the expected claim: expected ' + want + ', this session holds ' + (live ?? 'none') + '; nothing was changed' : null;
+};
+if (unexpected(lease)) end(3, unexpected(lease));
 if (lease && state.back === lease.claimed_at) end(3, 'dev-integration: REFUSED — unconfirmed — override on the record; did:key:z is back, and only a new claim could withdraw it: the expected claim is kept as it is');
 // A silent device is back: berth gives the lease back and claims it anew by itself.
 if (state.anew) { lease = { ...lease, claimed_at: state.anew }; save({ anew: null, lease }); end(0, 'dev-integration: claimed by me claimed_at=' + lease.claimed_at); }
@@ -59,10 +84,17 @@ if (state.stall) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, st
 if (state.failing) { save({ failing: state.failing - 1 }); end(state.failingAs[0], state.failingAs[1]); }
 if (lease && state.fenced === lease.claimed_at) end(3, 'dev-integration: REFUSED — self-demoted: no head from did:key:z within 570s');
 if (state.slowClaim && state.recorded) { fs.writeFileSync(state.slowClaim, ''); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1000); }
-if (lease && lease.holder !== 'me') end(3, 'dev-integration: REFUSED — held by ' + lease.holder + ' since T');
-const note = args.includes('--note') ? args[args.indexOf('--note') + 1] : lease?.note ?? null;
-const mine = { holder: 'me', note, claimed_at: lease?.claimed_at ?? Math.round(now * 1000) / 1000, since: now, ttl_s: 600 };
-save({ lease: mine });
+// The lease can have changed since this program began.
+let no, mine;
+change(file, state => {
+  lease = state.lease;
+  no = unexpected(lease) ?? (lease && lease.holder !== 'me' ? 'dev-integration: REFUSED — held by ' + lease.holder + ' since T' : null);
+  if (no) return null;
+  const note = args.includes('--note') ? args[args.indexOf('--note') + 1] : lease?.note ?? null;
+  mine = { holder: 'me', note, claimed_at: lease?.claimed_at ?? Math.round(now * 1000) / 1000, since: now, ttl_s: 600 };
+  return { lease: mine };
+});
+if (no) end(3, no);
 // The lease is written, and the answer comes late. The claim after that one can stall.
 if (state.late) { const wait = state.late; save({ late: 0, lateAt: now * 1000, stall: state.stallNext ?? 0 }); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, wait); }
 if (state.silent) end(3, 'dev-integration: REFUSED — unconfirmed: did:key:z last seen 9m ago — override on the record\\n  override_at_ms= claimed_at=' + mine.claimed_at);
@@ -160,13 +192,12 @@ function world(t) {
   git(['worktree', 'add', '-q', '--detach', tree, C], { cwd: root });
 
   const read = () => JSON.parse(readFileSync(file, 'utf8'));
-  // In one step, because the programs read it at any time.
-  const set = changes => { writeFileSync(`${file}.new`, JSON.stringify({ ...(existsSync(file) ? read() : {}), ...changes })); renameSync(`${file}.new`, file); };
+  const set = changes => change(file, () => changes);
   set({ forge });
   writeFileSync(log, '');
   const program = (path, text) => { writeFileSync(path, text); chmodSync(path, 0o755); };
-  const common = `#!${process.execPath}\nconst fs = require('node:fs');\nconst state = JSON.parse(fs.readFileSync('${file}', 'utf8'));\n`
-    + `const save = changes => { fs.writeFileSync('${file}.' + process.pid, JSON.stringify({ ...JSON.parse(fs.readFileSync('${file}', 'utf8')), ...changes })); fs.renameSync('${file}.' + process.pid, '${file}'); };\nconst log = text => fs.appendFileSync('${log}', text + '\\n');\n`;
+  const common = `#!${process.execPath}\nconst fs = require('node:fs');\nconst file = '${file}';\nconst state = JSON.parse(fs.readFileSync(file, 'utf8'));\n`
+    + `${change}\nconst save = changes => change(file, () => changes);\nconst log = text => fs.appendFileSync('${log}', text + '\\n');\n`;
   program(join(bin, 'berth'), common + BERTH);
   program(join(bin, 'epr'), common + EPR);
   const hook = (body = '', line = '[pre-push] a check') => {
@@ -187,14 +218,16 @@ function world(t) {
     child.stdout.on('data', text => { out += text; });
     child.stderr.on('data', text => { err += text; });
     const ended = new Promise(done => { child.on('close', done); });
-    await during?.(child);
+    // What waits for a word of a program that has ended would wait in vain.
+    const over = ended.then(() => pause(10_000, null, { ref: false })).then(() => { throw new Error(`the program ended while the test still waited: ${out}${err}`); });
+    await Promise.race([during?.(child), over]);
     const code = await ended;
     return { code, err, ...(out && JSON.parse(out)), log: readFileSync(log, 'utf8').trim().split('\n').filter(Boolean) };
   };
   const at = where => git(['rev-parse', DEV], { cwd: where }).trim();
   return { A, B, C, S, dir, root, tree, forge, bin, repo, log, hook, go, program, set, read, tips: () => [at(root), at(forge)], file, setForge: oid => git(['update-ref', DEV, oid], { cwd: forge }) };
 }
-const until = async (what, ms = 20_000) => { for (const end = Date.now() + ms; !what();) { assert.ok(Date.now() < end, 'waited in vain'); await pause(20); } };
+const until = async (what, ms = 60_000) => { for (const end = Date.now() + ms; !what();) { assert.ok(Date.now() < end, 'waited in vain'); await pause(20); } };
 /** Starts our own hook as the file does that brit is given. */
 const ours = (args, options) => spawn(process.execPath, [resolve(import.meta.dirname, 'landing-push.mjs'), ...args], options);
 /** Every program of this checkout, in one of its own. */
@@ -252,13 +285,13 @@ test('a lane that is lost while the hook runs ends the push, and is not claimed 
   for (const lease of [{ holder: 'you', claimed_at: 5 }, null]) {
     const { A, C, dir, go, hook, read, set, tips } = world(t);
     const began = join(dir, 'began');
-    hook(`: > '${began}'; exec sleep 20`);
+    hook(`: > '${began}'; exec sleep 60`);
     const start = Date.now();
-    const w = await go({ env: { BERTH_PREPUSH_TTL_S: '6' }, during: async () => { await until(() => existsSync(began)); set({ lease }); } });
+    const w = await go({ env: { BERTH_PREPUSH_TTL_S: '9' }, during: async () => { await until(() => existsSync(began)); set({ lease }); } });
     assert.deepEqual([w.code, w.state, tips(), read().lease], [4, 'not-on-forge', [C, A], lease], w.err);
     assert.match(w.why, /^The lane was lost, so the push was ended: .*(does not hold the lane any more|held by you|this session holds none).*same command again/);
     assert.match(w.lane, /^not held any more/);
-    assert.ok(Date.now() - start < 15_000, 'the hook was not waited for');
+    assert.ok(Date.now() - start < 55_000, 'the hook was not waited for');
   }
 });
 
@@ -527,8 +560,8 @@ test('a cut-off move is not believed when dev is elsewhere, nor one that ends ba
 
 test('the lane is renewed while the push runs', async t => {
   const { go, hook } = world(t);
-  hook('sleep 4');
-  const w = await go({ env: { BERTH_PREPUSH_TTL_S: '4' } });
+  hook('sleep 10');
+  const w = await go({ env: { BERTH_PREPUSH_TTL_S: '9' } });
   assert.equal(w.state, 'landed');
   assert.ok(asked({ log: w.log.slice(w.log.findIndex(entry => entry.startsWith('hook'))) }, 'berth claim') >= 2, w.log.join('\n'));
 });
@@ -558,8 +591,8 @@ test('a renewal that fails for a moment does not end the push, and one that fail
   for (const [failing, state, code = 3] of [[1, 'landed'], [1000, 'not-on-forge'], [1000, 'not-on-forge', 1]]) {
     const { dir, go, hook, set } = world(t);
     const began = join(dir, 'began');
-    hook(`: > '${began}'; sleep ${failing === 1 ? 10 : 20}`);
-    const w = await go({ env: { BERTH_PREPUSH_TTL_S: failing === 1 ? '9' : '3' }, during: async () => { await until(() => existsSync(began)); set({ failing, failingAs: code === 3 ? failingAs : [1, 'dev-integration: renewed here, but the fold failed'] }); } });
+    hook(`: > '${began}'; sleep ${failing === 1 ? 20 : 60}`);
+    const w = await go({ env: { BERTH_PREPUSH_TTL_S: failing === 1 ? '18' : '9' }, during: async () => { await until(() => existsSync(began)); set({ failing, failingAs: code === 3 ? failingAs : [1, 'dev-integration: renewed here, but the fold failed'] }); } });
     assert.equal(w.state, state, w.err);
     if (code === 3) assert.match(w.err, /the lane was not renewed: .*did not acknowledge/);
     if (failing > 1) assert.match(w.why, /^The lane was lost, so the push was ended: the other devices have heard of no renewal/);
@@ -569,12 +602,12 @@ test('a renewal that fails for a moment does not end the push, and one that fail
 test('a renewal that berth does not answer does not keep the push going for longer than the lease', async t => {
   const { dir, go, hook, set } = world(t);
   const began = join(dir, 'began');
-  hook(`: > '${began}'; sleep 30`);
+  hook(`: > '${began}'; sleep 90`);
   const start = Date.now();
-  const w = await go({ env: { BERTH_PREPUSH_TTL_S: '3' }, during: async () => { await until(() => existsSync(began)); set({ stall: 12_000 }); } });
+  const w = await go({ env: { BERTH_PREPUSH_TTL_S: '9' }, during: async () => { await until(() => existsSync(began)); set({ stall: 60_000 }); } });
   assert.equal(w.state, 'not-on-forge', w.err);
   assert.match(w.why, /^The lane was lost, so the push was ended: the other devices have heard of no renewal/);
-  assert.ok(Date.now() - start < 25_000, 'the hook was not waited for');
+  assert.ok(Date.now() - start < 55_000, 'the hook was not waited for');
 });
 
 test('what berth shows of the session does not count when berth itself failed', async t => {
@@ -592,15 +625,16 @@ test('a lease is as old as the question for it, not as the answer', async t => {
   assert.deepEqual([w.state, first.tips()], ['stopped', [first.A, first.A]], w.err);
   assert.match(w.why, /the lane was not given: the other devices have heard of no renewal for the whole time of the lease/);
 
-  // Asked for after 3 s and answered 5 s later; the next one is never answered. It ends 9 s after the question.
+  // Asked for after 4 s and answered 5 s later, with 3 s to spare for a busy machine; the next one is never answered.
+  // It ends 12 s after the question, and would end 17 s after it if the answer counted.
   const { dir, go, hook, read, set } = world(t);
   const began = join(dir, 'began');
   hook(`: > '${began}'; sleep 40`);
-  const later = await go({ env: { BERTH_PREPUSH_TTL_S: '9' }, during: async () => { await until(() => existsSync(began)); set({ late: 5000, stallNext: 30_000 }); } });
+  const later = await go({ env: { BERTH_PREPUSH_TTL_S: '12' }, during: async () => { await until(() => existsSync(began)); set({ late: 5000, stallNext: 30_000 }); } });
   const age = Date.now() - read().lateAt;
   assert.equal(later.state, 'not-on-forge', later.err);
   assert.match(later.why, /the other devices have heard of no renewal/);
-  assert.ok(age >= 8500 && age < 13_000, `the push was ended ${age} ms after the question`);
+  assert.ok(age >= 11_500 && age < 16_500, `the push was ended ${age} ms after the question`);
 });
 
 test('the last yes needs berth to count the lease, and waits for it a while', async t => {
@@ -867,10 +901,10 @@ test('the last answers are asked for again when they are old by the time they ar
 test('a lease that cannot be read is not renewed', async t => {
   const { dir, go, hook, set, log } = world(t);
   const began = join(dir, 'began');
-  hook(`: > '${began}'; sleep 6`);
+  hook(`: > '${began}'; sleep 12`);
   let before;
   const claims = () => readFileSync(log, 'utf8').match(/berth claim/g).length;
-  const w = await go({ env: { BERTH_PREPUSH_TTL_S: '9' }, during: async () => { await until(() => existsSync(began)); set({ blind: true }); await pause(500); before = claims(); await pause(4500); assert.equal(claims(), before); set({ blind: false }); } });
+  const w = await go({ env: { BERTH_PREPUSH_TTL_S: '15' }, during: async () => { await until(() => existsSync(began)); set({ blind: true }); await pause(1000); before = claims(); await pause(7000); assert.equal(claims(), before); set({ blind: false }); } });
   assert.match(w.err, /the lane was not renewed: berth finds no session/);
   assert.equal(w.state, 'landed', w.err);
 });
@@ -1001,7 +1035,7 @@ test('a hand claim that comes just before a claim of ours is neither released no
 
 test('a yes of berth that comes after its time does not undo the loss', async t => {
   // The clock of this program alone goes on, as after a sleep, just before the answer comes.
-  for (const [jump, ms, env] of [['check', 200_000, { LANDING_DEV_ASK_S: '0.5' }], ['claim', 100_000, { BERTH_PREPUSH_TTL_S: '4' }]]) {
+  for (const [jump, ms, env] of [['check', 200_000, { LANDING_DEV_ASK_S: '0.5' }], ['claim', 100_000, { BERTH_PREPUSH_TTL_S: '9' }]]) {
     const { dir, A, C, go, hook, set, tips } = world(t);
     const [began, jumped, clock] = ['began', 'jumped', 'clock.mjs'].map(name => join(dir, name));
     writeFileSync(clock, `import { existsSync } from 'node:fs';\nconst real = Date.now;\nDate.now = () => real() + (existsSync('${jumped}') ? ${ms} : 0);\n`);
@@ -1034,7 +1068,7 @@ test('a lease that berth holds back at a renewal ends the push at once', async t
   const began = join(dir, 'began');
   // The fence is over when the hook ends, so every later question would get a yes.
   hook(`: > '${began}'; until grep -q '"fencedOnce":0' '${file}'; do sleep 0.02; done`);
-  const w = await go({ env: { BERTH_PREPUSH_TTL_S: '4' }, during: async () => { await until(() => existsSync(began)); set({ fencedOnce: 1 }); } });
+  const w = await go({ env: { BERTH_PREPUSH_TTL_S: '9' }, during: async () => { await until(() => existsSync(began)); set({ fencedOnce: 1 }); } });
   assert.deepEqual([w.code, w.state, tips()], [4, 'not-on-forge', [C, A]], w.err);
   assert.match(w.why, /self-demoted/);
 });
@@ -1047,7 +1081,7 @@ test('a lane that is lost for good ends the push before berth is asked anything 
     const began = join(dir, 'began');
     // The lease reads as it was, so only the words of the refusal tell. The next question takes six seconds.
     hook(`: > '${began}'; until grep -q '"fencedOnce":0' '${file}'; do sleep 0.02; done; sleep 2`);
-    const w = await go({ env: { BERTH_PREPUSH_TTL_S: '4' }, during: async () => { await until(() => existsSync(began)); set({ fencedOnce: 1, fencedAs: words }); } });
+    const w = await go({ env: { BERTH_PREPUSH_TTL_S: '9' }, during: async () => { await until(() => existsSync(began)); set({ fencedOnce: 1, fencedAs: words }); } });
     assert.deepEqual([w.code, w.state, tips()], [4, 'not-on-forge', [C, A]], `${words}: ${w.err}`);
     assert.ok(w.why.includes(words), w.why);
   }
@@ -1064,7 +1098,7 @@ test('a refused renewal ends a push that waits to send after the last yes, whate
     const [began, sent] = [join(w.dir, 'began'), join(w.dir, 'sent')];
     // As brit does: it runs our hook, waits for others, and sends. The next look at the lease takes six seconds.
     onPush(w, `cd "$2"; printf 'HEAD ${w.C} ${DEV} ${w.A}\\n' | "\${4#core.hooksPath=}/pre-push" origin '${w.forge}' || exit 1; : > '${began}'; until grep -q '"fencedOnce":0' '${w.file}'; do sleep 0.02; done; sleep 1.5; : > '${sent}'; /usr/bin/env git --git-dir='${w.forge}' update-ref ${DEV} ${w.C}; exit 0`);
-    const done = await w.go({ env: { BERTH_PREPUSH_TTL_S: '4' }, during: async () => { await until(() => existsSync(began)); w.set({ fencedOnce: 1, fencedAs: words, fencedGone: gone }); } });
+    const done = await w.go({ env: { BERTH_PREPUSH_TTL_S: '9' }, during: async () => { await until(() => existsSync(began)); w.set({ fencedOnce: 1, fencedAs: words, fencedGone: gone }); } });
     await pause(3500);
     assert.deepEqual([done.code, done.state, w.tips(), existsSync(began), existsSync(sent)], [4, 'unknown', [w.C, w.A], true, false], `${words}: ${done.err}`);
     assert.ok(done.why.startsWith('The lane was lost, so the push was ended: ') && done.why.includes(words), done.why);
@@ -1147,7 +1181,7 @@ test('a berth that ends at no signal does not keep the answer back', async t => 
   const [began, deaf] = ['began', 'deaf'].map(name => join(dir, name));
   hook(`: > '${began}'; sleep 30`);
   const start = Date.now();
-  const w = await go({ env: { BERTH_PREPUSH_TTL_S: '6' }, during: async () => { await until(() => existsSync(began)); set({ deaf }); await until(() => existsSync(deaf)); set({ deaf: null }); } });
+  const w = await go({ env: { BERTH_PREPUSH_TTL_S: '9' }, during: async () => { await until(() => existsSync(began)); set({ deaf }); await until(() => existsSync(deaf)); set({ deaf: null }); } });
   assert.equal(w.state, 'not-on-forge', w.err);
   assert.match(w.why, /heard of no renewal/);
   assert.ok(Date.now() - start < 40_000, 'nor for the minute that one question may take');
