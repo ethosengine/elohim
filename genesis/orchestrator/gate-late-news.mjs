@@ -3,15 +3,19 @@
 // the flow log each time a push, or a gate run by hand, has ended.
 //
 //   judge   takes in the push records, judges each open basis, writes landing/late-news.json
+//   run     judge, then (only with GATE_CONFLICTS=on) at most one late run, then judge again
 //   show    prints what is open, one line each; the hook runs it at the start of a push
-//   start   judge in a process of its own, its words in landing/late-news.log; returns at once
+//   start   judge or run in a process of its own, its words in landing/late-news.log; returns at once
 //
 // One word for each open basis: nothing, `contradicted`, `basis withdrawn`, or `unknown` where a read
-// failed. judge writes local notes only: the bases, and the mark `unknown`. It answers no conflict, runs no
-// gate and undoes no landing. The state file is a copy for the next push on this device; the records are in
-// the flow log, and epr writes them and says who is admitted and what is signed.
+// failed. A late run is one gate, at dev's tip, for the oldest conflict that is owed one, and it answers
+// every owed conflict of that gate. Where the tip already has a good green under another key, that is the
+// answer (`superseded`) and nothing runs. Green or red, a conflict gets one run: a red is shown at each
+// push and not run again from here. Nothing undoes a landing.
 //
-// Always exits 0: nobody waits for it, and nothing is decided by it.
+// All it writes in the flow log are local notes: the bases, and the marks that answer a conflict. The state
+// file is a copy for the next push on this device. epr writes the records and says who is admitted and
+// what is signed. It always exits 0, because nobody waits for it.
 
 import { spawn as spawnProcess, spawnSync } from 'node:child_process';
 import { closeSync, mkdirSync, openSync, readdirSync, renameSync, rmSync, statSync, truncateSync, writeFileSync } from 'node:fs';
@@ -19,7 +23,8 @@ import { isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { deviceEpr } from './device-epr.mjs';
 import {
-  BASIS_MEASURE, closedClosures, CONFLICT_KINDS, conflictKey, owesRun, readConflictLog, rowFacts, writeLocalNote, writeMark,
+  BASIS_MEASURE, closedClosures, CONFLICT_KINDS, conflictKey, conflictsIn, mayReuse, owesRun, readConflictLog, rowFacts, triesOf,
+  writeLocalNote, writeMark,
 } from './gate-conflicts.mjs';
 import { deviceRoot, siblingVerdicts } from './gate-evidence.mjs';
 import { readRegular } from './gate-fence-answer.mjs';
@@ -36,7 +41,9 @@ const JUDGE_WAIT_S = 10;
 const LOCK_TAKEN = 75;
 const LOG_BYTES = 1 << 20;
 /** What a hook has of Git and of its own push. Late news is about the device and not about one push. */
-const PUSH_ENV = ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR', 'GIT_PREFIX', 'GIT_QUARANTINE_PATH', 'GIT_OBJECT_DIRECTORY',
+const PUSH_ENV = ['GATE_COMMIT', 'GATE_EVIDENCE_RECORD', 'GATE_PUSH_REFS', 'GATE_PUSH_TARGETS', 'GATE_PUSH_BRANCHES', 'GATE_CHANGED_FILES',
+  'GATE_NARROW_BASE', 'GATE_FENCE_ANSWER', 'GATE_FENCE_ANSWER_SHA256', 'GATE_FENCE_REFS', 'GATE_REEXEC_CANDIDATES', 'GATE_ANSWERS',
+  'GATE_RUST_STYLE_ONCE_DIR', 'GATE_RUST_STYLE_SHADOW_REPORT', 'GATE_INPUTS_STATE', 'GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR', 'GIT_PREFIX', 'GIT_QUARANTINE_PATH', 'GIT_OBJECT_DIRECTORY',
   'GIT_ALTERNATE_OBJECT_DIRECTORIES', 'GATE_PUSH_RECORD', 'GATE_LIVE_RUN'];
 
 const oneLine = value => String(value?.message ?? value).split('\n')[0];
@@ -79,6 +86,10 @@ function devReader(root, { env, spawn }) {
     holds(commit) {
       const { status } = spawn('git', ['-C', root, 'merge-base', '--is-ancestor', commit, DEV], { stdio: 'ignore', timeout: 10_000 });
       return status === 0 ? true : typeof status === 'number' ? false : null;
+    },
+    tip() {
+      const said = spawn('git', ['-C', root, 'rev-parse', '--verify', '--quiet', `${DEV}^{commit}`], { encoding: 'utf8', timeout: 10_000 });
+      return said.status === 0 ? said.stdout.trim() : null;
     },
     /** A push reads FETCH_HEAD, so it is left alone. */
     fetch() {
@@ -258,6 +269,76 @@ export function judge({ root, env = process.env, spawn = spawnSync, now = Date.n
   return state;
 }
 
+/** Whether dev's tip, which this checkout stands at, has a green that stands in, and under which key: null when it has not. */
+async function greenAtTip(project, tip, log, { root, env, spawn }) {
+  // Only a late run needs the runner, which itself reads this file.
+  const { decisionAt } = await import('./gate-runner.mjs');
+  const at = decisionAt(project, tip, { root, env, spawn });
+  return at?.reuse && mayReuse(log, at.key, conflictsIn(at.candidates).map(({ key }) => key)).reuse ? at.key : null;
+}
+
+/**
+ * At most one late run. The caller holds the lock of `run`, and judge has just written the state. Returns
+ * whether a mark was written. `sample`, `green` and `busy` are the run, the question about the tip and the
+ * question whether the device is busy.
+ */
+export async function run({ root, env = process.env, spawn = spawnSync, now = Date.now, say = print, sample = null, green = greenAtTip, busy = null }) {
+  if (conflictsMode(env) !== 'on') return false;
+  const landing = landingDir(root, spawn), device = deviceRoot(root, spawn), state = readState(landing);
+  const log = readConflictLog(join(device, '.eprfs/status/flows.jsonl'));
+  if (!state) return false;
+  // The marks in the log and not the state: another run may have ended since it was written.
+  const place = ({ key, kind, closure }) => log.verdicts.findIndex(row => row.closure === closure && conflictKey(kind, row) === key);
+  const owed = state.conflicts.filter(({ key }) => owesRun(log, key)).map(conflict => ({ ...conflict, tries: triesOf(log, conflict.key), place: place(conflict) }))
+    .sort((a, b) => a.tries - b.tries || a.place - b.place);
+  const reds = state.reds.filter(({ project }) => project);
+  if (!owed.length && !reds.length) return false;
+
+  const dev = devReader(root, { env, spawn });
+  const fetched = dev.fetch(), tip = dev.tip();
+  if (!tip) { say('no late run: this device has no origin/dev'); return false; }
+  if (!fetched) say(`dev could not be fetched; its tip here is ${tip.slice(0, 9)}`);
+  let marked = false;
+  const mark = (entries, outcome, closure) => {
+    const runId = `late-news-${process.pid}-${now()}`;
+    for (const { key } of entries) {
+      const note = writeMark({ key, outcome, closure, commit: tip, runId }, { root, env, spawn });
+      if (note.ok) marked = true;
+      else say(`the mark ${outcome} for conflict ${key.slice(0, 12)} could not be written: ${note.why}`);
+    }
+  };
+
+  const head = spawn('git', ['-C', root, 'rev-parse', '--verify', '--quiet', 'HEAD'], { encoding: 'utf8', timeout: 10_000 });
+  const superseded = new Set();
+  if (head.status === 0 && head.stdout.trim() === tip) {
+    for (const project of new Set([...owed, ...reds].map(entry => entry.project))) {
+      let key = null;
+      try { key = await green(project, tip, log, { root, env, spawn }); } catch (error) { say(`${project}: its key at ${tip.slice(0, 9)} could not be read: ${oneLine(error)}`); }
+      const older = key ? [...owed, ...reds].filter(entry => entry.project === project && entry.closure !== key) : [];
+      if (!older.length) continue;
+      mark(older, 'superseded', key);
+      older.forEach(entry => superseded.add(entry));
+      say(`${project}: a newer green stands at ${tip.slice(0, 9)} for closure ${key.slice(0, 12)}; nothing is run`);
+    }
+  }
+
+  const [first] = owed.filter(entry => !superseded.has(entry));
+  if (!first) return marked;
+  const { project, closure } = first, group = owed.filter(entry => entry.project === project);
+  const why = (busy ?? (await import('./landing-reexec.mjs')).busyReason)({ spawn });
+  if (why) { say(`${project}: still owed a run: ${why}`); return marked; }
+  // The enrichment names the very record that was reused. epr takes none about a device that is no longer admitted.
+  const reused = conflictKey('withdrawn', log.bases.find(({ cid }) => cid === first.basis)?.basis?.row);
+  const record = log.verdicts.find(row => row.closure === closure && conflictKey('withdrawn', row) === reused);
+  const verdict = group.some(({ kind }) => kind === 'withdrawn') ? null : record?.cid ?? null;
+  say(`${project}: a late run at ${tip.slice(0, 9)} for ${group.length} conflict(s) with closure ${closure.slice(0, 12)}`);
+  const ran = await (sample ?? (await import('./enrich-sample.mjs')).runEnrichSample)(
+    { project, commit: tip, closure, verdict, verdict_commit: record?.commit ?? tip, root: device }, { env, spawn });
+  mark(group, ran.outcome, ran.closure);
+  say(`${project}: the late run was ${ran.outcome}${ran.closure ? ` for closure ${ran.closure.slice(0, 12)}` : ''}${ran.reason ? ` (${ran.reason})` : ''}; log ${ran.logPath}`);
+  return marked;
+}
+
 /** One line for each thing that is open, for one gate project or for all. */
 export function newsLines(state, { mode, project = null }) {
   const mine = entry => project === null || entry.project === project;
@@ -284,10 +365,11 @@ export function show({ root, env = process.env, spawn = spawnSync, held = false,
 
 /**
  * Runs one verb of this file under a lock that the kernel gives back when its owner dies: `ran`, `taken`, or
- * `none` when no lock can be had. `-o`: a daemon that is left behind cannot keep it.
+ * `none` when no lock can be had. `-o`: a daemon that is left behind cannot keep it. A late run can last an
+ * hour, so it has a lock of its own and never holds up a judge.
  */
 function underLock(landing, verb, root, waitS) {
-  const { status } = spawnSync('flock', ['-o', '-w', String(waitS), '-E', String(LOCK_TAKEN), join(landing, 'late-news.lock'),
+  const { status } = spawnSync('flock', ['-o', '-w', String(waitS), '-E', String(LOCK_TAKEN), join(landing, verb === 'run' ? 'late-news-run.lock' : 'late-news.lock'),
     process.execPath, SELF, verb, '--held', '--root', root], { stdio: 'inherit' });
   if (status === LOCK_TAKEN) return 'taken';
   // A verb that was killed (128 and more) had the lock.
@@ -304,16 +386,26 @@ export function startLateNews({ root, env = process.env, spawn = spawnProcess, w
     try {
       const own = { ...env };
       for (const name of PUSH_ENV) delete own[name];
-      const child = spawn(process.execPath, [SELF, 'judge', '--root', root], { cwd: root, env: own, detached: true, stdio: ['ignore', log, log] });
+      const child = spawn(process.execPath, [SELF, conflictsMode(env) === 'on' ? 'run' : 'judge', '--root', root], { cwd: root, env: own, detached: true, stdio: ['ignore', log, log] });
       child.once?.('error', error => write(`[late-news] not started: ${oneLine(error)}\n`));
       child.unref();
     } finally { closeSync(log); }
   } catch (error) { write(`[late-news] not started: ${oneLine(error)}\n`); }
 }
 
-function main(argv) {
+/** judge under its lock. Says whether locks can be had here. */
+function judgeLocked(landing, root) {
+  const lock = underLock(landing, 'judge', root, JUDGE_WAIT_S);
+  if (lock === 'taken') print('another start is at work; what this one would take in is taken in by the next');
+  if (lock !== 'none') return true;
+  print('no `flock` on this device: judged without a lock');
+  judge({ root });
+  return false;
+}
+
+async function main(argv) {
   const verb = argv[0], at = argv.indexOf('--root'), held = argv.includes('--held');
-  if (!['judge', 'show', 'start'].includes(verb)) throw new Error('usage: gate-late-news.mjs judge|show|start --root <checkout>');
+  if (!['judge', 'run', 'show', 'start'].includes(verb)) throw new Error('usage: gate-late-news.mjs judge|run|show|start --root <checkout>');
   if (conflictsMode() === 'off') return;
   const root = resolve(at > 0 ? argv[at + 1] : '.');
   if (verb === 'start') { startLateNews({ root }); return; }
@@ -324,17 +416,18 @@ function main(argv) {
     if (held || !readState(landing)?.unsaid.length || underLock(landing, verb, root, 0) !== 'ran') show({ root, held });
     return;
   }
-  if (!held) {
-    const lock = underLock(landing, verb, root, JUDGE_WAIT_S);
-    if (lock === 'taken') print('another start is at work; what this one would take in is taken in by the next');
-    if (lock !== 'none') return;
-    print('no `flock` on this device: judged without a lock');
+  if (held) {
+    if (verb === 'judge') judge({ root });
+    else if (await run({ root })) judgeLocked(landing, root);
+    return;
   }
   const log = join(landing, 'late-news.log');
   try { if (statSync(log).size > LOG_BYTES) truncateSync(log); } catch { /* none yet */ }
-  judge({ root });
+  if (!judgeLocked(landing, root) || verb === 'judge') return;
+  if (underLock(landing, 'run', root, 0) === 'taken') print('another late run is at work');
 }
 
+// Not awaited here: the runner, which a late run reads, waits until this file is evaluated.
 if (process.argv[1] && resolve(process.argv[1]) === SELF) {
-  try { main(process.argv.slice(2)); } catch (error) { print(`stopped: ${oneLine(error)}`); }
+  main(process.argv.slice(2)).catch(error => print(`stopped: ${oneLine(error)}`));
 }

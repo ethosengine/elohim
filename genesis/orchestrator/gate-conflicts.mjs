@@ -94,6 +94,14 @@ export function conflictKey(kind, row) {
   return createHash('sha256').update(JSON.stringify([1, kind, device, project, closure, commit, observedAt, seconds, success])).digest('hex');
 }
 
+/** The conflicts that rows of `epr peer verdicts` raise, each with its row. epr has checked their signed notes. */
+export function conflictsIn(rows) {
+  return rows.flatMap(row => {
+    const kind = row.success !== true ? 'red' : String(row.signedBuildRefused ?? '').startsWith('signed-red') ? 'signed-red' : null;
+    return kind ? [{ kind, key: conflictKey(kind, row), row }] : [];
+  });
+}
+
 /** Whether the signed note on a raw green row says red. Only a claim: `epr peer verdicts` checks the signature. */
 function noteSaysRed(slots) {
   const note = slot(slots, 'env:buildNote=');
@@ -231,6 +239,9 @@ export function mayReuse({ marks, unread }, closure, keys) {
   return open === -1 ? { reuse: true } : { reuse: false, key: keys[open], why: 'no green run under this closure has answered the conflict' };
 }
 
+/** How many runs for the conflict `key` could not be compared. */
+export const triesOf = ({ marks }, key) => marks.filter(mark => mark.key === key && mark.outcome === 'not-comparable').length;
+
 /**
  * Whether late news still owes the conflict `key` a run. Any run that came to a verdict ends that,
  * under whatever closure, and so does a newer green that took its place. Marks that could not be
@@ -238,9 +249,8 @@ export function mayReuse({ marks, unread }, closure, keys) {
  */
 export function owesRun({ marks, unread }, key) {
   if (unread.length || !MARKED.test(key)) return false;
-  const own = marks.filter(mark => mark.key === key).map(mark => mark.outcome);
-  return !own.some(outcome => [...EXECUTED, 'superseded'].includes(outcome))
-    && own.filter(outcome => outcome === 'not-comparable').length < COMPARE_TRIES;
+  return !marks.some(mark => mark.key === key && [...EXECUTED, 'superseded'].includes(mark.outcome))
+    && triesOf({ marks }, key) < COMPARE_TRIES;
 }
 
 /**

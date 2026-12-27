@@ -390,6 +390,30 @@ function admitGreen(project, evidence, decision, { root, env, spawn, own, enforc
   return refused;
 }
 
+/**
+ * What today's reuse decision says of the gate `name` at `commit`, which the checkout `root` stands at:
+ * `{ key, reuse, candidates }`, the sibling rows included. Null when there is no such gate or no key here.
+ * It runs no gate and records nothing. A signed derivation is not compared, so it never stands in here.
+ */
+export function decisionAt(name, commit, { root, env = process.env, spawn = spawnSync }) {
+  const project = loadGateRegistry(root).get(name);
+  if (!project || project.run.kind === 'attested') return null;
+  const childEnv = gateChildEnv(project, env, root);
+  if (childEnv[ENVELOPE_REFUSED_ENV]) return null;
+  const quiet = () => {};
+  const inputs = resolveGateInputs({ env: childEnv, britBin: resolveBin('brit', ['BRIT_BIN'], childEnv), spawn, log: quiet });
+  const evidence = gateEvidence(project, { env: childEnv, root, commit, cargoEnv: cargoEnvOf(childEnv), spawn, warn: quiet, inputs });
+  if (!evidence.key) return null;
+  let candidates = [];
+  const decision = decideReuse(project, evidence, {
+    mode: 'reuse',
+    enabled: Boolean(loadPoolPolicy(root).gate_reuse?.projects?.includes(name)),
+    selfId: selfAgentId(root, spawn, { env: childEnv, buildRefBin: evidence.buildRefBin }),
+    selectorCheck: reuseSelector(project, commit, { root, env: childEnv, spawn, inputs: inputs?.cls ?? LEGACY_ALL, log: quiet }),
+  }, { root, env, spawn, observe: read => { candidates = read.candidates; } });
+  return { key: evidence.key, reuse: decision.reuse, candidates };
+}
+
 const FULL_COMMIT_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 
 /**
