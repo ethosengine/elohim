@@ -124,7 +124,7 @@ When(
       this.predecessors = Object.fromEntries(
         report.stations.map((row: { address: string; waitingOn: string[] }) => [
           name(row.address),
-          row.waitingOn.map(name).sort(),
+          row.waitingOn.map(name).sort((a, b) => a.localeCompare(b)),
         ])
       );
       this.page = inspect('planning', '--on', this.plan, '--limit', '2');
