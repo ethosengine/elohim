@@ -283,6 +283,12 @@ pub fn executor_cid() -> Result<String> {
 /// against accidental takeover by stray declarations, not same-principal children.
 /// Safety comes from inheriting no authority: re-offer clauses and transfer no berth facets.
 pub fn open(model: Option<&str>) -> Result<Envelope> {
+    open_envelope(model, false)
+}
+
+// A lazy verb needs the envelope, not a second recall packet. Only an explicit
+// open judges an existing receipt or repairs an interrupted first attempt.
+fn open_envelope(model: Option<&str>, lazy: bool) -> Result<Envelope> {
     let root = root()?;
     let key_path = persistent_home()?;
     let key = device_key::DeviceKey::load(&key_path).map_err(err)?;
@@ -344,12 +350,23 @@ pub fn open(model: Option<&str>) -> Result<Envelope> {
     // goes to `open_armed` under the exclusive guard, which sets it once or refuses a different
     // one. Returning the record here dropped the declaration and left every later commit
     // unmeasured (2026-11-16, both devices).
+    let recall_present = |id: &str| -> Result<bool> {
+        if lazy {
+            return Ok(root
+                .join(recall::RECALL_DIR_REL)
+                .join(id)
+                .join("continuation.json")
+                .is_file());
+        }
+        recall::initialized(&root, id)
+            .map_err(|e| format!("recall for {id} (continuation.json): {e}"))
+    };
     let mut unarmed = None;
     {
         let store = Store::shared(&key_path).map_err(err)?;
         if let Some(record) = store.existing(&proposed, &proc_root).map_err(err)? {
             let declares_model = declared.is_some() && declared != record.model;
-            if recall::initialized(&root, record.id()).map_err(err)? && !declares_model {
+            if recall_present(record.id())? && !declares_model {
                 if record.holder_held() {
                     return Ok(record);
                 }
@@ -360,7 +377,18 @@ pub fn open(model: Option<&str>) -> Result<Envelope> {
     let store = match unarmed {
         Some(record) => match Store::try_lock(&key_path) {
             Ok(store) => store,
-            Err(_) => return Ok(record),
+            Err(_) => {
+                let shared = Store::shared(&key_path).map_err(err)?;
+                let current = shared
+                    .existing(&proposed, &proc_root)
+                    .map_err(err)?
+                    .ok_or("session disappeared while rechecking its holder")?;
+                Store::require_live(&current).map_err(err)?;
+                if current.generation != record.generation {
+                    return Err("session changed while rechecking its holder".into());
+                }
+                return Ok(current);
+            }
         },
         None => Store::lock(&key_path).map_err(err)?,
     };
@@ -370,15 +398,21 @@ pub fn open(model: Option<&str>) -> Result<Envelope> {
             envelope::arm_holder(store, record, exe.as_deref()?)
         })
         .map_err(err)?;
-    if recall::initialized(&root, record.id()).map_err(err)? {
+    if recall_present(record.id())? {
         return Ok(record);
     }
     // Resolution can hash an unpinned executable and fold a large ledger. Neither
     // read needs the device lock. Revalidate before publishing anything derived.
     drop(store);
     let executor = executor_cid()?;
-    let prepared =
-        recall::prepare_open(&root, record.id(), &record.covenant_session()).map_err(err)?;
+    let prepared = match recall::prepare_open(&root, record.id(), &record.covenant_session()) {
+        Ok(prepared) => Some(prepared),
+        Err(error) if lazy => {
+            eprintln!("epr session: recall not initialized: {error}");
+            None
+        }
+        Err(error) => return Err(err(error)),
+    };
     let store = Store::lock(&key_path).map_err(err)?;
     let current = store
         .binding(record.id(), &session::resolve(), &proc_root)
@@ -388,8 +422,16 @@ pub fn open(model: Option<&str>) -> Result<Envelope> {
     if current.generation != record.generation || current.repository != record.repository {
         return Err("session changed while preparing recall".into());
     }
-    if !recall::initialized(&root, current.id()).map_err(err)? {
-        recall::initialize(prepared, &current.covenant_session(), &executor).map_err(err)?;
+    if lazy && recall_present(current.id())? {
+        return Ok(current);
+    }
+    if let Some(prepared) = prepared {
+        if let Err(error) = recall::initialize(prepared, &current.covenant_session(), &executor) {
+            if !lazy {
+                return Err(err(error));
+            }
+            eprintln!("epr session: recall not initialized: {error}");
+        }
     }
     Ok(current)
 }
@@ -703,14 +745,14 @@ pub fn open_lazily() -> Result<()> {
     // A closed record needs the exclusive opener's successor admission. Ordinary facet
     // validation never performs a takeover and continues to require the current owner.
     if closed {
-        return lazily(open(None));
+        return lazily(open_envelope(None, true));
     }
     if let Some(record) = device_scoped_binding(&id)? {
         if root().ok().as_deref() != Some(record.repository.as_path()) {
             return Ok(());
         }
     }
-    lazily(open(None))
+    lazily(open_envelope(None, true))
 }
 
 /// A lazy open refused only because the device actor store cannot be read warns and lets the

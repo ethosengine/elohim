@@ -915,6 +915,7 @@ pub struct Args {
     lens: Option<LensLevel>,
     /// Only the session opener supplies a verified, precomputed reader lens.
     prepared_lens: Option<Box<lens::LensView>>,
+    prepared_concerns: Option<std::sync::Arc<concerns::Concerns>>,
     /// Exact metadata tags a discovery must carry, repeatable. Every named tag must be present.
     pub tags: Vec<String>,
     /// Whether `--root`/`--contract` were named, so linked next actions repeat only real overrides.
@@ -975,6 +976,7 @@ impl Args {
             footprint_lens: None,
             lens: None,
             prepared_lens: None,
+            prepared_concerns: None,
             tags: Vec::new(),
             root_explicit: false,
             contract_explicit: false,
@@ -1422,6 +1424,7 @@ pub(crate) fn prepare_open(root: &Path, session: &str, scope: &str) -> FlowResul
     let began = Instant::now();
     let reader = lens::reader_from_session(root, session, Some(scope));
     args.prepared_lens = Some(Box::new(lens::resolve(&reader, &contract, args.lens, root)));
+    args.prepared_concerns = Some(journey::prepare_concerns(&mut args, &contract)?.into());
     Ok(PreparedOpen {
         args,
         contract,
