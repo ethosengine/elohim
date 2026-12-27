@@ -48,6 +48,10 @@ const does = text => text && spawnSync('sh', ['-c', text], { stdio: 'inherit' })
 if (process.env.GATE_EVIDENCE === 'off' && process.env.GATE_FENCE_SCOPE === 'off') {
   mark('full');
   does(cfg.fullDoes);
+  if (process.env.GATE_SAMPLE_RESULT && cfg.result !== null) {
+    appendFileSync(process.env.GATE_SAMPLE_RESULT, JSON.stringify({ project: name, commit: process.env.GATE_FENCE_REFS.split(' ')[1],
+      closure: 'c', executed: true, recordable: true, status: cfg.full ?? 0, ...cfg.result }) + '\\n');
+  }
   process.exit(cfg.full ?? 0);
 }
 mark('start');
@@ -74,12 +78,14 @@ for (const [line, file] of [[cfg.waitFor && 'start ' + cfg.waitFor, null], [null
     await nap(20);
   }
 }
-// As the runner does it in an armed push, unless this gate has another line of its own.
+// As the runner does it in an armed push: the last line of this gate, which counts the others. The scene can change it.
 const record = process.env.GATE_PUSH_RECORD;
 if (record && !cfg.mute && statSync(record, { throwIfNoEntry: false })?.isFile()) {
   const text = readFileSync(record, 'utf8');
-  if (text.includes('"fence":true') && !text.split('\\n').some(line => ['admitted', 'prove', 'reused'].some(word => line.startsWith(word + ' ' + name + ' ')))) {
-    appendFileSync(record, '\\ndone ' + name + ' {"outcome":"ran"}\\n');
+  if (text.includes('"fence":true')) {
+    const words = text.split('\\n').filter(line => line.split(' ')[1] === name).map(line => line.split(' ')[0]);
+    const outcome = ['admitted', 'prove', 'reused'].some(word => words.includes(word)) ? 'reused' : 'ran';
+    appendFileSync(record, '\\ndone ' + name + ' ' + JSON.stringify({ outcome, lines: words.length, unread: words.includes('unread'), closure: 'c', ...cfg.end }) + '\\n');
   }
 }
 mark('end');
@@ -432,7 +438,7 @@ const release = (dir, cid, body) => {
   writeFileSync(join(at, 'record.json'), JSON.stringify({ cid, tool: 'epr', treeClean: true, sourceCommit: READER }));
   writeFileSync(join(at, 'epr'), `#!/usr/bin/env bash\n${body}\n`, { mode: 0o755 });
 };
-const says = (word, project = 'storage') => `printf '\\n${word} ${project} {"v":1}\\n' >>"$GATE_PUSH_RECORD"`;
+const says = (word, project = 'storage') => `printf '\\n${word} ${project} {"v":1,"closure":"c"}\\n' >>"$GATE_PUSH_RECORD"`;
 const RECORD = '.git/landing/push-record/pre-push-1';
 
 /** The hook's blocks as a push of dev runs them. `strict` holds the fence's own text to the strictest shell settings. */
@@ -468,7 +474,8 @@ test('fence: an admission stands when the first release repeats its answer, and 
   assert.equal(r.asked[1], r.asked[0]);
   assert.equal(r.asked[0], `flow gate-fence --candidate ${at.head} --destination ${at.tip} --ref refs/heads/dev --reader-commit ${READER} --reader-cid bafyr --root ${at.dir} --json`);
   assert.deepEqual(r.record.trim().split('\n').filter(Boolean), [
-    `push - {"v":1,"commit":"${at.head}","ref":"refs/heads/dev","tip":"${at.tip}","fence":true}`, 'admitted storage {"v":1}', 'done app {"outcome":"ran"}', 'done docs {"outcome":"ran"}', 'second - {"outcome":"same"}']);
+    `push - {"v":1,"commit":"${at.head}","ref":"refs/heads/dev","tip":"${at.tip}","fence":true}`, 'admitted storage {"v":1,"closure":"c"}',
+    'done storage {"outcome":"reused","lines":1,"unread":false,"closure":"c"}', ...['app', 'docs'].map(gate => `done ${gate} {"outcome":"ran","lines":0,"unread":false,"closure":"c"}`), 'second - {"outcome":"same"}']);
   // With nothing let in there is nothing to ask again.
   const none = push(armed(t), { gates: { storage: { does: `${says('reused')}; ${says('asked')}; ${says('unread', 'app')}` } } });
   assert.deepEqual([none.status, none.full, none.asked.length], [0, [], 1], none.text);
@@ -695,7 +702,63 @@ test('fence: a proving push runs every reuse in full and says whether the green 
   // The gate could not read the mode: it says so, and its reuse is proven all the same.
   const blind = push(armed(t, { policy }), { gates: { storage: { does: `${says('unread')}; ${says('prove')}`, full: 1 } } });
   assert.deepEqual([blind.status, blind.full], [1, ['storage']], blind.text);
-  // An admitted gate beside it is no part of the proof.
-  const mixed = push(armed(t, { policy }), { gates: { ...gates(0), app: { does: says('admitted', 'app') } } });
+  // With the rule on, an admitted gate beside it is no part of the proof.
+  const mixed = push(armed(t), { gates: { ...gates(0), app: { does: says('admitted', 'app') } } });
   assert.deepEqual([mixed.full, mixed.stdout.match(/fence proof: .*/g).length], [['storage', 'app', 'docs'], 2]);
+});
+
+test('fence: a proving push leaves no reuse unproven, whatever the gate knew of the mode', t => {
+  const policy = '{"fence_scope":{"mode":"prove"}}';
+  const cases = {
+    'by the ordinary rule': { does: says('reused') }, 'its own green, without a line': { end: { outcome: 'reused' } },
+    'as if the rule were on': { does: says('admitted') },
+  };
+  for (const [name, gate] of Object.entries(cases)) {
+    const r = push(armed(t, { policy }), { gates: { storage: { ...gate, full: 1 } } });
+    assert.deepEqual([r.status, r.full, r.stdout.match(/fence proof: .*/g)], [1, ['storage'], ['fence proof: different: storage']], `${name}: ${r.text}`);
+  }
+  // With the rule on the first two stand as they do today.
+  for (const gate of Object.values(cases).slice(0, 2)) assert.deepEqual(push(armed(t), { gates: { storage: gate } }).full, []);
+});
+
+test('fence: only a full run of the pushed commit and the proposed closure is a match', t => {
+  const policy = '{"fence_scope":{"mode":"prove"}}';
+  const cases = [
+    [{ commit: 'f'.repeat(40) }, 'it ran another commit'], [{ closure: 'd' }, 'it ran another closure'], [{ closure: null }, 'it ran another closure'],
+    [{ recordable: false }, 'its inputs did not stay as they were'], [{ executed: false }, 'no full run is on record'], [null, 'no full run is on record'],
+  ];
+  for (const [result, why] of cases) {
+    const r = push(armed(t, { policy }), { gates: { storage: { does: says('prove'), result } } });
+    assert.deepEqual([r.status, r.stdout.match(/fence proof: .*/g)], [0, [`fence proof: failed: storage: ${why}`]], r.text);
+  }
+});
+
+test('fence: a HEAD that moved during the push stops it when a green was let in', t => {
+  const move = 'git -c user.name=x -c user.email=x@x -c commit.gpgsign=false commit --quiet --no-verify --allow-empty -m moved';
+  const r = push(armed(t), { gates: { ...admits, docs: { does: move } } });
+  assert.deepEqual([r.status, r.full], [1, []], r.text);
+  assert.match(r.stderr, /STOPPED: HEAD is no longer the pushed commit/);
+  assert.equal(push(armed(t), { gates: { docs: { does: move } } }).status, 0, 'nothing was let in');
+});
+
+test('fence: one lost line is seen although every gate still has one, and a cut line is no line', t => {
+  const drop = word => `grep -v '^${word} storage ' "$GATE_PUSH_RECORD" >"$HOME/kept"; cat "$HOME/kept" >"$GATE_PUSH_RECORD"`;
+  for (const word of ['admitted', 'unread', 'done']) {
+    const r = push(armed(t), { gates: { storage: { does: `${says('unread')}; ${says('admitted')}` }, app: { does: drop(word) } } });
+    assert.deepEqual([r.status, r.full], [0, ['storage', 'app', 'docs']], `${word}: ${r.text}`);
+    assert.match(r.stdout, /the push record is without a line of storage/);
+  }
+  const whole = {
+    'cut inside, with a brace at its end': `printf '\\nadmitted storage {"v":1,"row":{"a":1}\\n' >>"$GATE_PUSH_RECORD"`,
+    'two closing lines': says('done'), 'another closure': `printf '\\nadmitted storage {"closure":"d"}\\n' >>"$GATE_PUSH_RECORD"`,
+    'another push': `sed -i '1s/"commit":"[0-9a-f]*"/"commit":"${'e'.repeat(40)}"/' "$GATE_PUSH_RECORD"`,
+  };
+  for (const [name, does] of Object.entries(whole)) {
+    const r = push(armed(t), { gates: { storage: { does } } });
+    assert.deepEqual([r.status, r.full], [0, ['storage', 'app', 'docs']], `${name}: ${r.text}`);
+  }
+  // A failed read is in the last line of its gate too, so it counts where its own line could not be written.
+  const unsaid = push(armed(t), { gates: { ...admits, docs: { end: { unread: true } } } });
+  assert.deepEqual([unsaid.status, unsaid.full], [0, ['storage']], unsaid.text);
+  assert.match(unsaid.stdout, /a read that the rule needs has failed/);
 });

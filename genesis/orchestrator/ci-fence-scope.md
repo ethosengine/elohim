@@ -269,8 +269,9 @@ too, and the step `range` then refuses. Nothing updates it before the gates run,
 use the rule.
 
 If one is missing, one line says which, and the shadow reads as before. When the variable is not exactly `on`, nothing of
-this is looked at. The push record's first line says `"fence":true` for an armed push. In such a push every gate leaves
-a line that names it: `admitted`, `prove` or `reused`, and `done` for any other end.
+this is looked at. The push record's first line says `"fence":true` for an armed push. In such a push every gate ends with
+one line `done`. It names how the gate ended and its closure, counts the gate's lines before it (`admitted`, `prove`,
+`reused`, `asked`, `unread`), and says again whether a read failed. So a line that is lost is seen by its count.
 
 **The hook asks the second time itself.** Bash has read the whole hook before the first gate, while `gate-fence-ask.mjs`
 is a file that a gate or a person may change. So the hook keeps the first release's path, its CID and commit, and the
@@ -281,18 +282,23 @@ This happens only when nothing else refuses the push: no red, no check that fail
 
 | The push record, and the second answer | The hook |
 |---|---|
-| no gate `admitted` or `prove` | asks nothing: nothing was let in |
+| no gate `admitted` or `prove`, and in a proving push no reuse at all | asks nothing: nothing was let in |
 | the answer holds, no read failed | the admissions stand |
 | `unread`: a read that the rule needs failed, for any gate | runs every gate it let in, in full |
 | no second answer, or another one | the same |
 | another answer, because a judge file on disk is not the pushed one | stops the push and names the file: restore it and push again |
-| the record is gone, a line of it is not whole, or a gate of the push has no line | asks the second time too, and runs every selected gate in full unless a judge file on disk is not the pushed one |
+| `HEAD` is no longer the pushed commit | stops the push: nothing that runs here can speak for that commit |
+| the record is gone or about another push, a line of it is not whole, or the lines of a gate do not add up to its one `done` | asks the second time too, and runs every selected gate in full unless the push is stopped as above |
 
 A full run reuses nothing and is read as any gate is: a red refuses, a full slot is NOT RUN, and a stop ends the list.
 The stop for a judge file was ruled on 27 December: a full run would itself be made by the edited files.
 
-**A proving push** has `prove` at the destination. Each reuse of it is run in full afterwards, and the hook prints
-`fence proof: match` or `fence proof: different` for each. One `different` is a red.
+**A proving push** has `prove` at the destination. The hook has read that itself, so each reuse of the push is run in full
+afterwards, by whatever rule and whatever the gate knew of the mode. The hook prints one line for each:
+`fence proof: match` only after a green full run of the pushed commit and of the very closure that was proposed, with
+inputs that stayed as they were; `fence proof: different` when the run was red; and `fence proof: failed` with the cause
+for anything else. One `different` is a red, and a `failed` proves nothing. Where the record is not whole, no line is
+printed.
 
 An armed push writes no confirmation row, and a gate that the live rule read says `mode=live` in its row. Either keeps
 the push from counting toward CD-fence-scope. A judge file that is changed and
@@ -305,16 +311,21 @@ shadow's. A `proposed admit` lets in that one row, and every other check of toda
 any device, an open conflict or the selector still runs the gate.
 
 - The runner checks for itself what it can: `GATE_FENCE_SCOPE=on`, `GATE_CONFLICTS=on`, the first line of the push record
-  for this commit and tip, and the policy at the destination tip.
-- The gate writes `admitted` with its basis into the push record first. If it cannot, it runs.
+  for this commit and tip, and the policy at the destination tip. A push record that cannot be read could say that the
+  rule is armed. That is a failed read, and the gate lets nothing in by the rule.
+- A push that changes the shared judge, or code that checks signatures or grants, takes no sibling's green by any rule,
+  today's ordinary one included. The native answer names those paths. Without that answer no sibling's green is taken.
+- The gate writes `admitted` with its basis into the push record first. If it cannot, it runs. The basis binds the roster
+  as it was before the siblings' rows were read. If the roster has changed since, the gate runs.
 - It asks only where the sibling's own run took 60 s or more, and never beside a typed row.
 - A reading has 30 s of its own. One that lets nothing in writes `asked` with its time. Once these pass 60 s in a push, no
   more readings are made, and what was let in stands.
 - A reading that runs out of time makes its own gate run and no other one, as ruled on 27 December. So does a device head
   that moved after the rows were read.
 - A read that failed, or answers that contradict each other, writes `unread`. Then no later gate is let in, and the hook
-  runs the earlier ones in full. A failed read of the siblings' rows and a fence that names no path count as well. If the
-  word cannot be written, the gate removes the record, and the hook then runs every gate in full.
+  runs the earlier ones in full. A failed read of the siblings' rows, a fence that names no path and an admission that
+  cannot be read, whatever epr's exit status, count as well. Only a time limit counts as time. If the word cannot be
+  written, the gate removes the record, and the hook then runs every gate in full.
 - In a proving push each reuse, of an own green too, writes `prove` in place of `reused` or `admitted`, or the gate runs.
   A gate that could not read the mode writes `prove` as well, beside `unread`.
 
@@ -349,6 +360,8 @@ compares it with what the push knew. The default is `off`, which writes, prints 
   that could not be compared, or whose answer could not be written, end it too.
 - A late run first writes a note that it begins, for each conflict it is to answer. If that fails, its answer could not be
   written either, and nothing runs. It follows only a judge of the same start that has done its work.
+- A late run that is green answers only for the closure it began with. When the inputs moved while it ran, it answers
+  nothing and the conflict stays open. Its worktree is removed only when no program of it is known to run.
 - The answers are local notes, `gate-conflict-answer@1`. They name the closure that ran. No other device sees them.
 - A push looks for conflicts too, before it reuses a green. Where a green's signed note says red, where the flow log or
   late news holds a red of this closure, of this device or one that is withdrawn too, or where a run answered a conflict

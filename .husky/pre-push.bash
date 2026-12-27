@@ -3023,6 +3023,7 @@ export GATE_PREFLIGHT_DONE=1
 # shadow. An armed hook asks the second time itself and enforces the answer (Fence: enforce).
 unset -v GATE_FENCE_ANSWER GATE_FENCE_ANSWER_SHA256 GATE_FENCE_REFS
 FENCE_ARMED="" # `true` when armed
+FENCE_MODE=""  # then `prove` or `on`
 if [ "${GATE_FENCE_SCOPE:-shadow}" != off ] && [ -n "$PROJECTS" ] && [ -f genesis/orchestrator/gate-fence-ask.mjs ]; then
   # The whole ask is held to 11 s and killed at 12: its own limit of 10 s is on the programs it starts, and a
   # read of a file can hang as well. It writes to files and never to a pipe, which a helper that outlives it
@@ -3044,16 +3045,16 @@ if [ "${GATE_FENCE_SCOPE:-shadow}" != off ] && [ -n "$PROJECTS" ] && [ -f genesi
   }
   # Sets FENCE_RELEASE when all but the answer is there to arm, else FENCE_WHY.
   fence_keys() {
-    local mode running pushed resolver
+    local running pushed resolver
     FENCE_RELEASE=""
     FENCE_WHY="GATE_CONFLICTS is not on"
     [ "${GATE_CONFLICTS:-off}" = on ] || return 0
     FENCE_WHY="the push is not of dev"
     [ -n "${LIVE_DEV_SHA:-}" ] || return 0
     FENCE_WHY="fence_scope.mode is not prove or on in the pool policy at the destination"
-    mode=$(git --no-replace-objects show "$LIVE_DEV_BASE:genesis/agentic/pool-policy.json" 2>/dev/null | fence_limit 10 node -e '
-try { process.stdout.write(JSON.parse(require("node:fs").readFileSync(0, "utf8")).fence_scope.mode); } catch {}') || mode=""
-    case "$mode" in prove | on) ;; *) return 0 ;; esac
+    FENCE_MODE=$(git --no-replace-objects show "$LIVE_DEV_BASE:genesis/agentic/pool-policy.json" 2>/dev/null | fence_limit 10 node -e '
+try { process.stdout.write(JSON.parse(require("node:fs").readFileSync(0, "utf8")).fence_scope.mode); } catch {}') || FENCE_MODE=""
+    case "$FENCE_MODE" in prove | on) ;; *) return 0 ;; esac
     FENCE_WHY="this running hook is not the pushed .husky/pre-push.bash"
     running=$(git hash-object --no-filters -- "$HOOK_RUNNING_COPY" 2>/dev/null) || running=""
     pushed=$(git --no-replace-objects rev-parse --verify --quiet "$LIVE_DEV_SHA:.husky/pre-push.bash") || pushed=""
@@ -3786,17 +3787,28 @@ GATE_CARRIED="$GATE_CARRY_LEFT" # only what was collected is cleared; the exit t
 
 # ── Fence: enforce ────────────────────────────────────────────────
 # Only for an armed push that nothing else refuses. The push record names each gate that the live rule let through
-# (`admitted`) or that is to be proven (`prove`), and has a line of every other gate (`reused`, `done`). They stand when the release that answered before the gates gives
-# the same answer again, `judge-unchanged`, and no read failed (`unread`). Otherwise each of them runs in full, and
-# where the record or the line of a gate is lost, every gate. A judge file that was edited meanwhile ends the push instead: a
-# full run would be made by the edited files. A proving push runs them in any case and says whether each green was right.
-fence_again() { # FENCE_SECOND: same, differs, none, or `checkout <first path>`
+# (`admitted`) or that is to be proven (`prove`), and ends with one `done` of every gate, which counts the gate's lines before it.
+# They stand when the release that answered before the gates gives the same answer again, `judge-unchanged`, and no
+# read failed (`unread`). Otherwise each of them runs in full, and where the record is not whole, every gate. A judge
+# file that was edited or a HEAD that moved meanwhile ends the push instead: a full run would be of other files. A
+# proving push runs every gate that reused a green in full, by whatever rule, and says whether that green was right.
+fence_again() { # FENCE_SECOND: same, differs, none, moved, or `checkout <first path>`
   local said
   FENCE_SECOND=none
   said=$(mktemp "$FENCE_DIR/second.XXXXXX" 2>/dev/null) || return 0
+  if ! fence_ask_again "$said"; then FENCE_SECOND=none; fi
+  # The verb does not look at HEAD. Read after it, so that a move during the ask is seen too.
+  if ! fence_limit 10 git rev-parse --verify --quiet HEAD </dev/null >"$said" 2>/dev/null; then
+    FENCE_SECOND=none
+  elif [ "$(head -c 64 -- "$said")" != "$LIVE_DEV_SHA" ]; then
+    FENCE_SECOND=moved
+  fi
+}
+fence_ask_again() { # file for the answer
+  local said="$1"
   # Files and no pipe, as for the first ask (fence_ask).
   fence_limit 10 "$FENCE_RELEASE" flow gate-fence --candidate "$LIVE_DEV_SHA" --destination "$LIVE_DEV_BASE" --ref refs/heads/dev \
-    --reader-commit "$FENCE_READER_COMMIT" --reader-cid "$FENCE_READER_CID" --root "$HOOK_WORK_TREE" --json </dev/null >"$said" 2>/dev/null || return 0
+    --reader-commit "$FENCE_READER_COMMIT" --reader-cid "$FENCE_READER_CID" --root "$HOOK_WORK_TREE" --json </dev/null >"$said" 2>/dev/null || return 1
   # The words are looked for as well as the digest: a first ask that lied could have made up both.
   FENCE_SECOND=$(fence_limit 10 node -e '
 const [file, digest] = process.argv.slice(1), text = require("node:fs").readFileSync(file);
@@ -3804,35 +3816,64 @@ const same = require("node:crypto").createHash("sha256").update(text).digest("he
 const { step, checkout } = JSON.parse(text);
 const plain = path => path.replace(/[\p{C}\p{Zl}\p{Zp}]/gu, char => `\\u{${char.codePointAt(0).toString(16)}}`).slice(0, 200);
 process.stdout.write(same && text.includes("\"answer\":\"judge-unchanged\"") ? "same"
-  : !same && step === "checkout" ? `checkout ${plain(String(checkout[0]))}` : "differs");' "$said" "$FENCE_NATIVE_SHA256" 2>/dev/null) || FENCE_SECOND=none
+  : !same && step === "checkout" ? `checkout ${plain(String(checkout[0]))}` : "differs");' "$said" "$FENCE_NATIVE_SHA256" 2>/dev/null)
+}
+# What the push record says, in four lines: why it is not whole; 1 when a read failed; the gates whose green the rule
+# answers for; and those to be proven, as `<gate>=<closure>`. The text is the hook's own, not a file of the push.
+fence_record() {
+  fence_limit 10 node -e '
+const { openSync, fstatSync, readFileSync, constants } = require("node:fs");
+const [path, commit, tip, mode, ...projects] = process.argv.slice(1);
+const say = (lost, unread = false, listed = [], proves = []) => {
+  process.stdout.write([lost, unread ? "1" : "", listed.join(" "), proves.join(" ")].join("\n") + "\n");
+  process.exit(0);
+};
+const GREEN = ["admitted", "prove", "reused"], lines = [];
+try {
+  const file = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK);
+  if (!fstatSync(file).isFile()) throw new Error();
+  for (const line of readFileSync(file, "utf8").split("\n").filter(Boolean)) {
+    const [, word, project, json] = /^([a-z]+) (\S+) (\{.*\})$/.exec(line);
+    lines.push({ word, project, value: JSON.parse(json) });
+  }
+  const { word, value } = lines.shift();
+  if (word !== "push" || value.fence !== true || value.commit !== commit || value.tip !== tip) throw new Error();
+  if (lines.some(({ word, project }) => ![...GREEN, "unread", "asked", "done"].includes(word) || !projects.includes(project))) throw new Error();
+} catch { say("gone or damaged"); }
+const unread = lines.some(({ word, value }) => word === "unread" || value.unread === true), listed = [], proves = [];
+for (const project of projects) {
+  const own = lines.filter(line => line.project === project), end = own.at(-1);
+  if (own.filter(({ word }) => word === "done").length !== 1 || end.word !== "done" || end.value.lines !== own.length - 1) say(`without a line of ${project}`, unread);
+  const green = own.filter(({ word }) => GREEN.includes(word)), { closure } = end.value;
+  if (green.length > 1 || green.some(({ value }) => value.closure !== closure) || (green.length && end.value.outcome !== "reused")) say("gone or damaged", unread);
+  const word = green[0]?.word, proven = word === "prove" || (mode === "prove" && end.value.outcome === "reused");
+  if (proven) proves.push(`${project}=${closure}`);
+  if (proven || word === "admitted") listed.push(project);
+}
+say("", unread, listed, proves);' "$GATE_PUSH_RECORD" "$LIVE_DEV_SHA" "$LIVE_DEV_BASE" "$FENCE_MODE" $PROJECTS 2>/dev/null
+}
+# Why the full run of a gate is no proof about the pushed commit and the closure that was proposed, or nothing.
+fence_unproven() { # file with the run's result, gate, closure
+  fence_limit 10 node -e '
+const [path, commit, project, closure] = process.argv.slice(1);
+let rows = [];
+try { rows = require("node:fs").readFileSync(path, "utf8").split("\n").filter(Boolean).map(line => JSON.parse(line)).filter(row => row.project === project); } catch {}
+const [row] = rows;
+process.stdout.write(rows.length !== 1 || row.executed !== true ? "no full run is on record"
+  : row.commit !== commit ? "it ran another commit"
+  : !row.closure || row.closure !== closure ? "it ran another closure"
+  : row.recordable !== true ? "its inputs did not stay as they were" : "");' "$1" "$LIVE_DEV_SHA" "$2" "$3" 2>/dev/null || echo "its result could not be read"
 }
 if [ -n "${FENCE_ARMED:-}" ] && [ -z "$FAILED$PREGATE_FAILED$NOT_RUN$STOP_REASON" ] && ! gate_stop_requested; then
-  FENCE_TEXT=""
-  [ ! -f "$GATE_PUSH_RECORD" ] || FENCE_TEXT=$(cat -- "$GATE_PUSH_RECORD" 2>/dev/null) || FENCE_TEXT=""
-  FENCE_SAID=" "
-  FENCE_LISTED=" "
-  FENCE_PROVES=" "
-  FENCE_UNREAD=""
-  FENCE_LOST=""
-  [[ "$FENCE_TEXT" == "push - "* ]] || FENCE_LOST="gone or damaged"
-  while read -r FENCE_WORD FENCE_PROJECT FENCE_FACTS; do
-    case "$FENCE_WORD" in
-      "" | push | second | landed) continue ;;
-      admitted) FENCE_SAID+="$FENCE_PROJECT " FENCE_LISTED+="$FENCE_PROJECT " ;;
-      prove) FENCE_SAID+="$FENCE_PROJECT " FENCE_LISTED+="$FENCE_PROJECT " FENCE_PROVES+="$FENCE_PROJECT " ;;
-      reused | done) FENCE_SAID+="$FENCE_PROJECT " ;;
-      unread) FENCE_UNREAD=1 ;;
-      asked) ;;
-      *) FENCE_LOST="gone or damaged" ;;
-    esac
-    # A line that was cut could be of any gate.
-    [[ " $PROJECTS " == *" $FENCE_PROJECT "* && "$FENCE_FACTS" == "{"*"}" ]] || FENCE_LOST="gone or damaged"
-  done <<<"$FENCE_TEXT"
-  for PROJECT in $PROJECTS; do
-    case "$FENCE_SAID" in *" $PROJECT "*) ;; *) FENCE_LOST="${FENCE_LOST:-without a line of $PROJECT}" ;; esac
-  done
+  FENCE_LOST="" FENCE_UNREAD="" FENCE_LISTED="" FENCE_PROVES=""
+  {
+    read -r FENCE_LOST
+    read -r FENCE_UNREAD
+    read -r FENCE_LISTED
+    read -r FENCE_PROVES
+  } <<<"$(fence_record || echo "gone or damaged")" || true
   FENCE_FULL=""
-  if [ -n "$FENCE_LOST" ] || [ "$FENCE_LISTED" != " " ]; then
+  if [ -n "$FENCE_LOST$FENCE_LISTED" ]; then
     fence_again
     case "$FENCE_SECOND" in
       same) FENCE_WHY="${FENCE_UNREAD:+a read that the rule needs has failed}" ;;
@@ -3842,27 +3883,39 @@ if [ -n "${FENCE_ARMED:-}" ] && [ -z "$FAILED$PREGATE_FAILED$NOT_RUN$STOP_REASON
         FAILED="fence-scope"
         echo "[pre-push] STOPPED: ${FENCE_SECOND#checkout } changed on disk during this push, and it takes part in deciding which green may stand in. Restore it and push again." >&2
         ;;
+      moved)
+        FENCE_WHY=""
+        FAILED="fence-scope"
+        echo "[pre-push] STOPPED: HEAD is no longer the pushed commit, so nothing that runs here can speak for it. Push again." >&2
+        ;;
       *) FENCE_WHY="there is no second native answer" ;;
     esac
-    [ ! -f "$GATE_PUSH_RECORD" ] || printf '\nsecond - {"outcome":"%s"}\n' "${FENCE_SECOND/#checkout*/differs}" >>"$GATE_PUSH_RECORD" || true
+    [ ! -f "$GATE_PUSH_RECORD" ] || printf '\nsecond - {"outcome":"%s"}\n' "${FENCE_SECOND%% *}" >>"$GATE_PUSH_RECORD" || true
     if [ -n "$FENCE_LOST" ] && [ -z "$FAILED" ]; then
       FENCE_FULL="$PROJECTS"
       FENCE_WHY="the push record is $FENCE_LOST"
     elif [ -z "$FAILED" ]; then
-      [ "$FENCE_PROVES" = " " ] || FENCE_WHY="${FENCE_WHY:-a proving push}"
-      [ -z "$FENCE_WHY" ] || for PROJECT in $PROJECTS; do case "$FENCE_LISTED" in *" $PROJECT "*) FENCE_FULL+="$PROJECT " ;; esac; done
+      [ -z "$FENCE_PROVES" ] || FENCE_WHY="${FENCE_WHY:-a proving push}"
+      [ -z "$FENCE_WHY" ] || FENCE_FULL="$FENCE_LISTED"
     fi
   fi
   if [ -n "$FENCE_FULL" ]; then
-    echo "[gate] fence-scope: $FENCE_WHY, so these gates run in full: ${FENCE_FULL% }"
+    echo "[gate] fence-scope: $FENCE_WHY, so these gates run in full: $FENCE_FULL"
     # shellcheck disable=SC2206 # a word list of manifest keys
     PROJECT_LIST=($FENCE_FULL)
     INDEX=0
     for PROJECT in $FENCE_FULL; do
-      GATE_EVIDENCE=off GATE_FENCE_SCOPE=off gate_run_next
-      case "$FENCE_PROVES:$GATE_ENDED" in
-        *" $PROJECT "*:passed) echo "[gate] fence proof: match: $PROJECT" ;;
-        *" $PROJECT "*:failed) echo "[gate] fence proof: different: $PROJECT" ;;
+      FENCE_PROOF="$FENCE_DIR/proof.$PROJECT"
+      rm -f -- "$FENCE_PROOF" || true
+      GATE_EVIDENCE=off GATE_FENCE_SCOPE=off GATE_SAMPLE_RESULT="$FENCE_PROOF" gate_run_next
+      case " $FENCE_PROVES " in *" $PROJECT="*) ;; *) continue ;; esac
+      FENCE_CLOSURE=" $FENCE_PROVES "
+      FENCE_CLOSURE="${FENCE_CLOSURE#*" $PROJECT="}"
+      FENCE_WHY=$(fence_unproven "$FENCE_PROOF" "$PROJECT" "${FENCE_CLOSURE%% *}")
+      case "$GATE_ENDED:$FENCE_WHY" in
+        passed:) echo "[gate] fence proof: match: $PROJECT" ;;
+        failed:*) echo "[gate] fence proof: different: $PROJECT" ;;
+        *) echo "[gate] fence proof: failed: $PROJECT: ${FENCE_WHY:-it came to no verdict}" ;;
       esac
     done
   fi
