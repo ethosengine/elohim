@@ -253,10 +253,10 @@ habits:
       - "Unrouted CI repetition (algedonic sensor, observation only): fold unrouted-finding-recurrence@1 --env concern=doorway-failover per its procedure in .claude/epr-meta/measures.yaml (max `seen` of open, concern-less .claude/data/ci-findings.jsonl rows thrown by steps of this habit's own stories); lens unrouted-finding-recurrence-doorway-failover@1 reads red at 3 or more on `epr flow report --bound unrouted-finding-recurrence-doorway-failover`."
       - "Fleet apex-root count (observation, algedonic-designer 2026-10-28): fold edge-apex-root-unserved@1 per its procedure in .claude/epr-meta/measures.yaml (newest ten elohim-edge runs where scripts/ci/verify-served-shell.sh checked https://elohim.host: a run without its `✓ … https://elohim.host/ boots` line, or with an apex served-shell-boots assertion, counts as unserved; a run where the check did not run is excluded); lens edge-apex-root-unserved-ceiling@1 reads it on `epr flow report --bound edge-apex-root-unserved-ceiling`, soft 1, hard 2; with no readable console the reading is unmeasured. First reading 2026-11-02: 0 of 10 (#1760–#1784, all `✓`)."
     evidence: >
-      DELTA 2026-12-26 (RED preserved). For the reconnect storm in genesis/a2o/features/doorway/peer-conductor-connection-resilience.feature, subscription_recovers_health_before_the_next_signal exercised the actual health callbacks and retry wait. Registration stayed offline until subscription, a retry marked the peer degraded and subscription restored healthy with zero attempts before any signal. The doorway and elohim-compute recipes passed locally. Fleet recovery still needs an owned mesh.
-    evidence-fingerprint: sha256:078e9296c3620078
-    evidence-bytes: 159551
-    evidence-entries: 118
+      DELTA 2026-12-27 (RED preserved). Superseding the December 26 counter reset, subscription restores health immediately while short_sessions_accumulate_until_a_live_stable_session shows three retries remain visible through a failed probe and clear only after ten seconds with a successful live probe. Doorway passed 2,044 tests with seven ignored and elohim-compute passed 50. Integrated household evidence remains outstanding.
+    evidence-fingerprint: sha256:da26c1210247658d
+    evidence-bytes: 159977
+    evidence-entries: 119
     refs:
       - "genesis/docs/superpowers/plans/2026-07-31-doorway-federation-failover-sprint-plan.md"
       - "genesis/data/timeline/backlog/self-heal-adam-projection-catchup-exhaustion-full-arc.md"

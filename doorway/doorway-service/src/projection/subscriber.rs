@@ -171,6 +171,8 @@ pub struct SubscriberConfig {
     pub projection_store: Option<Arc<super::store::ProjectionStore>>,
     /// Called after authentication and signal handler installation, including on recovery.
     pub on_connected: Option<Arc<dyn Fn() + Send + Sync>>,
+    /// Called once after the live connection passes its stability check.
+    pub on_stable: Option<Arc<dyn Fn() + Send + Sync>>,
     /// Called on every reconnect attempt — feeds peer-health observability
     /// so reconnect storms are visible to operators (/status).
     pub on_reconnect: Option<Arc<dyn Fn() + Send + Sync>>,
@@ -197,6 +199,7 @@ impl std::fmt::Debug for SubscriberConfig {
                     .as_ref()
                     .map(|_| "ProjectionStore(...)"),
             )
+            .field("on_stable", &self.on_stable.as_ref().map(|_| "Fn"))
             .field("on_connected", &self.on_connected.as_ref().map(|_| "Fn"))
             .field("on_reconnect", &self.on_reconnect.as_ref().map(|_| "Fn"))
             .field(
@@ -219,6 +222,7 @@ impl Default for SubscriberConfig {
             ping_interval: Duration::from_secs(5), // Must be < conductor idle timeout (~10s)
             storage_url: None,
             projection_store: None,
+            on_stable: None,
             on_connected: None,
             on_reconnect: None,
             warmup_state: None,
@@ -238,6 +242,11 @@ impl SubscriberConfig {
             let registry = Arc::clone(&registry);
             let id = id.clone();
             Arc::new(move || registry.record_reconnect(&id))
+        });
+        self.on_stable = Some({
+            let registry = Arc::clone(&registry);
+            let id = id.clone();
+            Arc::new(move || registry.record_stable(&id))
         });
         self.on_connected = Some(Arc::new(move || {
             registry.update_health(&id, elohim_compute::ServiceHealth::Healthy, "connected");
@@ -271,6 +280,7 @@ impl SubscriberConfig {
             ping_interval: Duration::from_secs(30),
             storage_url: None,
             projection_store: None,
+            on_stable: None,
             on_connected: None,
             on_reconnect: None,
             warmup_state: None,
@@ -467,13 +477,8 @@ impl SignalSubscriber {
             }
 
             // Hold connection with health checks until disconnect or shutdown
-            let hold_start = std::time::Instant::now();
-            hold_connection(&client, Duration::from_secs(30), self.shutdown_receiver()).await;
-
-            // Stability-gated backoff: a session that died quickly escalates
-            // (accept-then-drop is the auth-reject/crash-loop signature); only
-            // a session that held for a while resets the ladder.
-            if hold_start.elapsed() >= STABLE_HOLD_THRESHOLD {
+            let hold = hold_connection(&client, Duration::from_secs(30), self.shutdown_receiver());
+            if self.hold_subscription(hold, client.is_healthy()).await {
                 reconnect_attempts = 0;
             } else {
                 reconnect_attempts = reconnect_attempts.saturating_add(1);
@@ -490,6 +495,31 @@ impl SignalSubscriber {
         }
 
         info!("Signal subscriber stopped");
+    }
+
+    // The regular 30s check is later than the 10s stability threshold.
+    // Check the live socket before clearing either retry streak. Keep the
+    // timer inside this session so a dropped session cannot reset a later one.
+    async fn hold_subscription(
+        &self,
+        hold: impl std::future::Future<Output = ()>,
+        probe: impl std::future::Future<Output = bool>,
+    ) -> bool {
+        tokio::pin!(hold);
+        tokio::select! {
+            biased;
+            () = &mut hold => return false,
+            healthy = async { sleep(STABLE_HOLD_THRESHOLD).await; probe.await } => {
+                if !healthy {
+                    return false;
+                }
+            }
+        }
+        if let Some(stable) = &self.config.on_stable {
+            stable();
+        }
+        hold.await;
+        true
     }
 
     fn subscription_active(&self) {
@@ -735,8 +765,49 @@ mod tests {
         let recovered = &peers.snapshot()[0];
         assert_eq!(recovered.health, ServiceHealth::Healthy);
         assert_eq!(recovered.reason, "connected");
-        assert_eq!(recovered.reconnect_attempts, 0);
+        assert_eq!(recovered.reconnect_attempts, 1);
         assert_eq!(recovered.signals_received, 0);
+        assert_eq!(peers.active_count(), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn short_sessions_accumulate_until_a_live_stable_session() {
+        use elohim_compute::PeerHealthRegistry;
+        use std::future::{pending, ready};
+
+        let peers = Arc::new(PeerHealthRegistry::new());
+        let subscriber = SignalSubscriber::new(
+            SubscriberConfig {
+                reconnect_delay: Duration::ZERO,
+                ..SubscriberConfig::default()
+            }
+            .with_peer_health(Arc::clone(&peers), "conductor-0".into()),
+        );
+        let mut shutdown = subscriber.shutdown_receiver();
+        for attempt in 1..=3 {
+            subscriber.subscription_active();
+            assert!(
+                !subscriber
+                    .hold_subscription(sleep(Duration::from_secs(1)), ready(true))
+                    .await
+            );
+            assert!(!subscriber.wait_reconnect(&mut shutdown, attempt).await);
+            assert_eq!(peers.snapshot()[0].reconnect_attempts, attempt);
+        }
+        subscriber.subscription_active();
+        assert!(!subscriber.hold_subscription(pending(), ready(false)).await);
+        assert_eq!(peers.snapshot()[0].reconnect_attempts, 3);
+
+        subscriber.subscription_active();
+        let session = subscriber.hold_subscription(pending(), ready(true));
+        tokio::pin!(session);
+        assert!(futures::poll!(&mut session).is_pending());
+        tokio::time::advance(STABLE_HOLD_THRESHOLD - Duration::from_millis(1)).await;
+        assert!(futures::poll!(&mut session).is_pending());
+        assert_eq!(peers.snapshot()[0].reconnect_attempts, 3);
+        tokio::time::advance(Duration::from_millis(1)).await;
+        assert!(futures::poll!(&mut session).is_pending());
+        assert_eq!(peers.snapshot()[0].reconnect_attempts, 0);
         assert_eq!(peers.active_count(), 1);
     }
 
