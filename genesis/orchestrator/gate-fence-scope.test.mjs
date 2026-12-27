@@ -1,11 +1,13 @@
-import { readFileSync, readdirSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
-import { resolve } from 'node:path';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { COMPILER_GATE_INPUTS, RECIPE_PROGRAMS, SIBLING_REUSE_GOVERNANCE_PATHS } from './gate-governance-paths.mjs';
-import { governanceChangeAt, heldDerivation } from './gate-evidence.mjs';
+import { governanceChangeAt, governanceRanges, heldDerivation } from './gate-evidence.mjs';
 import { grantAdmission } from './gate-grant.mjs';
 import { LEGACY_ALL } from './gate-inputs.mjs';
 import { decideReuse, pushRange, reuseSelector } from './gate-runner.mjs';
@@ -60,6 +62,7 @@ function push(changed, { minted = [], text = TABLE_TEXT, ...extra } = {}) {
     head, project, key, inputs, candidates: [{ ...green, commit: mint }], reader: { cid: 'release', commit: tip },
     root: '/binding', env: { GATE_PUSH_REFS: refs }, inventory: () => inventory(), eligible: () => true,
     ordinary: () => ({ changed: false }), admit: () => ({ admit: true }), binding: () => false, noted: () => false, held: row => heldDerivation(row) != null, rewritten: () => false, versionLost: () => false,
+    ranges: run => governanceRanges('/binding', head, (extra.env ?? { GATE_PUSH_REFS: refs }).GATE_PUSH_REFS, run),
     native: () => ({ answer: honest(changed) }),
     spawn: (_, args, options) => {
       asked.push({ args, env: options.env });
@@ -316,7 +319,7 @@ test('only a refusal decided from finished reads tries the next row', () => {
     if (asked) return asked;
     const stdout = args[0] === 'show' ? (args[1].endsWith(FENCE_SCOPE_TABLE) ? TABLE_TEXT : DECLARATION_TEXT)
       : args[0] === 'cat-file' ? `${options.input.trim()} commit 1\n` : args[0] === 'diff' ? raw(args.at(-2) === base ? [SUITE_LIST] : []) : args[0] === 'ls-tree' ? '' : tip;
-    return { status: 0, stdout: args[0] === 'merge-base' && args[2] === head ? base : stdout };
+    return { status: 0, stdout: args[0] === 'merge-base' && [head, 'origin/dev'].includes(args[2]) ? base : stdout };
   } });
   const presence = answer => git((args, options) => args[0] === 'cat-file' && options.input.trim() === local && answer);
   const error = Object.assign(new Error('timed out'), { code: 'EBUDGET' });
@@ -378,7 +381,7 @@ test('only a refusal decided from finished reads tries the next row', () => {
   assert.match(said(halves), /would refuse: .*inconsistent machinery input x/);
   // A release built from the candidate cannot vouch for it by a second answer about the same two commits.
   const vouch = push([SUITE_LIST], { reader: { cid: 'release', commit: head },
-    ...git(args => args[0] === 'merge-base' && args[1] === head && { status: 0, stdout: head }) });
+    ...git(args => args[0] === 'merge-base' && args[1] === head && args[2] === tip && { status: 0, stdout: head }) });
   assert.equal(vouch.step, 'reader');
   // The selector asks for the names in the row's range, and is shown those, whatever a second answer would be.
   let names = null;
@@ -513,7 +516,7 @@ test('the destination is the one branch pushed: main by its own tip, a new or se
   for (const bad of ['', undefined, `${refs}\n${refs}`, `${refs}\nrefs/heads/other ${local} ${tip}`,
     refs.replace(tip, '0'.repeat(40)), refs.replace(head, mint)]) assert.equal(pushDestination(bad, head), null, String(bad));
   const main = push([SUITE_LIST], { env: { GATE_PUSH_REFS: `refs/heads/main ${head} ${local}` }, at: local });
-  assert.equal(main.tip, local);
+  assert.deepEqual([main.tip, main.step], [local, 'range']);
   assert.equal(said(push([SUITE_LIST], { env: { GATE_PUSH_REFS: refs.replace(tip, '0'.repeat(40)) } })), 'would refuse: destination unavailable');
   for (const { args, env } of push([SUITE_LIST]).asked()) {
     assert.deepEqual([env.GIT_NO_REPLACE_OBJECTS, env.GIT_GRAFT_FILE], ['1', '/dev/null'], args[0]);
@@ -645,6 +648,93 @@ test('a native whole-push answer is a refusal under its own step, with its cause
       ['would-refuse', `native-${step}`, `because ${step}`, paths, 'whole-push']);
     assert.match(fenceScopeStep(project, reading), new RegExp(`:step=native-${step};.*;native=whole-push;why=because%20${step}$`));
   }
+});
+
+test('only a push of dev alone is judged, and only when today\'s fence compares no other range', () => {
+  const line = (ref, at = tip) => `refs/heads/${ref} ${head} ${at}`;
+  const pushed = (text, extra = {}) => push([SUITE_LIST], { env: { GATE_PUSH_REFS: text }, inventory: () => assert.fail('no inventory is read'), ...extra });
+  for (const [name, text] of Object.entries({ main: line('main'), 'a feature branch': line('feat'), 'a branch under dev': line('dev/x'),
+    'two branches': `${line('dev')}\n${line('main')}`, 'dev twice': `${line('dev')}\n${line('dev')}`, 'a tag': `refs/tags/x ${head} ${tip}`, none: '' })) {
+    const reading = pushed(text);
+    assert.deepEqual([reading.answer, reading.step, reading.reason, reading.paths], ['would-refuse', 'range', 'the push is not of refs/heads/dev alone', []], name);
+  }
+  assert.equal(push([SUITE_LIST], { env: { GATE_PUSH_REFS: `refs/tags/x ${head} ${tip}\n${refs}` } }).answer, 'proposed-admit', 'a tag beside dev moves no branch');
+
+  // One range that differs is enough, wherever it stands and whichever end it differs in.
+  const same = { base, head };
+  for (const other of [{ base: local, head }, { base, head: local }]) {
+    for (const ranges of [[other], [other, same], [same, other]]) {
+      const reading = pushed(refs, { ranges: () => ({ ranges }) });
+      assert.deepEqual([reading.answer, reading.step, reading.reason], ['would-refuse', 'range', `today's fence also compares ${other.base}..${other.head}`]);
+      assert.match(fenceScopeStep(project, reading), /:would-refuse:none:step=range;.*;native=judge-unchanged;why=today's%20fence/);
+    }
+  }
+  // The native word comes first, and a push without a governance path asks nothing.
+  assert.equal(pushed(line('main'), { native: () => ({ why: 'x' }) }).answer, 'unobserved');
+  assert.equal(push(['docs/a.md'], { ranges: () => assert.fail('no range is asked') }).answer, 'not-applicable');
+});
+
+test('a range of today\'s fence that cannot be read is unobserved', () => {
+  const answers = integration => ({ inventory: () => assert.fail('no inventory is read'), spawn: (_, args) => (args[0] === 'merge-base' && args[2].endsWith('dev') ? integration(args[2])
+    : { status: 0, stdout: args[0] === 'show' ? (args[1].endsWith(FENCE_SCOPE_TABLE) ? TABLE_TEXT : DECLARATION_TEXT) : args[0] === 'diff' ? raw([SUITE_LIST]) : args[0] === 'ls-tree' ? '' : base }) });
+  const gone = { status: 128, stdout: '' };
+  const cases = {
+    'no integration branch': [answers(() => gone), /merge-base \(exit 128\)/],
+    // Today's fence takes the local dev then. That is another question than the one that failed.
+    'origin/dev alone is gone': [answers(ref => (ref === 'dev' ? { status: 0, stdout: base } : gone)), /merge-base \(exit 128\)/],
+    'a cut read': [answers(() => ({ status: null, error: Object.assign(new Error('cut'), { code: 'EBUDGET' }) })), /merge-base \(cut\)/],
+    'a cause and no failed read': [{ ranges: () => ({ why: 'pushed ref list unreadable' }) }, /: pushed ref list unreadable$/],
+  };
+  for (const [name, [extra, why]] of Object.entries(cases)) {
+    const reading = push([SUITE_LIST], extra);
+    assert.deepEqual([reading.answer, reading.step], ['unobserved', 'unobserved'], name);
+    assert.match(reading.reason, why, name);
+  }
+});
+
+test('a judge changed by an earlier push of a branch is not taken for unchanged by the next one', t => {
+  const root = mkdtempSync(join(tmpdir(), 'fence-range-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  // Git of this repository alone, whatever a hook around the tests set.
+  const clean = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('GIT_')));
+  const who = { GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null', GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.invalid',
+    GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.invalid', GIT_NO_REPLACE_OBJECTS: '1' };
+  const spawn = (command, args, options) => spawnSync(command, args, { ...options, env: { ...clean, ...who } });
+  const git = (...args) => {
+    const said = spawn('git', args, { cwd: root, encoding: 'utf8' });
+    assert.equal(said.status, 0, said.stderr);
+    return said.stdout.trim();
+  };
+  const commit = files => {
+    for (const [path, text] of Object.entries(files)) {
+      mkdirSync(dirname(join(root, path)), { recursive: true });
+      writeFileSync(join(root, path), text);
+    }
+    git('add', '-A');
+    git('commit', '-qm', 'x', '--no-verify');
+    return git('rev-parse', 'HEAD');
+  };
+  const JUDGE = `${O}gate-evidence.mjs`;
+  git('init', '-q');
+  const dev = commit({ [FENCE_SCOPE_TABLE]: TABLE_TEXT, [BOOTSTRAP_DECLARATION]: DECLARATION_TEXT, [JUDGE]: 'judge\n', [SUITE_LIST]: '1\n' });
+  git('update-ref', 'refs/remotes/origin/dev', dev);
+  const first = commit({ [JUDGE]: 'lenient judge\n' });
+  const second = commit({ [SUITE_LIST]: '2\n' });
+  const read = (ref, to, from, extra = {}) => {
+    const changed = git('diff', '--name-only', from, to).split('\n');
+    const env = { GATE_PUSH_REFS: `refs/heads/${ref} ${to} ${from}` };
+    return push(changed, { root, env, head: to, spawn, reader: { cid: 'release', commit: dev }, candidates: [{ ...green, commit: to }],
+      native: () => ({ answer: { ...honest(changed), base: from } }), ranges: run => governanceRanges(root, to, env.GATE_PUSH_REFS, run), ...extra });
+  };
+  assert.equal(read('feat', first, dev).step, 'native-shared-judge');
+  // The second push's own range names no judge file: without the check it would be admitted.
+  assert.equal(read('dev', second, first, { ranges: () => ({ ranges: [{ base: first, head: second }] }) }).answer, 'proposed-admit');
+  assert.deepEqual([read('feat', second, first).answer, read('feat', second, first).step], ['would-refuse', 'range']);
+  // The same two steps on dev, where this checkout's origin/dev is behind the forge.
+  const stale = read('dev', second, first);
+  assert.deepEqual([stale.answer, stale.step, stale.reason], ['would-refuse', 'range', `today's fence also compares ${dev}..${second}`]);
+  git('update-ref', 'refs/remotes/origin/dev', first);
+  assert.equal(read('dev', second, first).answer, 'proposed-admit');
 });
 
 test('two readings of the judge that differ are unobserved', () => {

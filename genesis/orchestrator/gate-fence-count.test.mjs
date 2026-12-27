@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import { strict as assert } from 'node:assert';
-import { countLines, fencePushes, governedRange, landings, landingsWithoutRow, ledgerRows, parseFenceStep, tipBefore } from './gate-fence-count.mjs';
+import { countLines, fencePushes, governedRange, landings, landingsWithoutRow, ledgerRows, parseConfirmStep, parseFenceStep, tipBefore } from './gate-fence-count.mjs';
+import { fenceConfirmStep } from './gate-fence-ask.mjs';
 import { fenceScopeStep } from './gate-fence-scope.mjs';
 
 const T = 'a'.repeat(40);
@@ -8,9 +9,13 @@ const C = 'c'.repeat(40);
 const D = 'd'.repeat(40);
 const reading = (answer, extra = {}) => ({ answer, step: 'per-gate', reason: 'x', paths: [], tip: T, base: T, head: C, native: 'judge-unchanged', ...extra });
 const row = (gate, read, extra = {}) => ({ run_id: 'pre-push-1', step: fenceScopeStep(gate, read), at: '2026-12-26T10:00:00Z', outcome: 'ran', status: 'green', ...extra });
+const again = (said = {}, extra = {}) => ({ run_id: 'pre-push-1', at: '2026-12-26T10:05:00Z', outcome: 'skipped', status: 'none',
+  step: fenceConfirmStep({ outcome: 'same', candidate: C, destination: T, ref: 'refs/heads/dev', ...said }), ...extra });
+// The first row the hook writes for a push, and a row that says nothing of a fence or a commit.
+const leg = (extra = {}) => ({ run_id: 'pre-push-1', step: 'leg:submodules', at: '2026-12-26T09:59:00Z', outcome: 'ran', status: 'green', ...extra });
 const governedYes = () => true;
 const LANDED = [{ at: '2026-12-26T10:30:00Z', commit: C, branch: 'dev' }];
-const one = (rows, governed = governedYes, facts = { landed: LANDED }) => fencePushes(rows, governed, facts)[0];
+const one = (rows, governed = governedYes, facts = { landed: LANDED }) => fencePushes([leg(), ...rows], governed, facts)[0];
 
 test('a step is read back as the shadow wrote it', () => {
   const paths = ['a b:c,d', 'é'];
@@ -18,6 +23,8 @@ test('a step is read back as the shadow wrote it', () => {
     gate: 'g', answer: 'unobserved', paths,
     fields: { step: 'unobserved', T, b: T, c: C, native: 'judge-unchanged', why: 'native answer: a;b=c' },
   });
+  assert.deepEqual(parseFenceStep(fenceScopeStep('g', reading('would-refuse', { step: 'range', reason: 'other: a..b' }))).fields,
+    { step: 'range', T, b: T, c: C, native: 'judge-unchanged', why: 'other: a..b' });
   for (const other of ['leg:brit-advisory', 'g', 'g:grade:x:y:z']) assert.equal(parseFenceStep(other), null, other);
   // A damaged fence row keeps its gate: lost, it would leave the push looking fully read.
   for (const damaged of ['g:fence-scope', 'g:fence-scope:would-refuse', 'g:fence-scope:would-refuse:none:step=read;why=%E0%A4%A', 'g:fence-scope:would-refuse:%:step=read',
@@ -29,8 +36,8 @@ test('a step is read back as the shadow wrote it', () => {
 test('a push counts only when every gate was read and an admission was paid for', () => {
   const admit = reading('proposed-admit');
   const cases = [
-    ['once ruled', /once the machinery definition is ruled/, [row('g', admit)]],
-    ['once ruled', /ruled/, [row('g', admit), row('h', reading('would-refuse'))]],
+    ['once ruled', /once the machinery definition is ruled/, [row('g', admit), again()]],
+    ['once ruled', /ruled/, [row('g', admit), row('h', reading('would-refuse')), again()]],
     ['no', /h was not read \(native answer: x\)/, [row('g', admit), row('h', reading('unobserved', { step: 'unobserved', reason: 'native answer: x' }))]],
     ['no', /h was not read/, [row('g', admit), row('h', reading('would-refuse', { step: 'read', reason: 'cut' }))]],
     ['no', /h was not read \(its row is damaged\)/, [row('g', admit), { ...row('h', admit), step: 'h:fence-scope:unobserved:none:step=unobserved;why=%E0%A4%A' }]],
@@ -40,8 +47,11 @@ test('a push counts only when every gate was read and an admission was paid for'
     ['no', /g was admitted without the native answer/, [row('g', reading('proposed-admit', { native: 'whole-push' }))]],
     ['no', /h was admitted without the native answer/, [row('g', admit), row('h', reading('proposed-admit', { native: undefined }))]],
     ['no', /no gate reads proposed-admit/, [row('g', reading('would-refuse'))]],
-    ['no', /compared with a paid run/, [row('g', admit, { outcome: 'reused' })]],
-    ['no', /compared with a paid run/, [row('g', admit, { outcome: 'skipped', status: 'none' })]],
+    // A push the range check refuses was read, and one whose ranges could not be read was not.
+    ['no', /no gate reads proposed-admit/, [row('g', reading('would-refuse', { step: 'range', reason: 'other range' }))]],
+    ['no', /h was not read \(a range: cut\)/, [row('g', admit), row('h', reading('unobserved', { step: 'unobserved', reason: 'a range: cut' }))]],
+    ['no', /compared with a paid run/, [row('g', admit, { outcome: 'reused' }), again()]],
+    ['no', /compared with a paid run/, [row('g', admit, { outcome: 'skipped', status: 'none' }), again()]],
     ['no', /more than one range/, [row('g', admit), row('h', { ...admit, head: D })]],
     // A red under an admission is the failure the station looks for, also in a push that does not count.
     ['different', /g would have been admitted and its own run was red/, [row('g', admit, { status: 'red' }), row('h', reading('unobserved'))]],
@@ -55,7 +65,10 @@ test('a push counts only when every gate was read and an admission was paid for'
 
 test('a landed commit counts once, by the push that landed it', () => {
   const push = (run, at, answer = 'proposed-admit', extra) => row('g', reading(answer, extra), { run_id: `pre-push-${run}`, at: `2026-12-26T${at}:00Z` });
-  const counts = (rows, facts) => fencePushes(rows, governedYes, facts).map(({ counts: said, why }) => [said, why]);
+  // Each push here was confirmed in its own minute, so only the landing decides.
+  const confirmed = (rows, refs) => rows.flatMap((gate, i) => [gate,
+    again({ candidate: parseFenceStep(gate.step).fields.c, ref: refs[i] ?? 'refs/heads/dev' }, { run_id: gate.run_id, at: gate.at })]);
+  const counts = (rows, facts, refs = []) => fencePushes([leg(), ...confirmed(rows, refs)], governedYes, facts).map(({ counts: said, why }) => [said, why]);
   const ruled = ['once ruled', 'counts only once the machinery definition is ruled'];
   const other = ['no', 'no landing by this push is recorded'];
   const facts = { landed: LANDED };
@@ -65,10 +78,76 @@ test('a landed commit counts once, by the push that landed it', () => {
   // The push that landed was not read, so an earlier one that was read does not stand in for it.
   assert.deepEqual(counts([push(1, '10:00'), push(2, '10:10', 'unobserved')], facts)[0], other);
   const both = { landed: [...LANDED, { at: '2026-12-26T11:00:00Z', commit: C, branch: 'main' }] };
-  assert.deepEqual(counts([push(1, '10:00'), push(2, '10:40')], both), [ruled, ['no', 'its commit is already counted']]);
+  assert.deepEqual(counts([push(1, '10:00'), push(2, '10:40')], both, ['refs/heads/dev', 'refs/heads/main']), [ruled, ['no', 'its commit is already counted']]);
   // A lost line may hold any gate's answer. A red under an admission is said all the same.
   assert.match(counts([push(1, '10:00')], { ...facts, unreadable: 1 })[0].join(), /^no,ledger lines that could not be read \(1\)/);
   assert.equal(one([row('g', reading('proposed-admit'), { status: 'red' })], governedYes, { unreadable: 1 }).counts, 'different');
+});
+
+test('a push counts only when the native answer was heard again after its last gate, and was the same', () => {
+  const gate = row('g', reading('proposed-admit'));
+  const cases = [
+    ['no', /^no second native ask confirms its answers$/, [gate]],
+    ['no', /\(changed: reader\.cid\)$/, [gate, again({ outcome: 'changed', field: 'reader.cid', paths: [] })]],
+    ['no', /\(changed: answer \(a, b\)\)$/, [gate, again({ outcome: 'changed', field: 'answer', paths: ['a', 'b'] })]],
+    ['no', /\(unobserved: cut\)$/, [gate, again({ outcome: 'unobserved', why: 'cut' })]],
+    ['no', /\(unreadable: no cause\)$/, [gate, again({}, { step: 'fence-confirm:same:T=%' })]],
+    ['no', /\(unreadable: no cause\)$/, [gate, again({}, { step: 'fence-confirm:same' })]],
+    ['no', /\(unreadable: no cause\)$/, [gate, again({}, { step: `${again().step}:x` })]],
+    ['no', /it is about another push/, [gate, again({ candidate: D })]],
+    ['no', /it is about another push/, [gate, again({ destination: D })]],
+    ['no', /it is about another push/, [gate, again({ ref: undefined })]],
+    ['no', /a gate row is later than it/, [gate, again(), row('h', reading('would-refuse'))]],
+    ['no', /a gate row is later than it/, [gate, again({}, { at: '2026-12-26T09:59:00Z' })]],
+    // One that does not confirm is not outweighed by one that does.
+    ['no', /\(unobserved: cut\)$/, [gate, again({ outcome: 'unobserved', why: 'cut' }), again()]],
+    // The word of another push is not this push's.
+    ['no', /^no second native ask/, [gate, again({}, { run_id: 'pre-push-2' })]],
+    ['once ruled', /ruled/, [gate, again()]],
+    ['different', /own run was red/, [row('g', reading('proposed-admit'), { status: 'red' }), again()]],
+  ];
+  for (const [counts, why, rows] of cases) {
+    const push = one(rows);
+    assert.equal(push.counts, counts, push.why);
+    assert.match(push.why, why);
+  }
+  assert.equal(parseConfirmStep('g:fence-scope:x:none:step=read'), null);
+  assert.deepEqual(fencePushes([again()], governedYes), [], 'the second ask alone is no push that was read');
+});
+
+test('a push of the landed commit to another branch does not stand for the landing', () => {
+  const second = { run_id: 'pre-push-2', at: '2026-12-26T10:10:00Z' };
+  const rows = [leg(), row('g', reading('proposed-admit')), again(), row('g', reading('proposed-admit'), second)];
+  const counts = said => fencePushes([...rows, again(said, second)], governedYes, { landed: LANDED }).map(push => push.counts);
+  assert.deepEqual(counts({ ref: 'refs/heads/feat' }), ['once ruled', 'no']);
+  // Only a confirmed branch is believed. Otherwise the later push may be the one that landed.
+  assert.deepEqual(counts({ ref: 'refs/heads/feat', outcome: 'unobserved', why: 'cut' }), ['no', 'no']);
+  assert.deepEqual(fencePushes(rows, governedYes, { landed: LANDED }).map(push => push.counts), ['no', 'no']);
+});
+
+test('a landing that another push without a commit may have made is given to none', () => {
+  const push = [leg(), row('g', reading('proposed-admit')), again()];
+  const other = (at, extra) => leg({ run_id: 'pre-push-2', step: 'g', at: `2026-12-26T${at}Z`, ...extra });
+  const said = (rows, landed = LANDED) => { const { counts, why } = fencePushes(rows, governedYes, { landed })[0]; return [counts, why]; };
+  const doubt = ['no', 'a later push without a fence row may have landed it'];
+  assert.deepEqual(said([...push, other('10:11:00')]), doubt, 'its fence was off');
+  assert.deepEqual(said([...push, other('10:11:00', { step: fenceScopeStep('g', reading('unobserved', { tip: null, head: null, step: 'unobserved' })) })]), doubt, 'its fence row names no commit');
+  // One that ended before the confirmation, or began after the landing, or was run by hand, did not land it.
+  for (const row of [other('10:04:00'), other('10:31:00'), other('10:11:00', { run_id: 'just-2' }), other('10:11:00', { step: fenceScopeStep('g', reading('would-refuse', { head: D })) })]) {
+    assert.equal(said([...push, row])[0], 'once ruled', JSON.stringify(row));
+  }
+  // A push is confirmed before it claims the lane, so one confirmed after the landing did not make it.
+  assert.deepEqual(said(push, [{ ...LANDED[0], at: '2026-12-26T10:03:00Z' }]), ['no', 'no landing by this push is recorded']);
+});
+
+test('a push at the head of the ledger counts only when its rows begin with the first leg', () => {
+  const push = [row('g', reading('proposed-admit')), again()];
+  const said = rows => fencePushes(rows, governedYes, { landed: LANDED }).map(({ counts, why }) => `${counts}: ${why}`);
+  assert.match(said([leg(), ...push])[0], /^once ruled/);
+  assert.deepEqual(said(push), ['no: its first rows may have been trimmed']);
+  assert.deepEqual(said([leg({ step: 'leg:ci-ignore' }), ...push]), ['no: its first rows may have been trimmed']);
+  // The cut takes the oldest lines, so a push behind another one is whole.
+  assert.match(said([leg({ run_id: 'pre-push-0', step: 'leg:ci-ignore' }), ...push])[0], /^once ruled/);
 });
 
 test('whether governance changed is read from the answers, else from the range, else unknown', () => {
@@ -123,6 +202,9 @@ test('the report shows each gate, the native word and its causes, and no control
   const said = countLines({ pushes, without: { missing: [], unknown: [], beyond: 0 }, unreadable: 1 });
   assert.match(said[0], /c{12} onto a{12}: governance changed: yes; counts: no/);
   assert.match(said[1], /^ {2}g: unobserved \[unobserved\] native=none ran\/green \(native answer: \\u\{1b\}\[2J\)$/);
+  assert.equal(said[2], '  second native ask: none');
+  const changed = fencePushes([row('g', reading('would-refuse')), again({ outcome: 'changed', field: 'reader.cid', paths: [] })], governedYes);
+  assert.ok(countLines({ pushes: changed, without: { missing: [], unknown: [], beyond: 0 } }).includes('  second native ask: changed (reader.cid)'));
   assert.match(said.at(-1), /could not be read: 1/);
   assert.deepEqual(ledgerRows(`${JSON.stringify(row('g', reading('x')))}\n{"a"\n{}\n`).unreadable, 2);
 });

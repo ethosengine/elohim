@@ -25,10 +25,15 @@ we capture what work's in flight on that so it's easy to pick back up and finish
 are complete." And then: "but yes we can defer it for now."
 
 On 2026-12-26 it came back into the epic. Pieces A and B are on dev; C, D and E are written as a shadow and
-wait for their first compile in the real crate. S, F and G need the rulings below. The steward's words that day:
+wait for their first compile in the real crate. The steward's words that day:
 "keep the finished work on it's branch, not worth it now, but do what you need to do and come back
 to it, anytime yo uget stuck waiting.. eventually the cost of finishing it is going to be cheaper
 than not, and that's what we want to do deliver completion of this epic."
+
+That evening the steward gave the six rulings below ("ok, go with your recommendations..") and added two
+parts to the design: a reuse records what the device knew, and late news is compared when it arrives. Asked
+whether to wait with the live rule until a count shows a saving, the steward said no: it is built now, on a
+branch of its own, apart from the landings. It stays off. **Turning it on is not ruled.**
 
 ## Words
 
@@ -88,7 +93,7 @@ Questions 1 to 6, 8 and 9 of the design were ruled on 2026-12-18; read them ther
 the shared judge keeps the whole-push fence; a governance path inside a gate's own key is no objection for
 that gate; under crossing code only a signed, typed row counts; the hook belongs to the shared judge.
 
-**Open, for the steward:**
+**Open until 2026-12-26, now ruled below:**
 
 - **Question 7**, where the native check lives. Both sessions and the outside review (GPT-6.3 Astra)
   propose a new verb, `epr flow gate-fence`, and not a leg of `epr flow carry admit-verdict`. That call
@@ -102,14 +107,15 @@ that gate; under crossing code only a signed, typed row counts; the hook belongs
   before CD-fence-scope has its ten shadow landings. Proposal: allow it for that one push, with every
   reused check also run in full and compared.
 
-**The six rulings a live rule needs.** Both peer sessions agreed with each recommendation on 2026-12-26.
+**The six rulings of the steward, 2026-12-26.** They cover building the live rule switched off.
 
 1. Question 7: the native check is its own command, `epr flow gate-fence`.
 2. A gate's own machinery is only the programs its recipe runs (piece S).
 3. Files that verify signatures and grants are held as strictly as the shared judge.
 4. S1: a signed build note counts for crossing changes only if its key belongs to the one rostered device
    that made the row.
-5. A green row beside a red signed note is a warning only.
+5. A green row beside a red signed note makes the gate run again. Both observations stay visible, and one
+   conflict causes one run, never a loop.
 6. One proving push, with every reused gate also run in full, and not before the new count.
 
 ## The pieces, in order
@@ -118,11 +124,11 @@ that gate; under crossing code only a signed, typed row counts; the hook belongs
 |---|---|---|---|
 | A | The shadow follows the ruled table (table version 2, all recorded fields) | JavaScript | on dev. What the shadow does not cover is listed in `genesis/orchestrator/ci-fence-scope.md` |
 | B | Today's fence tightened: hook, `push-changed-files.sh` and the fence table join the list; a checkout that replaces or grafts commits refuses a sibling's green; the push's real destination is used | JavaScript | on dev since 2026-12-23, 7db4d7aa7 |
-| S | Separate "kept in the inventory that certifies a carried run" from "this gate really runs this file" | JavaScript | the shadow does it (piece A); the live per-gate check needs the same exception, which waits for ruling 2 |
+| S | Separate "kept in the inventory that certifies a carried run" from "this gate really runs this file" | JavaScript | the shadow does it (piece A); the live per-gate check needs the same exception (ruling 2) and is not written |
 | C | A test that every admission passes the fence; a ledger check that names a governance landing without a fence row | JavaScript | written, `gate-fence-count.mjs`; on the branch with D and E |
 | D | The native verb: reads table, judge set, crossing set and range from Git objects at the destination, and the reader's release | Rust | written, `epr-cli/src/flow/gate_fence.rs`; tested in a throwaway crate, not yet compiled in the real one |
 | E | The runner requires that answer; still shadow | JavaScript | written, `gate-fence-ask.mjs` and `gate-fence-answer.mjs`; reads `unobserved` until each device runs an epr with D |
-| F | Crossing code: drop unsigned rows, bind signed ones | JavaScript, perhaps Rust | not started; needs ruling 4 |
+| F | Crossing code: drop unsigned rows, bind signed ones | JavaScript, perhaps Rust | not started; ruling 4 is given |
 | G | The proving push; the ten landings belong to station CD-fence-scope | none | not started |
 
 **S is the piece that is easy to miss.** `gate-bootstrap-inventory.mjs` selects every path on the governance
@@ -135,7 +141,7 @@ file, not an invented one. No path may leave both sets.
 - For B, the destination: no `GATE_PUSH_REFS` (a gate run by hand) keeps today's base; a new branch is held
   to its merge base with dev; a zero destination for dev or main refuses; a destination commit that is not
   in the local store refuses, without fetching; with several refs, the strictest answer holds.
-- One failed read refuses a sibling's green for every gate of that push. The hook asks once and hands the gates an answer bound to the
+- One failed read refuses a sibling's green for every gate of that push. The hook asks before the gates and hands them one answer bound to the
   candidate, destination, ref, table version and reader release. A missing answer, or one for another
   candidate, is a refusal. A rebase inside the hook asks again.
 - No setting of `GATE_CARRY_ADMIT` may switch the fence off.
@@ -144,8 +150,9 @@ file, not an invented one. No path may leave both sets.
 - A refused typed row must not fall through to an old unsigned one.
 - The ledger's reading row refuses unknown fields (`epr-cli/src/flow/reading.rs`), so new fields need a
   reader first.
-- The checkout is looked at once, when the hook asks. Before any `on`, a second ask after the last gate must
-  show that no judge file changed on disk in between.
+- The hook asks a second time after the last gate and records whether the answer held; without `same` a push does
+  not count (ci-fence-scope.md, "The landed epr is asked twice", with what that leaves open). Before any `on`, that
+  comparison must run from outside the pushed checkout.
 - Every piece changes judge code and pays full gates. Land them together, apart from other work.
 
 Tests: section 7 of the design, and one for each line above.

@@ -1,4 +1,4 @@
-// The hook's one ask, run whole: the hook's own block, this program, and a stand-in epr that prints the
+// The hook's two asks, run whole: the hook's own blocks, this program, and a stand-in epr that prints the
 // verb's object. No epr on the device is started.
 import { test } from 'node:test';
 import { strict as assert } from 'node:assert';
@@ -9,13 +9,16 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { FENCE_FILE_SCHEMA } from './gate-fence-answer.mjs';
-import { FENCE_ASK_LIMIT_MS, askFence } from './gate-fence-ask.mjs';
+import { FENCE_ASK_LIMIT_MS, askFence, confirmFence, fenceConfirmStep } from './gate-fence-ask.mjs';
+import { parseConfirmStep, parseFenceStep } from './gate-fence-count.mjs';
 import { FENCE_SCOPE_TABLE } from './gate-fence-scope.mjs';
 
 const ROOT = resolve(fileURLToPath(new URL('../..', import.meta.url)));
 const HOOK = readFileSync(join(ROOT, '.husky/pre-push.bash'), 'utf8');
-const START = '# ── Fence: the one native ask ──';
+const START = '# ── Fence: the native ask before the gates ──';
 const BLOCK = HOOK.slice(HOOK.indexOf(START), HOOK.indexOf('# ── Fence: end ──'));
+const AGAIN = '# ── Fence: the native ask after the gates ──';
+const AFTER = HOOK.slice(HOOK.indexOf(AGAIN), HOOK.indexOf('# ── Fence: end of the ask after the gates ──'));
 
 const id = letter => letter.repeat(40);
 const [head, tip, commit] = [id('c'), id('a'), id('e')];
@@ -140,4 +143,168 @@ test('a check that hangs is cut at the limit, even when it ignores a polite stop
   const started = performance.now();
   assert.match(askFence({ env: at.env, root: at.root, limitMs: 300 }).why, /cut by its time limit/);
   assert.ok(performance.now() - started < 4000);
+});
+
+/**
+ * Both blocks as a push runs them, with `between` in the gates' place. The epr says `first`, then `second`;
+ * git says HEAD is what the file `head` holds. Returns the ledger rows, what was printed, and how often the
+ * epr was asked.
+ */
+function twoAsks(t, { first = answer(), second = answer(), between = '', extra = {}, prelude = '' } = {}) {
+  const at = device(t, `n=$(grep -c '^gate-fence$' "$HOME/argv")
+if [ "$n" = 1 ]; then ${prints(first)}; else ${typeof second === 'string' ? second : prints(second)}; fi`);
+  mkdirSync(join(at.root, 'bin'));
+  writeFileSync(join(at.root, 'bin/git'), '#!/bin/sh\nexec cat "$HOME/head"\n', { mode: 0o755 });
+  writeFileSync(join(at.root, 'head'), `${head}\n`);
+  const rows = join(at.root, 'rows.jsonl');
+  const script = `set -o pipefail\nHOOK_ON_EXIT=""\nHOOK_WORK_TREE=${JSON.stringify(ROOT)}\nPROJECTS="eprfs"\n${prelude}\n${BLOCK}
+${between}\n${AFTER}\necho "status $?"\nfor handler in $HOOK_ON_EXIT; do "$handler"; done`;
+  const said = spawnSync('bash', ['-c', script], { cwd: ROOT, encoding: 'utf8', env: {
+    ...at.env, PATH: `${join(at.root, 'bin')}:${at.env.PATH}`, GATE_READING_ROWS: rows, GATE_READING_RUN_ID: 'pre-push-1', GATE_READING_PUSH: '1', ...extra } });
+  return {
+    status: said.status, stderr: said.stderr, stdout: said.stdout, left: readdirSync(join(at.root, 'tmp')),
+    asked: at.argv().filter(arg => arg === 'gate-fence').length,
+    raw: existsSync(rows) ? readFileSync(rows, 'utf8') : '',
+    rows: existsSync(rows) ? readFileSync(rows, 'utf8').trim().split('\n').map(line => JSON.parse(line)) : [],
+  };
+}
+const LINE = '[gate] fence-scope (shadow): second native ask: ';
+
+/** The environment of a gate that was handed `value`. */
+function handed(at, value) {
+  const text = JSON.stringify(value);
+  writeFileSync(join(at.root, 'f'), text);
+  return { ...at.env, GATE_FENCE_ANSWER: join(at.root, 'f'), GATE_FENCE_ANSWER_SHA256: createHash('sha256').update(text).digest('hex') };
+}
+
+test('an answer that holds after the gates is one quiet row, bound to the push, that is no gate row', t => {
+  const push = twoAsks(t);
+  assert.deepEqual([push.status, push.stdout, push.stderr, push.asked, push.left], [0, 'status 0\n', '', 2, []]);
+  assert.equal(push.rows.length, 1);
+  assert.match(push.raw, /\}\n$/, 'the hook writes its next row after this one');
+  const [row] = push.rows;
+  assert.deepEqual(parseConfirmStep(row.step), { outcome: 'same', fields: { T: tip, c: head, ref: 'refs/heads/dev' } });
+  assert.equal(parseFenceStep(row.step), null);
+  assert.deepEqual([row.run_id, row.outcome, row.status], ['pre-push-1', 'skipped', 'none']);
+  // The native ledger refuses a field it does not know (ReadingRow in epr-cli flow/reading.rs).
+  assert.deepEqual(Object.keys(row).sort(), ['at', 'ended_at', 'key', 'key_changed', 'lease_waited_seconds', 'measure', 'outcome',
+    'run_id', 'started_at', 'status', 'step', 'synthesized', 'unit', 'value', 'waited_seconds']);
+});
+
+test('no row is written where the gates write none, and one that cannot be written changes nothing', t => {
+  const second = answer({ base: id('9') });
+  for (const extra of [{ GATE_RECORD: 'off' }, { GATE_READING: 'off' }, { GATE_READING_ROWS: '' }, { GATE_READING_RUN_ID: '' }, { GATE_READING_ROWS: '/no/such/dir/rows' }]) {
+    const push = twoAsks(t, { second, extra });
+    assert.deepEqual([push.status, push.rows, push.stderr], [0, [], `${LINE}changed: base; this push does not count\n`]);
+  }
+  // A confirmation that is lost is said, because the count reads the push as one that was not asked again.
+  const lost = twoAsks(t, { extra: { GATE_READING_ROWS: '/no/such/dir/rows' } });
+  assert.deepEqual([lost.status, lost.stderr], [0, `${LINE}same, but its row could not be written; this push does not count\n`]);
+  assert.equal(twoAsks(t, { extra: { GATE_READING: 'off' } }).stderr, '', 'rows that nobody wants are not lost');
+});
+
+test('a judge file edited while the gates ran is a changed answer, named in the row and in one line', t => {
+  const paths = ['genesis/orchestrator/a.mjs', 'b', 'c', 'd'];
+  const push = twoAsks(t, { second: answer({ answer: 'whole-push', step: 'checkout', why: 'x', checkout: paths }) });
+  assert.deepEqual([push.status, push.stdout], [0, 'status 0\n']);
+  assert.equal(push.stderr, `${LINE}changed: answer (genesis/orchestrator/a.mjs, b, c); this push does not count\n`);
+  assert.deepEqual(parseConfirmStep(push.rows[0].step), { outcome: 'changed',
+    fields: { T: tip, c: head, ref: 'refs/heads/dev', field: 'answer', paths: 'genesis/orchestrator/a.mjs, b, c' } });
+  const hostile = twoAsks(t, { second: answer({ answer: 'whole-push', step: 'checkout', why: 'x', checkout: ['a\u202eb'] }) });
+  assert.equal(hostile.stderr, `${LINE}changed: answer (a\\u{202e}b); this push does not count\n`);
+  const nested = twoAsks(t, { second: answer({ table: { path: FENCE_SCOPE_TABLE, blob: id('9'), version: 2 } }) });
+  assert.equal(nested.stderr, `${LINE}changed: table.blob; this push does not count\n`);
+});
+
+test('a device head that moved between the asks is a change, and the other release is not asked', t => {
+  const move = `mkdir "$EPR_STORE/bafyo"; cp "$EPR_STORE/bafyr/epr" "$EPR_STORE/bafyo/epr"
+sed 's/bafyr/bafyo/' "$EPR_STORE/bafyr/record.json" >"$EPR_STORE/bafyo/record.json"; echo '{"cid":"bafyo"}' >"$EPR_STORE/current.json"`;
+  const push = twoAsks(t, { between: move });
+  assert.equal(push.stderr, `${LINE}changed: reader.cid; this push does not count\n`);
+  assert.equal(push.asked, 1);
+});
+
+test('a push that moved, or a second ask that fails, is unobserved and never same', t => {
+  const cases = [
+    ['HEAD is not the pushed commit', { between: `echo ${id('9')} >"$HOME/head"` }, 2],
+    ['HEAD is not the pushed commit', { second: `echo ${id('9')} >"$HOME/head"; ${prints(answer())}` }, 2],
+    ['HEAD could not be read', { between: 'rm "$HOME/head"' }, 2],
+    ["the device's epr has no clean release record", { between: `sed -i 's/"treeClean":true/"treeClean":false/' "$EPR_STORE/bafyr/record.json"` }, 1],
+    ['the pushed refs are not those of the first ask', { between: `GATE_PUSH_REFS="refs/heads/dev ${id('9')} ${tip}"` }, 1],
+    ['the pushed refs are not those of the first ask', { between: `GATE_PUSH_REFS="refs/heads/dev ${head} ${id('9')}"` }, 1],
+    ['the pushed refs are not those of the first ask', { between: `GATE_PUSH_REFS="refs/heads/main ${head} ${tip}"` }, 1],
+    ['the first answer: digest differs', { between: 'echo >>"$GATE_FENCE_ANSWER"' }, 1],
+    ['the first answer: digest differs', { between: ': >"$GATE_FENCE_ANSWER"' }, 1],
+    ['the first answer: digest differs', { between: `sed -i 's/judge-unchanged/whole-push/' "$GATE_FENCE_ANSWER"` }, 1],
+    ['the first answer: file unreadable', { between: 'rm "$GATE_FENCE_ANSWER"' }, 1],
+    ['the native check exited 2: bad', { second: 'echo bad >&2; exit 2' }, 2],
+  ];
+  for (const [why, how, asked] of cases) {
+    const push = twoAsks(t, how);
+    assert.deepEqual([push.status, push.stderr, push.asked, push.left], [0, `${LINE}unobserved: ${why}; this push does not count\n`, asked, []]);
+    const { outcome, fields } = parseConfirmStep(push.rows[0].step);
+    assert.deepEqual([outcome, fields.why], ['unobserved', why]);
+  }
+  const gone = twoAsks(t, { between: 'rm "$EPR_STORE/bafyr/record.json"' });
+  assert.match(gone.stderr, /second native ask: unobserved: the device's epr release is unreadable \(/);
+  assert.equal(gone.rows.length, 1);
+});
+
+test('with no judge-unchanged to confirm the second ask starts nothing and writes nothing', t => {
+  const whole = answer({ answer: 'whole-push', step: 'reader', why: 'x' });
+  const cases = [{ extra: { GATE_FENCE_SCOPE: 'off' } }, { prelude: 'PROJECTS=""' }, { extra: { GATE_PUSH_REFS: '' } },
+    { first: whole }, { first: whole, extra: { GATE_FENCE_CONFIRM: '1' } }];
+  for (const how of cases) {
+    const push = twoAsks(t, { ...how, between: `${how.between ?? ''}\nnode() { echo started >&2; }` });
+    assert.deepEqual([push.status, push.rows, push.stderr], [0, [], ''], JSON.stringify(how));
+  }
+  // The program asks for itself too, whoever starts it.
+  const at = device(t, prints(answer()));
+  const none = [at.env, handed(at, { schema: FENCE_FILE_SCHEMA, why: 'no verb' })];
+  for (const env of none) assert.equal(confirmFence({ env, root: at.root }), null);
+  assert.equal(confirmFence({ env: handed(at, { schema: FENCE_FILE_SCHEMA, answer: whole }), root: at.root }), null);
+  assert.equal(confirmFence({ env: { ...handed(at, { schema: FENCE_FILE_SCHEMA, answer: answer() }), GATE_FENCE_SCOPE: 'off' }, root: at.root }), null);
+  assert.deepEqual(at.argv(), []);
+});
+
+test('a second ask that cannot run never changes the exit of the push, and one that hangs is cut', t => {
+  const broken = twoAsks(t, { between: 'node() { return 1; }' });
+  assert.deepEqual([broken.status, broken.stdout, broken.stderr], [0, 'status 0\n', `${LINE}unobserved: the ask itself could not run\n`]);
+  const at = device(t, "trap '' TERM INT; sleep 6; sleep 6");
+  const env = handed(at, { schema: FENCE_FILE_SCHEMA, answer: answer() });
+  const spawn = (command, ...rest) => (command === 'git' ? { status: 0, stdout: `${head}\n` } : spawnSync(command, ...rest));
+  const started = performance.now();
+  assert.match(confirmFence({ env, root: at.root, spawn, limitMs: 300 }).why, /cut by its time limit/);
+  assert.ok(performance.now() - started < 4000);
+});
+
+test('the whole second ask has one limit: the start of the program, the verb and HEAD together', t => {
+  // The program has used 9.6 s of its 10 when it asks, so the verb is cut although it needs only 2 s.
+  const late = 'data:text/javascript,process.uptime=()=>9.6';
+  const push = twoAsks(t, { second: `sleep 2; ${prints(answer())}`, between: `export NODE_OPTIONS='--import=${late}'` });
+  assert.equal(push.stderr, `${LINE}unobserved: the native check was cut by its time limit; this push does not count\n`);
+  const at = device(t, `sleep 0.3; ${prints(answer())}`);
+  const env = handed(at, { schema: FENCE_FILE_SCHEMA, answer: answer() });
+  let given;
+  const spawn = (command, args, options) => {
+    if (command !== 'git') return spawnSync(command, args, options);
+    given = options;
+    return { status: null };
+  };
+  assert.equal(confirmFence({ env, root: at.root, spawn, limitMs: 5000 }).why, 'HEAD could not be read');
+  assert.ok(given.timeout > 0 && given.timeout <= 4700, `the read of HEAD gets what the verb left: ${given.timeout}`);
+  assert.equal(given.killSignal, 'SIGKILL');
+});
+
+test('the second ask stands after the last red can refuse, and before the head landing and the lane claim', () => {
+  const at = HOOK.indexOf(AGAIN);
+  const clear = HOOK.indexOf('PRE-PUSH GATE: ALL CLEAR');
+  assert.ok(clear > HOOK.indexOf('gate-carry.mjs collect "$CARRY_HANDLE"') && at > clear);
+  assert.ok(at < HOOK.indexOf('# ── Household head: land the pushed epr') && at < HOOK.lastIndexOf('\nhook_pass\n'));
+  assert.equal(HOOK.split('gate-fence-ask.mjs --confirm').length, 2, 'once');
+});
+
+test('the text of a cause cannot break the row it is in', () => {
+  const step = fenceConfirmStep({ outcome: 'unobserved', candidate: head, destination: tip, ref: 'refs/heads/a', why: 'a:b;c=d\ud800' });
+  assert.deepEqual(parseConfirmStep(step), { outcome: 'unobserved', fields: { T: tip, c: head, ref: 'refs/heads/a', why: 'a:b;c=d\ufffd' } });
 });
