@@ -2856,9 +2856,9 @@ habits:
       - "a2o genesis/a2o/features/devflow/native-gate-evidence.feature reuse rule (this workspace's own green stands in; a red or an unadmitted signer never does)"
     evidence: >
       DELTA 2026-12-27 (Fence-scope, the live rule; accepted with concerns; status unchanged, nothing flipped). The per-gate rule is on dev as d7c6790b0, switched off. In one simulated practice push on 34ffdcc1d, whose rule is the same, between two disposable devices, both on ThinkPad, a push that changed only a governance path reused the sibling's signed green for `schema-dna`; the hook's own full run gave the same result, and each refusal named its cause. Off adds at most 24 s to a push. Not shown: two real machines, a signer bound by the roster, a wrong green caught by the full run, and the rule switched on. Switching it on is the steward's decision and needs further repairs first; the ten-landing count stays with CD-fence-scope.
-    evidence-fingerprint: sha256:e6f61d4e44e71d7d
-    evidence-bytes: 97580
-    evidence-entries: 129
+    evidence-fingerprint: sha256:773d61157ac09c61
+    evidence-bytes: 97869
+    evidence-entries: 130
     guard: >
       Regression risks: (1) reusing on a key that omits something the recipe reads — the recipe
       body, the project tree, a submodule pin, a repo file a test include_str!s; the input audit

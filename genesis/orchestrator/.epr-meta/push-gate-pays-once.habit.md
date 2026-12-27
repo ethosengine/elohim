@@ -275,4 +275,6 @@ DELTA 2026-12-25 (CD-jenkins-shadow, accepted with concerns; status unchanged, n
 
 DELTA 2026-12-26 (busy gate, status unchanged). The bootstrap inventory covers a simulated three-second Git batch for a gate and withholds the digest without retry for a 1.5 s caller. All 18 inventory tests passed.
 
+DELTA 2026-12-27 (CD-rust-style-scopes, advisory). A two-scope regression reproduced a false match on different implicit baselines. The reader now rejects it and rechecks saved batches. All 28 scopes agreed under UID 0 and 1234 at b7c5725deaba. The landing trial and reviews remain open.
+
 DELTA 2026-12-27 (Fence-scope, the live rule; accepted with concerns; status unchanged, nothing flipped). The per-gate rule is on dev as d7c6790b0, switched off. In one simulated practice push on 34ffdcc1d, whose rule is the same, between two disposable devices, both on ThinkPad, a push that changed only a governance path reused the sibling's signed green for `schema-dna`; the hook's own full run gave the same result, and each refusal named its cause. Off adds at most 24 s to a push. Not shown: two real machines, a signer bound by the roster, a wrong green caught by the full run, and the rule switched on. Switching it on is the steward's decision and needs further repairs first; the ten-landing count stays with CD-fence-scope.

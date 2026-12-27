@@ -315,7 +315,7 @@
     },
     "genesis/orchestrator/gate-rust-style-once.mjs": {
       "mode": "100644",
-      "sha256": "68ca6cd10204064b71560f3f10a5b350ced760db71844f58943aa8d1d3a48af3",
+      "sha256": "eff2b72d6af9160aebf041b07ab8c3e3fdedc60b38b293237a5432c136787557",
       "site": "relative runtime import from the shared gate bootstrap"
     },
     "genesis/orchestrator/gate-rustup-guard.mjs": {
