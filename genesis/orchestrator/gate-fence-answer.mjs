@@ -6,7 +6,7 @@
 import { createHash } from 'node:crypto';
 import { closeSync, constants, fstatSync, openSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { deviceHead } from './device-epr.mjs';
+import { DEVICE_EPR_READS_ENV, deviceHead } from './device-epr.mjs';
 import { FENCE_SCOPE_TABLE, NO_NATIVE_ANSWER } from './gate-fence-scope.mjs';
 
 export const FENCE_ANSWER_SCHEMA = 'gate-fence@1';
@@ -114,9 +114,10 @@ export function readFenceAnswer({ env, head, ref, tip, reader, tableBlob, readFi
 /**
  * The installed epr with the release record that says what it was built from: `{ path, cid, commit }`,
  * or null when the record does not vouch for a clean epr build. Throws when it cannot be read. The hook's
- * ask and the gate's sibling read both take the release from here, so they name it alike.
+ * ask and the gate's sibling read both take the release from here, so they name it alike. Only measurements
+ * ask, so the read is not added to the record by which an enclosing runner may turn its gate red.
  */
-export function installedRelease(env) {
+export function installedRelease({ [DEVICE_EPR_READS_ENV]: _record, ...env }) {
   const installed = deviceHead({ env });
   const release = JSON.parse(readRegular(join(dirname(installed.path), 'record.json')).toString('utf8'));
   return release.cid === installed.cid && release.treeClean === true && release.tool === 'epr'

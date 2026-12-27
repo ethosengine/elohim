@@ -57,6 +57,10 @@ test('a push counts only when every gate was read and an admission was paid for'
     ['no', /do not all name one whole range/, [row('h', reading('would-refuse', { base: D })), row('g', admit), again()]],
     ['no', /h was not read \(a range: cut\)/, [row('g', admit), row('h', reading('unobserved', { step: 'unobserved', reason: 'a range: cut' }))]],
     ['no', /compared with a paid run/, [row('g', admit, { outcome: 'reused' }), again()]],
+    // One paid run does not speak for another gate's admission.
+    ...[{ outcome: 'reused' }, { outcome: 'skipped', status: 'none' }].flatMap(unpaid => [[row('g', admit), row('h', admit, unpaid), again()], [row('h', admit, unpaid), row('g', admit), again()]]
+      .map(rows => ['no', /^the admission of h was not compared with a paid run$/, rows])),
+    ['yes', /landed/, [row('g', admit), row('h', admit), row('i', reading('would-refuse'), { outcome: 'reused' }), again()]],
     ['no', /compared with a paid run/, [row('g', admit, { outcome: 'skipped', status: 'none' }), again()]],
     ['no', /do not all name one whole range/, [row('g', admit), row('h', { ...admit, head: D })]],
     // An admission names the whole range, its row's commit and its reader. What another gate names does not stand in.
@@ -211,6 +215,17 @@ test('a landing is of the nearest push named before it for its commit, and of no
   assert.deepEqual(run(`push pre-push-1 landed ${C}\n`), [], 'the name alone is no landing');
 });
 
+test('a landing on another remote does not count, and the report says that it is one', () => {
+  const settle = `2026-12-26T12:00:00Z settle ${C} landed dev=${C.slice(0, 12)} tool=brit held=1s released=ok\n`;
+  const landed = landings(`push pre-push-1 landed ${C} elsewhere\n${settle}push pre-push-2 landed ${C}\n${settle}`);
+  const rows = [leg(), row('g', reading('proposed-admit')), again()];
+  const both = [...rows, ...rows.map(one => ({ ...one, run_id: 'pre-push-2', at: '2026-12-26T11:00:00Z' }))];
+  assert.deepEqual(fencePushes(both, governedYes, { landed }).map(({ run, counts }) => [run, counts]), [['pre-push-1', 'no'], ['pre-push-2', 'yes']]);
+  const said = (pushes, before = () => null) => countLines({ pushes: [], without: landingsWithoutRow({ landed, pushes, oldest: '2026-12-26T00:00:00Z', before, governed: governedYes }) }).slice(1);
+  assert.deepEqual(said([{ run: 'pre-push-1' }, { run: 'pre-push-2' }]), []);
+  assert.deepEqual(said([{ run: 'pre-push-2' }]), ['landing without a fence row: 2026-12-26T12:00:00Z cccccccccccc on dev of a remote not named origin, governance change unknown']);
+});
+
 test('a range is governed by the governance list or a pin, and an unreadable one is unknown', () => {
   const answer = (diff, table = 1) => governedRange({ root: `/count-${diff}-${table}`, spawn: (_, args) =>
     (args[0] === 'merge-base' ? { status: 0, stdout: `${T}\n` } : args[0] === 'diff' ? { status: diff === null ? 128 : 0, stdout: diff ?? '' } : { status: table, stdout: '' }) })(T, C);
@@ -218,6 +233,8 @@ test('a range is governed by the governance list or a pin, and an unreadable one
   assert.equal(answer(raw('genesis/orchestrator/gate-runner.mjs')), true);
   assert.equal(answer(raw('elohim/brit', '160000')), true);
   assert.equal(answer(null), null);
+  const cut = governedRange({ root: '/count-cut', spawn: (_, args) => ({ status: 0, stdout: args[0] === 'diff' ? raw('elohim/brit', '160000') : `${T}\n`, ...(args[0] === 'diff' ? { error: { code: 'ENOBUFS' } } : {}) }) });
+  assert.equal(cut(T, C), null, 'what a cut read printed is no range');
   assert.equal(answer(raw('docs/a.md')), null, 'no table was read, so nothing says that the path is outside it');
 });
 
