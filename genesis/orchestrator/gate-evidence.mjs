@@ -2000,7 +2000,7 @@ export function recordEvidence(project, key, { corpus = null, success, seconds, 
     // `sourceRoot`: the checkout whose tested source is re-read (a carrier's candidate; otherwise `root`).
     const after = nativeGateKey(project, { root: sourceRoot, env, run: spawn, toolchain: cargoEnv?.RUSTUP_TOOLCHAIN, commit });
     if (!nativeKey || !after || JSON.stringify(nativeKey) !== JSON.stringify(after)) {
-      return { status: 1, stdout: '', stderr: 'source closure dirty, changed, or unavailable after gate' };
+      return { status: 1, stdout: '', refused: 'closure changed', stderr: 'source closure dirty, changed, or unavailable after gate' };
     }
   }
   const ref = attestationRef(project);

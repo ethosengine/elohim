@@ -18,7 +18,7 @@
 // what is signed. It always exits 0, because nobody waits for it.
 
 import { spawn as spawnProcess, spawnSync } from 'node:child_process';
-import { closeSync, mkdirSync, openSync, readdirSync, renameSync, rmSync, statSync, truncateSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, openSync, readdirSync, renameSync, rmSync, statSync, truncateSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { deviceEpr } from './device-epr.mjs';
@@ -38,6 +38,8 @@ const FETCH_MS = 60_000;
 /** `epr peer status` reads every participant and every folded head: 16 to 32 s on the slowest device. */
 const ADMISSION_MS = 180_000;
 const JUDGE_WAIT_S = 10;
+/** The judge that follows a run has the run's marks to read, and nobody waits for it. */
+const AFTER_RUN_WAIT_S = 1800;
 const LOCK_TAKEN = 75;
 const LOG_BYTES = 1 << 20;
 /** What a hook has of Git and of its own push. Late news is about the device and not about one push. */
@@ -58,8 +60,15 @@ export function landingDir(root, spawn = spawnSync) {
 }
 
 /**
+ * Stands from before a run writes its first mark until a judge that began after the run has read them all.
+ * A file of its own: a judge that read the log before the marks may still write its state after them.
+ */
+const markingFile = landing => join(landing, 'late-news.marking');
+
+/**
  * The state that the last judge left, or null when it is absent or damaged:
- *   closed     closure -> the conflicts whose red mark keeps it from reuse; null when the marks are unreadable
+ *   closed     closure -> the conflicts whose red mark keeps it from reuse; null when the marks are unreadable,
+ *              or when a run is writing marks that no judge has read yet (markingFile)
  *   conflicts  { key, word, kind, project, closure, device, commit, basis, owed }, those that no run has answered
  *   reds       { key, closure, project, commit, runId }, red late runs still to show
  *   unsaid     { id, line }, lines to show once; `said` holds the ids that have had a line
@@ -69,7 +78,8 @@ export function landingDir(root, spawn = spawnSync) {
 export function readState(landing) {
   try {
     const state = JSON.parse(readRegular(join(landing, 'late-news.json')).toString('utf8'));
-    return state.v === 1 && [state.conflicts, state.reds, state.unsaid, state.said].every(Array.isArray) ? state : null;
+    if (state.v !== 1 || ![state.conflicts, state.reds, state.unsaid, state.said].every(Array.isArray)) return null;
+    return existsSync(markingFile(landing)) ? { ...state, closed: null } : state;
   } catch { return null; }
 }
 
@@ -232,8 +242,8 @@ function openReds(closed, log) {
   });
 }
 
-/** One start of late news. The caller holds the lock. Returns the state that it wrote. */
-export function judge({ root, env = process.env, spawn = spawnSync, now = Date.now, say = print }) {
+/** One start of late news. The caller holds the lock, and with `afterRun` the lock of `run` too. Returns the state that it wrote. */
+export function judge({ root, env = process.env, spawn = spawnSync, now = Date.now, say = print, afterRun = false }) {
   const landing = landingDir(root, spawn), device = deviceRoot(root, spawn);
   const last = readState(landing);
   const digest = rosterDigest(device), admission = admissionReader({ device, digest, env, spawn, last: last?.roster, say });
@@ -283,6 +293,7 @@ export function judge({ root, env = process.env, spawn = spawnSync, now = Date.n
     said: [...still], roster: admission.roster(), signers: { digest, stand },
   };
   writeState(landing, state);
+  if (afterRun) rmSync(markingFile(landing), { force: true });
   say(`judged: ${state.conflicts.length} open conflict(s), ${reds.length} red late run(s), ${unknown.length} unknown`);
   return state;
 }
@@ -318,6 +329,8 @@ export async function run({ root, env = process.env, spawn = spawnSync, now = Da
   if (!fetched) say(`dev could not be fetched; its tip here is ${tip.slice(0, 9)}`);
   let marked = false;
   const mark = (entries, outcome, closure) => {
+    // Every push reads the log itself while this stands.
+    writeFileSync(markingFile(landing), '');
     const runId = `late-news-${process.pid}-${now()}`;
     for (const { key } of entries) {
       const note = writeMark({ key, outcome, closure, commit: tip, runId }, { root, env, spawn });
@@ -349,6 +362,9 @@ export async function run({ root, env = process.env, spawn = spawnSync, now = Da
   const reused = conflictKey('withdrawn', log.bases.find(({ cid }) => cid === first.basis)?.basis?.row);
   const record = log.verdicts.find(row => row.closure === closure && conflictKey('withdrawn', row) === reused);
   const verdict = group.some(({ kind }) => kind === 'withdrawn') ? null : record?.cid ?? null;
+  // A run whose answer cannot be written would come again at each start, so a first note is written before it.
+  const begun = writeMark({ key: first.key, outcome: 'unknown', commit: tip, runId: `late-news-begin-${process.pid}-${now()}` }, { root, env, spawn });
+  if (!begun.ok) { say(`${project}: still owed a run: its answer could not be written: ${begun.why}`); return marked; }
   say(`${project}: a late run at ${tip.slice(0, 9)} for ${group.length} conflict(s) with closure ${closure.slice(0, 12)}`);
   const ran = await (sample ?? (await import('./enrich-sample.mjs')).runEnrichSample)(
     { project, commit: tip, closure, verdict, verdict_commit: record?.commit ?? tip, root: device }, { env, spawn });
@@ -387,9 +403,9 @@ export function show({ root, env = process.env, spawn = spawnSync, held = false,
  * `none` when no lock can be had. `-o`: a daemon that is left behind cannot keep it. A late run can last an
  * hour, so it has a lock of its own and never holds up a judge.
  */
-function underLock(landing, verb, root, waitS) {
+function underLock(landing, verb, root, waitS, ...flags) {
   const { status } = spawnSync('flock', ['-o', '-w', String(waitS), '-E', String(LOCK_TAKEN), join(landing, verb === 'run' ? 'late-news-run.lock' : 'late-news.lock'),
-    process.execPath, SELF, verb, '--held', '--root', root], { stdio: 'inherit' });
+    process.execPath, SELF, verb, '--held', ...flags, '--root', root], { stdio: 'inherit' });
   if (status === LOCK_TAKEN) return 'taken';
   // A verb that was killed (128 and more) had the lock.
   return status === 0 || status >= 128 ? 'ran' : 'none';
@@ -413,8 +429,8 @@ export function startLateNews({ root, env = process.env, spawn = spawnProcess, w
 }
 
 /** judge under its lock. Says whether locks can be had here. */
-function judgeLocked(landing, root) {
-  const lock = underLock(landing, 'judge', root, JUDGE_WAIT_S);
+function judgeLocked(landing, root, { afterRun = false } = {}) {
+  const lock = afterRun ? underLock(landing, 'judge', root, AFTER_RUN_WAIT_S, '--after-run') : underLock(landing, 'judge', root, JUDGE_WAIT_S);
   if (lock === 'taken') print('another start is at work; what this one would take in is taken in by the next');
   if (lock !== 'none') return true;
   print('no `flock` on this device: judged without a lock');
@@ -436,8 +452,10 @@ async function main(argv) {
     return;
   }
   if (held) {
-    if (verb === 'judge') judge({ root });
-    else if (await run({ root })) judgeLocked(landing, root);
+    if (verb === 'judge') { judge({ root, afterRun: argv.includes('--after-run') }); return; }
+    await run({ root });
+    // Also what a run that was killed has left: the lock of `run` says that no other one is writing marks.
+    if (existsSync(markingFile(landing))) judgeLocked(landing, root, { afterRun: true });
     return;
   }
   const log = join(landing, 'late-news.log');

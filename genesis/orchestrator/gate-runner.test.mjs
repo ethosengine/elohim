@@ -3372,7 +3372,7 @@ function gradeFixture(t, { sources = ['fixture/**'], cargo = null, name = 'fixtu
     grade = 'shadow', fence = 'off', evidence = 'off', budget = null, changed = ['fixture/test.rs'],
     local = [], siblings = [], ci = null, flowLog = '', flowError = null, gateExit = 0, modes = {},
     env = {}, acceptEvidence = false, detachedSpawn, verifyJenkinsExecution, fenceInventoryAt,
-    onSpawn = () => {}, afterRun = null, stopped = null, replaced = false, mergeBase = null, selected = null, unanswered = false, unnamed = null, arriving = [], ask = null,
+    onSpawn = () => {}, answer = () => null, afterRun = null, stopped = null, replaced = false, mergeBase = null, selected = null, unanswered = false, unnamed = null, arriving = [], ask = null,
   } = {}) => {
     const calls = [];
     const rows = [];
@@ -3386,6 +3386,8 @@ function gradeFixture(t, { sources = ['fixture/**'], cargo = null, name = 'fixtu
     const spawn = (command, args, options = {}) => {
       calls.push({ command, args });
       onSpawn(command, args, options);
+      const given = answer(command, args);
+      if (given) return given;
       if (command === 'bash') ran = true;
       if (afterRun && command === buildRef && args[3] === 'put') {
         const at = flag => args[args.indexOf(flag) + 1];
@@ -5328,8 +5330,8 @@ test('the decision about a commit is the one that a gate makes there, and it run
 });
 
 /** A gate with a flow log and the state of late news, for GATE_CONFLICTS. epr's notes go into that log. */
-function conflictFixture(t) {
-  const fx = gradeFixture(t), { root, current } = fx;
+function conflictFixture(t, made) {
+  const fx = gradeFixture(t, made), { root, current } = fx;
   writeFileSync(resolve(root, 'build-manifest.json'), JSON.stringify({ pipeline: 'fixture-pipeline', steps: { build: { depends: [], inputs: { sources: ['fixture/**'] } } },
     gate: { projects: { fixture: { dir: 'fixture', steps: ['build'], run: { kind: 'just', recipe: 'gate' } } } } }));
   const log = resolve(root, '.eprfs/status/flows.jsonl'), state = resolve(root, '.git/landing/late-news.json');
@@ -5413,6 +5415,35 @@ test('a closure that a red run closed is reused on no green until it has run gre
   const unread = push(green);
   assert.equal(unread.ran, true);
   assert.match(unread.output, /not reused: the marks could not be read \(line 1/);
+});
+
+test('a withdrawn green whose late run was red is not reused, though no sibling row raises that conflict', t => {
+  const { push, mark, know, X, keyOf, current } = conflictFixture(t), key = keyOf('withdrawn', { success: true });
+  mark(key, 'red', X);
+  know({ conflicts: [{ key, closure: X, project: 'fixture', word: 'basis withdrawn', kind: 'withdrawn', device: 'd', commit: current }] });
+  const { ran, output } = push({ siblings: [{ success: true }] });
+  assert.equal(ran, true, output);
+  assert.match(output, /not reused: the last mark of a conflict under this closure is red or malformed/);
+});
+
+test('a green run whose native source closure changed meanwhile answers no conflict, and a red one does', t => {
+  const { push, marks, forget, root, keyOf, X } = conflictFixture(t, { cargo: { workspace: 'elohim/eprfs', env: { RUSTUP_TOOLCHAIN: '1' } } });
+  const manifest = readFileSync(resolve(root, 'build-manifest.json'), 'utf8'), head = 'a'.repeat(40);
+  const closure = letter => ({ clean: true, status: '', closureCid: `bafkr4i${letter.repeat(52)}`, closure: [{ path: 'x' }], head });
+  const answers = (after, gated = false) => (command, args) => {
+    gated ||= String(args[0]).endsWith('/run-local-gate.sh');
+    const ok = stdout => ({ status: 0, stdout, stderr: '' });
+    if (args[0] === 'bin' && args[1] === 'source-state') return ok(JSON.stringify(closure(gated ? after : 'a')));
+    if (command === 'git' && args[0] === 'show' && args[1].endsWith(':build-manifest.json')) return ok(manifest);
+    return command === 'git' && args[0] === 'rev-parse' && args[1] === `${head}^{commit}` ? ok(`${head}\n`) : null;
+  };
+  for (const [after, gateExit, outcome] of [['a', 0, 'green'], ['b', 0, null], ['b', 1, 'red']]) {
+    forget();
+    const { output, ran } = push({ siblings: [SIGNED_RED], answer: answers(after), gateExit: args => (args[0].endsWith('/run-local-gate.sh') ? gateExit : 0) });
+    assert.equal(ran, true, output);
+    assert.deepEqual(marks().map(([, said]) => said), outcome ? [outcome] : [], output);
+    if (!outcome) assert.match(output, /this run does not answer the 1 conflict\(s\) with this closure: source closure dirty, changed/);
+  }
 });
 
 test('a red run closes the closure, and an earlier green that the store keeps does not open it', t => {

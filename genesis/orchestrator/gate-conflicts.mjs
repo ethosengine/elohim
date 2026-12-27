@@ -301,7 +301,7 @@ export function writeLocalNote(measure, slots, { root, datedBy = null, env = pro
       ...(datedBy ? ['--dated-by', datedBy] : []),
       ...Object.entries(slots).flatMap(([name, value]) => ['--env', `${name}=${value}`]),
       '--measures', resolve(root, '.claude/epr-meta/measures.yaml'), '--root', deviceRoot(root, spawn)];
-    const said = spawn(deviceEpr({ env }), args, { cwd: root, env, encoding: 'utf8', timeout });
+    const said = spawn(deviceEpr({ env }), args, { cwd: root, env, encoding: 'utf8', timeout, killSignal: 'SIGKILL' });
     if (said.status === 0) return { ok: true };
     // A write that was killed may have been made. A second one is a second row, and that does no harm.
     if (said.status == null && said.signal) return { ok: false, why: `killed (${said.signal}); the append is unconfirmed` };
