@@ -1373,31 +1373,45 @@ fn expected_session_asserts_the_mounted_owner_and_cannot_select_another_session(
 #[cfg(target_os = "linux")]
 #[test]
 fn opening_a_claimed_session_reads_the_ledger_outside_the_lifecycle_guard() {
+    assert_open_releases_guard(true);
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn first_open_projects_concerns_outside_the_lifecycle_guard() {
+    assert_open_releases_guard(false);
+}
+
+#[cfg(target_os = "linux")]
+fn assert_open_releases_guard(claimed: bool) {
     use std::os::unix::fs::MetadataExt;
     let cli = Cli::new();
-    cli.ok(4101, &["session", "open", "--json"], &[]);
-    cli.ok(
-        4101,
-        &[
-            "actor",
-            "claim",
-            "--as",
-            "agent:implementer@fixture",
-            "--session",
-            CLAUDE_ID,
-            "--json",
-        ],
-        &[],
-    );
     let status = cli.base.path().join("repo/.eprfs/status");
-    // A claimed session whose first recall did not complete must resolve its reader again.
-    std::fs::remove_file(
-        status
-            .join("recall")
-            .join(CLAUDE_ID)
-            .join("continuation.json"),
-    )
-    .unwrap();
+    std::fs::create_dir_all(&status).unwrap();
+    if claimed {
+        cli.ok(4101, &["session", "open", "--json"], &[]);
+        cli.ok(
+            4101,
+            &[
+                "actor",
+                "claim",
+                "--as",
+                "agent:implementer@fixture",
+                "--session",
+                CLAUDE_ID,
+                "--json",
+            ],
+            &[],
+        );
+        // A claimed session whose first recall did not complete must resolve its reader again.
+        std::fs::remove_file(
+            status
+                .join("recall")
+                .join(CLAUDE_ID)
+                .join("continuation.json"),
+        )
+        .unwrap();
+    }
     std::thread::scope(|scope| {
         let file = std::fs::OpenOptions::new()
             .create(true)
@@ -1467,4 +1481,35 @@ fn concurrent_openers_complete_one_interrupted_recall_without_losing_the_first_a
     std::fs::write(&path, b"{").unwrap();
     assert!(!cli.epr(4101, &["session", "open"], &[]).status.success());
     assert_eq!(std::fs::read(&path).unwrap(), b"{");
+}
+
+#[test]
+fn lazy_commands_do_not_contend_with_or_parse_a_recall_packet() {
+    let cli = Cli::new();
+    cli.ok(4101, &["session", "open", "--json"], &[]);
+    let repo = cli.base.path().join("repo");
+    let path = repo
+        .join(".eprfs/status/recall")
+        .join(CLAUDE_ID)
+        .join("continuation.json");
+    let lazy = || {
+        cli.ok(
+            4101,
+            &["flow", "concerns", "--json"],
+            &[("EPR_SESSION_LAZY", "1")],
+        )
+    };
+    let packet = std::fs::File::open(&path).unwrap();
+    packet.lock().unwrap();
+    lazy();
+    drop(packet);
+    let contract = repo.join(".epr-meta/elohim/algorithms/recall-contract.json");
+    let original = std::fs::read(&contract).unwrap();
+    std::fs::write(&contract, b"{").unwrap();
+    lazy();
+    std::fs::write(&contract, original).unwrap();
+    std::fs::write(&path, b"{").unwrap();
+    lazy();
+    assert_eq!(std::fs::read(&path).unwrap(), b"{");
+    assert!(!cli.epr(4101, &["session", "open"], &[]).status.success());
 }
