@@ -2639,11 +2639,13 @@ habits:
     active: false
     checks: []
     evidence: >
-      DELTA 2026-12-27 (status unchanged). The steward closes station F6 on a working graduation between peers with fixture
-      people. Recording one on a running network is now the station `root-held-by-network/Graduation-recorded`.
-    evidence-fingerprint: sha256:12fb2b2138d4cfaf
-    evidence-bytes: 18434
-    evidence-entries: 41
+      DELTA 2026-12-27 (ThinkPad, F6 accepted, status unchanged). One graduation with fixture people crossed between three
+      devices: Shem proposed it, Ethosengine and ThinkPad each judged it in their own run and signed, and Shem put it together.
+      One signature or a copied one is refused, and a witness whose output differs does not sign. ThinkPad ran the program that
+      Shem built. The coordinator and the projector were tested on a stored case, and no network records a graduation.
+    evidence-fingerprint: sha256:a12a2b9a33badadb
+    evidence-bytes: 18909
+    evidence-entries: 42
     first_move: >-
       Two things are observable before a second principal exists. First, the standing read: redraft
       the standing record and council roster (station F6-standing) so a signer resolves to a principal;
@@ -2950,10 +2952,10 @@ habits:
       - "node --test genesis/orchestrator/gate-landing-base.test.mjs (device-DID tiebreak, cap of 4: unobservable in the one-DID fixture)"
       - "over >= 10 pushes, from the device's flow store dev-landing@1 rows and berth's hold fold: hold p50/p90 vs 233/3,321 s; Σ regated_s on landed_as=moved vs Σ gate seconds saved on landed_as=ff; chain_len p90; duplicate gated closures = 0, duplicate claims = 0, >= 2 intents per Jenkins wave (unwired until S6)"
     evidence: >
-      DELTA 2026-12-27 (Ethosengine, F3, RED preserved). A stopped candidate transfer reports fetch and held-ref verification separately. All 15 landing-candidate tests and the interrupted-push case passed locally. The original intermittent stop remains unexplained.
-    evidence-fingerprint: sha256:fced12dedb5171d5
-    evidence-bytes: 152907
-    evidence-entries: 211
+      DELTA 2026-12-27 (ThinkPad, F3 accepted, RED preserved). The first landing between two real devices put one backlog document on `dev`: ThinkPad offered `4df105d49235`, Shem landed it at 14:32Z, and the forge took it as a fast-forward. Interruption and partition were shown on disposable devices, not live. The lane was held for 236 s, because it is claimed before the judgement and released after the hooked push; the station F3-short-hold holds that work. No gate covers such a document, so no carried verdict was shown to be admitted live.
+    evidence-fingerprint: sha256:3e048f00e9080236
+    evidence-bytes: 153450
+    evidence-entries: 212
     refs:
       - "spec: genesis/docs/superpowers/specs/2026-10-27-steward-space-landing-plane-design.md (§2 Arm A slices A0-A13; §3 this habit and the WIP fence)"
       - "upstream of: genesis/orchestrator/.epr-meta/push-delivers-within-budget.habit.md (active red; A9/A10 move its measured ratio)"

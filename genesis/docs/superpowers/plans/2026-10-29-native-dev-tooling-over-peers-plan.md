@@ -452,7 +452,7 @@ gate says why and selects by path alone. Receipt, on a device with no `rakia` on
 sprint journal). The second half of Verify, the `sophia` selection with sibling worktrees present,
 was not re-run in that pass.
 
-- [ ] **C — brit signs `DerivationRecord` bodies and its notes carry them; a brit push keeps the fast-forward check under an explicit lease** (serves sprint-lands-each-closure-once)
+- [x] **C — brit signs `DerivationRecord` bodies and its notes carry them; a brit push keeps the fast-forward check under an explicit lease** (serves sprint-lands-each-closure-once)
 
 State: the brit checkout holds no `DerivationRecord`. The type lives in eprfs-core and in ark's
 `brit_index.rs`.
@@ -511,7 +511,7 @@ no gate was selected, so pin attestation was not exercised. Its note names a tra
 local `refs/remotes/origin/d…` and is cut off there. The two stations it named are F3-transport
 and F3-submodules, appended at the end of this section.
 
-- [ ] **F3 — a landing holds dev-integration only for the compare-and-set window, and the forge is a fast-forward-only mirror (S1b with D3)** (serves sprint-lands-each-closure-once)
+- [x] **F3 — a landing holds dev-integration only for the compare-and-set window, and the forge is a fast-forward-only mirror (S1b with D3)** (serves sprint-lands-each-closure-once)
 
 State, 2026-12-24: F3-recovery is accepted. On two machines it rehearsed the partition and the fast-forward mirror on
 disposable refs, and ten holds of the real lane give a p90 of 61.3 s. Still missing: a landing made while the forge is
@@ -519,7 +519,7 @@ unreachable, and a live tool that applies the mirror rule, which today is fixtur
 station, F3-ready-off, and everything in it stays switched off. F3 closes after the steward switches live landing on and
 one real landing on `dev` is made that way.
 
-- [ ] **F3-ready-off — every part a live landing needs is built, tried on disposable refs and switched off** (serves sprint-lands-each-closure-once)
+- [x] **F3-ready-off — every part a live landing needs is built, tried on disposable refs and switched off** (serves sprint-lands-each-closure-once)
 
 Agreed split, 2026-12-24. ThinkPad: the script that moves the ref, the gate selection, the mirror rule in a live tool and
 the landing with the forge unreachable. Shem: the admission rules in `flow/carry/update.rs`, with a grant's Commitment and
@@ -605,7 +605,7 @@ it names in its §7. Draft status; one adversarial review was run the same day a
 are recorded in the design's last section. The contextual-authority design failed review twice
 (its §12); the commons-pool design deferred standing to it.
 
-- [ ] **F6** — a second principal: the signer to `agent_cid` binding, the graduation verb and the `derivation` attestation kind, shown with fixture people (serves build-earns-reach-by-attestation)
+- [x] **F6** — a second principal: the signer to `agent_cid` binding, the graduation verb and the `derivation` attestation kind, shown with fixture people (serves build-earns-reach-by-attestation)
 
 State: waits on F6-standing, C and D.
 
@@ -962,7 +962,7 @@ Verified 2026-12-02 on Shem at `da7af436e6`. Two seats independently ran the nor
 
 Found between two stations on 2026-12-22 by Ethosengine and checked by Shem against the station files. F1r-producer is accepted, but only the `orchestrator` gate writes signed Produce rows, so a sibling's green for a long gate still rests on an unsigned claim. Fence-scope decides whether such a green stands in, so it comes after this one. Ethosengine is building it: each gate already signs a build note, and the note is to travel on the verdict row. Ruling 3 of Fence-scope rests on "only a signed, typed row" (`2026-12-18-fence-scope-per-gate-rule-design.md`, section 9), so a build note is less than what the steward agreed to. Accepting this station does not open the crossing-substrate case of Fence-scope: typed rows stay required there until the steward rules.
 
-- [ ] **Fence-scope — a governance-changing push refuses a sibling verdict only for gates whose own judge or recipe changed, ruled and adversarially reviewed before it is built** (serves push-gate-pays-once)
+- [x] **Fence-scope — a governance-changing push refuses a sibling verdict only for gates whose own judge or recipe changed, ruled and adversarially reviewed before it is built** (serves push-gate-pays-once)
 
 Measured by ethosengine on the landing head: of 16 selected and enrolled projects, 1 had its own judge changed and 15 were refused only by the whole-push fence. This is an integrity-rule change and needs a ruling and an adversarial review first.
 
@@ -1033,7 +1033,7 @@ PID. The mismatch is found only after the full gate run.
 
 State, 19 December 2026. Ethosengine fulfilled CD-key-moves under the steward’s ruling that opt-in sampling on Ethosengine and Shem satisfies the requirement for eligible landings. Sampling remains off by default. The [qualification report](../../../orchestrator/ci-qualification.md) records the 25 input moves, 22 read moves, the exceptions, both negative controls and the original disagreements. Shem confirmed acceptance of CD-sample-session at 23:48 UTC.
 
-- [ ] **CD-jenkins-shadow — beside a gate's real reuse decision the runner prints whether Jenkins holds a green for that exact closure, and admits nothing** (serves push-gate-pays-once)
+- [x] **CD-jenkins-shadow — beside a gate's real reuse decision the runner prints whether Jenkins holds a green for that exact closure, and admits nothing** (serves push-gate-pays-once)
 
 State, 2026-12-25: shown once and accepted, with concerns. The line is on by default (`genesis/orchestrator/gate-jenkins-shadow.mjs`) and admits nothing. On the landing of cf43e037 it named an exact Jenkins green for the doorway gate, which elohim-edge PR-224 build 2 had built in gate-only mode, and counted it as zero because the result is unsigned. With the shadow off, the same gate took the same decision. Not shown: a real Jenkins red, a gate that had to run with a Jenkins green beside it, or any project but doorway. Before anything decides on a Jenkins result, the steward would rule: which sponsored service agent may carry which gates under whose grant; whether a verified under-grant verdict may stand in for local computation while counting as zero independent witnesses; and the wording `carrier: Jenkins; basis: under-grant; independence: none`.
 

@@ -119,3 +119,8 @@ stations of `root-held-by-network`.
 
 DELTA 2026-12-27 (status unchanged). The steward closes station F6 on a working graduation between peers with fixture
 people. Recording one on a running network is now the station `root-held-by-network/Graduation-recorded`.
+
+DELTA 2026-12-27 (ThinkPad, F6 accepted, status unchanged). One graduation with fixture people crossed between three
+devices: Shem proposed it, Ethosengine and ThinkPad each judged it in their own run and signed, and Shem put it together.
+One signature or a copied one is refused, and a witness whose output differs does not sign. ThinkPad ran the program that
+Shem built. The coordinator and the projector were tested on a stored case, and no network records a graduation.

@@ -29,7 +29,7 @@ This uses existing private requests, commitments and peer-verifiable evidence. T
 
 Reference line to the station whose shadow stage this design proposes (native-dev plan line 910; the unattended-carry plan, line 626, records the spec as rung 4's shadow stage). The two missing adapters (miss-feed export; signed return and import) are named here and not yet stations.
 
-- [ ] **CD-jenkins-shadow — beside a gate's real reuse decision the runner prints whether Jenkins holds a green for that exact closure, and admits nothing** (serves push-gate-pays-once)
+- [x] **CD-jenkins-shadow — beside a gate's real reuse decision the runner prints whether Jenkins holds a green for that exact closure, and admits nothing** (serves push-gate-pays-once)
 
 - [ ] **Jenkins-miss-feed — an operator-side bridge outside any Jenkins build polls a read-only projection of a device's signed miss feed, and an unreachable feed or a busy runner costs the requester no wait** (serves push-gate-pays-once)
 
