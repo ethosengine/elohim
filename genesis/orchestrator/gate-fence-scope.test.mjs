@@ -570,7 +570,7 @@ test('a shadow cut is never remembered as a fact the live fence would read', () 
   const run = (command, args) => (command === 'git' ? { status: 0, stdout: args[0] === 'rev-parse' ? local : 'gate:\n' }
     : { status: 0, stdout: args[0] === '--version' ? 'just 1' : '{"recipes":{"gate":{}}}' });
   const names = spawn => recipeNamesAt('/cut', head, { run: spawn, justBin: 'just' });
-  for (const cut of [() => { throw new Error('budget 1 ms exhausted'); },
+  for (const cut of [() => { throw Object.assign(new Error('budget 1 ms exhausted'), { code: 'EBUDGET' }); },
     () => ({ status: null, error: Object.assign(new Error('timed out'), { code: 'ETIMEDOUT' }) })]) {
     // Cut at the first git read, and at the just dump behind it.
     for (const stage of [cut, (command, ...rest) => (command === 'git' ? run(command, ...rest) : cut())]) {
@@ -580,6 +580,10 @@ test('a shadow cut is never remembered as a fact the live fence would read', () 
     }
   }
   clearRecipeKeyCache();
+  // Only time is time.
+  for (const [code, said] of [['EBUDGET', 'EBUDGET'], ['ETIMEDOUT', 'EBUDGET'], ['EACCES', 'EACCES'], [undefined, undefined]]) {
+    assert.equal(cutAsBudget(() => { throw Object.assign(new Error('x'), { code }); })('x', []).error.code, said);
+  }
 });
 
 // Git and `just` from memory: `text` is the justfile at every commit, and each recipe in it is one line `<name>:`.
@@ -831,14 +835,14 @@ test('a row that the live rule lets in still meets each of today\'s checks, alon
   const context = { mode: 'reuse', enabled: true, selfId: 'self', selectorCheck: () => ({ ok: true }) };
   const sibling = { device: 'did:key:z', project, closure: key, commit: head, success: true, seconds: 100, at: 'x' };
   let checkout = 0;
-  const decide = ({ rows = [sibling], changed = [SUITE_LIST], selector = context.selectorCheck, conflicts = null, pick = found => found[0], verdicts = null, own = {}, gone = false } = {}) => {
+  const decide = ({ rows = [sibling], changed = [SUITE_LIST], selector = context.selectorCheck, conflicts = null, wide = null, pick = found => found[0], verdicts = null, own = {}, gone = false } = {}) => {
     const asked = [], lost = [];
     const spawn = (command, args) => (command !== 'git' ? verdicts ?? { status: 0, stderr: '', stdout: JSON.stringify(rows) }
       : { status: gone && args[0] === 'merge-base' ? 128 : 0, stderr: '', stdout: args[0] === 'merge-base' ? `${base}\n` : args[0] === 'diff' && args.includes('--raw') ? raw(changed)
         : args[0] === 'diff' ? changed.map(path => `${path}\n`).join('') : args[0] === 'rev-parse' ? `${head}\n` : '' });
     const said = decideReuse({ name: project, dir: 'fixture', run: { kind: 'just', recipe: 'gate' } }, { key, project, rows: [], unverifiable: [], dirty: false, ...own },
       { ...context, selectorCheck: selector }, { root: `/live/${checkout += 1}`, env: { PATH: '', EPR_BIN: 'epr', GATE_CARRY_ADMIT: 'off', GATE_PUSH_REFS: refs }, spawn, conflicts,
-        fence: { failed: why => lost.push(why), row: found => { asked.push(found.length); return pick(found); } } });
+        fence: { failed: why => lost.push(why), row: found => { asked.push(found.length); return pick(found); }, wide: () => wide } });
     return { said, asked: asked.length, lost };
   };
   const letIn = decide();
@@ -868,6 +872,10 @@ test('a row that the live rule lets in still meets each of today\'s checks, alon
   }
   // Nothing to let in where today's fence lets the green stand.
   assert.deepEqual([decide({ changed: ['docs/a.md'] }).asked, decide({ changed: ['docs/a.md'] }).said.via], [0, undefined]);
+  // Code that checks signatures changed, which today's fence does not see: no sibling's green stands in.
+  const kept = decide({ changed: ['docs/a.md'], wide: { changed: true, why: 'the push changes what every reuse rests on' } });
+  assert.deepEqual([kept.said.reuse, kept.asked, kept.lost], [false, 0, []]);
+  assert.match(kept.said.why, /what every reuse rests on/);
   // A failed read is told, and no reading is made.
   const blind = decide({ gone: true });
   assert.deepEqual([blind.said.reuse, blind.asked, blind.lost.length], [false, 0, 1]);

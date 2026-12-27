@@ -1976,6 +1976,13 @@ export function gateEvidence(project, { env = process.env, root, commit, cargoEn
   };
 }
 
+/** Why the native source closure is not the one that the key `nativeKey` was made from, or null. Null for a gate without one. */
+export function nativeClosureMoved(project, nativeKey, { root, env, commit, cargoEnv, spawn = spawnSync }) {
+  if (!usesNativeClosure(project)) return null;
+  const now = nativeGateKey(project, { root, env, run: spawn, toolchain: cargoEnv?.RUSTUP_TOOLCHAIN, commit });
+  return nativeKey && now && JSON.stringify(nativeKey) === JSON.stringify(now) ? null : 'source closure dirty, changed, or unavailable after gate';
+}
+
 /**
  * Record this run's verdict against the closure: `build put` with the manifest file's own
  * CID, a stored verdict node as the output, and `--success` as observed (red is stored too —
@@ -1998,13 +2005,9 @@ export function recordEvidence(project, key, { corpus = null, success, seconds, 
   if (dirty !== false) {
     return { status: 1, stdout: '', stderr: dirty === null ? 'working tree state unknown' : `working tree dirty under ${project.dir}` };
   }
-  if (usesNativeClosure(project)) {
-    // `sourceRoot`: the checkout whose tested source is re-read (a carrier's candidate; otherwise `root`).
-    const after = nativeGateKey(project, { root: sourceRoot, env, run: spawn, toolchain: cargoEnv?.RUSTUP_TOOLCHAIN, commit });
-    if (!nativeKey || !after || JSON.stringify(nativeKey) !== JSON.stringify(after)) {
-      return { status: 1, stdout: '', refused: 'closure changed', stderr: 'source closure dirty, changed, or unavailable after gate' };
-    }
-  }
+  // `sourceRoot`: the checkout whose tested source is re-read (a carrier's candidate; otherwise `root`).
+  const moved = nativeClosureMoved(project, nativeKey, { root: sourceRoot, env, commit, cargoEnv, spawn });
+  if (moved) return { status: 1, stdout: '', refused: 'closure changed', stderr: moved };
   const ref = attestationRef(project);
   const existing = readBuildNote(attestationStep(project), commit, { buildRefBin, root, spawn });
   if (success === false && existing.state === 'verified'

@@ -1,10 +1,13 @@
 import { test } from 'node:test';
 import { strict as assert } from 'node:assert';
-import { closeSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, statSync, writeFileSync, writeSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import fs, { appendFileSync, closeSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, statSync, writeFileSync, writeSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
-  BASIS_MEASURE, closedClosures, conflictKey, MARK_MEASURE, mayReuse, owesRun, readConflictLog, rowFacts, writeLocalNote, writeMark,
+  BASIS_MEASURE, closedClosures, conflictGuard, conflictKey, conflictLogReader, MARK_MEASURE, mayReuse, owesRun, readConflictLog, rowFacts, writeLocalNote,
+  writeMark, writesWithin,
 } from './gate-conflicts.mjs';
 
 const X = '1'.repeat(64);
@@ -176,6 +179,93 @@ test('three runs that could not be compared are enough, and unknown answers noth
   assert.equal(owesRun({ marks: [], unread: [] }, null), false, 'a row without a key can hold no mark');
 });
 
+/** The guard of a gate with the key X over the flow log at `path`, without a state. */
+const guardOf = path => conflictGuard({ mode: 'on', closure: X, readState: () => null, readLog: () => readConflictLog(path) });
+
+test('two runs with the same facts are two conflicts, and one run is one, however often it is folded', t => {
+  const { log } = device(t), run = (id, ...more) => line(verdictSlots(FACTS, [...(id ? [`env:runId=${id}`] : []), ...more]));
+  const add = (...lines) => appendFileSync(log, lines.join('')), guard = guardOf(log);
+  const answer = keys => add(...keys.map(key => line(markSlots({ key, outcome: 'green', closure: X, commit: C, runId: 'r' }))));
+  add(run('one'));
+  const [first, ...none] = guard.open([]);
+  assert.deepEqual([first, none], [conflictKey('red', FACTS), []]);
+  answer([first]);
+  assert.equal(guard.against([], { own: true }), null);
+  add(run('one', note(false)));
+  assert.equal(guard.against([], { own: true }), null, 'the same run with a new note');
+  // It comes after the answer, and the native row beside it, which names no run, is the first one.
+  add(run('two'));
+  assert.match(guard.against([FACTS], { own: true }), /^no green run under this closure has answered the conflict/);
+  const both = guard.open([FACTS]);
+  assert.deepEqual([both.length, both.includes(first)], [2, true]);
+  // A third that comes while a run answers these two stays open.
+  add(run('three'));
+  answer(both);
+  assert.match(guard.against([], { own: true }), /^no green run/);
+  answer(guard.open([]));
+  assert.equal(guard.against([], { own: true }), null);
+  // A record that names no run is told from another by the rest of it.
+  add(run(null), run(null, note(false)));
+  assert.deepEqual(readConflictLog(log).verdicts.map(({ nth }) => nth), [1, 1, 2, 3, 4, 4]);
+  assert.equal(conflictKey('withdrawn', { ...FACTS, nth: 2 }), conflictKey('withdrawn', FACTS));
+});
+
+test('an answered red frees this device\'s own green and no other device\'s, wherever the red is known', t => {
+  for (const from of [SIBLING, 'did:key:z6MkWithdrawn', null]) {
+    const { log } = device(t), red = { ...FACTS, device: from }, guard = guardOf(log), key = conflictKey('red', red);
+    writeFileSync(log, line(verdictSlots(red)) + line(markSlots({ key, outcome: 'green', closure: X, commit: C, runId: 'r' })));
+    // The present answer of the native reader does not have it.
+    assert.equal(guard.against([], { own: true }), null);
+    assert.match(guard.against([], { own: false }), /^a red under this closure is answered for this device's own green alone; the record is of /);
+    assert.match(guard.against([red], { own: false }), /own green alone/);
+  }
+});
+
+test('only a regular file is read, no further than it was, and what is not whole keeps every green out', t => {
+  const { root, log } = device(t), good = line(markSlots({ key: 'a'.repeat(64), outcome: 'green', closure: X, commit: C, runId: 'r' }));
+  const pipe = join(root, 'pipe');
+  assert.equal(spawnSync('mkfifo', [pipe]).status, 0);
+  for (const path of [pipe, root]) assert.match(readConflictLog(path).unread[0].why, /no regular file/);
+  assert.match(guardOf(pipe).against([], { own: true }), /^the marks could not be read/);
+  // The file changes between its size and its first byte.
+  const during = change => {
+    const real = fs.readSync;
+    let once = true;
+    fs.readSync = (...args) => { if (once) { once = false; change(); } return real(...args); };
+    syncBuiltinESMExports();
+    try { return readConflictLog(log); } finally { fs.readSync = real; syncBuiltinESMExports(); }
+  };
+  writeFileSync(log, good);
+  const grown = during(() => appendFileSync(log, `${good}{"cut`));
+  assert.deepEqual([grown.marks.length, grown.unread], [1, []]);
+  writeFileSync(log, good.repeat(3));
+  assert.match(during(() => writeFileSync(log, good)).unread[0].why, /became shorter/);
+});
+
+test('the log is read again only when it has changed, and a failed read is never kept', t => {
+  const { log } = device(t), read = conflictLogReader(log), good = line(markSlots({ key: 'a'.repeat(64), outcome: 'green', closure: X, commit: C, runId: 'r' }));
+  const before = read();
+  assert.equal(read(), before);
+  appendFileSync(log, good);
+  assert.deepEqual([read() === before, read().marks.length], [false, 1]);
+  appendFileSync(log, '{"cut');
+  assert.equal(read().unread.length, 1);
+  assert.notEqual(read(), read(), 'an unread log is asked again');
+});
+
+test('the marks of one answer have one common limit', () => {
+  let now = 0;
+  const calls = [], within = writesWithin({ root: '/r', env: {}, spawn: (command, args, options) => {
+    if (!args.includes('note')) return { status: 0, stdout: '/r\n' };
+    calls.push(options.timeout);
+    now += 25_000;
+    return { status: null, signal: 'SIGKILL' };
+  } }, { clock: () => now });
+  const said = ['a', 'b', 'c', 'd'].map(key => writeMark({ key: key.repeat(64), outcome: 'unknown', commit: C, runId: 'r' }, within()).why);
+  assert.deepEqual(calls, [60_000, 35_000, 10_000]);
+  assert.match(said[3], /the time for the answers \(60 s\) is over/);
+});
+
 test('a log over 64 MiB is read to its end, also where a line crosses a chunk', t => {
   const { log } = device(t);
   const key = 'a'.repeat(64);
@@ -191,7 +281,7 @@ test('a log over 64 MiB is read to its end, also where a line crosses a chunk', 
   const said = readConflictLog(log);
   assert.deepEqual(said.unread, []);
   assert.deepEqual(said.marks.map(mark => mark.runId), ['r1', 'r2']);
-  assert.deepEqual(said.verdicts, [{ cid: 'bafylast', noteSaysRed: false, ...FACTS }]);
+  assert.deepEqual(said.verdicts, [{ cid: 'bafylast', noteSaysRed: false, nth: 1, ...FACTS }]);
 });
 
 test('a letter cut by a chunk end stays whole, and a short last chunk ends where it ends', t => {

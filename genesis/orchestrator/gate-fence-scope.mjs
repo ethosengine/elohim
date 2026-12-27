@@ -354,18 +354,18 @@ export function keyedPath(path, inputs, recipe) {
 }
 
 /**
- * A shadow's spawn whose budget cut reads as EBUDGET, never as an answer. The recipe readers keep
+ * A shadow's spawn whose budget cut reads as EBUDGET, never as an answer. Another error stays what it is. The recipe readers keep
  * one result per process and share it with the live fence of the next gate; they leave out exactly
  * this code, so a cut here cannot be remembered as a fact about the repository.
  */
 export function cutAsBudget(run) {
-  const cut = error => ({ status: null, signal: null, stdout: '', stderr: '',
-    error: Object.assign(new Error(error.message), { code: 'EBUDGET' }) });
+  const none = error => ({ status: null, signal: null, stdout: '', stderr: '', error });
+  const cut = error => none(Object.assign(new Error(error.message), { code: 'EBUDGET' }));
   return (command, args, options) => {
     try {
       const answer = run(command, args, options);
       return answer?.error?.code === 'ETIMEDOUT' ? cut(answer.error) : answer;
-    } catch (error) { return cut(error); }
+    } catch (error) { return ['EBUDGET', 'ETIMEDOUT'].includes(error?.code) ? cut(error) : none(error); }
   };
 }
 
@@ -657,6 +657,8 @@ export function pushFenceReading({ root, env, spawn, head, project, key, inputs,
     }
     if (!eligible(row, ranged)) return no('ordinary', 'ordinary reuse checks failed');
     const result = admit(row, read);
+    // An admission that said nothing readable is a failed read, whatever the program's exit was.
+    if (live && result.reason === 'admission-unreadable') lose('the admission of the row (unreadable)');
     if (!result.admit || lost()) return no('admission', String(result.reason));
     // A carried row is admitted by a check that reads whole inventories of its own, which `read` does not see.
     if (result.reason === 'exec-root') return no('admission', 'carried row, which a reading does not judge');

@@ -20,7 +20,7 @@ import { filterChanged } from './ci-ignore.mjs';
 import { COST_FIELDS, classifyFailure, recordCycle, subjectFor } from './gate-cycle.mjs';
 import { CI_BRANCH_PATTERN, costOf, deferDecision, formatExpectation, readCycleUnion } from './gate-cost.mjs';
 import {
-  ageOf, answeredReds, attestedOutputParses, buildRefBinOf, changedDuringRun, computedBinding, ownDerivation, deviceRoot, dirtyPaths, emitGateUse, emitGateVerdict, findEvidence, gateEvidence, gateKeyMaterial, gateKeyMaterials, heldDerivation, isHabitAtom, isSiblingGovernancePath, patternDigest, recordEvidence, resolveBin, reusableHit, typedCandidate,
+  ageOf, answeredReds, attestedOutputParses, buildRefBinOf, changedDuringRun, computedBinding, nativeClosureMoved, ownDerivation, deviceRoot, dirtyPaths, emitGateUse, emitGateVerdict, findEvidence, gateEvidence, gateKeyMaterial, gateKeyMaterials, heldDerivation, isHabitAtom, isSiblingGovernancePath, patternDigest, recordEvidence, resolveBin, reusableHit, typedCandidate,
   governanceChangeAt, governanceRanges, rewrittenHistory, selfAgentId, siblingAnswerRefusal, siblingGovernanceChange, siblingVerdicts, stepFingerprints,
   deviceEprRow,
 } from './gate-evidence.mjs';
@@ -38,12 +38,12 @@ import { narrowLine, narrowMode, narrowProject, narrowReading } from './gate-rea
 import {
   fenceScopeLine, fenceScopeMode, pushFenceReading, fenceScopeStep, signedBuildBinding, signedBuildRefusal, unobservedFence, cutAsBudget, withoutPaths, pushedBranch,
 } from './gate-fence-scope.mjs';
-import { installedRelease, readFenceAnswer, readRegular } from './gate-fence-answer.mjs';
+import { installedRelease, readFenceAnswer, readFenceFile, readRegular } from './gate-fence-answer.mjs';
 import {
   appendPushRecord, basisClock, conflictsMode, oldDevices, parsePushRecord, peerView, POOL_POLICY, PUSH_RECORD_ENV, reuseBasis, rosterDigest,
 } from './gate-push-record.mjs';
 import { landingDir, newsLines, readState, startLateNews } from './gate-late-news.mjs';
-import { conflictGuard, readConflictLog, writeMark } from './gate-conflicts.mjs';
+import { conflictGuard, conflictLogReader, writeMark, writesWithin } from './gate-conflicts.mjs';
 import { sponsoredReceipt, jenkinsLine, jenkinsShadowMode } from './gate-jenkins-shadow.mjs';
 import { readCommitNote } from './scripts/brit-attest.mjs';
 import { CLAIMED_EXIT_CODE, runAttested, withoutFenceHandover } from './gate-attest.mjs';
@@ -294,6 +294,7 @@ export function nodeVersionNote(material, root = ROOT) {
  * `fence` is null unless the live rule is armed for this push. `fence.failed(why)` is told of a read that the
  * rule needs and that failed. Where today's fence alone keeps the siblings' greens out, `fence.row(candidates)`
  * gives the one row that the rule lets in, or null, and every check of today is made again with that row.
+ * `fence.wide()` is a change that keeps every sibling's green out although today's fence does not see it, or null.
  */
 export function decideReuse(project, evidence, reuseContext, {
   root = ROOT, env = process.env, spawn = spawnSync, observe = null, observeRows = null,
@@ -323,6 +324,8 @@ export function decideReuse(project, evidence, reuseContext, {
       governance = siblingGovernanceChange({ root, spawn, project, pushRefs: env.GATE_PUSH_REFS ?? '' });
       // A change that names no path is a fence that could not read.
       if (governance.changed && !governance.paths?.length) fence?.failed(governance.why);
+      // Today's list does not name all the code that checks signatures and grants. The live rule's table does.
+      if (!governance.changed) governance = fence?.wide() ?? governance;
     }
   }
   const judged = (rows, letIn = null) => reusableHit(evidence, {
@@ -338,7 +341,7 @@ export function decideReuse(project, evidence, reuseContext, {
   });
   let decision = judged(candidates);
   const reds = candidates.filter(candidate => candidate.success !== true);
-  if (!decision.reuse && reds.length && conflicts?.mode === 'on' && !conflicts.against(candidates)) {
+  if (!decision.reuse && reds.length && conflicts?.mode === 'on' && !conflicts.against(candidates, { own: true })) {
     const own = judged([]);
     if (own.reuse) {
       decision = own;
@@ -347,14 +350,14 @@ export function decideReuse(project, evidence, reuseContext, {
   }
   // Asked last, right before a green is accepted.
   const settled = decided => {
-    const why = conflicts && decided.reuse ? readFailed ?? conflicts.against(candidates) : null;
+    const why = conflicts && decided.reuse ? readFailed ?? conflicts.against(candidates, { own: decided.independence !== 'sibling' }) : null;
     if (!why) return decided;
     if (conflicts.mode === 'on') return { reuse: false, why };
     conflicts.say(`GATE_CONFLICTS=shadow: the gate would run: ${why}`);
     return decided;
   };
   if (fence && decision.closedBy === 'governance' && governance.paths?.length) {
-    const why = conflicts?.against(candidates);
+    const why = conflicts?.against(candidates, { own: false });
     if (why) return { reuse: false, why };
     const row = fence.row(candidates);
     const hit = row && judged(candidates, row);
@@ -435,8 +438,9 @@ function conflictsFor(closure, { root, env, spawn, say = () => {} }) {
   const mode = conflictsMode(env);
   if (mode === 'off' || !closure) return null;
   const noted = () => { try { return readState(landingDir(root, spawn)); } catch { return null; } };
+  let reader = null;
   const readLog = () => {
-    try { return readConflictLog(join(deviceRoot(root, spawn), '.eprfs/status/flows.jsonl')); }
+    try { return (reader ??= conflictLogReader(join(deviceRoot(root, spawn), '.eprfs/status/flows.jsonl')))(); }
     catch (error) { return { marks: [], bases: [], verdicts: [], unread: [{ line: 0, why: oneLine(error?.message || error) }] }; }
   };
   return conflictGuard({ mode, closure, readState: noted, readLog, say });
@@ -1240,6 +1244,7 @@ class ShadowBudgetExhausted extends Error {
   constructor(budgetMs, phase) {
     super(`budget ${budgetMs} ms exhausted in ${phase}`);
     this.name = 'ShadowBudgetExhausted';
+    this.code = 'EBUDGET';
   }
 }
 
@@ -1402,35 +1407,41 @@ const FENCE_LIVE_MS = 30_000;
 const FENCE_ASKED_MS = 60_000;
 const FENCE_WORTH_S = 60;
 
-/** The record of this push, when the hook says in it that it armed the live rule for a push of dev alone, else null. */
+/**
+ * The record of this push, when the hook says in it that it armed the live rule for a push of dev alone, else null.
+ * A record that cannot be read could say so: it has `why`, and counts as armed.
+ */
 function armedRecord(env) {
   if (env.GATE_FENCE_SCOPE !== 'on' || conflictsMode(env) !== 'on' || !env[PUSH_RECORD_ENV]) return null;
-  let record;
-  try { record = parsePushRecord(readRegular(env[PUSH_RECORD_ENV]).toString('utf8')); } catch { return null; }
-  const { word, value } = record.lines[0] ?? {};
   const branch = pushedBranch(env.GATE_FENCE_REFS);
-  return word === 'push' && value.fence === true && branch?.ref === 'refs/heads/dev' && value.commit === branch.head && value.tip === branch.tip
-    ? { ...record, commit: value.commit, tip: value.tip } : null;
+  if (branch?.ref !== 'refs/heads/dev') return null;
+  const at = { commit: branch.head, tip: branch.tip };
+  let record;
+  try { record = parsePushRecord(readRegular(env[PUSH_RECORD_ENV]).toString('utf8')); } catch (error) { return { ...at, lines: [], damaged: 1, why: oneLine(error.message) }; }
+  const { word, value } = record.lines[0] ?? {};
+  if (word !== 'push') return { ...at, ...record, why: 'its first line' };
+  return value.fence === true && value.commit === at.commit && value.tip === at.tip ? { ...at, ...record } : null;
 }
 
 /**
  * The live rule for a gate of this push: null when it is not armed, else `{ mode, closed, askedMs }`. It takes the
  * pusher's GATE_FENCE_SCOPE=on with GATE_CONFLICTS=on, a push record of this very push in which the hook says that
  * it armed the rule, and `fence_scope.mode` prove or on in the pool policy at the destination, never the
- * candidate's. `mode` is null where that policy could not be read. `closed` says that a read of this push failed,
+ * candidate's. `mode` is null where that policy or the record could not be read, and `why` names it. `closed` says that a read of this push failed,
  * and `askedMs` what its readings that let nothing in have cost.
  */
 export function fenceLive({ env, head, root, spawn }) {
   const record = armedRecord(env);
   if (record?.commit !== head) return null;
   let mode = null;
-  try {
+  if (!record.why) try {
     const said = spawn('git', ['show', `${record.tip}:${POOL_POLICY}`], { cwd: root, encoding: 'utf8', timeout: 10_000, killSignal: 'SIGKILL',
       env: { ...env, GIT_NO_REPLACE_OBJECTS: '1' } });
     if (said.status === 0) mode = JSON.parse(said.stdout).fence_scope?.mode;
   } catch { /* not read */ }
   return {
-    mode: ['prove', 'on'].includes(mode) ? mode : null,
+    mode: ['prove', 'on'].includes(mode) ? mode : null, tip: record.tip,
+    why: record.why ? `the push record: ${record.why}` : 'fence_scope.mode at the destination',
     closed: record.damaged > 0 || record.lines.some(line => line.word === 'unread'),
     askedMs: record.lines.reduce((sum, line) => sum + (line.word === 'asked' ? finiteSeconds(line.value.ms) : 0), 0),
   };
@@ -1461,7 +1472,14 @@ function readFence(project, evidence, {
     before = budget.spentMs();
     budget.begin();
     began = true;
-    const bounded = cutAsBudget((command, args, options) => budget.spawn(spawn, 'fence-scope', command, args, options));
+    const bounded = cutAsBudget((command, args, options) => {
+      let said = null;
+      try { return budget.spawn((...asked) => (said = spawn(...asked)), 'fence-scope', command, args, options); } catch (error) {
+        // A program that ended with a failure of its own has failed, also where the time ran out with it.
+        if (live && said && said.status !== 0 && said.error?.code !== 'ETIMEDOUT') return said;
+        throw error;
+      }
+    });
     // What this reading reads is not the gate's: it never lands in the record an enclosing runner keeps.
     const quiet = ({ [DEVICE_EPR_READS_ENV]: _record, ...rest }) => rest;
     let reader = null;
@@ -1548,7 +1566,7 @@ function readFence(project, evidence, {
     budget.check('fence-scope');
     return ended();
   } catch (error) {
-    const byTime = error instanceof ShadowBudgetExhausted || error?.code === 'EBUDGET';
+    const byTime = error?.code === 'EBUDGET';
     cut ||= byTime;
     broken ||= !byTime;
     result = { ...unobservedFence({ env, head, why: `${byTime ? 'budget' : 'error'} (${oneLine(error?.message || error)})` }), ...(live ? { mode: 'live' } : {}) };
@@ -2349,7 +2367,9 @@ export function runProject(project, printOnly, namesOnly, {
     }
   };
   let readingComplete = false;
-  let inPushRecord = false;
+  // What this gate has written in the push record, for its closing line.
+  const inRecord = { lines: 0, unread: false, closure: null };
+  const recordLine = (word, value) => { appendPushRecord(env[PUSH_RECORD_ENV], word, project.name, value); inRecord.lines += 1; };
   // A gate stopped on request (`gate-live.mjs stop --now`; its tap ended the gate's process group)
   // has no verdict, so this records nothing for it: no closure evidence, no gate-verdict@1, no
   // cycle observation, no step or gate reading (the reading vocabulary is ran|reused|skipped, and
@@ -2462,9 +2482,10 @@ export function runProject(project, printOnly, namesOnly, {
   const complete = (status, outcome, seconds = null) => {
     if (!readingComplete) {
       readingComplete = true;
-      // In an armed push each gate has a line, so that the hook sees when the line of a green is lost.
-      if (!inPushRecord && armedRecord(env)) {
-        try { appendPushRecord(env[PUSH_RECORD_ENV], 'done', project.name, { outcome }); } catch { /* then the hook runs every gate in full */ }
+      // In an armed push this is the last line of each gate. It counts the lines before it and repeats what the hook
+      // must not miss, so that the hook sees when one of them is lost.
+      if (armedRecord(env)) {
+        try { appendPushRecord(env[PUSH_RECORD_ENV], 'done', project.name, { outcome, ...inRecord }); } catch { /* then the hook runs every gate in full */ }
       }
       const elapsed = Number(clock() - readingStarted) / 1e9;
       const executing = seconds === null
@@ -2981,14 +3002,28 @@ export function runProject(project, printOnly, namesOnly, {
   // GATE_FENCE_SCOPE=on (off without the hook's word and the key at the destination): a green that today's fence
   // keeps out for a governance change may stand in after a reading of its own.
   const live = evidence.key ? fenceLive({ env, head: gateCommit, root, spawn }) : null;
+  inRecord.closure = evidence.key || null;
   // One failed read ends the rule for the push: the hook then runs in full what it let in before. Without the
   // line it would not, and a record that is gone makes it run every gate.
   const failed = why => {
     live.closed = true;
-    try { appendPushRecord(pushRecord, 'unread', project.name, { why: oneLine(why) }); } catch { rmSync(pushRecord, { force: true }); }
+    inRecord.unread = true;
+    try { recordLine('unread', { why: oneLine(why) }); } catch {
+      try { rmSync(pushRecord, { force: true }); } catch { /* it is no file, and the hook sees that too */ }
+    }
     write(`[gate] ${project.name} fence-scope (live): a read failed (${oneLine(why)}); no gate of this push stands in by the live rule\n`);
   };
-  if (live && !live.mode) failed('fence_scope.mode at the destination');
+  if (live && !live.mode) failed(live.why);
+  // The native answer names the changed paths of the shared judge and of the code that checks signatures and grants.
+  // It is the hook's, about this push; without one nothing says that no such code was changed.
+  const wide = () => {
+    const { answer, why } = readFenceFile(env);
+    const cause = why ?? ([answer.candidate, answer.destination, answer.ref].join() === [gateCommit, live.tip, 'refs/heads/dev'].join() ? null : 'it is about another push');
+    if (cause) { failed(`native answer: ${cause}`); return { changed: true, why: `native answer: ${cause}` }; }
+    if (['destination', 'table'].includes(answer.step)) return { changed: true, why: answer.why };
+    const [path] = [answer.judge, answer.verifier, answer.grant].flat();
+    return path ? { changed: true, why: `the push changes what every gate's reuse rests on: ${path}` } : null;
+  };
   const worth = row => row.success === true && Number(row.seconds) >= FENCE_WORTH_S;
   let liveReading = null;
   const letIn = candidates => {
@@ -3005,7 +3040,7 @@ export function runProject(project, printOnly, namesOnly, {
     if (unread) failed(result.reason);
     const admitted = row && worth(row) ? row : null;
     if (!unread && !admitted) {
-      try { appendPushRecord(pushRecord, 'asked', project.name, { ms: Math.round(Number(clock() - asked) / 1e6) }); } catch { /* the next gate may ask once more */ }
+      try { recordLine('asked', { ms: Math.round(Number(clock() - asked) / 1e6) }); } catch { /* the next gate may ask once more */ }
     }
     started += clock() - asked;
     return admitted;
@@ -3013,11 +3048,13 @@ export function runProject(project, printOnly, namesOnly, {
   const basisOf = ({ row, independence, via }) => {
     const policy = spawn('git', ['-C', root, 'rev-parse', '--verify', '--quiet', `${gateCommit}:${POOL_POLICY}`], { encoding: 'utf8', timeout: 10_000 });
     const { reader, note, signer, rosterRow } = liveReading?.result ?? {};
+    // The signer's answer was read under the roster of before the rows. It says nothing about another one.
+    if (via === 'fence' && known.roster !== rosterDigest(deviceRoot(root, spawn))) throw new Error('the roster changed after the records were read');
     return reuseBasis({
       project: project.name, closure: evidence.key, commit: gateCommit, ...known,
       row: independence === 'sibling' ? row : { device: null, project: project.name, closure: evidence.key, commit: row.commit,
         observedAt: row.attestation.builtAt, seconds: finiteSeconds(row.attestation.buildDurationMs) / 1000, success: true },
-      roster: rosterDigest(deviceRoot(root, spawn)), policy: policy?.status === 0 ? policy.stdout.trim() : null,
+      policy: policy?.status === 0 ? policy.stdout.trim() : null,
       ...(via === 'fence' ? { rule: 'fence', fence: { nativeSha256: env.GATE_FENCE_ANSWER_SHA256, reader, note, signer, rosterRow } } : {}),
     });
   };
@@ -3028,8 +3065,8 @@ export function runProject(project, printOnly, namesOnly, {
       if (gradeOn || fenceScopeOn) observedSiblings = read;
     },
     observeRows: fenceScopeOn ? rows => { freshRows = rows; } : null,
-    observeView: pushRecord ? seen => { known = seen; } : null,
-    conflicts: guard, fence: live && { failed, row: letIn },
+    observeView: pushRecord ? seen => { known = { ...seen, roster: rosterDigest(deviceRoot(root, spawn)) }; } : null,
+    conflicts: guard, fence: live && { failed, row: letIn, wide },
   });
   // A green that the live rule lets in, and every green of a proving push, is written down before it stands in:
   // the hook runs in full what is written there, and what is not written there it could not take back. Where the
@@ -3037,8 +3074,7 @@ export function runProject(project, printOnly, namesOnly, {
   const written = decision.reuse && live && (decision.via === 'fence' || live.mode !== 'on');
   if (written) {
     try {
-      appendPushRecord(pushRecord, live.mode === 'on' ? 'admitted' : 'prove', project.name, basisOf(decision));
-      inPushRecord = true;
+      recordLine(live.mode === 'on' ? 'admitted' : 'prove', basisOf(decision));
     } catch (error) {
       decision = { reuse: false, why: `its basis is not in the push record (${oneLine(error?.message || error)})` };
     }
@@ -3284,8 +3320,7 @@ export function runProject(project, printOnly, namesOnly, {
       : ageOf(row.attestation.builtAt);
     if (pushRecord && sibling) {
       try {
-        if (!written) appendPushRecord(pushRecord, 'reused', project.name, basisOf(decision));
-        inPushRecord = true;
+        if (!written) recordLine('reused', basisOf(decision));
       } catch (error) {
         write(`[gate] ${project.name} push record: what this reuse knew is not recorded, so late news will not reach it (${oneLine(error?.message || error)})\n`);
       }
@@ -3572,6 +3607,9 @@ export function runProject(project, printOnly, namesOnly, {
       if (receipt) writeFileSync(join(root, 'sponsored-gate.json'), JSON.stringify(receipt), { flag: 'wx' });
     } catch { write('[gate] sponsored observation unavailable\n'); }
   }
+  // A green of other bytes than those the key names is no green of it.
+  const moved = status === 0 && env.GATE_SAMPLE_RESULT ? changedDuringRun(project, evidence, { root, commit: gateCommit, head: revParse('HEAD'), spawn })
+    ?? nativeClosureMoved(project, evidence.nativeKey, { root, env, commit: gateCommit, cargoEnv: cargoEnvOf(childEnv), spawn }) : null;
   writeSampleResult(env, {
     session: sampleSession(childEnv),
     project: project.name,
@@ -3580,9 +3618,9 @@ export function runProject(project, printOnly, namesOnly, {
     executed: true,
     status,
     signal: result.signal || null,
-    recordable: suiteCheck.record && evidence.dirty === false && !answer?.unanswered,
+    recordable: suiteCheck.record && evidence.dirty === false && !answer?.unanswered && !moved,
     reason: suiteCheck.record
-      ? (evidence.dirty === false ? null : 'working tree was dirty or unreadable before execution')
+      ? (evidence.dirty === false ? moved : 'working tree was dirty or unreadable before execution')
       : suiteCheck.why,
   });
   let evidenceCid = null;
@@ -3682,10 +3720,11 @@ export function runProject(project, printOnly, namesOnly, {
       const outcome = status === 0 ? 'green' : 'red';
       let failed = changedDuringRun(project, evidence, { root, commit: gateCommit, head: revParse('HEAD'), spawn })
         ?? (status === 0 && put.refused === 'closure changed' ? put.stderr : null);
+      const within = writesWithin({ root, env, spawn });
       for (const key of answerable) {
         // Each write may wait for the log, so the first that fails is the last.
         if (failed) break;
-        const mark = writeMark({ key, outcome, closure: evidence.key, commit: gateCommit, runId }, { root, env, spawn });
+        const mark = writeMark({ key, outcome, closure: evidence.key, commit: gateCommit, runId }, within());
         if (!mark.ok) failed = mark.why;
       }
       write(`[gate] ${project.name} evidence: ${failed ? `this run does not answer the ${answerable.length} conflict(s) with this closure: ${failed}`

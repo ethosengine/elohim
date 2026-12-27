@@ -27,11 +27,11 @@ const facts = (more = {}) => ({ device: A, project: 'eprfs', closure: X, commit:
 const GREEN = facts();
 const RED = facts({ device: B, success: false });
 /** A verdict as the flow log holds it. */
-function verdict(row, { noteSuccess } = {}) {
+function verdict(row, { noteSuccess, runId } = {}) {
   const slots = ['run:observation', '.', 'reason:verdict', 'measure:gate-verdict@1', 'value:1',
     ...['project', 'closure', 'commit', 'observedAt', 'seconds', 'success'].map(name => `env:${name}=${row[name]}`),
     ...(noteSuccess === undefined ? [] : [`env:buildNote=${Buffer.from(JSON.stringify({ body: { success: noteSuccess } })).toString('base64url')}`]),
-    ...(row.device ? [`via:${row.device}`] : [])];
+    ...(runId ? [`env:runId=${runId}`] : []), ...(row.device ? [`via:${row.device}`] : [])];
   return `${JSON.stringify({ cid: cidOf(JSON.stringify(slots)), record: { kind: 'event', classifiedAs: slots } })}\n`;
 }
 
@@ -144,8 +144,14 @@ test('a signed note that says red counts only when epr has checked it', t => {
   assert.deepEqual(words(fx.judge()), [['contradicted', 'signed-red', A, true]]);
   writeFileSync(fx.at('signed'), 'damaged');
   const state = fx.judge();
-  assert.deepEqual(state.conflicts, []);
   assert.match(state.unsaid[0].line, /unknown .* a signed note that says red could not be checked/);
+  // Verified once, it stays open until a run answers it, also when a later answer does not have it.
+  assert.deepEqual(words(state), [['contradicted', 'signed-red', A, true]]);
+  writeFileSync(fx.at('signed'), '[]');
+  assert.deepEqual(words(fx.judge()), [['contradicted', 'signed-red', A, true]]);
+  const [{ key }] = readState(fx.landing).conflicts;
+  assert.equal(writeMark({ key, outcome: 'green', closure: X, commit: fx.base, runId: 'r' }, { root: fx.root, env: fx.env }).ok, true);
+  assert.deepEqual(words(fx.judge()), []);
   const plain = device(t);
   plain.add(verdict(GREEN));
   plain.record('run');
@@ -561,6 +567,53 @@ function contradicted(t, ...rows) {
   return fx;
 }
 
+test('a second failed run with the same facts is owed a run of its own, also after the first was answered', async t => {
+  const fx = behind(device(t));
+  fx.add(verdict(GREEN), verdict(RED, { runId: 'one' }));
+  fx.record('run');
+  assert.equal((await start(fx)).runs.length, 1);
+  assert.deepEqual(readState(fx.landing).conflicts, []);
+  fx.add(verdict(RED, { runId: 'one', noteSuccess: false }));
+  assert.equal((await start(fx)).runs.length, 0, 'the same run again');
+  fx.add(verdict(RED, { runId: 'two' }));
+  assert.deepEqual(words(fx.judge()), [['contradicted', 'red', B, true]]);
+  assert.equal((await start(fx)).runs.length, 1);
+  assert.deepEqual(readState(fx.landing).conflicts, []);
+});
+
+test('a state with an entry that cannot be read is made again from the records, and says so', async t => {
+  const broken = { key: 'x', closure: X, project: 'eprfs', word: 'contradicted', kind: 'red', device: null, commit: 'c'.repeat(40), owed: true };
+  for (const [field, entry] of [['conflicts', broken], ['conflicts', null], ['reds', broken], ['unsaid', { id: 'a' }], ['said', 1]]) {
+    const fx = behind(device(t));
+    fx.add(verdict(GREEN));
+    fx.record('run');
+    const whole = fx.judge();
+    writeFileSync(join(fx.landing, 'late-news.json'), JSON.stringify({ ...whole, [field]: [entry] }));
+    assert.equal(readState(fx.landing), null, field);
+    const guard = conflictGuard({ mode: 'on', closure: X, readState: () => readState(fx.landing), readLog: fx.read });
+    assert.equal(guard.against([], { own: true }), null, 'no gate waits for an answer that no run can give');
+    assert.deepEqual([(await start(fx)).runs, readState(fx.landing)[field]], [[], []]);
+    assert.match(fx.said.join('\n'), /late-news\.json could not be read; it is made again from the records/);
+  }
+});
+
+test('two bases that lie too deep for the list are placed by ancestry, and where that says nothing both count', t => {
+  const fx = device(t), Z = '2'.repeat(64), older = fx.base, newer = fx.commit();
+  fx.git('push', '-q', 'origin', 'HEAD:dev');
+  fx.git('fetch', '-q', 'origin');
+  fx.add(verdict(GREEN), verdict(facts({ closure: Z })), verdict(RED), verdict(facts({ device: B, closure: Z, success: false })));
+  // The newer basis is written first: the order in the log says nothing.
+  fx.record('a', { commit: newer, bases: [fx.basis({ commit: newer, closure: Z, row: facts({ closure: Z }) })] });
+  fx.record('b', { commit: older });
+  const judged = blind => judge({ root: fx.root, env: fx.env, say: () => {}, spawn: (command, args, options) => {
+    if (args.includes('rev-list')) return { status: 0, stdout: '' };
+    if (blind && args.includes('--is-ancestor') && !args.at(-1).startsWith('refs/')) return { status: 128 };
+    return spawnSync(command, args, options);
+  } }).conflicts.map(({ closure }) => closure[0]).sort();
+  assert.deepEqual(judged(false), ['2']);
+  assert.deepEqual(judged(true), ['1', '2']);
+});
+
 test('a conflict gets one late run at the tip, also when it is folded again, and a new record gets another', async t => {
   const fx = contradicted(t, RED);
   const first = await start(fx);
@@ -674,11 +727,11 @@ test('a busy device runs nothing and still owes; after three runs that could not
 test('a red late run closes its closure for a push that is already waiting', async t => {
   const fx = contradicted(t, RED);
   const guard = conflictGuard({ mode: 'on', closure: Y, readState: () => readState(fx.landing), readLog: fx.read });
-  assert.equal(guard.against([]), null);
+  assert.equal(guard.against([], { own: true }), null);
   await start(fx, { outcome: 'red', closure: Y });
-  assert.match(guard.against([]), /^the last mark of a conflict under this closure is red/);
+  assert.match(guard.against([], { own: true }), /^the last mark of a conflict under this closure is red/);
   writeFileSync(join(fx.landing, 'late-news.json'), '{');
-  assert.match(guard.against([]), /^the last mark of a conflict under this closure is red/, 'the log knows it without the state');
+  assert.match(guard.against([], { own: true }), /^the last mark of a conflict under this closure is red/, 'the log knows it without the state');
 });
 
 test('a run follows only a judge that has done its work', async t => {

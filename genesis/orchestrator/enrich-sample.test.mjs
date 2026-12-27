@@ -487,6 +487,29 @@ printf '%s\n' '{"fingerprints":[{"step":"build","fingerprint":"fixture-fingerpri
     assert.equal(sample.git('worktree', 'list').split('\n').length, 1);
   });
 
+  test('a worktree stays while a program of its sample still runs, and the sample says so; a later one takes it away', async t => {
+    const sample = realSample(t);
+    let left = null;
+    t.after(() => left?.kill('SIGKILL'));
+    const result = await sample.run((command, args, options) => {
+      if (command !== 'nice') return null;
+      // It outlives its gate, which ends well.
+      left = spawn('sleep', ['60'], { stdio: 'ignore', env: options.env });
+      return { status: 0 };
+    });
+    assert.equal(existsSync(result.samplePath), true);
+    assert.match(readFileSync(result.logPath, 'utf8'), new RegExp(`kept worktree \\S+: of its sample still run: pid ${left.pid}\\n`));
+    const old = new Date(Date.now() - 24 * 3600 * 1000), later = () => { utimesSync(result.samplePath, old, old); return sample.run(command => (command === 'nice' ? { status: 0 } : null)); };
+    await later();
+    assert.equal(existsSync(result.samplePath), true, 'it still runs');
+    const gone = new Promise(done => left.on('exit', done));
+    left.kill('SIGKILL');
+    await gone;
+    await later();
+    assert.equal(existsSync(result.samplePath), false);
+    assert.equal(sample.git('worktree', 'list').split('\n').length, 1);
+  });
+
   test('a worktree whose making was cut goes too, with its lock and its entry in Git', async t => {
     const sample = realSample(t);
     const result = await sample.run((command, args, options) => {

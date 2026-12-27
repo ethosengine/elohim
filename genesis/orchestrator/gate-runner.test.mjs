@@ -5342,7 +5342,7 @@ function liveFixture(t) {
     let result;
     try { result = running(); } finally { opens(open); }
     const lines = (existsSync(record) ? readFileSync(record, 'utf8') : 'gone').split('\n').slice(1).filter(Boolean).map(text => parsePushRecord(text).lines[0]).slice(before.split('\n').length - 1);
-    // The line that a gate of an armed push leaves when it wrote no other one.
+    // The last line of each gate of an armed push.
     const done = lines.filter(({ word }) => word === 'done').map(({ project, value }) => [project, value.outcome]);
     return { ...result, policies, lines, done, words: lines.map(({ word }) => word).filter(word => word !== 'done'), kept: existsSync(record), live: result.output.split('\n').filter(text => / fence-scope \(live\)/.test(text)) };
   };
@@ -5394,11 +5394,19 @@ test('the live rule is not armed without each of its keys, and the gate does wha
     'the word is no boolean': { head: { fence: 'true' } }, 'the variable is shadow': { fence: 'shadow' }, 'the variable is ON': { fence: 'ON' },
   })) assert.deepEqual(seen(push(scene)), seen(shadow), name);
   for (const [name, env] of Object.entries({
-    'conflicts only in shadow': { GATE_CONFLICTS: 'shadow' }, 'conflicts off': { GATE_CONFLICTS: 'off' }, 'no record': { GATE_PUSH_RECORD: '' }, 'the record is gone': { GATE_PUSH_RECORD: resolve(root, 'none') },
+    'conflicts only in shadow': { GATE_CONFLICTS: 'shadow' }, 'conflicts off': { GATE_CONFLICTS: 'off' }, 'no record': { GATE_PUSH_RECORD: '' },
     'not of dev': { GATE_FENCE_REFS: `refs/heads/feat ${current} ${base}` }, 'two branches': { GATE_FENCE_REFS: `refs/heads/dev ${current} ${base}\nrefs/heads/x ${current} ${base}` },
   })) {
     const result = push({ env });
     assert.deepEqual([result.reused, result.gateRuns, result.words, result.live, result.policies], [false, 1, [], [], []], name);
+  }
+  // A record that cannot be read could say that the hook armed the rule: the gate runs, or proves what it reuses.
+  for (const [name, env] of [['gone', { GATE_PUSH_RECORD: resolve(root, 'none') }], ['no file', { GATE_PUSH_RECORD: resolve(root, 'bfixture') }]]) {
+    for (const scene of [{}, { changed: DOCS }, { siblings: [], local: [{ success: true }] }]) {
+      const result = push({ env, ...scene });
+      assert.deepEqual([result.reused, result.gateRuns], [false, 1], `${name}: ${result.output}`);
+      assert.match(result.output, /fence-scope \(live\): a read failed \(the push record: |its basis is not in the push record/);
+    }
   }
   // The hook says that it armed the rule, and the destination's policy does not say so: that read has failed.
   for (const mode of [null, 'off', 'shadow', '']) {
@@ -5519,11 +5527,18 @@ test('a green the live rule lets in, and each green of a proving push, is writte
   }
 });
 
-test('in an armed push each gate leaves one line that names it, and in no other push', t => {
+test('in an armed push each gate ends with one line that counts its others, and in no other push', t => {
   const { push, base } = liveFixture(t);
-  const lines = scene => { const { words, done } = push(scene); return [words, done]; };
-  assert.deepEqual(lines({}), [['admitted'], []]);
-  assert.deepEqual(lines({ changed: DOCS }), [['reused'], []]);
+  const lines = scene => {
+    const { words, done, lines: all } = push(scene), end = all.at(-1);
+    if (done.length) {
+      assert.deepEqual([end.word, end.value.lines, end.value.unread, /^[0-9a-f]{64}$/.test(end.value.closure)], ['done', words.length, words.includes('unread'), true]);
+      for (const { word, value } of all) if (['admitted', 'reused'].includes(word)) assert.equal(value.closure, end.value.closure);
+    }
+    return [words, done];
+  };
+  assert.deepEqual(lines({}), [['admitted'], [['fixture', 'reused']]]);
+  assert.deepEqual(lines({ changed: DOCS }), [['reused'], [['fixture', 'reused']]]);
   assert.deepEqual(lines({ siblings: [] }), [[], [['fixture', 'ran']]]);
   assert.deepEqual(lines({ siblings: null }), [['unread'], [['fixture', 'ran']]]);
   assert.deepEqual(lines({ siblings: [], local: [{ success: true }] }), [[], [['fixture', 'reused']]]);
@@ -5533,10 +5548,56 @@ test('in an armed push each gate leaves one line that names it, and in no other 
   }
 });
 
+test('a push that changes code that checks signatures or grants takes no sibling\'s green by any rule', t => {
+  const { push, handed } = liveFixture(t), signed = 'elohim/eprfs/epr-cli/src/peer/signed_build.rs';
+  const native = more => handed('bfixture', { answer: 'whole-push', step: 'verifier', why: 'x', ...more });
+  // Today's fence does not name this path: with the rule off the green stands.
+  assert.equal(push({ changed: [signed], fence: 'off', env: native({ verifier: [signed] }) }).reused, true);
+  for (const mode of ['on', 'prove']) {
+    for (const [list, step] of [['verifier', 'verifier'], ['grant', 'grant'], ['judge', 'shared-judge'], ['verifier', 'reader'], ['verifier', 'checkout']]) {
+      const kept = push({ mode, changed: [signed], env: native({ step, [list]: [signed], ...(step === 'checkout' ? { checkout: ['x'] } : {}) }) });
+      assert.deepEqual([kept.reused, kept.gateRuns, kept.words], [false, 1, []], `${mode} ${list}: ${kept.output}`);
+      assert.match(kept.output, /the push changes what every gate's reuse rests on: elohim\/eprfs\/epr-cli\/src\/peer\/signed_build\.rs/);
+    }
+    // Its own green is not a sibling's.
+    assert.equal(push({ mode, changed: [signed], env: native({ verifier: [signed] }), siblings: [], local: [{ success: true }] }).reused, true);
+    assert.equal(push({ mode, changed: DOCS }).reused, true);
+  }
+  for (const env of [native({ step: 'destination' }), native({ step: 'table' })]) assert.equal(push({ changed: DOCS, env }).reused, false);
+  // Without the native answer nothing says that no such code was changed.
+  assert.deepEqual(push({ changed: DOCS, env: { GATE_FENCE_ANSWER_SHA256: '0'.repeat(64) } }).words, ['unread']);
+});
+
+test('a roster that changes after the records were read lets no green in by the live rule', t => {
+  const { push, root } = liveFixture(t), folder = resolve(root, '.eprfs/status/participants');
+  mkdirSync(folder, { recursive: true });
+  let rows = 0;
+  const change = when => ({ onSpawn: (_command, args) => { if (args[1] === when || args[2] === when) writeFileSync(resolve(folder, 'a.jsonl'), `${rows += 1}\n`); } });
+  assert.deepEqual(push().words, ['admitted']);
+  for (const when of ['verdicts', 'admit-verdict']) {
+    const moved = push(change(when));
+    assert.deepEqual([moved.reused, moved.gateRuns, moved.words], [false, 1, []], `${when}: ${moved.output}`);
+    assert.match(moved.output, /not reused: its basis is not in the push record \(the roster changed after the records were read/);
+  }
+  // Today's rule does not rest on it.
+  assert.equal(push({ changed: DOCS, ...change('verdicts') }).reused, true);
+});
+
+test('an admission that cannot be read is a failed read also when epr ended well', t => {
+  const { push } = liveFixture(t);
+  for (const stdout of ['', 'x', '{}']) {
+    const said = push({ answer: (_command, args) => (args[2] === 'admit-verdict' ? { status: 0, stdout, stderr: '' } : null) });
+    assert.deepEqual([said.reused, said.words], [false, ['unread']], said.output);
+  }
+  const late = Object.assign(new Error('late'), { code: 'ETIMEDOUT' });
+  const cut = push({ answer: (_command, args) => (args[2] === 'admit-verdict' ? { status: null, signal: 'SIGKILL', stdout: '', stderr: '', error: late } : null) });
+  assert.deepEqual([cut.reused, cut.words], [false, ['asked']], cut.output);
+});
+
 test('a gate says what is open against a reuse of its own project, and only when that is switched on', t => {
   const { run, root } = gradeFixture(t);
   mkdirSync(resolve(root, '.git/landing'), { recursive: true });
-  const conflict = project => ({ key: 'k'.repeat(64), word: 'contradicted', kind: 'red', project, closure: '1'.repeat(64), device: null, commit: 'c'.repeat(40), owed: true });
+  const conflict = project => ({ key: '4'.repeat(64), word: 'contradicted', kind: 'red', project, closure: '1'.repeat(64), device: null, commit: 'c'.repeat(40), owed: true });
   writeFileSync(resolve(root, '.git/landing/late-news.json'),
     JSON.stringify({ v: 1, closed: {}, conflicts: [conflict('fixture'), conflict('other')], reds: [], unsaid: [], said: [], roster: null }));
   const scene = { grade: 'off', evidence: 'reuse', siblings: [{ success: true }] };
@@ -5668,7 +5729,9 @@ test('a red that the sibling read does not return speaks against each green unti
       assert.equal(first.ran, true, `${name}: ${first.output}`);
       assert.match(first.output, new RegExp(`not reused: no green run under this closure has answered the conflict.*\\(conflict ${key.slice(0, 12)}\\)`));
       assert.deepEqual(marks(), [[key, 'green', X]], name);
-      assert.equal(push(green).ran, false, `${name}, answered`);
+      // For its own green, and for no other device's.
+      assert.equal(push({ local: OWN }).ran, false, `${name}, answered`);
+      assert.equal(push({ siblings: [{ success: true }] }).ran, true, `${name}, answered`);
     }
   }
 });
@@ -5724,6 +5787,26 @@ test('a green run whose native source closure changed meanwhile answers no confl
     assert.equal(ran, true, output);
     assert.deepEqual(marks().map(([, said]) => said), outcome ? [outcome] : [], output);
     if (!outcome) assert.match(output, /this run does not answer the 1 conflict\(s\) with this closure: source closure dirty, changed/);
+  }
+});
+
+test('a sampled green is recordable only of the closure that it began with', t => {
+  const { push, root } = conflictFixture(t, { cargo: { workspace: 'elohim/eprfs', env: { RUSTUP_TOOLCHAIN: '1' } } });
+  const manifest = readFileSync(resolve(root, 'build-manifest.json'), 'utf8'), head = 'a'.repeat(40), out = resolve(root, 'sample');
+  const answers = (after, dirt = '', gated = false) => (command, args) => {
+    gated ||= String(args[0]).endsWith('/run-local-gate.sh');
+    const ok = stdout => ({ status: 0, stdout, stderr: '' });
+    if (args[0] === 'bin' && args[1] === 'source-state') return ok(JSON.stringify({ clean: true, status: '', closureCid: `bafkr4i${(gated ? after : 'a').repeat(52)}`, closure: [{ path: 'x' }], head }));
+    if (command === 'git' && args[0] === 'show' && args[1].endsWith(':build-manifest.json')) return ok(manifest);
+    if (command === 'git' && args[0] === 'status' && gated) return ok(dirt);
+    return command === 'git' && args[0] === 'rev-parse' && args[1] === `${head}^{commit}` ? ok(`${head}\n`) : null;
+  };
+  for (const [after, dirt, recordable, why] of [['a', '', true, null], ['b', '', false, /source closure dirty, changed/], ['a', ' M fixture/justfile\n', false, /changed during the run/]]) {
+    rmSync(out, { force: true });
+    push({ mode: 'off', evidence: 'off', env: { GATE_SAMPLE_RESULT: out }, answer: answers(after, dirt), gateExit: () => 0 });
+    const said = JSON.parse(readFileSync(out, 'utf8'));
+    assert.deepEqual([said.executed, said.status, said.recordable], [true, 0, recordable], JSON.stringify(said));
+    if (why) assert.match(said.reason, why);
   }
 });
 
