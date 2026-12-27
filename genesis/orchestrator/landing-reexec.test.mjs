@@ -9,9 +9,9 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
 import {
-  busyReason, commitDistance, parseCandidates, runLandingReexec, selectCandidate,
+  commitDistance, parseCandidates, runLandingReexec, selectCandidate,
 } from './landing-reexec.mjs';
-import { runEnrichSample } from './enrich-sample.mjs';
+import { busyReason, runEnrichSample } from './enrich-sample.mjs';
 import { gateEvidence } from './gate-evidence.mjs';
 import { countExecutions, wouldSuffice } from './gate-grade.mjs';
 import { offerReexecCandidate, reexecCandidate, startEnrichSample } from './gate-runner.mjs';

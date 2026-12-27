@@ -43,6 +43,7 @@ import {
   appendPushRecord, basisClock, conflictsMode, oldDevices, peerView, POOL_POLICY, PUSH_RECORD_ENV, reuseBasis, rosterDigest,
 } from './gate-push-record.mjs';
 import { landingDir, newsLines, readState, startLateNews } from './gate-late-news.mjs';
+import { conflictGuard, readConflictLog, writeMark } from './gate-conflicts.mjs';
 import { sponsoredReceipt, jenkinsLine, jenkinsShadowMode } from './gate-jenkins-shadow.mjs';
 import { readCommitNote } from './scripts/brit-attest.mjs';
 import { CLAIMED_EXIT_CODE, runAttested, withoutFenceHandover } from './gate-attest.mjs';
@@ -284,11 +285,16 @@ export function nodeVersionNote(material, root = ROOT) {
  * nothing.
  *
  * `observeView`, when given, gets this device's view of its siblings, read just before their rows are asked for.
+ *
+ * `conflicts` (conflictsFor) is null when GATE_CONFLICTS is off. With `on` a green stands in only when
+ * every record that speaks against this closure has been answered by a green run of this closure on this
+ * device; `shadow` only says so. With `on`, too, a sibling's red that was answered so no longer vetoes this
+ * workspace's own green. It still vetoes the green of every other device.
  */
 export function decideReuse(project, evidence, reuseContext, {
   root = ROOT, env = process.env, spawn = spawnSync, observe = null, observeRows = null,
   carryAdmit = carryAdmitMode(env), admitSibling = null, admitOwn = null, expectDerivation = null,
-  observeView = null,
+  observeView = null, conflicts = null,
 } = {}) {
   let candidates = [];
   let unread = null;
@@ -310,9 +316,9 @@ export function decideReuse(project, evidence, reuseContext, {
       governance = siblingGovernanceChange({ root, spawn, project, pushRefs: env.GATE_PUSH_REFS ?? '' });
     }
   }
-  const decision = reusableHit(evidence, {
+  const judged = rows => reusableHit(evidence, {
     ...reuseContext,
-    candidates,
+    candidates: rows,
     // Admission is established by `epr peer verdicts`; a sibling red always counts, a sibling green
     // only when governance did not change.
     admitCandidate: candidate => candidate.source === 'sibling' && (candidate.success !== true || !governance.changed),
@@ -321,11 +327,27 @@ export function decideReuse(project, evidence, reuseContext, {
     // only when such a row is a candidate (F1r consumer; computedBinding in gate-evidence.mjs).
     bindDerivation: candidate => computedBinding(candidate, expectDerivation ? expectDerivation() : null),
   });
+  let decision = judged(candidates);
+  const reds = candidates.filter(candidate => candidate.success !== true);
+  if (!decision.reuse && reds.length && conflicts?.mode === 'on' && !conflicts.against(candidates)) {
+    const own = judged([]);
+    if (own.reuse) {
+      decision = own;
+      conflicts.say(`${reds.length} sibling red(s) for this closure, last ${reds.at(-1).device} at ${String(reds.at(-1).commit).slice(0, 9)}: this device has run the closure since and it was green, so its own green may stand in`);
+    }
+  }
+  const settled = decided => {
+    const why = conflicts && decided.reuse ? conflicts.against(candidates) : null;
+    if (!why) return decided;
+    if (conflicts.mode === 'on') return { reuse: false, why };
+    conflicts.say(`GATE_CONFLICTS=shadow: the gate would run: ${why}`);
+    return decided;
+  };
   if (decision.reuse && decision.independence === 'sibling') {
-    return admitGreen(project, evidence, decision, {
+    return settled(admitGreen(project, evidence, decision, {
       root, env, spawn, own: false, enforce: enforcesSibling(carryAdmit),
       shadow: shadowsSibling(carryAdmit), ask: admitSibling,
-    });
+    }));
   }
   if (!decision.reuse) return decision;
   if (unread) return { reuse: false, why: unread };
@@ -349,10 +371,10 @@ export function decideReuse(project, evidence, reuseContext, {
   // brit agent key, so it reaches here as an own green; `--own` makes the Rust take the granted
   // path whenever a carry claim or carrier record names this commit and closure. Print-only under
   // `shadow` and `on`; enforced only under `on-own`.
-  return admitGreen(project, evidence, decision, {
+  return settled(admitGreen(project, evidence, decision, {
     root, env, spawn, own: true, enforce: enforcesOwn(carryAdmit),
     shadow: shadowsOwn(carryAdmit), ask: admitOwn,
-  });
+  }));
 }
 
 /**
@@ -390,9 +412,22 @@ function admitGreen(project, evidence, decision, { root, env, spawn, own, enforc
   return refused;
 }
 
+/** What GATE_CONFLICTS adds to the decision about the key `closure` (gate-conflicts.mjs), or null when it is off. */
+function conflictsFor(closure, { root, env, spawn, say = () => {} }) {
+  const mode = conflictsMode(env);
+  if (mode === 'off' || !closure) return null;
+  let state = null;
+  try { state = readState(landingDir(root, spawn)); } catch { /* then the marks are read from the log */ }
+  const readLog = () => {
+    try { return readConflictLog(join(deviceRoot(root, spawn), '.eprfs/status/flows.jsonl')); }
+    catch (error) { return { marks: [], bases: [], verdicts: [], unread: [{ line: 0, why: oneLine(error?.message || error) }] }; }
+  };
+  return conflictGuard({ mode, closure, state, readLog, say });
+}
+
 /**
- * What today's reuse decision says of the gate `name` at `commit`, which the checkout `root` stands at:
- * `{ key, reuse, candidates }`, the sibling rows included. Null when there is no such gate or no key here.
+ * What the reuse decision says of the gate `name` at `commit`, which the checkout `root` stands at:
+ * `{ key, reuse }`. Null when there is no such gate or no key here.
  * It runs no gate and records nothing. A signed derivation is not compared, so it never stands in here.
  */
 export function decisionAt(name, commit, { root, env = process.env, spawn = spawnSync }) {
@@ -404,14 +439,13 @@ export function decisionAt(name, commit, { root, env = process.env, spawn = spaw
   const inputs = resolveGateInputs({ env: childEnv, britBin: resolveBin('brit', ['BRIT_BIN'], childEnv), spawn, log: quiet });
   const evidence = gateEvidence(project, { env: childEnv, root, commit, cargoEnv: cargoEnvOf(childEnv), spawn, warn: quiet, inputs });
   if (!evidence.key) return null;
-  let candidates = [];
   const decision = decideReuse(project, evidence, {
     mode: 'reuse',
     enabled: Boolean(loadPoolPolicy(root).gate_reuse?.projects?.includes(name)),
     selfId: selfAgentId(root, spawn, { env: childEnv, buildRefBin: evidence.buildRefBin }),
     selectorCheck: reuseSelector(project, commit, { root, env: childEnv, spawn, inputs: inputs?.cls ?? LEGACY_ALL, log: quiet }),
-  }, { root, env, spawn, observe: read => { candidates = read.candidates; } });
-  return { key: evidence.key, reuse: decision.reuse, candidates };
+  }, { root, env, spawn, conflicts: conflictsFor(evidence.key, { root, env, spawn }) });
+  return { key: evidence.key, reuse: decision.reuse };
 }
 
 const FULL_COMMIT_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
@@ -2755,6 +2789,7 @@ export function runProject(project, printOnly, namesOnly, {
   // The hook's record of this push (gate-push-record.mjs): what a sibling's green was reused on.
   const pushRecord = conflicts === 'off' ? null : env[PUSH_RECORD_ENV] || null;
   let known = null;
+  const guard = conflictsFor(evidence.key, { root, env, spawn, say: line => write(`[gate] ${project.name} evidence: ${line}\n`) });
   const decision = decideReuse(project, evidence, reuseContext, {
     root, env, spawn: fenceScopeOn ? observeReader : spawn, carryAdmit, admitSibling, admitOwn, expectDerivation,
     observe: read => {
@@ -2763,15 +2798,20 @@ export function runProject(project, printOnly, namesOnly, {
     },
     observeRows: fenceScopeOn ? rows => { freshRows = rows; } : null,
     observeView: pushRecord ? seen => { known = seen; } : null,
+    conflicts: guard,
   });
   // A green row whose signed note says red. Anyone who relays the row can sign such a note, so this
-  // is a warning that names the signing key, not proof. It changes nothing above: whether it vetoes
-  // reuse is the steward's question. The cause quotes the note, so it prints as one quoted string.
+  // is a warning that names the signing key, not proof. Only GATE_CONFLICTS=on lets it change the
+  // decision above, until this device has run the closure. The cause quotes the note, so it prints as
+  // one quoted string.
   for (const row of siblingRows) {
     if (row.success === true && signedBuildRefusal(row)?.startsWith('signed-red')) {
-      write(`[gate] ${project.name} evidence: WARNING: a sibling's green row carries a signed build note that says red (device ${row.device}, commit ${row.commit}): ${JSON.stringify(oneLine(row.signedBuildRefused))}. A signature shows which key signed, not whose key it is. The reuse decision does not read this; treat this green as unproven\n`);
+      write(`[gate] ${project.name} evidence: WARNING: a sibling's green row carries a signed build note that says red (device ${row.device}, commit ${row.commit}): ${JSON.stringify(oneLine(row.signedBuildRefused))}. A signature shows which key signed, not whose key it is. ${conflicts === 'on'
+        ? 'It stands in only after a green run of this closure here' : 'The reuse decision does not read this; treat this green as unproven'}\n`);
     }
   }
+  // What a run of this gate answers: the conflicts that are known now, before it.
+  const answerable = guard?.mode === 'on' && !decision.reuse ? guard.open(siblingRows) : [];
   // The reason a reuse was declined, said the moment it is decided and under the evidence line's
   // own name, so a reader of `evidence: miss` finds the why beside it (arrival backlog row 101).
   // The decision above is untouched, and the `not reused:` line where the gate starts is kept.
@@ -3489,6 +3529,18 @@ export function runProject(project, printOnly, namesOnly, {
         native, runId,
         success: status === 0, seconds: executionSeconds, commit: gateCommit, put, root, env, spawn, warn, answers,
       });
+    }
+    if (answerable.length) {
+      const outcome = status === 0 ? 'green' : 'red';
+      let failed = changedDuringRun(project, evidence, { root, commit: gateCommit, head: revParse('HEAD'), spawn });
+      for (const key of answerable) {
+        // Each write may wait for the log, so the first that fails is the last.
+        if (failed) break;
+        const mark = writeMark({ key, outcome, closure: evidence.key, commit: gateCommit, runId }, { root, env, spawn });
+        if (!mark.ok) failed = mark.why;
+      }
+      write(`[gate] ${project.name} evidence: ${failed ? `this run does not answer the ${answerable.length} conflict(s) with this closure: ${failed}`
+        : `this ${outcome} run answers ${answerable.length} conflict(s) with this closure`}\n`);
     }
   }
   // Cycle time is observed here because this is the one place every gate runs.

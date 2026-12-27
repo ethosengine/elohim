@@ -23,7 +23,7 @@ import { isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { deviceEpr } from './device-epr.mjs';
 import {
-  BASIS_MEASURE, closedClosures, CONFLICT_KINDS, conflictKey, conflictsIn, mayReuse, owesRun, readConflictLog, rowFacts, triesOf,
+  BASIS_MEASURE, closedClosures, CONFLICT_KINDS, conflictKey, owesRun, readConflictLog, rowFacts, triesOf,
   writeLocalNote, writeMark,
 } from './gate-conflicts.mjs';
 import { deviceRoot, siblingVerdicts } from './gate-evidence.mjs';
@@ -270,11 +270,11 @@ export function judge({ root, env = process.env, spawn = spawnSync, now = Date.n
 }
 
 /** Whether dev's tip, which this checkout stands at, has a green that stands in, and under which key: null when it has not. */
-async function greenAtTip(project, tip, log, { root, env, spawn }) {
+async function greenAtTip(project, tip, { root, env, spawn }) {
   // Only a late run needs the runner, which itself reads this file.
   const { decisionAt } = await import('./gate-runner.mjs');
   const at = decisionAt(project, tip, { root, env, spawn });
-  return at?.reuse && mayReuse(log, at.key, conflictsIn(at.candidates).map(({ key }) => key)).reuse ? at.key : null;
+  return at?.reuse ? at.key : null;
 }
 
 /**
@@ -313,7 +313,7 @@ export async function run({ root, env = process.env, spawn = spawnSync, now = Da
   if (head.status === 0 && head.stdout.trim() === tip) {
     for (const project of new Set([...owed, ...reds].map(entry => entry.project))) {
       let key = null;
-      try { key = await green(project, tip, log, { root, env, spawn }); } catch (error) { say(`${project}: its key at ${tip.slice(0, 9)} could not be read: ${oneLine(error)}`); }
+      try { key = await green(project, tip, { root, env, spawn }); } catch (error) { say(`${project}: its key at ${tip.slice(0, 9)} could not be read: ${oneLine(error)}`); }
       const older = key ? [...owed, ...reds].filter(entry => entry.project === project && entry.closure !== key) : [];
       if (!older.length) continue;
       mark(older, 'superseded', key);
@@ -325,7 +325,7 @@ export async function run({ root, env = process.env, spawn = spawnSync, now = Da
   const [first] = owed.filter(entry => !superseded.has(entry));
   if (!first) return marked;
   const { project, closure } = first, group = owed.filter(entry => entry.project === project);
-  const why = (busy ?? (await import('./landing-reexec.mjs')).busyReason)({ spawn });
+  const why = (busy ?? (await import('./enrich-sample.mjs')).busyReason)({ spawn });
   if (why) { say(`${project}: still owed a run: ${why}`); return marked; }
   // The enrichment names the very record that was reused. epr takes none about a device that is no longer admitted.
   const reused = conflictKey('withdrawn', log.bases.find(({ cid }) => cid === first.basis)?.basis?.row);
