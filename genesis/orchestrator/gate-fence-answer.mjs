@@ -69,7 +69,7 @@ export function unboundAnswer(answer, { head, ref, tip, reader }) {
  * A file's bytes, read only when it is a regular one. A pipe that nobody writes to would hold its reader for
  * ever, and no limit on a started program reaches that, so the open does not wait and the open file is judged.
  */
-function readRegular(path) {
+export function readRegular(path) {
   const file = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK);
   try {
     if (!fstatSync(file).isFile()) throw new Error(`${path} is not a regular file`);

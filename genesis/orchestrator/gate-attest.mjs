@@ -54,11 +54,13 @@ export function scrubbedGitEnv(env = process.env) {
   return out;
 }
 
-const FENCE_HANDOVER = ['GATE_FENCE_ANSWER', 'GATE_FENCE_ANSWER_SHA256', 'GATE_FENCE_REFS', 'GATE_FENCE_SCOPE_LEDGER'];
+const FENCE_HANDOVER = ['GATE_FENCE_ANSWER', 'GATE_FENCE_ANSWER_SHA256', 'GATE_FENCE_REFS', 'GATE_FENCE_SCOPE_LEDGER',
+  'GATE_PUSH_RECORD', 'GATE_CONFLICTS'];
 
 /**
- * An environment without what the hook hands the outer runner for its fence shadow. No child of a gate gets
- * it: one that knew these files could spoil them for every gate after it.
+ * An environment without what the hook hands the outer runner for its fence shadow and its push record. No
+ * child of a gate gets it: one that knew these files could spoil them for every gate after it, and a gate
+ * inside a gate would start late news of its own.
  */
 export function withoutFenceHandover(env) {
   return Object.fromEntries(Object.entries(env).filter(([name]) => !FENCE_HANDOVER.includes(name)));
