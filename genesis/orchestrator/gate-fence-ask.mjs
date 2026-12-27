@@ -4,6 +4,10 @@
 //   node gate-fence-ask.mjs <file> --root <checkout>       before any gate
 //   node gate-fence-ask.mjs --confirm --root <checkout>    after the last gate ended green
 //
+// With --print-reader the first also prints, one line each, the release it ran, that release's CID and source
+// commit, and the SHA-256 of what the verb printed. A hook that enforces the live rule keeps these and asks the
+// second time itself, because this file may change while the gates run; --confirm is for the shadow.
+//
 // The first writes one gate-fence-file@1 to <file> and prints that file's SHA-256 on stdout; the hook hands both
 // to the gates (gate-fence-answer.mjs reads them). With nothing to ask about (the shadow is off, no
 // single branch, or a branch that is new) it writes and prints nothing. It always exits 0: a check that
@@ -43,9 +47,10 @@ function headRelease(env) {
 
 /**
  * The object the gates are handed, or null when this push asks no question. `from` is what headRelease()
- * said, for a caller that must know which release is run.
+ * said, for a caller that must know which release is run. `heard(release, text)` is told what the verb printed,
+ * when that is an answer about this push.
  */
-export function askFence({ env, root, spawn = spawnSync, limitMs = FENCE_ASK_LIMIT_MS, from = null }) {
+export function askFence({ env, root, spawn = spawnSync, limitMs = FENCE_ASK_LIMIT_MS, from = null, heard = () => {} }) {
   if (fenceScopeMode(env) === 'off') return null;
   const branch = pushedBranch(env.GATE_FENCE_REFS);
   if (!branch) return null;
@@ -71,7 +76,9 @@ export function askFence({ env, root, spawn = spawnSync, limitMs = FENCE_ASK_LIM
   const malformed = malformedAnswer(answer);
   if (malformed) return no(`the native answer is malformed: ${malformed}`);
   const other = unboundAnswer(answer, { head, ref, tip, reader: release });
-  return other ? no(`the native answer is about another ${other}`) : { schema: FENCE_FILE_SCHEMA, answer };
+  if (other) return no(`the native answer is about another ${other}`);
+  heard(release, said.stdout);
+  return { schema: FENCE_FILE_SCHEMA, answer };
 }
 
 /** The first field of `was` that `is` does not repeat, in the verb's own order, or null. */
@@ -174,6 +181,8 @@ function confirm(root) {
   recordConfirm(said, process.env, startedAt);
 }
 
+const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
+
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const confirming = process.argv[2] === '--confirm';
   const say = why => process.stderr.write(`[gate] fence-scope (shadow): ${confirming ? 'second native ask: unobserved' : 'no native answer'}: ${why}\n`);
@@ -181,12 +190,15 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     const at = process.argv.indexOf('--root');
     const root = resolve(at > 0 ? process.argv[at + 1] : '.');
     if (confirming) confirm(root);
-    const file = confirming ? null : askFence({ env: process.env, root, limitMs: FENCE_ASK_LIMIT_MS - process.uptime() * 1000 });
+    let reader = '';
+    const heard = process.argv.includes('--print-reader')
+      ? ({ path, cid, commit }, text) => { reader = `${path}\n${cid}\n${commit}\n${sha256(text)}\n`; } : undefined;
+    const file = confirming ? null : askFence({ env: process.env, root, limitMs: FENCE_ASK_LIMIT_MS - process.uptime() * 1000, heard });
     if (file) {
       if (file.why) say(file.why);
       const bytes = `${JSON.stringify(file)}\n`;
       writeFileSync(process.argv[2], bytes, { mode: 0o600 });
-      process.stdout.write(`${createHash('sha256').update(bytes).digest('hex')}\n`);
+      process.stdout.write(`${sha256(bytes)}\n${reader}`);
     }
   } catch (error) { say(oneLine(error?.message ?? error)); }
 }

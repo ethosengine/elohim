@@ -5,10 +5,11 @@
 // from a margin: each overlapping fixture gate waits until it has seen the other start.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { groupMembers } from './gate-carry.mjs';
 
@@ -24,22 +25,33 @@ function slice(startMarker, endMarker) {
 const PRELUDE = slice('HOOK_ON_EXIT=""\n', 'BERTH_BIN="$HOOK_WORK_TREE');
 const OPEN_BLOCK = slice('# Live gate events:', '# ── Live run open');
 const RED_BLOCK = slice('# A red from a check is recorded', '# ── Red recorder end');
+const FENCE_ASK = slice('# ── Fence: the native ask before the gates ──', '# ── Fence: end ──');
+const PUSH_RECORD = slice('# ── Push record ──', '# ── Push record: end');
+const FENCE_CONFIRM = slice('# ── Fence: the native ask after the gates ──', '# ── Fence: end of the ask after the gates');
 const GATES = slice('# ── Run Gates', 'if [ -n "$FAILED" ]; then\n  echo "====');
 
 const cleanEnv = Object.fromEntries(
   Object.entries(process.env).filter(([k]) => !k.startsWith('GIT_') || k.startsWith('GIT_CONFIG_')),
 );
 
-// Records `start|end <gate> <ms>`; FAKE_GATES[<gate>] = { waitFor, until, hold, exit }.
+// Records `start|end <gate> <ms>`; FAKE_GATES[<gate>] = { waitFor, until, hold, exit, does, full, fullDoes }.
+// `does` is shell text. A run that may reuse nothing records `full <gate>`, does `fullDoes` and exits `full`.
 const FAKE_RUNNER = `
 import { appendFileSync, existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 const name = process.argv[process.argv.indexOf('--target') + 1];
 const cfg = JSON.parse(process.env.FAKE_GATES || '{}')[name] || {};
 const mark = what => appendFileSync('marks.log', what + ' ' + name + ' ' + Date.now() + '\\n');
 const seen = line => existsSync('marks.log') && readFileSync('marks.log', 'utf8').split('\\n').some(l => l.startsWith(line + ' '));
 const nap = ms => new Promise(r => setTimeout(r, ms));
+const does = text => text && spawnSync('sh', ['-c', text], { stdio: 'inherit' });
+if (process.env.GATE_EVIDENCE === 'off' && process.env.GATE_FENCE_SCOPE === 'off') {
+  mark('full');
+  does(cfg.fullDoes);
+  process.exit(cfg.full ?? 0);
+}
 mark('start');
+does(cfg.does);
 console.log('gate ' + name + ' output');
 if (cfg.hold) {
   const kid = spawn('sleep', ['120'], { stdio: 'ignore' });
@@ -364,4 +376,296 @@ test('on: a collect that prints no verdict fails the step and leaves its handle 
   assert.ok(r.stdout.includes('app: PASSED'));
   // The hook's exit ran the trap: the uncollected handle was withdrawn.
   assert.match(readFileSync(join(dir, 'helper-calls.log'), 'utf8'), new RegExp(`withdraw ${handle}`));
+});
+
+// ── The live fence rule: the hook arms it, and enforces the second answer ──
+
+const HOOK_FILE = '# the pushed hook\n';
+const POLICY = 'genesis/agentic/pool-policy.json';
+const READER = 'e'.repeat(40);
+
+/**
+ * A pushed commit over the destination's, whose policy holds `policy`, and a device whose landed epr answers
+ * `first`, then `second` (an object, or shell text). `edit` changes files of the pushed commit.
+ */
+function armed(t, { policy = '{"fence_scope":{"mode":"on"}}', first = {}, second = {}, edit = () => {} } = {}) {
+  const dir = fixture(t);
+  const git = (...args) => {
+    const said = spawnSync('git', ['-C', dir, '-c', 'user.name=x', '-c', 'user.email=x@x', '-c', 'commit.gpgsign=false', ...args], { env: cleanEnv, encoding: 'utf8' });
+    assert.equal(said.status, 0, said.stderr);
+    return said.stdout.trim();
+  };
+  const commit = message => { git('add', '-A'); git('commit', '--quiet', '--no-verify', '-m', message); return git('rev-parse', 'HEAD'); };
+  const orch = join(dir, 'genesis/orchestrator');
+  mkdirSync(join(dir, '.husky'));
+  writeFileSync(join(dir, '.husky/pre-push.bash'), HOOK_FILE);
+  writeFileSync(join(dir, POLICY), policy);
+  copyFileSync(join(ROOT, 'genesis/orchestrator/device-epr.mjs'), join(orch, 'device-epr.mjs'));
+  // This checkout's program, which finds its neighbours beside itself.
+  const ask = JSON.stringify(join(ROOT, 'genesis/orchestrator/gate-fence-ask.mjs'));
+  writeFileSync(join(orch, 'gate-fence-ask.mjs'), `process.argv[1] = ${ask};\nawait import(${ask});\n`);
+  writeFileSync(join(dir, '.gitignore'), '.eprfs\ndevice\nmarks.log\n');
+  const tip = commit('destination');
+  writeFileSync(join(dir, 'change'), '');
+  edit(dir);
+  const head = commit('pushed');
+  const answer = patch => `cat <<'EOF'\n${JSON.stringify({ schema: 'gate-fence@1', candidate: head, destination: tip, ref: 'refs/heads/dev',
+    base: tip, table: { path: 'genesis/orchestrator/gate-fence-scope.json', blob: 'b'.repeat(40), version: 2 },
+    reader: { cid: 'bafyr', commit: READER, onDestination: true },
+    answer: 'judge-unchanged', step: 'none', why: '', judge: [], verifier: [], grant: [], substrate: [], checkout: [], ...patch })}\nEOF`;
+  release(dir, 'bafyr', `if [ -e "$HOME/asked" ]; then\n${typeof second === 'string' ? second : answer(second)}\nelse\n${typeof first === 'string' ? first : answer(first)}\nfi\necho "$*" >>"$HOME/asked"`);
+  mkdirSync(join(dir, 'device/tmp'));
+  writeFileSync(join(dir, 'device/store/current.json'), '{"cid":"bafyr"}');
+  return { dir, head, tip, commit };
+}
+const release = (dir, cid, body) => {
+  const at = join(dir, 'device/store', cid);
+  mkdirSync(at, { recursive: true });
+  writeFileSync(join(at, 'record.json'), JSON.stringify({ cid, tool: 'epr', treeClean: true, sourceCommit: READER }));
+  writeFileSync(join(at, 'epr'), `#!/usr/bin/env bash\n${body}\n`, { mode: 0o755 });
+};
+const says = (word, project = 'storage') => `printf '\\n${word} ${project} {"v":1}\\n' >>"$GATE_PUSH_RECORD"`;
+const RECORD = '.git/landing/push-record/pre-push-1';
+
+/** The hook's blocks as a push of dev runs them. `strict` holds the fence's own text to the strictest shell settings. */
+function push({ dir, head, tip }, { gates = {}, extra = {}, before = '', projects = 'storage app docs', strict = true } = {}) {
+  const [on, off] = strict ? ['set -eu', 'set +eu'] : ['', ''];
+  const source = ['set -o pipefail', 'gate_step_reading() { :; }', 'late_news_start() { :; }', `HOOK_WORK_TREE='${dir}'`, `LIVE_SHA=${head}`, `LIVE_DEV_SHA=${head}`, `LIVE_DEV_BASE=${tip}`,
+    'LIVE_TARGETS=refs/heads/dev', `HOOK_RUNNING_COPY='${dir}/.husky/pre-push.bash'`, 'GATE_READING_RUN_ID=pre-push-1',
+    `PUSH_LINES=("HEAD ${head} refs/heads/dev ${tip}")`, PRELUDE, OPEN_BLOCK, RED_BLOCK, `PROJECTS="${projects}"`, before,
+    on, FENCE_ASK, PUSH_RECORD, off, GATES.replace('# ── Fence: enforce ', `${on}\n$&`).replace('# ── Fence: enforced', `${off}\n$&`),
+    `if [ -n "$FAILED" ]; then echo "REFUSED:$FAILED"; exit 1; fi`, FENCE_CONFIRM, 'echo ALL-CLEAR'].join('\n');
+  const said = runHookScript(dir, source, { HOME: join(dir, 'device'), TMPDIR: join(dir, 'device/tmp'), EPR_STORE: join(dir, 'device/store'),
+    GATE_CARRY: 'off', GATE_CONFLICTS: 'on', GATE_FENCE_SCOPE: 'on', FAKE_GATES: JSON.stringify(gates), ...extra });
+  const read = file => (statSync(join(dir, file), { throwIfNoEntry: false })?.isFile() ? readFileSync(join(dir, file), 'utf8') : '');
+  const ran = read('marks.log').trim().split('\n').map(line => line.split(' '));
+  return { status: said.status, stdout: said.stdout, text: said.stdout + said.stderr, stderr: said.stderr, record: read(RECORD),
+    asked: read('device/asked').trim().split('\n').filter(Boolean), left: readdirSync(join(dir, 'device/tmp')),
+    full: ran.filter(([what]) => what === 'full').map(([, gate]) => gate), started: ran.filter(([what]) => what === 'start').map(([, gate]) => gate) };
+}
+/** Asks the live run to stop, as another terminal does, and does not wait for the run to take it. */
+const STOP = '(node genesis/orchestrator/gate-live.mjs stop --run "$GATE_LIVE_RUN" >/dev/null 2>&1 &) ; sleep 1';
+const NOT_ARMED = /^\[gate\] fence-scope: the live rule is not armed: (.*); the shadow reads$/m;
+const admits = { storage: { does: says('admitted') } };
+
+test('fence: an admission stands when the first release repeats its answer, and nothing runs twice', t => {
+  const at = armed(t);
+  const r = push(at, { gates: admits });
+  assert.equal(r.status, 0, r.text);
+  assert.ok(r.stdout.includes('ALL-CLEAR'));
+  assert.doesNotMatch(r.text, NOT_ARMED);
+  assert.deepEqual([r.full, r.started, r.left], [[], ['storage', 'app', 'docs'], []]);
+  // Twice the same question, and no third one by the shadow's own second ask.
+  assert.equal(r.asked.length, 2);
+  assert.equal(r.asked[1], r.asked[0]);
+  assert.equal(r.asked[0], `flow gate-fence --candidate ${at.head} --destination ${at.tip} --ref refs/heads/dev --reader-commit ${READER} --reader-cid bafyr --root ${at.dir} --json`);
+  assert.deepEqual(r.record.trim().split('\n').filter(Boolean), [
+    `push - {"v":1,"commit":"${at.head}","ref":"refs/heads/dev","tip":"${at.tip}","fence":true}`, 'admitted storage {"v":1}', 'second - {"outcome":"same"}']);
+  // With nothing let in there is nothing to ask again.
+  const none = push(armed(t), { gates: { storage: { does: `${says('reused')}; ${says('asked')}; ${says('unread', 'app')}` } } });
+  assert.deepEqual([none.status, none.full, none.asked.length], [0, [], 1], none.text);
+});
+
+test('fence: the plain settings of the hook give the same as the strict ones', t => {
+  const run = (gates, how) => { const r = push(armed(t, how), { gates, strict: false }); return [r.status, r.full]; };
+  assert.deepEqual(run(admits), [0, []]);
+  assert.deepEqual(run({ storage: { ...admits.storage, full: 1 }, app: { does: says('unread', 'app') } }), [1, ['storage']]);
+  assert.deepEqual(run({ app: { does: 'rm "$GATE_PUSH_RECORD"' } }), [0, ['storage', 'app', 'docs']]);
+  assert.deepEqual(run(admits, { second: { answer: 'whole-push', step: 'checkout', why: 'x', checkout: ['c'] } }), [1, []]);
+  assert.deepEqual(run(admits, { policy: '{}' }), [0, []]);
+});
+
+test('fence: without both keys, late news, the pushed hook and the landed epr nothing is armed', t => {
+  const replaced = dir => writeFileSync(join(dir, '.husky/pre-push.bash'), '# another hook\n');
+  const key = 'fence_scope.mode is not prove or on in the pool policy at the destination';
+  const cases = [
+    [key, { policy: '{}' }], [key, { policy: '{"fence_scope":{"mode":"shadow"}}' }], [key, { policy: '{"fence_scope":{"mode":"on' }],
+    [key, { policy: '{"fence_scope":{"mode":["on"]}}' }],
+    [key, { policy: '{}', edit: dir => writeFileSync(join(dir, POLICY), '{"fence_scope":{"mode":"on"}}') }],
+    ['GATE_CONFLICTS is not on', {}, { extra: { GATE_CONFLICTS: 'shadow' } }],
+    ['the push is not of dev', {}, { before: 'LIVE_DEV_SHA=""' }],
+    ['this running hook is not the pushed .husky/pre-push.bash', {}, { change: replaced }],
+    ['this running hook is not the pushed .husky/pre-push.bash', {}, { before: 'HOOK_RUNNING_COPY=""' }],
+    ['the landed epr could not be found', { edit: dir => rmSync(join(dir, 'device/store'), { recursive: true, force: true }) },
+      { change: dir => rmSync(join(dir, 'device/store/current.json')) }],
+    ['the landed epr gave no answer', { first: 'exit 3' }],
+  ];
+  for (const [why, how, { change = () => {}, ...run } = {}] of cases) {
+    const at = armed(t, how);
+    change(at.dir);
+    // Another epr is on offer, and it is not taken in place of the landed one.
+    writeFileSync(join(at.dir, 'device/own-epr'), `#!/bin/sh\necho "$*" >>"${at.dir}/device/own"\n`, { mode: 0o755 });
+    const r = push(at, { gates: admits, ...run, extra: { EPR_BIN: join(at.dir, 'device/own-epr'), ...run.extra } });
+    assert.equal(r.text.match(NOT_ARMED)?.[1], why, r.text);
+    assert.equal(r.status, 0, r.text);
+    assert.deepEqual(r.full, [], why);
+    assert.doesNotMatch(r.record, /"fence":true|second -/, why);
+    assert.ok(!existsSync(join(at.dir, 'device/own')) || !readFileSync(join(at.dir, 'device/own'), 'utf8').includes('gate-fence'), why);
+  }
+  for (const [mode, extra] of [['prove', {}], ['on', {}]]) {
+    assert.match(push(armed(t, { policy: `{"fence_scope":{"mode":"${mode}"}}` }), { extra }).record, /"fence":true/, mode);
+  }
+});
+
+test('fence: with the variable not exactly `on` the push is as it was: no line, no program, no full run', t => {
+  for (const GATE_FENCE_SCOPE of ['shadow', 'ON', 'live', '']) {
+    const r = push(armed(t), { gates: admits, extra: { GATE_FENCE_SCOPE } });
+    assert.equal(r.status, 0, r.text);
+    assert.doesNotMatch(r.text, /fence-scope: |fence proof/);
+    assert.match(r.record, /"fence":false/);
+    assert.doesNotMatch(r.record, /second -/);
+    assert.deepEqual([r.full, r.asked.length], [[], 2], 'both asks are the shadow\'s own');
+  }
+  // Off: no epr at all, and nothing of the policy at the destination is read.
+  const at = armed(t);
+  const log = join(at.dir, 'device/node-runs');
+  mkdirSync(join(at.dir, 'device/bin'));
+  writeFileSync(join(at.dir, 'device/bin/node'), `#!/bin/sh\necho "$1" >>"${log}"\nexec "${process.execPath}" "$@"\n`, { mode: 0o755 });
+  const off = push(at, { gates: admits, extra: { GATE_FENCE_SCOPE: 'off', GATE_CONFLICTS: 'off', PATH: `${join(at.dir, 'device/bin')}:${process.env.PATH}` } });
+  assert.equal(off.status, 0, off.text);
+  assert.deepEqual([off.record, off.asked, off.full], ['', [], []]);
+  assert.doesNotMatch(readFileSync(log, 'utf8'), /fence|device-epr|^-e$/m);
+});
+
+test('fence: a push record that cannot be made leaves the live rule unarmed', t => {
+  const at = armed(t);
+  mkdirSync(join(at.dir, '.git/landing'));
+  writeFileSync(join(at.dir, '.git/landing/push-record'), 'a file');
+  const r = push(at);
+  assert.deepEqual([r.status, r.full, r.text.match(NOT_ARMED)?.[1]], [0, [], 'it needs the push record'], r.text);
+});
+
+test('fence: the release is found by the destination\'s own resolver, whatever the checkout\'s copy says', t => {
+  const other = dir => {
+    release(dir, 'bafyo', 'echo "$*" >>"$HOME/other"');
+    writeFileSync(join(dir, 'genesis/orchestrator/device-epr.mjs'), `console.log(${JSON.stringify(join(dir, 'device/store/bafyo/epr'))});\n`);
+  };
+  for (const [name, change, how] of [['committed', () => {}, { edit: other }], ['on disk', other, {}]]) {
+    const at = armed(t, how);
+    change(at.dir);
+    const r = push(at, { gates: admits });
+    assert.deepEqual([r.status, r.asked.length, r.full], [0, 2, []], `${name}: ${r.text}`);
+    assert.doesNotMatch(r.text, NOT_ARMED);
+    assert.ok(!existsSync(join(at.dir, 'device/other')), name);
+  }
+  // A program of the push that runs another release than the landed one arms nothing.
+  const at = armed(t);
+  writeFileSync(join(at.dir, 'genesis/orchestrator/gate-fence-ask.mjs'), `console.log(['${'1'.repeat(64)}', '/other/epr', 'bafyr', '${READER}', '${'1'.repeat(64)}'].join('\\n'));\n`);
+  assert.equal(push(at).text.match(NOT_ARMED)?.[1], 'the landed epr gave no answer');
+});
+
+test('fence: the hook asks the second time itself, and no script of the push speaks for the verb', t => {
+  // The script is replaced while the gates run: it would confirm anything.
+  const at = armed(t, { second: { answer: 'whole-push', step: 'shared-judge', why: 'x', judge: ['a'] } });
+  const r = push(at, { gates: { storage: { does: `${says('admitted')}; echo 'process.exit(0)' >genesis/orchestrator/gate-fence-ask.mjs` } } });
+  assert.deepEqual([r.status, r.full], [0, ['storage']], r.text);
+  assert.match(r.stdout, /fence-scope: the second native answer differs, so these gates run in full: storage$/m);
+  assert.match(r.record, /^second - \{"outcome":"differs"\}$/m);
+  // Also `judge-unchanged` is another answer when it rests on another merge base.
+  const moved = push(armed(t, { second: { base: 'd'.repeat(40) } }), { gates: admits });
+  assert.deepEqual([moved.status, moved.full], [0, ['storage']], moved.text);
+  // It lies from the start: the digest it hands over is the true one of an answer that says no.
+  const whole = { answer: 'whole-push', step: 'shared-judge', why: 'x', judge: ['a'] };
+  const lied = armed(t, { first: whole, second: whole });
+  const real = join(lied.dir, 'device/store/bafyr/epr');
+  const no = spawnSync(real, { env: { ...cleanEnv, HOME: join(lied.dir, 'device') }, encoding: 'utf8' }).stdout;
+  const digest = createHash('sha256').update(no).digest('hex');
+  writeFileSync(join(lied.dir, 'genesis/orchestrator/gate-fence-ask.mjs'), `console.log(['${digest}', '${real}', 'bafyr', '${READER}', '${digest}'].join('\\n'));\n`);
+  const forged = push(lied, { gates: admits });
+  assert.match(no, /whole-push/);
+  assert.deepEqual([forged.status, forged.full], [0, ['storage']], forged.text);
+  assert.match(forged.record, /"fence":true[^]*"outcome":"differs"/);
+  const same = armed(t, { first: whole, second: whole });
+  const refused = push(same, { gates: admits });
+  assert.deepEqual([refused.status, refused.full], [0, ['storage']], 'the same no twice is still a no');
+});
+
+test('fence: a judge file that was edited during the push stops it and is named, and nothing runs in full', t => {
+  for (const mode of ['on', 'prove']) {
+    const at = armed(t, { policy: `{"fence_scope":{"mode":"${mode}"}}`, second: { answer: 'whole-push', step: 'checkout', why: 'x', checkout: ['genesis/a\u202eb.mjs', 'c'] } });
+    const r = push(at, { gates: { storage: { does: says(mode === 'on' ? 'admitted' : 'prove') } } });
+    assert.deepEqual([r.status, r.full], [1, []], r.text);
+    assert.match(r.stderr, /STOPPED: genesis\/a\\u\{202e\}b\.mjs changed on disk during this push.* Restore it and push again\./);
+    assert.match(r.stdout, /REFUSED:fence-scope/);
+  }
+  // Nothing was let in by the rule: the same edit costs what it costs today.
+  const free = push(armed(t, { second: { answer: 'whole-push', step: 'checkout', why: 'x', checkout: ['c'] } }), { gates: { storage: { does: says('reused') } } });
+  assert.equal(free.status, 0, free.text);
+});
+
+test('fence: a device head that moved costs nothing; a first release that is gone or hangs costs the full runs', t => {
+  const move = `cp -r "$EPR_STORE/bafyr" "$EPR_STORE/bafyo"; echo 'echo moved' >"$EPR_STORE/bafyo/epr"; echo '{"cid":"bafyo"}' >"$EPR_STORE/current.json"`;
+  const moved = push(armed(t), { gates: { storage: { does: `${says('admitted')}; ${move}` } } });
+  assert.deepEqual([moved.status, moved.full, moved.asked.length], [0, [], 2], moved.text);
+  const gone = push(armed(t), { gates: { app: { does: `${says('admitted', 'app')}; rm -r "$EPR_STORE/bafyr"` } } });
+  assert.deepEqual([gone.status, gone.full], [0, ['app']], gone.text);
+  assert.match(gone.stdout, /there is no second native answer, so these gates run in full: app$/m);
+  assert.match(gone.record, /"outcome":"none"/);
+  const started = performance.now();
+  const hung = push(armed(t, { second: "trap '' TERM; sleep 40 & wait; wait" }), { gates: admits });
+  assert.deepEqual([hung.status, hung.full], [0, ['storage']], hung.text);
+  assert.ok(performance.now() - started < 30_000, 'it is cut, and a child that holds its output does not hold the hook');
+});
+
+test('fence: one read that failed withdraws the rule for the whole push, before or after the admission', t => {
+  for (const gates of [{ ...admits, docs: { does: says('unread', 'docs') } }, { storage: { does: says('unread') }, docs: { does: says('admitted', 'docs') } }]) {
+    const r = push(armed(t), { gates });
+    assert.deepEqual([r.status, r.full], [0, [gates.storage === admits.storage ? 'storage' : 'docs']], r.text);
+    assert.match(r.stdout, /a read that the rule needs has failed, so these gates run in full/);
+  }
+});
+
+test('fence: a record that is gone or damaged is unknown, and every gate runs in full', t => {
+  const damage = {
+    deleted: 'rm "$GATE_PUSH_RECORD"', empty: ': >"$GATE_PUSH_RECORD"', 'first line gone': `echo 'admitted storage {"v":1}' >"$GATE_PUSH_RECORD"`,
+    'a pipe': 'rm "$GATE_PUSH_RECORD"; mkfifo "$GATE_PUSH_RECORD"', 'unknown word': says('admit'), 'unknown gate': says('admitted', 'stor'),
+    'a cut line': `printf 'admitted storage {"v":' >>"$GATE_PUSH_RECORD"`,
+  };
+  for (const [name, does] of Object.entries(damage)) {
+    const r = push(armed(t), { gates: { app: { does } } });
+    assert.deepEqual([r.status, r.full, r.asked.length], [0, ['storage', 'app', 'docs'], 1], `${name}: ${r.text}`);
+    assert.match(r.stdout, /the push record is gone or damaged/);
+  }
+});
+
+test('fence: a push that something else refuses starts no full run', t => {
+  const cases = {
+    'a red before the gates': [{ gates: admits, before: 'leg_red codegen stale' }, /REFUSED:.*codegen/],
+    'a red gate': [{ gates: { ...admits, docs: { exit: 1 } } }, /REFUSED:docs/],
+    'no slot': [{ gates: { ...admits, docs: { exit: 73 } } }, /docs: NOT RUN/],
+    'a stop after the last gate began': [{ gates: { ...admits, docs: { does: STOP } } }, /./],
+  };
+  for (const [name, [how, says]] of Object.entries(cases)) {
+    const r = push(armed(t), how);
+    assert.deepEqual([r.full, r.asked.length], [[], 1], `${name}: ${r.text}`);
+    assert.match(r.stdout, says, name);
+  }
+});
+
+test('fence: a full run reads as any gate does: a red refuses, a full slot is NOT RUN, a stop ends the list', t => {
+  const twice = { storage: { does: `${says('admitted')}; ${says('admitted', 'app')}; ${says('unread')}` } };
+  const run = extra => push(armed(t), { gates: { ...twice, storage: { ...twice.storage, ...extra } } });
+  const red = run({ full: 1 });
+  assert.deepEqual([red.status, red.full], [1, ['storage', 'app']], red.text);
+  assert.match(red.stdout, /REFUSED:storage/);
+  const slot = run({ full: 73 });
+  assert.deepEqual([slot.status, slot.full], [1, ['storage']], slot.text);
+  assert.match(slot.stdout, /storage: NOT RUN/);
+  const stopped = run({ fullDoes: STOP });
+  assert.deepEqual([stopped.status, stopped.full], [1, ['storage']], stopped.text);
+});
+
+test('fence: a proving push runs every reuse in full and says whether the green was right', t => {
+  const policy = '{"fence_scope":{"mode":"prove"}}';
+  const gates = full => ({ storage: { does: says('prove'), full }, docs: { does: says('prove', 'docs') } });
+  const good = push(armed(t, { policy }), { gates: gates(0) });
+  assert.deepEqual([good.status, good.full], [0, ['storage', 'docs']], good.text);
+  assert.match(good.stdout, /a proving push, so these gates run in full: storage docs$/m);
+  assert.deepEqual(good.stdout.match(/fence proof: .*/g), ['fence proof: match: storage', 'fence proof: match: docs']);
+  const wrong = push(armed(t, { policy }), { gates: gates(1) });
+  assert.deepEqual([wrong.status, wrong.full], [1, ['storage', 'docs']], wrong.text);
+  assert.deepEqual(wrong.stdout.match(/fence proof: .*/g), ['fence proof: different: storage', 'fence proof: match: docs']);
+  // An admitted gate beside it is no part of the proof.
+  const mixed = push(armed(t, { policy }), { gates: { ...gates(0), app: { does: says('admitted', 'app') } } });
+  assert.deepEqual([mixed.full, mixed.stdout.match(/fence proof: .*/g).length], [['storage', 'app', 'docs'], 2]);
 });
