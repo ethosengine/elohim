@@ -4,7 +4,7 @@
 // or not at all. Whatever is missing or differs is a `why`, never a weaker answer.
 
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { closeSync, constants, fstatSync, openSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { deviceHead } from './device-epr.mjs';
 import { FENCE_SCOPE_TABLE, NO_NATIVE_ANSWER } from './gate-fence-scope.mjs';
@@ -66,10 +66,22 @@ export function unboundAnswer(answer, { head, ref, tip, reader }) {
 }
 
 /**
+ * A file's bytes, read only when it is a regular one. A pipe that nobody writes to would hold its reader for
+ * ever, and no limit on a started program reaches that, so the open does not wait and the open file is judged.
+ */
+function readRegular(path) {
+  const file = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK);
+  try {
+    if (!fstatSync(file).isFile()) throw new Error(`${path} is not a regular file`);
+    return readFileSync(file);
+  } finally { closeSync(file); }
+}
+
+/**
  * What the hook's file says, before anyone asks what it is about: `{ answer }` when it holds a well-formed
  * one, or `{ why }`. `told` marks a cause the hook has printed itself, so nobody says it again.
  */
-export function readFenceFile(env, readFile = readFileSync) {
+export function readFenceFile(env, readFile = readRegular) {
   const { GATE_FENCE_ANSWER: file, GATE_FENCE_ANSWER_SHA256: digest } = env;
   if (!file && !digest) return { why: NO_NATIVE_ANSWER };
   if (!file || !digest) return { why: 'half of the hand-over is missing' };
@@ -87,10 +99,10 @@ export function readFenceFile(env, readFile = readFileSync) {
 
 /**
  * The hook's answer for this gate: `{ answer }`, or `{ why }` that names the field which differs.
- * `head` is this gate's commit; `ref` and `tip` are the one branch of GATE_PUSH_REFS; `reader` is the
+ * `head` is this gate's commit; `ref` and `tip` are the one branch of GATE_FENCE_REFS; `reader` is the
  * installed release the sibling read used; `tableBlob` is the table's blob at the tip, null for none.
  */
-export function readFenceAnswer({ env, head, ref, tip, reader, tableBlob, readFile = readFileSync }) {
+export function readFenceAnswer({ env, head, ref, tip, reader, tableBlob, readFile = readRegular }) {
   const said = readFenceFile(env, readFile);
   if (!said.answer) return said;
   const other = unboundAnswer(said.answer, { head, ref, tip, reader });
@@ -106,7 +118,7 @@ export function readFenceAnswer({ env, head, ref, tip, reader, tableBlob, readFi
  */
 export function installedRelease(env) {
   const installed = deviceHead({ env });
-  const release = JSON.parse(readFileSync(join(dirname(installed.path), 'record.json'), 'utf8'));
+  const release = JSON.parse(readRegular(join(dirname(installed.path), 'record.json')).toString('utf8'));
   return release.cid === installed.cid && release.treeClean === true && release.tool === 'epr'
     ? { path: installed.path, cid: installed.cid, commit: release.sourceCommit } : null;
 }

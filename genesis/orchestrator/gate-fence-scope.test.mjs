@@ -54,18 +54,23 @@ function honest(changed) {
   return { base, answer: 'judge-unchanged', step: 'none', why: '', ...lists };
 }
 
+/** Today's fence as the live decision ran it: its answers, handed to the reading that marks a failed one. */
+const asLive = (told, spawn) => (command, args, options) => told(command, args, spawn(command, args, { ...options, live: true }));
+
 /** One push through the rule, every object read answered from the arguments. */
 function push(changed, { minted = [], text = TABLE_TEXT, ...extra } = {}) {
   resetFenceScopeCache();
   const asked = [];
   const reading = pushFenceReading({
     head, project, key, inputs, candidates: [{ ...green, commit: mint }], reader: { cid: 'release', commit: tip },
-    root: '/binding', env: { GATE_PUSH_REFS: refs }, inventory: () => inventory(), eligible: () => true,
+    root: '/binding', env: { GATE_FENCE_REFS: refs }, inventory: () => inventory(), eligible: () => true,
     ordinary: () => ({ changed: false }), admit: () => ({ admit: true }), binding: () => false, noted: () => false, held: row => heldDerivation(row) != null, rewritten: () => false, versionLost: () => false,
-    ranges: run => governanceRanges('/binding', head, (extra.env ?? { GATE_PUSH_REFS: refs }).GATE_PUSH_REFS, run),
+    ranges: told => governanceRanges('/binding', head, (extra.env ?? { GATE_FENCE_REFS: refs }).GATE_FENCE_REFS, asLive(told, extra.spawn ?? answers)),
     native: () => ({ answer: honest(changed) }),
-    spawn: (_, args, options) => {
-      asked.push({ args, env: options.env });
+    spawn: answers, ...extra,
+  });
+  function answers(_, args, options) {
+      asked.push({ args, env: options.env, live: options.live });
       const ok = stdout => ({ status: 0, stdout });
       if (args[0] === 'show') {
         assert.ok(args[1].startsWith(`${extra.at ?? tip}:`), `read at the destination only: ${args[1]}`);
@@ -76,8 +81,7 @@ function push(changed, { minted = [], text = TABLE_TEXT, ...extra } = {}) {
       if (args[0] === 'merge-base') return ok(args[1] === local ? base : args[1] === tip && args[2] === tip ? tip : base);
       if (args[0] === 'diff') return ok(raw(args.at(-2) === mint ? minted : changed));
       return ok(`${options.input?.trim()} commit 1\n`);
-    }, ...extra,
-  });
+  }
   return Object.defineProperty(reading, 'asked', { value: () => asked, enumerable: false });
 }
 const said = reading => fenceScopeLine(project, reading).trimEnd().replace(/^.*\(shadow\): /, '');
@@ -495,7 +499,7 @@ test('a path or an error text cannot break the line or lose the reading', () => 
   const line = fenceScopeLine(project, push([path]));
   assert.equal(line, `[gate] fixture fence-scope (shadow): would refuse: shared judge ${O}gate-a\\u{a}[gate] forged\\u{1b}[2K\\u{2028}.mjs\n`);
   assert.ok(fenceScopeLine(project, push([`${O}gate-${'x'.repeat(4000)}.mjs`])).length < 320);
-  const cut = unobservedFence({ env: { GATE_PUSH_REFS: refs }, head, why: `${'x'.repeat(299)}\u{1f600}` });
+  const cut = unobservedFence({ env: { GATE_FENCE_REFS: refs }, head, why: `${'x'.repeat(299)}\u{1f600}` });
   assert.match(fenceScopeStep(project, cut), /;why=x{299}%EF%BF%BD$/);
 });
 
@@ -515,10 +519,12 @@ test('the destination is the one branch pushed: main by its own tip, a new or se
   assert.equal(pushDestination(`refs/notes/x ${local} ${tip}\n${refs}`, head), tip);
   for (const bad of ['', undefined, `${refs}\n${refs}`, `${refs}\nrefs/heads/other ${local} ${tip}`,
     refs.replace(tip, '0'.repeat(40)), refs.replace(head, mint)]) assert.equal(pushDestination(bad, head), null, String(bad));
-  const main = push([SUITE_LIST], { env: { GATE_PUSH_REFS: `refs/heads/main ${head} ${local}` }, at: local });
+  const main = push([SUITE_LIST], { env: { GATE_FENCE_REFS: `refs/heads/main ${head} ${local}` }, at: local });
   assert.deepEqual([main.tip, main.step], [local, 'range']);
-  assert.equal(said(push([SUITE_LIST], { env: { GATE_PUSH_REFS: refs.replace(tip, '0'.repeat(40)) } })), 'would refuse: destination unavailable');
-  for (const { args, env } of push([SUITE_LIST]).asked()) {
+  assert.equal(said(push([SUITE_LIST], { env: { GATE_FENCE_REFS: refs.replace(tip, '0'.repeat(40)) } })), 'would refuse: destination unavailable');
+  for (const { args, env, live } of push([SUITE_LIST]).asked()) {
+    // The live decision's own question, whose answer the reading is only told.
+    if (live) continue;
     assert.deepEqual([env.GIT_NO_REPLACE_OBJECTS, env.GIT_GRAFT_FILE], ['1', '/dev/null'], args[0]);
     if (args[0] === 'diff') assert.ok(args.includes('--ignore-submodules=none') && args.includes('--no-renames'));
   }
@@ -545,7 +551,7 @@ test('the ledger step carries every field the ruling names, in the one free-text
     assert.deepEqual(kept.map(decodeURIComponent), all.slice(0, kept.length));
     assert.equal(kept.length > 0, count > 1);
   }
-  const cut = unobservedFence({ env: { GATE_PUSH_REFS: refs }, head, why: 'budget (15000 ms exhausted)' });
+  const cut = unobservedFence({ env: { GATE_FENCE_REFS: refs }, head, why: 'budget (15000 ms exhausted)' });
   assert.equal(fenceScopeLine(project, cut), `[gate] fixture fence-scope (shadow): unobserved: budget (15000 ms exhausted)\n`);
   assert.match(fenceScopeStep(project, cut), /^fixture:fence-scope:unobserved:none:step=unobserved;T=b+;c=a+;why=budget/);
 });
@@ -652,13 +658,15 @@ test('a native whole-push answer is a refusal under its own step, with its cause
 
 test('only a push of dev alone is judged, and only when today\'s fence compares no other range', () => {
   const line = (ref, at = tip) => `refs/heads/${ref} ${head} ${at}`;
-  const pushed = (text, extra = {}) => push([SUITE_LIST], { env: { GATE_PUSH_REFS: text }, inventory: () => assert.fail('no inventory is read'), ...extra });
+  const pushed = (text, extra = {}) => push([SUITE_LIST], { env: { GATE_FENCE_REFS: text }, inventory: () => assert.fail('no inventory is read'), ...extra });
   for (const [name, text] of Object.entries({ main: line('main'), 'a feature branch': line('feat'), 'a branch under dev': line('dev/x'),
-    'two branches': `${line('dev')}\n${line('main')}`, 'dev twice': `${line('dev')}\n${line('dev')}`, 'a tag': `refs/tags/x ${head} ${tip}`, none: '' })) {
+    'two branches': `${line('dev')}\n${line('main')}`, 'dev twice': `${line('dev')}\n${line('dev')}`, 'a tag': `refs/tags/x ${head} ${tip}`, none: '',
+    'dev and a deleted branch': `${line('dev')}\nrefs/heads/old ${'0'.repeat(40)} ${local}`,
+    'dev and a deleted branch of long ids': `refs/heads/old ${'0'.repeat(64)} ${'1'.repeat(64)}\n${line('dev')}` })) {
     const reading = pushed(text);
     assert.deepEqual([reading.answer, reading.step, reading.reason, reading.paths], ['would-refuse', 'range', 'the push is not of refs/heads/dev alone', []], name);
   }
-  assert.equal(push([SUITE_LIST], { env: { GATE_PUSH_REFS: `refs/tags/x ${head} ${tip}\n${refs}` } }).answer, 'proposed-admit', 'a tag beside dev moves no branch');
+  assert.equal(push([SUITE_LIST], { env: { GATE_FENCE_REFS: `refs/tags/x ${head} ${tip}\n${refs}` } }).answer, 'proposed-admit', 'a tag beside dev moves no branch');
 
   // One range that differs is enough, wherever it stands and whichever end it differs in.
   const same = { base, head };
@@ -669,6 +677,9 @@ test('only a push of dev alone is judged, and only when today\'s fence compares 
       assert.match(fenceScopeStep(project, reading), /:would-refuse:none:step=range;.*;native=judge-unchanged;why=today's%20fence/);
     }
   }
+  // With no green sibling the live decision compared no range, so there is none to read. The row refuses.
+  const redOnly = push([SUITE_LIST], { candidates: [{ ...green, commit: mint, success: false }], ranges: () => assert.fail('no range was compared') });
+  assert.deepEqual([redOnly.answer, redOnly.step], ['would-refuse', 'row']);
   // The native word comes first, and a push without a governance path asks nothing.
   assert.equal(pushed(line('main'), { native: () => ({ why: 'x' }) }).answer, 'unobserved');
   assert.equal(push(['docs/a.md'], { ranges: () => assert.fail('no range is asked') }).answer, 'not-applicable');
@@ -722,9 +733,9 @@ test('a judge changed by an earlier push of a branch is not taken for unchanged 
   const second = commit({ [SUITE_LIST]: '2\n' });
   const read = (ref, to, from, extra = {}) => {
     const changed = git('diff', '--name-only', from, to).split('\n');
-    const env = { GATE_PUSH_REFS: `refs/heads/${ref} ${to} ${from}` };
+    const env = { GATE_FENCE_REFS: `refs/heads/${ref} ${to} ${from}` };
     return push(changed, { root, env, head: to, spawn, reader: { cid: 'release', commit: dev }, candidates: [{ ...green, commit: to }],
-      native: () => ({ answer: { ...honest(changed), base: from } }), ranges: run => governanceRanges(root, to, env.GATE_PUSH_REFS, run), ...extra });
+      native: () => ({ answer: { ...honest(changed), base: from } }), ranges: told => governanceRanges(root, to, env.GATE_FENCE_REFS, asLive(told, spawn)), ...extra });
   };
   assert.equal(read('feat', first, dev).step, 'native-shared-judge');
   // The second push's own range names no judge file: without the check it would be admitted.
