@@ -632,6 +632,15 @@ test('without the native word no per-gate reading is made, and the trigger still
   assert.match(fenceScopeStep(project, told), /^fixture:fence-scope:unobserved:none:.*;why=native%20answer%3A%20no%20verb$/);
 });
 
+test('a device head that moved ends a reading of the live rule as a refusal, and one of the shadow as unobserved', () => {
+  const moved = { native: () => ({ why: 'reader.cid differs' }) };
+  const shadow = push([SUITE_LIST], moved), live = push([SUITE_LIST], { ...moved, live: true });
+  assert.deepEqual([shadow.answer, shadow.step], ['unobserved', 'unobserved']);
+  assert.deepEqual([live.answer, live.step, live.reason], ['would-refuse', 'reader', 'the device head is not the release that read the rows']);
+  // Any other cause is a failed read for both.
+  for (const why of ['reader.commit differs', 'digest differs', 'candidate differs']) assert.equal(push([SUITE_LIST], { native: () => ({ why }), live: true }).answer, 'unobserved', why);
+});
+
 test('the native check is asked about the pushed branch, its tip and the table there', () => {
   const blob = '9'.repeat(40);
   const facts = [];
@@ -781,8 +790,8 @@ function doors(text) {
 
 test('a sibling\'s green stands in through decideReuse and by no other door', () => {
   const runner = own('gate-runner.mjs'), evidence = own('gate-evidence.mjs');
-  // The import, the one decision, and the fence shadow's question, whose answer is a boolean of a reading.
-  assert.deepEqual(doors(runner), ['module', 'decideReuse', 'runProject']);
+  // The import, the one decision, and the question of a fence reading, whose answer is a boolean.
+  assert.deepEqual(doors(runner), ['module', 'decideReuse', 'readFence']);
   assert.deepEqual(doors(evidence), ['reusableHit'], 'the definition, and no caller beside it');
   assert.match(code(runner), /const hit = reusableHit\(aboutSibling, \{[^]*?\}\);\s*return !refused && hit\.row === row;/);
   assert.match(code(runner), /const decision = decideReuse\(project, evidence, reuseContext,/);
