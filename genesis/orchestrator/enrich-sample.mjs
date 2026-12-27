@@ -7,6 +7,7 @@ import {
 import { spawnSync } from 'node:child_process';
 import { basename, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { readStat, snapshot } from './gate-stop.mjs';
 import { pinOf, pinSource, siblingCheckouts, submoduleCommand } from './submodule-source.mjs';
 
 const SAMPLE_PREFIX = 'enrich-sample-';
@@ -17,6 +18,9 @@ export const SAMPLE_POOL_FAMILY = 'enrich-sample';
 // The sampled gate runs at the lowest CPU priority, so a push that starts beside it is not slowed
 // by it more than the scheduler must.
 export const SAMPLE_NICE = ['nice', '-n', '19'];
+/** Each command that takes the sample away again has this long, whatever the run has left of the deadline. */
+const CLEANUP_MS = 60_000;
+const STOP_WAIT_MS = 10_000;
 
 function oneLine(value, flag) {
   const text = String(value ?? '').trim();
@@ -74,6 +78,34 @@ class SampleNotComparable extends Error {
   constructor(message) {
     super(message);
     this.name = 'SampleNotComparable';
+  }
+}
+
+/** The living processes whose environment holds `mark`, and all that descend from one. */
+function processesOf(mark) {
+  const table = snapshot(), found = new Set();
+  for (const pid of table.keys()) {
+    try { if (readFileSync(`/proc/${pid}/environ`).includes(mark)) found.add(pid); } catch { /* gone, or not ours to read */ }
+  }
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const { pid, ppid } of table.values()) if (!found.has(pid) && found.has(ppid)) { found.add(pid); grew = true; }
+  }
+  return [...found].map(pid => table.get(pid)).filter(({ state }) => state !== 'Z' && state !== 'X');
+}
+
+/**
+ * Ends what a killed command of the sampler has left, and returns the pids that stayed. A gate's recipe leads a
+ * session of its own (gate-tap.mjs), so neither the command's end nor its process group reaches it.
+ */
+function endOwn(mark) {
+  for (const until = Date.now() + STOP_WAIT_MS; ;) {
+    const left = processesOf(mark);
+    if (!left.length || Date.now() > until) return left.map(({ pid }) => pid);
+    for (const { pid, start } of left) {
+      if (readStat(pid)?.start === start) try { process.kill(pid, 'SIGKILL'); } catch { /* gone */ }
+    }
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
   }
 }
 
@@ -170,7 +202,9 @@ export async function runEnrichSample(options, {
   const logPath = join(scratchPath, 'sample.log');
 
   const log = openSync(logPath, 'a', 0o600);
-  const line = text => writeSync(log, `${new Date(clock()).toISOString()} ${text}\n`);
+  // Best effort: on a full disk the worktree has to go all the same.
+  const line = text => { try { writeSync(log, `${new Date(clock()).toISOString()} ${text}\n`); } catch { /* unsaid */ } };
+  const mark = `GATE_SAMPLE_MARK=${basename(scratchPath)}`;
   const run = (command, args, runOptions = {}) => {
     const {
       deadline: commandDeadline = workDeadline,
@@ -187,14 +221,18 @@ export async function runEnrichSample(options, {
     line(`$ ${command} ${args.join(' ')}`);
     const result = spawn(command, args, {
       cwd: spawnOptions.cwd || root,
-      env: spawnOptions.env || env,
       stdio: spawnOptions.stdio || ['ignore', log, log],
       ...spawnOptions,
+      env: { ...(spawnOptions.env || env), GATE_SAMPLE_MARK: basename(scratchPath) },
       timeout: Math.max(1, Math.floor(Math.min(requestedTimeout, left))),
       killSignal: 'SIGKILL',
     });
     if (result?.error?.code === 'ETIMEDOUT') result.timedOut = true;
     line(`exit ${timedOut(result) ? 'timeout' : statusOf(result)}`);
+    if (timedOut(result) || result?.signal) {
+      const left = endOwn(mark);
+      if (left.length) line(`still running after ${STOP_WAIT_MS / 1000} s: pid ${left.join(', ')}`);
+    }
     return result;
   };
   const requireSuccess = (result, label) => {
@@ -206,11 +244,20 @@ export async function runEnrichSample(options, {
         && !path.startsWith(`${join(scratchRoot, SAMPLE_PREFIX)}`)) {
       throw new Error(`refusing to remove non-sampler path ${path}`);
     }
-    rmSync(path, { recursive: true, force: true });
+    rmSync(path, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  };
+  /** Takes away a worktree of the sampler, in whatever state it was left, and what Git knows of it. */
+  const removeWorktree = path => {
+    // Forced twice, because Git locks one while it is added.
+    const remove = () => run('git', ['-C', root, 'worktree', 'remove', '--force', '--force', path], { deadline: clock() + CLEANUP_MS });
+    const { status } = remove();
+    removeOwned(path);
+    // Git refuses a half-made one. Once the folder is gone, it drops the entry.
+    if (status !== 0) remove();
   };
 
   const observed = [];
-  let worktreeAdded = false;
+  let worktreeBegun = false;
   let named = null;
   let method = `enrich-sample:${commit12}:method-unavailable`;
   let outcome = 'not-comparable';
@@ -230,9 +277,7 @@ export async function runEnrichSample(options, {
         if (!entry.isDirectory() || !entry.name.startsWith(SAMPLE_PREFIX)) continue;
         const path = join(worktreesRoot, entry.name);
         if (path === samplePath || statSync(path).mtimeMs >= staleBefore) continue;
-        const removed = run('git', ['-C', root, 'worktree', 'remove', '--force', path]);
-        if (timedOut(removed)) throw new SampleDeadline();
-        removeOwned(path);
+        removeWorktree(path);
         line(`swept stale worktree ${entry.name}`);
       }
     }
@@ -287,9 +332,9 @@ export async function runEnrichSample(options, {
       await sleep(wait);
     }
 
+    worktreeBegun = true;
     const added = run('git', ['-C', root, 'worktree', 'add', '--detach', samplePath, commit]);
     requireSuccess(added, 'worktree add');
-    worktreeAdded = true;
 
     // A linked worktree has no submodule objects of its own, and a plain update clones each one from
     // the network: 26 MB in 22 minutes on 2026-12-22, for objects this device already holds. A pin
@@ -371,6 +416,10 @@ export async function runEnrichSample(options, {
     });
     requireSuccess(dirty, 'post-run worktree check');
     if (String(dirty.stdout || '').trim()) throw new SampleNotComparable('dirty tree after execution');
+    // The gate names the commit it began at.
+    const at = run('git', ['-C', samplePath, 'rev-parse', 'HEAD'], { stdio: ['ignore', 'pipe', log], encoding: 'utf8' });
+    requireSuccess(at, 'post-run commit check');
+    if (String(at.stdout).trim() !== commit) throw new SampleNotComparable('the checkout moved during execution');
 
     // A sibling failure can make just exit nonzero even when our project passed.
     if (gate.status >= 128 || (gate.status !== 0 && actual.status === 0 &&
@@ -403,13 +452,9 @@ export async function runEnrichSample(options, {
     else line(`enrichment appended outcome=${outcome}${reason ? ` reason=${reason}` : ''}`);
   }
 
-  if (worktreeAdded) {
+  if (worktreeBegun) {
     try {
-      const removed = run('git', ['-C', root, 'worktree', 'remove', '--force', samplePath], { deadline });
-      if (removed.status !== 0) {
-        line(`worktree removal failed (${statusOf(removed)}); removing owned directory only`);
-        removeOwned(samplePath);
-      }
+      removeWorktree(samplePath);
     } catch (error) {
       line(`worktree removal failed (${String(error?.message || error).replace(/[\r\n]+/g, ' ')})`);
     }

@@ -1,12 +1,13 @@
 import { describe, test } from 'node:test';
 import { strict as assert } from 'node:assert';
 import { existsSync, fstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
 import { runEnrichSample, SAMPLE_NICE, SAMPLE_POOL_FAMILY } from './enrich-sample.mjs';
 import { gateEvidence } from './gate-evidence.mjs';
+import { readStat } from './gate-stop.mjs';
 import { loadGateRegistry } from './pipeline-registry.mjs';
 
 const COMMIT = '0123456789abcdef0123456789abcdef01234567';
@@ -25,6 +26,7 @@ function fixture(t, {
   actualRecordable = true,
   gateReports = true,
   dirty = '',
+  headAfter = COMMIT,
   pnpmStatus = 0,
   gateTimeout = false,
   gateThrows = false,
@@ -76,6 +78,7 @@ function fixture(t, {
     }
     if (command === 'fixture-epr') return { status: enrichStatus };
     if (command === 'pnpm') return { status: pnpmStatus };
+    if (command === 'git' && args.at(-1) === 'HEAD') return { status: 0, stdout: `${headAfter}\n` };
     if (command === 'git' && args.includes('rev-parse')) {
       return { status: 0, stdout: `${args.at(-1).endsWith(':justfile') ? JUST_OID : RUNNER_OID}\n` };
     }
@@ -96,6 +99,33 @@ function fixture(t, {
       ...(verdictCommit ? { verdict_commit: verdictCommit } : {}), root,
     }, {
       env: { EPR_BIN: 'fixture-epr', GATE_REEXEC_CANDIDATES: '/landing/reexec/run.jsonl', GATE_PUSH_RECORD: '/landing/push-record/run', GATE_CONFLICTS: 'on', ...extraEnv }, spawn, clock: () => now, sleep: async ms => { now += ms; },
+    }),
+  };
+}
+
+/** A sample over a real repository with real processes. `answer` may stand in for a command. */
+function realSample(t, extraEnv = {}) {
+  const root = mkdtempSync(resolve(tmpdir(), 'enrich-sample-real-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const git = (...args) => {
+    const said = spawnSync('git', ['-c', 'user.name=F', '-c', 'user.email=f@example.test', '-C', root, ...args], { encoding: 'utf8' });
+    assert.equal(said.status, 0, said.stderr);
+    return said.stdout.trim();
+  };
+  git('init', '-q');
+  mkdirSync(join(root, 'genesis/orchestrator'), { recursive: true });
+  for (const path of ['justfile', 'genesis/orchestrator/gate-runner.mjs']) writeFileSync(join(root, path), 'x\n');
+  git('add', '.');
+  git('commit', '-qm', 'x');
+  heldSubmodules(root);
+  const commit = git('rev-parse', 'HEAD');
+  return {
+    root, git,
+    run: answer => runEnrichSample({ project: 'fixture', commit, closure: 'c', verdict: null, root }, {
+      env: { ...process.env, EPR_BIN: 'fixture-epr', ...extraEnv },
+      spawn: (command, args, options) => answer(command, args, options) ?? (
+        command === 'pgrep' ? { status: 1 } : command === 'pnpm' || args.includes('submodule') || args.includes('cat-file') ? { status: 0 }
+          : args.includes('ls-tree') ? pinRow(args) : spawnSync(command, args, options)),
     }),
   };
 }
@@ -274,6 +304,7 @@ describe('detached enrichment sample', () => {
   for (const [name, options, reason] of [
     ['closure drift', { actualClosure: 'closure-b' }, 'closure differs: verdict closure-a, execution closure-b'],
     ['dirty checkout', { dirty: ' M tracked-file\n' }, 'dirty tree after execution'],
+    ['moved checkout', { headAfter: 'e'.repeat(40) }, 'the checkout moved during execution'],
     ['unrecordable execution', { actualRecordable: false }, 'working tree was dirty or unreadable before execution'],
     ['setup failure', { pnpmStatus: 7 }, 'pnpm install failed (7)'],
   ]) {
@@ -434,6 +465,41 @@ printf '%s\n' '{"fingerprints":[{"step":"build","fingerprint":"fixture-fingerpri
     assert.ok(gate.options.timeout <= 27_000, 'the final slice remains for record and cleanup');
     const call = enrichCall(sample.calls);
     assert.equal(call.args[call.args.indexOf('--reason') + 1], 'timeout');
+  });
+
+  test('a gate that is cut leaves no process of its own, touches no other, and its worktree goes though the time is up', async t => {
+    const sample = realSample(t, { GATE_ENRICH_SAMPLE_TIMEOUT_SECONDS: '4' });
+    const pids = join(sample.root, 'pids'), other = spawn('sleep', ['60'], { stdio: 'ignore' });
+    t.after(() => other.kill('SIGKILL'));
+    const result = await sample.run((command, args, options) => {
+      if (command === 'nice') {
+        // As gate-tap does it: the recipe leads a session of its own, and one of its programs drops the environment.
+        return spawnSync('bash', ['-c', `setsid bash -c 'env -i sleep 61 & echo $! $$ > ${pids}; wait' & wait`], options);
+      }
+      return null;
+    });
+    assert.equal(result.reason, 'timeout');
+    const living = readFileSync(pids, 'utf8').trim().split(' ').filter(pid => readStat(pid) && readStat(pid).state !== 'Z');
+    for (const pid of living) process.kill(Number(pid), 'SIGKILL');
+    assert.deepEqual(living, []);
+    assert.equal(other.exitCode ?? other.signalCode, null);
+    assert.equal(existsSync(result.samplePath), false);
+    assert.equal(sample.git('worktree', 'list').split('\n').length, 1);
+  });
+
+  test('a worktree whose making was cut goes too, with its lock and its entry in Git', async t => {
+    const sample = realSample(t);
+    const result = await sample.run((command, args, options) => {
+      if (!args.includes('add')) return null;
+      const made = spawnSync(command, args, options);
+      assert.equal(made.status, 0);
+      sample.git('worktree', 'lock', '--reason', 'initializing', args.at(-2));
+      rmSync(join(args.at(-2), '.git'));
+      return { status: null, signal: 'SIGKILL', error: { code: 'ETIMEDOUT' } };
+    });
+    assert.equal(result.reason, 'timeout');
+    assert.equal(existsSync(result.samplePath), false);
+    assert.equal(sample.git('worktree', 'list').split('\n').length, 1, readFileSync(result.logPath, 'utf8'));
   });
 
   test('stale sampler worktree and scratch are swept by prefix before execution', async t => {
