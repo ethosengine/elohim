@@ -147,8 +147,10 @@ test('a reading append is a session act and runs the pin, beside a device act on
 
 test('the session-act call sites still name the session epr and import no resolver', () => {
   const runner = readFileSync(join(HERE, 'gate-runner.mjs'), 'utf8');
-  // reading append, reading report, the attested pin-check observation, the cycle observation.
-  assert.equal(runner.split("env.EPR_BIN || 'epr'").length - 1, 4);
+  const uses = text => text.split("env.EPR_BIN || 'epr'").length - 1;
+  // reading append, reading report, the cycle observation; and the attested pin-check observation.
+  assert.equal(uses(runner), 3);
+  assert.equal(uses(readFileSync(join(HERE, 'gate-attest.mjs'), 'utf8')), 1);
   assert.equal(runner.split('deviceEpr(').length - 1, 1);
   const live = readFileSync(join(HERE, 'gate-live.mjs'), 'utf8');
   assert.ok(!live.includes('device-epr'), 'gate-live resolves session identity and is left alone');

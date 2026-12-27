@@ -3,7 +3,8 @@ import { storeOf } from './device-epr.mjs';
 import { openRun, readRun } from './gate-live.mjs';
 import { after, describe, test } from 'node:test';
 import { strict as assert } from 'node:assert';
-import { appendFileSync, chmodSync, existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import fs, { appendFileSync, chmodSync, constants, existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { createHash } from 'node:crypto';
@@ -5313,13 +5314,18 @@ function liveFixture(t) {
   const push = ({ mode = 'on', head = {}, before = '', env = {}, answer = () => null, siblings = [{ success: true, seconds: 100 }], lock = false, ...scene } = {}) => {
     rmSync(record, { force: true });
     writeFileSync(record, line('push', '-', { ...first, ...head }) + before, { mode: 0o600 });
-    if (lock) chmodSync(record, 0o400);
     // Each push is a process of its own.
     clearSiblingGovernanceCache();
     clearRecipeKeyCache();
     resetFenceScopeCache();
     const policies = [];
-    const result = fx.run({
+    // With `lock` the record can be read and not written, by any user.
+    const open = fs.openSync, opens = to => { fs.openSync = to; syncBuiltinESMExports(); };
+    if (lock) opens((path, flags, ...rest) => {
+      if (path === record && flags & constants.O_RDWR) throw new Error('the record is locked');
+      return open(path, flags, ...rest);
+    });
+    const running = () => fx.run({
       grade: 'off', evidence: 'reuse', fence: 'on', changed: ['genesis/orchestrator/suite-reads.json'], siblings,
       fenceInventoryAt: () => ({ paths: [], programs: { paths: [], digest: 'same', lookupInventory: true, unresolved: [], unavailable: false },
         bootstrap: { paths: [], digest: 'certified', unresolved: [], unavailable: false } }),
@@ -5333,6 +5339,8 @@ function liveFixture(t) {
         return answer(command, args);
       },
     });
+    let result;
+    try { result = running(); } finally { opens(open); }
     const lines = (existsSync(record) ? readFileSync(record, 'utf8') : 'gone').split('\n').slice(1).filter(Boolean).map(text => parsePushRecord(text).lines[0]).slice(before.split('\n').length - 1);
     // The line that a gate of an armed push leaves when it wrote no other one.
     const done = lines.filter(({ word }) => word === 'done').map(({ project, value }) => [project, value.outcome]);
@@ -5489,7 +5497,7 @@ test('a green the live rule lets in, and each green of a proving push, is writte
   const { push } = liveFixture(t);
   const lost = push({ lock: true });
   assert.deepEqual([lost.reused, lost.gateRuns, lost.words], [false, 1, []], lost.output);
-  assert.match(lost.output, /not reused: its basis is not in the push record \(EACCES/);
+  assert.match(lost.output, /not reused: its basis is not in the push record \(the record is locked/);
   // An ordinary reuse stands without its line, as before.
   assert.equal(push({ lock: true, changed: DOCS }).reused, true);
 

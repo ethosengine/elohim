@@ -684,14 +684,17 @@ test('a red late run closes its closure for a push that is already waiting', asy
 test('a run follows only a judge that has done its work', async t => {
   const fx = contradicted(t, RED);
   writeFileSync(join(fx.dir, 'pgrep'), `#!/bin/sh\n: > ${fx.at('looked')}\nexit 1\n`, { mode: 0o755 });
-  const late = () => cli(fx, 'run', { GATE_CONFLICTS: 'on', PATH: `${fx.dir}:${fx.env.PATH}`, GATE_ENRICH_SAMPLE_TIMEOUT_SECONDS: '1' });
+  const late = extra => cli(fx, 'run', { GATE_CONFLICTS: 'on', PATH: `${fx.dir}:${fx.env.PATH}`, GATE_ENRICH_SAMPLE_TIMEOUT_SECONDS: '1', ...extra });
   // A judge that cannot write its state, and one whose lock another start keeps.
   fx.judge();
   for (const lock of ['late-news.lock', 'late-news-run.lock']) writeFileSync(join(fx.landing, lock), '');
-  chmodSync(fx.landing, 0o555);
-  const failed = await late();
-  chmodSync(fx.landing, 0o755);
-  assert.match(failed.out, /stopped: EACCES/);
+  // The write fails for any user, and the state of the judge before stays readable.
+  writeFileSync(fx.at('full.cjs'), `const fs = require('node:fs'), rename = fs.renameSync;
+fs.renameSync = (from, to) => { if (to.endsWith('late-news.json')) throw new Error('no room'); return rename(from, to); };
+require('node:module').syncBuiltinESMExports();\n`);
+  const failed = await late({ NODE_OPTIONS: `--require=${fx.at('full.cjs')}` });
+  assert.match(failed.out, /stopped: no room/);
+  assert.equal(readState(fx.landing).conflicts[0].owed, true, 'a run is still owed');
   const other = spawn('flock', [join(fx.landing, 'late-news.lock'), 'sleep', '60'], { stdio: 'ignore', detached: true });
   t.after(() => { try { process.kill(-other.pid, 'SIGKILL'); } catch { /* gone */ } });
   await until(() => spawnSync('flock', ['-n', join(fx.landing, 'late-news.lock'), 'true']).status !== 0);
