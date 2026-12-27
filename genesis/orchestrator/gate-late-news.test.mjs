@@ -1,0 +1,473 @@
+// Late news against a throwaway device: a real repository with a forge beside it, a flow log, and a
+// stand-in epr that appends notes, says who is admitted and what is signed, and counts its own calls.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawn, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import {
+  appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { BASIS_MEASURE, conflictKey, MARK_MEASURE, readConflictLog, writeMark } from './gate-conflicts.mjs';
+import { judge, readState, show, startLateNews } from './gate-late-news.mjs';
+
+const SELF = fileURLToPath(new URL('./gate-late-news.mjs', import.meta.url));
+const ROOT = fileURLToPath(new URL('../../', import.meta.url));
+const HOOK = readFileSync(join(ROOT, '.husky/pre-push.bash'), 'utf8');
+const [A, B, OWN] = ['did:key:z6MkAAAAAAAA', 'did:key:z6MkBBBBBBBB', null];
+const X = '1'.repeat(64);
+const DAY = 24 * 3600 * 1000;
+const cidOf = value => `baf${createHash('sha256').update(value).digest('hex').replace(/[0189]/g, digit => 'wxyz'['0189'.indexOf(digit)])}`;
+
+const facts = (more = {}) => ({ device: A, project: 'eprfs', closure: X, commit: 'c'.repeat(40), observedAt: '2026-12-26T10:00:00Z', seconds: 40, success: true, ...more });
+const GREEN = facts();
+const RED = facts({ device: B, success: false });
+/** A verdict as the flow log holds it. */
+function verdict(row, { noteSuccess } = {}) {
+  const slots = ['run:observation', '.', 'reason:verdict', 'measure:gate-verdict@1', 'value:1',
+    ...['project', 'closure', 'commit', 'observedAt', 'seconds', 'success'].map(name => `env:${name}=${row[name]}`),
+    ...(noteSuccess === undefined ? [] : [`env:buildNote=${Buffer.from(JSON.stringify({ body: { success: noteSuccess } })).toString('base64url')}`]),
+    ...(row.device ? [`via:${row.device}`] : [])];
+  return `${JSON.stringify({ cid: cidOf(JSON.stringify(slots)), record: { kind: 'event', classifiedAs: slots } })}\n`;
+}
+
+function device(t) {
+  const dir = mkdtempSync(join(tmpdir(), 'late-news-')), root = join(dir, 'repo');
+  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
+  const git = (...args) => {
+    const said = spawnSync('git', ['-c', 'user.name=F', '-c', 'user.email=f@example.test', '-C', root, ...args], { encoding: 'utf8' });
+    assert.equal(said.status, 0, `${args.join(' ')}: ${said.stderr}`);
+    return said.stdout.trim();
+  };
+  spawnSync('git', ['init', '-q', '--bare', join(dir, 'forge.git')]);
+  spawnSync('git', ['init', '-q', '-b', 'dev', root]);
+  const commit = () => { git('commit', '-q', '--allow-empty', '-m', 'x'); return git('rev-parse', 'HEAD'); };
+  git('remote', 'add', 'origin', join(dir, 'forge.git'));
+  const base = commit();
+  git('push', '-q', 'origin', 'HEAD:dev');
+  for (const made of ['store/bafyr', 'repo/.claude/epr-meta', 'repo/.eprfs/status/participants', 'repo/.git/landing/push-record']) mkdirSync(join(dir, made), { recursive: true });
+  writeFileSync(join(dir, 'store/current.json'), JSON.stringify({ cid: 'bafyr' }));
+  writeFileSync(join(root, '.claude/epr-meta/measures.yaml'), '');
+  const log = join(root, '.eprfs/status/flows.jsonl'), roster = join(root, '.eprfs/status/participants/a.jsonl');
+  writeFileSync(log, '');
+  writeFileSync(roster, '1\n');
+  const at = name => join(dir, name);
+  writeFileSync(at('calls'), '');
+  writeFileSync(at('admitted'), JSON.stringify([A, B]));
+  writeFileSync(at('signed'), '[]');
+  writeFileSync(join(dir, 'store/bafyr/epr'), `#!${process.execPath}
+const fs = require('node:fs'), { createHash } = require('node:crypto');
+const args = process.argv.slice(2), at = name => ${JSON.stringify(dir)} + '/' + name;
+const all = flag => args.flatMap((arg, i) => (arg === flag ? [args[i + 1]] : []));
+fs.appendFileSync(at('calls'), args.slice(0, 2).join(' ') + (args[1] === 'note' ? ' ' + all('--measure')[0] : '') + '\\n');
+if (fs.existsSync(at('fails'))) { console.error('epr: no'); process.exit(1); }
+if (fs.existsSync(at('hold'))) { fs.writeFileSync(at('held'), String(process.pid)); while (fs.existsSync(at('hold'))) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20); }
+if (args[1] === 'status') console.log(JSON.stringify({ device: 'did:key:own', devices: JSON.parse(fs.readFileSync(at('admitted'))).map(device => ({ device })) }));
+if (args[1] === 'verdicts') process.stdout.write(fs.readFileSync(at('signed')));
+if (args[1] === 'note') {
+  const slots = ['run:observation', '.', 'measure:' + all('--measure')[0], ...all('--env').map(pair => 'env:' + pair)];
+  const cid = 'baf' + createHash('sha256').update(JSON.stringify(slots)).digest('hex').replace(/[0189]/g, d => 'wxyz'['0189'.indexOf(d)]);
+  fs.appendFileSync(all('--root')[0] + '/.eprfs/status/flows.jsonl', JSON.stringify({ cid, record: { kind: 'event', classifiedAs: slots } }) + '\\n');
+}
+`, { mode: 0o755 });
+  const env = { PATH: process.env.PATH, HOME: dir, EPR_STORE: join(dir, 'store'), GATE_CONFLICTS: 'shadow' };
+  let clock = 1000;
+  const said = [];
+  const fx = {
+    dir, root, log, roster, env, git, commit, base, at, said, landing: join(root, '.git/landing'),
+    /** The basis of a reuse, as the push record holds it. */
+    basis: (more = {}) => ({ v: 1, rule: 'ordinary', project: 'eprfs', closure: X, commit: base, row: GREEN, attestationId: 'baf',
+      view: { takenAt: clock += 1, devices: { [A]: { seq: 1, root: 'r', foldedAt: 1 } }, unsettled: [], partsUnread: [] }, roster: null, policy: null, ...more }),
+    record: (name, { commit: pushed = base, landed = true, bases = [fx.basis({ commit: pushed })], ageMs = 0 } = {}) => {
+      const path = join(fx.landing, 'push-record', name);
+      writeFileSync(path, [`push - ${JSON.stringify({ v: 1, commit: pushed, ref: 'refs/heads/dev', tip: base, fence: false })}`,
+        ...bases.map(basis => `reused ${basis.project} ${JSON.stringify(basis)}`), ...(landed ? [`landed - ${JSON.stringify({ commit: pushed })}`] : []), ''].join('\n'));
+      if (ageMs) utimesSync(path, new Date(Date.now() - ageMs), new Date(Date.now() - ageMs));
+    },
+    records: () => readdirSync(join(fx.landing, 'push-record')),
+    add: (...lines) => appendFileSync(log, lines.join('')),
+    judge: () => judge({ root, env, say: line => said.push(line) }),
+    show: (held = true) => { const lines = []; show({ root, env, held, say: line => lines.push(line) }); return lines; },
+    calls: name => readFileSync(at('calls'), 'utf8').split('\n').filter(line => line.startsWith(name)).length,
+    read: () => readConflictLog(log),
+  };
+  return fx;
+}
+const words = state => state.conflicts.map(({ word, kind, device: from, owed }) => [word, kind, from, owed]);
+
+test('nothing against a reuse says nothing, and its basis names the devices it never heard', t => {
+  const fx = device(t);
+  fx.add(verdict(GREEN));
+  fx.record('run');
+  const state = fx.judge();
+  assert.deepEqual([state.conflicts, state.reds, state.unsaid, state.closed], [[], [], [], {}]);
+  assert.deepEqual(fx.read().bases.map(({ basis }) => [basis.project, basis.view.neverHeard]), [['eprfs', [B]]]);
+  assert.deepEqual(fx.records(), []);
+  assert.deepEqual(readState(fx.landing), state);
+  assert.deepEqual(fx.show(), []);
+  assert.deepEqual(readdirSync(fx.landing).filter(name => name.startsWith('late-news.json')), ['late-news.json'], 'no draft is left');
+});
+
+test('the same records give the same word and one conflict, in whatever order they came', t => {
+  const orders = [[GREEN, RED], [RED, GREEN]].map(rows => {
+    const fx = device(t);
+    fx.record('run');
+    // One came before the basis was taken in, the other long after. The red was folded twice, with a new note.
+    fx.add(verdict(rows[0]));
+    fx.judge();
+    fx.add(verdict(rows[1]), verdict(RED, { noteSuccess: false }));
+    return fx.judge();
+  });
+  assert.deepEqual(words(orders[0]), [['contradicted', 'red', B, true]]);
+  assert.deepEqual(words(orders[1]), words(orders[0]));
+  assert.deepEqual(orders.map(state => state.conflicts.map(({ key }) => key)), [[conflictKey('red', RED)], [conflictKey('red', RED)]]);
+});
+
+test('a red of this device itself speaks against a reuse too', t => {
+  const fx = device(t);
+  fx.add(verdict(GREEN), verdict(facts({ device: OWN, success: false })), verdict(facts({ device: B, closure: '2'.repeat(64), success: false })));
+  fx.record('run');
+  assert.deepEqual(words(fx.judge()), [['contradicted', 'red', null, true]]);
+  assert.match(fx.show()[0], /a red of this device at c{9} speaks against it/);
+});
+
+test('a signed note that says red counts only when epr has checked it', t => {
+  const fx = device(t);
+  fx.add(verdict(GREEN, { noteSuccess: false }));
+  fx.record('run');
+  assert.deepEqual(words(fx.judge()), [], 'a claim that epr does not confirm');
+  writeFileSync(fx.at('signed'), JSON.stringify([{ ...GREEN, signedBuildRefused: 'signed-red: a note says "FAILED"' }]));
+  assert.deepEqual(words(fx.judge()), [['contradicted', 'signed-red', A, true]]);
+  writeFileSync(fx.at('signed'), 'damaged');
+  const state = fx.judge();
+  assert.deepEqual(state.conflicts, []);
+  assert.match(state.unsaid[0].line, /unknown .* a signed note that says red could not be checked/);
+  const plain = device(t);
+  plain.add(verdict(GREEN));
+  plain.record('run');
+  plain.judge();
+  assert.equal(plain.calls('peer verdicts'), 0, 'nothing to check, so epr is not asked');
+});
+
+test('a device that is no longer admitted withdraws its green, and its red still counts', t => {
+  const fx = device(t);
+  fx.add(verdict(GREEN));
+  fx.record('run');
+  writeFileSync(fx.at('admitted'), JSON.stringify([B]));
+  assert.deepEqual(words(fx.judge()), [['basis withdrawn', 'withdrawn', A, true]]);
+  assert.match(fx.show()[0], /eprfs: basis withdrawn: .* and z6MkAAAA…, which recorded it, is no longer admitted .*shadow: the gate would run once$/);
+  // The green of an admitted device, and a red of the withdrawn one.
+  const other = device(t);
+  other.add(verdict(facts({ device: B })), verdict(facts({ success: false })));
+  other.record('run', { bases: [other.basis({ row: facts({ device: B }) })] });
+  writeFileSync(other.at('admitted'), JSON.stringify([B]));
+  assert.deepEqual(words(other.judge()), [['contradicted', 'red', A, true]]);
+});
+
+test('a record that is not in the log is unknown: one mark, said once in three starts, and no run', t => {
+  const fx = device(t);
+  fx.record('run');
+  const shown = [];
+  for (let start = 0; start < 3; start += 1) { fx.judge(); shown.push(...fx.show()); }
+  assert.equal(shown.length, 1);
+  assert.match(shown[0], /^eprfs: unknown whether the green reused at .* still stands: the record it was reused on is not in the flow log$/);
+  const { marks, bases } = fx.read();
+  assert.deepEqual(marks.map(({ key, outcome, closure }) => [key, outcome, closure]), [[bases[0].cid, 'unknown', null]]);
+  assert.deepEqual(readState(fx.landing).conflicts, []);
+});
+
+test('a line that nobody has read yet is still there after more starts', t => {
+  const fx = device(t);
+  fx.record('run');
+  fx.judge();
+  fx.judge();
+  assert.deepEqual(fx.show(false), [], 'without the lock it is left for the next push');
+  assert.equal(fx.show().length, 1);
+  assert.deepEqual(fx.show(), []);
+});
+
+test('a log that cannot be read is unknown, said once, and what was open stays open', t => {
+  for (const damage of [fx => fx.add('{"cid":'), fx => { rmSync(fx.log); mkdirSync(fx.log); }]) {
+    const fx = device(t);
+    fx.add(verdict(GREEN), verdict(RED));
+    fx.record('run');
+    fx.judge();
+    damage(fx);
+    const shown = [];
+    let state;
+    for (let start = 0; start < 3; start += 1) { state = fx.judge(); shown.push(...fx.show().filter(line => /unknown/.test(line))); }
+    assert.equal(shown.length, 1, shown.join('\n'));
+    assert.deepEqual([state.closed, words(state)], [null, [['contradicted', 'red', B, false]]]);
+    assert.equal(fx.calls(`flow note ${MARK_MEASURE}`), 0, 'epr takes no note into a damaged log');
+  }
+});
+
+test('a push record that a killed agent left is taken in once dev has its commit', t => {
+  const fx = device(t);
+  fx.add(verdict(GREEN));
+  const pushed = fx.commit();
+  fx.record('run', { commit: pushed, landed: false });
+  fx.judge();
+  assert.deepEqual([fx.records(), fx.read().bases], [['run'], []], 'not landed, as far as this device knows');
+  fx.git('push', '-q', 'origin', 'HEAD:dev');
+  fx.judge();
+  assert.deepEqual([fx.records(), fx.read().bases.map(({ basis }) => basis.commit)], [[], [pushed]]);
+});
+
+test('an old push record goes only when a fetch has shown that dev lacks its commit', t => {
+  const fx = device(t), forge = join(fx.dir, 'forge.git');
+  fx.add(verdict(GREEN));
+  const pushed = fx.commit();
+  // It landed, and this device has not seen it: its origin/dev is old.
+  spawnSync('git', ['-C', fx.root, 'push', '-q', forge, 'HEAD:dev']);
+  fx.record('landed', { commit: pushed, landed: false, ageMs: 2 * DAY });
+  fx.git('checkout', '-q', '-b', 'other', fx.base);
+  const never = spawnSync('git', ['-c', 'user.name=F', '-c', 'user.email=f@example.test', '-C', fx.root, 'commit', '-q', '--allow-empty', '-m', 'never'], { encoding: 'utf8' });
+  assert.equal(never.status, 0, never.stderr);
+  fx.record('never', { commit: fx.git('rev-parse', 'HEAD'), landed: false, ageMs: 2 * DAY });
+  fx.git('remote', 'set-url', 'origin', join(fx.dir, 'away.git'));
+  fx.judge();
+  assert.deepEqual([fx.records().sort(), fx.read().bases], [['landed', 'never'], []], 'offline: both are kept');
+  fx.git('remote', 'set-url', 'origin', forge);
+  writeFileSync(join(fx.root, '.git/FETCH_HEAD'), 'a push reads this\n');
+  fx.judge();
+  assert.deepEqual([fx.records(), fx.read().bases.map(({ basis }) => basis.commit)], [[], [pushed]]);
+  assert.equal(readFileSync(join(fx.root, '.git/FETCH_HEAD'), 'utf8'), 'a push reads this\n');
+});
+
+test('a young push record that is not on dev asks the forge nothing', t => {
+  const fx = device(t);
+  fx.git('remote', 'set-url', 'origin', join(fx.dir, 'away.git'));
+  fx.record('run', { commit: fx.commit(), landed: false });
+  const spawned = [];
+  judge({ root: fx.root, env: fx.env, say: () => {}, spawn: (command, args, options) => { spawned.push(args); return spawnSync(command, args, options); } });
+  assert.equal(spawned.some(args => args.includes('fetch')), false);
+  assert.deepEqual(fx.records(), ['run']);
+});
+
+test('a basis that could not be written keeps its record for the next start', t => {
+  const fx = device(t);
+  fx.add(verdict(GREEN));
+  fx.record('run');
+  writeFileSync(fx.at('fails'), '');
+  fx.judge();
+  assert.deepEqual(fx.records(), ['run']);
+  assert.match(fx.said.join('\n'), /the basis of eprfs could not be written: epr: no/);
+  rmSync(fx.at('fails'));
+  fx.judge();
+  assert.deepEqual([fx.records(), fx.read().bases.length], [[], 1]);
+});
+
+test('200 old bases and a changed roster: admission is read once, one basis a project is judged, and none is read again', t => {
+  const fx = device(t);
+  // The old ones stand on closures that a red speaks against. Only the newest of each project is open.
+  const old = '3'.repeat(64);
+  const basisLine = basis => `${JSON.stringify({ cid: cidOf(JSON.stringify(basis)), record: { classifiedAs: ['run:observation', '.', `measure:${BASIS_MEASURE}`, `env:basis=${JSON.stringify(basis)}`] } })}\n`;
+  const newest = ['eprfs', 'epr'].map(project => fx.basis({ project, closure: X, row: facts({ project }) }));
+  newest.forEach(basis => { basis.view.takenAt = 1e6; });
+  fx.add(verdict(facts({ project: 'eprfs' })), verdict(facts({ project: 'epr' })), verdict(facts({ closure: old, success: false })));
+  fx.add(...newest.map(basisLine), ...Array.from({ length: 200 }, (_, n) => basisLine(fx.basis({ project: n % 2 ? 'eprfs' : 'epr', closure: old, row: facts({ closure: old }) }))));
+  const before = fx.judge();
+  assert.deepEqual([before.conflicts, before.unsaid, fx.calls('peer status')], [[], [], 1]);
+  fx.judge();
+  assert.equal(fx.calls('peer status'), 1, 'the same roster is not asked about again');
+  appendFileSync(fx.roster, '2\n');
+  writeFileSync(fx.at('admitted'), JSON.stringify([B]));
+  assert.deepEqual(fx.judge().conflicts.map(({ project }) => project).sort(), ['epr', 'eprfs']);
+  assert.equal(fx.calls('peer status'), 2);
+  assert.equal(fx.judge().conflicts.length, 2);
+  assert.equal(fx.calls('peer status'), 2);
+});
+
+test('a basis that is taken in after another start judged the new roster is held against its devices too', t => {
+  const fx = device(t);
+  fx.add(verdict(GREEN), verdict(facts({ project: 'epr', device: B })));
+  fx.record('first', { bases: [fx.basis({ project: 'epr', row: facts({ project: 'epr', device: B }) })] });
+  writeFileSync(fx.at('admitted'), JSON.stringify([B]));
+  assert.deepEqual(words(fx.judge()), []);
+  fx.record('second');
+  assert.deepEqual(words(fx.judge()), [['basis withdrawn', 'withdrawn', A, true]]);
+  assert.equal(fx.calls('peer status'), 1);
+});
+
+test('admission that cannot be read is unknown, never admitted and never withdrawn, and is asked again', t => {
+  const fx = device(t);
+  fx.add(verdict(GREEN));
+  fx.record('run');
+  writeFileSync(fx.at('admitted'), 'damaged');
+  const state = fx.judge();
+  assert.deepEqual([state.conflicts, state.roster, fx.read().bases[0].basis.view.neverHeard], [[], null, null]);
+  assert.match(fx.show()[0], /the admitted devices could not be read$/);
+  assert.equal(fx.calls('peer status'), 1, 'once in a start');
+  writeFileSync(fx.at('admitted'), JSON.stringify([B]));
+  assert.deepEqual(words(fx.judge()), [['basis withdrawn', 'withdrawn', A, true]]);
+});
+
+test('an answered conflict is not open, a red answer is shown until a newer green takes its place, and the closure stays closed', t => {
+  const fx = device(t), key = conflictKey('red', RED), Y = '2'.repeat(64);
+  fx.add(verdict(GREEN), verdict(RED));
+  fx.record('run');
+  fx.judge();
+  const mark = (outcome, closure, runId) => assert.deepEqual(writeMark({ key, outcome, closure, commit: fx.base, runId }, { root: fx.root, env: fx.env }), { ok: true });
+  mark('red', Y, 'r1');
+  let state = fx.judge();
+  assert.deepEqual([state.conflicts, state.closed, state.reds], [[], { [Y]: [key] }, [{ key, closure: Y, project: 'eprfs', commit: fx.base, runId: 'r1' }]]);
+  for (let push = 0; push < 2; push += 1) assert.match(fx.show().join('\n'), /^eprfs: the late run was red for closure 2{12} at/);
+  mark('superseded', X, 'r2');
+  state = fx.judge();
+  assert.deepEqual([state.reds, state.closed, fx.show()], [[], { [Y]: [key] }, []]);
+});
+
+test('an open conflict is printed at each push until it is answered', t => {
+  const fx = device(t);
+  fx.add(verdict(GREEN), verdict(RED));
+  fx.record('run');
+  fx.judge();
+  const run = mode => spawnSync(process.execPath, [SELF, 'show', '--root', fx.root], { env: { ...fx.env, GATE_CONFLICTS: mode }, encoding: 'utf8' });
+  for (let push = 0; push < 2; push += 1) {
+    const said = run('shadow');
+    assert.deepEqual([said.status, said.stderr], [0, '']);
+    assert.match(said.stdout, /^\[late-news\] eprfs: contradicted: a green was reused for closure 1{12}, and a red of z6MkBBBB… at c{9} speaks against it \(conflict [0-9a-f]{12}\); shadow: the gate would run once\n$/);
+  }
+  assert.match(run('on').stdout, /; one run is owed\n$/);
+  assert.equal(run('off').stdout, '');
+  writeFileSync(join(fx.landing, 'late-news.json'), '{"v":1');
+  assert.deepEqual([run('on').status, run('on').stdout], [0, ''], 'a damaged state is no state, and the next judge makes a new one');
+});
+
+const cli = (fx, verb, extra = {}) => new Promise(done => {
+  const child = spawn(process.execPath, [SELF, verb, '--root', fx.root], { env: { ...fx.env, ...extra }, stdio: ['ignore', 'pipe', 'pipe'] });
+  let out = '';
+  for (const stream of [child.stdout, child.stderr]) stream.on('data', chunk => { out += chunk; });
+  child.on('close', status => done({ status, out }));
+});
+async function until(what, ms = 15_000) {
+  for (const end = Date.now() + ms; !what();) {
+    assert.ok(Date.now() < end, `not in time: ${what}`);
+    await new Promise(done => setTimeout(done, 20));
+  }
+}
+
+test('of two starts at once the second waits, a killed owner frees the lock, and a run does not hold up a judge', async t => {
+  const fx = device(t);
+  fx.add(verdict(GREEN), verdict(RED));
+  fx.record('run');
+  writeFileSync(fx.at('hold'), '');
+  const first = cli(fx, 'judge');
+  await until(() => existsSync(fx.at('held')));
+  const second = await cli(fx, 'judge');
+  assert.deepEqual([second.status, second.out], [0, '[late-news] another start is at work; what this one would take in is taken in by the next\n']);
+  assert.deepEqual(fx.records(), ['run']);
+  // The kernel gives the lock back when flock, its only holder, dies.
+  const owner = spawnSync('pgrep', ['-f', `^flock .*${join(fx.landing, 'late-news.lock')}`], { encoding: 'utf8' }).stdout.trim().split('\n').map(Number);
+  assert.equal(owner.length, 1, 'one flock of this device is at work');
+  process.kill(owner[0], 'SIGKILL');
+  await until(() => spawnSync('flock', ['-n', join(fx.landing, 'late-news.lock'), 'true']).status === 0);
+  rmSync(fx.at('hold'));
+  await first;
+  // The lock of a run that lasts is another file.
+  const run = spawn('flock', ['-o', join(fx.landing, 'late-news-run.lock'), 'sleep', '30'], { stdio: 'ignore' });
+  t.after(() => run.kill());
+  const third = await cli(fx, 'judge');
+  assert.match(third.out, /judged: 1 open conflict/);
+  assert.equal(third.status, 0);
+});
+
+test('without flock a judge says so and works, and nothing makes a start fail', async t => {
+  const fx = device(t), bin = fx.at('bin');
+  mkdirSync(bin);
+  writeFileSync(join(bin, 'git'), `#!/bin/sh\nexec ${spawnSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim()} "$@"\n`);
+  chmodSync(join(bin, 'git'), 0o755);
+  fx.add(verdict(GREEN));
+  fx.record('run');
+  const said = await cli(fx, 'judge', { PATH: bin });
+  assert.match(said.out, /^\[late-news\] no `flock` on this device: judged without a lock\n[^]*judged: 0 open/);
+  for (const verb of ['judge', 'show', 'start', 'other']) {
+    const nowhere = spawnSync(process.execPath, [SELF, verb, '--root', '/nonexistent'], { env: fx.env, encoding: 'utf8' });
+    assert.equal(nowhere.status, 0);
+    assert.match(nowhere.stdout, /^\[late-news\] (stopped|not started): .*\n$/);
+  }
+});
+
+test('start returns at once and judges in a process that has nothing of the push, and off starts nothing', async t => {
+  const fx = device(t);
+  fx.add(verdict(GREEN));
+  fx.record('run');
+  const off = [];
+  for (const mode of ['off', undefined]) startLateNews({ root: fx.root, env: { ...fx.env, GATE_CONFLICTS: mode }, spawn: () => off.push(mode), write: line => off.push(line) });
+  assert.deepEqual([off, existsSync(join(fx.landing, 'late-news.log'))], [[], false]);
+  const seen = [];
+  startLateNews({ root: fx.root, env: { ...fx.env, GIT_DIR: '/x', GATE_PUSH_RECORD: '/y', GATE_LIVE_RUN: '/z' }, spawn: (command, args, options) => { seen.push(args.slice(1), options); return { unref() {} }; } });
+  assert.deepEqual(seen[0], ['judge', '--root', fx.root]);
+  assert.deepEqual([seen[1].detached, seen[1].env], [true, fx.env]);
+  const said = spawnSync(process.execPath, [SELF, 'start', '--root', fx.root], { env: fx.env, encoding: 'utf8' });
+  assert.deepEqual([said.status, said.stdout, said.stderr], [0, '', '']);
+  await until(() => existsSync(join(fx.landing, 'late-news.log')) && /judged: 0 open/.test(readFileSync(join(fx.landing, 'late-news.log'), 'utf8')));
+});
+
+// ── The hook ─────────────────────────────────────────────────────────────────────────────────
+function slice(from, to) {
+  const at = HOOK.indexOf(from), end = HOOK.indexOf(to, at);
+  assert.ok(at >= 0 && end > at, `the hook has ${from} .. ${to}`);
+  return HOOK.slice(at, end);
+}
+const START = slice('late_news_start() {', '\n# After a landing on dev');
+const BLOCK = slice('# ── Late news ──', '# ── Late news: end ──');
+
+/** The hook's block with a stand-in for this file that writes down its arguments, then the hook's exit. */
+function hook(t, { mode, done = '', body = '', file = true }) {
+  const root = mkdtempSync(join(tmpdir(), 'late-news-hook-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  mkdirSync(join(root, 'genesis/orchestrator'), { recursive: true });
+  if (file) {
+    writeFileSync(join(root, 'genesis/orchestrator/gate-late-news.mjs'), `import { appendFileSync } from 'node:fs';
+appendFileSync('calls', process.argv[2] + ' ' + (process.env.ELOHIM_SESSION_ID ?? '-') + '\\n');\n${body}`);
+  }
+  const begun = Date.now();
+  const said = spawnSync('bash', ['-c', `set -euo pipefail
+HOOK_WORK_TREE=${root}; HOOK_ON_EXIT=first; first() { :; }; PHASE_L_DONE=
+${START}
+${BLOCK}
+PHASE_L_DONE=${done}
+for handler in $HOOK_ON_EXIT; do "$handler"; done
+echo "end $HOOK_ON_EXIT"`], { cwd: root, encoding: 'utf8', env: { PATH: process.env.PATH, HOME: root, ELOHIM_SESSION_ID: 's', ...(mode ? { GATE_CONFLICTS: mode } : {}) } });
+  const calls = join(root, 'calls');
+  return { status: said.status, stdout: said.stdout, stderr: said.stderr, ms: Date.now() - begun, calls: existsSync(calls) ? readFileSync(calls, 'utf8').trim().split('\n') : [] };
+}
+
+test('the hook shows what is open first and starts late news when it ends without a landing agent', t => {
+  const kept = hook(t, { mode: 'shadow', done: 'kept', body: "console.log('[late-news] x');" });
+  assert.deepEqual([kept.status, kept.calls, kept.stdout], [0, ['show s', 'start s'], 'end first late_news_on_exit\n']);
+  assert.match(kept.stderr, /^\[late-news\] x\n/);
+  assert.deepEqual(hook(t, { mode: 'on', done: 'handed' }).calls, ['show s'], 'the landing agent does it after the landing');
+  assert.deepEqual(hook(t, { mode: 'on', done: 'refused' }).calls, ['show s', 'start s']);
+  for (const mode of [undefined, 'off']) {
+    const off = hook(t, { mode });
+    assert.deepEqual([off.status, off.calls, off.stdout, off.stderr], [0, [], 'end first\n', '']);
+  }
+  const older = hook(t, { mode: 'on', file: false });
+  assert.deepEqual([older.status, older.calls, older.stderr], [0, [], ''], 'a checkout that has no late news yet');
+});
+
+test('late news that fails or hangs does not stop a push', t => {
+  assert.equal(hook(t, { mode: 'on', body: 'process.exit(3);' }).status, 0);
+  const hung = hook(t, { mode: 'on', done: 'handed', body: "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000);" });
+  assert.equal(hung.status, 0);
+  assert.ok(hung.ms < 20_000, `${hung.ms} ms`);
+});
+
+test('a landing under a lease that the session keeps is written into the push record, and late news follows', t => {
+  const root = mkdtempSync(join(tmpdir(), 'late-news-kept-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const record = join(root, 'record');
+  writeFileSync(record, 'push - {}\n');
+  const said = spawnSync('bash', ['-c', `set -uo pipefail
+${slice('phase_l_push_record_after() {', '\n# GATE_CONFLICTS=shadow|on: what')}
+${slice('phase_l_observe_kept_intent() {', '\nphase_l_handoff() {')}
+phase_l_agent_bound() { echo 1; }; phase_l_agent_read_remote() { PHASE_L_REMOTE_SHA=x; }; phase_l_agent_landed() { :; }
+phase_l_record_landed_intent() { :; }; phase_l_reexec_after() { echo reexec; }; phase_l_keep_tip() { echo keep; }; late_news_start() { echo news; cat "$GATE_PUSH_RECORD"; }
+PHASE_L_PUSH_PID=; phase_l_observe_kept_intent`], { encoding: 'utf8', env: { PATH: process.env.PATH, LIVE_DEV_SHA: 'abc', GATE_PUSH_RECORD: record } });
+  assert.equal(said.stdout, 'reexec\nnews\npush - {}\nlanded - {"commit":"abc"}\nkeep\n', said.stderr);
+});

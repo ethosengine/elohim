@@ -246,6 +246,24 @@ marker are in the ledger only.
 **Its own state.** The reading runs with its own recipe caches and its own budgets, and the live ones are put
 back after it. What it reads, cuts or spends is not there for a later gate's decision.
 
+## Late news about a reused green
+
+A record that speaks against a reused green can reach this device after the push. `GATE_CONFLICTS=shadow` or `on`
+compares it with what the push knew. The default is `off`, which writes, prints and starts nothing.
+
+- During a push of dev, each gate that reuses a sibling's green writes what it knew into
+  `<shared Git folder>/landing/push-record/<run>`: the record, the closure, and what was folded of each sibling. An old
+  view refuses nothing.
+- After the landing, `gate-late-news.mjs judge` turns that into a local note, `gate-reuse-basis@1`, and compares the
+  newest one of each gate project with the flow log. It also starts when a push or a gate run by hand has ended.
+- Each reuse gets one word. Silence: nothing speaks against it. `contradicted`: there is a red for the closure, or a
+  signed note that says red and that epr has checked. `basis withdrawn`: the device that recorded the green is no longer
+  admitted. `unknown`: the record is gone or a read failed, which is said once.
+- The next push prints what is open. By hand: `GATE_CONFLICTS=shadow node genesis/orchestrator/gate-late-news.mjs show`.
+  The last start's own words are in `landing/late-news.log`.
+
+It undoes no landing, runs no gate and changes no reuse.
+
 ## Advisory implementation, 20 December
 
 The steward authorized shadow observation through the existing native admission

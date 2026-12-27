@@ -42,6 +42,7 @@ import { installedRelease, readFenceAnswer } from './gate-fence-answer.mjs';
 import {
   appendPushRecord, basisClock, conflictsMode, oldDevices, peerView, POOL_POLICY, PUSH_RECORD_ENV, reuseBasis, rosterDigest,
 } from './gate-push-record.mjs';
+import { landingDir, newsLines, readState, startLateNews } from './gate-late-news.mjs';
 import { sponsoredReceipt, jenkinsLine, jenkinsShadowMode } from './gate-jenkins-shadow.mjs';
 import { readCommitNote } from './scripts/brit-attest.mjs';
 import { CLAIMED_EXIT_CODE, runAttested, withoutFenceHandover } from './gate-attest.mjs';
@@ -2722,8 +2723,13 @@ export function runProject(project, printOnly, namesOnly, {
     if (command === 'git' && args[0] === 'merge-base' && !liveBases.has(args.join(' '))) liveBases.set(args.join(' '), answer);
     return answer;
   };
+  const conflicts = conflictsMode(env);
+  if (conflicts !== 'off') {
+    try { for (const line of newsLines(readState(landingDir(root, spawn)), { mode: conflicts, project: project.name })) write(`[late-news] ${line}\n`); }
+    catch { /* no shared Git folder, no late news */ }
+  }
   // The hook's record of this push (gate-push-record.mjs): what a sibling's green was reused on.
-  const pushRecord = conflictsMode(env) === 'off' ? null : env[PUSH_RECORD_ENV] || null;
+  const pushRecord = conflicts === 'off' ? null : env[PUSH_RECORD_ENV] || null;
   let known = null;
   const decision = decideReuse(project, evidence, reuseContext, {
     root, env, spawn: fenceScopeOn ? observeReader : spawn, carryAdmit, admitSibling, admitOwn, expectDerivation,
@@ -3828,6 +3834,7 @@ if (isMain) {
   if (ownRun) {
     closeRun(ownRun, refused ? 'interrupted' : (failed ? 'failed' : 'passed'));
     for (const line of formatHarvest(harvest({ root: ROOT, last: 10 }))) process.stdout.write(`${line}\n`);
+    startLateNews({ root: ROOT });
   }
   // Let Node drain stdout/stderr before ending. The recipe's inherited stdout is unbuffered, while
   // the runner's own NOT RUN / gate heading can otherwise be lost when capture uses a pipe.

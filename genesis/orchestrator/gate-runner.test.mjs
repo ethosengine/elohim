@@ -5291,3 +5291,16 @@ test('a gate that reuses a sibling green writes down what it knew before it says
   const off = push({ GATE_CONFLICTS: 'off' });
   assert.deepEqual([off.lines, off.output, off.calls], [[], plain.output, run({ ...scene, env: { HOME: root } }).calls]);
 });
+
+test('a gate says what is open against a reuse of its own project, and only when that is switched on', t => {
+  const { run, root } = gradeFixture(t);
+  mkdirSync(resolve(root, '.git/landing'), { recursive: true });
+  const conflict = project => ({ key: 'k'.repeat(64), word: 'contradicted', kind: 'red', project, closure: '1'.repeat(64), device: null, commit: 'c'.repeat(40), owed: true });
+  writeFileSync(resolve(root, '.git/landing/late-news.json'),
+    JSON.stringify({ v: 1, closed: {}, conflicts: [conflict('fixture'), conflict('other')], reds: [], unsaid: [], said: [], roster: null }));
+  const scene = { grade: 'off', evidence: 'reuse', siblings: [{ success: true }] };
+  const news = run({ ...scene, env: { GATE_CONFLICTS: 'shadow' } }), off = run(scene);
+  assert.deepEqual(news.output.match(/^\[late-news\] .*?:/gm), ['[late-news] fixture:']);
+  assert.doesNotMatch(off.output, /late-news/);
+  assert.deepEqual([news.status, news.reused], [off.status, off.reused]);
+});

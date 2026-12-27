@@ -13,7 +13,8 @@
 // The hook reads the first two words and never the JSON. A push that the hook ends itself leaves no
 // file; the others are taken in and removed by gate-late-news.mjs.
 //
-// Nothing here decides a gate, and an ordinary reuse stands also when its line cannot be written.
+// It is scratch of one push on this device. The record is the note that a basis becomes once the push has
+// landed, and epr writes that. Nothing here decides a gate, and an ordinary reuse stands also when its line cannot be written.
 
 import { createHash } from 'node:crypto';
 import { closeSync, constants, fstatSync, openSync, readdirSync, readSync, writeSync } from 'node:fs';
