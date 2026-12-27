@@ -24,7 +24,11 @@ part may move, the steward answered: "If it's a good idea, yes not forget to get
 we capture what work's in flight on that so it's easy to pick back up and finish when' all it's prereqs
 are complete." And then: "but yes we can defer it for now."
 
-On 2026-12-23 piece B is on dev. Piece A is built and in review, and finishes inside the epic. Pieces S and C to G wait.
+On 2026-12-26 it came back into the epic. Pieces A and B are on dev; C, D and E are written as a shadow and
+wait for their first compile in the real crate. S, F and G need the rulings below. The steward's words that day:
+"keep the finished work on it's branch, not worth it now, but do what you need to do and come back
+to it, anytime yo uget stuck waiting.. eventually the cost of finishing it is going to be cheaper
+than not, and that's what we want to do deliver completion of this epic."
 
 ## Words
 
@@ -74,6 +78,10 @@ This is an upper limit. It compares the times at which the runs were recorded, n
 the paying device, and it counts every paid run in a landing's range, not only the hook's. An earlier count of 5 in
 77 was too low: it read a history in which one fetch covered several landings.
 
+Counted again on Shem on 2026-12-26, to 8b030d3cb: 319 moves, 164 of them governance, 136 with a shared-judge
+path. The per-gate half: 12 landings, 48 minutes. The crossing half: 16 landings, 264 minutes. Since
+2026-12-23 alone: 26 moves, 20 governance, 17 shared judge; per-gate none, crossing 3 landings and 4 minutes.
+
 ## Rulings that stand
 
 Questions 1 to 6, 8 and 9 of the design were ruled on 2026-12-18; read them there. In short: a change to
@@ -94,17 +102,27 @@ that gate; under crossing code only a signed, typed row counts; the hook belongs
   before CD-fence-scope has its ten shadow landings. Proposal: allow it for that one push, with every
   reused check also run in full and compared.
 
+**The six rulings a live rule needs.** Both peer sessions agreed with each recommendation on 2026-12-26.
+
+1. Question 7: the native check is its own command, `epr flow gate-fence`.
+2. A gate's own machinery is only the programs its recipe runs (piece S).
+3. Files that verify signatures and grants are held as strictly as the shared judge.
+4. S1: a signed build note counts for crossing changes only if its key belongs to the one rostered device
+   that made the row.
+5. A green row beside a red signed note is a warning only.
+6. One proving push, with every reused gate also run in full, and not before the new count.
+
 ## The pieces, in order
 
-| # | Piece | Kind | State on 2026-12-23 |
+| # | Piece | Kind | State on 2026-12-26 |
 |---|---|---|---|
-| A | The shadow follows the ruled table (table version 2, all recorded fields) | JavaScript | built by ThinkPad: `self/tp-fence-a`, e126dc09e, after eleven outside review rounds; with Ethosengine for its review and a second count. What the shadow does not cover is listed in `genesis/orchestrator/ci-fence-scope.md` |
+| A | The shadow follows the ruled table (table version 2, all recorded fields) | JavaScript | on dev. What the shadow does not cover is listed in `genesis/orchestrator/ci-fence-scope.md` |
 | B | Today's fence tightened: hook, `push-changed-files.sh` and the fence table join the list; a checkout that replaces or grafts commits refuses a sibling's green; the push's real destination is used | JavaScript | on dev since 2026-12-23, 7db4d7aa7 |
-| S | Separate "kept in the inventory that certifies a carried run" from "this gate really runs this file" | JavaScript | the shadow does it (piece A); the live per-gate check needs the same exception, to be made with E |
-| C | A test that every admission passes the fence; a ledger check that names a governance landing without a fence row | JavaScript | not started |
-| D | The native verb: reads table, judge set, crossing set and range from Git objects at the destination, and the reader's release | Rust | not started |
-| E | The runner requires that answer; still shadow | JavaScript | not started; needs D on both devices |
-| F | Crossing code: drop unsigned rows, bind signed ones | JavaScript, perhaps Rust | not started; needs F1r-long-gates and S1 |
+| S | Separate "kept in the inventory that certifies a carried run" from "this gate really runs this file" | JavaScript | the shadow does it (piece A); the live per-gate check needs the same exception, which waits for ruling 2 |
+| C | A test that every admission passes the fence; a ledger check that names a governance landing without a fence row | JavaScript | written, `gate-fence-count.mjs`; on the branch with D and E |
+| D | The native verb: reads table, judge set, crossing set and range from Git objects at the destination, and the reader's release | Rust | written, `epr-cli/src/flow/gate_fence.rs`; tested in a throwaway crate, not yet compiled in the real one |
+| E | The runner requires that answer; still shadow | JavaScript | written, `gate-fence-ask.mjs` and `gate-fence-answer.mjs`; reads `unobserved` until each device runs an epr with D |
+| F | Crossing code: drop unsigned rows, bind signed ones | JavaScript, perhaps Rust | not started; needs ruling 4 |
 | G | The proving push; the ten landings belong to station CD-fence-scope | none | not started |
 
 **S is the piece that is easy to miss.** `gate-bootstrap-inventory.mjs` selects every path on the governance
@@ -126,6 +144,8 @@ file, not an invented one. No path may leave both sets.
 - A refused typed row must not fall through to an old unsigned one.
 - The ledger's reading row refuses unknown fields (`epr-cli/src/flow/reading.rs`), so new fields need a
   reader first.
+- The checkout is looked at once, when the hook asks. Before any `on`, a second ask after the last gate must
+  show that no judge file changed on disk in between.
 - Every piece changes judge code and pays full gates. Land them together, apart from other work.
 
 Tests: section 7 of the design, and one for each line above.
