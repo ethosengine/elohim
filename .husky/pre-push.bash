@@ -1062,6 +1062,13 @@ phase_l_reexec_after() { # settle result
   return 0
 }
 
+# The push record (Push record, below) of a push that landed on dev says so: `brit push` leaves the local
+# origin/dev where it was. The file is never made here: a push that ended has none.
+phase_l_push_record_after() { # settle result
+  [ "$1" = landed ] && [ "$PHASE_L_TARGET" = dev ] && [ -f "${GATE_PUSH_RECORD:-}" ] || return 0
+  printf 'landed - {"commit":"%s"}\n' "$PHASE_L_SHA" >>"$GATE_PUSH_RECORD" || true
+}
+
 # After a landing on dev: this device's epr reads the forge and keeps its tip, for a landing on a day when the forge
 # gives no answer (`epr flow landing move --forge-away`). epr alone writes it down. It gives each of its steps a time
 # and ends what it started, so the time here is longer: it is for an epr that hangs, whose git could outlive it.
@@ -1097,6 +1104,7 @@ phase_l_agent_end() { # what happened, optional confirmed landing; runs once
   printf '%s %s held=%ss released=%s\n' "$(phase_l_rfc3339 "$released_at")" "$1" \
     "$held_s" "$released"
   phase_l_reexec_after "${2:-}"
+  phase_l_push_record_after "${2:-}"
   # Before a hand-over the hook still reads the verdict from this directory and removes it itself.
   [ -z "$PHASE_L_SHA" ] || rm -rf "$PHASE_L_AGENT_DIR"
   [ -z "$PHASE_L_WATCHDOG" ] || kill "$PHASE_L_WATCHDOG" 2>/dev/null
@@ -1671,6 +1679,7 @@ phase_l_observe_kept_intent() {
     if phase_l_agent_read_remote "$tries" && phase_l_agent_landed "$PHASE_L_REMOTE_SHA"; then
       phase_l_record_landed_intent
       phase_l_reexec_after landed
+      phase_l_push_record_after landed
       phase_l_keep_tip landed
       return
     fi
@@ -3017,6 +3026,30 @@ if [ "${GATE_FENCE_SCOPE:-shadow}" != off ] && [ -n "$PROJECTS" ] && [ -f genesi
   fi
 fi
 # ── Fence: end ───────────────────────────────────────────────────
+
+# ── Push record ──────────────────────────────────────────────────
+# GATE_CONFLICTS=off|shadow|on (default off: no file, nothing started). For a push of dev each gate that
+# reuses a sibling's green writes down here what it knew then (gate-push-record.mjs), and after the landing
+# late news is compared with it. A push that this hook ends leaves no file.
+unset -v GATE_PUSH_RECORD
+case "${GATE_CONFLICTS:-off}" in
+  shadow | on)
+    if [ -n "$LIVE_DEV_SHA" ] && [ -n "$PROJECTS" ]; then
+      gate_remove_push_record() { [ "${HOOK_EXIT_RC:-1}" -eq 0 ] || rm -f -- "$GATE_PUSH_RECORD"; }
+      GATE_PUSH_RECORD="$(git rev-parse --path-format=absolute --git-common-dir)/landing/push-record/$GATE_READING_RUN_ID"
+      if mkdir -p "${GATE_PUSH_RECORD%/*}" 2>/dev/null &&
+        printf 'push - {"v":1,"commit":"%s","ref":"refs/heads/dev","tip":"%s","fence":false}\n' \
+          "$LIVE_DEV_SHA" "$LIVE_DEV_BASE" 2>/dev/null >"$GATE_PUSH_RECORD"; then
+        HOOK_ON_EXIT="$HOOK_ON_EXIT gate_remove_push_record"
+        export GATE_PUSH_RECORD
+      else
+        unset -v GATE_PUSH_RECORD
+        echo "[pre-push] push record: it could not be made, so late news will not reach the greens reused by this push" >&2
+      fi
+    fi
+    ;;
+esac
+# ── Push record: end ─────────────────────────────────────────────
 
 # ── Humans/Presences Schema Validation + Freshness ───────────────
 #

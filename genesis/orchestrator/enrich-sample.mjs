@@ -248,8 +248,9 @@ export async function runEnrichSample(options, {
     const resultPath = join(scratchPath, 'gate-result.jsonl');
     const gateStarted = clock();
     const gateEnv = { ...env };
-    // A sample is never a push: it offers no landing candidate of its own.
+    // A sample is never a push: it offers no landing candidate of its own and writes in no push's record.
     delete gateEnv.GATE_REEXEC_CANDIDATES;
+    delete gateEnv.GATE_PUSH_RECORD;
     const gate = run(SAMPLE_NICE[0], [...SAMPLE_NICE.slice(1), 'just', 'gate', project], {
       cwd: samplePath,
       env: {

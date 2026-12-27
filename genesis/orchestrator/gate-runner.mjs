@@ -39,6 +39,9 @@ import {
   fenceScopeLine, fenceScopeMode, pushFenceReading, fenceScopeStep, signedBuildBinding, signedBuildRefusal, unobservedFence, cutAsBudget, withoutPaths,
 } from './gate-fence-scope.mjs';
 import { installedRelease, readFenceAnswer } from './gate-fence-answer.mjs';
+import {
+  appendPushRecord, basisClock, conflictsMode, oldDevices, peerView, POOL_POLICY, PUSH_RECORD_ENV, reuseBasis, rosterDigest,
+} from './gate-push-record.mjs';
 import { sponsoredReceipt, jenkinsLine, jenkinsShadowMode } from './gate-jenkins-shadow.mjs';
 import { readCommitNote } from './scripts/brit-attest.mjs';
 import { CLAIMED_EXIT_CODE, runAttested, withoutFenceHandover } from './gate-attest.mjs';
@@ -278,15 +281,22 @@ export function nodeVersionNote(material, root = ROOT) {
  * answer admits; anything else, a throw included, runs the gate. A print-only path is asked only
  * when its asker is given, and returns the decision it would have returned without it. `off` asks
  * nothing.
+ *
+ * `observeView`, when given, gets this device's view of its siblings, read just before their rows are asked for.
  */
 export function decideReuse(project, evidence, reuseContext, {
   root = ROOT, env = process.env, spawn = spawnSync, observe = null, observeRows = null,
   carryAdmit = carryAdmitMode(env), admitSibling = null, admitOwn = null, expectDerivation = null,
+  observeView = null,
 } = {}) {
   let candidates = [];
   let unread = null;
   let governance = { changed: false };
   if (reuseContext.mode === 'reuse' && reuseContext.enabled && reuseContext.selfId && evidence.key) {
+    if (observeView) {
+      const view = peerView({ env });
+      observeView({ view, rowsAskedAt: basisClock() });
+    }
     const read = siblingVerdicts(project, evidence.key, { root, env, spawn });
     candidates = read.candidates;
     unread = siblingAnswerRefusal(read);
@@ -2712,6 +2722,9 @@ export function runProject(project, printOnly, namesOnly, {
     if (command === 'git' && args[0] === 'merge-base' && !liveBases.has(args.join(' '))) liveBases.set(args.join(' '), answer);
     return answer;
   };
+  // The hook's record of this push (gate-push-record.mjs): what a sibling's green was reused on.
+  const pushRecord = conflictsMode(env) === 'off' ? null : env[PUSH_RECORD_ENV] || null;
+  let known = null;
   const decision = decideReuse(project, evidence, reuseContext, {
     root, env, spawn: fenceScopeOn ? observeReader : spawn, carryAdmit, admitSibling, admitOwn, expectDerivation,
     observe: read => {
@@ -2719,6 +2732,7 @@ export function runProject(project, printOnly, namesOnly, {
       if (gradeOn || fenceScopeOn) observedSiblings = read;
     },
     observeRows: fenceScopeOn ? rows => { freshRows = rows; } : null,
+    observeView: pushRecord ? seen => { known = seen; } : null,
   });
   // A green row whose signed note says red. Anyone who relays the row can sign such a note, so this
   // is a warning that names the signing key, not proof. It changes nothing above: whether it vetoes
@@ -3047,6 +3061,19 @@ export function runProject(project, printOnly, namesOnly, {
     const when = sibling
       ? `in ${Math.round(Number(row.seconds) || 0)} s on the sibling`
       : ageOf(row.attestation.builtAt);
+    if (pushRecord && sibling) {
+      try {
+        const policy = spawn('git', ['-C', root, 'rev-parse', '--verify', '--quiet', `${gateCommit}:${POOL_POLICY}`], { encoding: 'utf8', timeout: 10_000 });
+        appendPushRecord(pushRecord, 'reused', project.name, reuseBasis({
+          project: project.name, closure: evidence.key, commit: gateCommit, row, ...known,
+          roster: rosterDigest(deviceRoot(root, spawn)), policy: policy?.status === 0 ? policy.stdout.trim() : null,
+        }));
+      } catch (error) {
+        write(`[gate] ${project.name} push record: what this reuse knew is not recorded, so late news will not reach it (${oneLine(error?.message || error)})\n`);
+      }
+      const old = oldDevices(known.view, { root });
+      if (old.length) write(`[gate] ${project.name} push record: nothing new folded from ${old.map(([did, age]) => `${shortDid(did)} for ${age} s`).join(', ')}; a record of it that comes later can speak against this reuse\n`);
+    }
     write(`[gate] ${project.name} reused: green ${when} at ${String(row.commit).slice(0, 9)} (${signer})${sibling ? " " + reuseClasses(row) : ""}\n`);
     // The draw is recorded once the reuse is decided and said; it is never a gate.
     if (computed && recording) emitGateUse(project, evidence.key, { row, commit: gateCommit, root, env, spawn, warn: write });

@@ -46,6 +46,7 @@ import {
   BOOTSTRAP_DECLARATION, FENCE_ROW_BYTES, FENCE_SCOPE_TABLE, certifiedPaths, fenceClass, keyedPath, parseFenceScopeTable, pushFenceReading, resetFenceScopeCache,
 } from './gate-fence-scope.mjs';
 import { LEGACY_ALL } from './gate-inputs.mjs';
+import { parsePushRecord } from './gate-push-record.mjs';
 import { suiteInventory } from './suite-inventory.mjs';
 
 test('read-select shadow keeps the gate CLI result for mixed and all-ignored changes', t => {
@@ -5243,4 +5244,50 @@ test('a fake verified gate-only observation prints a comparison and cannot settl
     assert.match(on.output, reason);
     for (const key of ['status', 'reused', 'cycleSeconds', 'cycleArgs', 'evidenceArgs']) assert.deepEqual(on[key], off[key]);
   }
+});
+
+test('a gate that reuses a sibling green writes down what it knew before it says so', t => {
+  const { run, root, current } = gradeFixture(t);
+  const record = resolve(root, 'push-record'), device = 'did:key:z6MkpZRhMwSiblingDeviceKeyOfTheSteward0001';
+  const heads = seq => writeFileSync(resolve(root, '.config/epr/peer/heads.json'),
+    JSON.stringify({ version: 1, devices: { [device]: { seq, root: 'r', folded_at: 1000 } }, channel: { unsettled: [], parts_unread: [] } }));
+  const scene = { grade: 'off', evidence: 'reuse', siblings: [{ success: true, attestationId: 'bafrow' }] };
+  const push = (env, more = {}) => {
+    writeFileSync(record, 'push - {}\n');
+    const result = run({ ...scene, env: { HOME: root, GATE_CONFLICTS: 'shadow', GATE_PUSH_RECORD: record, ...env }, ...more });
+    return { ...result, lines: parsePushRecord(existsSync(record) ? readFileSync(record, 'utf8') : '').lines.slice(1) };
+  };
+  const plain = run(scene);
+  const outcome = result => [result.status, result.reused, result.gateRuns, result.cycleArgs, result.evidenceArgs];
+
+  // Nothing of a sibling was ever folded: the reuse stands, and its basis says so.
+  const unheard = push({});
+  assert.deepEqual(outcome(unheard), outcome(plain));
+  assert.match(unheard.lines[0].value.view.why, /ENOENT/);
+
+  mkdirSync(resolve(root, '.config/epr/peer'), { recursive: true });
+  heads(7);
+  // The sibling is folded again while its rows are read: the basis keeps what stood before.
+  const pushed = push({}, { onSpawn: (command, args) => { if (args[0] === 'peer' && args[1] === 'verdicts') heads(8); } });
+  assert.deepEqual(outcome(pushed), outcome(plain));
+  const [{ word, project, value }] = pushed.lines;
+  assert.deepEqual([word, project, pushed.lines.length], ['reused', 'fixture', 1]);
+  assert.deepEqual(value.view.devices, { [device]: { seq: 7, root: 'r', foldedAt: 1000 } });
+  assert.deepEqual([value.rule, value.project, value.commit, value.attestationId, value.row.device, value.row.closure === value.closure],
+    ['ordinary', 'fixture', current, 'bafrow', device, true]);
+  assert.match(pushed.output, /nothing new folded from \S+ for \d+ s;[^\n]*\n\[gate\] fixture reused: green/);
+
+  // The line cannot be written: one line, and the reuse stands.
+  const gone = push({ GATE_PUSH_RECORD: resolve(root, 'none/record') });
+  assert.deepEqual(outcome(gone), outcome(plain));
+  assert.equal(gone.output.match(/what this reuse knew is not recorded/g).length, 1);
+
+  // An own green, a gate that runs, and a gate no hook made a record for write nothing.
+  assert.deepEqual(push({}, { local: [{ success: true }], siblings: [] }).lines, []);
+  assert.deepEqual(push({}, { siblings: [] }).lines, []);
+  assert.equal(run({ ...scene, env: { HOME: root, GATE_CONFLICTS: 'shadow' } }).output, plain.output);
+
+  // Off is as before: no line, and the same words and programs.
+  const off = push({ GATE_CONFLICTS: 'off' });
+  assert.deepEqual([off.lines, off.output, off.calls], [[], plain.output, run({ ...scene, env: { HOME: root } }).calls]);
 });

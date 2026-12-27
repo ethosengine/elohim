@@ -93,7 +93,7 @@ function fixture(t, {
       ...(fromDevice ? { from_device: fromDevice } : {}),
       ...(verdictCommit ? { verdict_commit: verdictCommit } : {}), root,
     }, {
-      env: { EPR_BIN: 'fixture-epr', GATE_REEXEC_CANDIDATES: '/landing/reexec/run.jsonl', ...extraEnv }, spawn, clock: () => now, sleep: async ms => { now += ms; },
+      env: { EPR_BIN: 'fixture-epr', GATE_REEXEC_CANDIDATES: '/landing/reexec/run.jsonl', GATE_PUSH_RECORD: '/landing/push-record/run', ...extraEnv }, spawn, clock: () => now, sleep: async ms => { now += ms; },
     }),
   };
 }
@@ -188,6 +188,7 @@ describe('detached enrichment sample', () => {
       assert.deepEqual(just.args, [...SAMPLE_NICE.slice(1), 'just', 'gate', 'orchestrator']);
       assert.equal(just.options.env.CARGO_TARGET_POOL_FAMILY, SAMPLE_POOL_FAMILY);
       assert.equal('GATE_REEXEC_CANDIDATES' in just.options.env, false);
+      assert.equal('GATE_PUSH_RECORD' in just.options.env, false);
     });
   }
 

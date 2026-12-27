@@ -186,7 +186,7 @@ describe('one landing', () => {
     const run = (outcome, overrides = {}) => runLandingReexec({
       candidates, landed: LANDED, root, result: 'landed', target: 'dev', ...overrides,
     }, {
-      env: { GATE_REEXEC_CANDIDATES: candidates, GATE_REEXEC: 'on', ...(overrides.env || {}) },
+      env: { GATE_REEXEC_CANDIDATES: candidates, GATE_PUSH_RECORD: '/landing/push-record/run', GATE_REEXEC: 'on', ...(overrides.env || {}) },
       spawn,
       sample: async (options, deps) => {
         samples.push({ options, env: deps.env });
@@ -237,6 +237,7 @@ describe('one landing', () => {
       from_device: 'did:key:sib', root: fx.root, expectedSession: null,
     });
     assert.equal('GATE_REEXEC_CANDIDATES' in fx.samples[0].env, false, 'the sample offers no candidates of its own');
+    assert.equal('GATE_PUSH_RECORD' in fx.samples[0].env, false, 'and writes in no record');
     assert.match(result.line, /agrees with the reused green on key key-eprfs/);
   });
 

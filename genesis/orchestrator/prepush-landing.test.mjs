@@ -325,6 +325,37 @@ for (const [name, env] of [
     assert.equal(existsSync(fx.args), false, "no re-execution was started");
   });
 }
+// The push record: the landing agent says `landed` after its own read of the forge, for `brit push`
+// leaves the local origin/dev where it was.
+for (const [name, { args, rejects, made = true }, written] of [
+  ["a_landing_on_dev", {}, true],
+  ["a_rejected_push", { rejects: true }, false],
+  ["a_push_of_main", { args: ["origin", "HEAD:main"] }, false],
+  ["a_record_already_taken_in", { made: false }, false],
+]) {
+  test(`push_record_after_${name}`, async (t) => {
+    const fx = fixture(t), record = join(fx.dir, "push-record");
+    if (made) writeFileSync(record, "push - {}\n");
+    if (rejects) {
+      const p = join(fx.origin, "hooks/pre-receive");
+      writeFileSync(p, "#!/bin/sh\nexit 1\n");
+      chmodSync(p, 0o755);
+    }
+    push(fx, args, { GATE_PUSH_RECORD: record });
+    if (written) await poll(() => readFileSync(record, "utf8").includes("landed"));
+    else {
+      await poll(() => {
+        const q = join(fx.repo, ".git/landing/settle.log");
+        return existsSync(q) && /settle /.test(readFileSync(q, "utf8"));
+      });
+      await new Promise((r) => setTimeout(r, 300));
+    }
+    assert.equal(
+      existsSync(record) ? readFileSync(record, "utf8") : null,
+      made ? `push - {}\n${written ? `landed - {"commit":"${sha(fx.repo)}"}\n` : ""}` : null,
+    );
+  });
+}
 test("reexec_candidates_are_named_only_for_a_push_to_dev_before_any_gate_runs", (t) => {
   const OFFER = slice(
     "# CD-key-moves: on a push to dev, each gate",

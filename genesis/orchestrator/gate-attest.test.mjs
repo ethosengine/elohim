@@ -311,14 +311,15 @@ describe('runAttested — reads the pin, not the checkout', () => {
     assert.deepEqual(h.gitCalls[0].args, ['-C', '/repo', 'ls-tree', 'HEAD', '--', 'elohim/brit']);
   });
 
-  test('no child of an attested gate gets what the hook handed the runner for its fence shadow', () => {
+  test('no child of an attested gate gets what the hook handed the runner for its fence shadow and its push record', () => {
     const git = fakeGit(), seen = [];
     const gh = ghReturning([run('Tests pass', 'completed', 'success', '2026-09-02T00:00:00Z')]);
     const env = { GH_BIN: process.execPath, EPR_BIN: 'epr', GATE_FENCE_SCOPE: 'shadow',
-      GATE_FENCE_ANSWER: '/f', GATE_FENCE_ANSWER_SHA256: 'x', GATE_FENCE_REFS: 'x', GATE_FENCE_SCOPE_LEDGER: '/l' };
+      GATE_FENCE_ANSWER: '/f', GATE_FENCE_ANSWER_SHA256: 'x', GATE_FENCE_REFS: 'x', GATE_FENCE_SCOPE_LEDGER: '/l',
+      GATE_CONFLICTS: 'on', GATE_PUSH_RECORD: '/p' };
     const spawn = (bin, args, options) => {
       // Without an environment of its own a child has the runner's.
-      seen.push([bin, Object.keys(options.env ?? env).filter(name => name.startsWith('GATE_FENCE_')).join()]);
+      seen.push([bin, Object.keys(options.env ?? env).filter(name => /^GATE_(FENCE_|CONFLICTS|PUSH_RECORD)/.test(name)).join()]);
       return bin === 'git' ? git(bin, args) : bin === 'epr' ? { status: 0 } : gh(bin, args, options);
     };
     assert.equal(runAttested(project, { root: '/repo', env, spawn, log: () => {} }), 0);
