@@ -6126,3 +6126,16 @@ is named after the submodule alone, so every carry wants the same name.
 
 **Done when** a kept checkout is tried again on a later pass, each carry's registrations have a name of their own, and a test keeps
 one checkout and then completes a second carry.
+
+## Row 336 — an empty `/tmp/.git` that appears during a push turns tests red (OPEN; owner: unassigned; push-gate-pays-once, 2026-12-27)
+
+On 2026-12-27 Shem's push of 14762918c went red at 04:55Z in `agentic-tools`: four carry tests and one hook test refused, because an
+empty `/tmp/.git` made `/tmp` read as a repository. The commit was sound. Without the directory both groups were green on it, and the
+push was run again. The same directory cost Shem three tree tests before (`2026-12-02-unattended-gate-carry-plan.md`, item E), and
+Ethosengine reported covenant and station tests of the eprfs gate red for the same reason.
+
+The known maker is a Codex sandbox that may write to `/tmp`. The preflight (`gate-preflight.mjs`) refuses when the directory is
+there at the start of a push. Nothing asks again later, so a directory that appears while the gates run reads as a red of the commit.
+
+**Done when** the tests a gate runs have a temporary directory outside `/tmp`, as the orchestrator suite has (`suite-env.mjs`), or a
+red gate names an enclosing repository that was not there at the start; and a test makes the directory in the middle of a run.
