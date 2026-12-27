@@ -39,6 +39,127 @@ Feature: Shared artifacts keep their reach, safety, and consent promises
       | "SelfScope" |
       | "Intimate"  |
 
+  @concern:blob-durability
+  Scenario: A second device can restore the release without adding a steward
+    Given Matthew's build device has the release and its method
+    And a second device of Matthew has fetched and verified that output
+    When the second device installs the output
+    Then the install records a use and makes no promise to serve it
+    When the second device explicitly takes custody under its serving policy
+    And the build device is offline and GitHub is unavailable
+    Then a fresh admitted device can restore the exact output from the second device
+    And the restored derivation still names the original builder
+    And Matthew has supplied no independent witness to his own build
+
+  @concern:blob-durability
+  Scenario: A peer sees the exercise separately from the observed network
+    Given two devices serving the same release resolve to Matthew as their sole accountable steward
+    And a Simulacra exercise for that release models Jessica and Daniel in two households
+    And both modeled custodians satisfy the exercise policy
+    When a peer reads the release's resilience
+    Then the observed result names two verified devices, one steward and zero external stewards
+    And a separate result names the exercise, its policy and two modeled stewards in two modeled households
+    And the exercise cannot admit the release or change its observed shortfall
+    And clearing the browser cache changes neither steward count
+
+  @concern:blob-durability
+  Scenario: An observer cannot establish who backs a copy
+    Given a verified copy whose holder has no resolved principal or evidence origin
+    When a peer reads the release's resilience
+    Then the unresolved evidence is visible without contributing to either steward count
+    And the peer cannot claim independent recovery from that copy
+
+  @concern:blob-durability
+  Scenario: Useful work in a simulation draws on the operator's real limits
+    Given Matthew makes capacity available to two simulated communities under one limit
+    And an admitted reader receives and verifies one release served by a character in each community
+    When the reader and the serving devices report both deliveries twice
+    Then Matthew's account shows two completed deliveries under the same limit
+    And each delivery is allocated once to Matthew and the protocol commons under the applicable agreement
+    And each community can model its own allocation without changing the real allocation
+    When another character spends compute rehearsing a delivery that nobody receives
+    Then the actual compute consumes the same limit without adding a completed delivery
+    And adding more characters cannot increase the capacity available to Matthew
+
+  @concern:blob-durability
+  Scenario: Two operators let their simulated communities play together
+    Given two separately resolved operators each volunteer capacity for a shared exercise
+    And the policy requires a whole copy in each of two independent households
+    And the receiving operator already holds the only qualifying copy in one declared household
+    And the serving operator has a different declared household with verified provenance
+    And both operators have the whole release but only the receiving operator has committed to serve it
+    And each also runs a private exercise with some of the same character names
+    And the serving operator grants the shared exercise permission to serve that release and to take custody of its second copy
+    And the grant covers neither private exercise and any custody under it ends on withdrawal
+    When a character in the shared exercise serves that release to a character in the receiving community
+    Then the serving operator bears the work once under that operator's own limit
+    And the shared exercise can model both characters without revealing either private roster
+    And joining alone creates no custody commitment and gives no authority to admit a real channel head
+    When the serving operator separately commits to serve a required second real copy under the shared grant
+    And the receiving operator verifies a fresh draw from that second copy
+    Then the two-household policy is satisfied
+    When the serving operator withdraws the shared grant
+    Then new work under that grant stops and completed service remains attributable
+    And the observed release is one independent household short
+    When the exercise replaces the lost custodian with a simulated character
+    Then modeled coverage recovers while the observed shortfall remains
+
+  @concern:blob-durability
+  Scenario: The release survives losing the publisher and the forge together
+    Given the admitted head names the source, build inputs, method and output by content address
+    And two consenting external stewards in independent households each hold the whole release
+    When the publisher and GitHub are both offline
+    Then a reader with empty stores can discover and verify the whole release from either household alone
+    And the head stays fixed while a missing replica is repaired
+
+  Scenario: A maintainer reconciles a mirror restore against one service commitment
+    Given a GitHub maintainer authorizes a pinned public revision and release on Elohim
+    And the agreement identifies the provider, receiver, commitment, process and measurement rules
+    When a cold client restores the revision and release with GitHub offline
+    Then the client verifies both against the maintainer's published references
+    And the maintainer can trace the accepted bytes to one delivery and its accountable steward
+    And the serving observation, receiving observation and replayed receipt count once together
+    And reusing the output records no new build execution
+    When a second read is served entirely by the client's local cache
+    Then the remote delivery total stays unchanged
+
+  Scenario Outline: Either party can issue the same unpriced bill of sale
+    Given a contract for object delivery to <receiver> with a named commitment and process
+    And the fetching device has verified authority to act for that receiver
+    And both parties have the same authorized evidence, contract window, cutoff and fold version
+    When the operator and receiver independently compute the bill of sale in opposite event orders
+    Then the ordered lines agree on the object CID, responsible steward, receiver and commitment
+    And the process, accepted bytes, exceptions, evidence references and totals match
+    And the bill contains no fiat amount, token amount or implied zero price
+    And a missing receiver acknowledgment leaves mutual acceptance pending
+    When both parties acknowledge the same report
+    Then each can verify both acknowledgments without recording payment
+
+    Examples:
+      | receiver                            |
+      | the network using its own compute   |
+      | another steward on the peer network |
+      | a GitHub project using a mirror     |
+
+  Scenario: A local serving observation alone leaves a contract line pending
+    Given a serving device recorded a completed draw with a requester, object CID and byte count
+    But the observation has no verified link to a contract commitment or receiver receipt
+    When the operator prepares the bill of sale
+    Then the bytes remain visible as operator usage with the missing links identified
+    And the draw adds no accepted delivery to the contract
+
+  Scenario: Both parties can reproduce adjacent service windows from the same evidence
+    Given one verified copy of 100 bytes is covered from 09:55 to 10:05 UTC on the same day
+    And possession checks at 09:55, 10:00 and 10:05 fall inside the active grant
+    And a verified delivery of 100 bytes completes at 10:00 UTC
+    When both parties fold the evidence at the same cutoff for the two hours starting at 09:00 UTC
+    Then each hour contains 30000 byte-seconds of retention
+    And the first hour contains zero delivered bytes and the second contains 100
+    And the combined window contains 60000 byte-seconds and 100 delivered bytes
+    When a later correction disputes the receipt
+    Then the new reading lists the 100 bytes as disputed and excludes them from accepted delivery
+    And replay at the original cutoff still reproduces the original totals
+
   Scenario: Trusted reach admits an election only under its versioned custody policy
     Given Matthew proposes "Trusted build" as a release at reach "Trusted"
     And its adoptionDiscipline names custody admission policy epoch 7
@@ -77,9 +198,10 @@ Feature: Shared artifacts keep their reach, safety, and consent promises
     Given "Trusted build" is reported "under-custodied" because Jessica's availability evidence expired
     And Daniel's copy and evidence remain counted
     And peer "james" holds an authorized custody commitment for "Trusted build", consents to serve it, and is not one of publisher Matthew's devices
+    And James is in the Dowell household and is the only eligible replacement for this repair window
     When the repair window opens
-    Then repair requests a copy only from an eligible peer, one that holds an authorized custody commitment, consents, and is not one of the publisher's devices
-    And within the measured 900 second objective that peer verifies the full release and records fresh serving evidence
+    Then only James is asked to replace the lost copy and he obtains it from Daniel
+    And within the measured 900 second objective James verifies the full release and records fresh evidence that he served it
     And the repair record reports elapsed seconds and returns the release to its required custody level, counting the Dowell household and the Tulsa household
 
   Scenario: A repair that misses its objective reports its cause
