@@ -21,7 +21,7 @@ import { COST_FIELDS, classifyFailure, recordCycle, subjectFor } from './gate-cy
 import { CI_BRANCH_PATTERN, costOf, deferDecision, formatExpectation, readCycleUnion } from './gate-cost.mjs';
 import {
   ageOf, answeredReds, attestedOutputParses, buildRefBinOf, changedDuringRun, computedBinding, ownDerivation, deviceRoot, dirtyPaths, emitGateUse, emitGateVerdict, findEvidence, gateEvidence, gateKeyMaterial, gateKeyMaterials, heldDerivation, isHabitAtom, isSiblingGovernancePath, patternDigest, recordEvidence, resolveBin, reusableHit,
-  governanceChangeAt, rewrittenHistory, selfAgentId, siblingAnswerRefusal, siblingGovernanceChange, siblingVerdicts, stepFingerprints,
+  governanceChangeAt, governanceRanges, rewrittenHistory, selfAgentId, siblingAnswerRefusal, siblingGovernanceChange, siblingVerdicts, stepFingerprints,
   deviceEprRow,
 } from './gate-evidence.mjs';
 import { britAffected, resolveBritBin } from './gate-oracle.mjs';
@@ -2831,6 +2831,7 @@ export function runProject(project, printOnly, namesOnly, {
               ? { ...answer, stdout: withoutPaths(answer.stdout, governed) } : answer;
           },
         }),
+        ranges: run => governanceRanges(root, gateCommit, env.GATE_PUSH_REFS, run),
         rewritten: run => rewrittenHistory(root, run), versionLost,
         // Only a typed row can be bound. The note on an untyped one is said beside the refusal.
         binding: row => bind(row).ok,

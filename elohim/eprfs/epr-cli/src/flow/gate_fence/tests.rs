@@ -69,6 +69,10 @@ impl World {
 
     /// Git here at that time, whatever the caller of the tests tells Git to use.
     fn git_at(&self, time: &str, args: &[&str]) -> String {
+        self.git_with(&[], time, args)
+    }
+
+    fn git_with(&self, env: &[(&str, &str)], time: &str, args: &[&str]) -> String {
         let mut command = build_command("git", args, self.dir.path(), &[]);
         for (name, _) in std::env::vars_os() {
             if name.to_string_lossy().starts_with("GIT_") {
@@ -84,6 +88,7 @@ impl World {
         let output = command
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
             .env("GIT_CONFIG_SYSTEM", "/dev/null")
+            .envs(env.iter().copied())
             .output()
             .unwrap();
         assert!(
@@ -801,8 +806,7 @@ fn a_path_from_the_table_is_a_name_and_no_pattern() {
 fn a_monitor_of_the_files_is_not_asked() {
     let world = World::new();
     let monitor = world.path(".git/monitor");
-    std::fs::write(&monitor, "#!/bin/sh\ntouch \"$0.asked\"\n").unwrap();
-    std::fs::set_permissions(&monitor, std::fs::Permissions::from_mode(0o755)).unwrap();
+    crate::fork_test::write_executable(&monitor, "#!/bin/sh\ntouch \"$0.asked\"\n");
     world.git(&["config", "core.fsmonitor", monitor.to_str().unwrap()]);
     world.git(&["status"]);
     let asked = world.path(".git/monitor.asked");
@@ -910,7 +914,12 @@ fn a_commit_graph_does_not_stand_in_for_the_commits() {
     let last = world.commit_index();
     world.git(&["commit-graph", "write", "--reachable"]);
     lose(&world, &middle);
-    world.git(&["merge-base", "--is-ancestor", &world.tip, &last]);
+    // The graph alone says yes, also with a Git that doubts its graph by default.
+    world.git_with(
+        &[("GIT_COMMIT_GRAPH_PARANOIA", "false")],
+        "2020-01-01T00:00:00Z",
+        &["merge-base", "--is-ancestor", &world.tip, &last],
+    );
     let answer = world.try_ask(&last, &last, &world.tip).unwrap();
     whole(&answer, "reader", "not known to be");
 }
@@ -981,7 +990,9 @@ fn a_git_that_cannot_answer_is_an_error_and_no_answer() {
     let world = World::new();
     let ask = question(&world.tip, &world.tip, &world.tip).unwrap();
     assert!(ask.clone().answer(&world.path("absent")).is_err());
+    // Git stops at this file, so no repository above the temporary directory answers.
     let elsewhere = TempDir::new().unwrap();
+    std::fs::write(elsewhere.path().join(".git"), "no repository\n").unwrap();
     assert!(ask.answer(elsewhere.path()).is_err());
     let cut = Output {
         status: ExitStatus::from_raw(9),

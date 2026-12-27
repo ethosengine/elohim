@@ -1,5 +1,5 @@
 // What a gate may believe of the native fence check (`epr flow gate-fence`), and nothing else.
-// The hook asks once per push (gate-fence-ask.mjs) and hands every gate one file. The file is only
+// The hook asks before any gate (gate-fence-ask.mjs) and hands every gate one file. The file is only
 // as good as its binding: a gate reads it for its own commit, destination, reader release and table,
 // or not at all. Whatever is missing or differs is a `why`, never a weaker answer.
 
@@ -66,12 +66,10 @@ export function unboundAnswer(answer, { head, ref, tip, reader }) {
 }
 
 /**
- * The hook's answer for this gate: `{ answer }`, or `{ why }` that names the field which differs.
- * `told` marks a cause the hook has printed itself, so no gate says it again.
- * `head` is this gate's commit; `ref` and `tip` are the one branch of GATE_PUSH_REFS; `reader` is the
- * installed release the sibling read used; `tableBlob` is the table's blob at the tip, null for none.
+ * What the hook's file says, before anyone asks what it is about: `{ answer }` when it holds a well-formed
+ * one, or `{ why }`. `told` marks a cause the hook has printed itself, so nobody says it again.
  */
-export function readFenceAnswer({ env, head, ref, tip, reader, tableBlob, readFile = readFileSync }) {
+export function readFenceFile(env, readFile = readFileSync) {
   const { GATE_FENCE_ANSWER: file, GATE_FENCE_ANSWER_SHA256: digest } = env;
   if (!file && !digest) return { why: NO_NATIVE_ANSWER };
   if (!file || !digest) return { why: 'half of the hand-over is missing' };
@@ -84,11 +82,21 @@ export function readFenceAnswer({ env, head, ref, tip, reader, tableBlob, readFi
   if (exactly(value, ['schema', 'why']) && typeof value.why === 'string' && value.why) return { why: value.why, told: true };
   if (!exactly(value, ['schema', 'answer'])) return { why: 'file holds neither an answer nor a cause' };
   const malformed = malformedAnswer(value.answer);
-  if (malformed) return { why: `malformed ${malformed}` };
-  const other = unboundAnswer(value.answer, { head, ref, tip, reader });
+  return malformed ? { why: `malformed ${malformed}` } : { answer: value.answer };
+}
+
+/**
+ * The hook's answer for this gate: `{ answer }`, or `{ why }` that names the field which differs.
+ * `head` is this gate's commit; `ref` and `tip` are the one branch of GATE_PUSH_REFS; `reader` is the
+ * installed release the sibling read used; `tableBlob` is the table's blob at the tip, null for none.
+ */
+export function readFenceAnswer({ env, head, ref, tip, reader, tableBlob, readFile = readFileSync }) {
+  const said = readFenceFile(env, readFile);
+  if (!said.answer) return said;
+  const other = unboundAnswer(said.answer, { head, ref, tip, reader });
   if (other) return { why: `${other} differs` };
-  if ((value.answer.table.blob || null) !== tableBlob) return { why: 'table.blob differs' };
-  return { answer: value.answer };
+  if ((said.answer.table.blob || null) !== tableBlob) return { why: 'table.blob differs' };
+  return said;
 }
 
 /**

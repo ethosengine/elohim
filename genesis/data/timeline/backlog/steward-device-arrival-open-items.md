@@ -483,7 +483,7 @@ specs carry a decision D5: the 2026-10-27 landing-plane design is the one that r
 judgment here.
 
 2026-12-26: open. The fence still refuses for the whole push. A native check and a shadow that needs its answer
-are written, and change no decision. What a live rule needs from the steward, and the newest count, are in
+are written, and change no decision. The steward's rulings for a live rule, and the newest count, are in
 `genesis/docs/superpowers/plans/2026-12-23-fence-scope-build-plan.md`.
 
 ## Row 20 — five gates write no verdict, so no device can reuse or list them

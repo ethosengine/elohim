@@ -966,7 +966,7 @@ const PUSHED_REF = /^(\S+) ([a-f0-9]{40}(?:[a-f0-9]{24})?) ([a-f0-9]{40}(?:[a-f0
  * branch has no destination and is held to the integration branch. The hook may rebase HEAD after
  * the list was made, so a pushed commit is read as itself and never assumed to be HEAD.
  */
-function governanceRanges(root, head, refs, spawn) {
+export function governanceRanges(root, head, refs, spawn) {
   const integration = commit => gitRead(root, ['merge-base', commit, 'origin/dev'], spawn)?.trim() ||
     gitRead(root, ['merge-base', commit, 'dev'], spawn)?.trim();
   const ranges = new Map();

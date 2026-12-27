@@ -2959,12 +2959,13 @@ if [ -n "$PROJECTS" ]; then
 fi
 export GATE_PREFLIGHT_DONE=1
 
-# ── Fence: the one native ask ────────────────────────────────────
+# ── Fence: the native ask before the gates ───────────────────────
 # GATE_FENCE_SCOPE=shadow|off. The fence shadow reads a sibling's green only when this device's landed
 # epr says that the push left the judge alone; the gates' own code cannot say it, because it is the
-# pushed one. Asked once here (gate-fence-ask.mjs: at most 10 s, one line when there is no answer, never
+# pushed one. Asked here (gate-fence-ask.mjs: at most 10 s, one line when there is no answer, never
 # a refusal) and handed to every gate as a file and its digest, bound to this push. No gate, no ask.
-unset -v GATE_FENCE_ANSWER GATE_FENCE_ANSWER_SHA256
+# It is asked again after the last gate (Fence: the native ask after the gates).
+unset -v GATE_FENCE_ANSWER GATE_FENCE_ANSWER_SHA256 GATE_FENCE_CONFIRM
 if [ "${GATE_FENCE_SCOPE:-shadow}" != off ] && [ -n "$PROJECTS" ] && [ -f genesis/orchestrator/gate-fence-ask.mjs ]; then
   if GATE_FENCE_ANSWER=$(mktemp 2>/dev/null); then
     gate_remove_fence_answer() { rm -f -- "$GATE_FENCE_ANSWER"; }
@@ -2974,6 +2975,8 @@ if [ "${GATE_FENCE_SCOPE:-shadow}" != off ] && [ -n "$PROJECTS" ] && [ -f genesi
       echo "[gate] fence-scope (shadow): no native answer: the ask itself could not run" >&2
     }
     [ -z "$GATE_FENCE_ANSWER_SHA256" ] || export GATE_FENCE_ANSWER GATE_FENCE_ANSWER_SHA256
+    # Only a judge-unchanged is worth the second ask. Read here, so a file damaged later is reported there.
+    if grep -qF '"answer":"judge-unchanged"' "$GATE_FENCE_ANSWER" 2>/dev/null; then GATE_FENCE_CONFIRM=1; fi
   else
     echo "[gate] fence-scope (shadow): no native answer: no scratch file could be made" >&2
   fi
@@ -3679,6 +3682,17 @@ echo "============================================"
 echo "  PRE-PUSH GATE: ALL CLEAR (${TOTAL_ELAPSED}s)"
 echo "============================================"
 echo ""
+
+# ── Fence: the native ask after the gates ────────────────────────
+# The first ask looked at the judge files on disk once, before gates that can run for an hour. The same
+# question goes to the same release again, and one ledger row says whether the answer held; only then does
+# gate-fence-count.mjs count this push. It stands before the head landing below, which may itself move this device's epr. At most 10 s, one line
+# only when the answer did not hold, never a refusal.
+if [ -n "${GATE_FENCE_CONFIRM:-}" ]; then
+  node genesis/orchestrator/gate-fence-ask.mjs --confirm --root "$HOOK_WORK_TREE" ||
+    echo "[gate] fence-scope (shadow): second native ask: unobserved: the ask itself could not run" >&2
+fi
+# ── Fence: end of the ask after the gates ────────────────────────
 
 # ── Household head: land the pushed epr ─────────────────────────────
 # A gate makes an epr build available in the device store. Only a clean, green commit actually
