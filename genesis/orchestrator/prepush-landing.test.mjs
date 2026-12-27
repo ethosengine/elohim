@@ -214,6 +214,26 @@ test("settle_arm_releases_after_the_real_git_push_exits", async (t) => {
     ),
   );
 });
+test("a_landing_on_another_remote_is_no_landing_of_this_push", async (t) => {
+  const fx = fixture(t),
+    fork = join(fx.dir, "fork.git");
+  // Its dev is where the integration dev is, so nothing but the remote tells the two landings apart.
+  git(fx.dir, "clone", "--bare", fx.origin, fork);
+  git(fx.repo, "remote", "add", "fork", fork);
+  const r = push(fx, ["fork", "HEAD:dev"]);
+  assert.equal(r.status, 0, r.out);
+  const read = () => readFileSync(join(fx.repo, ".git/landing/settle.log"), "utf8"),
+    head = sha(fx.repo);
+  await poll(() => / landed dev=.* released=ok$/m.test(read()));
+  assert.equal(sha(fx.origin, "dev"), fx.base);
+  const [landing, ...more] = landings(read());
+  assert.deepEqual(
+    [landing.commit, landing.branch, more.length],
+    [head, "dev of a remote not named origin", 0],
+  );
+  assert.match(landing.run, /^pre-push-/);
+  assert.deepEqual(settlements(read()).map((l) => l.commit), [head]);
+});
 test("settle_records_did_not_land_when_origin_rejects", async (t) => {
   const fx = fixture(t),
     p = join(fx.origin, "hooks/pre-receive");

@@ -116,7 +116,8 @@ export function confirmFence({ env, root, spawn = spawnSync, limitMs = FENCE_ASK
   // A rebase or a commit moves HEAD, and the candidate's answer then says nothing about this checkout. The
   // verb does not look at HEAD, so it is read after the verb: a move during the ask is seen too.
   const head = spawn('git', ['rev-parse', '--verify', 'HEAD'], { cwd: root, env, encoding: 'utf8', timeout: Math.round(left()), killSignal: 'SIGKILL' });
-  if (head.status !== 0) return unobserved('HEAD could not be read');
+  // A read that was cut can still show the commit and exit 0.
+  if (head.error || head.signal || head.status !== 0) return unobserved('HEAD could not be read');
   if (head.stdout.trim() !== candidate) return unobserved('HEAD is not the pushed commit');
   // The device head can move during the ask as well. The old release answers as before and is the head no more.
   const now = headRelease(env);

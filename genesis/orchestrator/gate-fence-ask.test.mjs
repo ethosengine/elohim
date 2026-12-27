@@ -430,6 +430,41 @@ test('the second ask stands after the last red can refuse, and before the head l
   assert.equal(HOOK.split('fence_ask --confirm').length, 2, 'once');
 });
 
+test('neither ask adds to an enclosing runner\'s record of device-reader reads', t => {
+  const reads = join(mkdtempSync(join(tmpdir(), 'fence-reads-')), 'reads.jsonl');
+  t.after(() => rmSync(resolve(reads, '..'), { recursive: true, force: true }));
+  const push = twoAsks(t, { extra: { GATE_DEVICE_EPR_READS: reads } });
+  assert.deepEqual([push.stderr, push.asked], ['', 2]);
+  assert.equal(existsSync(reads), false);
+});
+
+test('a read of HEAD that was cut is unobserved, though it printed the commit and exited 0', t => {
+  const at = device(t, '');
+  const env = handed(at, { schema: FENCE_FILE_SCHEMA, answer: answer() });
+  // The reader ends at once; what it started keeps its output open until the limit.
+  mkdirSync(join(at.root, 'bin'));
+  writeFileSync(join(at.root, 'bin/git'), `#!/bin/bash\necho ${head}\nsleep 9 &\necho $! >"$HOME/helper"\n`, { mode: 0o755 });
+  let head0;
+  const spawn = (command, args, options) => (command === 'git'
+    ? (head0 = spawnSync(command, args, options)) : { status: 0, stdout: `${JSON.stringify(answer())}\n` });
+  const said = confirmFence({ env: { ...env, PATH: `${join(at.root, 'bin')}:${env.PATH}` }, root: at.root, spawn, limitMs: 1500 });
+  process.kill(Number(readFileSync(join(at.root, 'helper'), 'utf8')), 'SIGKILL');
+  assert.deepEqual([head0.status, head0.stdout, head0.error?.code], [0, `${head}\n`, 'ETIMEDOUT']);
+  assert.deepEqual([said.outcome, said.why], ['unobserved', 'HEAD could not be read']);
+});
+
+test('scratch that cannot be removed does not change the exit of the hook, with or without errexit', t => {
+  const LEDGER = HOOK.slice(HOOK.indexOf('unset GATE_FENCE_SCOPE_LEDGER'), HOOK.indexOf('BERTH_BIN="$HOOK_WORK_TREE'));
+  const EXIT = HOOK.slice(HOOK.indexOf('HOOK_ON_EXIT=""\nHOOK_OWNER_PID'), HOOK.indexOf("trap 'exit 130' INT"));
+  for (const options of ['', 'set -euo pipefail']) {
+    const at = device(t, prints(answer()));
+    const said = spawnSync('bash', ['-c', `${options}\nHOOK_WORK_TREE=${JSON.stringify(ROOT)}\nPROJECTS=x\n${pushLines(REFS)}\n${EXIT}\n${LEDGER}\n${BLOCK}
+rm() { return 23; }\nexit 0`], { cwd: ROOT, env: at.env, encoding: 'utf8' });
+    assert.deepEqual([said.status, said.stderr], [0, ''], options);
+    assert.equal(readdirSync(join(at.root, 'tmp')).length, 2, 'the ledger and the answer were made');
+  }
+});
+
 test('the text of a cause cannot break the row it is in', () => {
   const step = fenceConfirmStep({ outcome: 'unobserved', candidate: head, destination: tip, ref: 'refs/heads/a', why: 'a:b;c=d\ud800' });
   assert.deepEqual(parseConfirmStep(step), { outcome: 'unobserved', fields: { T: tip, c: head, ref: 'refs/heads/a', why: 'a:b;c=d\ufffd' } });

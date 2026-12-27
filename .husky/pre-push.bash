@@ -522,7 +522,8 @@ fi
 unset GATE_FENCE_SCOPE_LEDGER
 if [ "${GATE_FENCE_SCOPE:-shadow}" != off ]; then
   if GATE_FENCE_SCOPE_LEDGER=$(mktemp 2>/dev/null); then
-    gate_remove_fence_ledger() { rm -f -- "$GATE_FENCE_SCOPE_LEDGER"; }
+    # `|| true`: under errexit a failed removal would become the exit of the push.
+    gate_remove_fence_ledger() { rm -f -- "$GATE_FENCE_SCOPE_LEDGER" || true; }
     HOOK_ON_EXIT="$HOOK_ON_EXIT gate_remove_fence_ledger"
   else
     GATE_FENCE_SCOPE_LEDGER="$HOOK_WORK_TREE/.gate-fence-ledger-unavailable-$BASHPID"
@@ -1072,7 +1073,7 @@ phase_l_keep_tip() { # settle result
 }
 
 phase_l_agent_end() { # what happened, optional confirmed landing; runs once
-  local out released=ok held_s released_at
+  local out released=ok held_s released_at elsewhere=""
   [ -z "$PHASE_L_ENDED" ] || return 0
   PHASE_L_ENDED=1
   # Said before the lane is given back: a hook that has the agent's word but not acted on it yet reads
@@ -1089,8 +1090,10 @@ phase_l_agent_end() { # what happened, optional confirmed landing; runs once
   held_s=$((released_at - ${PHASE_L_HELD_FROM:-released_at}))
   [ "${2:-}" != landed ] || phase_l_record_landed_intent
   # The push that landed the commit, for gate-fence-count.mjs. It has a line of its own before the settle
-  # line, because a reader matches the settle line from end to end.
-  [ "${2:-}" != landed ] || printf 'push %s landed %s\n' "${GATE_READING_RUN_ID-}" "$PHASE_L_SHA"
+  # line, because a reader matches the settle line from end to end. `elsewhere` is a remote not named
+  # `origin`, whose dev the rule is about; the remote itself is not written, an address may hold a password.
+  [ "$PHASE_L_REMOTE" = origin ] || elsewhere=" elsewhere"
+  [ "${2:-}" != landed ] || printf 'push %s landed %s%s\n' "${GATE_READING_RUN_ID-}" "$PHASE_L_SHA" "$elsewhere"
   printf '%s %s held=%ss released=%s\n' "$(phase_l_rfc3339 "$released_at")" "$1" \
     "$held_s" "$released"
   phase_l_reexec_after "${2:-}"
@@ -2999,7 +3002,7 @@ if [ "${GATE_FENCE_SCOPE:-shadow}" != off ] && [ -n "$PROJECTS" ] && [ -f genesi
   done
   export GATE_FENCE_REFS
   if FENCE_DIR=$(mktemp -d 2>/dev/null); then
-    gate_remove_fence_answer() { rm -rf -- "$FENCE_DIR"; }
+    gate_remove_fence_answer() { rm -rf -- "$FENCE_DIR" || true; } # as gate_remove_fence_ledger
     HOOK_ON_EXIT="$HOOK_ON_EXIT gate_remove_fence_answer"
     GATE_FENCE_ANSWER="$FENCE_DIR/answer"
     if fence_ask "$GATE_FENCE_ANSWER"; then
