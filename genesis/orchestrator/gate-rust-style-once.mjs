@@ -179,18 +179,27 @@ export function writeStyleResult(dir, named, result) {
 // The paired oracle compares serialized reports in the checker itself. Refuse
 // the whole batch on an omitted scope or a red hidden by an aggregate green.
 export function preparedBatch(batch, scopes, base, head, exit) {
-  if (batch?.preparations !== 1 || !batch.method || !Array.isArray(batch.scopes)
-      || batch.scopes.length !== scopes.size || ![0, 1].includes(exit)) return false;
+  if (batch?.preparations !== 1 || typeof batch.method !== 'string' || !batch.method.trim() ||
+      ![batch.parsed_sources, batch.companion_parses, batch.prepared_ms].every(n => Number.isSafeInteger(n) && n >= 0) ||
+      !Array.isArray(batch.scopes) || !scopes.size || batch.scopes.length !== scopes.size ||
+      ![0, 1].includes(exit)) return false;
+  // Standalone runs can leave both refs implicit. The native reader resolves
+  // them once, so even then every scope must report the same pair.
+  const first = batch.scopes[0]?.report;
+  base ??= first?.base;
+  head ??= first?.head;
+  if (![base, head].every(ref => typeof ref === 'string' && ref.trim())) return false;
   const pending = new Set(scopes);
   let worst = 0;
   for (const row of batch.scopes) {
-    if (!pending.delete(row?.scope) || row.error || row.checks_error ||
-        (base && row.report?.base !== base) || (head && row.report?.head !== head)) return false;
+    if (typeof row?.scope !== 'string' || !row.scope || !pending.delete(row.scope) ||
+        'error' in row || 'checks_error' in row || Object.keys(row.checks ?? {}).length !== 2) return false;
     const reports = [row.report, row.checks?.['RS-SAF-01'], row.checks?.['RS-FMT-02']];
     if (!reports.every(report => report?.version === 1 && Array.isArray(report.failures) &&
         Array.isArray(report.findings) && Number.isSafeInteger(report.scanned_files) && report.scanned_files >= 0 &&
         report.crates && typeof report.crates === 'object' && !Array.isArray(report.crates) &&
-        report.base === row.report.base && report.head === row.report.head)) return false;
+        typeof report.enrollment === 'boolean' && report.effective_policy?.version === 1 &&
+        report.base === base && report.head === head)) return false;
     const status = Number(reports.some(report => report.failures.length));
     if (row.primary_status !== Number(row.report.failures.length > 0) || row.status !== status) return false;
     worst = Math.max(worst, status);
@@ -202,6 +211,12 @@ export function sealPreparation(batch) {
   return { ...batch, digest: sha256(JSON.stringify(batch)) };
 }
 
-export function intactPreparation({ digest, ...batch }) {
-  return digest === sha256(JSON.stringify(batch));
+export function intactPreparation(prepared) {
+  if (!Array.isArray(prepared?.scopes)) return false;
+  const { digest, ...batch } = prepared;
+  if (digest !== sha256(JSON.stringify(batch))) return false;
+  // A matching checksum alone does not establish that a saved report is complete.
+  const scopes = new Set(batch.scopes.map(row => row?.scope));
+  const status = Number(batch.scopes.some(row => row?.status === 1));
+  return preparedBatch(batch, scopes, undefined, undefined, status);
 }

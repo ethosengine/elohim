@@ -175,10 +175,11 @@ test('only a measured green or red is written', t => {
 import { preparedBatch, sealPreparation, intactPreparation } from './gate-rust-style-once.mjs';
 
 test('paired preparation requires all scopes and propagates safety-only failures', () => {
-  const clean = { version: 1, base: 'old', head: 'new', failures: [], findings: [], crates: {}, scanned_files: 1 };
+  const clean = { version: 1, base: 'old', head: 'new', failures: [], findings: [], crates: {}, scanned_files: 1,
+    enrollment: false, effective_policy: { version: 1 } };
   const row = { scope: 'a', report: { ...clean, base: 'old', head: 'new' }, primary_status: 0,
     checks: { 'RS-SAF-01': { ...clean, failures: ['unsafe'] }, 'RS-FMT-02': clean }, status: 1 };
-  const batch = { method: 'checker', preparations: 1, scopes: [row, { ...row, scope: 'b' }] };
+  const batch = { method: 'checker', preparations: 1, parsed_sources: 1, companion_parses: 1, prepared_ms: 0, scopes: [row, { ...row, scope: 'b' }] };
   const valid = (scopes, exit = 1) => preparedBatch({ ...batch, scopes }, new Set(['a', 'b']), 'old', 'new', exit);
   assert.ok(valid(batch.scopes));
   assert.ok(!valid(batch.scopes, 0));
@@ -186,6 +187,22 @@ test('paired preparation requires all scopes and propagates safety-only failures
     assert.ok(!valid([{ ...row, ...change }, batch.scopes[1]]));
   }
   assert.ok(!valid([row]));
+  // With implicit refs the runner must still compare every scope on the same snapshots.
+  assert.ok(preparedBatch(batch, new Set(['a', 'b']), undefined, undefined, 1));
+  const stale = JSON.parse(JSON.stringify(batch));
+  for (const report of [stale.scopes[1].report, ...Object.values(stale.scopes[1].checks)]) report.base = 'other';
+  assert.equal(preparedBatch(stale, new Set(['a', 'b']), undefined, undefined, 1), false);
+  assert.equal(intactPreparation(sealPreparation(stale)), false);
+  for (const change of [{ method: true }, { method: ' ' }, { parsed_sources: -1 }, { prepared_ms: null },
+    { companion_parses: undefined }, { preparations: 2 }]) {
+    assert.equal(preparedBatch({ ...batch, ...change }, new Set(['a', 'b']), 'old', 'new', 1), false);
+  }
+  for (const change of [{ checks_error: '' }, { report: { ...clean, enrollment: undefined } },
+    { checks: { ...row.checks, unknown: clean } }, { report: { ...clean, effective_policy: null } }]) {
+    const scopes = [{ ...row, ...change }, batch.scopes[1]];
+    assert.equal(valid(scopes), false);
+    assert.equal(intactPreparation(sealPreparation({ ...batch, scopes })), false);
+  }
   const sealed = sealPreparation(batch);
   assert.ok(intactPreparation(sealed));
   sealed.scopes[0].status = 0;
