@@ -46,7 +46,7 @@ import { landingDir, newsLines, readState, startLateNews } from './gate-late-new
 import { conflictGuard, conflictLogReader, writeMark, writesWithin } from './gate-conflicts.mjs';
 import { sponsoredReceipt, jenkinsLine, jenkinsShadowMode } from './gate-jenkins-shadow.mjs';
 import { readCommitNote } from './scripts/brit-attest.mjs';
-import { CLAIMED_EXIT_CODE, runAttested, withoutFenceHandover } from './gate-attest.mjs';
+import { CLAIMED_EXIT_CODE, runAttested, scrubbedGitEnv, withoutFenceHandover } from './gate-attest.mjs';
 import { affectedPackages, loadMetadata, metadataToolchain } from './cargo-affected.mjs';
 import { declaredReadSelection, DEVICE_EPR_MARKER, isReadPattern, SUITE_READ_LISTS, readCovers, readSet } from './gate-input-audit.mjs';
 import { DEVICE_EPR_READS_ENV, storeOf } from './device-epr.mjs';
@@ -2540,16 +2540,25 @@ export function runProject(project, printOnly, namesOnly, {
     write(`\n[gate] ${project.name} (${project.dir}) — attested, no local recipe\n`);
     reading.key = 'none: attested project has no local closure key';
     liveEvent(env, { kind: 'gate-start', project: project.name, attested: true });
+    // A run that is asked for its result names the commit whose pin it read, so it reads the pin of that commit by its id.
+    const headNow = () => {
+      const head = spawn('git', ['-C', root, 'rev-parse', '--verify', '--quiet', 'HEAD'], { encoding: 'utf8', timeout: 10_000, env: scrubbedGitEnv(env) });
+      return (head?.status === 0 && head.stdout.trim()) || null;
+    };
+    const pinCommit = env.GATE_SAMPLE_RESULT ? headNow() : null;
     const attestedStatus = runAttested(project, {
       root,
       env,
       spawn,
+      ...(pinCommit && { commit: pinCommit }),
       log: line => write(`${line}\n`),
     });
     if (env.GATE_SAMPLE_RESULT) {
-      const head = spawn('git', ['-C', root, 'rev-parse', '--verify', '--quiet', 'HEAD'], { encoding: 'utf8', timeout: 10_000 });
-      writeSampleResult(env, { project: project.name, commit: head?.status === 0 ? head.stdout.trim() : null, closure: null, executed: false,
-        status: attestedStatus === CLAIMED_EXIT_CODE ? 0 : attestedStatus, moved: null, recordable: false, reason: 'an attested gate runs no recipe here' });
+      const head = headNow();
+      writeSampleResult(env, { project: project.name, commit: pinCommit, closure: null, executed: false,
+        status: attestedStatus === CLAIMED_EXIT_CODE ? 0 : attestedStatus,
+        moved: head === pinCommit ? null : `HEAD is ${head ? head.slice(0, 9) : 'unreadable'}, not the commit whose pin was read`,
+        recordable: false, reason: pinCommit ? 'an attested gate runs no recipe here' : 'HEAD could not be read before the pin' });
     }
     if (attestedStatus === CLAIMED_EXIT_CODE) {
       // Claimed is admitted for landing until the debt-aware landing plane exists, but it is
@@ -3099,11 +3108,11 @@ export function runProject(project, printOnly, namesOnly, {
   const answerable = guard?.mode === 'on' && !decision.reuse ? guard.open(siblingRows) : [];
   // A signed red that nothing but this gate has verified: its first mark is written before the run, or a run that is
   // killed would take the knowledge along. The decision stands whether it can be written or not.
-  const unmarked = answerable.length && recording && !carried ? guard.unmarked(siblingRows) : [];
+  const unmarked = answerable.length && !carried ? guard.unmarked(siblingRows) : [];
   if (unmarked.length) {
     const writing = clock(), within = marksWithin();
-    let failed = null;
-    for (const key of unmarked) {
+    let failed = recording ? null : 'recording is off: GATE_RECORD=off';
+    for (const key of failed ? [] : unmarked) {
       const mark = writeMark({ key, outcome: 'unknown', commit: gateCommit, runId: verdictRunId() }, within());
       if (!mark.ok) { failed = mark.why; break; }
     }
@@ -3626,22 +3635,27 @@ export function runProject(project, printOnly, namesOnly, {
       if (receipt) writeFileSync(join(root, 'sponsored-gate.json'), JSON.stringify(receipt), { flag: 'wx' });
     } catch { write('[gate] sponsored observation unavailable\n'); }
   }
-  // Why a green is not one of the commit's own bytes, or null. A gate without a key names no inputs, so there the whole
-  // tree counts.
+  // Why a run was not one of the commit's own bytes, or null. A gate without a key names no inputs, so there the whole
+  // tree counts. `unclean` says that files have to be committed or removed before another run can do better.
+  let unclean = false;
   const strayed = () => {
+    if (headSha !== gateCommit) return `HEAD was ${headSha ? headSha.slice(0, 9) : 'unreadable'} before the run, not the gated commit`;
     const head = revParse('HEAD');
+    unclean = evidence.dirty === true;
     if (evidence.dirty !== undefined) {
       return changedDuringRun(project, evidence, { root, commit: gateCommit, head, spawn })
         ?? nativeClosureMoved(project, evidence.nativeKey, { root, env, commit: gateCommit, cargoEnv: cargoEnvOf(childEnv), spawn })
-        ?? (suiteCheck.record || !evidence.suite ? null : suiteCheck.why);
+        // A red without a report names no other bytes; it is a red of these.
+        ?? (suiteCheck.record || !evidence.suite || (status !== 0 && !suiteResult) ? null : suiteCheck.why);
     }
     if (head !== gateCommit) return `HEAD is ${head ? head.slice(0, 9) : 'unreadable'}, not the gated commit`;
     let dirt = null;
     try { dirt = dirtyPaths(project, { root, spawn, commit: gateCommit, sources: project.inputs?.sources ?? [] }); } catch { /* null */ }
     if (dirt === null) return 'the working tree could not be read after the run';
-    return dirt.length ? `${dirt.length} path(s) are not as in the commit, first ${dirt[0]}` : null;
+    unclean = dirt.length > 0;
+    return unclean ? `${dirt.length} path(s) are not as in the commit, first ${dirt[0]}` : null;
   };
-  const moved = status === 0 && env.GATE_SAMPLE_RESULT ? strayed() : null;
+  const moved = env.GATE_SAMPLE_RESULT ? strayed() : null;
   writeSampleResult(env, {
     session: sampleSession(childEnv),
     project: project.name,
@@ -3651,6 +3665,7 @@ export function runProject(project, printOnly, namesOnly, {
     status,
     signal: result.signal || null,
     moved,
+    unclean,
     recordable: suiteCheck.record && evidence.dirty === false && !answer?.unanswered && !moved,
     reason: suiteCheck.record
       ? (evidence.dirty === false ? moved : 'working tree was dirty or unreadable before execution')
