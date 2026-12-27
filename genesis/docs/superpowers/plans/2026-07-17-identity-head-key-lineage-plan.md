@@ -144,6 +144,7 @@ acts for whom. That work came back to this plan from station F6 of the native de
 - [ ] **Rules-on-the-network** — both rules and the derivation kind are part of the network that every peer runs (serves root-held-by-network)
 - [ ] **Recovery-share** — a recovery share is stored on a device only after the network itself holds that a record's named issuer is its author (serves root-held-by-network)
 - [ ] **Recovered-by-the-community** — a person who lost every device is enrolled on a new one by more than one peer, and keeps their contributions, standing and claims (serves root-held-by-network)
+- [ ] **Graduation-recorded** — a graduation that the witnesses signed is recorded on a running network, and only where the network's own rules protect it (serves root-held-by-network)
 
 Issuer-is-author and Identity-checked are written on a branch and do not need the crossing to be tested. The crossing is
 re-genesis 2 (`genesis/docs/superpowers/sprints/2026-11-12-regenesis-2/plan.md`), and it is the steward's to start.

@@ -116,3 +116,6 @@ DELTA 2026-12-26 (status unchanged). Two executions can give the same verdict. I
 DELTA 2026-12-26 (status unchanged). The steward split station F6. It keeps the signer binding, the graduation verb and
 the `derivation` kind, shown with fixture people. The rules the network checks itself, and the recovery share, are now
 stations of `root-held-by-network`.
+
+DELTA 2026-12-27 (status unchanged). The steward closes station F6 on a working graduation between peers with fixture
+people. Recording one on a running network is now the station `root-held-by-network/Graduation-recorded`.
