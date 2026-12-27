@@ -816,7 +816,7 @@ impl Git {
         for path in self.extras(table, extra, &mut parents)? {
             differing.insert(text(&path));
         }
-        if self.root.join(SHADOW).symlink_metadata().is_ok() {
+        if may_exist(&self.root.join(SHADOW)) {
             differing.insert(SHADOW.into());
         }
         Ok(Ok(differing.into_iter().collect()))
@@ -837,7 +837,7 @@ impl Git {
             // Git does not look behind a link, so it cannot say that something there is ignored.
             if self.is_direct(top, parents) {
                 level.push(top.to_vec());
-            } else if self.on_disk(top).symlink_metadata().is_ok() {
+            } else if may_exist(&self.on_disk(top)) {
                 extras.push(top.to_vec());
             }
         }
@@ -845,7 +845,12 @@ impl Git {
             let mut dirs = BTreeSet::new();
             let mut suspects = BTreeSet::new();
             for path in level.drain(..) {
-                let Ok(found) = self.on_disk(&path).symlink_metadata() else {
+                let file = self.on_disk(&path);
+                let Ok(found) = file.symlink_metadata() else {
+                    // A name that cannot be looked at may still be a file that loads.
+                    if may_exist(&file) && extra(&path) {
+                        suspects.insert(path);
+                    }
                     continue;
                 };
                 // A link says nothing of what is behind it, whatever its name ends in.
@@ -940,6 +945,12 @@ impl Git {
                 })
             })
     }
+}
+
+/// Whether something may lie at `path`. Only "not found" says that nothing does.
+fn may_exist(path: &Path) -> bool {
+    path.symlink_metadata()
+        .map_or_else(|why| why.kind() != std::io::ErrorKind::NotFound, |_| true)
 }
 
 #[cfg(test)]
