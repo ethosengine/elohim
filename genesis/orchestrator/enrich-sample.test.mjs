@@ -34,6 +34,7 @@ function fixture(t, {
   verdictCommit = null,
   expectedSession,
   pinHeld = true,
+  verdict,
 } = {}) {
   const root = mkdtempSync(resolve(tmpdir(), 'enrich-sample-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -90,10 +91,11 @@ function fixture(t, {
     run: (extraEnv = {}) => runEnrichSample({
       project: 'orchestrator', commit: COMMIT, closure: 'closure-a',
       ...(expectedSession === undefined ? {} : { expectedSession }),
+      ...(verdict === undefined ? {} : { verdict }),
       ...(fromDevice ? { from_device: fromDevice } : {}),
       ...(verdictCommit ? { verdict_commit: verdictCommit } : {}), root,
     }, {
-      env: { EPR_BIN: 'fixture-epr', GATE_REEXEC_CANDIDATES: '/landing/reexec/run.jsonl', GATE_PUSH_RECORD: '/landing/push-record/run', ...extraEnv }, spawn, clock: () => now, sleep: async ms => { now += ms; },
+      env: { EPR_BIN: 'fixture-epr', GATE_REEXEC_CANDIDATES: '/landing/reexec/run.jsonl', GATE_PUSH_RECORD: '/landing/push-record/run', GATE_CONFLICTS: 'on', ...extraEnv }, spawn, clock: () => now, sleep: async ms => { now += ms; },
     }),
   };
 }
@@ -189,6 +191,7 @@ describe('detached enrichment sample', () => {
       assert.equal(just.options.env.CARGO_TARGET_POOL_FAMILY, SAMPLE_POOL_FAMILY);
       assert.equal('GATE_REEXEC_CANDIDATES' in just.options.env, false);
       assert.equal('GATE_PUSH_RECORD' in just.options.env, false);
+      assert.equal('GATE_CONFLICTS' in just.options.env, false);
     });
   }
 
@@ -223,6 +226,25 @@ describe('detached enrichment sample', () => {
     assert.equal(call.args[call.args.indexOf('--method') + 1],
       `justfile:${JUST_OID},gate-runner:${RUNNER_OID},at:${COMMIT}`, 'the method says where it re-executed');
     assert.match(readFileSync(result.logPath, 'utf8'), new RegExp(`verdict-commit=${executedAt}`));
+  });
+
+  test('a verdict that is given is not looked up, and only a run of its own closure is written beside it', async t => {
+    const run = async options => {
+      const sample = fixture(t, { gateStatus: 3, ...options });
+      const { outcome, closure, enriched } = await sample.run();
+      assert.equal(resolveCall(sample.calls), undefined);
+      return { said: [outcome, closure, enriched], enrich: enrichCall(sample.calls)?.args };
+    };
+    const same = await run({ verdict: VERDICT, verdictCommit: 'f'.repeat(40) });
+    assert.deepEqual(same.said, ['red', 'closure-a', true]);
+    assert.equal(same.enrich[same.enrich.indexOf('--verdict') + 1], VERDICT);
+    assert.match(same.enrich[same.enrich.indexOf('--method') + 1], new RegExp(`,at:${COMMIT}$`));
+    const other = await run({ verdict: VERDICT, actualClosure: 'closure-b' });
+    assert.deepEqual([other.said, other.enrich], [['red', 'closure-b', false], undefined]);
+    const none = await run({ verdict: null });
+    assert.deepEqual([none.said, none.enrich], [['red', 'closure-a', false], undefined]);
+    const unmade = await run({ verdict: VERDICT, pnpmStatus: 7 });
+    assert.deepEqual([unmade.said, unmade.enrich], [['not-comparable', null, false], undefined]);
   });
 
   test('without --verdict-commit a verdict executed at another commit is not comparable', async t => {

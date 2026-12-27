@@ -261,8 +261,15 @@ compares it with what the push knew. The default is `off`, which writes, prints 
   admitted. `unknown`: the record is gone or a read failed, which is said once.
 - The next push prints what is open. By hand: `GATE_CONFLICTS=shadow node genesis/orchestrator/gate-late-news.mjs show`.
   The last start's own words are in `landing/late-news.log`.
+- Only with `on`, a conflict gets one late run. After each judging, `gate-late-news.mjs run` takes the oldest conflict
+  that is owed one and runs its gate once at dev's tip, when the device is quiet; the answer counts for every open
+  conflict of that gate. There is at most one run in a start. Where this checkout stands at the tip and the tip already
+  has a good green under another key, that is the answer and nothing runs.
+- A late run that is red is not repeated from here. Each push prints it until a newer green takes its place. Three runs
+  that could not be compared end it too.
+- The answers are local notes, `gate-conflict-answer@1`. They name the closure that ran. No other device sees them.
 
-It undoes no landing, runs no gate and changes no reuse.
+It undoes no landing.
 
 ## Advisory implementation, 20 December
 

@@ -99,6 +99,9 @@ export async function runEnrichSample(options, {
   // commit that landed, which shares the verdict's closure and may be another commit; without this
   // flag the verdict must have been executed at the commit sampled, as before.
   const verdictCommit = options.verdict_commit ? oneLine(options.verdict_commit, '--verdict-commit') : commit;
+  // A late run (gate-late-news.mjs) brings the CID of the verdict itself, or null for "none". Its answer is
+  // the closure that ran, so another one than the verdict's is no error, and is no comparison either.
+  const given = Object.hasOwn(options, 'verdict');
   const commit12 = safePart(commit.slice(0, 12));
   const projectPart = safePart(project);
   const timeoutMs = deadlineMilliseconds(env);
@@ -162,6 +165,7 @@ export async function runEnrichSample(options, {
   let reason = 'setup failed before execution';
   let gateSeconds = null;
   let enriched = false;
+  let ranClosure = null;
   try {
     line(`sample project=${project} commit=${commit} closure=${closure}${verdictCommit === commit ? '' : ` verdict-commit=${verdictCommit}`}${fromDevice ? ` from-device=${fromDevice}` : ''}`);
 
@@ -188,19 +192,23 @@ export async function runEnrichSample(options, {
       line(`swept stale scratch ${entry.name}`);
     }
 
-    const resolveArgs = [
-      'flow', 'enrich', '--project', project, '--closure', closure,
-      ...(fromDevice ? ['--from-device', fromDevice] : []),
-      '--resolve-only', '--json', '--root', root,
-    ];
-    const resolved = run(env.EPR_BIN || 'epr', resolveArgs, {
-      cwd: root, stdio: ['ignore', 'pipe', log], encoding: 'utf8',
-    });
-    requireSuccess(resolved, 'verdict lookup');
-    try { named = JSON.parse(String(resolved.stdout || '')); }
-    catch { throw new SampleNotComparable('verdict lookup returned invalid JSON'); }
-    if (named.project !== project || named.closure !== closure || named.commit !== verdictCommit || !named.verdict) {
-      throw new SampleNotComparable('verdict lookup did not name the requested project, closure, and commit');
+    if (given) {
+      named = { verdict: options.verdict, closure, commit: verdictCommit };
+    } else {
+      const resolveArgs = [
+        'flow', 'enrich', '--project', project, '--closure', closure,
+        ...(fromDevice ? ['--from-device', fromDevice] : []),
+        '--resolve-only', '--json', '--root', root,
+      ];
+      const resolved = run(env.EPR_BIN || 'epr', resolveArgs, {
+        cwd: root, stdio: ['ignore', 'pipe', log], encoding: 'utf8',
+      });
+      requireSuccess(resolved, 'verdict lookup');
+      try { named = JSON.parse(String(resolved.stdout || '')); }
+      catch { throw new SampleNotComparable('verdict lookup returned invalid JSON'); }
+      if (named.project !== project || named.closure !== closure || named.commit !== verdictCommit || !named.verdict) {
+        throw new SampleNotComparable('verdict lookup did not name the requested project, closure, and commit');
+      }
     }
     line(`named verdict=${named.verdict} closure=${named.closure}`);
 
@@ -249,8 +257,10 @@ export async function runEnrichSample(options, {
     const gateStarted = clock();
     const gateEnv = { ...env };
     // A sample is never a push: it offers no landing candidate of its own and writes in no push's record.
+    // Nor does it start late news, which may be what started it.
     delete gateEnv.GATE_REEXEC_CANDIDATES;
     delete gateEnv.GATE_PUSH_RECORD;
+    delete gateEnv.GATE_CONFLICTS;
     const gate = run(SAMPLE_NICE[0], [...SAMPLE_NICE.slice(1), 'just', 'gate', project], {
       cwd: samplePath,
       env: {
@@ -293,7 +303,8 @@ export async function runEnrichSample(options, {
     if (actual.commit !== commit) {
       throw new SampleNotComparable('gate executed a different project or commit');
     }
-    if (actual.closure !== closure) {
+    ranClosure = actual.closure || null;
+    if (!given && actual.closure !== closure) {
       throw new SampleNotComparable(`closure differs: verdict ${closure}, execution ${actual.closure || 'unavailable'}`);
     }
     if (Object.hasOwn(options, 'expectedSession')) {
@@ -326,7 +337,7 @@ export async function runEnrichSample(options, {
     line(`sample stopped: ${reason}`);
   }
 
-  if (named) {
+  if (given ? options.verdict && ranClosure === closure : named) {
     const enrichArgs = [
       'flow', 'enrich', '--verdict', named.verdict,
       '--kind', 're-executed', '--outcome', outcome, '--method', method,
@@ -362,7 +373,7 @@ export async function runEnrichSample(options, {
   } finally {
     closeSync(log);
   }
-  return { outcome, reason, seconds: gateSeconds, enriched, logPath, samplePath };
+  return { outcome, reason, closure: ranClosure, seconds: gateSeconds, enriched, logPath, samplePath };
 }
 
 export async function main(argv = process.argv.slice(2), dependencies = {}) {

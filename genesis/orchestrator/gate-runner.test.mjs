@@ -31,6 +31,7 @@ import {
   publishCarried,
   readShadowPushBudget,
   readShadowComparison,
+  decisionAt,
   runProject,
   startEnrichSample,
   selectGateProjects,
@@ -3370,7 +3371,7 @@ function gradeFixture(t, { sources = ['fixture/**'], cargo = null, name = 'fixtu
     grade = 'shadow', fence = 'off', evidence = 'off', budget = null, changed = ['fixture/test.rs'],
     local = [], siblings = [], ci = null, flowLog = '', flowError = null, gateExit = 0, modes = {},
     env = {}, acceptEvidence = false, detachedSpawn, verifyJenkinsExecution, fenceInventoryAt,
-    onSpawn = () => {}, afterRun = null, stopped = null, replaced = false, mergeBase = null, selected = null, unanswered = false, unnamed = null, arriving = [],
+    onSpawn = () => {}, afterRun = null, stopped = null, replaced = false, mergeBase = null, selected = null, unanswered = false, unnamed = null, arriving = [], ask = null,
   } = {}) => {
     const calls = [];
     const rows = [];
@@ -3478,6 +3479,7 @@ function gradeFixture(t, { sources = ['fixture/**'], cargo = null, name = 'fixtu
       if (command === 'bash') { clockNs += 5_000_000_000n; return { status: typeof gateExit === 'function' ? gateExit(args) : gateExit, stdout: '', stderr: '' }; }
       return ok('');
     };
+    if (ask) return ask({ root, spawn, env: { PATH: '', BRIT_BIN: brit, BRIT_BUILD_REF_BIN: buildRef, ...env }, calls });
     const status = runProject(project, false, false, {
       root,
       env: {
@@ -5303,4 +5305,22 @@ test('a gate says what is open against a reuse of its own project, and only when
   assert.deepEqual(news.output.match(/^\[late-news\] .*?:/gm), ['[late-news] fixture:']);
   assert.doesNotMatch(off.output, /late-news/);
   assert.deepEqual([news.status, news.reused], [off.status, off.reused]);
+});
+
+test('the decision about a commit is the one that a gate makes there, and it runs and records nothing', t => {
+  const { run, root, current } = gradeFixture(t);
+  writeFileSync(resolve(root, 'build-manifest.json'), JSON.stringify({ pipeline: 'fixture-pipeline', steps: { build: { depends: [], inputs: { sources: ['fixture/**'] } } },
+    gate: { projects: { fixture: { dir: 'fixture', steps: ['build'], run: { kind: 'just', recipe: 'gate' } } } } }));
+  const keyOf = calls => calls.map(({ args }) => args[args.indexOf('--inputs-hash') + 1]).find(value => /^[0-9a-f]{64}$/.test(value));
+  for (const [scene, reuse] of [[{ siblings: [{ success: true }] }, true], [{ local: [{ success: true }] }, true], [{}, false],
+    [{ siblings: [{ success: true }, { success: false }] }, false]]) {
+    const gate = run({ grade: 'off', evidence: 'reuse', ...scene });
+    assert.equal(gate.reused, reuse);
+    const asked = run({ ...scene, ask: ({ calls, ...options }) => ({ calls, at: decisionAt('fixture', current, options) }) });
+    assert.deepEqual([asked.at.key, asked.at.reuse, asked.at.candidates.length], [keyOf(gate.calls), reuse, (scene.siblings ?? []).length]);
+    assert.equal(asked.calls.some(({ command, args }) => command === 'bash' || args.includes('put') || args[1] === 'note'), false);
+  }
+  writeFileSync(resolve(root, 'genesis/agentic/pool-policy.json'), JSON.stringify({ gate_reuse: { projects: [] } }));
+  assert.equal(run({ local: [{ success: true }], ask: options => decisionAt('fixture', current, options) }).reuse, false, 'a gate that is not enrolled reuses nothing');
+  assert.equal(run({ ask: options => decisionAt('none', current, options) }), null);
 });

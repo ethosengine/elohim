@@ -11,7 +11,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { BASIS_MEASURE, conflictKey, MARK_MEASURE, readConflictLog, writeMark } from './gate-conflicts.mjs';
-import { judge, readState, show, startLateNews } from './gate-late-news.mjs';
+import { runEnrichSample } from './enrich-sample.mjs';
+import { judge, readState, run, show, startLateNews } from './gate-late-news.mjs';
 
 const SELF = fileURLToPath(new URL('./gate-late-news.mjs', import.meta.url));
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
@@ -391,6 +392,177 @@ test('without flock a judge says so and works, and nothing makes a start fail', 
   }
 });
 
+// ── A late run ───────────────────────────────────────────────────────────────────────────────
+const Y = '2'.repeat(64);
+/** A start with GATE_CONFLICTS=on, as the program makes it: judge, at most one run, judge. Its answer is `outcome`. */
+async function start(fx, { outcome = 'green', closure = X, green = null, busy = null, during = () => {}, mode = 'on', sample = null } = {}) {
+  const runs = [], asked = [], env = { ...fx.env, GATE_CONFLICTS: mode }, say = line => fx.said.push(line);
+  judge({ root: fx.root, env, say });
+  const marked = await run({
+    root: fx.root, env, say, busy: () => busy, green: async project => { asked.push(project); return green; },
+    sample: sample ?? (async options => { runs.push(options); during(); return { outcome, closure, reason: null, logPath: 'log' }; }),
+  });
+  judge({ root: fx.root, env, say });
+  return { runs, asked, marked };
+}
+const marks = fx => fx.read().marks.map(({ key, outcome, closure, commit }) => [key, outcome, closure, commit]);
+/** A checkout that is not at dev's tip, as after more landings. */
+const behind = fx => { fx.commit(); return fx; };
+function contradicted(t, ...rows) {
+  const fx = behind(device(t));
+  fx.add(verdict(GREEN), ...rows.map(row => verdict(row)));
+  fx.record('run');
+  return fx;
+}
+
+test('a conflict gets one late run at the tip, also when it is folded again, and a new record gets another', async t => {
+  const fx = contradicted(t, RED);
+  const first = await start(fx);
+  assert.deepEqual(first.runs, [{ project: 'eprfs', commit: fx.base, closure: X, verdict: fx.read().verdicts[0].cid, verdict_commit: GREEN.commit, root: fx.root }]);
+  assert.deepEqual(marks(fx), [[conflictKey('red', RED), 'green', X, fx.base]]);
+  assert.deepEqual(readState(fx.landing).conflicts, []);
+  fx.add(verdict(RED), verdict(RED, { noteSuccess: false }), verdict(facts({ device: B })));
+  assert.deepEqual((await start(fx)).runs, []);
+  fx.add(verdict(facts({ device: B, success: false, observedAt: '2026-12-26T12:00:00Z' })));
+  assert.equal((await start(fx)).runs.length, 1);
+  assert.deepEqual((await start(fx)).runs, []);
+});
+
+test('a red late run is not repeated, at the same tip or at a new one, and every push prints it', async t => {
+  const fx = contradicted(t, RED);
+  const runs = [];
+  for (let at = 0; at < 4; at += 1) {
+    if (at === 2) { fx.git('push', '-q', 'origin', 'HEAD:dev'); fx.commit(); }
+    runs.push(...(await start(fx, { outcome: 'red' })).runs);
+    assert.match(fx.show().join('\n'), /^eprfs: the late run was red for closure 1{12} at/);
+  }
+  assert.equal(runs.length, 1);
+});
+
+test('two reds of one gate get one run and two marks; a red that comes during the run gets none', async t => {
+  const other = facts({ device: B, success: false, seconds: 41 }), late = facts({ device: B, success: false, seconds: 42 });
+  const fx = contradicted(t, RED, other);
+  assert.equal((await start(fx, { during: () => fx.add(verdict(late)) })).runs.length, 1);
+  assert.deepEqual(marks(fx).map(([key]) => key).sort(), [conflictKey('red', RED), conflictKey('red', other)].sort());
+  assert.deepEqual(readState(fx.landing).conflicts.map(({ key, owed }) => [key, owed]), [[conflictKey('red', late), true]]);
+});
+
+test('of two contradicted gates one is run in a start, the one whose record came first', async t => {
+  const fx = behind(device(t)), epr = more => facts({ project: 'epr', closure: Y, ...more });
+  fx.add(verdict(GREEN), verdict(epr()), verdict(epr({ device: B, success: false })), verdict(RED));
+  fx.record('run', { bases: [fx.basis(), fx.basis({ project: 'epr', closure: Y, row: epr() })] });
+  const order = [];
+  for (let at = 0; at < 3; at += 1) order.push((await start(fx, { outcome: at === 0 ? 'not-comparable' : 'green' })).runs.map(({ project }) => project));
+  assert.deepEqual(order, [['epr'], ['eprfs'], ['epr']], 'one that could not be compared goes behind the others');
+});
+
+test('a red under the key that the tip really has is reported and marked with that key, and written beside no verdict', async t => {
+  const fx = contradicted(t, RED), spawned = [];
+  const sample = (options, { env }) => runEnrichSample(options, { env, sleep: async () => {}, spawn: (command, args, more) => {
+    spawned.push([command, ...args]);
+    if (command === 'pgrep') return { status: 1 };
+    if (args.includes('ls-tree')) return { status: 0, stdout: `160000 commit ${'d'.repeat(40)}\t${args.at(-1)}\n` };
+    if (command === 'nice') {
+      writeFileSync(more.env.GATE_SAMPLE_RESULT, JSON.stringify({ v: 1, project: 'eprfs', commit: fx.base, closure: Y, executed: true, status: 1, signal: null, recordable: true }));
+      return { status: 1 };
+    }
+    return { status: 0, stdout: args.includes('status') ? '' : 'x\n' };
+  } });
+  for (const module of ['elohim/brit', 'elohim/rakia', 'sophia']) mkdirSync(join(fx.root, module, '.git'), { recursive: true });
+  await start(fx, { sample });
+  assert.deepEqual(marks(fx), [[conflictKey('red', RED), 'red', Y, fx.base]], fx.said.join('\n'));
+  assert.equal(spawned.filter(([command]) => command === 'nice').length, 1);
+  assert.equal(spawned.some(args => args.includes('enrich')), false);
+  assert.match(fx.show().join('\n'), /the late run was red for closure 2{12}/);
+  assert.deepEqual(readState(fx.landing).closed, { [Y]: [conflictKey('red', RED)] });
+});
+
+test('a withdrawn device gets a mark and no verdict to write beside', async t => {
+  const fx = contradicted(t);
+  writeFileSync(fx.at('admitted'), JSON.stringify([B]));
+  assert.deepEqual((await start(fx)).runs.map(({ verdict: named }) => named), [null]);
+  assert.deepEqual(marks(fx), [[conflictKey('withdrawn', GREEN), 'green', X, fx.base]]);
+});
+
+test('a good green at the tip under another key answers conflicts and shown reds without a run', async t => {
+  const fx = device(t), key = conflictKey('red', RED);
+  fx.add(verdict(GREEN), verdict(RED));
+  fx.record('run');
+  const same = await start(fx, { green: X, outcome: 'red' });
+  assert.equal(same.runs.length, 1, 'the green of the contradicted key itself is no answer');
+  const next = await start(fx, { green: Y });
+  assert.deepEqual([next.runs, marks(fx).at(-1)], [[], [key, 'superseded', Y, fx.base]]);
+  assert.deepEqual([readState(fx.landing).reds, readState(fx.landing).closed], [[], { [X]: [key] }]);
+  // An owed conflict, in a checkout at the tip and in one that is not.
+  for (const [at, runs] of [[fixture => fixture, 0], [behind, 1]]) {
+    const other = at(device(t));
+    other.add(verdict(GREEN), verdict(RED));
+    other.record('run');
+    const said = await start(other, { green: Y });
+    assert.deepEqual([said.runs.length, said.asked.length, marks(other)[0][1]], [runs, runs ? 0 : 1, runs ? 'green' : 'superseded']);
+  }
+});
+
+test('offline the run is made at the tip that this device knows', async t => {
+  const fx = contradicted(t, RED);
+  fx.git('remote', 'set-url', 'origin', join(fx.dir, 'away.git'));
+  assert.deepEqual((await start(fx)).runs.map(({ commit }) => commit), [fx.base]);
+  // Online the forge's tip counts and not the one this device had.
+  const other = contradicted(t, RED), landed = other.git('rev-parse', 'HEAD');
+  spawnSync('git', ['-C', other.root, 'push', '-q', join(other.dir, 'forge.git'), 'HEAD:dev']);
+  assert.deepEqual((await start(other)).runs.map(({ commit }) => commit), [landed]);
+});
+
+test('a busy device runs nothing and still owes; after three runs that could not be compared none is owed', async t => {
+  const fx = contradicted(t, RED);
+  assert.deepEqual([(await start(fx, { busy: 'device busy: a cargo build' })).runs, marks(fx)], [[], []]);
+  assert.match(fx.said.join('\n'), /eprfs: still owed a run: device busy/);
+  assert.equal(readState(fx.landing).conflicts[0].owed, true);
+  let runs = 0;
+  for (let at = 0; at < 5; at += 1) runs += (await start(fx, { outcome: 'not-comparable', closure: null })).runs.length;
+  assert.equal(runs, 3);
+  assert.match(fx.show()[0], /; no run is owed$/);
+});
+
+test('shadow runs nothing, asks nothing and writes no answer', async t => {
+  const fx = contradicted(t, RED);
+  const { runs, asked, marked } = await start(fx, { mode: 'shadow', green: Y });
+  assert.deepEqual([runs, asked, marked, marks(fx)], [[], [], false, []]);
+});
+
+test('a state that is older than the marks gives no second run', async t => {
+  const fx = contradicted(t, RED);
+  fx.judge();
+  const old = readFileSync(join(fx.landing, 'late-news.json'));
+  await start(fx);
+  writeFileSync(join(fx.landing, 'late-news.json'), old);
+  let runs = 0;
+  await run({ root: fx.root, env: { ...fx.env, GATE_CONFLICTS: 'on' }, say: () => {}, busy: () => null, sample: async () => { runs += 1; } });
+  assert.equal(runs, 0);
+});
+
+test('the program judges, runs under a lock of its own and judges again', async t => {
+  const fx = contradicted(t, RED), on = { GATE_CONFLICTS: 'on' };
+  // No repository of gates here: the sampler ends as not comparable, which is an answer like another.
+  const bin = fx.at('bin');
+  mkdirSync(bin);
+  writeFileSync(join(bin, 'pgrep'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+  on.PATH = `${bin}:${process.env.PATH}`;
+  const holder = spawn('flock', ['-o', join(fx.landing, 'late-news-run.lock'), 'sleep', '30'], { stdio: 'ignore' });
+  t.after(() => holder.kill());
+  await until(() => spawnSync('flock', ['-n', join(fx.landing, 'late-news-run.lock'), 'true']).status === 1);
+  const second = await cli(fx, 'run', on);
+  assert.match(second.out, /judged: 1 open conflict[^]*another late run is at work\n$/);
+  assert.deepEqual(marks(fx), []);
+  holder.kill();
+  await until(() => spawnSync('flock', ['-n', join(fx.landing, 'late-news-run.lock'), 'true']).status === 0);
+  const said = await cli(fx, 'run', on);
+  assert.match(said.out, /judged: 1 [^]*a late run at [^]*the late run was not-comparable[^]*judged: 1 /);
+  assert.deepEqual([said.status, marks(fx).map(([, outcome]) => outcome)], [0, ['not-comparable']]);
+  const shadow = await cli(fx, 'run');
+  assert.doesNotMatch(shadow.out, /late run at/);
+});
+
 test('start returns at once and judges in a process that has nothing of the push, and off starts nothing', async t => {
   const fx = device(t);
   fx.add(verdict(GREEN));
@@ -401,6 +573,8 @@ test('start returns at once and judges in a process that has nothing of the push
   const seen = [];
   startLateNews({ root: fx.root, env: { ...fx.env, GIT_DIR: '/x', GATE_PUSH_RECORD: '/y', GATE_LIVE_RUN: '/z' }, spawn: (command, args, options) => { seen.push(args.slice(1), options); return { unref() {} }; } });
   assert.deepEqual(seen[0], ['judge', '--root', fx.root]);
+  startLateNews({ root: fx.root, env: { ...fx.env, GATE_CONFLICTS: 'on', GATE_COMMIT: fx.base }, spawn: (command, args, options) => { seen.push(args.slice(1), options); return { unref() {} }; } });
+  assert.deepEqual([seen[2], seen[3].env.GATE_COMMIT], [['run', '--root', fx.root], undefined]);
   assert.deepEqual([seen[1].detached, seen[1].env], [true, fx.env]);
   const said = spawnSync(process.execPath, [SELF, 'start', '--root', fx.root], { env: fx.env, encoding: 'utf8' });
   assert.deepEqual([said.status, said.stdout, said.stderr], [0, '', '']);
