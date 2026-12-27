@@ -519,6 +519,10 @@ unreachable, and a live tool that applies the mirror rule, which today is fixtur
 station, F3-ready-off, and everything in it stays switched off. F3 closes after the steward switches live landing on and
 one real landing on `dev` is made that way.
 
+State, 2026-12-27: accepted. Live landing is on, and one backlog document landed on `dev` that way, from ThinkPad through
+Shem, so `Verify:` passed. The title's short hold is not shown: that landing held the lane for 236 s. The station
+F3-short-hold owns what remains.
+
 - [x] **F3-ready-off — every part a live landing needs is built, tried on disposable refs and switched off** (serves sprint-lands-each-closure-once)
 
 Agreed split, 2026-12-24. ThinkPad: the script that moves the ref, the gate selection, the mirror rule in a live tool and
