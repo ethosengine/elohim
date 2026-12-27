@@ -499,11 +499,49 @@ test('one plain name under refs/trial/ may be moved too, and nothing else beside
     await refused(/one full branch ref/, { ref });
     assert.match((await alone({ ref })).why, /one full branch ref/);
   }
-  for (const name of ['dev', 'main', 'DEV']) {
+  for (const name of ['main', 'Main', 'DEV', 'Dev']) {
     at(A, `refs/heads/${name}`);
     assert.match((await alone({ ref: `refs/heads/${name}` })).why, /steward's act/);
     assert.equal(tip(`refs/heads/${name}`), A);
   }
+});
+
+test('the ref part alone moves dev, under every rule that holds for another branch, and the full form does not', async t => {
+  const { dir, repo, A, B, C, at, alone, refused, refOnly, asked, tip } = world(t);
+  const ref = 'refs/heads/dev';
+  const cli = () => {
+    const r = spawnSync(process.execPath, refOnly().map(word => (word === REF ? ref : word)), { encoding: 'utf8' });
+    return [r.status, JSON.parse(r.stdout).state, tip(ref)];
+  };
+  const no = async (why, options) => { const answer = await alone({ ref, ...options }); assert.deepEqual([answer.state, answer.moved], ['refused', false]); assert.match(answer.why, why); };
+  // This repository began on dev, and a branch that is open is not moved.
+  repo.run(['symbolic-ref', 'HEAD', 'refs/heads/elsewhere']);
+  at(A, ref);
+  await refused(/steward's act/, { ref });
+  assert.deepEqual([cli(), cli()], [[0, 'moved', B], [0, 'already-there', B]]);
+  await refused(/steward's act/, { ref, predecessor: B, candidate: C });
+  await no(/not at the predecessor/, { candidate: C });
+  // It is open in a worktree, it is a link, or main is a link to it.
+  at(A, ref);
+  repo.run(['worktree', 'add', '-q', join(dir, 'open'), 'dev']);
+  await no(/^a worktree has the branch checked out/);
+  repo.run(['worktree', 'remove', '--force', join(dir, 'open')]);
+  for (const name of ['refs/heads/main', 'refs/heads/DEV']) {
+    repo.run(['symbolic-ref', name, ref]);
+    await no(new RegExp(`^${name} is a link to this branch`));
+    repo.run(['symbolic-ref', '-d', name]);
+  }
+  repo.run(['symbolic-ref', ref, REF]);
+  await no(/symbolic ref to refs\/heads\/trial/);
+  assert.deepEqual([tip(), tip(ref), asked()], [A, A, []]);
+});
+
+test("the policy lets a landing's permission and offer cross, and explicitly sets the landing mode", () => {
+  const { berth } = JSON.parse(readFileSync(join(HERE, '../agentic/pool-policy.json'), 'utf8'));
+  assert.ok(['off', 'on'].includes(berth.landing.mode), 'berth.landing.mode must be off or on');
+  const kinds = berth.channel.crosses['dev-landing@1'];
+  // The stops stay listed for an epr from before they cross by themselves.
+  for (const kind of ['landing-grant', 'landing-offer', 'halt', 'unhalt', 'grant-end']) assert.equal(kinds.filter(name => name === kind).length, 1, kind);
 });
 
 test('the ref part alone moves the branch, and starts nothing but Git', async t => {

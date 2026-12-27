@@ -2,7 +2,8 @@
 // Move one branch of this device to an admitted candidate. (Station F3-ready-off, rule 10.)
 //
 // In order, and any step that is not a clear yes refuses:
-//   1. the branch is a plain one, or one name under refs/trial/; it is not dev or main, holds the
+//   1. the branch is a plain one, or one name under refs/trial/; it is not main, and it is dev only
+//      in the ref part alone (below); it holds the
 //      predecessor, and no worktree has it open. Both ids are commits that are here
 //   2. the push's own checks pass for the pair (landing-checks.mjs, started as a new process)
 //   3. Git takes the lock on the branch, in one ref transaction from predecessor to candidate
@@ -71,6 +72,9 @@
 // `notHeard`. It asks nobody whether the candidate may land: its caller has done that, and holds the
 // exclusive lock of the flow log meanwhile. An epr or a check started here could wait for the lock that
 // the caller holds. So this starts Git and nothing else, and that Git runs no hook and fetches nothing.
+// Only this form moves refs/heads/dev, for `epr flow landing move`: that asks for the grant, the offer, the
+// checks, the gates, the stops and the policy's `berth.landing.mode` before it starts this. The full form asks
+// `admit-update`, which is not enough for dev, so there dev stays refused. main is refused in both.
 // It asks for the version first, before any question about a commit: a Git before 2.45 cannot be told to
 // fetch nothing, so it is refused, also when the branch is at the candidate already. Hooks in a directory are
 // switched off. A reference-transaction hook that Git's configuration names cannot be, so with one there
@@ -91,11 +95,13 @@ import { setImmediate as turn, setTimeout as pause } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
-// The switch. While these two are refused, no landing on a shared branch goes this way. Taking this line
-// out is the steward's act alone. Any case, because on some disks `Dev` and `dev` are one file.
+// The shared branches. Which form may move which of them is the steward's act alone. Any case, because on
+// some disks `Dev` and `dev` are one file.
 // The links to a branch are looked for with it too, and that look has to stay. It takes two spellings of a
 // name for one branch everywhere, so where they are two, a link from dev to the other one refuses as well.
-const NOT_YET = /^refs\/heads\/(dev|main)$/i;
+const SHARED = /^refs\/heads\/(dev|main)$/i;
+/** The one shared branch that is moved, in this spelling only, and by the ref part alone. */
+const LANDED = 'refs/heads/dev';
 /** A branch, or one plain name under refs/trial/, where a landing is tried. */
 const REF = /^refs\/(?:heads\/[\w.+/-]+|trial\/\w[\w.+-]*)$/;
 
@@ -196,8 +202,8 @@ function namedHook(root, env) {
   return named && `Git's configuration names a hook that would run in the move: ${named.split('\n')[0]}`;
 }
 
-/** The part of a move that both forms share. It starts Git and nothing else, and it fills in `result`. */
-function refMove({ root, env, result }) {
+/** The part of a move that both forms share. It starts Git and nothing else, and it fills in `result`. `alone`: the ref part alone. */
+function refMove({ root, env, result, alone = false }) {
   const { ref, predecessor, candidate } = result;
   /** Why the branch may not be moved from where `readRef` found it; or nothing. */
   let openIn;
@@ -213,7 +219,7 @@ function refMove({ root, env, result }) {
     const r = runGit(root, env, 'for-each-ref', '--format=%(refname)%00%(objectname)%00%(symref)%00%(worktreepath)', ref, 'refs/heads/*');
     const refs = r.stdout?.split('\n').map(line => line.split('\0')) ?? [];
     const [name, tip, target, worktree] = refs.find(([name]) => name === ref) ?? [];
-    const shared = refs.find(([name, , target]) => target?.toLowerCase() === ref.toLowerCase() && NOT_YET.test(name))?.[0];
+    const shared = refs.find(([name, , target]) => target?.toLowerCase() === ref.toLowerCase() && SHARED.test(name))?.[0];
     result.tip = null;
     if (r.status !== 0 || !name) return `the branch could not be read, or is not there: ${head(r.stderr) || ref}`;
     result.tip = tip;
@@ -233,7 +239,7 @@ function refMove({ root, env, result }) {
     /** The refusal when this ref or this pair may not be moved at all; or nothing. */
     named() {
       if (!REF.test(ref)) return refuse('name one full branch ref');
-      if (NOT_YET.test(ref)) return refuse("dev and main are not moved this way yet: switching that on is the steward's act");
+      if (SHARED.test(ref) && !(alone && ref === LANDED)) return refuse(`${ref} is not moved this way: only refs/heads/dev is, and only by a landing (--ref-only). More than that is the steward's act`);
       if (![predecessor, candidate].every(id => OID.test(id)) || predecessor === candidate) return refuse('name two different commits by their full ids');
     },
     /** The answer when there is nothing to move, or no way to; or nothing. */
@@ -275,7 +281,7 @@ function refMove({ root, env, result }) {
 /** The ref part alone. `stop` is an AbortSignal: once it is given, nothing is committed any more. */
 export async function moveRef({ root, ref, predecessor, candidate, stop }) {
   const env = { ...cleanEnv(), GIT_NO_LAZY_FETCH: '1' };
-  const branch = refMove({ root, env, result: { state: 'refused', moved: false, ref, predecessor, candidate, tip: null } });
+  const branch = refMove({ root, env, alone: true, result: { state: 'refused', moved: false, ref, predecessor, candidate, tip: null } });
   const misnamed = branch.named();
   if (misnamed) return misnamed;
   // Before the first question about a commit: an older Git would fetch one that is missing.
