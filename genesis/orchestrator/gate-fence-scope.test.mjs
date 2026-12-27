@@ -797,7 +797,7 @@ test('a sibling\'s green stands in through decideReuse and by no other door', ()
   assert.match(code(runner), /let decision = decideReuse\(project, evidence, reuseContext,/);
   // The live rule: one place names a green that a reading let in, and today's checks have judged that row again.
   assert.equal(code(runner).match(/via: 'fence'/g).length, 1);
-  assert.match(code(runner), /const hit = row && judged\(candidates, row\);\s*if \(hit\?\.reuse && hit\.row === row\) return \{ \.\.\.hit, via: 'fence' \};/);
+  assert.match(code(runner), /const hit = row && judged\(candidates, row\);\s*if \(hit\?\.reuse && hit\.row === row\) return settled\(\{ \.\.\.hit, via: 'fence' \}\);/);
   // Only reusableHit says that a sibling's row stands in.
   assert.equal(code(runner).match(/independence: 'sibling'/g), null);
   assert.equal(code(evidence).match(/reuse: true, row: \w+, independence: 'sibling'/g).length, 2);
@@ -848,12 +848,14 @@ test('a row that the live rule lets in still meets each of today\'s checks, alon
   assert.equal(decide({ rows: two, pick: found => found[1] }).said.row.commit, head);
   // The reading says yes and today's check says no.
   const no = { ok: false, message: 'a selecting change' };
+  const late = (asked = 0) => ({ mode: 'on', against: () => ((asked += 1) > 1 ? 'a late conflict' : null), say: () => {} });
   const cases = {
     'the selector refuses the row': [{ selector: () => no }, 1, /a selecting change|governance-class/],
     'the reading names a row that is not of this read': [{ pick: () => ({ ...sibling }) }, 1, /governance-class/],
     'the reading names none': [{ pick: () => null }, 1, /governance-class/],
     'a red beside it': [{ rows: [sibling, { ...sibling, success: false }] }, 0, /sibling verdict is red/],
     'a conflict nobody answered': [{ conflicts: { mode: 'on', against: () => 'an open conflict', say: () => {} } }, 0, /^an open conflict$/],
+    'a conflict that came during the reading': [{ conflicts: late() }, 1, /^a late conflict$/],
     'dirty inputs': [{ own: { dirty: true } }, 0, /governance-class/],
     'an unknown tree': [{ own: { dirty: null } }, 0, /governance-class/],
     'a red of this workspace': [{ own: { rows: [{ commit: head, attestation: { success: false, agentId: 'self', builtAt: '2026-01-01T00:00:00Z' } }] } }, 0, /governance-class/],

@@ -302,6 +302,7 @@ export function decideReuse(project, evidence, reuseContext, {
 } = {}) {
   let candidates = [];
   let unread = null;
+  let readFailed = null;
   let governance = { changed: false };
   if (reuseContext.mode === 'reuse' && reuseContext.enabled && reuseContext.selfId && evidence.key) {
     if (observeView) {
@@ -311,6 +312,7 @@ export function decideReuse(project, evidence, reuseContext, {
     const read = siblingVerdicts(project, evidence.key, { root, env, spawn });
     candidates = read.candidates;
     unread = siblingAnswerRefusal(read);
+    if (read.error) readFailed = `sibling verdicts could not be read (${read.error.detail}), so a red could be hidden`;
     // GATE_GRADE's shadow reads the same answer instead of asking the flow store a second time.
     // The observer is handed a copy after the read and can change nothing decided below.
     if (observe) {
@@ -343,21 +345,22 @@ export function decideReuse(project, evidence, reuseContext, {
       conflicts.say(`${reds.length} sibling red(s) for this closure, last ${reds.at(-1).device} at ${String(reds.at(-1).commit).slice(0, 9)}: this device has run the closure since and it was green, so its own green may stand in`);
     }
   }
+  // Asked last, right before a green is accepted.
+  const settled = decided => {
+    const why = conflicts && decided.reuse ? readFailed ?? conflicts.against(candidates) : null;
+    if (!why) return decided;
+    if (conflicts.mode === 'on') return { reuse: false, why };
+    conflicts.say(`GATE_CONFLICTS=shadow: the gate would run: ${why}`);
+    return decided;
+  };
   if (fence && decision.closedBy === 'governance' && governance.paths?.length) {
     const why = conflicts?.against(candidates);
     if (why) return { reuse: false, why };
     const row = fence.row(candidates);
     const hit = row && judged(candidates, row);
     // The reading asked for the row's admission itself, so admitGreen is not asked again.
-    if (hit?.reuse && hit.row === row) return { ...hit, via: 'fence' };
+    if (hit?.reuse && hit.row === row) return settled({ ...hit, via: 'fence' });
   }
-  const settled = decided => {
-    const why = conflicts && decided.reuse ? conflicts.against(candidates) : null;
-    if (!why) return decided;
-    if (conflicts.mode === 'on') return { reuse: false, why };
-    conflicts.say(`GATE_CONFLICTS=shadow: the gate would run: ${why}`);
-    return decided;
-  };
   if (decision.reuse && decision.independence === 'sibling') {
     return settled(admitGreen(project, evidence, decision, {
       root, env, spawn, own: false, enforce: enforcesSibling(carryAdmit),
@@ -431,13 +434,12 @@ function admitGreen(project, evidence, decision, { root, env, spawn, own, enforc
 function conflictsFor(closure, { root, env, spawn, say = () => {} }) {
   const mode = conflictsMode(env);
   if (mode === 'off' || !closure) return null;
-  let state = null;
-  try { state = readState(landingDir(root, spawn)); } catch { /* then the marks are read from the log */ }
+  const noted = () => { try { return readState(landingDir(root, spawn)); } catch { return null; } };
   const readLog = () => {
     try { return readConflictLog(join(deviceRoot(root, spawn), '.eprfs/status/flows.jsonl')); }
     catch (error) { return { marks: [], bases: [], verdicts: [], unread: [{ line: 0, why: oneLine(error?.message || error) }] }; }
   };
-  return conflictGuard({ mode, closure, state, readLog, say });
+  return conflictGuard({ mode, closure, readState: noted, readLog, say });
 }
 
 /**
@@ -1400,6 +1402,17 @@ const FENCE_LIVE_MS = 30_000;
 const FENCE_ASKED_MS = 60_000;
 const FENCE_WORTH_S = 60;
 
+/** The record of this push, when the hook says in it that it armed the live rule for a push of dev alone, else null. */
+function armedRecord(env) {
+  if (env.GATE_FENCE_SCOPE !== 'on' || conflictsMode(env) !== 'on' || !env[PUSH_RECORD_ENV]) return null;
+  let record;
+  try { record = parsePushRecord(readRegular(env[PUSH_RECORD_ENV]).toString('utf8')); } catch { return null; }
+  const { word, value } = record.lines[0] ?? {};
+  const branch = pushedBranch(env.GATE_FENCE_REFS);
+  return word === 'push' && value.fence === true && branch?.ref === 'refs/heads/dev' && value.commit === branch.head && value.tip === branch.tip
+    ? { ...record, commit: value.commit, tip: value.tip } : null;
+}
+
 /**
  * The live rule for a gate of this push: null when it is not armed, else `{ mode, closed, askedMs }`. It takes the
  * pusher's GATE_FENCE_SCOPE=on with GATE_CONFLICTS=on, a push record of this very push in which the hook says that
@@ -1408,16 +1421,11 @@ const FENCE_WORTH_S = 60;
  * and `askedMs` what its readings that let nothing in have cost.
  */
 export function fenceLive({ env, head, root, spawn }) {
-  if (env.GATE_FENCE_SCOPE !== 'on' || conflictsMode(env) !== 'on' || !env[PUSH_RECORD_ENV]) return null;
-  let record;
-  try { record = parsePushRecord(readRegular(env[PUSH_RECORD_ENV]).toString('utf8')); } catch { return null; }
-  const { word, value } = record.lines[0] ?? {};
-  const branch = pushedBranch(env.GATE_FENCE_REFS);
-  if (word !== 'push' || value.fence !== true || branch?.ref !== 'refs/heads/dev' || branch.head !== head
-      || value.commit !== head || value.tip !== branch.tip) return null;
+  const record = armedRecord(env);
+  if (record?.commit !== head) return null;
   let mode = null;
   try {
-    const said = spawn('git', ['show', `${branch.tip}:${POOL_POLICY}`], { cwd: root, encoding: 'utf8', timeout: 10_000, killSignal: 'SIGKILL',
+    const said = spawn('git', ['show', `${record.tip}:${POOL_POLICY}`], { cwd: root, encoding: 'utf8', timeout: 10_000, killSignal: 'SIGKILL',
       env: { ...env, GIT_NO_REPLACE_OBJECTS: '1' } });
     if (said.status === 0) mode = JSON.parse(said.stdout).fence_scope?.mode;
   } catch { /* not read */ }
@@ -2341,6 +2349,7 @@ export function runProject(project, printOnly, namesOnly, {
     }
   };
   let readingComplete = false;
+  let inPushRecord = false;
   // A gate stopped on request (`gate-live.mjs stop --now`; its tap ended the gate's process group)
   // has no verdict, so this records nothing for it: no closure evidence, no gate-verdict@1, no
   // cycle observation, no step or gate reading (the reading vocabulary is ran|reused|skipped, and
@@ -2453,6 +2462,10 @@ export function runProject(project, printOnly, namesOnly, {
   const complete = (status, outcome, seconds = null) => {
     if (!readingComplete) {
       readingComplete = true;
+      // In an armed push each gate has a line, so that the hook sees when the line of a green is lost.
+      if (!inPushRecord && armedRecord(env)) {
+        try { appendPushRecord(env[PUSH_RECORD_ENV], 'done', project.name, { outcome }); } catch { /* then the hook runs every gate in full */ }
+      }
       const elapsed = Number(clock() - readingStarted) / 1e9;
       const executing = seconds === null
         ? Math.max(0, elapsed - finiteSeconds(reading.leaseWaitedSeconds) - finiteSeconds(reading.waitedSeconds))
@@ -3019,10 +3032,14 @@ export function runProject(project, printOnly, namesOnly, {
     conflicts: guard, fence: live && { failed, row: letIn },
   });
   // A green that the live rule lets in, and every green of a proving push, is written down before it stands in:
-  // the hook runs in full what is written there, and what is not written there it could not take back.
-  const written = decision.reuse && (decision.via === 'fence' || live?.mode === 'prove');
+  // the hook runs in full what is written there, and what is not written there it could not take back. Where the
+  // mode could not be read the push may be a proving one.
+  const written = decision.reuse && live && (decision.via === 'fence' || live.mode !== 'on');
   if (written) {
-    try { appendPushRecord(pushRecord, live.mode === 'prove' ? 'prove' : 'admitted', project.name, basisOf(decision)); } catch (error) {
+    try {
+      appendPushRecord(pushRecord, live.mode === 'on' ? 'admitted' : 'prove', project.name, basisOf(decision));
+      inPushRecord = true;
+    } catch (error) {
       decision = { reuse: false, why: `its basis is not in the push record (${oneLine(error?.message || error)})` };
     }
   }
@@ -3266,7 +3283,10 @@ export function runProject(project, printOnly, namesOnly, {
       ? `in ${Math.round(Number(row.seconds) || 0)} s on the sibling`
       : ageOf(row.attestation.builtAt);
     if (pushRecord && sibling) {
-      try { if (!written) appendPushRecord(pushRecord, 'reused', project.name, basisOf(decision)); } catch (error) {
+      try {
+        if (!written) appendPushRecord(pushRecord, 'reused', project.name, basisOf(decision));
+        inPushRecord = true;
+      } catch (error) {
         write(`[gate] ${project.name} push record: what this reuse knew is not recorded, so late news will not reach it (${oneLine(error?.message || error)})\n`);
       }
       const old = oldDevices(known.view, { root });

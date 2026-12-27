@@ -8,6 +8,7 @@
 //   prove <project> <basis>           a reuse of a proving push, which then runs in full
 //   unread <project> {why}            a read that the live fence needed has failed
 //   asked <project> {ms}              a fence reading that ended in a no
+//   done <project> {outcome}          in an armed push, any gate that wrote none of the first three
 //   second - {outcome}                the hook, after the last gate
 //   landed - {commit}                 the landing agent, after its own read of the forge says so
 // The hook reads the first two words and never the JSON. A push that the hook ends itself leaves no

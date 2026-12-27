@@ -391,6 +391,15 @@ export function withoutPaths(text, drop) {
   return kept;
 }
 
+const saysNo = text => {
+  try {
+    const { admit, reason } = JSON.parse(text);
+    return admit === false && typeof reason === 'string';
+  } catch {
+    return false;
+  }
+};
+
 /**
  * The proposed per-gate rule for one gate and one push (design section 2.2), as a reading.
  * `inventory(commit, run)` is gateMachineryInventoryAt for the gate; only its `programs` half says
@@ -408,7 +417,8 @@ export function withoutPaths(text, drop) {
  * reading admits nothing and every refusal of it is of step `read`. `failed(cut)` is told of each such read, and
  * `cut` says that only time ended it. After the destination is read, any
  * non-zero exit is such a failure, whatever the helper that asked makes of it. A healthy reading has
- * none (0 in 3373 reads over 65 gates, 2026-12-23) but the admission reader's 1, which is its no.
+ * none (0 in 3373 reads over 65 gates, 2026-12-23) but the admission reader's 1, which is its no. In a live reading
+ * it is one only where the reader also printed that refusal.
  *
  * `native(facts)` is readFenceAnswer (gate-fence-answer.mjs) for this gate: `{ answer }`, or `{ why }`. It
  * is asked before any per-gate question. The rule's trigger comes first where it can be read; where it
@@ -474,7 +484,7 @@ export function pushFenceReading({ root, env, spawn, head, project, key, inputs,
     return answers.get(question);
   };
   const told = (command, args, answer) => {
-    const no = args[0] === 'flow' && args[1] === 'carry' && args[2] === 'admit-verdict' && answer?.status === 1;
+    const no = args[0] === 'flow' && args[1] === 'carry' && args[2] === 'admit-verdict' && answer?.status === 1 && (!live || saysNo(answer.stdout));
     if (!answer || answer.error || answer.signal || (strict && answer.status !== 0 && !no)) {
       failed(answer?.error?.code === 'EBUDGET');
       unread ??= `${posix.basename(command)} ${args[0]} (${answer?.error?.message ?? answer?.signal ?? `exit ${answer?.status}`})`;
