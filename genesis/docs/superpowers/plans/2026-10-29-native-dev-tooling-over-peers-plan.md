@@ -519,6 +519,10 @@ unreachable, and a live tool that applies the mirror rule, which today is fixtur
 station, F3-ready-off, and everything in it stays switched off. F3 closes after the steward switches live landing on and
 one real landing on `dev` is made that way.
 
+State, 2026-12-27: accepted on the first live landing, `4df105d49235`, and on the failure cases rehearsed on disposable
+devices. The title's short hold is not reached: that landing held the lane for 236 s, through the judgement and the hooked
+push. The station F3-short-hold holds the rest. A live landing without the forge was not made either.
+
 - [x] **F3-ready-off — every part a live landing needs is built, tried on disposable refs and switched off** (serves sprint-lands-each-closure-once)
 
 Agreed split, 2026-12-24. ThinkPad: the script that moves the ref, the gate selection, the mirror rule in a live tool and
@@ -619,6 +623,10 @@ check went to the habit `root-held-by-network` (`elohim/holochain/.epr-meta/`), 
 `genesis/docs/superpowers/plans/2026-07-17-identity-head-key-lineage-plan.md`: Issuer-is-author, Identity-checked and
 Rules-on-the-network, and Recovery-share, which was F6-recovery-after here. F6 needs the first two built, on a throwaway
 network. It does not wait for the crossing that brings them to the real one.
+
+State, 2026-12-27: accepted. The steward closed F6 on a working graduation between three devices with fixture people, so it
+did not wait for those two after all. No network records a graduation; that is
+`root-held-by-network/Graduation-recorded`.
 
 State, 2026-12-27: the steward closes F6 on a working graduation between peers with fixture people. The people and the
 evidence are the test's own; the devices and their separate runs are real. Recording such a graduation on a running

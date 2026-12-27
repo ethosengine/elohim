@@ -528,3 +528,7 @@ Reference lines to the stations this review serves: F6-standing (the redraft it 
 - [x] **F6-k1 — one human with two devices and an agent counts as one voice wherever attestations are counted toward reach** (serves build-earns-reach-by-attestation)
 
 - [x] **F6 — a second principal: the signer to `agent_cid` binding, the graduation verb, the `derivation` attestation kind and D5's three integrity fixes, in the batched DNA move** (serves build-earns-reach-by-attestation)
+
+Scope, 2026-12-27: the tick above covers F6 as `build-earns-reach-by-attestation.stations.md` words it today, a
+graduation shown with fixture people. D5's three integrity fixes and the DNA move are not covered by it. What
+the network itself has to check belongs to the habit `root-held-by-network`.
