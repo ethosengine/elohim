@@ -1989,8 +1989,8 @@ export function gateEvidence(project, { env = process.env, root, commit, cargoEn
  * brit's expected refusals come back as `status` 1 with `refused` naming the class and a
  * one-line `stderr` that says so; any other failure passes through. Returns the spawn result
  * shape; never throws. A successful put is read back so its signed `builtAt` can date the
- * crossing observation; an unavailable read-back leaves `builtAt` absent, and then only a red is
- * dated by another clock (emitGateVerdict). The read-back note itself is returned as `buildNote` when it is a commit-bound
+ * crossing observation; an unavailable read-back leaves `builtAt` absent rather than inventing
+ * a second clock. The read-back note itself is returned as `buildNote` when it is a commit-bound
  * brit.build@3 note, for emitGateVerdict to cross. A red that kept an earlier green (`keptGreen`)
  * signed nothing, so it returns no note: the stored green's is never handed on for that red.
  */
@@ -2295,11 +2295,9 @@ export function emitGateVerdict(project, key, {
   // reads only the flags it knows and would silently date by HEAD while carrying observedAt, a new
   // field over the old date's meaning. So the epr is asked first (its note help names the flag);
   // one that does not know it writes the exact legacy form (HEAD-dated, no observedAt), which
-  // every reader shows as observed unknown. A red that signed no note takes the time of this call: two such
-  // runs of equal length would else be one row to every reader, and the answer to the first would hide the
-  // second. A green stays undated, because a carried one is paired with its run by this second.
-  const observed = Number.isFinite(Date.parse(put?.builtAt)) ? put.builtAt : success ? null : Date.now();
-  const observedAt = observed === null ? null : new Date(observed).toISOString().replace(/\.\d{3}Z$/, 'Z');
+  // every reader shows as observed unknown.
+  const observedAt = Number.isFinite(Date.parse(put?.builtAt))
+    ? new Date(put.builtAt).toISOString().replace(/\.\d{3}Z$/, 'Z') : null;
   const buildNote = buildNoteSlot(put?.buildNote, {
     project, closure: key, commit: sha, success, attestationId: identity.attestationId,
   });
