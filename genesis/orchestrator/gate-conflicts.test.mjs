@@ -263,7 +263,10 @@ test('a malformed mark counts only for the key and the closure it names, and a l
   // It ends no owed run and is no answer to one.
   assert.equal(owesRun(read(t, line(markSlots({ key: a, outcome: 'red', commit: C, runId: 'r' }))), a), true);
 
-  for (const bad of ['env:basis={"v":', 'env:basis=1', 'env:other=1']) {
+  const whole = { v: 1, project: 'eprfs', closure: X, commit: C, row: FACTS };
+  const without = [{ v: 2 }, { project: null }, { closure: undefined }, { commit: C.slice(1) }, { row: { ...FACTS, success: 'yes' } }, { row: null }]
+    .map(part => `env:basis=${JSON.stringify({ ...whole, ...part })}`);
+  for (const bad of ['env:basis={"v":', 'env:basis=1', 'env:basis=null', 'env:other=1', ...without]) {
     const said = read(t, good + line(['run:observation', '.', `measure:${BASIS_MEASURE}`, bad], cid));
     assert.deepEqual([said.unread, said.bases, reuse(said)], [[], [{ cid, basis: null }], [true, true]], bad);
   }
@@ -271,7 +274,7 @@ test('a malformed mark counts only for the key and the closure it names, and a l
 
 test('the reader gives bases and verdicts, and no mark or basis of another device', t => {
   const key = 'a'.repeat(64);
-  const basis = { v: 1, project: 'eprfs', closure: X, row: FACTS, why: 'a=b; "c"' };
+  const basis = { v: 1, project: 'eprfs', closure: X, commit: C, row: FACTS, why: 'a=b; "c"' };
   const mark = markSlots({ key, outcome: 'red', closure: X, commit: C, runId: 'r1' });
   const said = read(t, [
     line(['run:observation', '.', `measure:${BASIS_MEASURE}`, `env:basis=${JSON.stringify(basis)}`], 'bafybasis'),
@@ -307,7 +310,7 @@ test('a mark goes to the device log with the registry of this checkout, and a ba
 
 test('a note that carries a whole basis comes back as it was written, dated by its commit', t => {
   const at = device(t);
-  const basis = { v: 1, row: FACTS, view: { devices: { [SIBLING]: { seq: 1, root: '"x=y"\n' } } } };
+  const basis = { v: 1, project: 'eprfs', closure: X, commit: C, row: FACTS, view: { devices: { [SIBLING]: { seq: 1, root: '"x=y"\n' } } } };
   assert.deepEqual(writeLocalNote(BASIS_MEASURE, { basis: JSON.stringify(basis) }, { root: at.root, env: at.env, datedBy: C }), { ok: true });
   assert.deepEqual(at.read().bases, [{ cid: 'bafyrow', basis }]);
   assert.equal(at.argv()[at.argv().indexOf('--dated-by') + 1], C);

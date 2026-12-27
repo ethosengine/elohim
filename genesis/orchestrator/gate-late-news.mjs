@@ -23,7 +23,7 @@ import { isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { deviceEpr } from './device-epr.mjs';
 import {
-  BASIS_MEASURE, closedClosures, CONFLICT_KINDS, conflictKey, owesRun, readConflictLog, rowFacts, triesOf,
+  BASIS_MEASURE, closedClosures, CONFLICT_KINDS, conflictKey, owesRun, readConflictLog, triesOf,
   writeLocalNote, writeMark,
 } from './gate-conflicts.mjs';
 import { deviceRoot, siblingVerdicts } from './gate-evidence.mjs';
@@ -91,9 +91,10 @@ function devReader(root, { env, spawn }) {
       const said = spawn('git', ['-C', root, 'rev-parse', '--verify', '--quiet', `${DEV}^{commit}`], { encoding: 'utf8', timeout: 10_000 });
       return said.status === 0 ? said.stdout.trim() : null;
     },
-    /** A push reads FETCH_HEAD, so it is left alone. */
+    /** Dev and nothing else: no submodule, no repack. A push reads FETCH_HEAD, so it is left alone. */
     fetch() {
-      fetched ??= spawn('git', ['-C', root, 'fetch', '--quiet', '--no-tags', '--no-write-fetch-head', 'origin', `+refs/heads/dev:${DEV}`],
+      fetched ??= spawn('git', ['-C', root, '-c', 'gc.auto=0', '-c', 'maintenance.auto=false', 'fetch', '--quiet', '--no-tags', '--no-recurse-submodules',
+        '--no-write-fetch-head', 'origin', `+refs/heads/dev:${DEV}`],
         { stdio: 'ignore', timeout: FETCH_MS, killSignal: 'SIGKILL', env: { ...env, GIT_TERMINAL_PROMPT: '0' } }).status === 0;
       return fetched;
     },
@@ -131,7 +132,8 @@ function admissionReader({ device, env, spawn, last, say }) {
 function takeIn(landing, { root, env, spawn, now, dev, admission, say }) {
   const folder = join(landing, 'push-record');
   let names;
-  try { names = readdirSync(folder); } catch { return; }
+  // By name, which is by time: the note that is written last is the newest basis of its project.
+  try { names = readdirSync(folder).sort(); } catch { return; }
   for (const name of names) {
     const path = join(folder, name);
     try {
@@ -166,17 +168,8 @@ function takeIn(landing, { root, env, spawn, now, dev, admission, say }) {
   }
 }
 
-/** The newest basis of each project. An older one is about code that dev has replaced. */
-function openBases(bases) {
-  const taken = entry => entry?.basis.view?.takenAt ?? -Infinity;
-  const open = new Map();
-  for (const entry of bases) {
-    if (!entry.basis || !rowFacts(entry.basis.row)) continue;
-    const { project } = entry.basis;
-    if (!open.has(project) || taken(entry) >= taken(open.get(project))) open.set(project, entry);
-  }
-  return [...open.values()];
-}
+/** The newest basis of each project: the last in the log. An older one is about code that dev has replaced. */
+const openBases = bases => [...new Map(bases.filter(({ basis }) => basis).map(entry => [entry.basis.project, entry])).values()];
 
 /** What speaks against one open basis, `against: [{ word, kind, row }]`, and why that is not known for sure, `unknown`. */
 function judgeBasis(basis, log, { root, env, spawn, admission }) {

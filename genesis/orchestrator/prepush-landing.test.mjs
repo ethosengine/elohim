@@ -352,7 +352,7 @@ for (const [name, { args, rejects, made = true }, written] of [
     }
     assert.equal(
       existsSync(record) ? readFileSync(record, "utf8") : null,
-      made ? `push - {}\n${written ? `landed - {"commit":"${sha(fx.repo)}"}\n` : ""}` : null,
+      made ? `push - {}\n${written ? `\nlanded - {"commit":"${sha(fx.repo)}"}\n` : ""}` : null,
     );
   });
 }
@@ -367,7 +367,7 @@ appendFileSync(${JSON.stringify(said)}, process.env.ELOHIM_SESSION_ID + " " + pr
 `,
     );
     push(fx, undefined, { GATE_PUSH_RECORD: record, ELOHIM_SESSION_ID: "ordinary", ...(mode ? { GATE_CONFLICTS: mode } : {}) });
-    const landed = `landed - {"commit":"${sha(fx.repo)}"}\n`;
+    const landed = `\nlanded - {"commit":"${sha(fx.repo)}"}\n`;
     await poll(() => readFileSync(record, "utf8").includes(landed));
     if (mode === "shadow") {
       await poll(() => existsSync(said) && readFileSync(said, "utf8").includes("landed"));

@@ -5288,7 +5288,8 @@ test('a gate that reuses a sibling green writes down what it knew before it says
   assert.equal(gone.output.match(/what this reuse knew is not recorded/g).length, 1);
 
   // An own green, a gate that runs, and a gate no hook made a record for write nothing.
-  assert.deepEqual(push({}, { local: [{ success: true }], siblings: [] }).lines, []);
+  const own = { local: [{ success: true }], siblings: [] }, ownPush = push({}, own);
+  assert.deepEqual([ownPush.lines, ownPush.output], [[], run({ ...scene, ...own }).output]);
   assert.deepEqual(push({}, { siblings: [] }).lines, []);
   assert.equal(run({ ...scene, env: { HOME: root, GATE_CONFLICTS: 'shadow' } }).output, plain.output);
 

@@ -127,6 +127,9 @@ function markFault({ key, outcome, closure, commit, runId }) {
   return typeof runId === 'string' && /^\S+$/.test(runId) ? null : 'runId is missing';
 }
 
+/** Whether a basis has the parts that a judge of it reads. */
+const wholeBasis = basis => basis?.v === 1 && text(basis.project) && text(basis.closure) && COMMIT.test(basis.commit) && rowFacts(basis.row) !== null;
+
 /** Hands the bytes of each line of the file to `each` without its newline, and says whether the last one was ended. */
 function eachLine(path, each, chunkBytes = 1 << 20) {
   const fd = openSync(path, 'r');
@@ -151,7 +154,7 @@ function eachLine(path, each, chunkBytes = 1 << 20) {
 /**
  * One pass over a flow log, in log order:
  *   marks     { key, outcome, closure, commit, runId }, outcome `malformed` where the fields are no mark
- *   bases     { cid, basis }, the reuses this device wrote down, basis null where it cannot be read
+ *   bases     { cid, basis }, the reuses this device wrote down, basis null where it cannot be read or is not whole
  *   verdicts  { cid, noteSaysRed, ...rowFacts }, own and folded
  *   unread    { line, why }, what could not be read (line 0: the file)
  * Whatever is in `unread` may have been a mark, so mayReuse and owesRun answer no beside it. epr itself
@@ -185,7 +188,7 @@ export function readConflictLog(path) {
     if (is(MARK_MEASURE)) { read.marks.push(markOf(slots, row.cid)); return; }
     let basis = null;
     try { basis = JSON.parse(slot(slots, 'env:basis=')); } catch { /* null */ }
-    read.bases.push({ cid: row.cid, basis: basis && typeof basis === 'object' ? basis : null });
+    read.bases.push({ cid: row.cid, basis: wholeBasis(basis) ? basis : null });
   };
   try {
     if (!eachLine(path, take)) read.unread.push({ line: line + 1, why: 'the last line is cut' });
