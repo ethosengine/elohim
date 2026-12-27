@@ -6143,3 +6143,33 @@ there at the start of a push. Nothing asks again later, so a directory that appe
 
 **Done when** the tests a gate runs have a temporary directory outside `/tmp`, as the orchestrator suite has (`suite-env.mjs`), or a
 red gate names an enclosing repository that was not there at the start; and a test makes the directory in the middle of a run.
+
+## Row 337 — a live landing holds the lane for minutes, not for the move alone (OPEN; owner: Shem; F3, 2026-12-27)
+
+F3's title says that a landing holds `dev-integration` only for the compare-and-set window. The first live landing (4df105d49235)
+held it for 236 s by `settle.log`. `landing-dev.mjs` claims the lane, then asks whether the candidate may land, moves dev on the
+receiver, pushes to the forge and gives the lane back. Two ordinary pushes of the same day held it for 14 s and 7 s, because the
+hook claims it only after its gates.
+
+F3's `Verify:` asks for no time, and its report says that this is not met.
+
+**Done when** `landing-dev.mjs` judges the candidate before it claims the lane, asks again under the lane only what can have changed,
+and says in its answer how long it held the lane; and a test shows that a slow judgement holds no lane.
+
+## Row 338 — a receiver whose main checkout is behind dev refuses every live landing (OPEN; owner: Shem; F3, 2026-12-27)
+
+The checks of a live landing compare the landing programs of the receiver's main checkout with the ones at the predecessor. On
+2026-12-27 Shem's main checkout was on another session's branch, seven programs behind, so the first live landing was refused with
+`checks-unavailable`. A person put the predecessor's bytes there for the landing and the old ones back afterwards. The refusal is
+right. Two things are missing: nothing says it before a landing is offered, and nothing keeps a receiver's programs current while the
+main checkout belongs to a session with work in it.
+
+**Done when** `epr flow landing mode` says that this device cannot receive, and which program differs, before anyone offers; and the
+programs that judge a landing are read from a checkout of dev that no session edits.
+
+## Row 339 — `rollout-watch.test.mjs` counts reads against the wall clock (OPEN; owner: unassigned; push-gate-pays-once, 2026-12-27)
+
+In a full orchestrator-tree run of 844e46947ed8 on Ethosengine the test at line 403 counted 3 reads in a window of 4.236 s and needs at
+least 4. It passed alone and in a second full run on the same bytes.
+
+**Done when** the test controls the clock it counts against, so that a busy device cannot turn it red.
