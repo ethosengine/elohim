@@ -417,7 +417,7 @@
     // (2) Auto only: prefers-color-scheme dark override with the dark set.
     if (scheme === 'auto') {
       css += '@media (prefers-color-scheme: dark) {\n';
-      css += '  :root:not([data-theme]) {\n';
+      css += "  :root:not([data-theme='light']):not([data-theme='dark']) {\n";
       css += tokenBlock(sets.dark, '    ');
       css += '  }\n';
       css += '}\n';
@@ -523,7 +523,7 @@
       '" data-omni-action="toggle" aria-label="' +
       htmlEscape('Elohim Protocol — click for details' + witnessNote) +
       '">';
-    html += '<span class="omni-glyph" aria-hidden="true">⯂</span>';
+    html += '<svg class="omni-glyph" width="14" height="14" viewBox="0 0 20 20" aria-hidden="true"><path d="M4 15L10 4L16 13Z" fill="none" stroke="#d4a03e" stroke-width="1.5"/><g fill="currentColor"><circle cx="4" cy="15" r="2.6"/><circle cx="10" cy="4" r="2.6"/><circle cx="16" cy="13" r="2.6"/></g></svg>';
     html += '<span class="omni-label">elohim-protocol</span>';
     html +=
       '<span class="omni-chip-sync" data-omni-sync role="img" ' +

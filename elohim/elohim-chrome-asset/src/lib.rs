@@ -363,7 +363,8 @@ mod tests {
         // accidental bloat, not a hard limit.
         let len = ELEMENT_JS.len();
         assert!(len > 3000, "element unexpectedly small: {len} bytes");
-        assert!(len < 60_000, "element unexpectedly large: {len} bytes");
+        // 65,000: the bar now follows in-app moves and knows a record from a screen.
+        assert!(len < 65_000, "element unexpectedly large: {len} bytes");
     }
 
     #[test]

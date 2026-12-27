@@ -7,13 +7,6 @@
  * rich `protocol-omni` omnibar markup, applies the EPR theme, and wires the
  * behavior — all client-side, identically everywhere.
  *
- * This supersedes the older `omni-enhance.js` (which enhanced server-rendered
- * markup): the element is render + theme + behavior in one file, so there is no
- * separate server-splice to enhance. The behavior contract is preserved verbatim
- * (data-omni-* hooks, the THEME_KEY persistence, the elohim-theme-changed event,
- * the lazy /api/v1/resilience/{slug} fetch) so any sibling that depended on the
- * enhance behavior still works.
- *
  * On first expand the element resolves, lazily and best-effort, everything the
  * inline context island does NOT carry: the resilience snapshot, and the EPR's
  * BACKING CLAIMS + nav neighbors from the two Category-C EPR projections
@@ -70,6 +63,20 @@
     return fb;
   }
 
+  // The record's own page, and the same address in full for sharing. Null when
+  // there is no slug, or it cannot be encoded (a lone surrogate throws).
+  function eprPath(slug) {
+    try {
+      return slug ? '/epr/' + encodeURIComponent(slug) : null;
+    } catch (e) {
+      return null;
+    }
+  }
+  function eprUrl(origin, slug) {
+    var path = eprPath(slug);
+    return path ? (origin && origin !== 'null' ? origin : '') + path : null;
+  }
+
   // ── truncate_address (port of omnibar.rs: <=20 passthrough; head6...tail6) ──
   function truncateAddress(address) {
     var s = String(address == null ? '' : address);
@@ -116,8 +123,8 @@
   ];
 
   // ── Structural / layout CSS (port of omnibar.rs::OMNI_LAYOUT_CSS) ───────────
-  // Every color/shadow/border reads a var(--omni-*) with the verbatim original
-  // value as the fallback, so the bar paints even if a token is unset.
+  // Every color/shadow/border reads a var(--omni-*); buildStyle writes all seven
+  // in the same sheet, falling back to the base palette, so none is ever unset.
   var OMNI_LAYOUT_CSS =
     "#elohim-omni { position: fixed; inset: 0 0 auto 0; z-index: 2147483000; " +
     "font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', " +
@@ -127,90 +134,110 @@
     '#elohim-omni .omni-pill-group { display: block; }\n' +
     '#elohim-omni .omni-chip { position: absolute; top: 0.45rem; left: 50%; ' +
     'transform: translateX(-50%); display: inline-flex; align-items: center; gap: 0.4rem; ' +
-    'padding: 0.28rem 0.7rem; background: var(--omni-bg, rgba(255,255,255,0.92)); ' +
-    'color: var(--omni-fg, rgba(20,22,30,0.96)); ' +
-    'border: 1px solid var(--omni-border, rgba(20,22,30,0.14)); border-radius: 999px; ' +
-    'box-shadow: var(--omni-shadow, 0 1px 6px rgba(0,0,0,0.08)); backdrop-filter: blur(8px); ' +
+    'padding: 0.28rem 0.7rem; background: var(--omni-bg); ' +
+    'color: var(--omni-fg); ' +
+    'border: 1px solid var(--omni-border); border-radius: 999px; ' +
+    'box-shadow: var(--omni-shadow); backdrop-filter: blur(8px); ' +
     'font: inherit; cursor: pointer; }\n' +
-    '#elohim-omni .omni-chip-env { box-shadow: 0 0 0 2px var(--omni-env-ring, #d97706), ' +
-    'var(--omni-shadow, 0 1px 6px rgba(0,0,0,0.08)); }\n' +
-    '#elohim-omni .omni-glyph { font-size: 13px; line-height: 1; ' +
-    'color: var(--omni-accent, rgba(20,22,30,0.96)); }\n' +
-    '#elohim-omni .omni-label { color: var(--omni-fg, rgba(20,22,30,0.96)); }\n' +
+    // Author `display` rules beat the browser's own [hidden] rule; this restores it.
+    '#elohim-omni [hidden] { display: none !important; }\n' +
+    '#elohim-omni :focus-visible { outline: 2px solid var(--omni-accent); ' +
+    'outline-offset: 2px; }\n' +
+    // While a skip link just before the bar (see afterSkipLink) has focus, the bar
+    // sits under it: the app draws that link at 10000.
+    'a:focus + #elohim-omni { z-index: 9999; }\n' +
+    '#elohim-omni .omni-chip-env { box-shadow: 0 0 0 2px var(--omni-env-ring), ' +
+    'var(--omni-shadow); }\n' +
+    '#elohim-omni .omni-glyph { display: block; width: 14px; height: 14px; flex: none; ' +
+    'color: var(--omni-accent); }\n' +
+    '#elohim-omni .omni-label { color: var(--omni-fg); }\n' +
     '#elohim-omni .omni-toolbar { position: absolute; top: 0; left: 0; right: 0; ' +
     'display: none; align-items: center; gap: 0.75rem; padding: 0.5rem 1rem; ' +
-    'background: var(--omni-bg, rgba(255,255,255,0.92)); ' +
-    'color: var(--omni-fg, rgba(20,22,30,0.96)); ' +
-    'border-bottom: 1px solid var(--omni-border, rgba(20,22,30,0.14)); ' +
-    'box-shadow: var(--omni-shadow, 0 1px 6px rgba(0,0,0,0.08)); backdrop-filter: blur(10px); }\n' +
+    'background: var(--omni-bg); ' +
+    'color: var(--omni-fg); ' +
+    'border-bottom: 1px solid var(--omni-border); ' +
+    'box-shadow: var(--omni-shadow); backdrop-filter: blur(10px); }\n' +
     "#elohim-omni[data-omni-state='expanded'] .omni-toolbar { display: flex; }\n" +
     "#elohim-omni[data-omni-state='expanded'] .omni-pill-group { display: none; }\n" +
     '#elohim-omni .omni-toolbar button, #elohim-omni .omni-toolbar a { ' +
-    'background: transparent; border: 1px solid var(--omni-border, rgba(20,22,30,0.14)); ' +
+    'background: transparent; border: 1px solid var(--omni-border); ' +
     'border-radius: 6px; padding: 0.25rem 0.6rem; font: inherit; ' +
-    'color: var(--omni-fg, rgba(20,22,30,0.96)); text-decoration: none; cursor: pointer; }\n' +
+    'color: var(--omni-fg); text-decoration: none; cursor: pointer; }\n' +
     '#elohim-omni .omni-toolbar button:hover, #elohim-omni .omni-toolbar a:hover { ' +
-    'border-color: var(--omni-accent, rgba(20,22,30,0.96)); }\n' +
+    'border-color: var(--omni-accent); }\n' +
     '#elohim-omni .omni-epr-group { display: inline-flex; align-items: center; gap: 0.35rem; }\n' +
     '#elohim-omni .omni-epr { display: inline-flex; align-items: center; gap: 0.5rem; }\n' +
-    '#elohim-omni .omni-epr-label { color: var(--omni-muted, rgba(20,22,30,0.55)); }\n' +
+    '#elohim-omni .omni-epr-label { color: var(--omni-muted); }\n' +
     '#elohim-omni .omni-epr-value { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }\n' +
     '#elohim-omni .omni-env { display: inline-flex; align-items: center; gap: 0.35rem; ' +
-    'border: 1px solid var(--omni-env-ring, #d97706); }\n' +
+    'border: 1px solid var(--omni-env-ring); }\n' +
     '#elohim-omni .omni-env-tier { text-transform: uppercase; font-weight: 700; ' +
     'font-size: 10px; letter-spacing: 0.04em; }\n' +
     '#elohim-omni .omni-env-build { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }\n' +
-    '#elohim-omni .omni-resilience-wrap { position: relative; display: inline-flex; }\n' +
-    '#elohim-omni .omni-resilience { display: inline-flex; align-items: center; ' +
-    'color: var(--omni-fg, rgba(20,22,30,0.96)); padding: 0 0.25rem; ' +
+    '#elohim-omni .omni-resilience-wrap, #elohim-omni .omni-claims-wrap { ' +
+    'position: relative; display: inline-flex; }\n' +
+    '#elohim-omni .omni-resilience, #elohim-omni .omni-claims { ' +
+    'display: inline-flex; align-items: center; ' +
+    'color: var(--omni-fg); padding: 0 0.25rem; ' +
     'background: transparent; border: none; font: inherit; cursor: pointer; }\n' +
     '#elohim-omni .omni-resilience-neutral { font-size: 12px; line-height: 1; }\n' +
     '#elohim-omni .omni-resilience-neutral svg { display: block; }\n' +
-    // Drilldown card: top-chrome affordances fold DOWN, inline-start-aligned
+    // Drilldown cards: top-chrome affordances fold DOWN, inline-start-aligned
     // (omnibar spec §11 tooltip-direction convention — never up off-screen).
-    '#elohim-omni .omni-resilience-card { position: absolute; top: 100%; ' +
-    'inset-inline-start: 0; margin-top: 0.4rem; min-width: 15rem; max-width: 20rem; ' +
-    'padding: 0.6rem 0.75rem; text-align: start; ' +
-    'background: var(--omni-bg, rgba(255,255,255,0.96)); ' +
-    'color: var(--omni-fg, rgba(20,22,30,0.96)); ' +
-    'border: 1px solid var(--omni-border, rgba(20,22,30,0.14)); border-radius: 8px; ' +
-    'box-shadow: var(--omni-shadow, 0 2px 10px rgba(0,0,0,0.12)); ' +
-    'backdrop-filter: blur(10px); }\n' +
-    '#elohim-omni .omni-resilience-card p { margin: 0 0 0.35rem 0; }\n' +
-    '#elohim-omni .omni-resilience-headline { font-weight: 700; }\n' +
-    '#elohim-omni .omni-resilience-reassure { color: var(--omni-muted, rgba(20,22,30,0.55)); }\n' +
-    '#elohim-omni .omni-resilience-facts { display: block; ' +
-    'color: var(--omni-muted, rgba(20,22,30,0.55)); font-size: 11px; }\n' +
-    // Backing-claims group — the EPR's coupling legs + graph neighbors, folded
-    // DOWN from a quiet glyph exactly like the resilience card (same spec §11
-    // tooltip-direction convention, same progressive-disclosure idiom).
-    '#elohim-omni .omni-nav-slot { display: inline-flex; align-items: center; }\n' +
-    '#elohim-omni .omni-claims-wrap { position: relative; display: inline-flex; }\n' +
-    '#elohim-omni .omni-claims { display: inline-flex; align-items: center; ' +
-    'color: var(--omni-fg, rgba(20,22,30,0.96)); padding: 0 0.25rem; ' +
-    'background: transparent; border: none; font: inherit; cursor: pointer; }\n' +
-    '#elohim-omni .omni-claims-glyph { font-size: 12px; line-height: 1; }\n' +
-    '#elohim-omni .omni-claims-card { position: absolute; top: 100%; ' +
+    // The bar's own blur keeps a card's from working, so the card is painted twice
+    // over: page text must not show through what it says.
+    '#elohim-omni .omni-resilience-card, #elohim-omni .omni-claims-card { ' +
+    'position: absolute; top: 100%; ' +
     'inset-inline-start: 0; margin-top: 0.4rem; min-width: 15rem; max-width: 22rem; ' +
     'padding: 0.6rem 0.75rem; text-align: start; ' +
-    'background: var(--omni-bg, rgba(255,255,255,0.96)); ' +
-    'color: var(--omni-fg, rgba(20,22,30,0.96)); ' +
-    'border: 1px solid var(--omni-border, rgba(20,22,30,0.14)); border-radius: 8px; ' +
-    'box-shadow: var(--omni-shadow, 0 2px 10px rgba(0,0,0,0.12)); ' +
-    'backdrop-filter: blur(10px); }\n' +
+    '--c: var(--omni-bg); ' +
+    'background: linear-gradient(var(--c), var(--c)), linear-gradient(var(--c), var(--c)); ' +
+    'color: var(--omni-fg); ' +
+    'border: 1px solid var(--omni-border); border-radius: 8px; ' +
+    'box-shadow: var(--omni-shadow); }\n' +
+    '#elohim-omni .omni-resilience-card p { margin: 0 0 0.35rem 0; }\n' +
+    '#elohim-omni .omni-resilience-headline { font-weight: 700; }\n' +
+    '#elohim-omni .omni-resilience-reassure { color: var(--omni-muted); }\n' +
+    '#elohim-omni .omni-resilience-facts { display: block; ' +
+    'color: var(--omni-muted); font-size: 11px; }\n' +
+    '#elohim-omni .omni-resilience-card a { display: inline-block; margin-top: 0.5rem; }\n' +
+    '#elohim-omni .omni-nav-slot { display: inline-flex; align-items: center; }\n' +
+    // Nothing to show takes no gap.
+    '#elohim-omni .omni-nav-slot:empty, ' +
+    '#elohim-omni .omni-claims-wrap:has(> .omni-claims[hidden]) { display: none; }\n' +
+    '#elohim-omni .omni-nav { display: inline-flex; align-items: center; gap: 0.3rem; }\n' +
     '#elohim-omni .omni-claims-row { display: flex; align-items: baseline; ' +
     'gap: 0.5rem; margin-bottom: 0.3rem; }\n' +
     '#elohim-omni .omni-claims-leg { flex: 0 0 auto; min-width: 5.5rem; ' +
-    'color: var(--omni-muted, rgba(20,22,30,0.55)); font-size: 11px; }\n' +
+    'color: var(--omni-muted); font-size: 11px; }\n' +
     // Card links are compact text, not the toolbar's chip-buttons: this rule
     // follows `.omni-toolbar a` in source order at equal specificity, so it wins.
     '#elohim-omni .omni-claims-card a { border: none; border-radius: 0; padding: 0; }\n' +
     '#elohim-omni .omni-epr-link { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; ' +
-    'color: var(--omni-fg, rgba(20,22,30,0.96)); text-decoration: none; ' +
-    'border-bottom: 1px solid var(--omni-border, rgba(20,22,30,0.14)); }\n' +
+    'color: var(--omni-fg); text-decoration: none; ' +
+    'border-bottom: 1px solid var(--omni-border); }\n' +
     '#elohim-omni .omni-claims-card a:hover { ' +
-    'border-bottom-color: var(--omni-accent, rgba(20,22,30,0.96)); }\n' +
-    '#elohim-omni .omni-collapse { margin-left: auto; }\n';
+    'border-bottom-color: var(--omni-accent); }\n' +
+    '#elohim-omni .omni-collapse { margin-left: auto; }\n' +
+    // Narrow screens: the bar wraps, cards span it, and the chip leaves while
+    // the person reads on down. Keyboard focus always brings the chip back.
+    '@media (max-width: 640px) {\n' +
+    '#elohim-omni .omni-toolbar { flex-wrap: wrap; gap: 0.35rem; ' +
+    'padding: 0.4rem 2.4rem 0.4rem 0.5rem; }\n' +
+    // However many rows it takes, the way out stays in the first one.
+    '#elohim-omni .omni-collapse { position: absolute; top: 0.4rem; right: 0.5rem; }\n' +
+    '#elohim-omni .omni-epr-group > *, #elohim-omni .omni-toolbar > button { ' +
+    'padding-inline: 0.45rem; }\n' +
+    '#elohim-omni .omni-resilience-wrap, #elohim-omni .omni-claims-wrap { position: static; }\n' +
+    '#elohim-omni .omni-resilience-card, #elohim-omni .omni-claims-card { ' +
+    'inset-inline: 0.5rem; max-width: none; }\n' +
+    '#elohim-omni[data-omni-away] .omni-chip:not(:focus-visible) { ' +
+    'transform: translate(-50%, -4rem); opacity: 0; }\n' +
+    '}\n' +
+    '@media (max-width: 380px) { #elohim-omni .omni-epr-label { display: none; } }\n' +
+    '@media (prefers-reduced-motion: no-preference) {\n' +
+    '#elohim-omni .omni-chip { transition: transform 0.2s ease, opacity 0.2s ease; }\n' +
+    '}\n';
 
   // ── CSS-value allowlist (port of omnibar.rs::is_safe_token_value) ───────────
   // A theme token is read raw from the EPR content node's metadata.theme and
@@ -276,7 +303,9 @@
     // (2) Auto only: prefers-color-scheme dark override with the dark set.
     if (scheme === 'auto') {
       css += '@media (prefers-color-scheme: dark) {\n';
-      css += '  :root:not([data-theme]) {\n';
+      // Only an explicit choice opts out: the app writes data-theme="device"
+      // when the person has chosen nothing.
+      css += "  :root:not([data-theme='light']):not([data-theme='dark']) {\n";
       css += tokenBlock(sets.dark, '    ');
       css += '  }\n';
       css += '}\n';
@@ -299,8 +328,64 @@
       style.textContent = buildStyle(theme);
       (document.head || document.documentElement).appendChild(style);
     } catch (e) {
-      /* styling is best-effort; the var() fallbacks paint a usable bar. */
+      /* styling is best-effort; an unstyled bar still works. */
     }
+  }
+
+  // On a record's page, anchored and focused items stop below the chip or bar.
+  // The rule sits in a layer of its own at the top of the head, so any rule the
+  // page writes wins, layered or not. Elsewhere it is off: a page that snaps to
+  // full screens must keep its own stops.
+  var clearance = null;
+  function publishClearance() {
+    if (!clearance) {
+      clearance = document.createElement('style');
+      clearance.textContent =
+        '@layer elohim-omni { html { scroll-padding-top: ' +
+        'calc(var(--omni-inset-top, 0px) + 2.75rem); } }';
+      document.head.insertBefore(clearance, document.head.firstChild);
+    }
+    clearance.disabled = !/^\/epr\/./.test(herePath());
+  }
+
+  // Drawn inline: the characters these replace are missing from many fonts and
+  // showed as blank gaps.
+  function icon(shapes) {
+    return '<svg class="omni-glyph" viewBox="0 0 20 20" aria-hidden="true">' + shapes + '</svg>';
+  }
+  var MARK = icon(
+    '<path d="M4 15L10 4L16 13Z" fill="none" stroke="#d4a03e" stroke-width="1.5"/>' +
+      '<g fill="currentColor"><circle cx="4" cy="15" r="2.6"/><circle cx="10" cy="4" r="2.6"/>' +
+      '<circle cx="16" cy="13" r="2.6"/></g>'
+  );
+  var HALF = icon(
+    '<circle cx="10" cy="10" r="7" fill="none" stroke="currentColor" stroke-width="1.8"/>' +
+      '<path d="M10 3a7 7 0 0 1 0 14Z" fill="currentColor"/>'
+  );
+  var PERSON = icon(
+    '<g fill="currentColor"><circle cx="10" cy="6" r="3.6"/><path d="M3 18a7 7 0 0 1 14 0Z"/></g>'
+  );
+
+  var CLAIMS = icon(
+    '<path d="M10 2L18 10L10 18L2 10Z" fill="none" stroke="currentColor" stroke-width="1.6"/>' +
+      '<path d="M10 6.5L13.5 10L10 13.5L6.5 10Z" fill="currentColor"/>'
+  );
+  function arrow(d) {
+    return icon('<path d="' + d + '" fill="none" stroke="currentColor" stroke-width="1.8"/>');
+  }
+
+  // A previous or next link, or nothing when its address is not one we allow.
+  function navLink(dir, link) {
+    var href = link ? safeHref(link.href, null) : null;
+    if (!href) return '';
+    var back = dir === 'back';
+    var label = htmlEscape(link.label || (back ? 'Previous' : 'Next'));
+    return (
+      '<a href="' + htmlEscape(href) + '" class="omni-nav omni-nav-' + dir +
+      '" title="' + label + '" aria-label="' + label + '">' +
+      (back ? arrow('M17 10H4M9 4L3 10L9 16') + label : label + arrow('M3 10H16M11 4L17 10L11 16')) +
+      '</a>'
+    );
   }
 
   // ── Markup synthesis (port of render_omnibar_markup) ────────────────────────
@@ -309,8 +394,7 @@
   function buildMarkup(ctx) {
     var slug = ctx.slug || '';
     var title = ctx.title || '';
-    var slugAttr = htmlEscape(slug);
-    var titleAttr = htmlEscape(title);
+    var path = htmlEscape((recordFromPath(herePath()) && eprPath(slug)) || '');
     var truncated = htmlEscape(truncateAddress(slug));
 
     var envTier = ctx.envTier || '';
@@ -327,50 +411,38 @@
     html +=
       '<button type="button" class="' +
       chipClass +
-      '" data-omni-action="toggle" aria-label="Elohim Protocol — click for details">';
-    html += '<span class="omni-glyph" aria-hidden="true">⯂</span>';
+      '" data-omni-action="toggle" aria-expanded="false" aria-controls="elohim-omni-bar" ' +
+      'aria-label="Elohim Protocol — click for details">';
+    html += MARK;
     html += '<span class="omni-label">elohim-protocol</span>';
     html += '</button>';
     html += '</div>';
 
     // === EXPANDED TOOLBAR ===
-    html += '<div class="omni-toolbar" role="region" aria-label="Protocol context">';
+    html += '<div class="omni-toolbar" id="elohim-omni-bar" role="region" aria-label="Protocol context">';
 
-    // Back nav SLOT. The island may supply the target (ctx.navBack); when it
-    // does not, the element resolves it itself from the EPR nav-context API on
-    // first expand (`fillNavSlot`) — the slot is the insertion point, so the
-    // toolbar order is identical either way.
+    // Back nav SLOT: the island's target (ctx.navBack), else filled on first
+    // expand from the EPR nav-context API (`fillNavSlot`).
     html += '<span class="omni-nav-slot" data-omni-nav-slot="back">';
-    var navBack = ctx.navBack;
-    var navBackHref = navBack ? safeHref(navBack.href, null) : null;
-    if (navBackHref) {
-      var bh = htmlEscape(navBackHref);
-      var bl = htmlEscape(navBack.label || '');
-      html +=
-        '<a href="' +
-        bh +
-        '" class="omni-nav omni-nav-back" title="' +
-        bl +
-        '" aria-label="' +
-        bl +
-        '">← ' +
-        bl +
-        '</a>';
-    }
+    html += navLink('back', ctx.navBack);
     html += '</span>';
 
-    // EPR group: copy-CID button + (optional) env-context badge.
+    // EPR group: on a record, a link to its own page; a copy of the address
+    // (`shareAddress`); and the (optional) env-context badge.
     html += '<span class="omni-epr-group">';
+    if (path) {
+      html +=
+        '<a class="omni-epr" data-omni-epr href="' +
+        path +
+        '" title="Open the page for ' +
+        htmlEscape(title || slug) +
+        '">';
+      html += '<span class="omni-epr-label">EPR</span>';
+      html += '<code class="omni-epr-value">' + truncated + '</code>';
+      html += '</a>';
+    }
     html +=
-      '<button type="button" class="omni-epr" data-omni-action="copy" ' +
-      'data-omni-copy-value="' +
-      slugAttr +
-      '" title="Copy content identifier for ' +
-      titleAttr +
-      '" aria-label="Copy content identifier">';
-    html += '<span class="omni-epr-label">EPR</span>';
-    html += '<code class="omni-epr-value">' + truncated + '</code>';
-    html += '</button>';
+      '<button type="button" class="omni-copy" data-omni-action="copy">Copy link</button>';
 
     if (envVisible) {
       var tier = htmlEscape(envTier);
@@ -390,22 +462,22 @@
 
     // Resilience indicator — neutral glyph; JS swaps it on first expand from
     // the live household snapshot, and click drills down into the card.
-    html += '<span class="omni-resilience-wrap">';
-    html +=
-      '<button type="button" class="omni-resilience" ' +
-      'data-omni-action="resilience-toggle" aria-expanded="false" ' +
-      'aria-label="Resilience indicator">';
-    html +=
-      '<span class="omni-resilience-neutral" data-omni-resilience-glyph ' +
-      'title="Resilience snapshot unavailable">◉</span>';
-    html += '</button>';
-    html += '<div class="omni-resilience-card" data-omni-resilience-card hidden></div>';
-    html += '</span>';
+    if (hasHolders()) {
+      html += '<span class="omni-resilience-wrap">';
+      html +=
+        '<button type="button" class="omni-resilience" ' +
+        'data-omni-action="resilience-toggle" aria-expanded="false" ' +
+        'aria-label="Resilience indicator">';
+      html +=
+        '<span class="omni-resilience-neutral" data-omni-resilience-glyph ' +
+        'title="Resilience snapshot unavailable">◉</span>';
+      html += '</button>';
+      html += '<div class="omni-resilience-card" data-omni-resilience-card hidden></div>';
+      html += '</span>';
+    }
 
     // Backing-claims indicator — starts HIDDEN and stays hidden unless the
-    // EPR actually has claims to show (an EPR with no recorded claims keeps
-    // the omnibar quiet rather than offering an empty flyout — the same
-    // "no empty flyout" discipline as the resilience card).
+    // EPR has claims to show (no empty flyout).
     html += '<span class="omni-claims-wrap">';
     html +=
       '<button type="button" class="omni-claims" ' +
@@ -413,29 +485,14 @@
       'aria-label="Backing claims" hidden>';
     html +=
       '<span class="omni-claims-glyph" data-omni-claims-glyph ' +
-      'title="Backing claims">◈</span>';
+      'title="Backing claims">' + CLAIMS + '</span>';
     html += '</button>';
     html += '<div class="omni-claims-card" data-omni-claims-card hidden></div>';
     html += '</span>';
 
     // Forward nav SLOT (island target if supplied, else nav-context-resolved).
     html += '<span class="omni-nav-slot" data-omni-nav-slot="forward">';
-    var navFwd = ctx.navForward;
-    var navFwdHref = navFwd ? safeHref(navFwd.href, null) : null;
-    if (navFwdHref) {
-      var fh = htmlEscape(navFwdHref);
-      var fl = htmlEscape(navFwd.label || '');
-      html +=
-        '<a href="' +
-        fh +
-        '" class="omni-nav omni-nav-forward" title="' +
-        fl +
-        '" aria-label="' +
-        fl +
-        '">' +
-        fl +
-        ' →</a>';
-    }
+    html += navLink('forward', ctx.navForward);
     html += '</span>';
 
     // Fair-trade receipt — what was traded for this visit, in the words a
@@ -466,24 +523,30 @@
       accountHref +
       '" class="omni-account" data-omni-account aria-label="Account"' +
       hiddenAttr +
-      '>◐</a>';
+      '>' +
+      PERSON +
+      '</a>';
 
     // Theme toggle (opt-in; default on).
     if (ctx.showThemeToggle !== false) {
       html +=
         '<button type="button" class="omni-theme" data-omni-action="theme-toggle" ' +
-        'aria-label="Toggle theme">◑</button>';
+        'aria-label="Toggle theme">' +
+        HALF +
+        '</button>';
     }
 
     // Build marker inline — only when present AND not shown in the env badge.
     if (buildMarker && !envVisible) {
-      html += '<span class="omni-marker">via ' + htmlEscape(buildMarker) + '</span>';
+      html +=
+        '<span class="omni-marker" title="' + htmlEscape(buildMarker) + '">via ' +
+        htmlEscape(truncateAddress(buildMarker)) + '</span>';
     }
 
     // Collapse.
     html +=
       '<button type="button" class="omni-collapse" data-omni-action="toggle" ' +
-      'aria-label="Collapse">×</button>';
+      'aria-expanded="true" aria-controls="elohim-omni-bar" aria-label="Collapse">×</button>';
 
     html += '</div>';
     return html;
@@ -523,41 +586,165 @@
   }
 
   // ── Toggle expand/collapse ─────────────────────────────────────────────────
-  function toggleOmni(omni) {
+  // Focus follows: into the bar on open, back to the chip on collapse, unless
+  // the person is leaving for a place on the page (keepFocus).
+  function setExpanded(omni, open, keepFocus) {
     if (!omni) return;
-    var state = omni.getAttribute('data-omni-state');
-    var next = state === 'expanded' ? 'pill' : 'expanded';
-    omni.setAttribute('data-omni-state', next);
-    if (next === 'expanded') {
+    if (open) {
+      // Before focus goes in, or the next Tab would move the bar and repeat it.
+      afterSkipLink(omni, true);
+      followLocation(omni);
+    }
+    else closeCards(omni);
+    showState(omni, open);
+    if (!keepFocus) focusOn(open ? firstControl(omni) : omni.querySelector('.omni-chip'));
+  }
+
+  function showState(omni, open) {
+    omni.setAttribute('data-omni-state', open ? 'expanded' : 'pill');
+    omni.removeAttribute('data-omni-away');
+    var chip = omni.querySelector('.omni-chip');
+    if (chip) chip.setAttribute('aria-expanded', open ? 'true' : 'false');
+    publishInset(omni);
+    if (open) {
       maybeLoadResilience(omni);
       maybeLoadClaims(omni);
     }
   }
 
-  // ── Copy the EPR address to the clipboard ──────────────────────────────────
-  function copyValue(el) {
-    if (!el) return;
-    var value = el.getAttribute('data-omni-copy-value');
-    if (!value) return;
-    var clip = navigator.clipboard;
-    if (clip && typeof clip.writeText === 'function') {
-      clip.writeText(value).then(
-        function () {
-          announce('EPR address copied');
-        },
-        function () {
-          announce('Copy failed');
-        }
-      );
-    } else {
-      announce('Clipboard unavailable');
+  function firstControl(omni) {
+    return omni.querySelector('.omni-toolbar a[href], .omni-toolbar button');
+  }
+
+  function focusOn(el) {
+    if (el) el.focus({ preventScroll: true });
+  }
+
+  function isExpanded(omni) {
+    return !!omni && omni.getAttribute('data-omni-state') === 'expanded';
+  }
+
+  // The height the bar takes from the top of the page, for pages that lay out
+  // around it. The collapsed chip floats and takes none.
+  function publishInset(omni) {
+    var bar = isExpanded(omni) ? omni.querySelector('.omni-toolbar') : null;
+    document.documentElement.style.setProperty(
+      '--omni-inset-top',
+      (bar ? Math.ceil(bar.getBoundingClientRect().height) : 0) + 'px'
+    );
+  }
+
+  // Close every open card but `except`; returns the button of one it closed.
+  function closeCards(omni, except) {
+    var closed = null;
+    var btns = omni.querySelectorAll('.omni-toolbar [aria-expanded="true"]:not(.omni-collapse)');
+    for (var i = 0; i < btns.length; i++) {
+      if (btns[i] === except) continue;
+      btns[i].setAttribute('aria-expanded', 'false');
+      if (btns[i].nextElementSibling) btns[i].nextElementSibling.setAttribute('hidden', '');
+      closed = btns[i];
     }
+    return closed;
+  }
+
+  // Escape closes one layer at a time, card then bar. It acts only when focus
+  // is in the bar or nowhere, so a page's own field or dialog keeps its Escape.
+  function onKeydown(evt) {
+    var omni = document.getElementById(OMNI_ID);
+    if (evt.key !== 'Escape' || evt.defaultPrevented || !isExpanded(omni)) return;
+    var at = document.activeElement;
+    if (at && at !== document.body && !omni.contains(at)) return;
+    evt.preventDefault();
+    evt.stopPropagation();
+    var btn = closeCards(omni);
+    if (btn) focusOn(btn);
+    else setExpanded(omni, false);
+  }
+
+  // Scrolling down sends the chip away, scrolling up or reaching the top brings
+  // it back; travel under 6px is held over, so jitter does nothing. The CSS
+  // acts on this on narrow screens only.
+  function chipScroll(prev, y) {
+    if (y <= 8) return { y: y, away: false };
+    if (Math.abs(y - prev.y) < 6) return prev;
+    return { y: y, away: y > prev.y };
+  }
+
+  function watchPage(omni) {
+    var seen = { y: window.scrollY || 0, away: false };
+    window.addEventListener(
+      'scroll',
+      function () {
+        seen = chipScroll(seen, window.scrollY || 0);
+        if (seen.away && !isExpanded(omni)) omni.setAttribute('data-omni-away', '');
+        else omni.removeAttribute('data-omni-away');
+      },
+      { passive: true }
+    );
+    document.addEventListener(
+      'keydown',
+      function (evt) {
+        if (evt.key === 'Tab') afterSkipLink(omni);
+        else onKeydown(evt);
+      },
+      true
+    );
+    publishInset(omni);
+    window.addEventListener('resize', function () {
+      publishInset(omni);
+    });
+    watchBar(omni);
+  }
+
+  // The bar also changes height when a late reading or nav link wraps it.
+  function watchBar(omni) {
+    if (typeof window.ResizeObserver !== 'function') return;
+    new window.ResizeObserver(function () {
+      publishInset(omni);
+    }).observe(omni.querySelector('.omni-toolbar'));
+  }
+
+  // What 'Copy link' shares, worked out when it is pressed: the record's own
+  // address on a record, this page's address anywhere else.
+  function shareAddress(slug) {
+    var here = window.location;
+    return (recordFromPath(herePath()) && eprUrl(here.origin, slug)) || here.href;
+  }
+
+  function copyAddress(el) {
+    function say(shown, spoken) {
+      el.textContent = shown;
+      announce(spoken);
+      window.setTimeout(function () {
+        el.textContent = 'Copy link';
+      }, 2000);
+    }
+    function failed() {
+      say('Not copied', 'The link could not be copied');
+    }
+    var clip = navigator.clipboard;
+    if (!clip || typeof clip.writeText !== 'function') return failed();
+    clip.writeText(shareAddress(mountedCtx.slug)).then(function () {
+      say('Copied', 'Link copied');
+    }, failed);
+  }
+
+  // The theme on screen now: the person's choice, else the one the record fixes
+  // for itself, else the device's.
+  function themeInForce(chosen, deviceDark, fixed) {
+    if (chosen === 'light' || chosen === 'dark') return chosen;
+    if (fixed === 'light' || fixed === 'dark') return fixed;
+    return deviceDark ? 'dark' : 'light';
   }
 
   // ── Theme toggle (flip, persist, broadcast) ────────────────────────────────
   function toggleTheme() {
     var root = document.documentElement;
-    var current = root.dataset.theme === 'dark' ? 'dark' : 'light';
+    var current = themeInForce(
+      root.dataset.theme,
+      !!window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches,
+      mountedCtx.theme && mountedCtx.theme.colorScheme
+    );
     var next = current === 'dark' ? 'light' : 'dark';
     root.dataset.theme = next;
     try {
@@ -582,7 +769,7 @@
   // fields — the state that distinguishes network trouble from a
   // contract mismatch at a glance).
   function maybeLoadResilience(omni) {
-    if (!omni || omni.getAttribute('data-omni-resilience-loaded')) return;
+    if (!omni || !hasHolders() || omni.getAttribute('data-omni-resilience-loaded')) return;
     var slug = omni.getAttribute('data-omni-resilience-slug');
     if (!slug || typeof window.fetch !== 'function') return;
     omni.setAttribute('data-omni-resilience-loaded', 'loading');
@@ -608,6 +795,7 @@
         return fetchBase();
       })
       .then(function (data) {
+        if (omni.getAttribute('data-omni-slug') !== slug) return; // moved on
         if (!data) {
           omni.setAttribute('data-omni-resilience-loaded', 'unmatched');
           return;
@@ -616,6 +804,7 @@
       })
       .catch(function () {
         /* best-effort; leave the neutral glyph. */
+        if (omni.getAttribute('data-omni-slug') !== slug) return; // moved on
         omni.setAttribute('data-omni-resilience-loaded', 'unmatched');
       });
   }
@@ -763,7 +952,7 @@
         typeof data.protectionStatus === 'string' ? data.protectionStatus : null;
       var felt = data.feltStatus && typeof data.feltStatus === 'object' ? data.feltStatus : null;
       var headline = felt && typeof felt.headline === 'string' ? felt.headline : null;
-      var label = headline || (status ? 'Resilience: ' + status : null);
+      var label = headline || statusWords(status);
       if (!status && !label) {
         omni.setAttribute('data-omni-resilience-loaded', 'unmatched');
         return;
@@ -808,44 +997,62 @@
       card.appendChild(p);
     }
 
-    line('omni-resilience-headline', (felt && felt.headline) || (status ? 'Resilience: ' + status : null));
-    line('omni-resilience-reassure', felt && felt.reassurance);
+    line('omni-resilience-headline', (felt && felt.headline) || statusWords(status));
+    line('omni-resilience-reassure', felt && REASSURANCE[felt.reassurance]);
+    line('omni-resilience-facts', holdingFacts(data, felt).join(' · '));
 
-    var facts = [];
-    if (status) facts.push('protection: ' + status);
-    if (typeof data.coverageShortfall === 'number' && data.coverageShortfall > 0) {
-      facts.push('coverage shortfall: ' + data.coverageShortfall);
-    }
-    if (typeof data.stewardingCollectives === 'number') {
-      facts.push('stewarding collectives: ' + data.stewardingCollectives);
-    }
-    if (typeof data.diversityScore === 'number') {
-      facts.push('diversity: ' + data.diversityScore);
-    }
-    if (typeof data.distributionState === 'string') {
-      facts.push('distribution: ' + data.distributionState);
-    }
-    if (facts.length) {
-      var span = document.createElement('span');
-      span.className = 'omni-resilience-facts';
-      span.textContent = facts.join(' · ');
-      card.appendChild(span);
+    var path = eprPath(omni.getAttribute('data-omni-slug'));
+    if (path && recordFromPath(herePath())) {
+      var a = document.createElement('a');
+      a.setAttribute('href', path + '#holds');
+      a.textContent = 'See who holds it';
+      card.appendChild(a);
     }
   }
 
+  // The snapshot's states in plain words. An unknown state says nothing.
+  var REASSURANCE = {
+    protected: 'Enough households hold this.',
+    watching: 'Still held, with less to spare than it should have.',
+    'needs-help': 'It needs another household to hold it.',
+    'not-yet-seen': 'We have not measured this one yet.'
+  };
+  function statusWords(status) {
+    if (status === 'protected') return 'Enough households hold this';
+    if (status === 'partial') return 'Held, but not by enough households yet';
+    if (status === 'at-risk') return 'Too few households hold this';
+    return null;
+  }
+
+  // Supporting facts, in words: a ratio such as 0.2857143 is never shown. An
+  // unmeasured snapshot's counts are not zeros, so none are given.
+  function holdingFacts(data, felt) {
+    if (data.distributionState === 'unmeasured') return felt ? [] : ['Not measured yet'];
+    var facts = [];
+    var held = data.stewardingCollectives;
+    if (!felt && typeof held === 'number') {
+      facts.push('Held by ' + held + (held === 1 ? ' household or group' : ' households or groups'));
+    }
+    var short = data.coverageShortfall;
+    if (typeof short === 'number' && short > 0) {
+      facts.push(Math.ceil(short) + ' more needed');
+    }
+    if (typeof data.diversityScore === 'number') {
+      facts.push(
+        data.diversityScore >= 1 ? 'Spread as widely as asked' : 'Not yet spread as widely as asked'
+      );
+    }
+    return facts;
+  }
+
   // ── Backing claims (EPR nav-context + raw coupling legs) ──────────────────
-  // The EPR an omnibar wraps is not a bare page: it is coupled to the claims
-  // that back it — a STORY leg (knowledge), a VALUE leg, a GOVERNANCE leg —
-  // and it sits inside a graph (what it is part of, what it relates to, what
-  // it supersedes / was superseded by). Two read-only Category-C projections
-  // already serve exactly that, and the element resolves BOTH itself on first
-  // expand (same trigger as the resilience snapshot):
+  // An EPR is coupled to the claims that back it (story, value, governance) and
+  // sits inside a graph. Two read-only Category-C projections serve that, and
+  // the element resolves both itself on first expand:
   //   GET /api/v1/epr/{slug|cid}/nav-context → prev · next · partOf[] · related[]
   //   GET /api/v1/epr/{slug|cid}/raw         → coupling{knowledge,value,governance}
-  // Both accept a schema_key slug as well as a CIDv1, so the omnibar's slug
-  // addresses them directly. They are fetched in PARALLEL with INDEPENDENT
-  // failure handling: either one alone still fills what it knows, and neither
-  // can break the page.
+  // Both accept a slug or a CIDv1. They are fetched in PARALLEL with INDEPENDENT
+  // failure handling: either one alone still fills what it knows.
   //
   // data-omni-claims-loaded is TRI-STATE (mirrors the resilience marker so the
   // DOM itself testifies): "loading" (fetches in flight / re-entry guard) →
@@ -905,14 +1112,8 @@
     var href = eprHref(cid);
     if (!href) return false;
     var label = (ref && typeof ref.label === 'string' && ref.label) || truncateAddress(cid);
-    var a = document.createElement('a');
-    a.className = 'omni-nav omni-nav-' + dir;
-    a.setAttribute('href', href);
-    a.setAttribute('title', label);
-    a.setAttribute('aria-label', label);
-    a.setAttribute('data-omni-nav-resolved', 'nav-context');
-    a.textContent = dir === 'back' ? '← ' + label : label + ' →';
-    slot.appendChild(a);
+    slot.innerHTML = navLink(dir, { href: href, label: label });
+    slot.firstChild.setAttribute('data-omni-nav-resolved', 'nav-context');
     return true;
   }
 
@@ -1019,6 +1220,7 @@
 
     Promise.all([get(base + '/nav-context'), get(base + '/raw')])
       .then(function (both) {
+        if (omni.getAttribute('data-omni-slug') !== slug) return; // moved on
         applyClaims(omni, both[0], both[1]);
       })
       .catch(function () {
@@ -1026,51 +1228,45 @@
       });
   }
 
-  function toggleClaimsCard(actionEl) {
-    var omni = document.getElementById(OMNI_ID);
-    if (!omni) return;
-    var card = omni.querySelector('[data-omni-claims-card]');
-    if (!card || !card.firstChild) return; // nothing resolved — no empty flyout
-    var open = !card.hasAttribute('hidden');
-    if (open) {
-      card.setAttribute('hidden', '');
-    } else {
-      card.removeAttribute('hidden');
-    }
-    actionEl.setAttribute('aria-expanded', open ? 'false' : 'true');
-  }
-
-  function toggleResilienceCard(actionEl) {
-    var omni = document.getElementById(OMNI_ID);
-    if (!omni) return;
-    var card = omni.querySelector('[data-omni-resilience-card]');
-    if (!card || !card.firstChild) return; // nothing loaded — keep neutral, no empty flyout
-    var open = !card.hasAttribute('hidden');
-    if (open) {
-      card.setAttribute('hidden', '');
-    } else {
-      card.removeAttribute('hidden');
-    }
-    actionEl.setAttribute('aria-expanded', open ? 'false' : 'true');
+  // One rule for both cards: a button opens its own card (the element after it),
+  // pressing it again closes it, and opening one closes the other.
+  function toggleCard(omni, actionEl) {
+    var card = actionEl.nextElementSibling;
+    if (!omni || !card || !card.firstChild) return; // nothing loaded — no empty flyout
+    closeCards(omni, actionEl);
+    var open = card.hasAttribute('hidden');
+    if (open) card.removeAttribute('hidden');
+    else card.setAttribute('hidden', '');
+    actionEl.setAttribute('aria-expanded', open ? 'true' : 'false');
   }
 
   // ── Event delegation ────────────────────────────────────────────────────────
   function onClick(evt) {
     var target = evt.target;
     if (!target || typeof target.closest !== 'function') return;
+    var omni = document.getElementById(OMNI_ID);
     var actionEl = target.closest('[data-omni-action]');
+    var link = target.closest('a');
+    if (followLocation(omni)) {
+      // What was pressed named the last page. A button acts on this one instead.
+      if (link) evt.preventDefault();
+      if (link || !actionEl) return;
+      actionEl = omni.querySelector('.' + actionEl.classList[0]);
+    }
+    // A link to a place on this same page: get the bar out of its way.
+    if (link && link.hash && link.pathname === window.location.pathname) {
+      setExpanded(omni, false, true);
+    }
     if (!actionEl) return;
     var action = actionEl.getAttribute('data-omni-action');
     if (action === 'toggle') {
-      toggleOmni(document.getElementById(OMNI_ID));
+      setExpanded(omni, !isExpanded(omni));
     } else if (action === 'copy') {
-      copyValue(actionEl);
+      copyAddress(actionEl);
     } else if (action === 'theme-toggle') {
       toggleTheme();
-    } else if (action === 'resilience-toggle') {
-      toggleResilienceCard(actionEl);
-    } else if (action === 'claims-toggle') {
-      toggleClaimsCard(actionEl);
+    } else if (action === 'resilience-toggle' || action === 'claims-toggle') {
+      toggleCard(omni, actionEl);
     }
   }
 
@@ -1089,22 +1285,31 @@
     }
   }
 
-  // Resolve the EPR slug for the current location. Root path → the landing slug;
-  // otherwise the last non-empty path segment (e.g. /resource/<cid> → <cid>,
-  // /deliver/<slug> → <slug>). Best-effort; null if undeterminable.
-  function slugFromLocation() {
+  // The record an address names: /epr/<id>, /apps/<slug>/ and any page beneath
+  // them (/epr/<id>/raw is still <id>). Null on every other screen.
+  function recordFromPath(path) {
+    var m = /^\/(?:epr|apps)\/([^/]+)/.exec(path || '');
     try {
-      var path = (window.location && window.location.pathname) || '/';
-      var trimmed = path.replace(/\/+$/, '');
-      if (trimmed === '' || trimmed === '/') return LANDING_SLUG;
-      var segs = trimmed.split('/').filter(function (s) {
-        return s.length > 0;
-      });
-      if (!segs.length) return LANDING_SLUG;
-      return decodeURIComponent(segs[segs.length - 1]);
+      return m ? decodeURIComponent(m[1]) : null;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  // Resolve the EPR slug for a path. Root → the landing slug; a record's
+  // address → that record; otherwise the last non-empty segment (/resource/<cid> → <cid>,
+  // /deliver/<slug> → <slug>).
+  function slugFromPath(path) {
+    try {
+      var segs = (path || '/').split('/').filter(Boolean);
+      return recordFromPath(path) || (segs.length ? decodeURIComponent(segs.pop()) : LANDING_SLUG);
     } catch (e) {
       return LANDING_SLUG;
     }
+  }
+
+  function herePath() {
+    return (window.location && window.location.pathname) || '/';
   }
 
   // Map a fetched content node (the /db/content/{slug} wire shape) to a context.
@@ -1124,12 +1329,8 @@
       authenticated: false,
       accountHref: '/account',
       showThemeToggle: true,
-      // Nav is NOT deferred to a producer: neither producer supplies it today,
-      // and the mutual deferral (each side waiting for the other) is exactly
-      // why the nav links never rendered. The element resolves nav ITSELF from
-      // GET /api/v1/epr/{slug}/nav-context on first expand (`fillNavSlot`), for
-      // BOTH acquisition paths. These nulls just mean "no island-supplied
-      // target" — the nav slots stay empty until the projection answers.
+      // No producer supplies nav; the element resolves it on first expand
+      // (`fillNavSlot`), so the slots stay empty until the projection answers.
       navBack: null,
       navForward: null
     };
@@ -1155,6 +1356,95 @@
   }
 
   // ── Mount ───────────────────────────────────────────────────────────────────
+  // The app can move without a reload. The bar then names what the address bar
+  // names, open or not, and names the first page as it did when it returns there.
+  var first = null; // { key, ctx } as mounted
+  var mountedKey = null;
+  var mountedCtx = null;
+  // App screens that name no record have no holders to show. The landing page has.
+  function hasHolders() {
+    var path = herePath();
+    return path === '/' || !!recordFromPath(path);
+  }
+
+  function placeKey() {
+    var path = herePath();
+    return (recordFromPath(path) ? '/' : '') + slugFromPath(path);
+  }
+
+  // True when the address had moved and the bar was drawn again.
+  function followLocation(omni) {
+    publishClearance();
+    var key = placeKey();
+    if (key === mountedKey) return false;
+    mountedKey = key;
+    mountedCtx =
+      key === first.key
+        ? first.ctx
+        : Object.assign({}, first.ctx, {
+            slug: key.replace(/^\//, ''),
+            title: '',
+            buildMarker: '',
+            navBack: null,
+            navForward: null,
+            receipt: null
+          });
+    var held = omni.contains(document.activeElement);
+    var at = held ? document.activeElement.classList[0] : null;
+    var open = isExpanded(omni);
+    address(omni, mountedCtx.slug);
+    omni.removeAttribute('data-omni-resilience-loaded');
+    omni.removeAttribute('data-omni-claims-loaded');
+    omni.innerHTML = buildMarkup(mountedCtx);
+    watchBar(omni);
+    if (open) showState(omni, true);
+    if (held) focusOn((at && omni.querySelector('.' + at)) || firstControl(omni));
+    return true;
+  }
+
+  // Browsers without the Navigation API get a look shortly after each click.
+  function watchLocation(omni) {
+    function follow() {
+      followLocation(omni);
+    }
+    window.addEventListener('popstate', follow);
+    if (window.navigation && window.navigation.addEventListener) {
+      window.navigation.addEventListener('currententrychange', follow);
+    } else {
+      document.addEventListener('click', function () {
+        window.setTimeout(follow, 600);
+      });
+    }
+  }
+
+  // A page whose first stop is a skip link keeps it first: the bar goes right
+  // after it. Checked as Tab is pressed, because the app draws that link late
+  // and may draw it again. Never moves the bar while focus is in it, unless the
+  // caller is about to set focus itself.
+  var keeper = null;
+  function afterSkipLink(omni, focusFollows) {
+    if (!focusFollows && omni.contains(document.activeElement)) return;
+    var stop = document.querySelector(
+      ':is(a[href], button, input, select, textarea, [tabindex]):not(#elohim-omni *)'
+    );
+    var skip = stop && /^#./.test(stop.getAttribute('href') || '') && /\bskip\b/i.test(stop.textContent);
+    if (!skip || stop.nextSibling === omni) return;
+    stop.parentNode.insertBefore(omni, stop.nextSibling);
+    if (keeper || typeof window.MutationObserver !== 'function') return;
+    // Now inside the app's own markup: if the app redraws that, come back.
+    keeper = new window.MutationObserver(function () {
+      if (!omni.isConnected) document.body.insertBefore(omni, document.body.firstChild);
+    });
+    keeper.observe(document.body, { childList: true, subtree: true });
+  }
+
+  // The EPR address every lazy projection fetch is keyed on (resilience keeps
+  // its own historical attribute; claims + nav read the other).
+  function address(omni, slug) {
+    omni.setAttribute('data-omni-resilience-slug', slug);
+    omni.setAttribute('data-omni-slug', slug);
+  }
+
   function mount(ctx) {
     try {
       if (!ctx || !ctx.slug) return;
@@ -1166,14 +1456,18 @@
       var container = document.createElement('div');
       container.id = OMNI_ID;
       container.setAttribute('data-omni-state', 'pill');
-      container.setAttribute('data-omni-resilience-slug', ctx.slug);
-      // The EPR address every lazy projection fetch is keyed on (resilience
-      // keeps its own historical attribute; claims + nav read this one).
-      container.setAttribute('data-omni-slug', ctx.slug);
+      address(container, ctx.slug);
+      mountedKey = placeKey();
+      mountedCtx = ctx;
+      first = { key: mountedKey, ctx: ctx };
       container.innerHTML = buildMarkup(ctx);
-      document.body.appendChild(container);
+      // First in the document, so keyboard order matches where it is drawn.
+      document.body.insertBefore(container, document.body.firstChild);
 
       container.addEventListener('click', onClick);
+      watchPage(container);
+      watchLocation(container);
+      publishClearance();
     } catch (e) {
       /* mounting must never throw uncaught. */
     }
@@ -1185,17 +1479,33 @@
     var inline = readInlineContext();
     if (inline) {
       // Inline context may omit slug; fall back to the location-derived slug.
-      if (!inline.slug) inline.slug = slugFromLocation();
+      // Beneath a record's page the doorway sends the last segment ("raw"), so
+      // there the address names the record.
+      var path = herePath();
+      if (!inline.slug || /^\/(epr|apps)\/[^/]+\/+[^/]/.test(path)) inline.slug = slugFromPath(path);
       mount(inline);
       return;
     }
 
-    var slug = slugFromLocation();
-    if (!slug) return;
+    var slug = slugFromPath(herePath());
     fetchContext(slug).then(function (ctx) {
       if (ctx) mount(ctx);
     });
   }
+
+  // Pure logic, reachable for the node tests.
+  window.__elohimOmni = {
+    eprPath: eprPath,
+    eprUrl: eprUrl,
+    slugFromPath: slugFromPath,
+    shareAddress: shareAddress,
+    themeInForce: themeInForce,
+    chipScroll: chipScroll,
+    holdingFacts: holdingFacts,
+    statusWords: statusWords,
+    buildMarkup: buildMarkup,
+    buildStyle: buildStyle
+  };
 
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', init);

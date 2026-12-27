@@ -5,6 +5,8 @@ import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+// The live (pre-v1) element's tests; imported so the crate's one node run covers both.
+import './omni-element.test.mjs';
 
 // The element carries a placeholder the crate's build.rs splices; do the same here.
 const vocab = JSON.stringify(
