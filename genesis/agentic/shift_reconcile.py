@@ -69,14 +69,23 @@ def dispatch_binding(contract, step, argv):
         else:
             options[flag] = value
         index += 2
-    if options.get('--on') != contract['commitment'] or not options.get('--as') or not options.get('--report'):
+    actor = options.get('--as')
+    if 'planning' in contract:
+        from shift_planning import claim
+        seat = claim(contract['worktree'], options.get('--session'))
+        _, promise = native_context(contract)
+        if '--as' in options or seat['recordCid'] != promise['attribution']['actor_claim']:
+            raise Refused('planning fulfillment requires the registered implementer session alone')
+        actor = seat['claimed']
+    if options.get('--on') != contract['commitment'] or not actor or not options.get('--report'):
         raise Refused('fulfillment must name the exact original commitment, report and actor')
     status = options.get('--status', '').strip().upper().replace('-', '_')
     if status not in {'DONE', 'DONE_WITH_CONCERNS'}:
         raise Refused('fulfillment has no discharging native status')
-    native_context(contract)
+    if 'planning' not in contract:
+        native_context(contract)
     return {'commitment': contract['commitment'], 'scope_cid': contract['scope_cid'],
-            'actor': options['--as'], 'status': status, 'commits': commits,
+            'actor': actor, 'status': status, 'commits': commits,
             'report': report_identity(contract, options['--report'])}
 
 

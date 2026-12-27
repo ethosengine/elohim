@@ -13,6 +13,7 @@ import subprocess
 import sys
 import time
 
+import shift_planning
 from shift_ops import execute, require_completion, validate_steps
 from shift_inputs import normalize_inputs, verify_inputs
 from shift_lease import host_session, lease_budget, resources
@@ -82,6 +83,8 @@ def preflight(spec, directory, *, checks=None):
     if remaining() <= 0:
         raise Refused('deadline expired before readiness')
     native_context(spec)  # Fail attribution before paid canaries, leases, or baseline measurement.
+    if 'planning' in spec:
+        shift_planning.projection(spec, selecting=True)
     directory.mkdir(parents=True, exist_ok=True, mode=0o700)
     checks = checks or directory / 'readiness'
     checks.mkdir(parents=True, exist_ok=True)
@@ -355,6 +358,8 @@ def status(directory):
     try:
         authority(directory, contract, state)
         result['native'] = native_context(contract)[1]
+        if 'planning' in contract:
+            result['planning'] = shift_planning.projection(contract)
     except (Refused, OSError, ValueError, KeyError) as error:
         result['refused'] = str(error)
     return result

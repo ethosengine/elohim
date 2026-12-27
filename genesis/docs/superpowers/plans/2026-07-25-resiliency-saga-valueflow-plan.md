@@ -2,6 +2,14 @@
 title: "Resiliency Saga — executable eprfs valueflow driving the epic to live completion"
 id: resiliency-saga-valueflow
 tier: plan
+serves: [dataplane-convergence, planning-converges]
+relatedNodeIds:
+  - genesis/a2o/features/dataplane/resiliency-saga/06-heads-converge.feature
+  - genesis/a2o/features/dataplane/resiliency-saga/10-card-tells-truth.feature
+  - genesis/a2o/features/dataplane/resiliency-saga/02-household-forms.feature
+  - genesis/a2o/features/dataplane/resiliency-saga/07-custody-witnessed.feature
+  - genesis/a2o/features/dataplane/resiliency-saga/09-projectors-carry.feature
+  - genesis/a2o/features/dataplane/resiliency-saga/12-custody-admission-is-scoped.feature
 status: landed
 verified_by: "T1-T6 commits (839a2f9b8 b20a739f1 9b97db750 6eaaf4046 89eb92c64 a581fee74 35abe6f38) all in dev; saga-status.py --full EXIT=0 reads 11/11 chapters fulfilled (Produce events 2026-07-25..2026-08-22, no Dismiss); independent re-read of the newest household run exercising saga-01..saga-11: every chapter passed>0, failed=0, pending=0 at b407cad7f (in dev) via genesis/a2o/scripts/receipt-check.py EXIT=0 2026-09-24 genesis/a2o/reports/sprint-report-household-20260905T020013Z-b407cad7.json"
 triage_note: "was: Executed (CLAIMED — verify via CI dataplane runs + jenkins-sync)"
@@ -34,16 +42,18 @@ matthew boots a device → household forms → matthew uploads elohim-host-landi
 
 Canonical home: `genesis/a2o/features/dataplane/resiliency-saga/` (README carries the narrative + chapter/proof table; concerns `saga-01…saga-10` in the dataplane taxonomy). Recipe: `resiliency-saga` in `.claude/epr-meta/recipes.yaml`. Frontier reader: `.claude/scripts/saga-status.py` (session-start line) + `genesis/scripts/jenkins-sync.sh` (fetch report → project → fulfill; agent-side, since `.eprfs/` is per-checkout derived state — renamed/relocated 2026-07-25: the Jenkins-facing fetch is the bridge-shaped sliver, housed with the manual pipeline orchestration that all deletes together at rakia graduation).
 
-## Tasks (executed 2026-07-25)
+## Implementation record (2026-07-25)
 
-- [x] T1 — Review + commit in-flight cures: ceremony founder election + deployments.json roster (839a2f9b8), doorway human_id preference (b20a739f1), capacity reporter + identity-fill darkness observability (9b97db750)
-- [x] T2 — mishpat→rea replication mirror (cid=entry_hash; Revoke cancels), `replication_commitment` fold in elohim-facings (provider_role tiering, never the humans.household_id join), three T15 stubs replaced, `load_custodian_relation` state filter (6eaaf4046)
-- [x] T3 — `custody_facing` observation loader feeding the ae7c695b8 typed folds: evidence from `shard_locations.status`, commitment standing from active custody-blob rows, shard→blob via manifests; binding honesty rules (failure→unknown-preserving-evidence; StockedWarm only by recorded pledge; PeerAsserted never reaches Stocked); `elohim_custody_class_count{class}` gauges (6eaaf4046)
-- [x] T4 — ten chapter features + label-aware Prometheus + runLook glue; born-red chapters 2/5/7/9/10 are the loop's work queue (89eb92c64)
-- [x] T5 — `resiliency-saga` recipe + `epr flow fulfill` (Produce on all-green, Dismiss on regression, generatedAt-idempotent, discharged-set skip) (a581fee74)
-- [x] T6 — `saga-status.py` frontier reader (green/emit-due/regressed/red/pending-env/unprojected; <0.1s), session-start SAGA line, `jenkins-sync.sh` actuator (born `.claude/scripts/saga-sync.sh`, relocated same day), 8 backlog items for deliberate v1 exclusions (35abe6f38)
+The original six tasks were marked complete. The commits below record that work. The later household check covered chapters 01 through 11.
 
-## Verification ladder (the loop from here)
+- T1 — Review + commit in-flight cures: ceremony founder election + deployments.json roster (839a2f9b8), doorway human_id preference (b20a739f1), capacity reporter + identity-fill darkness observability (9b97db750)
+- T2 — mishpat→rea replication mirror (cid=entry_hash; Revoke cancels), `replication_commitment` fold in elohim-facings (provider_role tiering, never the humans.household_id join), three T15 stubs replaced, `load_custodian_relation` state filter (6eaaf4046)
+- T3 — `custody_facing` observation loader feeding the ae7c695b8 typed folds: evidence from `shard_locations.status`, commitment standing from active custody-blob rows, shard→blob via manifests; binding honesty rules (failure→unknown-preserving-evidence; StockedWarm only by recorded pledge; PeerAsserted never reaches Stocked); `elohim_custody_class_count{class}` gauges (6eaaf4046)
+- T4 — ten chapter features + label-aware Prometheus + runLook glue; born-red chapters 2/5/7/9/10 are the loop's work queue (89eb92c64)
+- T5 — `resiliency-saga` recipe + `epr flow fulfill` (Produce on all-green, Dismiss on regression, generatedAt-idempotent, discharged-set skip) (a581fee74)
+- T6 — `saga-status.py` frontier reader (green/emit-due/regressed/red/pending-env/unprojected; <0.1s), session-start SAGA line, `jenkins-sync.sh` actuator (born `.claude/scripts/saga-sync.sh`, relocated same day), 8 backlog items for deliberate v1 exclusions (35abe6f38)
+
+## Original verification ladder (July 2026)
 
 1. Next genesis build: `Seed Household Formation` exits 0/2 with affirmed ≥ 1 (was: FATAL exit 1).
 2. `elohim_identity_fill_discovered_cids ≥ 1` then `elohim_identity_fill_total{action="created"} > 0` → ch02 flips.
@@ -56,3 +66,42 @@ After each CI dataplane run: `genesis/scripts/jenkins-sync.sh` (or the delivery-
 ## Deliberately out of scope (backlogged)
 
 Recipe-edge enforcement in Rust · `walk <recipe-id>` · `epr flow status` perf (25.1s debug / 2.6s release, measured) · `.epr-meta flows:` slice-2 · regression re-commitment · per-scenario body CIDs in reports · Loki step primitive · committing/sharing flows.jsonl (fabric spec gap #11) · anycast · matthew's captured UUID chain (operator-scope migration) · commons Capacity producer policy · CollectiveStewardMode unblock (coordinator-zome change).
+
+## Can a household rely on the card? (2026-12-26)
+
+The landed status covers the implementation above. The September receipt recorded at
+`b407cad7f` covered eleven chapters. The saga now has twelve commitments. A device
+without the original receipt cannot independently confirm that run or infer a regression.
+
+Chapter 12 remains work in progress. Its feature names
+`@concern:addresses-are-declared-profiles`. The `saga-status.py` reader only recognizes
+concerns beginning with `saga-`. Until the reader can match the actual tag to the exact
+feature, inspect the report by surface and concern. Leave this discrepancy open.
+Neither an absent match nor the earlier eleven passes settles custody admission.
+
+- [ ] **Resiliency** — Reconcile card evidence with the existing saga and its outstanding checks (serves planning-converges)
+
+The three checks below remain product work. Begin with independent observations.
+Chapter 02 establishes membership and chapter 07 shows that someone stocked a shard.
+Neither identifies the holders of this version.
+
+- [ ] **Card-holders** — Count distinct collectives with witnessed holdings for this version (serves dataplane-convergence)
+
+Reuse chapter 06 for served and declared heads. Chapter 10 compares simultaneous
+positive API counts. Two stale counts can agree. Match the observations to the same
+head, time window and authorized scope before trusting that agreement.
+
+- [ ] **Card-reconcile** — Compare both counts with observed custody at the current head (serves dataplane-convergence)
+
+Chapter 09 checks commitments and pledged bytes. The chapter 10 browser step checks
+HTTP errors and screenshot existence. Neither reads the displayed count. Reuse the
+snapshot component tests in `app/elohim-library/projects/elohim-service/src/resilience/`
+and the unmeasured case in `genesis/a2o/features/resilience/grandma-photos-survive-node-loss.feature`.
+Compare each display with its authorized response, including cases where viewers
+legitimately see different information.
+
+- [ ] **Card-rendered** — Check what each authorized viewer sees against the corresponding snapshot (serves dataplane-convergence)
+
+The producer work in `resilience-unmeasured-vs-zero-honest-denominators` stays open.
+Capacity, seed lifecycle and pledges remain with their source flows. A household
+must still demonstrate recovery with relationships and contributions intact.

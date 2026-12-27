@@ -175,6 +175,8 @@ pub struct ContextResult {
     /// only, counted nowhere.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub crossed: Vec<super::station_crossing::CrossedReading>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub validators: Vec<serde_json::Value>,
 }
 
 /// `epr flow context <path|cid>` with the default note window.
@@ -490,7 +492,9 @@ pub fn context_with(root: &Path, target: &str, notes: usize) -> FlowResult<Conte
             .iter()
             .any(|a| a.station.is_some() || station_intent(a)))
     .then(|| super::stations::ledger_scope(&all_records));
+    let validators = super::planning::relations::context_checks(root, &records, &reconciliation);
     Ok(ContextResult {
+        validators,
         repository_agent,
         repository_identity_issue,
         actionable,
@@ -916,6 +920,18 @@ impl ContextResult {
         print!("{}", self.reconciliation.render_text(RENDER_ROWS));
         if let Some(scope) = &self.scope {
             println!("    {scope}");
+        }
+        for check in self.validators.iter().take(RENDER_ROWS) {
+            println!(
+                "    {} validated by {} · {}",
+                check["from"], check["to"], check["health"]
+            );
+        }
+        if self.validators.len() > RENDER_ROWS {
+            println!(
+                "    {} more validator readings in --json",
+                self.validators.len() - RENDER_ROWS
+            );
         }
         for reading in &self.crossed {
             if let Some(provider) = &reading.provider {

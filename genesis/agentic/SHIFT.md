@@ -274,6 +274,59 @@ ark and namespace support and fails explicitly if either is unavailable. Process
 tests use deterministic adapter executables; readiness canaries exercise the
 authenticated real CLIs. Keep both forms of evidence distinct in sprint reports.
 
+## Local planning pilots
+
+Use one contract per capability. Set `mode` to `local-delivery`, `habit` to
+`planning-converges` and `baseline_revision` to the full starting commit.
+Add a `planning` object with the following fields.
+
+| Field | Value |
+| --- | --- |
+| `plan` | Repository-relative pilot plan path |
+| `station` | `planning-converges/Resiliency` or `planning-converges/Lenses` |
+| `methodCid`, `authorityCid` | Pins from the authorized focus read |
+| `coordinator` | Registered actor claim CID of the delegated appointing seat |
+| `reader`, `replay` | IDs of two separate read-only agent operations |
+
+Copy `planning`, `commitment`, `scope_cid`, `baseline_revision` and `deadline` into
+the original authorization. Omit landing and household grants. Inspect
+`epr flow planning --on <plan> --perspective focus --dependencies --station <station> --json`.
+The launcher checks the newest commitment and the evidence required by that
+station at selection and again before commitment, fulfillment, replay and closure.
+If evidence regresses, preserve the receipts and inspect the failed dependency.
+Other product stations can remain open.
+
+The first writable agent reconstructs and reconciles the concern. Commit its
+changes and run verification. Give the reader only the plan path and the task
+of finding the next action and limits of the evidence. The launcher supplies
+the final response marker and withholds the general shift brief. The reader
+needs a distinct registered native session. Check its transcript before review.
+Fulfill with a single native step using `--session` of the bound implementer,
+without `--as`, and set `commit_revision: true`. The reviewer starts the technical
+verdict reason with `revision=<full SHA> fulfillment=<event CID>` followed by
+the findings. The coordinator appoints an independent acceptor on that commitment.
+
+The acceptor checks the original concern, both directions of the comparison,
+the exact revision, the technical verdict, the gates and current dependencies.
+Keep the acceptance report inside the shift directory. Run appointment and
+acceptance against the main checkout. Use paths relative to that checkout,
+including the retained worktree prefix. In addition to the fulfillment, pin
+the latest reader, gate and objective receipt files in the report's `evidence`.
+Add `planning` to the native acceptance report. Include the original `plan`,
+`station`, `methodCid`, `authorityCid`, `commitment` and `baseline_revision`.
+Record the source-to-result and result-to-source comparisons in nonempty
+`forward` and `reverse` arrays of strings. Record `fitness` as `retain`, `revise`,
+`suspend` or `retire`. In `sessions`, give the native session IDs for
+`coordinator`, `implementer`, `reviewer`, `acceptor` and `reader`. The launcher
+checks five distinct identities against their native claims and the reader's
+operation receipt. A missing seat leaves acceptance outstanding.
+
+End with a fresh read-only replay of the first authoring prompt. The host
+checks the clean revision, scoped flow records and the terminal answer. A
+request for another change prevents closure. On interruption, inspect
+`just dev shift status <id>` and resume the original shift. Keep the original
+deadline. A local planning decision grants no product or wider method approval.
+
 ## Notes from a sandboxed step
 
 An agent step's sandbox admits its worktree and not the device's flow store, which

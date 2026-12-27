@@ -1,7 +1,7 @@
 ---
 epr-stations-version: 1
 habit: dataplane-convergence
-version: 4
+version: 7
 ---
 
 - **A4-declare-fanout** — retire the DECLARE_ONLY fan-out from the App pipeline; verifyProjectedHeads stays as the measurement
@@ -197,3 +197,25 @@ version: 4
 - **IR-G8.3** — **Step 3: Run iroh stress** — assert p99(iroh) ≤ p99(libp2p) within 10% (loopback bench shows iroh wins p50 by 4×–290×; p99 should stay ≤ libp2p without much slack) @requires:harbor-registry @requires:alpha-cluster-6peer
 
 - **IR-G8.4** — **Step 4: Commit** with the result table embedded in the test as a doc comment @requires:harbor-registry @requires:alpha-cluster-6peer
+
+- **Card-holders** — Count distinct collectives with witnessed holdings for this version
+
+  Checks: concern:saga-02-household-forms, concern:saga-07-custody-witnessed
+
+  Verify: Join chapter 02 identities to independently witnessed shard locations for this content version. Group devices by collective. Reject seeded rows, peer assertions and pledges alone. The chapter 07 global stocked gauge cannot identify the holders.
+
+- **Card-reconcile** — Compare both counts with observed custody at the current head
+
+  After: Card-holders
+
+  Checks: concern:saga-06-heads-converge, concern:saga-10-card-tells-truth
+
+  Verify: For elohim-host-landing, compare both chapter 10 positive counts with the witnessed collective count at the chapter 06 served and declared head. Match scope and time window. Reject equal stale snapshots and confirm the alpha-A endpoint before a fleet claim.
+
+- **Card-rendered** — Check what each authorized viewer sees against the corresponding snapshot
+
+  After: Card-reconcile
+
+  Checks: concern:saga-09-projectors-carry, concern:saga-10-card-tells-truth
+
+  Verify: Read displayed values on both doorways. Compare like scopes only and allow private differences. Exercise missing manifests, unknown observations, measured zero and partial protection. Keep live and known peers distinct. Separate chapter 09 promises from chapter 10 stewardship. A screenshot or positive count cannot establish recovery.

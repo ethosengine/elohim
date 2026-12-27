@@ -11,6 +11,7 @@ import subprocess
 import time
 import uuid
 
+import shift_planning
 from shift_runtime import command, completed, prompt, session_from
 from shift_lease import lease_budget, resources
 from shift_evidence import oracle_proof, require_binary_evidence, require_measurements, satisfies
@@ -96,6 +97,7 @@ def validate_steps(spec):
             raise Refused('household operation requires an oracle and built/running binary binding')
     if not spec['steps']:
         raise Refused('no operations declared')
+    shift_planning.validate(spec)
 
 
 def op_dir(directory, step):
@@ -250,9 +252,11 @@ def require_delivery_evidence(directory, contract, delivered, *, published=False
             raise Refused('local delivery requires the exact clean committed revision')
         if not contract['verification']:
             raise Refused('local delivery requires declared owner gates')
-    require_acceptance(contract, delivered)
+    context = require_acceptance(contract, delivered)
     evidence = [r for r in receipts(directory, contract)
                 if r['exit'] == 0 and r['revision'] == delivered and r['clean']]
+    if 'planning' in contract:
+        shift_planning.completion(contract, evidence, context['readerSession'], context['examined'])
     projects = {r.get('project') for r in evidence if r['kind'] == 'gate'}
     if not set(contract['verification']) <= projects:
         raise Refused('required gate receipts missing for exact delivered revision')
@@ -903,11 +907,27 @@ def execute(directory, step_id):
             raise Refused('pending repair is not the current authorized failure response')
     before = revision(contract['worktree'])
     is_clean = clean(contract['worktree'], contract)
+    planning = contract.get('planning', {})
+    replay = step_id == planning.get('replay')
+    reader = step_id == planning.get('reader')
+    if planning and (step['kind'] == 'native' or replay or step['kind'] == 'commit'):
+        shift_planning.projection(contract)
+        authority(directory, contract, state)
+    if replay:
+        require_acceptance(contract, before)
+        if not is_clean or before != pending['revision']:
+            raise Refused('planning replay needs the unchanged clean revision')
+        ledger = shift_planning.replay_baseline(contract, operation, pending)
+        authority(directory, contract, state)
     if step['kind'] == 'agent':
         argv = command(pending['runtime'], session=pending.get('resume_session'),
                        fresh_id=pending.get('session'), tools=contract['allowed_tools'],
                        readonly=step.get('readonly', False))
-        text = prompt(contract, step, directory)
+        text = step['prompt'] if reader else prompt(contract, step, directory)
+        if reader:
+            text += '\nRead only the supplied plan. Give the next action and evidence limits. End with READER_PASS only if both are discoverable.'
+        if replay:
+            text += '\nRun the same procedure read-only. End with UNCHANGED only if no declaration, edit, claim or evidence is needed.'
         if pending.get('repair_for'):
             text += '\n\nFrozen repair instruction: ' + contract['repair']['prompt']
             text += '\nInspect this failed verification receipt and its raw evidence: ' + json.dumps(pending['repair_for'])
@@ -921,6 +941,8 @@ def execute(directory, step_id):
         'native_binding': dispatch_binding(contract, step, argv),
         'repair_for': pending.get('repair_for'),
     }
+    if replay:
+        dispatch['scopedFlowDigest'] = ledger
     dispatch_path = operation / f"dispatch-{pending['attempt']}.json"
     atomic(dispatch_path, dispatch, exclusive=True)
     relay = note_relay_dir(operation, pending['attempt'])
@@ -930,8 +952,8 @@ def execute(directory, step_id):
                        'SHIFT_OPERATION': step_id, 'SHIFT_ATTEMPT': str(pending['attempt']),
                        'SHIFT_PREPARED_AT': str(pending['prepared_at']), 'SHIFT_REVISION': before}
         environment.pop(NOTE_RELAY_ENV, None)
-        if step['kind'] == 'agent':
-            # Every runtime gets the relay; only a step the device store refuses uses it. A
+        if step['kind'] == 'agent' and not (reader or replay):
+            # Each writing runtime gets the relay; only a step the device store refuses uses it. A
             # recovered re-dispatch of the same attempt keeps its earlier requests; none reruns.
             relay.mkdir(mode=0o700, exist_ok=True)
             environment[NOTE_RELAY_ENV] = str(relay)
@@ -984,6 +1006,16 @@ def execute(directory, step_id):
             result.update(exit=125, refusal=refusal)
         elif refusal:
             result['refusal'] = '; '.join(filter(None, [result.get('refusal'), refusal]))
+    if (reader or replay) and result['exit'] == 0:
+        result['evidence'].append({'path': str(dispatch_path.relative_to(contract['worktree'])),
+                                   'sha256': digest(dispatch_path)})
+        answer = shift_planning.terminal(pending['runtime'], operation / pending['log'])
+        marker = 'UNCHANGED' if replay else 'READER_PASS'
+        if (not result['clean'] or not session or not answer or answer.strip().splitlines()[-1:] != [marker]
+                or (replay and ledger != shift_planning.flow_snapshot(contract))):
+            result.update(exit=125, refusal=f'planning {step_id} lacks clean {marker} evidence')
+        else:
+            result['unchanged' if replay else 'readerPassed'] = True
     if pending.get('repair_for'):
         result['repair_for'] = pending['repair_for']
         if step['kind'] == 'agent':

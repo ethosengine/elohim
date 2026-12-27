@@ -4,7 +4,10 @@ use super::{placement, stations, FlowError, FlowResult};
 use serde_json::{json, Value};
 use std::{collections::BTreeSet, path::Path, process::ExitCode};
 
-#[derive(Clone, Copy)]
+mod perspective;
+pub(super) mod relations;
+
+#[derive(Clone, Copy, Default)]
 pub(super) struct Page {
     offset: usize,
     limit: usize,
@@ -19,22 +22,61 @@ impl Page {
     }
 }
 
+#[derive(Default)]
+pub(super) struct Query {
+    pub page: Page,
+    perspective: Option<String>,
+    station: Option<String>,
+    focus: Option<String>,
+    role: Option<String>,
+    capability: Option<String>,
+    explain: bool,
+    impact: bool,
+    dependencies: bool,
+    depth: usize,
+}
+
 pub(super) fn run(args: &[String]) -> FlowResult<ExitCode> {
     let (opts, rest) = super::parse_global(args)?;
     let mut page = Page {
         offset: 0,
         limit: 5,
     };
+    let mut query = Query {
+        depth: 8,
+        ..Query::default()
+    };
     let mut on = None;
     let mut inventory = false;
     let mut args = rest.iter();
     let usage = || {
-        FlowError::InvalidArguments("planning (--on <plan-or-habit-path> | --inventory) [--limit 1..20] [--offset N] [--json]".into())
+        FlowError::InvalidArguments("planning (--on <plan-or-habit-path> | --inventory) [--perspective focus|declaration] [--focus ADDRESS] [--role ROLE] [--capability HABIT] [--explain] [--dependencies|--impact] [--station ADDRESS] [--depth 1..32] [--limit 1..20] [--offset N] [--json]".into())
     };
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--on" if on.is_none() => on = Some(args.next().ok_or_else(usage)?.as_str()),
             "--inventory" if !inventory => inventory = true,
+            "--perspective" if query.perspective.is_none() => {
+                let name = args.next().ok_or_else(usage)?;
+                if !matches!(name.as_str(), "focus" | "declaration") {
+                    return Err(usage());
+                }
+                query.perspective = Some(name.clone());
+            }
+            "--station" => query.station = Some(args.next().ok_or_else(usage)?.clone()),
+            "--focus" => query.focus = Some(args.next().ok_or_else(usage)?.clone()),
+            "--role" => query.role = Some(args.next().ok_or_else(usage)?.clone()),
+            "--capability" => query.capability = Some(args.next().ok_or_else(usage)?.clone()),
+            "--explain" => query.explain = true,
+            "--dependencies" if !query.impact => query.dependencies = true,
+            "--impact" if !query.dependencies => query.impact = true,
+            "--depth" => {
+                query.depth = args
+                    .next()
+                    .and_then(|a| a.parse().ok())
+                    .filter(|n| (1..=32).contains(n))
+                    .ok_or_else(usage)?
+            }
             "--offset" => {
                 page.offset = args.next().and_then(|v| v.parse().ok()).ok_or_else(usage)?
             }
@@ -49,9 +91,17 @@ pub(super) fn run(args: &[String]) -> FlowResult<ExitCode> {
         }
     }
     match (inventory, on) {
-        (true, None) => inventory_view(&opts.root, page, opts.json),
+        (true, None)
+            if query.perspective.is_none()
+                && !query.impact
+                && !query.dependencies
+                && query.station.is_none() =>
+        {
+            inventory_view(&opts.root, page, opts.json)
+        }
         (false, Some(path)) => {
-            super::sprint::run_view(&opts.root, opts.json, Some(path), Some(page))
+            query.page = page;
+            super::sprint::run_view(&opts.root, opts.json, Some(path), Some(query))
         }
         _ => Err(usage()),
     }
@@ -103,10 +153,12 @@ pub(super) fn render(
     root: &Path,
     path: &str,
     declared: &stations::Declared,
-    page: Page,
+    query: Query,
     as_json: bool,
     mut view: View,
+    records: &[(cid::Cid, elohim_epr_rea::FlowRecord)],
 ) -> FlowResult<ExitCode> {
+    let page = query.page;
     let text = std::fs::read_to_string(root.join(path))?;
     let mut links = direct_links(&text);
     for s in declared.shown_at(path) {
@@ -114,14 +166,40 @@ pub(super) fn render(
             links.extend(d.satisfies.iter().cloned());
         }
     }
-    // Keep the sprint's declaration order within each group. Alphabetical
-    // ordering can put a dependent station on an earlier page than its input.
-    view.rows.sort_by_key(|r| r["action"] == "accepted");
+    let mut report = perspective::authority(root, path, &query, super::arrival::now())?;
+    let graph = relations::project(root, declared, records, &query, &mut view.rows, &text)?;
+    perspective::rank(&query, &mut view.rows, records, &links)?;
+    report["observer"] = view.summary["observer"].clone();
+    report["peerEvidence"] = json!(if view.summary["peerHeads"] == 0
+        || view.summary["peerHeads"] != view.summary["freshCompleteHeads"]
+    {
+        "inaccessible or incomplete"
+    } else {
+        "fresh disclosures only"
+    });
+    report["sourceCid"] = json!(eprfs_core::BlobCid::compute_raw(text.as_bytes())
+        .as_cid()
+        .to_string());
+    report["relations"] = page.slice(&graph.edges);
+    report["closureHeld"] = json!(graph.held);
+    report["truncated"] = json!(graph.truncated);
+    report["depth"] = json!(query.depth);
+    if let Some(id) = &query.station {
+        report["commitment"] = view
+            .rows
+            .iter()
+            .find(|r| r["address"] == *id)
+            .map(|r| r["commitment"].clone())
+            .unwrap_or_default();
+    }
     let mut seen = BTreeSet::new();
     links.retain(|link| seen.insert(link.clone()));
-    let report = json!({"version":"planning-flow@1","scope":path,"cid":super::body_cid(&text).to_string(),
+    let base = json!({"version":"planning-flow@1","scope":path,"cid":super::body_cid(&text).to_string(),
         "offset":page.offset,"summary":view.summary,"stations":page.slice(&view.rows),
         "links":page.slice(&links),"issues":page.slice(&view.issues)});
+    for (key, value) in base.as_object().into_iter().flatten() {
+        report[key] = value.clone();
+    }
     if as_json {
         println!("{report}");
     } else {
@@ -159,6 +237,32 @@ pub(super) fn render(
                 }
             )
         });
+        println!(
+            "Perspective {} · method {} · authority {} · closure held {}",
+            report["perspective"],
+            report["methodCid"],
+            report["authorityCid"],
+            report["closureHeld"]
+        );
+        if query.explain {
+            print_page("Reasons", &report["stations"], |r| {
+                format!("{} {}", r["address"], r["reasons"])
+            });
+        }
+        if query.dependencies || query.impact {
+            print_page("Relations", &report["relations"], |r| {
+                format!(
+                    "{} {} {} · {}",
+                    string(&r["from"]),
+                    string(&r["kind"]),
+                    string(&r["to"]),
+                    string(&r["health"])
+                )
+            });
+            if graph.truncated {
+                println!("Traversal incomplete. Increase --depth or select a narrower --station.");
+            }
+        }
         print_page("Direct links", &report["links"], string);
         if !view.issues.is_empty() {
             print_page("Issues", &report["issues"], string);

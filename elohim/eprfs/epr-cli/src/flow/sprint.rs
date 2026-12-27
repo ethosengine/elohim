@@ -233,7 +233,7 @@ pub(super) fn run_view(
     root: &Path,
     as_json: bool,
     on: Option<&str>,
-    page: Option<super::planning::Page>,
+    page: Option<super::planning::Query>,
 ) -> FlowResult<ExitCode> {
     let _read = timing::read();
     let ledger = ledger_root(root)?;
@@ -398,6 +398,8 @@ pub(super) fn run_view(
         if page.is_some() {
             rows.push(
                 json!({"address":s.address, "device":device, "household":household,
+                "intent":s.intent,"state":state,"activeHabit":active,"specCid":s.declaration.as_ref().and_then(|d|d.spec_cid.as_deref()),
+                "team": !intentions.is_empty() || fresh.contains(&s.address),
                 "action":next, "waiting":waiting.len(), "unsupportedTick":unsupported_tick,
                 "commitment":claims.last().map(|(id,_)|id.to_string())}),
             );
@@ -530,6 +532,7 @@ pub(super) fn run_view(
             "basis":basis}),
                 issues,
             },
+            &records,
         );
     }
     if as_json {

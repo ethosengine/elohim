@@ -1,7 +1,8 @@
 ---
 title: "Plural Mishpat Lenses over an EPR — service-layer vertical slice (DNA teeth → DAO → service → route)"
 id: plural-mishpat-lenses-service-layer-plan
-status: claimed-not-verified   # S1–S8 code landed + gate-green locally (7ff99ebcd); S9 live render is the open verification gap — see "Decomposition status" below
+status: claimed-not-verified
+serves: [planning-converges, plural-lenses-remain-visible]
 verified_by: "PARTIAL 2026-11-26: S1-S8 storage legs only. Steward device own signed gate:elohim-storage attestation success:true at bd7b1094a60a (2026-10-26), a descendant of 7ff99ebcd on origin/dev (mishpat_commitment_facing.rs and elohim-facings lens_affinity.rs present). NOT covered: S1 sweettest on a 1-conductor stack and S9 live render on household-nodes, the plan own open gap; the checked FIXED boxes are not evidence. Status stays claimed-not-verified."
 class: protocol-canonical
 domain: D7
@@ -33,6 +34,68 @@ cites:
 ---
 
 # Plural Mishpat Lenses — service-layer vertical slice
+
+## What remains to verify
+
+A member should see two schools’ readings of one EPR together, even before
+anyone votes. Neither school gains authority by ranking first. The June
+implementation and October storage gate support part of that promise.
+**The conductor and live market still need proof.**
+
+- [ ] **Lenses** — Reconcile the lens service claims with their verification boundaries (serves planning-converges)
+
+This planning review can finish while the following product checks stay open.
+
+- [ ] **Conductor** — Verify author-lens on one conductor (serves plural-lenses-remain-visible)
+- [ ] **Storage** — Recheck projection, market and generated bindings (serves plural-lenses-remain-visible)
+- [ ] **Live** — Observe both schools in the household lens market (serves plural-lenses-remain-visible)
+
+Start Conductor and Storage independently. Live needs both on the revision
+under test and an authorized household run. Keep each result with its revision.
+
+| Original work | Evidence and limits at the planning review | Next check |
+| --- | --- | --- |
+| S1 | The Mishpat coordinator has validator tests for valid and malformed payloads. Calling the validator directly leaves the conductor path untested. | Conductor must exercise both cases through `create_commitment`, check the returned entry hash and compare DNA hashes. |
+| S2–S4, PR2–PR3 | The gate recorded above at `bd7b1094a60a` covers storage. The current tree includes synthetic signal tests in `signals.rs`, role checks in `mishpat_projection.rs` and replay tests in `db/lenses.rs`. | Storage must preserve the anchor and revocation on replay and exclude revoked, unanchored and out-of-scope rows. |
+| S5–S7, PR1 | `services/lens_facing.rs` tests seeded lenses and degraded rows. `api/epr.rs` selects the route. The `http.rs` manifest check alone cannot establish hosted reachability. | Storage must check the schema and empty scope. Live must exercise the actual doorway. |
+| S8 | `f43e7f89b` records code generation. Both generated view files exist. | Storage must regenerate both bindings and compare bytes before claiming freshness. |
+| S9 | The [two-school scenario](../../../a2o/features/qahal/plural-mishpat-lenses.feature) remains `@wip`. A seeded response skips authoring and signal delivery. | Live must follow two real writes through projection and show both schools and aims together. |
+
+PR4 stays with the [draft version policy](../specs/2026-06-27-lens-version-dag-epr-policy-dependency-design.md).
+Keep all heads visible until a declared binding selects one. PR5 remains open
+before Wave-1 T7 supplies verdicts. The current contention fold pools verdicts
+by scope, so disagreement between schools can look like a split within one
+school. Neither decision blocks the zero-vote observation. Section A6 retains
+the separate selection, ballot, election, breach and bounty work.
+
+### Missing tests and open decisions
+
+Write the conductor test for both payloads. The only `author-lens` reference
+found in the DNA source was in the coordinator. Wire the market steps for
+the two-school scenario before counting a live run. The route classification
+and a schema check on a hand-built view leave two gaps. Validate the assembled
+market and the body of an actual HTTP 200 response against the schema.
+
+Exercise a revocation that arrives before its lens. Replay of an existing
+row leaves that ordering untested. Also try a valid telos without a summary.
+The current view can mark it valid with a blank aim. Decide what the member
+should see before counting that case as proof of visible aims.
+
+For PR5, compare two unanimous schools that disagree with a split within
+one school. For the selection write path, verify isolation by `h_app_id`
+before sharing rows across apps. Keep that work open even if the version
+policy lands. Confirm the policy’s approval status with its steward before
+treating the draft as binding. Verify the current ballot vocabulary before
+implementing the historical A6 proposal.
+
+## Original design and implementation record
+
+The June inventory below describes the tree **before** `7ff99ebcd`. See
+“Decomposition status” for the actual file locations. The eleven checked
+items (PR1–PR3 and S1–S8) and two open items (PR5 and S9) retain their
+original marks as text. Their historical claims carry no new acceptance.
+The October descendant recorded above supersedes the June merge reminder
+for that revision. No new merge or deployment is part of this review.
 
 **Compose, don't fork.** This plan does **not** re-spec anything. It takes the
 [Wave-1 plan](2026-06-27-plural-mishpat-lenses-wave1-plan.md)'s storage legs and re-orders them as **one
@@ -290,13 +353,13 @@ The review cross-checks against §A6/DoD#5. **Tier-3 below CONFIRMS the document
 ledger stays honest. (Verdicts: 8 CONFIRMED, 2 PLAUSIBLE.)
 
 **Tier 1 — real gaps (close before S1–S8 can move CLAIMED→verified):**
-- [x] PR1 — **doorway-reachability** — ✅ FIXED (CLAIMED): `epr/{scope}/lens-market` was missing from the `http.rs` route manifest (`build_manifest()`), so on doorway/hosted it fell through to the SPA bootstrap (HTML not JSON) → unreachable except storage-direct/Tauri, S9's hosted render would fail. Registered the route alongside the epr siblings + `test_manifest_builds` now asserts it (RED→GREEN verified). (`[[project_doorway_main_route_needs_is_service_path]]`) @requires:household-nodes
-- [x] PR2 — **projection guard fail-open on role** — ✅ FIXED (CLAIMED): `parse_author_lens` accepted any non-empty role; since the S1 validator is a coordinator hot-swap, a stale-coordinator peer/replay could store an out-of-enum `role` (e.g. `dictator`) into `lenses.role` (floor/ceiling governance seam). Now re-validates `role ∈ {lens,floor,ceiling}` at the projection layer, fail-closed (2 tests, RED→GREEN; `action` is already routed by the dispatcher so the enum is the real gap). @requires:household-nodes
-- [x] PR3 — **lens revocation unwired + resurrection** — ✅ FIXED (CLAIMED): the `revokes-commitment` arm only revoked `mishpat_commitments` (0 rows on a lens CID → silent no-op), and `upsert_with_anchor` clobbered `revoked_at = None` on replay (fail-open resurrection). Added `db::lenses::set_revoked_at`, wired it into the revoke arm alongside the commitments call (each no-ops on the other table's CIDs), and made `revoked_at` sticky-on-set in the upsert (mirrors the `dht_anchor_hash` preservation). 2 tests, RED→GREEN. This is the substrate primitive a future "revert/yank" builds on (`[[project_versioned_entity_head_is_declared_dependency]]`). @requires:household-nodes
+- `[x]` PR1 — **doorway-reachability** — ✅ FIXED (CLAIMED): `epr/{scope}/lens-market` was missing from the `http.rs` route manifest (`build_manifest()`), so on doorway/hosted it fell through to the SPA bootstrap (HTML not JSON) → unreachable except storage-direct/Tauri, S9's hosted render would fail. Registered the route alongside the epr siblings + `test_manifest_builds` now asserts it (RED→GREEN verified). (`[[project_doorway_main_route_needs_is_service_path]]`) @requires:household-nodes
+- `[x]` PR2 — **projection guard fail-open on role** — ✅ FIXED (CLAIMED): `parse_author_lens` accepted any non-empty role; since the S1 validator is a coordinator hot-swap, a stale-coordinator peer/replay could store an out-of-enum `role` (e.g. `dictator`) into `lenses.role` (floor/ceiling governance seam). Now re-validates `role ∈ {lens,floor,ceiling}` at the projection layer, fail-closed (2 tests, RED→GREEN; `action` is already routed by the dispatcher so the enum is the real gap). @requires:household-nodes
+- `[x]` PR3 — **lens revocation unwired + resurrection** — ✅ FIXED (CLAIMED): the `revokes-commitment` arm only revoked `mishpat_commitments` (0 rows on a lens CID → silent no-op), and `upsert_with_anchor` clobbered `revoked_at = None` on replay (fail-open resurrection). Added `db::lenses::set_revoked_at`, wired it into the revoke arm alongside the commitments call (each no-ops on the other table's CIDs), and made `revoked_at` sticky-on-set in the upsert (mirrors the `dht_anchor_hash` preservation). 2 tests, RED→GREEN. This is the substrate primitive a future "revert/yank" builds on (`[[project_versioned_entity_head_is_declared_dependency]]`). @requires:household-nodes
 - ~~PR4 — version supersession~~ **DEFERRED to design (2026-06-27 architect call), NOT a recency bug.** Which HEAD applies to an EPR is a *declared* dependency (package.json/lockfile; cid-pin = lockfile), not a `find_lenses` recency inference; versions are a DAG (fork/revert/merge), the binding picks the head. Surfacing all heads is the honest default until the binding-declaration layer lands. Seed: `genesis/data/timeline/backlog/lens-version-dag-policy-dependency.md` (needs `p2p-design-gate`). `find_lenses` left unfiltered on purpose; `[[project_versioned_entity_head_is_declared_dependency]]`.
 
 **Tier 2 — latent (correct-looking now; wrong when a deferred leg lands):**
-- [ ] PR5 — **contention conflates distinct lenses**: `contention_index(&verdict_rows, epr_scope)` (lens_facing.rs:171) tallies ALL verdicts in scope regardless of `lens_cid` — two internally-unanimous lenses (one agreed, one disagreed) read as a perfectly-split 1.0 "high contention." Inert in prod today (no verdict producer) but fires false controversy the moment the verdict/ballot write-path (Wave-1 T7) lands. Make contention per-lens. @requires:household-nodes
+- `[ ]` PR5 — **contention conflates distinct lenses**: `contention_index(&verdict_rows, epr_scope)` (lens_facing.rs:171) tallies ALL verdicts in scope regardless of `lens_cid` — two internally-unanimous lenses (one agreed, one disagreed) read as a perfectly-split 1.0 "high contention." Inert in prod today (no verdict producer) but fires false controversy the moment the verdict/ballot write-path (Wave-1 T7) lands. Make contention per-lens. @requires:household-nodes
 
 **Tier 3 — CONFIRMS the documented deferrals (intended per §A6/DoD#5 — NOT defects, captured for closure):**
 - `regime_status` permanently `"stable"` — `classify_regime(now==prev)` can't drift without a prior temporal snapshot (finding #5). Matches DoD#5 "regime_status read-only"; lands non-trivial with the T-series temporal snapshot.
@@ -306,12 +369,12 @@ ledger stays honest. (Verdicts: 8 CONFIRMED, 2 PLAUSIBLE.)
 - `upsert_with_anchor` is the **5th** hand-rolled copy of the anchor-preserving two-step idiom (mishpat_commitments / rea_commitments / economic_events / content_diesel / lenses) — extract a shared helper before the copies drift further (finding #9). · `load_selection_rows`/`load_verdict_rows` are structural twins with duplicated error policy (finding #10).
 
 ## Task checklist (decomposition surface — one line-item per task; `[x]` = CLAIMED, awaiting verification)
-- [x] S1 — `author-lens` validator arm + payload schema (teeth); sweettest; `cid==entry_hash`; no integrity arm @requires:household-nodes
-- [x] S2 — `lenses` A-class DAO (**source of truth: Holochain DHT**, projected from the S1 `author-lens` entry; A3): migration + `db/models.rs` structs + `db/lenses.rs` anchor-preserving upsert @requires:household-nodes
-- [x] S3 — projection write-arm: `parse_author_lens` + `CommitmentCommitted` signal-arm → upsert; per-row warn-skip @requires:household-nodes
-- [x] S4 — forward index `find_lenses_governing_epr` (slug-id SQL projection) + C-class tables (**source of truth: operational/reconstructable, NOT notarized**; A3) — landed folded into `db/lens_market.rs` @requires:household-nodes
-- [x] S5 — service layer `services/lens_facing.rs`: DB→fold→`LensBindingView`, affinity-ranked, fail-closed per row @requires:household-nodes
-- [x] S6 — composite assembler `build_lens_market_view` → `LensMarketView` (contention + classify_regime + empty-valid); schema_contract green @requires:household-nodes
-- [x] S7 — HTTP route `GET /api/v1/epr/{scope}/lens-market` (**route FOLLOWS the S1 `author-lens` DHT entry type**, not vice-versa; read-projection of the A-class `lenses` table) — landed in `api/epr.rs`; unknown scope → empty-valid @requires:household-nodes
-- [x] S8 — ts-rs `export_bindings` + codegen drift-free (sha256-stable); pre-push freshness gate @requires:household-nodes
-- [ ] S9 — a2o qahal plural-observation scenario + live `household-nodes` render of the loop (scenario authored; **live render OPEN — operator-gated**) @requires:household-nodes
+- `[x]` S1 — `author-lens` validator arm + payload schema (teeth); sweettest; `cid==entry_hash`; no integrity arm @requires:household-nodes
+- `[x]` S2 — `lenses` A-class DAO (**source of truth: Holochain DHT**, projected from the S1 `author-lens` entry; A3): migration + `db/models.rs` structs + `db/lenses.rs` anchor-preserving upsert @requires:household-nodes
+- `[x]` S3 — projection write-arm: `parse_author_lens` + `CommitmentCommitted` signal-arm → upsert; per-row warn-skip @requires:household-nodes
+- `[x]` S4 — forward index `find_lenses_governing_epr` (slug-id SQL projection) + C-class tables (**source of truth: operational/reconstructable, NOT notarized**; A3) — landed folded into `db/lens_market.rs` @requires:household-nodes
+- `[x]` S5 — service layer `services/lens_facing.rs`: DB→fold→`LensBindingView`, affinity-ranked, fail-closed per row @requires:household-nodes
+- `[x]` S6 — composite assembler `build_lens_market_view` → `LensMarketView` (contention + classify_regime + empty-valid); schema_contract green @requires:household-nodes
+- `[x]` S7 — HTTP route `GET /api/v1/epr/{scope}/lens-market` (**route FOLLOWS the S1 `author-lens` DHT entry type**, not vice-versa; read-projection of the A-class `lenses` table) — landed in `api/epr.rs`; unknown scope → empty-valid @requires:household-nodes
+- `[x]` S8 — ts-rs `export_bindings` + codegen drift-free (sha256-stable); pre-push freshness gate @requires:household-nodes
+- `[ ]` S9 — a2o qahal plural-observation scenario + live `household-nodes` render of the loop (scenario authored; **live render OPEN — operator-gated**) @requires:household-nodes
