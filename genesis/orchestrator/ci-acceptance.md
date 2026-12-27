@@ -23,14 +23,16 @@ These eight Ethosengine station reports all match the newest commitment and its 
 
 The renewed F6-k1 commitment `bafyreicxqalrg4sptu5liq3rdsgm7redmublr4poycy36l3lyhqm6kowym` retains correction `bafyreibxvitbvvo7egoyjlllqx6tghweihys52x5xly7777ywmuapqxj3u` on the previous record. The storage log has 5,945 unfiltered passes and 58 ignored, plus one nested pass. Both required tests passed again at d831c60040d1. F1 and F3b retained their original fulfilments after wording review. F1 recovered within 80 seconds after a staged regression. The watcher restarted abnormally, and the test did not need to acquire new bytes. F3b verified 29 of 62 local projects, excluding 33 incomplete inventories and three upstream attestations. Ethosengine retains the logs and main-ledger snapshots under `genesis/a2o/reports/recovery/ci-six/`.
 
-[The Fence-scope review](ci-fence-scope.md) leaves the build deferred. F4-ask remains outside the eight. Shem reused Ethosengine’s signed green on 12c501bfbedc after a status note named the candidate. A separate blind pickup on edeba6cca577 caught a Clippy error. The station requires discovery without a cue and reuse on the same landing. See `ci-six/f4/` in the recovery directory above.
+[The Fence-scope review](ci-fence-scope.md) originally deferred the build. The comparison now runs in shadow mode. Enforcement remains deferred. F4-ask remains outside the eight. Shem reused Ethosengine’s signed green on 12c501bfbedc after a status note named the candidate. A separate blind pickup on edeba6cca577 caught a Clippy error. The station requires discovery without a cue and reuse on the same landing. See `ci-six/f4/` in the recovery directory above.
 
 The [qualification report](ci-qualification.md) fulfils commitment `bafyreigwuisg365a4exlq7xdukvdoreuwh6a5tlzisj6igifdpefjj3qjm` with record `bafyreidrkj6vfvmxzkih3ibxumqt35fgldoydz22atw54v6cmwy4l3aroy`. Independent review `bafyreieqxjpg4act5gpceq5g4xfwcz55octsip76vmktdquzwkcmctndri` found no actionable issues.
 
-## Verification in progress
+## Subsequent acceptances on Shem
 
-- **push-gate-pays-once/A**. At 147d10135 the two prepared checkouts produced the same task specification. Ark ran the 103 named files in 276.9 s and signed the result. The tree check found the older suite-list fingerprint, which required a new check of the five absence probes. Evidence is in `genesis/a2o/reports/recovery/distributed-29284/` on Ethosengine.
-- **sprint-lands-each-closure-once/F4-ask**. The steward authorized one supervisor restart. Incarnation 48 adopted edf5dbe5302d and verified the EPRFS grant. The earlier two handovers remain separate. Only a new blind pickup with its own successful receipt and reuse can close this row.
+Shem recorded these separately from the eight above. Its reviewer also wrote the acceptances because the earlier approvals crossed without reviewer identity. The implementer was a different actor on Ethosengine.
+
+- **push-gate-pays-once/A** landed at `6f66f858224b`. The orchestrator gate defaults to the projected source view. Other gates remain outside that rollout. Shem checked fulfilment `bafyreid6xrbww52mgb5l6ktgreili42g473jzswrovqx6bujfvjjcfvxki`.
+- **sprint-lands-each-closure-once/F4-ask** closed on `6ebc832cf4d3`. A session answered proposal #9729 with #9730. Shem reused the signed 1,205-second result on that landing. The implementer reported that the candidate was unnamed in advance. This leaves unattended pickup open. Shem checked fulfilment `bafyreibejkf2iwt3fjo3p425dr6jgtu3llhbz3bwydxudavzqebdthth4y`.
 
 ## Fulfilled and awaiting review or changes
 
