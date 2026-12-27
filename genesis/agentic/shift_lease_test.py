@@ -30,7 +30,15 @@ BERTH = ROOT / 'genesis/agentic/bin/berth'
 # a device key exists, and the enclosing agent session's envelope would refuse every fixture
 # session (envelope-owner-mismatch). Point the key at a path that does not exist.
 _NO_DEVICE = tempfile.TemporaryDirectory(prefix='shift-lease-no-device-')
-_device_env = patch.dict(os.environ, {'ELOHIM_DEVICE_KEY_FILE': os.path.join(_NO_DEVICE.name, 'ed25519.seed')})
+# Keep lease observations out of the developer's flow store. Give both the
+# imported adapter and its subprocesses the same isolated layout. NativeHostSession
+# explicitly uses the enrolled disposable device and its real emitter instead.
+_device_env = patch.dict(os.environ, {
+    'ELOHIM_DEVICE_KEY_FILE': os.path.join(_NO_DEVICE.name, 'ed25519.seed'),
+    'CLAUDE_CONFIG_DIR': _NO_DEVICE.name,
+    'CLAUDE_PROJECT_DIR': str(ROOT),
+    'BERTH_UNDER_TEST': '1',
+})
 
 
 def setUpModule():
@@ -40,7 +48,10 @@ def setUpModule():
 def tearDownModule():
     _device_env.stop()
     _NO_DEVICE.cleanup()
-Berth = runpy.run_path(str(BERTH), run_name='berth_fixture')['Berth']
+
+
+with patch.dict(os.environ, CLAUDE_CONFIG_DIR=_NO_DEVICE.name, CLAUDE_PROJECT_DIR=str(ROOT)):
+    Berth = runpy.run_path(str(BERTH), run_name='berth_fixture')['Berth']
 
 
 class ShiftLease(unittest.TestCase):
