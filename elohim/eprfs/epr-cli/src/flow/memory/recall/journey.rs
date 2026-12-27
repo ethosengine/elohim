@@ -311,6 +311,32 @@ fn charge_native<T: serde::Serialize>(usage: &mut Value, value: &T) -> FlowResul
     Ok(serde_json::from_slice(&bytes)?)
 }
 
+fn open_scope(args: &Args, recipe: &Value) -> FlowResult<String> {
+    let scope = args.scope.clone().unwrap_or_else(|| {
+        recipe["defaults"]["scope"]
+            .as_str()
+            .unwrap_or(".")
+            .to_string()
+    });
+    if Path::new(&scope).is_absolute()
+        || confine_under(&args.root, &args.root.join(&scope)).is_err()
+    {
+        return Err(refused("scope must remain inside the repository"));
+    }
+    Ok(scope)
+}
+
+/// Resolve the same first page before taking the envelope guard. Its bytes
+/// are charged once by native_concerns when this opener wins initialization.
+pub(super) fn prepare_concerns(
+    args: &mut Args,
+    contract: &Contract,
+) -> FlowResult<concerns::Concerns> {
+    let scope = open_scope(args, contract.recipe())?;
+    args.scope = Some(scope.clone());
+    concerns::concerns_with(&args.root, &scope, args.offset, args.limit, false)
+}
+
 fn native_concerns(
     args: &Args,
     state: &Value,
@@ -318,6 +344,9 @@ fn native_concerns(
     usage: &mut Value,
 ) -> FlowResult<Value> {
     let scope = state["scope"].as_str().unwrap_or(".").to_string();
+    if let Some(page) = args.prepared_concerns.as_deref() {
+        return charge_native(usage, page);
+    }
     let projection = concerns::concerns_with(&args.root, &scope, offset, args.limit, false)?;
     charge_native(usage, &projection)
 }
@@ -716,17 +745,7 @@ pub(super) fn execute(
         if args.operation != "open" {
             return Err(refused("start with open; no ceremony continuation exists"));
         }
-        let scope = args.scope.clone().unwrap_or_else(|| {
-            recipe["defaults"]["scope"]
-                .as_str()
-                .unwrap_or(".")
-                .to_string()
-        });
-        if Path::new(&scope).is_absolute()
-            || confine_under(&args.root, &args.root.join(&scope)).is_err()
-        {
-            return Err(refused("scope must remain inside the repository"));
-        }
+        let scope = open_scope(args, &recipe)?;
         // The agent's OWN question is the session's intent whenever it did not name one. The
         // documented entry is `open --need '<question>'`; before this, that question was recorded
         // nowhere and every later receipt, finish and measurement was accounted against the
