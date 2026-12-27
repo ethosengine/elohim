@@ -767,6 +767,22 @@ fn a_directory_that_cannot_be_listed_counts() {
 }
 
 #[test]
+fn a_file_that_can_be_named_but_not_looked_at_counts() {
+    let world = World::new();
+    let extra = "genesis/orchestrator/lib/x.mjs";
+    world.write(extra, "extra\n");
+    let lib = world.path("genesis/orchestrator/lib");
+    let set = |mode| {
+        let mode = std::fs::Permissions::from_mode(mode);
+        std::fs::set_permissions(&lib, mode).unwrap();
+    };
+    set(0o444);
+    let answer = world.ask(&world.tip);
+    set(0o755);
+    whole(&answer, "checkout", extra);
+}
+
+#[test]
 fn a_judge_directory_behind_a_link_counts_though_the_candidate_has_none() {
     let world = World::with(&table(|t| {
         let globs = t["judge"]["globs"].as_array_mut().unwrap();
