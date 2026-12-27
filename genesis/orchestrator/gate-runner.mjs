@@ -1380,6 +1380,125 @@ export function readShadowPushBudget(env, clock, {
   };
 }
 
+/**
+ * One reading of the per-gate fence (pushFenceReading) for one gate: `{ result, row, seconds, endedAt }`.
+ * `row` is the candidate that a `proposed-admit` is about, else null. It never throws: a reading that was cut or
+ * failed is `unobserved`. `takeBudget()` gives the caller's own bound, and nothing is read outside it.
+ *
+ * `ownStands` says that the live decision reused a green of this workspace, and `freshRows` are the rows it read last.
+ * `pair` is the derivation pair that decision found, and `nativeTask` whether this gate runs as a native source-view
+ * Task here. `liveBases` holds what it was told of each merge base, and `peerReader` is the epr that read the rows.
+ */
+function readFence(project, evidence, {
+  root, env, childEnv, spawn, wallClock, takeBudget, head, candidates, reuseContext, inputsClass, selfId, fenceInventoryAt,
+  peerReader, liveBases, pair, nativeTask, ownStands = false, freshRows = [], live = false,
+}) {
+  let budget, result;
+  let began = false, before = 0, row = null;
+  const ended = () => ({ result, row: result.answer === 'proposed-admit' ? row : null, endedAt: wallClock(),
+    seconds: began ? Math.max(0, (budget.spentMs() - before) / 1000) : 0 });
+  try {
+    budget = takeBudget();
+    budget.check('fence-scope');
+    before = budget.spentMs();
+    budget.begin();
+    began = true;
+    const bounded = cutAsBudget((command, args, options) => budget.spawn(spawn, 'fence-scope', command, args, options));
+    // What this reading reads is not the gate's: it never lands in the record an enclosing runner keeps.
+    const quiet = ({ [DEVICE_EPR_READS_ENV]: _record, ...rest }) => rest;
+    let reader = null;
+    try {
+      const release = installedRelease(quiet(env));
+      if (release?.path === peerReader) reader = { cid: release.cid, commit: release.commit };
+    } catch { /* missing release evidence refuses the reading */ }
+    // A reading prepares no Task: that writes into the live runs' folder, prunes it and starts programs
+    // nobody here watches. The pair is the one the live decision found, or the corpus driver's, which is
+    // one file read. With neither, whether a typed row is bound was not observed, and is not guessed.
+    const bind = row => {
+      if (project.name === CORPUS) pair ??= { driver: receiptDriver(root, CORPUS), closure: evidence.key };
+      else if (!nativeTask) pair ??= { why: 'this gate does not run as a native source-view Task here' };
+      else if (!pair || pair.why) throw new Error('typed row: its native Task was not prepared for a reading');
+      return computedBinding(row, pair);
+    };
+    // The question is about the sibling's row. An own green the live decision reused says nothing of that
+    // row, so the greens here are left out; a local red stays and refuses. An own green live did not
+    // reuse stays too: where live refused it last, live runs the gate whatever the sibling holds.
+    // A red that only the read just before the reuse found counts as well: both reads are asked.
+    const aboutSibling = ownStands
+      ? { ...evidence, rows: [...evidence.rows, ...freshRows].filter(own => own.attestation?.success !== true) } : evidence;
+    // One private recipe state and one private selection budget around every read the rule makes: a
+    // cut or filtered answer in here is then never one a later gate's live decision finds.
+    result = withPrivateRecipeState(versionLost => withPrivateSelectBudget(() => pushFenceReading({
+      project: project.name, key: evidence.key, reader, live,
+      // The hook's one ask of the landed epr, for this commit, destination and reader or not at all.
+      native: facts => readFenceAnswer({ env, head, reader, ...facts }),
+      // The key's own text says which gate programs it was made without: those it does not bind.
+      inputs: evidence.fenceInputs && { ...evidence.fenceInputs,
+        unnamed: (JSON.parse(evidence.material).compilerTools ?? []).filter(row => !row.oid).map(row => row.path) },
+      head, candidates, root, env, spawn: bounded,
+      recipe: project.run.kind === 'root-just' ? project.run.recipe : null,
+      inventory: (id, run) => fenceInventoryAt(root, id, project.run.recipe, {
+        file: project.run.kind === 'just' ? join(project.dir, 'justfile') : 'justfile',
+        project, env: quiet(childEnv), spawn: run, inventorySpawn: run, fresh: true,
+      }),
+      // Today's per-gate check on the rest of the push: the same function the live fence runs, shown
+      // the diff without the governance paths the per-gate rule has already answered for.
+      // It compares against the inventories the rule has already found complete, never a second read of them.
+      ordinary: (base, run, governed, inventoryAt) => governanceChangeAt({
+        root, base, head, env: quiet(env), project, inventoryAt,
+        spawn: (command, args, options) => {
+          const answer = run(command, args, options);
+          return command === 'git' && args[0] === 'diff' && args[1] === '--raw' && typeof answer?.stdout === 'string'
+            ? { ...answer, stdout: withoutPaths(answer.stdout, governed) } : answer;
+        },
+      }),
+      // The ranges the live decision really compared: its own answers again, never a second read of a ref
+      // that may have moved. A question it did not ask, as for another HEAD, has no answer here.
+      ranges: told => governanceRanges(root, head, env.GATE_PUSH_REFS, (command, args) =>
+        told(command, args, liveBases.get(args.join(' ')) ?? { error: new Error('today\'s fence did not ask it') })),
+      rewritten: run => rewrittenHistory(root, run), versionLost,
+      // A typed row is bound by its derivation, an untyped one by the signed build note beside it.
+      binding: row => bind(row).ok,
+      noted: row => signedBuildBinding(row, selfId).ok,
+      held: row => heldDerivation(row) != null,
+      // Any no of the selector refuses, one about an own green that live did not reuse included: it does
+      // not say whether it could read, and reusableHit would go on to the sibling.
+      eligible: (row, run) => {
+        const select = reuseSelector(project, head, { root, env: quiet(childEnv), spawn: run, inputs: inputsClass, log: () => {} });
+        let refused = false;
+        const hit = reusableHit(aboutSibling, {
+          ...reuseContext, candidates: [row], admitCandidate: () => true, bindDerivation: bind,
+          selectorCheck: commit => {
+            const answer = select(commit);
+            refused ||= !answer.ok;
+            return answer;
+          },
+        });
+        return !refused && hit.row === row;
+      },
+      // Admission is the last question about a row, so an admission is about the row that it was asked for last.
+      admit: (candidate, run) => {
+        row = candidate;
+        return grantAdmission({ root, project: project.name, closure: evidence.key,
+          commit: candidate.commit, device: candidate.device, env: quiet(env), spawn: run, epr: peerReader });
+      },
+    })));
+    budget.check('fence-scope');
+    return ended();
+  } catch (error) {
+    result = unobservedFence({ env, head,
+      why: `${error instanceof ShadowBudgetExhausted || error?.code === 'EBUDGET' ? 'budget' : 'error'} (${oneLine(error?.message || error)})` });
+    return ended();
+  } finally {
+    if (began) {
+      try {
+        budget.end();
+        budget.recordSpent?.(budget.spentMs() - before);
+      } catch { /* a reading is never a red */ }
+    }
+  }
+}
+
 function dropCrateShadow(project, error, state, write) {
   if (state.dropped) return;
   state.dropped = true;
@@ -2849,117 +2968,22 @@ export function runProject(project, printOnly, namesOnly, {
     fenceScopeReading = { endedAt: wallClock(), seconds: 0,
       result: unobservedFence({ env, head: gateCommit, why: `sibling read (${oneLine(observedSiblings.error.detail)})` }) };
   } else if (fenceScopeOn && observedSiblings?.candidates?.length) {
-    let began = false;
-    let spentBefore = 0;
-    let fenceBudget;
-    const observed = result => {
-      write(fenceScopeLine(project.name, result));
-      const seconds = began ? Math.max(0, (fenceBudget.spentMs() - spentBefore) / 1000) : 0;
-      fenceScopeReading = { result, endedAt: wallClock(), seconds };
-    };
     try {
-      const settings = { ...env, GATE_READ_SHADOW_BUDGET_MS: env.GATE_FENCE_SCOPE_BUDGET_MS };
-      delete settings.GATE_READ_SHADOW_LEDGER;
-      if (env.GATE_FENCE_SCOPE_LEDGER) settings.GATE_READ_SHADOW_LEDGER = env.GATE_FENCE_SCOPE_LEDGER;
-      fenceBudget = readShadowPushBudget(settings, clock);
-      fenceBudget.check('fence-scope');
-      spentBefore = fenceBudget.spentMs();
-      fenceBudget.begin();
-      began = true;
-      const bounded = cutAsBudget((command, args, options) =>
-        fenceBudget.spawn(spawn, 'fence-scope', command, args, options));
-      // What this reading reads is not the gate's: it never lands in the record an enclosing runner keeps.
-      const quiet = ({ [DEVICE_EPR_READS_ENV]: _record, ...rest }) => rest;
-      let reader = null;
-      try {
-        const release = installedRelease(quiet(env));
-        if (release?.path === peerReader) reader = { cid: release.cid, commit: release.commit };
-      } catch { /* missing release evidence refuses the shadow */ }
-      // A reading prepares no Task: that writes into the live runs' folder, prunes it and starts programs
-      // nobody here watches. The pair is the one the live decision found, or the corpus driver's, which is
-      // one file read. With neither, whether a typed row is bound was not observed, and is not guessed.
-      let pair = expectedDerivation;
-      const bind = row => {
-        if (project.name === CORPUS) pair ??= { driver: receiptDriver(root, CORPUS), closure: evidence.key };
-        else if (!taskOn || sourceViewMode(env) !== 'on') pair ??= { why: 'this gate does not run as a native source-view Task here' };
-        else if (!pair || pair.why) throw new Error('typed row: its native Task was not prepared for a reading');
-        return computedBinding(row, pair);
-      };
-      // The question is about the sibling's row. An own green the live decision reused says nothing of that
-      // row, so the greens here are left out; a local red stays and refuses. An own green live did not
-      // reuse stays too: where live refused it last, live runs the gate whatever the sibling holds.
-      // A red that only the read just before the reuse found counts as well: both reads are asked.
-      const ownStands = decision.reuse && decision.independence !== 'sibling';
-      const aboutSibling = ownStands
-        ? { ...evidence, rows: [...evidence.rows, ...(freshRows ?? [])].filter(own => own.attestation?.success !== true) } : evidence;
-      // One private recipe state and one private selection budget around every read the rule makes: a
-      // cut or filtered answer in here is then never one a later gate's live decision finds.
-      const result = withPrivateRecipeState(versionLost => withPrivateSelectBudget(() => pushFenceReading({
-        project: project.name, key: evidence.key, reader,
-        // The hook's one ask of the landed epr, for this commit, destination and reader or not at all.
-        native: facts => readFenceAnswer({ env, head: gateCommit, reader, ...facts }),
-        // The key's own text says which gate programs it was made without: those it does not bind.
-        inputs: evidence.fenceInputs && { ...evidence.fenceInputs,
-          unnamed: (JSON.parse(evidence.material).compilerTools ?? []).filter(row => !row.oid).map(row => row.path) },
-        head: gateCommit, candidates: observedSiblings.candidates, root, env, spawn: bounded,
-        recipe: project.run.kind === 'root-just' ? project.run.recipe : null,
-        inventory: (id, run) => fenceInventoryAt(root, id, project.run.recipe, {
-          file: project.run.kind === 'just' ? join(project.dir, 'justfile') : 'justfile',
-          project, env: quiet(childEnv), spawn: run, inventorySpawn: run, fresh: true,
-        }),
-        // Today's per-gate check on the rest of the push: the same function the live fence runs, shown
-        // the diff without the governance paths the per-gate rule has already answered for.
-        // It compares against the inventories the rule has already found complete, never a second read of them.
-        ordinary: (base, run, governed, inventoryAt) => governanceChangeAt({
-          root, base, head: gateCommit, env: quiet(env), project, inventoryAt,
-          spawn: (command, args, options) => {
-            const answer = run(command, args, options);
-            return command === 'git' && args[0] === 'diff' && args[1] === '--raw' && typeof answer?.stdout === 'string'
-              ? { ...answer, stdout: withoutPaths(answer.stdout, governed) } : answer;
-          },
-        }),
-        // The ranges the live decision really compared: its own answers again, never a second read of a ref
-        // that may have moved. A question it did not ask, as for another HEAD, has no answer here.
-        ranges: told => governanceRanges(root, gateCommit, env.GATE_PUSH_REFS, (command, args) =>
-          told(command, args, liveBases.get(args.join(' ')) ?? { error: new Error('today\'s fence did not ask it') })),
-        rewritten: run => rewrittenHistory(root, run), versionLost,
-        // A typed row is bound by its derivation, an untyped one by the signed build note beside it.
-        binding: row => bind(row).ok,
-        noted: row => signedBuildBinding(row, selfId).ok,
-        held: row => heldDerivation(row) != null,
-        // Any no of the selector refuses, one about an own green that live did not reuse included: it does
-        // not say whether it could read, and reusableHit would go on to the sibling.
-        eligible: (row, run) => {
-          const select = reuseSelector(project, gateCommit, { root, env: quiet(childEnv), spawn: run, inputs: inputsClass, log: () => {} });
-          let refused = false;
-          const hit = reusableHit(aboutSibling, {
-            ...reuseContext, candidates: [row], admitCandidate: () => true, bindDerivation: bind,
-            selectorCheck: commit => {
-              const answer = select(commit);
-              refused ||= !answer.ok;
-              return answer;
-            },
-          });
-          return !refused && hit.row === row;
+      const { result, seconds, endedAt } = readFence(project, evidence, {
+        root, env, childEnv, spawn, wallClock, head: gateCommit, candidates: observedSiblings.candidates,
+        reuseContext, inputsClass, selfId, fenceInventoryAt, peerReader, liveBases,
+        pair: expectedDerivation, nativeTask: taskOn && sourceViewMode(env) === 'on',
+        ownStands: decision.reuse && decision.independence !== 'sibling', freshRows: freshRows ?? [],
+        takeBudget: () => {
+          const settings = { ...env, GATE_READ_SHADOW_BUDGET_MS: env.GATE_FENCE_SCOPE_BUDGET_MS };
+          delete settings.GATE_READ_SHADOW_LEDGER;
+          if (env.GATE_FENCE_SCOPE_LEDGER) settings.GATE_READ_SHADOW_LEDGER = env.GATE_FENCE_SCOPE_LEDGER;
+          return readShadowPushBudget(settings, clock);
         },
-        admit: (row, run) => grantAdmission({ root, project: project.name, closure: evidence.key,
-          commit: row.commit, device: row.device, env: quiet(env), spawn: run, epr: peerReader }),
-      })));
-      fenceBudget.check('fence-scope');
-      observed(result);
-    } catch (error) {
-      try {
-        observed(unobservedFence({ env, head: gateCommit,
-          why: `${error instanceof ShadowBudgetExhausted || error?.code === 'EBUDGET' ? 'budget' : 'error'} (${oneLine(error?.message || error)})` }));
-      } catch { /* a shadow is never a red */ }
-    } finally {
-      if (began) {
-        try {
-          fenceBudget.end();
-          fenceBudget.recordSpent(fenceBudget.spentMs() - spentBefore);
-        } catch { /* a shadow is never a red */ }
-      }
-    }
+      });
+      write(fenceScopeLine(project.name, result));
+      fenceScopeReading = { result, endedAt, seconds };
+    } catch { /* a shadow is never a red */ }
   }
   started += clock() - fenceScopeStarted;
   const fenceScopeRecordState = { dropped: false };

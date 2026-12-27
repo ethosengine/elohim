@@ -421,12 +421,14 @@ export function withoutPaths(text, drop) {
  * one range, so it speaks only for a push of `dev` alone whose every such range is that one: on another branch an
  * earlier push could have changed the judge, and this one would look clean.
  *
+ * `live` is set by the live rule. No answer of the shadow depends on it.
+ *
  * Not covered: a rakia selection that exits 0 without a reason it should name, and a `just --version` that
  * exits 0 with empty or damaged text. The live decision trusts the same programs in the same way.
  */
 export function pushFenceReading({ root, env, spawn, head, project, key, inputs, candidates, recipe = null,
   reader, inventory, ordinary, ranges: fenced, eligible, admit, binding, noted, held, rewritten, versionLost,
-  native = () => ({ why: NO_NATIVE_ANSWER }) }) {
+  native = () => ({ why: NO_NATIVE_ANSWER }), live = false }) {
   const at = { head, tip: pushDestination(env.GATE_FENCE_REFS, head), reader: reader?.cid, source: reader?.commit };
   let unread = null;
   let strict = false;
@@ -439,6 +441,8 @@ export function pushFenceReading({ root, env, spawn, head, project, key, inputs,
   const nativeEnd = tableBlob => {
     heard = native({ ref: pushedBranch(env.GATE_FENCE_REFS)?.ref ?? null, tip: at.tip, tableBlob });
     if (!heard.answer) {
+      // To the live rule a device head that moved is no failed read: it costs this gate and no other one.
+      if (live && heard.why === 'reader.cid differs') return refuse('reader', 'the device head is not the release that read the rows');
       return unobserved(heard.why === NO_NATIVE_ANSWER ? heard.why : `native answer: ${heard.why}`, heard.told ? { told: true } : {});
     }
     const { answer, step, why, judge, verifier, grant, checkout } = heard.answer;
