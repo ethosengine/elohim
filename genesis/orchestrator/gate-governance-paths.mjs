@@ -88,18 +88,22 @@ export const SIBLING_REUSE_GOVERNANCE_PATHS = Object.freeze([
   '.ci-ignore',
 ]);
 
+// The rules split by kind once: a whole tree is classed for every gate.
+const EXACT_RULES = new Set(SIBLING_REUSE_GOVERNANCE_PATHS.filter(rule => !rule.includes('*')));
+const TREE_RULES = SIBLING_REUSE_GOVERNANCE_PATHS.filter(rule => rule.endsWith('/**')).map(rule => rule.slice(0, -2));
+const GLOB_RULES = SIBLING_REUSE_GOVERNANCE_PATHS.filter(rule => rule.includes('*') && !rule.endsWith('/**'))
+  .map(rule => rule.split('*'));
+
 export function isSiblingGovernancePath(path) {
-  return SIBLING_REUSE_GOVERNANCE_PATHS.some(rule => {
-    if (rule.endsWith('/**')) return path.startsWith(rule.slice(0, -2));
-    if (rule.includes('*')) {
-      const [before, after] = rule.split('*');
-      return path.startsWith(before) && path.endsWith(after);
-    }
-    return path === rule;
-  });
+  return EXACT_RULES.has(path) || TREE_RULES.some(dir => path.startsWith(dir))
+    || GLOB_RULES.some(([before, after]) => path.startsWith(before) && path.endsWith(after));
 }
 
 export const isManifestPath = path => path === 'build-manifest.json' || path.endsWith('/build-manifest.json');
+
+// moduleStore asks these of the same folder for every pin. One traversal asks once and keeps only an
+// answer that succeeded: the store found is still asked for the commit, so an old one can only refuse.
+const FOLDER_QUESTIONS = new Set(['rev-parse --path-format=absolute --git-common-dir', 'worktree list --porcelain -z']);
 
 /** Read the registry at its immutable superproject and module pins, including unchanged
  * consumers of a changed step. No checkout or fetch. A missing store withholds equality.
@@ -107,7 +111,7 @@ export const isManifestPath = path => path === 'build-manifest.json' || path.end
  * Only a store that actually contains the requested commit can supply its bytes.
  */
 export function manifestsAt(root, rev, spawn, cache = new Map(), options = {}) {
-  const { outer = root, visiting = new Set(), entries, blobs, observeTree, prefix = '' } = options;
+  const { outer = root, visiting = new Set(), entries, blobs, observeTree, prefix = '', folders = new Map() } = options;
   const key = `${root}\0${rev}`;
   // An observer needs the entries at each mounted path, even when two paths
   // resolve to the same object store and commit.
@@ -116,7 +120,14 @@ export function manifestsAt(root, rev, spawn, cache = new Map(), options = {}) {
   const ancestors = new Set(visiting).add(rev);
   const env = { ...gitEnv(), GIT_NO_REPLACE_OBJECTS: '1', GIT_GRAFT_FILE: '/dev/null',
     GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: '' };
-  const read = (bin, args, opts) => spawn(bin, args, { ...opts, env });
+  const read = (bin, args, opts) => {
+    const question = args.join(' ');
+    const kept = FOLDER_QUESTIONS.has(question) ? `${opts?.cwd}\0${question}` : null;
+    if (kept && folders.has(kept)) return folders.get(kept);
+    const answer = spawn(bin, args, { ...opts, env });
+    if (kept && answer?.status === 0 && !answer.error) folders.set(kept, answer);
+    return answer;
+  };
   const tree = entries ?? treeEntries(root, rev, env, read);
   observeTree?.(tree, prefix);
   const local = tree.filter(entry => isManifestPath(entry.path));
@@ -142,7 +153,7 @@ export function manifestsAt(root, rev, spawn, cache = new Map(), options = {}) {
         + `<its .gitmodules url>, as c3-enrolment-runbook.md "Before you start" step 4 shows)`);
     }
     for (const row of manifestsAt(store, oid, read, cache, {
-      outer, visiting: ancestors, observeTree, prefix: `${prefix}${path}/`,
+      outer, visiting: ancestors, observeTree, prefix: `${prefix}${path}/`, folders,
     })) {
       manifests.push({ ...row, path: `${path}/${row.path}` });
     }

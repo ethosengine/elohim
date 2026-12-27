@@ -181,10 +181,23 @@ function cargoEnvironmentRows(env, project, declared, unresolved) {
   if (!declared[spec.pinned]) unresolved.add(`bootstrap declared cargo environment does not pin ${spec.pinned}`);
 }
 
+/** Every directory that holds an entry of the tree. */
+function committedDirectories(tree) {
+  const found = new Set();
+  for (const path of tree.keys()) {
+    for (let at = path.lastIndexOf('/'); at > 0; at = path.lastIndexOf('/', at - 1)) {
+      const dir = path.slice(0, at);
+      if (found.has(dir)) break; // its own parents are in already
+      found.add(dir);
+    }
+  }
+  return found;
+}
+
 // H6/H3: from each cargo working directory up to the checkout root, the commit holds no cargo
 // configuration or toolchain file other than pinned configs for this recipe, no symlinked or
 // non-directory `.cargo`, and every component of the working directory is a committed directory.
-function committedCargoRows(tree, cwds, observed, unresolved, cargo) {
+function committedCargoRows(tree, directories, cwds, observed, unresolved, cargo) {
   const names = [...cargo.configNames, ...cargo.toolchainNames];
   const checked = new Set();
   for (const cwd of cwds) {
@@ -211,6 +224,7 @@ function committedCargoRows(tree, cwds, observed, unresolved, cargo) {
       }
       for (const name of names) {
         const path = dir ? `${dir}/${name}` : name;
+        if (!tree.has(path) && !directories.has(path)) continue;
         for (const [entry, row] of tree) {
           if (entry !== path && !entry.startsWith(`${path}/`)) continue;
           if (entry === path && cargo.audited.includes(path) && row.type === 'blob' && REGULAR.has(row.mode)) continue;
@@ -302,6 +316,7 @@ export function bootstrapInventoryAt(root, commit, { env = {}, spawn = spawnSync
       throw new Error('bootstrap commit unavailable');
     }
     const tree = new Map(treeEntries(root, commit, local, read).map(entry => [entry.path, entry]));
+    const directories = committedDirectories(tree);
     const workspace = project?.run?.cargo?.workspace;
     if (workspace) {
       const manifest = tree.get(`${workspace}/Cargo.toml`);
@@ -324,7 +339,7 @@ export function bootstrapInventoryAt(root, commit, { env = {}, spawn = spawnSync
       programs[path] = config;
       lookup.cargo.audited.push(path);
     }
-    if (cargoCwds.size) committedCargoRows(tree, [...cargoCwds], observed, unresolved, lookup.cargo);
+    if (cargoCwds.size) committedCargoRows(tree, directories, [...cargoCwds], observed, unresolved, lookup.cargo);
     // pnpm expected entries are installed by trusted tooling. The commit may not
     // fill any of these resolver locations, including by replacing a parent.
     const nodeLookup = declaration.lookup.node;
@@ -337,6 +352,9 @@ export function bootstrapInventoryAt(root, commit, { env = {}, spawn = spawnSync
       for (const prefix of ['genesis/orchestrator/', 'genesis/', '']) installed.push(prefix + 'node_modules/tsx');
     }
     for (const lookup of installed) {
+      // Only an entry at the lookup, below it, or in place of one of its parents can fill it.
+      const parents = lookup.split('/').map((_, i, parts) => parts.slice(0, i).join('/'));
+      if (!tree.has(lookup) && !directories.has(lookup) && !parents.some(path => tree.has(path))) continue;
       for (const path of tree.keys()) {
         if (!(path === lookup || path.startsWith(`${lookup}/`) || lookup.startsWith(`${path}/`))) continue;
         observed.add(path);
