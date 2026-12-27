@@ -161,6 +161,8 @@ function pushCounts(gates, changed, asked, repeated) {
   const red = admitted.find(gate => gate.outcome === 'ran' && gate.status === 'red');
   if (red) return { counts: 'different', why: `${red.gate} would have been admitted and its own run was red` };
   if (repeated) return no('its rows are those of more than one push');
+  const live = gates.find(gate => gate.fields.mode === 'live');
+  if (live) return no(`${live.gate} was read by the live rule, which is no shadow`);
   const blind = gates.find(gate => !READ_ANSWERS.includes(gate.answer) || gate.fields.step === 'read' || !RESULTS.includes(`${gate.outcome} ${gate.status}`));
   if (blind) return no(`${blind.gate} was not read (${blind.fields.why ?? 'no cause'})`);
   // One gate saw a range that the rule does not judge. A fetch during the push may have hidden it from the next.
