@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import { bootstrapInventoryAt } from './gate-bootstrap-inventory.mjs';
-import { isSiblingGovernancePath } from './gate-governance-paths.mjs';
+import { isSiblingGovernancePath, SIBLING_REUSE_GOVERNANCE_PATHS } from './gate-governance-paths.mjs';
 import { gitEnv, treeEntries } from './suite-inventory.mjs';
 
 const SOURCE = fileURLToPath(new URL('../..', import.meta.url));
@@ -524,4 +524,81 @@ test('F3b holds the tree launcher to all tsx search paths and the Groovy package
     assert.ok(inventory.unresolved.includes('committed bootstrap package lookup: ' + target));
     assert.ok(!bootstrapInventoryAt(root, commit, { project: PROJECT }).paths.includes(path));
   }
+});
+
+test('the rules split by kind class every tracked path as one walk of the list does', () => {
+  const walked = path => SIBLING_REUSE_GOVERNANCE_PATHS.some(rule => {
+    if (rule.endsWith('/**')) return path.startsWith(rule.slice(0, -2));
+    const [before, after] = rule.split('*');
+    return after === undefined ? path === rule : path.startsWith(before) && path.endsWith(after);
+  });
+  const tracked = treeEntries(SOURCE, git(SOURCE, 'rev-parse', 'HEAD'), gitEnv()).map(row => row.path);
+  const rules = SIBLING_REUSE_GOVERNANCE_PATHS.map(rule => rule.replace('/**', '/new/file').replace('*', 'new'));
+  assert.ok(rules.every(isSiblingGovernancePath));
+  for (const path of [...tracked, ...rules]) {
+    for (const near of [path, `${path}x`, `x${path}`, `${path}/x`, dirname(path), `${dirname(path)}/`]) {
+      assert.equal(isSiblingGovernancePath(near), walked(near), near);
+    }
+  }
+});
+
+test('a directory in place of a looked-up file, and a file in place of a parent, are both named', t => {
+  const { root } = fixture(t);
+  const cargo = { ...PROJECT, run: { ...PROJECT.run, cargo: { workspace: 'elohim/ark/cli' } } };
+  const plant = path => {
+    mkdirSync(dirname(join(root, path)), { recursive: true });
+    writeFileSync(join(root, path), 'x');
+    git(root, 'add', '-f', '--', path);
+    const found = bootstrapInventoryAt(root, record(root, `plant ${path}`), { project: cargo });
+    rmSync(join(root, path));
+    assert.equal(found.digest, null, path);
+    assert.ok(found.paths.includes(path), path);
+    return found.unresolved;
+  };
+  for (const path of ['elohim/ark/cli/rust-toolchain.toml/deep/file', 'elohim/.cargo/config/file']) {
+    assert.ok(plant(path).includes(`committed cargo lookup: ${path}`), path);
+  }
+  assert.ok(plant('elohim/ark/.cargo').includes('committed cargo configuration directory is not a directory: elohim/ark/.cargo'));
+  for (const path of ['genesis/orchestrator/node_modules', 'genesis/orchestrator/node_modules/picomatch']) {
+    assert.ok(plant(path).includes('committed bootstrap package lookup: genesis/orchestrator/node_modules/picomatch'), path);
+  }
+});
+
+test('a failed read is never kept, within an inventory or after it', t => {
+  const { root } = fixture(t, { nested: true });
+  // Two pins in one folder, so the questions about that folder come up twice.
+  const second = join(root, 'elohim/second');
+  mkdirSync(second);
+  git(second, 'init', '-q');
+  writeFileSync(join(second, 'build-manifest.json'), '{"pipeline":"fixture-second"}\n');
+  record(second, 'a second pin');
+  const commit = record(root, 'pin it');
+  const clean = bootstrapInventoryAt(root, commit, { project: PROJECT });
+  assert.ok(clean.digest);
+  const asked = [];
+  const seen = failing => {
+    asked.length = 0;
+    return bootstrapInventoryAt(root, commit, { project: PROJECT, spawn: (bin, args, options) => {
+      const question = `${args.find(arg => !arg.startsWith('-') && arg !== root)} ${options.cwd ?? ''}`;
+      asked.push(question);
+      if (failing(question, asked.length)) return { status: null, stdout: '', error: new Error('cut') };
+      return spawnSync(bin, args, options);
+    } });
+  };
+  assert.deepEqual(seen(() => false), clean);
+  const total = asked.length;
+  const folders = asked.filter(question => question === `worktree ${root}`).length;
+  assert.equal(folders, 1, 'one traversal asks for the main worktree once');
+  let refused = 0;
+  for (let at = 1; at <= total; at++) {
+    const cut = seen((_, number) => number === at);
+    // The search for a store goes on past one place that does not answer. Any other cut read refuses.
+    if (cut.digest) assert.deepEqual(cut, clean);
+    else refused++;
+  }
+  assert.deepEqual(bootstrapInventoryAt(root, commit, { project: PROJECT }), clean);
+  assert.ok(refused >= asked.filter(question => /^(ls-tree|rev-parse) /.test(question)).length, `${refused} of ${total}`);
+  let first = true;
+  seen(question => question === `worktree ${root}` && first && !(first = false));
+  assert.equal(asked.filter(question => question === `worktree ${root}`).length, 2, 'a failed answer is asked again');
 });

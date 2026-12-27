@@ -1502,6 +1502,39 @@ measures:
     default-authority: observation
     established_by: attestation-enrichment-2026-11-25
     why: "a later execution can add evidence to an immutable verdict without replacing it"
+  - id: gate-reuse-basis
+    version: 1
+    family: gate
+    unit: reuses
+    procedure: >
+      Value 1, subject `.`, one row per gate verdict a landed push reused, dated by the pushed
+      commit. Env basis is one JSON object: what the deciding device knew then (the project, closure,
+      commit and rule, the facts of the row it reused, its view of each sibling device, the roster and
+      policy digests). It does not cross, and it decides nothing by itself. gate-conflicts.mjs reads it.
+    provenance: fence-scope live rule and late news design, sections 4 and 5
+    status: active
+    env-sensitivity: [basis]
+    default-authority: observation
+    established_by: gate-conflicts-2026-12-26
+    why: "news that arrives after a reuse can be compared with what the reuse knew"
+  - id: gate-conflict-answer
+    version: 1
+    family: gate
+    unit: marks
+    procedure: >
+      Value 1, subject `.`, one row per answer to one conflict: a verdict row that speaks against a
+      closure this device reused or would reuse. Env key is the SHA-256 that names the row and never its
+      note (for outcome `unknown` it may be the CID of a gate-reuse-basis row, and for an answer to a malformed
+      row of this measure the CID of that row). Outcome is one of green,
+      red, superseded, not-comparable, unknown. Env closure is the key that really ran, commit is the
+      commit it ran at, and runId keeps a repeated answer a row of its own. The last row in log order
+      counts. It does not cross. Written and read by gate-conflicts.mjs.
+    provenance: fence-scope live rule and late news design, section 5
+    status: active
+    env-sensitivity: [key, outcome, closure, commit, runId]
+    default-authority: observation
+    established_by: gate-conflicts-2026-12-26
+    why: "one conflict costs one run, and an answer under one closure never opens another"
   - id: dev-landing
     version: 1
     family: landing
