@@ -1463,7 +1463,7 @@ fn an_accepted_landing_stands_until_the_other_device_pulls_a_stop() {
     }
     let crosses = json!({"dev-landing@1": ["landing-grant", "landing-offer"]});
     let [pa, pb] = two_ports();
-    let _a_serves = a.serve_by(&a.policy_of(30, &crosses), pa, &b, pb);
+    let a_serves = a.serve_by(&a.policy_of(30, &crosses), pa, &b, pb);
     let _b_serves = b.serve_by(&b.policy_of(30, &crosses), pb, &a, pa);
     until("A has folded B's head", || a.holds(&b, 0));
 
@@ -1574,7 +1574,10 @@ fn an_accepted_landing_stands_until_the_other_device_pulls_a_stop() {
     assert!(why.contains("a stop on peer landing stands: "), "{why}");
     assert!(why.contains("the candidate is wrong"), "{why}");
 
-    // What cannot be read is no answer, and no yes.
+    // What cannot be read is no answer, and no yes. A served peer writes this file itself, so A's ends
+    // first; the stop still answers without it.
+    drop(a_serves);
+    refused("landing-halted");
     std::fs::write(a.peer_dir().join("heads.json"), "{").unwrap();
     let out = stands(&candidate);
     assert_eq!((code(&out), out.stdout.is_empty()), (2, true));
