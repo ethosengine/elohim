@@ -1227,7 +1227,7 @@ dependencies = [
 
 [[package]]
 name = "elohim-device-runtime"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "chrono",
  "elohim-ark-core",

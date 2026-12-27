@@ -566,7 +566,7 @@ dependencies = [
 
 [[package]]
 name = "elohim-device-runtime"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "chrono",
  "elohim-ark-core",
@@ -606,7 +606,7 @@ dependencies = [
 
 [[package]]
 name = "elohim-epr-cli"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "base64",
  "chrono",
@@ -726,7 +726,7 @@ dependencies = [
 
 [[package]]
 name = "eprfs-agent"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "bytes",
  "eprfs-core",

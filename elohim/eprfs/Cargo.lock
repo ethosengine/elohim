@@ -1072,7 +1072,7 @@ dependencies = [
 
 [[package]]
 name = "elohim-agent-adapter"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "bytes",
  "eprfs-core",
@@ -1177,7 +1177,7 @@ dependencies = [
 
 [[package]]
 name = "elohim-device-runtime"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "chrono",
  "elohim-ark-core",
@@ -1219,7 +1219,7 @@ dependencies = [
 
 [[package]]
 name = "elohim-epr-cli"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "base64 0.22.1",
  "bytes",
@@ -1279,7 +1279,7 @@ dependencies = [
 
 [[package]]
 name = "elohim-epr-lsp"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "chrono",
  "rustix",
@@ -1403,7 +1403,7 @@ dependencies = [
 
 [[package]]
 name = "eprfs-agent"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "bytes",
  "eprfs-core",
@@ -1419,7 +1419,7 @@ dependencies = [
 
 [[package]]
 name = "eprfs-cli"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "eprfs-core",
 ]
@@ -1480,7 +1480,7 @@ dependencies = [
 
 [[package]]
 name = "eprfs-peer"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "async-trait",
  "blake3",
@@ -1514,7 +1514,7 @@ dependencies = [
 
 [[package]]
 name = "eprfs-serve"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "async-trait",
  "bytes",
