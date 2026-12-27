@@ -36,6 +36,8 @@ retire-when: >
   builds, releases and content graduate through one reach verb enforced by the DNA and a single
   habit states that verb for every kind of artifact, so a build-specific statement adds nothing.
 ---
+DELTA 2026-12-27 (status unchanged) — In 12 throwaway runs, mock Berth replaced the lease at renewal after the phase marker. Loss during judgment stopped both refs at A. Loss during the move left C local and the forge at A without invoking the push hook.
+
 DELTA 2026-12-20 (status unchanged) — Ethosengine at 12c501bfbedc returned human:matthew from the roster with no node. Exit 2 without either source. All 23 approver fixtures passed. Sent Shem #9651–9654 for its F6-standing-local review.
 
 DELTA 2026-12-20 (status unchanged) — F6-k1 renewed on corrected storage totals (5,945 unfiltered, 58 ignored, one nested), both focused tests green and independent review bafyreihh6q233. Shadow only. Appointment pending.

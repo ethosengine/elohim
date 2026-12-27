@@ -2640,12 +2640,10 @@ habits:
     active: false
     checks: []
     evidence: >
-      DELTA 2026-12-26 (status unchanged). The steward split station F6. It keeps the signer binding, the graduation verb and
-      the `derivation` kind, shown with fixture people. The rules the network checks itself, and the recovery share, are now
-      stations of `root-held-by-network`.
-    evidence-fingerprint: sha256:a88d07b5784625fa
-    evidence-bytes: 17951
-    evidence-entries: 39
+      DELTA 2026-12-27 (status unchanged) — In 12 throwaway runs, mock Berth replaced the lease at renewal after the phase marker. Loss during judgment stopped both refs at A. Loss during the move left C local and the forge at A without invoking the push hook.
+    evidence-fingerprint: sha256:7938663b8a78c4b1
+    evidence-bytes: 18209
+    evidence-entries: 40
     first_move: >-
       Two things are observable before a second principal exists. First, the standing read: redraft
       the standing record and council roster (station F6-standing) so a signer resolves to a principal;

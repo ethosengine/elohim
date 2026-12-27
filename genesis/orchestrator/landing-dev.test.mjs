@@ -37,7 +37,13 @@ if (args.includes('--check')) { log('berth check'); if (state.slowCheck && proce
 log('berth claim');
 if (state.stood) require('node:child_process').execFileSync('git', ['update-ref', 'refs/heads/dev', state.stood]);
 // Another process of the same session claims it by hand just before this claim, or just before a later one.
-if (state.slip) { if (state.slipAfter) save({ slipAfter: state.slipAfter - 1 }); else { lease = state.slip; save({ slip: null, lease }); } }
+// A forced takeover belongs inside this claim, before --expect. A second
+// writer racing save() could otherwise have its replacement overwritten.
+const phase = state.judging || state.slow;
+if (state.slip && (!phase || fs.existsSync(phase))) {
+  if (state.slipAfter) save({ slipAfter: state.slipAfter - 1 });
+  else { lease = state.slip; save({ slip: null, lease }); }
+}
 if (args.includes('--expect')) {
   const want = args[args.indexOf('--expect') + 1];
   const live = lease?.holder === 'me' && (lease.ttl_s == null || lease.since + lease.ttl_s > now) ? lease.claimed_at : null;
@@ -107,6 +113,14 @@ if (state.move === 'halted') end(1, { outcome: 'refused', reason: 'landing-halte
 if (state.move === 'broken') { process.stderr.write('epr flow: no such grant\\n'); process.exit(2); }
 if (state.move === 'killed') process.kill(process.pid, 'SIGKILL');
 const there = git('rev-parse', value('ref')) === value('candidate');
+// Hold the requested phase until the lander sees the lost claim. A move
+// already in progress can still finish after SIGTERM. A judge must stop.
+if (state.slip && (state.judging || state.slow)) {
+  if (state.slow) process.once('SIGTERM', finishMove);
+  fs.writeFileSync(state.judging || state.slow, '');
+  setTimeout(() => end(1, { outcome: 'refused', why: ['no stop after takeover'] }), 20000);
+  return;
+}
 const takeTime = file => { fs.writeFileSync(file, ''); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1500); };
 if (state.judging) {
   const checks = require('node:child_process').spawn('sleep', ['60'], { stdio: 'ignore' });
@@ -114,15 +128,18 @@ if (state.judging) {
   takeTime(state.judging);
 }
 if (state.slow) { process.on('SIGTERM', () => {}); takeTime(state.slow); }
-if (!there) git('update-ref', value('ref'), value('candidate'), value('predecessor'));
-if (state.forgeAfterMove) execFileSync('git', ['update-ref', value('ref'), state.forgeAfterMove], { cwd: state.forge });
-const outcome = there ? 'already-there' : 'moved';
-const recorded = state.unrecorded || state.recorded ? null : 'bafyR';
-if (recorded) save({ recorded: true });
-if (state.takenOn) git('update-ref', value('ref'), state.takenOn);
-if (state.takenBack) git('update-ref', value('ref'), value('predecessor'));
-const why = [state.unrecorded && 'the landing is NOT RECORDED here: disk full', state.unlocked && 'the flow log was let go early', without && 'the forge was asked and gave no answer: no route'].filter(Boolean);
-end(state.exit ?? 0, { outcome, recorded, why, ...(state.unlocked && { unlocked: true }), ...(state.stoppedBy && { stoppedBy: state.stoppedBy }) });
+finishMove();
+function finishMove() {
+  if (!there) git('update-ref', value('ref'), value('candidate'), value('predecessor'));
+  if (state.forgeAfterMove) execFileSync('git', ['update-ref', value('ref'), state.forgeAfterMove], { cwd: state.forge });
+  const outcome = there ? 'already-there' : 'moved';
+  const recorded = state.unrecorded || state.recorded ? null : 'bafyR';
+  if (recorded) save({ recorded: true });
+  if (state.takenOn) git('update-ref', value('ref'), state.takenOn);
+  if (state.takenBack) git('update-ref', value('ref'), value('predecessor'));
+  const why = [state.unrecorded && 'the landing is NOT RECORDED here: disk full', state.unlocked && 'the flow log was let go early', without && 'the forge was asked and gave no answer: no route'].filter(Boolean);
+  end(state.exit ?? 0, { outcome, recorded, why, ...(state.unlocked && { unlocked: true }), ...(state.stoppedBy && { stoppedBy: state.stoppedBy }) });
+}
 `;
 
 /** A is dev everywhere. C follows B on it, is published for this device, and is checked out in \`tree\`. */
@@ -437,18 +454,20 @@ test('a stop while epr still judges ends it and its checks at once, and dev does
 });
 
 test('a lane that is lost while epr judges or moves ends the landing there', async t => {
-  const env = { BERTH_PREPUSH_TTL_S: '1' };
+  const env = { BERTH_PREPUSH_TTL_S: '6' };
   const other = { holder: 'you', claimed_at: 5 };
   const early = world(t);
   const judging = join(early.dir, 'judging');
-  early.set({ judging });
-  const w = await early.go({ env, during: async () => { await until(() => existsSync(judging)); early.set({ lease: other }); } });
+  early.set({ judging, slip: other });
+  const w = await early.go({ env });
+  assert.ok(existsSync(judging), w.err || w.why);
   assert.deepEqual([w.code, w.state, early.tips(), early.read().lease], [3, 'stopped', [early.A, early.A], other], w.err);
   assert.match(w.why, /^The lane was lost: .*(does not hold the lane any more|held by you|this session holds none)/);
   const late = world(t);
   const slow = join(late.dir, 'moving');
-  late.set({ slow });
-  const moved = await late.go({ env, during: async () => { await until(() => existsSync(slow)); late.set({ lease: other }); } });
+  late.set({ slow, slip: other });
+  const moved = await late.go({ env });
+  assert.ok(existsSync(slow), moved.err || moved.why);
   assert.deepEqual([moved.code, moved.state, asked(moved, 'hook'), late.tips(), late.read().lease], [4, 'not-on-forge', 0, [late.C, late.A], other], moved.err);
   assert.match(moved.why, /^The lane was lost: .*(does not hold the lane any more|held by you|this session holds none).* before the push/);
 });
