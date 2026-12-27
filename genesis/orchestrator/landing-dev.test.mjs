@@ -26,9 +26,9 @@ function change(file, how) {
   fs.writeFileSync(own, String(process.pid));
   for (const end = Date.now() + 60_000; ;) {
     try { fs.linkSync(own, lock); break; } catch (error) { if (error.code !== 'EEXIST') throw error; }
-    if (Date.now() > end) throw new Error('the state file stays locked');
-    // A stand-in can be ended while it holds the lock.
-    try { process.kill(Number(fs.readFileSync(lock, 'utf8')), 0); } catch (error) { if (error.code === 'ESRCH') fs.rmSync(lock, { force: true }); }
+    // A stand-in that was ended while it held the lock leaves it, and then this test fails. Nobody takes a lock away:
+    // between seeing that its owner has gone and removing it, another one can have it.
+    if (Date.now() > end) throw new Error(`the state file stays locked: ${lock}`);
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
   }
   try {
@@ -286,12 +286,13 @@ test('a lane that is lost while the hook runs ends the push, and is not claimed 
     const { A, C, dir, go, hook, read, set, tips } = world(t);
     const began = join(dir, 'began');
     hook(`: > '${began}'; exec sleep 60`);
-    const start = Date.now();
-    const w = await go({ env: { BERTH_PREPUSH_TTL_S: '9' }, during: async () => { await until(() => existsSync(began)); set({ lease }); } });
+    let lost;
+    const w = await go({ env: { BERTH_PREPUSH_TTL_S: '9' }, during: async () => { await until(() => existsSync(began)); set({ lease }); lost = Date.now(); } });
     assert.deepEqual([w.code, w.state, tips(), read().lease], [4, 'not-on-forge', [C, A], lease], w.err);
     assert.match(w.why, /^The lane was lost, so the push was ended: .*(does not hold the lane any more|held by you|this session holds none).*same command again/);
     assert.match(w.lane, /^not held any more/);
-    assert.ok(Date.now() - start < 55_000, 'the hook was not waited for');
+    const took = Date.now() - lost;
+    assert.ok(took < 20_000, `the push was ended ${took} ms after the lane was lost`);
   }
 });
 
@@ -603,11 +604,12 @@ test('a renewal that berth does not answer does not keep the push going for long
   const { dir, go, hook, set } = world(t);
   const began = join(dir, 'began');
   hook(`: > '${began}'; sleep 90`);
-  const start = Date.now();
-  const w = await go({ env: { BERTH_PREPUSH_TTL_S: '9' }, during: async () => { await until(() => existsSync(began)); set({ stall: 60_000 }); } });
+  let stalled;
+  const w = await go({ env: { BERTH_PREPUSH_TTL_S: '9' }, during: async () => { await until(() => existsSync(began)); set({ stall: 60_000 }); stalled = Date.now(); } });
   assert.equal(w.state, 'not-on-forge', w.err);
   assert.match(w.why, /^The lane was lost, so the push was ended: the other devices have heard of no renewal/);
-  assert.ok(Date.now() - start < 55_000, 'the hook was not waited for');
+  const took = Date.now() - stalled;
+  assert.ok(took < 20_000, `the push was ended ${took} ms after berth went silent`);
 });
 
 test('what berth shows of the session does not count when berth itself failed', async t => {
