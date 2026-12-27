@@ -2724,3 +2724,6 @@ async fn output_fetch_rejects_wrong_manifest_output_and_corrupt_method_before_ch
 
 #[path = "support/fetch_inputs.rs"]
 mod inputs;
+
+#[path = "support/custody.rs"]
+mod custody;

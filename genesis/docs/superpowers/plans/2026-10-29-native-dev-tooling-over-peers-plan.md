@@ -178,8 +178,8 @@ above disagrees with this section, this section governs.
   moves selection to `brit build affected`.
 - **Row 4.** Closure-keyed artifacts become `DerivationRecord`s keyed (method CID, projected root).
 - **Row 5.** The record is `DerivationRecord`. Cache bytes are a local `custody-blob` pledge (B, born
-  `self`). Release holder sets use the elohim DNA's `CustodianCommitment`/`BlobToReplicas`/`ShardManifest`
-  links. `node_registry::CustodianAssignment` is struck. Slice 1 starts with a **local** tier put
+  `self`). For release custody inspect the Lamad DNA's `CustodianCommitment`, `BlobToManifest`,
+  `ShardManifest` and `ManifestToShardLocations`. `node_registry::CustodianAssignment` is struck. Slice 1 starts with a **local** tier put
   (track E). The spec's §10 adds eight requirements to I1–I7 (D6).
 - **Row 6.** One `DerivationRecord` per device, signed by the brit signer. brit notes carry records.
   The Jenkins attest arm is deleted, not adapted (D1, track C).
@@ -318,7 +318,7 @@ for the hardening lane, on `blob-durability`. No new habit is minted; `materiali
   reference the payload, never copy it (R1.4). No new table, entry type or route: the bytes are Ephemeral (C), rebuildable
   by re-running the method; the `DerivationRecord` is Attested-Private (B2) in brit notes and the tier
   manifest; the custody pledge is a local `custody-blob` commitment (B, born `self`) that graduates to
-  the existing elohim-DNA `CustodianCommitment` / `BlobToReplicas` links only at release reach (D6).
+  the existing Lamad commitment, manifest and shard location paths only at release reach (D6).
 - **F2 — the sibling fetch**: `just mesh build` outputs captured into the tier as declared method
   outputs; the sibling resolves the `DerivationRecord` by key, fetches the chunk closure over the tier
   (multi-source where a second holder exists), verifies each chunk and the whole against
@@ -641,6 +641,9 @@ F6-standing and F6 were held from 2026-11-19 to 2026-11-22 because nothing in th
 stated reach across principals. The habit `build-earns-reach-by-attestation`
 (`genesis/orchestrator/.epr-meta/`, unwired) states it since 2026-11-22 (§10), so both are
 claimable. F6 still waits on F6-standing, C and D.
+
+[Artifact custody and reciprocal compute](2026-12-26-artifact-custody-and-reciprocal-compute-plan.md)
+uses F6 principal resolution in a separate resiliency plan that leaves the F6 finish line unchanged.
 
 Two stations found while writing this section (2026-11-19):
 
