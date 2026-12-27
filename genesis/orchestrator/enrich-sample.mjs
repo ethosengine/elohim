@@ -2,10 +2,10 @@
 // Detached, decision-free sampling of one reused gate verdict.
 
 import {
-  closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync, writeSync,
+  closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, readlinkSync, rmSync, statSync, writeFileSync, writeSync,
 } from 'node:fs';
 import { spawnSync } from 'node:child_process';
-import { join, resolve } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { pinOf, pinSource, siblingCheckouts, submoduleCommand } from './submodule-source.mjs';
 
@@ -82,6 +82,58 @@ function errorKindAndLine(error) {
     .replace(/[\r\n]+/g, ' ').trim() || 'unknown';
   const message = String(error?.message ?? error).replace(/[\r\n]+/g, ' ').trim() || 'no message';
   return `${kind}: ${message}`;
+}
+
+// What makes the device busy for a sample: a build, a gate, or another sample. The sample is
+// skipped, never queued: its caller comes again.
+const BUSY = [
+  ['a cargo build', ['-x', 'cargo']],
+  ['a rustc compile', ['-x', 'rustc']],
+  ['a gate run', ['-f', 'gate-runner[.]mjs']],
+  ['another sample', ['-f', 'enrich-sample[.]mjs']],
+  ['another landing re-execution', ['-f', 'landing-reexec[.]mjs']],
+];
+
+function processInfo(pid) {
+  return { executable: readlinkSync(`/proc/${pid}/exe`),
+    argv: readFileSync(`/proc/${pid}/cmdline`, 'utf8').split('\0').slice(0, -1) };
+}
+
+// pgrep is only a shortlist. A shell, editor or node -e quoting the command
+// has no script entry point for this job. Never split arguments on spaces.
+function runningScript({ executable, argv }, script) {
+  if (executable !== process.execPath && !/^node(?:js)?(?:[-.]?v?\d+(?:\.\d+)*)?$/.test(basename(executable))) return false;
+  let i = 1;
+  while (argv[i]?.startsWith('-')) {
+    const flag = argv[i++];
+    if (flag === '--') break;
+    if (['-e', '--eval', '-p', '--print'].includes(flag) || /^--(eval|print)=/.test(flag)) return false;
+    if (['-r', '--require', '--import', '--loader', '--experimental-loader', '--conditions', '-C',
+      '--env-file', '--env-file-if-exists', '--input-type', '--title', '--inspect-port',
+      '--icu-data-dir', '--openssl-config', '--redirect-warnings', '--diagnostic-dir',
+      '--trace-event-categories', '--trace-event-file-pattern', '--report-directory',
+      '--report-filename', '--heapsnapshot-signal', '--experimental-policy', '--experimental-default-type'].includes(flag)) i++;
+  }
+  return argv[i] && basename(argv[i]) === script;
+}
+
+/** Why the device is busy now, or null. Its own process never counts. */
+export function busyReason({ spawn = spawnSync, selfPid = process.pid, inspect = processInfo } = {}) {
+  for (const [what, args] of BUSY) {
+    const result = spawn('pgrep', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 5_000 });
+    if (result?.error || ![0, 1].includes(result?.status)) return `device busy: pgrep could not answer (${String(result?.error?.message || result?.signal || 'no status').replace(/[\r\n]+/g, ' ')})`;
+    for (const pid of String(result.stdout ?? '').split(/\s+/).filter(Boolean)) {
+      if (Number(pid) === selfPid) continue;
+      try {
+        if (args[0] === '-f' && !runningScript(inspect(pid), args[1].replace('[.]', '.'))) continue;
+      } catch (error) {
+        if (['ENOENT', 'ESRCH'].includes(error.code)) continue;
+        return `device busy: cannot inspect pid ${pid}`;
+      }
+      return `device busy: ${what} is running (pid ${pid})`;
+    }
+  }
+  return null;
 }
 
 export async function runEnrichSample(options, {

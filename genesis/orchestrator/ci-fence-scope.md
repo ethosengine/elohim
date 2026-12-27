@@ -268,6 +268,14 @@ compares it with what the push knew. The default is `off`, which writes, prints 
 - A late run that is red is not repeated from here. Each push prints it until a newer green takes its place. Three runs
   that could not be compared end it too.
 - The answers are local notes, `gate-conflict-answer@1`. They name the closure that ran. No other device sees them.
+- A push looks for conflicts too, before it reuses a green. Where a green's signed note says red, or a run answered a
+  conflict with red under this closure, no green stands in until the gate has run green here with this very closure.
+  `shadow` only prints that the gate would run. Where the answers cannot be read, the gate runs.
+- A gate that runs in a push answers the conflicts that were known before it started. It answers none if the checkout
+  or its inputs changed meanwhile.
+- Another device's red vetoes every green, as before. Only with `on`, and only after a green run here that came after
+  the red was known, this device's own green may stand in again. The red still vetoes the green of every other device,
+  and a new red is a new conflict.
 
 It undoes no landing.
 

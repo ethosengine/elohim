@@ -239,6 +239,39 @@ export function mayReuse({ marks, unread }, closure, keys) {
   return open === -1 ? { reuse: true } : { reuse: false, key: keys[open], why: 'no green run under this closure has answered the conflict' };
 }
 
+/**
+ * What the conflicts say about one gate with the key `closure`. `rows` are the rows of `epr peer verdicts`
+ * for it, and `state` is the copy that late news left. The marks are read from the log, once, only where
+ * that copy is missing or something may speak against this closure: a log takes seconds to read.
+ *   against(rows)  why this closure may not be reused, naming the record and the conflict, or null
+ *   open(rows)     the keys that a run of this closure answers. Asked before the run, so that a record
+ *                  which comes during it stays open.
+ */
+export function conflictGuard({ mode, closure, state, readLog, say }) {
+  const noted = (state?.conflicts ?? []).filter(conflict => conflict?.closure === closure);
+  let log = null;
+  const marks = found => {
+    if (found.length || noted.length || !state?.closed || Object.hasOwn(state.closed, closure)) log ??= readLog();
+    return log;
+  };
+  return {
+    mode, say,
+    against(rows) {
+      const found = conflictsIn(rows);
+      if (!marks(found)) return null;
+      const { reuse, key, why } = mayReuse(log, closure, found.map(conflict => conflict.key));
+      if (reuse) return null;
+      const row = key && [...rows, ...log.verdicts].find(one => one.closure === closure && CONFLICT_KINDS.some(kind => conflictKey(kind, one) === key));
+      return `${why}${row ? `; the record is of ${row.device ?? 'this device'} at ${row.commit.slice(0, 9)}` : ''}${key ? ` (conflict ${key.slice(0, 12)})` : ''}`;
+    },
+    open(rows) {
+      const found = conflictsIn(rows), read = marks(found);
+      const closed = (read && closedClosures(read)?.get(closure)) ?? state?.closed?.[closure] ?? [];
+      return [...new Set([...found, ...noted].map(({ key }) => key).concat(closed))].filter(Boolean);
+    },
+  };
+}
+
 /** How many runs for the conflict `key` could not be compared. */
 export const triesOf = ({ marks }, key) => marks.filter(mark => mark.key === key && mark.outcome === 'not-comparable').length;
 
