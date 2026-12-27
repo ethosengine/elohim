@@ -137,7 +137,7 @@ disk remain, both of the installed programs it starts: brit's launcher refreshes
 
 **The landed epr is asked twice.** The first ask compares the judge files on disk once, before gates that can run for an
 hour. When the last gate has ended green, and before this device's epr head can land or the lane is claimed, the hook runs
-`gate-fence-ask.mjs --confirm`. The hook starts it whenever the first ask left a file, also one that holds only a cause. The
+`gate-fence-ask.mjs --confirm`, unless the live rule is armed (below). The hook starts it whenever the first ask left a file, also one that holds only a cause. The
 program itself asks the epr again only when the first answer was `judge-unchanged`. It asks the same question, with the
 same candidate, destination, branch and reader release, and compares the whole answer:
 
@@ -158,7 +158,7 @@ This closes the case of a judge file that is edited while the gates run and stay
 - a file changed and changed back between the two asks is not seen;
 - the comparison runs from the pushed checkout. The landed epr's answer is its own, but an edit of
   `gate-fence-ask.mjs` or `gate-fence-answer.mjs` made to deceive could write `same`. An edit that does not aim at that is
-  reported. Before any `on`, the comparison has to run from outside the checkout too;
+  reported. An armed hook makes the comparison itself;
 - the hook decides whether there is a second ask, and Git may take the hook from another checkout than the pushed one
   (`core.hooksPath`). That copy is not compared. An older one there asks only once or not at all, so its pushes do not
   count: the report says that no second native ask confirms them, or names the landing without a fence row;
@@ -245,6 +245,48 @@ note are in the ledger only.
 
 **Its own state.** The reading runs with its own recipe caches and its own budgets, and the live ones are put
 back after it. What it reads, cuts or spends is not there for a later gate's decision.
+
+## The live rule: what the hook does
+
+Off by default, and no gate can take a green by it yet: this is the hook's half, which must stand first.
+
+**It takes two keys.** The pusher sets `GATE_FENCE_SCOPE=on`, and the pool policy at the destination tip has
+`fence_scope.mode` as `prove` or `on`. A push cannot turn the second key itself, because the candidate's policy is not
+read. The hook arms the rule only when these hold too:
+
+- `GATE_CONFLICTS=on`, for a green taken by this rule must be compared when news arrives, and the push record can be made;
+- the push moves `dev`, and the running hook is byte for byte `.husky/pre-push.bash` of the pushed commit, because
+  `core.hooksPath` may name another checkout's hook;
+- the landed epr answers. `device-epr.mjs` as it stands at the destination finds it, not the checkout's copy, and neither
+  `EPR_BIN` nor `PATH` is a second choice.
+
+If one is missing, one line says which, and the shadow reads as before. When the variable is not exactly `on`, nothing of
+this is looked at. The push record's first line says `"fence":true` for an armed push.
+
+**The hook asks the second time itself.** Bash has read the whole hook before the first gate, while `gate-fence-ask.mjs`
+is a file that a gate or a person may change. So the hook keeps the first release's path, its CID and commit, and the
+SHA-256 of what the verb printed. After the last gate it runs that same release with the same question. The answer
+holds when the bytes are the same and say `judge-unchanged`. A device head that moved meanwhile costs nothing.
+
+This happens only when nothing else refuses the push: no red, no check that failed before the gates, no gate that was not run, no stop.
+
+| The push record, and the second answer | The hook |
+|---|---|
+| no gate `admitted` or `prove` | asks nothing: nothing was let in |
+| the answer holds, no read failed | the admissions stand |
+| `unread`: a read that the rule needs failed, for any gate | runs every gate it let in, in full |
+| no second answer, or another one | the same |
+| another answer, because a judge file on disk is not the pushed one | stops the push and names the file: restore it and push again |
+| the record is gone, or a line of it is not whole | runs every selected gate in full |
+
+A full run reuses nothing and is read as any gate is: a red refuses, a full slot is NOT RUN, and a stop ends the list.
+The stop for a judge file was ruled on 27 December: a full run would itself be made by the edited files.
+
+**A proving push** has `prove` at the destination. Each reuse of it is run in full afterwards, and the hook prints
+`fence proof: match` or `fence proof: different` for each. One `different` is a red.
+
+An armed push writes no confirmation row, so it does not count toward CD-fence-scope. A judge file that is changed and
+changed back between the two asks is still not seen.
 
 ## Late news about a reused green
 

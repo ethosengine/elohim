@@ -3003,12 +3003,19 @@ fi
 export GATE_PREFLIGHT_DONE=1
 
 # ── Fence: the native ask before the gates ───────────────────────
-# GATE_FENCE_SCOPE=shadow|off. The fence shadow reads a sibling's green only when this device's landed
+# GATE_FENCE_SCOPE=shadow|on|off. The fence shadow reads a sibling's green only when this device's landed
 # epr says that the push left the judge alone; the gates' own code cannot say it, because it is the
 # pushed one. Asked here (gate-fence-ask.mjs: one line when there is no answer, never a refusal) and
 # handed to every gate as a file and its digest, bound to this push. No gate, no ask.
 # It is asked again after the last gate (Fence: the native ask after the gates).
+#
+# GATE_FENCE_SCOPE=on arms the live rule, under which a gate may take a sibling's green although the push changes
+# gate code. That needs a second key, `fence_scope.mode` prove or on in the pool policy at the destination tip,
+# and GATE_CONFLICTS=on, so that late news reaches such a green. It also needs this running hook to be the pushed
+# one, and an answer from the epr that the destination's own resolver finds. If one is missing: one line, and the
+# shadow. An armed hook asks the second time itself and enforces the answer (Fence: enforce).
 unset -v GATE_FENCE_ANSWER GATE_FENCE_ANSWER_SHA256 GATE_FENCE_REFS
+FENCE_ARMED="" # `true` when armed
 if [ "${GATE_FENCE_SCOPE:-shadow}" != off ] && [ -n "$PROJECTS" ] && [ -f genesis/orchestrator/gate-fence-ask.mjs ]; then
   # The whole ask is held to 11 s and killed at 12: its own limit of 10 s is on the programs it starts, and a
   # read of a file can hang as well. It writes to files and never to a pipe, which a helper that outlives it
@@ -3022,6 +3029,33 @@ if [ "${GATE_FENCE_SCOPE:-shadow}" != off ] && [ -n "$PROJECTS" ] && [ -f genesi
       node genesis/orchestrator/gate-fence-ask.mjs "$@" --root "$HOOK_WORK_TREE" >"$FENCE_DIR/out" 2>"$FENCE_DIR/err" || status=$?
     head -c 4096 -- "$FENCE_DIR/err" >&2 || true
     return "$status"
+  }
+  fence_limit() { # seconds, command
+    local seconds="$1"
+    shift
+    "$(command -v gnutimeout || command -v gtimeout || command -v timeout || echo timeout)" -k 1 "$seconds" "$@"
+  }
+  # Sets FENCE_RELEASE when all but the answer is there to arm, else FENCE_WHY.
+  fence_keys() {
+    local mode running pushed resolver
+    FENCE_RELEASE=""
+    FENCE_WHY="GATE_CONFLICTS is not on"
+    [ "${GATE_CONFLICTS:-off}" = on ] || return 0
+    FENCE_WHY="the push is not of dev"
+    [ -n "${LIVE_DEV_SHA:-}" ] || return 0
+    FENCE_WHY="fence_scope.mode is not prove or on in the pool policy at the destination"
+    mode=$(git --no-replace-objects show "$LIVE_DEV_BASE:genesis/agentic/pool-policy.json" 2>/dev/null | fence_limit 10 node -e '
+try { process.stdout.write(JSON.parse(require("node:fs").readFileSync(0, "utf8")).fence_scope.mode); } catch {}') || mode=""
+    case "$mode" in prove | on) ;; *) return 0 ;; esac
+    FENCE_WHY="this running hook is not the pushed .husky/pre-push.bash"
+    running=$(git hash-object --no-filters -- "$HOOK_RUNNING_COPY" 2>/dev/null) || running=""
+    pushed=$(git --no-replace-objects rev-parse --verify --quiet "$LIVE_DEV_SHA:.husky/pre-push.bash") || pushed=""
+    [ -n "$running" ] && [ "$running" = "$pushed" ] || return 0
+    # The copy in this checkout is a file of the push: it could name an epr that the push built. No fallback either.
+    FENCE_WHY="the landed epr could not be found"
+    resolver="$(CDPATH="" cd -- "$FENCE_DIR" && pwd -P)/device-epr.mjs"
+    git --no-replace-objects show "$LIVE_DEV_BASE:genesis/orchestrator/device-epr.mjs" 2>/dev/null >"$resolver" || return 0
+    FENCE_RELEASE=$(fence_limit 10 node "$resolver" </dev/null 2>/dev/null) || FENCE_RELEASE=""
   }
   # The branches of the push for this shadow alone, a deleted one too. GATE_PUSH_REFS, which the live fence
   # reads, leaves deletions out, and the rule speaks only for a push of dev alone. Two lines already say that
@@ -3041,13 +3075,32 @@ if [ "${GATE_FENCE_SCOPE:-shadow}" != off ] && [ -n "$PROJECTS" ] && [ -f genesi
     gate_remove_fence_answer() { rm -rf -- "$FENCE_DIR" || true; } # as gate_remove_fence_ledger
     HOOK_ON_EXIT="$HOOK_ON_EXIT gate_remove_fence_answer"
     GATE_FENCE_ANSWER="$FENCE_DIR/answer"
-    if fence_ask "$GATE_FENCE_ANSWER"; then
+    FENCE_RELEASE=""
+    [ "${GATE_FENCE_SCOPE:-shadow}" != on ] || fence_keys
+    if fence_ask "$GATE_FENCE_ANSWER" ${FENCE_RELEASE:+--print-reader}; then
       GATE_FENCE_ANSWER_SHA256=$(head -c 64 -- "$FENCE_DIR/out") || GATE_FENCE_ANSWER_SHA256=""
     else
       GATE_FENCE_ANSWER_SHA256=""
       echo "[gate] fence-scope (shadow): no native answer: the ask itself did not finish" >&2
     fi
     [ -z "$GATE_FENCE_ANSWER_SHA256" ] || export GATE_FENCE_ANSWER GATE_FENCE_ANSWER_SHA256
+    if [ -n "$FENCE_RELEASE" ]; then
+      # Kept here and in no file: what the second answer is compared with is out of the gates' reach.
+      {
+        read -r _
+        read -r FENCE_RAN
+        read -r FENCE_READER_CID
+        read -r FENCE_READER_COMMIT
+        read -r FENCE_NATIVE_SHA256
+      } <<<"$(head -c 4096 -- "$FENCE_DIR/out")" || true
+      if [ "$FENCE_RAN" = "$FENCE_RELEASE" ] && [[ "$FENCE_READER_CID" =~ ^[a-z0-9]+$ && "$FENCE_READER_COMMIT" =~ ^[0-9a-f]+$ && "$FENCE_NATIVE_SHA256" =~ ^[0-9a-f]{64}$ ]]; then
+        FENCE_ARMED=true
+      else
+        FENCE_WHY="the landed epr gave no answer"
+      fi
+    fi
+    [ "${GATE_FENCE_SCOPE:-shadow}" != on ] || [ -n "$FENCE_ARMED" ] ||
+      echo "[gate] fence-scope: the live rule is not armed: $FENCE_WHY; the shadow reads" >&2
   else
     echo "[gate] fence-scope (shadow): no native answer: no scratch file could be made" >&2
   fi
@@ -3065,14 +3118,16 @@ case "${GATE_CONFLICTS:-off}" in
       gate_remove_push_record() { [ "${HOOK_EXIT_RC:-1}" -eq 0 ] || rm -f -- "$GATE_PUSH_RECORD"; }
       GATE_PUSH_RECORD="$(git rev-parse --path-format=absolute --git-common-dir)/landing/push-record/$GATE_READING_RUN_ID"
       if mkdir -p "${GATE_PUSH_RECORD%/*}" 2>/dev/null &&
-        printf 'push - {"v":1,"commit":"%s","ref":"refs/heads/dev","tip":"%s","fence":false}\n' \
-          "$LIVE_DEV_SHA" "$LIVE_DEV_BASE" 2>/dev/null >"$GATE_PUSH_RECORD"; then
+        printf 'push - {"v":1,"commit":"%s","ref":"refs/heads/dev","tip":"%s","fence":%s}\n' \
+          "$LIVE_DEV_SHA" "$LIVE_DEV_BASE" "${FENCE_ARMED:-false}" 2>/dev/null >"$GATE_PUSH_RECORD"; then
         # Before late news is started, which would read it.
         HOOK_ON_EXIT="gate_remove_push_record $HOOK_ON_EXIT"
         export GATE_PUSH_RECORD
       else
         unset -v GATE_PUSH_RECORD
         echo "[pre-push] push record: it could not be made, so late news will not reach the greens reused by this push" >&2
+        [ -z "${FENCE_ARMED:-}" ] || echo "[gate] fence-scope: the live rule is not armed: it needs the push record; the shadow reads" >&2
+        FENCE_ARMED=""
       fi
     fi
     ;;
@@ -3613,7 +3668,9 @@ try {
 }
 # shellcheck disable=SC2206 # GATE_INLINE is a word list of manifest keys
 PROJECT_LIST=($GATE_INLINE)
-for PROJECT in $GATE_INLINE; do
+# The next gate, $PROJECT, of PROJECT_LIST. GATE_ENDED is `passed` or `failed`, or empty when it came to no verdict.
+gate_run_next() {
+  GATE_ENDED=""
   INDEX=$((INDEX + 1))
   if [ -z "$STOP_REASON" ] && gate_stop_requested; then
     STOP_REASON="stop requested on the live run"
@@ -3624,15 +3681,15 @@ for PROJECT in $GATE_INLINE; do
   fi
   if [ -n "$STOP_REASON" ]; then
     NOT_RUN="$NOT_RUN $PROJECT"
-    continue
+    return 0
   fi
   PROJECT_START=$(date +%s)
   # The gates after this one: the tap's first red mid-gate reports what continuing costs.
   export GATE_REMAINING="${PROJECT_LIST[*]:$INDEX}"
 
   # Declares what kind of run this is for the gate-cycle observation (gate-cycle.mjs).
-  GATE_RUN_KIND=pre-push RUST_STYLE_SHADOW_V2=0 node genesis/orchestrator/gate-runner.mjs --target "$PROJECT"
-  GATE_EXIT=$?
+  GATE_EXIT=0
+  GATE_RUN_KIND=pre-push RUST_STYLE_SHADOW_V2=0 node genesis/orchestrator/gate-runner.mjs --target "$PROJECT" || GATE_EXIT=$?
 
   PROJECT_END=$(date +%s)
   PROJECT_ELAPSED=$((PROJECT_END - PROJECT_START))
@@ -3646,7 +3703,7 @@ for PROJECT in $GATE_INLINE; do
     STOP_REASON="$PROJECT $SLOT_NOT_RUN_HOLDER"
     RESULTS="$RESULTS  $PROJECT: NOT RUN (${PROJECT_ELAPSED}s waited)\n"
     echo ""
-    continue
+    return 0
   fi
 
   # A gate ended by `gate-live.mjs stop --now` (its tap ended the gate's process group; gate-runner
@@ -3658,9 +3715,10 @@ for PROJECT in $GATE_INLINE; do
     STOP_REASON="${STOP_REASON:-$PROJECT stopped on request on the live run}"
     RESULTS="$RESULTS  $PROJECT: STOPPED (${PROJECT_ELAPSED}s)\n"
     echo ""
-    continue
+    return 0
   fi
   if [ $GATE_EXIT -ne 0 ]; then
+    GATE_ENDED=failed
     echo "$PROJECT: FAILED (${PROJECT_ELAPSED}s)"
     FAILED="$FAILED $PROJECT"
     if [ -n "$GATE_LIVE_RUN" ]; then
@@ -3668,12 +3726,14 @@ for PROJECT in $GATE_INLINE; do
         --remaining "${PROJECT_LIST[*]:$INDEX}" >/dev/null 2>&1 || true
     fi
   else
+    GATE_ENDED=passed
     echo "$PROJECT: PASSED (${PROJECT_ELAPSED}s)"
   fi
   echo ""
 
   RESULTS="$RESULTS  $PROJECT: $([ $GATE_EXIT -eq 0 ] && echo PASSED || echo FAILED) (${PROJECT_ELAPSED}s)\n"
-done
+}
+for PROJECT in $GATE_INLINE; do gate_run_next; done
 
 # ── Carry: collect after the loop ─────────────────────────────────
 # A carried step, once started, is always waited for and its verdict reported, under a stop too: a
@@ -3716,6 +3776,86 @@ if [ -n "$GATE_CARRIED" ]; then
 fi
 GATE_CARRIED="$GATE_CARRY_LEFT" # only what was collected is cleared; the exit trap withdraws the rest
 # ── Carry: collected
+
+# ── Fence: enforce ────────────────────────────────────────────────
+# Only for an armed push that nothing else refuses. The push record names each gate that the live rule let through
+# (`admitted`) or that is to be proven (`prove`). They stand when the release that answered before the gates gives
+# the same answer again, `judge-unchanged`, and no read failed (`unread`). Otherwise each of them runs in full, and
+# where the record itself is lost, every gate. A judge file that was edited meanwhile ends the push instead: a
+# full run would be made by the edited files. A proving push runs them in any case and says whether each green was right.
+fence_again() { # FENCE_SECOND: same, differs, none, or `checkout <first path>`
+  local said
+  FENCE_SECOND=none
+  said=$(mktemp "$FENCE_DIR/second.XXXXXX" 2>/dev/null) || return 0
+  # Files and no pipe, as for the first ask (fence_ask).
+  fence_limit 10 "$FENCE_RELEASE" flow gate-fence --candidate "$LIVE_DEV_SHA" --destination "$LIVE_DEV_BASE" --ref refs/heads/dev \
+    --reader-commit "$FENCE_READER_COMMIT" --reader-cid "$FENCE_READER_CID" --root "$HOOK_WORK_TREE" --json </dev/null >"$said" 2>/dev/null || return 0
+  # The words are looked for as well as the digest: a first ask that lied could have made up both.
+  FENCE_SECOND=$(fence_limit 10 node -e '
+const [file, digest] = process.argv.slice(1), text = require("node:fs").readFileSync(file);
+const same = require("node:crypto").createHash("sha256").update(text).digest("hex") === digest;
+const { step, checkout } = JSON.parse(text);
+const plain = path => path.replace(/[\p{C}\p{Zl}\p{Zp}]/gu, char => `\\u{${char.codePointAt(0).toString(16)}}`).slice(0, 200);
+process.stdout.write(same && text.includes("\"answer\":\"judge-unchanged\"") ? "same"
+  : !same && step === "checkout" ? `checkout ${plain(String(checkout[0]))}` : "differs");' "$said" "$FENCE_NATIVE_SHA256" 2>/dev/null) || FENCE_SECOND=none
+}
+if [ -n "${FENCE_ARMED:-}" ] && [ -z "$FAILED$PREGATE_FAILED$NOT_RUN$STOP_REASON" ] && ! gate_stop_requested; then
+  FENCE_TEXT=""
+  [ ! -f "$GATE_PUSH_RECORD" ] || FENCE_TEXT=$(cat -- "$GATE_PUSH_RECORD" 2>/dev/null) || FENCE_TEXT=""
+  FENCE_LISTED=" "
+  FENCE_PROVES=" "
+  FENCE_UNREAD=""
+  FENCE_LOST=""
+  [[ "$FENCE_TEXT" == "push - "* ]] || FENCE_LOST=1
+  while read -r FENCE_WORD FENCE_PROJECT FENCE_FACTS; do
+    case "$FENCE_WORD" in
+      "" | push | second | landed) continue ;;
+      admitted) FENCE_LISTED+="$FENCE_PROJECT " ;;
+      prove) FENCE_LISTED+="$FENCE_PROJECT " FENCE_PROVES+="$FENCE_PROJECT " ;;
+      unread) FENCE_UNREAD=1 ;;
+      reused | asked) ;;
+      *) FENCE_LOST=1 ;;
+    esac
+    # A line that was cut could be of any gate.
+    [[ " $PROJECTS " == *" $FENCE_PROJECT "* && "$FENCE_FACTS" == "{"*"}" ]] || FENCE_LOST=1
+  done <<<"$FENCE_TEXT"
+  FENCE_FULL=""
+  if [ -n "$FENCE_LOST" ]; then
+    FENCE_FULL="$PROJECTS"
+    FENCE_WHY="the push record is gone or damaged"
+  elif [ "$FENCE_LISTED" != " " ]; then
+    fence_again
+    case "$FENCE_SECOND" in
+      same) FENCE_WHY="${FENCE_UNREAD:+a read that the rule needs has failed}" ;;
+      differs) FENCE_WHY="the second native answer differs" ;;
+      checkout*)
+        FENCE_WHY=""
+        FAILED="fence-scope"
+        echo "[pre-push] STOPPED: ${FENCE_SECOND#checkout } changed on disk during this push, and it takes part in deciding which green may stand in. Restore it and push again." >&2
+        ;;
+      *) FENCE_WHY="there is no second native answer" ;;
+    esac
+    [ ! -f "$GATE_PUSH_RECORD" ] || printf '\nsecond - {"outcome":"%s"}\n' "${FENCE_SECOND/#checkout*/differs}" >>"$GATE_PUSH_RECORD" || true
+    if [ -z "$FAILED" ]; then
+      [ "$FENCE_PROVES" = " " ] || FENCE_WHY="${FENCE_WHY:-a proving push}"
+      [ -z "$FENCE_WHY" ] || for PROJECT in $PROJECTS; do case "$FENCE_LISTED" in *" $PROJECT "*) FENCE_FULL+="$PROJECT " ;; esac; done
+    fi
+  fi
+  if [ -n "$FENCE_FULL" ]; then
+    echo "[gate] fence-scope: $FENCE_WHY, so these gates run in full: ${FENCE_FULL% }"
+    # shellcheck disable=SC2206 # a word list of manifest keys
+    PROJECT_LIST=($FENCE_FULL)
+    INDEX=0
+    for PROJECT in $FENCE_FULL; do
+      GATE_EVIDENCE=off GATE_FENCE_SCOPE=off gate_run_next
+      case "$FENCE_PROVES:$GATE_ENDED" in
+        *" $PROJECT "*:passed) echo "[gate] fence proof: match: $PROJECT" ;;
+        *" $PROJECT "*:failed) echo "[gate] fence proof: different: $PROJECT" ;;
+      esac
+    done
+  fi
+fi
+# ── Fence: enforced
 
 TOTAL_END=$(date +%s)
 TOTAL_ELAPSED=$((TOTAL_END - TOTAL_START))
@@ -3784,8 +3924,8 @@ echo ""
 # question goes to the same release again, and one ledger row says whether the answer held; only then does
 # gate-fence-count.mjs count this push. It stands before the head landing below, which may itself move this
 # device's epr. The program asks nothing unless the first answer was judge-unchanged. The same outer limit, one
-# line only when the answer did not hold, never a refusal.
-if [ -n "${GATE_FENCE_ANSWER_SHA256:-}" ]; then
+# line only when the answer did not hold, never a refusal. An armed push is no shadow, and has been asked already.
+if [ -n "${GATE_FENCE_ANSWER_SHA256:-}" ] && [ -z "${FENCE_ARMED:-}" ]; then
   fence_ask --confirm ||
     echo "[gate] fence-scope (shadow): second native ask: unobserved: the ask itself did not finish" >&2
 fi

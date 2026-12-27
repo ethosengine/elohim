@@ -83,6 +83,20 @@ test('the hook asks the landed epr once and hands every gate one file with its d
   assert.equal(pushed.lines.at(-1), 'end first gate_remove_fence_answer');
 });
 
+test('with --print-reader the program also names what it ran and the digest of what the verb printed', t => {
+  const ran = (body, ...flags) => {
+    const at = device(t, body);
+    const said = spawnSync(process.execPath, [join(ROOT, 'genesis/orchestrator/gate-fence-ask.mjs'), join(at.root, 'f'), '--root', ROOT, ...flags], { env: at.env, encoding: 'utf8' });
+    return { at, lines: said.stdout.split('\n') };
+  };
+  const sha = text => createHash('sha256').update(text).digest('hex');
+  const { at, lines } = ran(prints(answer()), '--print-reader');
+  assert.deepEqual(lines, [sha(readFileSync(join(at.root, 'f'))), join(at.root, 'store/bafyr/epr'), 'bafyr', commit, sha(`${JSON.stringify(answer())}\n`), '']);
+  assert.equal(ran(prints(answer())).lines.length, 2, 'without it the digest alone');
+  // A cause is no answer, and an answer about another push is none either.
+  for (const body of ['exit 3', prints(answer({ candidate: id('9') }))]) assert.equal(ran(body, '--print-reader').lines.length, 2);
+});
+
 test('an epr without the verb costs one short line, and the gates are told why', t => {
   for (const said of ['epr flow: unknown flow subcommand "gate-fence"', "error: unrecognized subcommand 'gate-fence'"]) {
     const pushed = hook(device(t, `echo ${JSON.stringify(said)} >&2; echo usage >&2; exit 2`));
