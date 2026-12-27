@@ -3,7 +3,7 @@ title: "Plural Mishpat Lenses over an EPR — service-layer vertical slice (DNA 
 id: plural-mishpat-lenses-service-layer-plan
 status: claimed-not-verified
 serves: [planning-converges, plural-lenses-remain-visible]
-verified_by: "PARTIAL 2026-11-26: S1-S8 storage legs only. Steward device own signed gate:elohim-storage attestation success:true at bd7b1094a60a (2026-10-26), a descendant of 7ff99ebcd on origin/dev (mishpat_commitment_facing.rs and elohim-facings lens_affinity.rs present). NOT covered: S1 sweettest on a 1-conductor stack and S9 live render on household-nodes, the plan own open gap; the checked FIXED boxes are not evidence. Status stays claimed-not-verified."
+verified_by: "PARTIAL 2026-11-26: Storage legs of S2–S8 only. S1 conductor proof absent. Steward device own signed gate:elohim-storage attestation success:true at bd7b1094a60a (2026-10-26), a descendant of 7ff99ebcd on origin/dev (mishpat_commitment_facing.rs and elohim-facings lens_affinity.rs present). NOT covered: S1 sweettest on a 1-conductor stack and S9 live render on household-nodes, the plan own open gap; the checked FIXED boxes are not evidence. Status stays claimed-not-verified."
 class: protocol-canonical
 domain: D7
 sprint: vision-deferred   # D7 collective-governance ranks below the household seed; this is the read+write vertical proof, not a scheduled sprint
@@ -29,8 +29,7 @@ cites:
   - elohim/elohim-facings/src/folds/lens_selector.rs
   - elohim/holochain/dna/mishpat/zomes/mishpat/src/commitments.rs
   - elohim/sdk/schemas/v1/views/lens-market-view.schema.json
-# Mixed-env plan (CLAUDE.md scope convention): NO doc-level requires_env. Every task validates on the
-# household-nodes class (local hc:start:seed conductor+storage+doorway, or the live matthew pod).
+# Environment requirements are per check. Live uses the scenario’s alpha doorway.
 ---
 
 # Plural Mishpat Lenses — service-layer vertical slice
@@ -44,14 +43,51 @@ implementation and October storage gate support part of that promise.
 
 - [ ] **Lenses** — Reconcile the lens service claims with their verification boundaries (serves planning-converges)
 
-This planning review can finish while the following product checks stay open.
+Trace every historical claim to evidence or a named gap and every new check
+back to a source. Require a fresh reading, independent review, appointed
+acceptance and unchanged authoring replay to close planning. The following
+product checks can stay open. This review authorizes planning only. New
+product tests, fixes and live runs need separate authorization.
 
 - [ ] **Conductor** — Verify author-lens on one conductor (serves plural-lenses-remain-visible)
+
+Pass when the conductor rejects malformed input, accepts valid input and
+the returned `entry_hash` matches the entry retrieved by `action_hash`.
+Record both hashes. To verify the original coordinator change, build
+Mishpat at `f43e7f89b` and its child `7ff99ebcd` with identical build
+settings and DNA modifiers. Require identical DNA hashes. A comparison
+with today's dev branch cannot isolate the June change. Record the revision
+used for the current conductor test separately.
+
 - [ ] **Storage** — Recheck projection, market and generated bindings (serves plural-lenses-remain-visible)
+
+Add the missing tests below. Keep failures open for repair and rerun the
+storage gate and the storage checks for S2–S8 on one revision.
+Include early revocation, schema checks on the assembled market and an
+actual HTTP 200 body, and a byte comparison of both bindings. Other checks
+can proceed while the lens policy steward decides what a member should see
+when an aim is missing. Keep Storage open until that ruling is recorded and
+tested.
+
 - [ ] **Live** — Observe both schools in the household lens market (serves plural-lenses-remain-visible)
 
-Start Conductor and Storage independently. Live needs both on the revision
-under test and an authorized household run. Keep each result with its revision.
+For each real write, match `lenses.cid` to `entry_hash` and `dht_anchor_hash`
+to `action_hash`. Check the actual screen shows both schools and aims side
+by side without a winner, including at zero votes. A response alone cannot
+establish rendering.
+
+Start Conductor and Storage independently. Live requires both checks to
+pass on the same revision, including the missing-aim ruling and its test.
+Run the authorized household scenario on that revision through the alpha
+doorway configured by `E2E_DOORWAY_ALPHA`. A local stack or a direct pod
+check alone counts only as rehearsal. Record the route, signed-in viewer
+scope and observations.
+
+The target is the member’s lens market for `epr:lamad-spa` on alpha. Show
+the Georgist and Beerian readings from the two-school scenario. The app
+search found generated market types but no confirmed screen route. Locate
+the actual route first. If the view is absent, leave Live blocked until a
+separately authorized product change provides it.
 
 | Original work | Evidence and limits at the planning review | Next check |
 | --- | --- | --- |
@@ -61,11 +97,25 @@ under test and an authorized household run. Keep each result with its revision.
 | S8 | `f43e7f89b` records code generation. Both generated view files exist. | Storage must regenerate both bindings and compare bytes before claiming freshness. |
 | S9 | The [two-school scenario](../../../a2o/features/qahal/plural-mishpat-lenses.feature) remains `@wip`. A seeded response skips authoring and signal delivery. | Live must follow two real writes through projection and show both schools and aims together. |
 
-PR4 stays with the [draft version policy](../specs/2026-06-27-lens-version-dag-epr-policy-dependency-design.md).
-Keep all heads visible until a declared binding selects one. PR5 remains open
-before Wave-1 T7 supplies verdicts. The current contention fold pools verdicts
+- [ ] **PR5** — Separate disagreement across schools from contention within a lens before Wave-1 T7 (serves plural-lenses-remain-visible)
+
+Before Wave-1 T7 supplies verdicts, demonstrate that two unanimous schools
+that disagree produce no within-school split. Include a split within one lens
+as a positive control. This check can proceed independently of Live.
+
+The S4 migration stores raw `lens_selections` and `lens_verdicts` as operational
+inputs. Check that storage computes affinity and contention on read. The
+June table names describe the proposed outputs. Empty inputs can yield a
+valid zero-vote market without exercising the deferred write paths.
+
+The [PR4 backlog](../../../data/timeline/backlog/lens-version-dag-policy-dependency.md)
+calls the design sealed and marks it SPECCED. The [draft version policy](../specs/2026-06-27-lens-version-dag-epr-policy-dependency-design.md)
+still says Draft. Ask the steward to reconcile those statuses.
+Keep all heads visible until a declared binding selects one. PR5 must pass
+before Wave-1 T7 supplies verdicts. Live can proceed without PR5. The current contention fold pools verdicts
 by scope, so disagreement between schools can look like a split within one
-school. Neither decision blocks the zero-vote observation. Section A6 retains
+school. The fold must count verdicts separately per lens to pass PR5.
+PR4 and PR5 can both remain open for the zero-vote observation. Section A6 retains
 the separate selection, ballot, election, breach and bounty work.
 
 ### Missing tests and open decisions
@@ -76,9 +126,9 @@ the two-school scenario before counting a live run. The route classification
 and a schema check on a hand-built view leave two gaps. Validate the assembled
 market and the body of an actual HTTP 200 response against the schema.
 
-Exercise a revocation that arrives before its lens. Replay of an existing
-row leaves that ordering untested. Also try a valid telos without a summary.
-The current view can mark it valid with a blank aim. Decide what the member
+Deliver a revocation before its lens and verify that the lens stays out of
+the market when it arrives. Replaying an existing row misses this case. Also try a valid telos without a summary.
+The current view can mark it valid with a blank aim. Ask the lens policy steward what the member
 should see before counting that case as proof of visible aims.
 
 For PR5, compare two unanimous schools that disagree with a split within
@@ -121,7 +171,9 @@ provable on `household-nodes`.
 
 ---
 
-# PART A — Architecture (seams; inherited from Wave-1, restated for this slice)
+### Part A — Historical architecture
+
+Do not execute this inventory. Use the implementation changes in “Decomposition status” and the current checks above.
 
 ## A1. Crate placement (unchanged from Wave-1 A1 — fold into existing homes, no new crate)
 
@@ -211,7 +263,9 @@ out against it.
 
 ---
 
-# PART B — Implementation (bottom-up; TDD: failing test → implement → verify)
+### Part B — Historical implementation instructions
+
+Do not repeat these steps. See “Decomposition status” for changes in file location and “What remains to verify” for the current checks.
 
 Discipline: **TDD**. Per-touched-tree pre-push gates per task (`[[feedback_sprint_dod_includes_prepush_gates]]`):
 storage → `RUSTFLAGS="" cargo nextest run`/`clippy -D warnings`/`fmt` with `CARGO_TARGET_DIR` set
@@ -311,6 +365,8 @@ render (S9).
 ---
 
 ## Definition of Done (this slice)
+
+Historical criteria only. Live supersedes the S9 HTTP check for rendering.
 1. S1–S9 green; the author→project→DAO→service→serve loop renders two co-valid lenses over one EPR.
 2. Per-touched-tree gates pass (sweettest, `clippy -D warnings`, `fmt`, `export_bindings`, `schema_contract`,
    a2o).
@@ -337,7 +393,10 @@ update A1 mentally when navigating):
 - S1 teeth: `dna/mishpat/zomes/mishpat/src/commitments.rs` (+189) + `schemas/v1/commitments/author-lens.schema.json` (+51).
 - S9 scenario authored: `genesis/a2o/features/qahal/plural-mishpat-lenses.feature` (+63); the **live render is the open gap**.
 
-**Remaining to reach terminal `landed` (then this plan decomposes to zero residue):**
+**June remaining work (historical). Use “What remains to verify” for current closure.**
+
+The GET in item 1 proves only the response. Live also requires a screen observation.
+
 1. **S9 live render** on a `household-nodes` stack (operator-gated — needs the stack run): author 2 lenses
    through the real `author-lens` path → `GET …/lens-market` returns both, plural, no collapse.
 2. **Mishpat sweettest** — the conductor-level `author-lens` proof (rides the ~75min DNA CI gate; validator
@@ -368,7 +427,9 @@ ledger stays honest. (Verdicts: 8 CONFIRMED, 2 PLAUSIBLE.)
 **Tier 4 — quality cleanups (non-blocking):**
 - `upsert_with_anchor` is the **5th** hand-rolled copy of the anchor-preserving two-step idiom (mishpat_commitments / rea_commitments / economic_events / content_diesel / lenses) — extract a shared helper before the copies drift further (finding #9). · `load_selection_rows`/`load_verdict_rows` are structural twins with duplicated error policy (finding #10).
 
-## Task checklist (decomposition surface — one line-item per task; `[x]` = CLAIMED, awaiting verification)
+## Historical task checklist
+
+Use “What remains to verify” for current closure. Each original mark or FIXED label below records a claim awaiting verification.
 - `[x]` S1 — `author-lens` validator arm + payload schema (teeth); sweettest; `cid==entry_hash`; no integrity arm @requires:household-nodes
 - `[x]` S2 — `lenses` A-class DAO (**source of truth: Holochain DHT**, projected from the S1 `author-lens` entry; A3): migration + `db/models.rs` structs + `db/lenses.rs` anchor-preserving upsert @requires:household-nodes
 - `[x]` S3 — projection write-arm: `parse_author_lens` + `CommitmentCommitted` signal-arm → upsert; per-row warn-skip @requires:household-nodes

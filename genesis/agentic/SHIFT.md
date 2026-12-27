@@ -296,13 +296,24 @@ station at selection and again before commitment, fulfillment, replay and closur
 If evidence regresses, preserve the receipts and inspect the failed dependency.
 Other product stations can remain open.
 
-The first writable agent reconstructs and reconciles the concern. Commit its
-changes and run verification. Give the reader only the plan path and the task
-of finding the next action and limits of the evidence. The launcher supplies
-the final response marker and withholds the general shift brief. The reader
-needs a distinct registered native session. Check its transcript before review.
+Start from a clean retained checkout. A changed baseline needs a new
+declaration under current authority. Preserve the earlier initialization.
+Use the runtime that owns the registered implementer session. Each writing
+step, including repairs and reporting, resumes that session. A clean
+unchanged baseline gets a no-change receipt and no empty commit. Run all
+verification steps even when the author found no changes.
+
+The host gives the isolated Claude reader the plan text and a fixed question
+without author tools or shift history. The writer stays on its own runtime.
+Inspect the answer and ensure the reader registers its own distinct native
+session before acceptance. A lost or unverifiable identity leaves review open.
+Only the reader and replay can be read-only agents in a planning contract.
+
 Fulfill with a single native step using `--session` of the bound implementer,
-without `--as`, and set `commit_revision: true`. The reviewer starts the technical
+without `--as`, and set `commit_revision: true`. The host adds
+`--defer-planning-tick` for the two pilot stations so the native record
+preserves the reviewed revision. Read fulfillment from the ledger.
+The reviewer starts the technical
 verdict reason with `revision=<full SHA> fulfillment=<event CID>` followed by
 the findings. The coordinator appoints an independent acceptor on that commitment.
 
@@ -322,8 +333,11 @@ checks five distinct identities against their native claims and the reader's
 operation receipt. A missing seat leaves acceptance outstanding.
 
 End with a fresh read-only replay of the first authoring prompt. The host
-checks the clean revision, scoped flow records and the terminal answer. A
-request for another change prevents closure. On interruption, inspect
+compares the original and delivered plans with the current projection.
+The answer must account for every station by address before ending with
+`UNCHANGED`. The host rechecks the approval CID, scope, prerequisite seals,
+validator evidence and clean revision. A superseding approval, changed
+evidence or request for another edit prevents closure. On interruption, inspect
 `just dev shift status <id>` and resume the original shift. Keep the original
 deadline. A local planning decision grants no product or wider method approval.
 

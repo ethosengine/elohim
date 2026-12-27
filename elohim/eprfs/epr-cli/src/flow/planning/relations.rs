@@ -1,6 +1,6 @@
 //! Derive edges on each read. The ledger's historical state remains unchanged.
 use super::{FlowError, FlowResult, Query};
-use crate::flow::{self, backlog, read, stations};
+use crate::flow::{self, backlog, stations};
 use cid::Cid;
 use elohim_epr_rea::{CommitmentState, FlowRecord, ReaVerb};
 use serde_json::{json, Value};
@@ -51,31 +51,31 @@ fn validator(root: &Path, records: &Records, stories: &Stories, check: &str) -> 
         return result;
     };
     result["commitment"] = json!(id.to_string());
-    let Some((action, at)) = read::commitment_latest_event(records, id) else {
+    let current = flow::body_cid_of_file(&root.join(path));
+    let Some(event) = flow::fulfill::latest_check(records, id, check, current) else {
         result["health"] = json!("pending");
         return result;
     };
-    result["occurredAt"] = json!(at);
-    let current = flow::body_cid_of_file(&root.join(path));
+    result["occurredAt"] = json!(event.occurred_at);
     let mut dismissed = false;
     let mut actual = None;
     for (cid, r) in records {
         let FlowRecord::Event(e) = r else { continue };
-        if Some(e.resource) != current || e.provider.0 != "ci:dataplane" {
+        if Some(e.resource) != current
+            || e.provider.0 != "ci:dataplane"
+            || !matches!(e.classified_as.as_slice(), [tag] if tag == check)
+        {
             continue;
         }
         dismissed |= e.action == ReaVerb::Dismiss;
-        if e.action == action
-            && e.occurred_at == at
-            && (action == ReaVerb::Dismiss || e.fulfills.contains(id))
-        {
+        if std::ptr::eq(e, event) {
             actual = Some(cid.to_string());
         }
     }
     result["evidence"] = json!(actual);
     result["health"] = json!(if actual.is_none() {
         "stale"
-    } else if action == ReaVerb::Dismiss {
+    } else if event.action == ReaVerb::Dismiss {
         "regressed"
     } else if dismissed {
         "recovered"

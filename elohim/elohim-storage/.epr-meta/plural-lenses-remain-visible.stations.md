@@ -1,12 +1,12 @@
 ---
 epr-stations-version: 1
 habit: plural-lenses-remain-visible
-version: 3
+version: 4
 ---
 
 - **Conductor** — Verify author-lens on one conductor @requires:household-nodes
 
-  Verify: Write and run a conductor test. Create a valid lens, reject a malformed payload and check cid equals entry_hash. Compare the Mishpat DNA hash with the baseline.
+  Verify: Write and run a conductor test. Create a valid lens, reject a malformed payload and verify entry_hash against the committed entry retrieved by action_hash. Compare the Mishpat DNA hash with the baseline.
 
 - **Storage** — Recheck projection, market and generated bindings
 
@@ -16,4 +16,8 @@ version: 3
 
   After: Conductor, Storage
 
-  Verify: Wire the missing market steps and run the two-school scenario in genesis/a2o/features/qahal/plural-mishpat-lenses.feature through real author-lens signals and the doorway route. Verify schools and aims side by side without a winner, including when neither has votes.
+  Verify: Wire the missing market steps and run the two-school scenario in genesis/a2o/features/qahal/plural-mishpat-lenses.feature through real author-lens signals and the doorway route. For both real writes verify lenses.cid = entry_hash and dht_anchor_hash = action_hash. Verify schools and aims side by side without a winner, including when neither has votes.
+
+- **PR5** — Separate disagreement across schools from contention within a lens before Wave-1 T7
+
+  Verify: Compare opposed unanimous lenses with a split within one lens on the same EPR. Preserve both readings and check each lens independently before admitting T7 verdicts.

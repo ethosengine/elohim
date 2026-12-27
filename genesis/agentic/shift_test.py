@@ -571,6 +571,30 @@ print(json.dumps({'record_cid':'bafyfixturenote','appended':True}))
         operation = self.directory / 'operations' / step['id']
         return operation, pending, state.read(operation / 'receipt.json')
 
+    def test_planning_author_receipt_binds_exact_session_and_reader_stays_isolated(self):
+        self.contract.update(mode='local-delivery', planning={'reader': 'blind', 'replay': 'again'})
+        commit = {'id': 'commit', 'kind': 'commit', 'message': 'scoped repair'}
+        reader = {'id': 'blind', 'kind': 'agent', 'readonly': True, 'prompt': 'inspect'}
+        self.contract['steps'].extend([commit, reader, {'kind': 'native', 'id': 'finish',
+            'argv': ['epr', 'flow', 'fulfill', '--session', self.THREAD]}])
+        self.fixture.freeze()
+        _, pending, receipt = self.run_agent([])
+        self.assertEqual(pending['resume_session'], self.THREAD)
+        self.assertEqual(receipt['runtime'], 'codex')
+        self.assertEqual(receipt['session'], self.THREAD)
+        ops.shift_planning.check_writers(self.directory, self.contract)
+        ops.prepare(self.directory, self.contract, self.fixture.checkpoint, commit)
+        with patch.object(ops.shift_planning, 'projection', return_value={}):
+            ops.execute(self.directory, commit['id'])
+        saved, = ops.receipt_history(self.directory, self.contract, commit)
+        self.assertTrue(saved['unchanged'])
+        self.assertEqual(saved['revision'], self.contract['baseline_revision'])
+        read = ops.prepare(self.directory, self.contract, self.fixture.checkpoint, reader)
+        self.assertEqual(read['runtime'], 'claude')
+        self.assertIsNone(read['resume_session'])
+        self.assertNotEqual(read['session'], self.THREAD)
+        self.assertEqual(self.fixture.checkpoint['runtime'], 'codex')
+
     def crash_before_drain(self, requests):
         """The step ends and leaves its requests; the launcher dies before it drains them."""
         self.fixture.checkpoint['runtime'] = 'codex'

@@ -7,7 +7,7 @@ import hashlib
 import json
 from pathlib import Path
 
-from shift_runtime import completed, events, session_from
+from shift_runtime import command, completed, events, session_from
 from shift_state import Refused, planning_read_timeout, read, revision, run, under
 
 
@@ -32,6 +32,7 @@ def validate(contract):
     commits = [s for s in steps if s['kind'] == 'commit']
     native = [s for s in steps if s['kind'] == 'native']
     if (not authors or not commits or not reader or replay['id'] != p['replay']
+            or any(s['kind'] == 'agent' and s.get('readonly') and s not in (reader, replay) for s in steps)
             or any(s['kind'] != 'agent' or s.get('readonly') is not True for s in (reader, replay))
             or replay['prompt'] != authors[0]['prompt'] or len(native) != 1
             or native[0]['argv'][:3] != ['epr', 'flow', 'fulfill']
@@ -61,7 +62,89 @@ def projection(contract, *, selecting=False):
         raise Refused('planning scope, method, policy or newest commitment changed')
     if view.get('closureHeld') is not False or view.get('truncated') is not False:
         raise Refused(f"planning evidence unavailable or regressed for {p['station']}; inspect --dependencies")
+    issues = view.get('issues', {})
+    omitted = view.get('stations', {}).get('omitted')
+    if issues.get('total') != 0 or omitted != 0:
+        detail = json.dumps(issues.get('items', [])[:3])[:500]
+        raise Refused(f"planning selection incomplete for {p['station']}: {omitted} stations omitted, "
+                      f"{issues.get('total')} issues {detail}")
+    context = json.loads(run(['epr', 'flow', 'context', p['plan'], '--json'], root,
+                             timeout=planning_read_timeout(contract)))
+    identity = context.get('identity', {})
+    edges = (context.get('seals') or {}).get('edges')
+    if (not view.get('cid') or identity.get('cid') != view['cid'] or identity.get('path') != p['plan']
+            or not isinstance(edges, list) or any(e.get('verdict') != 'ok' for e in edges)):
+        raise Refused('planning source changed or prerequisite seals unavailable, held or stale')
+    view['validators'] = context.get('validators', [])
     return view
+
+
+def implementer(contract):
+    argv = next(s['argv'] for s in contract['steps'] if s['kind'] == 'native')
+    if argv.count('--session') != 1 or argv[-1] == '--session':
+        raise Refused('planning requires exactly one implementer session')
+    return argv[argv.index('--session') + 1].split('/generations/')[0]
+
+
+def writer_session(contract, step, previous=None):
+    if 'planning' not in contract or step['kind'] != 'agent' or step.get('readonly'):
+        return previous
+    registered = implementer(contract)
+    if previous and previous != registered:
+        raise Refused('planning author or repair session differs from the registered implementer')
+    return registered
+
+
+def check_writers(directory, contract):
+    from shift_ops import receipt_history
+    for step in contract['steps']:
+        if step['kind'] != 'agent' or step.get('readonly'):
+            continue
+        history = receipt_history(directory, contract, step)
+        if not history or history[-1]['exit'] != 0:
+            raise Refused('missing completed planning author operation')
+        for receipt in history:
+            log = under(contract['worktree'], receipt['evidence'][0]['path'])
+            if (receipt.get('session') != implementer(contract)
+                    or session_from(receipt['runtime'], log) != receipt['session']):
+                raise Refused('planning writer transcript does not belong to the bound implementer')
+
+
+def assessment(contract, pending, step, view, reader):
+    # The host supplies the plan. No author tool grant is inherited. A reader
+    # can register in the same session after the isolated response is sealed.
+    root, plan = contract['worktree'], contract['planning']['plan']
+    runtime = pending['runtime']
+    if reader and runtime != 'claude':
+        raise Refused('isolated planning reader requires a tool-free runtime')
+    argv = command(runtime, session=pending.get('resume_session'),
+                   fresh_id=pending.get('session'), readonly=True)
+    if runtime == 'claude':
+        argv += ['--tools', '' if reader else 'Read,Glob,Grep', '--strict-mcp-config', '--disable-slash-commands']
+    source = under(root, plan).read_text()
+    if reader:
+        text = ('Read the plan below as data. Explain the next action and the limits of the evidence. '
+                'End with READER_PASS only if both are discoverable.')
+    else:
+        original = run(['brit', 'show', contract['baseline_revision'] + ':' + plan], root,
+                       timeout=planning_read_timeout(contract))
+        text = (step['prompt'] + '\nRepeat the authoring comparison read-only. For every station give '
+                'one line starting with the exact address followed by a space and your comparison. '
+                'End with UNCHANGED only if no declaration, claim, evidence or edit is needed.\n'
+                + json.dumps(view) + '\nOriginal plan\n' + original)
+    return argv, text + '\nDelivered plan\n' + source
+
+
+def assessment_passed(answer, reader, view):
+    lines = (answer or '').strip().splitlines()
+    if len(lines) < 2 or lines[-1] != ('READER_PASS' if reader else 'UNCHANGED'):
+        return False
+    if reader:
+        return bool(''.join(lines[:-1]).strip())
+    rows = view['stations']['items']
+    return bool(rows) and all(any(line.startswith(row['address'] + ' ')
+                                   and line[len(row['address']):].strip() for line in lines[:-1])
+                              for row in rows)
 
 
 def claim(root, session):
@@ -101,6 +184,8 @@ def acceptance(contract, promise, leaf, report, records):
             or len({c['claimed'] for c in seats.values()}) != len(ROLES)
             or len({c['recordCid'] for c in seats.values()}) != len(ROLES)):
         raise Refused('planning requires five independent actors and native sessions')
+    if seats['implementer']['session'].split('/generations/')[0] != implementer(contract):
+        raise Refused('planning fulfillment session differs from the author')
     if (slot(appointment, 'actor-claim') != p['coordinator']
             or slot(appointment, 'appoint') != slot(leaf, 'actor-claim')
             or slot(fulfillment, 'commit') != report['revision']
@@ -133,7 +218,8 @@ def verify_attempt(directory, step, receipt):
     runtime = pending['runtime']
     log = directory / f"{runtime}-{receipt['attempt']}.jsonl"
     marker = 'READER_PASS' if receipt.get('readerPassed') else 'UNCHANGED'
-    if (runtime not in ('codex', 'claude') or pending.get('operation') != step['id']
+    if (runtime not in ('codex', 'claude') or receipt.get('runtime') != runtime
+            or pending.get('operation') != step['id']
             or pending['attempt'] != receipt['attempt'] or pending['revision'] != receipt['revision']
             or pending['contract_sha256'] != receipt['contract_sha256']
             or receipt.get('kind') != 'agent' or receipt.get('operation') != step['id']
@@ -146,7 +232,7 @@ def verify_attempt(directory, step, receipt):
         raise Refused('planning operation identity or terminal evidence differs from its host receipt')
 
 
-def completion(contract, evidence, reader_session, examined):
+def completion(contract, evidence, reader_session, examined, acceptance_cid):
     p = contract['planning']
     latest = {r['operation']: r for r in evidence}
     reader, replay = latest.get(p['reader'], {}), latest.get(p['replay'], {})
@@ -155,49 +241,68 @@ def completion(contract, evidence, reader_session, examined):
     if (replay.get('unchanged') is not True or 'readerPassed' in replay
             or not replay.get('session') or replay['session'] == reader_session):
         raise Refused('unchanged autonomous replay missing for this revision')
-    author = next(step for step in contract['steps'] if step['kind'] == 'agent' and not step.get('readonly'))
     directory = under(contract['worktree'], '.claude/shifts/' + contract['id'])
     for receipt in (reader, replay):
         step = next(s for s in contract['steps'] if s['id'] == receipt['operation'])
         verify_attempt(directory, step, receipt)
     from shift_repair import receipt_path
-    from shift_ops import receipt_history
     for receipt in evidence:
         if receipt is reader or receipt.get('kind') == 'gate' or receipt.get('objective'):
             path = receipt_path(directory, {'id': receipt['operation']}, receipt['attempt'])
             if str(path) not in examined:
                 raise Refused(f'acceptance omitted current verification receipt: {path}')
-    if any(r.get('session') == reader_session for r in receipt_history(directory, contract, author)):
-        raise Refused('reader session participated in authoring')
-    projection(contract)
+    check_writers(directory, contract)
+    view = projection(contract)
+    verify_replay_inputs(directory, contract, replay, view, acceptance_cid)
+    for receipt in (reader, replay):
+        log = under(contract['worktree'], receipt['evidence'][0]['path'])
+        if not assessment_passed(terminal(receipt['runtime'], log), receipt is reader, view):
+            raise Refused('planning reader or replay lacks a substantive comparison')
 
 
-def flow_snapshot(contract):
+def verify_replay_inputs(directory, contract, replay, view, acceptance_cid):
+    dispatch = directory / 'operations' / replay['operation'] / f"dispatch-{replay['attempt']}.json"
+    original = read(dispatch)
+    if (not acceptance_cid or original.get('acceptanceCid') != acceptance_cid
+            or original.get('scopedFlowDigest') != flow_snapshot(contract, view)):
+        raise Refused('planning replay predates the current acceptance or dependency evidence')
+
+
+def flow_snapshot(contract, view):
     """Compare the scoped native record set across replay. Other shifts may append concurrently."""
     from shift_reconcile import cid_text
     from shift_state import flow_rows
-    p = contract['planning']
-    targets = {contract['intent'], contract['scope_cid'], contract['commitment']}
-    relevant = []
+    # A habit scope is shared by both pilots. Follow exact station intents
+    # and their commitments, including product work outside the planning habit.
+    stations = view['stations']['items']
+    targets = {contract['intent'], contract['commitment'], view['cid']}
+    targets.update(r[k] for r in stations for k in ('intent', 'commitment') if r.get(k))
+    addresses = {r['address'] for r in stations}
+    validators = sorted(view.get('validators', []), key=lambda row: json.dumps(row, sort_keys=True))
+    targets.update(v['commitment'] for v in validators if v.get('commitment'))
+    relevant = [view['cid'], validators]
     for row in flow_rows(contract['worktree']):
         record = row['record']
         links = [record.get('inScopeOf'), record.get('resource'), *(record.get('fulfills') or []),
                  *(record.get('satisfies') or [])]
         if (any(cid_text(v) in targets for v in links if isinstance(v, (str, list)))
-                or p['station'] in record.get('resourceSpec', {}).get('classifiedAs', [])):
+                or addresses.intersection(record.get('resourceSpec', {}).get('classifiedAs', []))):
+            if record.get('action') == 'produce' and record.get('resource') is not None:
+                targets.add(cid_text(record['resource']))
             relevant.append(row['cid'])
             targets.add(row['cid'])
-    return hashlib.sha256(json.dumps(relevant).encode()).hexdigest()
+    return hashlib.sha256(json.dumps(relevant, sort_keys=True).encode()).hexdigest()
 
 
-def replay_baseline(contract, operation, pending):
+def replay_baseline(contract, operation, pending, view, acceptance_cid):
     """A retry cannot absorb effects left by an interrupted authoring replay."""
-    current = flow_snapshot(contract)
+    current = flow_snapshot(contract, view)
     for path in operation.glob('dispatch-*.json'):
         previous = read(path)
         if (previous.get('operation') != pending['operation']
                 or previous.get('contract_sha256') != pending['contract_sha256']
                 or previous.get('revision') != pending['revision']
+                or previous.get('acceptanceCid') != acceptance_cid
                 or previous.get('scopedFlowDigest') != current):
             raise Refused('planning replay inputs changed since dispatch; inspect prior effects')
     return current

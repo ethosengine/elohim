@@ -45,6 +45,21 @@ Given('the lens service plan records a storage gate pass and eleven checked clai
     ' S9',
   ]);
   assert.ok(text.includes('2026-06-27-lens-version-dag-epr-policy-dependency-design.md'));
+  const current = text
+    .split('## Original design and implementation record')[0]
+    .replace(/\s+/g, ' ');
+  for (const guard of [
+    'Keep all heads visible',
+    'SPECCED',
+    'still says Draft',
+    'lens_selections',
+    'lens_verdicts',
+    '`lenses.cid` to `entry_hash`',
+    '`dht_anchor_hash` to `action_hash`',
+    'before Wave-1 T7',
+  ]) {
+    assert.ok(current.includes(guard), guard);
+  }
 });
 
 When(
@@ -74,7 +89,7 @@ When(
         )
       ) as { scopeIssues: string[]; stations: LensRow[] };
       assert.deepEqual(report.scopeIssues, []);
-      assert.equal(report.stations.length, 4);
+      assert.equal(report.stations.length, 5);
       this.lensRows = Object.fromEntries(report.stations.map(row => [row.address, row]));
     } finally {
       rmSync(root, { recursive: true, force: true });
@@ -92,7 +107,7 @@ Then('the historical checks give no product station credit', function (this: Len
 Then(
   'conductor and storage checks can proceed while the version policy is unsettled',
   function (this: LensJourney) {
-    for (const name of ['Conductor', 'Storage']) {
+    for (const name of ['Conductor', 'Storage', 'PR5']) {
       assert.deepEqual(this.lensRows[product + '/' + name].waitingOn, []);
     }
   }

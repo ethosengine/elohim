@@ -73,6 +73,10 @@ fn chapters(root: &Path) -> BTreeMap<String, String> {
 }
 
 fn report(root: &Path, n: u8, success: bool) -> Value {
+    report_for(root, n, success, "saga-10-card-tells-truth")
+}
+
+fn report_for(root: &Path, n: u8, success: bool, concern: &str) -> Value {
     let passed = u8::from(success);
     let failed = 1 - passed;
     let status = if success { "passed" } else { "failed" };
@@ -81,7 +85,7 @@ fn report(root: &Path, n: u8, success: bool) -> Value {
         "profile":"alpha", "findings":[], "summary":{
             "scenarios":{"total":1,"skipped":0,"pending":0,"passed":passed,"failed":failed},
             "findings":{"total":0,"bySource":{},"byPillar":{}},
-            "byConcern":{"saga-10-card-tells-truth":{
+            "byConcern":{(concern):{
                 "passed":passed,"failed":failed,"pending":0,"scenarios":[{
                     "name":"fixture count","status":status,
                     "surface":"features/dataplane/resiliency-saga/10-card-tells-truth.feature"
@@ -222,7 +226,21 @@ fn live_corpus_saga_composition_preserves_commitments_and_tracks_regression() {
     project();
     let original = chapters(root);
     let cid = &original[&format!("{SAGA}/10-card-tells-truth.feature")];
-    assert_eq!(report(root, 1, true)["fulfilled_new"], 1);
+    let untouched = fs::read(root.join(LEDGER)).unwrap();
+    assert_eq!(
+        report_for(root, 0, true, "another-check")["fulfilled_new"],
+        0
+    );
+    assert_eq!(fs::read(root.join(LEDGER)).unwrap(), untouched);
+    // Before concern-aware reporting only the surface was recorded.
+    let feature = format!("{SAGA}/10-card-tells-truth.feature");
+    let body = fs::read_to_string(root.join(&feature)).unwrap();
+    write(root, &feature, &body.replace("@concern:", "@old:"));
+    assert_eq!(report(root, 0, true)["fulfilled_new"], 1);
+    let old = fs::read(root.join(LEDGER)).unwrap();
+    write(root, &feature, &body);
+    assert_eq!(report(root, 1, true)["refulfilled"], 1);
+    assert!(fs::read(root.join(LEDGER)).unwrap().starts_with(&old));
     let original_bytes = fs::read(root.join(LEDGER)).unwrap();
     for path in [
         PLAN,
@@ -254,4 +272,43 @@ fn live_corpus_saga_composition_preserves_commitments_and_tracks_regression() {
     assert_eq!(report(root, 3, true)["refulfilled"], 1);
     assert_consumers(root, cid, "recovered");
     assert_eq!(chapters(root), original);
+
+    // Isolate the one changing input after exercising the real graph.
+    // No other missing proof can mask a failed transition in this control.
+    let path = "elohim/elohim-storage/.epr-meta/dataplane-convergence.stations.md";
+    let text = fs::read_to_string(root.join(path))
+        .unwrap()
+        .replace("  After: Card-holders", "")
+        .replace("  After: Card-reconcile", "")
+        .replace("concern:saga-06-heads-converge, ", "")
+        .replace("concern:saga-09-projectors-carry, ", "");
+    write(root, path, &text);
+    fixture_command(root, &["add", path]);
+    fixture_command(root, &["commit", "-qm", "Isolate one proof"]);
+    let check = |held: bool| {
+        let page = flow(root, &["planning", "--on", PLAN, "--dependencies"]);
+        let row = |a: &str| {
+            page["stations"]["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|r| r["address"] == a)
+                .unwrap()
+        };
+        for a in [RECONCILE, RENDERED] {
+            assert_eq!(row(a)["closureHeld"], held, "{page}");
+        }
+        assert_eq!(row("planning-converges/Resiliency")["closureHeld"], false);
+    };
+    check(false);
+    report(root, 4, false);
+    check(true);
+    report(root, 5, true);
+    check(false);
+    // Two tags on one feature can disagree independently.
+    write(root, &feature, &format!("@concern:alternate\n{body}"));
+    report(root, 6, true);
+    report_for(root, 7, true, "alternate");
+    report_for(root, 8, false, "alternate");
+    check(false);
 }

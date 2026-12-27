@@ -1939,9 +1939,14 @@ fn run_fulfill_on(args: &[String]) -> FlowResult<ExitCode> {
         return Err(FlowError::Io(refusal));
     }
     let mut commits = Vec::new();
+    let mut defer_tick = false;
     let mut i = 0;
     while i < rest.len() {
         match rest[i].as_str() {
+            "--defer-planning-tick" if !defer_tick => {
+                defer_tick = true;
+                i += 1;
+            }
             "--commit" => {
                 let value = rest
                     .get(i + 1)
@@ -1982,8 +1987,9 @@ fn run_fulfill_on(args: &[String]) -> FlowResult<ExitCode> {
         as_ref: take_opt(&rest, "--as")?,
         session: resolve_session(take_opt(&rest, "--session")?),
     };
-    let outcome = fulfill::fulfill_on(
+    let outcome = fulfill::fulfill_with_projection(
         &opts.root,
+        defer_tick,
         &fulfill::FulfillOnRequest {
             on: &on,
             report: &report,
@@ -4022,7 +4028,7 @@ fn usage() -> String {
      | intend --withdraw <intent-cid> [--why <text>] [--as <actor>] [--measures PATH] [--json] [--root DIR]\n  \
      | intend --dismiss <intent-cid> --capsule <k=v>... [--as <actor>] [--measures PATH] [--json] [--root DIR]\n  \
      | fulfill <report.json> [--dry-run] [--surface-prefix genesis/a2o] [--json] [--root DIR]\n  \
-     | fulfill --on <commitment-cid|gap-id> --report <path> --status DONE|DONE_WITH_CONCERNS \
+     | fulfill --on <commitment-cid|gap-id> [--defer-planning-tick] --report <path> --status DONE|DONE_WITH_CONCERNS \
      [--commit <sha>]... [--as agent:<role>@<model>] [--session <id>] [--json] [--root DIR] \
      (NEEDS_CONTEXT|BLOCKED|HOLD are refused — record those as note --kind observation)\n  \
      | note --on <commitment-cid|gap-id|<habit>/<station>|path> \

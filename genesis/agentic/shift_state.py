@@ -351,6 +351,7 @@ def require_acceptance(contract, delivered):
         raise Refused('accepted evidence does not bind the exact delivered revision and intent')
     if 'planning' in contract:
         from shift_planning import acceptance
-        context = {**context, 'readerSession': acceptance(contract, promise, leaves[0], report, records),
+        context = {**context, 'acceptanceCid': next(cid for cid in decisions if cid not in superseded),
+                   'readerSession': acceptance(contract, promise, leaves[0], report, records),
                    'examined': {str(under(owner, entry['path'])) for entry in report['evidence']}}
     return context

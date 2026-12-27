@@ -256,7 +256,7 @@ def require_delivery_evidence(directory, contract, delivered, *, published=False
     evidence = [r for r in receipts(directory, contract)
                 if r['exit'] == 0 and r['revision'] == delivered and r['clean']]
     if 'planning' in contract:
-        shift_planning.completion(contract, evidence, context['readerSession'], context['examined'])
+        shift_planning.completion(contract, evidence, context['readerSession'], context['examined'], context['acceptanceCid'])
     projects = {r.get('project') for r in evidence if r['kind'] == 'gate'}
     if not set(contract['verification']) <= projects:
         raise Refused('required gate receipts missing for exact delivered revision')
@@ -321,7 +321,7 @@ def host_argv(directory, contract, state, step):
     if kind == 'measure' and step.get('objective') is True:
         return ['sh', '-c', contract['objective']['measure']['run']]
     if kind == 'native':
-        return native_argv(step, revision(root))
+        return native_argv(step, revision(root), planning='planning' in contract)
     if kind == 'commit':
         paths = scoped_changes(contract)
         if not paths:
@@ -910,24 +910,34 @@ def execute(directory, step_id):
     planning = contract.get('planning', {})
     replay = step_id == planning.get('replay')
     reader = step_id == planning.get('reader')
-    if planning and (step['kind'] == 'native' or replay or step['kind'] == 'commit'):
-        shift_planning.projection(contract)
+    if planning and (step['kind'] in {'native', 'commit'} or reader or replay):
+        view = shift_planning.projection(contract)
+        if step['kind'] == 'native':
+            shift_planning.check_writers(directory, contract)
+            if not is_clean or before != pending['revision']:
+                raise Refused('planning fulfillment requires the clean verified revision')
         authority(directory, contract, state)
+    if planning and step['kind'] == 'commit' and is_clean and before == pending['revision'] == contract['baseline_revision']:
+        # The author may have found the source already reconciled. No mutation
+        # is dispatched, so an interruption before save can safely recheck HEAD.
+        if not scoped_changes(contract):
+            save_receipt(operation, {**pending, 'kind': 'commit', 'clean': True, 'exit': 0,
+                                     'unchanged': True, 'started': pending['prepared_at'],
+                                     'finished': time.time(), 'evidence': []})
+            return
     if replay:
-        require_acceptance(contract, before)
+        acceptance_cid = require_acceptance(contract, before)['acceptanceCid']
         if not is_clean or before != pending['revision']:
             raise Refused('planning replay needs the unchanged clean revision')
-        ledger = shift_planning.replay_baseline(contract, operation, pending)
+        ledger = shift_planning.replay_baseline(contract, operation, pending, view, acceptance_cid)
         authority(directory, contract, state)
-    if step['kind'] == 'agent':
+    if reader or replay:
+        argv, text = shift_planning.assessment(contract, pending, step, view, reader)
+    elif step['kind'] == 'agent':
         argv = command(pending['runtime'], session=pending.get('resume_session'),
                        fresh_id=pending.get('session'), tools=contract['allowed_tools'],
                        readonly=step.get('readonly', False))
-        text = step['prompt'] if reader else prompt(contract, step, directory)
-        if reader:
-            text += '\nRead only the supplied plan. Give the next action and evidence limits. End with READER_PASS only if both are discoverable.'
-        if replay:
-            text += '\nRun the same procedure read-only. End with UNCHANGED only if no declaration, edit, claim or evidence is needed.'
+        text = prompt(contract, step, directory)
         if pending.get('repair_for'):
             text += '\n\nFrozen repair instruction: ' + contract['repair']['prompt']
             text += '\nInspect this failed verification receipt and its raw evidence: ' + json.dumps(pending['repair_for'])
@@ -943,6 +953,7 @@ def execute(directory, step_id):
     }
     if replay:
         dispatch['scopedFlowDigest'] = ledger
+        dispatch['acceptanceCid'] = acceptance_cid
     dispatch_path = operation / f"dispatch-{pending['attempt']}.json"
     atomic(dispatch_path, dispatch, exclusive=True)
     relay = note_relay_dir(operation, pending['attempt'])
@@ -985,6 +996,7 @@ def execute(directory, step_id):
     if lease_expired:
         result['refusal'] = 'operation lease expired before completion'
     if step['kind'] == 'agent':
+        result['runtime'] = pending['runtime']
         # Only this attempt's own drain runs requests and names every refusal beside them. Draining
         # an earlier relay runs nothing and carries its requests and outcomes into this receipt;
         # what an earlier attempt was refused for counts against that attempt. A request found
@@ -1006,13 +1018,15 @@ def execute(directory, step_id):
             result.update(exit=125, refusal=refusal)
         elif refusal:
             result['refusal'] = '; '.join(filter(None, [result.get('refusal'), refusal]))
+    if planning and step['kind'] == 'agent' and not step.get('readonly') and session != shift_planning.implementer(contract):
+        result.update(exit=125, refusal='planning author did not resume the bound session')
     if (reader or replay) and result['exit'] == 0:
         result['evidence'].append({'path': str(dispatch_path.relative_to(contract['worktree'])),
                                    'sha256': digest(dispatch_path)})
         answer = shift_planning.terminal(pending['runtime'], operation / pending['log'])
         marker = 'UNCHANGED' if replay else 'READER_PASS'
-        if (not result['clean'] or not session or not answer or answer.strip().splitlines()[-1:] != [marker]
-                or (replay and ledger != shift_planning.flow_snapshot(contract))):
+        if (not result['clean'] or not session or not shift_planning.assessment_passed(answer, reader, view)
+                or (replay and ledger != shift_planning.flow_snapshot(contract, view))):
             result.update(exit=125, refusal=f'planning {step_id} lacks clean {marker} evidence')
         else:
             result['unchanged' if replay else 'readerPassed'] = True
@@ -1074,6 +1088,7 @@ def prepare(directory, contract, state, step):
     operation.mkdir(parents=True, exist_ok=True)
     pending_file = operation / 'pending.json'
     prior = read(pending_file) if pending_file.exists() else None
+    runtime = 'claude' if step['id'] == contract.get('planning', {}).get('reader') else state['runtime']
     session = None
     attempt = 1
     if prior:
@@ -1083,7 +1098,7 @@ def prepare(directory, contract, state, step):
         if not (operation / f"dispatch-{prior['attempt']}.json").exists():
             # Preparation is not dispatch. A controller can die before a worker ever
             # reaches Popen; do not resume a Claude UUID that was only reserved locally.
-            if prior['runtime'] == state['runtime']:
+            if prior['runtime'] == runtime:
                 if prior.get('repair_for') != repair_target:
                     raise Refused('pending repair identity differs from selected edge')
                 if prior['attempt'] > 1:
@@ -1115,12 +1130,12 @@ def prepare(directory, contract, state, step):
             raise Refused('operation reconciled; select the next operation without dispatching it again')
         if step['kind'] == 'agent':
             previous_session = reconcile_operation(directory, contract, step, state)
-            if prior['runtime'] == state['runtime']:
+            if prior['runtime'] == runtime:
                 session = previous_session
         # Cross-runtime recovery deliberately starts a fresh conversation, same evidence.
     if attempt > 1:
         retry_budget(contract, attempt)
-    runtime = state['runtime']
+    session = shift_planning.writer_session(contract, step, session)
     pending = {
         'operation': step['id'], 'contract_sha256': digest(directory / 'contract.json'),
         'attempt': attempt, 'runtime': runtime, 'resume_session': session,
