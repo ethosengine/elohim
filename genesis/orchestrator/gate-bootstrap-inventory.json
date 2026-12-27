@@ -135,7 +135,7 @@
     },
     "genesis/orchestrator/enrich-sample.mjs": {
       "mode": "100644",
-      "sha256": "81fdb3721a67c5d901f35e4664450600d70e8cb751c10953091b9c34d792daf8",
+      "sha256": "0539f690f60599b5d94f23c6e5e4d1cb7e1789afa5b5f81d6a5407d89a48db70",
       "site": "relative runtime import from the shared gate bootstrap"
     },
     "genesis/orchestrator/submodule-source.mjs": {
