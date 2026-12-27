@@ -211,6 +211,8 @@ export async function runLandingReexec({ candidates, landed, root, result, targe
   delete sampleEnv.GATE_REEXEC_CANDIDATES;
   // A push hook pins Git to the landing checkout. Let the detached sample discover its own.
   for (const key of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_PREFIX']) delete sampleEnv[key];
+  // The push's native fence answer is about the pushing checkout, and its file is gone by now.
+  for (const key of ['GATE_FENCE_ANSWER', 'GATE_FENCE_ANSWER_SHA256']) delete sampleEnv[key];
   // Older landing workers replace both session inputs with the lease owner's.
   if (/^pre-push-\d+-\d+-\d+$/.test(sampleEnv.ELOHIM_SESSION_ID ?? '')) {
     return say('not-comparable', `${candidate.project}: not comparable (landing worker replaced caller session)`);

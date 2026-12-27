@@ -376,9 +376,13 @@ printf '%s\n' '{"fingerprints":[{"step":"build","fingerprint":"fixture-fingerpri
         ...gateEnv, ...session, EPR_BIN: 'fixture-epr', GATE_REEXEC: 'on',
         GIT_DIR: join(root, '.git'), GIT_WORK_TREE: root,
         GIT_INDEX_FILE: join(root, '.git', 'index'), GIT_PREFIX: 'hook/',
+        GATE_FENCE_ANSWER: '/gone/fence-answer.json', GATE_FENCE_ANSWER_SHA256: 'f'.repeat(64),
       },
       spawn,
-      sample: (options, deps) => runEnrichSample(options, { ...deps, spawn }),
+      sample: (options, deps) => {
+        assert.deepEqual(Object.keys(deps.env).filter(key => key.startsWith('GATE_FENCE_ANSWER')), []);
+        return runEnrichSample(options, { ...deps, spawn });
+      },
       write: text => lines.push(text),
     });
   };

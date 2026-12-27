@@ -3324,7 +3324,7 @@ function gradeFixture(t, { sources = ['fixture/**'], cargo = null, name = 'fixtu
     grade = 'shadow', fence = 'off', evidence = 'off', budget = null, changed = ['fixture/test.rs'],
     local = [], siblings = [], ci = null, flowLog = '', flowError = null, gateExit = 0, modes = {},
     env = {}, acceptEvidence = false, detachedSpawn, verifyJenkinsExecution, fenceInventoryAt,
-    onSpawn = () => {}, afterRun = null, stopped = null, replaced = false, selected = null, unanswered = false, unnamed = null,
+    onSpawn = () => {}, afterRun = null, stopped = null, replaced = false, selected = null, unanswered = false, unnamed = null, arriving = [],
   } = {}) => {
     const calls = [];
     const rows = [];
@@ -3353,7 +3353,9 @@ function gradeFixture(t, { sources = ['fixture/**'], cargo = null, name = 'fixtu
       if (command === buildRef && args[2] === 'signer') return ok(JSON.stringify({ agentId: self }));
       if (command === buildRef && args[3] === 'find') {
         const key = args[args.indexOf('--inputs-hash') + 1];
-        return ok(JSON.stringify(local.map(row => ({
+        // `arriving`: rows that only a read after the first one finds.
+        const later = calls.filter(call => call.command === buildRef && call.args[3] === 'find').length > 1;
+        return ok(JSON.stringify([...local, ...(later ? arriving : [])].map(row => ({
           commit: row.commit ?? current,
           attestation: { epoch: 3, scheme: 0, key: [237, 1], sig: [146], commit: current, agentId: self, inputsHash: key, builtAt: '2026-11-25T00:00:00Z', outputCid, ...row },
         }))));
@@ -3712,6 +3714,10 @@ test('fence-scope follows the destination, installed reader, machinery and sibli
     assert.match(read.fenceLines[0], why, name);
   }
   assert.match(beside([], [{ success: true }, { success: false }]).fenceLines[0], /would refuse: no uncontested sibling green$/);
+  // An older red that only the read just before the reuse found leaves the own green standing, and refuses here.
+  const arrived = run({ ...scene, fence: 'shadow', local: [{ success: true }], arriving: [{ success: false, builtAt: '2026-11-24T00:00:00Z' }] });
+  assert.equal(arrived.reused, true, 'live reads only a newer red there');
+  assert.match(arrived.fenceLines[0], /would refuse: ordinary reuse checks failed$/);
   // Live runs the gate when it accepts the own green and then refuses it, whatever a sibling holds. So does the reading.
   const late = run({ ...scene, fence: 'shadow', local: [{ success: true, outputCid: [] }] });
   assert.deepEqual([late.reused, late.gateRuns], [false, 1]);

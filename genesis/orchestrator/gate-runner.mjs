@@ -280,7 +280,7 @@ export function nodeVersionNote(material, root = ROOT) {
  * nothing.
  */
 export function decideReuse(project, evidence, reuseContext, {
-  root = ROOT, env = process.env, spawn = spawnSync, observe = null,
+  root = ROOT, env = process.env, spawn = spawnSync, observe = null, observeRows = null,
   carryAdmit = carryAdmitMode(env), admitSibling = null, admitOwn = null, expectDerivation = null,
 } = {}) {
   let candidates = [];
@@ -324,6 +324,10 @@ export function decideReuse(project, evidence, reuseContext, {
   const fresh = findEvidence(project, evidence.key, { buildRefBin: evidence.buildRefBin, root, spawn, warn: () => {} });
   if (fresh.error) return { reuse: false, why: `rows unreadable just before reuse (${fresh.error})` };
   if (fresh.unverifiable.length > 0) return { reuse: false, why: 'an unverifiable note arrived under this step' };
+  // The fence shadow judges the sibling's row against these rows, the last ones read here. A copy, as above.
+  if (observeRows) {
+    try { observeRows([...fresh.rows]); } catch { /* a shadow is never a red */ }
+  }
   const at = Date.parse(decision.row.attestation?.builtAt || 0);
   if (fresh.rows.some(row => row.attestation?.success === false && Date.parse(row.attestation?.builtAt || 0) > at)) {
     return { reuse: false, why: 'a newer local red for this closure arrived' };
@@ -2700,6 +2704,7 @@ export function runProject(project, printOnly, namesOnly, {
   };
   let peerReader;
   let siblingRows = [];
+  let freshRows = null;
   const observeReader = (command, args, options) => {
     if (args[0] === 'peer' && args[1] === 'verdicts') peerReader = command;
     return spawn(command, args, options);
@@ -2710,6 +2715,7 @@ export function runProject(project, printOnly, namesOnly, {
       siblingRows = read.candidates;
       if (gradeOn || fenceScopeOn) observedSiblings = read;
     },
+    observeRows: fenceScopeOn ? rows => { freshRows = rows; } : null,
   });
   // A green row whose signed note says red. Anyone who relays the row can sign such a note, so this
   // is a warning that names the signing key, not proof. It changes nothing above: whether it vetoes
@@ -2795,9 +2801,10 @@ export function runProject(project, printOnly, namesOnly, {
       // The question is about the sibling's row. An own green the live decision reused says nothing of that
       // row, so the greens here are left out; a local red stays and refuses. An own green live did not
       // reuse stays too: where live refused it last, live runs the gate whatever the sibling holds.
+      // A red that only the read just before the reuse found counts as well: both reads are asked.
       const ownStands = decision.reuse && decision.independence !== 'sibling';
       const aboutSibling = ownStands
-        ? { ...evidence, rows: evidence.rows.filter(own => own.attestation?.success !== true) } : evidence;
+        ? { ...evidence, rows: [...evidence.rows, ...(freshRows ?? [])].filter(own => own.attestation?.success !== true) } : evidence;
       // One private recipe state and one private selection budget around every read the rule makes: a
       // cut or filtered answer in here is then never one a later gate's live decision finds.
       const result = withPrivateRecipeState(versionLost => withPrivateSelectBudget(() => pushFenceReading({
