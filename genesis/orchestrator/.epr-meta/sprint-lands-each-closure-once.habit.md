@@ -23,6 +23,8 @@ retire-when: >
   dataplane in a collective space (S2), so this repo-local queue adds no information; or it retires
   together with push-delivers-within-budget.
 ---
+DELTA 2026-12-27 (status unchanged). The steward moved the timing out of station F3: "the habits can come in and establish themselves naturally through dogfooding in service of other deliverables". This habit now watches it: over the next ten live landings that real work asks for, `dev-integration` is held under 120 s in nine of ten, and the first landing during a real forge outage is recorded here. None is made for the count.
+
 DELTA 2026-12-27 (RED preserved, F3-ready-off): accepted. Two devices landed twice in a row on a throwaway ref with every landing command cut off from the network, and refused a changed judge, an ended grant and a missing pass. A stop from each device held for more than ten minutes. Live landing stays off, and no real forge was pushed to in that trial. The lander's own tests now hold at a load of about 23, three runs of three; before, the test of a failing renewal failed in 3 of 4.
 
 DELTA 2026-12-25 (RED preserved, F4-ask-unattended): built and tested on fixtures only: `carry-watch` runs a gate that a live grant covers with no session asked, by the steward's ruling of 2026-12-25, and stops the gate when the grant ends or a halt or revocation is read, and publishes nothing then. A live run in which a sibling carries a hand-over's gate with no session told is still owed.

@@ -1,7 +1,7 @@
 ---
 epr-stations-version: 1
 habit: sprint-lands-each-closure-once
-version: 14
+version: 15
 ---
 
 - **C** — brit signs `DerivationRecord` bodies and its notes carry them; a brit push keeps the fast-forward check under an explicit lease
@@ -20,8 +20,9 @@ version: 14
 
   After: F3-ready-off
 
-  Verify: a landing with the forge unreachable; the partition interleaving of design §8; mirror
-  catch-up as a fast-forward; hold p90 under 120 s over ten landings.
+  Verify: one live landing of a backlog document on dev between two devices, asked for by real work, and the forge brought to the same
+  commit as a fast-forward; and on the release that lands it, in a throwaway repository, a landing with the forge unreachable, the
+  partition interleaving of design §8 and a run that dies during the move.
 
 - **F4-probe** — one landing where another seat or another device pays one long gate with no new wire kind, and the lander reuses its verdict
 

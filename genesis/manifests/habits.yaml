@@ -2951,9 +2951,9 @@ habits:
       - "over >= 10 pushes, from the device's flow store dev-landing@1 rows and berth's hold fold: hold p50/p90 vs 233/3,321 s; Σ regated_s on landed_as=moved vs Σ gate seconds saved on landed_as=ff; chain_len p90; duplicate gated closures = 0, duplicate claims = 0, >= 2 intents per Jenkins wave (unwired until S6)"
     evidence: >
       DELTA 2026-12-27 (RED preserved, F3-ready-off): accepted. Two devices landed twice in a row on a throwaway ref with every landing command cut off from the network, and refused a changed judge, an ended grant and a missing pass. A stop from each device held for more than ten minutes. Live landing stays off, and no real forge was pushed to in that trial. The lander's own tests now hold at a load of about 23, three runs of three; before, the test of a failing renewal failed in 3 of 4.
-    evidence-fingerprint: sha256:2f70196b791e7026
-    evidence-bytes: 152213
-    evidence-entries: 209
+    evidence-fingerprint: sha256:05bca85295521681
+    evidence-bytes: 152645
+    evidence-entries: 210
     refs:
       - "spec: genesis/docs/superpowers/specs/2026-10-27-steward-space-landing-plane-design.md (§2 Arm A slices A0-A13; §3 this habit and the WIP fence)"
       - "upstream of: genesis/orchestrator/.epr-meta/push-delivers-within-budget.habit.md (active red; A9/A10 move its measured ratio)"
