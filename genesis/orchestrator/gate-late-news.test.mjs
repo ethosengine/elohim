@@ -205,6 +205,12 @@ test('a signer that is contested after the reuse withdraws its green though its 
     signs(other, { answer: 'unbound-signer' });
     assert.deepEqual(words(other.judge()), [['basis withdrawn', 'withdrawn', A, true]]);
   }
+  // Another signer's note on the same record says nothing about the one that the reuse stood on.
+  const replaced = rested();
+  changed(replaced);
+  signs(replaced, own, { signedBuild: { note: 'bafyreiother', signer: `ed01${'ef'.repeat(32)}`, signerRead: own } });
+  assert.deepEqual(words(replaced.judge()), []);
+  assert.match(replaced.show()[0], /unknown whether .*the signed note is not on the record/);
   // A basis without a signer is not asked about.
   const plain = device(t);
   plain.add(verdict(GREEN));
@@ -292,6 +298,10 @@ test('a fetch brings dev and nothing else, and a record is kept when Git cannot 
     '--no-tags', '--no-recurse-submodules', '--no-write-fetch-head', 'origin', '+refs/heads/dev:refs/remotes/origin/dev']);
   judged(false);
   assert.deepEqual(fx.records(), []);
+  // A commit that is not here is no answer about dev.
+  fx.record('unknown', { commit: 'e'.repeat(40), landed: false, ageMs: 2 * DAY });
+  judged(false);
+  assert.deepEqual(fx.records(), ['unknown']);
 });
 
 test('an old push record goes only when a fetch has shown that dev lacks its commit', t => {
@@ -358,6 +368,35 @@ test('the newest basis is the one that was written last, whatever a clock said, 
   fx.record('pre-push-20261226T110000000000000Z-1', basis(X, 1));
   fx.record('pre-push-20261226T100000000000000Z-9', basis(old, 9e9));
   assert.deepEqual([fx.judge().conflicts, fx.read().bases.map(entry => entry.basis.closure)], [[], [old, X]]);
+});
+
+test('of two landed bases the one nearest to the tip of dev is judged, whatever the clock and the order in the log', t => {
+  const fx = device(t), old = '3'.repeat(64), commits = [fx.commit(), fx.commit()];
+  fx.git('push', '-q', 'origin', 'HEAD:dev');
+  fx.git('fetch', '-q', 'origin');
+  const bases = [old, X].map((closure, n) => fx.basis({ closure, commit: commits[n], row: facts({ closure }) }));
+  fx.add(verdict(GREEN), verdict(facts({ closure: old })), verdict(facts({ closure: old, device: B, success: false })), ...bases.toReversed().map(basisLine));
+  assert.deepEqual(words(fx.judge()), []);
+  // One whose commit is not here does not hide the order of the others.
+  fx.add(basisLine(fx.basis({ project: 'epr', commit: 'e'.repeat(40), row: facts({ project: 'epr' }) })));
+  assert.deepEqual(words(fx.judge()), []);
+});
+
+test('a push that is taken in late does not hide the basis of a push that landed on it', t => {
+  const fx = device(t), old = '3'.repeat(64);
+  fx.add(verdict(GREEN), verdict(facts({ closure: old })));
+  const first = fx.commit(), second = fx.commit();
+  fx.record('run-1', { commit: first, landed: false, bases: [fx.basis({ commit: first, closure: old, row: facts({ closure: old }) })] });
+  fx.record('run-2', { commit: second });
+  // The forge has both. origin/dev here is still the old one.
+  fx.git('push', '-q', join(fx.dir, 'forge.git'), 'HEAD:dev');
+  fx.judge();
+  assert.deepEqual([fx.records(), fx.read().bases.map(({ basis }) => basis.closure)], [['run-1'], [X]]);
+  fx.git('fetch', '-q', 'origin');
+  fx.judge();
+  assert.deepEqual([fx.records(), fx.read().bases.map(({ basis }) => basis.closure)], [[], [X, old]]);
+  fx.add(verdict(RED));
+  assert.deepEqual(words(fx.judge()), [['contradicted', 'red', B, true]]);
 });
 
 test('200 old bases and a changed roster: admission is read once, one basis a project is judged, and none is read again', t => {
@@ -508,7 +547,7 @@ async function start(fx, { outcome = 'green', closure = X, green = null, busy = 
     root: fx.root, env, say, busy: () => busy, green: async project => { asked.push(project); return green; },
     sample: sample ?? (async options => { runs.push(options); during(); return { outcome, closure, reason: null, logPath: 'log' }; }),
   });
-  judge({ root: fx.root, env, say, afterRun: true });
+  judge({ root: fx.root, env, say });
   return { runs, asked, marked };
 }
 /** The answers. The note that a run begins with is none. */
@@ -568,6 +607,7 @@ test('a red under the key that the tip really has is reported and marked with th
   const sample = (options, { env }) => runEnrichSample(options, { env, sleep: async () => {}, spawn: (command, args, more) => {
     spawned.push([command, ...args]);
     if (command === 'pgrep') return { status: 1 };
+    if (args.at(-1) === 'HEAD') return { status: 0, stdout: `${fx.base}\n` };
     if (args.includes('ls-tree')) return { status: 0, stdout: `160000 commit ${'d'.repeat(40)}\t${args.at(-1)}\n` };
     if (command === 'nice') {
       writeFileSync(more.env.GATE_SAMPLE_RESULT, JSON.stringify({ v: 1, project: 'eprfs', commit: fx.base, closure: Y, executed: true, status: 1, signal: null, recordable: true }));
@@ -631,33 +671,49 @@ test('a busy device runs nothing and still owes; after three runs that could not
   assert.match(fx.show()[0], /; no run is owed$/);
 });
 
-test('a red late run closes its closure before any judge has read its marks', async t => {
-  const fx = contradicted(t, RED), on = { ...fx.env, GATE_CONFLICTS: 'on' }, key = conflictKey('red', RED), marking = join(fx.landing, 'late-news.marking');
-  const reused = () => conflictGuard({ mode: 'on', closure: Y, state: readState(fx.landing), readLog: fx.read }).against([]) === null;
+test('a red late run closes its closure for a push that is already waiting', async t => {
+  const fx = contradicted(t, RED);
+  const guard = conflictGuard({ mode: 'on', closure: Y, readState: () => readState(fx.landing), readLog: fx.read });
+  assert.equal(guard.against([]), null);
+  await start(fx, { outcome: 'red', closure: Y });
+  assert.match(guard.against([]), /^the last mark of a conflict under this closure is red/);
+  writeFileSync(join(fx.landing, 'late-news.json'), '{');
+  assert.match(guard.against([]), /^the last mark of a conflict under this closure is red/, 'the log knows it without the state');
+});
+
+test('a run follows only a judge that has done its work', async t => {
+  const fx = contradicted(t, RED);
+  writeFileSync(join(fx.dir, 'pgrep'), `#!/bin/sh\n: > ${fx.at('looked')}\nexit 1\n`, { mode: 0o755 });
+  const late = () => cli(fx, 'run', { GATE_CONFLICTS: 'on', PATH: `${fx.dir}:${fx.env.PATH}`, GATE_ENRICH_SAMPLE_TIMEOUT_SECONDS: '1' });
+  // A judge that cannot write its state, and one whose lock another start keeps.
   fx.judge();
-  assert.deepEqual([readState(fx.landing).closed, reused()], [{}, true]);
-  // A judge that read the log before the run ended, and is slow to ask who is admitted.
-  writeFileSync(fx.roster, '2\n');
-  writeFileSync(fx.at('hold'), '');
-  const slow = cli(fx, 'judge');
-  await until(() => existsSync(fx.at('held')));
-  // The run's own epr is not held.
-  mkdirSync(fx.at('store2/bafyr'), { recursive: true });
-  writeFileSync(fx.at('store2/current.json'), JSON.stringify({ cid: 'bafyr' }));
-  writeFileSync(fx.at('store2/bafyr/epr'), readFileSync(fx.at('store/bafyr/epr'), 'utf8').replaceAll("at('hold')", "at('never')"), { mode: 0o755 });
-  await run({ root: fx.root, env: { ...on, EPR_STORE: fx.at('store2') }, say: () => {}, busy: () => null, green: async () => null, sample: async () => ({ outcome: 'red', closure: Y, logPath: 'log' }) });
-  assert.deepEqual(marks(fx), [[key, 'red', Y, fx.base]]);
-  assert.equal(reused(), false, 'the state is from before the run');
-  rmSync(fx.at('hold'));
-  await slow;
-  assert.equal(reused(), false, 'the slow judge has not read the marks');
-  assert.deepEqual(JSON.parse(readFileSync(join(fx.landing, 'late-news.json'), 'utf8')).closed, {});
-  // A run that was killed here has left it so. Only the judge that follows a run ends it.
-  await cli(fx, 'judge');
-  assert.equal(existsSync(marking), true);
-  const next = await cli(fx, 'run', { GATE_CONFLICTS: 'on' });
-  assert.equal(next.out.match(/judged: /g).length, 2, next.out);
-  assert.deepEqual([existsSync(marking), readState(fx.landing).closed, reused()], [false, { [Y]: [key] }, false]);
+  for (const lock of ['late-news.lock', 'late-news-run.lock']) writeFileSync(join(fx.landing, lock), '');
+  chmodSync(fx.landing, 0o555);
+  const failed = await late();
+  chmodSync(fx.landing, 0o755);
+  assert.match(failed.out, /stopped: EACCES/);
+  const other = spawn('flock', [join(fx.landing, 'late-news.lock'), 'sleep', '60'], { stdio: 'ignore', detached: true });
+  t.after(() => { try { process.kill(-other.pid, 'SIGKILL'); } catch { /* gone */ } });
+  await until(() => spawnSync('flock', ['-n', join(fx.landing, 'late-news.lock'), 'true']).status !== 0);
+  const taken = await late();
+  assert.match(taken.out, /another start is at work/);
+  assert.equal(existsSync(fx.at('looked')), false, 'no run was begun');
+  process.kill(-other.pid, 'SIGKILL');
+  await late();
+  assert.equal(existsSync(fx.at('looked')), true);
+});
+
+test('a run whose answer cannot be written is made three times and not more', async t => {
+  const fx = contradicted(t, RED, facts({ device: B, success: false, seconds: 41 }));
+  let runs = 0;
+  for (let at = 0; at < 5; at += 1) {
+    runs += (await start(fx, { during: () => writeFileSync(fx.at('fails'), '') })).runs.length;
+    rmSync(fx.at('fails'), { force: true });
+  }
+  assert.equal(runs, 3);
+  assert.equal(marks(fx).length, 0);
+  fx.judge();
+  assert.deepEqual(readState(fx.landing).conflicts.map(({ owed }) => owed), [false, false], 'and none of its conflicts is owed another');
 });
 
 test('a gate whose answer cannot be written is not run, at any start', async t => {

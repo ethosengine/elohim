@@ -68,6 +68,7 @@ import {
   stepFingerprints,
   deviceEprRow,
 } from './gate-evidence.mjs';
+import { conflictKey } from './gate-conflicts.mjs';
 import { DEVICE_EPR_MARKER } from './gate-input-audit.mjs';
 
 /**
@@ -4698,6 +4699,19 @@ test('a red that kept an earlier green never crosses the stored green\'s note', 
   // Even a caller that handed the stored green on could not put it beside a red.
   const forged = recordAndCross({ success: false, stored, forge: kept => ({ ...kept, stdout: GATE_NOTE_CID, builtAt: stored.builtAt, buildNote: stored }) });
   assert.equal(crossedNote(forged.crossed), null);
+});
+
+test('two failed runs that kept the same green are two conflicts', t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-27T01:00:00Z') });
+  const key = () => {
+    const { crossed } = recordAndCross({ success: false, stored: { ...viewOf(GATE_NOTE) } });
+    return conflictKey('red', { record: { classifiedAs: ['run:observation', '.', 'measure:gate-verdict@1', 'reason:verdict',
+      ...crossed.flatMap((arg, at) => (arg === '--env' ? [`env:${crossed[at + 1]}`] : []))] } });
+  };
+  const first = key();
+  assert.match(first, /^[0-9a-f]{64}$/);
+  t.mock.timers.tick(60_000);
+  assert.notEqual(key(), first);
 });
 
 test('a note that is unverified, unbound to its commit or undated leaves the row as it was', () => {

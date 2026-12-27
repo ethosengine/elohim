@@ -31,12 +31,12 @@ export const MARK_OUTCOMES = Object.freeze(['green', 'red', 'superseded', 'not-c
 const EXECUTED = ['green', 'red'];
 /** The outcome a mark whose fields cannot be read is given here. Never written, and only a later green ends it. */
 const MALFORMED = 'malformed';
-/** After this many runs that could not be compared, no more are owed. */
+/** After this many runs without an answer, no more are owed. */
 const COMPARE_TRIES = 3;
 
 const DIGEST = /^[0-9a-f]{64}$/;
 const COMMIT = /^([0-9a-f]{40}|[0-9a-f]{64})$/;
-/** What a mark is about: a conflict key, or the CID of a basis note (outcome `unknown`) or of a malformed mark. */
+/** What a mark is about: a conflict key, or the CID of a basis note (only `unknown`) or of a malformed mark. */
 const MARKED = /^([0-9a-f]{64}|baf[a-z2-7]{20,})$/;
 // The native reader cuts a longer text of another device to this many characters (peer.rs, `bounded`).
 const TEXT_LIMIT = 240;
@@ -244,39 +244,44 @@ export function mayReuse({ marks, unread }, closure, keys) {
 
 /**
  * What the conflicts say about one gate with the key `closure`. `rows` are the rows of `epr peer verdicts`
- * for it, and `state` is the copy that late news left. The marks are read from the log, once, only where
- * that copy is missing or something may speak against this closure: a log takes seconds to read.
+ * for it, `readState` gives the copy that late news left, or null, and `readLog` the marks and verdicts of the
+ * flow log. Both are read again at each question, because a late run may write while a push waits.
+ * A red counts from wherever it is known: the native reader leaves out this device's own and those of a device
+ * that has been withdrawn since.
  *   against(rows)  why this closure may not be reused, naming the record and the conflict, or null
  *   open(rows)     the keys that a run of this closure answers. Asked before the run, so that a record
  *                  which comes during it stays open.
  */
-export function conflictGuard({ mode, closure, state, readLog, say }) {
-  const noted = (state?.conflicts ?? []).filter(conflict => conflict?.closure === closure);
-  let log = null;
-  const marks = found => {
-    if (found.length || noted.length || !state?.closed || Object.hasOwn(state.closed, closure)) log ??= readLog();
-    return log;
+export function conflictGuard({ mode, closure, readState, readLog, say }) {
+  const known = rows => {
+    const log = readLog(), all = [...rows, ...log.verdicts.filter(row => row.closure === closure)];
+    return { log, all, reds: conflictsIn(all), noted: (readState()?.conflicts ?? []).filter(conflict => conflict?.closure === closure) };
   };
   return {
     mode, say,
     against(rows) {
-      const found = conflictsIn(rows);
-      if (!marks(found)) return null;
-      const { reuse, key, why } = mayReuse(log, closure, found.map(conflict => conflict.key));
+      const { log, all, reds, noted } = known(rows);
+      // A withdrawn device speaks against its own green only, and the native reader no longer returns that one.
+      const { reuse, key, why } = mayReuse(log, closure, [...reds, ...noted.filter(({ kind }) => kind !== 'withdrawn')].map(conflict => conflict.key));
       if (reuse) return null;
-      const row = key && [...rows, ...log.verdicts].find(one => one.closure === closure && CONFLICT_KINDS.some(kind => conflictKey(kind, one) === key));
+      const row = key && all.find(one => CONFLICT_KINDS.some(kind => conflictKey(kind, one) === key));
       return `${why}${row ? `; the record is of ${row.device ?? 'this device'} at ${row.commit.slice(0, 9)}` : ''}${key ? ` (conflict ${key.slice(0, 12)})` : ''}`;
     },
     open(rows) {
-      const found = conflictsIn(rows), read = marks(found);
-      const closed = (read && closedClosures(read)?.get(closure)) ?? state?.closed?.[closure] ?? [];
-      return [...new Set([...found, ...noted].map(({ key }) => key).concat(closed))].filter(Boolean);
+      const { log, reds, noted } = known(rows);
+      return [...new Set([...reds, ...noted].map(({ key }) => key).concat(closedClosures(log)?.get(closure) ?? []))].filter(Boolean);
     },
   };
 }
 
-/** How many runs for the conflict `key` could not be compared. */
-export const triesOf = ({ marks }, key) => marks.filter(mark => mark.key === key && mark.outcome === 'not-comparable').length;
+/**
+ * How many runs for the conflict `key` came to no answer. A run writes `unknown` before it begins, so one that
+ * was killed, or whose answer could not be written, counts too.
+ */
+export function triesOf({ marks }, key) {
+  const count = outcome => marks.filter(mark => mark.key === key && mark.outcome === outcome).length;
+  return Math.max(count('not-comparable'), count('unknown'));
+}
 
 /**
  * Whether late news still owes the conflict `key` a run. Any run that came to a verdict ends that,

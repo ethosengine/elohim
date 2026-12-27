@@ -3386,7 +3386,7 @@ function gradeFixture(t, { sources = ['fixture/**'], cargo = null, name = 'fixtu
     const spawn = (command, args, options = {}) => {
       calls.push({ command, args });
       onSpawn(command, args, options);
-      const given = answer(command, args);
+      const given = answer(command, args, options);
       if (given) return given;
       if (command === 'bash') ran = true;
       if (afterRun && command === buildRef && args[3] === 'put') {
@@ -5325,16 +5325,18 @@ function liveFixture(t) {
         bootstrap: { paths: [], digest: 'certified', unresolved: [], unavailable: false } }),
       ...scene,
       env: { HOME: root, EPR_STORE: root, EPR_BIN: reader, GATE_CONFLICTS: 'on', GATE_PUSH_RECORD: record, GATE_PUSH_REFS: refs, GATE_FENCE_REFS: refs, ...hand, ...env },
-      answer: (command, args) => {
+      answer: (command, args, options) => {
         if (command === 'git' && args[0] === 'show' && args[1].endsWith(':genesis/agentic/pool-policy.json')) {
-          policies.push(args[1].split(':')[0]);
+          policies.push({ tip: args[1].split(':')[0], options });
           return mode === null ? { status: 128, stdout: '', stderr: '' } : { status: 0, stdout: JSON.stringify({ fence_scope: { mode } }), stderr: '' };
         }
         return answer(command, args);
       },
     });
     const lines = (existsSync(record) ? readFileSync(record, 'utf8') : 'gone').split('\n').slice(1).filter(Boolean).map(text => parsePushRecord(text).lines[0]).slice(before.split('\n').length - 1);
-    return { ...result, policies, lines, words: lines.map(({ word }) => word), kept: existsSync(record), live: result.output.split('\n').filter(text => / fence-scope \(live\)/.test(text)) };
+    // The line that a gate of an armed push leaves when it wrote no other one.
+    const done = lines.filter(({ word }) => word === 'done').map(({ project, value }) => [project, value.outcome]);
+    return { ...result, policies, lines, done, words: lines.map(({ word }) => word).filter(word => word !== 'done'), kept: existsSync(record), live: result.output.split('\n').filter(text => / fence-scope \(live\)/.test(text)) };
   };
   return { ...fx, push, line, hand };
 }
@@ -5343,7 +5345,9 @@ const DOCS = ['docs/readme.md'];
 test('with both keys and the hook\'s word, a gate takes a sibling\'s green over a change of gate code', t => {
   const { push, base, current, hand, sibling, handed } = liveFixture(t);
   const admitted = push();
-  assert.deepEqual([admitted.reused, admitted.gateRuns, admitted.words, admitted.policies], [true, 0, ['admitted'], [base]], admitted.output);
+  assert.deepEqual([admitted.reused, admitted.gateRuns, admitted.words, admitted.policies.map(({ tip }) => tip)], [true, 0, ['admitted'], [base]], admitted.output);
+  const [{ options }] = admitted.policies;
+  assert.deepEqual([options.timeout, options.killSignal, options.env.GIT_NO_REPLACE_OBJECTS], [10_000, 'SIGKILL', '1']);
   const { value } = admitted.lines[0];
   assert.deepEqual([value.rule, value.project, value.commit, value.row.device, value.row.seconds, value.fence],
     ['fence', 'fixture', current, sibling, 100, { nativeSha256: hand.GATE_FENCE_ANSWER_SHA256, reader: 'bfixture' }]);
@@ -5406,6 +5410,7 @@ test('a failed read ends the live rule for the push, and time ends it for one ga
     'a fence that names no path': { mergeBase: () => ({ status: 128, stdout: '', stderr: '' }) },
     'a native answer that is damaged': { env: { GATE_FENCE_ANSWER_SHA256: '0'.repeat(64) } },
     'two readings that contradict': { changed: ['genesis/orchestrator/suite-reads.json', 'genesis/orchestrator/gate-evidence.mjs'] },
+    'an admission that is only an error': { answer: (_command, args) => (args[2] === 'admit-verdict' ? { status: 1, stdout: '', stderr: 'epr: the store is locked' } : null) },
     'a throw': { fenceInventoryAt: () => { throw new Error('broken'); } },
   };
   for (const [name, scene] of Object.entries(failed)) {
@@ -5416,6 +5421,9 @@ test('a failed read ends the live rule for the push, and time ends it for one ga
   // Where that word cannot be written, the record goes: the hook then runs every gate.
   const mute = push({ lock: true, siblings: null });
   assert.deepEqual([mute.reused, mute.kept, push({ lock: true }).kept], [false, false, true]);
+  // A refusal that can be read is a finished no, for this gate alone.
+  const refused = push({ answer: (_command, args) => (args[2] === 'admit-verdict' ? { status: 1, stdout: JSON.stringify({ admit: false, reason: 'no-grant' }), stderr: '' } : null) });
+  assert.deepEqual([refused.reused, refused.words], [false, ['asked']], refused.output);
   // A gate after it is not asked about, though it would be let in.
   const after = push({ before: line('admitted', 'one', {}) + line('unread', 'two', { why: 'x' }) });
   assert.deepEqual([after.reused, after.words, after.live], [false, [], []]);
@@ -5495,6 +5503,26 @@ test('a green the live rule lets in, and each green of a proving push, is writte
     assert.equal(push({ mode: 'prove', lock: true, ...scene }).gateRuns, 1, `${name}: unwritten`);
   }
   assert.deepEqual(push(own).words, [], 'outside a proving push an own green writes nothing');
+  // Where the mode cannot be read the push may be a proving one, so an ordinary reuse is one to prove too.
+  for (const scene of [{ changed: DOCS }, own]) {
+    const blind = push({ mode: null, ...scene });
+    assert.deepEqual([blind.reused, blind.words], [true, ['unread', 'prove']], blind.output);
+    assert.equal(push({ mode: null, lock: true, ...scene }).gateRuns, 1);
+  }
+});
+
+test('in an armed push each gate leaves one line that names it, and in no other push', t => {
+  const { push, base } = liveFixture(t);
+  const lines = scene => { const { words, done } = push(scene); return [words, done]; };
+  assert.deepEqual(lines({}), [['admitted'], []]);
+  assert.deepEqual(lines({ changed: DOCS }), [['reused'], []]);
+  assert.deepEqual(lines({ siblings: [] }), [[], [['fixture', 'ran']]]);
+  assert.deepEqual(lines({ siblings: null }), [['unread'], [['fixture', 'ran']]]);
+  assert.deepEqual(lines({ siblings: [], local: [{ success: true }] }), [[], [['fixture', 'reused']]]);
+  assert.deepEqual(lines({ siblings: [], gateExit: 1 }), [[], [['fixture', 'ran']]]);
+  for (const scene of [{ head: { fence: false } }, { head: { commit: base } }, { env: { GATE_CONFLICTS: 'shadow' } }, { fence: 'shadow' }, { fence: 'off' }]) {
+    assert.deepEqual(lines({ ...scene, siblings: [] }), [[], []], JSON.stringify(scene));
+  }
 });
 
 test('a gate says what is open against a reuse of its own project, and only when that is switched on', t => {
@@ -5596,10 +5624,7 @@ test('a green whose signed note says red stands in after one green run of this v
 
 test('a closure that a red run closed is reused on no green until it has run green', t => {
   const { push, marks, mark, know, X, keyOf, log, state } = conflictFixture(t), key = keyOf('red', RED), green = { siblings: [{ success: true }] };
-  mark(key, 'red', X);
-  know({ closed: { [ELSEWHERE]: [key] } });
-  assert.equal(push(green).ran, false, 'the state says that nothing closes this closure, and the log is not read');
-  for (const known of [() => know({ closed: { [X]: [key] } }), () => know({ closed: null }), () => writeFileSync(state, '{'), () => rmSync(state)]) {
+  for (const known of [() => know({ closed: { [ELSEWHERE]: [key] } }), () => know({ closed: { [X]: [key] } }), () => know({ closed: null }), () => writeFileSync(state, '{'), () => rmSync(state)]) {
     writeFileSync(log, '');
     mark(key, 'red', X);
     known();
@@ -5614,6 +5639,55 @@ test('a closure that a red run closed is reused on no green until it has run gre
   const unread = push(green);
   assert.equal(unread.ran, true);
   assert.match(unread.output, /not reused: the marks could not be read \(line 1/);
+});
+
+test('a red that the sibling read does not return speaks against each green until a run has answered it', t => {
+  const { push, marks, log, know, forget, X, keyOf, current } = conflictFixture(t);
+  const row = (device, more = []) => `${JSON.stringify({ cid: 'bafyred', record: { classifiedAs: ['run:observation', '.', 'reason:verdict', 'measure:gate-verdict@1',
+    'env:project=fixture', `env:closure=${X}`, `env:commit=${current}`, 'env:success=false', 'env:seconds=9', ...(device ? [`via:${device}`] : []), ...more] } })}\n`;
+  const gone = 'did:key:z6MkWithdrawn';
+  const known = {
+    'of this device itself': [() => appendFileSync(log, row(null)), keyOf('red', { ...RED, device: null })],
+    'of a device that is withdrawn since': [() => appendFileSync(log, row(gone)), keyOf('red', { ...RED, device: gone })],
+    'only in the state': [() => know({ conflicts: [{ key: keyOf('red', RED), closure: X, project: 'fixture', word: 'contradicted', kind: 'red', device: 'd', commit: current }] }), keyOf('red', RED)],
+  };
+  for (const [name, [learn, key]] of Object.entries(known)) {
+    for (const green of [{ siblings: [{ success: true }] }, { local: OWN }]) {
+      forget();
+      assert.equal(push(green).ran, false, name);
+      learn();
+      const first = push(green);
+      assert.equal(first.ran, true, `${name}: ${first.output}`);
+      assert.match(first.output, new RegExp(`not reused: no green run under this closure has answered the conflict.*\\(conflict ${key.slice(0, 12)}\\)`));
+      assert.deepEqual(marks(), [[key, 'green', X]], name);
+      assert.equal(push(green).ran, false, `${name}, answered`);
+    }
+  }
+});
+
+test('a late run that closes the closure while a push asks for its green is seen', t => {
+  const { push, mark, keyOf, X } = conflictFixture(t);
+  // The question of the row's admission comes after every read of the rows.
+  const ran = meanwhile => push({ siblings: [{ success: true }], env: { GATE_CARRY_ADMIT: 'on' }, answer: (_command, args) => {
+    if (args[2] !== 'admit-verdict') return null;
+    meanwhile();
+    return { status: 0, stdout: JSON.stringify({ admit: true, reason: 'steward-device' }), stderr: '' };
+  } }).ran;
+  assert.equal(ran(() => {}), false);
+  assert.equal(ran(() => mark(keyOf('red', RED), 'red', X)), true);
+});
+
+test('a sibling read that failed keeps every green out with GATE_CONFLICTS=on, and only there', t => {
+  const { push } = conflictFixture(t);
+  for (const said of [{ status: 2, stdout: '', stderr: 'no' }, { status: null, stdout: '', stderr: '', error: Object.assign(new Error('late'), { code: 'ETIMEDOUT' }) }]) {
+    const scene = { local: OWN, answer: (_command, args) => (args[0] === 'peer' && args[1] === 'verdicts' ? said : null) };
+    assert.equal(push({ ...scene, mode: 'off' }).ran, false);
+    const shadow = push({ ...scene, mode: 'shadow' });
+    assert.deepEqual([shadow.ran, /GATE_CONFLICTS=shadow: the gate would run: sibling verdicts could not be read/.test(shadow.output)], [false, true], shadow.output);
+    const on = push(scene);
+    assert.equal(on.ran, true, on.output);
+    assert.match(on.output, /not reused: sibling verdicts could not be read \(/);
+  }
 });
 
 test('a withdrawn green whose late run was red is not reused, though no sibling row raises that conflict', t => {

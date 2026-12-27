@@ -243,6 +243,10 @@ missing native answer whose cause the hook has printed.
 A refusal names a commit or the reader release where that is its reason. The full set of commits, the reader and the signed
 note are in the ledger only.
 
+**A signed note under crossing changes.** The shadow answers `proposed admit` for a row whose signed build note is bound
+to its device, also where the push changes the code that both devices share (row S below). That is intended: it is step 5
+of the live rule's design.
+
 **Its own state.** The reading runs with its own recipe caches and its own budgets, and the live ones are put
 back after it. What it reads, cuts or spends is not there for a later gate's decision.
 
@@ -260,8 +264,13 @@ read. The hook arms the rule only when these hold too:
 - the landed epr answers. `device-epr.mjs` as it stands at the destination finds it, not the checkout's copy, and neither
   `EPR_BIN` nor `PATH` is a second choice.
 
+The rule lets nothing in while this checkout's `origin/dev` is behind the destination: today's fence compares from there
+too, and the step `range` then refuses. Nothing updates it before the gates run, so fetch `origin` before a push that should
+use the rule.
+
 If one is missing, one line says which, and the shadow reads as before. When the variable is not exactly `on`, nothing of
-this is looked at. The push record's first line says `"fence":true` for an armed push.
+this is looked at. The push record's first line says `"fence":true` for an armed push. In such a push every gate leaves
+a line that names it: `admitted`, `prove` or `reused`, and `done` for any other end.
 
 **The hook asks the second time itself.** Bash has read the whole hook before the first gate, while `gate-fence-ask.mjs`
 is a file that a gate or a person may change. So the hook keeps the first release's path, its CID and commit, and the
@@ -277,7 +286,7 @@ This happens only when nothing else refuses the push: no red, no check that fail
 | `unread`: a read that the rule needs failed, for any gate | runs every gate it let in, in full |
 | no second answer, or another one | the same |
 | another answer, because a judge file on disk is not the pushed one | stops the push and names the file: restore it and push again |
-| the record is gone, or a line of it is not whole | runs every selected gate in full |
+| the record is gone, a line of it is not whole, or a gate of the push has no line | asks the second time too, and runs every selected gate in full unless a judge file on disk is not the pushed one |
 
 A full run reuses nothing and is read as any gate is: a red refuses, a full slot is NOT RUN, and a stop ends the list.
 The stop for a judge file was ruled on 27 December: a full run would itself be made by the edited files.
@@ -307,6 +316,7 @@ any device, an open conflict or the selector still runs the gate.
   runs the earlier ones in full. A failed read of the siblings' rows and a fence that names no path count as well. If the
   word cannot be written, the gate removes the record, and the hook then runs every gate in full.
 - In a proving push each reuse, of an own green too, writes `prove` in place of `reused` or `admitted`, or the gate runs.
+  A gate that could not read the mode writes `prove` as well, beside `unread`.
 
 What the gate says and records has `fence-scope (live)` and `mode=live` where the shadow has `fence-scope (shadow)`. Where
 the live rule made no reading, the shadow reads as before.
@@ -321,8 +331,8 @@ compares it with what the push knew. The default is `off`, which writes, prints 
   view refuses nothing.
 - A landing under a dev lease that the session itself holds, with no landing intent of its own, writes no `landed`
   line. Its record is taken in once `origin/dev` on this device has the commit; after a day late news fetches dev for it.
-- After the landing, `gate-late-news.mjs judge` turns that into a local note, `gate-reuse-basis@1`, and compares the
-  newest one of each gate project with the flow log. It also starts when a push or a gate run by hand has ended.
+- After the landing, `gate-late-news.mjs judge` turns that into a local note, `gate-reuse-basis@1`, and compares one of
+  each gate project with the flow log: the one whose commit is nearest to dev's tip, whatever the order of arrival. It also starts when a push or a gate run by hand has ended.
 - Each reuse gets one word. Silence: nothing speaks against it. `contradicted`: there is a red for the closure, or a
   signed note that says red and that epr has checked. `basis withdrawn`: the device that recorded the green is no longer
   admitted, or the reuse stood on a signed note whose key the roster no longer reads as that device's alone. `unknown`:
@@ -334,13 +344,16 @@ compares it with what the push knew. The default is `off`, which writes, prints 
   conflict of that gate. There is at most one run in a start. Where this checkout stands at the tip and the tip already
   has a good green under another key, that is the answer and nothing runs.
 - A late run that is red is not repeated from here. Each push prints it until a newer green takes its place. Three runs
-  that could not be compared end it too.
-- A late run first writes a note that it begins. If that fails, its answer could not be written either, and nothing runs.
-  From before it writes its answers until a judge has read them, every push reads the answers in the flow log itself.
+  that could not be compared, or whose answer could not be written, end it too.
+- A late run first writes a note that it begins, for each conflict it is to answer. If that fails, its answer could not be
+  written either, and nothing runs. It follows only a judge of the same start that has done its work.
 - The answers are local notes, `gate-conflict-answer@1`. They name the closure that ran. No other device sees them.
-- A push looks for conflicts too, before it reuses a green. Where a green's signed note says red, or a run answered a
-  conflict with red under this closure, no green stands in until the gate has run green here with this very closure.
-  `shadow` only prints that the gate would run. Where the answers cannot be read, the gate runs.
+- A push looks for conflicts too, before it reuses a green. Where a green's signed note says red, where the flow log or
+  late news holds a red of this closure, of this device or one that is withdrawn too, or where a run answered a conflict
+  with red under it, no green stands in until the gate has run green here with this very closure. `shadow` only prints
+  that the gate would run. Where the answers or the siblings' rows cannot be read, the gate runs.
+- The flow log is read again as the last thing before a green is taken, so a late run that ends while the push waits
+  counts. One read of a log of 62 MB took half a second.
 - A gate that runs in a push answers the conflicts that were known before it started. It answers none if the checkout
   or its inputs changed meanwhile.
 - Another device's red vetoes every green, as before. Only with `on`, and only after a green run here that came after
@@ -476,6 +489,10 @@ The reviewer exercised the path classifier and sibling fallback with controlled 
 5. **Ruling boundaries, clarified.** All of pool-policy.json remains D. Treat suite-reads.json and gate test modules as per-gate only after proving suite key coverage and excluding shared decision reads. Keep D on uncertainty. A candidate can still remove the call itself. Ruling 8 accepts this residual with a structural call-site test and ledger reconciliation for omitted readings. Neither is an installed hook.
 
 ## Evidence required before changing authority
+
+**Accepted limit, to be known before anyone switches the live rule on.** It trusts the person who pushes, their hook and
+their `PATH`. The running hook compares itself with the pushed commit, so an edited hook can say that it is the right one,
+and a program put first in `PATH` is believed. The rule guards against mistakes and stale state, and not against the pusher.
 
 First demonstrate independent signed results for the expensive gates, including ordinary EPRFS, storage, Doorway and steward-node. Require verifiable result bytes, admitted distinct signer, a signed minting commit, exact method and equivalent candidate inputs and closure (the two commits may differ), and refusal on tampering and missing provenance. Recheck producer and verifier coverage when the registry changes. The corpus path expands the design's one-producer inventory but cannot answer for those gates.
 

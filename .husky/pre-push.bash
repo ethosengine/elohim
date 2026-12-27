@@ -3602,6 +3602,7 @@ INDEX=0
 # when its project is one being pushed and its handle directory holds handle.json. A helper that is
 # missing, exits non-zero or prints garbage leaves the loop exactly as it was.
 GATE_CARRIED=""
+GATE_CARRY_LEFT=""
 gate_carry_handles() { local p h; while IFS=$'\t' read -r p h; do [ -z "$h" ] || echo "$h"; done <<<"$GATE_CARRIED"; }
 gate_carried() { local p h; while IFS=$'\t' read -r p h; do [ "$p" = "$1" ] && return 0; done <<<"$GATE_CARRIED"; return 1; }
 gate_carry_withdraw() {
@@ -3740,7 +3741,6 @@ for PROJECT in $GATE_INLINE; do gate_run_next; done
 # stop means nothing new starts, and it started before the loop. Its accounting is the loop's.
 if [ -n "$GATE_CARRIED" ]; then
   mapfile -t CARRY_ROWS <<<"$GATE_CARRIED"
-  GATE_CARRY_LEFT=""
   for CARRY_ROW in "${CARRY_ROWS[@]}"; do
     IFS=$'\t' read -r CARRY_PROJECT CARRY_HANDLE <<<"$CARRY_ROW"
     CARRY_STATUS=1
@@ -3779,9 +3779,9 @@ GATE_CARRIED="$GATE_CARRY_LEFT" # only what was collected is cleared; the exit t
 
 # ── Fence: enforce ────────────────────────────────────────────────
 # Only for an armed push that nothing else refuses. The push record names each gate that the live rule let through
-# (`admitted`) or that is to be proven (`prove`). They stand when the release that answered before the gates gives
+# (`admitted`) or that is to be proven (`prove`), and has a line of every other gate (`reused`, `done`). They stand when the release that answered before the gates gives
 # the same answer again, `judge-unchanged`, and no read failed (`unread`). Otherwise each of them runs in full, and
-# where the record itself is lost, every gate. A judge file that was edited meanwhile ends the push instead: a
+# where the record or the line of a gate is lost, every gate. A judge file that was edited meanwhile ends the push instead: a
 # full run would be made by the edited files. A proving push runs them in any case and says whether each green was right.
 fence_again() { # FENCE_SECOND: same, differs, none, or `checkout <first path>`
   local said
@@ -3802,28 +3802,30 @@ process.stdout.write(same && text.includes("\"answer\":\"judge-unchanged\"") ? "
 if [ -n "${FENCE_ARMED:-}" ] && [ -z "$FAILED$PREGATE_FAILED$NOT_RUN$STOP_REASON" ] && ! gate_stop_requested; then
   FENCE_TEXT=""
   [ ! -f "$GATE_PUSH_RECORD" ] || FENCE_TEXT=$(cat -- "$GATE_PUSH_RECORD" 2>/dev/null) || FENCE_TEXT=""
+  FENCE_SAID=" "
   FENCE_LISTED=" "
   FENCE_PROVES=" "
   FENCE_UNREAD=""
   FENCE_LOST=""
-  [[ "$FENCE_TEXT" == "push - "* ]] || FENCE_LOST=1
+  [[ "$FENCE_TEXT" == "push - "* ]] || FENCE_LOST="gone or damaged"
   while read -r FENCE_WORD FENCE_PROJECT FENCE_FACTS; do
     case "$FENCE_WORD" in
       "" | push | second | landed) continue ;;
-      admitted) FENCE_LISTED+="$FENCE_PROJECT " ;;
-      prove) FENCE_LISTED+="$FENCE_PROJECT " FENCE_PROVES+="$FENCE_PROJECT " ;;
+      admitted) FENCE_SAID+="$FENCE_PROJECT " FENCE_LISTED+="$FENCE_PROJECT " ;;
+      prove) FENCE_SAID+="$FENCE_PROJECT " FENCE_LISTED+="$FENCE_PROJECT " FENCE_PROVES+="$FENCE_PROJECT " ;;
+      reused | done) FENCE_SAID+="$FENCE_PROJECT " ;;
       unread) FENCE_UNREAD=1 ;;
-      reused | asked) ;;
-      *) FENCE_LOST=1 ;;
+      asked) ;;
+      *) FENCE_LOST="gone or damaged" ;;
     esac
     # A line that was cut could be of any gate.
-    [[ " $PROJECTS " == *" $FENCE_PROJECT "* && "$FENCE_FACTS" == "{"*"}" ]] || FENCE_LOST=1
+    [[ " $PROJECTS " == *" $FENCE_PROJECT "* && "$FENCE_FACTS" == "{"*"}" ]] || FENCE_LOST="gone or damaged"
   done <<<"$FENCE_TEXT"
+  for PROJECT in $PROJECTS; do
+    case "$FENCE_SAID" in *" $PROJECT "*) ;; *) FENCE_LOST="${FENCE_LOST:-without a line of $PROJECT}" ;; esac
+  done
   FENCE_FULL=""
-  if [ -n "$FENCE_LOST" ]; then
-    FENCE_FULL="$PROJECTS"
-    FENCE_WHY="the push record is gone or damaged"
-  elif [ "$FENCE_LISTED" != " " ]; then
+  if [ -n "$FENCE_LOST" ] || [ "$FENCE_LISTED" != " " ]; then
     fence_again
     case "$FENCE_SECOND" in
       same) FENCE_WHY="${FENCE_UNREAD:+a read that the rule needs has failed}" ;;
@@ -3836,7 +3838,10 @@ if [ -n "${FENCE_ARMED:-}" ] && [ -z "$FAILED$PREGATE_FAILED$NOT_RUN$STOP_REASON
       *) FENCE_WHY="there is no second native answer" ;;
     esac
     [ ! -f "$GATE_PUSH_RECORD" ] || printf '\nsecond - {"outcome":"%s"}\n' "${FENCE_SECOND/#checkout*/differs}" >>"$GATE_PUSH_RECORD" || true
-    if [ -z "$FAILED" ]; then
+    if [ -n "$FENCE_LOST" ] && [ -z "$FAILED" ]; then
+      FENCE_FULL="$PROJECTS"
+      FENCE_WHY="the push record is $FENCE_LOST"
+    elif [ -z "$FAILED" ]; then
       [ "$FENCE_PROVES" = " " ] || FENCE_WHY="${FENCE_WHY:-a proving push}"
       [ -z "$FENCE_WHY" ] || for PROJECT in $PROJECTS; do case "$FENCE_LISTED" in *" $PROJECT "*) FENCE_FULL+="$PROJECT " ;; esac; done
     fi

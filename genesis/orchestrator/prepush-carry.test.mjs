@@ -37,7 +37,7 @@ const cleanEnv = Object.fromEntries(
 // Records `start|end <gate> <ms>`; FAKE_GATES[<gate>] = { waitFor, until, hold, exit, does, full, fullDoes }.
 // `does` is shell text. A run that may reuse nothing records `full <gate>`, does `fullDoes` and exits `full`.
 const FAKE_RUNNER = `
-import { appendFileSync, existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { spawn, spawnSync } from 'node:child_process';
 const name = process.argv[process.argv.indexOf('--target') + 1];
 const cfg = JSON.parse(process.env.FAKE_GATES || '{}')[name] || {};
@@ -72,6 +72,14 @@ for (const [line, file] of [[cfg.waitFor && 'start ' + cfg.waitFor, null], [null
   while ((line && !seen(line)) || (file && !existsSync(file))) {
     if (Date.now() > deadline) { mark('timeout'); break; }
     await nap(20);
+  }
+}
+// As the runner does it in an armed push, unless this gate has another line of its own.
+const record = process.env.GATE_PUSH_RECORD;
+if (record && !cfg.mute && statSync(record, { throwIfNoEntry: false })?.isFile()) {
+  const text = readFileSync(record, 'utf8');
+  if (text.includes('"fence":true') && !text.split('\\n').some(line => ['admitted', 'prove', 'reused'].some(word => line.startsWith(word + ' ' + name + ' ')))) {
+    appendFileSync(record, '\\ndone ' + name + ' {"outcome":"ran"}\\n');
   }
 }
 mark('end');
@@ -460,7 +468,7 @@ test('fence: an admission stands when the first release repeats its answer, and 
   assert.equal(r.asked[1], r.asked[0]);
   assert.equal(r.asked[0], `flow gate-fence --candidate ${at.head} --destination ${at.tip} --ref refs/heads/dev --reader-commit ${READER} --reader-cid bafyr --root ${at.dir} --json`);
   assert.deepEqual(r.record.trim().split('\n').filter(Boolean), [
-    `push - {"v":1,"commit":"${at.head}","ref":"refs/heads/dev","tip":"${at.tip}","fence":true}`, 'admitted storage {"v":1}', 'second - {"outcome":"same"}']);
+    `push - {"v":1,"commit":"${at.head}","ref":"refs/heads/dev","tip":"${at.tip}","fence":true}`, 'admitted storage {"v":1}', 'done app {"outcome":"ran"}', 'done docs {"outcome":"ran"}', 'second - {"outcome":"same"}']);
   // With nothing let in there is nothing to ask again.
   const none = push(armed(t), { gates: { storage: { does: `${says('reused')}; ${says('asked')}; ${says('unread', 'app')}` } } });
   assert.deepEqual([none.status, none.full, none.asked.length], [0, [], 1], none.text);
@@ -602,7 +610,7 @@ test('fence: a device head that moved costs nothing; a first release that is gon
   assert.match(gone.stdout, /there is no second native answer, so these gates run in full: app$/m);
   assert.match(gone.record, /"outcome":"none"/);
   const started = performance.now();
-  const hung = push(armed(t, { second: "trap '' TERM; sleep 40 & wait; wait" }), { gates: admits });
+  const hung = push(armed(t, { second: "trap '' TERM; setsid sleep 40 & wait; wait" }), { gates: admits });
   assert.deepEqual([hung.status, hung.full], [0, ['storage']], hung.text);
   assert.ok(performance.now() - started < 30_000, 'it is cut, and a child that holds its output does not hold the hook');
 });
@@ -623,9 +631,28 @@ test('fence: a record that is gone or damaged is unknown, and every gate runs in
   };
   for (const [name, does] of Object.entries(damage)) {
     const r = push(armed(t), { gates: { app: { does } } });
-    assert.deepEqual([r.status, r.full, r.asked.length], [0, ['storage', 'app', 'docs'], 1], `${name}: ${r.text}`);
+    assert.deepEqual([r.status, r.full, r.asked.length], [0, ['storage', 'app', 'docs'], 2], `${name}: ${r.text}`);
     assert.match(r.stdout, /the push record is gone or damaged/);
   }
+  // The files that would run every gate in full are the edited ones.
+  const at = armed(t, { second: { answer: 'whole-push', step: 'checkout', why: 'x', checkout: ['a.mjs'] } });
+  const edited = push(at, { gates: { ...admits, app: { does: 'rm "$GATE_PUSH_RECORD"' } } });
+  assert.deepEqual([edited.status, edited.full], [1, []], edited.text);
+  assert.match(edited.stderr, /STOPPED: a\.mjs changed on disk/);
+});
+
+test('fence: a line that a gate should have left and that is not there makes every gate run in full', t => {
+  // The record was put back as it was before the admission: whole, and one line short.
+  const cut = { app: { does: 'head -n 1 "$GATE_PUSH_RECORD" >"$HOME/kept"; cat "$HOME/kept" >"$GATE_PUSH_RECORD"' } };
+  const lost = push(armed(t), { gates: { ...admits, ...cut } });
+  assert.deepEqual([lost.status, lost.full], [0, ['storage', 'app', 'docs']], lost.text);
+  assert.match(lost.stdout, /the push record is without a line of storage, so these gates run in full/);
+  for (const mute of ['storage', 'app', 'docs']) {
+    const r = push(armed(t), { gates: { [mute]: { mute: true } } });
+    assert.deepEqual([r.status, r.full], [0, ['storage', 'app', 'docs']], `${mute}: ${r.text}`);
+  }
+  // Without the rule nobody asks for the line.
+  assert.deepEqual(push(armed(t), { gates: { app: { mute: true } }, extra: { GATE_FENCE_SCOPE: 'shadow' } }).full, []);
 });
 
 test('fence: a push that something else refuses starts no full run', t => {
@@ -665,6 +692,9 @@ test('fence: a proving push runs every reuse in full and says whether the green 
   const wrong = push(armed(t, { policy }), { gates: gates(1) });
   assert.deepEqual([wrong.status, wrong.full], [1, ['storage', 'docs']], wrong.text);
   assert.deepEqual(wrong.stdout.match(/fence proof: .*/g), ['fence proof: different: storage', 'fence proof: match: docs']);
+  // The gate could not read the mode: it says so, and its reuse is proven all the same.
+  const blind = push(armed(t, { policy }), { gates: { storage: { does: `${says('unread')}; ${says('prove')}`, full: 1 } } });
+  assert.deepEqual([blind.status, blind.full], [1, ['storage']], blind.text);
   // An admitted gate beside it is no part of the proof.
   const mixed = push(armed(t, { policy }), { gates: { ...gates(0), app: { does: says('admitted', 'app') } } });
   assert.deepEqual([mixed.full, mixed.stdout.match(/fence proof: .*/g).length], [['storage', 'app', 'docs'], 2]);
