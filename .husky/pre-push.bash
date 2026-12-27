@@ -3857,24 +3857,25 @@ for (const project of projects) {
 }
 say("", unread, listed, proves);' "$GATE_PUSH_RECORD" "$LIVE_DEV_SHA" "$LIVE_DEV_BASE" "$FENCE_MODE" $PROJECTS 2>/dev/null
 }
-# Two lines about the green full run of a gate: why it does not speak for the pushed commit, and why it is no proof about
-# the closure that was proposed. Either is empty when there is nothing to say.
-fence_full_run() { # file with the run's result, gate, closure
+# Three lines about the full run of a gate: why it does not speak for the pushed commit, why a green one is no proof about
+# the closure that was proposed, and 1 when files have to be committed or removed first. Each is empty when there is
+# nothing to say.
+fence_full_run() { # file with the run's result, gate, closure, how the gate ended
   fence_limit 10 node -e '
-const [path, commit, project, closure] = process.argv.slice(1);
+const [path, commit, project, closure, ended] = process.argv.slice(1);
 let rows = [];
 try { rows = require("node:fs").readFileSync(path, "utf8").split("\n").filter(Boolean).map(line => JSON.parse(line)).filter(row => row.project === project); } catch {}
 const [row] = rows;
 const plain = text => String(text).replace(/[\p{C}\p{Zl}\p{Zp}]/gu, char => `\\u{${char.codePointAt(0).toString(16)}}`).slice(0, 200);
 const strayed = rows.length !== 1 ? "it left no result"
-  : row.status !== 0 ? "its result is not green"
   : !row.commit ? `it did not run (${plain(row.reason)})`
   : row.commit !== commit ? "it ran another commit"
-  : row.moved !== null ? plain(row.moved || "its result does not say whether its inputs stayed as they were") : "";
+  : row.moved !== null ? plain(row.moved || "its result does not say whether its inputs stayed as they were")
+  : ended === "passed" && row.status !== 0 ? "its result is not green" : "";
 const unproven = strayed || (row.executed !== true ? "no full run is on record"
   : !row.closure || row.closure !== closure ? "it ran another closure"
   : row.recordable !== true ? `its run could not be recorded (${plain(row.reason)})` : "");
-process.stdout.write(`${strayed}\n${unproven}\n`);' "$1" "$LIVE_DEV_SHA" "$2" "$3" 2>/dev/null || echo "its result could not be read"
+process.stdout.write(`${strayed}\n${unproven}\n${strayed && row?.unclean === true ? "1" : ""}\n`);' "$1" "$LIVE_DEV_SHA" "$2" "$3" "$4" 2>/dev/null || echo "its result could not be read"
 }
 if [ -n "${FENCE_ARMED:-}" ] && [ -z "$FAILED$PREGATE_FAILED$NOT_RUN$STOP_REASON" ] && ! gate_stop_requested; then
   FENCE_LOST="" FENCE_UNREAD="" FENCE_LISTED="" FENCE_PROVES=""
@@ -3928,21 +3929,24 @@ if [ -n "${FENCE_ARMED:-}" ] && [ -z "$FAILED$PREGATE_FAILED$NOT_RUN$STOP_REASON
           FENCE_CLOSURE="${FENCE_CLOSURE%% *}"
           ;;
       esac
-      FENCE_STRAYED="" FENCE_WHY=""
+      FENCE_STRAYED="" FENCE_WHY="" FENCE_UNCLEAN=""
       {
         read -r FENCE_STRAYED
         read -r FENCE_WHY
-      } <<<"$(fence_full_run "$FENCE_PROOF" "$PROJECT" "$FENCE_CLOSURE")" || true
+        read -r FENCE_UNCLEAN
+      } <<<"$(fence_full_run "$FENCE_PROOF" "$PROJECT" "$FENCE_CLOSURE" "$GATE_ENDED")" || true
       if [ -n "$FENCE_CLOSURE" ]; then
-        case "$GATE_ENDED:$FENCE_STRAYED$FENCE_WHY" in
-          passed:) echo "[gate] fence proof: match: $PROJECT" ;;
-          failed:*) echo "[gate] fence proof: different: $PROJECT" ;;
-          *) echo "[gate] fence proof: failed: $PROJECT: ${FENCE_WHY:-${FENCE_STRAYED:-it came to no verdict}}" ;;
+        # A red is an answer about the proposed green only when it was of the pushed bytes. It refuses the push either way.
+        case "$GATE_ENDED:$FENCE_STRAYED" in
+          passed:) [ -z "$FENCE_WHY" ] && echo "[gate] fence proof: match: $PROJECT" || echo "[gate] fence proof: failed: $PROJECT: $FENCE_WHY" ;;
+          failed:) echo "[gate] fence proof: different: $PROJECT" ;;
+          passed:* | failed:*) echo "[gate] fence proof: failed: $PROJECT: $FENCE_STRAYED" ;;
+          *) echo "[gate] fence proof: failed: $PROJECT: it came to no verdict" ;;
         esac
       fi
       if [ "$GATE_ENDED" = passed ] && [ -n "$FENCE_STRAYED" ]; then
         FAILED="$FAILED fence-scope"
-        echo "[pre-push] STOPPED: the full run of $PROJECT does not speak for the pushed commit: $FENCE_STRAYED. Push again." >&2
+        echo "[pre-push] STOPPED: the full run of $PROJECT does not speak for the pushed commit: $FENCE_STRAYED. $([ -n "$FENCE_UNCLEAN" ] && echo "Commit or remove the changed files, then push again." || echo "Push again.")" >&2
         break
       fi
     done

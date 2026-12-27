@@ -301,8 +301,10 @@ which reads it after each run, and `HEAD` once more after the last one:
 | it was of the pushed bytes, but had another closure, none, or could not be recorded | goes on | `failed` |
 | it was of the pushed bytes and of the proposed closure, and could be recorded | goes on | `match` |
 
-The stop names the gate and the cause, and nothing after it runs. A gate without a closure names no inputs, so there the
-whole tree counts. An attested gate runs nothing here: its result says at which commit the pin was read.
+The stop names the gate and the cause, and nothing after it runs. Where the tree was not clean before the run, it says to
+commit or remove the files first. A gate without a closure names no inputs, so there the whole tree counts. An attested
+gate runs nothing here: it reads the pin of one commit by its id, and its result names that commit and says when `HEAD`
+is another one afterwards.
 
 The stop for a judge file was ruled on 27 December: a full run would itself be made by the edited files.
 
@@ -310,8 +312,9 @@ The stop for a judge file was ruled on 27 December: a full run would itself be m
 afterwards, by whatever rule and whatever the gate knew of the mode. A gate that `GATE_CARRY=on` ran beside the others
 is no exception: it ends with its line `done` too. The hook prints one line for each:
 `fence proof: match` only after a green full run of the pushed commit and of the very closure that was proposed, with
-inputs that stayed as they were; `fence proof: different` when the run was red; and `fence proof: failed` with the cause
-for anything else. One `different` is a red, and a `failed` proves nothing. Where the record is not whole, no line is
+inputs that stayed as they were; `fence proof: different` when such a run of the pushed bytes was red; and `fence proof: failed` with the cause
+for anything else, a red included whose commit, `HEAD` or inputs moved or that left no result. That red refuses the push
+like any other. One `different` is a red, and a `failed` proves nothing. Where the record is not whole, no line is
 printed.
 
 An armed push writes no confirmation row, and a gate that the live rule read says `mode=live` in its row. Either keeps
@@ -383,8 +386,8 @@ compares it with what the push knew. The default is `off`, which writes, prints 
   that the gate would run. Where the answers or the siblings' rows cannot be read, the gate runs.
 - A signed note that says red and that epr has checked once stays open until a run answers it, whatever a later read
   returns. Where no answer and no note names it yet, the gate that has it checked writes a note `unknown` for it before
-  it runs, so a run that is killed does not take the knowledge along. If that note cannot be written, the gate says so
-  and runs all the same, and its answer is written after the run as always.
+  it runs, so a run that is killed does not take the knowledge along. If that note cannot be written, or recording is
+  off, the gate says so and runs all the same. An answer is written after the run as always.
 - Two runs of one device can have the same facts to the second. The flow log keeps them in the order in which they came
   and each names its run, so the second is a conflict of its own, and an answer to the first does not answer it. Where
   epr has checked the signed red of one of them, all that carry such a note count.
@@ -403,6 +406,10 @@ compares it with what the push knew. The default is `off`, which writes, prints 
   exception. A new red is a new conflict.
 
 It undoes no landing.
+
+What is left open: a verified signed red has no second place to be recorded, so when both its first note and its answer
+cannot be written, or the run is killed after the first failed, a later push may not know of it once epr no longer
+verifies it.
 
 ## Advisory implementation, 20 December
 

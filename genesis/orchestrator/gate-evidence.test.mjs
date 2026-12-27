@@ -4343,6 +4343,14 @@ test('a named run is decided from its written result, through runProject', async
   const otherRed = run(1, e => result(e, 'fail', { packages: 'elsewhere' }));
   assert.equal(otherRed.status, 1);
   assert.equal(otherRed.puts.length, 0, 'a red on other bytes is recorded nowhere');
+  // Asked for its result, a red says whether it was of the key's bytes.
+  const sample = join(root, '.git', 'sample');
+  for (const [write, moved] of [[e => result(e, 'fail'), null], [() => null, null], [e => result(e, 'fail', { packages: 'elsewhere' }), /^a red, recorded nowhere: its packages elsewhere/]]) {
+    rmSync(sample, { force: true });
+    assert.equal(run(1, write, { extraEnv: { GATE_SAMPLE_RESULT: sample } }).status, 1);
+    const said = JSON.parse(readFileSync(sample, 'utf8'));
+    if (moved) assert.match(said.moved, moved); else assert.equal(said.moved, null);
+  }
   const green = run(0, e => result(e, 'pass'));
   assert.equal(green.status, 0, green.out);
   assert.equal(green.puts.length, 1, green.out);

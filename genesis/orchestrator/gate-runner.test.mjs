@@ -2707,7 +2707,8 @@ describe('selection oracle — shadow, rakia, path', () => {
 });
 
 describe('attested dispatch', () => {
-  function fixture(t, checkRuns) {
+  // `at` is where HEAD stands.
+  function fixture(t, checkRuns, at = { head: 'b'.repeat(40) }) {
     const root = mkdtempSync(resolve(tmpdir(), 'gate-attested-refused-'));
     t.after(() => rmSync(root, { recursive: true, force: true }));
     const gh = resolve(root, 'gh');
@@ -2729,7 +2730,7 @@ describe('attested dispatch', () => {
       if (command === 'git' && args.includes('status')) return { status: 0, stdout: '', stderr: '' };
       if (command === gh) return checkRuns();
       if (command === 'fixture-epr') return { status: 0, stdout: '', stderr: '' };
-      if (command === 'git' && args.at(-1) === 'HEAD') return { status: 0, stdout: `${'b'.repeat(40)}\n`, stderr: '' };
+      if (command === 'git' && args.at(-1) === 'HEAD') return { status: at.head ? 0 : 1, stdout: `${at.head}\n`, stderr: '' };
       return { status: 7, stdout: '', stderr: `unexpected ${command}` };
     };
     const run = env => runProject(project, false, false, {
@@ -2748,6 +2749,26 @@ describe('attested dispatch', () => {
       assert.equal(status === 0, passes);
       assert.deepEqual([said.project, said.commit, said.status, said.executed, said.moved, said.recordable], ['fixture-attested', 'b'.repeat(40), status, false, null, false]);
     }
+  });
+
+  test('a run that is asked for its result reads the pin of one commit, names that one, and says when HEAD moved meanwhile', t => {
+    const from = 'b'.repeat(40), to = 'c'.repeat(40);
+    const asked = (first, then, env = {}) => {
+      const at = { head: first }, f = fixture(t, () => { at.head = then; return { status: 1, stdout: '', stderr: 'offline' }; }, at), out = resolve(f.root, 'result');
+      assert.equal(f.run({ GATE_SAMPLE_RESULT: out, ...env }), 0);
+      const git = f.calls.filter(({ command }) => command === 'git').map(({ args }) => args.slice(2));
+      return { pin: git.filter(([verb]) => verb === 'ls-tree').map(args => args[1]), heads: git.filter(([verb]) => verb === 'rev-parse').length,
+        said: env.GATE_SAMPLE_RESULT === '' ? null : JSON.parse(readFileSync(out, 'utf8')) };
+    };
+    for (const [first, then, moved] of [[from, to, 'HEAD is ccccccccc, not the commit whose pin was read'], [from, null, 'HEAD is unreadable, not the commit whose pin was read'], [from, from, null]]) {
+      const { pin, said } = asked(first, then);
+      assert.deepEqual([pin, said.commit, said.moved, said.status], [[from], from, moved, 0]);
+    }
+    const blind = asked(null, from).said;
+    assert.deepEqual([blind.commit, blind.reason], [null, 'HEAD could not be read before the pin']);
+    // Not asked for a result it starts nothing more, and reads HEAD's pin as ever.
+    const plain = asked(from, to, { GATE_SAMPLE_RESULT: '' });
+    assert.deepEqual([plain.pin, plain.heads], [['HEAD'], 0]);
   });
 
   test('claimed is admitted with debt, named claimed, and never recorded as green evidence', t => {
@@ -5767,6 +5788,19 @@ test('a first mark that cannot be written changes nothing about the run, and the
   assert.equal(said.output.match(/a signed note that says red is verified and could not be marked before this run \(the log is read-only\)/g)?.length, 1, said.output);
 });
 
+test('with recording off, a verified signed red cannot be marked, and the gate says that too', t => {
+  const { push, opened } = conflictFixture(t);
+  const said = push({ siblings: [SIGNED_RED], local: OWN, env: { GATE_RECORD: 'off' } });
+  assert.deepEqual([said.ran, said.status, said.tried, opened()], [true, 0, [], []]);
+  assert.equal(said.output.match(/a signed note that says red is verified and could not be marked before this run \(recording is off: GATE_RECORD=off\)/g)?.length, 1, said.output);
+  // Nothing is said without `on`, of a plain red, or of one that a mark names already.
+  for (const scene of [{ siblings: [SIGNED_RED], mode: 'off' }, { siblings: [SIGNED_RED], mode: 'shadow' }, { siblings: [RED] }]) {
+    assert.doesNotMatch(push({ ...scene, env: { GATE_RECORD: 'off' } }).output, /could not be marked/);
+  }
+  push({ siblings: [SIGNED_RED] });
+  assert.doesNotMatch(push({ siblings: [SIGNED_RED], env: { GATE_RECORD: 'off' } }).output, /could not be marked/);
+});
+
 test('the marks of one gate before its run have a common limit, and so have its answers', t => {
   const { push, opened, marks } = conflictFixture(t), four = row => [1, 2, 3, 4].map(seconds => ({ ...row, seconds }));
   const plain = push({ siblings: four(RED), took: 25_000 });
@@ -5915,7 +5949,33 @@ test('a sampled green is recordable only of the closure that it began with', t =
     const said = JSON.parse(readFileSync(out, 'utf8'));
     assert.deepEqual([said.closure, said.recordable], [null, false], JSON.stringify(said));
     if (moved) assert.match(said.moved, moved); else assert.equal(said.moved, null);
+    assert.equal(said.unclean, dirt !== '', 'only files that are not in the commit can be committed or removed');
   }
+});
+
+test('a red says too whether it was of the bytes of its commit, when it is asked for its result', t => {
+  const fx = conflictFixture(t), head = 'a'.repeat(40), out = resolve(fx.root, 'sample');
+  const red = ({ env = {}, ...scene }) => {
+    rmSync(out, { force: true });
+    const ran = fx.push({ mode: 'off', evidence: 'off', env: { GATE_SAMPLE_RESULT: out, ...env }, gateExit: () => 1, ...scene });
+    assert.equal(ran.status, 1);
+    return JSON.parse(readFileSync(out, 'utf8'));
+  };
+  for (const env of [{}, { BRIT_BIN: '/nonexistent' }]) {
+    const same = red({ env });
+    assert.deepEqual([same.status, same.moved, same.unclean], [1, null, false], JSON.stringify(same));
+    const moved = red({ env, afterRun: { head: 'c'.repeat(40), status: '' } });
+    assert.deepEqual([moved.commit, moved.status, moved.recordable], [head, 1, false]);
+    assert.match(moved.moved, /^HEAD is ccccccccc, not the gated commit/);
+  }
+});
+
+test('a tree that was not clean before the run is said to be so', t => {
+  const fx = conflictFixture(t), out = resolve(fx.root, 'sample');
+  fx.push({ mode: 'off', evidence: 'off', env: { GATE_SAMPLE_RESULT: out }, gateExit: () => 0,
+    answer: (command, args) => (command === 'git' && args[0] === 'status' ? { status: 0, stdout: ' M fixture/justfile\n', stderr: '' } : null) });
+  const said = JSON.parse(readFileSync(out, 'utf8'));
+  assert.deepEqual([said.moved, said.unclean], ['the working tree was not clean before the run', true]);
 });
 
 test('a red run closes the closure, and an earlier green that the store keeps does not open it', t => {

@@ -50,7 +50,7 @@ if (process.env.GATE_EVIDENCE === 'off' && process.env.GATE_FENCE_SCOPE === 'off
   does(cfg.fullDoes);
   if (process.env.GATE_SAMPLE_RESULT && cfg.result !== null) {
     appendFileSync(process.env.GATE_SAMPLE_RESULT, JSON.stringify({ project: name, commit: process.env.GATE_FENCE_REFS.split(' ')[1],
-      closure: 'c', executed: true, recordable: true, moved: null, status: cfg.full ?? 0, ...cfg.result }) + '\\n');
+      closure: 'c', executed: true, recordable: true, moved: null, unclean: false, status: cfg.full ?? 0, ...cfg.result }) + '\\n');
   }
   process.exit(cfg.full ?? 0);
 }
@@ -754,6 +754,30 @@ test('fence: a full run that does not speak for the pushed commit stops the push
   const lost = push(armed(t), { gates: { app: { does: 'rm "$GATE_PUSH_RECORD"' }, docs: { result: { moved: 'x' } } } });
   assert.deepEqual([lost.status, lost.full], [1, ['storage', 'app', 'docs']], lost.text);
   assert.match(lost.stderr, /STOPPED: the full run of docs does not speak/);
+});
+
+test('fence: a red full run is an answer about the green only when it was of the pushed bytes, and refuses either way', t => {
+  const policy = '{"fence_scope":{"mode":"prove"}}';
+  const cases = [
+    [{ moved: 'HEAD is ccccccccc, not the gated commit', recordable: false }, 'failed: storage: HEAD is ccccccccc, not the gated commit'],
+    [{ commit: 'f'.repeat(40) }, 'failed: storage: it ran another commit'], [null, 'failed: storage: it left no result'],
+    [{}, 'different: storage'], [{ closure: 'd', recordable: false }, 'different: storage'],
+  ];
+  for (const [result, line] of cases) {
+    const r = push(armed(t, { policy }), { gates: { storage: { does: says('prove'), full: 1, result } } });
+    assert.deepEqual([r.status, r.stdout.match(/fence proof: .*/g)], [1, [`fence proof: ${line}`]], r.text);
+    assert.match(r.text, /storage: FAILED/);
+    assert.doesNotMatch(r.stderr, /STOPPED: the full run/);
+  }
+});
+
+test('fence: where files are not as in the commit, the stop says to commit or remove them first', t => {
+  const moved = 'the working tree was not clean before the run';
+  for (const [unclean, advice] of [[true, 'Commit or remove the changed files, then push again.'], [false, 'Push again.']]) {
+    const r = push(armed(t), { gates: { storage: { does: `${says('admitted')}; ${says('unread')}`, result: { moved, unclean } } } });
+    assert.equal(r.status, 1, r.text);
+    assert.match(r.stderr, new RegExp(`STOPPED: the full run of storage does not speak for the pushed commit: ${moved}\\. ${advice}$`, 'm'));
+  }
 });
 
 test('fence: a HEAD that moves during the full runs stops the push, also when no gate has seen it', t => {

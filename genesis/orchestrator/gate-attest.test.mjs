@@ -311,6 +311,16 @@ describe('runAttested — reads the pin, not the checkout', () => {
     assert.deepEqual(h.gitCalls[0].args, ['-C', '/repo', 'ls-tree', 'HEAD', '--', 'elohim/brit']);
   });
 
+  test('the pin is that of the commit that the caller names', () => {
+    const at = 'd'.repeat(40);
+    for (const [gitlink, exit] of [[true, 0], [false, 2]]) {
+      const h = harness(ghReturning([run('Tests pass', 'completed', 'success', '2026-09-02T00:00:00Z')]), fakeGit({ gitlink }));
+      assert.equal(runAttested(project, { ...h.deps, commit: at }), exit);
+      assert.deepEqual(h.gitCalls[0].args, ['-C', '/repo', 'ls-tree', at, '--', 'elohim/brit']);
+      if (exit) assert.match(h.lines[0], new RegExp(`is not a gitlink at ${at}`));
+    }
+  });
+
   test('no child of an attested gate gets what the hook handed the runner for its fence shadow and its push record', () => {
     const git = fakeGit(), seen = [];
     const gh = ghReturning([run('Tests pass', 'completed', 'success', '2026-09-02T00:00:00Z')]);

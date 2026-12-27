@@ -68,16 +68,16 @@ export function withoutFenceHandover(env) {
 
 export class ManifestError extends Error {}
 
-/** The pin: `ls-tree HEAD -- <dir>` must answer with a gitlink (mode 160000). */
-export function pinnedSha(root, dir, { spawn = spawnSync, env = process.env } = {}) {
-  const result = spawn('git', ['-C', root, 'ls-tree', 'HEAD', '--', dir], { encoding: 'utf8', env: scrubbedGitEnv(env) });
+/** The pin: `ls-tree <commit> -- <dir>` must answer with a gitlink (mode 160000). */
+export function pinnedSha(root, dir, { spawn = spawnSync, env = process.env, commit = 'HEAD' } = {}) {
+  const result = spawn('git', ['-C', root, 'ls-tree', commit, '--', dir], { encoding: 'utf8', env: scrubbedGitEnv(env) });
   const line = (result?.stdout || '').trim().split('\n')[0] || '';
   const match = /^(\d{6}) (\w+) ([0-9a-f]{40})\t/.exec(line);
   if (result?.status !== 0 || !match) {
-    throw new ManifestError(`${dir} is not a gitlink at HEAD (${(result?.stderr || 'no such path').trim()})`);
+    throw new ManifestError(`${dir} is not a gitlink at ${commit} (${(result?.stderr || 'no such path').trim()})`);
   }
   if (match[1] !== GITLINK_MODE) {
-    throw new ManifestError(`${dir} is not a gitlink at HEAD (mode ${match[1]} ${match[2]})`);
+    throw new ManifestError(`${dir} is not a gitlink at ${commit} (mode ${match[1]} ${match[2]})`);
   }
   return match[3];
 }
@@ -255,8 +255,11 @@ export function observationArgs(subject, attestation, verdict) {
   ];
 }
 
-/** Run one attested gate project. Returns 0 witnessed pass, 1 refusal, 2 manifest error, 3 claimed. */
-export function runAttested(project, { root, env: runnerEnv = process.env, spawn = spawnSync, log, runEpr }) {
+/**
+ * Run one attested gate project. Returns 0 witnessed pass, 1 refusal, 2 manifest error, 3 claimed. The pin is that of
+ * `commit`. Whether the worktree is dirty is a line for the reader, compared with HEAD, and no part of the verdict.
+ */
+export function runAttested(project, { root, env: runnerEnv = process.env, spawn = spawnSync, log, runEpr, commit = 'HEAD' }) {
   const env = withoutFenceHandover(runnerEnv);
   const say = log || (line => process.stdout.write(`${line}\n`));
   const attestation = project.run?.attestation;
@@ -266,7 +269,7 @@ export function runAttested(project, { root, env: runnerEnv = process.env, spawn
   }
   let sha;
   try {
-    sha = pinnedSha(root, project.dir, { spawn, env });
+    sha = pinnedSha(root, project.dir, { spawn, env, commit });
   } catch (error) {
     say(`gate ${project.name}: ${error.message}`);
     return 2;
