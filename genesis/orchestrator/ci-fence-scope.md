@@ -332,7 +332,9 @@ compares it with what the push knew. The default is `off`, which writes, prints 
 - A landing under a dev lease that the session itself holds, with no landing intent of its own, writes no `landed`
   line. Its record is taken in once `origin/dev` on this device has the commit; after a day late news fetches dev for it.
 - After the landing, `gate-late-news.mjs judge` turns that into a local note, `gate-reuse-basis@1`, and compares one of
-  each gate project with the flow log: the one whose commit is nearest to dev's tip, whatever the order of arrival. It also starts when a push or a gate run by hand has ended.
+  each gate project with the flow log: the one whose commit is nearest to dev's tip, whatever the order of arrival. Two
+  commits that lie too deep for the list are compared by ancestry, and where Git gives no answer both count. It also
+  starts when a push or a gate run by hand has ended.
 - Each reuse gets one word. Silence: nothing speaks against it. `contradicted`: there is a red for the closure, or a
   signed note that says red and that epr has checked. `basis withdrawn`: the device that recorded the green is no longer
   admitted, or the reuse stood on a signed note whose key the roster no longer reads as that device's alone. `unknown`:
@@ -352,13 +354,21 @@ compares it with what the push knew. The default is `off`, which writes, prints 
   late news holds a red of this closure, of this device or one that is withdrawn too, or where a run answered a conflict
   with red under it, no green stands in until the gate has run green here with this very closure. `shadow` only prints
   that the gate would run. Where the answers or the siblings' rows cannot be read, the gate runs.
-- The flow log is read again as the last thing before a green is taken, so a late run that ends while the push waits
-  counts. One read of a log of 62 MB took half a second.
+- A signed note that says red and that epr has checked once stays open until a run answers it, whatever a later read
+  returns.
+- Two runs of one device can have the same facts to the second. The flow log keeps them in the order in which they came
+  and each names its run, so the second is a conflict of its own, and an answer to the first does not answer it.
+- The flow log is asked again as the last thing before a green is taken, so a late run that ends while the push waits
+  counts. It is read again only when the file has changed: one read of a log of 62 MB took half a second. Only a regular
+  file is read, up to the size it had at the start; anything else is a log that cannot be read.
+- The answers that one gate or one run writes have 60 s together. One that is not written leaves its conflict open.
+- The state that late news keeps is a copy. When one entry of it cannot be read, all of it is made again from the records
+  and the log of late news says so.
 - A gate that runs in a push answers the conflicts that were known before it started. It answers none if the checkout
   or its inputs changed meanwhile.
 - Another device's red vetoes every green, as before. Only with `on`, and only after a green run here that came after
   the red was known, this device's own green may stand in again. The red still vetoes the green of every other device,
-  and a new red is a new conflict.
+  also when the red's own device is withdrawn or its row is not in the present answer. A new red is a new conflict.
 
 It undoes no landing.
 

@@ -246,14 +246,23 @@ export async function runEnrichSample(options, {
     }
     rmSync(path, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   };
-  /** Takes away a worktree of the sampler, in whatever state it was left, and what Git knows of it. */
+  /**
+   * Takes away a worktree of the sampler, in whatever state it was left, and what Git knows of it. False, and it stays,
+   * while a program of its sample still runs there. A later sample takes it away.
+   */
   const removeWorktree = path => {
+    const living = processesOf(`GATE_SAMPLE_MARK=${basename(path)}-`);
+    if (living.length) {
+      line(`kept worktree ${basename(path)}: of its sample still run: pid ${living.map(({ pid }) => pid).join(', ')}`);
+      return false;
+    }
     // Forced twice, because Git locks one while it is added.
     const remove = () => run('git', ['-C', root, 'worktree', 'remove', '--force', '--force', path], { deadline: clock() + CLEANUP_MS });
     const { status } = remove();
     removeOwned(path);
     // Git refuses a half-made one. Once the folder is gone, it drops the entry.
     if (status !== 0) remove();
+    return true;
   };
 
   const observed = [];
@@ -277,8 +286,7 @@ export async function runEnrichSample(options, {
         if (!entry.isDirectory() || !entry.name.startsWith(SAMPLE_PREFIX)) continue;
         const path = join(worktreesRoot, entry.name);
         if (path === samplePath || statSync(path).mtimeMs >= staleBefore) continue;
-        removeWorktree(path);
-        line(`swept stale worktree ${entry.name}`);
+        if (removeWorktree(path)) line(`swept stale worktree ${entry.name}`);
       }
     }
     for (const entry of readdirSync(scratchRoot, { withFileTypes: true })) {

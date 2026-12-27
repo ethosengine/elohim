@@ -3,7 +3,8 @@
 // reuse. Nothing here decides a gate; a caller asks.
 //
 // The key names the verdict row and never the signed note beside it. Whoever relays a row can sign a
-// fresh note for it, and each would otherwise be a new conflict and a new run.
+// fresh note for it, and each would otherwise be a new conflict and a new run. Two runs of one device can
+// have the same facts; the log tells them apart, and the second one is a conflict of its own (`nth`).
 //
 // A mark is a local note, `gate-conflict-answer@1`: how one conflict was answered, and the closure
 // that really ran. It answers two questions, and one word for both would let a run under one
@@ -17,7 +18,7 @@
 import { isUtf8 } from 'node:buffer';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { closeSync, openSync, readSync } from 'node:fs';
+import { closeSync, constants, fstatSync, openSync, readSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { deviceEpr } from './device-epr.mjs';
 import { deviceRoot } from './gate-evidence.mjs';
@@ -85,21 +86,45 @@ export function rowFacts(row) {
   return whole ? { device, project, closure, commit, observedAt, seconds, success } : null;
 }
 
-/** The key of the conflict that `row` (as rowFacts takes it) raises, or null when it is no whole verdict. */
+/**
+ * The key of the conflict that `row` (as rowFacts takes it) raises, or null when it is no whole verdict. The second
+ * run with the same facts has `nth` 2 in the log, and a key of its own. A withdrawal is about the device and not
+ * about one run.
+ */
 export function conflictKey(kind, row) {
   if (!CONFLICT_KINDS.includes(kind)) throw new TypeError(`no conflict kind ${kind}`);
   const facts = rowFacts(row);
   if (!facts) return null;
   const { device, project, closure, commit, observedAt, seconds, success } = facts;
-  return createHash('sha256').update(JSON.stringify([1, kind, device, project, closure, commit, observedAt, seconds, success])).digest('hex');
+  const again = kind !== 'withdrawn' && row.nth > 1 ? [row.nth] : [];
+  return createHash('sha256').update(JSON.stringify([1, kind, device, project, closure, commit, observedAt, seconds, success, ...again])).digest('hex');
 }
 
-/** The conflicts that rows of `epr peer verdicts` raise, each with its row. epr has checked their signed notes. */
-export function conflictsIn(rows) {
-  return rows.flatMap(row => {
-    const kind = row.success !== true ? 'red' : String(row.signedBuildRefused ?? '').startsWith('signed-red') ? 'signed-red' : null;
-    return kind ? [{ kind, key: conflictKey(kind, row), row }] : [];
-  });
+/**
+ * The conflicts that `rows` of `epr peer verdicts` and the verdicts `logged` in the flow log raise, each with its row.
+ * epr has checked the signed notes of its rows. A note in the log is a claim: of the runs that share their facts, as
+ * many count as epr has verified.
+ */
+export function conflictsIn(rows, logged = []) {
+  const signed = new Map();
+  for (const row of rows) {
+    if (row.success !== true || !String(row.signedBuildRefused ?? '').startsWith('signed-red')) continue;
+    const key = conflictKey('signed-red', row), held = signed.get(key);
+    signed.set(key, { row, verified: (held?.verified ?? 0) + 1 });
+  }
+  const claims = new Map();
+  for (const row of logged) {
+    if (!row.noteSaysRed) continue;
+    const first = conflictKey('signed-red', { ...row, nth: 1 });
+    claims.set(first, Math.max(row.nth, claims.get(first) ?? 0));
+  }
+  return [
+    ...[...rows, ...logged].filter(row => row.success !== true).map(row => ({ kind: 'red', key: conflictKey('red', row), row })),
+    ...[...signed].flatMap(([first, { row, verified }]) => Array.from({ length: Math.max(1, Math.min(verified, claims.get(first) ?? 1)) }, (_, at) => {
+      const one = { ...row, nth: at + 1 };
+      return { kind: 'signed-red', key: conflictKey('signed-red', one), row: one };
+    })),
+  ];
 }
 
 /** Whether the signed note on a raw green row says red. Only a claim: `epr peer verdicts` checks the signature. */
@@ -127,18 +152,35 @@ function markFault({ key, outcome, closure, commit, runId }) {
   return typeof runId === 'string' && /^\S+$/.test(runId) ? null : 'runId is missing';
 }
 
+/** Whether the state of late news may say this conflict, or this red late run: a run could answer it. */
+export const wholeConflict = entry => CONFLICT_KINDS.includes(entry?.kind) && DIGEST.test(entry.key) && DIGEST.test(entry.closure) && text(entry.project)
+  && COMMIT.test(entry.commit) && (entry.device === null || text(entry.device));
+export const wholeRed = entry => MARKED.test(entry?.key) && DIGEST.test(entry.closure) && (entry.project === null || text(entry.project))
+  && (entry.commit === null || typeof entry.commit === 'string');
+
 /** Whether a basis has the parts that a judge of it reads. */
 const wholeBasis = basis => basis?.v === 1 && text(basis.project) && text(basis.closure) && COMMIT.test(basis.commit) && rowFacts(basis.row) !== null;
 
-/** Hands the bytes of each line of the file to `each` without its newline, and says whether the last one was ended. */
+/** What tells one state of an append-only file from another. */
+const fileState = ({ dev, ino, size, mtimeNs, ctimeNs }) => [dev, ino, size, mtimeNs, ctimeNs].join(':');
+
+/**
+ * Hands the bytes of each line of a regular file to `each` without its newline, up to the size that the file has now,
+ * and gives `{ ended, state }`: whether the last line was ended, and which state of the file was read. A pipe never holds
+ * the caller, nor does a file that grows while it is read.
+ */
 function eachLine(path, each, chunkBytes = 1 << 20) {
-  const fd = openSync(path, 'r');
+  const fd = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK);
   try {
+    const stat = fstatSync(fd, { bigint: true });
+    if (!stat.isFile()) throw new Error('the flow log is no regular file');
     const chunk = Buffer.alloc(chunkBytes);
-    let held = [];
+    let held = [], left = Number(stat.size);
     for (;;) {
-      const size = readSync(fd, chunk, 0, chunk.length, null);
-      if (size === 0) return held.length === 0;
+      if (left === 0) return { ended: held.length === 0, state: fileState(stat) };
+      const size = readSync(fd, chunk, 0, Math.min(chunk.length, left), null);
+      if (size === 0) throw new Error('the flow log became shorter while it was read');
+      left -= size;
       let from = 0;
       // Cut at the newline byte: a line reader that also cuts at U+2028 would damage a note that holds one.
       for (let end = chunk.indexOf(10); end !== -1 && end < size; end = chunk.indexOf(10, from)) {
@@ -155,7 +197,8 @@ function eachLine(path, each, chunkBytes = 1 << 20) {
  * One pass over a flow log, in log order:
  *   marks     { key, outcome, closure, commit, runId }, outcome `malformed` where the fields are no mark
  *   bases     { cid, basis }, the reuses this device wrote down, basis null where it cannot be read or is not whole
- *   verdicts  { cid, noteSaysRed, ...rowFacts }, own and folded
+ *   verdicts  { cid, noteSaysRed, nth, ...rowFacts }, own and folded. `nth` counts the runs whose facts are the same, in
+ *             the order in which they came: 1 for the first, and the same number for a run that is there twice
  *   unread    { line, why }, what could not be read (line 0: the file)
  * Whatever is in `unread` may have been a mark, so mayReuse and owesRun answer no beside it. epr itself
  * refuses the whole log for one such line, so the damage has to be repaired in any case. A malformed
@@ -163,7 +206,33 @@ function eachLine(path, each, chunkBytes = 1 << 20) {
  * for the key and the closure it names.
  */
 export function readConflictLog(path) {
+  return passOver(path).read;
+}
+
+/** The same, read again only where the file is another one than at the last question. */
+export function conflictLogReader(path) {
+  let last = null;
+  return () => {
+    let state = null;
+    try { state = fileState(statSync(path, { bigint: true })); } catch { /* the read says why */ }
+    if (state === null || last?.state !== state) last = passOver(path);
+    return last.read;
+  };
+}
+
+function passOver(path) {
   const read = { marks: [], bases: [], verdicts: [], unread: [] };
+  const runs = new Map();
+  /** A run names itself. Where none is named, the record without its signed note does. */
+  const nthOf = (facts, slots, record) => {
+    const run = slot(slots, 'env:runId=')
+      ?? createHash('sha256').update(JSON.stringify({ ...record, classifiedAs: slots.filter(item => !String(item).startsWith('env:buildNote=')) })).digest('hex');
+    const same = JSON.stringify(Object.values(facts));
+    if (!runs.has(same)) runs.set(same, new Map());
+    const known = runs.get(same);
+    if (!known.has(run)) known.set(run, known.size + 1);
+    return known.get(run);
+  };
   let line = 0;
   const take = bytes => {
     line += 1;
@@ -180,7 +249,11 @@ export function readConflictLog(path) {
     const is = measure => slots.includes(`measure:${measure}`);
     if (is(VERDICT_MEASURE)) {
       const facts = rowFacts(row);
-      if (facts) read.verdicts.push({ cid: row.cid, noteSaysRed: facts.success && noteSaysRed(slots), ...facts });
+      if (facts) {
+        const said = facts.success && noteSaysRed(slots);
+        // A green that its note calls red is counted apart from the greens beside it.
+        read.verdicts.push({ cid: row.cid, noteSaysRed: said, nth: nthOf({ ...facts, said }, slots, row.record), ...facts });
+      }
       return;
     }
     // A mark or a basis speaks for the device that wrote it. One that came from another device is not ours.
@@ -190,10 +263,13 @@ export function readConflictLog(path) {
     try { basis = JSON.parse(slot(slots, 'env:basis=')); } catch { /* null */ }
     read.bases.push({ cid: row.cid, basis: wholeBasis(basis) ? basis : null });
   };
+  let state = null;
   try {
-    if (!eachLine(path, take)) read.unread.push({ line: line + 1, why: 'the last line is cut' });
+    const file = eachLine(path, take);
+    if (file.ended) state = file.state;
+    else read.unread.push({ line: line + 1, why: 'the last line is cut' });
   } catch (error) { read.unread.push({ line: 0, why: String(error?.message || error).split('\n')[0] }); }
-  return read;
+  return { read, state };
 }
 
 /**
@@ -245,25 +321,32 @@ export function mayReuse({ marks, unread }, closure, keys) {
 /**
  * What the conflicts say about one gate with the key `closure`. `rows` are the rows of `epr peer verdicts`
  * for it, `readState` gives the copy that late news left, or null, and `readLog` the marks and verdicts of the
- * flow log. Both are read again at each question, because a late run may write while a push waits.
+ * flow log. Both are asked again at each question, because a late run may write while a push waits.
  * A red counts from wherever it is known: the native reader leaves out this device's own and those of a device
- * that has been withdrawn since.
- *   against(rows)  why this closure may not be reused, naming the record and the conflict, or null
- *   open(rows)     the keys that a run of this closure answers. Asked before the run, so that a record
- *                  which comes during it stays open.
+ * that has been withdrawn since. A signed note that says red was verified once where the state or a mark names it.
+ *   against(rows, { own })  why this closure may not be reused, naming the record and the conflict, or null. A red
+ *                           that a green run here has answered speaks no longer against this device's own green
+ *                           (`own`), and still against that of every other device
+ *   open(rows)              the keys that a run of this closure answers. Asked before the run, so that a record
+ *                           which comes during it stays open.
  */
 export function conflictGuard({ mode, closure, readState, readLog, say }) {
   const known = rows => {
-    const log = readLog(), all = [...rows, ...log.verdicts.filter(row => row.closure === closure)];
-    return { log, all, reds: conflictsIn(all), noted: (readState()?.conflicts ?? []).filter(conflict => conflict?.closure === closure) };
+    const log = readLog(), logged = log.verdicts.filter(row => row.closure === closure), marked = new Set(log.marks.map(({ key }) => key));
+    const verified = logged.filter(row => row.noteSaysRed).map(row => ({ kind: 'signed-red', key: conflictKey('signed-red', row), row })).filter(({ key }) => marked.has(key));
+    return { log, all: [...rows, ...logged], reds: [...conflictsIn(rows, logged), ...verified],
+      noted: (readState()?.conflicts ?? []).filter(conflict => conflict.closure === closure) };
   };
   return {
     mode, say,
-    against(rows) {
+    against(rows, { own }) {
       const { log, all, reds, noted } = known(rows);
       // A withdrawn device speaks against its own green only, and the native reader no longer returns that one.
-      const { reuse, key, why } = mayReuse(log, closure, [...reds, ...noted.filter(({ kind }) => kind !== 'withdrawn')].map(conflict => conflict.key));
-      if (reuse) return null;
+      const speaking = [...reds, ...noted.filter(({ kind }) => kind !== 'withdrawn')];
+      const red = own ? null : speaking.find(({ kind }) => kind === 'red');
+      const answer = mayReuse(log, closure, speaking.map(conflict => conflict.key));
+      if (answer.reuse && !red) return null;
+      const { key, why } = answer.reuse ? { key: red.key, why: 'a red under this closure is answered for this device\'s own green alone' } : answer;
       const row = key && all.find(one => CONFLICT_KINDS.some(kind => conflictKey(kind, one) === key));
       return `${why}${row ? `; the record is of ${row.device ?? 'this device'} at ${row.commit.slice(0, 9)}` : ''}${key ? ` (conflict ${key.slice(0, 12)})` : ''}`;
     },
@@ -314,12 +397,24 @@ export function writeLocalNote(measure, slots, { root, datedBy = null, env = pro
   } catch (error) { return { ok: false, why: String(error?.message || error).split('\n')[0] }; }
 }
 
+/** One limit for all the notes that one question or one run writes, each of which may wait for the log. */
+export const MARKS_MS = 60_000;
+
+/**
+ * What is left of one common limit: a function that gives the options of the next write, or null when the time is over.
+ */
+export function writesWithin(options, { limit = MARKS_MS, clock = () => performance.now() } = {}) {
+  const end = clock() + limit;
+  return () => { const timeout = Math.floor(end - clock()); return timeout > 0 ? { ...options, timeout } : null; };
+}
+
 /**
  * Writes the mark that answers the conflict `key`. `closure` is the key that really ran, from the
  * gate's own result and never from the conflict; for `superseded` it is the one whose green took the
  * place. A run that could not be compared, or a read that failed, may have none (null).
  */
 export function writeMark({ key, outcome, closure = null, commit, runId }, options) {
+  if (!options) return { ok: false, why: `the time for the answers (${MARKS_MS / 1000} s) is over` };
   const fault = markFault({ key, outcome, closure, commit, runId });
   if (fault) return { ok: false, why: fault };
   return writeLocalNote(MARK_MEASURE, { key, outcome, ...(closure ? { closure } : {}), commit, runId }, options);

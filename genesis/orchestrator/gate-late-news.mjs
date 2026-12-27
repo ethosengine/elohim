@@ -18,13 +18,13 @@
 // what is signed. It always exits 0, because nobody waits for it.
 
 import { spawn as spawnProcess, spawnSync } from 'node:child_process';
-import { closeSync, mkdirSync, openSync, readdirSync, renameSync, rmSync, statSync, truncateSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, openSync, readdirSync, renameSync, rmSync, statSync, truncateSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { deviceEpr } from './device-epr.mjs';
 import {
-  BASIS_MEASURE, closedClosures, CONFLICT_KINDS, conflictKey, owesRun, readConflictLog, triesOf,
-  writeLocalNote, writeMark,
+  BASIS_MEASURE, closedClosures, CONFLICT_KINDS, conflictKey, conflictsIn, owesRun, readConflictLog, triesOf,
+  wholeConflict, wholeRed, writeLocalNote, writeMark, writesWithin,
 } from './gate-conflicts.mjs';
 import { deviceRoot, siblingVerdicts } from './gate-evidence.mjs';
 import { readRegular } from './gate-fence-answer.mjs';
@@ -37,6 +37,8 @@ const RECORD_KEPT_MS = 24 * 3600 * 1000;
 const FETCH_MS = 60_000;
 /** `epr peer status` reads every participant and every folded head: 16 to 32 s on the slowest device. */
 const ADMISSION_MS = 180_000;
+/** For all the pairs of bases that one `rev-list` could not place. */
+const PLACE_MS = 30_000;
 const JUDGE_WAIT_S = 10;
 /** The judge that follows a run has the run's marks to read, and nobody waits for it. */
 const AFTER_RUN_WAIT_S = 1800;
@@ -62,7 +64,8 @@ export function landingDir(root, spawn = spawnSync) {
 }
 
 /**
- * The state that the last judge left, or null when it is absent or damaged:
+ * The state that the last judge left, or null when it is absent, or when one entry in it cannot be read. It is a copy,
+ * and the next judge makes it again from the records:
  *   closed     closure -> the conflicts whose red mark keeps it from reuse; null when the marks are unreadable.
  *              For whoever looks: a push takes the marks from the log
  *   conflicts  { key, word, kind, project, closure, device, commit, basis, owed }, those that no run has answered
@@ -75,7 +78,8 @@ export function readState(landing) {
   try {
     const state = JSON.parse(readRegular(join(landing, 'late-news.json')).toString('utf8'));
     if (state.v !== 1 || ![state.conflicts, state.reds, state.unsaid, state.said].every(Array.isArray)) return null;
-    return state;
+    const lines = state.unsaid.every(entry => typeof entry?.id === 'string' && typeof entry.line === 'string') && state.said.every(id => typeof id === 'string');
+    return lines && state.conflicts.every(wholeConflict) && state.reds.every(wholeRed) ? state : null;
   } catch { return null; }
 }
 
@@ -87,7 +91,7 @@ function writeState(landing, state) {
 
 /** Dev as this start knows it: the local origin/dev, and what the forge has when it is asked, once. */
 function devReader(root, { env, spawn }) {
-  let fetched = null;
+  let fetched = null, placedMs = 0;
   return {
     /** true, false, or null when Git gave no answer. */
     holds(commit) {
@@ -95,7 +99,15 @@ function devReader(root, { env, spawn }) {
       // 1 is Git's no. 128 says that the commit or dev is not here.
       return { 0: true, 1: false }[status] ?? null;
     },
-    /** These commits, a descendant before its ancestors. What Git cannot place is left out. */
+    /** Whether `later` holds `commit`: true, false, or null when Git gave no answer or the time for such questions is over. */
+    within(commit, later) {
+      const began = performance.now();
+      if (placedMs > PLACE_MS) return null;
+      const { status } = spawn('git', ['-C', root, 'merge-base', '--is-ancestor', commit, later], { stdio: 'ignore', timeout: 10_000 });
+      placedMs += performance.now() - began;
+      return { 0: true, 1: false }[status] ?? null;
+    },
+    /** These commits, a descendant before its ancestors. What lies too deep, or is not here, is left out. */
     ordered(commits) {
       const { status, stdout } = spawn('git', ['-C', root, 'rev-list', '--topo-order', '--ignore-missing', '-n', '5000', '--stdin'],
         { input: `${commits.join('\n')}\n`, encoding: 'utf8', timeout: 10_000 });
@@ -183,19 +195,27 @@ function takeIn(landing, { root, env, spawn, now, dev, admission, say }) {
 
 /**
  * The basis of each project whose commit is nearest to dev's tip: an older one is about code that dev has
- * replaced. The order in the log is that of a clock, so it only decides where Git cannot.
+ * replaced. Of two at one commit the last one written counts. Two that Git cannot place both count.
  */
 function openBases(bases, dev) {
-  const whole = bases.filter(({ basis }) => basis);
-  if (!whole.length) return [];
-  const order = dev.ordered([...new Set(whole.map(({ basis }) => basis.commit))]);
-  const place = ({ basis }) => { const at = order.indexOf(basis.commit); return at < 0 ? order.length : at; };
-  const nearest = new Map();
-  for (const entry of whole) {
-    const held = nearest.get(entry.basis.project);
-    if (!held || place(entry) <= place(held)) nearest.set(entry.basis.project, entry);
+  const projects = new Map();
+  for (const entry of bases) {
+    if (!entry.basis) continue;
+    const { project, commit } = entry.basis;
+    if (!projects.has(project)) projects.set(project, new Map());
+    projects.get(project).set(commit, entry);
   }
-  return [...nearest.values()];
+  if (!projects.size) return [];
+  const order = new Map(dev.ordered([...new Set([...projects.values()].flatMap(entries => [...entries.keys()]))]).map((commit, at) => [commit, at]));
+  return [...projects.values()].flatMap(entries => {
+    const placed = [...entries.keys()].filter(commit => order.has(commit)).sort((a, b) => order.get(a) - order.get(b));
+    let nearest = placed.slice(0, 1);
+    for (const commit of entries.keys()) {
+      if (order.has(commit) || nearest.some(later => dev.within(commit, later) === true)) continue;
+      nearest = [...nearest.filter(older => dev.within(older, commit) !== true), commit];
+    }
+    return nearest.map(commit => entries.get(commit));
+  });
 }
 
 /**
@@ -221,14 +241,13 @@ function judgeBasis({ cid, basis }, log, { root, env, spawn, admission, digest, 
   const rows = log.verdicts.filter(row => row.closure === basis.closure);
   const against = rows.filter(row => !row.success).map(row => ({ word: 'contradicted', kind: 'red', row }));
   let unknown = log.unread.length ? `the flow log is damaged (line ${log.unread[0].line}: ${log.unread[0].why})` : null;
-  const claims = rows.filter(row => row.noteSaysRed);
-  if (claims.length) {
+  if (rows.some(row => row.noteSaysRed)) {
     // The note in the log is a claim. epr checks its signature.
     const read = signed();
     if (read.error) unknown ??= `a signed note that says red could not be checked (${read.why})`;
-    const proven = new Set(read.candidates.filter(row => String(row.signedBuildRefused ?? '').startsWith('signed-red'))
-      .map(row => conflictKey('signed-red', row)));
-    against.push(...claims.filter(row => proven.has(conflictKey('signed-red', row))).map(row => ({ word: 'contradicted', kind: 'signed-red', row })));
+    const claimed = new Set(rows.filter(row => row.noteSaysRed).map(row => conflictKey('signed-red', row)));
+    against.push(...conflictsIn(read.candidates, rows).filter(({ kind, key }) => kind === 'signed-red' && claimed.has(key))
+      .map(({ row }) => ({ word: 'contradicted', kind: 'signed-red', row })));
   }
   const reused = conflictKey('withdrawn', basis.row);
   if (!rows.some(row => conflictKey('withdrawn', row) === reused)) {
@@ -263,6 +282,7 @@ function openReds(closed, log) {
 export function judge({ root, env = process.env, spawn = spawnSync, now = Date.now, say = print }) {
   const landing = landingDir(root, spawn), device = deviceRoot(root, spawn);
   const last = readState(landing);
+  if (!last && existsSync(join(landing, 'late-news.json'))) say('late-news.json could not be read; it is made again from the records');
   const digest = rosterDigest(device), admission = admissionReader({ device, digest, env, spawn, last: last?.roster, say });
   const dev = devReader(root, { env, spawn });
   takeIn(landing, { root, env, spawn, now, dev, admission, say });
@@ -287,6 +307,11 @@ export function judge({ root, env = process.env, spawn = spawnSync, now = Date.n
   // Without the log there is no basis that could say it.
   if (log.unread[0]?.line === 0) unknown.push({ id: 'flow-log', line: `unknown whether any reused green still stands: the flow log could not be read (${log.unread[0].why})` });
 
+  // epr has verified this note once. That it does not say so now is no answer to it.
+  for (const conflict of last?.conflicts ?? []) {
+    if (conflict.kind === 'signed-red' && !answered.has(conflict.key) && !conflicts.has(conflict.key)) conflicts.set(conflict.key, { ...conflict, owed: owesRun(log, conflict.key) });
+  }
+
   const closed = closedClosures(log);
   let reds = openReds(closed, log);
   if (log.unread.length) {
@@ -296,11 +321,11 @@ export function judge({ root, env = process.env, spawn = spawnSync, now = Date.n
   }
 
   const said = new Set([...(last?.said ?? []), ...log.marks.filter(mark => mark.outcome === 'unknown').map(mark => mark.key)]);
-  const fresh = unknown.filter(({ id }) => !said.has(id));
+  const fresh = unknown.filter(({ id }) => !said.has(id)), within = writesWithin({ root, env, spawn });
   for (const { id, commit } of fresh) {
     // epr takes no note into a damaged log. `said` in the state file still knows.
     if (!commit || log.unread.length) continue;
-    const mark = writeMark({ key: id, outcome: 'unknown', commit, runId: `late-news-${process.pid}-${now()}` }, { root, env, spawn });
+    const mark = writeMark({ key: id, outcome: 'unknown', commit, runId: `late-news-${process.pid}-${now()}` }, within());
     if (!mark.ok) say(`the mark for ${id} could not be written: ${mark.why}`);
   }
   const still = new Set(unknown.map(({ id }) => id));
@@ -346,9 +371,9 @@ export async function run({ root, env = process.env, spawn = spawnSync, now = Da
   if (!fetched) say(`dev could not be fetched; its tip here is ${tip.slice(0, 9)}`);
   let marked = false;
   const mark = (entries, outcome, closure) => {
-    const runId = `late-news-${process.pid}-${now()}`;
+    const runId = `late-news-${process.pid}-${now()}`, within = writesWithin({ root, env, spawn });
     for (const { key } of entries) {
-      const note = writeMark({ key, outcome, closure, commit: tip, runId }, { root, env, spawn });
+      const note = writeMark({ key, outcome, closure, commit: tip, runId }, within());
       if (note.ok) marked = true;
       else say(`the mark ${outcome} for conflict ${key.slice(0, 12)} could not be written: ${note.why}`);
     }
@@ -374,7 +399,8 @@ export async function run({ root, env = process.env, spawn = spawnSync, now = Da
   const why = (busy ?? (await import('./enrich-sample.mjs')).busyReason)({ spawn });
   if (why) { say(`${project}: still owed a run: ${why}`); return marked; }
   // A run whose answer cannot be written would come again at each start, so a first note is written before it.
-  const begin = ({ key }) => writeMark({ key, outcome: 'unknown', commit: tip, runId: `late-news-begin-${process.pid}-${now()}` }, { root, env, spawn });
+  const beginning = writesWithin({ root, env, spawn });
+  const begin = ({ key }) => writeMark({ key, outcome: 'unknown', commit: tip, runId: `late-news-begin-${process.pid}-${now()}` }, beginning());
   const begun = begin(first);
   if (!begun.ok) { say(`${project}: still owed a run: its answer could not be written: ${begun.why}`); return marked; }
   const group = [first, ...owed.filter(entry => entry !== first && entry.project === project && begin(entry).ok)];
