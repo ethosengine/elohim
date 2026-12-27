@@ -2962,21 +2962,43 @@ export GATE_PREFLIGHT_DONE=1
 # ── Fence: the native ask before the gates ───────────────────────
 # GATE_FENCE_SCOPE=shadow|off. The fence shadow reads a sibling's green only when this device's landed
 # epr says that the push left the judge alone; the gates' own code cannot say it, because it is the
-# pushed one. Asked here (gate-fence-ask.mjs: at most 10 s, one line when there is no answer, never
-# a refusal) and handed to every gate as a file and its digest, bound to this push. No gate, no ask.
+# pushed one. Asked here (gate-fence-ask.mjs: one line when there is no answer, never a refusal) and
+# handed to every gate as a file and its digest, bound to this push. No gate, no ask.
 # It is asked again after the last gate (Fence: the native ask after the gates).
-unset -v GATE_FENCE_ANSWER GATE_FENCE_ANSWER_SHA256 GATE_FENCE_CONFIRM
+unset -v GATE_FENCE_ANSWER GATE_FENCE_ANSWER_SHA256 GATE_FENCE_REFS
 if [ "${GATE_FENCE_SCOPE:-shadow}" != off ] && [ -n "$PROJECTS" ] && [ -f genesis/orchestrator/gate-fence-ask.mjs ]; then
+  # The whole ask is held to 11 s and killed at 12: its own limit of 10 s is on the programs it starts, and a
+  # read of a file can hang as well. `timeout` puts the ask in a background process group, which a terminal
+  # with `tostop` set stops when it writes there, so the hook's own `cat` prints its line.
+  fence_ask() {
+    {
+      "$(command -v gnutimeout || command -v gtimeout || command -v timeout || echo timeout)" -k 1 11 \
+        node genesis/orchestrator/gate-fence-ask.mjs "$@" --root "$HOOK_WORK_TREE" 2>&1 >&3 3>&- | cat >&2 3>&-
+      return "${PIPESTATUS[0]}"
+    } 3>&1
+  }
+  # The branches of the push for this shadow alone, a deleted one too. GATE_PUSH_REFS, which the live fence
+  # reads, leaves deletions out, and the rule speaks only for a push of dev alone. Two lines already say that
+  # it is not, and the list ends there: one exported value over 128 KiB (some 1,100 deletions) would keep
+  # every later program of this hook from starting, the gates too.
+  GATE_FENCE_REFS=""
+  FENCE_BRANCHES=0
+  for PUSH_LINE in "${PUSH_LINES[@]}"; do
+    read -r _ FENCE_PUSHED FENCE_REF FENCE_TIP <<<"$PUSH_LINE"
+    [[ "$FENCE_REF" == refs/heads/* ]] || continue
+    GATE_FENCE_REFS+="$FENCE_REF $FENCE_PUSHED $FENCE_TIP"$'\n'
+    FENCE_BRANCHES=$((FENCE_BRANCHES + 1))
+    [ "$FENCE_BRANCHES" -lt 2 ] || break
+  done
+  export GATE_FENCE_REFS
   if GATE_FENCE_ANSWER=$(mktemp 2>/dev/null); then
     gate_remove_fence_answer() { rm -f -- "$GATE_FENCE_ANSWER"; }
     HOOK_ON_EXIT="$HOOK_ON_EXIT gate_remove_fence_answer"
-    GATE_FENCE_ANSWER_SHA256=$(node genesis/orchestrator/gate-fence-ask.mjs "$GATE_FENCE_ANSWER" --root "$HOOK_WORK_TREE") || {
+    GATE_FENCE_ANSWER_SHA256=$(fence_ask "$GATE_FENCE_ANSWER") || {
       GATE_FENCE_ANSWER_SHA256=""
-      echo "[gate] fence-scope (shadow): no native answer: the ask itself could not run" >&2
+      echo "[gate] fence-scope (shadow): no native answer: the ask itself did not finish" >&2
     }
     [ -z "$GATE_FENCE_ANSWER_SHA256" ] || export GATE_FENCE_ANSWER GATE_FENCE_ANSWER_SHA256
-    # Only a judge-unchanged is worth the second ask. Read here, so a file damaged later is reported there.
-    if grep -qF '"answer":"judge-unchanged"' "$GATE_FENCE_ANSWER" 2>/dev/null; then GATE_FENCE_CONFIRM=1; fi
   else
     echo "[gate] fence-scope (shadow): no native answer: no scratch file could be made" >&2
   fi
@@ -3686,11 +3708,12 @@ echo ""
 # ── Fence: the native ask after the gates ────────────────────────
 # The first ask looked at the judge files on disk once, before gates that can run for an hour. The same
 # question goes to the same release again, and one ledger row says whether the answer held; only then does
-# gate-fence-count.mjs count this push. It stands before the head landing below, which may itself move this device's epr. At most 10 s, one line
-# only when the answer did not hold, never a refusal.
-if [ -n "${GATE_FENCE_CONFIRM:-}" ]; then
-  node genesis/orchestrator/gate-fence-ask.mjs --confirm --root "$HOOK_WORK_TREE" ||
-    echo "[gate] fence-scope (shadow): second native ask: unobserved: the ask itself could not run" >&2
+# gate-fence-count.mjs count this push. It stands before the head landing below, which may itself move this
+# device's epr. The program asks nothing unless the first answer was judge-unchanged. The same outer limit, one
+# line only when the answer did not hold, never a refusal.
+if [ -n "${GATE_FENCE_ANSWER_SHA256:-}" ]; then
+  fence_ask --confirm ||
+    echo "[gate] fence-scope (shadow): second native ask: unobserved: the ask itself did not finish" >&2
 fi
 # ── Fence: end of the ask after the gates ────────────────────────
 

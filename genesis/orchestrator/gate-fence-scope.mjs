@@ -269,9 +269,10 @@ export function signedBuildBinding(candidate, selfId) {
 }
 
 /**
- * A marker beside a refusal, never an answer. Ruling 3 of the fence-scope design lets only a signed,
- * typed row stand under crossing code; whether a signed build note is one is not ruled, so the answer
- * stays `would-refuse: substrate, legacy row` and this says the row carried a note that binds it.
+ * A marker beside a refusal, never an answer. Ruling 4 of 2026-12-26 lets a signed build note count under
+ * crossing code when its key belongs to the one rostered device that made the row. This shadow does not
+ * apply that ruling yet (piece F of the build plan), so the answer stays `would-refuse: substrate, legacy
+ * row` and this says the row carried a note that binds it.
  */
 export const BOUND_BUILD_NOTE = 'bound-build-note';
 
@@ -314,14 +315,16 @@ export function fenceScopeStep(project, reading, row = step => step) {
 /** A shadow that was cut or failed: recorded as such, and no reading of the rule. */
 export function unobservedFence({ env, head, why }) {
   return { answer: 'unobserved', step: 'unobserved', reason: String(why).slice(0, 300), paths: [], head,
-    tip: pushDestination(env.GATE_PUSH_REFS, head) };
+    tip: pushDestination(env.GATE_FENCE_REFS, head) };
 }
 
 const objectId = value => typeof value === 'string' && /^[a-f0-9]{40}(?:[a-f0-9]{24})?$/.test(value) && !/^0+$/.test(value);
 
 /**
- * The one branch a push moves, `{ ref, head, tip }`, or null. With a second one at another commit the
- * strictest answer would have to hold for both, so the whole-push fence stands. A new branch has no tip.
+ * The one branch a push moves, `{ ref, head, tip }`, or null. `refs` is GATE_FENCE_REFS, which the hook makes for
+ * this shadow alone: the first two branches of the push as `<ref> <pushed> <destination>`, a deleted one too.
+ * The live fence's list (GATE_PUSH_REFS) leaves deletions out, and a push that deletes a branch is not one of
+ * dev alone. With a second one at another commit the strictest answer would have to hold for both, so the whole-push fence stands. A new branch has no tip.
  */
 export function pushedBranch(refs) {
   const branches = String(refs ?? '').split('\n').map(line => line.split(' '))
@@ -406,7 +409,8 @@ export function withoutPaths(text, drop) {
  * that would bind it, which marks a refusal and changes none. `held(row)` is heldDerivation (gate-evidence.mjs):
  * the native reader could not judge that typed row, so it is absent here as it is for reusableHit.
  * `rewritten(run)` is the live fence's question whether this checkout replaces or grafts commits;
- * `versionLost()` whether a `just --version` failed. The `programs` half compared here is a proposal, not ruled, so an admission is `proposed-admit`.
+ * `versionLost()` whether a `just --version` failed. The `programs` half compared here is the ruled definition of a gate's
+ * machinery (ruling 2 of 2026-12-26). An admission is `proposed-admit` because nothing reuses a green for it.
  *
  * A read that failed is no refusal of one row (design 2.2 step 6): once `unread` holds its cause, this
  * reading admits nothing and every refusal of it is of step `read`. After the destination is read, any
@@ -417,8 +421,9 @@ export function withoutPaths(text, drop) {
  * is asked before any per-gate question. The rule's trigger comes first where it can be read; where it
  * cannot, the native word is still owed, and a reading without it is `unobserved`.
  *
- * `ranges(run)` is governanceRanges (gate-evidence.mjs), every range today's fence compares for this push. The rule
- * reads one range, so it speaks only for a push of `dev` alone whose every such range is that one: on another
+ * `ranges(told)` is governanceRanges (gate-evidence.mjs) over the answers that today's fence was given when it decided,
+ * each passed through `told(command, args, answer)`, which marks a failed one. They are not asked again: `origin/dev`
+ * may have moved since, and then a range that the decision read would be missing here. The rule reads one range, so it speaks only for a push of `dev` alone whose every such range is that one: on another
  * branch an earlier push could have changed the judge, and this one would look clean.
  *
  * Not covered: a rakia selection that exits 0 without a reason it should name, and a `just --version` that
@@ -427,7 +432,7 @@ export function withoutPaths(text, drop) {
 export function pushFenceReading({ root, env, spawn, head, project, key, inputs, candidates, recipe = null,
   reader, inventory, ordinary, ranges: fenced, eligible, admit, binding, noted, held, rewritten, versionLost,
   native = () => ({ why: NO_NATIVE_ANSWER }) }) {
-  const at = { head, tip: pushDestination(env.GATE_PUSH_REFS, head), reader: reader?.cid, source: reader?.commit };
+  const at = { head, tip: pushDestination(env.GATE_FENCE_REFS, head), reader: reader?.cid, source: reader?.commit };
   let unread = null;
   let strict = false;
   const lost = () => (unread ??= versionLost() ? 'just --version' : null);
@@ -437,7 +442,7 @@ export function pushFenceReading({ root, env, spawn, head, project, key, inputs,
   // The native word when it ends the reading, else null. It is bound to this push, or it is a cause.
   let heard;
   const nativeEnd = tableBlob => {
-    heard = native({ ref: pushedBranch(env.GATE_PUSH_REFS)?.ref ?? null, tip: at.tip, tableBlob });
+    heard = native({ ref: pushedBranch(env.GATE_FENCE_REFS)?.ref ?? null, tip: at.tip, tableBlob });
     if (!heard.answer) {
       return unobserved(heard.why === NO_NATIVE_ANSWER ? heard.why : `native answer: ${heard.why}`, heard.told ? { told: true } : {});
     }
@@ -447,7 +452,7 @@ export function pushFenceReading({ root, env, spawn, head, project, key, inputs,
     const paths = { table: [FENCE_SCOPE_TABLE], 'shared-judge': judge, verifier, grant, checkout }[step];
     return refuse(`native-${step}`, why.slice(0, 300), paths);
   };
-  const offDev = pushesOnlyDev(env.GATE_PUSH_REFS) ? null : 'the push is not of refs/heads/dev alone';
+  const offDev = pushesOnlyDev(env.GATE_FENCE_REFS) ? null : 'the push is not of refs/heads/dev alone';
   if (!at.tip) return nativeEnd(null) ?? (offDev ? refuse('range', offDev) : refuse('destination', 'destination unavailable'));
   // One question has one answer in a reading, whoever asks it again: a second answer that differs could let one
   // step check what another step did not see. The two commits of a merge base are one question in either order.
@@ -464,14 +469,14 @@ export function pushFenceReading({ root, env, spawn, head, project, key, inputs,
     }
     return answers.get(question);
   };
-  const watched = (command, args, options) => {
-    const answer = once(command, args, options);
+  const told = (command, args, answer) => {
     const no = args[0] === 'flow' && args[1] === 'carry' && args[2] === 'admit-verdict' && answer?.status === 1;
     if (!answer || answer.error || answer.signal || (strict && answer.status !== 0 && !no)) {
       unread ??= `${posix.basename(command)} ${args[0]} (${answer?.error?.message ?? answer?.signal ?? `exit ${answer?.status}`})`;
     }
     return answer;
   };
+  const watched = (command, args, options) => told(command, args, once(command, args, options));
   const read = (command, args, options) => watched(command, args, command !== 'git' ? options : {
     ...options, env: { ...(options?.env ?? process.env), GIT_NO_REPLACE_OBJECTS: '1', GIT_GRAFT_FILE: '/dev/null' },
   });
@@ -539,11 +544,14 @@ export function pushFenceReading({ root, env, spawn, head, project, key, inputs,
   strict = true;
   // Today's fence also compares from the integration branch. A range it reads and this one does not is not judged here.
   if (offDev) return refuse('range', offDev);
-  const asked = fenced(read);
-  // A lost read ends it even where the helper went on to a second name for the branch.
-  if (unread || !asked.ranges) return unobserved(`a range of today's fence could not be read: ${unread ?? asked.why}`);
-  const other = asked.ranges.find(range => range.base !== at.base || range.head !== head);
-  if (other) return refuse('range', `today's fence also compares ${other.base}..${other.head}`);
+  // Without a green sibling it read none, and the row step below refuses.
+  if (candidates.some(row => row.success === true)) {
+    const asked = fenced(told);
+    // A lost read ends it even where the helper went on to a second name for the branch.
+    if (unread || !asked.ranges) return unobserved(`a range of today's fence could not be read: ${unread ?? asked.why}`);
+    const other = asked.ranges.find(range => range.base !== at.base || range.head !== head);
+    if (other) return refuse('range', `today's fence also compares ${other.base}..${other.head}`);
+  }
   // Two independent readings of one judge. Where they differ one of them is wrong, and neither is believed.
   const split = disagreement(heard.answer, at.base, modes, destination);
   if (split) return apart(split);

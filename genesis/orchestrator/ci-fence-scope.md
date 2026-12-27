@@ -6,7 +6,7 @@ cites: []
 
 # When can a sibling green cover a governance change?
 
-**Earlier design decision.** The [18 December design](../docs/superpowers/specs/2026-12-18-fence-scope-per-gate-rule-design.md) records yes on questions 1–6, 8 and 9. Question 7 (a leg of `epr flow carry admit-verdict`, or a dedicated verb) is not ruled. The design now carries a proposal, a verb named `epr flow gate-fence`, on which both peer sessions agree.
+**Earlier design decision.** The [18 December design](../docs/superpowers/specs/2026-12-18-fence-scope-per-gate-rule-design.md) records yes on questions 1–6, 8 and 9. Question 7 was ruled on 26 December: the native check is its own command, `epr flow gate-fence`. The [build plan](../docs/superpowers/plans/2026-12-23-fence-scope-build-plan.md) lists the six rulings of that day. What is not ruled is turning the rule on.
 
 At `d831c60040d1`, `governanceChangeAt` still rejects sibling reuse across the push with `governance-class change: <path>`. The J/K/S shadow of that revision read local origin/dev, used a literal import walk and recognized an admitted reader head. The next section describes the shadow that replaced it. A shadow's answers never authorize reuse. Even the proposed rule leaves the ordinary manifest, pin, recipe, selector, red, dirt, grant and derivation checks intact. A refusal means run the selected gate if no other valid evidence survives. An upstream check stays upstream.
 
@@ -29,9 +29,11 @@ table's blob at the tip (`gate-fence-answer.mjs`). Then:
   `unobserved` and names the path.
 
 A path that no section of the table names is not in the native answer. The script still classes it by the governance list and
-the bootstrap declaration, and refuses the whole push for it. This first ask costs a push at most 10 seconds, prints one
-line when it has no answer, and never refuses a push. It is made for exactly one pushed branch that exists at the
-destination. Live reuse reads none of this.
+the bootstrap declaration, and refuses the whole push for it. This first ask prints one line when it has no answer, and
+never refuses a push. The programs it starts have 10 seconds. The hook ends the whole ask after 11 seconds and kills it at
+12, whatever it waits for. The answer's file and the release record are read only when they are regular files, so a pipe in their
+place holds neither an ask nor a gate. The ask is made for exactly one pushed branch that exists at the destination. Live
+reuse reads none of this.
 
 **What starts it.** A push that changes a path on the governance list, in DEC or in SUB. Every other push reads
 `not applicable` and keeps today's answer: the live per-gate check already compares its changed names with the
@@ -43,9 +45,15 @@ the judge, and a second one would look clean. After the native answer and before
 therefore refuses the push unless both hold:
 
 - the one branch pushed is `refs/heads/dev`. A push of `main`, of another branch, of several branches or of none is
-  refused. Tags and notes beside `dev` do not matter;
-- every range that today's fence compares for this push (`governanceRanges` in `gate-evidence.mjs`, the same function) is
-  the one the shadow reads. A checkout whose `origin/dev` is behind the forge is refused here.
+  refused, and so is one that also deletes a branch. Tags and notes beside `dev` do not matter. The hook lists the push's
+  branches for this in `GATE_FENCE_REFS`, deletions included. It stops after the second one, because two already say "not
+  dev alone" and a long exported list would keep the hook from starting any program. The live fence's list,
+  `GATE_PUSH_REFS`, leaves deletions out and is not changed;
+- every range that today's fence compared for this push (`governanceRanges` in `gate-evidence.mjs`, the same function) is
+  the one the shadow reads. A checkout whose `origin/dev` is behind the forge is refused here. The runner keeps what Git
+  told the live decision of each merge base, and the shadow judges those answers. It does not ask again, because
+  another process may have moved `origin/dev` in between. When no sibling is green the live decision compares no range, and
+  the reading refuses at the row.
 
 A range that cannot be read is no refusal: the reading is `unobserved` and names the failed read. This includes a missing
 `origin/dev`, where today's fence goes on to the local `dev`. The refusal's cause is in the ledger row. For the count,
@@ -59,9 +67,9 @@ A range that holds a path which is not UTF-8, or the same path twice, is refused
 both halves of each inventory resolved, each with its digest. A certified path that no class names refuses
 in the push's own range, and in the range since the row was made.
 
-**An admission is named `proposed-admit`.** The shadow compares the recipe half of the machinery, which the
-[design proposes](../docs/superpowers/specs/2026-12-18-fence-scope-per-gate-rule-design.md) and nobody has ruled.
-By the ruled text, which joins both halves, no push that names a governance path could admit.
+**An admission is named `proposed-admit`.** The shadow compares the recipe half of the machinery. Ruling 2 of 26 December
+makes that the definition: a gate's own machinery is only the programs its recipe runs. The name stays, because no green
+is reused for it: turning the rule on is not ruled.
 
 **Only a finished refusal tries the next row.** The next row is tried when a row is refused by its mint (an absent
 commit, the range, the class, the machinery digest) or as an untyped row under crossing code. Every other refusal
@@ -128,14 +136,16 @@ hour. When the last gate has ended green, and before this device's epr head can 
 same candidate, destination, branch and reader release, and compares the whole answer:
 
 - `same`: every field is equal;
-- `changed`: the first field that differs, with up to three paths. A device head that moved between the asks is
-  `changed: reader.cid`, and the other release is not asked;
+- `changed`: the first field that differs, with up to three paths. A device head that moved between the asks, or during the
+  second one, is `changed: reader.cid`. The release that was checked is the one that is run, never the other one;
 - `unobserved`: the check failed or was cut, the first answer's file was altered or removed, the pushed refs are not those of the
   first ask, or HEAD is not the pushed commit. So a push of a commit that is not checked out never counts.
 
 The outcome is one row in the gate-reading ledger, whose step is `fence-confirm:<outcome>:<pairs>` with the commit, the tip
-and the branch. It has no gate name and is recorded as skipped, so no reader takes it for a gate's verdict. The ask has
-the same limit of 10 seconds. It prints one line only when the outcome is not `same` or its row could not be written, and it never refuses a push.
+and the branch. It has no gate name and is recorded as skipped, so no reader takes it for a gate's verdict. It names
+`fence-scope` as its parent, and the native timing report leaves a row with a parent out of a push's steps, seconds and
+last step. The hook starts it whenever the first ask gave an answer, and it is held to the same limits. It prints one line
+only when the outcome is not `same` or its row could not be written, and it never refuses a push.
 
 This closes the case of a judge file that is edited while the gates run and stays edited. What remains:
 
@@ -150,19 +160,26 @@ This closes the case of a judge file that is edited while the gates run and stay
 
 **What counts.** A push counts toward CD-fence-scope only if no gate of it reads `unobserved` or step `read`, and only
 if every `proposed-admit` of it carries `native=judge-unchanged`. Its native answers must also be confirmed: the ledger
-must hold a `same` row of the same push, commit and tip, later than the push's last fence row. A push without that row does
-not count, and neither does one from before the second ask existed. A row without that word is from a push whose own scripts
+must hold a whole `same` row of the same push, commit and tip, later than the push's last fence row. No other outcome confirms,
+whatever its row lacks. A push without that row does not count, and neither does one from before the second ask existed. A gate
+that was refused under the step `range` keeps its whole push from counting, and so do gates that name different merge bases: a
+fetch between two gates may hide from the second one the range that the first one saw. A row without that word is from a push whose own scripts
 judged it. A fence row that is damaged, or whose answer is an unknown word, is a gate that was not read. The station
 asks for landings: only the push that landed its commit counts, and each commit counts once. A push whose confirmed branch is another one than
-the landing's did not land it. Neither did one that was confirmed only after the landing. A landing is given to no push when another push wrote a
-ledger row between the confirmation and the landing and no row of it names its commit, for example one with
-`GATE_FENCE_SCOPE=off`: that one may have landed it. A push that leaves no ledger row at all (`GATE_READING=off`, or a
-failed append) is not seen, and neither is one that wrote its last row before the confirmation and landed after it.
+the landing's did not land it. Neither did one that was confirmed only after the landing. The landing log names a commit and
+not the push that landed it. So a landing is given to no push when another push wrote a ledger row between the confirmation
+and the landing, unless that one is known to be of another commit or branch. A gate row names the commit that was
+checked out, and that is the pushed one only when the row also has a `T`, so a row without it settles nothing. This holds for a retry with
+`GATE_FENCE_SCOPE=off` as well. A push is a run in which the hook recorded a leg, whatever its id. A run that holds the same
+leg twice is two pushes under one id, and never counts. A push that leaves no ledger row at all (`GATE_READING=off`, or a
+failed append) is not seen, and neither is one that wrote its last row before the confirmation and landed after it. Closing
+that needs the push's own id in the landing log.
 The shadow keeps no gate's answer for the next gate, so whoever counts applies this over the ledger rows of the push. (What it
 keeps is the destination's fence table, or that there is none it can use.) A
-`proposed-admit` is evidence for the proposed definition, and counts toward the station only once that is ruled.
+`proposed-admit` is evidence for the definition that ruling 2 made, and counts toward the station.
 `node genesis/orchestrator/gate-fence-count.mjs` applies this over the rows this device still holds. It shows each push with
-its answers per gate and its second native ask, says why a push does not count, and names a landing that changed governance and left no fence row.
+its answers per gate and its second native ask, says why a push does not count, and names a landing that changed governance and left no fence row, or whose push is not
+certain. Both parts of the report use the one attribution.
 While the ledger holds a line that cannot be read, no push
 counts, because the line may be any gate's answer. It reads only. The ledger's writer trims the oldest lines and may cut through a push. The lost rows may hold a gate
 that was not read, so the push at the head of the ledger does not count unless its rows begin with the hook's first leg.
@@ -328,7 +345,7 @@ At the snapshot, 280 tests passed across gate-fence-scope, gate-evidence, gate-g
 
 The reviewer exercised the path classifier and sibling fallback with controlled inputs. The following findings are incorporated. Probe output is in Ethosengine’s ci-six/fence-probes.txt.
 
-1. **Scope gap, open for Matthew.** The current list matches peer.rs but misses peer/verdict_derivation.rs, whose judge peer.rs calls. The approved crossing list names peer.rs and eprfs-peer/**. A change confined to the judge module escapes it. Propose covering the verifier and its transitive inputs as crossing code before any build. Until ruled, give no readiness credit for this case. Since 23 December the shadow holds the verifier as strictly as DEC, names it apart, and has DEC in its trigger. The hook also misses today's list. Ruling 6 already adds .husky/** to DEC. The proposed ordering above resolves the tension with §2.2's governance-only precondition by including DEC in the trigger. Check this explicitly before implementation.
+1. **Scope gap, ruled on 26 December (ruling 3).** Files that verify signatures and grants are held as strictly as the shared judge. The finding was that today's list matches peer.rs but misses peer/verdict_derivation.rs, whose judge peer.rs calls. The approved crossing list names peer.rs and eprfs-peer/**. A change confined to the judge module escapes it. The live fence's list is unchanged. Since 23 December the shadow holds the verifier as strictly as DEC, names it apart, and has DEC in its trigger. The hook also misses today's list. Ruling 6 already adds .husky/** to DEC. The proposed ordering above resolves the tension with §2.2's governance-only precondition by including DEC in the trigger. Check this explicitly before implementation.
 2. **Scope of failure, corrected.** Read failures affect the entire push apart from the missing-commit exception above.
 3. **Separate legacy fallback, corrected.** reusableHit accepted a separate legacy green alongside an unbound or held typed result, and rejected signature refusal and red. Under crossing changes reject **every** legacy candidate before fallback. The unbound typed row and the separate legacy row each get their own reason.
 4. **Commit equivalence, corrected.** Compare machinery and inputs at both commits. Requiring identical commit IDs would exclude legitimate reuse.
@@ -338,4 +355,4 @@ The reviewer exercised the path classifier and sibling fallback with controlled 
 
 First demonstrate independent signed results for the expensive gates, including ordinary EPRFS, storage, Doorway and steward-node. Require verifiable result bytes, admitted distinct signer, a signed minting commit, exact method and equivalent candidate inputs and closure (the two commits may differ), and refusal on tampering and missing provenance. Recheck producer and verifier coverage when the registry changes. The corpus path expands the design's one-producer inventory but cannot answer for those gates.
 
-Only after the steward releases the build, run the revised shadow alongside paid execution. Once the machinery definition is ruled, count ten landings with at least one `proposed-admit` each, report gate total separately, compare every admitted result and fail on any difference. Report dropped reads separately. Require identical readings on Ethosengine and Shem for the same candidate, destination and rows, independent review of the built code and the outstanding interface ruling. Fence-scope and CD-fence-scope remain open.
+Only after the steward releases the build, run the revised shadow alongside paid execution. The machinery definition is ruled (ruling 2 of 26 December); count ten landings with at least one `proposed-admit` each, report gate total separately, compare every admitted result and fail on any difference. Report dropped reads separately. Require identical readings on Ethosengine and Shem for the same candidate, destination and rows, independent review of the built code and the steward's word to turn the rule on. Fence-scope and CD-fence-scope remain open.

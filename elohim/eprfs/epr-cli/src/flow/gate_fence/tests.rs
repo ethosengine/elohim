@@ -909,14 +909,32 @@ fn an_absent_commit_is_not_fetched() {
 
 #[test]
 fn a_commit_graph_does_not_stand_in_for_the_commits() {
+    // A Git that doubts its graph finds the lost commit by itself. So both observations below run in
+    // a process of their own that tells every Git not to, whatever the caller of the tests set.
+    const DOUBT: (&str, &str) = ("GIT_COMMIT_GRAPH_PARANOIA", "false");
+    if std::env::var(DOUBT.0).as_deref() != Ok(DOUBT.1) {
+        let (_, module) = module_path!().split_once("::").unwrap();
+        let name = format!("{module}::a_commit_graph_does_not_stand_in_for_the_commits");
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", &name])
+            .env(DOUBT.0, DOUBT.1)
+            .output()
+            .unwrap();
+        let said = text(&output.stdout);
+        assert!(
+            output.status.success() && said.contains("1 passed"),
+            "{said}"
+        );
+        return;
+    }
     let world = World::new();
     let middle = world.commit_index();
     let last = world.commit_index();
     world.git(&["commit-graph", "write", "--reachable"]);
     lose(&world, &middle);
-    // The graph alone says yes, also with a Git that doubts its graph by default.
+    // The graph alone says yes.
     world.git_with(
-        &[("GIT_COMMIT_GRAPH_PARANOIA", "false")],
+        &[DOUBT],
         "2020-01-01T00:00:00Z",
         &["merge-base", "--is-ancestor", &world.tip, &last],
     );
