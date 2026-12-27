@@ -1681,10 +1681,10 @@ habits:
     status: unwired
     active: false
     evidence: >
-      DELTA 2026-12-26: The service plan separates the historical storage gate from the open conductor and live checks. The two-school scenario remains @wip.
-    evidence-fingerprint: sha256:cd7fffbf5a84da23
-    evidence-bytes: 151
-    evidence-entries: 1
+      DELTA 2026-12-27: The planning scenario followed T7 to PR5 and PR5 back to T7 on an empty ledger. All 19 steps passed. Ballots remain deferred and both product checks stay open.
+    evidence-fingerprint: sha256:2685e0f0682843c2
+    evidence-bytes: 329
+    evidence-entries: 2
     first_move: >
       Exercise author-lens on one conductor and recheck storage independently.
       Then wire the two-school scenario through the real signal and household route.

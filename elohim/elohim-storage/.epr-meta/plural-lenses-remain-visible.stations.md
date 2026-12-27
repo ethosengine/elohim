@@ -1,7 +1,7 @@
 ---
 epr-stations-version: 1
 habit: plural-lenses-remain-visible
-version: 4
+version: 5
 ---
 
 - **Conductor** — Verify author-lens on one conductor @requires:household-nodes
@@ -21,3 +21,9 @@ version: 4
 - **PR5** — Separate disagreement across schools from contention within a lens before Wave-1 T7
 
   Verify: Compare opposed unanimous lenses with a split within one lens on the same EPR. Preserve both readings and check each lens independently before admitting T7 verdicts.
+
+- **T7** — Ballot B2 (private source-chain + attested tally) and gaming-resistant inputs (gap #5) @requires:household-nodes
+
+  After: PR5
+
+  Verify: Before accepting verdicts, verify PR5 separates contention within a lens from disagreement across schools. Check that each ballot stays private and only the certified tally feeds affinity and contention.

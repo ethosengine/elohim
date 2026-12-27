@@ -10,6 +10,7 @@ import { eprBinary } from './epr-binary.js';
 
 const plan =
   'genesis/docs/superpowers/plans/2026-06-27-plural-mishpat-lenses-service-layer-plan.md';
+const wave = 'genesis/docs/superpowers/plans/2026-06-27-plural-mishpat-lenses-wave1-plan.md';
 const product = 'plural-lenses-remain-visible';
 const review = 'planning-converges/Lenses';
 
@@ -22,6 +23,7 @@ interface LensRow {
 
 interface LensJourney {
   lensRows: Record<string, LensRow>;
+  ballotHandoff: boolean;
 }
 
 Given('the lens service plan records a storage gate pass and eleven checked claims', function () {
@@ -74,6 +76,7 @@ When(
       ];
       for (const file of [
         plan,
+        wave,
         '.claude/epr-meta/recipes.yaml',
         ...atoms.flatMap(atom => [atom + '.habit.md', atom + '.stations.md']),
       ]) {
@@ -91,6 +94,44 @@ When(
       assert.deepEqual(report.scopeIssues, []);
       assert.equal(report.stations.length, 5);
       this.lensRows = Object.fromEntries(report.stations.map(row => [row.address, row]));
+      const ballot = product + '/T7';
+      const contention = product + '/PR5';
+      this.ballotHandoff = [
+        [wave, '--dependencies', ballot],
+        [plan, '--impact', contention],
+      ].every(([file, direction, station]) => {
+        const view = JSON.parse(
+          execFileSync(
+            eprBinary,
+            [
+              'flow',
+              'planning',
+              '--on',
+              file,
+              direction,
+              '--station',
+              station,
+              '--root',
+              root,
+              '--json',
+            ],
+            { encoding: 'utf8', timeout: 90_000 }
+          )
+        ) as {
+          truncated: boolean;
+          closureHeld: boolean;
+          relations: { items: { from: string; to: string; kind: string; required: boolean }[] };
+        };
+        assert.equal(view.truncated, false);
+        if (station === ballot) assert.equal(view.closureHeld, true);
+        return view.relations.items.some(
+          edge =>
+            edge.from === ballot &&
+            edge.to === contention &&
+            edge.kind === 'dependsOn' &&
+            edge.required
+        );
+      });
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -123,5 +164,12 @@ Then(
         .sort((a, b) => a.localeCompare(b)),
       [product + '/Conductor', product + '/Storage']
     );
+  }
+);
+
+Then(
+  'the Wave-1 ballot waits for per-lens contention and appears in its impact view',
+  function (this: LensJourney) {
+    assert.equal(this.ballotHandoff, true);
   }
 );

@@ -9,7 +9,7 @@ topic: [governance, mishpat, lens-market, facings, fold, commitment-action, affi
 refines:
   - genesis/docs/superpowers/specs/2026-06-27-plural-mishpat-lenses-over-epr-design.md
 cites:
-  - "plural-mishpat-lenses-over-epr-design | the spec this plan implements (Wave-1 = gap-items #1-#9); plan refines it and corrects the binding-key to slug-id (A3) | sha256:ab0055896398ef95 | path: genesis/docs/superpowers/specs/2026-06-27-plural-mishpat-lenses-over-epr-design.md"
+  - "plural-mishpat-lenses-over-epr-design | the spec this plan implements (Wave-1 = gap-items #1-#9); plan refines it and corrects the binding-key to slug-id (A3) | sha256:14dab62ad1fb5f87 | path: genesis/docs/superpowers/specs/2026-06-27-plural-mishpat-lenses-over-epr-design.md"
   - "resilience-facings-select-fold-aggregate-design | the select-fold-aggregate fold idiom (free-fn static dispatch, no trait, no-diesel firewall) the affinity/contention/selector folds follow | sha256:738c9220d105e9e4 | path: genesis/docs/superpowers/specs/2026-06-19-resilience-facings-select-fold-aggregate-design.md"
   - "per-substrate-limitarian-governor-design | the concentration_snapshot C-class migration + measure.rs fold are the template for the affinity/contention C-class projections | sha256:5d10a556e2ec7a14 | path: genesis/docs/superpowers/specs/2026-06-09-per-substrate-limitarian-governor-design.md"
   - elohim/elohim-facings/src/fold.rs
@@ -262,6 +262,13 @@ Discipline: **TDD** (write the failing test first). Per-touched-tree pre-push ga
   `evidence_cid`.
 
 ### T7 — Ballot B2 (private + attested tally) · gap #5
+
+This work remains deferred. Before T7 supplies verdicts, require
+[PR5 in the service plan](2026-06-27-plural-mishpat-lenses-service-layer-plan.md)
+to show that disagreement between unanimous schools leaves each school’s
+internal contention at zero. A split within one school must still register.
+The zero-vote market can be checked independently.
+
 - **Test first:** a raw ballot stays a private source-chain entry (no DHT gossip); `certify_tally` issues a
   notarized imagodei Attestation; affinity/contention read the **tally**, never raw counts (gaming-resistance).
 - **Implement:** `cast_ballot` via the imagodei Attestation path; `certify_tally`; `ballot_tallies`
@@ -320,7 +327,7 @@ Discipline: **TDD** (write the failing test first). Per-touched-tree pre-push ga
 - [ ] T4 — AffinityFold C-class table + integrity-recompute path (gap #3) @requires:household-nodes
 - [ ] T5 — ContentionFold (controversy spread) C-class table (gap #4 score) @requires:household-nodes
 - [ ] T6 — RegimeDriftTrigger `classify_regime` (joint predicate) + `contention-breach` manifest signal + wired emit (gap #4 breach) @requires:household-nodes
-- [ ] T7 — Ballot B2 (private source-chain + attested tally); gaming-resistant inputs (gap #5) @requires:household-nodes
+- [ ] **T7** — Ballot B2 (private source-chain + attested tally) and gaming-resistant inputs (gap #5) (serves plural-lenses-remain-visible) @requires:household-nodes
 - [ ] T8 — Manual election (`ratifies-election` validator + `elections` A-class table) (gap #6) @requires:household-nodes
 - [ ] T9 — Bounty stub (`bounty-fresh-lens` reusing Commitment + `lens_bounties` table) (gap #7) @requires:household-nodes
 - [ ] T10 — LensSelector + forward index (slug-id SQL projection) + per-lens fail-closed degrade (gaps #8,#11) @requires:household-nodes

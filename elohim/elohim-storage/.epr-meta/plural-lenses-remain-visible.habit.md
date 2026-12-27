@@ -18,3 +18,4 @@ retire-when: >
   provenance and revocation guarantees on every lens-market change.
 ---
 DELTA 2026-12-26: The service plan separates the historical storage gate from the open conductor and live checks. The two-school scenario remains @wip.
+DELTA 2026-12-27: The planning scenario followed T7 to PR5 and PR5 back to T7 on an empty ledger. All 19 steps passed. Ballots remain deferred and both product checks stay open.

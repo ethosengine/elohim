@@ -32,3 +32,4 @@ Feature: A participant can read one feature in context
     Then the historical checks give no product station credit
     And conductor and storage checks can proceed while the version policy is unsettled
     And the live two-school check needs both results while planning can proceed independently
+    And the Wave-1 ballot waits for per-lens contention and appears in its impact view
