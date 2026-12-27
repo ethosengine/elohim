@@ -23,6 +23,8 @@ retire-when: >
   dataplane in a collective space (S2), so this repo-local queue adds no information; or it retires
   together with push-delivers-within-budget.
 ---
+DELTA 2026-12-27 (RED preserved, F3-ready-off): accepted. Two devices landed twice in a row on a throwaway ref with every landing command cut off from the network, and refused a changed judge, an ended grant and a missing pass. A stop from each device held for more than ten minutes. Live landing stays off, and no real forge was pushed to in that trial. The lander's own tests now hold at a load of about 23, three runs of three; before, the test of a failing renewal failed in 3 of 4.
+
 DELTA 2026-12-25 (RED preserved, F4-ask-unattended): built and tested on fixtures only: `carry-watch` runs a gate that a live grant covers with no session asked, by the steward's ruling of 2026-12-25, and stops the gate when the grant ends or a halt or revocation is read, and publishes nothing then. A live run in which a sibling carries a hand-over's gate with no session told is still owed.
 
 DELTA 2026-12-20 (status unchanged) — ThinkPad edf5dbe5302d checked out absent Brit 8cc1150d, Rakia f2c0d3c0 and Sophia 631f7f4b from the main checkout with network calls denied. All 47 prep tests passed. Six private F3 tests passed with Brit 0.4.3, including ten races over newly imported objects and a synthetic inbox. Cross-device settlement still needs the receiver’s signed result.
