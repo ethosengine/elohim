@@ -3532,7 +3532,8 @@ export function runProject(project, printOnly, namesOnly, {
     }
     if (answerable.length) {
       const outcome = status === 0 ? 'green' : 'red';
-      let failed = changedDuringRun(project, evidence, { root, commit: gateCommit, head: revParse('HEAD'), spawn });
+      let failed = changedDuringRun(project, evidence, { root, commit: gateCommit, head: revParse('HEAD'), spawn })
+        ?? (status === 0 && put.refused === 'closure changed' ? put.stderr : null);
       for (const key of answerable) {
         // Each write may wait for the log, so the first that fails is the last.
         if (failed) break;

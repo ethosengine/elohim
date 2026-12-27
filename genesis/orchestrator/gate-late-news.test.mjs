@@ -10,7 +10,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { BASIS_MEASURE, conflictKey, MARK_MEASURE, readConflictLog, writeMark } from './gate-conflicts.mjs';
+import { BASIS_MEASURE, conflictGuard, conflictKey, MARK_MEASURE, readConflictLog, writeMark } from './gate-conflicts.mjs';
 import { runEnrichSample } from './enrich-sample.mjs';
 import { rosterDigest } from './gate-push-record.mjs';
 import { judge, readState, run, show, startLateNews } from './gate-late-news.mjs';
@@ -508,10 +508,11 @@ async function start(fx, { outcome = 'green', closure = X, green = null, busy = 
     root: fx.root, env, say, busy: () => busy, green: async project => { asked.push(project); return green; },
     sample: sample ?? (async options => { runs.push(options); during(); return { outcome, closure, reason: null, logPath: 'log' }; }),
   });
-  judge({ root: fx.root, env, say });
+  judge({ root: fx.root, env, say, afterRun: true });
   return { runs, asked, marked };
 }
-const marks = fx => fx.read().marks.map(({ key, outcome, closure, commit }) => [key, outcome, closure, commit]);
+/** The answers. The note that a run begins with is none. */
+const marks = fx => fx.read().marks.filter(({ runId }) => !runId.startsWith('late-news-begin-')).map(({ key, outcome, closure, commit }) => [key, outcome, closure, commit]);
 /** A checkout that is not at dev's tip, as after more landings. */
 const behind = fx => { fx.commit(); return fx; };
 function contradicted(t, ...rows) {
@@ -628,6 +629,45 @@ test('a busy device runs nothing and still owes; after three runs that could not
   for (let at = 0; at < 5; at += 1) runs += (await start(fx, { outcome: 'not-comparable', closure: null })).runs.length;
   assert.equal(runs, 3);
   assert.match(fx.show()[0], /; no run is owed$/);
+});
+
+test('a red late run closes its closure before any judge has read its marks', async t => {
+  const fx = contradicted(t, RED), on = { ...fx.env, GATE_CONFLICTS: 'on' }, key = conflictKey('red', RED), marking = join(fx.landing, 'late-news.marking');
+  const reused = () => conflictGuard({ mode: 'on', closure: Y, state: readState(fx.landing), readLog: fx.read }).against([]) === null;
+  fx.judge();
+  assert.deepEqual([readState(fx.landing).closed, reused()], [{}, true]);
+  // A judge that read the log before the run ended, and is slow to ask who is admitted.
+  writeFileSync(fx.roster, '2\n');
+  writeFileSync(fx.at('hold'), '');
+  const slow = cli(fx, 'judge');
+  await until(() => existsSync(fx.at('held')));
+  // The run's own epr is not held.
+  mkdirSync(fx.at('store2/bafyr'), { recursive: true });
+  writeFileSync(fx.at('store2/current.json'), JSON.stringify({ cid: 'bafyr' }));
+  writeFileSync(fx.at('store2/bafyr/epr'), readFileSync(fx.at('store/bafyr/epr'), 'utf8').replaceAll("at('hold')", "at('never')"), { mode: 0o755 });
+  await run({ root: fx.root, env: { ...on, EPR_STORE: fx.at('store2') }, say: () => {}, busy: () => null, green: async () => null, sample: async () => ({ outcome: 'red', closure: Y, logPath: 'log' }) });
+  assert.deepEqual(marks(fx), [[key, 'red', Y, fx.base]]);
+  assert.equal(reused(), false, 'the state is from before the run');
+  rmSync(fx.at('hold'));
+  await slow;
+  assert.equal(reused(), false, 'the slow judge has not read the marks');
+  assert.deepEqual(JSON.parse(readFileSync(join(fx.landing, 'late-news.json'), 'utf8')).closed, {});
+  // A run that was killed here has left it so. Only the judge that follows a run ends it.
+  await cli(fx, 'judge');
+  assert.equal(existsSync(marking), true);
+  const next = await cli(fx, 'run', { GATE_CONFLICTS: 'on' });
+  assert.equal(next.out.match(/judged: /g).length, 2, next.out);
+  assert.deepEqual([existsSync(marking), readState(fx.landing).closed, reused()], [false, { [Y]: [key] }, false]);
+});
+
+test('a gate whose answer cannot be written is not run, at any start', async t => {
+  const fx = contradicted(t, RED);
+  fx.judge();
+  writeFileSync(fx.at('fails'), '');
+  for (let at = 0; at < 2; at += 1) assert.deepEqual((await start(fx)).runs, []);
+  assert.match(fx.said.join('\n'), /eprfs: still owed a run: its answer could not be written: epr: no/);
+  rmSync(fx.at('fails'));
+  assert.equal((await start(fx)).runs.length, 1);
 });
 
 test('shadow runs nothing, asks nothing and writes no answer', async t => {

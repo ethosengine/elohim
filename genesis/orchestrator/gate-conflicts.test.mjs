@@ -320,8 +320,10 @@ test('a write that fails says why and never throws', t => {
   const key = 'a'.repeat(64);
   assert.match(device(t, { measures: [] }).mark(key, 'green', X, 'r').why, /unknown measure/);
   assert.equal(device(t, { body: 'process.exit(3);' }).mark(key, 'green', X, 'r').why, 'exit 3');
-  const slow = device(t, { body: 'Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20_000);' });
-  assert.match(writeMark({ key, outcome: 'green', closure: X, commit: C, runId: 'r' }, { root: slow.root, env: slow.env, timeout: 300 }).why, /append is unconfirmed/);
+  // Also an epr that does not hear the first signal.
+  const slow = device(t, { body: "process.on('SIGTERM', () => {}); const end = Date.now() + 6_000; const wait = () => (Date.now() < end ? setTimeout(wait, 50) : process.exit(1)); wait(); return;" }), begun = Date.now();
+  assert.match(writeMark({ key, outcome: 'green', closure: X, commit: C, runId: 'r' }, { root: slow.root, env: slow.env, timeout: 1_000 }).why, /append is unconfirmed/);
+  assert.ok(Date.now() - begun < 5_000, 'the limit holds');
   const broken = { root: slow.root, env: slow.env, spawn: () => { throw new Error('no process'); } };
   assert.match(writeMark({ key, outcome: 'green', closure: X, commit: C, runId: 'r' }, broken).why, /no process/);
 });
