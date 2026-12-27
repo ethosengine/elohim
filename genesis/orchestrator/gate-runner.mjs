@@ -41,7 +41,7 @@ import {
 import { installedRelease, readFenceAnswer } from './gate-fence-answer.mjs';
 import { sponsoredReceipt, jenkinsLine, jenkinsShadowMode } from './gate-jenkins-shadow.mjs';
 import { readCommitNote } from './scripts/brit-attest.mjs';
-import { CLAIMED_EXIT_CODE, runAttested } from './gate-attest.mjs';
+import { CLAIMED_EXIT_CODE, runAttested, withoutFenceHandover } from './gate-attest.mjs';
 import { affectedPackages, loadMetadata, metadataToolchain } from './cargo-affected.mjs';
 import { declaredReadSelection, DEVICE_EPR_MARKER, isReadPattern, SUITE_READ_LISTS, readCovers, readSet } from './gate-input-audit.mjs';
 import { DEVICE_EPR_READS_ENV, storeOf } from './device-epr.mjs';
@@ -701,9 +701,9 @@ export function gateChildEnv(project, baseEnv, root = ROOT, { warn = defaultTarg
   // key computation and the run read what is returned here. One that cannot be built carries its
   // refusal line in ENVELOPE_REFUSED_ENV, and runProject runs nothing for it. Other projects: unchanged.
   const envelope = gateEnvelope(project, baseEnv, root, { cargoEnv: Object.keys(declared).length ? declared : null });
-  const childEnv = envelope
+  const childEnv = withoutFenceHandover(envelope
     ? { ...envelope.env, ...(envelope.refused ? { [ENVELOPE_REFUSED_ENV]: envelope.refused } : {}) }
-    : { ...baseEnv };
+    : baseEnv);
   for (const key of removed) if (!Object.hasOwn(targetEnv, key)) delete childEnv[key];
   // A git hook exports GIT_DIR (the pre-push pins it absolute so gate cwds resolve the repo);
   // a gate that spawns `git` in a TEMP repo then operates on the main repo instead
@@ -726,11 +726,6 @@ export function gateChildEnv(project, baseEnv, root = ROOT, { warn = defaultTarg
   delete childEnv.GATE_ADMIT;
   // Only the outer runner reports to the sampler. Recipes can run nested gates.
   delete childEnv.GATE_SAMPLE_RESULT;
-  // The hook's one fence answer is for the outer runner, which reads it from its own environment. A
-  // recipe that could reach the file could spoil it for every gate after it.
-  delete childEnv.GATE_FENCE_ANSWER;
-  delete childEnv.GATE_FENCE_ANSWER_SHA256;
-  delete childEnv.GATE_FENCE_REFS;
   // No gate child acquires a toolchain, whatever the caller or an envelope set.
   Object.assign(childEnv, RUSTUP_GUARD);
   if (declared && Object.keys(declared).length > 0) {
@@ -2269,7 +2264,6 @@ export function runProject(project, printOnly, namesOnly, {
       env,
       spawn,
       log: line => write(`${line}\n`),
-      runEpr: eprArgs => spawn(env.EPR_BIN || 'epr', eprArgs, { cwd: root, stdio: 'ignore', timeout: 30000 }).status,
     });
     if (attestedStatus === CLAIMED_EXIT_CODE) {
       // Claimed is admitted for landing until the debt-aware landing plane exists, but it is

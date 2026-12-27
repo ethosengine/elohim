@@ -26,14 +26,22 @@ const FIRST_LEG = 'leg:submodules';
 // The answers that say what the rule read. Any other word leaves the gate unread.
 const READ_ANSWERS = ['would-refuse', 'proposed-admit', 'not-applicable'];
 
-/** `name=value;...` with encoded values, or null when it is damaged. */
+// What became of the gate itself, in the runner's words. Any other pair is a damaged row.
+const RESULTS = ['ran green', 'ran red', 'reused green', 'skipped none'];
+
+const objectId = value => /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(value);
+
+/** `name=value;...` with values encoded as the writers encode them, each name once, or null when it is anything else. */
 function pairsOf(text) {
-  try {
-    return Object.fromEntries(text.split(';').filter(Boolean).map(pair => {
-      const at = pair.indexOf('=');
-      return [pair.slice(0, at), decodeURIComponent(pair.slice(at + 1))];
-    }));
-  } catch { return null; }
+  const fields = {};
+  for (const pair of String(text).split(';')) {
+    const [, name, raw] = /^([A-Za-z]+)=([^=]+)$/.exec(pair) ?? [];
+    let value = null;
+    try { value = decodeURIComponent(raw); } catch { /* damaged */ }
+    if (!name || Object.hasOwn(fields, name) || value === null || encodeURIComponent(value) !== raw) return null;
+    fields[name] = value;
+  }
+  return fields;
 }
 
 /**
@@ -45,7 +53,7 @@ export function parseFenceStep(text) {
   const [gate, kind, answer, paths, pairs, ...more] = String(text).split(':');
   if (kind !== 'fence-scope') return null;
   const damaged = { gate, answer: 'unreadable', paths: [], fields: { why: 'its row is damaged' } };
-  if (pairs === undefined || more.length) return damaged;
+  if (!pairs || more.length) return damaged;
   try {
     const fields = pairsOf(pairs);
     // Every reading names its step; without it a cut reading would pass as a refusal.
@@ -60,7 +68,7 @@ export function parseFenceStep(text) {
 export function parseConfirmStep(text) {
   const [kind, outcome, pairs, ...more] = String(text).split(':');
   if (kind !== 'fence-confirm') return null;
-  const fields = more.length ? null : pairsOf(pairs);
+  const fields = more.length || !pairs ? null : pairsOf(pairs);
   return fields ? { outcome, fields } : { outcome: 'unreadable', fields: {} };
 }
 
@@ -79,47 +87,43 @@ export function ledgerRows(text) {
 }
 
 /**
- * The fence rows by push: `[{ run, at, commit, tip, ref, changed, gates, asked, repeated, landed, maybe, counts, why }]`,
- * oldest first. `asked` is the second native ask of the push, or null; only one that says `same` gives the push
- * a `ref`. `governed(tip, commit)` says whether that range asks the fence question: true, false, or null when
- * it cannot be read. The option `landed` is what landings() read, and `unreadable` the lines ledgerRows() lost.
- * A push's own `landed` holds the landings it made, and `maybe` those that another push may have made instead.
+ * The fence rows by push: `[{ run, at, commit, tip, changed, gates, asked, repeated, counts, why }]`, oldest first.
+ * `asked` is the second native ask of the push, or null. `governed(tip, commit)` says whether that range asks the
+ * fence question: true, false, or null when it cannot be read. The option `landed` is what landings() read, and
+ * `unreadable` the lines ledgerRows() lost.
  *
- * The station asks for landings, so only the push that landed a commit counts, and a commit counts
- * once. A lost line may be any gate's answer of any push, so with one lost none counts. The writer trims
+ * The station asks for landings on dev, so only the push whose id stands with the landing of its commit counts, and a
+ * commit counts once. A lost line may be any gate's answer of any push, so with one lost none counts. The writer trims
  * the oldest lines without regard to a push, so the push at the head of the ledger may have lost a gate.
  */
 export function fencePushes(rows, governed, { landed = [], unreadable = 0 } = {}) {
   const runs = new Map();
   for (const [place, row] of rows.entries()) {
-    if (!runs.has(row.run_id)) runs.set(row.run_id, { run: row.run_id, times: [], legs: [], gates: [], asks: [] });
+    if (!runs.has(row.run_id)) runs.set(row.run_id, { run: row.run_id, legs: [], gates: [], asks: [] });
     const run = runs.get(row.run_id);
-    run.times.push(Date.parse(row.at));
     if (row.step.startsWith('leg:')) run.legs.push(row.step);
     const again = parseConfirmStep(row.step);
     if (again) run.asks.push({ ...again, at: row.at, place });
     const read = parseFenceStep(row.step);
     if (read) run.gates.push({ ...read, at: row.at, place, outcome: row.outcome, status: row.status });
   }
-  // A gate run by hand is no push. The caller of a push may give it an id of any form, but only the hook
-  // records legs, and each of them once: a leg twice under one id is two pushes.
-  const hooks = [...runs.values()].filter(({ run, legs }) => legs.length || run.startsWith('pre-push-'))
-    .map(hook => ({ ...hook, repeated: new Set(hook.legs).size !== hook.legs.length }));
-  const pushes = hooks.filter(({ gates }) => gates.length).map(({ run, gates, asks, repeated }) => {
-    const { c: commit = null, T: tip = null } = gates.find(gate => gate.fields.T)?.fields ?? gates[0].fields;
-    const changed = gates.some(gate => ['would-refuse', 'proposed-admit'].includes(gate.answer)) ? true
-      : tip && commit ? governed(tip, commit) : null;
-    const asked = secondAsk(gates, asks, { commit, tip });
-    return { run, at: gates[0].at, commit, tip, ref: asked?.ok ? asked.fields.ref : null, changed, gates, asked, repeated,
-      landed: [], maybe: [], ...pushCounts(gates, changed, asked, repeated) };
-  }).sort((a, b) => String(a.at).localeCompare(String(b.at)));
-  attribute(landed, hooks, pushes);
+  // A gate run by hand is no push: only the hook records legs, and each of them once. A leg twice under one id is
+  // two pushes.
+  const pushes = [...runs.values()].filter(({ run, legs, gates }) => gates.length && (legs.length || run.startsWith('pre-push-')))
+    .map(({ run, legs, gates, asks }) => {
+      const repeated = new Set(legs).size !== legs.length;
+      const { c: commit = null, T: tip = null } = gates.find(gate => gate.fields.T)?.fields ?? gates[0].fields;
+      const changed = gates.some(gate => ['would-refuse', 'proposed-admit'].includes(gate.answer)) ? true
+        : tip && commit ? governed(tip, commit) : null;
+      const asked = secondAsk(gates, asks, { commit, tip });
+      return { run, at: gates[0].at, commit, tip, changed, gates, asked, repeated, ...pushCounts(gates, changed, asked, repeated) };
+    }).sort((a, b) => String(a.at).localeCompare(String(b.at)));
   const counted = new Set();
   return pushes.map(push => {
     if (push.counts !== 'yes') return push;
     const why = unreadable ? `ledger lines that could not be read (${unreadable}) may hold an answer of this push`
       : push.run === rows[0].run_id && rows[0].step !== FIRST_LEG ? 'its first rows may have been trimmed'
-      : !push.landed.length ? (push.maybe.length ? 'another push may have landed its commit' : 'no landing by this push is recorded')
+      : !landed.some(({ run, commit, branch }) => run === push.run && commit === push.commit && branch === 'dev') ? 'no landing on dev by this push is recorded'
         : counted.has(push.commit) ? 'its commit is already counted' : null;
     if (why) return { ...push, counts: 'no', why };
     counted.add(push.commit);
@@ -128,44 +132,20 @@ export function fencePushes(rows, governed, { landed = [], unreadable = 0 } = {}
 }
 
 /**
- * Gives each landing to the last push of its commit before it was settled, in that push's `landed`, or in its
- * `maybe` when it is not certain. The settlement log names a commit and no push, so it is certain only when no other push
- * wrote a row between this one's confirmation and the landing, but for one that is known to be of another
- * commit or of another branch. A row's commit is the runner's HEAD. It is the pushed one only where the row also
- * names a tip (pushDestination), so a row without one says nothing of the commit. A push confirmed only after the landing did not land it.
- */
-function attribute(landed, hooks, pushes) {
-  const read = new Map(pushes.map(push => [push.run, push]));
-  for (const landing of landed) {
-    const settled = Date.parse(landing.at);
-    const elsewhere = push => Boolean(push?.ref) && push.ref !== `refs/heads/${landing.branch}`;
-    const another = ({ run, gates, repeated }) => {
-      const commits = gates.filter(gate => gate.fields.T).map(gate => gate.fields.c).filter(Boolean);
-      return !repeated && ((commits.length > 0 && !commits.includes(landing.commit)) || elsewhere(read.get(run)));
-    };
-    const push = pushes.findLast(one => one.commit === landing.commit && !elsewhere(one)
-      && Date.parse(one.asked?.ok ? one.asked.at : one.at) <= settled);
-    if (!push) continue;
-    const since = Date.parse(push.asked?.at ?? push.at);
-    const doubt = push.repeated || hooks.some(hook => hook.run !== push.run && !another(hook)
-      && hook.times.some(time => !(time <= since) && !(time > settled)));
-    (doubt ? push.maybe : push.landed).push(landing);
-  }
-}
-
-/**
  * What the second native ask says of these gate rows: `{ ok, outcome, fields, at, why }`, or null for none.
- * Only a whole `same` row is `ok`, whatever text another one carries. It confirms only this commit and tip, and
- * only gates that ended before it. The order is the ledger's own, and the times must agree with it.
+ * Only a whole `same` row for a push of dev is `ok`, whatever text another one carries. It confirms only this commit
+ * and tip, and only gates that ended before it. The order is the ledger's own, and the times must agree with it.
  */
 function secondAsk(gates, asks, { commit, tip }) {
-  // One hook asks once more. If a run holds several rows, the one that does not confirm decides.
-  const ask = asks.find(({ outcome }) => outcome !== 'same') ?? asks.at(-1);
+  const [ask] = asks;
   if (!ask) return null;
   const { outcome, fields, at, place } = ask;
   const no = why => ({ ok: false, outcome, fields, at, why });
+  // One hook asks once more, so with several rows none is known to be the push's.
+  if (asks.length > 1) return no(`the push has ${asks.length} such rows`);
   if (outcome !== 'same') return no(fields.why || [fields.field || 'no cause', fields.paths && `(${fields.paths})`].filter(Boolean).join(' '));
-  if (!commit || !tip || fields.c !== commit || fields.T !== tip || !fields.ref) return no('it is about another push');
+  if (!commit || !tip || fields.c !== commit || fields.T !== tip) return no('it is about another push');
+  if (fields.ref !== 'refs/heads/dev') return no('it is not about dev');
   if (Object.keys(fields).length !== 3) return no('it also names a cause');
   if (!gates.every(gate => gate.place < place && Date.parse(gate.at) <= Date.parse(at))) return no('a gate row is later than it');
   return { ok: true, outcome, fields, at, why: null };
@@ -181,17 +161,22 @@ function pushCounts(gates, changed, asked, repeated) {
   const red = admitted.find(gate => gate.outcome === 'ran' && gate.status === 'red');
   if (red) return { counts: 'different', why: `${red.gate} would have been admitted and its own run was red` };
   if (repeated) return no('its rows are those of more than one push');
-  const blind = gates.find(gate => !READ_ANSWERS.includes(gate.answer) || gate.fields.step === 'read');
+  const blind = gates.find(gate => !READ_ANSWERS.includes(gate.answer) || gate.fields.step === 'read' || !RESULTS.includes(`${gate.outcome} ${gate.status}`));
   if (blind) return no(`${blind.gate} was not read (${blind.fields.why ?? 'no cause'})`);
   // One gate saw a range that the rule does not judge. A fetch during the push may have hidden it from the next.
   const wide = gates.find(gate => gate.fields.step === 'range');
   if (wide) return no(`${wide.gate} was refused for its range (${wide.fields.why ?? 'no cause'})`);
-  if (new Set(gates.filter(({ fields }) => fields.T).map(({ fields: { T, b, c } }) => `${T} ${b} ${c}`)).size > 1) return no('its rows name more than one range');
+  const [{ fields: range }] = gates;
+  if (new Set(gates.map(({ fields: { T, b, c } }) => `${T} ${b} ${c}`)).size > 1 || ![range.T, range.b, range.c].every(objectId)) {
+    return no('its rows do not all name one whole range');
+  }
   if (changed !== true) return no(changed === false ? 'no governance change' : 'its governance change is unknown');
   if (!admitted.length) return no('no gate reads proposed-admit');
   // Without the landed epr's word the push may have changed the script that admitted it.
   const alone = admitted.find(gate => gate.fields.native !== 'judge-unchanged');
   if (alone) return no(`${alone.gate} was admitted without the native answer judge-unchanged`);
+  const part = admitted.find(({ fields: { mint, reader, source } }) => !objectId(mint) || !reader || !objectId(source));
+  if (part) return no(`the admission of ${part.gate} does not name its row's commit and its reader`);
   // The first answer is from before the gates; a judge file may have changed while they ran.
   if (!asked) return no('no second native ask confirms its answers');
   if (!asked.ok) return no(`the second native ask does not confirm its answers (${asked.outcome}: ${asked.why})`);
@@ -199,10 +184,24 @@ function pushCounts(gates, changed, asked, repeated) {
   return { counts: 'yes', why: 'every gate was read, the native answer held and the commit landed' };
 }
 
-/** The landings of this device: `[{ at, commit, branch }]` from .git/landing/settle.log. */
+/**
+ * The landings of this device: `[{ at, commit, branch, run }]` from .git/landing/settle.log. The hook writes the id of its
+ * push on a line of its own before the settle line, and another worktree's line may stand between them. So a landing
+ * takes the nearest id before it that names its commit, and each id is taken once. `run` is null without one, for a
+ * line from landing-dev.mjs or an older hook, and such a landing is no push's.
+ */
 export function landings(text) {
-  return [...text.matchAll(/^(\S+) settle ([0-9a-f]{40}|[0-9a-f]{64}) landed (dev|main)=/gm)]
-    .map(([, at, commit, branch]) => ({ at, commit, branch }));
+  const named = [];
+  const found = [];
+  for (const line of text.split('\n')) {
+    const [, run, pushed] = /^push (\S+) landed (\S+)$/.exec(line) ?? [];
+    if (run) named.push({ run, commit: pushed });
+    const [, at, commit, branch] = /^(\S+) settle ([0-9a-f]{40}|[0-9a-f]{64}) landed (dev|main)=/.exec(line) ?? [];
+    if (!at) continue;
+    const place = named.findLastIndex(push => push.commit === commit);
+    found.push({ at, commit, branch, run: place < 0 ? null : named.splice(place, 1)[0].run });
+  }
+  return found;
 }
 
 /** What the branch held before `commit`, by its own reference log, or null when that log does not say. */
@@ -213,18 +212,17 @@ export function tipBefore(reflog, commit) {
 }
 
 /**
- * The landings with no fence row of their own, by the attribution of fencePushes(): `{ missing, doubtful, unknown, beyond }`.
- * `missing` changed governance, and so did `doubtful`, which another push than the one with the rows may have
- * made; for `unknown` that could not be read; `beyond` counts those older than the oldest row the ledger holds.
+ * The landings that are not of a push with a fence row, by the id in the log: `{ missing, unknown, beyond }`.
+ * `missing` changed governance; for `unknown` that could not be read; `beyond` counts those older than the oldest row the ledger holds.
  */
 export function landingsWithoutRow({ landed, pushes, oldest, before, governed }) {
-  const found = { missing: [], doubtful: [], unknown: [], beyond: 0 };
+  const found = { missing: [], unknown: [], beyond: 0 };
   for (const landing of landed) {
-    if (pushes.some(push => push.landed.includes(landing))) continue;
+    if (pushes.some(push => push.run === landing.run)) continue;
     if (!oldest || Date.parse(landing.at) < Date.parse(oldest)) { found.beyond += 1; continue; }
     const tip = before(landing);
     const changed = tip ? governed(tip, landing.commit) : null;
-    if (changed === true) (pushes.some(push => push.maybe.includes(landing)) ? found.doubtful : found.missing).push(landing);
+    if (changed === true) found.missing.push(landing);
     else if (changed === null) found.unknown.push(landing);
   }
   return found;
@@ -261,9 +259,9 @@ export function countLines({ pushes, without, unreadable = 0 }) {
   ]);
   const of = kind => pushes.filter(push => push.counts === kind).length;
   lines.push(`pushes with a fence row: ${pushes.length}; landings that count: ${of('yes')}; pushes that came out different: ${of('different')}`);
-  for (const { at, commit, branch } of without.missing) lines.push(`landing without a fence row: ${at} ${short(commit)} on ${branch} changed governance (no gate asked the fence, or its row was lost)`);
-  for (const { at, commit, branch } of without.doubtful) lines.push(`landing of an uncertain push: ${at} ${short(commit)} on ${branch} changed governance, and another push than the one with a fence row may have made it`);
-  for (const { at, commit, branch } of without.unknown) lines.push(`landing without a fence row: ${at} ${short(commit)} on ${branch}, governance change unknown`);
+  const which = ({ at, commit, branch, run }) => `${run ? 'landing without a fence row' : 'landing that names no push'}: ${at} ${short(commit)} on ${branch}`;
+  for (const landing of without.missing) lines.push(`${which(landing)} changed governance`);
+  for (const landing of without.unknown) lines.push(`${which(landing)}, governance change unknown`);
   if (without.beyond) lines.push(`landings older than the oldest ledger row: ${without.beyond}, not judged`);
   if (unreadable) lines.push(`ledger lines that could not be read: ${unreadable}`);
   // Text from a ledger row is data: nothing in it may act on a terminal.

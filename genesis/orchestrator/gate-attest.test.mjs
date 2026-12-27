@@ -311,6 +311,23 @@ describe('runAttested — reads the pin, not the checkout', () => {
     assert.deepEqual(h.gitCalls[0].args, ['-C', '/repo', 'ls-tree', 'HEAD', '--', 'elohim/brit']);
   });
 
+  test('no child of an attested gate gets what the hook handed the runner for its fence shadow', () => {
+    const git = fakeGit(), seen = [];
+    const gh = ghReturning([run('Tests pass', 'completed', 'success', '2026-09-02T00:00:00Z')]);
+    const env = { GH_BIN: process.execPath, EPR_BIN: 'epr', GATE_FENCE_SCOPE: 'shadow',
+      GATE_FENCE_ANSWER: '/f', GATE_FENCE_ANSWER_SHA256: 'x', GATE_FENCE_REFS: 'x', GATE_FENCE_SCOPE_LEDGER: '/l' };
+    const spawn = (bin, args, options) => {
+      // Without an environment of its own a child has the runner's.
+      seen.push([bin, Object.keys(options.env ?? env).filter(name => name.startsWith('GATE_FENCE_')).join()]);
+      return bin === 'git' ? git(bin, args) : bin === 'epr' ? { status: 0 } : gh(bin, args, options);
+    };
+    assert.equal(runAttested(project, { root: '/repo', env, spawn, log: () => {} }), 0);
+    assert.deepEqual(new Set(seen.map(([bin]) => bin)), new Set(['git', process.execPath, 'epr']));
+    assert.ok(seen.filter(([bin]) => bin === process.execPath).length > 1, 'both reads of the forge');
+    for (const [bin, names] of seen) assert.equal(names, 'GATE_FENCE_SCOPE', bin);
+    assert.equal(env.GATE_FENCE_ANSWER, '/f', 'the runner keeps its own');
+  });
+
   test('dirtiness is the superproject’s view of the pin path, asked with the hook’s GIT_* pins scrubbed', () => {
     const h = harness(ghReturning([run('Tests pass', 'completed', 'success', '2026-09-02T00:00:00Z')]), fakeGit());
     assert.equal(runAttested(project, h.deps), 0);
