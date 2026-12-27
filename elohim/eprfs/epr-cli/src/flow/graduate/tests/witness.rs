@@ -22,12 +22,12 @@ use super::world::{
 };
 
 /// The agent key called `name`, able to sign.
-struct Pen {
+pub(super) struct Pen {
     agent: AgentKey,
     keypair: AgentKeypair,
 }
 
-fn pen(name: &str) -> Pen {
+pub(super) fn pen(name: &str) -> Pen {
     Pen {
         agent: agent(name),
         keypair: keypair(name),
