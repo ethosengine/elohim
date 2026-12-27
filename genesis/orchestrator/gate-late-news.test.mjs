@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
-  appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync,
+  appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -217,6 +217,35 @@ test('a push record that a killed agent left is taken in once dev has its commit
   assert.deepEqual([fx.records(), fx.read().bases.map(({ basis }) => basis.commit)], [[], [pushed]]);
 });
 
+test('a push that the forge has is taken in by its landed line, though origin/dev here is old and the forge is away', t => {
+  const fx = device(t);
+  fx.add(verdict(GREEN));
+  const pushed = fx.commit();
+  fx.git('remote', 'set-url', 'origin', join(fx.dir, 'away.git'));
+  fx.record('run', { commit: pushed });
+  fx.record('cut', { commit: fx.commit(), landed: false });
+  // The line follows one that was cut, as the hook writes it.
+  appendFileSync(join(fx.landing, 'push-record/cut'), `reused epr {"v":1,\nlanded - ${JSON.stringify({ commit: fx.git('rev-parse', 'HEAD') })}\n`);
+  fx.judge();
+  assert.deepEqual([fx.records(), fx.read().bases.map(({ basis }) => basis.commit)], [[], [fx.git('rev-parse', 'HEAD'), pushed]]);
+});
+
+test('a fetch brings dev and nothing else, and a record is kept when Git cannot say after it', t => {
+  const fx = device(t), spawned = [];
+  fx.record('run', { commit: fx.commit(), landed: false, ageMs: 2 * DAY });
+  const judged = mute => judge({ root: fx.root, env: fx.env, say: () => {}, spawn: (command, args, options) => {
+    spawned.push(args);
+    if (mute && args.includes('merge-base') && spawned.some(said => said.includes('fetch'))) return { status: null, error: new Error('ETIMEDOUT') };
+    return spawnSync(command, args, options);
+  } });
+  judged(true);
+  assert.deepEqual(fx.records(), ['run']);
+  assert.deepEqual(spawned.find(args => args.includes('fetch')), ['-C', fx.root, '-c', 'gc.auto=0', '-c', 'maintenance.auto=false', 'fetch', '--quiet',
+    '--no-tags', '--no-recurse-submodules', '--no-write-fetch-head', 'origin', '+refs/heads/dev:refs/remotes/origin/dev']);
+  judged(false);
+  assert.deepEqual(fx.records(), []);
+});
+
 test('an old push record goes only when a fetch has shown that dev lacks its commit', t => {
   const fx = device(t), forge = join(fx.dir, 'forge.git');
   fx.add(verdict(GREEN));
@@ -261,15 +290,35 @@ test('a basis that could not be written keeps its record for the next start', t 
   assert.deepEqual([fx.records(), fx.read().bases.length], [[], 1]);
 });
 
+const basisLine = basis => `${JSON.stringify({ cid: cidOf(JSON.stringify(basis)), record: { classifiedAs: ['run:observation', '.', `measure:${BASIS_MEASURE}`, `env:basis=${typeof basis === 'string' ? basis : JSON.stringify(basis)}`] } })}\n`;
+
+test('a basis note that cannot be read, or that is not whole, is unknown and said once', t => {
+  for (const damaged of ['{"v":1,', { v: 1, project: 'eprfs', closure: X, row: GREEN }]) {
+    const fx = device(t);
+    fx.add(verdict(GREEN), basisLine(damaged));
+    const [{ cid }] = fx.read().bases, shown = [];
+    for (let start = 0; start < 3; start += 1) { fx.judge(); shown.push(...fx.show()); }
+    assert.deepEqual(shown, [`unknown what a reuse knew: the basis note ${cid} cannot be read`]);
+  }
+});
+
+test('the newest basis is the one that was written last, whatever a clock said, and records are taken in by run', t => {
+  const fx = device(t), old = '3'.repeat(64);
+  fx.add(verdict(GREEN), verdict(facts({ closure: old })), verdict(facts({ closure: old, device: B, success: false })));
+  // The clock was set back between the two pushes.
+  const basis = (closure, takenAt) => ({ bases: [fx.basis({ closure, row: facts({ closure }), view: { takenAt, devices: {} } })] });
+  fx.record('pre-push-20261226T110000000000000Z-1', basis(X, 1));
+  fx.record('pre-push-20261226T100000000000000Z-9', basis(old, 9e9));
+  assert.deepEqual([fx.judge().conflicts, fx.read().bases.map(entry => entry.basis.closure)], [[], [old, X]]);
+});
+
 test('200 old bases and a changed roster: admission is read once, one basis a project is judged, and none is read again', t => {
   const fx = device(t);
   // The old ones stand on closures that a red speaks against. Only the newest of each project is open.
   const old = '3'.repeat(64);
-  const basisLine = basis => `${JSON.stringify({ cid: cidOf(JSON.stringify(basis)), record: { classifiedAs: ['run:observation', '.', `measure:${BASIS_MEASURE}`, `env:basis=${JSON.stringify(basis)}`] } })}\n`;
   const newest = ['eprfs', 'epr'].map(project => fx.basis({ project, closure: X, row: facts({ project }) }));
-  newest.forEach(basis => { basis.view.takenAt = 1e6; });
   fx.add(verdict(facts({ project: 'eprfs' })), verdict(facts({ project: 'epr' })), verdict(facts({ closure: old, success: false })));
-  fx.add(...newest.map(basisLine), ...Array.from({ length: 200 }, (_, n) => basisLine(fx.basis({ project: n % 2 ? 'eprfs' : 'epr', closure: old, row: facts({ closure: old }) }))));
+  fx.add(...Array.from({ length: 200 }, (_, n) => basisLine(fx.basis({ project: n % 2 ? 'eprfs' : 'epr', closure: old, row: facts({ closure: old }) }))), ...newest.map(basisLine));
   const before = fx.judge();
   assert.deepEqual([before.conflicts, before.unsaid, fx.calls('peer status')], [[], [], 1]);
   fx.judge();
@@ -374,6 +423,15 @@ test('of two starts at once the second waits, a killed owner frees the lock, and
   const third = await cli(fx, 'judge');
   assert.match(third.out, /judged: 1 open conflict/);
   assert.equal(third.status, 0);
+});
+
+test('the log of late news is cut when it is over its size', async t => {
+  const fx = device(t), log = join(fx.landing, 'late-news.log');
+  for (const [size, left] of [[1 << 20, 1 << 20], [(1 << 20) + 1, 0]]) {
+    writeFileSync(log, Buffer.alloc(size, 'x'));
+    await cli(fx, 'judge');
+    assert.equal(statSync(log).size, left);
+  }
 });
 
 test('without flock a judge says so and works, and nothing makes a start fail', async t => {
@@ -643,5 +701,5 @@ ${slice('phase_l_observe_kept_intent() {', '\nphase_l_handoff() {')}
 phase_l_agent_bound() { echo 1; }; phase_l_agent_read_remote() { PHASE_L_REMOTE_SHA=x; }; phase_l_agent_landed() { :; }
 phase_l_record_landed_intent() { :; }; phase_l_reexec_after() { echo reexec; }; phase_l_keep_tip() { echo keep; }; late_news_start() { echo news; cat "$GATE_PUSH_RECORD"; }
 PHASE_L_PUSH_PID=; phase_l_observe_kept_intent`], { encoding: 'utf8', env: { PATH: process.env.PATH, LIVE_DEV_SHA: 'abc', GATE_PUSH_RECORD: record } });
-  assert.equal(said.stdout, 'reexec\nnews\npush - {}\nlanded - {"commit":"abc"}\nkeep\n', said.stderr);
+  assert.equal(said.stdout, 'reexec\nnews\npush - {}\n\nlanded - {"commit":"abc"}\nkeep\n', said.stderr);
 });

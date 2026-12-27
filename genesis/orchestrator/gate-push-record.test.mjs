@@ -133,6 +133,11 @@ test('a push that the hook ends leaves no record', t => {
   for (const rc of [1, 130]) assert.deepEqual(hook(t, { rc }).left, [], `exit ${rc}`);
 });
 
+test('a record that the hook ends is gone before late news, a later handler, looks for one', t => {
+  const before = 'late_news_on_exit() { ls .git/landing/push-record | wc -l; }; HOOK_ON_EXIT="$HOOK_ON_EXIT late_news_on_exit"';
+  for (const [rc, left] of [[1, '0'], [0, '1']]) assert.equal(hook(t, { rc, before }).lines.at(-2), left, `exit ${rc}`);
+});
+
 test('a push of another branch, one without a gate, and the switch off make nothing', t => {
   for (const made of [{ dev: '' }, { projects: '' }, { mode: null }, { mode: 'off' }]) {
     const pushed = hook(t, { ...made, inherited: '/another/push' });

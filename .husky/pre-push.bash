@@ -1066,7 +1066,7 @@ phase_l_reexec_after() { # settle result
 # origin/dev where it was. The file is never made here: a push that ended has none.
 phase_l_push_record_after() { # settle result
   [ "$1" = landed ] && [ "$PHASE_L_TARGET" = dev ] && [ -f "${GATE_PUSH_RECORD:-}" ] || return 0
-  printf 'landed - {"commit":"%s"}\n' "$PHASE_L_SHA" >>"$GATE_PUSH_RECORD" || true
+  printf '\nlanded - {"commit":"%s"}\n' "$PHASE_L_SHA" >>"$GATE_PUSH_RECORD" || true
 }
 
 # GATE_CONFLICTS=shadow|on: what reached this device since a green was reused is compared with it

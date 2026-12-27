@@ -254,6 +254,8 @@ compares it with what the push knew. The default is `off`, which writes, prints 
 - During a push of dev, each gate that reuses a sibling's green writes what it knew into
   `<shared Git folder>/landing/push-record/<run>`: the record, the closure, and what was folded of each sibling. An old
   view refuses nothing.
+- A landing under a dev lease that the session itself holds, with no landing intent of its own, writes no `landed`
+  line. Its record is taken in once `origin/dev` on this device has the commit; after a day late news fetches dev for it.
 - After the landing, `gate-late-news.mjs judge` turns that into a local note, `gate-reuse-basis@1`, and compares the
   newest one of each gate project with the flow log. It also starts when a push or a gate run by hand has ended.
 - Each reuse gets one word. Silence: nothing speaks against it. `contradicted`: there is a red for the closure, or a
