@@ -90,7 +90,7 @@ if (args[1] === 'note') {
     },
     records: () => readdirSync(join(fx.landing, 'push-record')),
     add: (...lines) => appendFileSync(log, lines.join('')),
-    judge: () => judge({ root, env, say: line => said.push(line) }),
+    judge: (more = {}) => judge({ root, env, say: line => said.push(line), ...more }),
     show: (held = true) => { const lines = []; show({ root, env, held, say: line => lines.push(line) }); return lines; },
     calls: name => readFileSync(at('calls'), 'utf8').split('\n').filter(line => line.startsWith(name)).length,
     read: () => readConflictLog(log),
@@ -546,12 +546,12 @@ test('without flock a judge says so and works, and nothing makes a start fail', 
 // ── A late run ───────────────────────────────────────────────────────────────────────────────
 const Y = '2'.repeat(64);
 /** A start with GATE_CONFLICTS=on, as the program makes it: judge, at most one run, judge. Its answer is `outcome`. */
-async function start(fx, { outcome = 'green', closure = X, green = null, busy = null, during = () => {}, mode = 'on', sample = null } = {}) {
+async function start(fx, { outcome = 'green', closure = X, green = null, busy = null, during = () => {}, mode = 'on', sample = null, more = {} } = {}) {
   const runs = [], asked = [], env = { ...fx.env, GATE_CONFLICTS: mode }, say = line => fx.said.push(line);
   judge({ root: fx.root, env, say });
   const marked = await run({
     root: fx.root, env, say, busy: () => busy, green: async project => { asked.push(project); return green; },
-    sample: sample ?? (async options => { runs.push(options); during(); return { outcome, closure, reason: null, logPath: 'log' }; }),
+    sample: sample ?? (async options => { runs.push(options); during(); return { outcome, closure, reason: null, logPath: 'log' }; }), ...more,
   });
   judge({ root: fx.root, env, say });
   return { runs, asked, marked };
@@ -625,6 +625,41 @@ test('a conflict gets one late run at the tip, also when it is folded again, and
   fx.add(verdict(facts({ device: B, success: false, observedAt: '2026-12-26T12:00:00Z' })));
   assert.equal((await start(fx)).runs.length, 1);
   assert.deepEqual((await start(fx)).runs, []);
+});
+
+/** A clock and a spawn with which each write of a mark lasts 25 s, and the limits that the writes were given. */
+function slowWrites() {
+  let now = 0;
+  const limits = [];
+  return { limits, clock: () => now, spawn: (command, args, options) => {
+    if (args.includes(`${MARK_MEASURE}`)) { limits.push(options.timeout); now += 25_000; }
+    return spawnSync(command, args, options);
+  } };
+}
+const THREE = [60_000, 35_000, 10_000];
+const fourReds = () => [41, 42, 43, 44].map(seconds => facts({ device: B, success: false, seconds }));
+
+test('the marks for what is unknown have one common limit', t => {
+  const fx = device(t), { limits, ...slow } = slowWrites();
+  fx.record('run', { bases: ['a', 'b', 'c', 'd'].map(project => fx.basis({ project, row: facts({ project }) })) });
+  fx.judge(slow);
+  assert.deepEqual([limits, fx.read().marks.length], [THREE, 3]);
+  assert.match(fx.said.join('\n'), /could not be written: the time for the answers \(60 s\) is over/);
+});
+
+test('the notes with which a late run begins have one common limit, and its answers have another', async t => {
+  const fx = contradicted(t, ...fourReds()), { limits, ...more } = slowWrites();
+  assert.equal((await start(fx, { more })).runs.length, 1);
+  assert.deepEqual([limits, marks(fx).length], [[...THREE, ...THREE], 3], 'the fourth conflict is not in the run');
+});
+
+test('the marks that a newer green writes have one common limit', async t => {
+  const fx = device(t), { limits, ...more } = slowWrites();
+  fx.add(verdict(GREEN), ...fourReds().map(row => verdict(row)));
+  fx.record('run');
+  assert.equal((await start(fx, { green: Y, more })).runs.length, 0);
+  assert.deepEqual([limits, marks(fx).map(([, outcome]) => outcome)], [THREE, ['superseded', 'superseded', 'superseded']]);
+  assert.match(fx.said.join('\n'), /the mark superseded for conflict [0-9a-f]{12} could not be written: the time for the answers \(60 s\) is over/);
 });
 
 test('a red late run is not repeated, at the same tip or at a new one, and every push prints it', async t => {

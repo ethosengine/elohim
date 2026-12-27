@@ -2546,6 +2546,11 @@ export function runProject(project, printOnly, namesOnly, {
       spawn,
       log: line => write(`${line}\n`),
     });
+    if (env.GATE_SAMPLE_RESULT) {
+      const head = spawn('git', ['-C', root, 'rev-parse', '--verify', '--quiet', 'HEAD'], { encoding: 'utf8', timeout: 10_000 });
+      writeSampleResult(env, { project: project.name, commit: head?.status === 0 ? head.stdout.trim() : null, closure: null, executed: false,
+        status: attestedStatus === CLAIMED_EXIT_CODE ? 0 : attestedStatus, moved: null, recordable: false, reason: 'an attested gate runs no recipe here' });
+    }
     if (attestedStatus === CLAIMED_EXIT_CODE) {
       // Claimed is admitted for landing until the debt-aware landing plane exists, but it is
       // not a pass. In particular, do not emit an exit-0 gate verdict: live-run harvest treats
@@ -2777,6 +2782,7 @@ export function runProject(project, printOnly, namesOnly, {
     const sha = r?.status === 0 ? String(r.stdout || '').trim() : '';
     return /^[0-9a-f]{40,64}$/.test(sha) ? sha : null;
   };
+  const marksWithin = () => writesWithin({ root, env, spawn }, { clock: () => Number(clock()) / 1e6 });
   const headSha = revParse('HEAD');
   const pushed = (env.GATE_COMMIT || '').trim();
   const gateCommit = pushed ? (revParse(pushed) || pushed) : (headSha || 'HEAD');
@@ -3086,11 +3092,24 @@ export function runProject(project, printOnly, namesOnly, {
   for (const row of siblingRows) {
     if (row.success === true && signedBuildRefusal(row)?.startsWith('signed-red')) {
       write(`[gate] ${project.name} evidence: WARNING: a sibling's green row carries a signed build note that says red (device ${row.device}, commit ${row.commit}): ${JSON.stringify(oneLine(row.signedBuildRefused))}. A signature shows which key signed, not whose key it is. ${conflicts === 'on'
-        ? 'It stands in only after a green run of this closure here' : 'The reuse decision does not read this; treat this green as unproven'}\n`);
+        ? 'It does not stand in; after a green run of this closure here only this device\'s own green does' : 'The reuse decision does not read this; treat this green as unproven'}\n`);
     }
   }
   // What a run of this gate answers: the conflicts that are known now, before it.
   const answerable = guard?.mode === 'on' && !decision.reuse ? guard.open(siblingRows) : [];
+  // A signed red that nothing but this gate has verified: its first mark is written before the run, or a run that is
+  // killed would take the knowledge along. The decision stands whether it can be written or not.
+  const unmarked = answerable.length && recording && !carried ? guard.unmarked(siblingRows) : [];
+  if (unmarked.length) {
+    const writing = clock(), within = marksWithin();
+    let failed = null;
+    for (const key of unmarked) {
+      const mark = writeMark({ key, outcome: 'unknown', commit: gateCommit, runId: verdictRunId() }, within());
+      if (!mark.ok) { failed = mark.why; break; }
+    }
+    if (failed) write(`[gate] ${project.name} evidence: a signed note that says red is verified and could not be marked before this run (${failed}); if the run leaves no answer either, a later push may not know of it\n`);
+    started += clock() - writing;
+  }
   // The reason a reuse was declined, said the moment it is decided and under the evidence line's
   // own name, so a reader of `evidence: miss` finds the why beside it (arrival backlog row 101).
   // The decision above is untouched, and the `not reused:` line where the gate starts is kept.
@@ -3607,9 +3626,22 @@ export function runProject(project, printOnly, namesOnly, {
       if (receipt) writeFileSync(join(root, 'sponsored-gate.json'), JSON.stringify(receipt), { flag: 'wx' });
     } catch { write('[gate] sponsored observation unavailable\n'); }
   }
-  // A green of other bytes than those the key names is no green of it.
-  const moved = status === 0 && env.GATE_SAMPLE_RESULT ? changedDuringRun(project, evidence, { root, commit: gateCommit, head: revParse('HEAD'), spawn })
-    ?? nativeClosureMoved(project, evidence.nativeKey, { root, env, commit: gateCommit, cargoEnv: cargoEnvOf(childEnv), spawn }) : null;
+  // Why a green is not one of the commit's own bytes, or null. A gate without a key names no inputs, so there the whole
+  // tree counts.
+  const strayed = () => {
+    const head = revParse('HEAD');
+    if (evidence.dirty !== undefined) {
+      return changedDuringRun(project, evidence, { root, commit: gateCommit, head, spawn })
+        ?? nativeClosureMoved(project, evidence.nativeKey, { root, env, commit: gateCommit, cargoEnv: cargoEnvOf(childEnv), spawn })
+        ?? (suiteCheck.record || !evidence.suite ? null : suiteCheck.why);
+    }
+    if (head !== gateCommit) return `HEAD is ${head ? head.slice(0, 9) : 'unreadable'}, not the gated commit`;
+    let dirt = null;
+    try { dirt = dirtyPaths(project, { root, spawn, commit: gateCommit, sources: project.inputs?.sources ?? [] }); } catch { /* null */ }
+    if (dirt === null) return 'the working tree could not be read after the run';
+    return dirt.length ? `${dirt.length} path(s) are not as in the commit, first ${dirt[0]}` : null;
+  };
+  const moved = status === 0 && env.GATE_SAMPLE_RESULT ? strayed() : null;
   writeSampleResult(env, {
     session: sampleSession(childEnv),
     project: project.name,
@@ -3618,6 +3650,7 @@ export function runProject(project, printOnly, namesOnly, {
     executed: true,
     status,
     signal: result.signal || null,
+    moved,
     recordable: suiteCheck.record && evidence.dirty === false && !answer?.unanswered && !moved,
     reason: suiteCheck.record
       ? (evidence.dirty === false ? moved : 'working tree was dirty or unreadable before execution')
@@ -3720,7 +3753,7 @@ export function runProject(project, printOnly, namesOnly, {
       const outcome = status === 0 ? 'green' : 'red';
       let failed = changedDuringRun(project, evidence, { root, commit: gateCommit, head: revParse('HEAD'), spawn })
         ?? (status === 0 && put.refused === 'closure changed' ? put.stderr : null);
-      const within = writesWithin({ root, env, spawn });
+      const within = marksWithin();
       for (const key of answerable) {
         // Each write may wait for the log, so the first that fails is the last.
         if (failed) break;

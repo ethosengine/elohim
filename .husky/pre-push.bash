@@ -3798,10 +3798,15 @@ fence_again() { # FENCE_SECOND: same, differs, none, moved, or `checkout <first 
   said=$(mktemp "$FENCE_DIR/second.XXXXXX" 2>/dev/null) || return 0
   if ! fence_ask_again "$said"; then FENCE_SECOND=none; fi
   # The verb does not look at HEAD. Read after it, so that a move during the ask is seen too.
-  if ! fence_limit 10 git rev-parse --verify --quiet HEAD </dev/null >"$said" 2>/dev/null; then
-    FENCE_SECOND=none
-  elif [ "$(head -c 64 -- "$said")" != "$LIVE_DEV_SHA" ]; then
-    FENCE_SECOND=moved
+  fence_head "$said"
+  case "$FENCE_HEAD" in none | moved) FENCE_SECOND=$FENCE_HEAD ;; esac
+}
+fence_head() { # file for the answer. FENCE_HEAD: same, moved, or none when it cannot be read
+  FENCE_HEAD=same
+  if ! fence_limit 10 git rev-parse --verify --quiet HEAD </dev/null >"$1" 2>/dev/null; then
+    FENCE_HEAD=none
+  elif [ "$(head -c 64 -- "$1")" != "$LIVE_DEV_SHA" ]; then
+    FENCE_HEAD=moved
   fi
 }
 fence_ask_again() { # file for the answer
@@ -3852,17 +3857,24 @@ for (const project of projects) {
 }
 say("", unread, listed, proves);' "$GATE_PUSH_RECORD" "$LIVE_DEV_SHA" "$LIVE_DEV_BASE" "$FENCE_MODE" $PROJECTS 2>/dev/null
 }
-# Why the full run of a gate is no proof about the pushed commit and the closure that was proposed, or nothing.
-fence_unproven() { # file with the run's result, gate, closure
+# Two lines about the green full run of a gate: why it does not speak for the pushed commit, and why it is no proof about
+# the closure that was proposed. Either is empty when there is nothing to say.
+fence_full_run() { # file with the run's result, gate, closure
   fence_limit 10 node -e '
 const [path, commit, project, closure] = process.argv.slice(1);
 let rows = [];
 try { rows = require("node:fs").readFileSync(path, "utf8").split("\n").filter(Boolean).map(line => JSON.parse(line)).filter(row => row.project === project); } catch {}
 const [row] = rows;
-process.stdout.write(rows.length !== 1 || row.executed !== true ? "no full run is on record"
+const plain = text => String(text).replace(/[\p{C}\p{Zl}\p{Zp}]/gu, char => `\\u{${char.codePointAt(0).toString(16)}}`).slice(0, 200);
+const strayed = rows.length !== 1 ? "it left no result"
+  : row.status !== 0 ? "its result is not green"
+  : !row.commit ? `it did not run (${plain(row.reason)})`
   : row.commit !== commit ? "it ran another commit"
+  : row.moved !== null ? plain(row.moved || "its result does not say whether its inputs stayed as they were") : "";
+const unproven = strayed || (row.executed !== true ? "no full run is on record"
   : !row.closure || row.closure !== closure ? "it ran another closure"
-  : row.recordable !== true ? "its inputs did not stay as they were" : "");' "$1" "$LIVE_DEV_SHA" "$2" "$3" 2>/dev/null || echo "its result could not be read"
+  : row.recordable !== true ? `its run could not be recorded (${plain(row.reason)})` : "");
+process.stdout.write(`${strayed}\n${unproven}\n`);' "$1" "$LIVE_DEV_SHA" "$2" "$3" 2>/dev/null || echo "its result could not be read"
 }
 if [ -n "${FENCE_ARMED:-}" ] && [ -z "$FAILED$PREGATE_FAILED$NOT_RUN$STOP_REASON" ] && ! gate_stop_requested; then
   FENCE_LOST="" FENCE_UNREAD="" FENCE_LISTED="" FENCE_PROVES=""
@@ -3908,16 +3920,40 @@ if [ -n "${FENCE_ARMED:-}" ] && [ -z "$FAILED$PREGATE_FAILED$NOT_RUN$STOP_REASON
       FENCE_PROOF="$FENCE_DIR/proof.$PROJECT"
       rm -f -- "$FENCE_PROOF" || true
       GATE_EVIDENCE=off GATE_FENCE_SCOPE=off GATE_SAMPLE_RESULT="$FENCE_PROOF" gate_run_next
-      case " $FENCE_PROVES " in *" $PROJECT="*) ;; *) continue ;; esac
-      FENCE_CLOSURE=" $FENCE_PROVES "
-      FENCE_CLOSURE="${FENCE_CLOSURE#*" $PROJECT="}"
-      FENCE_WHY=$(fence_unproven "$FENCE_PROOF" "$PROJECT" "${FENCE_CLOSURE%% *}")
-      case "$GATE_ENDED:$FENCE_WHY" in
-        passed:) echo "[gate] fence proof: match: $PROJECT" ;;
-        failed:*) echo "[gate] fence proof: different: $PROJECT" ;;
-        *) echo "[gate] fence proof: failed: $PROJECT: ${FENCE_WHY:-it came to no verdict}" ;;
+      FENCE_CLOSURE=""
+      case " $FENCE_PROVES " in
+        *" $PROJECT="*)
+          FENCE_CLOSURE=" $FENCE_PROVES "
+          FENCE_CLOSURE="${FENCE_CLOSURE#*" $PROJECT="}"
+          FENCE_CLOSURE="${FENCE_CLOSURE%% *}"
+          ;;
       esac
+      FENCE_STRAYED="" FENCE_WHY=""
+      {
+        read -r FENCE_STRAYED
+        read -r FENCE_WHY
+      } <<<"$(fence_full_run "$FENCE_PROOF" "$PROJECT" "$FENCE_CLOSURE")" || true
+      if [ -n "$FENCE_CLOSURE" ]; then
+        case "$GATE_ENDED:$FENCE_STRAYED$FENCE_WHY" in
+          passed:) echo "[gate] fence proof: match: $PROJECT" ;;
+          failed:*) echo "[gate] fence proof: different: $PROJECT" ;;
+          *) echo "[gate] fence proof: failed: $PROJECT: ${FENCE_WHY:-${FENCE_STRAYED:-it came to no verdict}}" ;;
+        esac
+      fi
+      if [ "$GATE_ENDED" = passed ] && [ -n "$FENCE_STRAYED" ]; then
+        FAILED="$FAILED fence-scope"
+        echo "[pre-push] STOPPED: the full run of $PROJECT does not speak for the pushed commit: $FENCE_STRAYED. Push again." >&2
+        break
+      fi
     done
+    # A gate that ran before the move has spoken for the pushed commit, and one that ran across it has not.
+    if [ -z "$FAILED$NOT_RUN$STOP_REASON" ]; then
+      fence_head "$FENCE_DIR/head"
+      if [ "$FENCE_HEAD" != same ]; then
+        FAILED="fence-scope"
+        echo "[pre-push] STOPPED: HEAD $([ "$FENCE_HEAD" = moved ] && echo "is no longer the pushed commit" || echo "could not be read") after the full runs. Push again." >&2
+      fi
+    fi
   fi
 fi
 # ── Fence: enforced

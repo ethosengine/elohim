@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   BASIS_MEASURE, closedClosures, conflictGuard, conflictKey, conflictLogReader, MARK_MEASURE, mayReuse, owesRun, readConflictLog, rowFacts, writeLocalNote,
-  writeMark, writesWithin,
+  wholeConflict, wholeRed, writeMark, writesWithin,
 } from './gate-conflicts.mjs';
 
 const X = '1'.repeat(64);
@@ -219,6 +219,15 @@ test('an answered red frees this device\'s own green and no other device\'s, whe
     assert.match(guard.against([], { own: false }), /^a red under this closure is answered for this device's own green alone; the record is of /);
     assert.match(guard.against([red], { own: false }), /own green alone/);
   }
+});
+
+test('an entry of the state whose key is no text is no conflict and no red', () => {
+  const conflict = { key: 'a'.repeat(64), closure: X, project: 'eprfs', kind: 'red', device: null, commit: C };
+  assert.deepEqual([wholeConflict(conflict), wholeRed(conflict)], [true, true]);
+  for (const [field, no] of [['key', ['a'.repeat(64)]], ['closure', [X]]]) {
+    assert.deepEqual([wholeConflict({ ...conflict, [field]: no }), wholeRed({ ...conflict, [field]: no })], [false, false], field);
+  }
+  assert.equal(wholeConflict({ ...conflict, commit: [C] }), false);
 });
 
 test('only a regular file is read, no further than it was, and what is not whole keeps every green out', t => {

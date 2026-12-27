@@ -50,7 +50,7 @@ if (process.env.GATE_EVIDENCE === 'off' && process.env.GATE_FENCE_SCOPE === 'off
   does(cfg.fullDoes);
   if (process.env.GATE_SAMPLE_RESULT && cfg.result !== null) {
     appendFileSync(process.env.GATE_SAMPLE_RESULT, JSON.stringify({ project: name, commit: process.env.GATE_FENCE_REFS.split(' ')[1],
-      closure: 'c', executed: true, recordable: true, status: cfg.full ?? 0, ...cfg.result }) + '\\n');
+      closure: 'c', executed: true, recordable: true, moved: null, status: cfg.full ?? 0, ...cfg.result }) + '\\n');
   }
   process.exit(cfg.full ?? 0);
 }
@@ -723,9 +723,10 @@ test('fence: a proving push leaves no reuse unproven, whatever the gate knew of 
 
 test('fence: only a full run of the pushed commit and the proposed closure is a match', t => {
   const policy = '{"fence_scope":{"mode":"prove"}}';
+  // The push may go on after each of these: the full run was green on the pushed bytes, and only its record says less.
   const cases = [
-    [{ commit: 'f'.repeat(40) }, 'it ran another commit'], [{ closure: 'd' }, 'it ran another closure'], [{ closure: null }, 'it ran another closure'],
-    [{ recordable: false }, 'its inputs did not stay as they were'], [{ executed: false }, 'no full run is on record'], [null, 'no full run is on record'],
+    [{ closure: 'd' }, 'it ran another closure'], [{ closure: null }, 'it ran another closure'],
+    [{ recordable: false, reason: 'no key' }, 'its run could not be recorded (no key)'], [{ executed: false }, 'no full run is on record'],
   ];
   for (const [result, why] of cases) {
     const r = push(armed(t, { policy }), { gates: { storage: { does: says('prove'), result } } });
@@ -733,8 +734,49 @@ test('fence: only a full run of the pushed commit and the proposed closure is a 
   }
 });
 
+const move = 'git -c user.name=x -c user.email=x@x -c commit.gpgsign=false commit --quiet --no-verify --allow-empty -m moved';
+
+test('fence: a full run that does not speak for the pushed commit stops the push, proof or not', t => {
+  const cases = [
+    [{ commit: 'f'.repeat(40) }, 'it ran another commit'], [{ moved: '1 declared input path changed\nduring the run', recordable: false }, '1 declared input path changed\\u{a}during the run'],
+    [{ moved: false }, 'its result does not say whether its inputs stayed as they were'], [{ commit: null, executed: false, reason: 'deferred' }, 'it did not run (deferred)'],
+    [{ status: 1 }, 'its result is not green'], [null, 'it left no result'],
+  ];
+  for (const [mode, word, more] of [['prove', 'prove', ''], ['on', 'admitted', `; ${says('unread')}`]]) {
+    for (const [result, why] of cases) {
+      const r = push(armed(t, { policy: JSON.stringify({ fence_scope: { mode } }) }), { gates: { storage: { does: `${says(word)}${more}`, result }, docs: { does: says(word, 'docs') } } });
+      assert.deepEqual([r.status, r.full], [1, ['storage']], `${mode}, ${why}: ${r.text}`);
+      assert.ok(r.stderr.includes(`STOPPED: the full run of storage does not speak for the pushed commit: ${why}. Push again.`), r.stderr);
+      assert.deepEqual(r.stdout.match(/fence proof: .*/g), mode === 'prove' ? [`fence proof: failed: storage: ${why}`] : null);
+    }
+  }
+  // Where the record is not whole every gate runs in full, and each of them has to speak for the commit.
+  const lost = push(armed(t), { gates: { app: { does: 'rm "$GATE_PUSH_RECORD"' }, docs: { result: { moved: 'x' } } } });
+  assert.deepEqual([lost.status, lost.full], [1, ['storage', 'app', 'docs']], lost.text);
+  assert.match(lost.stderr, /STOPPED: the full run of docs does not speak/);
+});
+
+test('fence: a HEAD that moves during the full runs stops the push, also when no gate has seen it', t => {
+  for (const mode of ['prove', 'on']) {
+    const does = mode === 'prove' ? says('prove') : `${says('admitted')}; ${says('unread')}`;
+    const r = push(armed(t, { policy: JSON.stringify({ fence_scope: { mode } }) }), { gates: { storage: { does, fullDoes: move } } });
+    assert.deepEqual([r.status, r.full], [1, ['storage']], r.text);
+    assert.match(r.stderr, /STOPPED: HEAD is no longer the pushed commit after the full runs\. Push again\./);
+  }
+});
+
+test('fence: a gate that is carried beside the loop leaves its closing line too, and is proven like any other', t => {
+  const carried = { GATE_CARRY: 'on', FAKE_ROOM: ADMIT };
+  const plain = push(armed(t), { gates: { app: { does: says('admitted', 'app') } }, extra: carried });
+  assert.deepEqual([plain.status, plain.full], [0, []], plain.text);
+  assert.match(plain.stderr, /\[carry\] carried: storage on second-seat/);
+  assert.match(plain.record, /^done storage \{"outcome":"ran","lines":0,/m);
+  const proven = push(armed(t, { policy: '{"fence_scope":{"mode":"prove"}}' }), { gates: { storage: { does: says('prove') } }, extra: carried });
+  assert.match(proven.stderr, /\[carry\] carried: storage on second-seat/);
+  assert.deepEqual([proven.status, proven.full, proven.stdout.match(/fence proof: .*/g)], [0, ['storage'], ['fence proof: match: storage']], proven.text);
+});
+
 test('fence: a HEAD that moved during the push stops it when a green was let in', t => {
-  const move = 'git -c user.name=x -c user.email=x@x -c commit.gpgsign=false commit --quiet --no-verify --allow-empty -m moved';
   const r = push(armed(t), { gates: { ...admits, docs: { does: move } } });
   assert.deepEqual([r.status, r.full], [1, []], r.text);
   assert.match(r.stderr, /STOPPED: HEAD is no longer the pushed commit/);

@@ -279,7 +279,7 @@ function openReds(closed, log) {
 }
 
 /** One start of late news. The caller holds the lock. Returns the state that it wrote. */
-export function judge({ root, env = process.env, spawn = spawnSync, now = Date.now, say = print }) {
+export function judge({ root, env = process.env, spawn = spawnSync, now = Date.now, clock, say = print }) {
   const landing = landingDir(root, spawn), device = deviceRoot(root, spawn);
   const last = readState(landing);
   if (!last && existsSync(join(landing, 'late-news.json'))) say('late-news.json could not be read; it is made again from the records');
@@ -321,7 +321,7 @@ export function judge({ root, env = process.env, spawn = spawnSync, now = Date.n
   }
 
   const said = new Set([...(last?.said ?? []), ...log.marks.filter(mark => mark.outcome === 'unknown').map(mark => mark.key)]);
-  const fresh = unknown.filter(({ id }) => !said.has(id)), within = writesWithin({ root, env, spawn });
+  const fresh = unknown.filter(({ id }) => !said.has(id)), within = writesWithin({ root, env, spawn }, { clock });
   for (const { id, commit } of fresh) {
     // epr takes no note into a damaged log. `said` in the state file still knows.
     if (!commit || log.unread.length) continue;
@@ -353,7 +353,7 @@ async function greenAtTip(project, tip, { root, env, spawn }) {
  * whether a mark was written. `sample`, `green` and `busy` are the run, the question about the tip and the
  * question whether the device is busy.
  */
-export async function run({ root, env = process.env, spawn = spawnSync, now = Date.now, say = print, sample = null, green = greenAtTip, busy = null }) {
+export async function run({ root, env = process.env, spawn = spawnSync, now = Date.now, clock, say = print, sample = null, green = greenAtTip, busy = null }) {
   if (conflictsMode(env) !== 'on') return false;
   const landing = landingDir(root, spawn), device = deviceRoot(root, spawn), state = readState(landing);
   const log = readConflictLog(join(device, '.eprfs/status/flows.jsonl'));
@@ -371,7 +371,7 @@ export async function run({ root, env = process.env, spawn = spawnSync, now = Da
   if (!fetched) say(`dev could not be fetched; its tip here is ${tip.slice(0, 9)}`);
   let marked = false;
   const mark = (entries, outcome, closure) => {
-    const runId = `late-news-${process.pid}-${now()}`, within = writesWithin({ root, env, spawn });
+    const runId = `late-news-${process.pid}-${now()}`, within = writesWithin({ root, env, spawn }, { clock });
     for (const { key } of entries) {
       const note = writeMark({ key, outcome, closure, commit: tip, runId }, within());
       if (note.ok) marked = true;
@@ -399,7 +399,7 @@ export async function run({ root, env = process.env, spawn = spawnSync, now = Da
   const why = (busy ?? (await import('./enrich-sample.mjs')).busyReason)({ spawn });
   if (why) { say(`${project}: still owed a run: ${why}`); return marked; }
   // A run whose answer cannot be written would come again at each start, so a first note is written before it.
-  const beginning = writesWithin({ root, env, spawn });
+  const beginning = writesWithin({ root, env, spawn }, { clock });
   const begin = ({ key }) => writeMark({ key, outcome: 'unknown', commit: tip, runId: `late-news-begin-${process.pid}-${now()}` }, beginning());
   const begun = begin(first);
   if (!begun.ok) { say(`${project}: still owed a run: its answer could not be written: ${begun.why}`); return marked; }
