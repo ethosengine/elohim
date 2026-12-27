@@ -71,9 +71,14 @@ impl PeerHealthRegistry {
         if let Some(entry) = self.peers.get(peer_id) {
             *entry.health.write() = health;
             *entry.reason.write() = reason.to_string();
-            if health == ServiceHealth::Healthy {
-                entry.reconnect_attempts.store(0, Ordering::Relaxed);
-            }
+        }
+    }
+
+    /// A healthy subscription can still be flapping. Only a sustained
+    /// connection ends the retry streak. Preserve any concurrent lag report.
+    pub fn record_stable(&self, peer_id: &str) {
+        if let Some(entry) = self.peers.get(peer_id) {
+            entry.reconnect_attempts.store(0, Ordering::Relaxed);
         }
     }
 
@@ -264,15 +269,19 @@ mod tests {
     }
 
     #[test]
-    fn test_healthy_resets_reconnect_attempts() {
+    fn only_stability_resets_reconnect_attempts() {
         let registry = PeerHealthRegistry::new();
         registry.register("conductor-0", "ws://host:8445");
         registry.record_reconnect("conductor-0");
         registry.record_reconnect("conductor-0");
         registry.update_health("conductor-0", ServiceHealth::Healthy, "reconnected");
+        assert_eq!(registry.snapshot()[0].reconnect_attempts, 2);
+        registry.update_health("conductor-0", ServiceHealth::Degraded, "lagged");
+        registry.record_stable("conductor-0");
         let snapshot = registry.snapshot();
         assert_eq!(snapshot[0].reconnect_attempts, 0);
-        assert_eq!(snapshot[0].health, ServiceHealth::Healthy);
+        assert_eq!(snapshot[0].health, ServiceHealth::Degraded);
+        assert_eq!(snapshot[0].reason, "lagged");
     }
 
     #[test]
