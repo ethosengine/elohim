@@ -214,7 +214,7 @@ before old rows go.
 |---|---|---|
 | DEC | module pins and links, by their mode | the whole-push answer |
 | `verifier`, `grant` | native code that checks signatures and derivations, or decides grants | the whole-push answer, named apart |
-| SUB | the two ruled entries, `eprfs-peer/**` and `peer.rs` | only a bound row can stand |
+| SUB | the two ruled entries, `eprfs-peer/**` and `peer.rs` | only a bound row can stand: a typed row bound to this gate, or a row whose signed build note is signed by the row's own device |
 | DEC | the table's `judge` globs, less its exceptions and the per-gate files | the whole-push answer |
 | per gate | the files the table names one by one, and the governed orchestrator tests | the gate's own key and programs decide |
 | DEC by default | any other path on the governance list or certified by the bootstrap declaration | the whole-push answer |
@@ -240,8 +240,8 @@ cannot be written, one line says so. When the sibling read failed and gave no ro
 
 **What is printed.** One short line with the answer, and none for `not applicable`, for a failed sibling read, or for a
 missing native answer whose cause the hook has printed.
-A refusal names a commit or the reader release where that is its reason. The full set of commits, the reader and the note
-marker are in the ledger only.
+A refusal names a commit or the reader release where that is its reason. The full set of commits, the reader and the signed
+note are in the ledger only.
 
 **Its own state.** The reading runs with its own recipe caches and its own budgets, and the live ones are put
 back after it. What it reads, cuts or spends is not there for a later gate's decision.
@@ -260,7 +260,8 @@ compares it with what the push knew. The default is `off`, which writes, prints 
   newest one of each gate project with the flow log. It also starts when a push or a gate run by hand has ended.
 - Each reuse gets one word. Silence: nothing speaks against it. `contradicted`: there is a red for the closure, or a
   signed note that says red and that epr has checked. `basis withdrawn`: the device that recorded the green is no longer
-  admitted. `unknown`: the record is gone or a read failed, which is said once.
+  admitted, or the reuse stood on a signed note whose key the roster no longer reads as that device's alone. `unknown`:
+  the record is gone or a read failed, which is said once.
 - The next push prints what is open. By hand: `GATE_CONFLICTS=shadow node genesis/orchestrator/gate-late-news.mjs show`.
   The last start's own words are in `landing/late-news.log`.
 - Only with `on`, a conflict gets one late run. After each judging, `gate-late-news.mjs run` takes the oldest conflict
@@ -308,7 +309,7 @@ Read each row against a candidate and **one** sibling result. The symbols below 
 
 - **D** — `would refuse: shared judge <path>` for all enrolled gates, including edits to classification, key computation, signing decisions, hook or table. Compare both ends using installed code. Take T from push stdin for the actual target. An all-zero tip keeps the whole fence. Compute the merge-base range from objects without grafts or replacements and include submodules. Check shared decision paths even if absent from today's governance list.
 - **J** — `would refuse: machinery outside the key <path>` for an unkeyed judge or program in this gate's inventory. For bytes in the key use **K** — `proposed admit (K: <path>)` only with equal key. An obsolete key misses. A changed recipe still faces the ordinary recipe check, including `gate recipe program changed: <path>`. A keyed file cannot exempt a shared judge.
-- **S** — crossing changes require a verified typed derivation. For ordinary rows expect `would refuse: substrate, legacy row`. **S1** identifies orchestrator's native source view. **S2** identifies a successful clean grant-backed eprfs-live-corpus carry with driver and target counts. See gate-task.mjs, gate-runner.mjs and gate-evidence.mjs (recordEvidence and derivation binding). These are conditional producer paths, with no assertion that a qualifying sibling row exists. A signed Brit note alone is insufficient for the rule as ruled; so a row that carries one reads as the same refusal. When the note's signer reads as the row's own device (a roster reading of `one-device` that names it), the ledger step ends with `note=bound-build-note`. That marker is no part of the answer, and no `fence comparison` line follows it. The note names its own signer, so with no roster row for that key the row stays `substrate, legacy row`; no build-signing key was enrolled when this was written. The ordinary eprfs gate and the corpus are separate.
+- **S** — crossing changes require a verified typed derivation or a signed build note that binds its row. For ordinary rows expect `would refuse: substrate, legacy row`. **S1** identifies orchestrator's native source view. **S2** identifies a successful clean grant-backed eprfs-live-corpus carry with driver and target counts. See gate-task.mjs, gate-runner.mjs and gate-evidence.mjs (recordEvidence and derivation binding). These are conditional producer paths, with no assertion that a qualifying sibling row exists. A signed Brit note binds a row only when the roster reads the note's signer as one device, and that is the row's own (`signerRead` is `one-device`). The answer then names the note, its signer and the signer's roster row, and the ledger step ends with `note=<CID>`. A signer without a roster row, a contested one, another device's key and this checkout's own key bind nothing: the row stays `substrate, legacy row`. No build-signing key was enrolled when this was written, so no such row is bound. The ordinary eprfs gate and the corpus are separate.
 - **U** — `proposed admit (not run or keyed by this gate)` only for a path outside both the key and machinery, with complete inventory and audited path reads. A whole-tree key uses K for covered changes. Missing proof gives `would refuse: incomplete coverage <path>`. Recompute for every changed path, including removals under the destination rules.
 - **Run** means outside the reuse list regardless of inventory. **Upstream** means inspect the pin's attestation. Neither reaches a sibling fence or generates a hypothetical admission.
 

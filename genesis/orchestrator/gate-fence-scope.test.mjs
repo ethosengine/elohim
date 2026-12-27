@@ -842,28 +842,36 @@ test('under a crossing change only a bound row stands, and a refused build note 
   const reads = (changed, extra, selfId = self) => push(changed, {
     candidates: [{ ...green, device, commit: mint, ...extra }], noted: row => signedBuildBinding(row, selfId).ok,
   });
-  // The ruled answer is a refusal (only a typed row stands); the note is a marker beside it.
-  const bound = reads([crossing], { signedBuild });
-  assert.deepEqual([bound.answer, bound.reason, bound.note], ['would-refuse', 'substrate, legacy row', 'bound-build-note']);
-  assert.match(fenceScopeStep(project, bound), new RegExp(`^${project}:fence-scope:would-refuse:.*;note=bound-build-note$`));
+  // A note whose signer is the row's own rostered device binds it, and the answer names what it rests on.
+  const bound = reads([crossing], { signedBuild }), rests = [signedBuild.note, signedBuild.signer, own.rowCid];
+  assert.deepEqual([said(bound), bound.mint, bound.note, bound.signer, bound.rosterRow],
+    [`proposed admit (signed row over substrate: ${crossing})`, mint, ...rests]);
+  assert.match(fenceScopeStep(project, bound), new RegExp(`^${project}:fence-scope:proposed-admit:.*;note=bafyreinote$`));
+  // Beside a row that nothing binds, the bound one stands, wherever it is in the store.
+  const beside = [{ ...green, device, commit: local }, { ...green, device, commit: mint, signedBuild }];
+  for (const candidates of [beside, [...beside].reverse()]) {
+    const picked = push([crossing], { candidates, noted: row => signedBuildBinding(row, self).ok });
+    assert.deepEqual([picked.answer, picked.mint, picked.note], ['proposed-admit', mint, signedBuild.note]);
+  }
   // The same where only the minting range crosses.
   const behind = push([SUITE_LIST], { minted: [crossing], candidates: [{ ...green, device, commit: mint, signedBuild }], noted: row => signedBuildBinding(row, self).ok });
-  assert.deepEqual([behind.answer, behind.reason, behind.note], ['would-refuse', 'substrate, legacy row', 'bound-build-note']);
+  assert.deepEqual([behind.answer, behind.note, behind.signer, behind.rosterRow], ['proposed-admit', ...rests]);
+  assert.equal(push([SUITE_LIST], { minted: [crossing], candidates: [{ ...green, device, commit: mint }] }).reason, 'substrate, legacy row');
   // Every signer must read as the row's own device, the device's own key included.
   const signedAs = patch => reads([crossing], { signedBuild: { ...signedBuild, ...patch } });
-  assert.equal(signedAs({ signerBinding: 'device-key' }).note, 'bound-build-note');
+  assert.equal(signedAs({ signerBinding: 'device-key' }).answer, 'proposed-admit');
   for (const signerBinding of ['device-key', 'self-named']) for (const signerRead of [undefined, null, { answer: 'unbound-signer' }, { ...own, device: 'did:key:z6MkOther' }, { ...own, device: undefined },
     { answer: 'contested', devices: [device], rowCids: ['a', 'b'] }, { ...own, answer: 'new' }]) {
     const read = signedAs({ signerBinding, signerRead });
-    assert.deepEqual([read.reason, read.note], ['substrate, legacy row', undefined], `${signerBinding} ${JSON.stringify(signerRead)}`);
+    assert.deepEqual([read.answer, read.reason, read.note], ['would-refuse', 'substrate, legacy row', undefined], `${signerBinding} ${JSON.stringify(signerRead)}`);
   }
-  assert.equal(signedAs({ signerBinding: 'channel-claim' }).note, undefined, 'a derivation label is no reading of a note');
-  assert.equal(reads([crossing], { signedBuild: { ...signedBuild, signerRead: { answer: 'one-device' } }, device: undefined }).note, undefined);
+  assert.equal(signedAs({ signerBinding: 'channel-claim' }).answer, 'would-refuse', 'a derivation label is no reading of a note');
+  assert.equal(reads([crossing], { signedBuild: { ...signedBuild, signerRead: { answer: 'one-device' } }, device: undefined }).answer, 'would-refuse');
   // A range that asks for no binding admits as before: the note is not what it rests on.
   const plain = reads([SUITE_LIST], { signedBuild });
   assert.deepEqual([plain.answer, plain.reason, plain.note], ['proposed-admit', 'bound', undefined]);
   assert.equal(fenceScopeStep(project, plain).split(':')[2], 'proposed-admit');
-  // Absent, held and own-key notes mark nothing.
+  // Absent, held and own-key notes bind nothing.
   for (const [extra, selfId] of [[{}, self], [{ signedBuildRefused: 'held: note epoch 4' }, self],
     [{ signedBuild }, 'cd'.repeat(32)], [{ signedBuild }, null], [{ signedBuild: { ...signedBuild, signerBinding: 'new' } }, self],
     [{ signedBuild: { ...signedBuild, signer: 'ed01' } }, self]]) {

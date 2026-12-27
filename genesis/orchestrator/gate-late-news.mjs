@@ -64,6 +64,7 @@ export function landingDir(root, spawn = spawnSync) {
  *   reds       { key, closure, project, commit, runId }, red late runs still to show
  *   unsaid     { id, line }, lines to show once; `said` holds the ids that have had a line
  *   roster     { digest, devices }, the roster last asked about and the devices admitted under it
+ *   signers    { digest, stand }, for each basis with a signer whether it still stands under that roster
  */
 export function readState(landing) {
   try {
@@ -105,8 +106,7 @@ function devReader(root, { env, spawn }) {
  * The devices that epr admits, or null when it could not say. epr is asked at most once in a start, and only
  * when the roster is not the one that the last answer was given for.
  */
-function admissionReader({ device, env, spawn, last, say }) {
-  const digest = rosterDigest(device);
+function admissionReader({ device, digest, env, spawn, last, say }) {
   let roster = digest && last?.digest === digest && Array.isArray(last.devices) ? last : null;
   let asked = false;
   return {
@@ -171,15 +171,33 @@ function takeIn(landing, { root, env, spawn, now, dev, admission, say }) {
 /** The newest basis of each project: the last in the log. An older one is about code that dev has replaced. */
 const openBases = bases => [...new Map(bases.filter(({ basis }) => basis).map(entry => [entry.basis.project, entry])).values()];
 
+/**
+ * Whether the key that signed the reused record's build note is still its device's alone, and `why` when that
+ * is not known. A key can be contested while its device stays admitted. `stand` has the answers for this roster.
+ */
+function signerStands(cid, { roster, row, fence }, { digest, stand, signed }) {
+  if (digest && roster === digest) return { stands: true };
+  if (!(cid in stand)) {
+    const { candidates, error, why } = signed(), key = conflictKey('withdrawn', row);
+    if (error) return { why };
+    const note = candidates.find(one => conflictKey('withdrawn', one) === key && one.signedBuild?.signer === fence.signer)?.signedBuild;
+    if (!note) return { why: 'the signed note is not on the record that epr gives' };
+    stand[cid] = note.signerRead?.answer === 'one-device' && note.signerRead.device === row.device;
+  }
+  return { stands: stand[cid] };
+}
+
 /** What speaks against one open basis, `against: [{ word, kind, row }]`, and why that is not known for sure, `unknown`. */
-function judgeBasis(basis, log, { root, env, spawn, admission }) {
+function judgeBasis({ cid, basis }, log, { root, env, spawn, admission, digest, stand }) {
+  let answer;
+  const signed = () => (answer ??= siblingVerdicts({ name: basis.project }, basis.closure, { root, env, spawn }));
   const rows = log.verdicts.filter(row => row.closure === basis.closure);
   const against = rows.filter(row => !row.success).map(row => ({ word: 'contradicted', kind: 'red', row }));
   let unknown = log.unread.length ? `the flow log is damaged (line ${log.unread[0].line}: ${log.unread[0].why})` : null;
   const claims = rows.filter(row => row.noteSaysRed);
   if (claims.length) {
     // The note in the log is a claim. epr checks its signature.
-    const read = siblingVerdicts({ name: basis.project }, basis.closure, { root, env, spawn });
+    const read = signed();
     if (read.error) unknown ??= `a signed note that says red could not be checked (${read.why})`;
     const proven = new Set(read.candidates.filter(row => String(row.signedBuildRefused ?? '').startsWith('signed-red'))
       .map(row => conflictKey('signed-red', row)));
@@ -192,6 +210,11 @@ function judgeBasis(basis, log, { root, env, spawn, admission }) {
     const admitted = admission.devices();
     if (!admitted) unknown ??= 'the admitted devices could not be read';
     else if (!admitted.includes(basis.row.device)) against.push({ word: 'basis withdrawn', kind: 'withdrawn', row: basis.row });
+    else if (basis.fence?.signer) {
+      const { stands, why } = signerStands(cid, basis, { digest, stand, signed });
+      if (why) unknown ??= `the signer of the record could not be read (${why})`;
+      else if (!stands) against.push({ word: 'basis withdrawn', kind: 'withdrawn', row: basis.row, signer: true });
+    }
   }
   return { against, unknown };
 }
@@ -213,18 +236,20 @@ function openReds(closed, log) {
 export function judge({ root, env = process.env, spawn = spawnSync, now = Date.now, say = print }) {
   const landing = landingDir(root, spawn), device = deviceRoot(root, spawn);
   const last = readState(landing);
-  const admission = admissionReader({ device, env, spawn, last: last?.roster, say });
+  const digest = rosterDigest(device), admission = admissionReader({ device, digest, env, spawn, last: last?.roster, say });
   takeIn(landing, { root, env, spawn, now, dev: devReader(root, { env, spawn }), admission, say });
 
   const log = readConflictLog(join(device, '.eprfs/status/flows.jsonl'));
   const answered = new Set(log.marks.filter(mark => ['green', 'red', 'superseded'].includes(mark.outcome)).map(mark => mark.key));
-  const conflicts = new Map(), unknown = [];
-  for (const { cid, basis } of openBases(log.bases)) {
-    const found = judgeBasis(basis, log, { root, env, spawn, admission });
-    for (const { word, kind, row } of found.against) {
+  const conflicts = new Map(), unknown = [], open = openBases(log.bases);
+  const known = digest && last?.signers?.digest === digest ? last.signers.stand : {};
+  const stand = Object.fromEntries(open.filter(({ cid }) => typeof known[cid] === 'boolean').map(({ cid }) => [cid, known[cid]]));
+  for (const entry of open) {
+    const { cid, basis } = entry, found = judgeBasis(entry, log, { root, env, spawn, admission, digest, stand });
+    for (const { word, kind, row, signer } of found.against) {
       const key = conflictKey(kind, row);
       if (answered.has(key)) continue;
-      conflicts.set(key, { key, word, kind, project: basis.project, closure: basis.closure, device: row.device, commit: row.commit, basis: cid, owed: owesRun(log, key) });
+      conflicts.set(key, { key, word, kind, project: basis.project, closure: basis.closure, device: row.device, commit: row.commit, basis: cid, ...(signer ? { signer } : {}), owed: owesRun(log, key) });
     }
     if (found.unknown) {
       unknown.push({ id: cid, commit: basis.commit, line: `${basis.project}: unknown whether the green reused at ${basis.commit.slice(0, 9)} still stands: ${found.unknown}` });
@@ -255,7 +280,7 @@ export function judge({ root, env = process.env, spawn = spawnSync, now = Date.n
     v: 1, closed: closed && Object.fromEntries(closed),
     conflicts: [...conflicts.values()].sort((a, b) => (a.key < b.key ? -1 : 1)), reds,
     unsaid: [...(last?.unsaid ?? []).filter(({ id }) => still.has(id)), ...fresh.map(({ id, line }) => ({ id, line }))],
-    said: [...still], roster: admission.roster(),
+    said: [...still], roster: admission.roster(), signers: { digest, stand },
   };
   writeState(landing, state);
   say(`judged: ${state.conflicts.length} open conflict(s), ${reds.length} red late run(s), ${unknown.length} unknown`);
@@ -336,8 +361,9 @@ export async function run({ root, env = process.env, spawn = spawnSync, now = Da
 export function newsLines(state, { mode, project = null }) {
   const mine = entry => project === null || entry.project === project;
   return [
-    ...(state?.conflicts ?? []).filter(mine).map(({ key, word, kind, project: name, closure, device, commit, owed }) => {
-      const news = kind === 'withdrawn' ? `${shortDid(device)}, which recorded it, is no longer admitted`
+    ...(state?.conflicts ?? []).filter(mine).map(({ key, word, kind, project: name, closure, device, commit, signer, owed }) => {
+      const news = signer ? `the key that signed it is no longer read as that of ${shortDid(device)} alone`
+        : kind === 'withdrawn' ? `${shortDid(device)}, which recorded it, is no longer admitted`
         : `a ${kind === 'red' ? 'red' : 'signed red note'} of ${shortDid(device)} at ${commit.slice(0, 9)} speaks against it`;
       const run = !owed ? 'no run is owed' : mode === 'on' ? 'one run is owed' : 'shadow: the gate would run once';
       return `${name}: ${word}: a green was reused for closure ${closure.slice(0, 12)}, and ${news} (conflict ${key.slice(0, 12)}); ${run}`;

@@ -12,6 +12,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { BASIS_MEASURE, conflictKey, MARK_MEASURE, readConflictLog, writeMark } from './gate-conflicts.mjs';
 import { runEnrichSample } from './enrich-sample.mjs';
+import { rosterDigest } from './gate-push-record.mjs';
 import { judge, readState, run, show, startLateNews } from './gate-late-news.mjs';
 
 const SELF = fileURLToPath(new URL('./gate-late-news.mjs', import.meta.url));
@@ -165,6 +166,53 @@ test('a device that is no longer admitted withdraws its green, and its red still
   other.record('run', { bases: [other.basis({ row: facts({ device: B }) })] });
   writeFileSync(other.at('admitted'), JSON.stringify([B]));
   assert.deepEqual(words(other.judge()), [['contradicted', 'red', A, true]]);
+});
+
+test('a signer that is contested after the reuse withdraws its green though its device stays admitted', t => {
+  const signer = `ed01${'cd'.repeat(32)}`, own = { answer: 'one-device', device: A, rowCid: 'bafyreirow' };
+  const signs = (fx, signerRead, more = {}) => writeFileSync(fx.at('signed'), JSON.stringify([{ ...GREEN, signedBuild: { note: 'bafyreinote', signer, signerRead }, ...more }]));
+  const changed = fx => appendFileSync(fx.roster, '2\n');
+  const rested = () => {
+    const fx = device(t);
+    fx.add(verdict(GREEN));
+    fx.record('run', { bases: [fx.basis({ rule: 'fence', roster: rosterDigest(fx.root), fence: { reader: 'r', note: 'bafyreinote', signer, rosterRow: 'bafyreirow' } })] });
+    assert.deepEqual([words(fx.judge()), fx.calls('peer verdicts')], [[], 0], 'the roster of the reuse itself needs no question');
+    return fx;
+  };
+  for (const contested of [{ answer: 'contested', devices: [A, B], rowCids: ['a', 'b'] }, { answer: 'unbound-signer' }, { ...own, device: B }, { ...own, answer: 'new' }]) {
+    const fx = rested();
+    changed(fx);
+    signs(fx, contested);
+    const state = fx.judge();
+    assert.deepEqual([words(state), state.conflicts[0].key], [[['basis withdrawn', 'withdrawn', A, true]], conflictKey('withdrawn', GREEN)]);
+    assert.match(fx.show()[0], /basis withdrawn: .*, and the key that signed it is no longer read as that of z6MkAAAA… alone /);
+    assert.deepEqual([words(fx.judge()), fx.calls('peer verdicts')], [words(state), 1], 'one question for one roster');
+  }
+  // A roster that changed for another reason is silent, and asks once.
+  const fx = rested();
+  for (let roster = 1; roster <= 2; roster += 1) {
+    changed(fx);
+    signs(fx, own);
+    for (let start = 0; start < 2; start += 1) assert.deepEqual([words(fx.judge()), fx.show(), fx.calls('peer verdicts')], [[], [], roster]);
+  }
+  // What epr does not say is unknown, and is asked again.
+  for (const [answer, why] of [['damaged', /could not be read \(sibling read failed/], ['[]', /the signed note is not on the record/]]) {
+    const other = rested();
+    changed(other);
+    writeFileSync(other.at('signed'), answer);
+    assert.deepEqual(words(other.judge()), []);
+    assert.match(other.show()[0], why);
+    signs(other, { answer: 'unbound-signer' });
+    assert.deepEqual(words(other.judge()), [['basis withdrawn', 'withdrawn', A, true]]);
+  }
+  // A basis without a signer is not asked about.
+  const plain = device(t);
+  plain.add(verdict(GREEN));
+  plain.record('run');
+  plain.judge();
+  changed(plain);
+  plain.judge();
+  assert.equal(plain.calls('peer verdicts'), 0);
 });
 
 test('a record that is not in the log is unknown: one mark, said once in three starts, and no run', t => {

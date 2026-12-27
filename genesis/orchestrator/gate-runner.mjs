@@ -2923,7 +2923,7 @@ export function runProject(project, printOnly, namesOnly, {
         ranges: told => governanceRanges(root, gateCommit, env.GATE_PUSH_REFS, (command, args) =>
           told(command, args, liveBases.get(args.join(' ')) ?? { error: new Error('today\'s fence did not ask it') })),
         rewritten: run => rewrittenHistory(root, run), versionLost,
-        // Only a typed row can be bound. The note on an untyped one is said beside the refusal.
+        // A typed row is bound by its derivation, an untyped one by the signed build note beside it.
         binding: row => bind(row).ok,
         noted: row => signedBuildBinding(row, selfId).ok,
         held: row => heldDerivation(row) != null,

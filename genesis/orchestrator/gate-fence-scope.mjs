@@ -269,14 +269,6 @@ export function signedBuildBinding(candidate, selfId) {
 }
 
 /**
- * A marker beside a refusal, never an answer. Ruling 4 of 2026-12-26 lets a signed build note count under
- * crossing code when its key belongs to the one rostered device that made the row. This shadow does not
- * apply that ruling yet (piece F of the build plan), so the answer stays `would-refuse: substrate, legacy
- * row` and this says the row carried a note that binds it.
- */
-export const BOUND_BUILD_NOTE = 'bound-build-note';
-
-/**
  * The most bytes one fence row takes in the reading ledger. The native reader drops a row over 64 KiB
  * whole, and it trims its file to 1 MiB, so a push of many gates must not write rows near that limit.
  */
@@ -289,7 +281,7 @@ const encoded = value => encodeURIComponent(String(value).toWellFormed());
  * The native gate-reading ledger refuses fields it does not know (epr-cli flow/reading.rs), so the
  * whole answer is in the row's free-text `step`: answer, deciding paths, then `name=value` pairs
  * for the deciding step, T, b, c, the row's own commit, the reader release and its source commit,
- * the native answer, and the marker of an experimental note. Every value is percent-encoded. `row(step)` is the
+ * the native answer, and the signed build note an admission rests on. Every value is percent-encoded. `row(step)` is the
  * serialized row the step goes into: the pairs are always kept, then as many paths as fit that row in
  * FENCE_ROW_BYTES, then `+<count>` for the rest.
  */
@@ -405,8 +397,9 @@ export function withoutPaths(text, drop) {
  * `inventory(commit, run)` is gateMachineryInventoryAt for the gate; only its `programs` half says
  * what the gate runs. `ordinary(base, run, governed, inventoryAt)` is today's per-gate governance check with the
  * governance paths taken out of the diff. `recipe` is a root-just gate's recipe name. `binding(row)`
- * is whether a typed row is bound; `noted(row)` is whether an untyped one carries a signed build note
- * that would bind it, which marks a refusal and changes none. `held(row)` is heldDerivation (gate-evidence.mjs):
+ * is whether a typed row is bound; `noted(row)` is whether an untyped one is, by a signed build note whose
+ * signer is the row's own device (signedBuildBinding; ruling 4 of 2026-12-26). An admission under crossing code
+ * that rests on such a note names it, its signer and the signer's roster row. `held(row)` is heldDerivation (gate-evidence.mjs):
  * the native reader could not judge that typed row, so it is absent here as it is for reusableHit.
  * `rewritten(run)` is the live fence's question whether this checkout replaces or grafts commits;
  * `versionLost()` whether a `just --version` failed. The `programs` half compared here is the ruled definition of a gate's
@@ -594,9 +587,8 @@ export function pushFenceReading({ root, env, spawn, head, project, key, inputs,
   }
   // Step 2: under a crossing change an unsigned row is out before any other question is asked of it.
   const unbound = row => row.derivation != null ? 'substrate, derivation mismatch' : 'substrate, legacy row';
-  const mark = row => (row.derivation == null && noted(row) ? { note: BOUND_BUILD_NOTE } : {});
-  const bound = row => row.derivation != null && binding(row);
-  if (crossing.length && !matching.some(bound)) return refuse('substrate', unbound(matching[0]), crossing, mark(matching[0]));
+  const bound = row => (row.derivation != null ? binding(row) : noted(row));
+  if (crossing.length && !matching.some(bound)) return refuse('substrate', unbound(matching[0]), crossing);
 
   // Step 3: each per-gate path against this gate's own key and the programs its recipe runs.
   const ends = [...new Set([at.base, at.tip, head])].map(machinery);
@@ -623,8 +615,8 @@ export function pushFenceReading({ root, env, spawn, head, project, key, inputs,
   // Step 4, per row: minted where the shared judge and this gate's programs are the candidate's.
   const judge = row => {
     const mint = row.commit;
-    const no = (step, reason, extra) => refuse(step, reason, described, { ...(objectId(mint) ? { mint } : {}), ...extra });
-    if (crossing.length && !bound(row)) return no('substrate', unbound(row), mark(row));
+    const no = (step, reason) => refuse(step, reason, described, objectId(mint) ? { mint } : {});
+    if (crossing.length && !bound(row)) return no('substrate', unbound(row));
     if (!objectId(mint)) return no('mint', `minting commit unavailable ${mint}`);
     // Git answers `missing`, silently and with exit 0, only for an object it does not have.
     const kept = read('git', ['cat-file', '--batch-check'], { cwd: root, encoding: 'utf8', input: `${mint}\n` });
@@ -634,7 +626,8 @@ export function pushFenceReading({ root, env, spawn, head, project, key, inputs,
     const diff = changes(mint, head);
     if (diff.why) return no('mint', `row minted across an unreadable range at ${mint}: ${diff.why}`);
     const since = classes(diff.modes).map(([kind]) => kind);
-    if ((crossing.length || since.includes('SUB') || row.derivation != null) && !bound(row)) return no('substrate', unbound(row), mark(row));
+    const signed = crossing.length > 0 || since.includes('SUB');
+    if ((signed || row.derivation != null) && !bound(row)) return no('substrate', unbound(row));
     const judged = since.some(kind => ['DEC', 'VERIFIER', 'GRANT'].includes(kind));
     if (!judged && !complete(machinery(mint))) return no('read', `inventory at ${mint} incomplete`);
     const [late] = judged ? [] : stray(diff.modes, [machinery(mint), ...ends]);
@@ -651,14 +644,15 @@ export function pushFenceReading({ root, env, spawn, head, project, key, inputs,
     const why = [crossing.length && `signed row over substrate: ${crossing[0]}`, keyed.length && `K: ${keyed[0]}`,
       keyed.length < local.length && 'not run or keyed by this gate'].filter(Boolean).join('; ');
     return { answer: 'proposed-admit', step: crossing.length ? 'substrate' : 'per-gate', why, paths: described,
-      reason: 'bound', ...at, mint };
+      reason: 'bound', ...at, mint,
+      ...(signed && row.derivation == null ? { note: row.signedBuild.note, signer: row.signedBuild.signer, rosterRow: row.signedBuild.signerRead.rowCid } : {}) };
   };
   // Only a refusal decided from finished reads tries the next row. The selector, admission and a typed
   // row's binding do not say whether they could read, so their first no ends the reading.
   let first = null;
   for (const row of matching) {
     const said = judge(row);
-    if (said.step !== 'mint' && (said.step !== 'substrate' || row.derivation != null)) return said;
+    if (said.answer === 'proposed-admit' || (said.step !== 'mint' && (said.step !== 'substrate' || row.derivation != null))) return said;
     first ??= said;
   }
   return first;
