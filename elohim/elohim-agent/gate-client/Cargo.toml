@@ -77,6 +77,16 @@ wiremock = { workspace = true }
 name = "universal_band_integration"
 required-features = ["testing"]
 
+# Phase 4 injects a gate context and decision override through test-only helpers.
+[[test]]
+name = "phase4_e2e"
+required-features = ["testing"]
+
+# The content safety pipeline injects wisdom output and an attestation resolver.
+[[test]]
+name = "content_safety_integration"
+required-features = ["testing"]
+
 # Integration test: configure_runner singleton initialization. Uses a separate
 # binary so each test run gets a fresh OnceLock state.
 [[test]]
