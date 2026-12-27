@@ -102,15 +102,14 @@ export function conflictKey(kind, row) {
 
 /**
  * The conflicts that `rows` of `epr peer verdicts` and the verdicts `logged` in the flow log raise, each with its row.
- * epr has checked the signed notes of its rows. A note in the log is a claim: of the runs that share their facts, as
- * many count as epr has verified.
+ * epr has checked the signed notes of its rows. A note in the log is a claim: where epr has verified one of the runs that
+ * share their facts, all of them count, because nothing says which one it was.
  */
 export function conflictsIn(rows, logged = []) {
   const signed = new Map();
   for (const row of rows) {
     if (row.success !== true || !String(row.signedBuildRefused ?? '').startsWith('signed-red')) continue;
-    const key = conflictKey('signed-red', row), held = signed.get(key);
-    signed.set(key, { row, verified: (held?.verified ?? 0) + 1 });
+    signed.set(conflictKey('signed-red', row), row);
   }
   const claims = new Map();
   for (const row of logged) {
@@ -120,7 +119,7 @@ export function conflictsIn(rows, logged = []) {
   }
   return [
     ...[...rows, ...logged].filter(row => row.success !== true).map(row => ({ kind: 'red', key: conflictKey('red', row), row })),
-    ...[...signed].flatMap(([first, { row, verified }]) => Array.from({ length: Math.max(1, Math.min(verified, claims.get(first) ?? 1)) }, (_, at) => {
+    ...[...signed].flatMap(([first, row]) => Array.from({ length: claims.get(first) ?? 1 }, (_, at) => {
       const one = { ...row, nth: at + 1 };
       return { kind: 'signed-red', key: conflictKey('signed-red', one), row: one };
     })),
@@ -153,9 +152,9 @@ function markFault({ key, outcome, closure, commit, runId }) {
 }
 
 /** Whether the state of late news may say this conflict, or this red late run: a run could answer it. */
-export const wholeConflict = entry => CONFLICT_KINDS.includes(entry?.kind) && DIGEST.test(entry.key) && DIGEST.test(entry.closure) && text(entry.project)
-  && COMMIT.test(entry.commit) && (entry.device === null || text(entry.device));
-export const wholeRed = entry => MARKED.test(entry?.key) && DIGEST.test(entry.closure) && (entry.project === null || text(entry.project))
+export const wholeConflict = entry => CONFLICT_KINDS.includes(entry?.kind) && text(entry.key) && DIGEST.test(entry.key) && text(entry.closure)
+  && DIGEST.test(entry.closure) && text(entry.project) && text(entry.commit) && COMMIT.test(entry.commit) && (entry.device === null || text(entry.device));
+export const wholeRed = entry => text(entry?.key) && MARKED.test(entry.key) && text(entry.closure) && DIGEST.test(entry.closure) && (entry.project === null || text(entry.project))
   && (entry.commit === null || typeof entry.commit === 'string');
 
 /** Whether a basis has the parts that a judge of it reads. */
@@ -326,7 +325,9 @@ export function mayReuse({ marks, unread }, closure, keys) {
  * that has been withdrawn since. A signed note that says red was verified once where the state or a mark names it.
  *   against(rows, { own })  why this closure may not be reused, naming the record and the conflict, or null. A red
  *                           that a green run here has answered speaks no longer against this device's own green
- *                           (`own`), and still against that of every other device
+ *                           (`own`), and still against that of every other device. A signed one is no exception
+ *   unmarked(rows)          the keys of the signed reds that epr has verified and that no mark names. Until one does, only
+ *                           this gate knows of them
  *   open(rows)              the keys that a run of this closure answers. Asked before the run, so that a record
  *                           which comes during it stays open.
  */
@@ -334,7 +335,7 @@ export function conflictGuard({ mode, closure, readState, readLog, say }) {
   const known = rows => {
     const log = readLog(), logged = log.verdicts.filter(row => row.closure === closure), marked = new Set(log.marks.map(({ key }) => key));
     const verified = logged.filter(row => row.noteSaysRed).map(row => ({ kind: 'signed-red', key: conflictKey('signed-red', row), row })).filter(({ key }) => marked.has(key));
-    return { log, all: [...rows, ...logged], reds: [...conflictsIn(rows, logged), ...verified],
+    return { log, marked, all: [...rows, ...logged], reds: [...conflictsIn(rows, logged), ...verified],
       noted: (readState()?.conflicts ?? []).filter(conflict => conflict.closure === closure) };
   };
   return {
@@ -343,12 +344,16 @@ export function conflictGuard({ mode, closure, readState, readLog, say }) {
       const { log, all, reds, noted } = known(rows);
       // A withdrawn device speaks against its own green only, and the native reader no longer returns that one.
       const speaking = [...reds, ...noted.filter(({ kind }) => kind !== 'withdrawn')];
-      const red = own ? null : speaking.find(({ kind }) => kind === 'red');
+      const red = own ? null : speaking[0];
       const answer = mayReuse(log, closure, speaking.map(conflict => conflict.key));
       if (answer.reuse && !red) return null;
       const { key, why } = answer.reuse ? { key: red.key, why: 'a red under this closure is answered for this device\'s own green alone' } : answer;
       const row = key && all.find(one => CONFLICT_KINDS.some(kind => conflictKey(kind, one) === key));
       return `${why}${row ? `; the record is of ${row.device ?? 'this device'} at ${row.commit.slice(0, 9)}` : ''}${key ? ` (conflict ${key.slice(0, 12)})` : ''}`;
+    },
+    unmarked(rows) {
+      const { marked, reds } = known(rows);
+      return reds.filter(({ kind, key }) => kind === 'signed-red' && !marked.has(key)).map(({ key }) => key);
     },
     open(rows) {
       const { log, reds, noted } = known(rows);

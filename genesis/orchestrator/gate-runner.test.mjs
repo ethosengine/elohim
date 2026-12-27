@@ -2729,16 +2729,26 @@ describe('attested dispatch', () => {
       if (command === 'git' && args.includes('status')) return { status: 0, stdout: '', stderr: '' };
       if (command === gh) return checkRuns();
       if (command === 'fixture-epr') return { status: 0, stdout: '', stderr: '' };
+      if (command === 'git' && args.at(-1) === 'HEAD') return { status: 0, stdout: `${'b'.repeat(40)}\n`, stderr: '' };
       return { status: 7, stdout: '', stderr: `unexpected ${command}` };
     };
-    const run = () => runProject(project, false, false, {
+    const run = env => runProject(project, false, false, {
       root,
-      env: { GH_BIN: gh, EPR_BIN: 'fixture-epr' },
+      env: { GH_BIN: gh, EPR_BIN: 'fixture-epr', ...env },
       spawn,
       write: text => lines.push(text),
     });
-    return { calls, lines, run };
+    return { calls, lines, run, root };
   }
+
+  test('a run that is asked for its result says at which commit the pin was read, and that nothing ran', t => {
+    for (const [answer, passes] of [[{ status: 1, stdout: '', stderr: 'offline' }, true], [{ status: 0, stdout: JSON.stringify({ check_runs: [] }), stderr: '' }, false]]) {
+      const f = fixture(t, () => answer), out = resolve(f.root, 'result');
+      const status = f.run({ GATE_SAMPLE_RESULT: out }), said = JSON.parse(readFileSync(out, 'utf8'));
+      assert.equal(status === 0, passes);
+      assert.deepEqual([said.project, said.commit, said.status, said.executed, said.moved, said.recordable], ['fixture-attested', 'b'.repeat(40), status, false, null, false]);
+    }
+  });
 
   test('claimed is admitted with debt, named claimed, and never recorded as green evidence', t => {
     const f = fixture(t, () => ({ status: 1, stdout: '', stderr: 'offline' }));
@@ -3386,7 +3396,7 @@ function gradeFixture(t, { sources = ['fixture/**'], cargo = null, name = 'fixtu
     const ok = stdout => ({ status: 0, stdout, stderr: '' });
     const spawn = (command, args, options = {}) => {
       calls.push({ command, args });
-      onSpawn(command, args, options);
+      onSpawn(command, args, options, ms => { clockNs += BigInt(ms) * 1_000_000n; });
       const given = answer(command, args, options);
       if (given) return given;
       if (command === 'bash') ran = true;
@@ -5568,6 +5578,18 @@ test('a push that changes code that checks signatures or grants takes no sibling
   assert.deepEqual(push({ changed: DOCS, env: { GATE_FENCE_ANSWER_SHA256: '0'.repeat(64) } }).words, ['unread']);
 });
 
+test('the live rule makes no reading for another device\'s green against which an answered red speaks', t => {
+  const { push, root, current } = liveFixture(t), closure = push().lines[0].value.closure;
+  const gone = { device: 'did:key:z6MkGone', project: 'fixture', closure, commit: current, seconds: 9, success: false };
+  const line = slots => `${JSON.stringify({ cid: 'bafyrow', record: { classifiedAs: ['run:observation', '.', ...slots] } })}\n`;
+  writeFileSync(resolve(root, '.eprfs/status/flows.jsonl'), line(['reason:verdict', 'measure:gate-verdict@1', 'env:project=fixture', `env:closure=${closure}`,
+    `env:commit=${current}`, 'env:seconds=9', 'env:success=false', `via:${gone.device}`])
+    + line(['measure:gate-conflict-answer@1', `env:key=${conflictKey('red', gone)}`, 'env:outcome=green', `env:closure=${closure}`, `env:commit=${current}`, 'env:runId=r']));
+  const said = push();
+  assert.deepEqual([said.reused, said.gateRuns, said.words, said.live], [false, 1, [], []], said.output);
+  assert.match(said.output, /not reused: a red under this closure is answered for this device's own green alone/);
+});
+
 test('a roster that changes after the records were read lets no green in by the live rule', t => {
   const { push, root } = liveFixture(t), folder = resolve(root, '.eprfs/status/participants');
   mkdirSync(folder, { recursive: true });
@@ -5636,27 +5658,35 @@ function conflictFixture(t, made) {
   const know = more => writeFileSync(state, JSON.stringify({ v: 1, closed: {}, conflicts: [], reds: [], unsaid: [], said: [], roster: null, ...more }));
   const forget = () => { writeFileSync(log, ''); know({}); };
   forget();
-  let tried = 0;
-  const push = ({ mode = 'on', refuse = false, during = () => {}, env = {}, ...scene } = {}) => {
-    tried = 0;
+  let tried = [];
+  // `took` is how long each write of a mark lasts, in ms.
+  const push = ({ mode = 'on', refuse = false, took = 0, during = () => {}, env = {}, ...scene } = {}) => {
+    tried = [];
     const result = fx.run({
       grade: 'off', evidence: 'reuse', acceptEvidence: true, ...scene, env: { HOME: root, GATE_CONFLICTS: mode, ...env },
-      onSpawn: (command, args) => {
+      onSpawn: (command, args, options, pass) => {
         if (command === 'bash') during();
         if (!args.includes('gate-conflict-answer@1')) return;
-        tried += 1;
+        tried.push(options.timeout);
+        pass(took);
         if (refuse) throw new Error('the log is read-only');
         append(['measure:gate-conflict-answer@1', ...args.flatMap((arg, at) => (arg === '--env' ? [`env:${args[at + 1]}`] : []))]);
       },
     });
     return { ...result, tried, ran: Boolean(result.calls?.some(({ command }) => command === 'bash')) };
   };
-  const marks = () => readConflictLog(log).marks.map(({ key, outcome, closure }) => [key, outcome, closure]);
+  // The answers. A mark that is written before a run is none.
+  const written = begun => readConflictLog(log).marks.filter(({ outcome }) => (outcome === 'unknown') === begun).map(({ key, outcome, closure }) => [key, outcome, closure]);
+  const marks = () => written(false), opened = () => written(true);
   const mark = (key, outcome, closure) => append(['measure:gate-conflict-answer@1', `env:key=${key}`, `env:outcome=${outcome}`, `env:closure=${closure}`,
     `env:commit=${current}`, 'env:runId=run-1']);
   const { key: X } = push({ ask: options => decisionAt('fixture', current, options) });
   const facts = row => ({ device: 'did:key:z6MkpZRhMwSiblingDeviceKeyOfTheSteward0001', project: 'fixture', closure: X, commit: current, seconds: 9, ...row });
-  return { ...fx, X, log, state, know, push, mark, marks, forget, keyOf: (kind, row) => conflictKey(kind, facts(row)) };
+  /** A verdict of the sibling as the flow log holds it. With `says` its note is there too, and says that. */
+  const logged = ({ runId = 'one', success = true, says = null, via = 'did:key:z6MkpZRhMwSiblingDeviceKeyOfTheSteward0001' } = {}) => append(['reason:verdict', 'measure:gate-verdict@1', 'env:project=fixture',
+    `env:closure=${X}`, `env:commit=${current}`, 'env:seconds=9', `env:success=${success}`, `env:runId=${runId}`,
+    ...(says === null ? [] : [`env:buildNote=${Buffer.from(JSON.stringify({ body: { success: says } })).toString('base64url')}`]), `via:${via}`]);
+  return { ...fx, X, log, state, know, push, mark, marks, opened, logged, forget, keyOf: (kind, row) => conflictKey(kind, facts(row)) };
 }
 const SIGNED_RED = { success: true, signedBuildRefused: 'signed-red: the note says red' };
 const RED = { success: false };
@@ -5671,10 +5701,14 @@ test('a green whose signed note says red stands in after one green run of this v
     assert.deepEqual([first.ran, first.status, marks()], [true, 0, [[key, 'green', X]]]);
     assert.ok(first.output.includes(`not reused: no green run under this closure has answered the conflict; the record is of did:key:z6MkpZRhMwSiblingDeviceKeyOfTheSteward0001 at ${current.slice(0, 9)} (conflict ${key.slice(0, 12)})`), first.output);
     assert.match(first.output, /this green run answers 1 conflict\(s\) with this closure/);
-    assert.match(first.output, /WARNING[^\n]*It stands in only after a green run of this closure here/);
-    assert.equal(push({ siblings: [SIGNED_RED], local }).ran, false);
+    assert.match(first.output, /WARNING[^\n]*It does not stand in; after a green run of this closure here only this device's own green does/);
+    // The run frees this device's own green, and the green of no other device.
+    const others = local.length === 0;
+    const again = push({ siblings: [SIGNED_RED], local });
+    assert.equal(again.ran, others);
+    if (others) assert.match(again.output, /not reused: a red under this closure is answered for this device's own green alone/);
     // Whoever relays the row can sign a new note for it.
-    assert.equal(push({ siblings: [{ ...SIGNED_RED, signedBuildRefused: 'signed-red: by another key', attestationId: 'bafynew' }], local }).ran, false);
+    assert.equal(push({ siblings: [{ ...SIGNED_RED, signedBuildRefused: 'signed-red: by another key', attestationId: 'bafynew' }], local }).ran, others);
     // Another run of that device is another record.
     assert.equal(push({ siblings: [{ ...SIGNED_RED, seconds: 10 }], local }).ran, true);
   }
@@ -5686,9 +5720,73 @@ test('a green whose signed note says red stands in after one green run of this v
   // Late news ran this closure first.
   forget();
   mark(key, 'green', X);
-  assert.equal(push({ siblings: [SIGNED_RED] }).ran, false);
+  assert.equal(push({ siblings: [SIGNED_RED], local: OWN }).ran, false);
+  assert.equal(push({ siblings: [SIGNED_RED] }).ran, true);
   know({ conflicts: [{ key, closure: X, project: 'fixture', word: 'contradicted', kind: 'signed-red', device: 'd', commit: current }] });
-  assert.equal(push({ siblings: [SIGNED_RED] }).ran, false, 'a state that is older than the mark is no news');
+  assert.equal(push({ siblings: [SIGNED_RED], local: OWN }).ran, false, 'a state that is older than the mark is no news');
+});
+
+test('an answered signed red frees no other device\'s green, also when its row is gone', t => {
+  const { push, logged, marks } = conflictFixture(t), other = { success: true, device: 'did:key:z6MkOther' };
+  logged({ says: false });
+  assert.equal(push({ siblings: [SIGNED_RED] }).ran, true);
+  assert.deepEqual(marks().map(([, outcome]) => outcome), ['green']);
+  for (const siblings of [[other], [SIGNED_RED, other]]) {
+    const said = push({ siblings });
+    assert.equal(said.ran, true, said.output);
+    assert.match(said.output, /not reused: a red under this closure is answered for this device's own green alone/);
+  }
+  assert.equal(push({ siblings: [other], local: OWN }).ran, false);
+});
+
+test('a signed red that only a gate has verified is known to the next push also when the run was killed', t => {
+  const { push, logged, marks, opened, forget, keyOf } = conflictFixture(t), key = keyOf('signed-red', SIGNED_RED);
+  const killed = { siblings: [SIGNED_RED], local: OWN, during: () => { throw new Error('killed'); } };
+  // Its signer is withdrawn since, or epr can no longer verify the note.
+  for (const next of [{ siblings: [], local: OWN }, { siblings: [{ success: true, signedBuildRefused: 'unverified: no such key' }] }]) {
+    forget();
+    logged({ says: false });
+    assert.throws(() => push(killed), /killed/);
+    assert.throws(() => push(killed), /killed/);
+    assert.deepEqual([opened(), marks()], [[[key, 'unknown', null]], []], 'one mark, however often it is killed');
+    const after = push(next);
+    assert.equal(after.ran, true, after.output);
+    assert.match(after.output, /not reused: no green run under this closure has answered the conflict/);
+  }
+  // A plain red is in the log for everyone, and without `on` no red changes a decision.
+  forget();
+  push({ siblings: [RED] });
+  push({ siblings: [SIGNED_RED], mode: 'shadow' });
+  assert.deepEqual(opened(), []);
+});
+
+test('a first mark that cannot be written changes nothing about the run, and the gate says it', t => {
+  const { push, marks, opened } = conflictFixture(t);
+  const said = push({ siblings: [SIGNED_RED], local: OWN, refuse: true });
+  assert.deepEqual([said.ran, said.status, said.tried.length, opened(), marks()], [true, 0, 2, [], []]);
+  assert.equal(said.output.match(/a signed note that says red is verified and could not be marked before this run \(the log is read-only\)/g)?.length, 1, said.output);
+});
+
+test('the marks of one gate before its run have a common limit, and so have its answers', t => {
+  const { push, opened, marks } = conflictFixture(t), four = row => [1, 2, 3, 4].map(seconds => ({ ...row, seconds }));
+  const plain = push({ siblings: four(RED), took: 25_000 });
+  assert.deepEqual([plain.tried, marks().length], [[60_000, 35_000, 10_000], 3]);
+  assert.match(plain.output, /this run does not answer the 4 conflict\(s\) with this closure: the time for the answers \(60 s\) is over/);
+  const signed = push({ siblings: four(SIGNED_RED), took: 25_000 });
+  assert.deepEqual([signed.tried, opened().length], [[60_000, 35_000, 10_000, 60_000, 35_000, 10_000], 3]);
+  assert.match(signed.output, /could not be marked before this run \(the time for the answers \(60 s\) is over\)/);
+});
+
+test('where epr has verified one of the runs with the same facts, each of them is a conflict', t => {
+  const { push, logged } = conflictFixture(t), UNVERIFIED = { success: true, signedBuildRefused: 'unverified: no such key' };
+  logged({ runId: 'one', says: false });
+  assert.equal(push({ siblings: [UNVERIFIED], local: OWN }).ran, false, 'a claim alone is none');
+  assert.equal(push({ siblings: [SIGNED_RED], local: OWN }).ran, true);
+  assert.equal(push({ siblings: [SIGNED_RED], local: OWN }).ran, false);
+  // The first is no longer verified and a second one is: the count of the verified stays one.
+  logged({ runId: 'two', says: false });
+  assert.equal(push({ siblings: [UNVERIFIED, SIGNED_RED], local: OWN }).ran, true);
+  assert.equal(push({ siblings: [UNVERIFIED, SIGNED_RED], local: OWN }).ran, false);
 });
 
 test('a closure that a red run closed is reused on no green until it has run green', t => {
@@ -5807,6 +5905,16 @@ test('a sampled green is recordable only of the closure that it began with', t =
     const said = JSON.parse(readFileSync(out, 'utf8'));
     assert.deepEqual([said.executed, said.status, said.recordable], [true, 0, recordable], JSON.stringify(said));
     if (why) assert.match(said.reason, why);
+    assert.equal(said.moved, said.reason, 'the hook reads it there');
+  }
+  // A gate without a key says so too, of the whole tree.
+  const plain = conflictFixture(t), blind = { mode: 'off', evidence: 'off', env: { GATE_SAMPLE_RESULT: out, BRIT_BIN: '/nonexistent' }, gateExit: () => 0 };
+  for (const [after, dirt, moved] of [[head, '', null], ['c'.repeat(40), '', /^HEAD is ccccccccc, not the gated commit/], [head, ' M docs/other.md\n', /^1 path\(s\) are not as in the commit, first docs\/other\.md/]]) {
+    rmSync(out, { force: true });
+    plain.push({ ...blind, afterRun: { head: after, status: dirt } });
+    const said = JSON.parse(readFileSync(out, 'utf8'));
+    assert.deepEqual([said.closure, said.recordable], [null, false], JSON.stringify(said));
+    if (moved) assert.match(said.moved, moved); else assert.equal(said.moved, null);
   }
 });
 
@@ -5836,7 +5944,7 @@ test('a run answers only what was known before it, and only over the bytes of it
     assert.match(output, /this run does not answer the 1 conflict\(s\) with this closure: (HEAD is|1 declared input path)/);
   }
   const refused = push({ siblings: [SIGNED_RED, RED], refuse: true });
-  assert.deepEqual([refused.status, refused.tried, marks()], [0, 1, []]);
+  assert.deepEqual([refused.status, refused.tried.length, marks()], [0, 1, []]);
   assert.equal(refused.output.match(/does not answer the 2 conflict\(s\) with this closure: the log is read-only/g)?.length, 1, refused.output);
   assert.equal(push({ siblings: [SIGNED_RED] }).ran, true);
 });
@@ -5888,8 +5996,8 @@ test('GATE_CONFLICTS=shadow says what would run and changes nothing, and off rea
 
 test('the decision about a commit reads the conflicts too', t => {
   const { push, current, mark, keyOf, X } = conflictFixture(t);
-  const reuses = mode => push({ mode, siblings: [SIGNED_RED], ask: options => decisionAt('fixture', current, options) }).reuse;
+  const reuses = (mode, local = []) => push({ mode, siblings: [SIGNED_RED], local, ask: options => decisionAt('fixture', current, options) }).reuse;
   assert.deepEqual([reuses('off'), reuses('on')], [true, false]);
   mark(keyOf('signed-red', SIGNED_RED), 'green', X);
-  assert.equal(reuses('on'), true);
+  assert.deepEqual([reuses('on'), reuses('on', OWN)], [false, true]);
 });

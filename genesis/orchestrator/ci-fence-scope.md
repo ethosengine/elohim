@@ -291,10 +291,24 @@ This happens only when nothing else refuses the push: no red, no check that fail
 | the record is gone or about another push, a line of it is not whole, or the lines of a gate do not add up to its one `done` | asks the second time too, and runs every selected gate in full unless the push is stopped as above |
 
 A full run reuses nothing and is read as any gate is: a red refuses, a full slot is NOT RUN, and a stop ends the list.
+A green one also has to speak for the pushed commit, whether it is a proof or not. The gate leaves a result for the hook,
+which reads it after each run, and `HEAD` once more after the last one:
+
+| The green full run | The push | In a proving push |
+|---|---|---|
+| it left no result, or its result is not green | stops | `failed` |
+| it was of another commit, or `HEAD` or its inputs were not those of the commit afterwards | stops | `failed` |
+| it was of the pushed bytes, but had another closure, none, or could not be recorded | goes on | `failed` |
+| it was of the pushed bytes and of the proposed closure, and could be recorded | goes on | `match` |
+
+The stop names the gate and the cause, and nothing after it runs. A gate without a closure names no inputs, so there the
+whole tree counts. An attested gate runs nothing here: its result says at which commit the pin was read.
+
 The stop for a judge file was ruled on 27 December: a full run would itself be made by the edited files.
 
 **A proving push** has `prove` at the destination. The hook has read that itself, so each reuse of the push is run in full
-afterwards, by whatever rule and whatever the gate knew of the mode. The hook prints one line for each:
+afterwards, by whatever rule and whatever the gate knew of the mode. A gate that `GATE_CARRY=on` ran beside the others
+is no exception: it ends with its line `done` too. The hook prints one line for each:
 `fence proof: match` only after a green full run of the pushed commit and of the very closure that was proposed, with
 inputs that stayed as they were; `fence proof: different` when the run was red; and `fence proof: failed` with the cause
 for anything else. One `different` is a red, and a `failed` proves nothing. Where the record is not whole, no line is
@@ -368,20 +382,25 @@ compares it with what the push knew. The default is `off`, which writes, prints 
   with red under it, no green stands in until the gate has run green here with this very closure. `shadow` only prints
   that the gate would run. Where the answers or the siblings' rows cannot be read, the gate runs.
 - A signed note that says red and that epr has checked once stays open until a run answers it, whatever a later read
-  returns.
+  returns. Where no answer and no note names it yet, the gate that has it checked writes a note `unknown` for it before
+  it runs, so a run that is killed does not take the knowledge along. If that note cannot be written, the gate says so
+  and runs all the same, and its answer is written after the run as always.
 - Two runs of one device can have the same facts to the second. The flow log keeps them in the order in which they came
-  and each names its run, so the second is a conflict of its own, and an answer to the first does not answer it.
+  and each names its run, so the second is a conflict of its own, and an answer to the first does not answer it. Where
+  epr has checked the signed red of one of them, all that carry such a note count.
 - The flow log is asked again as the last thing before a green is taken, so a late run that ends while the push waits
   counts. It is read again only when the file has changed: one read of a log of 62 MB took half a second. Only a regular
   file is read, up to the size it had at the start; anything else is a log that cannot be read.
-- The answers that one gate or one run writes have 60 s together. One that is not written leaves its conflict open.
+- The answers that one gate or one run writes have 60 s together, and so have the notes that it writes before it begins.
+  An answer that is not written leaves its conflict open.
 - The state that late news keeps is a copy. When one entry of it cannot be read, all of it is made again from the records
   and the log of late news says so.
 - A gate that runs in a push answers the conflicts that were known before it started. It answers none if the checkout
   or its inputs changed meanwhile.
 - Another device's red vetoes every green, as before. Only with `on`, and only after a green run here that came after
   the red was known, this device's own green may stand in again. The red still vetoes the green of every other device,
-  also when the red's own device is withdrawn or its row is not in the present answer. A new red is a new conflict.
+  also when the red's own device is withdrawn or its row is not in the present answer. A signed note that says red is no
+  exception. A new red is a new conflict.
 
 It undoes no landing.
 
