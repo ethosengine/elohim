@@ -20,8 +20,21 @@ import { rawModes } from './gate-grade.mjs';
 /** Where `epr flow gate-reading` keeps its rows, under the device root. */
 export const GATE_READING_LEDGER = '.eprfs/status/readings/gate-step.jsonl';
 
+// The hook records this leg before any gate runs, so a push whose rows begin with it lost no gate's row.
+const FIRST_LEG = 'leg:submodules';
+
 // The answers that say what the rule read. Any other word leaves the gate unread.
 const READ_ANSWERS = ['would-refuse', 'proposed-admit', 'not-applicable'];
+
+/** `name=value;...` with encoded values, or null when it is damaged. */
+function pairsOf(text) {
+  try {
+    return Object.fromEntries(text.split(';').filter(Boolean).map(pair => {
+      const at = pair.indexOf('=');
+      return [pair.slice(0, at), decodeURIComponent(pair.slice(at + 1))];
+    }));
+  } catch { return null; }
+}
 
 /**
  * A fence row's free-text step (fenceScopeStep writes it), or null when the step is something else.
@@ -34,13 +47,21 @@ export function parseFenceStep(text) {
   const damaged = { gate, answer: 'unreadable', paths: [], fields: { why: 'its row is damaged' } };
   if (pairs === undefined || more.length) return damaged;
   try {
-    const fields = Object.fromEntries(pairs.split(';').filter(Boolean).map(pair => {
-      const at = pair.indexOf('=');
-      return [pair.slice(0, at), decodeURIComponent(pair.slice(at + 1))];
-    }));
+    const fields = pairsOf(pairs);
     // Every reading names its step; without it a cut reading would pass as a refusal.
-    return fields.step ? { gate, answer, paths: paths === 'none' ? [] : paths.split(',').map(decodeURIComponent), fields } : damaged;
+    return fields?.step ? { gate, answer, paths: paths === 'none' ? [] : paths.split(',').map(decodeURIComponent), fields } : damaged;
   } catch { return damaged; }
+}
+
+/**
+ * The step of the hook's second native ask (fenceConfirmStep writes it), or null when the step is something
+ * else. A damaged one reads `unreadable`, which confirms nothing.
+ */
+export function parseConfirmStep(text) {
+  const [kind, outcome, pairs, ...more] = String(text).split(':');
+  if (kind !== 'fence-confirm') return null;
+  const fields = more.length ? null : pairsOf(pairs);
+  return fields ? { outcome, fields } : { outcome: 'unreadable', fields: {} };
 }
 
 /** The ledger's rows; a line that is not one row is counted, because a lost row can hide an answer. */
@@ -58,37 +79,60 @@ export function ledgerRows(text) {
 }
 
 /**
- * The fence rows by push: `[{ run, at, commit, tip, changed, gates, counts, why }]`, oldest first.
+ * The fence rows by push: `[{ run, at, commit, tip, ref, changed, gates, asked, counts, why }]`, oldest first.
+ * `asked` is the second native ask of the push, or null; only one that says `same` gives the push a `ref`.
  * `governed(tip, commit)` says whether that range asks the fence question: true, false, or null when
  * it cannot be read. `landed` is what landings() read, and `unreadable` the lines ledgerRows() lost.
  *
  * The station asks for landings, so only the push that landed a commit counts, and a commit counts
- * once. A lost line may be any gate's answer of any push, so with one lost none counts.
+ * once. A lost line may be any gate's answer of any push, so with one lost none counts. The writer trims
+ * the oldest lines without regard to a push, so the push at the head of the ledger may have lost a gate.
  */
 export function fencePushes(rows, governed, { landed = [], unreadable = 0 } = {}) {
   const runs = new Map();
-  for (const row of rows) {
-    const read = parseFenceStep(row.step);
+  const asks = new Map();
+  const times = new Map();
+  for (const [place, row] of rows.entries()) {
     // A gate run by hand is no push.
-    if (!read || !row.run_id.startsWith('pre-push-')) continue;
+    if (!row.run_id.startsWith('pre-push-')) continue;
+    times.set(row.run_id, [...times.get(row.run_id) ?? [], Date.parse(row.at)]);
+    const again = parseConfirmStep(row.step);
+    if (again) asks.set(row.run_id, [...asks.get(row.run_id) ?? [], { ...again, at: row.at, place }]);
+    const read = parseFenceStep(row.step);
+    if (!read) continue;
     if (!runs.has(row.run_id)) runs.set(row.run_id, []);
-    runs.get(row.run_id).push({ ...read, at: row.at, outcome: row.outcome, status: row.status });
+    runs.get(row.run_id).push({ ...read, at: row.at, place, outcome: row.outcome, status: row.status });
   }
   const pushes = [...runs].map(([run, gates]) => {
     const { c: commit = null, T: tip = null } = gates.find(gate => gate.fields.T)?.fields ?? gates[0].fields;
     const ranges = new Set(gates.filter(gate => gate.fields.T).map(gate => `${gate.fields.T} ${gate.fields.c}`));
     const changed = gates.some(gate => ['would-refuse', 'proposed-admit'].includes(gate.answer)) ? true
       : tip && commit ? governed(tip, commit) : null;
-    return { run, at: gates[0].at, commit, tip, changed, gates, ...pushCounts(gates, changed, ranges.size) };
+    const asked = secondAsk(gates, asks.get(run) ?? [], { commit, tip });
+    return { run, at: gates[0].at, commit, tip, ref: asked?.ok ? asked.fields.ref : null, changed, gates, asked, ...pushCounts(gates, changed, ranges.size, asked) };
   }).sort((a, b) => String(a.at).localeCompare(String(b.at)));
-  // A landing is the work of the last push of its commit before it was settled.
-  const landing = new Set(landed.map(({ commit, at }) =>
-    pushes.findLast(push => push.commit === commit && Date.parse(push.at) <= Date.parse(at))));
+  // A push with no fence row, or with none that names its commit, may be of any commit.
+  const named = new Set(pushes.filter(push => push.commit).map(push => push.run));
+  const unnamed = [...times].filter(([run]) => !named.has(run)).flatMap(([, at]) => at);
+  // A landing is the work of the last push of its commit before it was settled. A push whose second ask
+  // names another branch did not land this one, and one confirmed only after the landing did not land it.
+  // Where an unnamed push wrote a row in between, nobody can say which of the two landed.
+  const landing = new Set();
+  const doubtful = new Set();
+  for (const { commit, at, branch } of landed) {
+    const settled = Date.parse(at);
+    const push = pushes.findLast(one => one.commit === commit && Date.parse(one.asked?.ok ? one.asked.at : one.at) <= settled
+      && (!one.ref || one.ref === `refs/heads/${branch}`));
+    if (!push) continue;
+    const since = Date.parse(push.asked?.at ?? push.at);
+    (unnamed.some(time => time > since && time <= settled) ? doubtful : landing).add(push);
+  }
   const counted = new Set();
   return pushes.map(push => {
     if (push.counts !== 'once ruled') return push;
     const why = unreadable ? `ledger lines that could not be read (${unreadable}) may hold an answer of this push`
-      : !landing.has(push) ? 'no landing by this push is recorded'
+      : push.run === rows[0].run_id && rows[0].step !== FIRST_LEG ? 'its first rows may have been trimmed'
+      : !landing.has(push) ? (doubtful.has(push) ? 'a later push without a fence row may have landed it' : 'no landing by this push is recorded')
         : counted.has(push.commit) ? 'its commit is already counted' : null;
     if (why) return { ...push, counts: 'no', why };
     counted.add(push.commit);
@@ -97,10 +141,26 @@ export function fencePushes(rows, governed, { landed = [], unreadable = 0 } = {}
 }
 
 /**
+ * What the second native ask says of these gate rows: `{ ok, outcome, fields, at, why }`, or null for none.
+ * It confirms only this commit and tip, and only gates that ended before it. The order is the ledger's own,
+ * and the times must agree with it.
+ */
+function secondAsk(gates, asks, { commit, tip }) {
+  // One hook asks once more. If a run holds several rows, the one that does not confirm decides.
+  const ask = asks.find(({ outcome }) => outcome !== 'same') ?? asks.at(-1);
+  if (!ask) return null;
+  const { outcome, fields } = ask;
+  const said = why => ({ ok: !why, outcome, fields, at: ask.at, why });
+  if (outcome !== 'same') return said(fields.why ?? [fields.field ?? 'no cause', fields.paths && `(${fields.paths})`].filter(Boolean).join(' '));
+  if (!commit || !tip || fields.c !== commit || fields.T !== tip || !fields.ref) return said('it is about another push');
+  return said(gates.every(gate => gate.place < ask.place && Date.parse(gate.at) <= Date.parse(ask.at)) ? null : 'a gate row is later than it');
+}
+
+/**
  * Whether one push counts, and why not. `counts` is 'different' when an admission's own paid run
  * came out red: that is the result the station fails on, and it must not read as a push left out.
  */
-function pushCounts(gates, changed, ranges) {
+function pushCounts(gates, changed, ranges, asked) {
   const no = why => ({ counts: 'no', why });
   const admitted = gates.filter(gate => gate.answer === 'proposed-admit');
   const red = admitted.find(gate => gate.outcome === 'ran' && gate.status === 'red');
@@ -113,6 +173,9 @@ function pushCounts(gates, changed, ranges) {
   // Without the landed epr's word the push may have changed the script that admitted it.
   const alone = admitted.find(gate => gate.fields.native !== 'judge-unchanged');
   if (alone) return no(`${alone.gate} was admitted without the native answer judge-unchanged`);
+  // The first answer is from before the gates; a judge file may have changed while they ran.
+  if (!asked) return no('no second native ask confirms its answers');
+  if (!asked.ok) return no(`the second native ask does not confirm its answers (${asked.outcome}: ${asked.why})`);
   if (!admitted.some(gate => gate.outcome === 'ran' && gate.status === 'green')) return no('no admission was compared with a paid run');
   return { counts: 'once ruled', why: 'counts only once the machinery definition is ruled' };
 }
@@ -175,6 +238,7 @@ export function countLines({ pushes, without, unreadable = 0 }) {
     `${push.at} ${short(push.commit)} onto ${short(push.tip)}: governance changed: ${word[push.changed]}; counts: ${push.counts} (${push.why})`,
     ...push.gates.map(({ gate, answer, outcome, status, fields }) =>
       `  ${gate}: ${answer} [${fields.step ?? '-'}] native=${fields.native ?? 'none'} ${outcome}/${status}${fields.why ? ` (${fields.why})` : ''}`),
+    `  second native ask: ${push.asked ? `${push.asked.outcome}${push.asked.why ? ` (${push.asked.why})` : ''}` : 'none'}`,
   ]);
   const of = kind => pushes.filter(push => push.counts === kind).length;
   lines.push(`pushes with a fence row: ${pushes.length}; landings that would count once the definition is ruled: ${of('once ruled')}; pushes that came out different: ${of('different')}`);

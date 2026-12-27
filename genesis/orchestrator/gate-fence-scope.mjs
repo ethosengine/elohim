@@ -296,7 +296,7 @@ export function fenceScopeStep(project, reading, row = step => step) {
   const answer = reading.answer;
   const fields = { step: reading.step, T: reading.tip, b: reading.base, c: reading.head, mint: reading.mint,
     reader: reading.reader, source: reading.source, native: reading.native,
-    why: /^(?:unobserved$|read$|native-)/.test(reading.step) ? reading.reason : null, note: reading.note };
+    why: /^(?:unobserved$|read$|range$|native-)/.test(reading.step) ? reading.reason : null, note: reading.note };
   const pairs = Object.entries(fields).filter(([, value]) => value)
     .map(([name, value]) => `${name}=${encoded(value)}`).join(';');
   const step = listed => `${project}:fence-scope:${answer}:${listed.join(',') || 'none'}:${pairs}`;
@@ -329,6 +329,12 @@ export function pushedBranch(refs) {
   if (branches.length !== 1 || branches[0].length !== 3) return null;
   const [ref, head, tip] = branches[0];
   return objectId(head) && objectId(tip) ? { ref, head, tip } : null;
+}
+
+/** Whether `dev` is the one branch a push names, whatever else its line holds. */
+function pushesOnlyDev(refs) {
+  const names = String(refs ?? '').split('\n').map(line => line.split(' ')[0]).filter(ref => ref.startsWith('refs/heads/'));
+  return names.length === 1 && names[0] === 'refs/heads/dev';
 }
 
 /** The tip the pushed branch has now, or null when `head` is not what that branch is moved to. */
@@ -411,11 +417,15 @@ export function withoutPaths(text, drop) {
  * is asked before any per-gate question. The rule's trigger comes first where it can be read; where it
  * cannot, the native word is still owed, and a reading without it is `unobserved`.
  *
+ * `ranges(run)` is governanceRanges (gate-evidence.mjs), every range today's fence compares for this push. The rule
+ * reads one range, so it speaks only for a push of `dev` alone whose every such range is that one: on another
+ * branch an earlier push could have changed the judge, and this one would look clean.
+ *
  * Not covered: a rakia selection that exits 0 without a reason it should name, and a `just --version` that
  * exits 0 with empty or damaged text. The live decision trusts the same programs in the same way.
  */
 export function pushFenceReading({ root, env, spawn, head, project, key, inputs, candidates, recipe = null,
-  reader, inventory, ordinary, eligible, admit, binding, noted, held, rewritten, versionLost,
+  reader, inventory, ordinary, ranges: fenced, eligible, admit, binding, noted, held, rewritten, versionLost,
   native = () => ({ why: NO_NATIVE_ANSWER }) }) {
   const at = { head, tip: pushDestination(env.GATE_PUSH_REFS, head), reader: reader?.cid, source: reader?.commit };
   let unread = null;
@@ -437,7 +447,8 @@ export function pushFenceReading({ root, env, spawn, head, project, key, inputs,
     const paths = { table: [FENCE_SCOPE_TABLE], 'shared-judge': judge, verifier, grant, checkout }[step];
     return refuse(`native-${step}`, why.slice(0, 300), paths);
   };
-  if (!at.tip) return nativeEnd(null) ?? refuse('destination', 'destination unavailable');
+  const offDev = pushesOnlyDev(env.GATE_PUSH_REFS) ? null : 'the push is not of refs/heads/dev alone';
+  if (!at.tip) return nativeEnd(null) ?? (offDev ? refuse('range', offDev) : refuse('destination', 'destination unavailable'));
   // One question has one answer in a reading, whoever asks it again: a second answer that differs could let one
   // step check what another step did not see. The two commits of a merge base are one question in either order.
   const answers = new Map();
@@ -525,10 +536,17 @@ export function pushFenceReading({ root, env, spawn, head, project, key, inputs,
   if (!ruled.length) return { answer: 'not-applicable', step: 'trigger', reason: 'no governance path changed', paths: [], ...at };
   const ended = nativeEnd(tableAtTip());
   if (ended) return ended;
+  strict = true;
+  // Today's fence also compares from the integration branch. A range it reads and this one does not is not judged here.
+  if (offDev) return refuse('range', offDev);
+  const asked = fenced(read);
+  // A lost read ends it even where the helper went on to a second name for the branch.
+  if (unread || !asked.ranges) return unobserved(`a range of today's fence could not be read: ${unread ?? asked.why}`);
+  const other = asked.ranges.find(range => range.base !== at.base || range.head !== head);
+  if (other) return refuse('range', `today's fence also compares ${other.base}..${other.head}`);
   // Two independent readings of one judge. Where they differ one of them is wrong, and neither is believed.
   const split = disagreement(heard.answer, at.base, modes, destination);
   if (split) return apart(split);
-  strict = true;
   const snapshots = new Map();
   const machinery = id => {
     if (!snapshots.has(id)) snapshots.set(id, inventory(id, read));

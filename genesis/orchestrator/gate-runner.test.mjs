@@ -4017,6 +4017,7 @@ test('every path the real inventory certifies is the shared judge, crossing code
     return pushFenceReading({ root: ROOT, env: { GATE_PUSH_REFS: `refs/heads/dev ${head} ${tip}` }, head, project: 'doorway', key: 'k',
       inputs, recipe, candidates: [{ source: 'sibling', project: 'doorway', closure: 'k', success: true, commit: head }],
       reader: { cid: 'r', commit: tip }, inventory: () => settled, ordinary: () => ({ changed: false }), eligible: () => true,
+      ranges: () => ({ ranges: [{ base: tip, head }] }),
       admit: () => ({ admit: true }), binding: () => false, held: () => false, rewritten: () => false, versionLost: () => false,
       native: () => ({ answer: { answer: 'judge-unchanged', base: tip, substrate: [] } }),
       spawn: (_command, args) => ({ status: 0, stdout: args[0] === 'ls-tree' ? '' : args[0] === 'diff' ? `:100644 100644 ${head} ${tip} M\0${path}\0`
