@@ -3718,8 +3718,7 @@ test('fence-scope follows the destination, installed reader, machinery and sibli
   const deletes = run({ ...scene, fence: 'shadow', env: { ...scene.env, GATE_FENCE_REFS: `${scene.env.GATE_FENCE_REFS}\nrefs/heads/old ${'0'.repeat(40)} ${base}\n` } });
   assert.doesNotMatch(deletes.output, /proposed admit/);
   assert.equal(deletes.reused, result.reused);
-  // Under crossing code a signed build note is a marker beside the ruled refusal, so no comparison
-  // is made for it and a tally of matches toward CD-fence-scope never meets one.
+  // Under crossing code a signed build note binds its row where the roster reads its signer as the row's device.
   const device = 'did:key:z6MkSibling';
   const crossing = { ...scene.env, ...handed(cid, { substrate: ['elohim/eprfs/eprfs-peer/src/lib.rs'] }) };
   const signedBy = signerRead => run({ ...scene, fence: 'shadow', changed: ['elohim/eprfs/eprfs-peer/src/lib.rs'], env: crossing,
@@ -3727,9 +3726,8 @@ test('fence-scope follows the destination, installed reader, machinery and sibli
       note: 'bafyreinote', signer: `ed01${'cd'.repeat(32)}`, signerBinding: 'self-named', signerRead, builtAt: 'x', durationMs: 1,
     } }] });
   const noted = signedBy({ answer: 'one-device', device, rowCid: 'bafyreirow' });
-  assert.match(noted.fenceLines[0], /would refuse: substrate, legacy row$/);
-  assert.match(noted.fenceRows[0].step, /^fixture:fence-scope:would-refuse:.*;note=bound-build-note$/);
-  assert.doesNotMatch(noted.output, /fence comparison:/);
+  assert.match(noted.fenceLines[0], /proposed admit \(signed row over substrate: elohim\/eprfs\/eprfs-peer\/src\/lib\.rs\)$/);
+  assert.match(noted.fenceRows[0].step, /^fixture:fence-scope:proposed-admit:.*;note=bafyreinote$/);
   // A signer the roster binds to no device, or to another one, supplies nothing. Reuse never moves.
   for (const read of [{ answer: 'unbound-signer' }, { answer: 'one-device', device: 'did:key:z6MkOther', rowCid: 'bafyreirow' }]) {
     const other = signedBy(read);
