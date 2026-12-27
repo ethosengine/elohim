@@ -100,8 +100,9 @@ local gate knobs is in the root `CLAUDE.md`.
   scratch file, `<git-common-dir>/landing/reexec/<run id>.jsonl`, where
   `<git-common-dir>` is the main checkout's `.git` directory. The hook ends by
   starting a background process that waits for the transfer to finish and then
-  appends one line to `<git-common-dir>/landing/settle.log`; a line
-  `settle … landed …` means the push reached `dev`. Only then does that process
+  appends its settle line to `<git-common-dir>/landing/settle.log`; a line
+  `settle … landed …` means the push reached `dev`. A line `push <id> landed <commit>`
+  before it names the push that landed it. Only then does that process
   start `landing-reexec.mjs`. The script picks the reused verdict executed the
   most commits before the landed commit (ties: project, closure, this device's
   own verdict before a sibling device's). It skips if a cargo, rustc, gate or

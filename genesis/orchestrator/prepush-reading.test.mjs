@@ -57,7 +57,6 @@ function run(fx, body, env = {}) {
       CAPTURE: fx.capture,
       ROWS_CAPTURE: fx.rows,
       HOOK_WORK_TREE: ROOT,
-      GATE_READING_RUN_ID: 'fixture-run',
       ...env,
     },
   });
@@ -80,16 +79,23 @@ gate_step_reading
   assert.deepEqual(argv.slice(0, 4), ['flow', 'reading', 'append', '--from']);
   assert.match(argv[4], /\/rows\.jsonl$/);
   assert.deepEqual(argv.slice(5, 7), ['--root', ROOT]);
-  assert.deepEqual(argv.slice(7), [
-    'flow', 'report', 'reading', '--crate-shadow', '--run', 'fixture-run', '--root', ROOT,
-  ]);
   const rows = readFileSync(fx.rows, 'utf8').trim().split('\n').map(line => JSON.parse(line));
   assert.equal(rows.length, 1);
+  assert.deepEqual(argv.slice(7), [
+    'flow', 'report', 'reading', '--crate-shadow', '--run', rows[0].run_id, '--root', ROOT,
+  ]);
   assert.equal(rows[0].key, 'none: reason says "quoted" and \\ escaped');
   assert.equal(rows[0].value, 4);
   assert.equal(rows[0].status, 'green');
   assert.equal(rows[0].lease_waited_seconds, 0);
   assert.equal(rows[0].synthesized, false);
+});
+
+test('each run of the hook has an id of its own, whatever its caller exported', () => {
+  const ids = ['', 'pre-push-outer', 'pre-push-outer'].map(GATE_READING_RUN_ID =>
+    run(fixture(), `printf '%s' "$(printenv GATE_READING_RUN_ID)"`, { GATE_READING: 'off', GATE_READING_RUN_ID }).stdout);
+  for (const id of ids) assert.match(id, /^pre-push-\d{8}T\d{15}Z-\d+$/);
+  assert.equal(new Set(ids).size, 3);
 });
 
 test('pre-push leg helper is silent when GATE_READING=off', () => {

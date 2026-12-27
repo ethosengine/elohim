@@ -70,7 +70,8 @@ export GIT_DIR="$HOOK_GIT_DIR"
 # runs or is filled as skipped by this same function from the EXIT chain. This table is the single
 # source for both key policy and the exact read-set description. The EXIT-time finalizer makes one
 # bounded native append call for the whole run; it never changes this hook's verdict.
-GATE_READING_RUN_ID="${GATE_READING_RUN_ID:-pre-push-$(date -u +%Y%m%dT%H%M%S%NZ)-$BASHPID}"
+# One id for each run of this hook, never the caller's: a landing is credited to a push by it.
+GATE_READING_RUN_ID="pre-push-$(date -u +%Y%m%dT%H%M%S%NZ)-$BASHPID"
 export GATE_READING_RUN_ID
 GATE_READING_SEEN=""
 GATE_READING_FINALIZED=""
@@ -672,7 +673,7 @@ fi
 #      "push again": one round, never a loop;
 #   4. hands the landing to the agent, which waits for the real push (git or brit) to finish, reads the
 #      remote back, releases by generation token and appends one line to
-#      <git-common-dir>/landing/settle.log.
+#      <git-common-dir>/landing/settle.log, and for a landing the id of this push before it.
 # The parent talks to the agent through a FIFO (`land <sha> <push pid|-> <target> <git|brit|unknown>
 # <push start time|->` or
 # `release <why>`; EOF before `land` means release now) and reads a status file the agent appends
@@ -1087,6 +1088,9 @@ phase_l_agent_end() { # what happened, optional confirmed landing; runs once
   released_at=$(date +%s)
   held_s=$((released_at - ${PHASE_L_HELD_FROM:-released_at}))
   [ "${2:-}" != landed ] || phase_l_record_landed_intent
+  # The push that landed the commit, for gate-fence-count.mjs. It has a line of its own before the settle
+  # line, because a reader matches the settle line from end to end.
+  [ "${2:-}" != landed ] || printf 'push %s landed %s\n' "${GATE_READING_RUN_ID-}" "$PHASE_L_SHA"
   printf '%s %s held=%ss released=%s\n' "$(phase_l_rfc3339 "$released_at")" "$1" \
     "$held_s" "$released"
   phase_l_reexec_after "${2:-}"
@@ -2968,14 +2972,17 @@ export GATE_PREFLIGHT_DONE=1
 unset -v GATE_FENCE_ANSWER GATE_FENCE_ANSWER_SHA256 GATE_FENCE_REFS
 if [ "${GATE_FENCE_SCOPE:-shadow}" != off ] && [ -n "$PROJECTS" ] && [ -f genesis/orchestrator/gate-fence-ask.mjs ]; then
   # The whole ask is held to 11 s and killed at 12: its own limit of 10 s is on the programs it starts, and a
-  # read of a file can hang as well. `timeout` puts the ask in a background process group, which a terminal
-  # with `tostop` set stops when it writes there, so the hook's own `cat` prints its line.
+  # read of a file can hang as well. It writes to files and never to a pipe, which a helper that outlives it
+  # would keep open, and the hook would wait. Each ask has new files, so that helper writes to none that is read
+  # again, and only a bounded part is read. The hook prints the lines itself: `timeout` puts the ask in a
+  # background process group, which a terminal with `tostop` set stops when it writes there.
   fence_ask() {
-    {
-      "$(command -v gnutimeout || command -v gtimeout || command -v timeout || echo timeout)" -k 1 11 \
-        node genesis/orchestrator/gate-fence-ask.mjs "$@" --root "$HOOK_WORK_TREE" 2>&1 >&3 3>&- | cat >&2 3>&-
-      return "${PIPESTATUS[0]}"
-    } 3>&1
+    local status=0
+    rm -f -- "$FENCE_DIR/out" "$FENCE_DIR/err"
+    "$(command -v gnutimeout || command -v gtimeout || command -v timeout || echo timeout)" -k 1 11 \
+      node genesis/orchestrator/gate-fence-ask.mjs "$@" --root "$HOOK_WORK_TREE" >"$FENCE_DIR/out" 2>"$FENCE_DIR/err" || status=$?
+    head -c 4096 -- "$FENCE_DIR/err" >&2 || true
+    return "$status"
   }
   # The branches of the push for this shadow alone, a deleted one too. GATE_PUSH_REFS, which the live fence
   # reads, leaves deletions out, and the rule speaks only for a push of dev alone. Two lines already say that
@@ -2991,13 +2998,16 @@ if [ "${GATE_FENCE_SCOPE:-shadow}" != off ] && [ -n "$PROJECTS" ] && [ -f genesi
     [ "$FENCE_BRANCHES" -lt 2 ] || break
   done
   export GATE_FENCE_REFS
-  if GATE_FENCE_ANSWER=$(mktemp 2>/dev/null); then
-    gate_remove_fence_answer() { rm -f -- "$GATE_FENCE_ANSWER"; }
+  if FENCE_DIR=$(mktemp -d 2>/dev/null); then
+    gate_remove_fence_answer() { rm -rf -- "$FENCE_DIR"; }
     HOOK_ON_EXIT="$HOOK_ON_EXIT gate_remove_fence_answer"
-    GATE_FENCE_ANSWER_SHA256=$(fence_ask "$GATE_FENCE_ANSWER") || {
+    GATE_FENCE_ANSWER="$FENCE_DIR/answer"
+    if fence_ask "$GATE_FENCE_ANSWER"; then
+      GATE_FENCE_ANSWER_SHA256=$(head -c 64 -- "$FENCE_DIR/out") || GATE_FENCE_ANSWER_SHA256=""
+    else
       GATE_FENCE_ANSWER_SHA256=""
       echo "[gate] fence-scope (shadow): no native answer: the ask itself did not finish" >&2
-    }
+    fi
     [ -z "$GATE_FENCE_ANSWER_SHA256" ] || export GATE_FENCE_ANSWER GATE_FENCE_ANSWER_SHA256
   else
     echo "[gate] fence-scope (shadow): no native answer: no scratch file could be made" >&2

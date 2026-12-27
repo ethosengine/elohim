@@ -28,12 +28,15 @@ table's blob at the tip (`gate-fence-answer.mjs`). Then:
   differ on the merge base, a DEC, verifier or grant path of the table's sections, or the SUB paths, the reading is
   `unobserved` and names the path.
 
-A path that no section of the table names is not in the native answer. The script still classes it by the governance list and
-the bootstrap declaration, and refuses the whole push for it. This first ask prints one line when it has no answer, and
-never refuses a push. The programs it starts have 10 seconds. The hook ends the whole ask after 11 seconds and kills it at
-12, whatever it waits for. The answer's file and the release record are read only when they are regular files, so a pipe in their
-place holds neither an ask nor a gate. The ask is made for exactly one pushed branch that exists at the destination. Live
-reuse reads none of this.
+A path that no section of the table names is not in the native answer. The script still classes it by the governance
+list and the bootstrap declaration, and refuses the whole push for it. This first ask prints one line when it has no
+answer, and never refuses a push. The programs it starts have 10 seconds. The hook ends the whole ask after 11 seconds
+and kills it at 12, whatever it waits for. The ask writes to files in the hook's own scratch, and the hook prints its
+lines from there, so a program that outlives the ask does not hold the hook either. The answer's file and the release
+record are read only when they are regular files, so a pipe in their place holds neither an ask nor a gate. The ask is
+made for exactly one pushed branch that exists at the destination. Live reuse reads none of this. The answer, its
+digest, the list of branches and the budget's ledger go to the outer runner alone: no recipe and no process of an
+attested gate gets them.
 
 **What starts it.** A push that changes a path on the governance list, in DEC or in SUB. Every other push reads
 `not applicable` and keeps today's answer: the live per-gate check already compares its changed names with the
@@ -51,9 +54,11 @@ therefore refuses the push unless both hold:
   `GATE_PUSH_REFS`, leaves deletions out and is not changed;
 - every range that today's fence compared for this push (`governanceRanges` in `gate-evidence.mjs`, the same function) is
   the one the shadow reads. A checkout whose `origin/dev` is behind the forge is refused here. The runner keeps what Git
-  told the live decision of each merge base, and the shadow judges those answers. It does not ask again, because
-  another process may have moved `origin/dev` in between. When no sibling is green the live decision compares no range, and
-  the reading refuses at the row.
+  told the live decision of each merge base, and the shadow judges those answers. It does not ask for `origin/dev`
+  again, because another process may have moved it in between. The merge base with the destination it does ask for
+  itself, a second time and with replaced and grafted commits left out, and the recorded answer has to agree. That
+  question names two commits by id, so nothing can move its answer. When no sibling is green the live decision compares
+  no range, and the reading refuses at the row.
 
 A range that cannot be read is no refusal: the reading is `unobserved` and names the failed read. This includes a missing
 `origin/dev`, where today's fence goes on to the local `dev`. The refusal's cause is in the ledger row. For the count,
@@ -132,7 +137,8 @@ disk remain, both of the installed programs it starts: brit's launcher refreshes
 
 **The landed epr is asked twice.** The first ask compares the judge files on disk once, before gates that can run for an
 hour. When the last gate has ended green, and before this device's epr head can land or the lane is claimed, the hook runs
-`gate-fence-ask.mjs --confirm`. It runs only when the first answer was `judge-unchanged`. It asks the same question, with the
+`gate-fence-ask.mjs --confirm`. The hook starts it whenever the first ask left a file, also one that holds only a cause. The
+program itself asks the epr again only when the first answer was `judge-unchanged`. It asks the same question, with the
 same candidate, destination, branch and reader release, and compares the whole answer:
 
 - `same`: every field is equal;
@@ -141,11 +147,11 @@ same candidate, destination, branch and reader release, and compares the whole a
 - `unobserved`: the check failed or was cut, the first answer's file was altered or removed, the pushed refs are not those of the
   first ask, or HEAD is not the pushed commit. So a push of a commit that is not checked out never counts.
 
-The outcome is one row in the gate-reading ledger, whose step is `fence-confirm:<outcome>:<pairs>` with the commit, the tip
-and the branch. It has no gate name and is recorded as skipped, so no reader takes it for a gate's verdict. It names
+The outcome is one row in the gate-reading ledger, whose step is `fence-confirm:<outcome>:<pairs>` with the commit, the
+tip and the branch. It has no gate name and is recorded as skipped, so no reader takes it for a gate's verdict. It names
 `fence-scope` as its parent, and the native timing report leaves a row with a parent out of a push's steps, seconds and
-last step. The hook starts it whenever the first ask gave an answer, and it is held to the same limits. It prints one line
-only when the outcome is not `same` or its row could not be written, and it never refuses a push.
+last step. It is held to the same limits. It prints one line only when the outcome is not `same` or its row could not be
+written, and it never refuses a push.
 
 This closes the case of a judge file that is edited while the gates run and stays edited. What remains:
 
@@ -159,31 +165,35 @@ This closes the case of a judge file that is edited while the gates run and stay
 - nothing is asked after the lane claim, and what Git ignores is not compared, as at the first ask.
 
 **What counts.** A push counts toward CD-fence-scope only if no gate of it reads `unobserved` or step `read`, and only
-if every `proposed-admit` of it carries `native=judge-unchanged`. Its native answers must also be confirmed: the ledger
-must hold a whole `same` row of the same push, commit and tip, later than the push's last fence row. No other outcome confirms,
-whatever its row lacks. A push without that row does not count, and neither does one from before the second ask existed. A gate
-that was refused under the step `range` keeps its whole push from counting, and so do gates that name different merge bases: a
-fetch between two gates may hide from the second one the range that the first one saw. A row without that word is from a push whose own scripts
-judged it. A fence row that is damaged, or whose answer is an unknown word, is a gate that was not read. The station
-asks for landings: only the push that landed its commit counts, and each commit counts once. A push whose confirmed branch is another one than
-the landing's did not land it. Neither did one that was confirmed only after the landing. The landing log names a commit and
-not the push that landed it. So a landing is given to no push when another push wrote a ledger row between the confirmation
-and the landing, unless that one is known to be of another commit or branch. A gate row names the commit that was
-checked out, and that is the pushed one only when the row also has a `T`, so a row without it settles nothing. This holds for a retry with
-`GATE_FENCE_SCOPE=off` as well. A push is a run in which the hook recorded a leg, whatever its id. A run that holds the same
-leg twice is two pushes under one id, and never counts. A push that leaves no ledger row at all (`GATE_READING=off`, or a
-failed append) is not seen, and neither is one that wrote its last row before the confirmation and landed after it. Closing
-that needs the push's own id in the landing log.
-The shadow keeps no gate's answer for the next gate, so whoever counts applies this over the ledger rows of the push. (What it
-keeps is the destination's fence table, or that there is none it can use.) A
-`proposed-admit` is evidence for the definition that ruling 2 made, and counts toward the station.
-`node genesis/orchestrator/gate-fence-count.mjs` applies this over the rows this device still holds. It shows each push with
-its answers per gate and its second native ask, says why a push does not count, and names a landing that changed governance and left no fence row, or whose push is not
-certain. Both parts of the report use the one attribution.
-While the ledger holds a line that cannot be read, no push
-counts, because the line may be any gate's answer. It reads only. The ledger's writer trims the oldest lines and may cut through a push. The lost rows may hold a gate
-that was not read, so the push at the head of the ledger does not count unless its rows begin with the hook's first leg.
-Run it before old rows go.
+if every `proposed-admit` of it carries `native=judge-unchanged`: without that word the push's own scripts judged it.
+Its native answers must also be confirmed: the ledger must hold exactly one confirmation row of the push, a whole `same`
+for the same commit and tip and for `refs/heads/dev`, later than the push's last fence row. No other outcome confirms,
+whatever its row lacks. A push without that row does not count, and neither does one from before the second ask existed.
+A gate that was refused under the step `range` keeps its whole push from counting, and so do gates that do not all name
+one whole range (`T`, `b`, `c`): a fetch between two gates may hide from the second one the range that the first one
+saw. An admission must also name the commit of its row, the reader and the reader's source. A fence row that is damaged
+(a field that is there twice, is empty or is not encoded as the writer encodes it), or whose answer or result is an
+unknown word, is a gate that was not read.
+
+The station asks for landings on `dev`: only the push that landed its commit counts, and each commit counts once. The
+hook makes one id for each of its runs and never takes one from its caller. The ledger rows of the push carry it, and
+the landing agent writes it to the landing log on a line before the settle line, as `push <id> landed <commit>`.
+It is not a field of the settle line, because a reader matches that line from end to end. A line of another worktree may
+stand between the two, so a landing is credited to the nearest id before it that names its commit. Each id is taken once,
+and no time is compared. A settle line without an id is nobody's. That is one from an older hook, or from `landing-dev.mjs`, which writes the line for a push whose session holds the lane itself. So a landing in a
+lane held by hand does not count. A run that holds the same leg twice is two pushes under one id, and never counts.
+`landed` in the log means that the forge had the commit when the push had ended. If two pushes of one commit both read
+that, the commit still counts once.
+
+The shadow keeps no gate's answer for the next gate, so whoever counts applies this over the ledger rows of the push.
+(What it keeps is the destination's fence table, or that there is none it can use.) A `proposed-admit` is evidence for
+the definition that ruling 2 made, and counts toward the station. `node genesis/orchestrator/gate-fence-count.mjs`
+applies this over the rows this device still holds. It shows each push with its answers per gate and its second native
+ask, says why a push does not count, and names a landing that changed governance and is not of a push with a fence row.
+While the ledger holds a line that cannot be read, no push counts, because the line may be any gate's answer. It reads
+only. The ledger's writer trims the oldest lines and may cut through a push. The lost rows may hold a gate that was not
+read, so the push at the head of the ledger does not count unless its rows begin with the hook's first leg. Run it
+before old rows go.
 
 **A checkout that replaces or grafts commits refuses**, by the live fence's own check.
 

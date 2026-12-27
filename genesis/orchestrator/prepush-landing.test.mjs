@@ -13,6 +13,8 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { landings } from "./gate-fence-count.mjs";
+import { settlements } from "./sprint-delivery.mjs";
 import { MARKERS } from "./gate-landing-markers.mjs";
 
 const ROOT = fileURLToPath(new URL("../../", import.meta.url));
@@ -112,7 +114,7 @@ function fixture(t) {
   mkdirSync(hooks);
   writeFileSync(
     join(hooks, "pre-push"),
-    `#!/usr/bin/env bash\nset -o pipefail\nexport HOOK_WORK_TREE=$(git rev-parse --show-toplevel)\nZERO_SHA=${"0".repeat(40)}\nPUSH_LINES=(); while read -r l; do PUSH_LINES+=("$l"); done\n${BERTH}${PHASE}echo GATES-RAN\nexport GATE_EVIDENCE=\${GATE_EVIDENCE:-reuse}\nhook_pass\n`,
+    `#!/usr/bin/env bash\nset -o pipefail\nGATE_READING_RUN_ID=pre-push-fixture\nexport HOOK_WORK_TREE=$(git rev-parse --show-toplevel)\nZERO_SHA=${"0".repeat(40)}\nPUSH_LINES=(); while read -r l; do PUSH_LINES+=("$l"); done\n${BERTH}${PHASE}echo GATES-RAN\nexport GATE_EVIDENCE=\${GATE_EVIDENCE:-reuse}\nhook_pass\n`,
   );
   chmodSync(join(hooks, "pre-push"), 0o755);
   git(repo, "config", "core.hooksPath", hooks);
@@ -195,6 +197,22 @@ test("settle_arm_releases_after_the_real_git_push_exits", async (t) => {
     );
   });
   assert.match(line, /landed/);
+  // The count credits the landing to this push, and every reader of the settle line finds it as before: the count,
+  // sprint-delivery.mjs, and the step of genesis/a2o devices-share-one-berth, whose pattern is copied here.
+  const log = readFileSync(join(fx.repo, ".git/landing/settle.log"), "utf8"),
+    head = sha(fx.repo);
+  assert.deepEqual(
+    landings(log).map(({ commit, branch, run }) => [commit, branch, run]),
+    [[head, "dev", "pre-push-fixture"]],
+  );
+  assert.deepEqual(settlements(log).map((l) => l.commit), [head]);
+  assert.match(
+    log,
+    new RegExp(
+      `settle ${head} landed dev=${head.slice(0, 12)} tool=git held=\\d+s released=ok$`,
+      "m",
+    ),
+  );
 });
 test("settle_records_did_not_land_when_origin_rejects", async (t) => {
   const fx = fixture(t),
@@ -211,6 +229,10 @@ test("settle_records_did_not_land_when_origin_rejects", async (t) => {
     );
   });
   assert.match(line, /did-not-land/);
+  assert.doesNotMatch(
+    readFileSync(join(fx.repo, ".git/landing/settle.log"), "utf8"),
+    /^push /m,
+  );
 });
 // CD-key-moves: the re-execution of one reused verdict starts only after the settle line of a
 // landing on dev, detached, and writes to reexec.log, never to settle.log.
