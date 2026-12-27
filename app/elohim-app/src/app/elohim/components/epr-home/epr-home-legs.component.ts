@@ -1,4 +1,4 @@
-import { CommonModule } from '@angular/common';
+import { CommonModule, DOCUMENT } from '@angular/common';
 import {
   CUSTOM_ELEMENTS_SCHEMA,
   ChangeDetectionStrategy,
@@ -12,6 +12,7 @@ import {
   input,
   linkedSignal,
   output,
+  signal,
 } from '@angular/core';
 import { RouterModule } from '@angular/router';
 
@@ -34,6 +35,7 @@ import {
   healthWords,
   holdingWords,
   labelWords,
+  peerCount,
   shortAnchor,
   sizeWords,
   verifyLine,
@@ -61,6 +63,11 @@ export function humanizeSlug(slug: string): string {
   return words.map((w, i) => (i === 0 ? w.charAt(0).toUpperCase() + w.slice(1) : w)).join(' ');
 }
 
+/** How long an arrival at a leg follows it while the page above is still settling. */
+const ARRIVAL_SETTLES_MS = 5000;
+/** What a person does first when they mean to move the page themselves. */
+const READER_MOVES = ['wheel', 'touchstart', 'pointerdown', 'keydown'] as const;
+
 /** A request to open one leg's fold (a new object each time, so a repeat re-opens). */
 export interface FoldRequest {
   leg: LegAnchor;
@@ -78,7 +85,12 @@ export interface CopiesSummary {
   has: number;
   wants: number;
   health: string;
+  /** False when no copy has ever been checked, so `has` counts nothing yet. */
+  checked: boolean;
 }
+
+/** The title of a record named beside this one; null when this doorway answered 404 for it. */
+export type NeighbourTitles = ReadonlyMap<string, string | null>;
 
 /** A concern raised through the gate trigger. */
 export interface ConcernSubmit {
@@ -104,15 +116,17 @@ export interface ConcernSubmit {
   styleUrl: './epr-home-legs.component.css',
 })
 export class EprHomeLegsComponent {
+  protected readonly peerCount = peerCount;
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
   private readonly injector = inject(Injector);
+  private readonly document = inject(DOCUMENT);
 
   readonly atom = input.required<EprHomeAtom>();
   /** `undefined` = not yet asked; `null` = asked, nothing found (spec F5). */
   readonly snapshot = input<ResilienceSnapshotView | null | undefined>(undefined);
-  readonly stewards = input<StewardRow[]>([]);
+  readonly stewards = input<StewardRow[] | null | undefined>(undefined);
   readonly relationships = input<EprRelationship[]>([]);
-  readonly challenges = input<ChallengeView[]>([]);
+  readonly challenges = input<ChallengeView[] | null | undefined>(undefined);
   readonly peersHolding = input<number | null>(null);
   readonly copies = input<CopiesSummary | null>(null);
   readonly resilience = input<ResilienceView | null | undefined>(undefined);
@@ -120,6 +134,10 @@ export class EprHomeLegsComponent {
   readonly attestations = input<AttestationView[] | null | undefined>(undefined);
   readonly governanceState = input<GovernanceStateView | null>(null);
   readonly seeAlso = input<SeeAlsoRow[] | null | undefined>(undefined);
+  /** Titles looked up so far; a record not in it is shown by a name made from its id. */
+  readonly titles = input<NeighbourTitles>(new Map());
+  /** Names this record gives that its graph leaves out: they may not be reachable from here. */
+  readonly unlistedNames = input<ReadonlySet<string>>(new Set());
   readonly contributors = input<ContributorPresenceView[]>([]);
   readonly engagement = input<ContentEngagementStatsView | null | undefined>(undefined);
   /** True when a write can be made as the signed-in person (a session with a human id). */
@@ -149,12 +167,16 @@ export class EprHomeLegsComponent {
   readonly related = computed(() =>
     this.atom().relatedIds.map(id => ({
       id,
-      label: humanizeSlug(id),
+      label: this.titles().get(id) ?? humanizeSlug(id),
+      outOfReach: this.titles().get(id) === null,
+      unlisted: this.unlistedNames().has(id) && !this.titles().get(id),
       href: eprToUniversalHref({ id, tier: 'head' }),
     }))
   );
   readonly openChallenges = computed(() =>
-    this.challenges().filter(c => c.state !== 'responded' && !c.respondedAt && !c.resolvedAt)
+    (this.challenges() ?? []).filter(
+      c => c.state !== 'responded' && !c.respondedAt && !c.resolvedAt
+    )
   );
   readonly labels = computed(() => labelWords(this.governanceState()?.labels));
   readonly labelsReviewed = computed(() => {
@@ -165,7 +187,32 @@ export class EprHomeLegsComponent {
     const h = this.atom().dhtAnchorHash;
     return h ? shortAnchor(h) : null;
   });
-  readonly anchorVerified = computed(() => this.atom().dhtAnchorState === 'verified');
+  readonly anchorLine = computed(
+    () =>
+      ({
+        live: 'verified on this doorway',
+        dead: 'not found from this doorway',
+        unverified: 'not yet verified on this doorway',
+      })[this.atom().dhtAnchorState]
+  );
+  /** The address of the bytes themselves: it names this version and no other. */
+  readonly versionShort = computed(() => {
+    const cid = this.atom().blobCid;
+    return cid ? shortAnchor(cid) : null;
+  });
+  private readonly copyOutcome = signal<{ cid: string; ok: boolean } | null>(null);
+  readonly copied = computed(() => {
+    const { cid, ok } = this.copyOutcome() ?? { cid: '', ok: null };
+    return cid === this.atom().blobCid ? ok : null;
+  });
+  readonly downloadLabel = computed(() =>
+    this.atom().contentFormat === 'html5-app'
+      ? 'Download the files (zip)'
+      : `Download (${this.atom().contentFormat})`
+  );
+  readonly signInReturn = computed(() => ({
+    returnUrl: eprToUniversalHref({ id: this.atom().id, tier: 'head' }),
+  }));
   readonly addedOn = computed(() => dayWords(this.atom().createdAt));
   readonly updatedOn = computed(() => dayWords(this.atom().updatedAt));
   readonly rawHref = computed(() =>
@@ -193,33 +240,64 @@ export class EprHomeLegsComponent {
     return null;
   });
   readonly attention = computed(() => attentionLine(this.engagement()));
-  readonly seeAlsoRows = computed(() =>
-    (this.seeAlso() ?? []).map(r => ({
-      id: r.id,
-      targetId: r.targetId,
-      title: r.target?.title ?? humanizeSlug(r.targetId),
-      kind: r.relationshipType.replace(/_/g, ' ').toLowerCase(),
-      inference: r.inferenceSource === 'explicit' ? 'explicit' : 'discovered',
-      href: eprToUniversalHref({ id: r.targetId, tier: 'head' }),
-    }))
-  );
+  /** Neighbours beyond the ones this record names itself, which are already listed above. */
+  readonly seeAlsoRows = computed(() => {
+    const listed = new Set([...this.atom().relatedIds, ...this.relationships().map(r => r.target)]);
+    return (this.seeAlso() ?? [])
+      .filter(r => !listed.has(r.targetId))
+      .map(r => ({
+        id: r.id,
+        targetId: r.targetId,
+        title: r.target?.title ?? this.titles().get(r.targetId) ?? humanizeSlug(r.targetId),
+        kind: r.relationshipType.replace(/_/g, ' ').toLowerCase(),
+        inference: r.inferenceSource === 'explicit' ? 'explicit' : 'discovered',
+        href: eprToUniversalHref({ id: r.targetId, tier: 'head' }),
+      }));
+  });
 
   constructor() {
     // Arriving with a leg's fragment (or the footer's Network detail) brings
     // that leg into view; the router does no anchor scrolling here.
-    effect(() => {
+    effect(onCleanup => {
       const req = this.openFold();
       if (!req) return;
-      afterNextRender(
+      let stop: (() => void) | undefined;
+      const pending = afterNextRender(
         () => {
           const el = this.host.nativeElement.querySelector<HTMLElement>(`#${req.leg}`);
-          if (el && typeof el.scrollIntoView === 'function') {
-            el.scrollIntoView({ block: 'start' });
-          }
+          if (el && typeof el.scrollIntoView === 'function') stop = this.arriveAt(el);
         },
         { injector: this.injector }
       );
+      onCleanup(() => {
+        pending.destroy();
+        stop?.();
+      });
     });
+  }
+
+  /**
+   * Bring a leg to the top and keep it there while late answers change the page
+   * above it (the held-by chip can drop from two lines to one on a phone).
+   * The reader's first move ends it.
+   */
+  private arriveAt(el: HTMLElement): () => void {
+    const bring = (): void => el.scrollIntoView({ block: 'start' });
+    bring();
+    const win = this.document.defaultView;
+    if (!win?.ResizeObserver) return () => undefined;
+    const watcher = new win.ResizeObserver(bring);
+    const stop = (): void => {
+      watcher.disconnect();
+      win.clearTimeout(timer);
+      for (const move of READER_MOVES) win.removeEventListener(move, stop, true);
+    };
+    const timer = win.setTimeout(stop, ARRIVAL_SETTLES_MS);
+    for (const move of READER_MOVES) {
+      win.addEventListener(move, stop, { capture: true, passive: true });
+    }
+    watcher.observe(this.host.nativeElement.closest('main') ?? this.host.nativeElement);
+    return stop;
   }
 
   isOpen(leg: FoldLeg): boolean {
@@ -285,6 +363,25 @@ export class EprHomeLegsComponent {
 
   proofWords(a: AttestationView): string {
     return a.proofClass.replace(/-/g, ' ');
+  }
+
+  /** Which of the two addresses an attestation speaks about: the bytes, or the page. */
+  about(a: AttestationView): string | null {
+    if (a.subjectCid === this.atom().blobCid) return 'about this version';
+    return a.subjectCid === this.atom().id ? 'about the page' : null;
+  }
+
+  async copyVersion(): Promise<void> {
+    const cid = this.atom().blobCid;
+    if (!cid) return;
+    try {
+      const clipboard = this.document.defaultView?.navigator.clipboard;
+      if (!clipboard) throw new Error('no clipboard here');
+      await clipboard.writeText(cid);
+      this.copyOutcome.set({ cid, ok: true });
+    } catch {
+      this.copyOutcome.set({ cid, ok: false });
+    }
   }
 
   replicaHealthWords(health: string): string {

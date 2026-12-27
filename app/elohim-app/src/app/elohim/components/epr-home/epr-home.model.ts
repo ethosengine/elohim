@@ -5,6 +5,7 @@
  * backend-owned and shown verbatim.
  */
 
+import type { ContentView } from '@app/generated/content-view';
 import type { ResilienceSnapshotView } from '@app/generated/resilience-snapshot-view';
 import type {
   ChallengeView,
@@ -36,9 +37,50 @@ export function reachSubtitle(reach: string): string {
   return REACH_SUBTITLES[reach] ?? '';
 }
 
-export function anchorWords(trust: string | null, dhtAnchorState: string | null): string {
-  if (trust !== 'notarized') return 'Not yet notarized';
-  return dhtAnchorState === 'verified' ? 'anchor verified here' : 'anchor not yet verified here';
+/**
+ * ContentView.dhtAnchorState as the storage peer answers it. The generated view
+ * types it as a bare string; these are the three values its schema names, and
+ * an absent one reads as 'unverified', never as 'dead'.
+ */
+export type AnchorState = 'live' | 'dead' | 'unverified';
+
+export function anchorState(wire: ContentView['dhtAnchorState']): AnchorState {
+  return wire === 'live' || wire === 'dead' ? wire : 'unverified';
+}
+
+const ANCHOR_WORDS: Readonly<Record<AnchorState, string>> = {
+  live: 'anchor verified here',
+  dead: 'anchor not found from here',
+  unverified: 'anchor not yet verified here',
+};
+
+/** What stands behind the notarized chip; empty when there is nothing to add to it. */
+export function anchorWords(trust: string | null, state: AnchorState): string {
+  return trust === 'notarized' || state === 'dead' ? ANCHOR_WORDS[state] : '';
+}
+
+/**
+ * Tags as plain words, without the ones the page already says: its own address,
+ * its format and its reach.
+ */
+export function plainTags(atom: EprHomeAtom): string[] {
+  const said = new Set([atom.id, atom.contentFormat, atom.reach]);
+  return atom.tags.filter(tag => !said.has(tag));
+}
+
+/**
+ * Other doorways this app is configured with, as origins. The configured
+ * doorway and the page's own host are usually one doorway under two names, so
+ * it counts as another one only when a fallback is serving this page.
+ */
+export function otherDoorways(
+  client: { doorwayUrl?: string; doorwayFallbacks?: string[] } | undefined,
+  here: string | null
+): string[] {
+  if (!here) return [];
+  const fallbacks = client?.doorwayFallbacks ?? [];
+  const known = fallbacks.includes(here) ? [client?.doorwayUrl, ...fallbacks] : fallbacks;
+  return known.filter((origin): origin is string => !!origin && origin !== here);
 }
 
 export interface EprHomeAtom {
@@ -51,7 +93,7 @@ export interface EprHomeAtom {
   reach: string;
   trust: string | null;
   dhtAnchorHash: string | null;
-  dhtAnchorState: string | null;
+  dhtAnchorState: AnchorState;
   validationStatus: string | null;
   blobCid: string | null;
   contentSizeBytes: number | null;
@@ -92,7 +134,7 @@ export function toAtom(raw: Record<string, unknown>): EprHomeAtom {
     reach: String(raw['reach'] ?? 'commons'),
     trust: str(raw['trust']),
     dhtAnchorHash: str(raw['dhtAnchorHash']),
-    dhtAnchorState: str(raw['dhtAnchorState']),
+    dhtAnchorState: anchorState(str(raw['dhtAnchorState'])),
     validationStatus: str(raw['validationStatus']),
     blobCid: str(raw['blobCid']),
     contentSizeBytes: typeof raw['contentSizeBytes'] === 'number' ? raw['contentSizeBytes'] : null,
@@ -138,6 +180,11 @@ export interface StewardRow {
   disputed?: boolean;
 }
 
+/** "1 peer", "2 peers". */
+export function peerCount(n: number): string {
+  return `${n} ${n === 1 ? 'peer' : 'peers'}`;
+}
+
 export interface HoldingWords {
   /** 'unknown' = not yet asked (no snapshot request has resolved). 'known' =
    * asked, whether that turned up a felt status or came back empty. */
@@ -152,10 +199,13 @@ export interface HoldingWords {
 
 /** The ONE holding verdict on the page, in household words (spec §2.2). */
 export function holdingWords(snapshot: ResilienceSnapshotView | null | undefined): HoldingWords {
-  if (snapshot === undefined) {
+  if (!snapshot) {
     return {
       state: 'unknown',
-      headline: 'Checking who holds this…',
+      headline:
+        snapshot === undefined
+          ? 'Checking who holds this…'
+          : "Couldn't read who holds this from here.",
       has: 0,
       wants: 3,
       warm: false,
@@ -163,7 +213,7 @@ export function holdingWords(snapshot: ResilienceSnapshotView | null | undefined
       action: '',
     };
   }
-  const felt = snapshot?.feltStatus;
+  const felt = snapshot.feltStatus;
   if (!felt) {
     return {
       state: 'known',
@@ -182,14 +232,14 @@ export function holdingWords(snapshot: ResilienceSnapshotView | null | undefined
     wants: felt.floor.wantsHouseholds,
     warm: felt.reassurance === 'needs-help' || felt.reassurance === 'not-yet-seen',
     households: felt.heldBy.map(h =>
-      h.intraHubPeers ? `${h.label ?? h.id} · ${h.intraHubPeers} peers` : (h.label ?? h.id)
+      h.intraHubPeers ? `${h.label ?? h.id} · ${peerCount(h.intraHubPeers)}` : (h.label ?? h.id)
     ),
     action: felt.suggestedAction ?? '',
   };
 }
 
 export function heldChip(words: HoldingWords): string {
-  if (words.state === 'unknown') return 'Checking who holds this…';
+  if (words.state === 'unknown') return words.headline;
   return words.has === 0
     ? 'Not yet held by any household'
     : `Held by ${words.has} of ${words.wants} households`;
@@ -241,10 +291,9 @@ const HEALTH_HEADS: Readonly<Record<string, string>> = {
 export function healthWords(r: ResilienceView): HealthWords {
   const head = HEALTH_HEADS[r.health.status] ?? 'Not yet known';
   const n = r.health.canSurviveFailures;
-  const peers = n === 1 ? 'peer' : 'peers';
   const tail =
     n > 0
-      ? `can lose ${n} ${peers} and still be whole`
+      ? `can lose ${peerCount(n)} and still be whole`
       : 'losing one more peer could leave it incomplete';
   return { line: `${head} · ${tail}`, warm: r.health.status !== 'healthy' };
 }

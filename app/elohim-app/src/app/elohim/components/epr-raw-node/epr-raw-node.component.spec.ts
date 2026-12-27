@@ -17,6 +17,7 @@ import { ActivatedRoute } from '@angular/router';
 import { of } from 'rxjs';
 
 import { EprRawNodeComponent } from './epr-raw-node.component';
+import { SeoService } from '../../../services/seo.service';
 import { StorageClientService } from '../../services/storage-client.service';
 import { byteCidOfText } from '@app/testing/byte-cid';
 
@@ -150,6 +151,37 @@ describe('EprRawNodeComponent', () => {
       expect(hrefs).toContain('/epr/trust-game');
     });
 
+    it('reads the relations from metadata, where the storage view carries them', () => {
+      const { fixture } = setup(
+        makeNode({
+          relatedNodeIds: undefined,
+          metadata: { relatedNodeIds: ['manifesto', 'governance-epic'] },
+        })
+      );
+      const hrefs = Array.from(queryAll(fixture, 'epr-raw-relation-link')).map(a =>
+        a.getAttribute('href')
+      );
+      expect(hrefs).toEqual(['/epr/manifesto', '/epr/governance-epic']);
+      expect(query(fixture, 'epr-raw-relations-empty')).toBeNull();
+    });
+
+    it('has a way back to the page, and names the record in the tab', () => {
+      const setTitle = vi.spyOn(SeoService.prototype, 'setTitle');
+      const { fixture } = setup(makeNode());
+      const back = query(fixture, 'epr-raw-back')!;
+      expect(back.getAttribute('href')).toBe('/epr/fair-exchange');
+      expect(back.textContent).toContain('Fair Exchange');
+      expect(setTitle).toHaveBeenCalledWith('Raw node: Fair Exchange');
+      setTitle.mockRestore();
+    });
+
+    it('says what the bytes link gives you', () => {
+      const { fixture } = setup(makeNode({ contentFormat: 'html5-app' }));
+      expect(query(fixture, 'epr-raw-blob-link')?.textContent).toContain(
+        'Download the files (zip)'
+      );
+    });
+
     it('renders an empty-relations note when there are no related nodes', () => {
       const { fixture } = setup(makeNode({ relatedNodeIds: [] }));
 
@@ -166,11 +198,13 @@ describe('EprRawNodeComponent', () => {
       expect(prov!.textContent).toContain('agent-xyz'); // createdBy
     });
 
-    it('shows "unattributed" when createdBy is null', () => {
+    it('says no signer is recorded, beside the author the record declares', () => {
       const { fixture } = setup(makeNode({ createdBy: null }));
       const prov = query(fixture, 'epr-raw-provenance');
 
-      expect(prov!.textContent).toContain('unattributed');
+      expect(prov!.textContent).toContain('no signer recorded');
+      expect(prov!.textContent).toContain('Author, as declared');
+      expect(prov!.textContent).toContain('matthew');
     });
 
     it('renders metadata object keys as a definition list', () => {
@@ -220,6 +254,8 @@ describe('EprRawNodeComponent', () => {
       const notFound = query(fixture, 'epr-raw-not-found');
       expect(notFound).toBeTruthy();
       expect(notFound!.textContent).toContain('ghost-id');
+      expect(notFound!.textContent).toContain('It may be mistyped');
+      expect(notFound!.querySelector('a[href="/"]')).toBeTruthy();
       // not a raw-JSON / blank fallback
       expect(query(fixture, 'epr-raw-metadata')).toBeNull();
       expect(text(fixture)).not.toContain('{');

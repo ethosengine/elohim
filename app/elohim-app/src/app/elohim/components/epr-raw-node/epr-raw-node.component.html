@@ -7,12 +7,13 @@
 
   @case ('not-found') {
     <main class="epr-raw" data-testid="epr-raw-not-found">
-      <h1 class="epr-raw__title">EPR not found</h1>
+      <h1 class="epr-raw__title">We can't reach this one from here</h1>
       <p class="epr-raw__status">
-        No record exists for
+        We couldn't find
         <code class="epr-raw__code">{{ resourceId }}</code>
-        .
+        from here. It may be mistyped, or held somewhere this doorway can't ask.
       </p>
+      <a class="epr-raw__link" routerLink="/">Home</a>
     </main>
   }
 
@@ -22,14 +23,19 @@
       <p class="epr-raw__status">
         Something went wrong fetching
         <code class="epr-raw__code">{{ resourceId }}</code>
-        .
       </p>
+      <a class="epr-raw__link" [routerLink]="['/epr', resourceId]" data-testid="epr-raw-back">
+        ‹ Back to the page
+      </a>
     </main>
   }
 
   @case ('loaded') {
     @if (node(); as n) {
       <main class="epr-raw" data-testid="epr-raw-node">
+        <a class="epr-raw__link" [routerLink]="['/epr', n.id]" data-testid="epr-raw-back">
+          ‹ {{ n.title || 'Back to the page' }}
+        </a>
         <h1 class="epr-raw__title">Raw node</h1>
         <p class="epr-raw__subtitle">
           Inspecting
@@ -46,27 +52,21 @@
               <code class="epr-raw__code">{{ n.id }}</code>
             </dd>
 
-            <dt>Content hash</dt>
+            <dt>This version (CID)</dt>
             <dd>
               @if (n.blobCid) {
+                <code class="epr-raw__code">{{ n.blobCid }}</code>
                 <a
-                  class="epr-raw__link"
+                  class="epr-raw__link epr-raw__download"
                   data-testid="epr-raw-blob-link"
                   [href]="blobHref(n.blobCid)"
                 >
-                  <code class="epr-raw__code">{{ n.blobCid }}</code>
+                  {{ isApp() ? 'Download the files (zip)' : 'Open the stored bytes' }}
                 </a>
               } @else {
                 <span class="epr-raw__muted">no blob</span>
               }
             </dd>
-
-            @if (n.blobCid) {
-              <dt>Content ID (CID)</dt>
-              <dd>
-                <code class="epr-raw__code">{{ n.blobCid }}</code>
-              </dd>
-            }
 
             <dt>Size</dt>
             <dd>
@@ -138,9 +138,14 @@
               @if (n.createdBy) {
                 <code class="epr-raw__code">{{ n.createdBy }}</code>
               } @else {
-                <span class="epr-raw__muted">unattributed</span>
+                <span class="epr-raw__muted">no signer recorded</span>
               }
             </dd>
+
+            @if (author(); as by) {
+              <dt>Author, as declared</dt>
+              <dd>{{ by }}</dd>
+            }
 
             <dt>Created at</dt>
             <dd>{{ n.createdAt }}</dd>

@@ -1,3 +1,4 @@
+import { type Mock, vi } from 'vitest';
 import { ComponentFixture, TestBed, fakeAsync, tick } from '@angular/core/testing';
 import { SimpleChange, ChangeDetectorRef, SecurityContext } from '@angular/core';
 import { IframeRendererComponent, Html5AppContent } from './iframe-renderer.component';
@@ -264,6 +265,147 @@ describe('IframeRendererComponent', () => {
         'allow-scripts allow-same-origin allow-forms allow-popups'
       );
     }));
+  });
+
+  describe('the frame a record asks for', () => {
+    const OPEN = 'allow-scripts allow-same-origin allow-forms allow-popups';
+    const app = { slug: 'component-gallery', entryPoint: 'index.html' };
+
+    function draw(content: Html5AppContent, metadata: Record<string, unknown>): HTMLIFrameElement {
+      fixture.componentRef.setInput('node', createHtml5AppNode(content, metadata));
+      fixture.detectChanges();
+      const frames = fixture.nativeElement.querySelectorAll('iframe');
+      expect(frames.length).toBe(1);
+      return frames[0];
+    }
+
+    it('keeps the open frame when the record declares no policy', () => {
+      expect(draw(app, {}).getAttribute('sandbox')).toBe(OPEN);
+    });
+
+    it('keeps the open frame when the record declares allow-same-origin', () => {
+      const frame = draw(
+        { ...app, capabilities: ['popups'] },
+        { securityPolicy: { sandbox: ['allow-scripts', 'allow-same-origin'] } }
+      );
+      expect(frame.getAttribute('sandbox')).toBe(OPEN);
+    });
+
+    it('seals the frame when the declared sandbox leaves out allow-same-origin', () => {
+      const frame = draw(app, {
+        securityPolicy: { sandbox: ['allow-scripts', 'allow-popups', 'allow-forms'] },
+      });
+      expect(frame.getAttribute('sandbox')).toBe('allow-scripts');
+    });
+
+    it('gives a sealed app popups only when it asks, and never a way out of the seal', () => {
+      const content = JSON.stringify({ ...app, capabilities: ['popups'] });
+      const frame = draw(content as unknown as Html5AppContent, {
+        securityPolicy: { sandbox: ['allow-scripts', 'allow-popups-to-escape-sandbox'] },
+      });
+      expect(frame.getAttribute('sandbox')).toBe('allow-scripts allow-popups');
+    });
+
+    it('names the frame after the record, with a plain fallback', () => {
+      expect(draw(app, {}).title).toBe('Test HTML5 App');
+      fixture.componentRef.setInput('node', { ...createHtml5AppNode(app), title: '' });
+      fixture.detectChanges();
+      expect(fixture.nativeElement.querySelector('iframe').title).toBe('Interactive content');
+    });
+  });
+
+  describe('messages with a framed app', () => {
+    let frame: HTMLIFrameElement;
+    let post: Mock<(message: unknown) => void>;
+
+    beforeEach(() => {
+      fixture.componentRef.setInput(
+        'node',
+        createHtml5AppNode({ slug: 'component-gallery', entryPoint: 'index.html' })
+      );
+      fixture.detectChanges();
+      frame = fixture.nativeElement.querySelector('iframe');
+      post = vi.fn<(message: unknown) => void>();
+      vi.spyOn(frame.contentWindow!, 'postMessage').mockImplementation(post);
+    });
+
+    afterEach(() => document.documentElement.removeAttribute('data-theme'));
+
+    it('sends the page theme when the frame loads', () => {
+      document.documentElement.setAttribute('data-theme', 'dark');
+      component.onIframeLoad();
+      expect(post).toHaveBeenLastCalledWith({ type: 'elohim:theme', theme: 'dark' }, '*');
+    });
+
+    it('sends the new theme when the page changes it, and light or dark for "device"', () => {
+      window.dispatchEvent(new CustomEvent('elohim-theme-changed', { detail: { theme: 'light' } }));
+      expect(post).toHaveBeenLastCalledWith({ type: 'elohim:theme', theme: 'light' }, '*');
+      post.mockClear();
+      window.dispatchEvent(
+        new CustomEvent('elohim-theme-changed', { detail: { theme: 'device' } })
+      );
+      expect(['light', 'dark']).toContain((post.mock.lastCall?.[0] as { theme: string }).theme);
+    });
+
+    it('sends nothing to a page that is not a hosted app', () => {
+      fixture.componentRef.setInput('node', createContentNode('https://example.com/embed'));
+      fixture.detectChanges();
+      post.mockClear();
+      component.onIframeLoad();
+      expect(post).not.toHaveBeenCalled();
+    });
+
+    it('leaves Focus on Escape from its own frame only, and hears nothing else', () => {
+      const left = vi.fn();
+      component.leaveFocus.subscribe(left);
+      const app = frame.contentWindow;
+      const say = (source: Window | null, data: unknown): boolean =>
+        window.dispatchEvent(new MessageEvent('message', { source, data }));
+
+      say(window, { type: 'elohim:escape' });
+      say(null, { type: 'elohim:escape' });
+      say(app, { type: 'elohim:height', height: 9000 });
+      say(app, null);
+      say(app, 'elohim:escape');
+      expect(left).not.toHaveBeenCalled();
+
+      say(app, { type: 'elohim:escape' });
+      expect(left).toHaveBeenCalledTimes(1);
+
+      fixture.destroy();
+      say(app, { type: 'elohim:escape' });
+      expect(left).toHaveBeenCalledTimes(1);
+    });
+
+    it('passes on a record its own app names, only just after the reader acted', () => {
+      const opened = vi.fn();
+      component.openRecord.subscribe(opened);
+      const app = frame.contentWindow;
+      const say = (source: Window | null, data: unknown): boolean =>
+        window.dispatchEvent(new MessageEvent('message', { source, data }));
+      const acted = (isActive: boolean): unknown =>
+        Object.defineProperty(navigator, 'userActivation', {
+          value: { isActive },
+          configurable: true,
+        });
+
+      acted(false);
+      say(app, { type: 'elohim:open', id: 'manifesto' });
+      acted(true);
+      say(window, { type: 'elohim:open', id: 'manifesto' });
+      for (const id of ['https://example.com', '../apps/x', 'a/b', '', 7, undefined]) {
+        say(app, { type: 'elohim:open', id });
+      }
+      expect(opened).not.toHaveBeenCalled();
+
+      say(app, { type: 'elohim:open', id: 'manifesto', section: 'holds' });
+      say(app, { type: 'elohim:open', id: 'manifesto', section: 4 });
+      expect(opened.mock.calls).toEqual([
+        [{ id: 'manifesto', section: 'holds' }],
+        [{ id: 'manifesto', section: null }],
+      ]);
+      Reflect.deleteProperty(navigator, 'userActivation');
+    });
   });
 
   describe('loading state', () => {

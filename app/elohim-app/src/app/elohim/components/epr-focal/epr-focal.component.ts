@@ -65,6 +65,10 @@ export class EprFocalComponent implements OnChanges, AfterViewChecked, OnDestroy
   @Output() readonly nodeLoaded = new EventEmitter<FocalNode>();
   @Output() readonly notFound = new EventEmitter<string>();
   @Output() readonly failed = new EventEmitter<string>();
+  /** The rendered content asked to leave Focus (Escape pressed inside a framed app). */
+  @Output() readonly leaveFocus = new EventEmitter<void>();
+  /** The reader followed a link to another record inside a framed app. */
+  @Output() readonly openRecord = new EventEmitter<{ id: string; section: string | null }>();
 
   @ViewChild('rendererHost', { read: ViewContainerRef, static: false })
   rendererHost!: ViewContainerRef;
@@ -154,6 +158,12 @@ export class EprFocalComponent implements OnChanges, AfterViewChecked, OnDestroy
     this.hasRegisteredRenderer = true;
     this.rendererRef = this.rendererHost.createComponent(rendererComponent);
     this.rendererRef.setInput('node', this.node);
+    // Only a framed renderer offers this: keys pressed in its frame never reach the page.
+    const { leaveFocus, openRecord } = this.rendererRef.instance as Partial<
+      Pick<EprFocalComponent, 'leaveFocus' | 'openRecord'>
+    >;
+    leaveFocus?.pipe(takeUntil(this.destroy$)).subscribe(() => this.leaveFocus.emit());
+    openRecord?.pipe(takeUntil(this.destroy$)).subscribe(asked => this.openRecord.emit(asked));
     this.cdr.markForCheck();
   }
 

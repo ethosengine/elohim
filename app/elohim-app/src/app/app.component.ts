@@ -343,6 +343,19 @@ export class AppComponent implements OnInit, OnDestroy {
     void this.initializeHolochainConnection();
   }
 
+  /**
+   * Move the keyboard to the page's main content. Pages come and go under this
+   * shell and few carry the id the link names, so look for the main that is
+   * there now; with none, let the browser follow the link.
+   */
+  skipToMain(event: Event): void {
+    const main = this.elRef.nativeElement.querySelector<HTMLElement>('main, [role="main"]');
+    if (!main) return;
+    event.preventDefault();
+    if (!main.hasAttribute('tabindex')) main.setAttribute('tabindex', '-1');
+    main.focus();
+  }
+
   /** Check if URL is the root landing page (/ or empty) */
   private isRootLandingPage(url: string): boolean {
     // Strip query params and fragments

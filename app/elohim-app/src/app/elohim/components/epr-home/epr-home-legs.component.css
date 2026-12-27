@@ -47,6 +47,10 @@
   font-size: 13px;
 }
 
+.leg__row--holding {
+  flex-wrap: nowrap;
+}
+
 .leg__row--stack {
   flex-direction: column;
   align-items: flex-start;
@@ -56,7 +60,13 @@
 .leg__row--link {
   justify-content: space-between;
   text-decoration: none;
-  color: var(--el-text-muted);
+  color: var(--el-text-strong);
+  min-height: 24px;
+}
+
+.leg__row--link:hover,
+.leg__row--link:focus-visible {
+  text-decoration: underline;
 }
 
 .leg__ui {
@@ -78,6 +88,11 @@
   color: var(--el-text-muted);
 }
 
+.leg__mono--whole {
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
 .leg__link {
   color: var(--el-action);
   text-decoration: none;
@@ -89,10 +104,12 @@
 
 .leg__actions {
   display: flex;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: 8px 16px;
 }
 
 .pips {
+  flex: none;
   display: inline-flex;
   gap: 4px;
 }
@@ -150,12 +167,20 @@
   cursor: pointer;
 }
 
+/* Down while closed, up while open; drawn, because the text fonts have no such arrow */
 .fold-toggle::after {
-  content: ' ›';
+  content: '';
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-left: 8px;
+  border: solid currentcolor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: translateY(-3px) rotate(45deg);
 }
 
 .fold-toggle[aria-expanded='true']::after {
-  content: ' ‹';
+  transform: rotate(-135deg);
 }
 
 .fold-toggle:focus-visible,
@@ -203,6 +228,11 @@
   font-size: 13px;
   font-weight: 500;
   cursor: pointer;
+}
+
+.leg__button--small {
+  height: 28px;
+  padding: 0 10px;
 }
 
 .leg__button:disabled {

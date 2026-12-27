@@ -1,11 +1,13 @@
+/* A page that wants another size sets --app-frame-*; everyone else keeps these. */
 .iframe-container {
   position: relative;
   width: 100%;
-  aspect-ratio: 16 / 10;
-  min-height: 500px;
-  max-height: 80vh;
+  height: var(--app-frame-height, auto);
+  aspect-ratio: var(--app-frame-aspect, 16 / 10);
+  min-height: var(--app-frame-min-height, 500px);
+  max-height: var(--app-frame-max-height, 80vh);
   background: var(--surface-ground, #f8f9fa);
-  border-radius: 8px;
+  border-radius: var(--app-frame-radius, 8px);
   overflow: hidden;
 }
 
@@ -21,7 +23,7 @@
   width: 100%;
   height: 100%;
   border: none;
-  border-radius: 8px;
+  border-radius: var(--app-frame-radius, 8px);
   transition: opacity 0.3s ease;
 }
 

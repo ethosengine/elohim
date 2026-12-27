@@ -4,8 +4,9 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ActivatedRoute, ParamMap, convertToParamMap, provideRouter } from '@angular/router';
 
 import { BehaviorSubject, Observable, Subject, of, throwError } from 'rxjs';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import type { ResilienceSnapshotView } from '@app/generated/resilience-snapshot-view';
 import { ObservationEmitterService } from '@elohim/rea-runtime';
 import { GovernanceApiService } from '@elohim/service';
 import { DistributionService, ResilienceService } from '@elohim/service/public-api';
@@ -23,6 +24,7 @@ import { StorageApiService } from '../../services/storage-api.service';
 import { StorageClientService } from '../../services/storage-client.service';
 
 import {
+  anchorState,
   anchorWords,
   attentionLine,
   completionWords,
@@ -34,6 +36,8 @@ import {
   holdingWords,
   labelWords,
   legFromFragment,
+  otherDoorways,
+  plainTags,
   reachSubtitle,
   shortAnchor,
   toAtom,
@@ -49,8 +53,41 @@ describe('epr-home.model', () => {
 
   it('says the anchor state in words', () => {
     expect(anchorWords('notarized', 'unverified')).toBe('anchor not yet verified here');
-    expect(anchorWords('notarized', 'verified')).toBe('anchor verified here');
-    expect(anchorWords(null, null)).toBe('Not yet notarized');
+    expect(anchorWords('notarized', 'live')).toBe('anchor verified here');
+    expect(anchorWords('notarized', 'dead')).toBe('anchor not found from here');
+    // The chip already says "Not yet notarized"; nothing to add, unless a check failed.
+    expect(anchorWords(null, 'unverified')).toBe('');
+    expect(anchorWords('declared', 'dead')).toBe('anchor not found from here');
+  });
+
+  it("reads the wire's three anchor states, and anything else as not verified", () => {
+    expect(anchorState('live')).toBe('live');
+    expect(anchorState('dead')).toBe('dead');
+    for (const other of ['unverified', 'verified', '', null, undefined]) {
+      expect(anchorState(other)).toBe('unverified');
+    }
+  });
+
+  it('keeps the tags that say something the page has not said', () => {
+    const atom = toAtom({
+      id: 'component-gallery',
+      contentFormat: 'html5-app',
+      reach: 'commons',
+      tags: ['components', 'component-gallery', 'html5-app', 'commons', 'try-it'],
+    });
+    expect(plainTags(atom)).toEqual(['components', 'try-it']);
+  });
+
+  it('names another doorway only from what the app is configured with, never this one', () => {
+    const alpha = {
+      doorwayUrl: 'https://doorway.example',
+      doorwayFallbacks: ['https://second.example'],
+    };
+    expect(otherDoorways(alpha, 'https://doorway.example')).toEqual(['https://second.example']);
+    expect(otherDoorways(alpha, 'https://app.example')).toEqual(['https://second.example']);
+    expect(otherDoorways(alpha, 'https://second.example')).toEqual(['https://doorway.example']);
+    expect(otherDoorways({ doorwayUrl: '' }, 'http://localhost:4200')).toEqual([]);
+    expect(otherDoorways(undefined, null)).toEqual([]);
   });
 
   it('projects the raw wire shape without reshaping identity', () => {
@@ -103,10 +140,9 @@ describe('epr-home.model', () => {
     expect(words.state).toBe('known');
     expect(words.households).toEqual(['Dowell Household · 2 peers']);
     expect(heldChip(words)).toBe('Held by 1 of 3 households');
-    expect(heldChip(holdingWords(null))).toBe('Not yet held by any household');
   });
 
-  it('distinguishes "not yet asked" (undefined) from "asked, nothing found" (null)', () => {
+  it('keeps "still asking", "could not read" and "nobody seen yet" apart', () => {
     const notYetAsked = holdingWords(undefined);
     expect(notYetAsked.state).toBe('unknown');
     expect(notYetAsked.headline).toBe('Checking who holds this…');
@@ -114,7 +150,11 @@ describe('epr-home.model', () => {
     expect(notYetAsked.action).toBe('');
     expect(heldChip(notYetAsked)).toBe('Checking who holds this…');
 
-    const askedNothingFound = holdingWords(null);
+    const unreadable = holdingWords(null);
+    expect(unreadable).toMatchObject({ state: 'unknown', warm: false, action: '' });
+    expect(heldChip(unreadable)).toBe("Couldn't read who holds this from here.");
+
+    const askedNothingFound = holdingWords({ contentId: 'x' } as ResilienceSnapshotView);
     expect(askedNothingFound.state).toBe('known');
     expect(askedNothingFound.headline).toBe("We can't confirm this is backed up anywhere yet.");
     expect(heldChip(askedNothingFound)).toBe('Not yet held by any household');
@@ -240,6 +280,8 @@ class EprFocalStub {
   @Output() nodeLoaded = new EventEmitter<unknown>();
   @Output() notFound = new EventEmitter<string>();
   @Output() failed = new EventEmitter<string>();
+  @Output() leaveFocus = new EventEmitter<void>();
+  @Output() openRecord = new EventEmitter<{ id: string; section: string | null }>();
 }
 
 const rawSimulation = {
@@ -313,7 +355,17 @@ describe('EprHomeComponent', () => {
     previous: ReturnType<typeof vi.fn>;
     record: ReturnType<typeof vi.fn>;
     entries: ReturnType<typeof vi.fn>;
+    pop: ReturnType<typeof vi.fn>;
   };
+  let resolver: {
+    resolveEprHead: ReturnType<typeof vi.fn>;
+    resolvePreview: ReturnType<typeof vi.fn>;
+  };
+  let distribution: { getDetails: ReturnType<typeof vi.fn> };
+  let http: { get: ReturnType<typeof vi.fn> };
+  let graph: Observable<unknown>;
+  let challengeRows: Observable<unknown>;
+  let discussionRows: Observable<unknown>;
   let auth: {
     isAuthenticated: ReturnType<typeof signal<boolean>>;
     humanId: ReturnType<typeof signal<string | null>>;
@@ -334,7 +386,7 @@ describe('EprHomeComponent', () => {
       imports: [EprHomeComponent],
       providers: [
         provideRouter([]),
-        { provide: HttpClient, useValue: { get: vi.fn().mockReturnValue(of({ related: [] })) } },
+        { provide: HttpClient, useValue: http },
         { provide: StorageClientService, useValue: storage },
         {
           provide: ActivatedRoute,
@@ -344,19 +396,9 @@ describe('EprHomeComponent', () => {
           provide: ResilienceService,
           useValue: { getSnapshot: vi.fn().mockReturnValue(opts.snapshot ?? of(null)) },
         },
-        {
-          provide: DistributionService,
-          useValue: {
-            getDetails: vi.fn().mockResolvedValue({
-              summary: { replicaCount: 5, replicaTarget: 7, replicaHealth: 'at_risk' },
-            }),
-          },
-        },
+        { provide: DistributionService, useValue: distribution },
         { provide: StorageApiService, useValue: storageApi },
-        {
-          provide: EprResolverService,
-          useValue: { resolveEprHead: vi.fn().mockReturnValue(of(null)) },
-        },
+        { provide: EprResolverService, useValue: resolver },
         { provide: GovernanceApiService, useValue: governance },
         {
           provide: AttestationApiService,
@@ -377,6 +419,20 @@ describe('EprHomeComponent', () => {
       .compileComponents();
     fixture = TestBed.createComponent(EprHomeComponent);
     await settle();
+  }
+
+  afterEach(() => vi.restoreAllMocks());
+
+  function challengeReads(): unknown[] {
+    return http.get.mock.calls
+      .filter(([url]) => url === '/api/v1/governance/challenges')
+      .map(([, options]) => options);
+  }
+
+  /** jsdom lays nothing out, so a test says how tall the words and their box are. */
+  function layOut(words: number, box: number): void {
+    vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(words);
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(box);
   }
 
   async function settle(): Promise<void> {
@@ -409,7 +465,6 @@ describe('EprHomeComponent', () => {
       getRelatedContent: vi.fn().mockReturnValue(of([])),
     };
     governance = {
-      getChallengesForEntity: vi.fn().mockResolvedValue([]),
       getGovernanceState: vi.fn().mockResolvedValue(null),
       getSignalAggregate: vi.fn().mockResolvedValue({
         entityType: 'content',
@@ -420,7 +475,6 @@ describe('EprHomeComponent', () => {
         uniqueParticipants: 2,
         consensusStrength: 0.8,
       }),
-      queryDiscussions: vi.fn().mockResolvedValue([]),
       recordSignal: vi.fn().mockResolvedValue({}),
       fileChallenge: vi.fn().mockResolvedValue({}),
     };
@@ -448,6 +502,31 @@ describe('EprHomeComponent', () => {
       previous: vi.fn().mockReturnValue(null),
       record: vi.fn(),
       entries: vi.fn().mockReturnValue([]),
+      pop: vi.fn(),
+    };
+    resolver = {
+      resolveEprHead: vi.fn().mockReturnValue(of(null)),
+      resolvePreview: vi.fn().mockReturnValue(of({ state: 'missing' })),
+    };
+    distribution = {
+      getDetails: vi.fn().mockResolvedValue({
+        summary: {
+          replicaCount: 5,
+          replicaTarget: 7,
+          replicaHealth: 'at_risk',
+          lastVerifiedSeconds: 60,
+        },
+      }),
+    };
+    graph = of({ related: [] });
+    challengeRows = of([]);
+    discussionRows = of([]);
+    http = {
+      get: vi.fn((url: string) => {
+        if (url.endsWith('/governance/challenges')) return challengeRows;
+        if (url.endsWith('/governance/discussions')) return discussionRows;
+        return graph;
+      }),
     };
     auth = { isAuthenticated: signal(false), humanId: signal<string | null>(null) };
     affinity = {
@@ -487,8 +566,15 @@ describe('EprHomeComponent', () => {
     ]);
   });
 
-  it('shows the tags under the lede and the version in the eyebrow', async () => {
+  it('shows the tags as plain words below the content, and the version in the eyebrow', async () => {
+    storage.getContent.mockReturnValue(
+      of({ ...rawSimulation, tags: ['evolution-of-trust', 'html5-app', 'game-theory', 'trust'] })
+    );
     await mount('evolution-of-trust');
+    expect(
+      q(fixture, 'epr-home-focal')!.compareDocumentPosition(q(fixture, 'epr-home-tags')!) &
+        Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
     const tags = fixture.nativeElement.querySelectorAll('[data-testid="epr-home-tag"]');
     expect(Array.from(tags as NodeListOf<Element>).map(t => t.textContent?.trim())).toEqual([
       'game-theory',
@@ -527,15 +613,52 @@ describe('EprHomeComponent', () => {
     expect(q(fixture, 'epr-home-error')).not.toBeNull();
   });
 
-  it('carries the universal address line, and Network detail is an in-page #holds anchor', async () => {
+  it('says once that a page is not notarized, and adds a failed anchor check', async () => {
+    storage.getContent.mockReturnValue(of({ ...rawSimulation, trust: 'declared' }));
     await mount('evolution-of-trust');
-    expect(q(fixture, 'epr-home-address')?.textContent).toContain('/epr/evolution-of-trust');
-    const detail = q(fixture, 'epr-home-network-detail')!;
-    expect(detail.getAttribute('href')).toBe('/epr/evolution-of-trust#holds');
+    expect(q(fixture, 'epr-home-chip-notarized')?.textContent?.trim()).toBe('Not yet notarized');
+  });
+
+  it('folds a description two lines cannot hold above an app, and opens it in place', async () => {
+    layOut(91, 61);
+    await mount('evolution-of-trust');
+    const more = q(fixture, 'epr-home-more')!;
+    expect(more.textContent).toContain('More');
+    expect(more.getAttribute('aria-expanded')).toBe('false');
+    more.click();
+    await settle();
+    expect(more.textContent).toContain('Less');
+    expect(more.getAttribute('aria-expanded')).toBe('true');
+    expect(fixture.nativeElement.querySelector('.epr-home__lede--folded')).toBeNull();
+  });
+
+  it('offers More only when something is hidden, and never above a reading', async () => {
+    layOut(61, 61);
+    await mount('evolution-of-trust');
+    expect(q(fixture, 'epr-home-more')).toBeNull();
+    TestBed.resetTestingModule();
+    layOut(300, 200);
+    storage.getContent.mockReturnValue(
+      of({ ...rawSimulation, contentFormat: 'markdown', description: 'word '.repeat(60) })
+    );
+    await mount('succession');
+    expect(q(fixture, 'epr-home-more')).toBeNull();
+    expect(fixture.nativeElement.querySelector('.epr-home__lede--folded')).toBeNull();
+  });
+
+  it('carries the universal address line, and one way each to the detail and the raw node', async () => {
+    await mount('evolution-of-trust');
+    const address = q(fixture, 'epr-home-address')!;
+    expect(address.textContent).toContain('/epr/evolution-of-trust');
+    expect(address.querySelector('a')).toBeNull();
+    expect(q(fixture, 'epr-home-network-detail')?.textContent?.trim()).toBe('Network detail');
+    expect(
+      fixture.nativeElement.querySelectorAll('a[href="/epr/evolution-of-trust/raw"]').length
+    ).toBe(1);
     expect(fixture.nativeElement.innerHTML).not.toContain('/resource/');
   });
 
-  it('opens the holds fold from the footer and only then reads the network detail', async () => {
+  it('opens the holds fold from Network detail and only then reads the network detail', async () => {
     await mount('evolution-of-trust');
     expect(q(fixture, 'epr-home-fold-holds')).toBeNull();
     expect(resilienceDetail.getResilience).not.toHaveBeenCalled();
@@ -549,6 +672,29 @@ describe('EprHomeComponent', () => {
       'Thinning · can lose 1 peer and still be whole'
     );
     expect(q(fixture, 'epr-home-fold-holds')?.textContent).toContain('5 of 7 wanted · at risk');
+  });
+
+  it('leaves out a blank copy count when other readings name who holds it', async () => {
+    const blank = { replicaTarget: 7, replicaHealth: 'critical' };
+    distribution.getDetails.mockResolvedValue({
+      summary: { ...blank, replicaCount: 0, lastVerifiedSeconds: 0 },
+    });
+    await mount('evolution-of-trust', { fragment: of('holds') });
+    expect(q(fixture, 'epr-home-health')).not.toBeNull();
+    expect(q(fixture, 'epr-home-fold-holds')?.textContent).not.toContain('Copies');
+  });
+
+  it('keeps a copy count of none that has been checked', async () => {
+    distribution.getDetails.mockResolvedValue({
+      summary: {
+        replicaCount: 0,
+        replicaTarget: 7,
+        replicaHealth: 'critical',
+        lastVerifiedSeconds: 60,
+      },
+    });
+    await mount('evolution-of-trust', { fragment: of('holds') });
+    expect(q(fixture, 'epr-home-fold-holds')?.textContent).toContain('0 of 7 wanted');
   });
 
   it('arriving with the legacy #network fragment opens the holds fold', async () => {
@@ -594,7 +740,9 @@ describe('EprHomeComponent', () => {
   });
 
   it('shows the held-by chip from the snapshot and renders every leg', async () => {
-    await mount('evolution-of-trust');
+    await mount('evolution-of-trust', {
+      snapshot: of({ contentId: 'evolution-of-trust' }),
+    });
     expect(q(fixture, 'epr-home-chip-held')?.textContent).toContain(
       'Not yet held by any household'
     );
@@ -689,13 +837,15 @@ describe('EprHomeComponent', () => {
       expect(fixture.componentInstance.concernNote()).toBeNull();
       expect(fixture.componentInstance.focused()).toBe(false);
       expect(document.body.classList.contains('focused-view-mode')).toBe(false);
-      const refresh =
-        governance[type === 'challenge' ? 'getChallengesForEntity' : 'getSignalAggregate'];
-      const calls = refresh.mock.calls.length;
+      const reads = (): number =>
+        type === 'challenge'
+          ? challengeReads().length
+          : governance['getSignalAggregate'].mock.calls.length;
+      const calls = reads();
       resolve({});
       await settle();
       expect(fixture.componentInstance.concernNote()).toBeNull();
-      expect(refresh).toHaveBeenCalledTimes(calls);
+      expect(reads()).toBe(calls);
     }
   );
 
@@ -721,13 +871,66 @@ describe('EprHomeComponent', () => {
     q(fixture, 'epr-home-focus')!.click();
     await settle();
     expect(host.classList.contains('epr-home--focused')).toBe(true);
-    expect(q(fixture, 'epr-home-focus')?.getAttribute('aria-pressed')).toBe('true');
+    // One control at a time: the way in gives its place, and the keyboard, to the way out.
+    expect(q(fixture, 'epr-home-focus')).toBeNull();
+    expect(document.activeElement).toBe(q(fixture, 'epr-home-focus-exit'));
     expect(document.body.classList.contains('focused-view-mode')).toBe(true);
 
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
     await settle();
     expect(host.classList.contains('epr-home--focused')).toBe(false);
     expect(document.body.classList.contains('focused-view-mode')).toBe(false);
+    expect(q(fixture, 'epr-home-focus-exit')).toBeNull();
+  });
+
+  it('opens a record a framed app names, in a tab of its own', async () => {
+    const open = vi.spyOn(window, 'open').mockReturnValue(null);
+    await mount('evolution-of-trust');
+    const app = fixture.debugElement.query(el => el.componentInstance instanceof EprFocalStub)
+      .componentInstance as EprFocalStub;
+    app.openRecord.emit({ id: 'manifesto', section: 'holds' });
+    app.openRecord.emit({ id: 'manifesto', section: '/../apps/x' });
+    expect(open.mock.calls).toEqual([
+      ['/epr/manifesto#holds', '_blank', 'noopener'],
+      ['/epr/manifesto', '_blank', 'noopener'],
+    ]);
+    open.mockRestore();
+  });
+
+  it('Focus keeps the app running, and leaving returns the reader to where they were', async () => {
+    const scrollTo = vi.spyOn(window, 'scrollTo').mockImplementation(() => undefined);
+    const scrollY = vi.spyOn(window, 'scrollY', 'get').mockReturnValue(420);
+    await mount('evolution-of-trust');
+    const app = fixture.nativeElement.querySelector('app-epr-focal');
+    q(fixture, 'epr-home-focus')!.click();
+    await settle();
+    expect(fixture.nativeElement.querySelector('app-epr-focal')).toBe(app);
+    scrollY.mockReturnValue(0);
+
+    fixture.debugElement
+      .query(el => el.componentInstance instanceof EprFocalStub)
+      .componentInstance.leaveFocus.emit();
+    await settle();
+    expect(fixture.componentInstance.focused()).toBe(false);
+    expect(fixture.nativeElement.querySelector('app-epr-focal')).toBe(app);
+    expect(scrollTo).toHaveBeenCalledExactlyOnceWith({ top: 420, behavior: 'instant' });
+    expect(document.activeElement).toBe(q(fixture, 'epr-home-focus'));
+    vi.restoreAllMocks();
+  });
+
+  it('Escape does nothing to the page when Focus is not open', async () => {
+    const scrollTo = vi.spyOn(window, 'scrollTo').mockImplementation(() => undefined);
+    await mount('evolution-of-trust');
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    await settle();
+    expect(scrollTo).not.toHaveBeenCalled();
+    vi.restoreAllMocks();
+  });
+
+  it('puts Focus with the chips and draws no bar of its own', async () => {
+    await mount('evolution-of-trust');
+    expect(q(fixture, 'epr-home-focus')!.closest('.epr-home__chips')).not.toBeNull();
+    expect(q(fixture, 'epr-home-focal')!.querySelector('button')).toBeNull();
   });
 
   it('names the previous stop in the arrival chip when the nav stack has one', async () => {
@@ -742,6 +945,149 @@ describe('EprHomeComponent', () => {
     expect(chip.textContent).toContain('Succession Without Conquest');
     expect(chip.textContent).not.toContain('| Elohim Protocol');
     expect(chip.getAttribute('href')).toBe('/epr/succession');
+  });
+
+  it('never names the page itself as the stop before it', async () => {
+    navStack.previous.mockReturnValue({
+      url: '/epr/evolution-of-trust',
+      cid: 'older',
+      label: 'The Evolution of Trust',
+      ts: 1,
+    });
+    await mount('evolution-of-trust');
+    expect(q(fixture, 'epr-home-arrival')).toBeNull();
+  });
+
+  it('coming Back to a stop drops the later ones, so the arrival link stays true', async () => {
+    const stops = ['/epr/manifesto', '/epr/evolution-of-trust', '/epr/succession'].map(url => ({
+      url,
+      cid: '',
+      label: url,
+      ts: 1,
+    }));
+    navStack.entries.mockImplementation(() => stops);
+    navStack.pop.mockImplementation(() => stops.pop());
+    vi.spyOn(performance, 'getEntriesByType').mockReturnValue([
+      { type: 'back_forward' } as unknown as PerformanceEntry,
+    ]);
+    await mount('evolution-of-trust');
+    expect(navStack.pop).toHaveBeenCalledTimes(1);
+    expect(navStack.record).toHaveBeenCalledTimes(1);
+    vi.restoreAllMocks();
+  });
+
+  it('the gate claims no arrival when Back or Forward led to it', async () => {
+    storage.getContent.mockReturnValue(of(null));
+    navStack.entries.mockReturnValue([{ url: '/epr/succession', cid: '', label: 'S', ts: 1 }]);
+    vi.spyOn(performance, 'getEntriesByType').mockReturnValue([
+      { type: 'back_forward' } as unknown as PerformanceEntry,
+    ]);
+    await mount('concept-bidirectional-trust');
+    expect(q(fixture, 'epr-home-gate-back')).toBeNull();
+    vi.restoreAllMocks();
+  });
+
+  it('the gate always offers Home and Search, and blames nobody', async () => {
+    storage.getContent.mockReturnValue(of(null));
+    await mount('no-such-page');
+    expect(q(fixture, 'epr-home-gate')?.textContent).toContain('It may be mistyped');
+    expect(q(fixture, 'epr-home-gate-home')?.getAttribute('href')).toBe('/');
+    expect(q(fixture, 'epr-home-gate-search')?.getAttribute('href')).toBe('/lamad/search');
+  });
+
+  it('shows real titles for named records, and marks only the one it could not reach', async () => {
+    storage.getContent.mockReturnValue(
+      of({
+        ...rawSimulation,
+        metadata: { ...rawSimulation.metadata, relatedNodeIds: ['governance-epic', 'gone'] },
+      })
+    );
+    resolver.resolvePreview.mockImplementation((id: string) =>
+      of(
+        id === 'gone'
+          ? { state: 'missing' }
+          : { state: 'resolved', preview: { id, title: 'The Elohim Governance Story' } }
+      )
+    );
+    await mount('evolution-of-trust');
+    const row = (id: string): string =>
+      fixture.nativeElement.querySelector(`a[data-related-id="${id}"]`).textContent;
+    expect(row('governance-epic')).toContain('The Elohim Governance Story');
+    expect(row('governance-epic')).not.toContain('not found from here');
+    expect(row('gone')).toContain('not found from here');
+  });
+
+  it('says nothing is missing when a title lookup failed or was refused, and tries again', async () => {
+    storage.getContent.mockReturnValue(
+      of({
+        ...rawSimulation,
+        metadata: { ...rawSimulation.metadata, relatedNodeIds: ['governance-epic', 'gated'] },
+      })
+    );
+    resolver.resolvePreview.mockImplementation((id: string) =>
+      of({ state: id === 'gated' ? 'forbidden' : 'error' })
+    );
+    await mount('evolution-of-trust');
+    const row = (id: string): string =>
+      fixture.nativeElement.querySelector(`a[data-related-id="${id}"]`).textContent;
+    expect(row('governance-epic').trim()).toBe('Governance epic');
+    expect(row('gated').trim()).toBe('Gated');
+
+    resolver.resolvePreview.mockImplementation((id: string) =>
+      of({ state: 'resolved', preview: { id, title: 'The Elohim Governance Story' } })
+    );
+    q(fixture, 'epr-home-fold-toggle-lives')!.click();
+    await settle();
+    expect(row('governance-epic')).toContain('The Elohim Governance Story');
+    const asked = resolver.resolvePreview.mock.calls.map(([id]) => id);
+    expect(asked.filter(id => id === 'gated')).toHaveLength(1);
+  });
+
+  it('names a record by its id in words when its head carries no title', async () => {
+    storage.getContent.mockReturnValue(
+      of({
+        ...rawSimulation,
+        metadata: { ...rawSimulation.metadata, relatedNodeIds: ['governance-epic'] },
+      })
+    );
+    resolver.resolvePreview.mockImplementation((id: string) =>
+      of({ state: 'resolved', preview: { id, title: id } })
+    );
+    await mount('evolution-of-trust');
+    expect(
+      fixture.nativeElement.querySelector('a[data-related-id="governance-epic"]').textContent.trim()
+    ).toBe('Governance epic');
+  });
+
+  it('asks no title for a name the graph shows this doorway does not hold', async () => {
+    storage.getContent.mockReturnValue(
+      of({
+        ...rawSimulation,
+        metadata: { ...rawSimulation.metadata, relatedNodeIds: ['governance-epic', 'gone'] },
+      })
+    );
+    const edge = { relationshipType: 'RELATES_TO', confidence: 1, depth: 1, children: [] };
+    graph = of({
+      rootId: 'evolution-of-trust',
+      related: [
+        { ...edge, contentId: 'governance-epic', inferenceSource: 'explicit' },
+        { ...edge, contentId: 'nearby', inferenceSource: 'tag' },
+      ],
+    });
+    await mount('evolution-of-trust');
+    const asked = (): string[] => resolver.resolvePreview.mock.calls.map(([id]) => id);
+    expect(asked()).toContain('governance-epic');
+    expect(asked()).not.toContain('gone');
+    expect(asked()).not.toContain('nearby');
+    const row = (id: string): string =>
+      fixture.nativeElement.querySelector(`a[data-related-id="${id}"]`).textContent;
+    expect(row('gone')).toContain('may not be reachable from here');
+    expect(row('governance-epic')).not.toContain('may not be reachable');
+
+    q(fixture, 'epr-home-fold-toggle-lives')!.click();
+    await settle();
+    expect(asked()).toContain('nearby');
+    expect(asked().filter(id => id === 'nearby')).toHaveLength(1);
   });
 
   it('renders no arrival chip on a cold link', async () => {
@@ -835,7 +1181,9 @@ describe('EprHomeComponent', () => {
     await mount('evolution-of-trust');
     const trigger = q(fixture, 'epr-home-raise-concern')!;
     expect(trigger.tagName.toLowerCase()).toBe('elohim-gate-feedback-trigger');
-    expect(governance['getChallengesForEntity']).toHaveBeenCalledTimes(1);
+    expect(challengeReads()).toEqual([
+      { params: { entityType: 'content', entityId: 'evolution-of-trust' } },
+    ]);
 
     trigger.dispatchEvent(
       new CustomEvent('feedback-submit', {
@@ -855,7 +1203,7 @@ describe('EprHomeComponent', () => {
       evidence: 'The date is wrong',
       requestedOutcome: null,
     });
-    expect(governance['getChallengesForEntity']).toHaveBeenCalledTimes(2);
+    expect(challengeReads()).toHaveLength(2);
     expect(q(fixture, 'epr-home-leg-governed')?.textContent).toContain('Your challenge was filed.');
   });
 
@@ -900,8 +1248,25 @@ describe('EprHomeComponent', () => {
     expect(q(fixture, 'epr-home-start-conversation')).toBeNull();
   });
 
+  it('says it is checking, and says when conversations and challenges could not be read', async () => {
+    discussionRows = new Subject();
+    challengeRows = new Subject();
+    await mount('evolution-of-trust');
+    const said = (id: string): string => q(fixture, id)?.textContent ?? '';
+    expect(said('epr-home-conversation')).toContain('Checking…');
+    expect(said('epr-home-leg-governed')).toContain('Checking…');
+
+    (discussionRows as Subject<unknown>).error(new Error('503'));
+    (challengeRows as Subject<unknown>).error(new Error('503'));
+    await settle();
+    expect(said('epr-home-conversation')).toContain("Couldn't read this from here.");
+    expect(said('epr-home-conversation')).not.toContain('No one has spoken');
+    expect(said('epr-home-leg-governed')).toContain("Couldn't read the challenges from here.");
+    expect(said('epr-home-leg-governed')).not.toContain('No challenges');
+  });
+
   it('renders conversation rows from discussions', async () => {
-    governance['queryDiscussions'].mockResolvedValue([
+    discussionRows = of([
       {
         id: 'd1',
         contentId: 'evolution-of-trust',
@@ -982,7 +1347,7 @@ describe('EprHomeComponent', () => {
       'https://doorway.test/blob/bafkr4idez22xnaj2qzvh3cqw6r2zy4xx2bc47s3w6rbdfgafr7565p2n4y'
     );
     expect(dl.hasAttribute('download')).toBe(true);
-    expect(dl.textContent).toContain('Download (html5-app)');
+    expect(dl.textContent).toContain('Download the files (zip)');
   });
 
   it('offers "Open in Lamad" for a claimed contentType', async () => {

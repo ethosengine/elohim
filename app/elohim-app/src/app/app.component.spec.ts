@@ -137,6 +137,34 @@ describe('AppComponent', () => {
     expect(app.title).toEqual('elohim-app');
   });
 
+  it('the skip link moves the keyboard to the main of the page that is showing', () => {
+    const fixture = TestBed.createComponent(AppComponent);
+    fixture.detectChanges();
+    const host = fixture.nativeElement as HTMLElement;
+    const skip = host.querySelector<HTMLAnchorElement>('.skip-link')!;
+    const press = (): MouseEvent => {
+      const click = new MouseEvent('click', { bubbles: true, cancelable: true });
+      skip.dispatchEvent(click);
+      return click;
+    };
+    // No main yet: the browser follows the link as before.
+    expect(press().defaultPrevented).toBe(false);
+
+    const page = (id: string): HTMLElement => {
+      const main = document.createElement('main');
+      main.id = id;
+      host.append(main);
+      return main;
+    };
+    const first = page('first');
+    expect(press().defaultPrevented).toBe(true);
+    expect(document.activeElement).toBe(first);
+    first.remove();
+    const second = page('second');
+    press();
+    expect(document.activeElement).toBe(second);
+  });
+
   it('should render router outlet', () => {
     const fixture = TestBed.createComponent(AppComponent);
     fixture.detectChanges();

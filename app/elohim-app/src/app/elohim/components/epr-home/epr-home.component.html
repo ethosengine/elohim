@@ -16,32 +16,15 @@
 
   @case ('not-found') {
     <main class="epr-home epr-home--gate" data-testid="epr-home-gate">
-      @if (arrival(); as from) {
-        <a
-          class="epr-home__arrival"
-          [href]="from.href"
-          (click)="onArrival($event, from.href)"
-          data-testid="epr-home-arrival"
-        >
-          ‹ {{ from.label }}
-        </a>
-      }
       <p class="epr-home__eyebrow epr-home__eyebrow--warm">Out of reach from this doorway</p>
       <h1 class="epr-home__title">We can't reach this one from here</h1>
       <p class="epr-home__lede">
-        No peer this doorway can ask is holding
+        We couldn't find
         <code class="epr-home__mono">{{ resourceId() }}</code>
-        . It isn't gone, and it isn't yours to fix; it just hasn't been brought within reach of this
-        doorway yet.
+        from here. It may be mistyped, or held somewhere this doorway can't ask.
       </p>
       @if (arrival(); as from) {
-        <div class="epr-home__known">
-          <span class="epr-home__ui epr-home__ui--muted">What we do know</span>
-          <span>
-            Named as related by
-            <a class="epr-home__link" [href]="from.href">{{ from.label }}</a>
-          </span>
-        </div>
+        <p class="epr-home__ui epr-home__ui--muted">You came from {{ from.label }}</p>
         <a
           class="epr-home__btn epr-home__btn--primary"
           [href]="from.href"
@@ -51,8 +34,17 @@
           Back to {{ from.label }}
         </a>
       }
+      <nav class="epr-home__ways" aria-label="Ways on from here">
+        <a class="epr-home__link" routerLink="/" data-testid="epr-home-gate-home">Home</a>
+        <a class="epr-home__link" [href]="searchHref" data-testid="epr-home-gate-search">Search</a>
+        @for (other of elsewhere(); track other.href) {
+          <a class="epr-home__link" [href]="other.href" data-testid="epr-home-gate-elsewhere">
+            Try this address on {{ other.host }}
+          </a>
+        }
+      </nav>
       <p class="epr-home__address" data-testid="epr-home-address">
-        The same address on another doorway may reach it
+        Another doorway may be able to reach the same address
         <code class="epr-home__mono">{{ address() }}</code>
       </p>
     </main>
@@ -62,14 +54,16 @@
     @if (atom(); as a) {
       <main class="epr-home" data-testid="epr-home">
         @if (focused()) {
-          <button
-            type="button"
-            class="epr-home__btn epr-home__focus-exit"
-            data-testid="epr-home-focus-exit"
-            (click)="exitFocus()"
-          >
-            Leave focus
-          </button>
+          <div class="epr-home__focus-bar">
+            <button
+              type="button"
+              class="epr-home__btn epr-home__btn--quiet epr-home__focus-exit"
+              data-testid="epr-home-focus-exit"
+              (click)="exitFocus()"
+            >
+              Leave focus
+            </button>
+          </div>
         }
 
         @if (arrival(); as from) {
@@ -82,7 +76,10 @@
             ‹ {{ from.label }}
           </a>
         }
-        <header class="epr-home__identity">
+        <header
+          class="epr-home__identity"
+          [class.epr-home__identity--immersive]="a.shape === 'immersive'"
+        >
           <p class="epr-home__eyebrow">
             @for (part of eyebrow(); track $index) {
               <span>{{ part }}</span>
@@ -90,23 +87,39 @@
           </p>
           <h1 class="epr-home__title" data-testid="epr-home-title">{{ a.title }}</h1>
           @if (a.description) {
-            <p class="epr-home__lede">{{ a.description }}</p>
-          }
-          @if (a.tags.length > 0) {
-            <ul class="epr-home__tags" data-testid="epr-home-tags" aria-label="Tags">
-              @for (tag of a.tags; track tag) {
-                <li class="epr-home__tag" data-testid="epr-home-tag">{{ tag }}</li>
-              }
-            </ul>
+            <p
+              #lede
+              class="epr-home__lede"
+              id="epr-home-lede"
+              [class.epr-home__lede--folded]="ledeFolds() && !ledeOpen()"
+            >
+              {{ a.description }}
+            </p>
+            @if (ledeFolds() && ledeClipped()) {
+              <button
+                type="button"
+                class="epr-home__more"
+                aria-controls="epr-home-lede"
+                [attr.aria-expanded]="ledeOpen()"
+                (click)="ledeOpen.set(!ledeOpen())"
+                data-testid="epr-home-more"
+              >
+                {{ ledeOpen() ? 'Less' : 'More' }}
+              </button>
+            }
           }
           <div class="epr-home__chips">
             <span class="epr-home__chip epr-home__chip--reach" data-testid="epr-home-chip-reach">
               {{ reachLabel() }}
-              <small>· {{ reachSub() }}</small>
+              @if (reachSub(); as sub) {
+                <small>· {{ sub }}</small>
+              }
             </span>
             <span class="epr-home__chip" data-testid="epr-home-chip-notarized">
               {{ notarizedLabel() }}
-              <small>· {{ anchorSub() }}</small>
+              @if (anchorSub(); as sub) {
+                <small>· {{ sub }}</small>
+              }
             </span>
             <a
               class="epr-home__chip"
@@ -130,6 +143,15 @@
               >
                 Open in {{ l.bundleName }} ↗
               </a>
+            } @else if (!focused()) {
+              <button
+                type="button"
+                class="epr-home__btn epr-home__btn--quiet epr-home__focus-enter"
+                (click)="toggleFocus()"
+                data-testid="epr-home-focus"
+              >
+                Focus
+              </button>
             }
           </div>
         </header>
@@ -150,21 +172,12 @@
                 </a>
               </div>
             } @else {
-              <div class="epr-home__focal-bar">
-                <button
-                  type="button"
-                  class="epr-home__btn epr-home__btn--quiet"
-                  [attr.aria-pressed]="focused()"
-                  (click)="toggleFocus()"
-                  data-testid="epr-home-focus"
-                >
-                  {{ focused() ? 'Leave focus' : 'Focus' }}
-                </button>
-              </div>
               <app-epr-focal
                 [slug]="a.id"
                 [anonymousPublicRead]="!signedIn()"
                 (nodeLoaded)="onFocalLoaded()"
+                (leaveFocus)="exitFocus()"
+                (openRecord)="openRecord($event)"
               ></app-epr-focal>
             }
           </section>
@@ -175,7 +188,7 @@
             @if (signedIn()) {
               <section class="epr-home__mark" data-testid="epr-home-your-mark">
                 <div class="epr-home__mark-head">
-                  <h3>Your mark on it</h3>
+                  <h2>Your mark on it</h2>
                   <span class="epr-home__ui epr-home__ui--muted">
                     {{ affinityWord() }} · {{ affinityPercent() }}%
                   </span>
@@ -205,7 +218,7 @@
                   </span>
                 </div>
                 <div class="epr-home__landed" data-testid="epr-home-reactions">
-                  <h4 class="epr-home__subhead">How it landed</h4>
+                  <h3 class="epr-home__subhead">How it landed</h3>
                   @if (canWrite()) {
                     <elohim-reaction-bar
                       entity-type="content"
@@ -238,28 +251,31 @@
                     </a>
                   </div>
                 } @else {
-                  <div class="epr-home__focal-bar">
-                    <button
-                      type="button"
-                      class="epr-home__btn epr-home__btn--quiet"
-                      [attr.aria-pressed]="focused()"
-                      (click)="toggleFocus()"
-                      data-testid="epr-home-focus"
-                    >
-                      {{ focused() ? 'Leave focus' : 'Focus' }}
-                    </button>
-                  </div>
                   <app-epr-focal
                     [slug]="a.id"
                     [anonymousPublicRead]="!signedIn()"
                     (nodeLoaded)="onFocalLoaded()"
+                    (leaveFocus)="exitFocus()"
+                    (openRecord)="openRecord($event)"
                   ></app-epr-focal>
                 }
               </section>
             }
+            @if (tags().length > 0) {
+              <p class="epr-home__tags" data-testid="epr-home-tags">
+                <span>Tags</span>
+                @for (tag of tags(); track tag) {
+                  <span class="epr-home__tag" data-testid="epr-home-tag">{{ tag }}</span>
+                }
+              </p>
+            }
             <section class="epr-home__conversation" data-testid="epr-home-conversation">
-              <h3 class="epr-home__section-title">Conversation</h3>
-              @if (discussions().length === 0) {
+              <h2 class="epr-home__section-title">Conversation</h2>
+              @if (discussionsState() === 'reading') {
+                <p class="epr-home__ui epr-home__ui--muted">Checking…</p>
+              } @else if (discussionsState() === 'unread') {
+                <p class="epr-home__ui epr-home__ui--muted">Couldn't read this from here.</p>
+              } @else if (discussions().length === 0) {
                 <p class="epr-home__ui epr-home__ui--muted">
                   No one has spoken about this here yet.
                 </p>
@@ -303,6 +319,8 @@
             [attestations]="attestations()"
             [governanceState]="governanceState()"
             [seeAlso]="seeAlso()"
+            [titles]="neighbourTitles()"
+            [unlistedNames]="unlistedNames()"
             [contributors]="contributors()"
             [engagement]="engagement()"
             [canWrite]="canWrite()"
@@ -318,15 +336,6 @@
         <footer class="epr-home__address" data-testid="epr-home-address">
           <span>This address works on any doorway that can reach it</span>
           <code class="epr-home__mono">{{ address() }}</code>
-          <a
-            class="epr-home__link"
-            [href]="holdsHref()"
-            (click)="openLeg($event, 'holds')"
-            data-testid="epr-home-network-detail"
-          >
-            Network detail
-          </a>
-          <a class="epr-home__link" [href]="rawHref()">Raw node</a>
         </footer>
       </main>
     }

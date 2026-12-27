@@ -1,5 +1,17 @@
-import { CommonModule } from '@angular/common';
-import { Component, Input, OnChanges, SimpleChanges, inject } from '@angular/core';
+import { CommonModule, DOCUMENT, isPlatformBrowser } from '@angular/common';
+import {
+  Component,
+  DestroyRef,
+  ElementRef,
+  EventEmitter,
+  Input,
+  OnChanges,
+  Output,
+  PLATFORM_ID,
+  SimpleChanges,
+  ViewChild,
+  inject,
+} from '@angular/core';
 import { DomSanitizer, SafeResourceUrl } from '@angular/platform-browser';
 
 // @coverage: 80.7% (2026-02-24)
@@ -17,6 +29,31 @@ export interface Html5AppContent {
   entryPoint: string;
   /** Optional fallback URL if doorway is unavailable */
   fallbackUrl?: string;
+  /** What the app asks for beyond running its scripts (e.g. 'popups'). */
+  capabilities?: string[];
+}
+
+/**
+ * Which static frame the template draws. Angular refuses a bound `sandbox`
+ * (NG0910), so each policy is its own literal iframe:
+ * - `open`: the record declares no policy, or declares allow-same-origin.
+ * - `sealed`: the record declares a sandbox without allow-same-origin, so the
+ *   app gets an origin of its own and cannot reach the page around it.
+ * - `sealed-popups`: sealed, and the app asks for popups. A popup keeps the
+ *   seal: allow-popups-to-escape-sandbox is never given, because an escaped
+ *   window could reopen /apps/<slug> unsealed on the site's own origin.
+ */
+export type FramePolicy = 'open' | 'sealed' | 'sealed-popups';
+
+const THEME_CHANGED_EVENT = 'elohim-theme-changed';
+const DEFAULT_FRAME_TITLE = 'Interactive content';
+const RECORD_ID = /^[a-z0-9][a-z0-9-]{0,127}$/;
+
+/** A record a framed app asks the page to open, by name. */
+export interface OpenRecordRequest {
+  id: string;
+  /** The part of the record's page to land on. The page decides which it knows. */
+  section: string | null;
 }
 
 /**
@@ -30,6 +67,19 @@ export interface Html5AppContent {
  *   `${doorwayUrl}/apps/${slug}/${entryPoint}`
  *
  * The doorway handles zip extraction, caching, and serving with proper headers.
+ *
+ * Messages between the page and a framed app, both ways, and nothing else:
+ * - page to app: `{type: 'elohim:theme', theme: 'light' | 'dark'}`, when the
+ *   frame loads and when the page's theme changes. Nothing secret is sent.
+ * - app to page: `{type: 'elohim:escape'}`, when Escape is pressed and the app
+ *   has nothing of its own open to close. It can only ask to leave Focus.
+ * - app to page: `{type: 'elohim:open', id, section?}`, when the reader follows a
+ *   link to another record. A tab a sealed app opens is sealed too, and our own
+ *   pages cannot start in it, so the page opens it. The app names a record, never
+ *   an address, and is heard only just after the reader's own click or key.
+ *
+ * The frame's size comes from the `--app-frame-*` custom properties when a
+ * page around it sets them, and from this component's own defaults otherwise.
  */
 @Component({
   selector: 'app-iframe-renderer',
@@ -54,15 +104,47 @@ export interface Html5AppContent {
         </div>
       }
       @if (safeUrl) {
-        <iframe
-          [src]="safeUrl"
-          sandbox="allow-scripts allow-same-origin allow-forms allow-popups"
-          class="iframe-content"
-          [class.hidden]="loading"
-          allowfullscreen
-          (load)="onIframeLoad()"
-          (error)="onIframeError()"
-        ></iframe>
+        @switch (framePolicy) {
+          @case ('sealed') {
+            <iframe
+              #frame
+              [src]="safeUrl"
+              [title]="frameTitle"
+              sandbox="allow-scripts"
+              class="iframe-content"
+              [class.hidden]="loading"
+              allowfullscreen
+              (load)="onIframeLoad()"
+              (error)="onIframeError()"
+            ></iframe>
+          }
+          @case ('sealed-popups') {
+            <iframe
+              #frame
+              [src]="safeUrl"
+              [title]="frameTitle"
+              sandbox="allow-scripts allow-popups"
+              class="iframe-content"
+              [class.hidden]="loading"
+              allowfullscreen
+              (load)="onIframeLoad()"
+              (error)="onIframeError()"
+            ></iframe>
+          }
+          @default {
+            <iframe
+              #frame
+              [src]="safeUrl"
+              [title]="frameTitle"
+              sandbox="allow-scripts allow-same-origin allow-forms allow-popups"
+              class="iframe-content"
+              [class.hidden]="loading"
+              allowfullscreen
+              (load)="onIframeLoad()"
+              (error)="onIframeError()"
+            ></iframe>
+          }
+        }
       }
     </div>
   `,
@@ -70,14 +152,34 @@ export interface Html5AppContent {
 })
 export class IframeRendererComponent implements OnChanges {
   @Input() node!: ContentNode;
+  /** The framed app asked to leave Focus (Escape, with nothing of its own open). */
+  @Output() readonly leaveFocus = new EventEmitter<void>();
+  /** The reader followed a link to another record inside the framed app. */
+  @Output() readonly openRecord = new EventEmitter<OpenRecordRequest>();
+
+  @ViewChild('frame') private readonly frame?: ElementRef<HTMLIFrameElement>;
 
   safeUrl: SafeResourceUrl | null = null;
   loading = true;
   errorMessage: string | null = null;
   fallbackUrl: string | null = null;
-  // Note: sandbox is static in template due to Angular security restrictions (NG0910)
+  framePolicy: FramePolicy = 'open';
+  frameTitle = DEFAULT_FRAME_TITLE;
 
+  private hostsApp = false;
   private readonly sanitizer = inject(DomSanitizer);
+  private readonly document = inject(DOCUMENT);
+
+  constructor() {
+    const win = this.document.defaultView;
+    if (!win || !isPlatformBrowser(inject(PLATFORM_ID))) return;
+    win.addEventListener('message', this.onFrameMessage);
+    win.addEventListener(THEME_CHANGED_EVENT, this.onThemeChanged);
+    inject(DestroyRef).onDestroy(() => {
+      win.removeEventListener('message', this.onFrameMessage);
+      win.removeEventListener(THEME_CHANGED_EVENT, this.onThemeChanged);
+    });
+  }
 
   ngOnChanges(changes: SimpleChanges): void {
     if (changes['node'] && this.node) {
@@ -89,11 +191,52 @@ export class IframeRendererComponent implements OnChanges {
 
   onIframeLoad(): void {
     this.loading = false;
+    this.sendTheme(this.document.documentElement.getAttribute('data-theme'));
   }
 
   onIframeError(): void {
     this.loading = false;
     this.errorMessage = 'Failed to load application';
+  }
+
+  private readonly onFrameMessage = (event: MessageEvent<unknown>): void => {
+    const app = this.frame?.nativeElement.contentWindow;
+    if (!app || event.source !== app) return;
+    const said = event.data as { type?: unknown; id?: unknown; section?: unknown } | null;
+    if (said?.type === 'elohim:escape') this.leaveFocus.emit();
+    if (said?.type !== 'elohim:open' || !this.hostsApp) return;
+    if (typeof said.id !== 'string' || !RECORD_ID.test(said.id)) return;
+    if (!this.document.defaultView?.navigator.userActivation?.isActive) return;
+    this.openRecord.emit({
+      id: said.id,
+      section: typeof said.section === 'string' ? said.section : null,
+    });
+  };
+
+  private readonly onThemeChanged = (event: Event): void => {
+    const changed = (event as CustomEvent<{ theme?: unknown }>).detail?.theme;
+    this.sendTheme(changed ?? this.document.documentElement.getAttribute('data-theme'));
+  };
+
+  /**
+   * Tell a hosted app which theme the page wears. A sealed frame has no origin
+   * to address, hence the '*'; the message says light or dark and nothing else.
+   */
+  private sendTheme(chosen: unknown): void {
+    if (!this.hostsApp) return;
+    const deviceIsDark =
+      this.document.defaultView?.matchMedia?.('(prefers-color-scheme: dark)').matches ?? false;
+    const ofDevice = deviceIsDark ? 'dark' : 'light';
+    const theme = chosen === 'light' || chosen === 'dark' ? chosen : ofDevice;
+    this.frame?.nativeElement.contentWindow?.postMessage({ type: 'elohim:theme', theme }, '*');
+  }
+
+  /** Read the record's declared policy; see {@link FramePolicy}. */
+  private policyFor(content: unknown): FramePolicy {
+    const declared = this.node.metadata?.securityPolicy?.sandbox;
+    if (!Array.isArray(declared) || declared.includes('allow-same-origin')) return 'open';
+    const asked = (content as { capabilities?: unknown } | null)?.capabilities;
+    return Array.isArray(asked) && asked.includes('popups') ? 'sealed-popups' : 'sealed';
   }
 
   private configureIframe(): void {
@@ -109,8 +252,13 @@ export class IframeRendererComponent implements OnChanges {
       }
     }
 
+    this.framePolicy = this.policyFor(content);
+    this.frameTitle = this.node.title || DEFAULT_FRAME_TITLE;
+    this.hostsApp = false;
+
     // HTML5 App mode: content is Html5AppContent object
     if (contentFormat === 'html5-app' && this.isHtml5AppContent(content)) {
+      this.hostsApp = true;
       const url = this.buildHtml5AppUrl(content);
       this.fallbackUrl = content.fallbackUrl ?? null;
       // Security: URL is constructed from trusted doorway endpoint + content metadata

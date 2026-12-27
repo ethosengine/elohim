@@ -2,7 +2,7 @@ import { Component, Input } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { EprHomeLegsComponent } from './epr-home-legs.component';
 import type { EprRelationship } from '../../models/epr-head.model';
@@ -136,7 +136,9 @@ describe('EprHomeLegsComponent', () => {
     fixture.detectChanges();
     const leg = q(fixture, 'epr-home-leg-holds')!;
     expect(leg.textContent).toContain('Held by only 1 household');
-    expect(leg.textContent).toContain('1 of 3 households this should live in');
+    // The headline says the count once; the squares are only its picture.
+    expect(leg.querySelector('.pips')?.getAttribute('aria-hidden')).toBe('true');
+    expect(leg.querySelector('.pips')?.textContent?.trim()).toBe('');
     expect(leg.textContent).toContain('Dowell Household');
     expect(leg.textContent).toContain('5 peers keep a copy');
     expect(leg.textContent).toContain('Invite a household to help hold these');
@@ -154,20 +156,56 @@ describe('EprHomeLegsComponent', () => {
     expect(q(fixture, 'epr-home-invite-household')).toBeNull();
   });
 
-  it('Who holds it: collapses to one line when asked and nothing is found', () => {
+  it('Who holds it: a failed reading claims nothing and asks for nothing', () => {
     fixture.componentRef.setInput('snapshot', null);
+    fixture.detectChanges();
+    const leg = q(fixture, 'epr-home-leg-holds')!;
+    expect(leg.textContent).toContain("Couldn't read who holds this from here.");
+    expect(leg.querySelectorAll('.pip').length).toBe(0);
+    expect(q(fixture, 'epr-home-invite-household')).toBeNull();
+  });
+
+  it('Who holds it: collapses to one line when asked and nothing is found', () => {
+    fixture.componentRef.setInput('snapshot', { contentId: 'x' });
     fixture.detectChanges();
     const leg = q(fixture, 'epr-home-leg-holds')!;
     expect(leg.textContent).toContain("We can't confirm this is backed up anywhere yet.");
     expect(leg.querySelectorAll('.pip').length).toBe(3);
   });
 
-  it('Where this lives: names related ids and tags them as not checked from here', () => {
+  it('Where this lives: names related records by title, marking one it could not find', () => {
     fixture.detectChanges();
     const leg = q(fixture, 'epr-home-leg-lives')!;
     expect(leg.textContent).toContain('Bidirectional trust');
-    expect(leg.textContent).toContain('not checked from here');
+    expect(leg.querySelector('.pill')).toBeNull();
+
+    fixture.componentRef.setInput(
+      'titles',
+      new Map([['concept-bidirectional-trust', 'Trust, Both Ways']])
+    );
+    fixture.detectChanges();
+    expect(leg.textContent).toContain('Trust, Both Ways');
+
+    fixture.componentRef.setInput('titles', new Map([['concept-bidirectional-trust', null]]));
+    fixture.detectChanges();
+    expect(leg.textContent).toContain('Bidirectional trust');
+    expect(leg.textContent).toContain('not found from here');
     expect(leg.querySelector('a[href="/epr/concept-bidirectional-trust"]')).not.toBeNull();
+  });
+
+  it('Where this lives: a name its graph leaves out may not be reachable, until one answer or the other', () => {
+    fixture.componentRef.setInput('unlistedNames', new Set(['concept-bidirectional-trust']));
+    fixture.detectChanges();
+    const leg = q(fixture, 'epr-home-leg-lives')!;
+    expect(leg.querySelector('.pill')?.textContent).toBe('may not be reachable from here');
+
+    fixture.componentRef.setInput('titles', new Map([['concept-bidirectional-trust', null]]));
+    fixture.detectChanges();
+    expect(leg.querySelector('.pill')?.textContent).toBe('not found from here');
+
+    fixture.componentRef.setInput('titles', new Map([['concept-bidirectional-trust', 'Found']]));
+    fixture.detectChanges();
+    expect(leg.querySelector('.pill')).toBeNull();
   });
 
   it('Where this lives: keeps the relationships panel wrapper test id', () => {
@@ -178,11 +216,93 @@ describe('EprHomeLegsComponent', () => {
     expect(q(fixture, 'viewer-relationships-panel')).not.toBeNull();
   });
 
-  it("How it's governed: one line when nothing is in question", () => {
+  it.each([
+    [undefined, 'Checking…'],
+    [null, "Couldn't read the challenges from here."],
+    [[], 'No challenges recorded here.'],
+  ])("How it's governed: challenges read as %s say so, and labels go unmentioned", (rows, line) => {
+    fixture.componentRef.setInput('challenges', rows);
     fixture.detectChanges();
-    expect(q(fixture, 'epr-home-leg-governed')?.textContent).toContain(
-      'No challenges, no labels. Nothing is in question.'
-    );
+    const said = q(fixture, 'epr-home-leg-governed')?.textContent;
+    expect(said).toContain(line);
+    expect(said).not.toMatch(/label|in question/i);
+    if (rows?.length !== 0) expect(said).not.toContain('No challenges');
+
+    (q(fixture, 'epr-home-fold-toggle-governed') as HTMLElement).click();
+    fixture.detectChanges();
+    const fold = q(fixture, 'epr-home-fold-governed')?.textContent ?? '';
+    expect(fold.includes("There may be some we can't show you.")).toBe(rows === null);
+    expect(fold.includes('Each challenge is listed here with its reasons.')).toBe(!!rows);
+  });
+
+  it.each([
+    ['live', 'verified on this doorway'],
+    ['dead', 'not found from this doorway'],
+    ['unverified', 'not yet verified on this doorway'],
+  ] as const)('Where it came from: a %s anchor reads as %s', (state, words) => {
+    fixture.componentRef.setInput('atom', { ...atom, dhtAnchorState: state });
+    fixture.detectChanges();
+    expect(q(fixture, 'epr-home-leg-from')?.textContent).toContain(words);
+    if (state === 'live') {
+      expect(q(fixture, 'epr-home-leg-from')?.textContent).not.toContain('not yet verified');
+    }
+  });
+
+  it('Where it came from: says when no steward is recorded, and when it could not tell', () => {
+    fixture.detectChanges();
+    const leg = q(fixture, 'epr-home-leg-from')!;
+    expect(leg.textContent).not.toContain('No steward is recorded yet.');
+    fixture.componentRef.setInput('stewards', []);
+    fixture.detectChanges();
+    expect(leg.textContent).toContain('No steward is recorded yet.');
+    fixture.componentRef.setInput('stewards', null);
+    fixture.detectChanges();
+    expect(leg.textContent).not.toContain('No steward is recorded yet.');
+    expect(leg.textContent).toContain("Couldn't read who looks after this from here.");
+  });
+
+  it('Where it came from: this version has a short address that copies whole', async () => {
+    const cid = 'bafkr4idez22xnaj2qzvh3cqw6r2zy4xx2bc47s3w6rbdfgafr7565p2n4y';
+    fixture.detectChanges();
+    expect(q(fixture, 'epr-home-version')).toBeNull();
+    fixture.componentRef.setInput('atom', { ...atom, blobCid: cid });
+    fixture.detectChanges();
+    const row = q(fixture, 'epr-home-version')!;
+    expect(row.textContent).toContain('This version');
+    expect(row.textContent).toContain('bafkr4idez22');
+    expect(row.textContent).not.toContain(cid);
+
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal('navigator', { clipboard: { writeText } });
+    await fixture.componentInstance.copyVersion();
+    fixture.detectChanges();
+    expect(writeText).toHaveBeenCalledWith(cid);
+    expect(row.querySelector('[role="status"]')?.textContent).toContain('Copied');
+
+    // Refused or absent: show the whole address, so it can still be selected.
+    writeText.mockRejectedValue(new Error('denied'));
+    await fixture.componentInstance.copyVersion();
+    fixture.detectChanges();
+    expect(row.textContent).toContain("Couldn't copy from here");
+    expect(row.textContent).toContain(cid);
+    vi.unstubAllGlobals();
+  });
+
+  it('Where it came from: an attestation says whether it is about this version or the page', () => {
+    const blobCid = 'bafkr4idez22xnaj2qzvh3cqw6r2zy4xx2bc47s3w6rbdfgafr7565p2n4y';
+    const row = { issuerCid: 'x', proofClass: 'witness', createdAt: '2026-08-01', revokedAt: null };
+    fixture.componentRef.setInput('atom', { ...atom, blobCid });
+    fixture.componentRef.setInput('openFold', { leg: 'from' });
+    fixture.componentRef.setInput('attestations', [
+      { ...row, id: 'a', title: 'Bytes', subjectCid: blobCid },
+      { ...row, id: 'b', title: 'Record', subjectCid: atom.id },
+      { ...row, id: 'c', title: 'Other', subjectCid: 'something-else' },
+    ]);
+    fixture.detectChanges();
+    const rows = fixture.nativeElement.querySelectorAll('[data-testid="epr-home-attestation"]');
+    expect(rows[0].textContent).toContain('about this version');
+    expect(rows[1].textContent).toContain('about the page');
+    expect(rows[2].textContent).not.toContain('about');
   });
 
   it('Where it came from: steward, source, anchor in words, dates, raw link', () => {
@@ -215,9 +335,7 @@ describe('EprHomeLegsComponent', () => {
       }),
     ]);
     fixture.detectChanges();
-    expect(q(fixture, 'epr-home-leg-governed')?.textContent).toContain(
-      'No challenges, no labels. Nothing is in question.'
-    );
+    expect(q(fixture, 'epr-home-leg-governed')?.textContent).toContain('No open challenges.');
   });
 
   it("How it's governed: a pending challenge renders its grounds", () => {
@@ -229,7 +347,7 @@ describe('EprHomeLegsComponent', () => {
       }),
     ]);
     fixture.detectChanges();
-    expect(q(fixture, 'epr-home-leg-governed')?.textContent).toContain('outdated_information');
+    expect(q(fixture, 'epr-home-leg-governed')?.textContent).toContain('outdated information');
   });
 
   it("How it's governed: Raise a concern is the gate trigger on the page, all four kinds", () => {
@@ -257,6 +375,9 @@ describe('EprHomeLegsComponent', () => {
     expect(q(fixture, 'epr-home-raise-concern')).toBeNull();
     expect(q(fixture, 'epr-home-raise-concern-signed-out')?.textContent).toContain(
       'Sign in to raise a concern.'
+    );
+    expect(q(fixture, 'epr-home-sign-in')?.getAttribute('href')).toBe(
+      '/identity/login?returnUrl=%2Fepr%2Fevolution-of-trust'
     );
   });
 
@@ -336,6 +457,39 @@ describe('EprHomeLegsComponent', () => {
     fixture.componentRef.setInput('openFold', { leg: 'holds' });
     fixture.detectChanges();
     expect(q(fixture, 'epr-home-fold-holds')).not.toBeNull();
+  });
+
+  it('arriving at a leg follows it while the page settles, until the reader moves', () => {
+    const watching = new Set<() => void>();
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(private readonly changed: () => void) {}
+        observe(): void {
+          watching.add(this.changed);
+        }
+        disconnect(): void {
+          watching.delete(this.changed);
+        }
+      }
+    );
+    const scroll = vi.fn();
+    const before = HTMLElement.prototype.scrollIntoView;
+    HTMLElement.prototype.scrollIntoView = scroll;
+    try {
+      fixture.componentRef.setInput('openFold', { leg: 'holds' });
+      fixture.detectChanges();
+      TestBed.tick();
+      expect(scroll).toHaveBeenCalledTimes(1);
+      watching.forEach(changed => changed());
+      expect(scroll).toHaveBeenCalledTimes(2);
+
+      window.dispatchEvent(new Event('wheel'));
+      expect(watching.size).toBe(0);
+    } finally {
+      HTMLElement.prototype.scrollIntoView = before;
+      vi.unstubAllGlobals();
+    }
   });
 
   it('Network detail: checking, then could-not-read, each one line', () => {
@@ -435,11 +589,35 @@ describe('EprHomeLegsComponent', () => {
         '[data-testid="epr-home-see-also-card"]'
       ) as NodeListOf<HTMLElement>
     );
-    expect(cards.map(c => c.getAttribute('data-inference'))).toEqual(['explicit', 'discovered']);
-    expect(cards[0].getAttribute('href')).toBe('/epr/iterated-games');
-    expect(cards[1].textContent).toContain('Reciprocity');
-    expect(cards[1].textContent).toContain('discovered');
-    expect(cards[0].textContent).not.toContain('discovered');
+    // First the record's own name for a neighbour, then the graph's.
+    expect(cards.map(c => c.getAttribute('data-inference'))).toEqual([
+      'explicit',
+      'explicit',
+      'discovered',
+    ]);
+    expect(cards[0].getAttribute('href')).toBe('/epr/concept-bidirectional-trust');
+    expect(cards[1].getAttribute('href')).toBe('/epr/iterated-games');
+    expect(cards[2].textContent).toContain('Reciprocity');
+    expect(cards[2].textContent).toContain('discovered');
+    expect(cards[1].textContent).not.toContain('discovered');
+  });
+
+  it('Where this lives: a neighbour the record already names is listed once', () => {
+    fixture.componentRef.setInput('openFold', { leg: 'lives' });
+    fixture.componentRef.setInput('seeAlso', [
+      {
+        id: 'rel-1',
+        targetId: 'concept-bidirectional-trust',
+        target: null,
+        relationshipType: 'RELATES_TO',
+        inferenceSource: 'explicit',
+      },
+    ]);
+    fixture.detectChanges();
+    const links = fixture.nativeElement.querySelectorAll(
+      '[data-testid="epr-home-see-also"] a[href="/epr/concept-bidirectional-trust"]'
+    );
+    expect(links.length).toBe(1);
   });
 
   it('Where this lives: See also collapses to one line when empty', () => {
@@ -522,6 +700,10 @@ describe('EprHomeLegsComponent', () => {
     fixture.componentRef.setInput('peersHolding', 0);
     fixture.detectChanges();
     expect(q(fixture, 'epr-home-leg-holds')?.textContent).not.toContain('peers keep a copy');
+
+    fixture.componentRef.setInput('peersHolding', 1);
+    fixture.detectChanges();
+    expect(q(fixture, 'epr-home-leg-holds')?.textContent).toContain('1 peer keeps a copy');
 
     fixture.componentRef.setInput('peersHolding', null);
     fixture.detectChanges();

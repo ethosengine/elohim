@@ -9,7 +9,8 @@
  * stored, straight off the RAW wire shape from `GET /db/content/{id}`.
  *
  * The richer typed-relation neighborhood (closure walk) is a LATER slice;
- * relatedNodeIds (a flat sibling list) is enough here.
+ * relatedNodeIds (a flat sibling list) is enough here. The storage view carries
+ * it inside `metadata`; a top-level list wins where one is served.
  *
  * Thin UI wrapper: the component shapes how the atom is SHOWN. It computes no
  * domain truth — identity (CID/anchor), reach grade, and validation status are
@@ -17,12 +18,13 @@
  */
 
 import { CommonModule } from '@angular/common';
-import { ChangeDetectionStrategy, Component, computed, inject } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, effect, inject } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, RouterModule } from '@angular/router';
 
 import { catchError, map, of } from 'rxjs';
 
+import { SeoService } from '../../../services/seo.service';
 import { StorageClientService } from '../../services/storage-client.service';
 
 // ── View model ──────────────────────────────────────────────────────────────
@@ -42,6 +44,7 @@ import { StorageClientService } from '../../services/storage-client.service';
 
 interface RawNode {
   id: string;
+  title: string;
   contentType: string;
   contentFormat: string;
   blobCid: string | null;
@@ -70,14 +73,16 @@ type LoadState =
 // ── Wire → view-model projection (read-as-delivered, no reshape) ─────────────
 
 function toRawNode(raw: Record<string, unknown>): RawNode {
-  const related = raw['relatedNodeIds'];
+  const metadata = (raw['metadata'] as Record<string, unknown> | null) ?? null;
+  const related = raw['relatedNodeIds'] ?? metadata?.['relatedNodeIds'];
   return {
     id: String(raw['id'] ?? ''),
+    title: String(raw['title'] ?? ''),
     contentType: String(raw['contentType'] ?? ''),
     contentFormat: String(raw['contentFormat'] ?? ''),
     blobCid: (raw['blobCid'] as string | null) ?? null,
     contentSizeBytes: (raw['contentSizeBytes'] as number | null) ?? null,
-    metadata: (raw['metadata'] as Record<string, unknown> | null) ?? null,
+    metadata,
     reach: (raw['reach'] as string | null) ?? null,
     validationStatus: (raw['validationStatus'] as string | null) ?? null,
     createdBy: (raw['createdBy'] as string | null) ?? null,
@@ -107,6 +112,7 @@ function metaEntries(metadata: Record<string, unknown> | null): MetaEntry[] {
 export class EprRawNodeComponent {
   private readonly route = inject(ActivatedRoute);
   private readonly storage = inject(StorageClientService);
+  private readonly seo = inject(SeoService);
 
   /**
    * The requested EPR address/slug from the route. Read from the SNAPSHOT (not
@@ -137,6 +143,22 @@ export class EprRawNodeComponent {
     return s.status === 'loaded' ? s.node : null;
   });
   readonly metadata = computed<MetaEntry[]>(() => metaEntries(this.node()?.metadata ?? null));
+
+  /** The author the record declares about itself: a claim in it, not its signer. */
+  readonly author = computed(() => {
+    const author = this.node()?.metadata?.['author'];
+    return typeof author === 'string' && author ? author : null;
+  });
+  /** An app's bytes are a zip of its files. */
+  readonly isApp = computed(() => this.node()?.contentFormat === 'html5-app');
+
+  constructor() {
+    effect(() => {
+      const s = this.state();
+      if (s.status === 'loaded') this.seo.setTitle(`Raw node: ${s.node.title || s.node.id}`);
+      if (s.status === 'not-found') this.seo.setTitle('Out of reach');
+    });
+  }
 
   /** Plain href to the canonical blob path (same-origin, served by storage/doorway). */
   blobHref(hash: string): string {

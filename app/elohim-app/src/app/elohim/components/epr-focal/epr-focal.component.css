@@ -1,9 +1,14 @@
+/* Around a framed app the page sets --app-frame-*, so waiting takes the same room as the frame. */
 .epr-focal__loading {
+  box-sizing: border-box;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  min-height: 60vh;
+  height: var(--app-frame-height, auto);
+  aspect-ratio: var(--app-frame-aspect, auto);
+  min-height: var(--app-frame-min-height, 60vh);
+  max-height: var(--app-frame-max-height, none);
   text-align: center;
   color: var(--text-secondary, var(--lamad-text-secondary));
 }

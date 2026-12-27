@@ -3,7 +3,7 @@
  * Pins: slug → load → nodeLoaded; null → notFound; error → failed; a registered
  * renderer is created with the node as input; no renderer → format fallback.
  */
-import { Component, input } from '@angular/core';
+import { Component, EventEmitter, Output, input } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { of, Subject, throwError } from 'rxjs';
 import { describe, expect, it, vi, beforeEach } from 'vitest';
@@ -13,6 +13,13 @@ import { RendererRegistryService } from '@app/lamad/renderers/renderer-registry.
 
 import { ContentBackendService } from '../../services/content.service';
 import { EprFocalComponent } from './epr-focal.component';
+
+@Component({ selector: 'app-test-frame-renderer', template: '' })
+class TestFrameRendererComponent {
+  readonly node = input<unknown>();
+  @Output() readonly leaveFocus = new EventEmitter<void>();
+  @Output() readonly openRecord = new EventEmitter<{ id: string; section: string | null }>();
+}
 
 @Component({ selector: 'app-test-markdown-renderer', template: '<p class="rendered">rendered</p>' })
 class TestMarkdownRendererComponent {
@@ -138,5 +145,22 @@ describe('EprFocalComponent', () => {
     fixture.detectChanges();
     expect(fixture.nativeElement.querySelector('.fallback-content')).toBeNull();
     expect(fixture.nativeElement.querySelector('.rendered')?.textContent).toBe('rendered');
+  });
+
+  it('passes on a framed app’s wish to leave Focus or open a record', () => {
+    registrySpy.getRenderer.mockReturnValue(TestFrameRendererComponent);
+    const left = vi.fn();
+    fixture.componentInstance.leaveFocus.subscribe(left);
+    setSlug('gallery');
+    fixture.detectChanges();
+    const renderer = fixture.debugElement.query(
+      el => el.componentInstance instanceof TestFrameRendererComponent
+    ).componentInstance as TestFrameRendererComponent;
+    renderer.leaveFocus.emit();
+    expect(left).toHaveBeenCalledTimes(1);
+    const opened = vi.fn();
+    fixture.componentInstance.openRecord.subscribe(opened);
+    renderer.openRecord.emit({ id: 'manifesto', section: null });
+    expect(opened).toHaveBeenCalledWith({ id: 'manifesto', section: null });
   });
 });
