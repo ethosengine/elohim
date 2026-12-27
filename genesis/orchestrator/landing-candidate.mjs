@@ -41,6 +41,16 @@ import { gitEnv } from './suite-inventory.mjs';
 
 const OID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const line = text => String(text ?? '').trim().split('\n').filter(Boolean).slice(-2).join(' | ').slice(0, 400);
+const quoted = text => JSON.stringify(line(text)).replace(/[\p{C}\p{Zl}\p{Zp}]/gu, ch => `\\u{${ch.codePointAt(0).toString(16)}}`);
+
+function report(command, result, oid) {
+  const fields = [command, `status=${result.status}`];
+  if (oid) fields.push(`oid=${OID.test(oid) ? oid : 'invalid'}`);
+  if (result.signal) fields.push(`signal=${result.signal}`);
+  if (result.error) fields.push(`error=${quoted(result.error.message)}`);
+  if (result.stderr) fields.push(`stderr=${quoted(result.stderr)}`);
+  return fields.join(' ');
+}
 
 export const forgeRef = candidate => `refs/heads/self/landing-${candidate}`;
 export const heldRef = candidate => `refs/landing/candidate/${candidate}`;
@@ -57,7 +67,9 @@ export function carryCandidate({ act, root, remote, predecessor, candidate, file
   const ref = forgeRef(candidate);
   if (!byFile) base.ref = ref;
 
-  const commitAt = name => { const r = run(['rev-parse', '--verify', `${name}^{commit}`]); return r.status === 0 ? r.stdout.trim() : null; };
+  const readCommit = name => run(['rev-parse', '--verify', `${name}^{commit}`]);
+  const commitOf = r => r.status === 0 ? r.stdout.trim() : null;
+  const commitAt = name => commitOf(readCommit(name));
   /** Why the candidate, held here, is not a landing on the predecessor, or null. */
   const unfit = () => {
     if (commitAt(predecessor) !== predecessor) return 'this repository does not hold the predecessor';
@@ -95,6 +107,13 @@ export function carryCandidate({ act, root, remote, predecessor, candidate, file
   }
 
   const held = heldRef(candidate);
+  // The held ref decides even when the transfer and its read-back disagree.
+  const checkArrival = fetch => {
+    const read = readCommit(held);
+    const oid = commitOf(read);
+    if (oid !== candidate) return stop(`the candidate did not arrive: ${report('fetch', fetch)} | ${report('rev-parse', read, oid)}`);
+    return null;
+  };
   // brit has no bundle verb.
   const bundle = (...args) => spawnSync('git', args, { cwd: root, encoding: 'utf8', timeout: 600_000, env: gitEnv() });
   // Writing to a link would move the branch it leads to.
@@ -116,7 +135,8 @@ export function carryCandidate({ act, root, remote, predecessor, candidate, file
     if (listed.status !== 0) return stop(`the file is not a bundle that can be read: ${failure(listed)}`);
     if (listed.stdout.trim() !== `${candidate} ${held}`) return stop('the bundle does not carry this candidate, and it alone');
     const read = bundle('-c', 'fetch.fsckObjects=true', 'fetch', '--quiet', '--no-tags', '--no-write-fetch-head', resolve(file), `${held}:${held}`);
-    if (commitAt(held) !== candidate) return stop(`the candidate did not arrive: ${failure(read)}`);
+    const refused = checkArrival(read);
+    if (refused) return refused;
   }
   if (act === 'held' && commitAt(held) !== candidate) return stop('it is not held here: unpack reads it from a file');
   if (act === 'take' && commitAt(held) !== candidate) {
@@ -126,7 +146,8 @@ export function carryCandidate({ act, root, remote, predecessor, candidate, file
     if (there.tip !== candidate) return stop(elsewhere(there.tip));
     // By its id, not by the branch: a branch that moves after it was read cannot bring another commit.
     const fetched = run(['fetch', remote, `${candidate}:${held}`]);
-    if (commitAt(held) !== candidate) return stop(`the candidate did not arrive: ${fetched.error?.message ?? line(fetched.stderr)}`);
+    const refused = checkArrival(fetched);
+    if (refused) return refused;
   }
   const why = unfit();
   return why ? stop(why) : { ...base, held, state: 'here' };

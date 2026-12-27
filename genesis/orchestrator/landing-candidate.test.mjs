@@ -42,6 +42,46 @@ test('a candidate is published once, taken and held, and no branch of either dev
   assert.equal(git(['show', `${heldRef(C)}:a`], { cwd: there }).trim(), '3');
 });
 
+test('a stopped take reports the fetch and the held ref read separately, without retrying', t => {
+  const { B, C, there, go } = world(t);
+  assert.equal(go('put').state, 'published');
+  const real = britRunner(there);
+  for (const read of [
+    { status: null, signal: 'SIGTERM', error: new Error('interrupted'), stderr: 'read failed' },
+    { status: 0, stdout: B },
+  ]) {
+    let reads = 0, fetches = 0;
+    const run = args => {
+      if (args[0] === 'fetch') {
+        fetches++;
+        return { status: 0, stderr: '\x1b[2K\rno negotiation was necessary' };
+      }
+      if (args[0] === 'rev-parse' && ++reads === 2) return read;
+      return real(args);
+    };
+    const result = go('take', { run });
+    assert.deepEqual([result.state, reads, fetches], ['stopped', 2, 1]);
+    assert.match(result.why, /fetch status=0.*no negotiation was necessary.*rev-parse/);
+    assert.doesNotMatch(result.why, /[\x1b\r\n]/);
+    if (read.signal) assert.match(result.why, /rev-parse status=null signal=SIGTERM.*interrupted.*read failed/);
+    else assert.ok(result.why.includes(`rev-parse status=0 oid=${B}`));
+  }
+});
+
+test('the held commit still decides when the fetch ends badly after writing it', t => {
+  const { C, there, go } = world(t);
+  assert.equal(go('put').state, 'published');
+  const real = britRunner(there);
+  const run = args => {
+    const result = real(args);
+    if (args[0] !== 'fetch') return result;
+    assert.equal(result.status, 0, result.stderr);
+    return { ...result, status: 1, stderr: 'late fetch error' };
+  };
+  const result = go('take', { run });
+  assert.deepEqual([result.state, result.held], ['here', heldRef(C)]);
+});
+
 test('a candidate that is held is read again without the forge', t => {
   const { C, there, go } = world(t);
   go('put');
@@ -111,7 +151,7 @@ test('a bundle of another commit, a damaged one and one whose predecessor is not
   assert.equal(go('pack', { file: other, candidate: S }).state, 'packed');
   assert.match(go('unpack', { file: other }).why, /does not carry this candidate/);
   writeFileSync(damaged, `# v2 git bundle\n-${A} \n${C} ${heldRef(C)}\n\nPACK is not here`);
-  assert.match(go('unpack', { file: damaged }).why, /did not arrive/);
+  assert.match(go('unpack', { file: damaged }).why, /did not arrive: fetch status=[1-9].*rev-parse status=/);
   assert.match(go('unpack', { file: join(dir, 'absent') }).why, /cannot be read|can be read/);
   assert.equal(go('pack', { file: ahead, predecessor: B }).state, 'packed');
   assert.match(go('unpack', { file: ahead, predecessor: B }).why, /did not arrive/);
