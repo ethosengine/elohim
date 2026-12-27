@@ -171,14 +171,25 @@ for the same commit and tip and for `refs/heads/dev`, later than the push's last
 whatever its row lacks. A push without that row does not count, and neither does one from before the second ask existed.
 A gate that was refused under the step `range` keeps its whole push from counting, and so do gates that do not all name
 one whole range (`T`, `b`, `c`): a fetch between two gates may hide from the second one the range that the first one
-saw. An admission must also name the commit of its row, the reader and the reader's source. A fence row that is damaged
+saw. An admission must also name the commit of its row, the reader and the reader's source.
+
+Every admission of the push must have been compared with a paid run of its own gate that came out green. One that was
+reused or skipped is not tested, and then the push does not count, whatever its other gates did. A green on other bytes
+than the key names is no comparison either, and the row reads `skipped`: a suite reports the bytes it tested, and for
+every admitted gate the runner looks after the run whether HEAD or a declared input changed. An edit that was made and
+taken back is seen in a suite only. A red under an admission makes the push `different`, whatever its bytes.
+
+A fence row that is damaged
 (a field that is there twice, is empty or is not encoded as the writer encodes it), or whose answer or result is an
 unknown word, is a gate that was not read.
 
 The station asks for landings on `dev`: only the push that landed its commit counts, and each commit counts once. The
 hook makes one id for each of its runs and never takes one from its caller. The ledger rows of the push carry it, and
 the landing agent writes it to the landing log on a line before the settle line, as `push <id> landed <commit>`.
-It is not a field of the settle line, because a reader matches that line from end to end. A line of another worktree may
+The shadow compares with the `dev` of the remote named `origin`. For a push to another remote, or to the same one by its
+address, the line ends in ` elsewhere`, and the landing does not count. If the report names it, it says `on dev of a
+remote not named origin`.
+The id is not a field of the settle line, because a reader matches that line from end to end. A line of another worktree may
 stand between the two, so a landing is credited to the nearest id before it that names its commit. Each id is taken once,
 and no time is compared. A settle line without an id is nobody's. That is one from an older hook, or from `landing-dev.mjs`, which writes the line for a push whose session holds the lane itself. So a landing in a
 lane held by hand does not count. A run that holds the same leg twice is two pushes under one id, and never counts.

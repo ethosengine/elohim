@@ -807,6 +807,44 @@ test('read-shadow ledger records the whole span from ledger read to append', () 
   assert.equal(appended, '7\n');
 });
 
+test('a shadow\'s budget ends a program that ignores a polite stop', () => {
+  const budget = readShadowPushBudget({ GATE_READ_SHADOW: 'on', GATE_READ_SHADOW_BUDGET_MS: '500' }, () => process.hrtime.bigint());
+  budget.begin();
+  const started = performance.now();
+  assert.throws(() => budget.spawn(spawnSync, 'fence-scope', 'bash', ['-c', "trap '' TERM; sleep 4; sleep 4"]), /budget 500 ms exhausted/);
+  assert.ok(performance.now() - started < 3000);
+});
+
+test('a status under a shadow\'s budget holds no index.lock that its end could leave', () => {
+  const root = mkdtempSync(resolve(tmpdir(), 'shadow-index-lock-'));
+  try {
+    const git = (cwd, ...args) => {
+      const said = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.test', '-c', 'core.hooksPath=/dev/null', ...args], { cwd, encoding: 'utf8' });
+      assert.equal(said.status, 0, said.stderr);
+    };
+    // Git asks the nested repository, whose monitor runs, while the outer status holds its lock.
+    const nested = join(root, 'nested');
+    const seen = join(root, '.git/seen');
+    const monitor = join(root, '.git/monitor');
+    git(root, 'init', '-q');
+    git(root, 'init', '-q', nested);
+    git(nested, 'commit', '-q', '--allow-empty', '-m', 'a');
+    git(root, 'add', 'nested');
+    writeFileSync(monitor, `#!/bin/sh\n[ -e '${root}/.git/index.lock' ] && echo locked >>'${seen}' || echo free >>'${seen}'\nexit 1\n`);
+    chmodSync(monitor, 0o755);
+    git(nested, 'config', 'core.fsmonitor', monitor);
+    const budget = readShadowPushBudget({ GATE_READ_SHADOW: 'on', GATE_READ_SHADOW_BUDGET_MS: '60000' }, () => process.hrtime.bigint());
+    budget.begin();
+    for (const options of [{}, { env: { ...process.env, KEPT: 'yes' } }]) {
+      assert.equal(budget.spawn(spawnSync, 'crate context', 'git', ['status', '--porcelain'], { cwd: root, ...options }).status, 0);
+    }
+    assert.deepEqual([...new Set(readFileSync(seen, 'utf8').trim().split('\n'))], ['free']);
+    assert.equal(budget.spawn(spawnSync, 'x', 'sh', ['-c', 'echo $KEPT'], { env: { ...process.env, KEPT: 'yes' }, encoding: 'utf8' }).stdout, 'yes\n');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('read-shadow knob off performs no ledger I/O', () => {
   let ledgerReads = 0;
   let ledgerWrites = 0;
@@ -3284,7 +3322,7 @@ test('ark CLI and workspace lock are eprfs gate-owned inputs, not pipeline dispa
 // ── GATE_GRADE (gate-grade.mjs): the Attest-grade shadow ─────────────────────────────────────
 // One fixture gate driven through runProject with every subprocess stood in, so each test reads
 // the calls the runner really made: evidence arguments, cycle arguments, recorded seconds.
-function gradeFixture(t, { sources = ['fixture/**'], cargo = null, name = 'fixture' } = {}) {
+function gradeFixture(t, { sources = ['fixture/**'], cargo = null, name = 'fixture', suite = null } = {}) {
   const root = mkdtempSync(resolve(tmpdir(), 'gate-grade-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   mkdirSync(resolve(root, 'fixture'), { recursive: true });
@@ -3305,7 +3343,14 @@ function gradeFixture(t, { sources = ['fixture/**'], cargo = null, name = 'fixtu
     run: { kind: 'just', recipe: 'gate', ...(cargo ? { cargo } : {}) },
   };
   const self = 'a'.repeat(64);
-  const current = 'a'.repeat(40);
+  let current = 'a'.repeat(40);
+  // A suite's inventory is read from a real repository.
+  if (suite) {
+    writeFileSync(resolve(root, 'genesis/orchestrator/suite-reads.json'), suite);
+    const git = (...args) => spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.test', ...args], { cwd: root, encoding: 'utf8' });
+    for (const args of [['init', '-q'], ['add', 'genesis'], ['commit', '-qm', 'fixture']]) assert.equal(git(...args).status, 0);
+    current = git('rev-parse', 'HEAD').stdout.trim();
+  }
   const base = 'b'.repeat(40);
   const sibling = 'did:key:z6MkpZRhMwSiblingDeviceKeyOfTheSteward0001';
   const outputCid = [0x12, 0x20, ...Array(32).fill(7)];
@@ -3415,6 +3460,7 @@ function gradeFixture(t, { sources = ['fixture/**'], cargo = null, name = 'fixtu
         if (args[1] === `${base}:${BOOTSTRAP_DECLARATION}`) {
           return ok(readFileSync(resolve(ROOT, BOOTSTRAP_DECLARATION), 'utf8'));
         }
+        if (suite && args[1].endsWith(':genesis/orchestrator/suite-reads.json')) return ok(suite);
         return ok(JSON.stringify({ steps: { build: { inputs: { sources } } } }));
       }
       if (command === 'git' && args[0] === 'ls-tree' && args.at(-1) === FENCE_SCOPE_TABLE) return ok(`100644 blob ${tableBlob}\t${FENCE_SCOPE_TABLE}\0`);
@@ -3933,6 +3979,42 @@ test('what a fence shadow reads, cuts or spends is not there for the live reads 
   }
   clearRecipeKeyCache();
   resetRecipeSelectBudget();
+});
+
+test('a green on other bytes than the key names is no match, and a red is said all the same', t => {
+  const scenes = name => {
+    const { run, root, current, base, handed } = gradeFixture(t, name === 'orchestrator' ? { name, suite: '{"groups":[]}' } : { name });
+    mkdirSync(resolve(root, 'bfixture'));
+    const reader = resolve(root, 'bfixture/epr');
+    writeFileSync(resolve(root, 'current.json'), JSON.stringify({ cid: 'bfixture' }));
+    writeFileSync(reader, '', { mode: 0o755 });
+    writeFileSync(resolve(root, 'bfixture/record.json'), JSON.stringify({ cid: 'bfixture', tool: 'epr', sourceCommit: base, treeClean: true }));
+    const refs = `refs/heads/dev ${current} ${base}`;
+    return more => {
+      const result = run({ grade: 'off', evidence: 'reuse', fence: 'shadow', siblings: [{ success: true }], changed: ['genesis/orchestrator/suite-reads.json'],
+        env: { EPR_STORE: root, EPR_BIN: reader, GATE_PUSH_REFS: refs, GATE_FENCE_REFS: refs, ...handed('bfixture') },
+        fenceInventoryAt: () => ({ programs: { paths: [], digest: 'same', lookupInventory: true, unresolved: [], unavailable: false },
+          bootstrap: { paths: [], digest: 'certified', unresolved: [], unavailable: false } }), ...more });
+      const [row] = result.rows.filter(({ step }) => step.startsWith(`${name}:fence-scope:proposed-admit:`));
+      assert.ok(row, result.output);
+      return [result.status, row.outcome, row.status, /fence comparison: (\w+)/.exec(result.output)[1]];
+    };
+  };
+  const plain = scenes('fixture');
+  const edited = { status: ' M fixture/test.rs\n' };
+  assert.deepEqual(plain({}), [0, 'ran', 'green', 'match']);
+  assert.deepEqual(plain({ afterRun: edited }), [0, 'skipped', 'none', 'unpaid']);
+  assert.deepEqual(plain({ afterRun: { head: 'c'.repeat(40) } }), [0, 'skipped', 'none', 'unpaid']);
+  assert.deepEqual(plain({ afterRun: edited, gateExit: 1 }), [1, 'ran', 'red', 'different']);
+  // A suite says itself which bytes it tested. An edit that is taken back is seen by nothing else.
+  const suite = scenes('orchestrator');
+  const reports = bytes => ({ onSpawn: (command, _args, { env }) => {
+    if (command !== 'bash') return;
+    const [commit, inventory, packages, node] = env.GATE_SUITE_EXPECT.split(':');
+    writeFileSync(resolve(env.GATE_SUITE_RESULT, 'result.json'), JSON.stringify({ verdict: 'pass', full: true, bytes, commit, inventory, packages, node }));
+  } });
+  assert.deepEqual(suite(reports('key')), [0, 'ran', 'green', 'match']);
+  assert.deepEqual(suite(reports('other')), [0, 'skipped', 'none', 'unpaid']);
 });
 
 test('a fence reading already made is recorded when the gate ends with no verdict, and a lost append is said', t => {

@@ -1223,7 +1223,10 @@ function crateShadowBudget(env, clock, initialSpent = 0) {
       const left = remaining(phase);
       // spawnSync rejects a fractional timeout; a whole millisecond, at least 1, is always valid.
       const timeout = Math.max(1, Math.floor(Math.min(options.timeout ?? Infinity, left)));
-      const result = run(command, args, { ...options, timeout });
+      // A program that ignores a polite stop would hold spawnSync, and the push, past the budget.
+      // Ended that way, git leaves the index.lock it holds, so here it takes none that it can do without.
+      const env = { ...(options.env ?? process.env), GIT_OPTIONAL_LOCKS: '0' };
+      const result = run(command, args, { ...options, env, timeout, killSignal: 'SIGKILL' });
       remaining(phase);
       return result;
     },
@@ -3447,7 +3450,11 @@ export function runProject(project, printOnly, namesOnly, {
   } : {}) });
   const completed = complete(status, 'ran', executionSeconds);
   runReadShadow('ran', status === 0 ? 'green' : 'red');
-  if (answer?.unanswered) withoutVerdict();
+  // A green on other bytes than the key names is no match for an admission. A suite says so in its result; an
+  // edit during any gate's run is found as for its signed note. A red is said whatever its bytes.
+  const unlike = status === 0 && fenceScopeReading?.result.answer === 'proposed-admit' && (!suiteCheck.record
+    || changedDuringRun(project, evidence, { root, commit: gateCommit, head: revParse('HEAD'), spawn }));
+  if (answer?.unanswered || unlike) withoutVerdict();
   else recordFenceScope('ran', status === 0 ? 'green' : 'red');
   runGrade('ran', status === 0 ? 'green' : 'red', `ran ${status === 0 ? 'green' : 'red'}`);
   runNarrow();

@@ -180,26 +180,29 @@ function pushCounts(gates, changed, asked, repeated) {
   // The first answer is from before the gates; a judge file may have changed while they ran.
   if (!asked) return no('no second native ask confirms its answers');
   if (!asked.ok) return no(`the second native ask does not confirm its answers (${asked.outcome}: ${asked.why})`);
-  if (!admitted.some(gate => gate.outcome === 'ran' && gate.status === 'green')) return no('no admission was compared with a paid run');
+  const unpaid = admitted.find(gate => gate.outcome !== 'ran');
+  if (unpaid) return no(`the admission of ${unpaid.gate} was not compared with a paid run`);
   return { counts: 'yes', why: 'every gate was read, the native answer held and the commit landed' };
 }
 
 /**
  * The landings of this device: `[{ at, commit, branch, run }]` from .git/landing/settle.log. The hook writes the id of its
  * push on a line of its own before the settle line, and another worktree's line may stand between them. So a landing
- * takes the nearest id before it that names its commit, and each id is taken once. `run` is null without one, for a
- * line from landing-dev.mjs or an older hook, and such a landing is no push's.
+ * takes the nearest id before it that names its commit, and each id is taken once. `run` is null without one, for a line
+ * from landing-dev.mjs or an older hook, and such a landing is no push's. A push to another remote than `origin` says
+ * `elsewhere`: its `branch` then says so too, and is neither dev nor main.
  */
 export function landings(text) {
   const named = [];
   const found = [];
   for (const line of text.split('\n')) {
-    const [, run, pushed] = /^push (\S+) landed (\S+)$/.exec(line) ?? [];
-    if (run) named.push({ run, commit: pushed });
+    const [, run, pushed, elsewhere] = /^push (\S+) landed (\S+)( elsewhere)?$/.exec(line) ?? [];
+    if (run) named.push({ run, commit: pushed, elsewhere });
     const [, at, commit, branch] = /^(\S+) settle ([0-9a-f]{40}|[0-9a-f]{64}) landed (dev|main)=/.exec(line) ?? [];
     if (!at) continue;
     const place = named.findLastIndex(push => push.commit === commit);
-    found.push({ at, commit, branch, run: place < 0 ? null : named.splice(place, 1)[0].run });
+    const push = place < 0 ? null : named.splice(place, 1)[0];
+    found.push({ at, commit, branch: push?.elsewhere ? `${branch} of a remote not named origin` : branch, run: push?.run ?? null });
   }
   return found;
 }
@@ -233,7 +236,7 @@ export function governedRange({ root, spawn = spawnSync }) {
   return (tip, commit) => {
     const read = (...args) => {
       const said = spawn('git', args, { cwd: root, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 });
-      return said.status === 0 ? said.stdout : null;
+      return said.status === 0 && !said.error ? said.stdout : null;
     };
     const base = read('merge-base', tip, commit)?.trim();
     const diff = base && read('diff', '--raw', '--no-abbrev', '--no-renames', '--ignore-submodules=none', '-z', base, commit);
