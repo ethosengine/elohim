@@ -1,7 +1,7 @@
 ---
 epr-stations-version: 1
 habit: root-held-by-network
-version: 6
+version: 7
 ---
 
 - **Issuer-is-author** — the network refuses a record or a vote whose named issuer or voter is not its author
@@ -31,3 +31,9 @@ version: 6
   After: Rules-on-the-network, Recovery-share
 
   Verify: the stories root-secured-at-first-contact and identity-key-lineage-recovery pass on the household mesh, with every step wired.
+
+- **Graduation-recorded** — a graduation that the witnesses signed is recorded on a running network, and only where the network's own rules protect it
+
+  After: Rules-on-the-network
+
+  Verify: with fixture people on a throwaway network that has the rules: the signed graduation becomes one record at the reach it names, every peer reads it, and one signed by too few witnesses is refused by a second peer; the place where a space keeps its witness policy is decided and read.

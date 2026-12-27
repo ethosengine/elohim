@@ -27,3 +27,7 @@ DELTA 2026-12-26 (born unwired). The steward ruled on 2026-12-23 that an identit
 value held by the network not "a device" alone", and on 2026-12-26 that the network's half of station F6
 of `build-earns-reach-by-attestation` belongs here. The two stories named above were written in July and
 October and no habit named them. Neither runs yet, so nothing observes this habit.
+
+DELTA 2026-12-27 (status unchanged). One station came from F6 of `build-earns-reach-by-attestation`:
+Graduation-recorded, after Rules-on-the-network. Today `graduate_derivation` refuses on every network,
+because no place is decided for a space's witness policy. Its checks and the entry it would write have tests.

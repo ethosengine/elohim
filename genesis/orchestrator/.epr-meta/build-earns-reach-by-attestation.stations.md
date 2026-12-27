@@ -1,7 +1,7 @@
 ---
 epr-stations-version: 1
 habit: build-earns-reach-by-attestation
-version: 9
+version: 10
 ---
 
 - **F6-standing** — the standing record and council roster are redrafted as a Claude-ruled integrity design
@@ -10,7 +10,7 @@ version: 9
 
   After: F6-signer-read
 
-  Verify: the one-human adversarial test yields k = 1; then one full graduation with fixture people, on a throwaway network that has the rules of root-held-by-network/Issuer-is-author and root-held-by-network/Identity-checked.
+  Verify: the one-human adversarial test yields k = 1; then one full graduation with fixture people between three devices: one proposes, two others each judge the proposal again with their own run and sign it, the first puts it together, and a witness whose evidence differs refuses. The coordinator's checks and the entry it would write, and the projector, are shown on the same passing case in their own tests. No network records it, and the coordinator's own function still refuses on each one: that is root-held-by-network/Graduation-recorded.
 
 - **F6-k1** — one human with two devices and an agent counts as one voice wherever attestations are counted toward reach
 

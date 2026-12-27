@@ -620,6 +620,11 @@ check went to the habit `root-held-by-network` (`elohim/holochain/.epr-meta/`), 
 Rules-on-the-network, and Recovery-share, which was F6-recovery-after here. F6 needs the first two built, on a throwaway
 network. It does not wait for the crossing that brings them to the real one.
 
+State, 2026-12-27: the steward closes F6 on a working graduation between peers with fixture people. The people and the
+evidence are the test's own; the devices and their separate runs are real. Recording such a graduation on a running
+network needs the network's rules and a decided place for a space's witness policy, so it is its own station,
+`root-held-by-network/Graduation-recorded`. This replaces the sentence above that F6 needs two of those rules.
+
 One station stands beside it since 2026-12-22. It needs no DNA change and comes before F6.
 
 - [x] **F6-signer-read** — the key that signed a build record is read as one device's, as claimed by more than one, or as nobody's (serves build-earns-reach-by-attestation)

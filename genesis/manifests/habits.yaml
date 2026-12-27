@@ -2095,13 +2095,12 @@ habits:
     active: false
     checks: []
     evidence: >
-      DELTA 2026-12-26 (born unwired). The steward ruled on 2026-12-23 that an identity root is "a protected
-      value held by the network not "a device" alone", and on 2026-12-26 that the network's half of station F6
-      of `build-earns-reach-by-attestation` belongs here. The two stories named above were written in July and
-      October and no habit named them. Neither runs yet, so nothing observes this habit.
-    evidence-fingerprint: sha256:603986f9e8802fdf
-    evidence-bytes: 395
-    evidence-entries: 1
+      DELTA 2026-12-27 (status unchanged). One station came from F6 of `build-earns-reach-by-attestation`:
+      Graduation-recorded, after Rules-on-the-network. Today `graduate_derivation` refuses on every network,
+      because no place is decided for a space's witness policy. Its checks and the entry it would write have tests.
+    evidence-fingerprint: sha256:96b736fb1dd0efbd
+    evidence-bytes: 710
+    evidence-entries: 2
     first_move: >
       Issuer-is-author and Identity-checked, on the branch for the next network crossing, each shown by a test
       that writes past the coordinator and is refused by another peer.
@@ -2640,10 +2639,11 @@ habits:
     active: false
     checks: []
     evidence: >
-      DELTA 2026-12-27 (status unchanged) — In 12 throwaway runs, mock Berth replaced the lease at renewal after the phase marker. Loss during judgment stopped both refs at A. Loss during the move left C local and the forge at A without invoking the push hook.
-    evidence-fingerprint: sha256:7938663b8a78c4b1
-    evidence-bytes: 18209
-    evidence-entries: 40
+      DELTA 2026-12-27 (status unchanged). The steward closes station F6 on a working graduation between peers with fixture
+      people. Recording one on a running network is now the station `root-held-by-network/Graduation-recorded`.
+    evidence-fingerprint: sha256:12fb2b2138d4cfaf
+    evidence-bytes: 18434
+    evidence-entries: 41
     first_move: >-
       Two things are observable before a second principal exists. First, the standing read: redraft
       the standing record and council roster (station F6-standing) so a signer resolves to a principal;
