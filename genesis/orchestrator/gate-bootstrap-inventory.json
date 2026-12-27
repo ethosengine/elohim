@@ -198,6 +198,11 @@
       "sha256": "f6e1bac5a5126e32705e5346acc41206e9dba430b4fabc1e729d3ae7128003ef",
       "site": "relative runtime import from the shared gate bootstrap"
     },
+    "genesis/orchestrator/gate-fence-answer.mjs": {
+      "mode": "100644",
+      "sha256": "0f634fa14de2e7ddb67aff8e679de4e773f9ce501349e806309b3ff2c4fb20d2",
+      "site": "relative runtime import from the shared gate bootstrap"
+    },
     "genesis/orchestrator/gate-fence-scope.mjs": {
       "mode": "100644",
       "sha256": "f7e7d60dc3db54858ccc0a22d95efa97c498b75b4a48158b7d4295084dfd280e",
