@@ -413,6 +413,18 @@ describe('a stopped gate records no evidence', () => {
     assert.equal(events.at(-1).outcome, 'interrupted');
   });
 
+  test('a gate run by hand starts late news when it ends, and off starts nothing', { timeout: 60_000 }, async t => {
+    for (const mode of ['off', 'shadow']) {
+      const fx = outsideSignalFixture(t, { recipe: () => '#!/usr/bin/env bash\nexit 0\n' });
+      const said = spawnSync(process.execPath, [resolve(HERE, 'gate-runner.mjs'), '--target', 'fixture'],
+        { cwd: fx.root, env: { ...fx.env, GATE_CONFLICTS: mode }, encoding: 'utf8' });
+      assert.equal(said.status, 0, said.stdout + said.stderr);
+      const log = resolve(fx.root, '.git/landing/late-news.log');
+      if (mode === 'off') assert.equal(existsSync(resolve(fx.root, '.git/landing')), false);
+      else assert.ok(await waitFor(() => existsSync(log) && /judged: 0 open/.test(readFileSync(log, 'utf8'))), 'late news did not start');
+    }
+  });
+
   test('outside TERM after a failed leader exit keeps the red verdict and evidence', { timeout: 60_000 }, async t => {
     const fx = outsideSignalFixture(t, { recipe: ({ scratchDir }) => [
       '#!/usr/bin/env bash',

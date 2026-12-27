@@ -1069,6 +1069,15 @@ phase_l_push_record_after() { # settle result
   printf 'landed - {"commit":"%s"}\n' "$PHASE_L_SHA" >>"$GATE_PUSH_RECORD" || true
 }
 
+# GATE_CONFLICTS=shadow|on: what reached this device since a green was reused is compared with it
+# (genesis/orchestrator/gate-late-news.mjs), in a process of its own that nothing waits for.
+late_news_start() {
+  case "${GATE_CONFLICTS:-off}" in shadow | on) ;; *) return 0 ;; esac
+  [ -f "$HOOK_WORK_TREE/genesis/orchestrator/gate-late-news.mjs" ] || return 0
+  "$(command -v gnutimeout || command -v gtimeout || command -v timeout || echo timeout)" -k 1 10 \
+    env "${sample_session[@]}" node "$HOOK_WORK_TREE/genesis/orchestrator/gate-late-news.mjs" start --root "$HOOK_WORK_TREE" </dev/null >&2 || true
+}
+
 # After a landing on dev: this device's epr reads the forge and keeps its tip, for a landing on a day when the forge
 # gives no answer (`epr flow landing move --forge-away`). epr alone writes it down. It gives each of its steps a time
 # and ends what it started, so the time here is longer: it is for an epr that hangs, whose git could outlive it.
@@ -1108,6 +1117,8 @@ phase_l_agent_end() { # what happened, optional confirmed landing; runs once
   # Before a hand-over the hook still reads the verdict from this directory and removes it itself.
   [ -z "$PHASE_L_SHA" ] || rm -rf "$PHASE_L_AGENT_DIR"
   [ -z "$PHASE_L_WATCHDOG" ] || kill "$PHASE_L_WATCHDOG" 2>/dev/null
+  # Before a hand-over the hook starts it itself.
+  [ -z "$PHASE_L_SHA" ] || late_news_start
   phase_l_keep_tip "${2:-}"
 }
 
@@ -1680,6 +1691,7 @@ phase_l_observe_kept_intent() {
       phase_l_record_landed_intent
       phase_l_reexec_after landed
       phase_l_push_record_after landed
+      late_news_start
       phase_l_keep_tip landed
       return
     fi
@@ -1991,6 +2003,21 @@ if [ -n "$LIVE_DEV_SHA" ] && [ "${GATE_REEXEC:-off}" = on ]; then
   fi
 fi
 export GATE_REEXEC_CANDIDATES
+
+# ── Late news ────────────────────────────────────────────────────
+# What spoke against an earlier reuse is said at the start of each push, and judged anew when the push
+# ends. A landing agent does that itself once the push has landed.
+case "${GATE_CONFLICTS:-off}" in
+  shadow | on)
+    late_news_on_exit() { [ "$PHASE_L_DONE" = handed ] || late_news_start; }
+    HOOK_ON_EXIT="$HOOK_ON_EXIT late_news_on_exit"
+    if [ -f genesis/orchestrator/gate-late-news.mjs ]; then
+      "$(command -v gnutimeout || command -v gtimeout || command -v timeout || echo timeout)" -k 1 10 \
+        node genesis/orchestrator/gate-late-news.mjs show --root "$HOOK_WORK_TREE" </dev/null >&2 || true
+    fi
+    ;;
+esac
+# ── Late news: end ───────────────────────────────────────────────
 # ── Live run open
 
 # A red from a check is recorded and live at once; whether the push then stops is the
@@ -3040,7 +3067,8 @@ case "${GATE_CONFLICTS:-off}" in
       if mkdir -p "${GATE_PUSH_RECORD%/*}" 2>/dev/null &&
         printf 'push - {"v":1,"commit":"%s","ref":"refs/heads/dev","tip":"%s","fence":false}\n' \
           "$LIVE_DEV_SHA" "$LIVE_DEV_BASE" 2>/dev/null >"$GATE_PUSH_RECORD"; then
-        HOOK_ON_EXIT="$HOOK_ON_EXIT gate_remove_push_record"
+        # Before late news is started, which would read it.
+        HOOK_ON_EXIT="gate_remove_push_record $HOOK_ON_EXIT"
         export GATE_PUSH_RECORD
       else
         unset -v GATE_PUSH_RECORD

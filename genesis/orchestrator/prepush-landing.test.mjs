@@ -356,6 +356,28 @@ for (const [name, { args, rejects, made = true }, written] of [
     );
   });
 }
+for (const mode of ["shadow", "off", undefined]) {
+  test(`late_news_after_a_landing_with_GATE_CONFLICTS_${mode}`, async (t) => {
+    const fx = fixture(t), record = join(fx.dir, "push-record"), said = join(fx.dir, "late-news");
+    writeFileSync(record, "push - {}\n");
+    writeFileSync(
+      join(fx.repo, "genesis/orchestrator/gate-late-news.mjs"),
+      `import {appendFileSync, readFileSync} from "node:fs";
+appendFileSync(${JSON.stringify(said)}, process.env.ELOHIM_SESSION_ID + " " + process.argv.slice(2).join(" ") + "\\n" + readFileSync(process.env.GATE_PUSH_RECORD, "utf8"));
+`,
+    );
+    push(fx, undefined, { GATE_PUSH_RECORD: record, ELOHIM_SESSION_ID: "ordinary", ...(mode ? { GATE_CONFLICTS: mode } : {}) });
+    const landed = `landed - {"commit":"${sha(fx.repo)}"}\n`;
+    await poll(() => readFileSync(record, "utf8").includes(landed));
+    if (mode === "shadow") {
+      await poll(() => existsSync(said) && readFileSync(said, "utf8").includes("landed"));
+      assert.equal(readFileSync(said, "utf8"), `ordinary start --root ${fx.repo}\npush - {}\n${landed}`);
+    } else {
+      await new Promise((r) => setTimeout(r, 500));
+      assert.equal(existsSync(said), false);
+    }
+  });
+}
 test("reexec_candidates_are_named_only_for_a_push_to_dev_before_any_gate_runs", (t) => {
   const OFFER = slice(
     "# CD-key-moves: on a push to dev, each gate",
