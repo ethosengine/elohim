@@ -372,12 +372,21 @@ pub(in crate::flow) fn project(
             edges.push(edge("plan", &link, "related", "navigation", false));
         }
     }
+    select_graph(q, rows, &edges)
+}
+
+fn select_graph(q: &Query, rows: &mut [Value], edges: &[Value]) -> FlowResult<Graph> {
     let mut roots = BTreeSet::new();
     for row in rows.iter_mut() {
         let address = super::string(&row["address"]);
-        let g = walk(&edges, &address, false, q.depth);
-        row["closureHeld"] =
-            json!(g.held || row["action"] == "revalidate" || row["action"] == "uncommitted");
+        let g = walk(edges, &address, false, q.depth);
+        row["closureHeld"] = json!(
+            g.held
+                || matches!(
+                    row["action"].as_str(),
+                    Some("held" | "revalidate" | "uncommitted")
+                )
+        );
         row["regressed"] = json!(g.edges.iter().any(|e| e["health"] == "regressed"));
         roots.insert(address);
     }
@@ -406,7 +415,7 @@ pub(in crate::flow) fn project(
     };
     let mut included = BTreeSet::new();
     for id in roots {
-        let g = walk(&edges, &id, q.impact, q.depth);
+        let g = walk(edges, &id, q.impact, q.depth);
         result.truncated |= g.truncated;
         result.held |= g.held;
         for e in g.edges {
@@ -426,6 +435,32 @@ pub(in crate::flow) fn project(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn environment_hold_follows_only_the_selected_station() {
+        let mut rows = [
+            json!({"address":"product/check", "action":"held"}),
+            json!({"address":"plan/read", "action":"claimed"}),
+        ];
+        let select = |id: &str| Query {
+            station: Some(id.into()),
+            dependencies: true,
+            depth: 8,
+            ..Default::default()
+        };
+        assert!(
+            select_graph(&select("product/check"), &mut rows, &[])
+                .unwrap()
+                .held
+        );
+        assert!(
+            !select_graph(&select("plan/read"), &mut rows, &[])
+                .unwrap()
+                .held
+        );
+        assert_eq!(rows[0]["closureHeld"], true);
+        assert_eq!(rows[1]["closureHeld"], false);
+    }
+
     #[test]
     fn optional_opportunities_and_diamonds_do_not_block() {
         let mut es = vec![

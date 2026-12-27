@@ -138,12 +138,17 @@ When(
   }
 );
 
-Then('the historical checks give no product station credit', function (this: LensJourney) {
-  for (const row of Object.values(this.lensRows).filter(r => r.address.startsWith(product + '/'))) {
-    assert.equal(row.deviceState, 'no claim');
-    assert.equal(row.unsupportedTick, false);
+Then(
+  'all four product checks still lack a local claim despite the eleven historical marks',
+  function (this: LensJourney) {
+    for (const row of Object.values(this.lensRows).filter(r =>
+      r.address.startsWith(product + '/')
+    )) {
+      assert.equal(row.deviceState, 'no claim');
+      assert.equal(row.unsupportedTick, false);
+    }
   }
-});
+);
 
 Then(
   'conductor and storage checks can proceed while the version policy is unsettled',
@@ -155,7 +160,7 @@ Then(
 );
 
 Then(
-  'the live two-school check needs both results while planning can proceed independently',
+  'checking both schools on screen needs both results while planning can proceed independently',
   function (this: LensJourney) {
     assert.deepEqual(this.lensRows[review].waitingOn, []);
     assert.deepEqual(
@@ -168,7 +173,7 @@ Then(
 );
 
 Then(
-  'the Wave-1 ballot waits for per-lens contention and appears in its impact view',
+  'the ballot waits for the within-school check and that check lists the ballot as affected',
   function (this: LensJourney) {
     assert.equal(this.ballotHandoff, true);
   }

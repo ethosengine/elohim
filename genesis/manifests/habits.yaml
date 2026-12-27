@@ -2627,10 +2627,10 @@ habits:
       - "epr flow planning --on genesis/docs/superpowers/plans/2026-12-26-doorway-naming-plan.md --limit 2 --json"
       - "just gate eprfs (flow_station_lineage, flow_backlog and planning projection tests)"
     evidence: >
-      DELTA 2026-12-27b: Three advisory judges found evidence, handoff and replay gaps. Fresh readers passed both revised plans after earlier requests for changes. The scoped reads found four Resiliency stations and five Lenses stations. All 18 planning A2O steps and 36 focused Rust tests passed, including recovery from unlabelled proof and independent concerns on one feature. Revise before scale. Both pilots still need native review, appointed acceptance and unchanged authoring replay.
-    evidence-fingerprint: sha256:05b1111f3a6026f5
-    evidence-bytes: 2804
-    evidence-entries: 8
+      DELTA 2026-12-27c: Four story readings (correctness/interpretability/preference item counts 1/6/2, 1/10/1, 0/10/2, 0/8/1) corrected the title and connected both examples to the same planning question. The final reader returned READY. All 19 steps passed. The short page now shows prerequisites first and context names pending work beside the suggestion. Peer warnings stay separate from scope issues. An unavailable environment holds the selected task. Both implementer owners exited before fulfilment. Keep both acceptances, replays and wider adoption open.
+    evidence-fingerprint: sha256:caf34d735c13634d
+    evidence-bytes: 3363
+    evidence-entries: 9
     guard: >
       Keep evidence and authority separate. A declaration, a historical tick and a peer report
       each tell a reader something different. Publishing a planning repair grants no product acceptance.

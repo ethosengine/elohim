@@ -516,8 +516,6 @@ pub(super) fn run_view(
     let _render = timing::leg("render");
     let basis = "Sibling fulfilments and acceptances are as recorded there, checked there only. This device's notes only. Crossed record ages and records not yet folded are unknown.";
     if let (Some(page), Some(q)) = (page, scope.as_ref()) {
-        let mut issues = q.issues.clone();
-        issues.extend(warnings);
         return super::planning::render(
             root,
             &q.path,
@@ -530,7 +528,8 @@ pub(super) fn run_view(
             "differences":total.differ.len(),"peerHeads":heads.len(),
             "freshCompleteHeads":heads.values().filter(|h|h["fresh"]==true && h["incomplete"]==false && h["disclosure"]==true).count(),
             "basis":basis}),
-                issues,
+                issues: q.issues.clone(),
+                peer_warnings: warnings,
             },
             &records,
         );

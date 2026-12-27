@@ -49,6 +49,16 @@ acceptance and unchanged authoring replay to close planning. The following
 product checks can stay open. This review authorizes planning only. New
 product tests, fixes and live runs need separate authorization.
 
+Use [the planning shift guide](../../../agentic/SHIFT.md#local-planning-pilots)
+for review and replay. To see what must pass first, run
+`epr flow planning --on <plan> --dependencies` with this file’s repository
+path. A task can appear for discussion in `flow context` while it still
+waits for another result.
+
+For authorized implementation, keep the June checks for every affected
+project. Run the applicable sweettest, formatting, Clippy with warnings
+denied, binding export, schema contract and A2O checks.
+
 - [ ] **Conductor** — Verify author-lens on one conductor (serves plural-lenses-remain-visible)
 
 Pass when the conductor rejects malformed input, accepts valid input and
@@ -76,8 +86,10 @@ to `action_hash`. Check the actual screen shows both schools and aims side
 by side without a winner, including at zero votes. A response alone cannot
 establish rendering.
 
-Start Conductor and Storage independently. Live requires both checks to
-pass on the same revision, including the missing-aim ruling and its test.
+Start Conductor and Storage independently. For this pilot we require both
+checks to pass on the same revision before closing Live, including the
+missing-aim ruling and its test. These extra conditions keep evidence
+comparable. The original two-school scenario uses two known aims.
 Run the authorized household scenario on that revision through the alpha
 doorway configured by `E2E_DOORWAY_ALPHA`. A local stack or a direct pod
 check alone counts only as rehearsal. Record the route, signed-in viewer

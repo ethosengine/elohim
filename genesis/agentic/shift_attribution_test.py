@@ -151,6 +151,16 @@ class PlanningDelegation(unittest.TestCase):
             run.return_value = json.dumps(self.view)
             self.host.projection(self.contract)
 
+    def test_advisory_peer_gap_neither_holds_local_work_nor_clears_a_required_hold(self):
+        view = dict(self.view, peerWarnings={'total': 1, 'items': ['stale or incomplete disclosure']})
+        with patch.object(self.host, 'run') as run:
+            run.return_value = json.dumps(view)
+            self.assertEqual(self.host.projection(self.contract)['peerWarnings'], view['peerWarnings'])
+            for change in [{'closureHeld': True}, {'issues': {'total': 1}}]:
+                run.return_value = json.dumps({**view, **change})
+                with self.assertRaises(state.Refused):
+                    self.host.projection(self.contract)
+
     def test_incomplete_projection_preserves_the_reason_for_refusal(self):
         view = dict(self.view, issues={'total': 1, 'items': ['peer support disabled']})
         with patch.object(self.host, 'run', return_value=json.dumps(view)):

@@ -49,9 +49,12 @@ pub(super) fn run(args: &[String]) -> FlowResult<ExitCode> {
     let mut on = None;
     let mut inventory = false;
     let mut args = rest.iter();
-    let usage = || {
-        FlowError::InvalidArguments("planning (--on <plan-or-habit-path> | --inventory) [--perspective focus|declaration] [--focus ADDRESS] [--role ROLE] [--capability HABIT] [--explain] [--dependencies|--impact] [--station ADDRESS] [--depth 1..32] [--limit 1..20] [--offset N] [--json]".into())
-    };
+    const USAGE: &str = "planning (--on <plan-or-habit-path> | --inventory) [--perspective focus|declaration] [--focus ADDRESS] [--role ROLE] [--capability HABIT] [--explain] [--dependencies|--impact] [--station ADDRESS] [--depth 1..32] [--limit 1..20] [--offset N] [--json]";
+    if matches!(rest.as_slice(), [flag] if flag == "--help" || flag == "-h") {
+        println!("epr flow {USAGE}");
+        return Ok(ExitCode::SUCCESS);
+    }
+    let usage = || FlowError::InvalidArguments(USAGE.into());
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--on" if on.is_none() => on = Some(args.next().ok_or_else(usage)?.as_str()),
@@ -147,6 +150,7 @@ pub(super) struct View {
     pub rows: Vec<Value>,
     pub summary: Value,
     pub issues: Vec<String>,
+    pub peer_warnings: Vec<String>,
 }
 
 pub(super) fn render(
@@ -167,7 +171,9 @@ pub(super) fn render(
         }
     }
     let mut report = perspective::authority(root, path, &query, super::arrival::now())?;
-    let graph = relations::project(root, declared, records, &query, &mut view.rows, &text)?;
+    let mut graph = relations::project(root, declared, records, &query, &mut view.rows, &text)?;
+    // Keep prerequisites visible before navigational links, even on the first short page.
+    graph.edges.sort_by_key(|edge| edge["required"] != true);
     perspective::rank(&query, &mut view.rows, records, &links)?;
     report["observer"] = view.summary["observer"].clone();
     report["peerEvidence"] = json!(if view.summary["peerHeads"] == 0
@@ -180,6 +186,9 @@ pub(super) fn render(
     report["sourceCid"] = json!(eprfs_core::BlobCid::compute_raw(text.as_bytes())
         .as_cid()
         .to_string());
+    // The shift checks scope issues and graph holds for its selected station.
+    // A stale sibling disclosure is advisory and supplies no positive evidence.
+    report["peerWarnings"] = page.slice(&view.peer_warnings);
     report["relations"] = page.slice(&graph.edges);
     report["closureHeld"] = json!(graph.held);
     report["truncated"] = json!(graph.truncated);
@@ -264,6 +273,9 @@ pub(super) fn render(
             }
         }
         print_page("Direct links", &report["links"], string);
+        if !view.peer_warnings.is_empty() {
+            print_page("Peer warnings", &report["peerWarnings"], string);
+        }
         if !view.issues.is_empty() {
             print_page("Issues", &report["issues"], string);
         }

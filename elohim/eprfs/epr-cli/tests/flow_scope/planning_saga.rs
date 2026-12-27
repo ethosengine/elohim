@@ -260,8 +260,31 @@ fn live_corpus_saga_composition_preserves_commitments_and_tracks_regression() {
     assert!(before.starts_with(&original_bytes));
     let page = flow(root, &["planning", "--on", PLAN, "--limit", "2"]);
     assert_eq!(page["issues"]["total"], 0, "{page}");
+    assert!(page["peerWarnings"]["items"].is_array());
     assert_eq!(page["stations"]["total"], 4);
     assert_eq!(page["stations"]["nextOffset"], 2);
+    let short = flow(
+        root,
+        &["planning", "--on", PLAN, "--dependencies", "--limit", "2"],
+    );
+    let first = short["relations"]["items"].as_array().unwrap();
+    assert_eq!(first.len(), 2);
+    assert!(first.iter().all(|edge| edge["required"] == true));
+    let context = flow(root, &["context", PLAN]);
+    // The isolated plan omits some cited documents, which may separately block a claim.
+    let suggestions = &context["actionable"];
+    let rendered = ["ranked", "blocked"]
+        .into_iter()
+        .flat_map(|key| suggestions[key].as_array().unwrap())
+        .find(|r| r["gap_id"] == RENDERED)
+        .unwrap_or_else(|| panic!("missing {RENDERED} in {suggestions}"));
+    assert!(rendered["reasons"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|reason| reason
+            .as_str()
+            .is_some_and(|s| s.contains(&format!("waiting on {RECONCILE}")))));
     assert_ranking(root);
     assert_consumers(root, cid, "fulfilled");
     project();
