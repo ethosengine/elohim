@@ -1,23 +1,236 @@
 ---
+title: Tiered Quilt Stewardship — Delivery Master
 id: tiered-quilt-delivery-master
-status: Draft
+status: active
+class: protocol-canonical
+domain: D5
+sprint: verify-track
+serves: [blob-durability, consuming-apps-serve-never-control, sprint-lands-each-closure-once, dataplane-convergence, build-earns-reach-by-attestation]
 cites:
-  - ../../content/elohim-protocol/architecture/2026-05-11-tiered-quilt-stewardship-design.md   # the design spec this plan implements
+  - "tiered-quilt-stewardship-design | Supplies the eight waves, storage classes and original operator choices. | sha256:14ee4836af492ff1 | path: genesis/docs/content/elohim-protocol/architecture/2026-05-11-tiered-quilt-stewardship-design.md"
+  - "quilt-evidence-temperature-composition-design | Qualifies observations by freshness and separates draw latency from custody. | sha256:da9837e3a28a8f72 | path: genesis/docs/superpowers/specs/2026-07-24-quilt-evidence-temperature-composition-design.md"
+  - "tiered-quilt-wave-0-substrate-cleanup | The June correction closes Stage A and leaves the event migration. | sha256:6a5dd8fcbc27cd0f | path: genesis/docs/superpowers/plans/2026-05-11-tiered-quilt-wave-0-substrate-cleanup.md"
+  - "quilt-policy-schema-substrate-plan | Supplies the landed manifest checks for the floor consumer. | sha256:00b7787a68995ba0 | path: genesis/docs/superpowers/plans/2026-06-04-quilt-policy-schema-substrate-plan.md"
+  - "native-dev-tooling-over-peers-plan | Rows 4 to 6 supply artifact identity, custody and witness evidence. | sha256:3ff9cf67f65518c1 | path: genesis/docs/superpowers/plans/2026-10-29-native-dev-tooling-over-peers-plan.md"
+  - "native-dev-plane-one-derivation-earned-reach-design | D6 corrects the holder model and requires separate exit demonstrations. | sha256:0b02026af76a4c60 | path: genesis/docs/superpowers/specs/2026-11-04-native-dev-plane-one-derivation-earned-reach-design.md"
+  - "host-compatibility-foundation-design | Distinguishes a published family from one whose every member is protected. | sha256:2a32d608fe72292c | path: genesis/docs/superpowers/specs/2026-11-10-host-compatibility-foundation-design.md"
+  - "artifact-custody-and-reciprocal-compute-plan | Owns the cold restore, steward count and mirror comparison. | sha256:c22f9341b1c36245 | path: genesis/docs/superpowers/plans/2026-12-26-artifact-custody-and-reciprocal-compute-plan.md"
+  - "stewarded-pantry-plan | Owns provider consent, withdrawal and the bounded registry canary. | sha256:152f35a3f895c8b0 | path: genesis/docs/superpowers/plans/2026-12-26-stewarded-pantry-plan.md"
+  - "ark-supplies-the-build-plan | Checks the complete offline toolchain separately from cache availability. | sha256:5f2d090b370d3eb5 | path: genesis/docs/superpowers/plans/2026-12-22-ark-supplies-the-build-plan.md"
+  - "doorway-continuity-proof-chain | Owns routing continuity before public client compatibility. | sha256:b02b249aa72de892 | path: genesis/docs/superpowers/plans/2026-09-09-doorway-continuity-proof-chain.md"
+  - elohim/elohim-storage/.epr-meta/blob-durability.habit.md
+  - bridges/.epr-meta/consuming-apps-serve-never-control.habit.md
 ---
 
 # Tiered Quilt Stewardship — Delivery Master
 
-> **For agentic workers:** This is a **portfolio master plan**, not a single executable task list.
-> Each wave below is a delivery slot that will receive its own detailed implementation
-> plan (`docs/superpowers/plans/2026-XX-XX-tiered-quilt-wave-N-<name>.md`) authored
-> when that wave is dispatched. The master plan governs sequencing, dependency, and
-> acceptance gates between waves.
->
-> When you are dispatched to **author a wave's implementation plan**, use
-> `superpowers:writing-plans` with this delivery master as your scope frame.
-> When you are dispatched to **execute** a wave's plan, use
-> `superpowers:subagent-driven-development` or `superpowers:executing-plans` against
-> that wave's authored plan.
+## How to plan a delivery now
+
+A developer loses the publisher halfway through a rollback. Can another steward serve
+every required byte, show who promised to keep it and repair the shortfall? A family
+asks the same question about photos. Follow one object from a temporary draw to a
+pledged copy, through loss, then back to independently checked coverage.
+
+This December 28 reconciliation reads the May portfolio §§1–11 at `20a697cb`.
+The cards below preserve the original acceptance tests and alternatives. Use the station
+references here for dispatch. The June consolidation and July evidence rules below
+take precedence over the old implementation sketches. The roadmap gives no named
+pantry sprint, so start on the verification track in D5, with D9 for service accounting
+and D8 for public naming. No rollout, pricing or standing decision follows from this plan.
+
+Run this from the checkout that holds these declarations.
+
+```sh
+epr flow stations --sprint --on genesis/docs/superpowers/plans/2026-05-11-tiered-quilt-delivery-master.md --json
+```
+
+Read `deviceState`, `householdState` and `waitingOn` together. Each reference below
+points to one declaration. The same station can appear in another plan. A named
+producer in the handoff table is a review check across habits. The CLI computes
+`After` only inside a habit. A fulfilled predecessor clears that wait even if
+review is outstanding. Recheck the evidence before relying on it.
+
+### Where a contributor can start
+
+The independent starting points are the compatibility audit, the release inventory,
+the operator identity check, the `Commons-mirror` fixture comparison and the archived graph rehearsal.
+`Quilt-account` waits for repair.
+On December 28 the local and household readings showed no claim on the six existing
+December stations. The November household churn result and the December fixture passes
+do not discharge those obligations. Check again before claiming. Start each change
+with the failing case in its declaration. Retain the input revision, measured outcome,
+refusals and missing evidence for a different reviewer.
+
+### From a promise to a stocked copy
+
+- [ ] **Quilt-baseline** — A steward can identify which custody events and attestations a current peer can read (serves blob-durability)
+
+Start with [Wave 0, the June correction](2026-05-11-tiered-quilt-wave-0-substrate-cleanup.md).
+Stage A shipped in `34fcf1070` and its codegen fix in `b78908924`. Trace the existing
+content attestation through the reader. Do not dispatch deduplication again.
+The operator can retire the original bundling question as superseded and resolve
+the remaining defaults in §1. Record what requires a DNA change from the actual
+integrity types. A capacity count cannot decide the design.
+
+- [ ] **Quilt-events** — Old custody records remain readable after event vocabulary migration (serves blob-durability)
+
+Wave 0 Stage B remains visible in `elohim/elohim-storage/src/rea_projection.rs`.
+Check the old and new event names against real serialized records, generated clients
+and migration tests. Preserve historical reads. Run `just gate elohim-storage` and
+the Wave 0 integration suites. Record the operator decisions before changing the wire.
+
+- [ ] **Quilt-floor** — A provider sees the effective custody floor and the promise that set it (serves blob-durability)
+
+Wave 1 consumes [the June schema](2026-06-04-quilt-policy-schema-substrate-plan.md)
+at `4085af4e4`. On December 28 `node elohim/sdk/schemas/scripts/test-manifest-quilt-policy.mjs`
+passed 17 cases. The remaining proof is an effective floor in storage after a
+commitment changes. Run the Wave 1 sweettest and storage gate. Use the [July
+composition rules §§4–6](../specs/2026-07-24-quilt-evidence-temperature-composition-design.md)
+to distinguish who may read, how quickly bytes return, and how many independent
+pledges survive. A draw can be fast and carry zero custody.
+
+- [ ] **Quilt-stock** — A peer stocks bytes under a pledge and reports the observed tier (serves blob-durability)
+
+Wave 2 starts at `elohim/elohim-storage/src/p2p/inventory_broadcaster.rs`, where
+the existing test still expects an absent tier. Use the storage gate and a timed
+local disk test. A measured stocked copy opens two paths in parallel.
+
+### Path A · retrieve an archive and build from it
+
+- [ ] **Quilt-shelf** — A reader retrieves shelved bytes within the declared budget (serves blob-durability)
+
+- [ ] **Quilt-s3** — A build cache client can store and retrieve an object through the pantry (serves blob-durability)
+
+- [ ] **Quilt-builds** — Three developers can build through the pantry and fall back safely (serves blob-durability)
+
+Wave 3 tests archive recovery in `elohim/elohim-storage` with the storage gate,
+then the four bucket operations in the proposed shim's integration suite. Register
+its own gate when the crate exists. Finish with three measured builds under §5.
+Check the running backend before applying the May MinIO assumptions. The operator
+owns bucket lifecycle and cutover. Keep the old path available. Include a missing
+cache object from `backlog:sccache-garage-harden` as a fallback test. A successful
+fallback alone cannot close that incident.
+
+### Path B · detect loss, restore protection and account for service
+
+- [ ] **Quilt-breach** — A steward can distinguish a missed pledge from stale or absent evidence (serves blob-durability)
+
+- [ ] **Quilt-repair** — A replacement holder restores coverage without hiding the failed disk (serves blob-durability)
+
+Waves 4 and 5 use storage projection tests, the named sweettests below and a
+household loss drill. Test primary recovery, witness takeover and too few surviving
+shards. Compare the repaired bytes with the original and show the outstanding
+hardware fault. Keep trust effects subject to §1.
+
+- [ ] **Quilt-account** — Stewards can reconcile observed holdings with metered custody (serves blob-durability)
+
+- [ ] **Quilt-views** — The operator and the household can see the same custody shortfall (serves blob-durability)
+
+Wave 6 uses `elohim/epr-rea/src/fold.rs`, the storage holdings projection and
+the Shefa views from §2. Compare the operator and family readings for the same
+period. Run `just gate elohim-epr`, `just gate elohim-storage` and the app component tests,
+then observe both views. Preserve measured units when pricing remains undecided.
+
+- [ ] **Quilt-chaos** — A household can recover pledged content while builds keep working (serves blob-durability)
+
+Wave 7 joins both paths. In `genesis/a2o/features/storage/` and the resilience
+suite, measure the four new and three extended journeys listed below on Shem.
+Keep all seven reports with the sprint result. Track A drivers remain alternatives
+at their stated prerequisites. Track B follows the three consumer waves. For C and
+D, keep results in the governed record, check CI selection and leave scheduling
+to the operator. The old memory and runner instructions are historical.
+
+### Release recovery and service accounting
+
+These references share the [December custody plan](2026-12-26-artifact-custody-and-reciprocal-compute-plan.md)
+and [stewarded pantry plan](2026-12-26-stewarded-pantry-plan.md). Their fixture
+results, grant limits and withdrawal rules still apply.
+
+- [ ] **Steward-account** — A peer can distinguish the steward behind a delivery from the people modeled by a simulation (serves blob-durability)
+
+- [ ] **Independent-restore** — An admitted reader restores the release after a steward and the forge go offline (serves blob-durability)
+
+Use `elohim/eprfs/eprfs-peer/tests/support/custody.rs` and `just gate eprfs` for
+the cold restore regression. The fixture supplies a holder address and one roster.
+The remaining proof starts at the admitted head with independent consenting stewards.
+Remove the first steward and the forge. Keep the election fixed during repair.
+
+- [ ] **Release-coverage** — A reader can name every underprotected object in a release and its rollback (serves blob-durability)
+
+- [ ] **Release-rollback** — A cold reader can roll back after losing a publisher and recover protection for both releases (serves blob-durability)
+
+The [November host design](../specs/2026-11-10-host-compatibility-foundation-design.md)
+and `backlog:arch-dataplane-refactor-backlog/row-23` require a shared per-object
+target. Test a missing leaf in storage before the live drill. The [pantry sizing
+test](2026-12-26-stewarded-pantry-plan.md#how-much-storage-is-enough) adds the
+rollback root and physical peak. Reuse the cold restore and repair results here.
+The coverage report can be developed independently of the first restore.
+The rollback drill changes version only under separate authority.
+
+- [ ] **Commons-mirror** — A third party can reconstruct the REA valueflow for a bounded service on the commons (serves blob-durability)
+
+Use the December plan's two independent folds and withheld receipt case.
+A local `ServedDraw` proves neither mutual settlement nor a new execution.
+The mirror can start with fixture data. Live attribution requires the same
+principal and verified service readings as the pantry.
+
+- [ ] **Pantry-rehearsal** — An archived Jenkins graph survives source loss and a pantry failure with metered service and no Jenkins settlement (serves consuming-apps-serve-never-control)
+
+- [ ] **Pantry-receipt** — A delivery can be credited only to an authorized provider operation (serves consuming-apps-serve-never-control)
+
+- [ ] **Pantry-live** — Independent provider grants bind each verified transfer and repair to the steward on an owned household (serves consuming-apps-serve-never-control)
+
+- [ ] **Pantry-canary** — A bounded hp-micro10 pantry yields to the registry under pressure (serves consuming-apps-serve-never-control)
+
+Follow the [evidence ladder](2026-12-26-stewarded-pantry-plan.md#evidence-ladder)
+for files, gates and stop conditions. The canary tests coexistence with the registries.
+It does not authorize replacing them.
+
+### NextGen handoffs at the December 28 reading
+
+The [native CI/CD plan, rows 4–6](2026-10-29-native-dev-tooling-over-peers-plan.md)
+supplies the artifacts. The [November design, D6](../specs/2026-11-04-native-dev-plane-one-derivation-earned-reach-design.md)
+supersedes row 5's assignment model. Keep private cache copies local. Published
+objects need evidence for their holders. The following NextGen stations had no
+local claim. The household reading is reported separately and can change.
+
+| Producer and household reading | Consumer | What to check at handoff |
+|---|---|---|
+| `sprint-lands-each-closure-once/E` accepted | `consuming-apps-serve-never-control/Pantry-live` | Remove the source and retrieve the method and verified chunks through the mounted store. |
+| `dataplane-convergence/K12` accepted | `consuming-apps-serve-never-control/Pantry-live` | Demonstrate an in-scope draw and refusal outside the artifact's reach. The provider grant must also be current. |
+| `dataplane-convergence/K5` accepted | `blob-durability/Release-coverage` | Resolve each output CID to reported holders. Remove stale or co-located copies before counting independent coverage. |
+| `build-earns-reach-by-attestation/F6` fulfilled | `blob-durability/Steward-account` | Reuse principal resolution. The December 27 fixture graduation does not establish independent humans. Count one operator across two devices. |
+| `sprint-lands-each-closure-once/K3` fulfilled and `sprint-lands-each-closure-once/K7-draw` unclaimed | `blob-durability/Release-rollback` | For a binary family, select a compatible member and fetch by method in both directions. These checks are optional for a fixed CID. |
+| `consuming-apps-serve-never-control/Pantry-receipt` | `blob-durability/Quilt-account` and `blob-durability/Commons-mirror` | The same provider operation across retries yields one verified receipt. Reject unsupported live credit. |
+| `blob-durability/Release-coverage` | `dataplane-convergence/V6` unclaimed | Show every deficient family leaf from the storage report. The commons pool remains a separate hold. |
+
+### Shared prerequisites in the sprint view
+
+These four references let a reader inspect the producing valueflows in the same
+sprint query. They retain their original owners and verdicts. The optional family
+trial and downstream V6 stay on their own plans. The K12 declaration preserves
+its original “may start” wording. Read current state from the household ledger.
+
+- [ ] **E** — the tier blob store: a local chunked put, the tolerant reader, and a `serve-blob` mount with scope enforcement (serves sprint-lands-each-closure-once)
+- [ ] **K5** — holder lookup by output CID over the same `Produce` fold, and a fewer-than-N-holders warning read from it (serves dataplane-convergence)
+- [ ] **K12** — `env:reach` on every `Produce`, derived as the narrowest input reach (`epr::Reach`), and the peer gate serving when the requester's relationship meets it, with `berth.artifacts.serves` as a narrowing list (spec §7.8). H12 ruled 2026-11-12 (option B, `sprints/2026-11-11-host-compatibility/rulings-2026-11-12.md`); K12 may start (serves dataplane-convergence)
+- [ ] **F6** — a second principal: the signer to `agent_cid` binding, the graduation verb and the `derivation` attestation kind, shown with fixture people (serves build-earns-reach-by-attestation)
+
+### What remains outside these proofs
+
+Close this portfolio only with the Wave 7 reports, verified rollback, a reconciled
+service report and the authorized canary evidence. Report any missing rung separately.
+For vendor independence, [Ark](2026-12-22-ark-supplies-the-build-plan.md) owns
+`builds-take-nothing-ambient/Whole-build-from-home`. A cache hit cannot prove an
+offline compiler and package supply. Keep Jenkins dispatch, GitHub release bootstrap,
+Nexus package resolution and Harbor OCI pulls as separate service-absent demonstrations
+under the November design. The [registry outage](../../../data/timeline/backlog/harbor-registry-spof.md)
+remains open pending operator evidence. The [Doorway continuity plan](2026-09-09-doorway-continuity-proof-chain.md)
+covers routing. Public bucket DNS, TLS and registry compatibility need a separate
+operator decision and client tests before a public endpoint is promised.
+Backlog references here are proposed links. The installed station CLI lacks `satisfy`.
+
+## Original portfolio and wave criteria · May 11
 
 **Goal:** Deliver tiered quilt stewardship (drawn / stocked-warm / stocked / shelved
 classes, REA event chain, breach + restitution + accounting attestations, dogfooded
@@ -91,7 +304,7 @@ separate file referenced below.
 
 ### Wave 0 — Substrate cleanup
 
-**Sub-plan:** `2026-XX-XX-tiered-quilt-wave-0-substrate-cleanup.md` (not yet authored)
+**Sub-plan:** `2026-05-11-tiered-quilt-wave-0-substrate-cleanup.md` (Stage A shipped, see June correction)
 
 **Why first:** Tiered-quilt adds 10 new `elohim_event_type` values and 5 new
 `Attestation` discriminators on top of preexisting drift. Land on a clean
@@ -690,7 +903,10 @@ No coverage gaps. Plan internally consistent.
 
 ---
 
-## §10 Plan author note
+## §10 Plan author note (superseded)
+
+The original dispatch instruction below is historical. Wave 0 already has a plan.
+Use the opening station sequence and check the existing record before claiming.
 
 This delivery master is a **portfolio** — it sequences and gates the eight
 waves but does not pre-author each wave's task-by-task TDD plan. That is

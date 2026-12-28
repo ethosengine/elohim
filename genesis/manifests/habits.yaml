@@ -189,15 +189,10 @@ habits:
     checks:
       - "a2o @concern:blob-durability — 9 scenarios across genesis/a2o/features/resilience/ (governed-distribution, salvage-placement, chaos-peer-churn, grandma-photos-survive-node-loss, app-blob-heal-on-read, observable-distribution, resilience-dimensions, household-diversity-dataplane)"
     evidence: >
-      DELTA 2026-12-26 (status unchanged). The native three-device regression in
-      `elohim/eprfs/eprfs-peer/tests/support/custody.rs` restored the exact output after the first
-      holder shut down. An install alone indexed no custody. A separate custody act preserved the
-      derivation and the second device recorded the bytes it served. One fixture roster, loopback
-      transport and in-memory flow records exercise the byte path. The test measures no independent
-      human, household or public settlement. See Steward-account in the artifact custody and reciprocal compute plan.
-    evidence-fingerprint: sha256:10e6bc363a855747
-    evidence-bytes: 36813
-    evidence-entries: 26
+      DELTA 2026-12-28 (planning, status unchanged). The tiered quilt master now links Waves 0–7 to stations and joins release coverage, independent restore and repair at Release-rollback. The 17 manifest fixtures passed again. No new custody or deployment verdict.
+    evidence-fingerprint: sha256:fd39c6f00ad8d3ea
+    evidence-bytes: 37076
+    evidence-entries: 27
     refs:
       - "genesis/data/timeline/backlog/dataplane-peer-fallback-and-blob-replication.md"
       - "memory: project_dataplane_next_lens_diversity_placement (1a+1b landed; prod join dormant)"
@@ -1161,10 +1156,10 @@ habits:
       - "jenkins-bridge drift over the latest observed edge build prints no `undisclosed capability` against the ACTIVE offer (the declared-vs-observed gap; checked only once the offer is active)"
       - "cd genesis/a2o && pnpm exec cucumber-js -p custody-rehearsal checks @concern:artifact-store-stewarded, @concern:service-contribution-accounted and @concern:infrastructure-reciprocity against an archived graph without admitting a Jenkins claim"
     evidence: >
-      DELTA 2026-12-26 (Pantry-rehearsal second review, status unchanged). Both receipt orders refuse reuse of one provider operation across grants, scopes, receivers and resources in the supplied history. A different provider cannot cancel it. Point deliveries reject interval metadata. EPR passed 570 tests and Jenkins bridge 25 (one ignored in each), with 5 scenarios and 22 steps green. Cross-read uniqueness still needs verified provider history before live use.
-    evidence-fingerprint: sha256:6a68bbac45ba9e8e
-    evidence-bytes: 6934
-    evidence-entries: 8
+      DELTA 2026-12-28 (planning, status unchanged). Pantry-receipt now tests authorization and replay across reads before Pantry-live. The five scenarios at the December 26 rehearsal remain fixture evidence only.
+    evidence-fingerprint: sha256:011698b21c6a8d05
+    evidence-bytes: 7143
+    evidence-entries: 9
     refs:
       - genesis/a2o/features/storage/artifact-store-stewarded.feature
       - genesis/a2o/features/compute/service-contribution-accounted.feature

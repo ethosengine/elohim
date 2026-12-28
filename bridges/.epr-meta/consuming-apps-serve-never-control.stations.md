@@ -1,16 +1,22 @@
 ---
 epr-stations-version: 1
 habit: consuming-apps-serve-never-control
-version: 3
+version: 5
 ---
 
 - **Pantry-rehearsal** — An archived Jenkins graph survives source loss and a pantry failure with metered service and no Jenkins settlement
 
   Verify: just gate jenkins-bridge and the five @custody-rehearsal scenarios
 
-- **Pantry-live** — Independent provider grants bind each verified transfer and repair to the steward on an owned household
+- **Pantry-receipt** — A delivery can be credited only to an authorized provider operation
 
   After: Pantry-rehearsal
+
+  Verify: Replay a signed draw across separate reads and changed grants. Recover the original receipt on retry, reject a conflicting operation or a relabelled Jenkins observation, and preserve prior service after withdrawal while refusing new work.
+
+- **Pantry-live** — Independent provider grants bind each verified transfer and repair to the steward on an owned household
+
+  After: Pantry-rehearsal, Pantry-receipt
 
   Verify: With the producer offline, verify a sponsored draw, withdrawal, a second provider and the distinct signed receipts
 
