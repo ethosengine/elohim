@@ -1,6 +1,6 @@
 ---
 name: station-keeping
-description: "Use when declaring, adopting, renaming, splitting, merging, retiring or ordering named work: stations in a habit's .epr-meta stations file, the plan lines that refer to them, their After: order and the backlog rows they answer; and to catch up one habit's scope so plans, stations, ledger and backlog stay on one page."
+description: Reconcile an unfinished feature during sprint planning. Declare, adopt, rename, split, merge, retire or order stations, link plans and backlog rows, or catch up a habit’s scope.
 metadata:
   runtime: antigravity
   sourceRuntime: elohim-agent
@@ -44,7 +44,48 @@ runs in. Never type a tick; the tick guard warns on a tick with no fulfilment be
 - `epr flow stations --arrival --session <id>`: what this session holds and the next unclaimed station
   under the active habits, **as of the last SessionStart pass** (the line prints its age); rerunning it does
   not refresh it. Confirm a candidate's current state with `context` before acting on it.
-- `epr flow backlog` (with `--help` for its filters): backlog rows as intents, each with its head.
+- `epr flow backlog --item backlog:<slug>/row-<N>` reads one intent. Omit the row for a file-level ask.
+
+## Resume one unfinished feature
+
+Before drafting a replacement plan or claiming a station, name the outcome someone should observe.
+Start from the plan, spec or backlog item in hand. Stop at the handoffs this outcome needs. A full
+habit catch-up is separate.
+
+1. **Find the earlier promise.** Use bounded recall (`memory-ceremony`) with the feature’s old names
+   and concern. Search recorded specs, plans and backlog prose even when they lack links. Follow
+   citations to the original passages. Check the plan and habit with `epr flow context`, including
+   corrections, successors and current claims. Leave chats, private memory and disposable drafts out.
+   A legacy plan can have no declared stations. If the sprint view refuses it, read the original
+   prose and the relevant habit atom. A missing station view says nothing about the remaining work.
+2. **Compare by outcome.** For each promise, keep its source revision and section or backlog address
+   beside the relevant station in the plan. Check the conditions, exceptions and proof against current
+   evidence. If two sources ask for the same thing, link both to the survivor and say why. For a partial
+   match, name exactly what remains. An old tick or working code alone cannot establish acceptance.
+   If the ledger shows acceptance but the proof is missing, preserve that verdict. Ask the owning
+   reviewer to locate or rerun the check. Distinguish missing evidence from a missing capability.
+3. **Give each remainder a home.** Reuse a station when its check covers the promise. For missing
+   work, follow Declare below with a check or verification step. Inspect the full reach of `adopt`
+   first. If it would pull in unrelated work, leave that adoption pending and use a scoped addition
+   only where it leaves other declarations intact. If the owning habit is unclear, propose a home
+   to the author before declaring work. For holds, link the row or plan passage, name who can decide
+   and what would reopen it. Flag abandoned claims for dissolution review. Preserve the record.
+4. **Explain the dependencies.** Use `After:` only for a required result in the same file. Across
+   habits, name both station addresses in the plan, what the producer supplies, which consumer needs
+   it and the check that releases the wait. For example, `lists/Retry` needs a stable key from
+   `identity/Key`. Replaying one save must return the same key. Mark optional alternatives as such.
+   A prose dependency does not change the CLI’s waiting state.
+5. **Refresh the governing plan in place** within your authority. Preserve its ID, history and other
+   features. If none exists, use the repository’s `/plan` format and cite the legacy source.
+   Check `serves`, station reference lines and backlog links. Seal changed citations with
+   `epr flow cites seal <plan>`. Reread plan and habit context and the affected backlog items.
+   Trace every old promise to its destination and every proposed station back to a source or an
+   explicit new decision. For merges or proposed retirement, have a fresh reader check both directions
+   before seeking a ruling. Report what gained a home, any unread sources and unresolved matches.
+   On unchanged evidence, reuse the same links without writing again.
+
+Hand off the plan section, next ready station and check to `valueflow-authoring`, or name the blocker
+and next decision. Keep independent work moving. A reconciled plan can still describe unfinished work.
 
 ## Declare
 
@@ -119,9 +160,13 @@ earlier one's result.
 
 - A backlog row is an intent with a stable head. Never renumber a row, reuse a number, or delete a row
   to close it: write its outcome in the row.
-- A station that answers backlog rows names them in its report and brief today. A typed `Satisfies:`
-  paragraph is designed (backlog design §3) and not built: until it is, a join is a proposal in a
-  report, never invented grammar in a stations file.
+- Name the station and backlog address together in the plan, brief and report. Keep the link a
+  proposal until authorized. Check `epr flow station --help` for `satisfy`. If absent, report the
+  missing support and leave the proposal visible. Do not invent station syntax.
+- Where supported, record an established link with
+  `epr flow station satisfy <habit>/<name> backlog:<slug>/row-<N>` (or `backlog:<slug>` for the file).
+  The verb adds a version 2 `Satisfies:` link. Commit the declaration and check both readings.
+  A link alone neither rewrites past claims nor closes the ask.
 - A finding that is work, not a problem report, is a station, not a backlog row.
 
 ## What an agent does not decide
@@ -131,8 +176,12 @@ earlier one's result.
   `shown, not followed` until a clause covers them. Draft the mapping; do not sign it.
 - **Another author's plan**: a judgment about its stations (merge, retire, a different habit) goes to its
   author as a proposal.
-- **Where state is**: station records are this device's ledger; they do not cross devices yet. Claim,
-  fulfil and accept on the device where the work will be accepted.
+- **Where state is**. Claim and fulfil on the commitment's home device. Another admitted device
+  of the same steward can review, appoint or accept by exact commitment CID under a registered
+  session. The home device checks crossed records and judges acceptance. Compare the local and
+  household readings with `epr flow stations --sprint --on <habit-atom-or-plan-with-stations> --json`.
+  Share just the relevant stations, differences and any stale or incomplete evidence.
+  See `valueflow-authoring` for actor binding.
 
 ## Land
 

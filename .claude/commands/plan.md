@@ -36,6 +36,13 @@ spec, and carry the answers into the plan's opening context as plain text. Two p
 - If a plan's work is **BLOCKED-BY-ENV** (harbor / alpha-cluster / shem), those stations are held: do not plan
   them now; plan only the testable-on-`household-nodes` legs.
 
+## Continuing an unfinished feature
+
+When discovery finds earlier work, apply **Resume one unfinished feature** in `station-keeping`
+before choosing scope. Use the existing plan as the starting point for Steps 3 and 4. Keep the
+original promises visible, including held work outside this sprint. If another author owns the
+decision, return the proposed change to them. A planning request alone grants no claim or acceptance.
+
 ## Step 2 — Scope rule (binding for this plan)
 
 - Plan only work that is not yet done: stations that are unclaimed (implement) or fulfilled and unaccepted
@@ -94,14 +101,14 @@ epr flow cites seal <new-plan-path>   # assign-id + path-cites → envelopes + v
 # if it flags title-default descs, author relationship hints: epr flow cites describe <plan> --slug <ref> --desc '<hint>'
 ```
 
-Then name the plan's work (the `station-keeping` skill holds the verbs):
+Reuse the declarations found above. For genuinely missing work follow `station-keeping`:
 
 - **Named work becomes stations.** `epr flow station add <habit>/<Name> --title <text> [--after …]` for each
-  stage of the habit's process, or `epr flow station adopt <plan>` for a plan whose habit has no stations file
-  yet. The plan carries one reference line per station, `- [ ] **Name** — title (serves <habit>)`, and tells
-  the story (order of attack, reasons) around them.
+  missing stage, or `epr flow station adopt <plan>` after checking the full scope it would change.
+  Keep one reference line per station, `- [ ] **Name** — title (serves <habit>)`, with the story around it.
 - **Unnamed `**Step N:**` checkboxes stay as the author's drafts.** They are working items, not declared work.
-- Check what the plan now reads as: `epr flow context <new-plan-path>`.
+- Check the resulting plan with `epr flow context <plan>`. Hand off the next ready station and check,
+  or the decision still needed.
 
 Each station is claimed and fulfilled by `valueflow-authoring`; a ticked box is the ledger's rendering of a
 fulfilment, never typed, and "done" is earned by acceptance, not asserted.

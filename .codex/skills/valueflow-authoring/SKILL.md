@@ -20,6 +20,16 @@ There is no parameter ABI. The brief path, commitment, rulings in force, and bas
 
 The next work for a session is the arrival line (`epr flow stations --arrival --session <id>`): the stations it holds, then the next unclaimed station under the active habits, not-waiting first.
 
+## Continuing a sprint
+
+If the brief starts from older work, use **Resume one unfinished feature** in `station-keeping`
+before claiming. Reuse the previous comparison if its sources and evidence still match.
+Follow incoming dependencies even when the arrival line shows no wait. Check the producing
+station’s evidence for the result you need.
+Carry the source section, backlog address where applicable, and outstanding check into the brief.
+Coordinate an existing claim with its holder. Route fulfilled work to review or appointed acceptance,
+and leave accepted scope closed. Claim only ready, unclaimed work in scope.
+
 ## Method
 
 Each verb is one command or one dispatch. Do not combine verbs into an opaque script.
