@@ -1,7 +1,7 @@
 ---
 epr-stations-version: 1
 habit: dataplane-convergence
-version: 4
+version: 7
 ---
 
 - **A4-declare-fanout** — retire the DECLARE_ONLY fan-out from the App pipeline; verifyProjectedHeads stays as the measurement
@@ -197,3 +197,17 @@ version: 4
 - **IR-G8.3** — **Step 3: Run iroh stress** — assert p99(iroh) ≤ p99(libp2p) within 10% (loopback bench shows iroh wins p50 by 4×–290×; p99 should stay ≤ libp2p without much slack) @requires:harbor-registry @requires:alpha-cluster-6peer
 
 - **IR-G8.4** — **Step 4: Commit** with the result table embedded in the test as a doc comment @requires:harbor-registry @requires:alpha-cluster-6peer
+
+- **Grant-lifecycle** — A cold reader can establish the standing of a grant at service time
+
+  Verify: Revoke before first projection, replay earlier evidence and delay the lifecycle read. Distinguish projection time from the witnessed act. Refuse new credit while standing is unresolved and preserve valid earlier service.
+
+- **REA-routing** — A recovering peer can tell which authority can supply each missing commitment
+
+  Verify: Replay wrong-notary, unanchored, author-only and genuinely missing cases. Identify each reason, do not advertise an unsupported source and prove a legitimately late row still heals.
+
+- **REA-divergence** — A peer stops repeating an unresolved lookup and can recover when evidence arrives
+
+  After: REA-routing
+
+  Verify: Use a correctly routed unresolved ID. Measure bounded retries and visible unresolved status, then supply late evidence and observe convergence. Silence must never certify absence.

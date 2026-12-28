@@ -7,6 +7,7 @@ domain: D5
 sprint: verify-track
 serves: [blob-durability, consuming-apps-serve-never-control, sprint-lands-each-closure-once, dataplane-convergence, build-earns-reach-by-attestation]
 cites:
+  - "peer-byteplane-sharding-proof-chain | Traces the evidence behind the shared custody, shard recovery and REA stations. | sha256:2feda88b873f698f | path: genesis/docs/superpowers/plans/2026-09-09-peer-byteplane-sharding-proof-chain.md"
   - "tiered-quilt-stewardship-design | Supplies the eight waves, storage classes and original operator choices. | sha256:14ee4836af492ff1 | path: genesis/docs/content/elohim-protocol/architecture/2026-05-11-tiered-quilt-stewardship-design.md"
   - "quilt-evidence-temperature-composition-design | Qualifies observations by freshness and separates draw latency from custody. | sha256:da9837e3a28a8f72 | path: genesis/docs/superpowers/specs/2026-07-24-quilt-evidence-temperature-composition-design.md"
   - "tiered-quilt-wave-0-substrate-cleanup | The June correction closes Stage A and leaves the event migration. | sha256:6a5dd8fcbc27cd0f | path: genesis/docs/superpowers/plans/2026-05-11-tiered-quilt-wave-0-substrate-cleanup.md"
@@ -52,10 +53,10 @@ review is outstanding. Recheck the evidence before relying on it.
 
 ### Where a contributor can start
 
-The independent starting points are the compatibility audit, the release inventory,
-the operator identity check, the `Commons-mirror` fixture comparison and the archived graph rehearsal.
-`Quilt-account` waits for repair.
-On December 28 the local and household readings showed no claim on the six existing
+Start the compatibility audit and the two inputs to release coverage in parallel.
+Object-floor and Holder-independence supply Collection-health. The release inventory
+can be inspected today, but its verdict now waits on that comparison. The fixture
+comparison in Commons-mirror can start before Quilt-account. On December 28 the local and household readings showed no claim on the six existing
 December stations. The November household churn result and the December fixture passes
 do not discharge those obligations. Check again before claiming. Start each change
 with the failing case in its declaration. Retain the input revision, measured outcome,
@@ -229,6 +230,66 @@ remains open pending operator evidence. The [Doorway continuity plan](2026-09-09
 covers routing. Public bucket DNS, TLS and registry compatibility need a separate
 operator decision and client tests before a public endpoint is promised.
 Backlog references here are proposed links. The installed station CLI lacks `satisfy`.
+
+### Foundations shared with the peer byteplane
+
+The [foundation audit](2026-09-09-peer-byteplane-sharding-proof-chain.md) traces the
+older asks, gates and household checks at 2ac0b4b36d. Use these references to see
+their current claims alongside the portfolio. Compare the local EPR head and session
+pin there before scheduling Release-coverage. The final verdict needs a target and
+observed independent holders for each leaf. Test Shard-cold-restore for erasure-coded
+content and Blind-restore before extending the public recovery result to private content.
+A working copy on a second device cannot satisfy either test alone.
+
+- [ ] **Object-floor** — A steward can tell which custody target governs each object (serves blob-durability)
+- [ ] **Holder-independence** — A reader can distinguish independent custody from devices sharing one failure domain (serves blob-durability)
+- [ ] **Collection-health** — A collection names the exact leaves below their custody targets (serves blob-durability)
+- [ ] **Stripe-fixture** — The source loss drill measures every stripe of a real artifact (serves blob-durability)
+- [ ] **Shard-eligibility** — An ingest peer can identify other consenting providers before placement (serves blob-durability)
+- [ ] **Shard-placement** — Two consecutive placements show independent providers receiving real shards (serves blob-durability)
+- [ ] **Shard-cold-restore** — A cold peer restores exact bytes after the ingest peer disappears (serves blob-durability)
+- [ ] **Shard-membership** — A receiver can attribute a verified shard to its manifest, stripe and index (serves blob-durability)
+- [ ] **Shard-inventory** — A peer can discover which stripe indices a holder can serve (serves blob-durability)
+- [ ] **Shard-locations** — An obsolete location cannot inflate the reported coverage of a replacement (serves blob-durability)
+- [ ] **Local-recovery** — A peer can distinguish stored chunks, recoverable shards and a verified whole object (serves blob-durability)
+- [ ] **Shard-stream** — A receiver can resume an interrupted multi-stripe transfer within budget (serves blob-durability)
+- [ ] **Swarm-curve** — A reader can measure recovery as the number of useful sources changes (serves blob-durability)
+- [ ] **Archive-yield** — An interactive draw stays responsive while archive replication runs (serves blob-durability)
+- [ ] **Salvage-activation** — A consenting replacement can distinguish a proposed pledge from active custody (serves blob-durability)
+- [ ] **Grant-lifecycle** — A cold reader can establish the standing of a grant at service time (serves dataplane-convergence)
+- [ ] **REA-routing** — A recovering peer can tell which authority can supply each missing commitment (serves dataplane-convergence)
+- [ ] **REA-divergence** — A peer stops repeating an unresolved lookup and can recover when evidence arrives (serves dataplane-convergence)
+- [ ] **Reader-standing** — An authorized reader can recover a private replica after a legitimate key change (serves blob-durability)
+- [ ] **Storage-consent** — A provider can consent to storing opaque bytes without gaining read permission (serves blob-durability)
+- [ ] **Blind-restore** — A household restores private content without granting custodians permission to read it (serves blob-durability)
+- [ ] **Custody-handoff** — A steward can end a pledge without silently losing the last protected copy (serves blob-durability)
+- [ ] **Withdrawal-propagation** — A withdrawal reaches the serving peer and its public projections (serves blob-durability)
+
+### What the baseline can already establish
+
+At `2ac0b4b36d`, `elohim/elohim-storage/src/rea_projection.rs:489` and
+`elohim/sdk/domains/shefa/types/src/lib.rs:203` still expose `lamad_event_type`.
+The generated `elohim/sdk/storage-client-ts/src/generated/EconomicEventView.ts`
+exposes `lamadEventType`. Test historical records through both readers and check
+regeneration before claiming the rename. The 17 policy fixtures test a different
+contract.
+
+For `backlog:content-attestations-table-dropped-but-still-consumed`, the old table
+name no longer appears in the storage source. `db/attestations.rs` lists rows by
+subject. The graph-enabled enrichment in `epr_service.rs:328` derives prerequisite
+requirements from graph edges. Exercise the graph and plain readers separately
+with a known prerequisite. Preserve the distinction between a requirement and
+evidence satisfying it. Keep this in Quilt-baseline rather than recreating the
+removed table. No old-record replay or deployed DNA check was run in this audit.
+
+| §1 choice | Evidence needed from the owner |
+|---|---|
+| 1 · Wave 0 packaging | Stage A shipped separately. The operator can confirm Stage B scope against today's readers. |
+| 2 · Driver and cadence defaults | The storage operator compares declared device budgets with measured stocked latency. |
+| 3 · Cost weights | The steward and community agree on an allocation rule after seeing unweighted service units. |
+| 4 · Trust effects | The steward records whether recognition can affect standing. No automatic promotion follows from a transfer. |
+| 5 · Bucket retention | The operator identifies the actual backend, rollback horizon and working set before setting expiry. |
+| 6 · Integrity impact | The DNA maintainer checks existing entry types and the coordinator route, then brings any required network migration to the steward. |
 
 ## Original portfolio and wave criteria · May 11
 

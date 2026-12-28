@@ -1,7 +1,7 @@
 ---
 epr-stations-version: 1
 habit: blob-durability
-version: 17
+version: 38
 ---
 
 - **Steward-account** — A peer can distinguish the steward behind a delivery from the people modeled by a simulation
@@ -66,7 +66,7 @@ version: 17
 
 - **Quilt-repair** — A replacement holder restores coverage without hiding the failed disk
 
-  After: Quilt-breach
+  After: Quilt-breach, Salvage-activation
 
   Verify: Exercise both Wave 5 recovery paths. Verify replacement bytes, link restitution to breach, bound retries under cascading loss and keep physical repair open until checked.
 
@@ -90,6 +90,8 @@ version: 17
 
 - **Release-coverage** — A reader can name every underprotected object in a release and its rollback
 
+  After: Collection-health
+
   Verify: Walk the elected release and last known good version through method, manifests, dependencies and chunks. Remove one shared leaf and one failure domain separately. Report each affected root, unknown coverage and the exact missing CID. Count common bytes once per store.
 
 - **Release-rollback** — A cold reader can roll back after losing a publisher and recover protection for both releases
@@ -97,3 +99,101 @@ version: 17
   After: Release-coverage, Independent-restore, Quilt-repair
 
   Verify: With the forge and first steward absent, restore the elected release and switch to the authorized fallback. Verify each input and output, repair under current grants and repeat the coverage check for both roots after removing one failure domain. Report peak physical bytes and refused deposits.
+
+- **Object-floor** — A steward can tell which custody target governs each object
+
+  Verify: Give two equally reachable objects different floors. Compare salvage, placement, eviction and both distribution views before and after a change. Name every unavailable consumer and prove refusal of eviction below the floor. Keep the default a steward decision.
+
+- **Holder-independence** — A reader can distinguish independent custody from devices sharing one failure domain
+
+  Verify: Compare two devices on one disk, one steward across sites and separate consenting operators. Expire an observation, revoke a pledge and duplicate a device label. Show observed holders, operators, failure domains and unknowns separately.
+
+- **Collection-health** — A collection names the exact leaves below their custody targets
+
+  After: Object-floor, Holder-independence
+
+  Verify: Fold two overlapping sets with CoverageRollup. Lose a shared object, underprotect a different object and leave one unreadable. Both parents expose the shared deficit. Surplus on another leaf cannot compensate.
+
+- **Salvage-activation** — A consenting replacement can distinguish a proposed pledge from active custody
+
+  Verify: Interrupt after creation and retry. Show one valid activation, no duplicate pledge and no reactivation after withdrawal. Check byte possession separately. Replace one role on a two-role artifact without cancelling the other.
+
+- **Stripe-fixture** — The source loss drill measures every stripe of a real artifact
+
+  Verify: Derive dimensions from the current manifest and verify local-only observations per stripe and index. With a 68 MiB payload check the short final stripe. Reject a missing tail quorum even when total shard count looks sufficient.
+
+- **Shard-eligibility** — An ingest peer can identify other consenting providers before placement
+
+  Verify: On a household compare observed transport identities with current remote offers, availability and scope. Withdraw one offer and exclude it. Name the first absent projection without manufacturing rows or grants.
+
+- **Shard-placement** — Two consecutive placements show independent providers receiving real shards
+
+  After: Shard-eligibility
+
+  Verify: Run observable-distribution and grandma-photos-survive-node-loss twice. Show receiver kick deltas, measured coverage, at least two stewarding collectives and positive diversity and region occupancy. Report process-only evidence separately.
+
+- **Shard-cold-restore** — A cold peer restores exact bytes after the ingest peer disappears
+
+  After: Stripe-fixture, Shard-eligibility
+
+  Verify: On real acknowledged placement verify that each stripe has four distinct surviving indices across peers, fewer than four per peer and no complete local copy. Stop ingest, exclude Doorway and caches, reconstruct and compare the byte CID. Refuse one stripe with only three.
+
+- **Shard-stream** — A receiver can resume an interrupted multi-stripe transfer within budget
+
+  After: Stripe-fixture
+
+  Verify: Exercise both permanent transports above a single frame. Interrupt and retry under fixed memory and in-flight limits. Verify each shard and the final CID, measure replayed bytes and refuse oversize frames without widening unrelated protocols.
+
+- **Shard-inventory** — A peer can discover which stripe indices a holder can serve
+
+  After: Shard-membership
+
+  Verify: Join hints to a verified manifest and authenticated holder. Compare missing, duplicate and stale indices and measure inventory traffic against paging. An advertisement alone cannot increase verified coverage.
+
+- **Shard-locations** — An obsolete location cannot inflate the reported coverage of a replacement
+
+  Verify: Restamp a manifest with shared and unique shards. Run a bounded age-sensitive sweep twice. Preserve live, shared and recent locations, count decisions and verify that stocked coverage is unchanged.
+
+- **Swarm-curve** — A reader can measure recovery as the number of useful sources changes
+
+  After: Stripe-fixture, Shard-inventory
+
+  Verify: Replay the same object with one, two and three sources. Compare bytes, time and source diversity, allow parity to satisfy each stripe, and verify exact recovery with a missing parity source. Separate direct peer and Doorway repair evidence.
+
+- **Archive-yield** — An interactive draw stays responsive while archive replication runs
+
+  Verify: Measure idle and saturated interactive reads under each declared peer budget. Account queued, throttled and failed transfers separately and show archive progress after the foreground load ends.
+
+- **Blind-restore** — A household restores private content without granting custodians permission to read it
+
+  After: Reader-standing, Storage-consent
+
+  Verify: With authorized storage and distinct reader standing, remove one of three custodians. Verify the owner recovers the original bytes and custodians serve only the authorized opaque payload. Withhold the verdict if independent households or reader identity are unavailable.
+
+- **Custody-handoff** — A steward can end a pledge without silently losing the last protected copy
+
+  Verify: Exercise planned expiry with and without a consenting successor. Confirm possession before crediting the replacement, expose shortfall when none agrees and respect immediate withdrawal. Check overlapping service intervals once.
+
+- **Shard-membership** — A receiver can attribute a verified shard to its manifest, stripe and index
+
+  Verify: Push a valid shard twice, then supply a mismatched index and an unknown manifest. Record one verifiable membership per valid location and no inferred coverage from an unbound hint. Preserve readable older transfers.
+
+- **Local-recovery** — A peer can distinguish stored chunks, recoverable shards and a verified whole object
+
+  After: Stripe-fixture
+
+  Verify: Test a whole copy, only chunks, four indices per stripe, a tail with three, and corrupt local data. Verify reconstruction and report the actual units held without claiming a derived shard was deposited.
+
+- **Reader-standing** — An authorized reader can recover a private replica after a legitimate key change
+
+  Verify: Repeat the August reader rekey journey with issued identity evidence. Require the current reader to recover the same content and distinguish unavailable or superseded standing. Custody alone grants no read.
+
+- **Storage-consent** — A provider can consent to storing opaque bytes without gaining read permission
+
+  Verify: Compare a valid, absent and withdrawn storage promise. Exercise both transports and an unavailable standing source. Verify no new deposit without current consent, no public listing of private material and no reader authority from a storage grant.
+
+- **Withdrawal-propagation** — A withdrawal reaches the serving peer and its public projections
+
+  After: Storage-consent
+
+  Verify: Exercise the August quarantine and retraction cases across both stores, discovery, peer advertisement and Doorway caches. Verify current standing after restart and keep an ordered withdrawal distinct from an ordinary cache miss.

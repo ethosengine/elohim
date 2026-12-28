@@ -113,14 +113,10 @@ habits:
       - "a2o @concern:household-follows-head (genesis/a2o/features/devflow/epr-follows-its-head.feature — Act I host, the binary class of this invariant: a device that missed a landing heals at its next session, a session keeps its pinned CID, a failed health check or a dirty build never becomes the head, and moving back is a revert. Spec genesis/docs/superpowers/specs/2026-10-23-household-follows-latest-design.md, slices 1–2 = epr plus brit following its attested gitlink pin on one workspace)"
       - "a2o @device-declared-target (genesis/a2o/features/devflow/device-declared-target.feature, @concern:dataplane-convergence) — offline private declaration, projection replay, pinned-session notice and committed-base recovery; slice M"
     evidence: >
-      DELTA 2026-12-26 (Act I, status unchanged). With the fixture ledger blocked,
-      `session_envelope` let a second writer take the lifecycle lock during both
-      collection and claimed open. An interrupted close reused its witness. The
-      landing fixture closed only its helper after release. See the session tests
-      in `epr-cli` and `genesis/orchestrator/prepush-landing.test.mjs`.
-    evidence-fingerprint: sha256:03851d4bf6d48395
-    evidence-bytes: 286770
-    evidence-entries: 190
+      DELTA 2026-12-28 (foundation audit, status unchanged). The peer byteplane plan names Grant-lifecycle, REA-routing and REA-divergence separately. Cold standing and a delayed row need independent evidence. No new convergence measurement.
+    evidence-fingerprint: sha256:3a7b8ef73bf08bd4
+    evidence-bytes: 287007
+    evidence-entries: 191
     guard: >
       Regression risk = the fleet-safety invariants in sync/projector.rs
       (empty-never-projects, reconcile-offers/events-assert, broadcast-tier reach
@@ -189,10 +185,10 @@ habits:
     checks:
       - "a2o @concern:blob-durability — 9 scenarios across genesis/a2o/features/resilience/ (governed-distribution, salvage-placement, chaos-peer-churn, grandma-photos-survive-node-loss, app-blob-heal-on-read, observable-distribution, resilience-dimensions, household-diversity-dataplane)"
     evidence: >
-      DELTA 2026-12-28 (planning, status unchanged). The tiered quilt master now links Waves 0–7 to stations and joins release coverage, independent restore and repair at Release-rollback. The 17 manifest fixtures passed again. No new custody or deployment verdict.
-    evidence-fingerprint: sha256:fd39c6f00ad8d3ea
-    evidence-bytes: 37076
-    evidence-entries: 27
+      DELTA 2026-12-28 (foundation audit, status unchanged). The current 68 MiB stripe profile disagrees with the September loss fixture. The byteplane proof chain separates fixture repair, eligible placement and cold recovery. Four sampled EPR outputs had one reported holder each, with independence unmeasured.
+    evidence-fingerprint: sha256:e3ac9c9ad054b888
+    evidence-bytes: 37384
+    evidence-entries: 28
     refs:
       - "genesis/data/timeline/backlog/dataplane-peer-fallback-and-blob-replication.md"
       - "memory: project_dataplane_next_lens_diversity_placement (1a+1b landed; prod join dormant)"

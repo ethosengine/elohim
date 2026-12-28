@@ -6,7 +6,7 @@ class: substrate
 serves: dataplane-convergence
 date: 2026-09-09
 cites:
-  - "peer-byteplane-sharding-proof-chain | Peer byteplane transfer and reconstruction without doorway | sha256:10c8e540a3fac830 | path: genesis/docs/superpowers/plans/2026-09-09-peer-byteplane-sharding-proof-chain.md"
+  - "peer-byteplane-sharding-proof-chain | Peer byteplane transfer and reconstruction without doorway | sha256:2feda88b873f698f | path: genesis/docs/superpowers/plans/2026-09-09-peer-byteplane-sharding-proof-chain.md"
   - "doorway-continuity-proof-chain | Doorway continuity from owned fixtures to public delivery | sha256:b02b249aa72de892 | path: genesis/docs/superpowers/plans/2026-09-09-doorway-continuity-proof-chain.md"
   - "nachalah-supervised-activation-sprint-handoff | Nachalah next sprint | sha256:ce355b7759e4ed56 | path: genesis/docs/superpowers/plans/2026-09-05-nachalah-supervised-activation-sprint-handoff.md"
 ---
@@ -41,7 +41,10 @@ separate design gate, not a hidden extension of this repair.
 
 - [ ] Consenting remote custodians become eligible through authoritative existing bindings, then a cold reader reconstructs an artifact after losing its ingest peer.
 
-Continue gaps 6 then 2 of peer-byteplane-sharding-proof-chain. Refuse before upload
+The [peer byteplane](2026-09-09-peer-byteplane-sharding-proof-chain.md) now routes
+cases 6 and 2 to `blob-durability/Shard-eligibility` and
+`blob-durability/Shard-cold-restore`. First check `blob-durability/Stripe-fixture`.
+Apply the following counts separately to each stripe, including the tail. Refuse before upload
 or fault when eligibility is absent. Preserve real RS 4-of-7 geometry, acknowledged
 indices, survivor union at least four, each individual survivor fewer than four,
 and no complete retained copy. Require exact reconstructed bytes and transport
