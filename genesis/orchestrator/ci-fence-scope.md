@@ -325,7 +325,7 @@ changed back between the two asks is still not seen.
 ### Before a proving push: is there anything to compare?
 
 Two devices compare only a gate for which both get the same key and whose green the rule may read. Otherwise the gate
-runs in full and no `fence proof:` line appears for it. Check these four before the push. None of them runs a gate.
+runs in full and no `fence proof:` line appears for it. Check these five before the push. None of them runs a gate.
 
 1. **The gate's green is untyped.** The rule never asks beside a typed row, because binding one needs a prepared Task.
    A green `orchestrator` run with `GATE_SOURCE_VIEW=on`, the default, writes a typed row. So `orchestrator` cannot prove
@@ -341,11 +341,17 @@ runs in full and no `fence proof:` line appears for it. Check these four before 
    so are the release or version of every tool in `treeEnv.tools` (`suite-reads.json`), and whether each setting marked
    `presence` in `treeEnv.pass` is set. Two devices that each built the same `brit` commit hold two releases, so two keys.
 4. **The landed epr answers `judge-unchanged`** for the push (`epr flow gate-fence`).
+5. **The push changes no crossing code**, or the roster names the signing key. `epr peer verdicts --project <gate>
+   --closure <key> --json` shows the reading of the key as `signerRead`; `unbound-signer` means that no roster row names it.
 
 **Which gates the rule is for.** The long untyped ones. On the push of `d18cd30e` (27 December) today's fence kept these
 from a sibling's green for the same key: `elohim-storage` 5,137 s, `eprfs` 3,191 s, `steward-node` 1,843 s, `doorway`
 997 s, `jenkins-bridge` 641 s, `eprfs-live-corpus` 443 s, `elohim-ark` 306 s, `k8s-bridge` 218 s and `elohim-epr` 177 s.
-That is 3 h 35 min, and a ceiling: the rule's other steps were not run on that push.
+That is 3 h 35 min, and it shows what today's fence costs. The rule would have saved none of it on that push, because
+the push changed `elohim/eprfs/eprfs-peer/tests/fetch.rs`, which is crossing code (`substrate` in `gate-fence-scope.json`).
+Under crossing code a green counts only when the roster names its signing key as the device's own. No device has such a
+roster row yet, and `epr actor device signer` stays closed until a release writes `participant-roster/v2`. Until then
+the rule can save these gates only on a push that leaves crossing code alone.
 
 On 28 December two proving pushes were stopped before a verdict. The first was refused because `ARK_BIN` was set. The
 second could compare nothing: `orchestrator` had equal keys but a typed row, and `orchestrator-tree` had two keys.
