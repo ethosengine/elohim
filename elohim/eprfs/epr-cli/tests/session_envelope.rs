@@ -539,6 +539,55 @@ fn gc_seals_an_unreaped_owner_once_before_admitting_its_successor() {
     let resumed = cli.ok(4201, &["session", "open", "--json"], &env);
     assert_eq!(resumed["generation"], 2);
 }
+/// Backlog row 355: a worktree is deleted before its session record is closed.
+#[test]
+fn gc_closes_a_record_whose_worktree_was_deleted_from_its_main_checkout() {
+    for leftover in [false, true] {
+        let cli = Cli::new();
+        cli.ok(4101, &["session", "open", "--json"], &[]);
+        let main = cli.base.path().join("repo");
+        let gone = main.join(".worktrees/gone");
+        if leftover {
+            std::fs::create_dir_all(gone.join(".eprfs/status")).unwrap();
+        }
+        let path = cli.sessions().join(format!("{CLAUDE_ID}.json"));
+        let mut record = cli.record();
+        record["repository"] = serde_json::json!(gone);
+        std::fs::write(&path, serde_json::to_vec(&record).unwrap()).unwrap();
+        std::fs::remove_dir_all(cli.proc(4101)).unwrap();
+
+        let result = cli.ok(4102, &["session", "gc", "--json"], &[]);
+        assert_eq!(result["failed"], serde_json::json!([]));
+        let closed = cli.record();
+        assert!(closed["closedAt"].is_string());
+        assert!(closed["covenantSeal"].is_string());
+        assert_eq!(closed["repository"], serde_json::json!(gone));
+        // The witness is in the main checkout's log, and nothing is written where the worktree was.
+        let witness = closed["witness"].as_str().unwrap();
+        assert!(String::from_utf8(flows(&cli)).unwrap().contains(witness));
+        assert_eq!(gone.exists(), leftover);
+        assert!(!gone.join(".eprfs/status/flows.jsonl").exists());
+        assert!(!gone.join(".eprfs/status/actors.jsonl").exists());
+    }
+}
+
+/// A missing checkout outside `<main checkout>/.worktrees/` is not guessed at.
+#[test]
+fn gc_leaves_a_record_open_when_its_missing_checkout_has_no_known_main() {
+    let cli = Cli::new();
+    cli.ok(4101, &["session", "open", "--json"], &[]);
+    let path = cli.sessions().join(format!("{CLAUDE_ID}.json"));
+    for missing in ["repo/elsewhere/gone", "other/.worktrees/gone"] {
+        let mut record = cli.record();
+        record["repository"] = serde_json::json!(cli.base.path().join(missing));
+        std::fs::write(&path, serde_json::to_vec(&record).unwrap()).unwrap();
+        let _ = std::fs::remove_dir_all(cli.proc(4101));
+        let out = cli.epr(4102, &["session", "gc", "--json"], &[]);
+        assert!(!out.status.success(), "{missing}");
+        assert!(cli.record()["closedAt"].is_null(), "{missing}");
+    }
+}
+
 #[test]
 fn retire_closes_without_a_berth_store_and_the_successor_is_generation_two_with_re_offer() {
     let cli = Cli::new();
