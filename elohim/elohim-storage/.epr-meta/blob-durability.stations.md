@@ -1,7 +1,7 @@
 ---
 epr-stations-version: 1
 habit: blob-durability
-version: 38
+version: 56
 ---
 
 - **Steward-account** — A peer can distinguish the steward behind a delivery from the people modeled by a simulation
@@ -10,7 +10,7 @@ version: 38
 
 - **Independent-restore** — An admitted reader restores the release after a steward and the forge go offline
 
-  After: Steward-account
+  After: Steward-account, Independent-storage
 
   Verify: Start cold without GitHub or the original steward. Check the elected head, method, manifest and output bytes under current consent, then measure repair. Withhold independent coverage for shared or unknown failure domains, stale evidence, withdrawn offers and a simulated replacement. Repeat with independent consenting stewards.
 
@@ -48,7 +48,7 @@ version: 38
 
 - **Quilt-s3** — A build cache client can store and retrieve an object through the pantry
 
-  After: Quilt-shelf
+  After: Quilt-shelf, Object-draw
 
   Verify: Run PUT, HEAD, GET and DELETE against the same bucket and key. Verify exact bytes, access refusal and missing key behaviour. Deleting a cache key must preserve independently pledged content.
 
@@ -84,7 +84,7 @@ version: 38
 
 - **Quilt-chaos** — A household can recover pledged content while builds keep working
 
-  After: Quilt-views, Quilt-builds
+  After: Quilt-views, Package-recovery
 
   Verify: Run the four Wave 7 journeys and three extended churn cases on Shem. Retain per-case reports, versioned inputs and a recovery timeline. Refuse closure on a skipped case.
 
@@ -96,7 +96,7 @@ version: 38
 
 - **Release-rollback** — A cold reader can roll back after losing a publisher and recover protection for both releases
 
-  After: Release-coverage, Independent-restore, Quilt-repair
+  After: Release-coverage, Independent-restore, Quilt-repair, Runtime-handoff
 
   Verify: With the forge and first steward absent, restore the elected release and switch to the authorized fallback. Verify each input and output, repair under current grants and repeat the coverage check for both roots after removing one failure domain. Report peak physical bytes and refused deposits.
 
@@ -116,6 +116,8 @@ version: 38
 
 - **Salvage-activation** — A consenting replacement can distinguish a proposed pledge from active custody
 
+  After: Activation-guard
+
   Verify: Interrupt after creation and retry. Show one valid activation, no duplicate pledge and no reactivation after withdrawal. Check byte possession separately. Replace one role on a two-role artifact without cancelling the other.
 
 - **Stripe-fixture** — The source loss drill measures every stripe of a real artifact
@@ -134,7 +136,7 @@ version: 38
 
 - **Shard-cold-restore** — A cold peer restores exact bytes after the ingest peer disappears
 
-  After: Stripe-fixture, Shard-eligibility
+  After: Stripe-fixture, Shard-eligibility, Shard-placement, Shard-inventory
 
   Verify: On real acknowledged placement verify that each stripe has four distinct surviving indices across peers, fewer than four per peer and no complete local copy. Stop ingest, exclude Doorway and caches, reconstruct and compare the byte CID. Refuse one stripe with only three.
 
@@ -197,3 +199,95 @@ version: 38
   After: Storage-consent
 
   Verify: Exercise the August quarantine and retraction cases across both stores, discovery, peer advertisement and Doorway caches. Verify current standing after restart and keep an ordered withdrawal distinct from an ordinary cache miss.
+
+- **Store-interop** — A peer reads existing payloads across supported store versions and opening modes
+
+  Verify: Use existing EPR payload and storage fixtures. Reopen legacy and canonical roots with their supported readers, compare byte CIDs, chunk order and range results and reject incompatible markers without changing files. Exercise owner exclusion and concurrent shared readers. Document explicit transfer where roots differ.
+
+- **Store-restart** — A writer can restart after a torn upload without publishing partial content
+
+  After: Store-interop
+
+  Verify: Stop before and after publishing the index. Reopen with a concurrent reader. Only complete verified old or new content may be served. Retry the same CID, reclaim orphan staging bytes and show that unrelated payloads survive.
+
+- **Store-integrity** — A reader detects corrupt bytes even when the index reports a hit
+
+  After: Store-interop
+
+  Verify: Corrupt a whole object, a shared middle chunk, a final short chunk and a parity unit separately. Deny corrupt reads, drop false possession claims, repair from a verified peer and recheck every dependent CID. A failed repair must remain visible.
+
+- **Store-retention** — A steward can reclaim cache space while protecting shared and pledged bytes
+
+  After: Store-restart, Object-floor
+
+  Verify: Share one chunk across two objects. Expire a cache key, withdraw one pledge and run collection concurrently with an active draw. Keep every live reference, pin and floor intact across restart. Reclaim the last eligible copy once and reconcile physical usage.
+
+- **Store-pressure** — A saturated store bounds resource use and keeps previously committed objects readable
+
+  After: Store-retention, Store-integrity
+
+  Verify: Declare capacity, memory, concurrency and foreground latency budgets before running. Fill a bounded volume during ingestion and repair. Record peak bytes, queue depth and tail latency. Require explicit backpressure, no false acknowledgement and successful retry after space returns.
+
+- **Whole-restore** — A cold reader retrieves a whole object after its publisher stops
+
+  After: Store-integrity, Local-recovery
+
+  Verify: On the owned household publish an unchunked object, stop the publisher, prove the reader starts empty and retrieve from a named survivor. Compare length and byte CID. Withhold the last eligible source and require a bounded unavailable result. Restore the process on every exit.
+
+- **Chunk-restore** — A cold reader assembles a chunked object from surviving peers
+
+  After: Store-integrity, Local-recovery
+
+  Verify: Distribute ordered chunks including a repeat and short tail. Start with an empty reader and the publisher down. Require contributions from two peers, verify ranges and full CID. Remove one required chunk, reject partial success and resume after it returns without fetching completed chunks again.
+
+- **Quilt-migration** — A steward moves content between tiers without losing its protection
+
+  After: Quilt-stock, Store-retention, Store-integrity
+
+  Verify: Exercise promotion and demotion under a live pledge. Interrupt before verification and after publication, then reopen and retry. Require a verified destination before releasing the source, recheck consent and floor on each change and reconcile actual bytes once. Reject a co-located copy as added independence.
+
+- **Private-recall** — An authorized household reader can recall archived private bytes after key rotation
+
+  After: Quilt-migration, Quilt-shelf, Blind-restore, Withdrawal-propagation
+
+  Verify: Recall from a cold archive without the ingest process. Check opaque custody, current grant and plaintext CID only at the reader. Revoke during recall, retry with stale standing and corrupt the archive separately. Require bounded refusal and no plaintext at the custodian. Record elapsed time against the pledged budget.
+
+- **Household-storage** — A household can recover every supported storage path after losing a peer
+
+  After: Whole-restore, Chunk-restore, Shard-cold-restore, Blind-restore, Quilt-migration, Private-recall, Store-pressure, Quilt-repair, Collection-health, Archive-yield
+
+  Verify: On one identified revision and topology run all six paths without publisher or warm reader. Attach inventories, refusal controls, actual serving peers, transfer and repair times, budgets and final verified coverage by object and stripe. Require all six passing and cleanup verified. Label the result single-host process loss only.
+
+- **Independent-storage** — Separate consenting stewards restore protection after losing a physical failure domain
+
+  After: Household-storage, Steward-account, Custody-handoff, Shard-placement
+
+  Verify: Repeat all six household cases across distinct consenting accountable stewards and physical domains. Isolate one whole domain including its caches. Recompute quorum per stripe and effective floor per object, restore onto an eligible replacement and verify fresh receipts. Shared, unknown, stale or withdrawn custody cannot count. Report time below target and any remaining deficit.
+
+- **Runtime-handoff** — A runtime operator receives a verified storage recovery report and a pinned release inventory
+
+  After: Household-storage, Release-coverage
+
+  Verify: Bind the household run to the intended release head, launcher, EPR binary and previous compatible pair. Verify method, reach, byte CIDs, target platform and rollback availability from the admitted survivors without installing. Block the trial for any missing member, failed storage path or changed head.
+
+- **Activation-guard** — An interrupted custody proposal cannot overwrite a withdrawal
+
+  Verify: Exercise content_store update_rea_commitment_state with the same author and stale proposal. Check authority, observed head, unfinished status and created state at activation. Replay succeeds idempotently on the same active pledge. Race withdrawal against retry, reconcile competing heads without resurrecting custody and reject a different author.
+
+- **Package-recovery** — A clean CI worker restores a pinned package and its build artifacts from peers
+
+  After: Object-draw
+
+  Verify: Use a clean worker with empty caches. Recover a package closure, manifest, provenance, artifacts and OCI layers by verified identity. Disable Jenkins artifact reads, GitHub releases, Nexus and Harbor in separate owned runs. Record missing dependencies, refuse wrong scope and stale heads, compare cold and warm throughput and show fallback separately.
+
+- **Pantry-acceptance** — Stewards can review app continuity, package delivery and independent recovery together
+
+  After: Independent-storage, Release-rollback, Package-recovery, Quilt-chaos
+
+  Verify: Require the named cross-habit handoffs in the delivery master, including app continuity, runtime trials and pantry canary. Reproduce recovery and measured service under withdrawal and load. Report each unsupported client operation, untested domain and external dependency. No registry retirement or public DNS change follows automatically.
+
+- **Object-draw** — A native peer resolves and retrieves a scoped object without an external gateway
+
+  After: Household-storage
+
+  Verify: Publish and replace a named head over immutable byte CIDs. Read metadata, ranges and full bytes by authorized scope from a cold peer. Refuse a stale conditional write, distinguish absence from denial, expire a disposable binding and retain the pledged bytes. Replay with no HTTP gateway or registry.

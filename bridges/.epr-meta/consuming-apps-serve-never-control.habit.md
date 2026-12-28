@@ -116,3 +116,5 @@ DELTA 2026-12-26 (Pantry-rehearsal review, status unchanged). The EPR gate passe
 DELTA 2026-12-26 (Pantry-rehearsal second review, status unchanged). Both receipt orders refuse reuse of one provider operation across grants, scopes, receivers and resources in the supplied history. A different provider cannot cancel it. Point deliveries reject interval metadata. EPR passed 570 tests and Jenkins bridge 25 (one ignored in each), with 5 scenarios and 22 steps green. Cross-read uniqueness still needs verified provider history before live use.
 
 DELTA 2026-12-28 (planning, status unchanged). Pantry-receipt now tests authorization and replay across reads before Pantry-live. The five scenarios at the December 26 rehearsal remain fixture evidence only.
+
+DELTA 2026-12-28 (planning, status unchanged). Redis-compat is an optional client experiment after native cache recovery, scoped object draws and peer performance. The Quilt delivery master separates adapter results from custody and acceptance.

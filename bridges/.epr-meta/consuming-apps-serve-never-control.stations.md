@@ -1,7 +1,7 @@
 ---
 epr-stations-version: 1
 habit: consuming-apps-serve-never-control
-version: 5
+version: 6
 ---
 
 - **Pantry-rehearsal** — An archived Jenkins graph survives source loss and a pantry failure with metered service and no Jenkins settlement
@@ -25,3 +25,7 @@ version: 5
   After: Pantry-live
 
   Verify: Compare seven-day host and registry baselines with the canary and verify independent withdrawal
+
+- **Redis-compat** — A cache client can use a declared Redis subset without changing native authority
+
+  Verify: Optional bridge study after Cache-reach and Peer-performance. Replay scoped GET, SET with expiry and DEL with a real client. Compare native eviction, invalidation, refusal and retry. Explicitly reject unsupported commands. Stop the adapter and prove native traffic continues without widening reach, creating pledges or losing durable objects.

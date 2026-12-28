@@ -260,3 +260,5 @@ DELTA 2026-10-09 (GREEN preserved; a gap named outside this habit's claim): the 
 DELTA 2026-12-28 (planning, status unchanged). The tiered quilt master now links Waves 0–7 to stations and joins release coverage, independent restore and repair at Release-rollback. The 17 manifest fixtures passed again. No new custody or deployment verdict.
 
 DELTA 2026-12-28 (foundation audit, status unchanged). The current 68 MiB stripe profile disagrees with the September loss fixture. The byteplane proof chain separates fixture repair, eligible placement and cold recovery. Four sampled EPR outputs had one reported holder each, with independence unmeasured.
+
+DELTA 2026-12-28 (planning, status unchanged). The Quilt delivery master links whole and chunk recovery, tier moves, private recall and pressure to Household-storage. Runtime-handoff waits for all six paths. Independent-storage repeats the drill across consenting stewards and physical domains.

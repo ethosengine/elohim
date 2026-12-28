@@ -51,6 +51,148 @@ producer in the handoff table is a review check across habits. The CLI computes
 `After` only inside a habit. A fulfilled predecessor clears that wait even if
 review is outstanding. Recheck the evidence before relying on it.
 
+### Bringing hyperscaler-like powers to P2P
+
+A family should be able to lose the machine that ingested a photo, start an app
+on a cold device and still open that photo. A clean build worker should recover
+the package it used yesterday under the same rules. Start with the stores already
+serving those readers. Keep the byte CID stable across placement, promotion,
+eviction and repair. Use the elected head to choose a version and EPR-REA to ask
+who agreed to hold or serve it. A successful read answers neither question.
+
+#### First improve the stores we operate
+
+Run the existing canonical, format_marker, multi_process and one_copy suites
+in `crates/elohim-blob-store/tests`. Compare the EPR payload reader in
+`elohim/eprfs/epr-cli/src/payload.rs` with the storage adapter in
+`elohim/elohim-storage/src/blob_store.rs`. Record the actual roots, opening modes
+and profiles. A shared implementation does not imply a shared directory.
+Preserve old readable fixtures across every upgrade. Run `just gate elohim-blob-store`
+and inspect `a_reopened_shelf_recalls_the_same_chunks_without_the_source`
+in one_copy for the local interruption, reopen and corruption controls.
+Two temporary directories on one device provide no peer-loss evidence.
+
+- [ ] **Store-interop** — A peer reads existing payloads across supported store versions and opening modes (serves blob-durability)
+
+- [ ] **Store-restart** — A writer can restart after a torn upload without publishing partial content (serves blob-durability)
+
+- [ ] **Store-integrity** — A reader detects corrupt bytes even when the index reports a hit (serves blob-durability)
+
+- [ ] **Store-retention** — A steward can reclaim cache space while protecting shared and pledged bytes (serves blob-durability)
+
+- [ ] **Store-pressure** — A saturated store bounds resource use and keeps previously committed objects readable (serves blob-durability)
+
+The current coordinator checks the author's identity on a state update. A
+retry also needs to establish that the proposal remains open. Check
+`content_store::update_rea_commitment_state` before enabling the activation
+writer in Salvage-activation. Count possession and an active promise separately.
+
+- [ ] **Activation-guard** — An interrupted custody proposal cannot overwrite a withdrawal (serves blob-durability)
+
+#### Prove household recovery before runtime integration
+
+- [ ] **Whole-restore** — A cold reader retrieves a whole object after its publisher stops (serves blob-durability)
+
+- [ ] **Chunk-restore** — A cold reader assembles a chunked object from surviving peers (serves blob-durability)
+
+- [ ] **Quilt-migration** — A steward moves content between tiers without losing its protection (serves blob-durability)
+
+- [ ] **Private-recall** — An authorized household reader can recall archived private bytes after key rotation (serves blob-durability)
+
+- [ ] **Household-storage** — A household can recover every supported storage path after losing a peer (serves blob-durability)
+
+- [ ] **Runtime-handoff** — A runtime operator receives a verified storage recovery report and a pinned release inventory (serves blob-durability)
+
+- [ ] **Independent-storage** — Separate consenting stewards restore protection after losing a physical failure domain (serves blob-durability)
+
+For Household-storage, use the following six rows in the same recovery report.
+Record release revision, topology, policy, start and end inventory, the failed
+peer, verified serving sources, elapsed time, bytes transferred and time below
+the floor. Set the latency, resource and repair budgets from the pledge and
+device profile before the run. An unspecified budget leaves performance open.
+Preserve failures and cleanup results alongside successes in
+`genesis/a2o/reports/recovery/`, excluding private payloads and keys.
+
+| Path | Required evidence with the publisher down | Negative control |
+|---|---|---|
+| Whole | Whole-restore from an empty reader | Last eligible copy unavailable |
+| Chunked | Chunk-restore with ordered ranges and a short tail | Missing middle chunk |
+| Erasure | Shard-cold-restore with distinct surviving indices per stripe | Three indices on the tail despite surplus elsewhere |
+| Private | Blind-restore by the authorized reader only | Custodian denied plaintext |
+| Migration | Quilt-migration verified at destination and reopened | Interrupted copy preserves source and floor |
+| Archive | Quilt-shelf and Private-recall within budget | Corruption, timeout and withdrawn grant |
+
+The first run stops a storage process in the owned household. Repeat with a
+device offline before removing an entire physical domain. Record which disks,
+power and network paths fail together. Independent-storage requires separate
+consenting stewards **and** distinct physical failure domains. Recheck each
+stripe and object after loss and after repair. Multiple processes, fixture
+people or device keys on one host earn no such claim.
+
+#### From stored bytes to running apps and builds
+
+Pantry has two service patterns. The S3-like path names durable objects under
+Object-draw. The Redis-like path accelerates a draw by keeping disposable state
+near its reader. Follow the May design's cache seam. A drawn photo can have a
+pledge while its thumbnail index expires under `elohim/elohim-cache-core`.
+Use existing signals to invalidate cached projections and reread authority
+after a missed signal. A cached session cannot extend a grant. Neither service
+pattern implies wire compatibility.
+
+- [ ] **Cache-rebuild** — A peer can discard hot state and rebuild it under a device budget (serves dataplane-convergence)
+
+- [ ] **Cache-reach** — A warm cache respects current reach through invalidation and partition (serves dataplane-convergence)
+
+- [ ] **App-continuity** — An elected app keeps serving a consistent bundle after a storage peer stops (serves dataplane-convergence)
+
+- [ ] **Package-recovery** — A clean CI worker restores a pinned package and its build artifacts from peers (serves blob-durability)
+
+- [ ] **Pantry-acceptance** — Stewards can review app continuity, package delivery and independent recovery together (serves blob-durability)
+
+Use the same cold, warm and post-loss workload sizes for comparisons. Keep
+time to first byte, complete verified read, app startup and build completion
+separate. Record sample counts, tail latency, peak memory, throughput and
+refusals while Archive-yield runs. A faster warm median cannot excuse a
+failed cold restore. Start with Doorway's `cache/app_file_cache.rs` and
+`cache/reach_aware_serving.rs` for the projected app path.
+
+These are review conditions across habits. A station shown as available by
+another sprint gives no permission to start Pantry runtime integration early.
+
+| Producer | Consumer and release condition |
+|---|---|
+| `dataplane-convergence/Grant-lifecycle`, `REA-routing` and `REA-divergence` | Blind-restore and Private-recall require a current grant or bounded refusal when its authority is unavailable. |
+| `blob-durability/Household-storage` and `dataplane-convergence/N6` | App-continuity repeats elected delivery with a lost peer and a cold cache. |
+| `runtime-upgrade-propagation/F5`, `workspace-device-arrival/A5` and `blob-durability/Runtime-handoff` | Start Previous-on-death with a pinned pair only after all six rows pass. Kill the trial and show the previous pair still starts. |
+| `runtime-upgrade-propagation/Previous-on-death` | Run F5-epr-trial, then Session-start-by-trial and F5-ark. Check workspace-device-arrival/DoD-1 and DoD-2 for sibling adoption and refusal. |
+| `consuming-apps-serve-never-control/Pantry-live` and `Pantry-canary` | Package-recovery compares scoped service receipts, pressure fallback and each registry outage separately. |
+| App-continuity, both runtime trials, session startup, sibling checks and Pantry-canary | Pantry-acceptance joins these reports to independent storage, release rollback, build and chaos evidence. Keep any missing proof open. |
+
+#### Native performance first, optional client compatibility second
+
+- [ ] **Object-draw** — A native peer resolves and retrieves a scoped object without an external gateway (serves blob-durability)
+
+- [ ] **Peer-performance** — Each participating runtime can serve or draw within its advertised device budget (serves dataplane-convergence)
+
+Require `dataplane-convergence/Peer-performance` for `blob-durability/Pantry-acceptance`. Have each runtime exercise
+the native capabilities its role advertises. A constrained client may draw
+without offering storage. Test direct native traffic with both adapters absent.
+Compare the same workload through any proposed adapter and report its added
+latency and traffic separately. Never use an adapter as the source of identity,
+election, standing, expiry, custody, or recovery.
+
+- [ ] **Redis-compat** — A cache client can use a declared Redis subset without changing native authority (serves consuming-apps-serve-never-control)
+
+`consuming-apps-serve-never-control/Redis-compat` and `blob-durability/Quilt-s3` describe optional client experiments. If justified by
+a real consumer, translate at the [bridge seam](../../../../bridges/CLAUDE.md)
+in separate crates under `bridges/`. For each experiment require Object-draw,
+Cache-reach and Peer-performance before dispatch, even if the sprint reader
+shows a free seat. Publish the supported subset, compare error semantics and
+test with the adapter down. Treat the original Wave 3 crate location and
+deployment as historical proposals. Quilt-builds measures the sccache client
+on that optional branch. Run Quilt-chaos with native builds from Package-recovery
+and report any compatibility rerun separately.
+
 ### Where a contributor can start
 
 Start the compatibility audit and the two inputs to release coverage in parallel.
@@ -94,7 +236,7 @@ pledges survive. A draw can be fast and carry zero custody.
 
 Wave 2 starts at `elohim/elohim-storage/src/p2p/inventory_broadcaster.rs`, where
 the existing test still expects an absent tier. Use the storage gate and a timed
-local disk test. A measured stocked copy opens two paths in parallel.
+local disk test. A measured stocked copy opens shelf tests and breach detection in parallel.
 
 ### Path A · retrieve an archive and build from it
 
@@ -219,8 +361,9 @@ its original “may start” wording. Read current state from the household ledg
 
 ### What remains outside these proofs
 
-Close this portfolio only with the Wave 7 reports, verified rollback, a reconciled
-service report and the authorized canary evidence. Report any missing rung separately.
+Close this portfolio only after Pantry-acceptance. Include the native Wave 7 reports,
+verified rollback, a reconciled service report and the authorized canary evidence.
+Report any missing rung separately.
 For vendor independence, [Ark](2026-12-22-ark-supplies-the-build-plan.md) owns
 `builds-take-nothing-ambient/Whole-build-from-home`. A cache hit cannot prove an
 offline compiler and package supply. Keep Jenkins dispatch, GitHub release bootstrap,
@@ -757,6 +900,11 @@ soak-tested.
 
 ### Wave 7 — Chaos demo + dogfood a2o (absorbs Plan 5)
 
+**December dispatch correction.** Exercise Package-recovery for the native build
+journey. Only the optional Quilt-builds experiment requires shim dogfooding.
+Record the outcome on the habit and in the recovery report. The May memory
+entry below is superseded.
+
 **Sub-plan:** `2026-XX-XX-tiered-quilt-wave-7-chaos-and-dogfood.md`
 
 **Depends on:** Wave 6 complete
@@ -863,8 +1011,9 @@ Wave 3 (shim) and Wave 4 (breach scanner) can run in parallel after Wave 2.
 
 ## §5 Acceptance gates between waves
 
-Each gate is a binary "may we dispatch the next wave?" decision the operator
-runs. Defaults are spec-derived; operator can override.
+This is the May table. For current dispatch, apply the December stations above.
+The shim row governs only Quilt-builds. Pantry-acceptance replaces the last
+row and uses the habit evidence and recovery reports in place of a memory entry.
 
 | Gate | Required signal | Default action on fail |
 |---|---|---|

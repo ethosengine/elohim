@@ -113,10 +113,10 @@ habits:
       - "a2o @concern:household-follows-head (genesis/a2o/features/devflow/epr-follows-its-head.feature — Act I host, the binary class of this invariant: a device that missed a landing heals at its next session, a session keeps its pinned CID, a failed health check or a dirty build never becomes the head, and moving back is a revert. Spec genesis/docs/superpowers/specs/2026-10-23-household-follows-latest-design.md, slices 1–2 = epr plus brit following its attested gitlink pin on one workspace)"
       - "a2o @device-declared-target (genesis/a2o/features/devflow/device-declared-target.feature, @concern:dataplane-convergence) — offline private declaration, projection replay, pinned-session notice and committed-base recovery; slice M"
     evidence: >
-      DELTA 2026-12-28 (foundation audit, status unchanged). The peer byteplane plan names Grant-lifecycle, REA-routing and REA-divergence separately. Cold standing and a delayed row need independent evidence. No new convergence measurement.
-    evidence-fingerprint: sha256:3a7b8ef73bf08bd4
-    evidence-bytes: 287007
-    evidence-entries: 191
+      DELTA 2026-12-28 (planning, status unchanged). Cache-rebuild and Cache-reach test disposable state under budget. App-continuity joins elected delivery to peer loss. Peer-performance compares cold and warm native service with bridges absent.
+    evidence-fingerprint: sha256:4b95f75333497ed0
+    evidence-bytes: 287249
+    evidence-entries: 192
     guard: >
       Regression risk = the fleet-safety invariants in sync/projector.rs
       (empty-never-projects, reconcile-offers/events-assert, broadcast-tier reach
@@ -185,10 +185,10 @@ habits:
     checks:
       - "a2o @concern:blob-durability — 9 scenarios across genesis/a2o/features/resilience/ (governed-distribution, salvage-placement, chaos-peer-churn, grandma-photos-survive-node-loss, app-blob-heal-on-read, observable-distribution, resilience-dimensions, household-diversity-dataplane)"
     evidence: >
-      DELTA 2026-12-28 (foundation audit, status unchanged). The current 68 MiB stripe profile disagrees with the September loss fixture. The byteplane proof chain separates fixture repair, eligible placement and cold recovery. Four sampled EPR outputs had one reported holder each, with independence unmeasured.
-    evidence-fingerprint: sha256:e3ac9c9ad054b888
-    evidence-bytes: 37384
-    evidence-entries: 28
+      DELTA 2026-12-28 (planning, status unchanged). The Quilt delivery master links whole and chunk recovery, tier moves, private recall and pressure to Household-storage. Runtime-handoff waits for all six paths. Independent-storage repeats the drill across consenting stewards and physical domains.
+    evidence-fingerprint: sha256:7ac6fd1133735789
+    evidence-bytes: 37680
+    evidence-entries: 29
     refs:
       - "genesis/data/timeline/backlog/dataplane-peer-fallback-and-blob-replication.md"
       - "memory: project_dataplane_next_lens_diversity_placement (1a+1b landed; prod join dormant)"
@@ -1152,10 +1152,10 @@ habits:
       - "jenkins-bridge drift over the latest observed edge build prints no `undisclosed capability` against the ACTIVE offer (the declared-vs-observed gap; checked only once the offer is active)"
       - "cd genesis/a2o && pnpm exec cucumber-js -p custody-rehearsal checks @concern:artifact-store-stewarded, @concern:service-contribution-accounted and @concern:infrastructure-reciprocity against an archived graph without admitting a Jenkins claim"
     evidence: >
-      DELTA 2026-12-28 (planning, status unchanged). Pantry-receipt now tests authorization and replay across reads before Pantry-live. The five scenarios at the December 26 rehearsal remain fixture evidence only.
-    evidence-fingerprint: sha256:011698b21c6a8d05
-    evidence-bytes: 7143
-    evidence-entries: 9
+      DELTA 2026-12-28 (planning, status unchanged). Redis-compat is an optional client experiment after native cache recovery, scoped object draws and peer performance. The Quilt delivery master separates adapter results from custody and acceptance.
+    evidence-fingerprint: sha256:4466de5b211462d9
+    evidence-bytes: 7389
+    evidence-entries: 10
     refs:
       - genesis/a2o/features/storage/artifact-store-stewarded.feature
       - genesis/a2o/features/compute/service-contribution-accounted.feature
