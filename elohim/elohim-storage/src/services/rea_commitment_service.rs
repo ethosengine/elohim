@@ -33,6 +33,7 @@ use crate::hc_client::HcClient;
 #[cfg(test)]
 use crate::rea_projection::{first_or_none, parse_json_strings};
 use crate::services::conductor_writes;
+use crate::services::custody_rotation::ArtifactRole;
 use crate::services::events::{EventBus, StorageEvent};
 use crate::views::ReaCommitmentView;
 use elohim_views::projection::ProjectionMode;
@@ -241,6 +242,7 @@ pub fn build_custody_blob_input(
                 "origin": origin,
                 "blobCid": blob_marker,
                 "contentId": content_id,
+                "artifactRole": ArtifactRole::Content.as_str(),
                 "consentBasis": "node-self-stewardship-placement",
             })
             .to_string(),
@@ -261,18 +263,9 @@ struct CustodyPledge<'a> {
 /// Pure per-row decision for the stale-pledge cancellation sweep inside
 /// [`ReaCommitmentService::ensure_active_self_custody`].
 ///
-/// A row is stale (must be cancelled) iff it is a **live** `custody-blob`
-/// self-pledge (`row.provider == row.receiver == self_agent`) for the
-/// **same** `content_id`, and it is not the commitment just
-/// created/activated (`row.id != current_id`) nor already retired
-/// (`cancelled` / `superseded`). Content-id matching is exact string
-/// equality on `metadata_json.contentId`; missing or unparseable metadata
-/// fails closed (never treated as a match, so an ambiguous row is never
-/// auto-cancelled).
-///
-/// Extracted 2026-07-31 for unit coverage — the enclosing loop needs a live
-/// conductor to exercise end-to-end, so this decision is tested in
-/// isolation. The loop itself is unchanged behavior (extract-and-test only).
+/// This runtime producer replaces the content bundle. Older pledges without a
+/// role mean content, as in custody_rotation. Never retire the SSR sibling,
+/// an unknown role, a proposal, or a settled pledge.
 fn is_stale_self_custody_pledge(
     row: CustodyPledge<'_>,
     self_agent: &str,
@@ -288,18 +281,19 @@ fn is_stale_self_custody_pledge(
     if row.id == current_id {
         return false;
     }
-    if matches!(row.state, "cancelled" | "superseded") {
+    if row.state != "active" {
         return false;
     }
     row.metadata_json
         .and_then(|raw| serde_json::from_str::<serde_json::Value>(raw).ok())
-        .and_then(|metadata| {
-            metadata
-                .get("contentId")
-                .and_then(|value| value.as_str())
-                .map(|candidate| candidate == content_id)
-        })
-        .unwrap_or(false)
+        .is_some_and(|metadata| is_content_bundle(&metadata, content_id))
+}
+
+fn is_content_bundle(metadata: &serde_json::Value, content_id: &str) -> bool {
+    metadata.get("contentId").and_then(|value| value.as_str()) == Some(content_id)
+        && metadata
+            .get("artifactRole")
+            .is_none_or(|role| role.as_str() == Some(ArtifactRole::Content.as_str()))
 }
 
 impl ReaCommitmentService {
@@ -334,25 +328,44 @@ impl ReaCommitmentService {
             .expect("custody input always has a deterministic id")
             .to_string();
 
-        let existing = rea_commitments::get_commitment(conn, ctx, &id)?;
+        use crate::chain_write_gate::{as_writer, with_change, ChangeWitness, WriterKind};
+        let existing = Self::get_by_id(conn, ctx, &id)?;
         let created = existing.is_none();
-        let outcome = if existing.as_ref().is_some_and(|row| row.state == "active") {
+        // A projection miss is not proof of a new root. The conductor ensure
+        // can return an existing, even withdrawn, head under this same id.
+        let observed = if let Some(row) = existing {
+            row
+        } else {
+            let absent = ChangeWitness::absent("self-custody commitment", existing.as_ref());
+            as_writer(
+                WriterKind::CustodyIntent,
+                with_change(absent, Self::create(conn, ctx, input, None, Some(hc_lamad))),
+            )
+            .await?
+        };
+        if observed.finished
+            || observed.dht_anchor_hash.is_none()
+            || !matches!(observed.state.as_str(), "created" | "active")
+        {
+            return Err(StorageError::InvalidInput(format!(
+                "cannot ensure self-custody for {id} from state {}",
+                observed.state
+            )));
+        }
+        let outcome = if observed.state == "active" {
             EnsureCustodyOutcome::AlreadyActive
         } else {
-            // WHO IS SPEAKING, AND WHY NOW: the node, pledging custody of
-            // bytes it just verified it holds. Each write shows the change it
-            // answers — the commitment was looked for and is absent; its state
-            // is not yet `active`.
-            use crate::chain_write_gate::{as_writer, with_change, ChangeWitness, WriterKind};
-            if created {
-                let absent = ChangeWitness::absent("self-custody commitment", existing.as_ref());
-                as_writer(
-                    WriterKind::CustodyIntent,
-                    with_change(absent, Self::create(conn, ctx, input, None, Some(hc_lamad))),
-                )
-                .await?;
+            if observed
+                .metadata
+                .as_ref()
+                .and_then(|meta| meta.0.get("origin"))
+                .and_then(|origin| origin.as_str())
+                != Some("runtime-self-stewardship")
+            {
+                return Err(StorageError::InvalidInput(format!(
+                    "cannot activate a different producer's pledge for {id}"
+                )));
             }
-
             let update = UpdateReaCommitmentState {
                 state: "active".to_string(),
                 finished: None,
@@ -360,10 +373,10 @@ impl ReaCommitmentService {
             };
             let activates = ChangeWitness::value_moves(
                 "self-custody commitment state",
-                existing.as_ref().map(|row| row.state.as_str()),
+                Some(&observed.state),
                 "active",
             );
-            as_writer(
+            let activated = as_writer(
                 WriterKind::CustodyIntent,
                 with_change(
                     activates,
@@ -371,7 +384,14 @@ impl ReaCommitmentService {
                 ),
             )
             .await?;
-
+            if activated.state != "active"
+                || activated.finished
+                || activated.dht_anchor_hash.is_none()
+            {
+                return Err(StorageError::InvalidInput(format!(
+                    "self-custody did not activate for {id}"
+                )));
+            }
             if created {
                 EnsureCustodyOutcome::CreatedAndActivated
             } else {
@@ -384,14 +404,12 @@ impl ReaCommitmentService {
         // live custody promise for this same provider/content identity through
         // the existing notarized state-transition path. Retrying is safe: the
         // current row is recognized above, then stale cleanup runs again.
-        //
-        // Known coupling (2026-07-31): the stale-pledge sweep matches on
-        // `contentId` alone — it has no artifact-address discriminator. If
-        // SSR-server artifacts ever get their own runtime distribution path
-        // (distinct from the browser artifact for the same content id), this
-        // sweep will cancel a still-live pledge for the sibling artifact. See
-        // genesis/data/timeline/backlog/2026-07-30-custody-blob-first-commitment-auto-producer.md.
-        if let Some(content_id) = content_id {
+        if let Some(content_id) = content_id.filter(|id| {
+            observed
+                .metadata
+                .as_ref()
+                .is_some_and(|meta| is_content_bundle(&meta.0, id))
+        }) {
             let query = ReaCommitmentQuery {
                 action: Some("custody-blob".to_string()),
                 provider: Some(provider.to_string()),
@@ -401,19 +419,21 @@ impl ReaCommitmentService {
             };
             let stale = rea_commitments::list_commitments(conn, ctx, &query)?;
             for row in stale {
-                if !is_stale_self_custody_pledge(
-                    CustodyPledge {
-                        action: &row.action,
-                        provider: &row.provider,
-                        receiver: &row.receiver,
-                        state: &row.state,
-                        metadata_json: row.metadata_json.as_deref(),
-                        id: &row.id,
-                    },
-                    provider,
-                    content_id,
-                    &id,
-                ) {
+                if row.finished != 0
+                    || !is_stale_self_custody_pledge(
+                        CustodyPledge {
+                            action: &row.action,
+                            provider: &row.provider,
+                            receiver: &row.receiver,
+                            state: &row.state,
+                            metadata_json: row.metadata_json.as_deref(),
+                            id: &row.id,
+                        },
+                        provider,
+                        content_id,
+                        &id,
+                    )
+                {
                     continue;
                 }
                 let cancel = UpdateReaCommitmentState {
@@ -997,6 +1017,33 @@ mod tests {
             CONTENT_ID,
             CURRENT_ID
         ));
+    }
+
+    #[test]
+    fn replacing_content_preserves_the_server_sibling_and_unknown_roles() {
+        for (role, stale) in [("content", true), ("ssr-server", false), ("unknown", false)] {
+            let meta = serde_json::json!({
+                "contentId": CONTENT_ID,
+                "artifactRole": role,
+            })
+            .to_string();
+            assert_eq!(
+                is_stale_self_custody_pledge(
+                    CustodyPledge {
+                        action: "custody-blob",
+                        provider: SELF_AGENT,
+                        receiver: SELF_AGENT,
+                        state: "active",
+                        metadata_json: Some(&meta),
+                        id: ROW_ID,
+                    },
+                    SELF_AGENT,
+                    CONTENT_ID,
+                    CURRENT_ID,
+                ),
+                stale
+            );
+        }
     }
 
     #[test]
@@ -1775,6 +1822,7 @@ mod tests {
         let metadata: serde_json::Value =
             serde_json::from_str(input.metadata_json.as_deref().unwrap()).unwrap();
         assert_eq!(metadata["contentId"], "elohim-host-landing");
+        assert_eq!(metadata["artifactRole"], "content");
         assert_eq!(metadata["consentBasis"], "node-self-stewardship-placement");
     }
 

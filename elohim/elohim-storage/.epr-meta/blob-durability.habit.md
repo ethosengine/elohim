@@ -264,3 +264,5 @@ DELTA 2026-12-28 (foundation audit, status unchanged). The current 68 MiB stripe
 DELTA 2026-12-28 (planning, status unchanged). The Quilt delivery master links whole and chunk recovery, tier moves, private recall and pressure to Household-storage. Runtime-handoff waits for all six paths. Independent-storage repeats the drill across consenting stewards and physical domains.
 
 DELTA 2026-12-28 (local checks, status unchanged). The blob-store gate passed the interrupted stream, source removal, reopen and corrupt shelf test with both feature sets. The A2O gate and four stripe fixture tests passed. All 18 steps matched in dry run. Household source loss remains open because mesh preflight refused pending state migration and stale storage and Doorway binaries.
+
+DELTA 2026-12-28 (local storage, status unchanged). Seven targeted Rust tests passed for ordered chunks, whole and shard evidence, tail quorum, deposited units, inactive pledges and preserving sibling roles. No coordinator activation guard or distributed durability verdict.

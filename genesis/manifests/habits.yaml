@@ -185,10 +185,10 @@ habits:
     checks:
       - "a2o @concern:blob-durability — 9 scenarios across genesis/a2o/features/resilience/ (governed-distribution, salvage-placement, chaos-peer-churn, grandma-photos-survive-node-loss, app-blob-heal-on-read, observable-distribution, resilience-dimensions, household-diversity-dataplane)"
     evidence: >
-      DELTA 2026-12-28 (local checks, status unchanged). The blob-store gate passed the interrupted stream, source removal, reopen and corrupt shelf test with both feature sets. The A2O gate and four stripe fixture tests passed. All 18 steps matched in dry run. Household source loss remains open because mesh preflight refused pending state migration and stale storage and Doorway binaries.
-    evidence-fingerprint: sha256:68f3c77c9b44d8fc
-    evidence-bytes: 38067
-    evidence-entries: 30
+      DELTA 2026-12-28 (local storage, status unchanged). Seven targeted Rust tests passed for ordered chunks, whole and shard evidence, tail quorum, deposited units, inactive pledges and preserving sibling roles. No coordinator activation guard or distributed durability verdict.
+    evidence-fingerprint: sha256:ae1ed88ad683280b
+    evidence-bytes: 38343
+    evidence-entries: 31
     refs:
       - "genesis/data/timeline/backlog/dataplane-peer-fallback-and-blob-replication.md"
       - "memory: project_dataplane_next_lens_diversity_placement (1a+1b landed; prod join dormant)"
