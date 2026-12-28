@@ -470,6 +470,8 @@ Both crates declare `version = "0.57.1"` and resolve `0.57.1` (Cargo.lock verifi
 
 ## CI/CD
 
+To take a change from its checks to a running release, load the `drive-ci-cd` skill: which command does each step, what a refusal means and its cure, how the devices take turns on dev, how to stop landings, and which acts belong to the steward. `epr --help` lists the everyday commands by task.
+
 Central orchestrator pattern: only `genesis/orchestrator/Jenkinsfile` receives GitHub webhooks, analyzes changesets, and triggers downstream pipelines. Downstream jobs use `overrideIndexTriggers(false)` and validate `UpstreamCause` or `UserIdCause`. Recurring CI/orchestrator traps (NOT_BUILT/superseded ≠ regression, host-green ≠ CI-green, baseline-rollback over-build, sccache poisoning, CI skips every sweettest marked `#[ignore]`, so a green DNA build does not vouch for them, webhook double-fire): see the frequency-ranked museum record `genesis/docs/content/elohim-protocol/history/2026-06-02-ci-orchestrator-recurring-anti-patterns-museum.md`. Orchestrator-specific watch-outs: `genesis/orchestrator/README.md`.
 
 Pipeline metadata is declared in per-project `build-manifest.json` files. The `genesis/orchestrator/graph-walker.mjs` + `build-graph.groovy` walk these manifests to build a dependency graph and determine which pipelines to trigger. `pipeline-registry.mjs` exposes the metadata to JavaScript consumers.
