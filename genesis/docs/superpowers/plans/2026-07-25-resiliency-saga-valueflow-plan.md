@@ -108,10 +108,17 @@ with each result.
 
 - [ ] **Card-holders** — Count distinct collectives with witnessed holdings for this version (serves dataplane-convergence)
 
-On household peers, join chapter 02 membership to witnessed shard locations for the selected
-version. Chapter 07’s global stocked gauge cannot identify those holders.
+On household peers, join witnessed shard locations for the selected version
+to membership evidence for every observed holder. Chapter 02 checks a
+sample of household members on alpha-A. Resolve any additional holders
+independently. If a holder’s collective cannot be established, report the
+count as unknown. Chapter 07’s global stocked gauge cannot identify holders.
 Show that a peer assertion alone adds nothing, duplicate device keys do not
 inflate the count and anchored slug and CID aliases count as one collective. Keep unrelated unanchored households separate.
+Include a seeded row with no witnessed custody. It must add no holder.
+The current `load_holder_relation` query in `household_resilience.rs` filters
+by app and shard without checking location status. Repeating that query
+cannot independently establish custody.
 If observations are unavailable, keep the count unknown.
 
 - [ ] **Card-reconcile** — Compare both counts with observed custody at the current head (serves dataplane-convergence)
@@ -120,7 +127,7 @@ Use the household peers and both live doorways. Use chapter 06 for served and de
 chapter 10 API counts with the independent Card-holders result for
 `elohim-host-landing`. Match head, time window and authorized scope.
 Demonstrate that two equal stale snapshots fail. Verify the alpha-A
-endpoint before drawing a fleet conclusion.
+endpoint reaches the intended peer before drawing a fleet conclusion.
 
 - [ ] **Card-rendered** — Check what each authorized viewer sees against the corresponding snapshot (serves dataplane-convergence)
 
@@ -129,8 +136,10 @@ each viewer. Trace each displayed value to that viewer’s authorized response o
 doorway. Permit legitimate differences between viewers. Exercise missing
 manifests, unknown observations, measured zero and partial protection.
 Distinguish live peers from known peers. Chapter 09 checks commitments and
-pledged bytes. Chapter 10 checks HTTP errors and screenshot existence.
-Neither proves which values a person saw. Reuse the component tests in
+pledged bytes. Chapter 10 compares API counts. Its separate
+`@wip @browser-only` scenario checks for HTTP errors and a screenshot
+on `elohim.host` alone. The dataplane run excludes that scenario.
+None of these checks proves which values a person saw. Reuse the component tests in
 `app/elohim-library/projects/elohim-service/src/resilience/` and the unmeasured
 case in `genesis/a2o/features/resilience/grandma-photos-survive-node-loss.feature`
 as supporting checks. Keep live rendering open until observed.

@@ -16,6 +16,10 @@ Can a new participant start at the plan, find the original need, and tell which 
 
 Use the planning-steward agent to coordinate the pass. Where a runtime lacks that adapter, the caller carries the same duties and identifies the missing adapter. Keep the existing memory and valueflow roles independent wherever their judgments require it.
 
+## Recover the original intent
+
+Start with the legacy feature and ask where each promise lives today. Current evidence can show that an existing station already covers a promise. A change in priority still needs a separate decision. When the question starts with a completed flow and asks which governed plans should change, leave it for `planning-converges/Maintenance`. Keep the affected links visible without reopening those plans during this pass.
+
 ## Choose a scope
 
 1. Read the outstanding corrections with `epr flow concerns --corrections --json` before scanning the population. Inspect retained shifts and their receipts before launching anything. Resume an eligible unfinished pass first.
@@ -55,7 +59,7 @@ One investigator can cover uncontested facts. Dispatch independent judgments on 
 
 ## Compare the original concern with its governed home
 
-Before reading the proposed result, have a reader reconstruct A from the original sources at the base revision. Include prose, decisions, negative constraints, order, failure cases, checks and adjacent consumers. Bound the search by the capability. Identify unreadable or omitted sources. A missing source leaves coverage unknown.
+Before reading the proposed result, have a reader reconstruct A from the original sources at the pinned pre-repair revision. Include prose, decisions, negative constraints, order, failure cases, checks and adjacent consumers. Bound the search by the capability. Identify unreadable or omitted sources. A missing source leaves coverage unknown.
 
 Use the existing brief and report for the comparison. For each material assertion record its source passage, intended outcome, disposition, surviving address or decision, evidence and remaining uncertainty. Keep enduring handoffs in the relevant plan. Do not create another register.
 
@@ -100,8 +104,12 @@ Start from the committed base in one retained worktree. Use the existing shift r
 
 Read `epr flow planning --on <plan> --perspective declaration --json` first. Then use `--perspective focus --explain --dependencies` on the same plan. Use `--focus <address>`, `--role reviewer|planner|implementer` and `--capability <habit>` only for explicitly declared preferences. They confer no permissions. Compare identities and freshness across pages. Follow `--impact --station concern:<tag>` back to every consumer. A direct validator needs one source and one current commitment. Treat an incomplete traversal or stale evidence as a hold. Expand with `--depth` and `--offset`. A plan may list optional contributions under `enablesV1` as `supplier/address -> consumer/address`. They open opportunities without blocking closure.
 
+For each new shift, pin the full pre-repair commit in `planning.sourceRevision`. The launch commit belongs in `baseline_revision`. Carry both into acceptance so the next reader can test the repair against the original promise.
+
 Freeze `planning` in the local-delivery contract and the original authorization. Pin plan, station, methodCid, authorityCid, coordinator claim, reader and replay operation IDs. Bind commitment, scope_cid, baseline_revision and deadline. Require separate native sessions and registered actors for coordinator, implementer, technical reviewer, reader and acceptor. Shared sessions can advise only. The coordinator may appoint an independent acceptor solely for this planning commitment during this shift.
 
 Use the same authoring prompt for the writable operation and final read-only replay. Reconstruct the original evidence before reading the proposed remedy. Compare every source obligation with its surviving address and every new address with an original need. Include negative cases, decisions, duplicates, unknowns, regressions and a removed prerequisite. Read the committed result in a fresh session. Require the technical assessment to begin with `revision=<full SHA> fulfillment=<CID>`. The acceptor inspects the exact report, source, both comparison directions, gates, reader receipt, review, current dependencies and appointment before recording a decision. Keep unrelated product gaps open.
+
+Keep the registered writer available for fulfilment. When the host prepares the native dispatch and pauses, have that writer run `just dev shift fulfill <id>` in the original session. Verify the exact event in the ledger. A different process cannot assume ownership by repeating the session ID. On an uncertain outcome use the existing recovery observation before any further action.
 
 At each handoff inspect the shift status. On interruption revalidate the latest claim, receipts and current proof before resuming. End the independent read with `READER_PASS` only on success. End replay with `UNCHANGED` only if the same procedure would create no declaration, claim, edit or evidence. Record first-page relevance, misses, disagreements and cost through memory-ceremony. Record retain, revise, suspend or retire in the planning report. Suspended or expired methods need a new ruling. Keep the habit red until its checks and independent acceptance are established.

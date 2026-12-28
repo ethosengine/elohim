@@ -395,6 +395,9 @@ def reconcile_operation(directory, contract, step, checkpoint=None):
         raise Refused('agent dispatch uncertain with no durable session id; inspect runtime records')
     dispatch_path = operation / f"dispatch-{pending['attempt']}.json"
     dispatch = read(dispatch_path)
+    if (step['kind'] == 'native' and 'planning' in contract and dispatch.get('writerHandoff')
+            and not (operation / f"host-{pending['attempt']}.log").exists()):
+        raise Refused(f"registered implementer must run just dev shift fulfill {contract['id']} in its own session")
     if dispatch.get('repair_for') != pending.get('repair_for'):
         raise Refused('repair dispatch identity conflicts with its prepared failure reference')
     if step['kind'] not in {'commit', 'land', 'push'} and not (
@@ -892,6 +895,70 @@ def relay_sessions(operation, pending, attempt):
     return record['runtime'], record.get('session'), observed or record.get('resume_session')
 
 
+def fulfill_planning(directory):
+    """Run one prepared native step from its registered writer's process tree."""
+    with lock(directory / 'execution.lock', blocking=False):
+        contract, state = load(directory)
+        if 'planning' not in contract or contract['mode'] != 'local-delivery':
+            raise Refused('writer handoff requires a local planning shift')
+        pins = contract.get('driver', {})
+        if not {'shift.py', 'shift_ops.py', 'shift_planning.py'} <= pins.keys() or any(
+                digest(directory / 'driver' / name) != pin or digest(Path(__file__).parent / name) != pin
+                for name, pin in pins.items()):
+            raise Refused('writer handoff requires the original frozen launcher bytes')
+        authority(directory, contract, state)
+        shift_planning.validate(contract)
+        step = next(s for s in contract['steps'] if s['kind'] == 'native')
+        operation = op_dir(directory, step)
+        pending = read(operation / 'pending.json')
+        dispatch = read(operation / f"dispatch-{pending['attempt']}.json")
+        root = contract['worktree']
+        delivered = revision(root)
+        if (dispatch.get('writerHandoff') is not True or pending['operation'] != step['id']
+                or pending['contract_sha256'] != digest(directory / 'contract.json')
+                or pending['revision'] != delivered or pending.get('repair_for')
+                or any(dispatch.get(k) != pending[k] for k in ('operation', 'revision', 'contract_sha256', 'attempt'))
+                or receipt_history(directory, contract, step)):
+            raise Refused('no current unfulfilled writer dispatch')
+        run(['epr', 'session', 'validate', '--session', shift_planning.implementer(contract)], root)
+        shift_planning.check_writers(directory, contract)
+        shift_planning.projection(contract)
+        gates = set()
+        for previous in contract['steps']:
+            if previous == step:
+                break
+            history = receipt_history(directory, contract, previous)
+            if not history or history[-1]['exit'] != 0:
+                raise Refused('writer handoff lacks a successful prerequisite')
+            if previous['kind'] == 'gate' or previous['id'] == contract['planning']['reader']:
+                if not history[-1]['clean'] or history[-1]['revision'] != delivered:
+                    raise Refused('writer handoff has stale verification')
+                if previous['kind'] == 'gate':
+                    gates.add(previous['project'])
+        if not contract['verification'] or not set(contract['verification']) <= gates:
+            raise Refused('writer handoff requires all owner gates')
+        require_measurements(contract, objective_history(directory, contract), delivered)
+        _, promise = native_context(contract)
+        if promise.get('fulfillments') != []:
+            raise Refused('inspect existing fulfillment before recovery')
+        argv = native_argv(step, delivered, planning=True)
+        binding = dispatch_binding(contract, step, argv)
+        if (dispatch['argv'] != argv or dispatch['native_binding'] != binding
+                or not clean(root, contract, include_submodules=True) or revision(root) != delivered
+                or digest(under(root, binding['report']['path'])) != binding['report']['sha256']):
+            raise Refused('writer handoff changed after verification')
+        # Exclusive creation also fences an interrupted attempt. On recovery only
+        # the existing native observation path may establish that the effect ran.
+        if pending['log'] != f"host-{pending['attempt']}.log":
+            raise Refused('writer handoff log does not match this attempt')
+        with (operation / pending['log']).open('xb') as log:
+            remaining = authority(directory, contract, state)
+            subprocess.run(argv, cwd=root, stdout=log, stderr=subprocess.STDOUT,
+                           timeout=remaining, check=True)
+        reconcile_operation(directory, contract, step, state)
+        return {'shift': contract['id'], 'operation': step['id'], 'observed': True}
+
+
 def execute(directory, step_id):
     """Run as a guardian-owned worker, independent of the controller's lifetime."""
     contract, state = load(directory)
@@ -938,6 +1005,10 @@ def execute(directory, step_id):
                        fresh_id=pending.get('session'), tools=contract['allowed_tools'],
                        readonly=step.get('readonly', False))
         text = prompt(contract, step, directory)
+        if (planning and 'sourceRevision' in contract['planning']
+                and step['id'] == next(s['id'] for s in contract['steps']
+                                      if s['kind'] == 'agent' and not s.get('readonly'))):
+            text += '\nOriginal plan (historical evidence only)\n' + shift_planning.original_plan(contract)
         if pending.get('repair_for'):
             text += '\n\nFrozen repair instruction: ' + contract['repair']['prompt']
             text += '\nInspect this failed verification receipt and its raw evidence: ' + json.dumps(pending['repair_for'])
@@ -955,7 +1026,11 @@ def execute(directory, step_id):
         dispatch['scopedFlowDigest'] = ledger
         dispatch['acceptanceCid'] = acceptance_cid
     dispatch_path = operation / f"dispatch-{pending['attempt']}.json"
+    if planning and step['kind'] == 'native':
+        dispatch['writerHandoff'] = True
     atomic(dispatch_path, dispatch, exclusive=True)
+    if dispatch.get('writerHandoff'):
+        raise Refused(f"registered implementer must run just dev shift fulfill {contract['id']} in its own session")
     relay = note_relay_dir(operation, pending['attempt'])
     with open(operation / pending['log'], 'ab', buffering=0) as output:
         from shift_supervisor import spawn_owned

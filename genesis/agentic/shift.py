@@ -14,7 +14,7 @@ import sys
 import time
 
 import shift_planning
-from shift_ops import execute, require_completion, validate_steps
+from shift_ops import execute, fulfill_planning, require_completion, validate_steps
 from shift_inputs import normalize_inputs, verify_inputs
 from shift_lease import host_session, lease_budget, resources
 from shift_runtime import command, completed, session_from
@@ -232,6 +232,7 @@ def start(path, runtime):
             if any((directory / name).exists() for name in
                    ('objective.json', 'initialization-checkpoint.json', 'driver', 'operations', 'readiness')):
                 raise Refused('legacy or incomplete initialization lacks immutable authority; inspection only')
+            shift_planning.require_source(spec)
             spec.setdefault('started_at', utc_now())
         duration = timestamp(spec['deadline']) - timestamp(spec['started_at'])
         if not 0 < duration <= objective['budget']['wall_clock_min'] * 60:
@@ -406,7 +407,7 @@ def main(argv=None):
                 return _guard(Path(args[0]))
         raise Refused('unknown internal operation')
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=['start', 'resume', 'status', 'stop', 'recover'])
+    parser.add_argument('action', choices=['start', 'resume', 'status', 'stop', 'recover', 'fulfill'])
     parser.add_argument('subject', nargs='?')
     parser.add_argument('--runtime', choices=['claude', 'codex'])
     options = parser.parse_args(argv)
@@ -421,6 +422,8 @@ def main(argv=None):
         directory = home(root, options.subject or '')
         if options.action == 'resume':
             result = resume(directory, options.runtime)
+        elif options.action == 'fulfill':
+            result = fulfill_planning(directory)
         elif options.action == 'stop':
             result = stop(directory)
         else:

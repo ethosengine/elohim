@@ -202,7 +202,7 @@ version: 7
 
   Checks: concern:saga-02-household-forms, concern:saga-07-custody-witnessed
 
-  Verify: Join chapter 02 identities to independently witnessed shard locations for this content version. Group devices by collective. Reject seeded rows, peer assertions and pledges alone. The chapter 07 global stocked gauge cannot identify the holders.
+  Verify: Join independently witnessed shard locations for this version to membership evidence for every holder, including those outside the chapter 02 sample. Keep the count unknown if a holder cannot be resolved. Group devices by collective. Reject seeded rows, peer assertions and pledges alone. The chapter 07 global stocked gauge cannot identify the holders.
 
 - **Card-reconcile** — Compare both counts with observed custody at the current head
 

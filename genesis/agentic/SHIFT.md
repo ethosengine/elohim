@@ -283,6 +283,7 @@ Add a `planning` object with the following fields.
 | Field | Value |
 | --- | --- |
 | `plan` | Repository-relative pilot plan path |
+| `sourceRevision` | Full commit ID of the original plan before repair. Required for every new shift. Previously frozen contracts default to their starting revision. |
 | `station` | `planning-converges/Resiliency` or `planning-converges/Lenses` |
 | `methodCid`, `authorityCid` | Pins from the authorized focus read |
 | `coordinator` | Registered actor claim CID of the delegated appointing seat |
@@ -312,7 +313,14 @@ Only the reader and replay can be read-only agents in a planning contract.
 Fulfill with a single native step using `--session` of the bound implementer,
 without `--as`, and set `commit_revision: true`. The host adds
 `--defer-planning-tick` for the two pilot stations so the native record
-preserves the reviewed revision. Read fulfillment from the ledger.
+preserves the reviewed revision. After recording the exact dispatch, the
+host pauses. The registered writer runs `just dev shift fulfill <id>`
+from the retained checkout in its own live session. This checks ownership,
+the report, the revision, dependencies, gates and measurements again.
+Read fulfillment from the ledger. If the writer lost its session or the
+result is uncertain, inspect the pending operation and the ledger before
+recovery. Never repeat a dispatched write on the strength of a missing receipt.
+Use `just dev shift resume <id>` after the independent decision to run replay.
 The reviewer starts the technical
 verdict reason with `revision=<full SHA> fulfillment=<event CID>` followed by
 the findings. The coordinator appoints an independent acceptor on that commitment.
@@ -323,7 +331,8 @@ Keep the acceptance report inside the shift directory. Run appointment and
 acceptance against the main checkout. Use paths relative to that checkout,
 including the retained worktree prefix. In addition to the fulfillment, pin
 the latest reader, gate and objective receipt files in the report's `evidence`.
-Add `planning` to the native acceptance report. Include the original `plan`,
+Add `planning` to the native acceptance report. Carry forward `sourceRevision`
+when declared. Include the original `plan`,
 `station`, `methodCid`, `authorityCid`, `commitment` and `baseline_revision`.
 Record the source-to-result and result-to-source comparisons in nonempty
 `forward` and `reverse` arrays of strings. Record `fitness` as `retain`, `revise`,

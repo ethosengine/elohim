@@ -131,6 +131,44 @@ class PlanningDelegation(unittest.TestCase):
         with self.assertRaises(state.Refused):
             self.host.validate(self.contract)
 
+    def test_successor_replays_the_pre_repair_source_without_priming_the_reader(self):
+        source = 'a' * 40
+        self.policy['sourceRevision'] = source
+        with tempfile.TemporaryDirectory() as root, patch.object(self.host, 'run', return_value='legacy ask') as run:
+            self.contract['worktree'] = root
+            Path(root, 'plan.md').write_text('repaired plan')
+            self.host.validate(self.contract)
+            self.assertEqual(run.call_args_list[0].args[0],
+                             ['brit', 'merge-base', '--is-ancestor', source, 'original'])
+            step = self.contract['steps'][-1]
+            _, replay = self.host.assessment(self.contract, {'runtime': 'claude'}, step, self.view, False)
+            self.assertEqual(run.call_args.args[0], ['brit', 'show', source + ':plan.md'])
+            self.assertIn('legacy ask', replay)
+            self.assertIn('repaired plan', replay)
+            run.reset_mock()
+            _, reader = self.host.assessment(self.contract, {'runtime': 'claude'}, step, self.view, True)
+            self.assertNotIn('legacy ask', reader)
+            run.assert_not_called()
+            with self.assertRaisesRegex(state.Refused, 'original scope'):
+                self.host.acceptance(self.contract, self.promise, self.leaf, self.report, self.rows)
+            self.policy.pop('sourceRevision')
+            self.host.original_plan(self.contract)
+            self.assertEqual(run.call_args.args[0], ['brit', 'show', 'original:plan.md'])
+
+    def test_source_revision_must_be_pinned_and_reachable(self):
+        self.host.require_source({})
+        with self.assertRaisesRegex(state.Refused, 'original plan'):
+            self.host.require_source(self.contract)
+        for value in ('HEAD', 'abc123', '--help', 'a' * 41):
+            self.policy['sourceRevision'] = value
+            with self.assertRaisesRegex(state.Refused, 'full commit'):
+                self.host.validate(self.contract)
+        self.policy['sourceRevision'] = 'a' * 40
+        self.host.require_source(self.contract)
+        with patch.object(self.host, 'run', side_effect=state.Refused('unrelated history')):
+            with self.assertRaisesRegex(state.Refused, 'unrelated history'):
+                self.host.validate(self.contract)
+
     def test_unchanged_method_and_current_station_rechecked_on_recovery(self):
         with patch.object(self.host, 'run') as run, patch.object(self.host, 'revision', return_value='original'), \
                 patch.object(self.host, 'read', return_value=self.contract) as grant:

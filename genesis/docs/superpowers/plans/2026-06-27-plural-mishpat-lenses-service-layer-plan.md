@@ -29,7 +29,7 @@ cites:
   - elohim/elohim-facings/src/folds/lens_selector.rs
   - elohim/holochain/dna/mishpat/zomes/mishpat/src/commitments.rs
   - elohim/sdk/schemas/v1/views/lens-market-view.schema.json
-# Environment requirements are per check. Live uses the scenario’s alpha doorway.
+# Environment requirements are per check. Live requires household-nodes.
 ---
 
 # Plural Mishpat Lenses — service-layer vertical slice
@@ -54,6 +54,14 @@ for review and replay. To see what must pass first, run
 `epr flow planning --on <plan> --dependencies` with this file’s repository
 path. A task can appear for discussion in `flow context` while it still
 waits for another result.
+
+**Unscheduled work awaiting placement.** The plan steward still needs to
+locate or assign backlog addresses for the selection writer
+(`lens-selection-write-path-slice`, §A6 and finding #6), the shared anchor
+helper (finding #9) and the duplicated loader error policy (finding #10).
+Until then, keep these three asks here. Seeded selections can exercise
+the fold without establishing that members can record a choice in production.
+The two cleanups can proceed independently of the live check.
 
 For authorized implementation, keep the June checks for every affected
 project. Run the applicable sweettest, formatting, Clippy with warnings
@@ -90,12 +98,13 @@ Start Conductor and Storage independently. For this pilot we require both
 checks to pass on the same revision before closing Live, including the
 missing-aim ruling and its test. These extra conditions keep evidence
 comparable. The original two-school scenario uses two known aims.
-Run the authorized household scenario on that revision through the alpha
-doorway configured by `E2E_DOORWAY_ALPHA`. A local stack or a direct pod
-check alone counts only as rehearsal. Record the route, signed-in viewer
-scope and observations.
+Run the authorized scenario on that revision against a live household
+stack, locally or on the Matthew pod, as S9 permits. Record the actual
+doorway URL, signed-in viewer scope and observations. The launcher can
+set `E2E_DOORWAY_ALPHA` from `DOORWAY_URL`. The variable name alone
+cannot identify the deployment.
 
-The target is the member’s lens market for `epr:lamad-spa` on alpha. Show
+The target is the member’s lens market for `epr:lamad-spa`. Show
 the Georgist and Beerian readings from the two-school scenario. The app
 search found generated market types but no confirmed screen route. Locate
 the actual route first. If the view is absent, leave Live blocked until a
@@ -127,6 +136,9 @@ Keep all heads visible until a declared binding selects one. PR5 must pass
 before Wave-1 T7 supplies verdicts. Live can proceed without PR5. The current contention fold pools verdicts
 by scope, so disagreement between schools can look like a split within one
 school. The fold must count verdicts separately per lens to pass PR5.
+The market schema exposes one `contentionIndex`. The lens policy steward
+must decide how to summarize the per-lens results or whether to expose
+them separately. Keep that decision with PR5.
 PR4 and PR5 can both remain open for the zero-vote observation. Section A6 retains
 the separate selection, ballot, election, breach and bounty work.
 
@@ -139,7 +151,11 @@ and a schema check on a hand-built view leave two gaps. Validate the assembled
 market and the body of an actual HTTP 200 response against the schema.
 
 Deliver a revocation before its lens and verify that the lens stays out of
-the market when it arrives. Replaying an existing row misses this case. Also try a valid telos without a summary.
+the market when it arrives. Replaying an existing row misses this case.
+The insert in `db/lenses.rs` takes the incoming revocation time. It can
+miss an earlier revocation if the incoming lens lacks that time. Reproduce
+this suspected defect through the signal path before judging the outcome.
+Also try a valid telos without a summary.
 The current view can mark it valid with a blank aim. Ask the lens policy steward what the member
 should see before counting that case as proof of visible aims.
 

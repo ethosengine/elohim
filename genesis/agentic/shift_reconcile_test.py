@@ -200,6 +200,79 @@ class RecoveryTests(unittest.TestCase):
         effect, _ = reconcile.native_effect(contract, dispatch)
         self.assertEqual(effect['record'], self.row)
 
+    def test_planning_host_prepares_but_only_live_writer_can_fulfill_once(self):
+        self.native_fixture()
+        (self.root / '.git/info/exclude').write_text('.eprfs/status/\n')
+        self.contract.update(mode='local-delivery', habit='planning-converges', verification=['owner'],
+                             baseline_revision=state.revision(self.root), planning={
+            'reader': 'reader', 'replay': 'replay', 'plan': 'plan.md', 'station': 'planning-converges/Lenses',
+            'methodCid': 'method', 'authorityCid': 'policy', 'coordinator': 'coord'})
+        self.step.update(commit_revision=True, argv=self.step['argv'][:-4] + ['--session', 'writer'])
+        self.contract['steps'] = [
+            {'id': 'write', 'kind': 'agent', 'prompt': 'compare'},
+            {'id': 'commit', 'kind': 'commit'},
+            {'id': 'gate', 'kind': 'gate', 'project': 'owner'},
+            {'id': 'reader', 'kind': 'agent', 'readonly': True},
+            self.step, {'id': 'replay', 'kind': 'agent', 'readonly': True, 'prompt': 'compare'}]
+        driver = self.directory / 'driver'
+        driver.mkdir(exist_ok=True)
+        for name in ('shift.py', 'shift_ops.py', 'shift_planning.py'):
+            (driver / name).write_bytes(Path(ops.__file__).with_name(name).read_bytes())
+        self.contract['driver'] = {p.name: state.digest(p) for p in driver.glob('*.py')}
+        self.fixture.freeze()
+        for name in ('pending.json', 'dispatch-1.json', 'host-1.log'):
+            (self.operation / name).unlink()
+        self.native[1]['attribution'] = {'actor_claim': 'writer-claim'}
+        ops.prepare(self.directory, self.contract, self.fixture.checkpoint, self.step)
+        delivered = state.revision(self.root)
+        history = ops.receipt_history
+        def evidence(directory, contract, previous):
+            if previous['kind'] == 'native':
+                return history(directory, contract, previous)
+            return [{'exit': 0, 'clean': True, 'revision': delivered}]
+        with contextlib.ExitStack() as stack:
+            for name in ('projection', 'check_writers'):
+                stack.enter_context(patch.object(ops.shift_planning, name))
+            stack.enter_context(patch.object(ops.shift_planning, 'claim', return_value={
+                'recordCid': 'writer-claim', 'claimed': 'agent:fixture@model'}))
+            stack.enter_context(patch.object(ops, 'receipt_history', side_effect=evidence))
+            stack.enter_context(patch.object(ops, 'require_measurements'))
+            stack.enter_context(patch.object(ops, 'objective_history'))
+            stack.enter_context(patch.object(ops, 'native_context', return_value=({}, {'fulfillments': []})))
+            with self.assertRaisesRegex(state.Refused, 'registered implementer'):
+                ops.execute(self.directory, self.step['id'])
+            dispatch = state.read(self.operation / 'dispatch-1.json')
+            self.assertTrue(dispatch['writerHandoff'])
+            with self.assertRaisesRegex(state.Refused, 'just dev shift fulfill'):
+                ops.reconcile_operation(self.directory, self.contract, self.step)
+            (driver / 'shift_ops.py').write_text('changed')
+            with self.assertRaisesRegex(state.Refused, 'frozen launcher'):
+                ops.fulfill_planning(self.directory)
+            (driver / 'shift_ops.py').write_bytes(Path(ops.__file__).read_bytes())
+            with patch.object(ops, 'run', side_effect=state.Refused('owner mismatch')), self.assertRaisesRegex(
+                    state.Refused, 'owner mismatch'):
+                ops.fulfill_planning(self.directory)
+            self.assertFalse((self.operation / 'host-1.log').exists())
+            original = self.report.read_bytes()
+            self.report.write_bytes(b'changed after the dispatch')
+            with patch.object(ops, 'run'), self.assertRaisesRegex(state.Refused, 'changed after verification'):
+                ops.fulfill_planning(self.directory)
+            self.report.write_bytes(original)
+            real_run = subprocess.run
+            writes = []
+            def execute(argv, **kwargs):
+                if argv[0] != 'epr':
+                    return real_run(argv, **kwargs)
+                writes.append(argv)
+                return subprocess.CompletedProcess(argv, 0)
+            with patch.object(ops, 'run') as validate, patch.object(subprocess, 'run', side_effect=execute):
+                self.assertTrue(ops.fulfill_planning(self.directory)['observed'])
+                validate.assert_called_once_with(['epr', 'session', 'validate', '--session', 'writer'], str(self.root))
+                with self.assertRaisesRegex(state.Refused, 'unfulfilled writer dispatch'):
+                    ops.fulfill_planning(self.directory)
+            self.assertEqual(writes, [dispatch['argv']])
+            self.assertEqual(state.read(self.operation / 'recovery-1.json')['effect']['record'], self.row)
+
     def test_crash_after_native_fulfillment_before_receipt_observes_record_without_refulfilling(self):
         self.native_fixture()
         report_bytes, flow_bytes = self.report.read_bytes(), self.flows.read_bytes()

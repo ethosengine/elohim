@@ -6,7 +6,7 @@ version: 5
 
 - **Conductor** — Verify author-lens on one conductor @requires:household-nodes
 
-  Verify: Write and run a conductor test. Create a valid lens, reject a malformed payload and verify entry_hash against the committed entry retrieved by action_hash. Compare the Mishpat DNA hash with the baseline.
+  Verify: Write and run a conductor test. Create a valid lens, reject a malformed payload and verify entry_hash against the committed entry retrieved by action_hash. Compare Mishpat DNA hashes at f43e7f89b and 7ff99ebcd with identical build settings and modifiers.
 
 - **Storage** — Recheck projection, market and generated bindings
 
