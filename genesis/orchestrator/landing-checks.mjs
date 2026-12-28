@@ -158,7 +158,7 @@ export const NOT_ASKED = Object.freeze({
   'ci-ignore': 'a filter that lets a push skip checks; here nothing is skipped by it',
   'project-selection': 'which gates a candidate needs is asked once, by the admission (rule 7)',
   sweettest: 'a project gate: the admission asks for its signed pass (rule 7)',
-  preflight: 'its other rows ask whether this device could run a gate; a receiver runs none',
+  preflight: 'its other rows ask whether this device could run a gate, or warn which device should; a receiver runs none',
   'resource-check': 'whether this device could run a gate; a receiver runs none',
   'epr-landing': 'an act of the pushing device after its gates; it never refuses',
   'ark-release': 'an act of the pushing device after its gates; it never refuses',
@@ -177,7 +177,7 @@ export const NOT_ASKED = Object.freeze({
  */
 export const REVIEWED = Object.freeze({
   '.husky/pre-push.bash': '70487f431051d3f66738f75bae72edc0ed75dae7344aa54dbcdb822b9debf2f9',
-  [`${DIR}/gate-preflight.mjs`]: 'f33b2b4eda85658b6171993310f398745ea30899c4ee6b01fdc2511b3c9bc2e0',
+  [`${DIR}/gate-preflight.mjs`]: 'd5844fb3f9a6c09a290551bbe2fa48d0347e50fcf2568ad91a4b3cb6cf2c5c91',
   [`${DIR}/scripts/t2-receipt.sh`]: 'fb4941254e4451b82f2acb7eb7a9f26af4157dcdf3d139e3dd7948b16b4c2ec6',
 });
 
