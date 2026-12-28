@@ -812,13 +812,40 @@ fn prepare_berth(id: &str, path: &Path) -> Result<u32> {
     Ok(record.generation)
 }
 
+/// The checkout a record's shared state is read from: the one it names, or, once that worktree is
+/// deleted, the main checkout that held it.
+///
+/// Covenant notes, the flow log and the berth script belong to the repository, not to one of its
+/// worktrees. Only a path under `<main checkout>/.worktrees/` with no `.git` left is read this way
+/// (the folder may be gone, or remain with leftover files). Any other missing checkout stays as
+/// recorded, so its close still fails and names it.
+fn state_root(record: &Envelope) -> PathBuf {
+    let recorded = &record.repository;
+    let absent = |path: &Path| {
+        std::fs::symlink_metadata(path)
+            .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+    };
+    if absent(&recorded.join(".git")) {
+        let main = recorded
+            .ancestors()
+            .skip(1)
+            .find(|path| path.file_name().is_some_and(|name| name == ".worktrees"))
+            .and_then(Path::parent)
+            .filter(|main| main.join(".git").is_dir());
+        if let Some(main) = main {
+            return main.to_path_buf();
+        }
+    }
+    recorded.clone()
+}
+
 fn berth(record: &Envelope, verb: &str) -> Result<Value> {
     let Some(path) = berth_path(record)? else {
         // No mooring or lease was ever acquired through this envelope.
         return Ok(json!({}));
     };
     let mut command = Command::new("python3");
-    let script = record.repository.join("genesis/agentic/bin/berth");
+    let script = state_root(record).join("genesis/agentic/bin/berth");
     if verb == "unmoor" {
         // Close/GC already holds the exclusive lifecycle lock and validated the owner
         // (or proved it dead). Cleanup must not re-enter the live-only public adapter.
