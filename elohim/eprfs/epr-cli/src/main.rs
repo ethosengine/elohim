@@ -30,7 +30,7 @@ fn main() -> ExitCode {
         raw.first().map(String::as_str),
         Some("--help" | "-h" | "help")
     ) {
-        println!("{}", usage());
+        println!("{TASKS}\n{}", usage());
         return ExitCode::SUCCESS;
     }
     // A producer asks the binary being published what its bytes link. This answers before
@@ -476,6 +476,24 @@ fn print_human(report: &Report) {
         }
     }
 }
+
+/// What a caller wants to do, and the verb for it. `epr --help` prints it above the full usage,
+/// which alone hides the landing, stop and update verbs behind `flow ...` and `device ...` and
+/// leaves out `bin`. Refusals print the usage without it.
+const TASKS: &str = "\
+by task:
+  find your place         epr session id | epr device status | epr flow context <path>
+  see who else works      epr flow presence | epr flow stations --sprint
+  take and finish work    epr flow claim | epr flow fulfill | epr flow note
+  may a landing go ahead  epr flow landing mode | epr flow halts | epr flow landing admit
+  stop peer landings      epr flow halt --why <line>   (a person lifts it: epr flow unhalt)
+  update this device      epr device arrive | epr device updates status | epr bin follow --tool epr
+  check the peer daemon   epr peer status | epr device supervise --status
+  what the steward said   epr covenant show
+  check before a push     epr check | epr ready | epr doctor
+
+From change to running release: the skill drive-ci-cd.
+";
 
 fn usage() -> &'static str {
     "epr session id|open [--model MODEL]|show|close|gc [--json]\n\nusage: epr [--repo PATH] [--json] <setup|doctor [--exercise]|payload formats --json|state <forms --json|compare --candidate PATH --installed PATH [--json]>|explain PATH|check [PATH...]|govern --path REL ...|ready [--target REF] [--deep]|integrate --acceptance CID [--root DIR]|view <declaration> --root DIR [--save STORE] [--json]|feedback <qualify|capacity|measure|reclaim|migrate|policy|record|capture|list|show|group|evidence|triage|propose|link|repair|ingest-genesis> ...|flow ...|way <show|check|diff> ...|actor <claim --as agent:<role>@<model> [--session ID]|current [--session ID]>|canon-lift [--check|--write]|device <ask|redeem|approve> ...|identity <begin|standing> ...|covenant <offer|show|check|record> [--session ID] ...|peer <id|serve|status> ...|artifact <describe|key|put|fetch> ...|lsp <attach|serve|show> ...>"
