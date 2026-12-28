@@ -8,6 +8,15 @@ is declared with the `station-keeping` skill (`.claude/skills/station-keeping/SK
 
 Plans the spec at: `$ARGUMENTS`
 
+For a third-party conversion, use the source revision and selected journey from `app-port`.
+If missing, ground them there first. Use the local destination spec, plan or habit for
+`$ARGUMENTS` below. If none exists, start with topic discovery and propose a home.
+Keep upstream behaviour separate from local commitments.
+
+**Proposal only?** Use the reads and plan format below. Return proposed changes and open
+decisions without writing files, declaring stations or making claims. For a mixed plan, apply
+the write steps only to the authorized portion. Keep undecided work in prose.
+
 ## Step 1 — PRE: read what work already exists (deterministic)
 
 ```bash
@@ -70,7 +79,7 @@ Write it yourself, scoped to exactly those gaps. A plan here is a story told aro
 Do not restate the station verbs here; `station-keeping` holds them, and `valueflow-authoring` holds the work
 of one station (claim, produce, verify, fulfil, accept).
 
-## Step 4 — POST: land auditable + name its work as stations
+## Step 4 — Record the authorized plan and its stations
 
 The plan MUST carry PLACEMENT frontmatter so it's instantly auditable (never a no-status orphan):
 
