@@ -6310,9 +6310,20 @@ repository all worktrees share, so the main checkout may be able to answer; that
 also use the deleted folder and would need the same second home.
 
 In each of the 102 folders one empty file is left, `.eprfs/status/actors.jsonl`. In the four looked at, folder and file were made in the
-same moment, so something wrote there after the worktree was removed. What wrote it is not known.
+same moment, so something wrote there after the worktree was removed. ThinkPad found a command that does this: on epr 0.3.4
+`epr actor current --root <missing folder> --session x` answers `no claim` and creates exactly that file. `open_actors` in
+`src/flow/plane.rs` opens the store in a way that creates it, also for a read. The 102 folders were made in short bursts on 21 November
+and on 2, 10, 18 and 26 December, which fits something walking through old sessions. Which caller it was on Shem is not shown.
 
 The other two failures come from the berth release, which printed its usage text. Their cause has not been looked into.
 
 **Done when** a record whose worktree is gone closes with its covenant sealed from the shared repository, or closes saying that the
-covenant could not be read, and a second run finds nothing left to try.
+covenant could not be read, a second run finds nothing left to try, and a read of the actors never creates a folder or a file.
+
+## Row 356 — eight commands that the root help names refuse `--help` (OPEN; owner: unassigned; push-gate-pays-once, 2026-12-28)
+
+`epr --help` now lists a command for each common task. On epr 0.3.4 these eight of them exit 2 when `--help` is added: `flow claim`,
+`flow fulfill`, `device arrive`, `device updates`, `peer status`, `covenant show`, `ready` and `doctor`. Some print their usage inside the
+refusal, others only say that the argument is unknown. The entries that end in `...` send the reader to exactly this question.
+
+**Done when** each of them prints its usage on stdout and exits 0, and `tests/help_is_a_question.rs` asks every command the list names.
