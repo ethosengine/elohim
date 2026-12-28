@@ -252,7 +252,8 @@ back after it. What it reads, cuts or spends is not there for a later gate's dec
 
 ## The live rule: what the hook does
 
-Off by default, and the steward decides whether it is switched on.
+Off by default, and the steward decides whether it is switched on. Since 28 December the pool policy on dev says
+`prove`, by the steward's word. `on` is a separate decision.
 
 **It takes two keys.** The pusher sets `GATE_FENCE_SCOPE=on`, and the pool policy at the destination tip has
 `fence_scope.mode` as `prove` or `on`. A push cannot turn the second key itself, because the candidate's policy is not
@@ -320,6 +321,32 @@ printed.
 An armed push writes no confirmation row, and a gate that the live rule read says `mode=live` in its row. Either keeps
 the push from counting toward CD-fence-scope. A judge file that is changed and
 changed back between the two asks is still not seen.
+
+### Before a proving push: is there anything to compare?
+
+Two devices compare only a gate for which both get the same key and whose green the rule may read. Otherwise the gate
+runs in full and no `fence proof:` line appears for it. Check these four before the push. None of them runs a gate.
+
+1. **The gate's green is untyped.** The rule never asks beside a typed row, because binding one needs a prepared Task.
+   A green `orchestrator` run with `GATE_SOURCE_VIEW=on`, the default, writes a typed row. So `orchestrator` cannot prove
+   the rule. That stays so for now: the gate takes about 450 s, and preparing a Task for it is not worth the saving.
+2. **No setting makes the gate refuse.** Each name in `LOOKUP_OVERRIDES` (`gate-bootstrap-inventory.mjs`), among them
+   `ARK_BIN`, `BIN_STORE`, `EPR_BIN` and `NODE_OPTIONS`, must be unset in the pushing shell. Otherwise the gate says
+   `would refuse: incomplete coverage (bootstrap lookup override: <name>)`. The `unresolved` list that
+   `bootstrapInventoryAt` returns for the commit must be empty.
+3. **Both devices have the same key.** `gateKeyMaterial`, called with the environment of `gateChildEnv`, gives the key and
+   its parts without a run. For `orchestrator` and `orchestrator-tree` the Node version is a part. For `orchestrator-tree`
+   so are the release or version of every tool in `treeEnv.tools` (`suite-reads.json`), and whether each setting marked
+   `presence` in `treeEnv.pass` is set. Two devices that each built the same `brit` commit hold two releases, so two keys.
+4. **The landed epr answers `judge-unchanged`** for the push (`epr flow gate-fence`).
+
+**Which gates the rule is for.** The long untyped ones. On the push of `d18cd30e` (27 December) today's fence kept these
+from a sibling's green for the same key: `elohim-storage` 5,137 s, `eprfs` 3,191 s, `steward-node` 1,843 s, `doorway`
+997 s, `jenkins-bridge` 641 s, `eprfs-live-corpus` 443 s, `elohim-ark` 306 s, `k8s-bridge` 218 s and `elohim-epr` 177 s.
+That is 3 h 35 min, and a ceiling: the rule's other steps were not run on that push.
+
+On 28 December two proving pushes were stopped before a verdict. The first was refused because `ARK_BIN` was set. The
+second could compare nothing: `orchestrator` had equal keys but a typed row, and `orchestrator-tree` had two keys.
 
 ## The live rule: what a gate does
 
