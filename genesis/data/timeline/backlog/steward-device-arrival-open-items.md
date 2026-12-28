@@ -6315,6 +6315,11 @@ same moment, so something wrote there after the worktree was removed. ThinkPad f
 `src/flow/plane.rs` opens the store in a way that creates it, also for a read. The 102 folders were made in short bursts on 21 November
 and on 2, 10, 18 and 26 December, which fits something walking through old sessions. Which caller it was on Shem is not shown.
 
+**Closing repaired (2026-12-28).** When the recorded worktree has no `.git` left and lay under `<main checkout>/.worktrees/`, the seal,
+the berth release and the closing witness now use that main checkout; the record keeps the path it was opened at. Any other missing
+checkout still fails and stays open. Two tests in `epr-cli/tests/session_envelope.rs` cover both. Still open: a run on Shem's own
+records with a release that carries this, and the read that creates a file.
+
 The other two failures come from the berth release, which printed its usage text. Their cause has not been looked into.
 
 **Done when** a record whose worktree is gone closes with its covenant sealed from the shared repository, or closes saying that the
