@@ -42,6 +42,30 @@ fn the_root_command_answers_help_on_stdout() {
     assert_eq!(answer(&["-h"]), out);
 }
 
+/// The full usage writes `flow ...` and names no verb below it, so a caller who must stop a landing
+/// or update a device cannot find the verb there. The task list names it, and the landing verbs it
+/// names answer for themselves.
+#[test]
+fn the_root_help_names_the_verb_for_each_task() {
+    let out = answer(&["--help"]);
+    for verb in [
+        "epr flow halt --why",
+        "epr flow halts",
+        "epr flow landing mode",
+        "epr device arrive",
+        "epr bin follow",
+        "epr covenant show",
+    ] {
+        assert!(
+            out.contains(verb),
+            "`epr --help` does not name `{verb}`: {out}"
+        );
+    }
+    for verb in ["halt", "halts", "landing"] {
+        answer(&["flow", verb, "--help"]);
+    }
+}
+
 #[test]
 fn the_flow_family_answers_help_on_stdout() {
     let out = answer(&["flow", "--help"]);
