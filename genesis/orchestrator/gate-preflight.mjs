@@ -27,6 +27,7 @@ import { loadManifests, resolveStep } from './manifest-utils.mjs';
 import { SUITE_READ_LISTS, UNAUDITED_RECIPE_PROJECTS, globCovers, readSet, suiteReadSet } from './gate-input-audit.mjs';
 import { declaredPinStores } from './suite-inventory.mjs';
 import { dirtyPaths } from './gate-evidence.mjs';
+import { isSiblingGovernancePath } from './gate-governance-paths.mjs';
 import { appendEvent } from './gate-live.mjs';
 import { applicableTargets, checkCBaseline, hostTripleOf, readDeclaredTargets } from './c-baseline.mjs';
 // gate-runner imports this module too; the cycle is safe because neither calls the other while loading.
@@ -721,6 +722,21 @@ function listedReads(root, list) {
   try { return suiteReadSet(readFileSync(join(root, list), 'utf8'), list); } catch { return null; }
 }
 
+// Preview only the whole-range path rule. The landing hook still decides each
+// candidate, including any narrower rule authorized at the destination.
+function siblingReuseWarning(changed, projects, reuse) {
+  if (!changed?.length) return null;
+  const count = projects.filter(project => reuse.includes(project.name)).length;
+  if (!count) return null;
+  const paths = [...new Set(changed.filter(isSiblingGovernancePath))];
+  if (!paths.length) return null;
+  const shown = paths.slice(0, 3).map(path => JSON.stringify(path)).join(', ');
+  const more = paths.length > 3 ? ` and ${paths.length - 3} more` : '';
+  return row('sibling-reuse', 'WARN',
+    `Governance changes (${shown}${more}) block ordinary sibling reuse for ${count} selected gate${count === 1 ? '' : 's'}`,
+    'Plan to run those gates on the landing device before assigning builds to peers.');
+}
+
 export function checkEvidenceRecordable({ root, projects, env = process.env, reuse, read = readSet, dirty = dirtyPaths }) {
   const enabled = new Set(reuse ?? []);
   const rows = [];
@@ -862,6 +878,7 @@ export function runPreflight({ root = ROOT, projects, env = process.env, spawn =
     ...timed(() => checkCargoLocks({ root, projects, spawn, env, changed: exact })),
     ...timed(() => checkCBaselineOffer({ root, projects, env, spawn, hostTriple })),
     ...timed(() => checkReadSets({ root, projects, registry, changed, read })),
+    ...timed(() => siblingReuseWarning(exact, projects, reuse)),
     ...timed(() => checkEvidenceRecordable({ root, projects, env, reuse, read })),
     // On a push to dev or main pre-push runs this one alone first (`--reviewed-texts`), with a mark like the checks below.
     ...(reviewedTextsMarkHonoured(env) ? [] : timed(() => checkReviewedTexts({ root, changed: exact }))),

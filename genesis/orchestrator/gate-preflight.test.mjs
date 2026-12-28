@@ -352,6 +352,28 @@ test('rows stream as each check completes', (t) => {
   assert.deepEqual(seen.slice(0, 4), ['epr-bin', 'submodules', 'tmpdir', 'node_modules']);
 });
 
+test('sibling reuse: flag governance paths once before distributing the selected gates', t => {
+  const root = scratch(t);
+  put(root, 'genesis/agentic/pool-policy.json', JSON.stringify({ gate_reuse: { projects: [storage.name] } }));
+  const read = (changed, projects = [storage, app]) => runPreflight({
+    root, projects, changed, env: {}, registry: new Map(), spawn: () => ({ status: 0, stdout: '' }),
+  }).filter(r => r.check === 'sibling-reuse');
+  const paths = ['elohim/eprfs/eprfs-peer/tests/fetch.rs', 'elohim/eprfs/eprfs-peer/tests/support/custody.rs'];
+  const rows = read([...paths, paths[0]]);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].level, 'WARN');
+  assert.match(rows[0].why, /1 selected gate\b/);
+  for (const path of paths) assert.ok(rows[0].why.includes(path));
+  assert.ok(!rows[0].why.includes('more'));
+  assert.match(rows[0].cure, /landing device/);
+  const many = read(['a\nb', 'two', 'three', 'four'].map(name => `elohim/eprfs/eprfs-peer/${name}`));
+  assert.match(many[0].why, /a\\nb.*and 1 more/);
+  assert.ok(!many[0].why.includes('four'));
+  assert.deepEqual(read(paths, [app]), []);
+  assert.deepEqual(read(['genesis/docs/change.md']), []);
+  assert.deepEqual(read(null), []);
+});
+
 function readSetFixture(t) {
   const root = scratch(t);
   const registry = new Map();
