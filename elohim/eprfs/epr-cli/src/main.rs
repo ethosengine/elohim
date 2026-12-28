@@ -30,7 +30,10 @@ fn main() -> ExitCode {
         raw.first().map(String::as_str),
         Some("--help" | "-h" | "help")
     ) {
-        println!("{TASKS}\n{}", usage());
+        println!("{TASKS}");
+        #[cfg(not(feature = "peer"))]
+        println!("{WITHOUT_PEER}");
+        println!("{}", usage());
         return ExitCode::SUCCESS;
     }
     // A producer asks the binary being published what its bytes link. This answers before
@@ -494,6 +497,13 @@ by task (`...` needs more arguments):
   check before a push     epr check | epr ready | epr doctor
 
 From change to running release: the skill drive-ci-cd.
+";
+
+/// Follows the tasks in a build that lacks some of the verbs they name.
+#[cfg(not(feature = "peer"))]
+const WITHOUT_PEER: &str = "\
+This epr was built without the peer. It cannot run `flow landing`, `flow halt`, `flow halts`,
+`flow unhalt`, `peer` or `device updates`.
 ";
 
 fn usage() -> &'static str {
