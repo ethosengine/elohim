@@ -12,6 +12,8 @@ use std::process::Command;
 fn answer(args: &[&str]) -> String {
     let out = Command::new(env!("CARGO_BIN_EXE_epr"))
         .args(args)
+        // The caller's session is not the subject: with this set, epr opens one first and may warn.
+        .env_remove("EPR_SESSION_LAZY")
         .output()
         .expect("epr runs");
     let stdout = String::from_utf8_lossy(&out.stdout).to_string();
@@ -43,36 +45,66 @@ fn the_root_command_answers_help_on_stdout() {
 }
 
 /// The full usage writes `flow ...` and names no verb below it, so a caller who must stop a landing
-/// or update a device cannot find the verb there. The task list names it, above the usage.
+/// or update a device cannot find the verb there. The task list names it, above the usage. Every
+/// entry is compared whole, so none can be lost or misspelt unseen.
 #[test]
 fn the_root_help_names_a_verb_for_each_task() {
     let out = answer(&["--help"]);
-    let (tasks, _) = out.split_once("usage:").expect("a usage follows the tasks");
-    for (task, verb) in [
-        ("find your place", "epr flow context <path>"),
-        ("see who else works", "epr flow presence"),
-        ("take and finish work", "epr flow claim ..."),
-        ("may a landing go ahead", "epr flow landing mode |"),
-        ("may a landing go ahead", "epr flow halts |"),
-        ("may a landing go ahead", "epr flow landing admit ..."),
+    let listed: Vec<&str> = out
+        .lines()
+        .skip_while(|line| !line.starts_with("by task"))
+        .skip(1)
+        .take_while(|line| !line.is_empty())
+        .collect();
+    let expected = [
+        (
+            "find your place",
+            "epr session id | epr device status | epr flow context <path>",
+        ),
+        (
+            "see who else works",
+            "epr flow presence | epr flow stations --sprint",
+        ),
+        (
+            "take and finish work",
+            "epr flow claim ... | epr flow fulfill ... | epr flow note ...",
+        ),
+        (
+            "may a landing go ahead",
+            "epr flow landing mode | epr flow halts | epr flow landing admit ...",
+        ),
         ("stop peer landings", "epr flow halt --why <line>"),
         (
             "lift a stop (steward)",
             "epr flow unhalt <halt-cid> --why <line>",
         ),
-        ("update this device", "epr device arrive |"),
-        ("update this device", "epr bin follow --tool epr"),
-        ("check the peer daemon", "epr peer status |"),
+        (
+            "update this device",
+            "epr device arrive | epr device updates status | epr bin follow --tool epr",
+        ),
+        (
+            "check the peer daemon",
+            "epr peer status | epr device supervise --status",
+        ),
         ("what the steward said", "epr covenant show"),
-        ("check before a push", "epr ready |"),
-    ] {
-        assert!(
-            tasks
-                .lines()
-                .any(|line| line.trim_start().starts_with(task) && line.contains(verb)),
-            "`epr --help` does not name `{verb}` for `{task}`: {tasks}"
+        ("check before a push", "epr check | epr ready | epr doctor"),
+    ];
+    assert_eq!(listed.len(), expected.len(), "{out}");
+    for (line, (task, verbs)) in listed.iter().zip(expected) {
+        assert_eq!(
+            line.trim_start().strip_prefix(task).map(str::trim),
+            Some(verbs),
+            "{task}"
         );
     }
+}
+
+/// A build without the peer lacks some of the verbs the tasks name, and its help says which.
+#[test]
+fn the_root_help_says_when_the_peer_verbs_are_missing() {
+    let missing = cfg!(not(feature = "peer"));
+    let said = answer(&["--help"]).contains("built without the peer");
+    assert_eq!(said, missing);
 }
 
 /// The verbs that decide or stop a landing answer for themselves. They come with `peer`.
