@@ -43,24 +43,42 @@ fn the_root_command_answers_help_on_stdout() {
 }
 
 /// The full usage writes `flow ...` and names no verb below it, so a caller who must stop a landing
-/// or update a device cannot find the verb there. The task list names it, and the landing verbs it
-/// names answer for themselves.
+/// or update a device cannot find the verb there. The task list names it, above the usage.
 #[test]
-fn the_root_help_names_the_verb_for_each_task() {
+fn the_root_help_names_a_verb_for_each_task() {
     let out = answer(&["--help"]);
-    for verb in [
-        "epr flow halt --why",
-        "epr flow halts",
-        "epr flow landing mode",
-        "epr device arrive",
-        "epr bin follow",
-        "epr covenant show",
+    let (tasks, _) = out.split_once("usage:").expect("a usage follows the tasks");
+    for (task, verb) in [
+        ("find your place", "epr flow context <path>"),
+        ("see who else works", "epr flow presence"),
+        ("take and finish work", "epr flow claim ..."),
+        ("may a landing go ahead", "epr flow landing mode |"),
+        ("may a landing go ahead", "epr flow halts |"),
+        ("may a landing go ahead", "epr flow landing admit ..."),
+        ("stop peer landings", "epr flow halt --why <line>"),
+        (
+            "lift a stop (steward)",
+            "epr flow unhalt <halt-cid> --why <line>",
+        ),
+        ("update this device", "epr device arrive |"),
+        ("update this device", "epr bin follow --tool epr"),
+        ("check the peer daemon", "epr peer status |"),
+        ("what the steward said", "epr covenant show"),
+        ("check before a push", "epr ready |"),
     ] {
         assert!(
-            out.contains(verb),
-            "`epr --help` does not name `{verb}`: {out}"
+            tasks
+                .lines()
+                .any(|line| line.trim_start().starts_with(task) && line.contains(verb)),
+            "`epr --help` does not name `{verb}` for `{task}`: {tasks}"
         );
     }
+}
+
+/// The verbs that decide or stop a landing answer for themselves. They come with `peer`.
+#[cfg(feature = "peer")]
+#[test]
+fn the_landing_verbs_of_the_root_help_answer_help_on_stdout() {
     for verb in ["halt", "halts", "landing"] {
         answer(&["flow", verb, "--help"]);
     }

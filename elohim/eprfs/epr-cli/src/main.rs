@@ -481,12 +481,13 @@ fn print_human(report: &Report) {
 /// which alone hides the landing, stop and update verbs behind `flow ...` and `device ...` and
 /// leaves out `bin`. Refusals print the usage without it.
 const TASKS: &str = "\
-by task:
+by task (`...` needs more arguments):
   find your place         epr session id | epr device status | epr flow context <path>
   see who else works      epr flow presence | epr flow stations --sprint
-  take and finish work    epr flow claim | epr flow fulfill | epr flow note
-  may a landing go ahead  epr flow landing mode | epr flow halts | epr flow landing admit
-  stop peer landings      epr flow halt --why <line>   (a person lifts it: epr flow unhalt)
+  take and finish work    epr flow claim ... | epr flow fulfill ... | epr flow note ...
+  may a landing go ahead  epr flow landing mode | epr flow halts | epr flow landing admit ...
+  stop peer landings      epr flow halt --why <line>
+  lift a stop (steward)   epr flow unhalt <halt-cid> --why <line>
   update this device      epr device arrive | epr device updates status | epr bin follow --tool epr
   check the peer daemon   epr peer status | epr device supervise --status
   what the steward said   epr covenant show
