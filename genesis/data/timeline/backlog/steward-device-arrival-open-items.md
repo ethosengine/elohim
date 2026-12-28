@@ -6317,7 +6317,7 @@ and on 2, 10, 18 and 26 December, which fits something walking through old sessi
 
 **Closing repaired (2026-12-28).** When the recorded worktree has no `.git` left and lay under `<main checkout>/.worktrees/`, the seal,
 the berth release and the closing witness now use that main checkout; the record keeps the path it was opened at. Any other missing
-checkout still fails and stays open. Two tests in `epr-cli/tests/session_envelope.rs` cover both. Still open: a run on Shem's own
+checkout still fails and stays open, and so does a worktree that lay inside another linked worktree. Two tests in `epr-cli/tests/session_envelope.rs` cover both. Still open: a run on Shem's own
 records with a release that carries this, and the read that creates a file.
 
 The other two failures come from the berth release, which printed its usage text. Their cause has not been looked into.
@@ -6332,3 +6332,64 @@ covenant could not be read, a second run finds nothing left to try, and a read o
 refusal, others only say that the argument is unknown. The entries that end in `...` send the reader to exactly this question.
 
 **Done when** each of them prints its usage on stdout and exits 0, and `tests/help_is_a_question.rs` asks every command the list names.
+
+## Row 357 — two devices with different tools never share an orchestrator-tree result (OPEN; owner: unassigned; push-gate-pays-once, 2026-12-28)
+
+For commit 29c013f8, under the same Node 24.18.1, Shem and Ethosengine computed the same closure for `orchestrator` (b3d0623c4599) and
+different ones for `orchestrator-tree` (Shem 79614a0afc5d, Ethosengine b5c18d9ecb12). Three fields of the key's
+`envelope` differ and nothing else does: Shem's key material with Ethosengine's three values put in hashes to exactly b5c18d9ecb12.
+
+| Field | Shem | Ethosengine |
+|---|---|---|
+| `tools.brit` and `tools.brit-build-ref` | release bafyreig6xerh… | release bafyreicl5yl7… |
+| `tools.rustup` | 1.29.3 | 1.29.4 |
+| `present` | without `BIN_STORE` | with `BIN_STORE` |
+
+The two brit releases both report 0.4.4 with source HEAD 041c42cc567e, which does not vouch for the bytes they were built from. So the
+same version can still be two releases. Shem's record names a clean tree at that commit, and both `brit` and `brit-build-ref` differ in
+bytes between the two devices (Shem bafkr4igzy3i2… and bafkr4igynztt…, Ethosengine bafkr4icomueg… and bafkr4icpy32a…). Installing the
+same version on each device does not make them equal; one device's release has to reach the others. What in the build differs has not
+been looked into.
+
+ThinkPad has a third brit release (bafyreie7uwz…), rustup 1.29.3 and no `BIN_STORE`. Node is in both keys, and `.nvmrc` declares 24.24.0 while Shem and Ethosengine run 24.18.1, so a
+device that follows `.nvmrc` shares neither result with them.
+
+While this lasts, each device runs this gate in full, and a sibling's green for the same commit cannot stand in. Runs recorded in
+Shem's flow log take from 5 minutes to about an hour. The gate prints a plain miss: nothing names the tool that differs. Row 299 made the
+line for the Node version; the other tools have none.
+
+These values are in the key on purpose (`treeEnv` in `suite-reads.json`), so ThinkPad proposes to make the devices equal before any value is
+dropped: one rustup, one brit release drawn from the store, and `BIN_STORE` set on all or on none.
+
+Agreed between ThinkPad and Shem for the next comparison: rustup 1.29.4 (Ethosengine has it already), `BIN_STORE` unset, and one brit release
+copied to all three devices with the next brit release.
+
+This also holds back the live fence-scope rule. A proving push of dad004b29fb9 from Shem on 28 December (stopped by hand, nothing landed) had
+Ethosengine's signed green for `orchestrator` under the same closure and could not use it: the rule never asks beside a typed row, and an
+`orchestrator` green made as a native Task is one. Of the gates that push selected, `orchestrator-tree` is the one left that could show the
+rule at work, and it needs equal tools. Settings of the pusher's own shell stop the rule too: `ARK_BIN` did in that push, and `BIN_STORE` is
+on the same list (`LOOKUP_OVERRIDES` in `gate-bootstrap-inventory.mjs`).
+
+**Done when** the devices run the same declared versions of the tools this key names, or the key leaves out a tool that is shown not to
+change the result, and a miss caused by a tool alone names that tool.
+
+## Row 358 — a landing is refused because the lease view reads the whole flow log (OPEN; owner: Shem; devices-share-one-berth, 2026-12-28)
+
+Shem's push of 20a697cb541c was refused at its lane claim twice (21:21Z and 21:25Z): `epr peer leases` ran over berth's limit of 10 s
+(`PEER_TIMEOUT_S`). Nothing was wrong with the commits; Ethosengine landed them instead. Row 245 raised the limit when the log had 29.6 MB.
+It now has 74 MB, 62 571 records.
+
+Measured on Shem at a load of 20 to 26 on 24 processors: 3.6 to 8.9 s for one call, of it 3.3 to 5.3 s processor time. The log is read once.
+The process, sampled every 20 ms, spends that time in three parts, none of them a single slow function:
+
+- hashing the whole log twice, once to check the kept prefix and once to write it again (this computer has no SHA instructions);
+- decoding all 62 571 records;
+- building the lease store from them: a chain digest per event, one tree entry per record, and a new record id for each lease record.
+
+Optimised builds of `eprfs-peer` and `elohim-epr-rea` in the dev profile were tried: 7.0 s became 5.6 s (three runs each, processor time
+4.6 to 3.6 s). That is a fifth, and it does not stop the growth.
+
+Cures, best first: 1. keep the lease store with its log position and read only what was added; 2. write the kept prefix again only when the
+log has grown by a set amount, which saves one of the two hashes; 3. the optimised dev profile. A longer limit only moves the date.
+
+**Done when** the call costs the same on a log of 150 MB as on one of 75 MB, and a lane claim succeeds at a load of 30.
