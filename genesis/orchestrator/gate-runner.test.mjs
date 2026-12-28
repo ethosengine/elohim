@@ -819,6 +819,24 @@ test('a shadow\'s budget ends a program that ignores a polite stop', () => {
   assert.ok(performance.now() - started < 3000);
 });
 
+test('a program ended by the budget\'s own timer spends the budget, one ended by its own limit does not', () => {
+  const ended = () => ({ status: null, error: Object.assign(new Error('timed out'), { code: 'ETIMEDOUT' }) });
+  const open = () => {
+    let clockNs = 0n;
+    const budget = readShadowPushBudget({ GATE_READ_SHADOW: 'on', GATE_READ_SHADOW_BUDGET_MS: '500' }, () => clockNs);
+    budget.begin();
+    clockNs += 100_000n;
+    // The timer is 499 ms, and the program ends 0.9 ms before the budget would.
+    return { budget, run: (_command, _args, { timeout }) => { clockNs += BigInt(timeout) * 1_000_000n; return ended(); } };
+  };
+  const byBudget = open();
+  assert.throws(() => byBudget.budget.spawn(byBudget.run, 'fence-scope', 'x', []), /budget 500 ms exhausted/);
+  assert.throws(() => byBudget.budget.check('next'), /budget 500 ms exhausted/);
+  const byItself = open();
+  assert.equal(byItself.budget.spawn(byItself.run, 'fence-scope', 'x', [], { timeout: 50 }).error.code, 'ETIMEDOUT');
+  assert.ok(byItself.budget.check('next') > 400);
+});
+
 test('a status under a shadow\'s budget holds no index.lock that its end could leave', () => {
   const root = mkdtempSync(resolve(tmpdir(), 'shadow-index-lock-'));
   try {
