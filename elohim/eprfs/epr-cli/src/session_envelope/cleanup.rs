@@ -1,8 +1,8 @@
 //! Seal and release under the device guard, then witness outside it.
 //! A sealed generation cannot do new work or admit a successor until closed.
 use super::{
-    berth, berth_path, covenant, envelope, err, home, json, note, verify_release, BTreeMap,
-    Envelope, ExitCode, Path, PathBuf, Result, Store,
+    berth, berth_path, covenant, envelope, err, home, json, note, state_root, verify_release,
+    BTreeMap, Envelope, ExitCode, Path, PathBuf, Result, Store,
 };
 
 fn prepare(store: &Store, mut record: Envelope) -> Result<Envelope> {
@@ -13,8 +13,11 @@ fn prepare(store: &Store, mut record: Envelope) -> Result<Envelope> {
         berth_path(&record)?;
         // Checkpoint the seal before release. Retry reuses it and never invents a grant/revocation.
         if record.covenant_seal.is_none() {
-            let clauses =
-                covenant::show(&record.repository, record.id(), &record.covenant_session())?;
+            let clauses = covenant::show(
+                &state_root(&record),
+                record.id(),
+                &record.covenant_session(),
+            )?;
             record.covenant_seal = Some(store.seal_covenant(&clauses).map_err(err)?);
             store.save(&record).map_err(err)?;
         }
@@ -68,7 +71,7 @@ pub(super) fn close(store: Store, record: Envelope) -> Result<Envelope> {
     let cid = match &record.witness {
         Some(cid) => cid.clone(),
         None => witness(
-            &mut note::CloseWitnesses::open(&record.repository).map_err(err)?,
+            &mut note::CloseWitnesses::open(&state_root(&record)).map_err(err)?,
             &record,
         )?,
     };
@@ -99,10 +102,7 @@ pub(super) fn collect(key: &Path, proc_root: &Path) -> Result<ExitCode> {
             continue;
         }
         match prepare_dead(key, proc_root, &seen) {
-            Ok(Some(record)) => groups
-                .entry(record.repository.clone())
-                .or_default()
-                .push(record),
+            Ok(Some(record)) => groups.entry(state_root(&record)).or_default().push(record),
             Ok(None) => (),
             Err(error) => failed.push(json!({"session":seen.id(),"error":error})),
         }
