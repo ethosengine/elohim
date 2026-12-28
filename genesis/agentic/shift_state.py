@@ -297,10 +297,17 @@ def planning_read_timeout(contract):
     return min(300, remaining)
 
 
+def context_command(contract):
+    return ['epr', 'flow', 'context', contract['scope_cid'], '--json']
+
+
 def native_context(contract):
     options = {'timeout': planning_read_timeout(contract)} if 'planning' in contract else {}
-    raw = run(['epr', 'flow', 'context', contract['scope_cid'], '--json'], contract['worktree'], **options)
-    context = json.loads(raw)
+    raw = run(context_command(contract), contract['worktree'], **options)
+    return validate_context(contract, json.loads(raw))
+
+
+def validate_context(contract, context):
     reconciliation = context['reconciliation']
     if reconciliation['scope_cid'] != contract['scope_cid']:
         raise Refused('native scope differs from original intent scope')
