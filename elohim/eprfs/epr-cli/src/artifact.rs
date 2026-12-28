@@ -127,10 +127,10 @@ pub fn usage() -> String {
      (compute the derivation key at HEAD. Use --print lines for the exact input document before a build. A dirty view exits 3 and emits no lines)\n  \
      | conform LOCAL_BINARY SIBLING_BINARY SIBLING_NOTES_REPO --method FILE [--repo ROOT] [--handle H]\n  \
      | put --method FILE --input CID [--bytes PATH] --project P [--commit SHA] [--duration-ms N] \
-     [--build-messages FILE] \
+     [--build-messages FILE] [--expect-output CID] \
      [--requires FILE.json] [--repository NAME] [--cross] [--release CID --release-bin NAME] \
      [--repo ROOT] [--payload-store DIR] [--json] \
-     (storage with target.sysroot builds internally using EPR_STORAGE_ARCHIVE, EPR_STORAGE_CACHE, EPR_STORAGE_GCC and CARGO_TARGET_DIR; omit --bytes and --build-messages. Record a built artifact: descriptor, brit build attestation, one custody Produce carrying \
+     (--expect-output refuses, with nothing recorded, bytes that have another CID; storage with target.sysroot builds internally using EPR_STORAGE_ARCHIVE, EPR_STORAGE_CACHE, EPR_STORAGE_GCC and CARGO_TARGET_DIR; omit --bytes and --build-messages. Record a built artifact: descriptor, brit build attestation, one custody Produce carrying \
      the reach derived from its inputs (self or private, never an argument) that crosses with \
      --cross unless private; extracts ELF Requires and evidence; --requires may only tighten; \
      Requires and evidence are stored locally, not yet served to siblings (K3 part 2: \
@@ -302,6 +302,7 @@ struct Options {
     total: Option<u64>,
     /// Set only by [`fetch_update`]: when it stops waiting and withdraws the fetch.
     until: Option<Instant>,
+    /// The CID `fetch` accepts and `put` records; other bytes are refused.
     expect_output: Option<BlobCid>,
     key: Option<BlobCid>,
     family: Option<BlobCid>,
@@ -1598,6 +1599,14 @@ fn record_artifact(
 ) -> ArtifactResult<ExitCode> {
     let basis = key.basis;
     check_payload_method(&descriptor.name, sysroot_manifest.is_some())?;
+    // These are the bytes recorded below, read once: a file replaced since the caller named its CID
+    // is refused here, before it is run or anything is written.
+    let output = BlobCid::compute_bytes(&bytes);
+    if let Some(expected) = options.expect_output.as_ref().filter(|cid| **cid != output) {
+        return Err(unrecorded(format!(
+            "the bytes are {output}, not the --expect-output {expected}"
+        )));
+    }
     // Ask the exact epr executable before any attestation, payload-store write or flow append.
     // Non-epr releases and sysroot archives have no payload-format statement.
     let payload_formats = payload_formats_slot(options, descriptor, &bytes)?;
@@ -1636,7 +1645,6 @@ fn record_artifact(
     let project = options.project.as_deref().unwrap_or("sysroot");
     let repo = &options.repo;
     let step = format!("{}:{project}", descriptor.name);
-    let output = BlobCid::compute_bytes(&bytes);
 
     let signer: serde_json::Value = serde_json::from_str(&brit(repo, &["signer", "--json"])?)
         .map_err(|e| unrecorded(format!("brit-build-ref signer --json is not JSON: {e}")))?;

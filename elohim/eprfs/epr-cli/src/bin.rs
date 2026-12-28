@@ -557,10 +557,10 @@ fn execute_with(args: &[String], restart: bool, warn_role: bool) -> Result<Strin
                         sibling::Drawn::for_tool(tool)
                     };
                     let build = build_role.follow_build(drawn.draw_from());
-                    let mut value = match store
-                        .follow_declared_for_build(&repo, closure, follow, &build)
+                    let (mut value, built) = match store
+                        .follow_noting_build(&repo, closure, follow, &build)
                     {
-                        Ok(mut value) => {
+                        Ok((mut value, built)) => {
                             if *tool == "epr" {
                                 if !drawn.attempts.is_empty() {
                                     value["siblingMiss"] = json!(drawn.attempts);
@@ -598,7 +598,7 @@ fn execute_with(args: &[String], restart: bool, warn_role: bool) -> Result<Strin
                             {
                                 map.insert("sibling".into(), record);
                             }
-                            value
+                            (value, built)
                         }
                         Err(refusal) => return Err(drawn.explain(refusal)),
                     };
@@ -614,6 +614,30 @@ fn execute_with(args: &[String], restart: bool, warn_role: bool) -> Result<Strin
                                 }
                             },
                         );
+                    }
+                    // Last, and on stderr only: the head and the restart are settled, so an offer
+                    // that fails changes nothing the caller reads. The producer is told of neither
+                    // --closure nor --store, and it writes to this device's payload store. A
+                    // store that EPR_STORE or BIN_STORE names counts as this device's own.
+                    let withheld = if closure.is_some() {
+                        Some("the follow was given a closure")
+                    } else if Store::from_environment(tool, &registry)
+                        .is_ok_and(|own| own.root() == store.root())
+                    {
+                        None
+                    } else {
+                        Some("--store names another store than this device's")
+                    };
+                    let line = match withheld {
+                        None => store.offer_followed(&repo, &value, built.as_ref()),
+                        Some(why) => (value["attempt"]["outcome"] == "landed").then(|| {
+                            format!(
+                                "{tool} release not offered to this person's other devices: {why}"
+                            )
+                        }),
+                    };
+                    if let Some(line) = line {
+                        eprintln!("follow: {line}");
                     }
                     value
                 }
