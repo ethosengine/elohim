@@ -2794,9 +2794,9 @@ habits:
       - "ledger liveness (algedonic sensor, observation only): fold ci-harvest-cursor-lag@1 per job per its procedure in .claude/epr-meta/measures.yaml (Jenkins lastCompletedBuild minus .claude/data/ci-cursor.json); lens ci-harvest-cursor-lag-ceiling@1 reads red at 11 or more builds, where one harvest drops builds for good (`epr flow report --bound ci-harvest-cursor-lag-ceiling`)."
       - "a2o @concern:push-delivers-within-budget (genesis/a2o/features/dataplane/app-delivery-refuses-fast.feature — @act:i, four household stations: the not-ready window is answered in seconds; `just test mesh features/dataplane/app-delivery-refuses-fast.feature`)"
     evidence: >
-      DELTA 2026-12-28 (agent guide, status unchanged, nothing flipped). The skill `drive-ci-cd` holds the path from change to running release on one page. In the second trial two fresh agents, given only the page, answered twelve situations correctly (which device pushes, a moved candidate, a stop, a quoted permission, a red with a bypass printed beside it). The trial measures the page, not a delivery.
-    evidence-fingerprint: sha256:c40b6df64b015aed
-    evidence-bytes: 52834
+      DELTA 2026-12-28 (agent guide, status unchanged, nothing flipped). The skill `drive-ci-cd` holds the path from change to running release on one page. In the second trial two fresh agents, given only the page, answered twelve situations correctly (which device pushes, a moved candidate, a stop, a quoted permission, a red with a bypass printed beside it). The page was then read against the code by GPT-6.3 Astra in three rounds, without running anything: 29 faults, then 19 that needed closer wording, then none that would lead an agent to an unsafe act. Trial and review measure the page, not a delivery.
+    evidence-fingerprint: sha256:b0e4e71475e803e1
+    evidence-bytes: 53040
     evidence-entries: 56
     refs:
       - "genesis/data/timeline/backlog/edge-quiesce-gate-timeout-aborts.md (the budget arithmetic, one layer down then up)"
