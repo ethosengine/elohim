@@ -16,7 +16,6 @@ import { EprFocalComponent } from '../epr-focal/epr-focal.component';
 import { AuthService } from '../../../imagodei/services/auth.service';
 import { SeoService } from '../../../services/seo.service';
 import { AffinityTrackingService } from '../../services/affinity-tracking.service';
-import { AttestationApiService } from '../../services/attestation-api.service';
 import { EprResolverService } from '../../services/epr-resolver.service';
 import { ResilienceDetailService } from '../../services/resilience-detail.service';
 import { SessionNavStackService } from '../../services/session-nav-stack.service';
@@ -366,6 +365,8 @@ describe('EprHomeComponent', () => {
   let graph: Observable<unknown>;
   let challengeRows: Observable<unknown>;
   let discussionRows: Observable<unknown>;
+  let attestationRows: Observable<unknown>;
+  let aggregate: Observable<unknown>;
   let auth: {
     isAuthenticated: ReturnType<typeof signal<boolean>>;
     humanId: ReturnType<typeof signal<string | null>>;
@@ -400,10 +401,6 @@ describe('EprHomeComponent', () => {
         { provide: StorageApiService, useValue: storageApi },
         { provide: EprResolverService, useValue: resolver },
         { provide: GovernanceApiService, useValue: governance },
-        {
-          provide: AttestationApiService,
-          useValue: { listBySubject: vi.fn().mockResolvedValue([]) },
-        },
         { provide: ResilienceDetailService, useValue: resilienceDetail },
         { provide: ObservationEmitterService, useValue: observations },
         { provide: SessionNavStackService, useValue: navStack },
@@ -466,15 +463,6 @@ describe('EprHomeComponent', () => {
     };
     governance = {
       getGovernanceState: vi.fn().mockResolvedValue(null),
-      getSignalAggregate: vi.fn().mockResolvedValue({
-        entityType: 'content',
-        entityId: 'evolution-of-trust',
-        totalSignals: 3,
-        byType: { reaction: 3 },
-        byValue: { moved: 2, hopeful: 1 },
-        uniqueParticipants: 2,
-        consensusStrength: 0.8,
-      }),
       recordSignal: vi.fn().mockResolvedValue({}),
       fileChallenge: vi.fn().mockResolvedValue({}),
     };
@@ -521,10 +509,22 @@ describe('EprHomeComponent', () => {
     graph = of({ related: [] });
     challengeRows = of([]);
     discussionRows = of([]);
+    attestationRows = of([]);
+    aggregate = of({
+      entityType: 'content',
+      entityId: 'evolution-of-trust',
+      totalSignals: 3,
+      byType: { reaction: 3 },
+      byValue: { moved: 2, hopeful: 1 },
+      uniqueParticipants: 2,
+      consensusStrength: 0.8,
+    });
     http = {
       get: vi.fn((url: string) => {
         if (url.endsWith('/governance/challenges')) return challengeRows;
         if (url.endsWith('/governance/discussions')) return discussionRows;
+        if (url.endsWith('/attestations/unified')) return attestationRows;
+        if (url.endsWith('/signals/aggregate')) return aggregate;
         return graph;
       }),
     };
@@ -840,7 +840,7 @@ describe('EprHomeComponent', () => {
       const reads = (): number =>
         type === 'challenge'
           ? challengeReads().length
-          : governance['getSignalAggregate'].mock.calls.length;
+          : http.get.mock.calls.filter(([url]) => url.endsWith('/signals/aggregate')).length;
       const calls = reads();
       resolve({});
       await settle();
@@ -1263,6 +1263,21 @@ describe('EprHomeComponent', () => {
     expect(said('epr-home-conversation')).not.toContain('No one has spoken');
     expect(said('epr-home-leg-governed')).toContain("Couldn't read the challenges from here.");
     expect(said('epr-home-leg-governed')).not.toContain('No challenges');
+  });
+
+  it('says when reactions and attestations could not be read, and never that there are none', async () => {
+    attestationRows = throwError(() => new Error('503'));
+    aggregate = throwError(() => new Error('503'));
+    await mount('evolution-of-trust');
+    expect(fixture.componentInstance.attestations()).toBeNull();
+    expect(fixture.componentInstance.landedLine()).toBe("Couldn't read this from here.");
+  });
+
+  it('says there are none only when the peer answers that there are none', async () => {
+    aggregate = of({ totalSignals: 0, byType: {}, byValue: {}, uniqueParticipants: 0 });
+    await mount('evolution-of-trust');
+    expect(fixture.componentInstance.attestations()).toEqual([]);
+    expect(fixture.componentInstance.landedLine()).toBe('No one has reacted here yet.');
   });
 
   it('renders conversation rows from discussions', async () => {

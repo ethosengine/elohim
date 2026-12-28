@@ -48,7 +48,6 @@ import { environment } from '../../../../environments/environment';
 import { SeoService } from '../../../services/seo.service';
 import { EprRelationship } from '../../models/epr-head.model';
 import { AffinityTrackingService } from '../../services/affinity-tracking.service';
-import { AttestationApiService } from '../../services/attestation-api.service';
 import { EprNavService } from '../../services/epr-nav.service';
 import { EprResolverService } from '../../services/epr-resolver.service';
 import { ResilienceDetailService } from '../../services/resilience-detail.service';
@@ -160,7 +159,6 @@ export class EprHomeComponent {
   private readonly resilienceDetail = inject(ResilienceDetailService);
   private readonly distribution = inject(DistributionService);
   private readonly storageApi = inject(StorageApiService);
-  private readonly attestationApi = inject(AttestationApiService);
   private readonly eprResolver = inject(EprResolverService);
   private readonly governance = inject(GovernanceApiService);
   private readonly navStack = inject(SessionNavStackService);
@@ -396,7 +394,13 @@ export class EprHomeComponent {
       switchMap(keys => {
         if (!keys) return of(undefined);
         const subjects = [keys.id, ...(keys.cid && keys.cid !== keys.id ? [keys.cid] : [])];
-        return forkJoin(subjects.map(s => from(this.attestationApi.listBySubject(s)))).pipe(
+        return forkJoin(
+          subjects.map(subjectCid =>
+            this.http.get<AttestationView[]>('/api/v1/attestations/unified', {
+              params: { subjectCid },
+            })
+          )
+        ).pipe(
           map(lists => {
             const seen = new Set<string>();
             return lists.flat().filter(a => !seen.has(a.id) && !!seen.add(a.id));
@@ -491,20 +495,29 @@ export class EprHomeComponent {
   );
 
   private readonly signalsRefresh = signal(0);
-  readonly signalAggregate = toSignal<SignalAggregateView | null>(
+  /** `undefined` while reading, `null` when it could not be read. */
+  readonly signalAggregate = toSignal<SignalAggregateView | null | undefined>(
     combineLatest([this.atomId$, toObservable(this.signalsRefresh)]).pipe(
       switchMap(([id]) =>
         id
-          ? from(this.governance.getSignalAggregate('content', id)).pipe(catchError(() => of(null)))
-          : of(null)
+          ? // Read here because the shared client answers a failed read with zeros.
+            this.http
+              .get<SignalAggregateView>('/api/v1/governance/signals/aggregate', {
+                params: { entityType: 'content', entityId: id },
+              })
+              .pipe(catchError(() => of(null)))
+          : of(undefined)
       )
     ),
-    { initialValue: null }
+    { initialValue: undefined }
   );
   readonly reactionCounts = computed(() => reactionCounts(this.signalAggregate()));
-  readonly landedLine = computed(
-    () => landedSummary(this.signalAggregate()) ?? 'No one has reacted here yet.'
-  );
+  readonly landedLine = computed(() => {
+    const aggregate = this.signalAggregate();
+    if (aggregate === undefined) return 'Checking…';
+    if (aggregate === null) return "Couldn't read this from here.";
+    return landedSummary(aggregate) ?? 'No one has reacted here yet.';
+  });
 
   private readonly discussionsRaw = toSignal<DiscussionView[] | null | undefined>(
     this.atomId$.pipe(
