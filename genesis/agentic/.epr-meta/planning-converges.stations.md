@@ -6,7 +6,7 @@ version: 5
 
 - **Inventory** — The planner can find legacy surfaces and report omissions
 
-  Verify: Compare the paged inventory with the placement denominator. Account separately for backlog rows, held work, memory, timelines and handoffs outside that denominator.
+  Verify: Compare the paged inventory with the placement denominator. Find a recorded document outside active plans and specs and trace its home or open placement question. Include backlog rows, held work, governed memory, timelines and handoffs. Recover a graduated decision without reading the chat, personal memory or draft it came from. Withhold the adopted source and detect the gap. Place a reference without creating a task.
 
 - **Satisfaction** — Only product work explicitly linked to an ask can discharge it
 
@@ -22,7 +22,7 @@ version: 5
 
   After: Inventory, Placement
 
-  Verify: Read consecutive pages. Adding a sibling feature changes no membership. Check that a missing peer cannot establish local acceptance.
+  Verify: Read consecutive pages. Adding a sibling feature changes no membership. Check that a missing peer cannot establish local acceptance. Hold storage constant. Fill a child collective’s active limit, then its parent’s instead. Check that local work stays findable, only permitted dependencies cross and neither scope inherits the other’s verdict.
 
 - **Ceremony** — A successor can resume the authorized feature without repeating completed effects
 
@@ -50,7 +50,7 @@ version: 5
 
   After: Generalization
 
-  Verify: Compare the same population at two revisions, including newly introduced and removed items. A second unchanged pass writes nothing. Report unresolved rulings and missing evidence separately.
+  Verify: Compare the same population at two revisions, including newly introduced and removed items. A second unchanged pass writes nothing. Report unresolved rulings and missing evidence separately. Distinguish an unseen owner from a confirmed exit. Trace a superseded claim to its successor, preserve residual work and unique evidence, and verify that dissolution alone permits no deletion.
 
 - **Resiliency** — Reconcile card evidence with the existing saga and its outstanding checks
 

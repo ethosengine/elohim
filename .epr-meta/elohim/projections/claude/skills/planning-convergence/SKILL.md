@@ -1,6 +1,6 @@
 ---
 name: planning-convergence
-description: Reconcile legacy planning surfaces one capability at a time. Use for a plan EPR, a resumable planning shift, or a corpus sweep across memory, backlog, plans and station evidence.
+description: Reconcile recorded documents one capability at a time. Use for a plan EPR, a resumable planning shift, or a review of governed sources and unresolved claims.
 metadata:
   sourceRuntime: elohim-agent
   master: package
@@ -12,6 +12,12 @@ metadata:
 Can a new participant start at the plan, find the original need, and tell which work remains on this device and across the household? Reconcile one vertical capability per bounded shift. The plan EPR anchors the valueflow. Reserve **epic** for the protocol story that gives the work purpose. A feature can touch many plans, and a plan can cover several features.
 
 Use the planning-steward agent to coordinate the pass. Where a runtime lacks that adapter, the caller carries the same duties and identifies the missing adapter. Keep the existing memory and valueflow roles independent wherever their judgments require it.
+
+## Decide what must survive
+
+Start with what a person or group deliberately recorded for future use or coordination. Include legacy documents still missing a governing link, even when they are prose. A session chat, personal memory or working draft can fade without review. Do not search private stores, require transcripts or count their absence as loss. When someone graduates a decision from a conversation, follow only the recorded decision at its chosen reach. A local commitment can serve one person's discipline.
+
+For each feature, compare the recorded documents at the pinned revision with `epr flow report placement --ledger --json`, the planning inventory and backlog rows. Check the relevant document directories, indexes and governed handoffs for omissions. The planning inventory covers active plans and specs only. Deduplicate by source address and revision. Trace each recorded document to its governing home and purpose, or carry its address and placement question in the existing report. A reference or history can stay a reference or history without becoming a task. Keep uncertain graduation with the author. Missing access leaves coverage unknown.
 
 ## Recover the original intent
 
@@ -84,6 +90,34 @@ Before adding a station, inspect the producer's actual assertion and the evidenc
 - Join a verified backlog ask to the station that answers it using `epr flow station satisfy <habit>/<name> backlog:<slug>/row-<N>`. Use the file address for a file-level ask. A proposed link stays in the brief and report until authorized. Do not attach product asks to the planning commitment to clear the backlog.
 - For previously ticked work, preserve authorship, original commit and evidence. Reconstruct under a separate bound valueflow with current checks on dev and report exactly what was rechecked. A failed or unavailable check leaves product work open. Do not implement the product as part of reconciliation.
 - Draft positional mappings for the steward after declarations land. Leave another author's disputed placement, policy holds, substantive memory decisions and missing authority pending. Continue independent authorized work. Batch decisions at shift end with the exact subject, evidence, recommendation and consequence.
+
+## Review a claim before letting it go
+
+When a writer stops, inspect the exact commitment, owner, intent, successors, fulfilments and outstanding dependencies. Route uncertain dispositions to `planning-converges/Maintenance`. Keep the original work on its station.
+
+- **Unknown** means the owner is unseen or a deadline passed. Check with the owner. Preserve the claim.
+- **Interrupted** means the owner can resume. Revalidate the shift and preserve completed effects.
+- **Unassigned** means the owner has confirmed exit and no successor is known. Keep the ask visible for reassignment or a steward ruling.
+- **Superseded before fulfilment** requires a verified successor for the same intent. Check that the successor covers the whole obligation. Return any remainder to the station.
+- **Superseded with evidence** requires a review of prior results, conflicts and unique evidence before release.
+
+Record the category, evidence, successor or open decision and review home with `epr flow note --on <commitment-CID> --kind observation --reason '<finding>'`. Reuse an unchanged finding. Ask the steward to retain, reassign or dissolve the old responsibility. Record the ruling and its basis against the claim. Dissolution alone grants neither delivery credit nor permission to delete. Require a separate ruling by whoever has deletion authority over that material. Check retention duties, dependencies and unique evidence. Preserve the claim history, successor links and decision. If any check is unresolved, keep the material.
+
+## Check capacity at each boundary
+
+Read the substrate budgets for retention, indexing and recall. A short page limits one read. It says nothing about what a collective can keep current. Use `epr flow memory collective` to identify the responsible collective and its parent. For each affected scope, check the decisions, work in progress and continuing checks its people can maintain under their own agreed limits. Report unknown limits as unknown. Never infer a collective quota from storage headroom, a page size or another group's workload.
+
+Keep the source with the smallest competent scope. Where another scope needs to act, check source locality and disclosure first. Offer only the permitted decision, dependency or exception and a resolvable reference when allowed. Verify that the receiving scope can take it on. Leave pending work with its owner and a review trigger when either scope is full. Never promote work simply to clear pressure. Follow memory-ceremony for any graduation.
+
+Test both directions. Fill the child's active workload while the parent has room, then reverse them. Local work must stay findable and the parent must receive no private detail. A parent waiting on a decision can show that dependency without copying the child's backlog. Report stasis separately for each observed boundary. A local pass cannot certify its parent or siblings.
+
+## Test planning stasis
+
+Can a successor act without rereading the whole feature? Use the smallest set of links that answers the question. A spec states the promise, a plan explains the order, a station names a checkable outcome, a task names a concrete step and a habit names a continuing behaviour and its check. Reuse the relevant homes. Never require all five for each document.
+
+Check that each live obligation has a next action or a named decision maker and a condition for review. Keep held and historical work discoverable off the active list. Respect the active habit limit. If a new item needs attention beyond capacity, leave it pending for a priority decision. Do not reissue an unchanged obligation as a reminder.
+
+For the selected feature, test that removing conversational context changes no governed answer and that an unchanged pass adds no work or evidence. Removing a required recorded source must expose a gap. A placement score alone cannot establish planning stasis. Distinguish a stable plan with open work from an incomplete review that cannot proceed.
 
 ## Verify and repeat
 
