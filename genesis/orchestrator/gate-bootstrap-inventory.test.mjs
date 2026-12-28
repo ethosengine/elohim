@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, readFileSync, realpathSync, writeFileSync, chmodSync, renameSync, rmSync, symlinkSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, realpathSync, writeFileSync, chmodSync, renameSync, rmSync, statSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import assert from 'node:assert/strict';
@@ -291,6 +291,14 @@ test("a carried run's private empty bytecode prefix with writes off is the one a
   const { root, commit } = fixture(t);
   const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'bootstrap-pycache-')));
   t.after(() => rmSync(scratch, { recursive: true, force: true }));
+  // The reader refuses a prefix under a directory that others can write to, so such a TMPDIR would fail the accepted
+  // cases below as if the reader were wrong.
+  for (let dir = dirname(scratch); ; dir = dirname(dir)) {
+    const { mode } = statSync(dir);
+    assert.ok(!(mode & 0o022) || (mode & 0o1000),
+      `this test needs a TMPDIR that others cannot write to: ${dir} has mode ${(mode & 0o7777).toString(8)} (chmod go-w it, or use another)`);
+    if (dir === dirname(dir)) break;
+  }
   const make = (name, mode) => { const dir = join(scratch, name); mkdirSync(dir, { recursive: true }); chmodSync(dir, mode); return dir; };
   const own = make('own', 0o700);
   const shared = make('shared', 0o755);
