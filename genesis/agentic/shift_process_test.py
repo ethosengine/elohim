@@ -404,7 +404,9 @@ supervisor.checkpoint=host_checkpoint_failure
 
     def test_expiry_stops_agent_outside_conversation(self):
         self.env['FIXTURE_AGENT_SECONDS'] = '120'
-        self.contract['deadline'] = iso(time.time()+3)
+        # Exercise expiry during work, even when guardian startup takes several seconds.
+        expires = time.time() + 12
+        self.contract['deadline'] = iso(expires)
         grant = state.read(self.directory / 'authority.json')
         grant['deadline'] = self.contract['deadline']
         state.atomic(self.directory / 'authority.json', grant)
@@ -412,7 +414,10 @@ supervisor.checkpoint=host_checkpoint_failure
         self.fixture.freeze()
         process = self.launch()
         worker = self.wait_for(lambda: self.checkpoint().get('worker'))
-        process.wait(timeout=8)
+        remaining = expires - time.time()
+        self.assertGreater(remaining, 0, 'worker must be live before expiry')
+        self.assertTrue(state.alive(worker))
+        process.wait(timeout=remaining + 5)
         self.assertEqual(process.returncode, 3)
         self.wait_for(lambda: not state.alive(worker))
         with self.assertRaisesRegex(state.Refused, 'expired'):

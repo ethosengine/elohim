@@ -2627,10 +2627,10 @@ habits:
       - "epr flow planning --on genesis/docs/superpowers/plans/2026-12-26-doorway-naming-plan.md --limit 2 --json"
       - "just gate eprfs (flow_station_lineage, flow_backlog and planning projection tests)"
     evidence: >
-      DELTA 2026-12-28b: A fresh reader distinguished adopted records from private drafts and release from deletion. The 547 active plans and specs omit the doorway architecture reference found among 916 placement rows. Both earlier pilot claims have successor notes for Maintenance review. The 19 story steps passed. Independent checks of capacity at each collective boundary remain open.
-    evidence-fingerprint: sha256:eb35f136b21ea5ee
-    evidence-bytes: 4844
-    evidence-entries: 13
+      DELTA 2026-12-28c: An isolated reader passed the revised procedure with a full sender, a full receiver and unknown capacity. This was a paper exercise. Two expiry tests now observe live work before the frozen deadline and passed under load. Runtime limits and pilot acceptance are unchanged.
+    evidence-fingerprint: sha256:1afd91040064a660
+    evidence-bytes: 5136
+    evidence-entries: 14
     guard: >
       Keep evidence and authority separate. A declaration, a historical tick and a peer report
       each tell a reader something different. Publishing a planning repair grants no product acceptance.
