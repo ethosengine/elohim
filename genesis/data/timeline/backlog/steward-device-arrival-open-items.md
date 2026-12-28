@@ -6299,3 +6299,20 @@ package's folder cured it. The measurement gates already read this one file as e
 `gate-typescript.mjs`); the other package pins do not.
 
 **Done when** the pins give one digest with and without setup scripts, or the refusal names the package that differs and the cure.
+
+## Row 355 — a session record cannot be closed once its worktree is deleted (OPEN; owner: Shem; devices-share-one-berth, 2026-12-28)
+
+`epr session gc` on Shem closed 46 records of ended sessions and failed on 197, in 7 minutes. 195 of the failures name 102 worktrees that
+are no longer repositories. `prepare` in `epr-cli/src/session_envelope/cleanup.rs` reads the session's covenant in the folder where the
+session was opened, before it seals and releases the record. With that worktree deleted the read fails, so the record stays open and every
+later run tries it again. Most of these records are from pushes (`pre-push-…`) made in landing worktrees. The covenant notes are in the
+repository all worktrees share, so the main checkout may be able to answer; that has not been tried. The release and the closing witness
+also use the deleted folder and would need the same second home.
+
+In each of the 102 folders one empty file is left, `.eprfs/status/actors.jsonl`. In the four looked at, folder and file were made in the
+same moment, so something wrote there after the worktree was removed. What wrote it is not known.
+
+The other two failures come from the berth release, which printed its usage text. Their cause has not been looked into.
+
+**Done when** a record whose worktree is gone closes with its covenant sealed from the shared repository, or closes saying that the
+covenant could not be read, and a second run finds nothing left to try.
