@@ -15,29 +15,27 @@ Feature: A household artifact remains readable after its storing peer stops
   obligation awaiting evidence. This proves process loss on one host, not loss
   of a physical household or network site.
 
-  The fixture uses Reed–Solomon RS-4-7 encoding: a 68 MiB artifact produces seven distinct erasure-coded shards, each 17 MiB.
-  Any four shards can reconstruct the original artifact. The fixture creates
-  fresh bytes and records their hash; all subsequent assertions refer to those
-  same bytes. A content record is a description naming those stored bytes. Publishing
-  that description to Matthew initiates shard assignment to consenting peers;
-  it does not upload a second artifact. Placement is complete for this drill
-  only after Matthew records their acknowledgements and local presence checks
-  prove the required survivor shard distribution.
+  Each run creates a fresh 68 MiB artifact and records its byte CID, the
+  content hash used to check the final read. Reed–Solomon encoding splits
+  the artifact into four 16 MiB stripes and a final 4 MiB stripe. Each
+  stripe has four data shards and three parity shards. Shards are 4 MiB
+  each in the first four stripes and 1 MiB each in the last. Any four
+  distinct shard indices recover their stripe. A missing fourth index in
+  the last stripe makes recovery impossible even with all other stripes intact.
 
-  Presence checks inspect local holdings without fetching from another peer,
-  so counting shards cannot preload the recovery. Before stopping Matthew,
-  these checks must show that Jessica and James together hold at least four
-  distinct shards, but neither has four or a complete artifact. Matthew must
-  also record Jessica and James acknowledging their assigned shards.
-  The client represents the household member. Direct peer selection is test
-  instrumentation; application routing is outside this storage-recovery proof. Its final read is one direct
-  request to Jessica, with Matthew still down. Together, local absence of a
-  complete copy, insufficient local shards, successful remote receipt and
-  a four-shard local inventory after the read and matching returned bytes
-  are the observable recovery proof.
-  Jessica's structured transfer log must record receiving a hash-verified
-  missing shard from James during this read, naming the shard and transport
-  to prove that recovery crossed the peer byteplane.
+  Publishing a description naming those bytes to Matthew triggers placement.
+  Matthew must log each survivor's acknowledgement by stripe, index and
+  shard CID. Before stopping Matthew, the harness checks all seven shard
+  indices per stripe across the household. It checks the two survivors
+  again immediately before the read. Both checks inspect local storage
+  without fetching data. Neither survivor may hold a complete copy or
+  enough shards to reconstruct any stripe alone.
+
+  With Matthew down, Jessica must answer one direct request with the
+  original bytes. For every stripe she must now hold at least four distinct
+  indices and log a verified transfer of a previously missing shard from
+  James during the read, identifying its CID and transport.
+
   Harness lifecycle invariant: an After-scenario hook always restores Matthew
   if this drill stopped him, including when any assertion fails. That hook
   verifies storage health and releases the lock; cleanup failures fail the
@@ -54,14 +52,14 @@ Feature: A household artifact remains readable after its storing peer stops
     When the harness sends the artifact to Matthew by PUT under its recorded content hash
     Then Matthew returns HTTP 200 or 201 for the artifact
     When the harness publishes a content record to Matthew naming this artifact to request peer custody
-    Then Matthew's log records Jessica and James acknowledging their assigned shards of this artifact
-    And local-only non-fetching presence checks show Jessica and James together hold at least four distinct shards of its seven 17 MiB shards, fewer than four each, and no complete copy
+    Then Matthew logs each survivor's shard acknowledgements and local-only checks find all seven indices of every stripe across the household
+    And local-only checks show Jessica and James hold at least four distinct indices together in every stripe, fewer than four each and no complete copy
     When the harness stops Matthew after placement is proven
     Then Matthew has no running storage process and does not answer direct storage requests
-    When the client requests the artifact directly from Jessica while Matthew remains stopped
+    When with Matthew stopped the harness repeats both survivors' local-only checks immediately before the client requests the artifact directly from Jessica
     Then the returned bytes match the original artifact hash
     And Matthew has no running storage process and does not answer direct storage requests
-    And local-only checks show Jessica now holds at least four distinct shards of this artifact
-    And Jessica's transfer log records successful receipt from James of a verified missing shard of this artifact, identifying the shard hash and peer transport during this read
+    And local-only checks show Jessica now holds at least four distinct indices in every stripe
+    And Jessica logs a verified transfer from James during this read for every stripe, naming the transport and a shard CID absent from her pre-read inventory
     When the harness restores Matthew after the recovery drill
     Then all three storage peers respond successfully to their storage health checks

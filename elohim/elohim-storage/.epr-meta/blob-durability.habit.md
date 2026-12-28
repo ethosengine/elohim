@@ -262,3 +262,5 @@ DELTA 2026-12-28 (planning, status unchanged). The tiered quilt master now links
 DELTA 2026-12-28 (foundation audit, status unchanged). The current 68 MiB stripe profile disagrees with the September loss fixture. The byteplane proof chain separates fixture repair, eligible placement and cold recovery. Four sampled EPR outputs had one reported holder each, with independence unmeasured.
 
 DELTA 2026-12-28 (planning, status unchanged). The Quilt delivery master links whole and chunk recovery, tier moves, private recall and pressure to Household-storage. Runtime-handoff waits for all six paths. Independent-storage repeats the drill across consenting stewards and physical domains.
+
+DELTA 2026-12-28 (local checks, status unchanged). The blob-store gate passed the interrupted stream, source removal, reopen and corrupt shelf test with both feature sets. The A2O gate and four stripe fixture tests passed. All 18 steps matched in dry run. Household source loss remains open because mesh preflight refused pending state migration and stale storage and Doorway binaries.

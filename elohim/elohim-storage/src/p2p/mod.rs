@@ -2794,6 +2794,8 @@ impl P2PHandle {
                     tracing::info!(
                         content_id,
                         shard_index = i,
+                        stripe_index = slot.stripe_index,
+                        shard_cid = %hash,
                         peer = %peer.peer_id,
                         dial = %dial_label,
                         transport,

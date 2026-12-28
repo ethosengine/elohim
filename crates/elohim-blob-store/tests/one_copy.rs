@@ -145,3 +145,56 @@ async fn a_standalone_copy_a_payload_reuses_is_verified_when_the_payload_is_read
     store.store(&payload).await.unwrap();
     assert_eq!(&store.get(&whole.cid).await.unwrap()[..], &payload[..]);
 }
+
+/// A storage-tier rehearsal, with no controller, network or independent-custody claim.
+/// The live reader must survive an interrupted copy. The cold reader must work
+/// without the live root, and must refuse damage even after a successful recall.
+#[tokio::test]
+async fn a_reopened_shelf_recalls_the_same_chunks_without_the_source() {
+    use std::io::Cursor;
+    use tokio::io::AsyncReadExt;
+
+    let live_root = private_root();
+    let shelf_root = private_root();
+    let live = BlobStore::open_owner(live_root.path()).await.unwrap();
+    let shelf = BlobStore::open_shared(shelf_root.path()).await.unwrap();
+    let (payload, first) = payload_and_chunk();
+    let original = live.store(&payload).await.unwrap();
+
+    // An input stream that fails after a complete chunk must never publish
+    // the original CID or silently treat the interruption as EOF.
+    struct Interrupted;
+    impl tokio::io::AsyncRead for Interrupted {
+        fn poll_read(
+            self: std::pin::Pin<&mut Self>,
+            _: &mut std::task::Context<'_>,
+            _: &mut tokio::io::ReadBuf<'_>,
+        ) -> std::task::Poll<std::io::Result<()>> {
+            std::task::Poll::Ready(Err(std::io::Error::other("interrupted copy")))
+        }
+    }
+    let broken = Cursor::new(payload[..payload.len() - 1].to_vec()).chain(Interrupted);
+    assert!(shelf.store_stream(broken).await.is_err());
+    assert_eq!(shelf.exists(&original.cid).await, Exists::Absent);
+    assert_eq!(live.exists(&original.cid).await, Exists::Verified);
+
+    let copy = shelf
+        .store_stream(Cursor::new(live.get(&original.cid).await.unwrap()))
+        .await
+        .unwrap();
+    assert_eq!(copy.cid, original.cid);
+    assert_eq!(copy.chunks, original.chunks);
+    assert_eq!(shelf.exists(&copy.cid).await, Exists::Verified);
+    drop(shelf);
+    drop(live);
+    live_root.close().unwrap();
+
+    let reader = BlobStore::open_shared(shelf_root.path()).await.unwrap();
+    assert_eq!(reader.get(&original.cid).await.unwrap().as_ref(), payload);
+    let chunk = compute_bytes_cid(&first);
+    let path =
+        elohim_blob_store::fanout_path(&shelf_root.path().join("chunks"), &chunk.to_string());
+    std::fs::write(path, vec![0; first.len()]).unwrap();
+    assert!(reader.get(&original.cid).await.is_err());
+    assert_eq!(reader.exists(&original.cid).await, Exists::Corrupt);
+}

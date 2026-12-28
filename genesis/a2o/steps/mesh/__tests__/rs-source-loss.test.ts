@@ -1,0 +1,161 @@
+import { strict as assert } from 'node:assert';
+import { test } from 'node:test';
+
+import { mintByteCid } from '../../../src/framework/byte-address.js';
+import {
+  coldSurvivors,
+  fixtureStripes,
+  requirePlacement,
+  transferEvidence,
+  type ManifestWire,
+} from '../rs-source-loss.helpers.js';
+
+const mib = 1024 * 1024;
+const size = 68 * mib;
+const hash = mintByteCid(Uint8Array.of(255));
+
+function manifest(): ManifestWire {
+  return {
+    blob_cid: hash,
+    byte_len: size,
+    erasure: { id: 'rs-gf8-0x11d-v1', data: 4, parity: 3 },
+    stripes: [16, 16, 16, 16, 4].map((length, stripe) => ({
+      index: stripe,
+      byte_len: length * mib,
+      shards: Array.from({ length: 7 }, (_, index) => ({
+        cid: mintByteCid(Uint8Array.of(stripe, index)),
+        index,
+        len: (length * mib) / 4,
+      })),
+    })),
+  };
+}
+
+const stripes = fixtureStripes(manifest(), hash, size);
+
+function held(indices: number[]) {
+  return new Map(
+    stripes.flatMap(stripe =>
+      indices.map(i => [stripe.shards[i].cid, stripe.shards[i].len] as const)
+    )
+  );
+}
+
+async function read(left: Map<string, number>, right: Map<string, number>) {
+  return coldSurvivors(
+    stripes,
+    hash,
+    async cid => Promise.resolve(left.get(cid)),
+    async cid => Promise.resolve(right.get(cid))
+  );
+}
+
+void test('current RS fixture binds 35 distinct shards to five stripes of this artifact', () => {
+  assert.deepEqual(
+    stripes.map(s => s.shards[0].len / mib),
+    [4, 4, 4, 4, 1]
+  );
+  const invalid: ((wire: ManifestWire) => void)[] = [
+    m => {
+      m.blob_cid = 'different';
+    },
+    m => {
+      m.byte_len--;
+    },
+    m => {
+      m.erasure.id = 'rs-4-7';
+    },
+    m => {
+      m.stripes.pop();
+    },
+    m => {
+      m.stripes[4].index = 3;
+    },
+    m => {
+      m.stripes[4].byte_len--;
+    },
+    m => {
+      m.stripes[4].shards.pop();
+    },
+    m => {
+      m.stripes[4].shards[0].index = 1;
+    },
+    m => {
+      m.stripes[4].shards[0].len = 4 * mib;
+    },
+    m => {
+      m.stripes[4].shards[0].cid = m.stripes[0].shards[0].cid;
+    },
+  ];
+  for (const mutate of invalid) {
+    const wire = manifest();
+    mutate(wire);
+    assert.throws(() => fixtureStripes(wire, hash, size));
+  }
+});
+
+void test('four indices in every full stripe cannot compensate for three on the tail', async () => {
+  const left = held([0, 1]);
+  const right = held([2, 3]);
+  await read(left, right);
+  right.delete(stripes[4].shards[3].cid);
+  await assert.rejects(read(left, right), /stripe 4 has only 3/);
+  await assert.rejects(read(left, held([1, 2])), /stripe 0 has only 3/);
+});
+
+void test('refuses a wrong length, a single warm stripe or a complete copy on either survivor', async () => {
+  const left = held([0, 1]);
+  const right = held([2, 3]);
+  left.set(stripes[4].shards[0].cid, 4 * mib);
+  await assert.rejects(read(left, right), /stripe 4 shard 0 length/);
+  const warm = held([0, 1, 4]);
+  warm.set(stripes[4].shards[5].cid, mib);
+  await assert.rejects(read(warm, right), /jessica warmed stripe 4/);
+  await assert.rejects(read(right, warm), /james warmed stripe 4/);
+  const full = held([0, 1]);
+  full.set(hash, size);
+  await assert.rejects(read(full, right), /jessica holds a complete copy/);
+  await assert.rejects(read(right, full), /james holds a complete copy/);
+});
+
+void test('repeated shard indices require distinct placement acknowledgements and transfer evidence', async () => {
+  const survivors = await read(held([0, 1]), held([2, 3]));
+  const placement = { stripes, survivors };
+  const source = stripes.map(() => [4, 5, 6]);
+  const holders = { jessica: 'a', james: 'b' };
+  const rows = stripes.flatMap(s =>
+    s.shards.slice(0, 4).map(shard => ({
+      message: 'Shard distributed',
+      content_id: 'this-run',
+      peer: shard.index < 2 ? 'a' : 'b',
+      stripe_index: s.index,
+      shard_index: shard.index,
+      shard_cid: shard.cid,
+      transport: 'libp2p',
+    }))
+  );
+  const check = () =>
+    requirePlacement(
+      placement,
+      source,
+      [...rows, { message: 'Shard distribution complete', content_id: 'this-run', shards: 35 }],
+      'this-run',
+      holders
+    );
+  check();
+  rows[19].shard_cid = rows[3].shard_cid;
+  assert.throws(check, /stripe 4 shard 3/);
+  const receipts: Record<string, string>[] = stripes.map(s => ({
+    message: 'share-blob received',
+    source_peer: 'James',
+    ...(s.index === 4
+      ? { transport: 'iroh', blob_hash: s.shards[2].cid }
+      : { transport: 'libp2p', blob_cid: s.shards[2].cid }),
+  }));
+  assert.equal(transferEvidence(placement, receipts, 'James').length, 5);
+  receipts[4].source_peer = 'other';
+  assert.throws(() => transferEvidence(placement, receipts, 'James'), /stripe 4 lacks/);
+  receipts[4].source_peer = 'James';
+  receipts[4].blob_hash = stripes[4].shards[0].cid;
+  assert.throws(() => transferEvidence(placement, receipts, 'James'), /stripe 4 lacks/);
+});
