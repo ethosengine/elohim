@@ -6280,3 +6280,22 @@ recovered alone. elohim.host answered 200 throughout. Genesis 1859 to 1863 logge
 storage after seeding is suspected and not proven.
 
 **Done when** the stall is found in storage's own readings, and a seeding run leaves app files reachable.
+
+## Row 353 — two warnings stand in `epr-cli` when it is built without `peer` (OPEN; owner: unassigned; push-gate-pays-once, 2026-12-28)
+
+Astra read the help list (46854da0) and named two older warnings. `heads` in `src/flow/presence/read.rs` is declared mutable, and only
+code under `peer` changes it. `maximal_disclosure` in `src/flow/presence.rs` is compiled for every test build, and its one caller is in
+`state_forms`, which needs `peer`. The bridges take this library without `peer`. The eprfs gate builds with it, so it does not see them.
+Read in the source, not compiled.
+
+**Done when** clippy with warnings denied passes for the library and its tests without `peer`.
+
+## Row 354 — a worktree installed without setup scripts fails the tree suite with a message that names no cause (OPEN; owner: unassigned; push-gate-pays-once, 2026-12-28)
+
+On the ThinkPad six tests failed with `unreviewed installed packages` and `unreviewed tree dependency graph`. The lockfile was right. The
+worktree had been installed without setup scripts, so `esbuild`'s `bin/esbuild` was still the small launcher and not the program that its
+setup puts there. The pinned digest covers that file. `pnpm rebuild esbuild` exited 0 and changed nothing; `node install.js` in the
+package's folder cured it. The measurement gates already read this one file as empty for the same reason (`withoutEsbuildBin` in
+`gate-typescript.mjs`); the other package pins do not.
+
+**Done when** the pins give one digest with and without setup scripts, or the refusal names the package that differs and the cure.
