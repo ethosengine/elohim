@@ -1313,13 +1313,14 @@ function crateShadowBudget(env, clock, initialSpent = 0) {
     spawn(run, phase, command, args, options = {}) {
       const left = remaining(phase);
       // spawnSync rejects a fractional timeout; a whole millisecond, at least 1, is always valid.
-      const timeout = Math.max(1, Math.floor(Math.min(options.timeout ?? Infinity, left)));
+      const limit = options.timeout ?? Infinity;
+      const timeout = Math.max(1, Math.floor(Math.min(limit, left)));
       // A program that ignores a polite stop would hold spawnSync, and the push, past the budget.
       // Ended that way, git leaves the index.lock it holds, so here it takes none that it can do without.
       const env = { ...(options.env ?? process.env), GIT_OPTIONAL_LOCKS: '0' };
       const result = run(command, args, { ...options, env, timeout, killSignal: 'SIGKILL' });
       // The whole millisecond above can end the program just before the budget itself runs out.
-      if (result?.error?.code === 'ETIMEDOUT' && !(options.timeout < left)) exhausted ||= new ShadowBudgetExhausted(budgetMs, phase);
+      if (result?.error?.code === 'ETIMEDOUT' && limit >= left) exhausted ||= new ShadowBudgetExhausted(budgetMs, phase);
       remaining(phase);
       return result;
     },
