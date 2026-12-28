@@ -2691,10 +2691,10 @@ habits:
       - "node --test genesis/orchestrator/fleet-roll-guard.test.mjs (a pushed dev or main ref for which CI's own graph would select an Edge build and its deploy step is red unless a pushed commit carries the declaration; each ref read from its own range; tags read on the tip as CI reads them; an undecidable range or a failed evaluator is red on a protected ref; the incident witnesses on real manifests)"
       - "node genesis/orchestrator/gate-live.mjs harvest --last 20 (live read of this device's run logs; green needs the slices it names to shrink across pushes)"
     evidence: >
-      DELTA 2026-12-21 (red retained; the siblings' words, carried by Shem and not re-run here) — the two budgets raised on 2026-12-20 held on both other devices at 5b674bd4043e. Stalled-forecast tests (`device_arrival would_`): Ethosengine 4 of 4, overhead 930 ms quiet and 950 ms loaded; Thinkpad 4 of 4, 766 ms ordinary and 1655 ms stalled (889 ms added), each against a 5 s bound. Hook deadline projection (`test_run_projection.py`): 11 of 11 on each. Shem then landed 34af7f2764f2 with no timing red across 14 gates in 4504 s at load from three sessions.
-    evidence-fingerprint: sha256:e20bcfdde14cf4df
-    evidence-bytes: 19628
-    evidence-entries: 21
+      DELTA 2026-12-28 (red retained). Preflight now warns before peers divide the gates. Replaying a581bfc6..d18cd30e named both eprfs-peer test paths and 16 selected gates subject to the ordinary sibling restriction. All 69 preflight tests passed. The warning changes no admission decision.
+    evidence-fingerprint: sha256:053b12ae5c2255ac
+    evidence-bytes: 19916
+    evidence-entries: 22
     guard: >-
       Never let a recorded red reach `exit 0`: every early pass goes through pass_or_refuse. Never move a
       check into the preflight that is not seconds-cheap on a warm tree, and never make a WARN refuse.
