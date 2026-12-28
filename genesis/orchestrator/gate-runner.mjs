@@ -1318,6 +1318,8 @@ function crateShadowBudget(env, clock, initialSpent = 0) {
       // Ended that way, git leaves the index.lock it holds, so here it takes none that it can do without.
       const env = { ...(options.env ?? process.env), GIT_OPTIONAL_LOCKS: '0' };
       const result = run(command, args, { ...options, env, timeout, killSignal: 'SIGKILL' });
+      // The whole millisecond above can end the program just before the budget itself runs out.
+      if (result?.error?.code === 'ETIMEDOUT' && !(options.timeout < left)) exhausted ||= new ShadowBudgetExhausted(budgetMs, phase);
       remaining(phase);
       return result;
     },
