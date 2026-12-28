@@ -333,7 +333,9 @@ runs in full and no `fence proof:` line appears for it. Check these four before 
 2. **No setting makes the gate refuse.** Each name in `LOOKUP_OVERRIDES` (`gate-bootstrap-inventory.mjs`), among them
    `ARK_BIN`, `BIN_STORE`, `EPR_BIN` and `NODE_OPTIONS`, must be unset in the pushing shell. Otherwise the gate says
    `would refuse: incomplete coverage (bootstrap lookup override: <name>)`. The `unresolved` list that
-   `bootstrapInventoryAt` returns for the commit must be empty.
+   `bootstrapInventoryAt` returns for the commit must be empty. For a gate that runs cargo that list also names
+   `CARGO_TARGET_POOL_FAMILY`. To keep a warm build folder, put the family in the worktree's own record (`detect_family`
+   in `pool-lib.sh`) instead of the environment.
 3. **Both devices have the same key.** `gateKeyMaterial`, called with the environment of `gateChildEnv`, gives the key and
    its parts without a run. For `orchestrator` and `orchestrator-tree` the Node version is a part. For `orchestrator-tree`
    so are the release or version of every tool in `treeEnv.tools` (`suite-reads.json`), and whether each setting marked
