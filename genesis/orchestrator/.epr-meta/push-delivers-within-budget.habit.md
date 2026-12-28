@@ -165,3 +165,5 @@ DELTA 2026-12-18 (red retained). Orchestrator #2701 lost its HTTP/2 stream at 15
 DELTA 2026-12-18 (CI toolchain, status unchanged). EPRFS #347 passed 4039 of 4040 tests. The headless mesh lease fixture failed parsing the root justfile on just 1.28.0. The same fixture passed with the checksum-verified 1.58.0 binary and all ten toolchain and parity tests passed locally. Jenkins verification pending.
 
 DELTA 2026-12-18 (DNA #1569, status unchanged). The two-agent doorway test timed out before the Kitsune v3 relay URL binding and passed after it with the same 30-second propagation limit. All 67 embedded bootstrap library tests passed on a source copy. Full DNA rerun pending.
+
+DELTA 2026-12-28 (agent guide, status unchanged, nothing flipped). The skill `drive-ci-cd` holds the path from change to running release on one page. In the second trial two fresh agents, given only the page, answered twelve situations correctly (which device pushes, a moved candidate, a stop, a quoted permission, a red with a bypass printed beside it). The trial measures the page, not a delivery.
