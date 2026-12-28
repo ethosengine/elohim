@@ -6173,3 +6173,110 @@ In a full orchestrator-tree run of 844e46947ed8 on Ethosengine the test at line 
 least 4. It passed alone and in a second full run on the same bytes.
 
 **Done when** the test controls the clock it counts against, so that a busy device cannot turn it red.
+
+## Row 340 — a record that crossed is refused as unknown when its station is not declared here (OPEN; owner: Shem; devices-share-one-berth, 2026-12-25)
+
+`epr flow note --on <commitment>` answered "no record in this sidecar mints or names it" for a commitment that had crossed. The record
+was there. Its station was not declared in the reading checkout, which was 234 files behind dev, and `declared_here` in
+`station_crossing/household.rs` leaves such records out.
+
+**Done when** the answer says that the record is here, that its station is not declared at this checkout, and that the checkout must be
+brought to dev; and a test with a crossed commitment of an undeclared station prints that.
+
+## Row 341 — a memory or CPU change for one peer has four homes and no check names them all (OPEN; owner: Shem, 2026-12-25)
+
+The homes are `genesis/orchestrator/data/deployments.json`, `genesis/orchestrator/manifests/runtime/<human>.manifest.json`,
+`bridges/k8s/tests/runtime-envelope-golden.json` and the text of `genesis/orchestrator/manifests/runtime/README.md`.
+
+**Done when** the preflight names, within seconds, the homes that still hold the old value.
+
+## Row 342 — what a README owes is said after the gates, not before them (OPEN; owner: Shem; push-gate-pays-once, 2026-12-25)
+
+A landing of 33 README texts met two late refusals. `t2-receipt.sh` treats every file below `elohim-storage/src/p2p_iroh/` as a serving
+path, so its README needed a household report. `publish_eprfs.py --precheck` refused `crates/seam-contracts/README.md`, because the file
+ships in a published package whose version was not raised. That check takes a second and spoke after 72 minutes, at the end of the
+eprfs gate.
+
+**Done when** the receipt is asked only for files that a build or a program reads, and the preflight names an owed receipt and an owed
+version within seconds.
+
+## Row 343 — a device lets old epr releases go by the protocol's own retention rule (OPEN; owner: unassigned; release-retention, 2026-12-26)
+
+Shem's store held 305 epr releases. `epr bin gc --tool epr`, run by hand, removed 232 and freed about 14 GB. No caller of the clean-up
+besides that verb was found. `BinStore::gc` keeps the current and the previous release, what a live process runs, what a live session pins,
+and 14 days (`files::GRACE`, a constant).
+
+The steward asked for a default policy, like `apt autoclean`, once a release is proven and adopted, and called retention a carrying
+capacity with a native analogue in the protocol. Two were found: habit `release-retention`, where a peer holds the latest releases of
+each channel up to its own declared depth, and `Bound` in `elohim/epr-rea/src/model.rs`, a limit on a stock with a band before it.
+
+Open: what a device owes a sibling that still runs or fetches an old release, and whether the cargo pool's limits become bounds too.
+
+**Done when** a device that adopts twelve releases in a row keeps its declared depth without a person, a release that a process still
+runs survives, and a failed health check removes nothing.
+
+## Row 344 — a green verdict can stay on its device after an earlier red has crossed (OPEN; owner: unassigned; push-gate-pays-once, 2026-12-27)
+
+On 2026-12-26 Shem's red for an eprfs closure crossed to the siblings. The later green for the same closure was recorded, and the log said
+`verdict crossing: not emitted (device standing unavailable)`. Nothing tried again, and the next push reused the green without sending it.
+A sibling then reads a red that this device has already answered.
+
+**Done when** a verdict that did not cross is kept and sent once the standing can be read, first of all when it answers a red that crossed.
+
+## Row 345 — a doorway that lagged once shows its conductor degraded until the next reconnect (OPEN; owner: unassigned, 2026-12-27)
+
+In `doorway/doorway-service/src/main.rs` the `Lagged` arm of the signal forwarder sets the conductor to Degraded, and nothing there sets
+it back. Found by ThinkPad's review and confirmed by reading; not seen live.
+
+**Done when** a test shows a forwarder that lagged and then received signals reading healthy again, without a reconnect.
+
+## Row 346 — a device can stop taking epr releases without telling anyone (OPEN; owner: Shem, 2026-12-27)
+
+`epr bin follow` refuses with "HEAD is not published on dev" while the main checkout carries another session's commits. The refusal is
+right. Its reason stands only in the store's `epr/follow.json`, so the device quietly stays on its old release. Same root as row 338.
+
+**Done when** the release is chosen from a checkout of dev that no session edits, or `just status device` names the reason and the cure.
+
+## Row 347 — an empty leftover folder stops a build from being shared (OPEN; owner: unassigned; push-gate-pays-once, 2026-12-27)
+
+One gate leaves an empty `elohim/epr/bindings` behind. A later eprfs gate then declines to offer its build to the siblings, and only the
+gate log says so (`epr producer put skipped`). Seen on Shem and Ethosengine. Which gate leaves the folder is not known.
+
+**Done when** that gate cleans up or writes outside the tree, and an empty ignored folder no longer counts as a change.
+
+## Row 348 — a push learns too late that no sibling green can stand in (OPEN; owner: unassigned; push-gate-pays-once, 2026-12-28)
+
+The preflight now warns before the first gate when a push changes gate governance. Two causes of the lost reuse remain. The whole
+`eprfs-peer` crate counts as governance, its tests included. And the rule compares against this device's last fetched dev: on Shem that
+was several landings old, so the refusal named a file that the push did not touch.
+
+**Done when** it is ruled whether test-only files of that crate count, and the hook fetches dev first or names the base it compared with.
+
+## Row 349 — the disk is read once, before gates that then fill it (OPEN; owner: unassigned; push-delivers-within-budget, 2026-12-28)
+
+The hook compares the disk with its limits before the gates. A full run on Shem then used about 21 GB, so a push can start below the
+limit and pass it halfway.
+
+**Done when** the hook adds what the selected gates used last time, and says before the first gate that the disk will not hold them.
+
+## Row 350 — a gate waits for a cargo slot that its own session holds (OPEN; owner: unassigned; push-gate-pays-once, 2026-12-28)
+
+A session on Shem started a storage gate early and then pushed. The push waited for the slot that the early run held, and stopped.
+
+**Done when** the wait names the holder at once, and says so when it is the same session's own run.
+
+## Row 351 — every Edge deploy restarts the storage of all seven alpha peers together (OPEN; owner: unassigned, 2026-12-28)
+
+Edge 2034 and 2036 restarted all seven storage processes in parallel. The doorway counted no peers for 2 to 4 minutes, and elohim.host
+answered 503 for up to a minute when the doorways restarted afterwards. The conductors were not restarted.
+
+**Done when** it is ruled whether alpha's storage restarts one at a time, as its conductors do, and the deploy follows the ruling; and a
+restart of one doorway leaves its landing page reachable.
+
+## Row 352 — alpha's doorway refuses app files for half a minute while the pipeline seeds (OPEN; owner: unassigned, 2026-12-28)
+
+During genesis 1864 the alpha doorway answered 503 for app files from 12:25:29Z to 12:25:54Z, with its circuit to storage open, and
+recovered alone. elohim.host answered 200 throughout. Genesis 1859 to 1863 logged similar 503s while registering people. A stall of
+storage after seeding is suspected and not proven.
+
+**Done when** the stall is found in storage's own readings, and a seeding run leaves app files reachable.

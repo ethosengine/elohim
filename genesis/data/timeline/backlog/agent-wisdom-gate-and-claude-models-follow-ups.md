@@ -87,3 +87,21 @@ Done when: a test with such an answer returns a response, and the preview is cut
 
 Done when: a gate project covers `elohim-agent-service`, `gate-client`, `gate-client-zome` and `gate-types`
 with format, clippy and tests, and `just gate elohim-agent` selects it.
+
+Delta, 2026-12-28: `cargo test --locked` in `gate-client` compiles again (7700f40afe). `phase4_e2e` now declares
+`required-features = ["testing"]`, so full coverage needs a second run with `--features testing`. Ethosengine ran both by
+hand. The row stays open: no gate runs them.
+
+## Row 7: an error inside a stream looks like a finished answer (open, medium)
+
+In the Claude backend an error event inside a stream ends as a normal stop, so an answer that was cut off reads as
+complete. Found by ThinkPad's review on 2026-12-27, not reproduced.
+
+Done when: a stream with an error event returns an error to the caller, and a test shows it.
+
+## Row 8: a character split over two chunks is damaged (open, low)
+
+`backend/anthropic.rs` runs `String::from_utf8_lossy` on each chunk of a stream. A character whose bytes arrive in two
+chunks becomes replacement marks.
+
+Done when: the bytes are joined before they are read as text, and a test splits a character over two chunks.
