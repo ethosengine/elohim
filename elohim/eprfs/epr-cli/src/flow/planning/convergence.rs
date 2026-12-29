@@ -214,7 +214,10 @@ impl Assessment {
                 for item in gaps::decompose(&gaps::slug_for(Path::new(plan)), text, vec![]).items {
                     let line = text.lines().nth(item.line - 1).unwrap_or_default().trim();
                     if !c.forward.iter().any(|a| {
-                        a.source == plan && (a.passage.contains(line) || line.contains(&a.passage))
+                        a.source == plan
+                            && a.passage
+                                .lines()
+                                .any(|p| p.trim() == line || p.trim() == item.text)
                     }) {
                         self.problems.insert(format!(
                             "Missing original candidate at {plan}:{}",
@@ -325,7 +328,18 @@ impl Assessment {
                 || a.residual.as_ref().is_some_and(|r| {
                     r != &a.id
                         && ids.get(r).is_some_and(|other| {
-                            other.home != a.home && homes.contains(&other.home)
+                            // A residual needs its own accountable destination. Neither
+                            // another partial nor an alias can discharge the remainder.
+                            other.home != a.home
+                                && homes.contains(&other.home)
+                                && matches!(
+                                    other.disposition.as_str(),
+                                    "mapped" | "subsumed" | "deferred"
+                                )
+                                && (other.disposition != "deferred"
+                                    || other.home.starts_with("backlog:"))
+                                && !other.reason.trim().is_empty()
+                                && c.reverse.get(&other.home).is_some_and(|v| v.contains(r))
                         })
                 });
             reverse.entry(&a.home).or_default().insert(&a.id);
@@ -695,11 +709,7 @@ impl Population {
         method: &Value,
         issues: usize,
     ) -> Value {
-        let name = path.rsplit('/').next().unwrap_or("");
-        if (name.starts_with("task-")
-            && (name.ends_with("-report.md") || name.ends_with("-brief.md")))
-            || name == "governed-retrieval-execution-report.md"
-        {
+        if super::support_file(path) {
             self.support += 1;
             return json!({"status":"support"});
         }
@@ -787,7 +797,7 @@ impl Population {
             }
             json!({"obligations":work_progress(&self.work,&observations,!self.outcomes.is_empty()),"device":{"counts":device,"legible":here},"household":{"counts":household,"legible":complete.then_some(shared),"complete":complete},
                 "observer":v.summary["observer"],"total":self.stations.len(),"unseen":self.stations.len().saturating_sub(evidence.len()),
-                "basis":"Distinct station records. Open a feature to challenge ticks and dependencies.",
+                "basis":"Distinct stations across the selected documents, including challenged ticks and regressed checks.",
                 "evidenceCid":cid(json!([evidence,complete,v.summary["peerBasisCid"]]).to_string().as_bytes()),"peerBasisCid":v.summary["peerBasisCid"]})
         });
         let measured = !self.outcomes.is_empty();
@@ -822,11 +832,24 @@ pub(super) fn print_population(r: &Value) {
         r["population"]["noDirectStation"],
         r["population"]["mixed"]
     );
+    let progress = &r["progress"];
+    let legibility = |observer: &str| match (
+        progress[observer]["legible"].as_u64(),
+        progress["total"].as_u64(),
+    ) {
+        (Some(count), Some(total)) if total > 0 => format!("{count}/{total}"),
+        _ => "unmeasured".into(),
+    };
+    println!(
+        "Legible stations · device {} · household {}",
+        legibility("device"),
+        legibility("household")
+    );
     println!(
         "Visible station records · device {} · household {} · complete disclosures {}",
-        r["progress"]["device"]["counts"],
-        r["progress"]["household"]["counts"],
-        r["progress"]["household"]["complete"]
+        progress["device"]["counts"],
+        progress["household"]["counts"],
+        progress["household"]["complete"]
     );
     println!(
         "Reviewed subset · structural coverage {} · scope fidelity {}",

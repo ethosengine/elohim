@@ -86,7 +86,8 @@ fn review_is_bound_to_scope_and_distinct_reader_with_legacy_unknown() {
     let tmp = tempdir().unwrap();
     let root = tmp.path();
     let mut c = comparison(root);
-    fs::write(root.join(PLAN), SOURCE).unwrap();
+    let historical = format!("{SOURCE}\n- [ ] Ensure discovery without prompting.\n- [ ] Ensure execution without acknowledgment.\n");
+    fs::write(root.join(PLAN), &historical).unwrap();
     let run = |args: &[&str]| {
         let result = crate::process::build_command("git", args, root, &[])
             .env("GIT_AUTHOR_NAME", "Fixture")
@@ -102,7 +103,7 @@ fn review_is_bound_to_scope_and_distinct_reader_with_legacy_unknown() {
     run(&["add", PLAN]);
     run(&["commit", "-qm", "Original plan"]);
     let revision = run(&["rev-parse", "HEAD"]);
-    c["sources"] = json!({(PLAN):cid(SOURCE.as_bytes())});
+    c["sources"] = json!({(PLAN):cid(historical.as_bytes())});
     let text = format!("---\nplanningReview: {REPORT}\n---\nRetain the original question.\n");
     let declared = stations::Declared::default();
     let read = || assess(root, PLAN, &text, &declared, &json!({"cid":"method"}), 0);
@@ -110,13 +111,24 @@ fn review_is_bound_to_scope_and_distinct_reader_with_legacy_unknown() {
     assert_eq!(read().status(), "unknown");
     assert_eq!(read().review, None);
     c["scopeCid"] = json!(read().scope);
-    c["forward"] = json!([{"id":"A","source":PLAN,"passage":"Discover without prompting.","disposition":"reference","home":PLAN,"reason":"Keep the historical passage","decision":"Record discovery twice."}]);
-    c["reverse"] = json!({(PLAN):["A"]});
+    c["forward"] = json!([{"id":"A","source":PLAN,"passage":"- [ ] Ensure discovery without prompting.","disposition":"reference","home":PLAN,"reason":"Keep the historical passage","decision":"Record discovery twice."}]);
+    let mut second = c["forward"][0].clone();
+    second["id"] = json!("B");
+    second["passage"] = json!("- [ ] Ensure execution without acknowledgment.");
+    c["forward"].as_array_mut().unwrap().push(second);
+    c["reverse"] = json!({(PLAN):["A","B"]});
     let mut doc = json!({"planning":{"sourceRevision":revision.trim(),"plan":PLAN,"sessions":{"implementer":"writer","reader":"reader"},"comparison":c}});
     let save = |v: &Value| fs::write(root.join(REPORT), v.to_string()).unwrap();
     fs::create_dir_all(root.join(REPORT).parent().unwrap()).unwrap();
     save(&doc);
     assert_eq!(read().status(), "reviewed");
+    let mut fragment = doc.clone();
+    fragment["planning"]["comparison"]["forward"][1]["passage"] = json!("- [ ] Ensure");
+    save(&fragment);
+    assert!(read()
+        .problems
+        .iter()
+        .any(|p| p.contains("Missing original candidate")));
     let mut unrelated = doc.clone();
     unrelated["planning"]["comparison"]["sources"] = json!({(ORIGINAL):cid(SOURCE.as_bytes())});
     save(&unrelated);
@@ -220,4 +232,41 @@ fn a_complete_count_cannot_resolve_a_different_meaning_or_conceal_a_dispute() {
     c["forward"][1]["predicates"] = json!(["execution-without-session"]);
     c["decisions"] = json!(["One steward has withdrawn approval"]);
     assert_eq!(assess(c).advice(), ["decision needed"]);
+}
+
+#[test]
+fn a_residual_needs_an_accounted_destination_outside_the_cycle() {
+    let tmp = tempdir().unwrap();
+    let mut c = comparison(tmp.path());
+    for (idx, other) in [(0, "B"), (1, "A")] {
+        c["forward"][idx]["disposition"] = json!("partial");
+        c["forward"][idx]["residual"] = json!(other);
+    }
+    let cycle = read(tmp.path(), c.clone());
+    assert!(cycle.advice().contains(&"reconciliation needed"));
+    assert!(!cycle.outcomes.values().all(|v| *v));
+    c["forward"][1]["disposition"] = json!("mapped");
+    c["reverse"]["h/b"] = json!([]);
+    assert_eq!(read(tmp.path(), c).reconciled, 1);
+}
+
+#[test]
+fn inventory_does_not_credit_a_challenged_tick_or_regression() {
+    for flag in ["unsupportedTick", "regressed"] {
+        let mut row = json!({"address":"h/a","device":"no claim","household":"no claim","action":"available"});
+        row[flag] = json!(true);
+        let view = View {
+            rows: vec![row],
+            summary: json!({"peerHeads":1,"freshCompleteHeads":1}),
+            issues: vec![],
+            peer_warnings: vec![],
+        };
+        let p = Population {
+            stations: BTreeSet::from(["h/a".into()]),
+            ..Population::default()
+        };
+        let result = p.finish(json!({}), Some(&view));
+        assert_eq!(result["progress"]["device"]["legible"], 0);
+        assert_eq!(result["progress"]["household"]["legible"], 0);
+    }
 }

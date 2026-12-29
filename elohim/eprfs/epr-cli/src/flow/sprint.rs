@@ -337,6 +337,8 @@ pub(super) fn run_view(
     drop(render);
     let stations_leg = timing::leg("sprint.stations");
     let readings = Readings::new(&ledger, &records);
+    let inventory = (scope.is_none() && page.is_some())
+        .then(|| super::planning::inventory_members(root, &declared));
     for s in &declared.stations {
         if scope
             .as_ref()
@@ -344,7 +346,14 @@ pub(super) fn run_view(
         {
             continue;
         }
-        let tick = scope.as_ref().and_then(|q| q.members[&s.address]);
+        let tick = if let Some(members) = &inventory {
+            let Some(tick) = members.get(&s.address) else {
+                continue;
+            };
+            Some(*tick)
+        } else {
+            scope.as_ref().and_then(|q| q.members[&s.address])
+        };
         let claims = timing::time("sprint.stations.claims", || readings.claims(s));
         let contacts: Vec<_> = peers.iter().filter(|p| p.address == s.address).collect();
         let active = habits.iter().any(|h| h.id == s.habit && h.active);
@@ -555,6 +564,16 @@ pub(super) fn run_view(
                 super::planning::render(root, &q.path, &declared, page, as_json, view, &records)
             }
             None => {
+                // Use the same validator and prerequisite walk as a feature. This
+                // pass needs no navigation links and runs once for the population.
+                super::planning::relations::project(
+                    root,
+                    &declared,
+                    &records,
+                    &page,
+                    &mut view.rows,
+                    "",
+                )?;
                 super::planning::inventory_view(root, page.page, as_json, &declared, Some(&view))
             }
         };

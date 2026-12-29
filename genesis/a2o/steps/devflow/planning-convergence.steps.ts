@@ -1,11 +1,20 @@
 import { strict as assert } from 'node:assert';
 import { execFileSync } from 'node:child_process';
-import { existsSync, copyFileSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import {
+  existsSync,
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, resolve } from 'node:path';
 
 import { Given, Then, When } from '@cucumber/cucumber';
 
+import { git as fixtureGit } from './devices-share-one-berth.fixture.js';
 import { eprBinary } from './epr-binary.js';
 
 const plan = 'genesis/docs/superpowers/plans/2026-12-26-doorway-naming-plan.md';
@@ -192,7 +201,7 @@ interface MeaningJourney {
 }
 
 Given(
-  'another device found the work without a requester cue and a session acknowledged it',
+  'a second device found one build job without prompting and a live session agreed to run it',
   function (this: MeaningJourney) {
     this.sources = [
       'genesis/docs/superpowers/plans/2026-10-29-native-dev-tooling-over-peers-plan.md',
@@ -232,7 +241,7 @@ When(
 );
 
 Then(
-  'I can count discovery without a cue and see that execution without a session remains unproven',
+  'I count one unprompted discovery and have no proof of execution without a live session',
   function (this: MeaningJourney) {
     const { comparison, proposal, sourcesLocated } = this.reading;
     assert.deepEqual(sourcesLocated, [true, true]);
@@ -284,9 +293,9 @@ When('I ask for convergence with one station per page', { timeout: 190_000 }, fu
 });
 
 Then(
-  'the whole feature has a bounded reading with an unmeasured historical comparison',
+  'I see one station and a progress summary for all nine, with no measure of how much original scope survived',
   function () {
-    assert.ok(convergence.progress.total > 1);
+    assert.equal(convergence.progress.total, 9);
     assert.equal(convergence.fidelity.total, null);
     assert.ok(convergence.findings.items.length <= 1);
     assert.ok(convergence.advice.includes('insufficient evidence'));
@@ -301,3 +310,73 @@ Then(
     assert.equal(convergence.authority, 'advisory');
   }
 );
+
+interface TickComparison extends Journey {
+  readings: Array<{ total: number; device: { legible: number; counts: Record<string, number> } }>;
+}
+
+When(
+  'I mark the design complete in a copy with no delivery evidence',
+  { timeout: 190_000 },
+  function (this: TickComparison) {
+    const root = mkdtempSync(resolve(tmpdir(), 'naming-tick-'));
+    try {
+      for (const file of [
+        this.plan,
+        '.claude/epr-meta/recipes.yaml',
+        '.claude/epr-meta/measures.yaml',
+        'doorway/doorway-service/.epr-meta/doorway-failover.habit.md',
+        'doorway/doorway-service/.epr-meta/doorway-failover.stations.md',
+      ]) {
+        const target = resolve(root, file);
+        mkdirSync(dirname(target), { recursive: true });
+        copyFileSync(resolve('../..', file), target);
+      }
+      // A draft declaration is itself illegible. Pin all nine before challenging one tick.
+      for (const args of [
+        ['init', '-q'],
+        [
+          'add',
+          this.plan,
+          'doorway/doorway-service/.epr-meta/doorway-failover.habit.md',
+          'doorway/doorway-service/.epr-meta/doorway-failover.stations.md',
+        ],
+        ['commit', '-qm', 'Declare naming stations in the fixture'],
+      ]) {
+        const result = fixtureGit(root, args);
+        assert.equal(result.status, 0, result.stderr);
+      }
+      const source = resolve(root, this.plan);
+      const original = readFileSync(source, 'utf8');
+      assert.ok(original.includes('- [ ] **Naming-design**'));
+      writeFileSync(source, original.replace('- [ ] **Naming-design**', '- [x] **Naming-design**'));
+      this.readings = [['--on', this.plan], ['--inventory']].map(
+        args =>
+          JSON.parse(
+            execFileSync(
+              eprBinary,
+              ['flow', 'planning', ...args, '--root', root, '--convergence', '--json'],
+              { encoding: 'utf8', timeout: 90000 }
+            )
+          ).convergence.progress
+      );
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  }
+);
+
+Then(
+  'the plan and the inventory both show eight of nine stations with a clear local status',
+  function (this: TickComparison) {
+    assert.equal(this.readings.length, 2);
+    for (const view of this.readings) {
+      assert.equal(view.total, 9);
+      assert.equal(view.device.legible, 8);
+    }
+  }
+);
+
+Then('all nine still have no local claim', function (this: TickComparison) {
+  for (const view of this.readings) assert.equal(view.device.counts['no claim'], 9);
+});

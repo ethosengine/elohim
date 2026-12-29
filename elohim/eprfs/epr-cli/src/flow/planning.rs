@@ -310,6 +310,43 @@ pub(super) fn render(
     Ok(ExitCode::SUCCESS)
 }
 
+fn support_file(path: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or("");
+    (name.starts_with("task-") && (name.ends_with("-report.md") || name.ends_with("-brief.md")))
+        || name == "governed-retrieval-execution-report.md"
+}
+
+// A shared station counts once. A challenged tick in any included document
+// remains visible even when another reference is open.
+pub(super) fn inventory_members(
+    root: &Path,
+    declared: &stations::Declared,
+) -> std::collections::BTreeMap<String, bool> {
+    let mut members = std::collections::BTreeMap::new();
+    for doc in placement::active_docs(root) {
+        if support_file(&doc.path) {
+            continue;
+        }
+        let mut ticks = std::collections::BTreeMap::new();
+        for line in declared
+            .lines
+            .iter()
+            .filter(|l| l.path == doc.path && l.class == stations::LineClass::Reference)
+        {
+            *ticks.entry(&line.address).or_insert(false) |= line.ticked;
+        }
+        for station in declared.shown_at(&doc.path) {
+            if station.declaration.is_some() {
+                *members.entry(station.address.clone()).or_insert(false) |= ticks
+                    .get(&station.address)
+                    .copied()
+                    .unwrap_or(station.ticked);
+            }
+        }
+    }
+    members
+}
+
 pub(super) fn inventory_view(
     root: &Path,
     page: Page,

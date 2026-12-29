@@ -3924,3 +3924,19 @@ decisionPoints:
   - {path: elohim/eprfs/epr-cli/src/flow/graduate/tests/witness.rs, testName: row_17_who_signs_has_a_seat_and_no_seat_is_on_the_actors_or_the_builders_side, kind: unit}
   - {path: elohim/eprfs/epr-cli/src/flow/graduate/tests/witness.rs, testName: a_witness_who_read_less_than_the_actor_signs_nothing, kind: unit}
   - {path: elohim/eprfs/epr-cli/src/flow/graduate/tests/witness.rs, testName: the_passing_case_is_the_bytes_the_other_two_sides_read, kind: unit}
+- name: flow::planning::convergence::feature
+  kind: verdict-fn
+  sourceLocation: {file: src/flow/planning/convergence.rs, modulePath: elohim_epr_cli::flow::planning::convergence}
+  summary: 'Derive advisory structural coverage, scope fidelity and progress legibility for one plan or habit. The inventory rolls up distinct obligations and stations over the active documents. Neither view grants acceptance.'
+  concernIds:
+  - {id: C0, status: answered, justification: 'Read local declarations, history and disclosed evidence. No new head or publication.'}
+  - {id: C1, status: partial, justification: 'Reported reader and implementer sessions must differ. Only an appointed review can establish authority.'}
+  - {id: C4, status: partial, justification: 'Missing or changed comparisons leave coverage unknown. A human reader must still recover obligations that occur only in prose.'}
+  - {id: C5, status: partial, justification: 'The report pins sources, method and scope. The reader cannot authenticate editorial decisions or infer agreement about a changed meaning.'}
+  - {id: C6a, status: partial, justification: 'Each section displays at most twenty items. A full inventory still reads the local ledger and walks the corpus.'}
+  - {id: C7, status: answered, justification: 'Unresolved prerequisites and contested claims survive a high ratio. No reading supplies an acceptance or changes participant priority.'}
+  contractTests:
+  - {path: elohim/eprfs/epr-cli/src/flow/planning/convergence/tests.rs, testName: review_is_bound_to_scope_and_distinct_reader_with_legacy_unknown, kind: unit}
+  - {path: elohim/eprfs/epr-cli/src/flow/planning/convergence/tests.rs, testName: a_residual_needs_an_accounted_destination_outside_the_cycle, kind: unit}
+  - {path: elohim/eprfs/epr-cli/src/flow/planning/convergence/tests.rs, testName: inventory_does_not_credit_a_challenged_tick_or_regression, kind: unit}
+  - {path: elohim/eprfs/epr-cli/src/flow/planning/convergence/tests.rs, testName: a_full_or_silent_peer_does_not_rewrite_the_local_record, kind: unit}

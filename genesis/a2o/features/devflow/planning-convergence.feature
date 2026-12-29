@@ -61,13 +61,20 @@ Feature: A newcomer can find prerequisites and distinguish local from household 
 
   @concern:meaning-reconciliation
   Scenario: Keep the distinction between two readings of unattended work
-    Given another device found the work without a requester cue and a session acknowledged it
+    Given a second device found one build job without prompting and a live session agreed to run it
     When I compare that reading with execution without a live session
-    Then I can count discovery without a cue and see that execution without a session remains unproven
+    Then I count one unprompted discovery and have no proof of execution without a live session
     And the comparison changes no station acceptance
 
   Scenario: A checklist does not establish that a feature survived reconciliation
     Given I start with the doorway naming plan
     When I ask for convergence with one station per page
-    Then the whole feature has a bounded reading with an unmeasured historical comparison
+    Then I see one station and a progress summary for all nine, with no measure of how much original scope survived
     And the reading separates local progress from household reports and grants no acceptance
+
+  @regression
+  Scenario: An unsupported check mark stays visible when I step back to the inventory
+    Given I start with the doorway naming plan
+    When I mark the design complete in a copy with no delivery evidence
+    Then the plan and the inventory both show eight of nine stations with a clear local status
+    And all nine still have no local claim
