@@ -1503,6 +1503,7 @@ dependencies = [
  "rand 0.8.8",
  "rustix",
  "serde",
+ "serde_bytes",
  "serde_ipld_dagcbor",
  "serde_json",
  "sha2 0.10.9",

@@ -27,7 +27,7 @@ bytes.workspace = true
 # queue can never redirect a read or block the daemon's tick.
 libc = "0.2"
 # The CID type FlowStore names its records by.
-cid = "0.11"
+cid = { version = "0.11", features = ["serde-codec"] }
 elohim-epr-rea = { path = "../../epr-rea" }
 elohim-seam-contracts = { path = "../../../crates/seam-contracts", features = ["serde"] }
 eprfs-core = { path = "../eprfs-core" }
@@ -41,7 +41,8 @@ iroh-gossip = "=0.103.0"
 futures-lite = "2"
 rand = "0.8"
 # The free space a private copy must leave.
-rustix = { version = "1", features = ["fs"] }
+# The kept lease store is used only when this account owns it.
+rustix = { version = "1", features = ["fs", "process"] }
 serde.workspace = true
 # pool-policy.json's crossing allow-list and the persisted head table.
 serde_json.workspace = true
@@ -49,6 +50,8 @@ serde_json.workspace = true
 sha2 = "0.10"
 # The canonical DAG-CBOR codec eprfs-core already encodes trees with; the tier frames use it too.
 serde_ipld_dagcbor = "0.6"
+# Digests and paths as CBOR byte strings.
+serde_bytes = "0.11"
 thiserror.workspace = true
 # Bounded tier work: a JoinSet of stream tasks per connection, a process-wide semaphore of
 # in-flight streams, and a deadline on every frame.

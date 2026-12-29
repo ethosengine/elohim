@@ -1649,6 +1649,44 @@ fn append(root: &Path, events: impl IntoIterator<Item = FlowEvent>) {
 }
 
 #[test]
+fn a_rebuilt_lease_view_says_how_the_kept_one_compared_and_answers_the_same() {
+    let (keys, _, b) = household();
+    let policy = steward_policy(keys.path());
+    append(
+        b.checkout.path(),
+        [berth_record(
+            "claim",
+            "dev-integration",
+            "claude-1",
+            "1792769289.000",
+            None,
+        )],
+    );
+    let cache = tempfile::tempdir().unwrap();
+    let leases = |rebuild: bool| {
+        let mut command = b.command();
+        command.env("XDG_CACHE_HOME", cache.path());
+        command.args(["peer", "leases", "--json", "--root", b.root(), "--policy"]);
+        command.arg(&policy).args(rebuild.then_some("--rebuild"));
+        let out = command.output().unwrap();
+        let stderr = String::from_utf8_lossy(&out.stderr).to_string();
+        assert!(out.status.success(), "{stderr}");
+        let mut view: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        let view = view.as_object_mut().unwrap();
+        let found = view.remove("rebuild");
+        (found, view.get("dev-integration").cloned(), stderr)
+    };
+    let (found, first, _) = leases(true);
+    assert_eq!(found, Some("no kept file".into()));
+    assert!(first.is_some());
+    let (found, ordinary, _) = leases(false);
+    assert_eq!((found, &ordinary), (None, &first));
+    let (found, rebuilt, stderr) = leases(true);
+    assert_eq!((found, &rebuilt), (Some("agree".into()), &first));
+    assert!(stderr.contains("kept lease store: agree"), "{stderr}");
+}
+
+#[test]
 fn peer_leases_prints_the_steward_view_while_serve_holds_its_lock() {
     let (keys, a, b) = household();
     let policy = steward_policy(keys.path());
