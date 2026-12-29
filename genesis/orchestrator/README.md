@@ -73,7 +73,8 @@ For example, an app-only selection selects only `elohim` before automatic
 Genesis inclusion on `dev`; its absent edge and
 Sophia prerequisites are not added. A change that selects DNA, edge, and app is
 ordered [DNA + edge] → app → Genesis: DNA and edge start together, and edge waits for
-the DNA result and refuses its deploy unless that is `SUCCESS`. Step dependencies can make downstream steps
+the DNA result and refuses its deploy unless that is `SUCCESS`. If the DNA job does not
+exist in Jenkins, edge gets no DNA run to wait for and deploys without that check. Step dependencies can make downstream steps
 stale in Jenkins; the pipeline-level `cascades` field is retained as registry
 metadata and does not itself expand the selected set.
 
