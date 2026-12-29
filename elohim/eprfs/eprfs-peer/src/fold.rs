@@ -219,6 +219,15 @@ impl Offers<'_> {
     }
 }
 
+// The progress floor permits one late request only if no read was issued yet.
+fn event_read_window(late: bool, issued: usize, normal: usize) -> usize {
+    if late {
+        usize::from(issued == 0)
+    } else {
+        normal
+    }
+}
+
 fn spawn_event_read(
     reads: &mut JoinSet<(usize, EventRead)>,
     connection: &Connection,
@@ -441,15 +450,13 @@ async fn fetch_channel_for(
         if let Err(error) = drain_completed(&mut reads, &mut ready) {
             break Err(error);
         }
+        // timeout_at can return a ready answer even after expiry. Mark the one
+        // late read when issuing it, so a fast reply cannot open another window.
+        let late = deadline.is_some_and(|end| end <= Instant::now());
+        let window = event_read_window(late, next_issue, read_window);
+        let mut floor_read = late && window == 1;
+        deadline_expired |= window == 0;
         if !deadline_expired {
-            // Past the deadline only the head may still be read (the progress floor): a window
-            // opened after the deadline would make how much one fold keeps depend on response
-            // timing. Reads issued before the deadline keep their in-order answers as above.
-            let window = if deadline.is_some_and(|deadline| deadline <= Instant::now()) {
-                1
-            } else {
-                read_window
-            };
             while next_issue < fresh.len() && next_issue.saturating_sub(next_consume) < window {
                 spawn_event_read(
                     &mut reads,
@@ -464,7 +471,6 @@ async fn fetch_channel_for(
             }
         }
 
-        let mut floor_read = false;
         let no_pending_progress = fetched.events.is_empty();
         let answer = if let Some(answer) = ready.remove(&next_consume) {
             answer
@@ -533,7 +539,7 @@ async fn fetch_channel_for(
             }
             fetched.shed = fetched.shed.saturating_add(1);
             read_window = (read_window / 2).max(1);
-            if deadline_expired {
+            if deadline_expired || floor_read {
                 fetched.complete = false;
                 fetched.deadline_reached = true;
                 break Ok(());
@@ -1539,6 +1545,19 @@ fn unanswered(what: String, answer: &TierAnswer) -> PeerError {
 mod compatibility_tests {
     use super::*;
     use elohim_epr_rea::{AgentRef, Magnitude, ReaVerb};
+
+    #[tokio::test]
+    async fn a_ready_answer_cannot_reopen_an_expired_read_window() {
+        let end = Instant::now();
+        let window = |issued| event_read_window(end <= Instant::now(), issued, 8);
+        assert_eq!(window(0), 1);
+        // Poll after the deadline with an answer already waiting, without a scheduling race.
+        tokio::time::timeout_at(end, std::future::ready(()))
+            .await
+            .unwrap();
+        assert_eq!(window(1), 0);
+        assert_eq!(window(8), 0);
+    }
 
     fn sequenced(kind: &str, dseq: u64) -> ChannelEvent {
         let event = FlowEvent {
