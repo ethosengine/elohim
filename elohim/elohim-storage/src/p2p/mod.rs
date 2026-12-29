@@ -2497,7 +2497,7 @@ impl P2PHandle {
             .map_err(|e| e.to_string())?
             .ok_or("missing content for shard placement")?
         };
-        if !crate::db::content_diesel::is_distribution_safe_reach(&reach) {
+        if !crate::reach_verifier::rules::p2p_shard::permits_raw_placement(&reach) {
             return Err("content reach excludes raw shard distribution".into());
         }
         let encoder = crate::sharding::ShardEncoder::new(crate::sharding::ShardConfig::default());

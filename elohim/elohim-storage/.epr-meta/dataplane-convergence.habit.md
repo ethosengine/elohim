@@ -1135,3 +1135,5 @@ DELTA 2026-12-18 (RED preserved; sprint net-bump-payoff, a9af0f18). The 0.57/iro
 DELTA 2026-12-28 (foundation audit, status unchanged). The peer byteplane plan names Grant-lifecycle, REA-routing and REA-divergence separately. Cold standing and a delayed row need independent evidence. No new convergence measurement.
 
 DELTA 2026-12-28 (planning, status unchanged). Cache-rebuild and Cache-reach test disposable state under budget. App-continuity joins elected delivery to peer loss. Peer-performance compares cold and warm native service with bridges absent.
+
+DELTA 2026-12-29 (local cache checks, status unchanged). Cache-rebuild now covers time collisions during eviction, capacity during replacement and concurrent publication. The cache crate passed 28 default and 53 native tests plus native Clippy. The app gate passed 4,764 tests. No distributed cache performance or grant-invalidation verdict.

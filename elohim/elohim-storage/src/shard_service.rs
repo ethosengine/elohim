@@ -123,7 +123,9 @@ impl ShardService {
                 use crate::p2p::blob_fetch::FetchBudget;
                 let budget = FetchBudget::for_stall(std::time::Duration::ZERO);
                 if !budget.admits_manifest(&manifest)
-                    || !crate::db::content_diesel::is_distribution_safe_reach(&manifest.reach)
+                    || !crate::reach_verifier::rules::p2p_shard::permits_raw_placement(
+                        &manifest.reach,
+                    )
                     || h_app_id.is_empty()
                     || self.db_pool.is_none()
                 {

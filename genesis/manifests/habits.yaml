@@ -113,10 +113,10 @@ habits:
       - "a2o @concern:household-follows-head (genesis/a2o/features/devflow/epr-follows-its-head.feature — Act I host, the binary class of this invariant: a device that missed a landing heals at its next session, a session keeps its pinned CID, a failed health check or a dirty build never becomes the head, and moving back is a revert. Spec genesis/docs/superpowers/specs/2026-10-23-household-follows-latest-design.md, slices 1–2 = epr plus brit following its attested gitlink pin on one workspace)"
       - "a2o @device-declared-target (genesis/a2o/features/devflow/device-declared-target.feature, @concern:dataplane-convergence) — offline private declaration, projection replay, pinned-session notice and committed-base recovery; slice M"
     evidence: >
-      DELTA 2026-12-28 (planning, status unchanged). Cache-rebuild and Cache-reach test disposable state under budget. App-continuity joins elected delivery to peer loss. Peer-performance compares cold and warm native service with bridges absent.
-    evidence-fingerprint: sha256:4b95f75333497ed0
-    evidence-bytes: 287249
-    evidence-entries: 192
+      DELTA 2026-12-29 (local cache checks, status unchanged). Cache-rebuild now covers time collisions during eviction, capacity during replacement and concurrent publication. The cache crate passed 28 default and 53 native tests plus native Clippy. The app gate passed 4,764 tests. No distributed cache performance or grant-invalidation verdict.
+    evidence-fingerprint: sha256:f6e7bb44d5f00287
+    evidence-bytes: 287592
+    evidence-entries: 193
     guard: >
       Regression risk = the fleet-safety invariants in sync/projector.rs
       (empty-never-projects, reconcile-offers/events-assert, broadcast-tier reach
@@ -185,10 +185,10 @@ habits:
     checks:
       - "a2o @concern:blob-durability — 9 scenarios across genesis/a2o/features/resilience/ (governed-distribution, salvage-placement, chaos-peer-churn, grandma-photos-survive-node-loss, app-blob-heal-on-read, observable-distribution, resilience-dimensions, household-diversity-dataplane)"
     evidence: >
-      DELTA 2026-12-29 (local gate, status unchanged). At 0930a4e69b, just gate elohim-storage passed both lint configurations and 20 test summaries with 6029 passed, 0 failed and 58 ignored. The local gate recorded evidence bafyreigiselvnoy… and took 42 minutes. Household and independent recovery remain unmeasured.
-    evidence-fingerprint: sha256:f43d9fac0049357a
-    evidence-bytes: 38658
-    evidence-entries: 32
+      DELTA 2026-12-29 (household, status unchanged). After 20261229T044007Z-4ed125aa stopped on ten missing uploader indices and two missing survivor layouts, 20261229T045644Z-8381729e and 20261229T050142Z-8381729e restored 68 MiB over iroh and libp2p respectively. On 20261229T050708Z-55509c77 both drills passed 34 steps including an 83 ms incomplete response with two peers down. One blind read returned READY, no correctness or interpretability findings, and the steps check James is down before and after refusal. Process loss only. No station acceptance, private recovery or independent durability claim.
+    evidence-fingerprint: sha256:ad6148056970844e
+    evidence-bytes: 39265
+    evidence-entries: 33
     refs:
       - "genesis/data/timeline/backlog/dataplane-peer-fallback-and-blob-replication.md"
       - "memory: project_dataplane_next_lens_diversity_placement (1a+1b landed; prod join dormant)"
@@ -253,10 +253,10 @@ habits:
       - "Unrouted CI repetition (algedonic sensor, observation only): fold unrouted-finding-recurrence@1 --env concern=doorway-failover per its procedure in .claude/epr-meta/measures.yaml (max `seen` of open, concern-less .claude/data/ci-findings.jsonl rows thrown by steps of this habit's own stories); lens unrouted-finding-recurrence-doorway-failover@1 reads red at 3 or more on `epr flow report --bound unrouted-finding-recurrence-doorway-failover`."
       - "Fleet apex-root count (observation, algedonic-designer 2026-10-28): fold edge-apex-root-unserved@1 per its procedure in .claude/epr-meta/measures.yaml (newest ten elohim-edge runs where scripts/ci/verify-served-shell.sh checked https://elohim.host: a run without its `✓ … https://elohim.host/ boots` line, or with an apex served-shell-boots assertion, counts as unserved; a run where the check did not run is excluded); lens edge-apex-root-unserved-ceiling@1 reads it on `epr flow report --bound edge-apex-root-unserved-ceiling`, soft 1, hard 2; with no readable console the reading is unmeasured. First reading 2026-11-02: 0 of 10 (#1760–#1784, all `✓`)."
     evidence: >
-      DELTA 2026-12-27 (RED preserved). Superseding the December 26 counter reset, subscription restores health immediately while short_sessions_accumulate_until_a_live_stable_session shows three retries remain visible through a failed probe and clear only after ten seconds with a successful live probe. Doorway passed 2,044 tests with seven ignored and elohim-compute passed 50. Integrated household evidence remains outstanding.
-    evidence-fingerprint: sha256:da26c1210247658d
-    evidence-bytes: 159977
-    evidence-entries: 119
+      DELTA 2026-12-29 (household harness, status unchanged). With recovery::transport=debug, the hc version probe read the logging banner as the version. Isolating the probe restored 0.7.0 parity checks on dual and libp2p starts. Both direct-storage drills excluded Doorway and supply no gateway failover evidence.
+    evidence-fingerprint: sha256:8ffcf2af324c1545
+    evidence-bytes: 160288
+    evidence-entries: 120
     refs:
       - "genesis/docs/superpowers/plans/2026-07-31-doorway-federation-failover-sprint-plan.md"
       - "genesis/data/timeline/backlog/self-heal-adam-projection-catchup-exhaustion-full-arc.md"

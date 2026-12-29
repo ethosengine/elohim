@@ -129,6 +129,47 @@ consenting stewards **and** distinct physical failure domains. Recheck each
 stripe and object after loss and after repair. Multiple processes, fixture
 people or device keys on one host earn no such claim.
 
+#### Household observations on December 29
+
+The first 68 MiB run (`20261229T044007Z-4ed125aa`) stopped before the fault.
+Matthew had the whole object but none of his ten assigned Reed–Solomon
+units. Jessica and James held 25 units between them and neither held the
+recovery layout. Look for both failures when a connected household cannot
+recover. Verify current availability as well as transport bindings and offers.
+The first cross-peer sweep after a restart can still show old heartbeats.
+
+On the repaired build the household held all 35 indices. Jessica held
+0, 3 and 6 in each stripe and James held 2 and 5. Matthew held 1 and 4.
+With Matthew offline, a direct request to Jessica recovered the original
+byte CID without a gateway. James supplied one missing unit per stripe.
+The table identifies the local A2O sprint reports. Times measure one
+reassembly on this host and exclude HTTP overhead.
+
+| Run | Observation |
+|---|---|
+| `20261229T045644Z-8381729e` | Dual transport. Five verified iroh transfers. Reassembly took 1,577 ms. |
+| `20261229T050142Z-8381729e` | libp2p only. Five verified transfers. Reassembly took 1,123 ms. |
+| `20261229T050708Z-55509c77` | libp2p repeat. Both scenarios passed all 34 steps. With James also down, Jessica reported the incomplete artifact in 83 ms, kept her inventory and served no partial payload. All peers recovered. |
+
+To repeat, use a leased household with its installed identities, current
+commons offers and `recovery::transport=debug` on both survivors at launch.
+Check the two remote heartbeat ages against the configured selection window.
+The explicit run stops and restores storage processes.
+
+```sh
+A2O_RUN_WIP=1 A2O_ALLOW_DESTRUCTIVE=1 just test mesh features/resilience/peer-byteplane-reconstruction.feature
+```
+
+The live refusal isolates a below-quorum reader. The narrower case with
+surplus on an earlier stripe and only three indices on the tail has a local
+Rust check, `local_recovery_needs_verified_quorum_even_in_the_tail`.
+Keep a household tail-only fault, offer withdrawal and independent domains
+open. Older peers can still send bare pushes. A peer that cannot decode
+a composite placement cannot acknowledge its recovery layout. Exercise
+mixed versions before rollout. Next run Whole-restore and Chunk-restore
+from empty readers. Keep the private, migration and archive tests ahead
+of runtime integration.
+
 #### From stored bytes to running apps and builds
 
 Pantry has two service patterns. The S3-like path names durable objects under
