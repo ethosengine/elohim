@@ -19,7 +19,7 @@ cites: []
 
 # The lease view keeps its store and reads only what was added
 
-Answers backlog row 358 (`steward-device-arrival-open-items`). Nothing here is built. Shem writes the
+Answers backlog row 358 (`steward-device-arrival-open-items`). Section 7 says how it was built. Shem writes the
 Rust; Ethosengine builds and reviews it. GPT-6.3 Astra reviewed the first draft on 2026-12-28 ("sound with
 corrections"), and Ethosengine the second ("conditional yes"); the corrections of both are worked in.
 
@@ -202,6 +202,19 @@ change with it.
 
 `eprfs-peer` is code that carries verdicts between devices, so while this change is in a push, a
 sibling's green is not taken for its gates, and it cannot serve as a proof for the fence rule.
+
+**As built on 2026-12-29**, three things differ from the text above:
+
+- Nothing in `epr-rea` changed. Alpha's storage is built from that crate, so a change there restarts the
+  fleet. The captured log is read in `eprfs-peer/src/lease_view/captured.rs`, with the decoder that
+  `epr-rea` already offers. The smaller step in `store.rs` waits for the next update alpha itself needs.
+- Each log's directory also holds the path of its log. A full build deletes the directories of logs that
+  no longer exist. Otherwise every scratch checkout would leave one behind.
+- `epr peer leases --rebuild` exits 6 on `differ`.
+
+Measured on Shem with a log of 74.7 MB at a load of 31 to 39, with the release build made before the reader
+moved out of `epr-rea`: 5.7 to 8.8 s a call before, 0.27 to 0.31 s after, and 2.8 s for the first call of a
+new `epr`. The answers were the same and `--rebuild` said `agree`. A log of 150 MB was not measured.
 
 ## 8. Done when
 
