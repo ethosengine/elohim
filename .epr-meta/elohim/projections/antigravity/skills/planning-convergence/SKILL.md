@@ -114,6 +114,15 @@ Keep the source with the smallest competent scope. Where another scope needs to 
 
 Test both directions. Fill the child's active workload while the parent has room, then reverse them. Local work must stay findable and the parent must receive no private detail. A parent waiting on a decision can show that dependency without copying the child's backlog. Report stasis separately for each observed boundary. A local pass cannot certify its parent or siblings.
 
+## Check what the same word meant
+
+If two sources use a term differently, compare the promises before merging their stations. For example, a device can discover a job without prompting while a live session still agrees to run it. Keep the stronger execution condition open.
+
+1. Look beside the plan for `<plan>.meaning.json`. Read `epr flow planning --on <plan> --convergence --explain --json`. Follow each section’s next offset. Compare the two scopes, shared conditions, exclusions, differences and conflicts. With no proposed comparison, record the ambiguity and the two original passages for review. A shared label alone supports no match.
+2. Run `epr flow meaning explain <plan>.meaning.json <left-source> <right-source> --json` against the two governed sources. Require both entries of `sourcesLocated` and the same proposal CID before relying on the reading. Use `epr flow meaning compare <proposal.json> --json` for a proposed comparison alone. Preserve source CIDs, evidence, counterexamples and unmatched predicate CIDs in the existing comparison. A missing or changed definition calls for a fresh reading.
+3. The feature counts historical reports from admitted devices for that exact proposal. Unavailable history stays unknown. A qualification is a lead for review. Peer counts confer no votes or acceptance. Keep private evidence local. Any sharing requires separate authority and review of the exact CID.
+4. Before citing agreement, check both collectives’ current mandates, evidence and withdrawals. The CLI’s `meaning reading` prepares a request. Only a verified response can support a claim about agreement. Keep the comparison advisory when that response is unavailable. A shared definition never closes the product station.
+
 ## Measure a feature before and after the pass
 
 Read `epr flow planning --on <plan> --convergence --explain --json`. Keep the scope, method, source revision and evidence pins with the existing comparison. Compare like cohorts. Use `epr flow planning --inventory --convergence --json` for population totals. Follow a bounded page to the next feature. A missing report leaves semantic coverage unknown even if every checklist item was extracted.

@@ -147,6 +147,7 @@ class PlanningDelegation(unittest.TestCase):
         with tempfile.TemporaryDirectory() as root, patch.object(self.host, 'run', return_value='legacy ask') as run:
             self.contract['worktree'] = root
             Path(root, 'plan.md').write_text('repaired plan')
+            self.view['convergence'] = {'meaning': {'proposalCid': 'scope-specific-reading'}}
             self.host.validate(self.contract)
             self.assertEqual(run.call_args_list[0].args[0],
                              ['brit', 'merge-base', '--is-ancestor', source, 'original'])
@@ -154,10 +155,13 @@ class PlanningDelegation(unittest.TestCase):
             _, replay = self.host.assessment(self.contract, {'runtime': 'claude'}, step, self.view, False)
             self.assertEqual(run.call_args.args[0], ['brit', 'show', source + ':plan.md'])
             self.assertIn('legacy ask', replay)
+            self.assertIn('scope-specific-reading', replay)
+            self.assertIn('Peer history is advisory', replay)
             self.assertIn('repaired plan', replay)
             run.reset_mock()
             _, reader = self.host.assessment(self.contract, {'runtime': 'claude'}, step, self.view, True)
             self.assertNotIn('legacy ask', reader)
+            self.assertNotIn('scope-specific-reading', reader)
             run.assert_not_called()
             with self.assertRaisesRegex(state.Refused, 'original scope'):
                 self.host.acceptance(self.contract, self.promise, self.leaf, self.report, self.rows)

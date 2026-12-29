@@ -262,6 +262,10 @@ pub(super) fn run_view(
     let mut peer_reviews = std::collections::BTreeMap::new();
     let (peers, reports) = crossing::sprint_reports(&ledger, &raw, &declared, &mut peer_reviews);
     let fresh = crossing::fresh_claims(&ledger, &peers, end, arrival::now());
+    let meaning = scope
+        .as_ref()
+        .filter(|_| page.as_ref().is_some_and(|p| p.convergence))
+        .and_then(|q| super::meaning::for_planning(root, &q.path, &ledger, &raw));
     let records = timing::time("ledger.local-records", || crossing::local_records(raw));
     // Gate draws and landing history are unrelated to a single plan or habit.
     let global_sprint = scope.is_none() && page.is_none();
@@ -527,6 +531,7 @@ pub(super) fn run_view(
     let basis = "Sibling fulfilments and acceptances are as recorded there, checked there only. This device's notes only. Crossed record ages and records not yet folded are unknown.";
     if let Some(page) = page {
         let mut view = super::planning::View {
+            meaning,
             rows,
             summary: json!({"observer":here,"device":total.device_counts,"household":total.household_counts,
                 "differences":total.differ.len(),"peerHeads":heads.len(),

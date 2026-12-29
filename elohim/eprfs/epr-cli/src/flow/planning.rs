@@ -157,6 +157,7 @@ fn string(v: &Value) -> String {
 }
 
 pub(super) struct View {
+    pub meaning: Option<Value>,
     pub rows: Vec<Value>,
     pub summary: Value,
     pub issues: Vec<String>,

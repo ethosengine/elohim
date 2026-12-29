@@ -106,7 +106,17 @@ fn review_is_bound_to_scope_and_distinct_reader_with_legacy_unknown() {
     c["sources"] = json!({(PLAN):cid(historical.as_bytes())});
     let text = format!("---\nplanningReview: {REPORT}\n---\nRetain the original question.\n");
     let declared = stations::Declared::default();
-    let read = || assess(root, PLAN, &text, &declared, &json!({"cid":"method"}), 0);
+    let read = || {
+        assess(
+            root,
+            PLAN,
+            &text,
+            &declared,
+            &json!({"cid":"method"}),
+            0,
+            None,
+        )
+    };
     fs::write(root.join(PLAN), &text).unwrap();
     assert_eq!(read().status(), "unknown");
     assert_eq!(read().review, None);
@@ -164,6 +174,7 @@ fn a_full_or_silent_peer_does_not_rewrite_the_local_record() {
         ..Population::default()
     };
     let mut view = View {
+        meaning: None,
         rows: vec![
             json!({"address":"h/a","device":"no claim","household":"no claim","action":"available"}),
         ],
@@ -256,6 +267,7 @@ fn inventory_does_not_credit_a_challenged_tick_or_regression() {
         let mut row = json!({"address":"h/a","device":"no claim","household":"no claim","action":"available"});
         row[flag] = json!(true);
         let view = View {
+            meaning: None,
             rows: vec![row],
             summary: json!({"peerHeads":1,"freshCompleteHeads":1}),
             issues: vec![],

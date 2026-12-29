@@ -2629,10 +2629,10 @@ habits:
       - "epr flow planning --on genesis/docs/superpowers/plans/2026-12-26-doorway-naming-plan.md --convergence --explain --limit 2 --json"
       - "just gate eprfs (flow_station_lineage, flow_backlog and planning projection tests)"
     evidence: >
-      DELTA 2026-12-29c (RED preserved): Independent review caught fragment matches, circular residuals and missing tick and regression checks in inventory. After all three repairs, 413 of 443 station records were locally legible. An unsupported tick reduced both doorway readings from nine to eight. All 30 focused Rust tests and 31 story steps passed. Blind story reads returned 0/2/0, READY 0/0/0 and READY 0/0/1 by correctness, interpretability and preference. The last reader preferred naming the affected design station again in the result. Advice grants no acceptance.
-    evidence-fingerprint: sha256:ad45e48279ddff33
-    evidence-bytes: 6991
-    evidence-entries: 18
+      DELTA 2026-12-29d (RED preserved): The bounded F4 reading matched native meaning explain on the exact proposal and both dated sources. The stronger execution condition remains unproven. The active policy withheld meaning@1, so peer history stayed unknown. A fixture counted only admitted reports for the same proposal. All 31 focused Rust tests, 23 shift attribution tests and 31 story steps passed. No vote or acceptance was recorded.
+    evidence-fingerprint: sha256:d189fd661399af0c
+    evidence-bytes: 7427
+    evidence-entries: 19
     guard: >
       Keep evidence and authority separate. A declaration, a historical tick and a peer report
       each tell a reader something different. Publishing a planning repair grants no product acceptance.

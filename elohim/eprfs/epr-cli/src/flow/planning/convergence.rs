@@ -411,6 +411,10 @@ impl Assessment {
     }
 }
 
+fn definition_summary(d: &Value) -> Value {
+    json!({"term":d["term"],"scope":d["scope"],"sourceCid":d["sourceCid"]})
+}
+
 fn assess(
     root: &Path,
     path: &str,
@@ -418,6 +422,7 @@ fn assess(
     declared: &stations::Declared,
     method: &Value,
     issues: usize,
+    meaning: Option<&Value>,
 ) -> Assessment {
     let mut a = Assessment::default();
     let mut declarations = BTreeMap::new();
@@ -457,7 +462,7 @@ fn assess(
         a.problems
             .insert(format!("Inspect {issues} declaration or scope issues"));
     }
-    if let Some(m) = flow::meaning::adjacent(root, path) {
+    if let Some(m) = meaning {
         let proposal = &m["proposal"];
         let mut located = [false; 2];
         let mut locate = |t: &str| {
@@ -479,7 +484,17 @@ fn assess(
                 .insert("Locate both dated definitions before relying on this comparison".into());
         }
         let diff = &m["comparison"];
-        if diff["leftToRight"] != "equivalent" {
+        if !proposal["evidence"]
+            .as_array()
+            .is_some_and(|v| !v.is_empty())
+        {
+            a.missing
+                .insert("Check the supporting evidence for the meaning comparison".into());
+        }
+        if diff["leftToRight"] == "unresolved" {
+            a.missing
+                .insert("Identify a shared condition before comparing these promises".into());
+        } else if diff["leftToRight"].is_string() && diff["leftToRight"] != "equivalent" {
             a.problems
                 .insert("Keep unmatched conditions open. Compare the dated definitions".into());
         }
@@ -493,7 +508,10 @@ fn assess(
         }
         a.meaning = Some(
             json!({"proposalCid":m["proposalCid"],"sourcesLocated":located,"relation":diff["leftToRight"],
-            "authority":"unverified","shared":diff["shared"],"leftOnly":diff["leftOnly"],"rightOnly":diff["rightOnly"]}),
+            "authority":"unverified","purpose":proposal["purpose"],"review":diff["review"],
+            "left":definition_summary(&proposal["left"]),"right":definition_summary(&proposal["right"]),
+            "unavailable":m["unavailable"],"peerHistory":m["peerHistory"],
+            "shared":diff["shared"],"leftOnly":diff["leftOnly"],"rightOnly":diff["rightOnly"]}),
         );
     }
     let fm = flow::parse_frontmatter(text);
@@ -613,18 +631,46 @@ pub(super) fn feature(
         .iter()
         .filter(|s| !s.starts_with("No station references found."))
         .count();
-    let mut a = assess(root, path, text, declared, &method, issues);
+    let mut a = assess(
+        root,
+        path,
+        text,
+        declared,
+        &method,
+        issues,
+        view.meaning.as_ref(),
+    );
     let review_status = a.status();
     let fidelity_challenges = a.problems.len();
-    if let Some(m) = a.meaning.as_mut() {
+    if let (Some(m), Some(native)) = (a.meaning.as_mut(), view.meaning.as_ref()) {
+        let proposal = &native["proposal"];
         for key in ["shared", "leftOnly", "rightOnly"] {
             let terms = m[key]
                 .as_object()
                 .into_iter()
                 .flat_map(|d| d.iter())
-                .map(|(k, v)| json!({"predicate":k,"required":v}))
+                .map(|(k, v)| json!({"predicate":k,"label":proposal["predicates"][k],"required":v}))
                 .collect::<Vec<_>>();
             m[key] = q.page.slice(&terms);
+        }
+        let conflicts = native["comparison"]["conflicts"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(|k| {
+                json!({"predicate":k, "label":proposal["predicates"][k],
+                "left":proposal["left"]["requires"][k],"right":proposal["right"]["requires"][k]})
+            })
+            .collect::<Vec<_>>();
+        m["conflicts"] = q.page.slice(&conflicts);
+        for key in ["evidence", "counterexamples"] {
+            m[key] = q.page.slice(
+                proposal[key]
+                    .as_array()
+                    .map(Vec::as_slice)
+                    .unwrap_or_default(),
+            );
         }
     }
     let mut local = 0;
@@ -718,7 +764,15 @@ impl Population {
         } else {
             self.plans += 1;
         }
-        let a = assess(root, path, text, declared, method, issues);
+        let a = assess(
+            root,
+            path,
+            text,
+            declared,
+            method,
+            issues,
+            flow::meaning::adjacent(root, path).as_ref(),
+        );
         self.scopes.insert(a.scope.clone());
         self.reviews_by_scope
             .insert(a.scope.clone(), a.review.clone());
@@ -858,6 +912,59 @@ pub(super) fn print_population(r: &Value) {
     );
     println!("{}", super::string(&r["basis"]));
 }
+fn print_meaning(m: &Value) {
+    // Source labels are data. Keep one result per line, with full values in JSON.
+    let label = |v: &Value| {
+        let mut chars = v
+            .as_str()
+            .unwrap_or_default()
+            .chars()
+            .filter(|c| !c.is_control());
+        let mut text: String = chars.by_ref().take(160).collect();
+        if chars.next().is_some() {
+            text.push('…');
+        }
+        text
+    };
+    if m["unavailable"].is_string() {
+        println!("Meaning unavailable · {}", label(&m["unavailable"]));
+        return;
+    }
+    println!(
+        "Meaning · {} · {} → {} · {} · approval unverified",
+        label(&m["purpose"]),
+        label(&m["left"]["scope"]),
+        label(&m["right"]["scope"]),
+        label(&m["relation"])
+    );
+    for (key, title) in [
+        ("shared", "Shared"),
+        ("leftOnly", "Left only"),
+        ("rightOnly", "Right only"),
+        ("conflicts", "Conflicting"),
+    ] {
+        if m[key]["total"] == 0 {
+            continue;
+        }
+        super::print_page(title, &m[key], |t| {
+            let condition = label(&t["label"]);
+            match t["required"].as_bool() {
+                Some(true) => condition,
+                Some(false) => format!("Excluded · {condition}"),
+                None => format!("{condition} · left {} · right {}", t["left"], t["right"]),
+            }
+        });
+    }
+    if let Some(history) = m["peerHistory"].as_object() {
+        println!(
+            "Historical reports · {} proposing devices · {} qualifying devices",
+            history["proposalDevices"], history["qualificationDevices"]
+        );
+    } else {
+        println!("Peer meaning history unavailable");
+    }
+}
+
 pub(super) fn print_feature(r: &Value, explain: bool) {
     println!("Planning convergence · advisory · {}", r["advice"]);
     println!(
@@ -874,6 +981,9 @@ pub(super) fn print_feature(r: &Value, explain: bool) {
             "Progress · {}/{} stations legible here · household {}",
             progress["device"]["legible"], progress["total"], progress["household"]["basis"]
         );
+    }
+    if r["meaning"].is_object() {
+        print_meaning(&r["meaning"]);
     }
     super::print_page("Findings", &r["findings"], super::string);
     if explain {

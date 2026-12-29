@@ -202,6 +202,25 @@ pub(super) fn adjacent(root: &Path, path: &str) -> Option<Value> {
     )
 }
 
+/// Attach only counts from the same ledger snapshot used for this feature.
+/// Absence of an accessible channel says nothing about other peers.
+pub(super) fn for_planning(
+    root: &Path,
+    path: &str,
+    _ledger: &Path,
+    _raw: &[(cid::Cid, elohim_epr_rea::FlowRecord)],
+) -> Option<Value> {
+    let mut reading = adjacent(root, path)?;
+    #[cfg(feature = "peer")]
+    let history = reading["proposalCid"]
+        .as_str()
+        .and_then(|cid| crossing::history(_ledger, _raw, cid));
+    #[cfg(not(feature = "peer"))]
+    let history: Option<Value> = None;
+    reading["peerHistory"] = json!(history);
+    Some(reading)
+}
+
 #[cfg(feature = "peer")]
 pub(super) mod crossing {
     use super::*;
@@ -262,8 +281,7 @@ pub(super) mod crossing {
             .ok_or_else(|| "invalid meaning@1".into())
     }
 
-    pub(super) fn exchange(root: &Path, publish: Option<FlowEvent>) -> FlowResult<Value> {
-        let fold = DeviceFold::read(root);
+    fn active_rules(fold: &DeviceFold) -> FlowResult<eprfs_peer::Rules> {
         let table = fold
             .heads
             .as_ref()
@@ -286,6 +304,91 @@ pub(super) mod crossing {
         if !table.store.as_ref().is_some_and(|s| s.log.is_file()) {
             return Err(bad("served log unavailable"));
         }
+        Ok(rules)
+    }
+
+    // Use the same admission, channel and payload checks for both the inbox
+    // and the bounded planning read. A local citation has no via slot.
+    fn admitted(
+        row: &FlowEvent,
+        admits: impl FnOnce(&str) -> bool,
+        allow: &eprfs_peer::CrossingAllowList,
+    ) -> Option<(String, Reconciliation)> {
+        if row.classified_as.first()?.as_str() != "meaning:reading" {
+            return None;
+        }
+        let device = station_crossing::via(row)?;
+        if !admits(device) {
+            return None;
+        }
+        let mut local = row.clone();
+        local.classified_as.pop();
+        if !allow.admits(&local) {
+            return None;
+        }
+        Some((device.to_owned(), decode(&local)?))
+    }
+
+    pub(super) fn history(
+        root: &Path,
+        raw: &[(cid::Cid, FlowRecord)],
+        proposal: &str,
+    ) -> Option<Value> {
+        let fold = DeviceFold::read(root);
+        let rules = active_rules(&fold).ok()?;
+        let log = &fold.heads.as_ref()?.store.as_ref()?.log;
+        // Do not attach the workspace's inbox to an isolated or different checkout.
+        if log.canonicalize().ok()?
+            != crate::flow::plane::flows_path(root)
+                .ok()?
+                .canonicalize()
+                .ok()?
+        {
+            return None;
+        }
+        fold.admission.as_ref()?;
+        Some(count_history(
+            raw,
+            proposal,
+            |device| fold.admits(device),
+            rules.allow(),
+        ))
+    }
+
+    pub(super) fn count_history(
+        raw: &[(cid::Cid, FlowRecord)],
+        proposal: &str,
+        admits: impl Fn(&str) -> bool,
+        allow: &eprfs_peer::CrossingAllowList,
+    ) -> Value {
+        let mut proposals = std::collections::BTreeSet::new();
+        let mut qualifications = std::collections::BTreeSet::new();
+        for (_, record) in raw {
+            let FlowRecord::Event(row) = record else {
+                continue;
+            };
+            if row.classified_as.get(1).map(String::as_str) != Some(proposal) {
+                continue;
+            }
+            let Some((device, _)) = admitted(row, &admits, allow) else {
+                continue;
+            };
+            match row.classified_as[3].as_str() {
+                "reason:proposal" => {
+                    proposals.insert(device);
+                }
+                "reason:qualification" => {
+                    qualifications.insert(device);
+                }
+                _ => {}
+            }
+        }
+        json!({"proposalDevices":proposals.len(),"qualificationDevices":qualifications.len()})
+    }
+
+    pub(super) fn exchange(root: &Path, publish: Option<FlowEvent>) -> FlowResult<Value> {
+        let fold = DeviceFold::read(root);
+        let rules = active_rules(&fold)?;
         let mut store = ledger_view::open_raw_for_crossing(&fold.root).map_err(bad)?;
         if let Some(e) = publish {
             station_crossing::served_store_authority(&fold.root)?;
@@ -308,18 +411,8 @@ pub(super) mod crossing {
             );
         }
         let mut inbox = vec![];
-        for (_, mut e) in store.events().map_err(bad)? {
-            if e.classified_as.first().map(String::as_str) != Some("meaning:reading") {
-                continue;
-            }
-            let Some(device) = station_crossing::via(&e).map(str::to_owned) else {
-                continue;
-            };
-            e.classified_as.pop();
-            if !fold.admits(&device) || !rules.allow().admits(&e) {
-                continue;
-            }
-            if let Some(p) = decode(&e) {
+        for (_, e) in store.events().map_err(bad)? {
+            if let Some((device, p)) = admitted(&e, |device| fold.admits(device), rules.allow()) {
                 inbox.push(json!({"device":device,"recordedAt":e.occurred_at,"kind":e.classified_as[3],"reading":report(&p)?}));
             }
         }
@@ -366,6 +459,49 @@ mod tests {
         p.counterexamples.clear();
         p.evidence.clear();
         assert!(reviewable(&p).is_err());
+    }
+
+    #[cfg(feature = "peer")]
+    #[test]
+    fn planning_counts_only_admitted_reports_for_the_exact_proposal() {
+        use crate::flow::station_crossing::shape_registry;
+        use elohim_epr_rea::FlowRecord;
+        use eprfs_peer::CrossingAllowList;
+        let policy = json!({"berth":{"channel":{"shaped":{"meaning@1":{"shape":"meaning@1","kinds":["proposal","qualification"]}}}}});
+        let allow = CrossingAllowList::from_policy(&policy, &shape_registry()).unwrap();
+        let p = delivery();
+        let mut different = p.clone();
+        different.purpose = "Another use".into();
+        let proposal = atom_cid(&p).unwrap().to_string();
+        let row = |input: &Reconciliation, device: &str, kind: &str| {
+            let mut e = crossing::event(input, kind, "2026-12-29T00:00:00+00:00").unwrap();
+            if !device.is_empty() {
+                e.classified_as.push(format!("via:{device}"));
+            }
+            (atom_cid(&e).unwrap(), FlowRecord::Event(e))
+        };
+        let mut tampered = row(&different, "third", "proposal");
+        if let FlowRecord::Event(e) = &mut tampered.1 {
+            e.classified_as[1].clone_from(&proposal);
+        }
+        let rows = vec![
+            row(&p, "one", "proposal"),
+            row(&p, "one", "qualification"),
+            row(&p, "one", "qualification"),
+            row(&p, "two", "qualification"),
+            row(&p, "", "proposal"),
+            row(&different, "third", "proposal"),
+            tampered,
+        ];
+        let counts = crossing::count_history(&rows, &proposal, |d| d != "two", &allow);
+        assert_eq!(
+            counts,
+            json!({"proposalDevices":1,"qualificationDevices":1})
+        );
+        assert_eq!(
+            crossing::count_history(&rows, &proposal, |_| false, &allow),
+            json!({"proposalDevices":0,"qualificationDevices":0})
+        );
     }
 
     #[cfg(feature = "peer")]

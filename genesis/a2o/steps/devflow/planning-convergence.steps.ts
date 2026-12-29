@@ -188,6 +188,7 @@ Then(
 interface MeaningJourney {
   sources: string[];
   reading: {
+    proposalCid: string;
     authority: string;
     sourcesLocated: boolean[];
     proposal: { predicates: Record<string, string> };
@@ -212,6 +213,7 @@ Given(
 
 When(
   'I compare that reading with execution without a live session',
+  { timeout: 190_000 },
   function (this: MeaningJourney) {
     const root = mkdtempSync(resolve(tmpdir(), 'meaning-'));
     try {
@@ -233,6 +235,47 @@ When(
           { encoding: 'utf8' }
         )
       );
+      const legacy =
+        'genesis/docs/superpowers/plans/2026-10-29-native-dev-tooling-over-peers-plan.md';
+      const habit = 'genesis/orchestrator/.epr-meta/sprint-lands-each-closure-once';
+      for (const file of [
+        legacy,
+        legacy + '.meaning.json',
+        habit + '.habit.md',
+        habit + '.stations.md',
+        '.claude/epr-meta/recipes.yaml',
+        '.claude/epr-meta/measures.yaml',
+      ]) {
+        const dest = resolve(root, file);
+        mkdirSync(dirname(dest), { recursive: true });
+        copyFileSync(resolve('../..', file), dest);
+      }
+      const scoped = JSON.parse(
+        execFileSync(
+          eprBinary,
+          [
+            'flow',
+            'planning',
+            '--on',
+            legacy,
+            '--convergence',
+            '--limit',
+            '1',
+            '--root',
+            root,
+            '--json',
+          ],
+          { encoding: 'utf8', timeout: 90000 }
+        )
+      ).convergence.meaning;
+      assert.equal(scoped.proposalCid, this.reading.proposalCid);
+      assert.deepEqual(scoped.sourcesLocated, this.reading.sourcesLocated);
+      assert.equal(scoped.authority, 'unverified');
+      assert.equal(scoped.peerHistory, null);
+      assert.equal(scoped.relation, this.reading.comparison.leftToRight);
+      assert.equal(scoped.rightOnly.items[0].label, 'No live session acknowledged execution');
+      assert.equal(scoped.rightOnly.items[0].required, true);
+      assert.equal(scoped.left.passage, undefined);
       this.ledgerWritten = existsSync(resolve(root, '.eprfs/status/flows.jsonl'));
     } finally {
       rmSync(root, { recursive: true, force: true });
