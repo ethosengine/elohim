@@ -203,13 +203,18 @@ change with it.
 `eprfs-peer` is code that carries verdicts between devices, so while this change is in a push, a
 sibling's green is not taken for its gates, and it cannot serve as a proof for the fence rule.
 
-**As built on 2026-12-29**, three things differ from the text above:
+**As built on 2026-12-29**, four things differ from the text above:
 
 - Nothing in `epr-rea` changed. Alpha's storage is built from that crate, so a change there restarts the
   fleet. The captured log is read in `eprfs-peer/src/lease_view/captured.rs`, with the decoder that
   `epr-rea` already offers. The smaller step in `store.rs` waits for the next update alpha itself needs.
-- Each log's directory also holds the path of its log. A full build deletes the directories of logs that
-  no longer exist. Otherwise every scratch checkout would leave one behind.
+- The directory of a log that no longer exists stays. A missing path does not show that nobody reads or
+  writes there: an open log outlives its name and a path can come back, so removing the directory could
+  remove a lock somebody holds. Scratch checkouts therefore leave a directory behind; a cleanup is later work.
+- Test 33 is not built as written. The full build never reads the older checkpoint, so none is planted; the
+  test shows that a line which does not match its CID is refused.
+  Test 31, an append while `--rebuild` runs, is not built either: both sides stop at one length taken first,
+  so a mistake there could only report a false `differ`.
 - `epr peer leases --rebuild` exits 6 on `differ`.
 
 Measured on Shem with a log of 74.7 MB at a load of 31 to 39, with the release build made before the reader
