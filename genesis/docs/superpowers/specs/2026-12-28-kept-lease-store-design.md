@@ -21,7 +21,7 @@ cites: []
 
 Answers backlog row 358 (`steward-device-arrival-open-items`). Nothing here is built. Shem writes the
 Rust; Ethosengine builds and reviews it. GPT-6.3 Astra reviewed the first draft on 2026-12-28 ("sound with
-corrections"); its ten corrections are worked in.
+corrections"), and Ethosengine the second ("conditional yes"); the corrections of both are worked in.
 
 ## 1. The problem
 
@@ -47,13 +47,16 @@ the kept file is not used.** `LeaseStore` already derives `PartialEq`, so a test
 A wrong answer here could let two devices hold the lane at once, so every doubt ends in the full build
 that runs today, never in a guess.
 
-The rule rests on two conditions, both already true of today's reader:
+The rule rests on three conditions. The first is already true of today's reader:
 
 - **The log is only appended to while someone reads it.** `sidecar.rs` relies on this. A log cut and
   written again *in place* during a read can give a mixture of two logs, today as well. Maintenance that
   rewrites a log replaces the file, or stops the readers first. A cut or an edit *between* two calls is
   covered: the digest finds it.
 - **Only this account writes the kept file.** Section 6 says how that is checked.
+- **The program that wrote it built it correctly.** A kept file with a wrong store and a right digest over its
+  fields passes every check of an ordinary call. Nothing in that call can find it. The tests of section 9 are
+  what stands behind this condition, and `--rebuild` (section 6) is how a person checks it.
 
 ## 3. What is kept
 
@@ -141,8 +144,10 @@ Further:
   then renamed over the old one, so a reader sees an old file or a new one, never a mixture;
 - the digest over the fields finds a file cut short by a crash, so no sync is needed.
 
-Keep at most four files for a log and delete the oldest, as the present checkpoint keeps four readers.
-Also remove leftover temporary files older than an hour.
+Keep at most four kept files for a log and delete the oldest, as the present checkpoint keeps four readers.
+Deleting one takes the lock of **that** file's reader identity, by trying; when it is taken, skip the file this
+time. Lock files are never deleted: two processes could otherwise hold "the" lock on two different files.
+They are empty, one for each `epr` that ever ran here. Also remove leftover temporary files older than an hour.
 
 **The first call of a new `epr` is a full build**, as slow as today, and must not be a lane claim. The daemon
 calls `lease_events` when it starts. If it runs the same executable, that call writes the kept file.
@@ -164,11 +169,19 @@ One thing is new. Today a person who wants to falsify the prefix must change the
 checkpoint. With this design, changing the kept file alone, and its digest, changes what this device
 believes about leases, while the log still tells the truth. Both files belong to the same account, and
 that account can also append to the log or replace `epr` itself, so this gives no new power to anyone.
-It does remove one trace. That remaining risk is accepted, not solved. The remaining check is a full build, so there must be a way to ask for one:
-`epr peer leases --rebuild` ignores the kept file, builds from the log, says whether the two differed and
-writes the file anew.
+It does remove one trace. That remaining risk is accepted, not solved. The remaining check is a full build, so there must
+be a way to ask for one, `epr peer leases --rebuild`:
 
-A difference reported by `--rebuild` on an unchanged log is a defect in this design. It should be loud.
+1. Take the log's length once. Both sides below stop there, so a line appended meanwhile changes neither.
+2. Build the first store as an ordinary call does: the kept file plus the added lines, with every check.
+3. Build the second from the whole log up to the same length, checking the CID of **every** line. It uses neither
+   the kept file nor the older checkpoint of `store.rs`, which is itself a thing to be checked.
+4. Report one of: `agree`; `differ`; `no kept file`; `kept file not usable: <why>`. The last two are not a
+   difference and must not read like one.
+5. Answer from the second store and write the kept file anew.
+
+`differ` is a defect in this design or a kept file somebody changed. It should be loud, and exit with an
+error code of its own.
 
 ## 7. Where the change goes
 
@@ -275,16 +288,24 @@ code that always built in full would pass a comparison of results.
 27. No cache directory, a read-only one, a full disk: the right answer, one line of warning, exit 0.
 28. An added part just under and just over 2 MB: no write, one write.
 29. A fifth reader identity removes the oldest file and no other log's file.
-30. `--rebuild` on a good kept file says the two agree. On one altered with a matching digest it says they
-    differ, answers from the log and replaces the file.
+30. `--rebuild` on a good kept file says `agree`. On one altered with a matching digest it says `differ`,
+    answers from the log and replaces the file. An ordinary call on that altered file does give the wrong
+    answer: that is the third condition of section 2, and this test writes it down.
+31. `--rebuild` with a good kept file, a small added claim that is not yet kept, and an append while it runs:
+    `agree`, at the length taken first.
+32. `--rebuild` with no kept file, and with a damaged one: each says so, and neither says `differ`.
+33. `--rebuild` with an older checkpoint of `store.rs` that vouches for a line with a wrong CID: the integrity
+    error of a read without a checkpoint.
+34. The oldest kept file is due for deletion while its lock is held: it stays, the call succeeds, and a later call
+    deletes it. No lock file is ever deleted.
 
 **Speed, on Shem, not in the gate**
 
-31. `epr peer leases` on logs of 75 and 150 MB, idle and at a load of 30: five runs each, processor time
+35. `epr peer leases` on logs of 75 and 150 MB, idle and at a load of 30: five runs each, processor time
     and elapsed time, before and after, with hash, kept file and replay apart. Also one call with an added
     part of 10 MB.
 
-Tests 4, 6, 9 to 12, 19, 22 and 24 carry the safety of the lane. See each fail once: with the prefix digest not
+Tests 4, 6, 9 to 12, 19, 22, 24, 31 and 33 carry the safety of the lane. See each fail once: with the prefix digest not
 compared (9, 11, 12), the length not compared (10), positions started at 1 again for the added part (4),
 `lane_revision` not kept (6), the identity taken from the path (19), and the kept file's lock and comparison
 removed (24).
