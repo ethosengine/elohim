@@ -227,3 +227,31 @@ The test introduces them with signed agent information. The transport test
 uses loopback libp2p and iroh endpoints, independent of the conductor sockets.
 The shared proposal CID joins the two observations. No Doorway, translation
 service or household inference endpoint is needed.
+
+### Follow a qualification back to the original proposal
+
+In `flow planning --on <plan> --convergence --json`, read
+`convergence.meaning.peerHistory`. The proposal and qualification counts
+describe the exact CID. A revised qualification has its own CID.
+`directQualificationDevices` counts distinct admitted devices whose
+qualification names the original in `supersedes`. Two revisions from one
+device count once. A reply to a revision belongs to that revision.
+A null history means the reader could not establish the channel view
+for both kinds. A partial policy still permits exchange of its enabled kind.
+None of these counts establishes agreement.
+
+The Resiliency fixture pins the July plan and Chapter 12 feature as they
+stood at `3384b5be45`. The historical run covered eleven chapters. Finding
+the missing chapter still leaves its custody policy to check. To replay
+the exchange from the eprfs workspace, set `EPR_MEANING_REPLAY_ROOT` to the
+absolute path of a checkout of that revision. Run the following command
+with the native Cargo pool and toolchain configured.
+
+```sh
+cargo test --locked -p elohim-epr-cli --test peer meaning_qualification_returns
+```
+
+Without that variable, the test pins the two quoted passages as reduced
+sources in temporary checkouts. Both modes use isolated identities and
+loopback iroh. The test reads the original proposal after reconnecting,
+checks the count in planning and then removes the channel permission.

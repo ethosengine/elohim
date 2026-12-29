@@ -347,12 +347,8 @@ pub(super) mod crossing {
             return None;
         }
         fold.admission.as_ref()?;
-        Some(count_history(
-            raw,
-            proposal,
-            |device| fold.admits(device),
-            rules.allow(),
-        ))
+        let history = count_history(raw, proposal, |device| fold.admits(device), rules.allow());
+        (!history.is_null()).then_some(history)
     }
 
     pub(super) fn count_history(
@@ -361,18 +357,34 @@ pub(super) mod crossing {
         admits: impl Fn(&str) -> bool,
         allow: &eprfs_peer::CrossingAllowList,
     ) -> Value {
+        // History compares both kinds. Keep a partial channel usable for
+        // exchange without reporting a withheld category as zero.
+        if !["proposal", "qualification"]
+            .iter()
+            .all(|kind| allow.shaped_kind_enabled("meaning@1", kind))
+        {
+            return Value::Null;
+        }
         let mut proposals = std::collections::BTreeSet::new();
         let mut qualifications = std::collections::BTreeSet::new();
+        let mut direct = std::collections::BTreeSet::new();
         for (_, record) in raw {
             let FlowRecord::Event(row) = record else {
                 continue;
             };
-            if row.classified_as.get(1).map(String::as_str) != Some(proposal) {
-                continue;
-            }
-            let Some((device, _)) = admitted(row, &admits, allow) else {
+            // A qualification can revise the reading. Its own CID then differs
+            // from the parent's. Count only a validated, explicit one-hop edge.
+            let Some((device, reading)) = admitted(row, &admits, allow) else {
                 continue;
             };
+            if row.classified_as[1] != proposal {
+                if row.classified_as[3] == "reason:qualification"
+                    && reading.supersedes.as_deref() == Some(proposal)
+                {
+                    direct.insert(device);
+                }
+                continue;
+            }
             match row.classified_as[3].as_str() {
                 "reason:proposal" => {
                     proposals.insert(device);
@@ -383,7 +395,7 @@ pub(super) mod crossing {
                 _ => {}
             }
         }
-        json!({"proposalDevices":proposals.len(),"qualificationDevices":qualifications.len()})
+        json!({"proposalDevices":proposals.len(),"qualificationDevices":qualifications.len(),"directQualificationDevices":direct.len()})
     }
 
     pub(super) fn exchange(root: &Path, publish: Option<FlowEvent>) -> FlowResult<Value> {
@@ -484,7 +496,16 @@ mod tests {
         if let FlowRecord::Event(e) = &mut tampered.1 {
             e.classified_as[1].clone_from(&proposal);
         }
+        let mut child = p.clone();
+        child.supersedes = Some(proposal.clone());
+        let mut grandchild = child.clone();
+        grandchild.supersedes = Some(atom_cid(&child).unwrap().to_string());
         let rows = vec![
+            row(&child, "one", "qualification"),
+            row(&child, "one", "qualification"),
+            row(&child, "two", "qualification"),
+            row(&child, "third", "proposal"),
+            row(&grandchild, "fourth", "qualification"),
             row(&p, "one", "proposal"),
             row(&p, "one", "qualification"),
             row(&p, "one", "qualification"),
@@ -493,14 +514,30 @@ mod tests {
             row(&different, "third", "proposal"),
             tampered,
         ];
+        for kinds in [vec!["proposal"], vec!["qualification"], vec![]] {
+            let partial = allow
+                .clone()
+                .with_shaped("meaning@1", kinds.clone(), "meaning@1");
+            assert!(crossing::count_history(&rows, &proposal, |_| true, &partial).is_null());
+            for kind in ["proposal", "qualification"] {
+                let event = crossing::event(&p, kind, "2026-12-29T00:00:00+00:00").unwrap();
+                assert_eq!(partial.admits(&event), kinds.contains(&kind));
+            }
+        }
+        let unrelated = atom_cid(&different).unwrap().to_string();
+        assert_eq!(
+            crossing::count_history(&rows, &unrelated, |_| true, &allow)
+                ["directQualificationDevices"],
+            0
+        );
         let counts = crossing::count_history(&rows, &proposal, |d| d != "two", &allow);
         assert_eq!(
             counts,
-            json!({"proposalDevices":1,"qualificationDevices":1})
+            json!({"proposalDevices":1,"qualificationDevices":1,"directQualificationDevices":1})
         );
         assert_eq!(
             crossing::count_history(&rows, &proposal, |_| false, &allow),
-            json!({"proposalDevices":0,"qualificationDevices":0})
+            json!({"proposalDevices":0,"qualificationDevices":0,"directQualificationDevices":0})
         );
     }
 
