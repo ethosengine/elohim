@@ -1,6 +1,6 @@
 {
   "title": "Resiliency plan: writer's two-way comparison",
-  "status": "Writer's comparison for independent review. It records no acceptance, no product result and no completed reader assessment. The session names below are appointment labels.",
+  "status": "Writer’s revision for independent review. The appointment labels record no verdict. The adjacent synthetic comparison grants no votes, acceptance or product credit.",
   "planning": {
     "plan": "genesis/docs/superpowers/plans/2026-07-25-resiliency-saga-valueflow-plan.md",
     "sourceRevision": "17510de11190c3ef920fe2bbc5a79ac8094ba8ee",
@@ -10,8 +10,8 @@
     },
     "comparison": {
       "methodCid": "bafkreib44vzpcferypry7vhyd2ije7vngv2pu26fpijpghwjgk7xndk26q",
-      "scopeCid": "bafkreiamhkr5azxrxostb7pstmw6qi7e4ke4stubgisydpdrtmynfpk464",
-      "meaningCid": "bafyreia7naqh6xa3vnxqhui6bfxdoqlzpkg2znjhpvnuywv63yjwkq2dfa",
+      "scopeCid": "bafkreibd6wtd7iet7c2rd7ca4aiouxpl53gm5jtcmsriqj4geco5u6wqkq",
+      "meaningCid": "bafyreicpiseqreufuyneafssdjvj6scjgfwb4j2usw3xmkub7mxeaqjqeu",
       "sources": {
         "genesis/docs/superpowers/plans/2026-07-25-resiliency-saga-valueflow-plan.md": "bafkreicqxv62daqv6uuw4idtlvk3appjo2uggcfhnm7v3sxmkp3frxpy2e",
         "elohim/elohim-storage/.epr-meta/dataplane-convergence.habit.md": "bafkreia3g4ja3cbiy5tbalgscnjdtsjnb7h7npo2njvazxkdcfazgci5pq",
@@ -21,7 +21,17 @@
         "genesis/docs/superpowers/specs/2026-07-18-epr-rea-valueflow-fabric-design.md": "bafkreibyqwsmlx6wfqnvepe7gdqstemhdyihlp2jp5mgzw52d7i4p6bxsa",
         "genesis/docs/superpowers/specs/2026-05-28-mutual-storage-replication-dwelling-hub-design.md": "bafkreibtcek4k4ehp4dnroqinwduthlff33esoe3coah4mciq7dcfw6fne",
         "genesis/data/timeline/backlog/resilience-unmeasured-vs-zero-honest-denominators.md": "bafkreihxwuulkqzq6qbye75hhdzmehjry6qjoxvq7r2pyl7kfv5mxltk5m",
-        "genesis/data/timeline/backlog/capacity-tier-pledge-producer.md": "bafkreicfv4hfbc2gynibkbfjl4t6o574yd5kxtet3kvv3gg6ci6clxqk5u"
+        "genesis/data/timeline/backlog/capacity-tier-pledge-producer.md": "bafkreicfv4hfbc2gynibkbfjl4t6o574yd5kxtet3kvv3gg6ci6clxqk5u",
+        "genesis/docs/superpowers/plans/2026-10-29-native-dev-tooling-over-peers-plan.md": "bafkreibwov3e3r5wkxjipzh2aqafhu3cygd4ykkieqjayci6deshbefxv4",
+        "genesis/data/timeline/backlog/arch-native-dev-plane-backlog.md": "bafkreidjuic74c5n4gllkel3b6lzpw4eoyuh7a36424bfqewpm5hy6qzdy",
+        "genesis/data/timeline/backlog/a2o-loki-step-primitive.md": "bafkreiaqtrzbv7bagn4dkyd5jitvz4ebg3jt5z4levzqoq7c652d3k2zq4",
+        "genesis/data/timeline/backlog/a2o-report-body-cids.md": "bafkreifvllszml4blhvyzxaicvf4pxdivlladjkivwhjn7htkwnbpphnza",
+        "genesis/data/timeline/backlog/eprfs-flow-bindings-slice2.md": "bafkreihlqfsfkkmybuimkphx4tyqwjc4o3ea2yqj5i2rl5opmvvptsfnfi",
+        "genesis/data/timeline/backlog/eprfs-recipe-edge-enforcement.md": "bafkreierxgxe7vudejse4r2riuuh5toqg5e7lumbfeghidc7tqxvimrp3y",
+        "genesis/data/timeline/backlog/eprfs-regression-recommitment.md": "bafkreicfoajg45ssypustcrymdkjsuzndb4xsnqiqm7p3kqmig46j74qei",
+        "genesis/data/timeline/backlog/eprfs-stale-edge-backlog.md": "bafkreigr4doyusceieyxtedyf7vxzztaowk2zhupp3lajggdgsdo3vy5uq",
+        "genesis/data/timeline/backlog/eprfs-status-perf.md": "bafkreifhbr56xkb6zct56pjxozaodvwz4e743vrg7jcx4yqnklvrvrhshe",
+        "genesis/data/timeline/backlog/eprfs-walk-recipe-id.md": "bafkreiaqce527hyryujysavarag7j6hcesrvi2ch627yeuvjpe72n7ih7a"
       },
       "forward": [
         {
@@ -49,6 +59,30 @@
           "reason": "Retained as the cause that T2 addressed."
         },
         {
+          "id": "custody-chain-claim",
+          "source": "genesis/docs/superpowers/plans/2026-07-25-resiliency-saga-valueflow-plan.md",
+          "passage": "This plan (a) finished the custody production chain",
+          "disposition": "mapped",
+          "home": "planning-converges/Resiliency",
+          "reason": "The July 25 claim covers the mirror and observation path in T2 and T3. Chapter 09 still lacked a capacity producer. The dated gap and subsequent completion qualify the claim, and the separate commons policy remains undecided."
+        },
+        {
+          "id": "capacity-producer-gap",
+          "source": "genesis/data/timeline/backlog/capacity-tier-pledge-producer.md",
+          "passage": "Verified gap (resiliency-saga ch9 \"Documented residue\", 2026-07-29/30): only a\n  capacity-tier pledge contributes bytes to the fold",
+          "disposition": "mapped",
+          "home": "planning-converges/Resiliency",
+          "reason": "Content commitments alone could never produce positive pledged bytes. Chapter 09 temporarily checked only the commons count."
+        },
+        {
+          "id": "capacity-producer-restored",
+          "source": "genesis/data/timeline/backlog/capacity-tier-pledge-producer.md",
+          "passage": "Chapter 9 again asserts `totalPledgedBytes >= 1` alongside\n`commonsCommitments >= 1`.",
+          "disposition": "mapped",
+          "home": "planning-converges/Resiliency",
+          "reason": "The July 31 completion records an explicit capacity pledge and the restored assertion in 09-projectors-carry.feature. This historical change supplies neither a new live result nor a policy decision."
+        },
+        {
           "id": "ten-scenario-commitments",
           "source": "genesis/docs/superpowers/plans/2026-07-25-resiliency-saga-valueflow-plan.md",
           "passage": "ten a2o chapter features as `scenario`-stage artifacts (each minting an Active `a2o:scenario-green` Commitment)",
@@ -62,7 +96,7 @@
           "passage": "Each session now reads a computed frontier (`SAGA resiliency: N/10 green · frontier: chNN …`) instead of re-deriving the story.",
           "disposition": "mapped",
           "home": "planning-converges/Resiliency",
-          "reason": "Historical reader behaviour. The reader matches only concerns beginning with saga-, so it cannot currently match chapter 12."
+          "reason": "The July headline was a computed frontier. Today saga-status.py finds commitments by feature path and looks up report rollups by saga-prefixed concern. A prior fulfillment with no later dismissal can stay green when the rollup is absent."
         },
         {
           "id": "chapter-01",
@@ -79,7 +113,7 @@
           "disposition": "partial",
           "residual": "holders-for-this-version",
           "home": "planning-converges/Resiliency",
-          "reason": "Chapter 02, original. It samples named members on alpha-A. Membership of every other observed holder remains with Card-holders."
+          "reason": "Chapter 02 checks durable member rows on alpha-A. Its sweep series must exist, but skipped_present may be zero. Other discovery paths can supply the rows while matthew’s UUID chain blocks his self-chain read. Keep that migration with the operator. Card-holders needs independent membership evidence for additional holders."
         },
         {
           "id": "chapter-03",
@@ -153,7 +187,15 @@
           "passage": "agent-side, since `.eprfs/` is per-checkout derived state",
           "disposition": "mapped",
           "home": "planning-converges/Resiliency",
-          "reason": "A negative constraint. A device without the receipt cannot confirm the run or infer a regression from its absence."
+          "reason": "The July agent imported CI reports locally. Linked worktrees now read the main checkout’s flow log. A missing receipt here establishes neither a pass nor a regression."
+        },
+        {
+          "id": "jenkins-sync-retirement",
+          "source": "genesis/docs/superpowers/plans/2026-07-25-resiliency-saga-valueflow-plan.md",
+          "passage": "the Jenkins-facing fetch is the bridge-shaped sliver, housed with the manual pipeline orchestration that all deletes together at rakia graduation",
+          "disposition": "mapped",
+          "home": "planning-converges/Resiliency",
+          "reason": "The header in genesis/scripts/jenkins-sync.sh ties retirement to a rakia runner witnessing verdicts at execution. The script remains. Importing a report does not satisfy that condition or authorize removal."
         },
         {
           "id": "task-1",
@@ -194,7 +236,7 @@
           "passage": "- [x] T5 — `resiliency-saga` recipe + `epr flow fulfill` (Produce on all-green, Dismiss on regression, generatedAt-idempotent, discharged-set skip) (a581fee74)",
           "disposition": "mapped",
           "home": "planning-converges/Resiliency",
-          "reason": "Kept in the implementation record. A chapter's fulfilment cannot discharge a card check."
+          "reason": "July procedure for each feature. Produce required a pass with no failures or pending cases. Regression after fulfillment emitted Dismiss. The report generatedAt made replay idempotent. The discharged-set skip avoided duplicate fulfillment. The later recovery rule is separate."
         },
         {
           "id": "task-6",
@@ -202,7 +244,71 @@
           "passage": "- [x] T6 — `saga-status.py` frontier reader (green/emit-due/regressed/red/pending-env/unprojected; <0.1s), session-start SAGA line, `jenkins-sync.sh` actuator (born `.claude/scripts/saga-sync.sh`, relocated same day), 8 backlog items for deliberate v1 exclusions (35abe6f38)",
           "disposition": "mapped",
           "home": "planning-converges/Resiliency",
-          "reason": "Kept in the implementation record. The eight backlog items were not matched one to one with the twelve listed exclusions, which are traced separately below."
+          "reason": "The file list from brit show --name-only 35abe6f38 contains exactly eight distinct backlog files. The eight t6-record traces pin their matching titles. Six correspond to listed exclusions. Stale edges and TS/JS bindings are additional records. All twelve exclusions retain separate traces."
+        },
+        {
+          "id": "t6-record-a2o-loki-step-primitive",
+          "source": "genesis/data/timeline/backlog/a2o-loki-step-primitive.md",
+          "passage": "title: \"resiliency-saga chapters only assert against HTTP/metrics endpoints — a Loki log-line step primitive would let later chapters prove log-only invariants\"",
+          "disposition": "mapped",
+          "home": "planning-converges/Resiliency",
+          "reason": "35abe6f38 delivered this backlog record. The underlying ask is traced separately as excluded-loki-step."
+        },
+        {
+          "id": "t6-record-a2o-report-body-cids",
+          "source": "genesis/data/timeline/backlog/a2o-report-body-cids.md",
+          "passage": "title: \"epr flow fulfill computes a scenario's resource CID from the CURRENT working-tree file, not from what the report actually tested\"",
+          "disposition": "mapped",
+          "home": "planning-converges/Resiliency",
+          "reason": "35abe6f38 delivered this backlog record. The underlying ask is traced separately as excluded-body-cids."
+        },
+        {
+          "id": "t6-record-eprfs-flow-bindings-slice2",
+          "source": "genesis/data/timeline/backlog/eprfs-flow-bindings-slice2.md",
+          "passage": "title: \"Flow records (Commitment/Event/ProcessSpec) have no TS/JS bindings — every non-Rust consumer hand-parses flows.jsonl's raw shape\"",
+          "disposition": "mapped",
+          "home": "planning-converges/Resiliency",
+          "reason": "35abe6f38 delivered this backlog record. TS/JS types for readers are separate from the .epr-meta flows: declaration in the fabric spec."
+        },
+        {
+          "id": "t6-record-eprfs-recipe-edge-enforcement",
+          "source": "genesis/data/timeline/backlog/eprfs-recipe-edge-enforcement.md",
+          "passage": "title: \"recipes.yaml edges (validators, meaningful) are hashed documentation only — nothing in epr-cli reads them at flow time\"",
+          "disposition": "mapped",
+          "home": "planning-converges/Resiliency",
+          "reason": "35abe6f38 delivered this backlog record. The underlying ask is traced separately as excluded-recipe-edges."
+        },
+        {
+          "id": "t6-record-eprfs-regression-recommitment",
+          "source": "genesis/data/timeline/backlog/eprfs-regression-recommitment.md",
+          "passage": "title: \"A commitment stays 'discharged' forever after its first Produce — a regress-then-recover cycle after that never mints a new fulfilling event\"",
+          "disposition": "mapped",
+          "home": "planning-converges/Resiliency",
+          "reason": "35abe6f38 delivered this backlog record. The underlying ask is traced separately as excluded-recommitment."
+        },
+        {
+          "id": "t6-record-eprfs-stale-edge-backlog",
+          "source": "genesis/data/timeline/backlog/eprfs-stale-edge-backlog.md",
+          "passage": "title: \"87 stale sealed contract edges today, unattended — the design's own scoreboard/push-gate legs are still unbuilt so nothing surfaces or drains the count\"",
+          "disposition": "mapped",
+          "home": "planning-converges/Resiliency",
+          "reason": "35abe6f38 delivered this backlog record. The July stale-edge measurement and scoreboard request are separate from recipe-edge enforcement."
+        },
+        {
+          "id": "t6-record-eprfs-status-perf",
+          "source": "genesis/data/timeline/backlog/eprfs-status-perf.md",
+          "passage": "title: \"epr flow status takes ~25s in a debug cargo-run build — needs a records() cache or a release build for interactive use\"",
+          "disposition": "mapped",
+          "home": "planning-converges/Resiliency",
+          "reason": "35abe6f38 delivered this backlog record. The underlying ask is traced separately as excluded-status-performance."
+        },
+        {
+          "id": "t6-record-eprfs-walk-recipe-id",
+          "source": "genesis/data/timeline/backlog/eprfs-walk-recipe-id.md",
+          "passage": "title: \"epr flow walk/status never surface WHICH recipe claims an artifact — confirmed two ProcessSpecs mint over the same overlapping paths\"",
+          "disposition": "mapped",
+          "home": "planning-converges/Resiliency",
+          "reason": "35abe6f38 delivered this backlog record. The underlying ask is traced separately as excluded-walk."
         },
         {
           "id": "historical-eleven",
@@ -283,7 +389,7 @@
           "passage": "6. Both doorways report the same non-zero stewarding count → ch10 — the epic's finish line.",
           "disposition": "subsumed",
           "home": "dataplane-convergence/Card-reconcile",
-          "reason": "Card-reconcile keeps both positive doorway counts and adds the observed holder count, one head, one window and one scope. Two equal stale counts pass the original line and must fail the new check."
+          "reason": "Each doorway must report a positive count, and the counts must agree. Card-reconcile also requires equality with the independent holder count at one head, window and scope. Two equal stale counts pass the historical test and must fail this check."
         },
         {
           "id": "after-each-run",
@@ -343,8 +449,8 @@
           "passage": "regression re-commitment",
           "disposition": "deferred",
           "home": "backlog:eprfs-regression-recommitment",
-          "reason": "Excluded from the July scope. The entry carries the same ask.",
-          "next": "Decide how a recovered chapter earns a new fulfilment."
+          "reason": "The July exclusion and the T6 backlog record describe the original gap. The current fulfill.rs has a recovery path for an all-green report strictly newer than the latest Dismiss. This review did not rerun that behavior.",
+          "next": "Recheck recovery and stale replay against the original ask before deciding the entry’s disposition."
         },
         {
           "id": "excluded-body-cids",
@@ -389,7 +495,7 @@
           "disposition": "reference",
           "decision": "## Deliberately out of scope (backlogged)",
           "home": "genesis/docs/superpowers/plans/2026-07-25-resiliency-saga-valueflow-plan.md",
-          "reason": "Only the exclusion survives, in this plan. No backlog entry was found. Placement is an open decision."
+          "reason": "Chapter 02 in 02-household-forms.feature explicitly preserves the operator-owned migration outside the pass criteria. No separate backlog entry was found. Placement remains open."
         },
         {
           "id": "excluded-capacity-policy",
@@ -423,10 +529,45 @@
           "passage": "The recorded eleven-chapter result excludes chapter 12.",
           "disposition": "mapped",
           "home": "planning-converges/Resiliency",
-          "reason": "The review must identify chapter 12 by its feature and its actual concern. The saga reader cannot match that concern yet, so the lookup stays open.",
+          "reason": "The commitment is findable by its feature path. The reader misses @concern:addresses-are-declared-profiles in report matching. The saga maintainer must check the feature and concern together under planning-converges/Resiliency, even when a prior fulfillment leaves the headline green.",
           "predicates": [
             "bafkreiddr5sjvudcpef7jaeyjgcb7jr4tywnsocydbtpxcaqmacnsvwhue"
           ]
+        },
+        {
+          "id": "chapter-12-story-placement",
+          "source": "genesis/docs/superpowers/sprints/2026-11-05-regenesis-1/plan.md",
+          "passage": "New `@wip`: R2 (zero DHT heads at private scope; Trusted admits under a versioned policy; unknown policy epoch held) in `dataplane/resiliency-saga/`",
+          "disposition": "mapped",
+          "home": "planning-converges/Resiliency",
+          "reason": "Section 5 assigns these stories to the saga under @concern:addresses-are-declared-profiles. Look up 12-custody-admission-is-scoped.feature specifically because other surfaces use that tag."
+        },
+        {
+          "id": "r2-admission-policy",
+          "source": "genesis/docs/superpowers/plans/2026-10-29-native-dev-tooling-over-peers-plan.md",
+          "passage": "At **Trusted and above** a channel's election is admitted under a **versioned custody admission policy** in `adoptionDiscipline` (own policy epoch, D7)",
+          "disposition": "deferred",
+          "home": "backlog:arch-native-dev-plane-backlog/row-9",
+          "reason": "The §7.4 ruling exempts Private, SelfScope and Intimate from DHT heads and quorum. Shared elections require commitment, authenticated availability and a timely verified fetch under the policy. A missing required fetch leaves the election pending.",
+          "next": "Verify the release-channel implementation against R2 without crediting an artifact story as a saga result."
+        },
+        {
+          "id": "row-9-release-scope",
+          "source": "genesis/data/timeline/backlog/arch-native-dev-plane-backlog.md",
+          "passage": "**Ruled 2026-11-05 (R2, plan §7.4):** Intimate creates zero DHT heads and needs no quorum; at Trusted and above a versioned custody admission policy in `adoptionDiscipline`",
+          "disposition": "deferred",
+          "home": "backlog:arch-native-dev-plane-backlog/row-9",
+          "reason": "Row 9 records R2 for the release channel and names the release adoption and custody owners. That shared rule leaves the separate story checks open.",
+          "next": "Check release custody at the F5 join under its own evidence requirements."
+        },
+        {
+          "id": "row-9-artifact-stories",
+          "source": "genesis/data/timeline/backlog/arch-native-dev-plane-backlog.md",
+          "passage": "a2o first: scenarios `@wip` under `@concern:artifact-custody` written in the artifact-store sprint.",
+          "disposition": "deferred",
+          "home": "backlog:arch-native-dev-plane-backlog/row-9",
+          "reason": "This is the release-plane story family. The Chapter 12 report must identify its own feature and address profile concern.",
+          "next": "Keep artifact-custody results with their own stories when comparing reports."
         },
         {
           "id": "chapter-12-admission",
@@ -434,8 +575,8 @@
           "passage": "- **R2:** Private/SelfScope/Intimate create zero DHT heads; Trusted+ admit elections under a versioned custody admission policy in `adoptionDiscipline` (own policy epoch). Not implemented this sprint; stories only.",
           "disposition": "deferred",
           "home": "backlog:arch-native-dev-plane-backlog/row-9",
-          "reason": "Chapter 12, a later addition from 2026-11-05. Row 9 carries the same ruling. Finding the chapter does not prove custody admission, and no result for it was found.",
-          "next": "Implement the admission policy under row 9, then run the chapter 12 scenarios on household peers.",
+          "reason": "The November 5 sprint set a stories-only boundary. Row 9 carries the Trusted+ policy work. Its artifact-custody stories do not exercise Chapter 12. Keep the actual saga proof open on the linked feature and its address profile concern.",
+          "next": "Check the implementation against R2 and run 12-custody-admission-is-scoped.feature on household peers with the owned substrate. Check private saves, admitted policy epochs, missing evidence and unknown epochs without advancing the head on either failure.",
           "predicates": [
             "bafkreigb3yzlt5xqiumr5ummpoig4ca53rbzg374og33pr3hirqu674kji"
           ]
@@ -519,6 +660,9 @@
           "why-one-story",
           "why-household-dark",
           "why-commitments-unseen",
+          "custody-chain-claim",
+          "capacity-producer-gap",
+          "capacity-producer-restored",
           "ten-scenario-commitments",
           "computed-frontier",
           "chapter-01",
@@ -529,12 +673,21 @@
           "chapter-07",
           "chapter-08",
           "per-checkout-evidence",
+          "jenkins-sync-retirement",
           "task-1",
           "task-2",
           "task-3",
           "task-4",
           "task-5",
           "task-6",
+          "t6-record-a2o-loki-step-primitive",
+          "t6-record-a2o-report-body-cids",
+          "t6-record-eprfs-flow-bindings-slice2",
+          "t6-record-eprfs-recipe-edge-enforcement",
+          "t6-record-eprfs-regression-recommitment",
+          "t6-record-eprfs-stale-edge-backlog",
+          "t6-record-eprfs-status-perf",
+          "t6-record-eprfs-walk-recipe-id",
           "historical-eleven",
           "historical-run",
           "planning-needs-no-environment",
@@ -546,6 +699,7 @@
           "after-each-run",
           "chapter-11",
           "chapter-12-lookup",
+          "chapter-12-story-placement",
           "recheck-twelve-and-three"
         ],
         "dataplane-convergence/Card-holders": [
@@ -589,7 +743,10 @@
           "excluded-anycast"
         ],
         "backlog:arch-native-dev-plane-backlog/row-9": [
-          "chapter-12-admission"
+          "chapter-12-admission",
+          "r2-admission-policy",
+          "row-9-release-scope",
+          "row-9-artifact-stories"
         ],
         "backlog:resilience-unmeasured-vs-zero-honest-denominators": [
           "seeded-content-measured"
@@ -609,10 +766,11 @@
         ]
       },
       "counterexamples": [
-        "Two doorways can report the same non-zero count from equally stale snapshots. Card-reconcile has not yet demonstrated that it rejects this."
+        "Two doorways can report the same non-zero count from equally stale snapshots. Card-reconcile has not yet demonstrated that it rejects this.",
+        "A fulfilled chapter with no later dismissal can stay green with no matching report verdict. Require the exact feature and concern before crediting the run."
       ],
       "missingDependencies": [
-        "The saga reader cannot match chapter 12's actual concern to its feature, so no frontier reading covers all twelve commitments."
+        "planning-converges/Resiliency still needs a report match for the exact Chapter 12 feature and concern. A path-based commitment alone cannot supply that verdict."
       ],
       "decisions": [
         "Steward: place or retire the ask to share flow records.",

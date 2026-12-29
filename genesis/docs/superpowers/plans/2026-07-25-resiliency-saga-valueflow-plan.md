@@ -31,21 +31,48 @@ cites:
 
 # Resiliency Saga — July implementation and open card checks
 
-**Scope of the historical result.** The July implementation covered ten chapters.
-The September receipt covered eleven. Twelve commitments exist today.
-The last section records the open card checks and chapter 12 discrepancy.
+**Next planning action, evidence through December 29, 2026.** Start at
+`planning-converges/Resiliency` below. Trace the twelve commitments and
+three open card checks in both directions. Check Chapter 12 by its exact
+feature and concern before counting a report. The July implementation
+covered ten chapters and the September receipt covered eleven.
+Planning review cannot close the product checks.
 
 ## Why
 
 Every session restarted the resiliency story from symptoms (card zeros) because the story existed only as scattered epics and memories. A month of dataplane work missed that the story's Chapter 2 — household formation — had never executed once: the ceremony exited 1 on every genesis build (founder unbindable: doorway auth minted a UUID Human; james absent from a roster read from a file that never existed), so in July 2026 the imagodei DHT held zero household memberships and every downstream identity join was empty. Meanwhile the live commitment producer notarized replicates-* commitments every 60s into `mishpat_commitments` while every resilience reader queried `rea_commitments` — commitments were written the whole time, structurally invisible.
 
-This plan (a) finished the custody production chain, and (b) converted the epic's narrative into a second recipe in the eprfs valueflow fabric: ten a2o chapter features as `scenario`-stage artifacts (each minting an Active `a2o:scenario-green` Commitment), with CI dataplane verdicts flowing back as REA fulfillment events via the new `epr flow fulfill` — the fabric spec's §5 joint-5 emitter that had never landed. At that point each session read a computed frontier (`SAGA resiliency: N/10 green · frontier: chNN …`) instead of re-deriving the story.
+On July 25 the authors reported that they had finished the custody production
+chain. T2 and T3 connected the replication mirror and custody observations to
+the readers. The claim was too broad for chapter 09. Content commitments
+pledged zero bytes by design. The [capacity producer record](../../../data/timeline/backlog/capacity-tier-pledge-producer.md)
+dates the gap to July 29–30 and records the explicit capacity pledge on July 31.
+Only then did chapter 09 again require positive pledged bytes alongside a
+commons commitment. The commons producer policy remains a separate decision.
+
+The plan also converted the narrative into a second recipe in the eprfs
+valueflow fabric. Ten a2o chapter features became `scenario` artifacts. Each
+minted an Active `a2o:scenario-green` Commitment. The new `epr flow fulfill`
+returned CI dataplane verdicts as REA fulfillment events (fabric spec §5,
+joint 5). Sessions could read the computed frontier
+(`SAGA resiliency: N/10 green · frontier: chNN …`).
 
 ## The saga (stage table)
 
 matthew boots a device → household forms → matthew uploads elohim-host-landing into his eprfs → hosts a doorway → adam co-stewards (rea-agreement, Mishpat-notarized) → their blobs sync to one head → custody witnessed honestly → each node reports capacity → in-kind doorway-operator agreements, projector caches carry the head → the resilience card tells the truth on elohim.host and alpha.elohim.host. (Anycast deferred.)
 
-Canonical home: `genesis/a2o/features/dataplane/resiliency-saga/` (README carries the narrative + chapter/proof table; July concerns `saga-01…saga-10` in the dataplane taxonomy). Recipe: `resiliency-saga` in `.claude/epr-meta/recipes.yaml`. Frontier reader: `.claude/scripts/saga-status.py` (session-start line) + `genesis/scripts/jenkins-sync.sh` (fetch report → project → fulfill; agent-side, since `.eprfs/` is per-checkout derived state — renamed/relocated 2026-07-25: the Jenkins-facing fetch is the bridge-shaped sliver, housed with the manual pipeline orchestration that all deletes together at rakia graduation).
+The [chapter directory](../../../a2o/features/dataplane/resiliency-saga/) holds
+the narrative and proof table. The July concerns ran from `saga-01` through
+`saga-10`. See the `resiliency-saga` recipe in `.claude/epr-meta/recipes.yaml`
+and the session headline in `.claude/scripts/saga-status.py`.
+
+In July the agent fetched a Jenkins report and ran projection and fulfillment
+locally because each checkout held its own derived flow records. Linked worktrees
+now read the main checkout’s log. The July plan calls for retiring
+`genesis/scripts/jenkins-sync.sh` with the manual pipeline orchestration at
+rakia graduation, when the runner witnesses the verdict at execution and the
+fetch is unnecessary. The script remains in place. Importing a report cannot
+give it the authority of that witness.
 
 ## Implementation record (2026-07-25)
 
@@ -56,7 +83,7 @@ The original six tasks were marked complete. The commits below record that work.
 - T3 — `custody_facing` observation loader feeding the ae7c695b8 typed folds: evidence from `shard_locations.status`, commitment standing from active custody-blob rows, shard→blob via manifests; binding honesty rules (failure→unknown-preserving-evidence; StockedWarm only by recorded pledge; PeerAsserted never reaches Stocked); `elohim_custody_class_count{class}` gauges (6eaaf4046)
 - T4 — ten chapter features + label-aware Prometheus + runLook glue; born-red chapters 2/5/7/9/10 were the original work queue (89eb92c64)
 - T5 — `resiliency-saga` recipe + `epr flow fulfill` (Produce on all-green, Dismiss on regression, generatedAt-idempotent, discharged-set skip) (a581fee74)
-- T6 — `saga-status.py` frontier reader (green/emit-due/regressed/red/pending-env/unprojected; <0.1s), session-start SAGA line, `jenkins-sync.sh` actuator (born `.claude/scripts/saga-sync.sh`, relocated same day), 8 backlog items for deliberate v1 exclusions (35abe6f38)
+- T6 — `saga-status.py` frontier reader (green/emit-due/regressed/red/pending-env/unprojected; <0.1s), session-start SAGA line, `jenkins-sync.sh` actuator (born `.claude/scripts/saga-sync.sh`, relocated same day), eight backlog records (35abe6f38)
 
 ## July 2026 verification ladder (historical only)
 
@@ -68,19 +95,33 @@ Use the card checks below for current closure.
 4. `rea_commitments` gains mirrored replicates-* rows → ch05; `commitmentBackedReplication.totalPledgedBytes ≥ 1` → ch09.
 5. Custody class gauges non-vacuous → ch07.
 6. Both doorways report the same non-zero stewarding count → ch10. Card-reconcile supersedes this historical endpoint because equal stale counts can pass it.
-After each CI dataplane run: `genesis/scripts/jenkins-sync.sh` (or the delivery-stasis loop on `emit-due`) converts green verdicts into fulfillment events; `saga-status.py` shows the frontier. A chapter verdict cannot discharge a separate card check or prove an unmatched chapter.
 
-## Deliberately out of scope (backlogged)
+**Historical procedure after each CI dataplane run.** In July the agent used
+`genesis/scripts/jenkins-sync.sh` or the delivery-stasis loop on `emit-due`.
+For each feature, an all-green result produced a fulfillment. A regression
+after fulfillment produced a dismissal. The report’s `generatedAt` made
+replay idempotent, and the emitter skipped already discharged commitments.
+`saga-status.py` showed the frontier. A chapter verdict cannot discharge a
+separate card check or prove an unmatched chapter.
+
+## July exclusions and their recorded homes
 
 Recipe-edge enforcement in Rust · `walk <recipe-id>` · `epr flow status` perf (25.1s debug / 2.6s release, measured) · `.epr-meta flows:` slice-2 · regression re-commitment · per-scenario body CIDs in reports · Loki step primitive · committing/sharing flows.jsonl (fabric spec gap #11) · anycast · matthew's captured UUID chain (operator-scope migration) · commons Capacity producer policy · CollectiveStewardMode unblock (coordinator-zome change).
 
-**Where those asks live (checked 2026-12-29).** None is a card check.
+**Eight T6 records and twelve exclusions (checked 2026-12-29).** The file list
+from `brit show --name-only 35abe6f38` identifies eight deliveries under
+`genesis/data/timeline/backlog/`. Six match the exclusions above. The other
+two record stale sealed edges (`eprfs-stale-edge-backlog`) and TS/JS bindings
+for flow records (`eprfs-flow-bindings-slice2`). The commit delivered the
+records. Each underlying ask needs its own evidence.
 
-- These have an entry in `genesis/data/timeline/backlog/`: `eprfs-recipe-edge-enforcement`, `eprfs-walk-recipe-id`, `eprfs-status-perf`, `eprfs-regression-recommitment`, `a2o-report-body-cids`, `a2o-loki-step-primitive`. Anycast is in `doorway-utility-plane-and-borrowed-infra-exit-doctrine`.
+- The six matches are `eprfs-recipe-edge-enforcement`, `eprfs-walk-recipe-id`, `eprfs-status-perf`, `eprfs-regression-recommitment`, `a2o-report-body-cids`, `a2o-loki-step-primitive`.
+- Anycast is in `doorway-utility-plane-and-borrowed-infra-exit-doctrine`.
 - `capacity-tier-pledge-producer` records a pledge producer completed on 2026-07-31. This review did not recheck it or establish that it settles the producer policy.
 - The `flows:` binding is slice 2 in section 9 of the cited fabric spec. The backlog entry `eprfs-flow-bindings-slice2` asks for language bindings, which is different work.
 - The steward mode refusal is specified in `genesis/docs/superpowers/specs/2026-05-28-mutual-storage-replication-dwelling-hub-design.md`. No backlog entry for lifting it was found.
-- No current home was found for sharing `flows.jsonl` or for migrating matthew's captured UUID chain. The fabric spec has no item numbered 11. The steward decides whether to place or retire each one.
+- No backlog entry was found for sharing `flows.jsonl`. The fabric spec has no item numbered 11. The steward decides whether to place or retire the ask.
+- [Chapter 02](../../../a2o/features/dataplane/resiliency-saga/02-household-forms.feature) records matthew’s captured UUID chain as an operator-owned migration. Other discovery paths can fill the durable member rows while his self-chain read remains blocked. The sweep must run, but its `skipped_present` count can be zero. Keep the migration outside chapter 02’s pass criteria. No dedicated backlog entry was found. The steward still needs to decide placement or retirement.
 
 ## Can a household rely on the card? (2026-12-26)
 
@@ -94,10 +135,30 @@ concerns beginning with `saga-`. Until the reader can match the actual tag to th
 feature, inspect the report by surface and concern. Leave this discrepancy open.
 Neither an absent match nor the earlier eleven passes settles custody admission.
 
-Finding chapter 12 and proving it are separate obligations. The lookup stays with
-Resiliency below. The admission proof stays with row 9 of
-`genesis/data/timeline/backlog/arch-native-dev-plane-backlog.md`, which carries the
-2026-11-05 ruling that wrote the chapter as stories only.
+The reader finds commitments by feature path. It looks up report verdicts
+separately by concern. Chapter 12 can therefore have a commitment and no
+matched verdict. Even a green headline can mislead. A prior fulfillment with
+no later dismissal stays green when the report verdict is absent. The saga
+reader maintainer should check the exact feature and concern together under
+`planning-converges/Resiliency`. Another feature can share that concern.
+
+[R2 in §7.4](2026-10-29-native-dev-tooling-over-peers-plan.md) sets the rule.
+Private, SelfScope and Intimate create no DHT heads and need no custody quorum.
+At Trusted and above the election requires evidence under a versioned policy.
+[Row 9](../../../data/timeline/backlog/arch-native-dev-plane-backlog.md#row-9)
+records this ruling for the release channel. Its `@concern:artifact-custody`
+stories cannot establish [Chapter 12](../../../a2o/features/dataplane/resiliency-saga/12-custody-admission-is-scoped.feature).
+The [November 5 sprint](../sprints/2026-11-05-regenesis-1/plan.md) scoped R2 to
+stories only and placed the saga scenarios under the address profile concern.
+Keep the product proof open. With household peers and the owned substrate,
+check the private saves and the admitted election’s policy epoch. A missing
+required fetch must leave the election pending and local work readable.
+An unknown policy epoch must leave the candidate held. Neither case may
+replace the admitted head.
+
+The adjacent meaning comparison uses synthetic collectives. Its two source
+passages illustrate the difference between locating the chapter and proving
+admission. They carry no votes or acceptance.
 
 - [ ] **Resiliency** — Reconcile card evidence with the existing saga and its outstanding checks (serves planning-converges)
 
@@ -137,8 +198,9 @@ If observations are unavailable, keep the count unknown.
 
 - [ ] **Card-reconcile** — Compare both counts with observed custody at the current head (serves dataplane-convergence)
 
-Use the household peers and both live doorways. Use chapter 06 for served and declared heads. Compare the two positive
-chapter 10 API counts with the independent Card-holders result for
+Use the household peers and both live doorways. Use chapter 06 for served and declared heads. Require a positive chapter 10
+API count on each doorway. Both counts must agree with each other and
+with the independent Card-holders result for
 `elohim-host-landing`. Match head, time window and authorized scope.
 Demonstrate that two equal stale snapshots fail. Verify the alpha-A
 endpoint reaches the intended peer before drawing a fleet conclusion.

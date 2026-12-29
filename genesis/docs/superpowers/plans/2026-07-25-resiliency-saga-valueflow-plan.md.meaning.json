@@ -1,5 +1,5 @@
 {
-  "purpose": "Separate identifying the missing chapter from proving custody admission",
+  "purpose": "Synthetic comparison of locating Chapter 12 and proving custody admission",
   "collectives": [
     "fixture:builders",
     "fixture:reviewers"
@@ -7,7 +7,7 @@
   "left": {
     "term": "Chapter 12 coverage",
     "scope": "Locate the chapter missing from the historical eleven",
-    "sourceCid": "bafkreibrzptgcosh4lcmjk33gfkkaanxbt6bqn42xiruw6ae6rytlc5weu",
+    "sourceCid": "bafkreicejfvvcsjkgmz63etmhkx5s5biamtzhfhq2fgx263n2apayqguvu",
     "passage": "The landed status covers the implementation above. The September receipt recorded at\n`b407cad7f` covered eleven chapters. The saga now has twelve commitments. A device\nwithout the original receipt cannot independently confirm that run or infer a regression.\n\nChapter 12 remains work in progress. Its feature names\n`@concern:addresses-are-declared-profiles`. The `saga-status.py` reader only recognizes\nconcerns beginning with `saga-`. Until the reader can match the actual tag to the exact\nfeature, inspect the report by surface and concern. Leave this discrepancy open.\nNeither an absent match nor the earlier eleven passes settles custody admission.",
     "requires": {
       "bafkreiddr5sjvudcpef7jaeyjgcb7jr4tywnsocydbtpxcaqmacnsvwhue": true
@@ -28,7 +28,8 @@
     "bafkreigb3yzlt5xqiumr5ummpoig4ca53rbzg374og33pr3hirqu674kji": "At Trusted scope and above, custody admission requires evidence satisfying the declared policy"
   },
   "evidence": [
-    "bafkreibrzptgcosh4lcmjk33gfkkaanxbt6bqn42xiruw6ae6rytlc5weu"
+    "bafkreicejfvvcsjkgmz63etmhkx5s5biamtzhfhq2fgx263n2apayqguvu",
+    "bafkreifqeqwu36s5xuh25acx5wqahmqddpkkknpszr7e2sfrhda254qp3e"
   ],
   "counterexamples": [],
   "supersedes": null
